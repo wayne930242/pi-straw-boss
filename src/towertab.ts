@@ -1,6 +1,7 @@
 import { createTab, type HerdrRun, isStandin, panes, report, type Sleep, startPi, tabs, TOWER_LABEL, type Workspace, workspaces } from "./herdr.ts";
 import { assertSettingsSafe } from "./trust/settings.ts";
 import { waitPastTrust } from "./trust/wait.ts";
+import { towerContextArgs } from "./server/runcontext.ts";
 
 export interface TowerEnv { run: HerdrRun; sleep: Sleep; live(sessionId: string): Promise<boolean>; moveFirst(tabId: string): Promise<void>; model?: string; trustDir?: string }
 
@@ -24,6 +25,8 @@ async function open({ run, sleep, live, moveFirst, model, trustDir }: TowerEnv, 
 	};
 	const current = await held();
 	if (current) return { id: current, opened: false };
+	// Found before a tab is claimed or made: a broken install fails the opening with nothing left behind.
+	const context = towerContextArgs();
 
 	// A leftover tower tab is reused: a pane already running pi only needs its token awaited, a shell prompt gets pi started.
 	// The tab is told apart by the `sb_role=tower` pane token that only Straw Boss writes; a tab merely labelled "tower"
@@ -60,7 +63,8 @@ async function open({ run, sleep, live, moveFirst, model, trustDir }: TowerEnv, 
 	if (!running) {
 		// Herdr agent names are unique across workspaces and lowercase only, so the name carries the lowercased workspace id.
 		// An adopted shell that turns out busy (the user runs something there) gives the token back, so the next open does not count it as the tower.
-		await startPi(run, sleep, `tower-${ws.toLowerCase()}`, paneId, ["--name", `tower · ${workspace.label}`, ...(model ? ["--model", model] : [])]).catch(async (error: unknown) => {
+		// Like a tower run, no skills and no AGENTS.md of the user's agent folder, the project's kept (server/runcontext.ts).
+		await startPi(run, sleep, `tower-${ws.toLowerCase()}`, paneId, ["--name", `tower · ${workspace.label}`, ...(model ? ["--model", model] : []), ...context]).catch(async (error: unknown) => {
 			if (reused && !marked) await report(run, "pane", paneId, { sb_role: null }).catch(() => {});
 			throw error;
 		});
