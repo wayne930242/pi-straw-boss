@@ -16,6 +16,7 @@ import { type Board, boardPath, readBoard, readTrainboards, writeBoard } from ".
 import { holders } from "../src/train/waits.ts";
 import { factsOf } from "../src/train/board.ts";
 import { departedApp, departureFile } from "../src/train/departure.ts";
+import type { Pane } from "../src/herdrmodel.ts";
 import { CODE, evidence, SHA_A, sb, slip } from "./train-fixtures.ts";
 import { stallWatch } from "./server-world.ts";
 import { TickClock, turn, until } from "./tick-clock.ts";
@@ -1091,9 +1092,10 @@ test("train clear releases a stale train's lane in its board, refuses a live, re
 test("T5-F001: train clear releases what an unwritten train holds once its open and its folder are 10 minutes quiet and no step of it runs; never one whose open names no app; no board is written for it", async () => {
 	const w = world();
 	const NOW = Date.parse("2026-11-07T08:00:00Z"), old = new Date(NOW - 20 * 60_000), recent = new Date(NOW - 5 * 60_000);
-	let stepAlive = false;
+	let stepAlive = false, paneList: () => Promise<Pane[]> = async () => [{ pane_id: "w1:p9", tab_id: "w1:t1", tokens: { sb_role: "main" } }];
+	const opens: Record<string, { pane: string; main: string }> = { [CODE]: { pane: "w1:p3", main: "sess-train-9" } };
 	const out: string[] = [], err: string[] = [];
-	const go = (code: string, ...rest: string[]) => (out.splice(0), run(["train", "clear", "--project", PROJECT, "--train", code, "--reason", "its session died before it wrote a board", ...rest], { out: (t) => out.push(t), err: (t) => err.push(t), stateDir: w.stateDir, train: { now: () => NOW, alive: () => false, stepAlive: () => stepAlive, user: "tester" } }));
+	const go = (code: string, ...rest: string[]) => (out.splice(0), run(["train", "clear", "--project", PROJECT, "--train", code, "--reason", "its session died before it wrote a board", ...rest], { out: (t) => out.push(t), err: (t) => err.push(t), stateDir: w.stateDir, train: { now: () => NOW, alive: () => false, stepAlive: () => stepAlive, panes: () => paneList(), openOf: (_p, c) => opens[c], user: "tester" } }));
 	const open = (code: string, app: string | undefined, at = old) => {
 		const dir = codeDir(w, code), gate = join(dir, "gate-1.json"), departure = departureFile(w.stateDir, PROJECT, code);
 		mkdirSync(dir, { recursive: true });
@@ -1110,6 +1112,22 @@ test("T5-F001: train clear releases what an unwritten train holds once its open 
 	assert.equal(await go(CODE, "--lane", "web"), 1, "a step of it still runs");
 	assert.match(err.join(""), /step 1 of train .* still runs \(pid 4242\)/);
 	stepAlive = false;
+	// RV-F001: a quiet train whose session is live is not cleared: a pane that carries its sb_train, the pane its open names while it is a train's, or a pane whose agent session is the one its open names
+	const live = async (list: Pane[], why: RegExp) => {
+		paneList = async () => list;
+		err.splice(0);
+		assert.equal(await go(CODE, "--lane", "web"), 1, String(why));
+		assert.match(err.join(""), why);
+	};
+	await live([{ pane_id: "w2:p1", tab_id: "w2:t1", tokens: { sb_role: "train", sb_train: `${PROJECT}/${CODE}` } }], /session is live \(pane w2:p1\)/);
+	await live([{ pane_id: "w1:p3", tab_id: "w1:t1", tokens: { sb_role: "train" } }], /session is live \(pane w1:p3\)/);
+	await live([{ pane_id: "w3:p2", tab_id: "w3:t1", agent_session: { value: "sess-train-9" } }], /session is live \(pane w3:p2\)/);
+	paneList = async () => { throw new Error("no herdr"); };
+	err.splice(0);
+	assert.equal(await go(CODE, "--lane", "web"), 1, "a pane list that cannot be read is no answer");
+	assert.match(err.join(""), /cannot tell whether train .* session is live .*no herdr/);
+	// gone: another train's pane, and the pane its open named now runs a main
+	paneList = async (): Promise<Pane[]> => [{ pane_id: "w2:p1", tab_id: "w2:t1", tokens: { sb_role: "train", sb_train: `${PROJECT}/2026-11-06-z` } }, { pane_id: "w1:p3", tab_id: "w1:t1", tokens: { sb_role: "main" } }];
 	assert.equal(await go(CODE, "--lane", "mobile"), 1);
 	assert.match(err.join(""), /does not hold lane mobile/);
 	assert.equal(await go(CODE, "--lane", "web"), 0, err.join(""));
