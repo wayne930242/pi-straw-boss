@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { TowerWorld } from "./tower-world.ts";
 import { type Running, sleep, until } from "./server-world.ts";
 import { argsDigest } from "../src/server/allows.ts";
+import { assertIsolatedRun } from "./run-context.ts";
 import { callControl } from "../src/server/socket.ts";
 import { lastNote, listRuns, readExpects, readRun } from "../src/server/towerrunstore.ts";
 import { readLedger, readQueue } from "../src/server/towerstore.ts";
@@ -74,6 +75,7 @@ test("a message that waits for the tower identity gets an ally run in a pane spl
 	assert.match(pi[1]!, new RegExp(`^ally run · label-${DEV1} · ${id.slice(0, 8)}$`));
 	assert.deepEqual(pi.slice(2, 4), ["--sb-run", id]);
 	assert.ok(!pi.includes("--tools"), "an ally run keeps the gate of its sender's level, not the allowlist of a local run");
+	assertIsolatedRun(pi);
 	const rec = readRun(world.slot, "wA", id)!;
 	assert.equal(rec.kind, "ally");
 	assert.equal(rec.device, DEV1);

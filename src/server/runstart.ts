@@ -12,11 +12,13 @@ import { clearTimer, type RunRecord, writeRun, writeTimer } from "./towerrunstor
 import { type QueuedEvent } from "./towerstore.ts";
 import { HEAD_RUN_TOOLS, LOCAL_RUN_TOOLS } from "../runallow.ts";
 import { underLoad } from "./load.ts";
+import { towerContextArgs } from "./runcontext.ts";
 import type { ChildExit } from "./runchild.ts";
 import { type RunCore, LOOP_MAX, NAMED_MAX, ALLY_BATCH } from "./runcore.ts";
 
 export function createRunStart(c: RunCore) {
 	const { isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, scanBelow, win, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, append } = c;
+	const context = towerContextArgs();
 
 	// --- wake -------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -234,10 +236,13 @@ export function createRunStart(c: RunCore) {
 		}
 	};
 
-	/** What a run's pi is started with: its name, the run id, a local run's tools (the tower tools and read-only files, no shell or edit; runallow.ts; an ally run keeps its sender's gate), and the model. */
+	/**
+	 * What a run's pi is started with: its name, the run id, a local run's tools (the tower tools and read-only files, no shell or edit; runallow.ts; an ally run keeps its sender's gate), the model, and,
+	 * for every run, no skills and no AGENTS.md of the user's agent folder, the project's kept (runcontext.ts).
+	 */
 	const runArgs = (active: Active, name: string) => {
 		const head = isHeadSvc(active.svc), model = head && c.o.headModel ? c.o.headModel() : c.o.model();
-		return ["--name", name, "--sb-run", active.rec.id, ...(active.rec.kind === "local" ? ["--tools", (head ? HEAD_RUN_TOOLS : LOCAL_RUN_TOOLS).join(",")] : []), ...(model ? ["--model", model] : [])];
+		return ["--name", name, "--sb-run", active.rec.id, ...(active.rec.kind === "local" ? ["--tools", (head ? HEAD_RUN_TOOLS : LOCAL_RUN_TOOLS).join(",")] : []), ...(model ? ["--model", model] : []), ...context];
 	};
 	/** Starts a headless run's pi as the server's child (runkids.ts) and waits for its claim; a start that fails ends the run as crashed. Nothing here touches a pane. */
 	const claimUntil = (a: Active) => now() + (a.claimMs ?? t.claim) - (a.claimWaited ?? 0) - Math.min(5000, Math.ceil(t.claim / 10));

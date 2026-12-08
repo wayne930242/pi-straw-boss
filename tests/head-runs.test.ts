@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { HEAD_RUN_TOOLS } from "../src/runallow.ts";
+import { assertIsolatedRun } from "./run-context.ts";
 import { type BossPointer, readPointer, writePointer } from "../src/server/bossconv.ts";
 import { HEAD_CHAPTER_MAX, readChapters } from "../src/server/headchapters.ts";
 import { openAsk } from "../src/server/headasks.ts";
@@ -85,6 +86,7 @@ test("the first run: no session to resume, the head's tools and role, a boss-nam
 	assert.deepEqual(args.slice(0, 4), ["--name", "head · boss", "--sb-run", c.id]);
 	assert.ok(!args.includes("--session"));
 	assert.equal(args[args.indexOf("--tools") + 1], HEAD_RUN_TOOLS.join(","));
+	assertIsolatedRun(args);
 	for (const t of ["bash", "write", "edit", "subagent", "boss_open_main", "boss_close_main", "call_tower", "boss_status", "tower_reply", "link_request"]) assert.ok(!HEAD_RUN_TOOLS.includes(t), `${t} is not a head tool`);
 	assert.match(world.herdr.commands("agent", "start")[0]![2]!, /^head-[a-z0-9]+-[0-9a-f]{8}$/);
 	assert.equal(c.reply.kind, "head");

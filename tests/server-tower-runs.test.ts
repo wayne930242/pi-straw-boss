@@ -7,6 +7,7 @@ import { TowerWorld } from "./tower-world.ts";
 import { type Running, sleep, until } from "./server-world.ts";
 import { guiNamespace } from "../src/bridgewire.ts";
 import { LOCAL_RUN_TOOLS } from "../src/runallow.ts";
+import { assertIsolatedRun } from "./run-context.ts";
 import { callControl } from "../src/server/socket.ts";
 import { fileOf } from "../src/server/record.ts";
 import { readTowerRuns } from "../src/server/towerruns.ts";
@@ -104,6 +105,7 @@ test("an event wakes a run in the standing pane after a short wait that coalesce
 	// A local run is started with the tools it may call and no others: no shell, no edit or write tool (src/runallow.ts, todo #31).
 	assert.equal(pi[pi.indexOf("--tools") + 1], LOCAL_RUN_TOOLS.join(","));
 	assert.equal(pi.filter((a) => a === "--tools").length, 1);
+	assertIsolatedRun(pi);
 	for (const t of ["bash", "write", "edit", "subagent", "codemode"]) assert.ok(!pi[pi.indexOf("--tools") + 1]!.split(",").includes(t), `${t} is not named`);
 	assert.ok(!start!.includes("--env"));
 	assert.equal(readRun(world.slot, "wA", id)?.kind, "local");

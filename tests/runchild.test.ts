@@ -8,6 +8,7 @@ import { callControl } from "../src/server/socket.ts";
 import { listRuns, readRun } from "../src/server/towerrunstore.ts";
 import { readQueue, towerDir } from "../src/server/towerstore.ts";
 import { lfSplitter, runEnv, shimTarget, stdinRecord } from "../src/server/runchild.ts";
+import { assertIsolatedRun } from "./run-context.ts";
 
 // Headless tower runs (docs/specs/2026-11-23-lite-b2-d-e-f.md §4.8, test 1; behind `towerRuns.headless`): every run is a `pi --mode rpc` child of the server, claimed by its PID and nonce with no pane. The world's spawn
 // makes a FakeKid; the test claims, polls, and ends it over the control socket as the run's extension does. Red on 0.84.0: no run is spawned, a run starts with `herdr agent start` in the standing pane.
@@ -46,6 +47,7 @@ test("a headless run is pi in RPC mode as the server's child: no pane, no Herdr 
 	assert.equal(k.file, "/fake/node");
 	assert.deepEqual(k.args.slice(0, 3), ["/fake/pi/dist/cli.js", "--mode", "rpc"]);
 	assert.ok(k.args.includes("--sb-run") && k.args.includes("--tools"), k.args.join(" "));
+	assertIsolatedRun(k.args);
 	assert.deepEqual(world.herdr.commands("agent", "start"), [], "no pi started in a pane");
 	assert.deepEqual(world.herdr.commands("tab", "create"), [], "and no tab made for the service or the run");
 	assert.match(k.nonce, /^[0-9a-f]{32}$/);
