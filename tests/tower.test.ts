@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, mock, test } from "node:test";
 import { TOWER_LABEL, towerModel } from "../src/herdr.ts";
+import { towerContextArgs } from "../src/server/runcontext.ts";
 import { bare, settle, until, World, towersOf } from "./fakes.ts";
 
 let world = new World();
@@ -38,7 +39,7 @@ test("call_tower without a tower opens a tower tab without focus, starts pi in i
 	assert.deepEqual(create, ["tab", "create", "--workspace", "wA", "--label", "\u{f043b}", "--cwd", "/w/alpha", "--no-focus", "--env", "STRAW_BOSS_ROLE=tower"]);
 	const [start] = world.herdr.commands("agent", "start");
 	assert.deepEqual(start?.slice(0, 7), ["agent", "start", "tower-wa", "--kind", "pi", "--pane", world.herdr.panes.find((p) => p.tab_id === "wA:t100")?.pane_id]);
-	assert.deepEqual(start?.slice(-2), ["--name", "tower · Alpha"]);
+	assert.deepEqual(start?.slice(-6), ["--name", "tower · Alpha", ...towerContextArgs()], "no skills and no AGENTS.md of the user's agent folder, as a tower run");
 	assert.ok(world.herdr.calls.indexOf(create!) < world.herdr.calls.indexOf(start!), "tab create comes before agent start");
 	const [delivery] = world.broker.delivered;
 	assert.equal(delivery?.to, "tower-wA");
@@ -53,7 +54,7 @@ test("the tower starts with the user's towerModel from config.json, and with pi'
 	writeFileSync(join(world.stateDir, "config.json"), JSON.stringify({ towerRuns: { enabled: false }, towerModel: " claude-bridge/claude-sonnet-5-5 " }));
 	const a = await main();
 	await a.tool("call_tower", { message: "need the tower" });
-	assert.deepEqual(world.herdr.commands("agent", "start")[0]?.slice(-4), ["--name", "tower · Alpha", "--model", "claude-bridge/claude-sonnet-5-5"]);
+	assert.deepEqual(world.herdr.commands("agent", "start")[0]?.slice(-8), ["--name", "tower · Alpha", "--model", "claude-bridge/claude-sonnet-5-5", ...towerContextArgs()]);
 	assert.equal(towerModel(join(world.stateDir, "missing")), undefined, "no config file means pi's default");
 	writeFileSync(join(world.stateDir, "config.json"), "{ not json");
 	assert.equal(towerModel(world.stateDir), undefined, "an unreadable file means pi's default");
