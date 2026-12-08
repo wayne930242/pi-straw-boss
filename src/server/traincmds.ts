@@ -4,18 +4,18 @@ import { dirname, join, resolve } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
 import { checkAcceptRef, checkCar, checkEvidence, missingSlipFields, parseAppAccept, parseSlip } from "../train/accept.ts";
 import { ancestorIn, readInput } from "../train/acceptfile.ts";
-import { departedApp } from "../train/departure.ts";
+import { departedApp, departureFile } from "../train/departure.ts";
 import { evidencePath } from "../train/evidencepath.ts";
 import { type Fetched, slipNeeds, type VersionSource } from "../train/needscheck.ts";
 import { appsPlaces, carRepos, enclosingAppsDir, openRefusal, projectAppsDir, readAppIntegration } from "../train/appsconfig.ts";
-import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, MAX_CLEARS, readBoard, readTrainboards, type Writer, writeBoard } from "../train/board.ts";
+import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, MAX_CLEARS, readBoard, readTrainboards, readUnwrittenClears, STALE_MS, UNWRITTEN_CLEARS, type Writer, writeBoard, writeUnwrittenClears } from "../train/board.ts";
 import { isName, isObject, SHA_RE, validateStep } from "../train/spec.ts";
 import { endOf as carEnd, noticeStatus, stateLine, type Attempt } from "../train/cars.ts";
 import { carsFolderOk, listCars, MAX_CAR_FILES } from "../trainboard.ts";
 import { holding, loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait } from "../train/waits.ts";
 import { gateDeps, type GateDeps, type GateFile, readGate, runGate, writerAlive } from "./traingate.ts";
 import { plain } from "./operatesanitize.ts";
-import { heldLocks, lockDirOf } from "./trainlock.ts";
+import { heldLocks, holderAlive, lockDirOf } from "./trainlock.ts";
 
 // The `train` commands of cli.mjs (docs/specs/2026-11-07-train-workers.md §9.2): `gate` (traingate.ts), `check`, `status`, `clear`, `end`. Kept out of cli.ts, which carries a line budget (procscli.ts is the model). Exit codes: `gate` as the wrapper
 // says (0, 1, 3, 143); `check` 0 when nothing is refused and 2 when something is (a usage error is 2 too); `status` 0 (`--watch` runs until it is killed, and ends with 1 when its stdout closes or fails); `clear` and `end` 0 done, 1 refused (the train's state does not allow it), 2 usage.
@@ -30,6 +30,8 @@ export interface TrainIo {
 	cwd?: string;
 	now?: () => number;
 	alive?: (writer: Writer) => boolean;
+	/** Whether a step's wrapper still runs, by the pid and start time its gate file names (trainlock.ts `holderAlive`): replaced by tests. */
+	stepAlive?: (holder: { pid: number; started?: string }) => boolean;
 	user?: string;
 	/** `git merge-base --is-ancestor` in `cwd` (in the app's own repository when the app is a submodule of the project), and whether a file is there: replaced by tests. */
 	isAncestor?: (older: string, newer: string) => boolean;
@@ -346,6 +348,7 @@ function clear(flags: Record<string, string | true>, io: TrainIo): number {
 	}
 	const refuse = (text: string) => (io.err(`sb: ${text}\n`), 1);
 	const read = readBoard(file);
+	if (!read.ok && read.reason === "cannot read: ENOENT" && lstatSync(dirname(file), { throwIfNoEntry: false })?.isDirectory()) return clearUnwritten(io, { project: String(project), code: String(train), file, why, ...(lane !== undefined ? { lane: String(lane) } : { target: String(target) }) }, refuse);
 	if (!read.ok) return refuse(`the board of train ${String(train)} cannot be read (${read.reason}), so what it holds cannot be known and a clear does not release it`);
 	const { board } = read, now = (io.now ?? Date.now)(), alive = (io.alive ?? ((w: Writer) => writerAlive(w)))(board.writer), ended = readEnd(file).end;
 	const state = boardState(board, { now, alive, ...(ended ? { end: ended } : {}) });
@@ -363,6 +366,39 @@ function clear(flags: Record<string, string | true>, io: TrainIo): number {
 		return refuse(`the clear was not written: ${(error as Error).message}`);
 	}
 	io.out(`${JSON.stringify({ ok: true, project: board.project, train: board.code, [key]: name, reason: why })}\n`);
+	return 0;
+}
+
+/**
+ * `train clear` of a train whose folder has no `board.json` (it opened and never wrote its board): released into `clears.json` beside where its board goes, with no board written on its behalf. Only once it is stale as a
+ * board would be: no step of it still runs (a gate file's live pid), and neither its open (the departure snapshot) nor anything in its folder is newer than 10 minutes, since it has no writer to ask. An open that names no
+ * app holds everything, and nothing is released of it.
+ */
+function clearUnwritten(io: Pick<TrainIo, "stateDir" | "now" | "stepAlive" | "user" | "out">, c: { project: string; code: string; file: string; why: string; lane?: string; target?: string }, refuse: (text: string) => number): number {
+	const opened = departedApp(io.stateDir)(c.project, c.code);
+	if (!opened) return refuse(`train ${c.code} has written no board and its open names no app (or its departure settings do not read), so what it holds cannot be known and a clear does not release it`);
+	const now = (io.now ?? Date.now)(), folder = dirname(c.file), stepAlive = io.stepAlive ?? ((h: { pid: number; started?: string }) => holderAlive(h));
+	let names: string[];
+	try { names = readdirSync(folder); } catch (error) { return refuse(`the folder of train ${c.code} cannot be listed (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}), so whether it still runs cannot be known`); }
+	for (const name of names.filter((n) => /^gate-\d+\.json$/.test(n)).sort()) {
+		const gate = readGate(join(folder, name));
+		if (!gate) return refuse(`the gate file ${name} of train ${c.code} cannot be read, so whether its step still runs cannot be known`);
+		if (["waiting", "running", "verifying"].includes(gate.state) && stepAlive({ pid: gate.pid, ...(gate.started ? { started: gate.started } : {}) })) return refuse(`step ${gate.step} of train ${c.code} still runs (pid ${gate.pid}); only a train that is gone can be cleared`);
+	}
+	const times = [departureFile(io.stateDir, c.project, c.code), ...names.filter((n) => n !== UNWRITTEN_CLEARS).map((n) => join(folder, n))].map((f) => lstatSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0);
+	if (now - Math.max(...times) < STALE_MS) return refuse(`train ${c.code} has written no board, but it opened or wrote to its folder less than 10 minutes ago; it is stale after that, and a clear is honored only for a stale train`);
+	const { clears, problem } = readUnwrittenClears(c.file);
+	if (problem) return refuse(`the clears of train ${c.code} cannot be read (${problem}); remove the file to start over`);
+	const held = holding({ project: c.project, code: c.code, state: "unreadable", steps: [], unwritten: opened, clears });
+	const key = c.lane !== undefined ? "lane" : "target", name = (c.lane ?? c.target)!;
+	if (!(key === "lane" ? held.lanes : held.targets).includes(name)) return refuse(`train ${c.code} does not hold ${key} ${name}${clears.some((x) => x[key] === name) ? " (already cleared)" : ` (it has written no board; it holds lane ${opened.app}${opened.targets.length ? ` and target ${opened.targets.join(", ")}` : ""})`}`);
+	if (clears.length >= MAX_CLEARS) return refuse(`train ${c.code} has ${MAX_CLEARS} clears already`);
+	try {
+		writeUnwrittenClears(io.stateDir, c.project, c.code, [...clears, { [key]: name, reason: c.why, by: `cli train clear (${io.user ?? userInfo().username})`, at: new Date(now).toISOString() }]);
+	} catch (error) {
+		return refuse(`the clear was not written: ${(error as Error).message}`);
+	}
+	io.out(`${JSON.stringify({ ok: true, project: c.project, train: c.code, [key]: name, reason: c.why, unwritten: true })}\n`);
 	return 0;
 }
 

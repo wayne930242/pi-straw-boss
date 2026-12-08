@@ -15,6 +15,7 @@ import { startOf } from "../src/startof.ts";
 import { type Board, boardPath, readBoard, readTrainboards, writeBoard } from "../src/train/board.ts";
 import { holders } from "../src/train/waits.ts";
 import { factsOf } from "../src/train/board.ts";
+import { departedApp, departureFile } from "../src/train/departure.ts";
 import { CODE, evidence, SHA_A, sb, slip } from "./train-fixtures.ts";
 import { stallWatch } from "./server-world.ts";
 import { TickClock, turn, until } from "./tick-clock.ts";
@@ -1085,6 +1086,66 @@ test("train clear releases a stale train's lane in its board, refuses a live, re
 	// usage: a code that is no code, a missing reason
 	assert.equal(await go("../x", false, "--lane", "web"), 2);
 	assert.equal(await run(["train", "clear", "--project", PROJECT, "--train", CODE, "--lane", "web", "--reason", "  "], { out: () => {}, err: () => {}, stateDir: w.stateDir }), 2);
+});
+
+test("T5-F001: train clear releases what an unwritten train holds once its open and its folder are 10 minutes quiet and no step of it runs; never one whose open names no app; no board is written for it", async () => {
+	const w = world();
+	const NOW = Date.parse("2026-11-07T08:00:00Z"), old = new Date(NOW - 20 * 60_000), recent = new Date(NOW - 5 * 60_000);
+	let stepAlive = false;
+	const out: string[] = [], err: string[] = [];
+	const go = (code: string, ...rest: string[]) => (out.splice(0), run(["train", "clear", "--project", PROJECT, "--train", code, "--reason", "its session died before it wrote a board", ...rest], { out: (t) => out.push(t), err: (t) => err.push(t), stateDir: w.stateDir, train: { now: () => NOW, alive: () => false, stepAlive: () => stepAlive, user: "tester" } }));
+	const open = (code: string, app: string | undefined, at = old) => {
+		const dir = codeDir(w, code), gate = join(dir, "gate-1.json"), departure = departureFile(w.stateDir, PROJECT, code);
+		mkdirSync(dir, { recursive: true });
+		mkdirSync(dirname(departure), { recursive: true });
+		writeFileSync(gate, JSON.stringify({ v: 1, project: PROJECT, app: app ?? "web", train: code, step: 1, kind: "assemble", name: "assemble", state: "running", since: old.toISOString(), updated: old.toISOString(), message: "", waits: [], pid: 4242, spec: "x" }));
+		writeFileSync(departure, JSON.stringify({ v: 1, project: PROJECT, code, ...(app ? { app } : {}), file: "/repo/.straw-boss/apps.json", revision: 1, apps: { web: { targets: { "target-a": { mode: "auto" } } } } }));
+		for (const file of [gate, departure]) utimesSync(file, at, at);
+	};
+	const holdsNow = (code: string, query: { lane?: string; target?: string }) => holders(readTrainboards(w.stateDir, { project: PROJECT }).trains.filter((t) => t.code === code).map((t) => factsOf(t, { now: NOW, alive: () => false, opened: departedApp(w.stateDir) })), { project: PROJECT, ...query }).length > 0;
+
+	open(CODE, "web");
+	assert.equal(holdsNow(CODE, { lane: "web" }), true);
+	stepAlive = true;
+	assert.equal(await go(CODE, "--lane", "web"), 1, "a step of it still runs");
+	assert.match(err.join(""), /step 1 of train .* still runs \(pid 4242\)/);
+	stepAlive = false;
+	assert.equal(await go(CODE, "--lane", "mobile"), 1);
+	assert.match(err.join(""), /does not hold lane mobile/);
+	assert.equal(await go(CODE, "--lane", "web"), 0, err.join(""));
+	assert.deepEqual(JSON.parse(out.join("")), { ok: true, project: PROJECT, train: CODE, lane: "web", reason: "its session died before it wrote a board", unwritten: true });
+	assert.equal(holdsNow(CODE, { lane: "web" }), false);
+	assert.equal(holdsNow(CODE, { target: "target-a" }), true, "its target is still held");
+	assert.equal(await go(CODE, "--target", "target-a"), 0, `a clear right after another: the clear's own file does not make the train recent; ${err.join("")}`);
+	assert.equal(holdsNow(CODE, { target: "target-a" }), false);
+	assert.equal(await go(CODE, "--lane", "web"), 1, "twice");
+	assert.match(err.join(""), /already cleared/);
+	assert.equal(existsSync(boardPath(w.stateDir, PROJECT, CODE)), false, "no board is written for it");
+	// a clears file that does not read releases nothing, and no clear is added to it
+	const clearsFile = join(codeDir(w), "clears.json"), kept = readFileSync(clearsFile, "utf8");
+	writeFileSync(clearsFile, "{");
+	assert.equal(holdsNow(CODE, { lane: "web" }), true, "a broken clears file holds again");
+	assert.equal(await go(CODE, "--lane", "web"), 1);
+	assert.match(err.join(""), /clears of train .* cannot be read/);
+	writeFileSync(clearsFile, kept);
+	// recent: opened 5 minutes ago
+	open("2026-11-06-b", "web", recent);
+	assert.equal(await go("2026-11-06-b", "--lane", "web"), 1);
+	assert.match(err.join(""), /less than 10 minutes ago/);
+	// recent: opened long ago, but its folder was written 5 minutes ago
+	open("2026-11-06-c", "web");
+	const step = join(codeDir(w, "2026-11-06-c"), "step-2.json");
+	writeFileSync(step, "{}"), utimesSync(step, recent, recent);
+	err.splice(0);
+	assert.equal(await go("2026-11-06-c", "--lane", "web"), 1);
+	assert.match(err.join(""), /less than 10 minutes ago/);
+	// its open names no app: what it holds cannot be known
+	open("2026-11-06-e", undefined);
+	assert.equal(await go("2026-11-06-e", "--lane", "web"), 1);
+	assert.match(err.join(""), /has written no board and its open names no app/);
+	// the train writes its board after all: its steps say what it holds, and the clears of its unwritten days count no more
+	writeBoard(w.stateDir, board(CODE, { updated: "2026-11-07T07:59:00.000Z" }));
+	assert.equal(holdsNow(CODE, { lane: "web" }), true);
 });
 
 // ---- review fixes (todo #125 task 2, review G-F001 to G-F013)

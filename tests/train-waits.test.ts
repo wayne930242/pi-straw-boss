@@ -56,6 +56,9 @@ test("a train whose board is not written yet holds only its own app's lane and t
 	const merge = step("in_progress", { holds: lane("web") });
 	assert.deepEqual(stepWaits(train(C, [merge]), merge, { trains: [unwritten] }), [], "a later train of another app runs");
 	assert.deepEqual(holding(train(A, [], { state: "unreadable" })).all, true, "a board that cannot be read, with no open to say its app, holds everything");
+	const at = "2026-11-07T08:00:00Z";
+	assert.deepEqual(holding({ ...unwritten, clears: [{ lane: "api", reason: "r", by: "b", at }, { target: "t2", reason: "r", by: "b", at }] }), { lanes: [], targets: ["t1"], all: false }, "train clear releases what an unwritten train holds");
+	assert.equal(holding(train(A, [], { state: "unreadable", clears: [{ lane: "api", reason: "r", by: "b", at }] })).all, true, "a clear does not release a board that cannot be read");
 });
 
 test("holders: the earlier trains of the project that hold a lane or target, in code order, saying why when stale or unreadable", () => {

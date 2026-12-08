@@ -18,11 +18,15 @@ export interface Holder { code: string; why?: "stale" | "unreadable" }
 /**
  * What a train holds: a lane or target from the start of the first step that declares it until every step that declares it has completed, in any round, so a re-assembly's new steps keep the hold across the gap.
  * An ended train holds nothing; a stale one holds what it held until `train clear`; a board that cannot be read holds everything of its project, since what it held cannot be known. A train that has not written its board
- * yet and whose open recorded its app holds what it might hold, that app's lane and targets, and no other app's. A clear is honored only while the train is stale: one that resumed (live) holds again, so a step it runs
- * later never shares the lane with another train.
+ * yet and whose open recorded its app holds what it might hold, that app's lane and targets, and no other app's, less what `train clear` released while it stayed unwritten. A clear of a written board is honored only
+ * while the train is stale: one that resumed (live) holds again, so a step it runs later never shares the lane with another train; one that writes its board at last holds by its steps.
  */
 export function holding(train: TrainFacts): Holding {
-	if (train.state === "unreadable") return train.unwritten ? { lanes: [train.unwritten.app], targets: [...new Set(train.unwritten.targets)].sort(), all: false } : { lanes: [], targets: [], all: true };
+	if (train.state === "unreadable") {
+		if (!train.unwritten) return { lanes: [], targets: [], all: true };
+		const cleared = (key: "lane" | "target", name: string) => (train.clears ?? []).some((c) => c[key] === name);
+		return { lanes: [train.unwritten.app].filter((n) => !cleared("lane", n)), targets: [...new Set(train.unwritten.targets)].filter((n) => !cleared("target", n)).sort(), all: false };
+	}
 	if (train.state === "ended") return { lanes: [], targets: [], all: false };
 	const clears = train.state === "stale" ? train.clears ?? [] : [];
 	const held = (key: "lane" | "target") => {

@@ -261,6 +261,9 @@ const safe = (project: string, code?: string) => {
 export const trainboardDir = (stateDir: string) => join(stateDir, "trainboard");
 export const boardPath = (stateDir: string, project: string, code: string) => (safe(project, code), join(trainboardDir(stateDir), project, code, "board.json"));
 export const endPath = (stateDir: string, project: string, code: string) => join(dirname(boardPath(stateDir, project, code)), "end.json");
+/** The clears `train clear` wrote for a train that has not written its board (`unwritten`), beside where its board goes: no board is written on its behalf, and once it writes one, its board's steps and clears count and this file does not. */
+export const UNWRITTEN_CLEARS = "clears.json";
+export const unwrittenClearsPath = (stateDir: string, project: string, code: string) => join(dirname(boardPath(stateDir, project, code)), UNWRITTEN_CLEARS);
 export const yardPath = (stateDir: string, project: string) => (safe(project), join(trainboardDir(stateDir), project, "yard.json"));
 /** Where the car files and their notice records go (§5.5). */
 export const carsDir = (stateDir: string, project: string) => (safe(project), join(trainboardDir(stateDir), project, "cars"));
@@ -299,6 +302,37 @@ export function writeEnd(stateDir: string, project: string, code: string, end: B
 	refuse(validateEnd(end));
 	const file = endPath(stateDir, project, code), folder = dirname(file);
 	writePrivate(file, `${JSON.stringify(end)}\n`, [trainboardDir(stateDir), dirname(folder), folder]);
+	return file;
+}
+
+/** What a `clears.json` is refused for: `{ v: 1, clears }`, each clear as a board's. */
+function unwrittenClearsRefusals(value: unknown): string[] {
+	if (!isObject(value)) return ["sb: clears must be an object"];
+	const out = unknown(value, ["v", "clears"], "clears");
+	if (value.v !== 1) out.push("sb: clears.v must be 1");
+	if (!Array.isArray(value.clears) || value.clears.length > MAX_CLEARS) out.push(`sb: clears.clears must be a list of at most ${MAX_CLEARS}`);
+	else value.clears.forEach((c, i) => out.push(...clearRefusals(c, `clears.clears[${i}]`)));
+	return out;
+}
+
+/** The clears of an unwritten train, beside its board file: none when there is no `clears.json`, and none when it does not read, which keeps what the train holds (the safe side); `problem` says why it was not taken. */
+export function readUnwrittenClears(boardFile: string): { clears: Clear[]; problem?: string } {
+	const file = join(dirname(boardFile), UNWRITTEN_CLEARS);
+	try {
+		if (!lstatSync(file, { throwIfNoEntry: false })) return { clears: [] };
+	} catch { /* the read says why */ }
+	const read = readJsonFile(file, MAX_BOARD_BYTES);
+	if (!read.ok) return { clears: [], problem: `${UNWRITTEN_CLEARS}: ${read.reason}` };
+	const refusals = unwrittenClearsRefusals(read.value);
+	return refusals.length ? { clears: [], problem: `${UNWRITTEN_CLEARS}: ${reasonOf(refusals)}` } : { clears: (read.value as { clears: Clear[] }).clears };
+}
+
+/** Writes the clears of an unwritten train, atomically and privately; refuses what its readers would refuse. Returns the path. */
+export function writeUnwrittenClears(stateDir: string, project: string, code: string, clears: Clear[]): string {
+	const value = { v: 1, clears };
+	refuse(unwrittenClearsRefusals(value));
+	const file = unwrittenClearsPath(stateDir, project, code), folder = dirname(file);
+	writePrivate(file, `${JSON.stringify(value)}\n`, [trainboardDir(stateDir), dirname(folder), folder]);
 	return file;
 }
 
@@ -435,7 +469,7 @@ export const readYard = (file: string): FileRead<{ yard: Yard }> => safely(() =>
  * A board read with its `end.json` (`end`), when one reads; `endProblem` when one is there and does not. A read that failed with `unwritten` found the train's folder without a `board.json`: the train opened and has not
  * written its board yet, as opposed to a board that is there and does not read.
  */
-export type BoardRead = { project: string; code: string; file: string } & (Extract<FileRead<{ board: Board; end?: BoardEnd; endProblem?: string }>, { ok: true }> | { ok: false; reason: string; unwritten?: true });
+export type BoardRead = { project: string; code: string; file: string } & (Extract<FileRead<{ board: Board; end?: BoardEnd; endProblem?: string }>, { ok: true }> | { ok: false; reason: string; unwritten?: true; clears?: Clear[] });
 
 /** The folders in a folder; one that is not there has none, and one that cannot be listed for another reason is told in `failed`. */
 const dirs = (path: string, failed: string[]) => {
@@ -462,7 +496,7 @@ export function readTrainboards(stateDir: string, opts: { project?: string; max?
 	const trains = kept.sort((a, b) => (a.project < b.project ? -1 : a.project > b.project ? 1 : compareCodes(a.code, b.code))).map(({ project, code }): BoardRead => {
 		const file = join(root, project, code, "board.json");
 		const read = readBoard(file), ended = read.ok ? readEnd(file) : {};
-		return { project, code, file, ...(read.ok ? { ...read, ...ended.end ? { end: ended.end } : {}, ...ended.problem ? { endProblem: ended.problem } : {} } : read.reason === "cannot read: ENOENT" ? { ok: false, reason: "no board.json", unwritten: true } : { ok: false, reason: read.reason }) } as BoardRead;
+		return { project, code, file, ...(read.ok ? { ...read, ...ended.end ? { end: ended.end } : {}, ...ended.problem ? { endProblem: ended.problem } : {} } : read.reason === "cannot read: ENOENT" ? { ok: false, reason: "no board.json", unwritten: true, ...((c) => (c.length ? { clears: c } : {}))(readUnwrittenClears(file).clears) } : { ok: false, reason: read.reason }) } as BoardRead;
 	});
 	return { trains, truncated: found.length > max, unlisted };
 }
@@ -489,12 +523,12 @@ export function expired(board: Board, life: Life): boolean {
 
 /**
  * A read board as the facts waits.ts reads; one that did not read holds everything of its project. One whose folder has no `board.json` yet holds its app's lane and targets when `opened` (departure.ts `departedApp`) knows the
- * app its open recorded; without that it holds everything too.
+ * app its open recorded, less what `train clear` released of it (`clears.json`); without that it holds everything too.
  */
 export function factsOf(read: BoardRead, life: { now: number; alive: (writer: Writer) => boolean; opened?: (project: string, code: string) => Unwritten | undefined }): TrainFacts {
 	if (!read.ok) {
 		const unwritten = read.unwritten ? life.opened?.(read.project, read.code) : undefined;
-		return { project: read.project, code: read.code, state: "unreadable", steps: [], ...(unwritten ? { unwritten } : {}) };
+		return { project: read.project, code: read.code, state: "unreadable", steps: [], ...(unwritten ? { unwritten, ...(read.clears ? { clears: read.clears } : {}) } : {}) };
 	}
 	const { board } = read, state: TrainState = boardState(board, { now: life.now, alive: life.alive(board.writer), ...(read.end ? { end: read.end } : {}) });
 	const steps: FactStep[] = board.steps.map((s) => ({ id: s.id, kind: s.kind, status: s.status, round: s.round, ...(s.holds ? { holds: s.holds } : {}), ...(s.load ? { load: s.load } : {}), ...(s.lock ? { lock: s.lock } : {}) }));
