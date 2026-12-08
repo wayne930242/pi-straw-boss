@@ -3,6 +3,7 @@ import { availableParallelism, loadavg } from "node:os";
 import { dirname, join } from "node:path";
 import { integrationOff } from "../trainswitch.ts";
 import { type BoardRead, type BoardStep, type CarRow, factsOf, readJsonFile, type ReadBudget, readTrainboards, readYard, trainboardDir, type Writer, yardPath } from "../train/board.ts";
+import { departedApp } from "../train/departure.ts";
 import { carFacts, type CarFact, type Life } from "../train/carfacts.ts";
 import { carFileName, type CarState, type CarView, noticeStatus } from "../train/cars.ts";
 import { isName, isObject, isoTime, MAX_TICKET_CHARS, SHA_RE } from "../train/spec.ts";
@@ -195,9 +196,9 @@ export function readYards(deps: YardDeps, join_: YardJoin): Yards | undefined {
 	const names = listed.names.slice(0, MAX_PROJECTS), { trains: reads, truncated, unlisted } = readTrainboards(stateDir);
 	problems.push(...unlisted);
 	// A board's writer is asked once, however many ways its liveness is used.
-	const lives = new Map<BoardRead, boolean>();
+	const lives = new Map<BoardRead, boolean>(), opened = departedApp(stateDir);
 	const live = (read: BoardRead & { ok: true }) => (lives.has(read) ? lives.get(read)! : (lives.set(read, isAlive(read.board.writer)), lives.get(read)!));
-	const facts: TrainFacts[] = reads.map((read) => factsOf(read, { now, alive: () => (read.ok ? live(read) : false) }));
+	const facts: TrainFacts[] = reads.map((read) => factsOf(read, { now, alive: () => (read.ok ? live(read) : false), opened }));
 	const load = deps.load ? { now: deps.load.now, cores: deps.load.cores } : undefined;
 	const budget: ReadBudget = { left: deps.budget ?? READ_BUDGET_BYTES };
 	const projects: ProjectYard[] = [];

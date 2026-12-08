@@ -2,7 +2,7 @@ import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openS
 import { basename, dirname, join } from "node:path";
 import { rowRefusal, type Risk, type Departs } from './risk.ts';
 import { FOLDER_CODE_RE, compareCodes, MAX_CAR_TICKETS, MAX_TICKET_CHARS, isCode, isObject, isoTime, jsonBytes, KINDS, MAX_SB_BYTES, type Holds, type Kind, type LoadSpec, isName, SHA_RE, kb } from "./spec.ts";
-import type { Clear, FactStep, StepStatus, TrainFacts, TrainState, Wait } from "./waits.ts";
+import type { Clear, FactStep, StepStatus, TrainFacts, TrainState, Unwritten, Wait } from "./waits.ts";
 
 // The trainboard (docs/specs/2026-11-07-train-workers.md §10, §11.1): Straw Boss's derived state, one file per writer. A train's extension writes `<state>/trainboard/<project>/<code>/board.json` from its todo list, the integrator's
 // `<state>/trainboard/<project>/yard.json` from its `train` todos, both atomically and privately. The server reads them back with the writer's own validator and bounds (at most 64 trains, 64 KB a file); a file that fails is
@@ -431,8 +431,11 @@ export const readYard = (file: string): FileRead<{ yard: Yard }> => safely(() =>
 	return { ok: true, yard };
 });
 
-/** A board read with its `end.json` (`end`), when one reads; `endProblem` when one is there and does not. */
-export type BoardRead = { project: string; code: string; file: string } & FileRead<{ board: Board; end?: BoardEnd; endProblem?: string }>;
+/**
+ * A board read with its `end.json` (`end`), when one reads; `endProblem` when one is there and does not. A read that failed with `unwritten` found the train's folder without a `board.json`: the train opened and has not
+ * written its board yet, as opposed to a board that is there and does not read.
+ */
+export type BoardRead = { project: string; code: string; file: string } & (Extract<FileRead<{ board: Board; end?: BoardEnd; endProblem?: string }>, { ok: true }> | { ok: false; reason: string; unwritten?: true });
 
 /** The folders in a folder; one that is not there has none, and one that cannot be listed for another reason is told in `failed`. */
 const dirs = (path: string, failed: string[]) => {
@@ -459,7 +462,7 @@ export function readTrainboards(stateDir: string, opts: { project?: string; max?
 	const trains = kept.sort((a, b) => (a.project < b.project ? -1 : a.project > b.project ? 1 : compareCodes(a.code, b.code))).map(({ project, code }): BoardRead => {
 		const file = join(root, project, code, "board.json");
 		const read = readBoard(file), ended = read.ok ? readEnd(file) : {};
-		return { project, code, file, ...(read.ok ? { ...read, ...ended.end ? { end: ended.end } : {}, ...ended.problem ? { endProblem: ended.problem } : {} } : { ok: false, reason: read.reason.replace(/^cannot read: ENOENT$/, "no board.json") }) } as BoardRead;
+		return { project, code, file, ...(read.ok ? { ...read, ...ended.end ? { end: ended.end } : {}, ...ended.problem ? { endProblem: ended.problem } : {} } : read.reason === "cannot read: ENOENT" ? { ok: false, reason: "no board.json", unwritten: true } : { ok: false, reason: read.reason }) } as BoardRead;
 	});
 	return { trains, truncated: found.length > max, unlisted };
 }
@@ -484,9 +487,15 @@ export function expired(board: Board, life: Life): boolean {
 	return !life.alive && boardState(board, life) === "ended" && life.now >= Date.parse(endOf(board, life.end)?.at ?? board.updated) + KEEP_MS;
 }
 
-/** A read board as the facts waits.ts reads; one that did not read holds everything of its project. */
-export function factsOf(read: BoardRead, life: { now: number; alive: (writer: Writer) => boolean }): TrainFacts {
-	if (!read.ok) return { project: read.project, code: read.code, state: "unreadable", steps: [] };
+/**
+ * A read board as the facts waits.ts reads; one that did not read holds everything of its project. One whose folder has no `board.json` yet holds its app's lane and targets when `opened` (departure.ts `departedApp`) knows the
+ * app its open recorded; without that it holds everything too.
+ */
+export function factsOf(read: BoardRead, life: { now: number; alive: (writer: Writer) => boolean; opened?: (project: string, code: string) => Unwritten | undefined }): TrainFacts {
+	if (!read.ok) {
+		const unwritten = read.unwritten ? life.opened?.(read.project, read.code) : undefined;
+		return { project: read.project, code: read.code, state: "unreadable", steps: [], ...(unwritten ? { unwritten } : {}) };
+	}
 	const { board } = read, state: TrainState = boardState(board, { now: life.now, alive: life.alive(board.writer), ...(read.end ? { end: read.end } : {}) });
 	const steps: FactStep[] = board.steps.map((s) => ({ id: s.id, kind: s.kind, status: s.status, round: s.round, ...(s.holds ? { holds: s.holds } : {}), ...(s.load ? { load: s.load } : {}), ...(s.lock ? { lock: s.lock } : {}) }));
 	return { project: board.project, code: board.code, state, steps, ...(board.clears ? { clears: board.clears } : {}) };

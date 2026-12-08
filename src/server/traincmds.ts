@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
 import { checkAcceptRef, checkCar, checkEvidence, missingSlipFields, parseAppAccept, parseSlip } from "../train/accept.ts";
 import { ancestorIn, readInput } from "../train/acceptfile.ts";
+import { departedApp } from "../train/departure.ts";
 import { evidencePath } from "../train/evidencepath.ts";
 import { type Fetched, slipNeeds, type VersionSource } from "../train/needscheck.ts";
 import { appsPlaces, carRepos, enclosingAppsDir, openRefusal, projectAppsDir, readAppIntegration } from "../train/appsconfig.ts";
@@ -208,7 +209,7 @@ export interface Status { load?: { now: number; cores: number }; locks: { name: 
 export function trainStatus(io: Pick<TrainIo, "stateDir" | "now" | "alive" | "load">, project?: string): Status {
 	const now = (io.now ?? Date.now)(), alive = io.alive ?? ((w: Writer) => writerAlive(w));
 	const { trains: reads, truncated, unlisted } = readTrainboards(io.stateDir, project !== undefined ? { project } : {});
-	const facts = reads.map((r) => factsOf(r, { now, alive }));
+	const opened = departedApp(io.stateDir), facts = reads.map((r) => factsOf(r, { now, alive, opened }));
 	const load = (io.load ?? (() => ({ now: loadavg()[0]!, cores: availableParallelism() })))();
 	const locks = heldLocks(lockDirOf(io.stateDir)).map(({ name, holder }) => ({ name, train: holder.train, step: holder.step, pid: holder.pid, since: holder.since }));
 	const held = Object.fromEntries(locks.map((l) => [l.name, { train: l.train, step: l.step }]));

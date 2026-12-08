@@ -8,17 +8,21 @@ export type TrainState = "live" | "stale" | "ended" | "unreadable";
 export interface FactStep { id: number; kind: string; status: StepStatus; round: number; holds?: Holds; load?: LoadSpec; lock?: string }
 /** A release written by `train clear`: a train whose session is gone no longer holds this lane or target. */
 export interface Clear { lane?: string; target?: string; reason: string; by: string; at: string }
-export interface TrainFacts { project: string; code: string; state: TrainState; steps: FactStep[]; clears?: Clear[] }
+/** A train whose folder has no `board.json` yet (it opened and has not written its board): the app its open recorded (train/departure.ts) and the targets that app deploys to in those settings. */
+export interface Unwritten { app: string; targets: string[] }
+/** `unwritten` comes only with state `unreadable`: the board is not there to read, and what the train might hold is its app's. */
+export interface TrainFacts { project: string; code: string; state: TrainState; steps: FactStep[]; clears?: Clear[]; unwritten?: Unwritten }
 export interface Holding { lanes: string[]; targets: string[]; all: boolean }
 export interface Holder { code: string; why?: "stale" | "unreadable" }
 
 /**
  * What a train holds: a lane or target from the start of the first step that declares it until every step that declares it has completed, in any round, so a re-assembly's new steps keep the hold across the gap.
- * An ended train holds nothing; a stale one holds what it held until `train clear`; a board that cannot be read holds everything of its project, since what it held cannot be known. A clear is honored only while the
- * train is stale: one that resumed (live) holds again, so a step it runs later never shares the lane with another train.
+ * An ended train holds nothing; a stale one holds what it held until `train clear`; a board that cannot be read holds everything of its project, since what it held cannot be known. A train that has not written its board
+ * yet and whose open recorded its app holds what it might hold, that app's lane and targets, and no other app's. A clear is honored only while the train is stale: one that resumed (live) holds again, so a step it runs
+ * later never shares the lane with another train.
  */
 export function holding(train: TrainFacts): Holding {
-	if (train.state === "unreadable") return { lanes: [], targets: [], all: true };
+	if (train.state === "unreadable") return train.unwritten ? { lanes: [train.unwritten.app], targets: [...new Set(train.unwritten.targets)].sort(), all: false } : { lanes: [], targets: [], all: true };
 	if (train.state === "ended") return { lanes: [], targets: [], all: false };
 	const clears = train.state === "stale" ? train.clears ?? [] : [];
 	const held = (key: "lane" | "target") => {
@@ -42,7 +46,7 @@ export function holders(trains: readonly TrainFacts[], query: HoldQuery): Holder
 		const held = holding(train);
 		if (held.all) out.push({ code: train.code, why: "unreadable" });
 		else if ((query.lane !== undefined && held.lanes.includes(query.lane)) || (query.target !== undefined && held.targets.includes(query.target)))
-			out.push(train.state === "stale" ? { code: train.code, why: "stale" } : { code: train.code });
+			out.push(train.state === "stale" || train.state === "unreadable" ? { code: train.code, why: train.state } : { code: train.code });
 	}
 	return out;
 }

@@ -45,6 +45,19 @@ test("an ended train holds nothing; a stale one holds what it held; an unreadabl
 	assert.deepEqual(holding(train(A, [], { state: "unreadable", clears: [{ lane: "web", reason: "r", by: "b", at: "2026-11-07T08:00:00Z" }] })).all, true, "a clear does not release what cannot be read");
 });
 
+test("a train whose board is not written yet holds only its own app's lane and that app's targets; a board that is there and cannot be read still holds everything", () => {
+	const unwritten = train(A, [], { state: "unreadable", unwritten: { app: "api", targets: ["t2", "t1"] } });
+	assert.deepEqual(holding(unwritten), { lanes: ["api"], targets: ["t1", "t2"], all: false });
+	const other = train(B, [step("in_progress", { holds: lane("web") })]);
+	assert.deepEqual(holders([unwritten, other], { project: "acme", lane: "web", before: C }), [{ code: B }], "another app's lane is not held by it");
+	assert.deepEqual(holders([unwritten, other], { project: "acme", lane: "api", before: C }), [{ code: A, why: "unreadable" }], "its own app's lane is, and the wait says its board cannot be read");
+	assert.deepEqual(holders([unwritten], { project: "acme", target: "t1" }), [{ code: A, why: "unreadable" }]);
+	assert.deepEqual(holders([unwritten], { project: "acme", target: "t9" }), [], "a target its app does not deploy to is not held");
+	const merge = step("in_progress", { holds: lane("web") });
+	assert.deepEqual(stepWaits(train(C, [merge]), merge, { trains: [unwritten] }), [], "a later train of another app runs");
+	assert.deepEqual(holding(train(A, [], { state: "unreadable" })).all, true, "a board that cannot be read, with no open to say its app, holds everything");
+});
+
 test("holders: the earlier trains of the project that hold a lane or target, in code order, saying why when stale or unreadable", () => {
 	const web = (status: FactStep["status"]) => step(status, { holds: lane("web") });
 	const trains = [

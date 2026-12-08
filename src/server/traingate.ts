@@ -7,6 +7,7 @@ import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { sendSignal } from "../procs/kill.ts";
 import { startOf as realStartOf } from "../startof.ts";
 import { factsOf, readJsonFile, type ReadBudget, readTrainboards, type Writer } from "../train/board.ts";
+import { departedApp } from "../train/departure.ts";
 import { type Json, isObject, validateStep } from "../train/spec.ts";
 import { loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait, waitMessage } from "../train/waits.ts";
 import { holderAlive, holderOf, lockDirOf, takeLock, type Taken } from "./trainlock.ts";
@@ -393,12 +394,12 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 		// ---- waits
 		for (;;) {
 			const l = readLoad();
-			const boards = readTrainboards(stateDir, { project, max: d.maxBoards ?? GATE_MAX_BOARDS });
+			const boards = readTrainboards(stateDir, { project, max: d.maxBoards ?? GATE_MAX_BOARDS }), opened = departedApp(stateDir);
 			// A read that was cut cannot say who holds what: everything is held, which for a gate is a refusal (it would otherwise run beside a train it did not see).
 			if (boards.truncated) return refuse(`more than ${d.maxBoards ?? GATE_MAX_BOARDS} trainboards of project ${project}, so what is held cannot be known; remove the folders of ended trains under ${join(stateDir, "trainboard", project)}`, sb, id);
 			// The same for a folder that could not be listed: what is in it is unknown.
 			if (boards.unlisted.length) return refuse(`what trains of project ${project} hold cannot be known: ${boards.unlisted.join("; ")}`, sb, id);
-			const trains = boards.trains.map((b) => factsOf(b, { now: clock.now(), alive: d.alive }));
+			const trains = boards.trains.map((b) => factsOf(b, { now: clock.now(), alive: d.alive, opened }));
 			const step: FactStep = { id, kind: String(sb.kind), status: "in_progress", round: Number(sb.round), ...(holds ? { holds } : {}), ...(load ? { load } : {}), ...(lockName ? { lock: lockName } : {}) };
 			const own: TrainFacts = trains.find((t) => t.code === code) ?? { project, code, state: "live", steps: [step] };
 			const locks = lockName ? (() => { const h = holderOf(dir, lockName, { startOf: d.startOf }); return h ? { [lockName]: { train: h.train, step: h.step } } : {}; })() : {};
