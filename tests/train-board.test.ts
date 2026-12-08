@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { boardPath, boardState, type Board, capBoard, carsDir, expired, factsOf, MAX_BOARD_BYTES, MAX_TRAINS, readBoard, readTrainboards, readYard, validateBoard, validateTrainTodo, validateYard, writeBoard, writeYard, yardPath, type Yard } from "../src/train/board.ts";
 import { buildBoard } from "../src/trainboard.ts";
+import { departedApp, departureFile } from "../src/train/departure.ts";
+import { holding } from "../src/train/waits.ts";
 import { CODE, SHA_A } from "./train-fixtures.ts";
 
 // §10 and §11.1: the trainboard Straw Boss derives from a train's todos, how it is written (atomic, private) and read (bounded, strict, never guessed).
@@ -289,6 +291,38 @@ test("facts: a read board becomes the facts waits reads, and an unreadable one h
 	assert.equal(good!.state, "stale");
 	assert.deepEqual(good!.steps, [{ id: 1, kind: "merge", status: "in_progress", round: 1, holds: { lane: "web" } }]);
 	assert.ok(existsSync(root));
+});
+
+test("facts: a train folder with no board.json yet holds the lane and targets of the app its open recorded; one with a board that does not read, or with no app recorded, holds everything", () => {
+	const root = state(), now = T0 + 20 * MIN;
+	const folder = (code: string, board?: string) => {
+		const dir = join(root, "trainboard", "acme", code);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "step-1.json"), "{}");
+		if (board !== undefined) writeFileSync(join(dir, "board.json"), board);
+	};
+	const opened = (code: string, snapshot: Record<string, unknown>) => {
+		const file = departureFile(root, "acme", code);
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, JSON.stringify({ v: 1, project: "acme", code, file: "/repo/.straw-boss/apps.json", revision: 1, ...snapshot }));
+	};
+	const web = { web: { base: "develop", targets: { staging: { mode: "auto" }, prod: { mode: "manual" } } }, api: { targets: { other: { mode: "auto" } } } };
+	folder("2026-11-06-n"), opened("2026-11-06-n", { app: "web", apps: web });
+	folder("2026-11-06-b", "{nope"), opened("2026-11-06-b", { app: "web", apps: web });
+	folder("2026-11-06-p"), opened("2026-11-06-p", { apps: web });
+	folder("2026-11-06-q");
+	folder("2026-11-06-j"), writeFileSync(departureFile(root, "acme", "2026-11-06-j"), "{");
+	const reads = readTrainboards(root).trains, byCode = (code: string) => reads.find((r) => r.code === code)!;
+	assert.equal((byCode("2026-11-06-n") as { unwritten?: true }).unwritten, true, "a folder without board.json says so");
+	assert.equal((byCode("2026-11-06-b") as { unwritten?: true }).unwritten, undefined, "a board.json that does not read is not unwritten");
+	const facts = Object.fromEntries(reads.map((r) => [r.code, factsOf(r, { now, alive: () => false, opened: departedApp(root) })]));
+	assert.deepEqual(facts["2026-11-06-n"], { project: "acme", code: "2026-11-06-n", state: "unreadable", unwritten: { app: "web", targets: ["prod", "staging"] }, steps: [] });
+	assert.deepEqual(holding(facts["2026-11-06-n"]!), { lanes: ["web"], targets: ["prod", "staging"], all: false });
+	for (const code of ["2026-11-06-b", "2026-11-06-p", "2026-11-06-q", "2026-11-06-j"]) {
+		assert.deepEqual(facts[code], { project: "acme", code, state: "unreadable", steps: [] }, code);
+		assert.equal(holding(facts[code]!).all, true, code);
+	}
+	assert.deepEqual(factsOf(byCode("2026-11-06-n"), { now, alive: () => false }), { project: "acme", code: "2026-11-06-n", state: "unreadable", steps: [] }, "without the lookup it holds everything, as before");
 });
 
 const deep = (levels: number) => `${"[".repeat(levels)}${"]".repeat(levels)}`;

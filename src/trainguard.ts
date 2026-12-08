@@ -13,7 +13,7 @@ import { type Fetched, slipNeeds, type VersionSource } from "./train/needscheck.
 import { checkContract, type Contract, type SkillCommand } from "./train/contract.ts";
 import { loadRefusals, receiptRisk } from './train/risk.ts';
 import { type AppIntegration, carRepos, readAppIntegration } from "./train/appsconfig.ts";
-import { departedIntegration } from "./train/departure.ts";
+import { departedApp, departedIntegration } from "./train/departure.ts";
 import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validDeparts, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
 import { type CarView, currentLife, coordinatorWord, forwardsFor, forwardsOf, noticeSatisfied, receivedTold, type TerminalState } from "./train/cars.ts";
 import { fieldsOf } from "./headerfields.ts";
@@ -292,7 +292,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		const read = readTrainboards(env.stateDir, { project, max: 4096 });
 		if (read.truncated) return { error: `more than 4096 trainboards of project ${project}, so what is held cannot be known` };
 		if (read.unlisted.length) return { error: `what trains of project ${project} hold cannot be known: ${read.unlisted.join("; ")}` };
-		return { trains: read.trains.map((b: BoardRead) => factsOf(b, { now: env.now(), alive })) };
+		return { trains: read.trains.map((b: BoardRead) => factsOf(b, { now: env.now(), alive, opened: departedApp(env.stateDir) })) };
 	}
 	const factStep = (id: number, sb: Json): FactStep => {
 		const spec = isObject(sb.spec) ? sb.spec : {};
