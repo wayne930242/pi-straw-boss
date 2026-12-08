@@ -894,7 +894,7 @@ The sb server keeps the list of the panes it started, each with its folder, in i
 
 #### What it cancels
 
-When it turns on, a session that sees the server's `auto-check` cancels the waits it has open: an owner that takes a cancel gets one, the rest go with the turn (aborted, then a message starts the next turn), and the result becomes sb's text. A server backstop cancels, once per dialog, a wait older than 30 s that an older session left, and lists those with no cancel as still waiting; it reads the net only once a dialog the bridges relay has been open for 30 s, and then shares a reading under 2 s old with the dialog forwarder and the pages. Each session is told once when it turns on and once when it ends.
+When it turns on, a session that sees the server's `auto-check` cancels the waits it has open: an owner that takes a cancel gets one, the rest go with the turn (aborted, then a message starts the next turn), and the result becomes sb's text. A server backstop cancels, once per dialog, a wait older than 30 s that an older session left, and lists those with no cancel as still waiting; it reads the net only once a dialog the bridges relay has been open for 30 s, and then shares a reading under 2 s old with the dialog forwarder and the pages. Each session is told once when it turns on and once when it ends, but a subagent only of the end: it learns of auto mode from the calls it refused or cancelled. With no turn running, the notice waits for the next turn and starts none, so it never takes the place of the prompt a session was launched with.
 
 #### Towers
 

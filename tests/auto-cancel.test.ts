@@ -153,6 +153,60 @@ test("a wait with nothing to abort and no turn running is told with a message th
 	assert.match(sentTexts(a).find((m) => m.triggerTurn)!.content, /this secret_drop was cancelled by sb/);
 });
 
+// A session that starts while auto mode is on (2026-12-08: subagents that lost their task). @pify/memory's session_start draws its consent confirm ("Load this project's memory?") outside any tool call, which nobody
+// relays, and pi holds the launch prompt until every session_start handler returned. A message that started a turn then took that prompt's place: pi's prompt() refuses one while a run is active.
+const startingWithConfirm = async (auto: ReturnType<typeof server>, id: string, env?: Record<string, string>) => {
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	const a = world.agent({ id, pane: "wA:p1", tab: "wA:t1", ui: true, env, deps: { adoptMs: 15, ask: async (request) => (asked.push(request), request.cmd === "auto-check" ? (await held, { ok: true, own: auto.check(request.rev, request.hash) }) : { ok: false, error: "no server" }) } });
+	await a.start();
+	void (a.ui.confirm as (t: string, m: string) => Promise<unknown>)("Load this project's memory?", "its own memory file");
+	await settle();
+	assert.equal(a.dialogs.length, 1, "the consent confirm is drawn, not relayed or escaped");
+	release();
+	return a;
+};
+
+test("a session that starts with auto mode on while a dialog nobody relays is open: the notice starts no turn, it rides with the launch prompt", async () => {
+	const auto = server();
+	auto.switchOn(pi);
+	const a = await startingWithConfirm(auto, "m3");
+	await until(() => sentTexts(a).length >= 1, "the notice");
+	await settle();
+	assert.equal(sentTexts(a).length, 1);
+	assert.equal(sentTexts(a)[0]!.content, onNotice(auto.state().since));
+	assert.equal(sentTexts(a)[0]!.triggerTurn, undefined, "no turn takes the launch prompt's place");
+	assert.equal(sentTexts(a)[0]!.deliverAs, "nextTurn");
+	assert.equal(a.aborted, 0);
+	assert.equal(a.dialogs[0]!.settled, false, "the confirm stays its owner's");
+});
+
+test("a subagent is never told auto mode is on, at its start or later; its refusals and the end of auto mode still reach it", async () => {
+	const auto = server();
+	auto.switchOn(pi);
+	const kid = await startingWithConfirm(auto, "kid-1", { PI_SUBAGENT_ID: "kid-1" });
+	await settle();
+	auto.switchOff(pi);
+	await until(() => sentTexts(kid).length >= 1, "the end of auto mode, said only once the on was confirmed");
+	await settle();
+	assert.equal(sentTexts(kid).length, 1, "the on at its start told it nothing");
+	assert.match(sentTexts(kid)[0]!.content, /^sb: auto mode ended at .+their answer comes to you as your dispatcher's word\.$/);
+	assert.ok(sentTexts(kid).every((m) => m.triggerTurn === undefined), "nothing starts a turn");
+	// on again, mid-run: still no notice, and a dialog inside a tool call is refused with the subagent's words
+	auto.switchOn(pi);
+	await until(() => asked.filter((r) => r.cmd === "auto-check").length >= 3, "the check of the new on");
+	await settle();
+	await settle();
+	assert.equal(sentTexts(kid).filter((m) => m.content.includes("auto mode is on since")).length, 0, "a child hears no on notice");
+	await kid.fire("tool_execution_start", { toolCallId: "b1", toolName: "bash", args: {} });
+	assert.equal(await (kid.ui.confirm as (t: string, m: string) => Promise<unknown>)("Run it?", "x"), false, "Escape, not drawn");
+	const result = (await kid.fireResult("tool_result", { toolName: "bash", toolCallId: "b1", input: {}, content: [{ type: "text", text: "ok" }], isError: false })) as { content: { text: string }[] };
+	assert.match(result.content.at(-1)!.text, /a dialog inside bash waits for the boss and is refused\. Do not ask again or wait\. Decide within your brief; else caller_ping your dispatcher/);
+	const out = (await kid.fireResult("tool_call", { toolName: "ask_user_question", toolCallId: "q", input: {} })) as { block?: boolean; reason?: string };
+	assert.equal(out.block, true);
+	assert.match(out.reason!, /caller_ping your dispatcher/);
+});
+
 test("a dialog under the boss's own command is left alone at the transition", async () => {
 	const auto = server();
 	const a = await member(auto);

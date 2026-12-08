@@ -110,7 +110,7 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 		const line = raw.split("\n")[0]!.replace(/\s+/g, " ").trim().slice(0, GIST_MAX);
 		return line && secretShaped(line) ? "(withheld)" : line;
 	};
-	/** A confirmed `on`: the open waits end (an owner that takes a cancel gets it; for the rest the turn is aborted), each with sb's text; a first `on` also tells the session once. */
+	/** A confirmed `on`: the open waits end (an owner that takes a cancel gets it; for the rest the turn is aborted), each with sb's text; a first `on` also tells the session once, unless it is a subagent or an ally run. */
 	function cancelOpen(st: AutoState, first: boolean) {
 		const unrelayed = tracker?.unrelayed() ?? 0, ended = d.bridge?.cancelWaits?.((dlg) => bossDialogs.has(dlg.id)) ?? { cancelled: [], stuck: [] };
 		// `call_tower`'s boss question (bossask.ts) is cancelled too, but says nothing here: it sends itself to the tower and its result says so.
@@ -119,14 +119,18 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 			if (e.toolCallId) (cancelledIds.set(e.toolCallId, e.tool), d.declined?.sbCancelled(e.toolCallId));
 			note({ tool: e.tool, kind: "cancelled", gist: gistOfDialog(e) });
 		}
-		const texts = [...new Set([...ended.cancelled, ...ended.stuck].filter(own).map((e) => cancelledText(st.since, e.tool, kind())))];
-		if (first && !d.silent?.()) texts.push(onNotice(st.since));
+		const cancels = [...new Set([...ended.cancelled, ...ended.stuck].filter(own).map((e) => cancelledText(st.since, e.tool, kind())))];
+		// A subagent learns of auto mode only from the calls it refused or cancelled (their results say so): its brief is its task, and the notice alone once took the place of that task (2026-12-08).
+		const texts = first && !d.silent?.() && kind() !== "subagent" ? [...cancels, onNotice(st.since)] : cancels;
 		// An owner that took the cancel closes the ui.custom it drew (rpiv, robot_hand 0.8.0), which the wrap counts as a dialog nobody relays: those do not need the turn aborted (AMC-F001).
 		const open = Math.max(0, unrelayed - ended.cancelled.length);
 		if (!ended.stuck.length && !open) return void (texts.length && tell(texts.join("\n")));
 		// A wait that cannot be ended (secret_drop and a robot_hand before 0.8.0 take no cancel, nor does a dialog nobody relays) goes with the turn: abort it, and once pi has settled, a message starts the next turn with sb's text (AM-F004).
 		if (d.bridge?.turn?.running()) (queued = texts.length ? texts : [cancelledText(st.since, "dialog", kind())], d.bridge.turn.abort());
-		else if (texts.length) send(texts.join("\n"), true);
+		// With no turn running, a message starts one only to carry what sb ended; the notice alone waits for the next turn (§4). A turn it started would take the place of a prompt pi is about to send: pi sends a
+		// session's launch prompt only after every session_start handler returned (@pify/memory's consent confirm, a dialog nobody relays, holds it), and its prompt() refuses one while a run is active.
+		else if (cancels.length) send(texts.join("\n"), true);
+		else if (texts.length) send(texts.join("\n"), false);
 	}
 	/** Asks the server whether the file's write is its own; acts once per confirmed rev. A server that does not answer is waited for (the next poll). */
 	async function poll() {
