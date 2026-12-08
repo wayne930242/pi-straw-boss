@@ -1122,6 +1122,7 @@ test("T5-F001: train clear releases what an unwritten train holds once its open 
 	await live([{ pane_id: "w2:p1", tab_id: "w2:t1", tokens: { sb_role: "train", sb_train: `${PROJECT}/${CODE}` } }], /session is live \(pane w2:p1\)/);
 	await live([{ pane_id: "w1:p3", tab_id: "w1:t1", tokens: { sb_role: "train" } }], /session is live \(pane w1:p3\)/);
 	await live([{ pane_id: "w3:p2", tab_id: "w3:t1", agent_session: { value: "sess-train-9" } }], /session is live \(pane w3:p2\)/);
+	await live([{ pane_id: "w3:p4", tab_id: "w3:t1", agent_session: { value: "/s/--p--/2026-12-08T17-00-00-000Z_sess-train-9.jsonl" } }], /session is live \(pane w3:p4\)/);
 	paneList = async () => { throw new Error("no herdr"); };
 	err.splice(0);
 	assert.equal(await go(CODE, "--lane", "web"), 1, "a pane list that cannot be read is no answer");

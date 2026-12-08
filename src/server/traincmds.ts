@@ -22,6 +22,7 @@ import type { Opened } from "../opener.ts";
 import { TRAIN, type TrainId, trainFromToken } from "../trainrole.ts";
 import { slotOf } from "./record.ts";
 import { trainOpenOf } from "./towerstore.ts";
+import { ownFile } from "../netdata.ts";
 
 // The `train` commands of cli.mjs (docs/specs/2026-11-07-train-workers.md §9.2): `gate` (traingate.ts), `check`, `status`, `clear`, `end`. Kept out of cli.ts, which carries a line budget (procscli.ts is the model). Exit codes: `gate` as the wrapper
 // says (0, 1, 3, 143); `check` 0 when nothing is refused and 2 when something is (a usage error is 2 too); `status` 0 (`--watch` runs until it is killed, and ends with 1 when its stdout closes or fails); `clear` and `end` 0 done, 1 refused (the train's state does not allow it), 2 usage.
@@ -423,11 +424,11 @@ async function clearUnwritten(io: Pick<TrainIo, "stateDir" | "env" | "now" | "st
 
 /**
  * The pane of an unwritten train whose session is live, as the server tells a live train (carlanding.ts `trainLive`): a pane that carries its `sb_train` (a pi keeps it over a /reload and clears it when it ends), the pane its
- * open names while it carries a train's role, or a pane whose agent session is the session its open names. Undefined when none is.
+ * open names while it carries a train's role, or a pane whose agent session is the session its open names (Herdr reports the session's file, `…_<id>.jsonl`; netdata.ts `ownFile`). Undefined when none is.
  */
 export function unwrittenLive(list: readonly Pane[], train: TrainId, open: Pick<Opened, "pane" | "main"> | undefined): string | undefined {
 	return list.find((p) => ((t) => t?.project === train.project && t.code === train.code)(trainFromToken(p.tokens?.sb_train))
-		|| (open !== undefined && ((p.pane_id === open.pane && p.tokens?.sb_role === TRAIN) || p.agent_session?.value === open.main)))?.pane_id;
+		|| (open !== undefined && ((p.pane_id === open.pane && p.tokens?.sb_role === TRAIN) || (p.agent_session?.value === open.main || ownFile(p.agent_session?.value, open.main)))))?.pane_id;
 }
 
 // ---- end
