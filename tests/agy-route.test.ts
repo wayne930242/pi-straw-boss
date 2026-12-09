@@ -46,7 +46,7 @@ async function world() {
 	const guard = async (to: string, action = "send") => {
 		for (const h of f.handlers.get("tool_call") ?? []) { const r = await h({ type: "tool_call", toolName: "intercom", input: { action, to } }, f.ctx); if (r !== undefined) return r; }
 	};
-	return { f, add, call, sends, guard, presence: (e: object) => presence?.(e), refuse: (text: string | undefined) => { refusal = text; } };
+	return { f, add, call, sends, guard, exit: (id: string) => { (runtime.runningSubagents.get(id) as { lifecycle: { process: { kind: string } } }).lifecycle.process.kind = "exited"; }, presence: (e: object) => presence?.(e), refuse: (text: string | undefined) => { refusal = text; } };
 }
 
 test("intercom guards only this session's live agy addresses and yields a shared name to pi", async () => {
@@ -56,6 +56,24 @@ test("intercom guards only this session's live agy addresses and yields a shared
 	assert.equal(await w.guard(run.name), undefined); assert.deepEqual(await w.guard(run.id), blocked);
 	assert.equal(await w.guard(w.add("foreign", { owner: "another" }).id), undefined);
 	assert.equal(await w.guard(w.add("reader", { agy: false }).id), undefined); assert.deepEqual(w.sends, []);
+});
+
+test("a disconnected roster yields names but not an owned live run id", async () => {
+	const w = await world(), run = w.add("gemini");
+	w.presence({ type: "connection", connected: false, supported: false });
+	assert.equal(await w.guard(run.name), undefined); assert.equal((await w.guard(run.id) as { block: boolean }).block, true);
+});
+
+test("an exited agy run no longer intercepts its id", async () => {
+	const w = await world(), run = w.add("gemini"); w.exit(run.id);
+	assert.equal(await w.guard(run.id), undefined);
+});
+
+test("intercom matches an agy name regardless of case unless pi holds that name", async () => {
+	const w = await world(), run = w.add("Gemini");
+	assert.deepEqual(await w.guard("GEMINI"), await w.guard(run.id));
+	w.presence({ type: "session_joined", session: { id: "main", name: "gemini" } });
+	assert.equal(await w.guard("GEMINI"), undefined);
 });
 
 test("a steer to an agy child goes through the run session and is confirmed", async () => {

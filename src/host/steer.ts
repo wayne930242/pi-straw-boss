@@ -51,7 +51,7 @@ export function registerSteer(pi: ExtensionAPI): void {
 		const { action, to } = event.input;
 		if ((action !== "send" && action !== "ask") || typeof to !== "string") return;
 		const { owned, live } = children(ctx), agy = owned.filter(r => isAgy(live(r)));
-		const hit = agy.find(r => r.id === to) ?? agy.find(r => r.name === to && nameFree(to));
+		const hit = agy.find(r => r.id === to) ?? agy.find(r => r.name.toLowerCase() === to.toLowerCase() && nameFree(to));
 		if (hit) return { block: true, reason: `${hit.name} is an agy child; intercom cannot reach it — use subagent_steer (it types into its pane through Herdr)` };
 	});
 	pi.registerTool({ name: "subagent_steer", label: "Steer a running child", description: "Give a running child that you launched or resumed a correction, by exact name or run id. A busy child takes it at the next step; an idle child starts a turn. Do not resend an unconfirmed steer blindly.",
