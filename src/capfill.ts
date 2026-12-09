@@ -7,6 +7,7 @@ import { type Snooze, snoozeOf, withSnooze } from "./snooze.ts";
 import type { Kit } from "./state.ts";
 import { snapshotScan } from "./todo.ts";
 import { ownsBoard } from "./trainrole.ts";
+import { ownTickets, ticketIndex, type TicketRow } from "./ticketindex.ts";
 
 // A main's capacity facts (docs/specs/2026-11-24-capacity.md): its own session writes `<state dir>/capacity/<session>.json` from its todo list (read as the board's auto-fill reads it) and from the pause seam, whenever
 // either changes. The seam is `straw-boss:pause` on pi's in-process event bus, which pi-agent-basic's quota resume emits in the session that stopped; nothing of basic is imported. A pause clears on `resumed` or when
@@ -24,7 +25,7 @@ export interface CapFill {
 
 export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): CapFill {
 	const dir = capDir(join(guiDir, "board")), snapshotOf = snapshotScan();
-	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], last: string | undefined, wrote: string | undefined, restored = false;
+	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], tickets: TicketRow[] = [], last: string | undefined, wrote: string | undefined, restored = false;
 	const branch = (): readonly unknown[] => { try { return ctx?.sessionManager?.getBranch() ?? []; } catch { return []; } }; // a replaced session's context throws
 	// The whole ledger is projected again only when its snapshot changed (snapshotScan hands back the same one until a todo write): a refresh runs at every tool call (Performance in the stale-snooze spec).
 	let seen: { snapshot: unknown; list: ReturnType<typeof capTasksOf>; keep?: string; key?: string; facts?: Omit<MainCap, "v" | "session" | "updated" | "pause" | "snoozes"> } | undefined, handed: typeof seen;
@@ -46,6 +47,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		pause ??= mine?.pause;
 		if (!snoozes.length) snoozes = mine?.snoozes ?? [];
 		line ??= mine?.line; // a /reload keeps the line's own age
+		if (!tickets.length) tickets = ownTickets(dir, id); // and each ticket's first sight (docs/specs/2026-12-09-owner-lookup.md, S2)
 
 	};
 	/** Writes the file when its facts changed; a failed write is tried again at the next change, unless `strict` (boss_snooze, review F004), which throws it. */
@@ -59,7 +61,8 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 			if (at.facts === undefined || at.keep !== keep) {
 				const open = new Set(list.filter((t) => t.status !== "completed").map((t) => t.id));
 				if (held.some((id) => !open.has(id))) snoozes = snoozes.filter((s) => s.todo === undefined || open.has(s.todo));
-				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))) }];
+				tickets = ticketIndex.build(todosOf(snapshot) ?? [], tickets, cfg.now()); // the owner lookup's index, built with the rest only when the list changed
+				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))), ...(tickets.length ? { tickets } : {}) }];
 				at.key = JSON.stringify(at.facts);
 			}
 			line = lineFor(id, snapshot);
@@ -80,7 +83,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		pause = said.state === "paused" ? said.pause : undefined;
 		refresh();
 	});
-	pi.on("session_start", (_e, c) => ((last = undefined), (restored = false), (line = undefined), (pause = undefined), (snoozes = []), again(c)));
+	pi.on("session_start", (_e, c) => ((last = undefined), (restored = false), (line = undefined), (pause = undefined), (snoozes = []), (tickets = []), again(c)));
 	pi.on("turn_start", (_e, c) => ((pause = undefined), (snoozes = snoozes.filter((s) => s.until > cfg.now())), again(c)));
 	pi.on("turn_end", (_e, c) => again(c));
 	pi.on("tool_execution_end", (_e, c) => again(c)); // the todo tool ends here

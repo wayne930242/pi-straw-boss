@@ -26,7 +26,7 @@ export function stopFor(state: StragglerState, ownPane: boolean): Stop {
 export interface CloseoutRun { id: string; name: string; agent?: string; item?: string; subject?: string; session: string; cwd?: string; worktree?: string; branch?: string; autoExit?: false; state: StragglerState; pane?: string; outcome?: string }
 export interface CloseoutMain { session: string; file: string; name: string; kind?: string; workspace: string; /** The workspace's label: a gone workspace's work goes to the next one of that label (live-3). */ workspaceLabel?: string; tab?: string; cwd?: string; openedBy?: string }
 export interface Taken { how: "reopen" | "adopt"; by: string; at: number }
-export interface CloseoutRecord { v: 1; at: number; step: "closing" | "closed"; main: CloseoutMain; role: unknown; lineage: string[]; runs: CloseoutRun[]; told?: number; /** Told to the head tower only (its workspace gone, no tower of its label yet): a tower of its label is still told (recheck-2). */ toldHead?: number; taken?: Taken; expired?: number }
+export interface CloseoutRecord { v: 1; at: number; step: "closing" | "closed"; main: CloseoutMain; role: unknown; lineage: string[]; runs: CloseoutRun[]; /** Its open todos that carry a ticket, at the close (the owner lookup). */ tickets?: { id: string; todo: number; status: string }[]; told?: number; /** Told to the head tower only (its workspace gone, no tower of its label yet): a tower of its label is still told (recheck-2). */ toldHead?: number; taken?: Taken; expired?: number }
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/:\d\d\.\d+Z$/, "Z");
 const one = (s: string) => plain(s).replace(/\n/g, " ");

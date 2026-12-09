@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wri
 import { dirname, join } from "node:path";
 import { BOARD, type BoardItem, clean, cleanPlan, cleanText, type Count, safeSession, STALE_MS } from "./board.ts";
 import type { Plan } from "./boardplan.ts";
+import type { TicketRow } from "./ticketindex.ts";
 import { isTier, type Tier } from "./priority.ts";
 import { todoDeadlines } from "./todoledger.ts";
 import type { Todo } from "./items.ts";
@@ -36,7 +37,7 @@ export interface CapTodo { id: number; subject: string; until?: number }
  */
 export interface Line { at: number; now: string; items: BoardItem[]; count?: Count; who?: string; plan?: Plan }
 /** What a main writes: its in-progress todos that have an owner (`doing`), its pending todos whose blockers are all done (`ready`), its open todos (the count, and each: `todos`), its pause, and its snoozes of the stale reminder. */
-export interface MainCap { v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[]; /** Its board line (B1). */ line?: Line }
+export interface MainCap { v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[]; /** Its board line (B1). */ line?: Line; /** Its todos with a ticket (ticketindex.ts): written, never read back by `readCaps`, so no board or device row carries it. */ tickets?: TicketRow[] }
 
 const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
 interface PriorityFacts { tier?: Tier; ticket?: string; labels?: string[] }
