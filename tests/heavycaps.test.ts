@@ -12,6 +12,8 @@ import { runHeavy } from "../src/server/heavycli.ts";
 // Runner caps by level (docs/specs/2026-12-09-load-allocation.md §1, slice C1): when a heavy command takes its slot, sb sets its runner's worker count for that command only, from the level of that
 // moment (green T, amber half, red 1), never above a value the session already has, and never over an assignment the command makes itself. The boss's own turns and towers get none. Generic names only.
 
+/** A bash call's prefix without its holder id (SB_HEAVY_ID, random; tests/slotuse.test.ts checks it). */
+const noId = (command: string) => command.replace(/ SB_HEAVY_ID=[0-9a-f]{16}\n/, "\n");
 const ROOT = process.env.SB_TEST_ROOT!;
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanup.splice(0).reverse()) try { fn(); } catch { /* best effort */ } });
@@ -145,16 +147,16 @@ test("a heavy bash call gets the caps of the level it took its slot at, in its p
 	const w = world(1), pi = guard(w, { env: { SB_JOB_THREADS: "4" } });
 	const a = { command: "npx vitest run" };
 	await call(pi, "a", a);
-	assert.equal(a.command, "export SB_HEAVY_HELD=1\nexport VITEST_MAX_WORKERS=1\nexport VITEST_MAX_THREADS=1\nexport VITEST_MAX_FORKS=1\nexport SB_JOB_THREADS=1\nexport VITEST_MIN_THREADS=1\nexport VITEST_MIN_FORKS=1\nnpx vitest run");
+	assert.equal(noId(a.command), "export SB_HEAVY_HELD=1\nexport VITEST_MAX_WORKERS=1\nexport VITEST_MAX_THREADS=1\nexport VITEST_MAX_FORKS=1\nexport SB_JOB_THREADS=1\nexport VITEST_MIN_THREADS=1\nexport VITEST_MIN_FORKS=1\nnpx vitest run");
 	w.level = "green";
 	const b = { command: "pytest -n auto" };
 	await call(pi, "b", b);
-	assert.equal(b.command, "export SB_HEAVY_HELD=1\nexport PYTEST_XDIST_AUTO_NUM_WORKERS=1\nexport SB_JOB_THREADS=1\npytest -n auto", "the batch's slot was taken at red");
+	assert.equal(noId(b.command), "export SB_HEAVY_HELD=1\nexport PYTEST_XDIST_AUTO_NUM_WORKERS=1\nexport SB_JOB_THREADS=1\npytest -n auto", "the batch's slot was taken at red");
 	assert.equal((await result(pi, "a", a))?.content?.[0]?.text, "sb: red, so this run gets 1 worker (VITEST_MAX_WORKERS=1, VITEST_MAX_THREADS=1, VITEST_MAX_FORKS=1 and 3 more).\nok");
 	await result(pi, "b", b);
 	const c = { command: "npx tsc --noEmit" };
 	await call(pi, "c", c);
-	assert.equal(c.command, "export SB_HEAVY_HELD=1\nnpx tsc --noEmit", "a new slot at green, and tsc gets nothing");
+	assert.equal(noId(c.command), "export SB_HEAVY_HELD=1\nnpx tsc --noEmit", "a new slot at green, and tsc gets nothing");
 	assert.equal(await result(pi, "c", c), undefined, "nothing set, no line");
 });
 
@@ -162,13 +164,13 @@ test("an assignment in the command is kept and logged heavy-cap-kept; boss and t
 	const w = world(3), pi = guard(w);
 	const inline = { command: "VITEST_MAX_WORKERS=8 npx vitest run" };
 	await call(pi, "i", inline);
-	assert.equal(inline.command, "export SB_HEAVY_HELD=1\nexport VITEST_MAX_THREADS=1\nexport VITEST_MAX_FORKS=1\nexport SB_JOB_THREADS=1\nexport VITEST_MIN_THREADS=1\nexport VITEST_MIN_FORKS=1\nVITEST_MAX_WORKERS=8 npx vitest run");
+	assert.equal(noId(inline.command), "export SB_HEAVY_HELD=1\nexport VITEST_MAX_THREADS=1\nexport VITEST_MAX_FORKS=1\nexport SB_JOB_THREADS=1\nexport VITEST_MIN_THREADS=1\nexport VITEST_MIN_FORKS=1\nVITEST_MAX_WORKERS=8 npx vitest run");
 	assert.ok(w.logs.some((l) => l.startsWith("heavy-cap-kept ") && l.includes('"var":"VITEST_MAX_WORKERS"') && l.includes('"value":"8"')), w.logs.join("\n"));
 	await result(pi, "i", inline);
 	for (const who of [{ boss: true }, { tower: true }]) {
 		const input = { command: "npx vitest run" }, own = guard(w, who);
 		await call(own, "x", input);
-		assert.match(input.command, /^export SB_HEAVY_HELD=\d\nnpx vitest run$/, JSON.stringify(who));
+		assert.match(input.command, /^export SB_HEAVY_HELD=\d SB_HEAVY_ID=[0-9a-f]{16}\nnpx vitest run$/, JSON.stringify(who));
 		assert.equal(await result(own, "x", input), undefined);
 	}
 });
@@ -202,7 +204,7 @@ test("the caps are those of the level the take itself read, which the held slot 
 	w.flipAfter = 1; // the take's own look reads red; any read after it reads green
 	const pi = guard(w), input = { command: "pytest -n auto" };
 	await call(pi, "f", input);
-	assert.equal(input.command, "export SB_HEAVY_HELD=1\nexport PYTEST_XDIST_AUTO_NUM_WORKERS=1\nexport SB_JOB_THREADS=1\npytest -n auto");
+	assert.equal(noId(input.command), "export SB_HEAVY_HELD=1\nexport PYTEST_XDIST_AUTO_NUM_WORKERS=1\nexport SB_JOB_THREADS=1\npytest -n auto");
 	assert.ok(w.logs.some((l) => l.startsWith("heavy-taken ") && l.includes('"level":"red"')), "the logged level is the cap's");
 	await result(pi, "f", input);
 	w.reads = 0;

@@ -7,6 +7,7 @@ import { type HeavyClass, type HeavyRules, heavySlots } from "./heavy.ts";
 import { compareRank, isTier, orderKey, type Tier } from "./priority.ts";
 import { createLog, type Fact } from "./server/log.ts";
 import { FILES, fileOf, readOwnedText, slotOf } from "./server/record.ts";
+import { readSlotUse, type SlotUse, useText } from "./server/slotuse.ts";
 import { lockDirOf } from "./server/trainlock.ts";
 
 // Heavy-job slots (docs/specs/2026-12-05-load-gate.md §4.2 to §4.4): one table for the machine, `<state dir>/locks/heavy/`, beside the train gate's named locks. A held slot is `<k>.lock`, made by the hard
@@ -68,8 +69,8 @@ export function heavyLog(stateDir: string, env: NodeJS.ProcessEnv): HeavyLog {
 	return (event, facts) => { try { (log ??= createLog(fileOf(slotOf(stateDir, env), "log"))).line(event, facts); } catch { /* no log */ } };
 }
 
-export interface HeavyRequest { session: string; name: string; /** The project and program, for the board: `web vitest`, `train web #4`. */ label: string; class: HeavyClass; tier: Tier; /** The command's first 80 characters. */ head: string; pid?: number; bypass?: "boss" | "tower" }
-interface Body { v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; since: string; bypass?: "boss" | "tower" }
+export interface HeavyRequest { session: string; name: string; /** The project and program, for the board: `web vitest`, `train web #4`. */ label: string; class: HeavyClass; tier: Tier; /** The command's first 80 characters. */ head: string; pid?: number; bypass?: "boss" | "tower"; /** A bash call's slot, held by its pi: its processes are the ones that carry its SB_HEAVY_ID (server/slotuse.ts); without it, the holder pid's descendants. */ tree?: "marked" }
+interface Body { v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; since: string; bypass?: "boss" | "tower"; tree?: "marked" }
 export interface Holder extends Body { k: number }
 export interface Waiter { v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; queuedAt: number }
 export interface Held { id: string; k: number; waitedMs: number; /** The level the take read (heavycaps.ts caps by it); none for a bypass. */ level?: Pressure | undefined; /** Refreshes the file's mtime, or finds it taken over (`heavy-lost`). The holder's timer runs it every 30 s. */ beat(): void; release(): void }
@@ -87,7 +88,7 @@ export type Table = ReturnType<typeof openTable>;
 
 const text = (v: unknown, max = 200) => typeof v === "string" && v.length <= max;
 const common = (b: Record<string, unknown>) => b.v === 1 && text(b.id, 64) && Number.isSafeInteger(b.pid) && (b.pid as number) > 0 && text(b.session) && text(b.name) && text(b.label) && CLASSES.includes(b.class as string) && isTier(b.tier) && text(b.head);
-const isBody = (b: unknown): b is Body => typeof b === "object" && b !== null && common(b as Record<string, unknown>) && text((b as Body).since, 40) && [undefined, "boss", "tower"].includes((b as Body).bypass);
+const isBody = (b: unknown): b is Body => typeof b === "object" && b !== null && common(b as Record<string, unknown>) && text((b as Body).since, 40) && [undefined, "boss", "tower"].includes((b as Body).bypass) && [undefined, "marked"].includes((b as Body).tree);
 const isWaiter = (b: unknown): b is Waiter => typeof b === "object" && b !== null && common(b as Record<string, unknown>) && Number.isFinite((b as Waiter).queuedAt);
 const pidAlive = (pid: number) => {
 	try {
@@ -225,7 +226,7 @@ export function openTable(d: TableDeps) {
 
 	function ticket(req: HeavyRequest): Ticket {
 		const id = hex(8), queuedAt = now(), pid = req.pid ?? process.pid, waitFile = join(waitDir, `${id}.json`);
-		const who = { v: 1 as const, id, pid, session: req.session, name: req.name, label: req.label, class: req.class, tier: req.tier, head: req.head };
+		const who = { v: 1 as const, id, pid, session: req.session, name: req.name, label: req.label, class: req.class, tier: req.tier, head: req.head, ...(req.tree ? { tree: req.tree } : {}) };
 		const leave = () => { try { unlinkSync(waitFile); } catch { /* not waiting */ } };
 		let last: Stamp | undefined; // this ticket's previous look
 		/** Whether a look at `at` falls in the machine's wake, once it marked its own gap since `last` or, as a first look, a device row (`read`, up to 6 h) over 5 minutes old. */
@@ -300,12 +301,12 @@ export function openTable(d: TableDeps) {
 	};
 }
 
-/** The board's line: `heavy 3/3: web vitest (web-test, 4 min) · train web #4 (2 min) · 2 waiting`; nothing while nothing is held or waits. */
-export function heavyLines(l: Look, now: number): string[] {
+/** The board's line: `heavy 3/3: web vitest (web-test, 4 min) · train web #4 (2 min) · 2 waiting`, a measured holder with its use (`web vitest (web-test, 42 min awake, 6.3 cores, 7.1 GB, 31 procs)`); nothing while nothing is held or waits. */
+export function heavyLines(l: Look, now: number, use?: ReadonlyMap<string, SlotUse>): string[] {
 	if (!l.holders.length && !l.waiters.length) return [];
 	const min = (since: string) => Math.max(0, Math.floor((now - Date.parse(since)) / 60_000));
-	const parts = l.holders.map((h) => `${h.label} (${h.name ? `${h.name}, ` : ""}${min(h.since)} min)`);
+	const parts = l.holders.map((h) => ((u) => `${h.label} (${h.name ? `${h.name}, ` : ""}${u ? useText(u) : `${min(h.since)} min`})`)(use?.get(h.id)));
 	return [`heavy ${l.holders.length}/${l.count.inForce}: ${[...parts, ...(l.waiters.length ? [`${l.waiters.length} waiting`] : [])].join(" · ")}`];
 }
 /** The heavy line of a state folder's table, read only (`/boss board`). */
-export const boardHeavy = (stateDir: string, now: number) => heavyLines(openTable({ dir: heavyDirOf(lockDirOf(stateDir)), now: () => now, slots: () => slotCountOf(stateDir, now) }).look(), now);
+export const boardHeavy = (stateDir: string, now: number) => heavyLines(openTable({ dir: heavyDirOf(lockDirOf(stateDir)), now: () => now, slots: () => slotCountOf(stateDir, now) }).look(), now, readSlotUse(stateDir, now));
