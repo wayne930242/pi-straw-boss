@@ -47,7 +47,7 @@ export interface AutoDeps {
 export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 	let key = "", current: AutoState | undefined, warned = false, hinted = false;
 	let ctx: ExtensionContext | undefined, timer: ReturnType<typeof setInterval> | undefined, confirmedRev = -1, lastOn: boolean | undefined, checking = false;
-	let tracker: { unrelayed(): number } | undefined, queued: string[] | undefined;
+	let tracker: { unrelayed(): number } | undefined, queued: string[] | undefined, hadTurn = false;
 	/** Calls auto mode cancelled: their result is replaced by id, and the Esc rule leaves them alone. */
 	const cancelledIds = new Map<string, string>(), bossDialogs = new Set<string>();
 	let running = d.running ?? (() => false);
@@ -132,6 +132,16 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 		else if (cancels.length) send(texts.join("\n"), true);
 		else if (texts.length) send(texts.join("\n"), false);
 	}
+	/**
+	 * The end of auto mode: the boss is back (boss 2026-12-09: 「好像有人還不知道我回來了」). An idle main or train that has had a turn here is woken by it, so one holding questions for the boss asks them now; a busy
+	 * one is steered. Before its first turn none is woken: pi may still hold its launch prompt (see `cancelOpen`), whose place a started turn would take. A tower run and a subagent are told with their next turn, an
+	 * ally run not at all.
+	 */
+	function offTold() {
+		if (d.silent?.()) return;
+		const k = kind();
+		send(offNotice(new Date(cfg.now()).toISOString(), k), (k === "main" || k === "train") && hadTurn && idle());
+	}
 	/** Asks the server whether the file's write is its own; acts once per confirmed rev. A server that does not answer is waited for (the next poll). */
 	async function poll() {
 		if (checking) return;
@@ -146,7 +156,7 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 			const was = lastOn;
 			lastOn = st.on;
 			if (st.on) cancelOpen(st, was !== true);
-			else if (was === true) tell(offNotice(new Date(cfg.now()).toISOString(), kind()));
+			else if (was === true) offTold();
 		} catch { /* the next poll tries again */ } finally {
 			checking = false;
 		}
@@ -162,6 +172,7 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 			void poll();
 		});
 		pi.on("session_shutdown", () => (clearInterval(timer), (timer = undefined)));
+		pi.on("agent_start", () => void (hadTurn = true));
 		pi.on("agent_settled", () => {
 			const texts = queued;
 			queued = undefined;

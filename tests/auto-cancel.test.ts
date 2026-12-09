@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
+import { createAuto } from "../src/auto.ts";
 import { asBoss } from "../src/autoscope.ts";
 import { cancelledText, offNotice, onNotice } from "../src/autotext.ts";
 import { createAutoMode } from "../src/server/automode.ts";
@@ -370,4 +371,62 @@ test("AMC-F001: rpiv drawn with ui.custom is cancelled by its owner and the turn
 	await settle();
 	await settle();
 	assert.equal(a.aborted, 0, "an owner that took the cancel costs no turn");
+});
+
+// The boss is back (boss 2026-12-09: 「好像有人還不知道我回來了」): a main or a train that has had a turn and is idle is woken by the end of auto mode, so one holding questions for the boss asks them at once. A busy
+// one is steered as before. One that has had no turn yet (its launch prompt may be held: see startingWithConfirm) is not woken: a turn would take that prompt's place.
+test("the end of auto mode wakes an idle main that has had a turn, steers a busy one, and wakes none before its first turn", async () => {
+	const auto = server();
+	const a = await member(auto, "m5");
+	auto.switchOn(pi);
+	await until(() => sentTexts(a).length === 1, "the on notice");
+	assert.equal(sentTexts(a)[0]!.triggerTurn, undefined, "the on notice still starts no turn");
+	auto.switchOff(pi);
+	await until(() => sentTexts(a).length === 2, "the off notice before any turn");
+	assert.equal(sentTexts(a)[1]!.triggerTurn, undefined, "no turn before its first: a launch prompt may be held");
+	assert.equal(sentTexts(a)[1]!.deliverAs, "nextTurn");
+	await a.fire("agent_start", { type: "agent_start" });
+	auto.switchOn(pi);
+	await until(() => sentTexts(a).length === 3, "the second on notice");
+	assert.equal(sentTexts(a)[2]!.triggerTurn, undefined, "an on notice never starts a turn, even after one");
+	auto.switchOff(pi);
+	await until(() => sentTexts(a).length === 4, "the off notice once it has had a turn");
+	assert.equal(sentTexts(a)[3]!.triggerTurn, true, "idle after a turn: the boss's return starts one");
+	assert.match(sentTexts(a)[3]!.content, /^sb: auto mode ended at .+: the boss is back\./);
+	auto.switchOn(pi);
+	await until(() => sentTexts(a).length === 5, "the third on notice");
+	a.idle = false;
+	auto.switchOff(pi);
+	await until(() => sentTexts(a).length === 6, "the off notice while busy");
+	assert.equal(sentTexts(a)[5]!.triggerTurn, undefined, "busy: no new turn");
+	assert.equal(sentTexts(a)[5]!.deliverAs, "steer");
+});
+
+test("the end of auto mode wakes an idle train after its first turn; a tower run and a subagent are told without a turn, an ally run not at all", async () => {
+	const auto = server();
+	const run = async (o: { isTrain?: boolean; run?: boolean; env?: Record<string, string>; silent?: boolean }) => {
+		const handlers = new Map<string, (e: unknown, c?: unknown) => unknown>(), sent: { content: string; opts: { triggerTurn?: boolean; deliverAs?: string } }[] = [];
+		const kit = { pi: { on: (t: string, h: (e: unknown, c?: unknown) => unknown) => void handlers.set(t, h), sendMessage: (m: { content: string }, opts: object) => void sent.push({ content: m.content, opts }) }, cfg: { env: o.env ?? {}, now: () => clock, adoptMs: 3_600_000 }, s: { isTrain: o.isTrain ?? false, ui: undefined }, guiDir: world.stateDir, me: () => "x" };
+		const guard = createAuto(kit as never, { ask: async (r) => (r.cmd === "auto-check" ? { ok: true, own: auto.check(r.rev as number, r.hash as string) } : { ok: true }) as never, ...(o.silent ? { silent: () => true } : {}) });
+		if (o.run) guard.running(() => true);
+		guard.attach();
+		handlers.get("session_start")!({}, { isIdle: () => true });
+		await settle();
+		handlers.get("agent_start")?.({ type: "agent_start" });
+		auto.switchOn(pi);
+		await guard.poll();
+		auto.switchOff(pi);
+		await guard.poll();
+		handlers.get("session_shutdown")?.({});
+		return sent.filter((m) => m.content.includes("auto mode ended"));
+	};
+	const train = await run({ isTrain: true });
+	assert.equal(train.length, 1);
+	assert.equal(train[0]!.opts.triggerTurn, true, "a train is woken");
+	for (const [what, o] of [["a tower run", { run: true }], ["a subagent", { env: { PI_SUBAGENT_ID: "k" } }]] as const) {
+		const told = await run(o);
+		assert.equal(told.length, 1, what);
+		assert.deepEqual(told[0]!.opts, { deliverAs: "nextTurn" }, `${what}: no turn`);
+	}
+	assert.equal((await run({ silent: true })).length, 0, "an ally run hears nothing");
 });
