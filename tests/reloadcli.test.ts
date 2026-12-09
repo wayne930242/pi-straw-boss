@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { runBossReload } from "../src/bossreload.ts";
+import type { Dialogs } from "../src/bridge.ts";
+import { REGISTER } from "../src/bridgewire.ts";
+import { createHub } from "../src/dialogs.ts";
+import type { Net, Unit } from "../src/net.ts";
+import { run } from "../src/server/cli.ts";
+import { writeRecord } from "../src/server/record.ts";
+import { durationMs, runReload } from "../src/server/reloadcli.ts";
+import { createReloadPasses, type Seen } from "../src/server/reloadpass.ts";
+import { redNow, reloadReply, seenOf, startReloads, trainsRun, typeInto } from "../src/server/reloadwire.ts";
+import { endpointFor, listenControl, newSecret, type Request } from "../src/server/socket.ts";
+import type { ServerLook } from "../src/server-look.ts";
+import { ServerWorld } from "./server-world.ts";
+
+// The reload pass's ways in (docs/specs/2026-12-09-command-center.md §5): `cli.mjs reload` and its control requests, `/boss reload`, the server's reading of the net, the hub's verb, and the typed reload's two Herdr calls.
+
+const unit = (key: string, over: Partial<Unit> = {}): Unit => ({ id: key, key, control: true, name: key, role: "main", mark: "idle", subs: [], ...over });
+const seen = (session: string, over: Partial<Seen> = {}): Seen => ({ session, name: session, role: "main", pane: `p-${session}`, remote: false, status: "idle", focused: false, subagents: 0, monitors: 0, loops: false, bridge: { id: `b-${session}`, reload: true, version: "1.0.0", start: "startup" }, ...over });
+
+function passes(world: Seen[] = [seen("api"), seen("web", { status: "working", duty: "standing" }), seen("co", { duty: "coordinator", status: "working" })]) {
+	return createReloadPasses({
+		dir: mkdtempSync(join(tmpdir(), "sb-reloadcli-")), now: () => 1_000_000_000, log: () => {}, look: async () => world, request: async () => ({ accepted: true }), editor: async () => "empty", type: async () => {},
+		red: () => false, trainsRun: () => false, hold: () => false, version: () => "2.0.0", every: () => () => {},
+	});
+}
+
+test("durationMs reads 30m, 1h, 90s and a bare number of minutes", () => {
+	assert.deepEqual(["30m", "1h", "90s", "45", "1.5h", "x", "10d"].map(durationMs), [1_800_000, 3_600_000, 90_000, 2_700_000, 5_400_000, undefined, undefined]);
+});
+
+test("the control requests: a start names who asks; status and cancel name a pass; a secondary server runs no pass", async () => {
+	const p = passes();
+	assert.deepEqual(await reloadReply(undefined, { cmd: "reload-status" }), { ok: false, error: "reload passes run in the primary sb server only (the default Herdr's)" });
+	assert.equal(reloadReply(p, { cmd: "status" }), undefined, "not a reload request");
+	assert.deepEqual(await reloadReply(p, { cmd: "reload-status" }), { ok: false, error: "no reload pass has run" });
+	assert.deepEqual(await reloadReply(p, { cmd: "reload-start" }), { ok: false, error: "reload-start needs by: boss or command" });
+	assert.deepEqual(await reloadReply(p, { cmd: "reload-start", by: "command" }), { ok: false, error: "a command main names its session" });
+	assert.match(String((await reloadReply(p, { cmd: "reload-start", by: "command", session: "co" }))!.error), /ask the boss \(\/boss reload\) or the head tower/, "a coordinator main is refused");
+	const started = await reloadReply(p, { cmd: "reload-start", by: "command", session: "web", sessions: ["api", "web", 7, "x\ny"], armed: true, deadlineMs: 5 });
+	assert.equal(started!.ok, true);
+	const pass = started!.pass as { id: string; starter: unknown; armed: boolean; deadline: number; started: number; targets: { name: string }[] };
+	assert.deepEqual([pass.id, pass.starter, pass.armed, pass.deadline - pass.started, pass.targets.map((t) => t.name)], ["r1", { kind: "command", session: "web" }, true, 30 * 60_000, ["api", "web"]], "a deadline under a minute is the default");
+	assert.match(String(started!.line), /^reload r1 · 0\/2 done/);
+	assert.equal((await reloadReply(p, { cmd: "reload-status", pass: "r1" }))!.ok, true);
+	assert.deepEqual(await reloadReply(p, { cmd: "reload-cancel", pass: "r9" }), { ok: false, error: "pass r9 is not running" });
+	const cancelled = await reloadReply(p, { cmd: "reload-cancel", pass: "r1" });
+	assert.match(String(cancelled!.line), /^reload r1 cancelled/);
+});
+
+test("cli.mjs reload asks the running server and never starts one; a main's shell asks as the command main, a plain shell as the boss; --watch prints JSONL until the pass ends", async (t) => {
+	const world = new ServerWorld();
+	t.after(() => world.close());
+	const cli = async (env: NodeJS.ProcessEnv, ...args: string[]) => {
+		let stdout = "", stderr = "";
+		const code = await run(["reload", ...args], { env: { ...world.env, ...env }, ctx: world.ctx(), out: (s) => { stdout += s; }, err: (s) => { stderr += s; } });
+		return { code, stdout, stderr };
+	};
+	const plain = { PI_INTERCOM_SESSION_ID: "", PI_SUBAGENT_ID: "" };
+	const child = await cli({ PI_INTERCOM_SESSION_ID: "kid", PI_SUBAGENT_ID: "kid" });
+	assert.equal(child.code, 1);
+	assert.match(child.stderr, /a subagent does not start a reload pass/);
+	assert.equal((await cli(plain, "--bogus")).code, 2);
+	assert.equal((await cli(plain, "cancel")).code, 2);
+	assert.equal((await cli(plain, "--deadline", "3d")).code, 2);
+	const down = await cli(plain);
+	assert.equal(down.code, 1);
+	assert.deepEqual(world.spawned, [], "no server is started");
+	const p = passes(), asked: Request[] = [], secret = newSecret();
+	mkdirSync(world.slot.dir, { recursive: true });
+	const socket = endpointFor(world.slot), pid = 7;
+	const control = await listenControl({ endpoint: socket, secret, hello: () => ({ pid, ready: true }), handle: async (r) => (asked.push(r), (await reloadReply(p, r)) ?? { ok: false, error: `unknown command ${r.cmd}` }) });
+	t.after(() => control.close());
+	world.live.add(pid);
+	writeRecord(world.slot, { pid, socket, secret, version: "0.156.0", herdr: world.slot.herdr, mode: "detached", desk: false, intercom: { transport: "default" }, log: "/l", intercomId: "sb-server-test" });
+	const refused = await cli({ PI_INTERCOM_SESSION_ID: "co" });
+	assert.equal(refused.code, 1);
+	assert.match(refused.stderr, /ask the boss \(\/boss reload\) or the head tower/);
+	const started = await cli(plain, "--session", "api,web", "--stale", "--deadline", "10m", "--why", "after the install");
+	assert.equal(started.code, 0, started.stderr);
+	assert.match(started.stdout, /^started: reload r1 · 0\/2 done/);
+	assert.deepEqual(asked[1], { cmd: "reload-start", by: "boss", sessions: ["api", "web"], stale: true, deadlineMs: 600_000, why: "after the install" });
+	const joined = await cli({ PI_INTERCOM_SESSION_ID: "web" }, "--json");
+	assert.equal(JSON.parse(joined.stdout).joined, true);
+	assert.deepEqual([asked[2]!.by, asked[2]!.session], ["command", "web"]);
+	const status = await cli(plain, "status", "--json");
+	assert.equal(JSON.parse(status.stdout).pass.id, "r1");
+	const cancel = await cli(plain, "cancel", "r1");
+	assert.match(cancel.stdout, /^reload r1 cancelled · 0 reloaded · 0 typed · 2 skipped \(web: cancelled; co: cancelled\)/, "api was asked already: it may still reload");
+	// --watch: a pass that ends after two looks.
+	const lines: string[] = [];
+	let looks = 0;
+	const code = await runReload(["status", "--watch"], { env: {}, out: (s) => lines.push(s.trim()), err: () => {}, sleep: async () => {}, ask: async () => ({ ok: true, reply: { line: `look ${++looks}`, pass: { id: "r2", targets: [{ state: "reloaded" }], ...(looks === 3 ? { ended: 1 } : {}) } } }) });
+	assert.equal(code, 0);
+	assert.deepEqual(lines.map((l) => JSON.parse(l)).map((l) => l.progress?.message ?? l.monitorOutcome), ["look 1", "look 2", { status: "done", message: "look 3" }]);
+});
+
+test("/boss reload starts a pass as the boss with this session last, and shows or cancels one", async () => {
+	const sent: Record<string, unknown>[] = [], told: string[] = [];
+	const server = { ask: async (r: Record<string, unknown>) => (sent.push(r), r.cmd === "reload-start" ? { ok: true, line: "reload r1 · 0/3 done", pass: { unmatched: ["nobody"] }, joined: false } : { ok: true, line: "reload r1 · 1/3 done" }) } as unknown as ServerLook;
+	const d = { server, me: () => "me-1", tell: (t: string) => told.push(t) };
+	assert.equal(await runBossReload("park all", d), false);
+	assert.equal(await runBossReload("reloads", d), false);
+	assert.equal(await runBossReload("reload --stale --include-armed api nobody", d), true);
+	assert.deepEqual(sent.at(-1), { cmd: "reload-start", by: "boss", session: "me-1", sessions: ["api", "nobody"], stale: true, armed: true });
+	assert.match(told.at(-1)!, /^Started: reload r1 · 0\/3 done · no session matches nobody\. This session goes last/);
+	await runBossReload("reload status", d);
+	assert.deepEqual(sent.at(-1), { cmd: "reload-status" });
+	await runBossReload("reload cancel r1", d);
+	assert.deepEqual(sent.at(-1), { cmd: "reload-cancel", pass: "r1" });
+	assert.equal(await runBossReload("reload cancel", d), true);
+	assert.match(told.at(-1)!, /Name the pass/);
+	assert.equal(await runBossReload("reload --now", d), true);
+	assert.match(told.at(-1)!, /Unknown option --now/);
+	assert.equal(sent.length, 3);
+});
+
+test("seenOf: every unit with its role, its pane's focus, its live subagents, and its bridge; monitors unknown without one; a box's units are remote", () => {
+	const net: Net = {
+		bases: [
+			{ id: "wA", label: "A", mark: "idle", tower: { name: "tower", mark: "idle", key: "T", control: true, subs: [] }, outposts: [], outside: [unit("X", { role: "outside" })], tabs: [{ id: "wA:t1", label: "t", units: [unit("M", { duty: "integrator", subs: [unit("K", { role: "subagent" }), unit("E", { role: "subagent", ended: true })] }), unit("C", { role: "member", mark: "working" })] }] },
+			{ id: "wB", label: "B", mark: "idle", box: {} as never, tower: null, outposts: [], outside: [], tabs: [{ id: "wB:t1", label: "t", units: [unit("R")] }] },
+		],
+		head: { key: "H", name: "head", mark: "idle", state: "standing", asks: [] },
+	};
+	const out = seenOf(net, {
+		lookup: (key) => ({ pane: `p${key}` }), loops: (s) => s === "C",
+		bridgeOf: (s) => (s === "M" ? { id: "bM", reload: true, running: 1, sb: { version: "1.0.0", start: "reload", reloaded: { pass: "r1", from: "0.9.0" } } } : s === "C" ? { id: "bC", reload: false, running: 0 } : undefined),
+		world: { panes: [{ pane_id: "pM", tab_id: "wA:t1", workspace_id: "wA" }, { pane_id: "pC", tab_id: "wA:t2", workspace_id: "wA" }], workspaces: [{ workspace_id: "wA", label: "A", focused: true, active_tab_id: "wA:t1" }] },
+	});
+	assert.deepEqual(out.map((s) => [s.session, s.role, s.remote, s.focused, s.subagents, s.monitors, s.loops]), [["M", "main", false, true, 1, 1, false], ["K", "subagent", false, false, 0, undefined, false], ["E", "subagent", false, false, 0, undefined, false], ["C", "member", false, false, 0, 0, true], ["X", "outside", false, false, 0, undefined, false], ["T", "tower", false, false, 0, undefined, false], ["R", "main", true, false, 0, undefined, false], ["H", "head", false, false, 0, undefined, false]]);
+	assert.deepEqual(out[0], { session: "M", name: "M", role: "main", duty: "integrator", pane: "pM", remote: false, status: "idle", focused: true, subagents: 1, monitors: 1, loops: false, bridge: { id: "bM", reload: true, version: "1.0.0", start: "reload", reloaded: { pass: "r1", from: "0.9.0" } } });
+	assert.equal(out[3]!.status, "working");
+});
+
+test("the hub: a bridge's sb and reload verb are kept, a reload goes to the bridge the session relays from now, and its answer comes back", async () => {
+	const published: Record<string, unknown>[] = [];
+	const events = { emit: (ch: string, r: never) => void (ch === REGISTER && (r as { onReady(c: unknown): void }).onReady({ snapshot: () => ({ connected: true, owner: { sessionId: "G", epoch: "e1" } }), publish: (payload: never) => void published.push(payload) })), on: () => () => {} };
+	const none = { deliver() {}, sync() {}, probe: () => ({ editor: "empty" as const }), commands: () => [], close: () => ({ accepted: true }), closeCheck: () => undefined, pull: async () => ({ reason: "no_editor" as const }), form() {} };
+	const hub = createHub({ events } as unknown as ExtensionAPI, "G", none);
+	hub.track();
+	const list = (bridgeId: string, extra: Partial<Dialogs>) => hub.receive("S", { version: 1, type: "dialogs", bridgeId, pane: "p", file: "/f.jsonl", dialogs: [], closed: [], ...extra } as Dialogs);
+	list("B1", { can: ["park", "reload", "bogus" as never], sb: { version: "1.0.0", start: "startup" }, monitors: [{ id: "m", what: "w", status: "running", lines: 0, at: 1 }, { id: "n", what: "w", status: "done", lines: 0, at: 1 }] });
+	assert.deepEqual(hub.bridgeOf("S"), { id: "B1", reload: true, running: 1, sb: { version: "1.0.0", start: "startup" } });
+	assert.equal(hub.bridgeOf("nobody"), undefined);
+	list("B2", { sb: { version: "x".repeat(41), start: "reload" } });
+	assert.deepEqual(hub.bridgeOf("S"), { id: "B2", reload: false, running: 0 }, "an older bridge, and an sb word out of shape is dropped");
+	list("B3", { can: ["reload"], sb: { version: "1.1.0", start: "reload", reloaded: { pass: "r2", from: "1.0.0" } } });
+	const answer = hub.reload("S", { pass: "r2", armed: false, note: "n" });
+	await new Promise((r) => setImmediate(r));
+	const ask = published.find((p) => p.type === "reload")!;
+	assert.deepEqual({ ...ask, reqId: "-" }, { version: 1, to: "B3", type: "reload", reqId: "-", pass: "r2", armed: false, note: "n" });
+	hub.receive("S", { version: 1, type: "reload-result", bridgeId: "B3", reqId: ask.reqId as string, accepted: false, reason: "busy" });
+	assert.deepEqual(await answer, { accepted: false, reason: "busy" });
+	assert.equal(await hub.reload("nobody", { pass: "r2", armed: false }), undefined);
+});
+
+test("a typed reload whose Enter failed says `/reload` was left in the editor; one whose text failed does not", async () => {
+	const failing = (which: string) => async (args: string[]) => { if (args[1] === which) throw new Error("herdr timed out"); return ""; };
+	await assert.rejects(typeInto(failing("send-keys"))("wA:p3"), /^Error: Enter was not pressed, so `\/reload` is left in its editor: herdr timed out$/);
+	await assert.rejects(typeInto(failing("send-text"))("wA:p3"), /^Error: herdr timed out$/);
+	const p = createReloadPasses({
+		dir: mkdtempSync(join(tmpdir(), "sb-reloadcli-")), now: () => 1, log: () => {}, look: async () => [seen("old", { bridge: { id: "o", reload: false } })], request: async () => ({ accepted: true }), editor: async () => "empty", type: typeInto(failing("send-keys")),
+		red: () => false, trainsRun: () => false, hold: () => false, version: () => "2.0.0", every: () => () => {},
+	});
+	const { pass } = await p.start({ starter: { kind: "boss" } });
+	await p.step();
+	assert.deepEqual(p.status(pass.id)!.targets.map((t) => [t.state, t.why]), [["failed", "typing failed: Enter was not pressed, so `/reload` is left in its editor: herdr timed out"]]);
+});
+
+test("the typed reload is exactly two Herdr calls with their timeouts; the server's reads spawn nothing", async () => {
+	const calls: [string[], number | undefined][] = [];
+	await typeInto(async (args, ms) => (calls.push([args, ms]), ""))("wA:p3");
+	assert.deepEqual(calls, [[["pane", "send-text", "wA:p3", "/reload"], 5000], [["pane", "send-keys", "wA:p3", "enter"], 5000]]);
+	const dir = mkdtempSync(join(tmpdir(), "sb-reloadwire-"));
+	mkdirSync(join(dir, "capacity", "load"), { recursive: true });
+	const now = Date.now(), pressure = (level: string, at = now) => writeFileSync(join(dir, "capacity", "load", "pressure.json"), JSON.stringify({ v: 1, at, state: { level, since: at, hot: 0 } }));
+	const cp = createRequire(import.meta.url)("node:child_process") as Record<string, (...a: unknown[]) => unknown>;
+	const names = ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"], real = Object.fromEntries(names.map((n) => [n, cp[n]!]));
+	let spawned = 0;
+	for (const n of names) cp[n] = (...a: unknown[]) => (spawned++, real[n]!(...a));
+	syncBuiltinESMExports();
+	try {
+		assert.equal(redNow(dir, now), false, "no sample");
+		pressure("red");
+		assert.equal(redNow(dir, now), true);
+		pressure("red", now - 11 * 60_000);
+		assert.equal(redNow(dir, now), false, "a stale sample");
+		assert.equal(trainsRun(dir, () => now), false);
+		mkdirSync(join(dir, "loops"), { recursive: true });
+		writeFileSync(join(dir, "loops", "loops-C.json"), JSON.stringify({ loops: [{ status: "active", expiresAt: now + 60_000 }] }));
+		const run: [string[], number | undefined][] = [];
+		const reloads = startReloads({
+			dir: join(dir, "reload"), stateDir: dir, root: dir, loopsDir: join(dir, "loops"), version: "2.0.0", now: () => now, log: () => {}, lookup: (key) => ({ pane: `p${key}` }), world: async () => ({ panes: [], workspaces: [] }),
+			read: async () => ({ bases: [{ id: "w", label: "w", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units: [unit("A"), unit("B"), unit("C")] }] }] }),
+			hub: () => ({ bridgeOf: (s) => ({ id: `b${s}`, reload: s === "A", running: 0 }), reload: async () => ({ accepted: true }), probe: async () => ({ editor: "empty" }) }),
+			run: async (args, ms) => (run.push([args, ms]), ""),
+		});
+		const { pass } = await reloads.start({ starter: { kind: "boss" } });
+		await reloads.step();
+		reloads.stop();
+		assert.deepEqual(pass.targets.map((t) => [t.name, t.state, t.why]), [["A", "requested", undefined], ["B", "typed", undefined], ["C", "waiting", "monitor"]], "C's active loop holds it");
+		assert.deepEqual(run.map(([a]) => a.slice(0, 2).join(" ")), ["pane send-text", "pane send-keys"], "the typed reload's two calls, and no other");
+		assert.equal(spawned, 0, "nothing of the server's own spawns");
+	} finally {
+		Object.assign(cp, real);
+		syncBuiltinESMExports();
+	}
+});

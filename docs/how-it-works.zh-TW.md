@@ -3521,6 +3521,22 @@ sequenceDiagram
 
 </details>
 
+### 重載一輪
+
+安裝新版之後，每個還在跑的 pi session 都留著它載入的 sb，直到它重載為止。重載一輪是指揮中心重載主智慧體的方式（[規格](specs/2026-12-09-command-center.md)），把這台電腦上閒著的主智慧體、聊天者與列車重載到磁碟上的 sb。老闆在任何 pi 裡用 `/boss reload`，或在一般的 shell 裡用 `cli.mjs reload` 啟動一輪。在指揮中心有自己的主智慧體之前，這台電腦的常駐主智慧體也可以從自己的 shell 用 `cli.mjs reload` 啟動；其他主智慧體、聊天者、塔台或子智慧體都會被拒絕，改請老闆（`/boss reload`）或主塔台處理。這一輪由主要的 sb server 執行，記在 `<state>/reload/<pass>.json`，所以指令可以先結束，這一輪照樣進行；一輪進行到一半時 server 重啟，也會接著做下去。
+
+<details>
+<summary>細節</summary>
+
+- **對象。** 這台電腦上各種主智慧體、聊天者與列車。`--session` 指定其中幾個（名稱、session id，或它開頭的 4 個字元以上；對到不只一個 session 的就拒絕啟動），`--stale` 只留下載入的 sb 與磁碟上不同的 session。子智慧體、塔台或主塔台的 run（每個 run 都是新的 pi）、其他 pane、隊友的裝置，一律不是對象。同一時間只跑一輪：第二個請求把它的 session 加進正在跑的那一輪。
+- **順序。** 最舊的程式先重載，同時最多 3 個，紅燈時 1 個。啟動這一輪的 session 排最後，重載前先聽到其他 session 的結果。
+- **在行程內。** server 透過 session 的 bridge 詢問它的 sb（hub 頻道上的 `reload`）。那個 sb 當下再檢查一次：沒有一輪在跑、沒有訊息在等、沒有開著的對話框、編輯區是空的、沒有子智慧體在跑、沒有 monitor 或 loop 在動（除非給了 `--include-armed`）。都沒有才在 pi 停定後排入自己的 `/boss-reload`，這個指令呼叫 `ctx.reload()`：不會打字進去，所以草稿永遠不被碰到。新的執行環境透過 bridge 回報，並在 session 裡留一行：`sb: reloaded by the command center (pass r3, sb 0.155.1 → 0.156.0)`。
+- **打字。** sb 沒有行程內重載、或兩次都沒回應的 session，由 Herdr CLI 打入 `/reload` 與 Enter（`herdr pane send-text`，再 `send-keys`），這是一輪唯一會啟動的行程。編輯區經它的 sb 讀到是空的閒置 pane 都可以打字進去，聚焦中的 pane 要閒置滿 2 分鐘才行；有文字的永遠不打。server 讀不到的 session（沒有 bridge，例如 server 剛重啟的一段時間）會等待，到期限時記為 `skipped: unknown`。打字的重載只有在 session 以 `reload` 為原因重新開始時才算數；2 分鐘內沒看到就記為 `failed: no reload seen`。
+- **防護。** 由一道閘門決定，`src/server/reloadgate.ts`，附表格測試：pane 正在工作或卡住、有子智慧體在跑、有 monitor 或 loop 在動、列車或整合者遇上列車步驟正在跑，都讓對象等待。過了期限（`--deadline`，預設 30 分鐘）等待就變成 `skipped`，附上原因。一輪永遠不會中止一輪對話、關掉 pane 或按 Escape。
+- **查看。** `cli.mjs reload status` 與 `/boss reload status` 印出一行，`reload r3 · 6/11 done · 3 waiting (api: subagents, web: busy) · deadline 14:40`，加 `--json` 則列出每個對象的狀態。`cli.mjs reload --watch` 每看一次印一行 JSONL 的 `progress`，供 `MonitorCreate` 使用，最後以一行 `monitorOutcome` 結束：`reload r3 ended · 9 reloaded · 1 typed (old: sb 0.150.2 → 0.156.0) · 2 skipped (api: subagents; web: monitor) · 0 failed`。`reload cancel <pass>` 略過還在等的對象。server 的 log 有 `reload-start`、`reload-request`、`reload-typed`、`reload-done`、`reload-skip` 與 `reload-end`。
+
+</details>
+
 ### 在 session 中
 
 在 `cli.mjs stop` 之後，session 不會重啟 server：它是被刻意停止的，只有 `up`、`serve` 或 `/boss server` 會再次啟動它。`/boss server` 顯示狀態，並在 server 停止時啟動它，即使它是被刻意停止的也一樣。`/boss server stop` 在一次確認之後刻意停止它，該確認會說明每個工作區隨後都失去它存活的塔台，而主智慧體會在 15 秒後被降級。`/boss server restart [--downgrade] [reason]` 在一次確認之後重啟它，該確認會指名正在跑的火車。`/boss server restart` 指令也會清除刻意停止（它是老闆自己的啟動）。

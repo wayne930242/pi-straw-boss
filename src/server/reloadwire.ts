@@ -1,0 +1,128 @@
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { Hub } from "../dialogs.ts";
+import type { HerdrRun, World } from "../herdr.ts";
+import type { Found, Net, Unit } from "../net.ts";
+import { armedLoop } from "./capops.ts";
+import { freshPressure } from "./loadstate.ts";
+import { runningTrains } from "./restartguard.ts";
+import { starterGate } from "./reloadgate.ts";
+import { createReloadPasses, type Pass, progressLine, type ReloadPasses, type Seen, type StartAsk, type Starter } from "./reloadpass.ts";
+import type { Reply, Request } from "./socket.ts";
+
+// The reload pass in the sb server (docs/specs/2026-12-09-command-center.md §5, A server op, not a script): what a look reads (the net, the bridges the hub holds, Herdr's focus), the two Herdr calls of
+// a typed reload, and the control requests `reload-start`, `reload-status`, `reload-cancel` that `cli.mjs reload` and `/boss reload` send. Every read is a file, the hub's memory, or Herdr's socket:
+// the only spawns are the typed reload's `herdr pane send-text` and `send-keys`, each with its timeout.
+
+/** Each of the two Herdr calls of a typed reload. */
+export const TYPE_MS = 5_000;
+
+/** The sessions of a reading as the pass sees them: each unit with its role, its pane's focus, its live subagents, its active loops, and its bridge. */
+export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> | undefined; bridgeOf: Hub["bridgeOf"]; world?: Pick<World, "panes" | "workspaces">; /** Whether the session has an active loop (its pi-loop-monitor file). */ loops?(session: string): boolean }): Seen[] {
+	const focused = (pane: string | undefined) => {
+		const p = pane ? d.world?.panes.find((x) => x.pane_id === pane) : undefined, w = p && d.world?.workspaces.find((x) => x.workspace_id === p.workspace_id);
+		return Boolean(w?.focused && w.active_tab_id === p!.tab_id);
+	};
+	const one = (u: Pick<Unit, "key" | "name" | "mark" | "subs"> & { role: string; duty?: string }, remote: boolean): Seen => {
+		const pane = d.lookup(u.key)?.pane, b = d.bridgeOf(u.key);
+		return {
+			session: u.key, name: u.name, role: u.role, ...(u.duty ? { duty: u.duty } : {}), ...(pane ? { pane } : {}), remote, status: u.mark, focused: focused(pane), subagents: u.subs.filter((x) => !x.ended).length,
+			monitors: b ? b.running : undefined, loops: d.loops?.(u.key) ?? false, ...(b ? { bridge: { id: b.id, reload: b.reload, ...(b.sb ? { version: b.sb.version, start: b.sb.start, ...(b.sb.reloaded ? { reloaded: b.sb.reloaded } : {}) } : {}) } } : {}),
+		};
+	};
+	const out: Seen[] = [];
+	for (const base of net.bases) {
+		const remote = Boolean(base.box);
+		for (const u of base.tabs.flatMap((t) => t.units)) (out.push(one(u, remote)), u.subs.forEach((s) => out.push(one({ ...s, role: "subagent" }, remote))));
+		base.outside.forEach((u) => out.push(one({ ...u, role: "outside" }, remote)));
+		if (base.tower) out.push(one({ key: base.tower.key, name: base.tower.name, mark: base.tower.mark, subs: [], role: "tower" }, remote));
+	}
+	if (net.head) out.push(one({ key: net.head.key, name: net.head.name, mark: net.head.mark, subs: [], role: "head" }, false));
+	return out;
+}
+
+/** `/reload` and Enter into the pane: the two Herdr calls, each with its timeout. */
+export const typeInto = (run: HerdrRun) => async (pane: string) => {
+	await run(["pane", "send-text", pane, "/reload"], TYPE_MS);
+	// The text is in the pane's editor now: a failed Enter says so, for whoever reads the pass (the boss clears it by hand).
+	await run(["pane", "send-keys", pane, "enter"], TYPE_MS).catch((error: unknown) => { throw new Error(`Enter was not pressed, so \`/reload\` is left in its editor: ${String((error as Error)?.message ?? error)}`); });
+};
+/** Whether the load monitor's last sample (fresh, under 10 minutes) says red. */
+export function redNow(stateDir: string, now: number): boolean {
+	try {
+		const saved = JSON.parse(readFileSync(join(stateDir, "capacity", "load", "pressure.json"), "utf8")) as { at?: unknown; state?: { level?: unknown } };
+		return typeof saved.at === "number" && freshPressure(saved.at, now) && saved.state?.level === "red";
+	} catch {
+		return false;
+	}
+}
+/** Whether a train step runs on this computer: a live trainboard whose writer's pid lives (a signal 0, no `ps`). */
+export const trainsRun = (stateDir: string, now: () => number) => runningTrains(stateDir, { now, alive: (w) => { try { return process.kill(w.pid, 0), true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } } }).length > 0;
+/** The version of the package on disk: the package.json beside the server's own code, read each time (an install replaces it under the running server). */
+export function diskVersion(root: string, fallback: string): string {
+	try {
+		const v = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version?: unknown }).version;
+		return typeof v === "string" ? v : fallback;
+	} catch {
+		return fallback;
+	}
+}
+
+export interface StartReloads {
+	dir: string; stateDir: string; root: string; version: string; now(): number;
+	/** pi-loop-monitor's folder (`~/.pi/loops` by default). */ loopsDir?: string;
+	log(event: string, facts: Record<string, string | number | boolean>): void;
+	/** A fresh reading of the net, with the hub's bridges bound to it. */
+	read(): Promise<Net>;
+	lookup(key: string): Pick<Found, "pane"> | undefined;
+	hub(): Pick<Hub, "bridgeOf" | "reload" | "probe">;
+	world(): Promise<Pick<World, "panes" | "workspaces">>;
+	run: HerdrRun;
+}
+/** The server's passes, wired to the net, the hub, Herdr, and the files. */
+export function startReloads(o: StartReloads): ReloadPasses {
+	return createReloadPasses({
+		dir: o.dir, now: o.now, log: o.log, version: () => diskVersion(o.root, o.version), red: () => redNow(o.stateDir, o.now()), trainsRun: () => trainsRun(o.stateDir, o.now),
+		may: starterGate, // until C1: the boss and this computer's standing main
+		hold: () => false, // C4 (the maintenance hold) is not built: a train step holds trains and integrators until it ends
+		look: async () => {
+			const [net, world] = await Promise.all([o.read(), o.world().catch(() => undefined)]);
+			return seenOf(net, { lookup: o.lookup, bridgeOf: (s) => o.hub().bridgeOf(s), loops: (s) => armedLoop(o.loopsDir ?? join(homedir(), ".pi", "loops"), s, o.now()), ...(world ? { world } : {}) });
+		},
+		request: (session, ask) => o.hub().reload(session, ask),
+		editor: async (session) => ((e) => (e === "empty" ? "empty" : e === "text" || e === "command" ? "text" : "unknown"))((await o.hub().probe(session))?.editor),
+		type: typeInto(o.run),
+	});
+}
+
+const text = (v: unknown, max: number) => (typeof v === "string" && v.length > 0 && v.length <= max && !/[\r\n]/.test(v) ? v : undefined);
+/** Who asks: the boss's own `/boss reload` and a plain shell's `cli.mjs reload` name `boss`; a main's shell names `command` with its session, which the pass holds to a standing main (reloadgate.ts `starterGate`). */
+function starterOf(r: Request): Starter | string {
+	const session = text(r.session, 64);
+	if (r.by === "boss") return { kind: "boss", ...(session ? { session } : {}) };
+	if (r.by === "command") return session ? { kind: "command", session } : "a command main names its session";
+	return "reload-start needs by: boss or command";
+}
+/** The wire shape of a pass: its state and one line of where it stands. */
+const view = (p: Pass) => ({ pass: p, line: progressLine(p) });
+
+/** The control requests of the reload pass; undefined for any other. */
+export function reloadReply(passes: ReloadPasses | undefined, r: Request): Promise<Reply> | undefined {
+	if (r.cmd !== "reload-start" && r.cmd !== "reload-status" && r.cmd !== "reload-cancel") return undefined;
+	if (!passes) return Promise.resolve({ ok: false, error: "reload passes run in the primary sb server only (the default Herdr's)" });
+	if (r.cmd === "reload-status") {
+		const p = passes.status(text(r.pass, 16));
+		return Promise.resolve(p ? { ok: true, ...view(p) } : { ok: false, error: r.pass ? `no pass ${String(r.pass)}` : "no reload pass has run" });
+	}
+	if (r.cmd === "reload-cancel") {
+		const id = text(r.pass, 16), p = id ? passes.cancel(id) : undefined;
+		return Promise.resolve(p ? { ok: true, ...view(p) } : { ok: false, error: id ? `pass ${id} is not running` : "reload-cancel needs a pass" });
+	}
+	const starter = starterOf(r);
+	if (typeof starter === "string") return Promise.resolve({ ok: false, error: starter });
+	const sessions = Array.isArray(r.sessions) ? r.sessions.filter((s): s is string => Boolean(text(s, 200))).slice(0, 64) : undefined;
+	const deadline = typeof r.deadlineMs === "number" && Number.isFinite(r.deadlineMs) && r.deadlineMs >= 60_000 && r.deadlineMs <= 24 * 3_600_000 ? r.deadlineMs : undefined;
+	const ask: StartAsk = { starter, ...(sessions?.length ? { sessions } : {}), ...(r.stale === true ? { stale: true } : {}), ...(r.armed === true ? { armed: true } : {}), ...(deadline ? { deadlineMs: deadline } : {}), ...(text(r.why, 200) ? { why: text(r.why, 200)! } : {}) };
+	return passes.start(ask).then(({ pass, added, joined }) => ({ ok: true, ...view(pass), added, joined }), (error: unknown) => ({ ok: false, error: String((error as Error)?.message ?? error) }));
+}

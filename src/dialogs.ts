@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type OpenCall, type Pending, type Relayed, SECRET, SEVERAL } from "./ask.ts";
-import type { Ack, AnswerMessage, Bridge, CloseResult, Dialogs, FormMessage, FormReply, LocalHub, ParkResult, ToHub } from "./bridge.ts";
+import type { Ack, AnswerMessage, Bridge, CloseResult, Dialogs, FormMessage, FormReply, LocalHub, ParkResult, ReloadResult, ToHub } from "./bridge.ts";
 import { guiNamespace, MAX_QUEUED, QUEUED_TEXT, REGISTER } from "./bridgewire.ts";
 import { answerOk, type BlockAnswer, createCaps, type Doc, docsOf, type Fields, fieldsOk, type FormResult, type Shelf } from "./documents.ts";
 import type { Session } from "./herdr.ts";
@@ -13,6 +13,7 @@ import { checkProbe, type Editor } from "./probe.ts";
 import { checkPull, type Pull } from "./pull.ts";
 import { type Monitor, monitorsOk } from "./monitors.ts";
 import { todoOk, type TodoSum } from "./todo.ts";
+import type { SbFacts } from "./reloadself.ts";
 
 // The hub, in the session that runs the GUI server: it takes the dialog lists bridges relay (bridge.ts), binds each to the unit on the
 // bridge's pane, decides whether the page may answer it, and carries an answer to that bridge. A list counts only from the session intercom
@@ -30,12 +31,21 @@ export const PULL_MS = 4000, PULL_BUDGET_MS = 2500;
 export const PROBE_MS = 1000, PROBE_AGAIN_MS = 3000;
 /** How long a park waits for its session: every child's cancel confirms its exit first (park.ts). */
 export const PARK_MS = 60_000;
+/** How long a reload pass's ask waits for its session (reloadself.ts reads its pane list once). */
+export const RELOAD_MS = 10_000;
 const ACK_MS = 5000, FORM_MS = 5000, KEEP_MS = 600_000, KEEP = 256, MAX_TEXT = 8192, MAX_NOTE = 2048, MAX_ALL = 12_288;
 export const ANSWER_ID = /^[A-Za-z0-9_-]{16,64}$/, CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 interface Channel { snapshot(): { connected: boolean; owner?: { sessionId: string; epoch: string } }; publish(payload: unknown, options?: { audience?: "owner" | "capable"; ownerOnly?: boolean }): void }
 type Event = { type: string; fromSessionId?: string; sessionId?: string; owner?: { sessionId: string; epoch: string }; payload?: unknown };
 /** Where an answer for a unit goes: its bridge, in the session `from`. */
 export interface Target { from: string; bridgeId: string; answer: Answerable }
+/** A bridge's word on its sb (reloadself.ts `SbFacts`), kept only in shape. */
+const sbOk = (v: unknown): SbFacts | undefined => {
+	const o = v as Partial<SbFacts> | undefined, short = (x: unknown, n: number) => typeof x === "string" && x.length > 0 && x.length <= n;
+	if (!o || !short(o.version, 40) || !short(o.start, 20)) return undefined;
+	const r = o.reloaded && short(o.reloaded.pass, 16) && short(o.reloaded.from, 40) ? { reloaded: { pass: o.reloaded.pass, from: o.reloaded.from } } : {};
+	return { version: o.version!, start: o.start!, ...r };
+};
 /** A dialog the hub's last reading made answerable (not a secret, not terminal-only): the unit key, its owner, and where an answer goes. The sb server forwards these to a controller (src/link/dialogs-out.ts). */
 export interface Offer { key: string; owner: string; target: Target }
 /** Whether a dialog is still listed by a bridge; when not, who closed it (`remote` for an answer the hub carried, `local` for the terminal, else what the bridge said), `gone` when its bridge left or never said. */
@@ -104,7 +114,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 	};
 	let bound = new Map<string, { from: string; b: Dialogs }>(), targets = new Map<string, Target>(), reach = new Map<string, { from: string; bridgeId: string }>(), placed = new Map<string, string>();
 	const bridges = new Map<string, Dialogs & { seenEpoch?: string }>(), waiting = new Map<string, (ack?: Ack) => void>(), done = new Map<string, { key: string; at: number; sent: Sent }>(), retries = new Map<string, (local?: boolean) => void>(), probes = new Map<string, (e?: Editor) => void>(), lists = new Map<string, (c?: Cmd[]) => void>(), pulls = new Map<string, (p?: Pull) => void>();
-	const closes = new Map<string, (r?: Pick<CloseResult, "accepted" | "reason">) => void>(), checks = new Map<string, (r?: { reason?: string }) => void>(), parks = new Map<string, (r?: ParkResult) => void>();
+	const closes = new Map<string, (r?: Pick<CloseResult, "accepted" | "reason">) => void>(), checks = new Map<string, (r?: { reason?: string }) => void>(), parks = new Map<string, (r?: ParkResult) => void>(), reloads = new Map<string, (r?: ReloadResult) => void>();
 	const caps = createCaps(), forms = new Map<string, (r?: FormReply) => void>();
 	/** The gates and approvals each bridge has open (the last lists), so a close with `allow` can be told what it allowed. */
 	const gates = new Map<string, Map<string, AllowNote>>();
@@ -147,7 +157,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		const queued = msg.type === "dialogs" && Array.isArray(msg.queued) && msg.queued.length <= MAX_QUEUED && msg.queued.every((q) => typeof q?.text === "string" && q.text.length <= QUEUED_TEXT && (q.as === "steer" || q.as === "followUp")) ? msg.queued.map(({ text, as }) => ({ text, as })) : undefined;
 		const monitors = msg.type === "dialogs" && monitorsOk(msg.monitors) ? msg.monitors.map(({ id, what, status, exit, last, load, lines, at, ended }) => ({ id, what, status, exit, last, load, lines, at, ended })) : undefined;
 		const todo = msg.type === "dialogs" && todoOk(msg.todo) ? { done: msg.todo.done, total: msg.todo.total, ...(msg.todo.now && { now: msg.todo.now }), ...(msg.todo.graph && { graph: msg.todo.graph }), ...(msg.todo.doing !== undefined && { doing: msg.todo.doing }), ...(msg.todo.doingUid && { doingUid: msg.todo.doingUid }), ...(msg.todo.runs && { runs: msg.todo.runs.map(({ id, run, uid }) => ({ id, run, ...(uid && { uid }) })) }), ...(msg.todo.steps && { steps: msg.todo.steps.map(({ id, kind, status, name, round, outcome }) => ({ id, kind, status, ...(name !== undefined && { name }), ...(round !== undefined && { round }), ...(outcome && { outcome }) })) }) } : undefined;
-		if (closed && str(msg.pane) && (msg.file === null || str(msg.file)) && Array.isArray(msg.dialogs) && msg.dialogs.every(valid)) (noteAllows(from, msg), bridges.set(from, { ...msg, seenEpoch: channel?.snapshot().owner?.epoch, ...(docs ? { documents: docs } : { documents: [], docsCut: true as const }), queued, monitors, todo, can: Array.isArray(msg.can) && msg.can.includes("park") ? ["park"] : undefined }), changed());
+		if (closed && str(msg.pane) && (msg.file === null || str(msg.file)) && Array.isArray(msg.dialogs) && msg.dialogs.every(valid)) (noteAllows(from, msg), bridges.set(from, { ...msg, seenEpoch: channel?.snapshot().owner?.epoch, ...(docs ? { documents: docs } : { documents: [], docsCut: true as const }), queued, monitors, todo, can: Array.isArray(msg.can) ? (["park", "reload"] as const).filter((c) => msg.can!.includes(c)) : undefined, sb: sbOk(msg.sb) }), changed());
 		else if (msg.type === "dialogs" && bridges.has(from)) delete bridges.get(from)!.seenEpoch;
 		if (msg.type === "ack") waiting.get([from, msg.bridgeId, msg.id, msg.answerId].join("\n"))?.(msg);
 		if (msg.type === "retry-turn-result") retries.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(msg.local === true);
@@ -158,6 +168,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		if (msg.type === "close-check-result" && str(msg.reqId) && opt(msg.reason) && (msg.reason?.length ?? 0) <= 512) checks.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(msg.reason ? { reason: msg.reason } : {});
 		const names = (l: unknown) => Array.isArray(l) && l.length <= 32 && l.every((x) => str(x) && x.length <= 300);
 		if (msg.type === "park-result" && str(msg.reqId) && Number.isSafeInteger(msg.count) && msg.count >= 0 && names(msg.names) && names(msg.skipped) && names(msg.failed)) parks.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(msg);
+		if (msg.type === "reload-result" && str(msg.reqId) && typeof msg.accepted === "boolean" && opt(msg.reason) && (msg.reason?.length ?? 0) <= 200) reloads.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(msg);
 		if (msg.type === "form-result" && typeof msg.accepted === "boolean" && opt(msg.reason) && (msg.reason?.length ?? 0) <= 512) forms.get([from, msg.bridgeId, msg.id, msg.answerId].join("\n"))?.(msg);
 	};
 	const onEvent = (e: Event) => {
@@ -209,7 +220,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		attention(sessions: Session[]): boolean | undefined;
 		localRetry(session: string, turn: string): Promise<boolean>; readonly running: boolean; readonly me: string; onChange(cb: () => void): () => void; answerable(): Offer[]; openIds(): string[]; monitors(): { pane: string; what: string }[]; outcome(dialogId: string): Outcome; start(onChange: () => void): void; track(): void; stop(): void; relayed(sessions: Session[], refs: Map<string, Ref>): Relayed; target(key: string): Target | undefined;
 		has(key: string, owner: string, at?: { pane?: string; file?: string }): boolean; replay(answerId: string, key: string): Sent | undefined; ended(key: string, dialog: string, answerId: string): Sent | undefined; send(key: string, t: Target, a: Answer): Promise<Sent>;
-		probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; pull(key: string, step: "begin" | "finish", ref?: string): Promise<Pull | undefined>; commands(key: string, prefix: string): Promise<Cmd[] | undefined>; close(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; closeCheck(key: string): Promise<{ reason?: string } | undefined>; parkable(key: string): boolean | undefined; park(key: string, op: "park" | "unpark"): Promise<ParkResult | undefined>; doc(cap: string): { key: string; doc: Doc } | undefined; form(cap: string, answerId: string, fields: Fields, answer?: BlockAnswer): Promise<FormResult | undefined>;
+		probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; pull(key: string, step: "begin" | "finish", ref?: string): Promise<Pull | undefined>; commands(key: string, prefix: string): Promise<Cmd[] | undefined>; close(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; closeCheck(key: string): Promise<{ reason?: string } | undefined>; parkable(key: string): boolean | undefined; park(key: string, op: "park" | "unpark"): Promise<ParkResult | undefined>; bridgeOf(session: string): { id: string; reload: boolean; running: number; sb?: SbFacts } | undefined; reload(session: string, ask: { pass: string; armed: boolean; note?: string; noteOnly?: true }): Promise<{ accepted: boolean; reason?: string } | undefined>; doc(cap: string): { key: string; doc: Doc } | undefined; form(cap: string, answerId: string, fields: Fields, answer?: BlockAnswer): Promise<FormResult | undefined>;
 	} = {
 		receive,
 		/** Whether the bridge bound to `key` relays an open dialog of `owner` (a signal from the runtime that owns the approval, not from the session file). With `at` (the unit's pane and file) the bridges are read directly too, so a dialog relayed since the last net reading counts at once, on the pane intercom placed it on at that reading or the one it names (a guard's signal: a match only adds a refusal). */
@@ -265,7 +276,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 			change = () => {};
 			[bridges, bound, targets, reach, placed, shelves, gates].forEach((m) => m.clear());
 			caps.clear(); // a capability lives as long as its server
-			[...waiting.values(), ...retries.values(), ...probes.values(), ...lists.values(), ...pulls.values(), ...forms.values(), ...closes.values(), ...checks.values(), ...parks.values()].forEach((w) => w());
+			[...waiting.values(), ...retries.values(), ...probes.values(), ...lists.values(), ...pulls.values(), ...forms.values(), ...closes.values(), ...checks.values(), ...parks.values(), ...reloads.values()].forEach((w) => w());
 			// What was relayed is gone with the page's state: the bridges are asked for their open dialogs again, so a gate still open is known when it closes.
 			if (tracking) sync();
 		},
@@ -344,6 +355,10 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		parkable: (key) => ((t) => (t ? bridges.get(t.from)?.bridgeId === t.bridgeId && bridges.get(t.from)?.can?.includes("park") === true : undefined))(reach.get(key)),
 		/** Asks the session bound to `key` to park or unpark its own subagents (park.ts); undefined when it did not answer in time. */
 		park: (key, op) => ((t) => request(key, parks, () => undefined, (reqId) => ({ type: "park", reqId, op }), PARK_MS, 0, t))(reach.get(key)),
+		/** The bridge a session relays from now (reloadpass.ts): its id, which changes with every start of its sb, whether it answers a reload, its running monitors, and what it says of its sb. */
+		bridgeOf: (session) => ((b) => b && { id: b.bridgeId, reload: b.can?.includes("reload") === true, running: (b.monitors ?? []).filter((m) => m.status === "running").length, ...(b.sb ? { sb: b.sb } : {}) })(bridges.get(session)),
+		/** Asks the session's sb to reload itself (reloadself.ts), straight to the bridge it relays from now; undefined when it did not answer in time. */
+		reload: (session, ask) => ((b) => (b ? request("", reloads, () => undefined, (reqId) => ({ type: "reload", reqId, ...ask }), RELOAD_MS, 0, { from: session, bridgeId: b.bridgeId }) : Promise.resolve(undefined)))(bridges.get(session)).then((r) => r && { accepted: r.accepted, ...(r.reason ? { reason: r.reason } : {}) }),
 		commands: (key, prefix) => request(key, lists, () => checkCommands(local.commands(prefix)), (reqId) => ({ type: "commands", reqId, prefix })),
 		/** A listed document by its capability, as its bridge lists it now (a list that changed since the reading counts, a bridge that left does not). */
 		doc(cap) {

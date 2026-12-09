@@ -71,6 +71,7 @@ import { createPool } from "./pool/tool.ts";
 import { registerChildPoolGuard, registerPoolFence } from "./pool/fence.ts";
 import { poolEnabled } from "./pool/store.ts";
 import { createParking, type Parking } from "./park.ts";
+import { createReloadSelf } from "./reloadself.ts";
 import { resultDelivery } from "./host/result-delivery.ts";
 import { registerHeavy } from "./heavyguard.ts";
 import { registerHookGuard } from "./hookgrants.ts";
@@ -103,7 +104,8 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		// Dialogs go to the GUI in the sb server, whose gui.json (in this session's slot of the state directory) names its intercom session; no hub runs in a session.
 		const retry = retryTurns();
 		let parking: Parking | undefined; // `/boss park` (park.ts): a session's own subagents, which `/boss park all` reaches through its bridge; a subagent parks none
-		const bridge = startBridge(pi, { verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined, close: (keep) => (closeSelf ? closeSelf(keep) : "A subagent is closed by the session that launched it."), ...(env.PI_SUBAGENT_ID ? {} : { park: (op: "park" | "unpark") => (parking ? parking.run(op) : Promise.reject(new Error("this session parks no subagents"))) }) });
+		const reload = env.PI_SUBAGENT_ID ? undefined : createReloadSelf(kit, { refusal: () => (runMode.active() ? "a tower run loads the new code with its next run" : undefined) }); // the reload pass's in-process path (reloadself.ts), asked through the bridge
+		const bridge = startBridge(pi, { verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined, close: (keep) => (closeSelf ? closeSelf(keep) : "A subagent is closed by the session that launched it."), ...(env.PI_SUBAGENT_ID ? {} : { reload, park: (op: "park" | "unpark") => (parking ? parking.run(op) : Promise.reject(new Error("this session parks no subagents"))) }) });
 		// Auto mode (auto.ts) is registered first of the guards and holds in every pi in Herdr, subagents included: it follows auto.json, refuses what would wait for the boss, and reaches the server through the session's look, or a plain ask where it has none.
 		const declined = registerDeclined(pi); // a cancel with no words may be a slipped Esc (declined.ts), subagents included
 		let lookAsk: Ask | undefined, runKind: (() => string | undefined) | undefined; // the session's look at the server and its run's kind, assigned below once the session is no subagent

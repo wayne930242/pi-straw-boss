@@ -141,6 +141,7 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 | `/boss server stop` | 確認後刻意停掉它。除了老闆的指令，沒有東西會再把它啟動。 |
 | `/boss server restart [reason]` | 確認後在同一個 port 重新啟動它，確認會指名正在跑的火車。開著的頁面會自己重新連線。 |
 | `/boss server logs [n]` | 它的 log 最後 `n` 行（預設與上限都是 200）。 |
+| `/boss reload [--stale] [--include-armed] [<name\|id>…]` | 把這台電腦上閒著的主智慧體、聊天者與列車重載到磁碟上的 sb，這個 session 最後：它們的 sb 做得到就在行程內重載，否則在編輯區是空的閒置 pane 打入 `/reload`。pane 正忙、有子智慧體在跑、有 monitor 或 loop 在動（除非給了 `--include-armed`）或列車步驟正在跑，都讓 session 等到期限為止。`/boss reload status` 顯示這一輪；`/boss reload cancel <pass>` 結束它。見[重載一輪](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/#重載一輪)。 |
 | `/boss locale` | 顯示 sb 的語言（英文或繁體中文）與它的來源：`config.json` 的 `locale`，否則取自環境變數。 |
 | `/boss locale zh-TW` · `en` · `auto` | 寫進 `config.json`，或改回取自環境變數（`auto`）。server 與 `/boss` 指令立即生效，塔台提示在下次啟動時生效；已寫好的卡片保留原本的語言。見[語言](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/#語言)。 |
 
@@ -213,6 +214,7 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 | `cli.mjs capacity load\|waits [--since 24h] [--json]` | [負載監測](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)取樣的報表，直接讀檔，不必問 server。`load` 印出每小時的負載（Windows 為忙碌比例）、可用記憶體、swap、green／amber／red 各幾分鐘，以及 sb server 自己的 CPU、記憶體與最長停頓；`waits` 印出各等級的時數與各優先層級的准入等待（p50、p95、最大值），取自啟動佇列的 `admit-granted` 紀錄。等級也計入 swap 增量、大小，以及 Linux 的記憶體 PSI。`--since` 接受 `30m`、`24h` 或 `7d`。 |
 | `cli.mjs heavy run --class <c> --tier <t> --session <id> [--name <n>] [--label <l>] [--bypass boss\|tower] -- <program> [args]` | sb 套在重型 `MonitorCreate` 指令外的包裝（[重型工作名額](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)）：等待名額（每分鐘印一行 JSON 進度），在自己的行程群組裡帶著 `SB_HEAVY_HELD` 執行程式，群組結束前都持有名額，結束碼即程式的結束碼（被停止時為 143）。不必手動輸入。 |
 | `cli.mjs heavy list [--json]` | 生效中的重型工作名額、持有者（標籤、名稱、優先層級、pid、已持有幾分鐘、指令）與依服務順序排列的等待者，直接讀 `<state>/locks/heavy/`，不必問 server。 |
+| `cli.mjs reload [--session <id\|name>[,…]] [--stale] [--include-armed] [--deadline 30m] [--why <text>] [--watch] [--json]`、`cli.mjs reload status [<pass>]`、`cli.mjs reload cancel <pass>` | 在正在跑的 sb server 啟動一輪重載（不會啟動 server）、查看它或取消它。從主智慧體的 shell 執行時，只有這台電腦的常駐主智慧體可以啟動，它排最後；其他主智慧體、聊天者或子智慧體會被拒絕，改請老闆（`/boss reload`）或主塔台處理。`--watch` 每看一次印一行 JSONL 的 `progress`，供 `MonitorCreate` 使用，最後一行是 `monitorOutcome`；有 session 被略過或失敗時結束碼為 1。見[重載一輪](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/#重載一輪)。 |
 
 見 [sb server](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/)，以及從一般 shell 讀網的 [從 shell](/pi-straw-boss/docs/zh-tw/reference/how-it-works/from-a-shell/)。
 
