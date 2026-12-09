@@ -3498,6 +3498,22 @@ Exit codes: 0 done; 1 a step failed (one JSON line on stderr); 2 usage; 3 the se
 
 </details>
 
+### Reload pass
+
+After an install every running pi session keeps the sb it loaded until it reloads. A reload pass, the command center's way to reload mains ([spec](specs/2026-12-09-command-center.md)), reloads the idle mains, chatters and trains of this computer onto the sb on disk. The boss starts one with `/boss reload` in any pi or with `cli.mjs reload` from a shell; a main whose shell runs `cli.mjs reload` starts it as the command main. The primary sb server runs the pass and keeps it in `<state>/reload/<pass>.json`, so the command may exit and the pass goes on, and a server restarted mid-pass takes it up again.
+
+<details>
+<summary>Details</summary>
+
+- **Targets.** Mains of every kind, chatters, and trains on this computer. `--session` names some (a name, a session id, or its first 4 characters or more), `--stale` keeps the sessions whose loaded sb differs from the one on disk. Never a subagent, a tower or head run (each run is a fresh pi), another pane, or a teammate's device. One pass runs at a time: a second request adds its sessions to it.
+- **Order.** Oldest bundle first, at most 3 reloads at a time and 1 at red. The session that started the pass goes last, and is told the result of the others before it reloads.
+- **In process.** The server asks the session's sb through its bridge (`reload` on the hub's channel). That sb checks again, at the moment, that no turn runs, no message waits, no dialog is open, its editor is empty, no subagent runs, and no monitor or loop is active (unless `--include-armed`). Then it queues its own `/boss-reload` once pi settles, and that command calls `ctx.reload()`: nothing is typed, so a draft is never touched. The new runtime reports through its bridge and leaves one line in the session: `sb: reloaded by the command center (pass r3, sb 0.155.1 → 0.156.0)`.
+- **Typed.** A session whose sb has no in-process reload, or did not answer twice, gets `/reload` and Enter from the Herdr CLI (`herdr pane send-text`, then `send-keys`), the only processes a pass starts. Any idle pane whose editor its sb reads as empty may be typed into, a focused one only after 2 minutes idle; never one with text. A session the server cannot read (no bridge) is `skipped: unknown`. A typed reload counts only when the session comes back from a start whose reason is `reload`; after 2 minutes without one it is `failed: no reload seen`.
+- **Guards.** One gate decides, `src/server/reloadgate.ts`, with its table test: a working or blocked pane, live subagents, a running monitor or loop, and a train or integrator while a train step runs make a target wait. Past the deadline (`--deadline`, 30 minutes by default) a wait becomes `skipped` with its reason. A pass never stops a turn, closes a pane, or presses Escape.
+- **Seeing it.** `cli.mjs reload status` and `/boss reload status` print one line, `reload r3 · 6/11 done · 3 waiting (api: subagents, web: busy) · deadline 14:40`, and `--json` each target's state. `cli.mjs reload --watch` prints one JSONL `progress` line per look, for `MonitorCreate`, and ends with a `monitorOutcome` line: `reload r3 ended · 9 reloaded · 1 typed (old: sb 0.150.2 → 0.156.0) · 2 skipped (api: subagents; web: monitor) · 0 failed`. `reload cancel <pass>` skips what still waits. The server log has `reload-start`, `reload-request`, `reload-typed`, `reload-done`, `reload-skip`, and `reload-end`.
+
+</details>
+
 ### In a session
 
 After `cli.mjs stop` the sessions do not restart the server: it was stopped on purpose, and only `up`, `serve`, or `/boss server` start it again. `/boss server` shows the state and starts the server when it is down, also when it was stopped on purpose. `/boss server stop` stops it on purpose after a confirm that says every workspace then loses its live tower and mains are demoted 15 s later. `/boss server restart [--downgrade] [reason]` restarts it after a confirm, which names any train that runs. The `/boss server restart` command also clears a stop on purpose (it is the boss's own start).
