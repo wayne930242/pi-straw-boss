@@ -78,3 +78,14 @@ function holdOf(f: ReloadFacts): WaitReason | "unknown" | undefined {
 	if (f.focused && f.idleMs < TYPE_IDLE_MS) return "focused";
 	return undefined;
 }
+
+export const STARTER_REFUSED = "Only the boss or this computer's standing main starts a reload pass: ask the boss (/boss reload) or the head tower.";
+/**
+ * Who may start a pass, until C1 holds it to the command main the server opened (boss 2026-12-09, 「只有我和常駐值勤 main（建議）」): the boss (his typed `/boss reload`, or a shell with no intercom id), the server's own pass,
+ * and a main of this computer whose kind is `standing`, as the look found it. Every other main, a chatter, a tower, and a session the look does not know are refused.
+ */
+export function starterGate(starter: { kind: string; session?: string }, seen: readonly { session: string; role: string; duty?: string; remote: boolean }[]): string | undefined {
+	if (starter.kind === "boss" || starter.kind === "server") return undefined;
+	const me = seen.find((s) => s.session === starter.session);
+	return me && !me.remote && me.role === "main" && me.duty === "standing" ? undefined : STARTER_REFUSED;
+}

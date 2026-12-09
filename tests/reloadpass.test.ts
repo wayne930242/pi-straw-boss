@@ -72,7 +72,7 @@ test("an editor with text holds the in-process path and is never typed into, how
 });
 
 test("the session that started the pass goes last, told the others' result first", async () => {
-	const { passes, reloaded, asked, w } = world([unit("me"), unit("a"), unit("b")]);
+	const { passes, reloaded, asked, w } = world([unit("me", { duty: "standing" }), unit("a"), unit("b")]);
 	const { pass } = await passes.start({ starter: { kind: "command", session: "me" } });
 	await settle(passes);
 	assert.deepEqual(asked(), ["a", "b"], "the starter waits for the others");
@@ -88,6 +88,14 @@ test("the session that started the pass goes last, told the others' result first
 	assert.equal(ended.outcome, "done");
 	assert.deepEqual(ended.targets.map((t) => [t.name, t.state, t.how, t.from, t.to]), [["me", "reloaded", "process", "1.0.0", "2.0.0"], ["a", "reloaded", "process", "1.0.0", "2.0.0"], ["b", "reloaded", "process", "1.0.0", "2.0.0"]]);
 	assert.equal(w.requests.filter((r) => r.noteOnly).length, 0, "a starter that reloaded was told before, not again");
+});
+
+test("a coordinator, a chatter or an unknown session that asks is refused and nothing starts; a standing main starts it", async () => {
+	const { passes, w } = world([unit("co", { duty: "coordinator" }), unit("chat", { role: "member" }), unit("std", { duty: "standing" })]);
+	for (const session of ["co", "chat", "gone"]) await assert.rejects(passes.start({ starter: { kind: "command", session } }), /ask the boss \(\/boss reload\) or the head tower/, session);
+	assert.equal(passes.status(), undefined, "no pass was written");
+	assert.deepEqual(w.requests, []);
+	assert.equal((await passes.start({ starter: { kind: "command", session: "std" } })).pass.id, "r1");
 });
 
 test("a starter that was not reloaded is told the result at the end, as a note", async () => {

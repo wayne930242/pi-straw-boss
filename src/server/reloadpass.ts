@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeJson } from "../capacity.ts";
 import { newer } from "../semver.ts";
-import { reloadGate, targetGate, type WaitReason } from "./reloadgate.ts";
+import { reloadGate, starterGate, targetGate, type WaitReason } from "./reloadgate.ts";
 
 // The reload pass (docs/specs/2026-12-09-command-center.md §5): after an install the running pi sessions keep the old code until each one reloads; the pass reloads them, one look at a time, in the
 // sb server. It lives in `<state dir>/reload/<pass id>.json`, so the CLI that asked may exit and the pass goes on, and a restarted server takes up a pass that has not ended.
@@ -51,8 +51,8 @@ export interface PassDeps {
 	hold(): boolean;
 	/** The pi-straw-boss version on disk, which `--stale` compares a session's loaded one with. */
 	version(): string;
-	/** Who may start a pass (C1 is not built: a command main is any caller's session for now). */
-	may?(starter: Starter): string | undefined;
+	/** Who may start a pass, judged on the look the start makes (reloadgate.ts `starterGate` by default). */
+	may?(starter: Starter, seen: Seen[]): string | undefined;
 	/** Runs `fn` every `ms` until the returned stop; the pass's own timer. */
 	every?(ms: number, fn: () => void): () => void;
 }
@@ -110,9 +110,8 @@ export function createReloadPasses(d: PassDeps) {
 	}
 
 	async function start(ask: StartAsk): Promise<{ pass: Pass; added: number; joined: boolean }> {
-		const no = d.may?.(ask.starter);
+		const seen = await d.look(), now = d.now(), no = (d.may ?? starterGate)(ask.starter, seen);
 		if (no) throw new Error(no);
-		const seen = await d.look(), now = d.now();
 		if (active) {
 			const { targets, unmatched } = pick(ask, seen, new Set(active.targets.map((t) => t.session)));
 			active.targets.push(...targets);

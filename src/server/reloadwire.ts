@@ -5,6 +5,7 @@ import type { HerdrRun, World } from "../herdr.ts";
 import type { Found, Net, Unit } from "../net.ts";
 import { freshPressure } from "./loadstate.ts";
 import { runningTrains } from "./restartguard.ts";
+import { starterGate } from "./reloadgate.ts";
 import { createReloadPasses, type Pass, progressLine, type ReloadPasses, type Seen, type StartAsk, type Starter } from "./reloadpass.ts";
 import type { Reply, Request } from "./socket.ts";
 
@@ -79,6 +80,7 @@ export interface StartReloads {
 export function startReloads(o: StartReloads): ReloadPasses {
 	return createReloadPasses({
 		dir: o.dir, now: o.now, log: o.log, version: () => diskVersion(o.root, o.version), red: () => redNow(o.stateDir, o.now()), trainsRun: () => trainsRun(o.stateDir, o.now),
+		may: starterGate, // until C1: the boss and this computer's standing main
 		hold: () => false, // C4 (the maintenance hold) is not built: a train step holds trains and integrators until it ends
 		look: async () => {
 			const [net, world] = await Promise.all([o.read(), o.world().catch(() => undefined)]);
@@ -91,7 +93,7 @@ export function startReloads(o: StartReloads): ReloadPasses {
 }
 
 const text = (v: unknown, max: number) => (typeof v === "string" && v.length > 0 && v.length <= max && !/[\r\n]/.test(v) ? v : undefined);
-/** Who asks: the boss's own `/boss reload` and a shell's `cli.mjs reload` name `boss`; a session that names itself `command` is the command main (C1 will hold that to the session the server opened). */
+/** Who asks: the boss's own `/boss reload` and a plain shell's `cli.mjs reload` name `boss`; a main's shell names `command` with its session, which the pass holds to a standing main (reloadgate.ts `starterGate`). */
 function starterOf(r: Request): Starter | string {
 	const session = text(r.session, 64);
 	if (r.by === "boss") return { kind: "boss", ...(session ? { session } : {}) };

@@ -24,7 +24,7 @@ import { ServerWorld } from "./server-world.ts";
 const unit = (key: string, over: Partial<Unit> = {}): Unit => ({ id: key, key, control: true, name: key, role: "main", mark: "idle", subs: [], ...over });
 const seen = (session: string, over: Partial<Seen> = {}): Seen => ({ session, name: session, role: "main", pane: `p-${session}`, remote: false, status: "idle", focused: false, subagents: 0, monitors: 0, bridge: { id: `b-${session}`, reload: true, version: "1.0.0", start: "startup" }, ...over });
 
-function passes(world: Seen[] = [seen("api"), seen("web", { status: "working" })]) {
+function passes(world: Seen[] = [seen("api"), seen("web", { status: "working", duty: "standing" }), seen("co", { duty: "coordinator", status: "working" })]) {
 	return createReloadPasses({
 		dir: mkdtempSync(join(tmpdir(), "sb-reloadcli-")), now: () => 1_000_000_000, log: () => {}, look: async () => world, request: async () => ({ accepted: true }), editor: async () => "empty", type: async () => {},
 		red: () => false, trainsRun: () => false, hold: () => false, version: () => "2.0.0", every: () => () => {},
@@ -42,6 +42,7 @@ test("the control requests: a start names who asks; status and cancel name a pas
 	assert.deepEqual(await reloadReply(p, { cmd: "reload-status" }), { ok: false, error: "no reload pass has run" });
 	assert.deepEqual(await reloadReply(p, { cmd: "reload-start" }), { ok: false, error: "reload-start needs by: boss or command" });
 	assert.deepEqual(await reloadReply(p, { cmd: "reload-start", by: "command" }), { ok: false, error: "a command main names its session" });
+	assert.match(String((await reloadReply(p, { cmd: "reload-start", by: "command", session: "co" }))!.error), /ask the boss \(\/boss reload\) or the head tower/, "a coordinator main is refused");
 	const started = await reloadReply(p, { cmd: "reload-start", by: "command", session: "web", sessions: ["api", "web", 7, "x\ny"], armed: true, deadlineMs: 5 });
 	assert.equal(started!.ok, true);
 	const pass = started!.pass as { id: string; starter: unknown; armed: boolean; deadline: number; started: number; targets: { name: string }[] };
@@ -61,7 +62,10 @@ test("cli.mjs reload asks the running server and never starts one; a main's shel
 		const code = await run(["reload", ...args], { env: { ...world.env, ...env }, ctx: world.ctx(), out: (s) => { stdout += s; }, err: (s) => { stderr += s; } });
 		return { code, stdout, stderr };
 	};
-	const plain = { PI_INTERCOM_SESSION_ID: "" };
+	const plain = { PI_INTERCOM_SESSION_ID: "", PI_SUBAGENT_ID: "" };
+	const child = await cli({ PI_INTERCOM_SESSION_ID: "kid", PI_SUBAGENT_ID: "kid" });
+	assert.equal(child.code, 1);
+	assert.match(child.stderr, /a subagent does not start a reload pass/);
 	assert.equal((await cli(plain, "--bogus")).code, 2);
 	assert.equal((await cli(plain, "cancel")).code, 2);
 	assert.equal((await cli(plain, "--deadline", "3d")).code, 2);
@@ -75,17 +79,20 @@ test("cli.mjs reload asks the running server and never starts one; a main's shel
 	t.after(() => control.close());
 	world.live.add(pid);
 	writeRecord(world.slot, { pid, socket, secret, version: "0.156.0", herdr: world.slot.herdr, mode: "detached", desk: false, intercom: { transport: "default" }, log: "/l", intercomId: "sb-server-test" });
+	const refused = await cli({ PI_INTERCOM_SESSION_ID: "co" });
+	assert.equal(refused.code, 1);
+	assert.match(refused.stderr, /ask the boss \(\/boss reload\) or the head tower/);
 	const started = await cli(plain, "--session", "api,web", "--stale", "--deadline", "10m", "--why", "after the install");
 	assert.equal(started.code, 0, started.stderr);
 	assert.match(started.stdout, /^started: reload r1 · 0\/2 done/);
-	assert.deepEqual(asked[0], { cmd: "reload-start", by: "boss", sessions: ["api", "web"], stale: true, deadlineMs: 600_000, why: "after the install" });
+	assert.deepEqual(asked[1], { cmd: "reload-start", by: "boss", sessions: ["api", "web"], stale: true, deadlineMs: 600_000, why: "after the install" });
 	const joined = await cli({ PI_INTERCOM_SESSION_ID: "web" }, "--json");
 	assert.equal(JSON.parse(joined.stdout).joined, true);
-	assert.deepEqual([asked[1]!.by, asked[1]!.session], ["command", "web"]);
+	assert.deepEqual([asked[2]!.by, asked[2]!.session], ["command", "web"]);
 	const status = await cli(plain, "status", "--json");
 	assert.equal(JSON.parse(status.stdout).pass.id, "r1");
 	const cancel = await cli(plain, "cancel", "r1");
-	assert.match(cancel.stdout, /^reload r1 cancelled · 0 reloaded · 0 typed · 1 skipped \(web: cancelled\)/, "api was asked already: it may still reload");
+	assert.match(cancel.stdout, /^reload r1 cancelled · 0 reloaded · 0 typed · 2 skipped \(web: cancelled; co: cancelled\)/, "api was asked already: it may still reload");
 	// --watch: a pass that ends after two looks.
 	const lines: string[] = [];
 	let looks = 0;

@@ -3500,7 +3500,7 @@ sequenceDiagram
 
 ### 重載一輪
 
-安裝新版之後，每個還在跑的 pi session 都留著它載入的 sb，直到它重載為止。重載一輪是指揮中心重載主智慧體的方式（[規格](specs/2026-12-09-command-center.md)），把這台電腦上閒著的主智慧體、聊天者與列車重載到磁碟上的 sb。老闆在任何 pi 裡用 `/boss reload`，或在 shell 裡用 `cli.mjs reload` 啟動一輪；主智慧體從自己的 shell 執行 `cli.mjs reload`，就以指揮中心主智慧體的身分啟動。這一輪由主要的 sb server 執行，記在 `<state>/reload/<pass>.json`，所以指令可以先結束，這一輪照樣進行；一輪進行到一半時 server 重啟，也會接著做下去。
+安裝新版之後，每個還在跑的 pi session 都留著它載入的 sb，直到它重載為止。重載一輪是指揮中心重載主智慧體的方式（[規格](specs/2026-12-09-command-center.md)），把這台電腦上閒著的主智慧體、聊天者與列車重載到磁碟上的 sb。老闆在任何 pi 裡用 `/boss reload`，或在一般的 shell 裡用 `cli.mjs reload` 啟動一輪。在指揮中心有自己的主智慧體之前，這台電腦的常駐主智慧體也可以從自己的 shell 用 `cli.mjs reload` 啟動；其他主智慧體、聊天者、塔台或子智慧體都會被拒絕，改請老闆（`/boss reload`）或主塔台處理。這一輪由主要的 sb server 執行，記在 `<state>/reload/<pass>.json`，所以指令可以先結束，這一輪照樣進行；一輪進行到一半時 server 重啟，也會接著做下去。
 
 <details>
 <summary>細節</summary>

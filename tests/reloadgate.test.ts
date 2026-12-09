@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type ReloadFacts, reloadGate, SLOTS, SLOTS_RED, targetGate, TYPE_IDLE_MS } from "../src/server/reloadgate.ts";
+import { type ReloadFacts, reloadGate, SLOTS, SLOTS_RED, STARTER_REFUSED, starterGate, targetGate, TYPE_IDLE_MS } from "../src/server/reloadgate.ts";
 
 // The reload pass's one gate (src/server/reloadgate.ts, docs/specs/2026-12-09-command-center.md §5, Guards): each guard is pinned alone here, a case in which only it says no, and the order in which they are asked.
 
@@ -13,6 +13,16 @@ test("targetGate: mains, chatters and trains on this computer are targets; subag
 	for (const role of ["main", "member", "train"]) assert.deepEqual(targetGate({ role, remote: false }), { in: true }, role);
 	for (const role of ["subagent", "tower", "head", "run", "ally", "outside"]) assert.equal(targetGate({ role, remote: false }).in, false, role);
 	assert.equal(targetGate({ role: "main", remote: true }).in, false, "a teammate's device");
+});
+
+test("starterGate: until C1 only the boss, the server's own pass, and a standing main of this computer start a pass (boss 2026-12-09, 「只有我和常駐值勤 main（建議）」)", () => {
+	const seen = [{ session: "std", role: "main", duty: "standing", remote: false }, { session: "co", role: "main", duty: "coordinator", remote: false }, { session: "plain", role: "main", remote: false }, { session: "chat", role: "member", remote: false }, { session: "tw", role: "tower", duty: "standing", remote: false }, { session: "far", role: "main", duty: "standing", remote: true }];
+	assert.equal(starterGate({ kind: "boss" }, seen), undefined);
+	assert.equal(starterGate({ kind: "boss", session: "chat" }, seen), undefined, "the boss's own /boss reload, typed in any pane");
+	assert.equal(starterGate({ kind: "server" }, seen), undefined);
+	assert.equal(starterGate({ kind: "command", session: "std" }, seen), undefined);
+	for (const session of ["co", "plain", "chat", "tw", "far", "nobody"]) assert.equal(starterGate({ kind: "command", session }, seen), STARTER_REFUSED, session);
+	assert.match(STARTER_REFUSED, /ask the boss \(\/boss reload\) or the head tower/);
 });
 
 test("reloadGate: a target no guard holds is asked in process, and one whose sb has no in-process reload is typed into", () => {
