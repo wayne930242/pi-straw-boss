@@ -113,7 +113,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					device: Type.Optional(Type.String({ description: "Only this peer's board and waits (short id, id, label)." })),
 					only: Type.Optional(Type.Literal("waits", { description: "Section waits alone." })),
 					wait: Type.Optional(Type.String({ description: "One link wait, L<n>." })),
-					ticket: Type.Optional(Type.String({ description: "Who owns this ticket id now on this computer: section owners alone (mains, cars, trains, pool, jobs, close-outs)." })),
+					ticket: Type.Optional(Type.String({ description: "Who owns this ticket id now (section owners alone)." })),
 					...(pair ? { thread: Type.Optional(Type.String({ description: "T<n>, or <owner8>/T<n> of another main." })) } : {}), // a tower run has no review threads
 				}),
 				async (params) => {
