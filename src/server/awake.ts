@@ -10,6 +10,8 @@ import { writeJson } from "../capacity.ts";
 // a wait that began before a span counts the wall time less the sleep in it. No spawn, one small file read.
 
 export interface Stamp { wall: number; mono: number }
+/** A holder's elapsed time: a clock correction cannot erase time already measured awake. */
+export const heldDuration = (wallSpan: number, awakeMs = 0) => Math.max(wallSpan || 0, awakeMs);
 /** A span the computer slept (or the server stood still): wall-clock start and end. */
 export type Slept = readonly [from: number, to: number];
 /** A step this far past its expected interval is a sleep or a stand-still (the spec's "Per process" rule). */

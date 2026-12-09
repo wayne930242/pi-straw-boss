@@ -10,6 +10,7 @@ import { readJobThreads } from "../host/jobenv.ts";
 import { isTier } from "../priority.ts";
 import { endGroup } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
+import { heldDuration } from "./awake.ts";
 import { megabytes, readSlotUse, useText } from "./slotuse.ts";
 import { lockDirOf } from "./trainlock.ts";
 
@@ -35,7 +36,7 @@ function listText(l: Look, now: number, use: ReturnType<typeof readSlotUse>): st
 	const min = (at: number) => Math.max(0, Math.floor((now - at) / 60_000)), used = (id: string) => ((u) => (u ? [useText(u), `peak ${megabytes(u.peakRssMb)}, ${u.peakProcs} procs`, `cpu ${Math.round(u.cpuS)} s`] : []))(use?.get(id));
 	return [
 		...(heavyLines(l, now, use)[0] ? heavyLines(l, now, use) : [`heavy 0/${l.count.inForce}: nothing held or waiting`]), `slots ${l.count.inForce} of ${l.count.total} in force (${l.count.level})`,
-		...l.holders.map((h) => `held ${h.k}: ${h.label} (${[h.name, h.tier, h.class, ...(h.bypass ? [`bypass ${h.bypass}`] : []), `pid ${h.pid}`, `${min(Date.parse(h.since))} min`, ...used(h.id)].filter(Boolean).join(", ")}): ${h.head}`),
+		...l.holders.map((h) => `held ${h.k}: ${h.label} (${[h.name, h.tier, h.class, ...(h.bypass ? [`bypass ${h.bypass}`] : []), `pid ${h.pid}`, `${Math.floor(heldDuration(now - Date.parse(h.since), use?.get(h.id)?.awakeMs) / 60_000)} min`, ...used(h.id)].filter(Boolean).join(", ")}): ${h.head}`),
 		...l.waiters.map((w, i) => `waiting ${i + 1}: ${w.name || w.label} (${w.tier}, ${w.class}) ${w.label} · ${min(w.queuedAt)} min: ${w.head}`),
 	].join("\n") + "\n";
 }

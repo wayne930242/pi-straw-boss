@@ -4,7 +4,7 @@ import { capDir } from "../capacity.ts";
 import type { Holder } from "../heavyslots.ts";
 import { descendants, type Proc } from "../procs/proc.ts";
 import type { ProcsDeps } from "./procs.ts";
-import { awakeStep } from "./awake.ts";
+import { awakeStep, heldDuration } from "./awake.ts";
 import { writeJson } from "./record.ts";
 
 // Measured slots (docs/specs/2026-12-09-load-allocation.md §2, M1): what each heavy-slot holder really uses, from the table the procs tick already reads (no process of its own). A holder that runs its
@@ -52,7 +52,7 @@ export function createSlotUse(d: SlotUseDeps) {
 	let last: { wall: number; mono: number } | undefined, writtenAt = -Infinity, wroteAny = false, busy = false;
 	const cpuOf = (r: Rec) => r.goneCpu + [...r.live.values()].reduce((a, b) => a + b, 0);
 	const coresOf = (r: Rec) => { const now = r.samples.at(-1), then = r.samples[0]; return now && then && now.awake > then.awake ? Math.max(0, (now.cpu - then.cpu) / ((now.awake - then.awake) / 1000)) : 0; };
-	const useOf = (r: Rec, now: number): SlotUse => ({ id: r.holder.id, k: r.holder.k, label: r.holder.label, session: r.holder.session, class: r.holder.class, tree: r.holder.tree === "marked" ? "marked" : "process", awakeMs: Math.round(r.awakeMs), wallMs: Math.max(0, now - Date.parse(r.holder.since)) || 0, cpuS: Math.round(cpuOf(r) * 10) / 10, cores: Math.round(coresOf(r) * 10) / 10, rssMb: r.rssMb, peakRssMb: r.peakRssMb, procs: r.procs, peakProcs: r.peakProcs });
+	const useOf = (r: Rec, now: number): SlotUse => ({ id: r.holder.id, k: r.holder.k, label: r.holder.label, session: r.holder.session, class: r.holder.class, tree: r.holder.tree === "marked" ? "marked" : "process", awakeMs: Math.round(r.awakeMs), wallMs: heldDuration(now - Date.parse(r.holder.since), Math.round(r.awakeMs)), cpuS: Math.round(cpuOf(r) * 10) / 10, cores: Math.round(coresOf(r) * 10) / 10, rssMb: r.rssMb, peakRssMb: r.peakRssMb, procs: r.procs, peakProcs: r.peakProcs });
 	/** A holder's processes: below its pid, or (marked) the processes with its id and what they started. */
 	const treeOf = (table: readonly Proc[], h: Holder, heavy: ReadonlyMap<number, string>) => {
 		if (h.tree !== "marked") return descendants(table, [h.pid]);

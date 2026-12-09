@@ -7,6 +7,7 @@ import { heavyGuard } from "../src/heavyguard.ts";
 import { heavyLines, type Holder, openTable, slotsInForce } from "../src/heavyslots.ts";
 import { HEAVY_KEY, heavyIdOf, parseMarkRows, readMarks } from "../src/procs/marker.ts";
 import { parsePs, PS_ARGS, type Proc } from "../src/procs/table.ts";
+import { runHeavy } from "../src/server/heavycli.ts";
 import { createProcs } from "../src/server/procs.ts";
 import { createSlotUse, readSlotUse, type SlotUseDeps, usageFileOf } from "../src/server/slotuse.ts";
 
@@ -122,6 +123,24 @@ test("awake time grows by the smaller of the wall and the monotonic step: it sto
 	await tick(-5 * MIN, 10_000); // the wall clock set back
 	assert.equal(use.list()[0]!.awakeMs, 20_000);
 	assert.equal(use.list()[0]!.wallMs, w.wall - T0);
+});
+
+test("a clock rollback cannot make measured usage, heavy list, or the final measurement shorter than the awake minute", async () => {
+	const { w, tick, measured } = world(), now = () => w.wall;
+	const table = openTable({ dir: join(w.base, "locks"), slots: () => ({ total: 1, inForce: 1, level: "green" }), now, mono: () => w.mono });
+	const h = table.ticket(holder({ pid: process.pid })).try().held!;
+	try {
+		w.holders = table.look().holders;
+		await tick(0); await tick(MIN); await tick(-1000, 0);
+		const u = readSlotUse(w.base, now())?.get(h.id);
+		assert.deepEqual([u?.wallMs, u?.awakeMs], [MIN, MIN]);
+		const out: string[] = [];
+		await runHeavy(["list"], { stateDir: w.base, env: {}, table, now, out: text => out.push(text), err: assert.fail });
+		assert.match(out.join(""), /pid \d+, 1 min, 1 min awake/);
+		h.release(); w.holders = []; await tick(0);
+		const end = measured()[0]?.facts;
+		assert.deepEqual([end?.wallMs, end?.awakeMs], [MIN, MIN]);
+	} finally { h.release(); }
 });
 
 test("on the Mac, whose monotonic clock runs through a sleep, a tick over the procs interval + 60 s late adds no awake time (review RV-W2-F001)", async () => {

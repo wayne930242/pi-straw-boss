@@ -7,7 +7,7 @@ import { type HeavyClass, type HeavyRules, heavySlots } from "./heavy.ts";
 import { levelCap } from "./heavycaps.ts";
 import { compareRank, isTier, orderKey, type Tier } from "./priority.ts";
 import { createLog, type Fact } from "./server/log.ts";
-import { awakeStep } from "./server/awake.ts";
+import { awakeStep, heldDuration } from "./server/awake.ts";
 import { FILES, fileOf, readOwnedText, slotOf } from "./server/record.ts";
 import { readSlotUse, type SlotUse, useText } from "./server/slotuse.ts";
 import { lockDirOf } from "./server/trainlock.ts";
@@ -224,7 +224,8 @@ export function openTable(d: TableDeps) {
 				released = true;
 				clearInterval(timer);
 				if (!lost && read(file) === raw) try { unlinkSync(file); } catch { /* gone */ }
-				log("heavy-released", { id: body.id, slot: k, heldMs: now() - took, awakeMs: heldAwake + awakeStep(beatAt, stamp(), d.heartbeatMs ?? HEARTBEAT_MS) });
+				const at = stamp(), awakeMs = heldAwake + awakeStep(beatAt, at, d.heartbeatMs ?? HEARTBEAT_MS);
+				log("heavy-released", { id: body.id, slot: k, heldMs: heldDuration(at.wall - took, awakeMs), awakeMs });
 			},
 		};
 	}
@@ -313,7 +314,7 @@ export function openTable(d: TableDeps) {
 /** The board's line: `heavy 3/3: web vitest (web-test, 4 min) · train web #4 (2 min) · 2 waiting`, a measured holder with its use (`web vitest (web-test, 42 min awake, 6.3 cores, 7.1 GB, 31 procs)`); nothing while nothing is held or waits. */
 export function heavyLines(l: Look, now: number, use?: ReadonlyMap<string, SlotUse>): string[] {
 	if (!l.holders.length && !l.waiters.length) return [];
-	const min = (since: string) => Math.max(0, Math.floor((now - Date.parse(since)) / 60_000));
+	const min = (since: string) => Math.floor(heldDuration(now - Date.parse(since)) / 60_000);
 	const parts = l.holders.map((h) => ((u) => `${h.label} (${h.name ? `${h.name}, ` : ""}${u ? useText(u) : `${min(h.since)} min`})`)(use?.get(h.id)));
 	return [`heavy ${l.holders.length}/${l.count.inForce}: ${[...parts, ...(l.waiters.length ? [`${l.waiters.length} waiting`] : [])].join(" · ")}`];
 }
