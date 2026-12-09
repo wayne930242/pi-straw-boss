@@ -1,0 +1,80 @@
+// The reload pass's one gate (docs/specs/2026-12-09-command-center.md §5, Guards): whether a session is a target at all, and for a target what the pass does at this look. Pure: the pass
+// (reloadpass.ts) gathers the facts and acts on the answer, and a change to who may be reloaded changes a rule here and its table test (tests/reloadgate.test.ts), never a branch in the pass.
+// The in-process path (the session's own sb reloads itself) is preferred; typing `/reload` with the Herdr CLI is for a session whose sb has no in-process reload or did not answer twice.
+// Typing goes into any idle pane whose editor its own sb read as empty (boss Q7, 「打字也可以，不限舊版」), and into a focused one only after 2 minutes idle; never into an editor with text.
+
+/** At most 3 reloads at the same time, 1 at red. */
+export const SLOTS = 3, SLOTS_RED = 1;
+/** A focused pane is typed into only after Herdr has shown it idle this long. */
+export const TYPE_IDLE_MS = 2 * 60_000;
+/** In-process requests that got no answer before the pass types instead. */
+export const REQUEST_TRIES = 2;
+
+export type WaitReason = "starter" | "busy" | "subagents" | "monitor" | "train" | "slots" | "red" | "editor" | "focused";
+export type ReloadVerdict = { do: "request" } | { do: "type" } | { do: "wait"; why: WaitReason } | { do: "skip"; why: WaitReason | "unknown" };
+
+export interface ReloadFacts {
+	/** Herdr's agent status of the pane (the net's mark): only idle and done count as idle. */
+	status: string;
+	/** How long this pass has seen the pane idle. */
+	idleMs: number;
+	/** The pane is in the active tab of the focused workspace. */
+	focused: boolean;
+	/** The session's bridge: `reload` answers an in-process reload, `older` is a bridge of an sb without it, `none` no bridge is bound (nothing of it can be read from outside). */
+	bridge: "reload" | "older" | "none";
+	/** Its running subagents (sb's host, the net's subs). */
+	subagents: number;
+	/** Its running monitors as its bridge relays them; undefined when they cannot be read. */
+	monitors: number | undefined;
+	/** `--include-armed`: a running monitor or loop does not hold it (a reload stops them). */
+	armed: boolean;
+	/** What its own sb reads in the editor, asked only before typing. */
+	editor: "empty" | "text" | "unknown";
+	/** A train session, or an integrator. */
+	train: boolean;
+	/** A train step runs on this computer (C4 not built: any live train holds trains and integrators). */
+	trainsRun: boolean;
+	/** A maintenance hold lives (C4's seam): trains do not hold their sessions inside one. */
+	hold: boolean;
+	red: boolean;
+	/** Reloads requested or typed and not yet seen done. */
+	inFlight: number;
+	/** This is the session that started the pass, and others are not finished. */
+	starterLast: boolean;
+	/** In-process requests that got no answer. */
+	unanswered: number;
+	pastDeadline: boolean;
+}
+
+const idle = (status: string) => status === "idle" || status === "done";
+
+/** Whether a unit of the net may be reloaded at all: mains of every kind, chatters and trains on this computer. A subagent finishes and ends; a tower or head run is a fresh pi that loads the new code by itself. */
+export function targetGate(t: { role: string; remote: boolean }): { in: true } | { in: false; why: string } {
+	if (t.remote) return { in: false, why: "a teammate's device" };
+	if (t.role === "main" || t.role === "member" || t.role === "train") return { in: true };
+	if (t.role === "subagent") return { in: false, why: "a subagent finishes and ends" };
+	if (t.role === "tower" || t.role === "head" || t.role === "run" || t.role === "ally") return { in: false, why: "a tower run loads the new code by itself" };
+	return { in: false, why: "not a session of the net" };
+}
+
+/** What the pass does with one target at this look. A wait past the deadline is a skip with the reason it waited for. */
+export function reloadGate(f: ReloadFacts): ReloadVerdict {
+	const held = holdOf(f);
+	if (held === "unknown") return { do: "skip", why: "unknown" };
+	if (held) return f.pastDeadline ? { do: "skip", why: held } : { do: "wait", why: held };
+	return f.bridge === "reload" && f.unanswered < REQUEST_TRIES ? { do: "request" } : { do: "type" };
+}
+
+function holdOf(f: ReloadFacts): WaitReason | "unknown" | undefined {
+	if (f.starterLast) return "starter";
+	if (!idle(f.status)) return "busy";
+	if (f.subagents > 0) return "subagents";
+	if (f.bridge === "none" || f.monitors === undefined) return "unknown";
+	if (f.monitors > 0 && !f.armed) return "monitor";
+	if (f.train && f.trainsRun && !f.hold) return "train";
+	if (f.inFlight >= (f.red ? SLOTS_RED : SLOTS)) return f.red ? "red" : "slots";
+	if (f.bridge === "reload" && f.unanswered < REQUEST_TRIES) return undefined;
+	if (f.editor !== "empty") return "editor";
+	if (f.focused && f.idleMs < TYPE_IDLE_MS) return "focused";
+	return undefined;
+}

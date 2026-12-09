@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type ReloadFacts, reloadGate, SLOTS, SLOTS_RED, targetGate, TYPE_IDLE_MS } from "../src/server/reloadgate.ts";
+
+// The reload pass's one gate (src/server/reloadgate.ts, docs/specs/2026-12-09-command-center.md §5, Guards): each guard is pinned alone here, a case in which only it says no, and the order in which they are asked.
+
+/** A target every guard lets through, by the in-process path. */
+const ok = (over: Partial<ReloadFacts> = {}): ReloadFacts => ({
+	status: "idle", idleMs: 10 * 60_000, focused: false, bridge: "reload", subagents: 0, monitors: 0, armed: false, editor: "empty", train: false, trainsRun: false, hold: false, red: false, inFlight: 0, starterLast: false, unanswered: 0, pastDeadline: false, ...over,
+});
+
+test("targetGate: mains, chatters and trains on this computer are targets; subagents, tower runs, the head, other panes and a teammate's device never are", () => {
+	for (const role of ["main", "member", "train"]) assert.deepEqual(targetGate({ role, remote: false }), { in: true }, role);
+	for (const role of ["subagent", "tower", "head", "run", "ally", "outside"]) assert.equal(targetGate({ role, remote: false }).in, false, role);
+	assert.equal(targetGate({ role: "main", remote: true }).in, false, "a teammate's device");
+});
+
+test("reloadGate: a target no guard holds is asked in process, and one whose sb has no in-process reload is typed into", () => {
+	assert.deepEqual(reloadGate(ok()), { do: "request" });
+	assert.deepEqual(reloadGate(ok({ bridge: "older" })), { do: "type" });
+	assert.deepEqual(reloadGate(ok({ unanswered: 2 })), { do: "type" }, "two requests with no answer fall back to typing");
+	assert.deepEqual(reloadGate(ok({ unanswered: 1 })), { do: "request" });
+});
+
+const rows: [string, Partial<ReloadFacts>, string][] = [
+	["busy: Herdr shows it working", { status: "working" }, "busy"],
+	["busy: Herdr shows it blocked on a dialog", { status: "waiting" }, "busy"],
+	["busy: Herdr cannot say", { status: "unknown" }, "busy"],
+	["live subagents", { subagents: 1 }, "subagents"],
+	["a running monitor or loop", { monitors: 1 }, "monitor"],
+	["a train session while a train step runs and no hold", { train: true, trainsRun: true }, "train"],
+	["three reloads in flight", { inFlight: SLOTS }, "slots"],
+	["one reload in flight at red", { red: true, inFlight: SLOTS_RED }, "red"],
+	["the starter while others are left", { starterLast: true }, "starter"],
+	["typing: the editor has text", { bridge: "older", editor: "text" }, "editor"],
+	["typing: the editor cannot be read", { bridge: "older", editor: "unknown" }, "editor"],
+	["typing: a focused pane idle under 2 minutes", { bridge: "older", focused: true, idleMs: TYPE_IDLE_MS - 1 }, "focused"],
+];
+test("reloadGate: each guard alone makes the target wait, with its reason", () => {
+	for (const [name, over, why] of rows) assert.deepEqual(reloadGate(ok(over)), { do: "wait", why }, name);
+});
+
+test("reloadGate: past the deadline a wait becomes a skip with the reason it waited for", () => {
+	for (const [name, over, why] of rows) assert.deepEqual(reloadGate(ok({ ...over, pastDeadline: true })), { do: "skip", why }, name);
+	assert.deepEqual(reloadGate(ok({ pastDeadline: true })), { do: "request" }, "a target nothing holds is still asked at the deadline");
+});
+
+test("reloadGate: what lets a target through", () => {
+	assert.deepEqual(reloadGate(ok({ monitors: 2, armed: true })), { do: "request" }, "--include-armed");
+	assert.deepEqual(reloadGate(ok({ train: true, trainsRun: true, hold: true })), { do: "request" }, "a train inside a maintenance hold");
+	assert.deepEqual(reloadGate(ok({ trainsRun: true })), { do: "request" }, "a main that is no train or integrator while a train runs");
+	assert.deepEqual(reloadGate(ok({ status: "done" })), { do: "request" }, "Herdr's done is idle");
+	assert.deepEqual(reloadGate(ok({ inFlight: SLOTS - 1 })), { do: "request" });
+	assert.deepEqual(reloadGate(ok({ bridge: "older", focused: true, idleMs: TYPE_IDLE_MS })), { do: "type" }, "a focused pane with an empty editor, idle 2 minutes");
+	assert.deepEqual(reloadGate(ok({ bridge: "older", idleMs: 0 })), { do: "type" }, "any idle pane that is not focused, with an empty editor (Q7)");
+});
+
+test("reloadGate: a session whose monitors and subagents cannot be read from outside is skipped at once as unknown", () => {
+	assert.deepEqual(reloadGate(ok({ bridge: "none", monitors: undefined })), { do: "skip", why: "unknown" });
+	assert.deepEqual(reloadGate(ok({ monitors: undefined })), { do: "skip", why: "unknown" });
+});
+
+test("reloadGate: the guards are asked in order (busy, subagents, monitor, train, load, typing)", () => {
+	const all = ok({ status: "working", subagents: 1, monitors: 1, train: true, trainsRun: true, inFlight: SLOTS, bridge: "older", editor: "text", starterLast: true });
+	assert.deepEqual(reloadGate(all), { do: "wait", why: "starter" });
+	assert.deepEqual(reloadGate({ ...all, starterLast: false }), { do: "wait", why: "busy" });
+	assert.deepEqual(reloadGate({ ...all, starterLast: false, status: "idle" }), { do: "wait", why: "subagents" });
+	assert.deepEqual(reloadGate({ ...all, starterLast: false, status: "idle", subagents: 0 }), { do: "wait", why: "monitor" });
+	assert.deepEqual(reloadGate({ ...all, starterLast: false, status: "idle", subagents: 0, monitors: 0 }), { do: "wait", why: "train" });
+	assert.deepEqual(reloadGate({ ...all, starterLast: false, status: "idle", subagents: 0, monitors: 0, trainsRun: false }), { do: "wait", why: "slots" });
+	assert.deepEqual(reloadGate({ ...all, starterLast: false, status: "idle", subagents: 0, monitors: 0, trainsRun: false, inFlight: 0 }), { do: "wait", why: "editor" });
+});
