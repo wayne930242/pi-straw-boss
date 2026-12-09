@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import { afterEach, test } from "node:test";
+import { afterEach, mock, test } from "node:test";
 import { CarBook } from "../src/server/carbook.ts";
 import { ownerReply, type OwnerOps } from "../src/server/ownerops.ts";
 import { ownerLines } from "../src/owner.ts";
 import { writeHeir } from "../src/carry.ts";
+import { recordPath } from "../src/roles.ts";
 import { postItem, claimItem, poolKey } from "../src/pool/store.ts";
 import { run as cli } from "../src/server/cli.ts";
 import { runOwner } from "../src/server/ownercli.ts";
@@ -73,7 +75,8 @@ test("a source that stalls is cut off at 2 s on the clock and named in partial; 
 	const instant = Object.fromEntries((["owed", "closeouts", "pool", "trainboard", "jobs"] as const).map((n) => [n, async () => []]));
 	w.forwarded();
 	const pending = ask(ops(w, { now: clock.now, sleep: (ms) => new Promise<void>((r) => clock.at(ms, r)), sources: { capacity: () => new Promise(() => {}), ...instant } }), "T-15");
-	await new Promise((r) => setImmediate(r));
+	// The lineage's records are real reads on libuv's pool: wait until no file request is in flight (tests/ward.test.ts `settle`), then move the clock.
+	for (let quiet = 0; quiet < 10; quiet = process.getActiveResourcesInfo().some((r) => r.startsWith("FSReq") || r === "CloseReq") ? 0 : quiet + 1) await new Promise((r) => setImmediate(r));
 	clock.advance(2000);
 	const got = await pending;
 	assert.deepEqual(got.partial, ["capacity"]);
@@ -130,4 +133,18 @@ test("review R-F002: the server builds the owner op's sources before its socket 
 	const built = main.indexOf("const ownerOps: OwnerOps ="), listens = main.indexOf("await listenControl(");
 	assert.ok(built > 0 && listens > 0, "both are found");
 	assert.ok(built < listens, "ownerOps is built before listenControl, so the request chain never meets it uninitialized");
+});
+
+test("review R-F003: the lineage's role records are read once per request with fs/promises, never with readFileSync, and still map a handover", async () => {
+	const w = world(), file = join(w.root, "2026-12-09T00-00-00-000Z_old-2.jsonl");
+	mkdirSync(join(w.stateDir, "roles"), { recursive: true });
+	writeFileSync(recordPath(w.stateDir, file), JSON.stringify({ role: "main", pane: "wA:p1", tab: "wA:t1", workspace: "wA", file, handedOver: { at: 1, to: "new-2" } }));
+	w.forwarded("old-2");
+	const reads = mock.method(fs, "readFileSync");
+	syncBuiltinESMExports();
+	let got: Answer;
+	try { got = await ask(ops(w, { look: () => live("new-2") }), "T-15"); } finally { mock.restoreAll(); syncBuiltinESMExports(); }
+	const car = got.owners.find((o) => o.kind === "car")!;
+	assert.deepEqual([car.session, car.via], ["new-2", ["old-2"]]);
+	assert.deepEqual(reads.mock.calls.map((c) => String(c.arguments[0])).filter((p) => p.includes(join(w.stateDir, "roles"))), []);
 });
