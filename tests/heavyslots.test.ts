@@ -485,6 +485,33 @@ test("a first look that finds the device row between 5 minutes and 6 hours old m
 	assert.equal(m.logs.filter((l) => l.startsWith("heavy-wake ")).length, 0);
 });
 
+test("a clock stepped back after the mark keeps the wake: a mark up to a minute ahead is the wake's start (review F004)", () => {
+	const w = world(1), t = w.table();
+	const x = t.ticket(req("x")).try().held!, d = t.ticket(req("d"));
+	d.try();
+	w.t += 50 * MIN;
+	assert.equal(d.try().held, undefined); // marks the wake now
+	w.t -= 1_000; // the wall clock is stepped back a second
+	const n = w.table().ticket(req("n", "urgent")).try();
+	assert.deepEqual([n.held, locks(w), w.logs.filter((l) => l.startsWith("heavy-lost "))], [undefined, ["1.lock"], []], "in the wake: x's old file is not evicted and nothing is taken");
+	x.release();
+});
+
+test("a mark over a minute ahead of the clock is no wake, and a wake found now overwrites it (review F004)", () => {
+	const w = world(1), t = w.table();
+	const x = t.ticket(req("x")).try().held!, d = t.ticket(req("d"));
+	d.try();
+	w.t += 50 * MIN;
+	const ahead = (w.t + 10 * MIN) / 1000;
+	writeFileSync(join(w.dir, "wake"), "");
+	utimesSync(join(w.dir, "wake"), ahead, ahead); // a mark left by a clock that ran 10 minutes fast
+	x.release(); // its run ended at the wake
+	assert.equal(d.try().held, undefined, "d's late look marks the wake now, over the mark ahead");
+	assert.equal(lookFor(w, d, 58_000).held, undefined);
+	w.t += 2_000;
+	assert.equal(d.try().held?.k, 1, "and it ends a minute later, not 10 minutes later");
+});
+
 test("the server that writes the row lives while its record's pid does: no record, a gone pid, or a broken file is no server; read with no process spawned (review F002)", () => {
 	const w = world(), record = join(w.base, "server.json"), gone = spawnSync(process.execPath, ["-e", ""]).pid;
 	const spy = spawnSpy();

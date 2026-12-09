@@ -111,11 +111,12 @@ export function openTable(d: TableDeps) {
 	const touch = (file: string) => { const t = now() / 1000; utimesSync(file, t, t); };
 	const live = (pid: number, file: string, pass: Pass) => { const at = mtimeOf(file); return at !== undefined && (pass === "wake" || now() - at <= STALE_MS) && alive(pid); };
 	const stamp = (): Stamp => ({ wall: now(), mono: mono() }), gapOf = (from: Stamp, to: Stamp) => Math.max(to.wall - from.wall, to.mono - from.mono);
-	const markFile = join(dir, WAKE), markAt = () => mtimeOf(markFile);
-	/** Marks the machine's wake at `wall` (a mark never moves back); a mark that cannot be written leaves the looks as outside a wake. */
+	/** The wake's mark as a look at `wall` reads it: one up to `WAKE_MS` ahead is the wake's start (a clock stepped back after it, review F004); one further ahead is none. */
+	const markFile = join(dir, WAKE), markAt = (wall: number) => { const m = mtimeOf(markFile); return m !== undefined && m - wall > WAKE_MS ? undefined : m; };
+	/** Marks the machine's wake at `wall` (a mark moves back only from over `WAKE_MS` ahead); a mark that cannot be written leaves the looks as outside a wake. */
 	const markWake = (wall: number, facts: Record<string, Fact>) => {
 		log("heavy-wake", facts);
-		try { if (!((markAt() ?? -Infinity) >= wall)) (writeFileSync(markFile, "", { mode: 0o600 }), utimesSync(markFile, wall / 1000, wall / 1000)); } catch { /* unmarked */ }
+		try { if (!((markAt(wall) ?? -Infinity) >= wall)) (writeFileSync(markFile, "", { mode: 0o600 }), utimesSync(markFile, wall / 1000, wall / 1000)); } catch { /* unmarked */ }
 	};
 
 	/** The live holders by slot; with `evict`, a dead one's file is moved aside, checked to be the body judged dead, and removed (a live one moved by a race is linked back). */
@@ -231,11 +232,11 @@ export function openTable(d: TableDeps) {
 		const waking = (at: Stamp, read: SlotCount) => {
 			const first = !last, gap = last ? gapOf(last, at) : 0;
 			if ((last = at), gap > POLL_MS + JITTER_MS + WAKE_MS) markWake(at.wall, { id, gapMs: Math.round(gap), why: "look" });
-			let mark = markAt();
+			let mark = markAt(at.wall);
 			// With or without a holder that missed its beats; a missing row marks nothing, and nothing marks again over a mark newer than the row, so a server that is gone gives one quiet minute.
 			const rowAge = read.rowAt === undefined ? undefined : at.wall - read.rowAt;
-			if (first && rowAge !== undefined && rowAge > DEVICE_FRESH_MS && rowAge <= WAKE_ROW_MS && !(mark !== undefined && mark > read.rowAt!)) (markWake(at.wall, { id, rowAgeMs: rowAge, why: "row" }), (mark = markAt()));
-			const age = mark === undefined || at.wall < mark ? Infinity : at.wall - mark;
+			if (first && rowAge !== undefined && rowAge > DEVICE_FRESH_MS && rowAge <= WAKE_ROW_MS && !(mark !== undefined && mark > read.rowAt!)) (markWake(at.wall, { id, rowAgeMs: rowAge, why: "row" }), (mark = markAt(at.wall)));
+			const age = mark === undefined ? Infinity : Math.max(0, at.wall - mark);
 			return age < WAKE_MS || (age < WAKE_MAX_MS && !(read.rowAt !== undefined && read.rowAt > mark!) && (d.writer?.() ?? false));
 		};
 		/** The waiter's file, written whole under another name and renamed into place, or refreshed. */
