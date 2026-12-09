@@ -76,7 +76,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		else {
 			const seen: { first?: Waiting } = {};
 			try {
-				held = await tableOf().take({ ...req, tree: "marked" }, { sleep, signal: ctx.signal, onWait: (a) => { seen.first ??= a; status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting}`); } });
+				held = await tableOf().take({ ...req, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, { sleep, signal: ctx.signal, onWait: (a) => { seen.first ??= a; status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting}`); } });
 			} catch {
 				held = undefined; // a table that cannot be read or written gates nothing
 			} finally {
@@ -87,7 +87,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			if (seen.first) line = waitedLine(held.waitedMs, seen.first);
 		}
 		// The caps of the level the slot's take read (review RV-F002), so a call sharing it gets that level too; a boss-turn or tower call gets none (the spec's Q1).
-		const level = held.level, caps = level && !req.bypass ? capsOf(input.command, { level, threads: d.threads?.() ?? readJobThreads(d.stateDir), env: d.env, rules: cfg.rules }) : undefined;
+		const level = held.level, caps = level && !req.bypass ? capsOf(input.command, { level, threads: held.threads ?? d.threads?.() ?? readJobThreads(d.stateDir), env: d.env, rules: cfg.rules }) : undefined;
 		for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held.id, var: name, value: value.slice(0, 40) });
 		const capped = caps && capLine(caps), lines = [line, capped].filter(Boolean).join("\n");
 		calls.set(event.toolCallId, { held, ...(lines ? { line: lines } : {}), ...(event.parentToolCallId ? { parent: event.parentToolCallId } : {}) });

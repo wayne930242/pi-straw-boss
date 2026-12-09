@@ -68,7 +68,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 		const t = table();
 		if (!io.env.SB_HEAVY_HELD && t.count().total > 0) {
 			const head = (program[1] === "-c" ? program[2] ?? "" : program.join(" ")).replace(/\s+/g, " ").trim().slice(0, 80), cwd = io.cwd ?? process.cwd();
-			const ticket = t.ticket({ session, name: (flags.name ?? "").slice(0, 80), label: (flags.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: cls as HeavyClass, tier, head, ...(bypass ? { bypass } : {}) });
+			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, name: (flags.name ?? "").slice(0, 80), label: (flags.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: cls as HeavyClass, tier, head, ...(bypass ? { bypass } : {}) });
 			try {
 				for (let told = -Infinity; ;) {
 					const a = ticket.try();
@@ -82,7 +82,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 			}
 			if (held?.level && !bypass) try {
 				const command = program[1] === "-c" ? program[2] ?? "" : program.map((w) => `'${w.replaceAll("'", `'\\''`)}'`).join(" ");
-				caps = capsOf(command, { level: held.level, threads: io.threads?.() ?? readJobThreads(io.stateDir), env: io.env, rules: readHeavyConfig(io.stateDir).rules });
+				caps = capsOf(command, { level: held.level, threads: held.threads ?? io.threads?.() ?? readJobThreads(io.stateDir), env: io.env, rules: readHeavyConfig(io.stateDir).rules });
 				const log = io.log ?? heavyLog(io.stateDir, io.env), line = caps && capLine(caps);
 				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held.id, var: name, value: value.slice(0, 40) });
 				if (line) io.out(`${line}\n`);

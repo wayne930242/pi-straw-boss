@@ -98,7 +98,7 @@ The process registry (`src/server/procs.ts`) reads `ps -A -o pid=,ppid=,pgid=,ui
 - Each holder's tree is found without a command line:
   - `heavy run` and the train gate hold the slot in a process of their own: the tree is that pid's descendants.
   - A `bash` holder is the pi process, whose descendants include its MCP servers and monitors. Its prefix therefore also exports `SB_HEAVY_ID=<holder id>`, and the registry's marker read (`src/procs/marker.ts`, which already reads each new process's environment once by `ps -E` for the owner marker and caches it by pid and start time) keeps that second key too. The tree is the processes that carry the id, plus their descendants. macOS hides the environment of Apple's own `/bin/sh` and `/bin/zsh`, but not of what they start (node, python, dotnet), so the runner and its workers are found.
-- Per holder, at each tick: process count, summed RSS, and CPU seconds summed over the tree (`time=`; a process that left takes its CPU with it, so CPU is a lower bound). The server keeps the peak RSS, peak count, CPU used, and **awake time held** (§4), and writes them every minute to `<state dir>/capacity/heavy-usage.json`. When a holder is gone it logs `heavy-measured id= label= class= session= awakeMs= cpuS= peakRssMb= peakProcs= cap=`.
+- Per holder, at each tick: process count, summed RSS, and CPU seconds summed over the tree (`time=`; a process that left takes its CPU with it, so CPU is a lower bound). The server keeps the peak RSS, peak count, CPU used, and **awake time held** (§4), and writes them every minute to `<state dir>/capacity/_heavy-usage.json`. When a holder is gone it logs `heavy-measured id= label= class= session= awakeMs= cpuS= peakRssMb= peakProcs= cap=`.
 - `heavy list` and the board's heavy line show them: `heavy 1/1: web vitest (web-test, 42 min awake, 6.3 cores, 7.1 GB, 31 procs)`.
 
 The cost is the same `ps` with one more column, one tree walk over about 1,100 rows per tick, and the marker read the registry already makes for new processes.
@@ -170,7 +170,7 @@ Each slice starts with its red tests, ends with `npm run check` and `npm test`, 
 - **Depends on:** W1 merged (both touch `src/heavyslots.ts` and `src/capacity.ts`), [Q6](#open-questions-for-the-boss). **Workspace:** sequential.
 
 ### M1. Measured slots
-- **Files:** `src/procs/table.ts` (`rss=`), `src/procs/proc.ts` (`rssKb`), `src/procs/marker.ts` (a second key, `SB_HEAVY_ID`), `src/server/procs.ts` (hand the markers to the watch), new `src/server/slotuse.ts` (trees, peaks, awake time, `heavy-usage.json`, `heavy-measured`), `src/heavyguard.ts` and `src/server/heavycli.ts` (export `SB_HEAVY_ID`; `heavy list` columns), `src/heavyslots.ts` (`heavyLines` shows use).
+- **Files:** `src/procs/table.ts` (`rss=`), `src/procs/proc.ts` (`rssKb`), `src/procs/marker.ts` (a second key, `SB_HEAVY_ID`), `src/server/procs.ts` (hand the markers to the watch), new `src/server/slotuse.ts` (trees, peaks, awake time, `_heavy-usage.json`, `heavy-measured`), `src/heavyguard.ts` and `src/server/heavycli.ts` (export `SB_HEAVY_ID`; `heavy list` columns), `src/heavyslots.ts` (`heavyLines` shows use).
 - **Red tests:** `tests/slotuse.test.ts`: from fixed tables, a `heavy run` holder's tree is its descendants, a bash holder's is the processes with its id plus their descendants and never its pi's other children; RSS and process peaks; CPU summed; awake time stops across a clock jump; the usage file is written once a minute; `heavy-measured` once per hold. A spawn spy stays at zero; the `ps` arguments include `rss=`.
 - **Depends on:** W1 merged. **Workspace:** isolated worktree `feat/load-slot-use`, may run beside W2 (no shared file but `src/heavyslots.ts`, where the second to merge rebases).
 
@@ -190,7 +190,7 @@ Each slice starts with its red tests, ends with `npm run check` and `npm test`, 
 - **Depends on:** C1 merged. **Workspace:** sequential.
 
 ### G1. Weight by use (only if Q5 is yes)
-- **Files:** `src/heavyslots.ts` (free count by weight, read from `heavy-usage.json`).
+- **Files:** `src/heavyslots.ts` (free count by weight, read from `_heavy-usage.json`).
 - **Red tests:** a holder using 9 cores at `T = 4` weighs 3 and keeps the next waiter out at green; a stale usage file weighs 1; weight never exceeds the slots in force; a weight rise takes nothing back.
 - **Depends on:** M1 merged. **Workspace:** sequential after M2.
 

@@ -4,6 +4,7 @@ import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
 import { capDir, DEVICE_FRESH_MS, type Pressure, readDevice } from "./capacity.ts";
 import { type HeavyClass, type HeavyRules, heavySlots } from "./heavy.ts";
+import { levelCap } from "./heavycaps.ts";
 import { compareRank, isTier, orderKey, type Tier } from "./priority.ts";
 import { createLog, type Fact } from "./server/log.ts";
 import { FILES, fileOf, readOwnedText, slotOf } from "./server/record.ts";
@@ -69,11 +70,11 @@ export function heavyLog(stateDir: string, env: NodeJS.ProcessEnv): HeavyLog {
 	return (event, facts) => { try { (log ??= createLog(fileOf(slotOf(stateDir, env), "log"))).line(event, facts); } catch { /* no log */ } };
 }
 
-export interface HeavyRequest { session: string; name: string; /** The project and program, for the board: `web vitest`, `train web #4`. */ label: string; class: HeavyClass; tier: Tier; /** The command's first 80 characters. */ head: string; pid?: number; bypass?: "boss" | "tower"; /** A bash call's slot, held by its pi: its processes are the ones that carry its SB_HEAVY_ID (server/slotuse.ts); without it, the holder pid's descendants. */ tree?: "marked" }
-interface Body { v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; since: string; bypass?: "boss" | "tower"; tree?: "marked" }
+export interface HeavyRequest { threads?(): number; session: string; name: string; /** The project and program, for the board: `web vitest`, `train web #4`. */ label: string; class: HeavyClass; tier: Tier; /** The command's first 80 characters. */ head: string; pid?: number; bypass?: "boss" | "tower"; /** A bash call's slot, held by its pi: its processes are the ones that carry its SB_HEAVY_ID (server/slotuse.ts); without it, the holder pid's descendants. */ tree?: "marked" }
+interface Body { cap?: number; v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; since: string; bypass?: "boss" | "tower"; tree?: "marked" }
 export interface Holder extends Body { k: number }
 export interface Waiter { v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; queuedAt: number }
-export interface Held { id: string; k: number; waitedMs: number; /** The level the take read (heavycaps.ts caps by it); none for a bypass. */ level?: Pressure | undefined; /** Refreshes the file's mtime, or finds it taken over (`heavy-lost`). The holder's timer runs it every 30 s. */ beat(): void; release(): void }
+export interface Held { threads?: number; id: string; k: number; waitedMs: number; /** The level the take read (heavycaps.ts caps by it); none for a bypass. */ level?: Pressure | undefined; /** Refreshes the file's mtime, or finds it taken over (`heavy-lost`). The holder's timer runs it every 30 s. */ beat(): void; release(): void }
 export interface Waiting { held?: undefined; off?: undefined; place: number; waiting: number; free: number; count: SlotCount; holders: Holder[]; /** The holders and the waiters ahead, by name. */ ahead: string[] }
 /** The slots were turned off (`capacity.heavySlots: 0`) while the request waited: it runs with no slot (review F003). */
 export interface Off { held?: undefined; off: true }
@@ -88,7 +89,7 @@ export type Table = ReturnType<typeof openTable>;
 
 const text = (v: unknown, max = 200) => typeof v === "string" && v.length <= max;
 const common = (b: Record<string, unknown>) => b.v === 1 && text(b.id, 64) && Number.isSafeInteger(b.pid) && (b.pid as number) > 0 && text(b.session) && text(b.name) && text(b.label) && CLASSES.includes(b.class as string) && isTier(b.tier) && text(b.head);
-const isBody = (b: unknown): b is Body => typeof b === "object" && b !== null && common(b as Record<string, unknown>) && text((b as Body).since, 40) && [undefined, "boss", "tower"].includes((b as Body).bypass) && [undefined, "marked"].includes((b as Body).tree);
+const isBody = (b: unknown): b is Body => typeof b === "object" && b !== null && common(b as Record<string, unknown>) && ((b as Body).cap === undefined || (Number.isSafeInteger((b as Body).cap) && (b as Body).cap! > 0)) && text((b as Body).since, 40) && [undefined, "boss", "tower"].includes((b as Body).bypass) && [undefined, "marked"].includes((b as Body).tree);
 const isWaiter = (b: unknown): b is Waiter => typeof b === "object" && b !== null && common(b as Record<string, unknown>) && Number.isFinite((b as Waiter).queuedAt);
 const pidAlive = (pid: number) => {
 	try {
@@ -266,7 +267,10 @@ export function openTable(d: TableDeps) {
 				const pass: Pass = wake ? "wake" : "evict", ws = waiters(pass), hs = holders(pass);
 				const place = ws.findIndex((w) => w.id === id) + 1 || ws.length + 1, free = Math.max(0, count.inForce - hs.length);
 				if (!wake && place <= free) {
+					const threads = req.threads?.();
+					if (threads && Number.isSafeInteger(threads) && threads > 0) body.cap = levelCap(threads, count.level);
 					const held = claim(body, queuedAt, count);
+					if (held && threads !== undefined) held.threads = threads;
 					if (held) return (leave(), { held });
 				}
 				return { place, waiting: Math.max(ws.length, place), free, count, holders: hs, ahead: [...hs.map(nameOf), ...ws.slice(0, place - 1).map(nameOf)] };
