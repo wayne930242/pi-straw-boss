@@ -79,9 +79,9 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 			} finally {
 				ticket.leave();
 			}
-			if (held && !bypass) try {
+			if (held?.level && !bypass) try {
 				const command = program[1] === "-c" ? program[2] ?? "" : program.map((w) => `'${w.replaceAll("'", `'\\''`)}'`).join(" ");
-				caps = capsOf(command, { level: t.count().level, threads: io.threads?.() ?? readJobThreads(io.stateDir), env: io.env, rules: readHeavyConfig(io.stateDir).rules });
+				caps = capsOf(command, { level: held.level, threads: io.threads?.() ?? readJobThreads(io.stateDir), env: io.env, rules: readHeavyConfig(io.stateDir).rules });
 				const log = io.log ?? heavyLog(io.stateDir, io.env), line = caps && capLine(caps);
 				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held.id, var: name, value: value.slice(0, 40) });
 				if (line) io.out(`${line}\n`);

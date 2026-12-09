@@ -443,9 +443,9 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 			} finally {
 				ticket.leave();
 			}
-			// The step's runner caps at the level the slot was taken at (the spec's Q2: train steps too), never above the gate's own environment; an assignment in the run is kept.
-			if (slot) try {
-				const caps = capsOf(run, { level: table.count().level, threads: (d.threads ?? readJobThreads)(stateDir), env: d.env, rules: readHeavyConfig(stateDir).rules }), log = heavyLog(stateDir, d.env);
+			// The step's runner caps at the level the slot's take read (the spec's Q2: train steps too; review RV-F002), never above the gate's own environment; an assignment in the run is kept.
+			if (slot?.level) try {
+				const caps = capsOf(run, { level: slot.level, threads: (d.threads ?? readJobThreads)(stateDir), env: d.env, rules: readHeavyConfig(stateDir).rules }), log = heavyLog(stateDir, d.env);
 				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: slot.id, var: name, value: value.slice(0, 40) });
 				capEnv = Object.fromEntries(caps?.set ?? []);
 				capped = caps && capLine(caps);

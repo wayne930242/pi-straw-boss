@@ -1,6 +1,5 @@
 import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { Pressure } from "./capacity.ts";
 import { type Heavy, heavyOf } from "./heavy.ts";
 import { capExports, capLine, capsOf } from "./heavycaps.ts";
 import { type Held, heavyDirOf, heavyLog, type HeavyConfig, type HeavyLog, type HeavyRequest, openTable, ordinal, readHeavyConfig, slotCountOf, type Table, type Waiting } from "./heavyslots.ts";
@@ -42,9 +41,9 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 	let table = d.table;
 	const tableOf = () => (table ??= openTable({ dir: heavyDirOf(lockDirOf(d.stateDir)), slots: () => slotCountOf(d.stateDir, now()), now, log: heavyLog(d.stateDir, d.env) }));
 	// A slot and how many open calls hold it: the calls of one batch share one (pi runs each call's preflight before any of them, so a second call could never wait for the first one's run).
-	const refs = new Map<Held, number>(), levels = new Map<Held, Pressure>(), log = d.log ?? heavyLog(d.stateDir, d.env), calls = new Map<string, { held: Held; line?: string; parent?: string }>();
+	const refs = new Map<Held, number>(), log = d.log ?? heavyLog(d.stateDir, d.env), calls = new Map<string, { held: Held; line?: string; parent?: string }>();
 	const status = (ctx: Ctx, text: string | undefined) => { try { ctx.ui?.setStatus?.(STATUS, text); } catch { /* no UI */ } };
-	const drop = (held: Held) => { const n = (refs.get(held) ?? 1) - 1; if (n > 0) refs.set(held, n); else (refs.delete(held), levels.delete(held), held.release()); };
+	const drop = (held: Held) => { const n = (refs.get(held) ?? 1) - 1; if (n > 0) refs.set(held, n); else (refs.delete(held), held.release()); };
 	const end = (id: string) => {
 		const call = calls.get(id);
 		if (call) (calls.delete(id), drop(call.held));
@@ -85,11 +84,10 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			}
 			if (!held) return undefined; // Escape: pi reports the abort; or the slots were turned off meanwhile: it runs with none (review F003)
 			refs.set(held, 1);
-			try { levels.set(held, tableOf().count().level); } catch { /* no level read: no caps */ }
 			if (seen.first) line = waitedLine(held.waitedMs, seen.first);
 		}
-		// The caps of the level the slot was taken at, so a call sharing it gets that level too; a boss-turn or tower call gets none (the spec's Q1).
-		const level = levels.get(held), caps = level && !req.bypass ? capsOf(input.command, { level, threads: d.threads?.() ?? readJobThreads(d.stateDir), env: d.env, rules: cfg.rules }) : undefined;
+		// The caps of the level the slot's take read (review RV-F002), so a call sharing it gets that level too; a boss-turn or tower call gets none (the spec's Q1).
+		const level = held.level, caps = level && !req.bypass ? capsOf(input.command, { level, threads: d.threads?.() ?? readJobThreads(d.stateDir), env: d.env, rules: cfg.rules }) : undefined;
 		for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held.id, var: name, value: value.slice(0, 40) });
 		const capped = caps && capLine(caps), lines = [line, capped].filter(Boolean).join("\n");
 		calls.set(event.toolCallId, { held, ...(lines ? { line: lines } : {}), ...(event.parentToolCallId ? { parent: event.parentToolCallId } : {}) });

@@ -108,13 +108,14 @@ test("each variable is one its runner reads: the installed copies checked for th
 
 // ---- where the caps are applied
 
-interface World { base: string; dir: string; t: number; total: number; level: Pressure; logs: string[]; table(): ReturnType<typeof openTable> }
+/** `level` for the first `flipAfter` reads of the slot count, `later` after them: a level that changes right after the take. */
+interface World { base: string; dir: string; t: number; total: number; level: Pressure; later: Pressure; reads: number; flipAfter: number; logs: string[]; table(): ReturnType<typeof openTable> }
 function world(total = 1): World {
 	const base = mkdtempSync(join(ROOT, "hc-"));
 	cleanup.push(() => rmSync(base, { recursive: true, force: true }));
 	const w: World = {
-		base, dir: join(base, "locks", "heavy"), t: Date.parse("2026-12-09T08:00:00Z"), total, level: "red", logs: [],
-		table: () => openTable({ dir: w.dir, now: () => w.t, slots: () => ({ total: w.total, inForce: slotsInForce(w.total, w.level), level: w.level }), log: (event, facts) => w.logs.push(`${event} ${JSON.stringify(facts)}`) }),
+		base, dir: join(base, "locks", "heavy"), t: Date.parse("2026-12-09T08:00:00Z"), total, level: "red", later: "green", reads: 0, flipAfter: Infinity, logs: [],
+		table: () => openTable({ dir: w.dir, now: () => w.t, slots: () => { const level = w.reads++ < w.flipAfter ? w.level : w.later; return { total: w.total, inForce: slotsInForce(w.total, level), level }; }, log: (event, facts) => w.logs.push(`${event} ${JSON.stringify(facts)}`) }),
 	};
 	return w;
 }
@@ -188,4 +189,26 @@ test("heavy run sets the caps in its program's environment at the level it took 
 	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--", ...inline], io), 0);
 	assert.equal(readFileSync(seen, "utf8"), "6 1\n");
 	assert.ok(w.logs.some((l) => l.startsWith("heavy-cap-kept ") && l.includes('"var":"GOMAXPROCS"')), w.logs.join("\n"));
+});
+
+test("the caps are those of the level the take itself read, which the held slot carries, not of a later read (review RV-F002)", async () => {
+	const w = world(1), held = w.table().ticket({ session: "s", name: "n", label: "web vitest", class: "test", tier: "normal", head: "vitest run" }).try().held!;
+	assert.equal(held.level, "red", "the held slot carries the level its take read");
+	held.release();
+	const boss = w.table().ticket({ session: "s", name: "n", label: "l", class: "test", tier: "normal", head: "h", bypass: "boss" }).try().held!;
+	assert.equal(boss.level, undefined, "a bypass reads no level");
+	boss.release();
+	w.reads = 0;
+	w.flipAfter = 1; // the take's own look reads red; any read after it reads green
+	const pi = guard(w), input = { command: "pytest -n auto" };
+	await call(pi, "f", input);
+	assert.equal(input.command, "export SB_HEAVY_HELD=1\nexport PYTEST_XDIST_AUTO_NUM_WORKERS=1\nexport SB_JOB_THREADS=1\npytest -n auto");
+	assert.ok(w.logs.some((l) => l.startsWith("heavy-taken ") && l.includes('"level":"red"')), "the logged level is the cap's");
+	await result(pi, "f", input);
+	w.reads = 0;
+	w.flipAfter = 2; // heavy run reads the count once before its take
+	const out: string[] = [], seen = join(w.base, "seen");
+	const io = { stateDir: w.base, env: { PATH: process.env.PATH }, out: (t: string) => out.push(t), err: (t: string) => out.push(t), table: w.table(), now: () => w.t, sleep: fast, cwd: w.base, signals: () => {}, threads: () => 4 };
+	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--", "sh", "-c", `pytest --version >/dev/null 2>&1; echo "$PYTEST_XDIST_AUTO_NUM_WORKERS" > '${seen}'`], io), 0);
+	assert.equal(readFileSync(seen, "utf8"), "1\n");
 });
