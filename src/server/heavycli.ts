@@ -4,7 +4,9 @@ import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { resolveExe } from "../exe.mjs";
 import type { HeavyClass } from "../heavy.ts";
-import { type Held, heavyDirOf, heavyLines, heavyLog, JITTER_MS, type Look, openTable, ordinal, POLL_MS, slotCountOf, type Table } from "../heavyslots.ts";
+import { type Caps, capLine, capsOf } from "../heavycaps.ts";
+import { type Held, heavyDirOf, heavyLines, heavyLog, type HeavyLog, JITTER_MS, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, slotCountOf, type Table } from "../heavyslots.ts";
+import { readJobThreads } from "../host/jobenv.ts";
 import { isTier } from "../priority.ts";
 import { endGroup } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
@@ -12,7 +14,8 @@ import { lockDirOf } from "./trainlock.ts";
 
 // `cli.mjs heavy run` and `heavy list` (docs/specs/2026-12-05-load-gate.md §4.4, §4.5). `run` is what a heavy `MonitorCreate` runs (heavyguard.ts rewrites it): it waits for a heavy slot, printing a
 // JSON progress line at once and then one a minute so the monitor counts it as progress, runs the program in a process group of its own (as the train gate does) with `SB_HEAVY_HELD` set, holds the
-// slot for the group's life, releases it, and exits with the program's code (143 when it was stopped). One small Node process for a command that runs minutes to hours. A table that cannot be read
+// slot for the group's life, releases it, and exits with the program's code (143 when it was stopped). The program gets its runner's caps at the level the slot was taken at, and the line saying
+// so comes first (heavycaps.ts; none for a boss or tower bypass). One small Node process for a command that runs minutes to hours. A table that cannot be read
 // runs the program without a slot. `list` prints the holders and the waiters, read only. Exit codes: as the program's, 2 usage, 127 a program not found.
 
 const USAGE = `usage: cli.mjs heavy run --class test|build|browser --tier low|normal|high|urgent --session ID [--name NAME] [--label LABEL] [--bypass boss|tower] -- PROGRAM [ARG...]   (waits for a heavy slot and runs the program holding it)
@@ -21,8 +24,8 @@ const CLASSES: readonly string[] = ["test", "build", "browser"], FLAGS = /^--(cl
 
 export interface HeavyIo {
 	stateDir: string; env: NodeJS.ProcessEnv; out(text: string): void; err(text: string): void;
-	/** For tests: the table, the clock, the poll's sleep, the program's folder, and where the process hears it is asked to end. */
-	table?: Table; now?(): number; sleep?(ms: number): Promise<void>; cwd?: string; signals?(leave: (signal: string) => void): void; platform?: NodeJS.Platform;
+	/** For tests: the table, the clock, the poll's sleep, the program's folder, where the process hears it is asked to end, the job threads and the log. */
+	table?: Table; now?(): number; sleep?(ms: number): Promise<void>; cwd?: string; signals?(leave: (signal: string) => void): void; platform?: NodeJS.Platform; threads?(): number; log?: HeavyLog;
 }
 const realSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const usage = (io: HeavyIo, why?: string) => (io.err(`${why ? `${why}\n` : ""}${USAGE}\n`), 2);
@@ -59,7 +62,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 	const stopped = new Promise<void>((done) => (wake = done));
 	(io.signals ?? ((leave) => (["SIGTERM", "SIGINT", "SIGHUP"] as const).forEach((signal) => process.on(signal, () => leave(signal)))))((signal) => ((signalled ??= signal), wake()));
 
-	let held: Held | undefined;
+	let held: Held | undefined, caps: Caps | undefined;
 	try {
 		const t = table();
 		if (!io.env.SB_HEAVY_HELD && t.count().total > 0) {
@@ -76,13 +79,20 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 			} finally {
 				ticket.leave();
 			}
+			if (held && !bypass) try {
+				const command = program[1] === "-c" ? program[2] ?? "" : program.map((w) => `'${w.replaceAll("'", `'\\''`)}'`).join(" ");
+				caps = capsOf(command, { level: t.count().level, threads: io.threads?.() ?? readJobThreads(io.stateDir), env: io.env, rules: readHeavyConfig(io.stateDir).rules });
+				const log = io.log ?? heavyLog(io.stateDir, io.env), line = caps && capLine(caps);
+				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held.id, var: name, value: value.slice(0, 40) });
+				if (line) io.out(`${line}\n`);
+			} catch { caps = undefined; } // no level read: the slot is held, with no caps
 		}
 	} catch (error) {
 		io.err(`sb: the heavy slots cannot be read (${(error as Error).message}); the command runs without one\n`);
 	}
 	try {
 		if (io.env.SB_HEAVY_SLOT_FILE) try { writeFileSync(io.env.SB_HEAVY_SLOT_FILE, `${JSON.stringify({ at: now(), held: Boolean(held) })}\n`, { mode: 0o600 }); } catch { /* the job's limit then counts from its queue */ } // a link job's time limit counts from here (jobs/exec.ts); nothing is printed
-		return await runProgram(program, held, io, stopped);
+		return await runProgram(program, held, { ...io, env: { ...io.env, ...Object.fromEntries(caps?.set ?? []) } }, stopped);
 	} finally {
 		held?.release(); // before the process's last line
 	}

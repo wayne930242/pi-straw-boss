@@ -600,6 +600,19 @@ test("heavy slots: a gate waiting for a slot when the slots are turned off runs 
 	other.release();
 });
 
+test("heavy slots: a train step gets the caps of the level its slot was taken at, never above the gate's own environment, and its log begins with them (load allocation §1, Q2)", async () => {
+	const w = world(), h = heavyWorld(w), ran = join(w.work, "ran");
+	const red = () => openTable({ dir: h.heavyDir, slots: () => ({ total: 1, inForce: 1, level: "red" }) });
+	const env = { ...process.env, VITEST_MAX_WORKERS: "8", GOMAXPROCS: undefined, SB_JOB_THREADS: undefined };
+	const g = start(w, step(w, 1, { run: `: heavy; echo "$VITEST_MAX_WORKERS $GOMAXPROCS $SB_JOB_THREADS" > '${ran}'` }), { heavy: red, threads: () => 4, env });
+	assert.equal(await g.done, 0);
+	assert.equal(readFileSync(ran, "utf8"), "1 1 1\n");
+	assert.match(readFileSync(join(w.work, "step-1.log"), "utf8"), /^sb: red, so this run gets 1 worker \(SB_JOB_THREADS=1, VITEST_MAX_WORKERS=1, VITEST_MAX_THREADS=1 and 11 more\)\.\n/);
+	const plain = join(w.work, "plain");
+	assert.equal(await start(w, step(w, 2, { run: `echo "[$GOMAXPROCS]" > '${plain}'` }), { heavy: red, threads: () => 4, env }).done, 0);
+	assert.equal(readFileSync(plain, "utf8"), "[]\n", "a run that is not heavy takes no slot and no caps");
+});
+
 test("a dead holder's lock does not stop a gate", async () => {
 	const w = world();
 	mkdirSync(w.lockDir, { recursive: true });

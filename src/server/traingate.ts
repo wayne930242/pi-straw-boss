@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { availableParallelism, homedir, loadavg } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
@@ -12,6 +12,8 @@ import { type Json, isObject, validateStep } from "../train/spec.ts";
 import { loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait, waitMessage } from "../train/waits.ts";
 import { holderAlive, holderOf, lockDirOf, takeLock, type Taken } from "./trainlock.ts";
 import { heavyOf } from "../heavy.ts";
+import { capLine, capsOf } from "../heavycaps.ts";
+import { readJobThreads } from "../host/jobenv.ts";
 import { type Attempt, type Held, heavyDirOf, heavyLog, JITTER_MS, openTable, ordinal, POLL_MS, readHeavyConfig, slotCountOf, type Table } from "../heavyslots.ts";
 
 // The train gate wrapper (docs/specs/2026-11-07-train-workers.md §8): `cli.mjs train gate --spec <file>` is the process a train's `MonitorCreate` runs for a `run` step. It reads the step's frozen spec, waits while a load, lock, lane or target
@@ -52,6 +54,8 @@ export interface GateDeps {
 	kill?: (pid: number, signal: "SIGTERM" | "SIGKILL" | 0) => void;
 	/** The machine's heavy-slot table for a state folder and its lock folder (docs/specs/2026-12-05-load-gate.md §4.5); none takes no slot. `gateDeps` gives the real one. */
 	heavy?: (stateDir: string, lockDir: string) => Table | undefined;
+	/** The job threads of a state folder (`capacity.jobThreads`, or cores over slots), which the level caps of a step that holds a slot start from (docs/specs/2026-12-09-load-allocation.md §1). */
+	threads?: (stateDir: string) => number;
 }
 
 /** A start time as an instant: the text `ps` prints is read in UTC and carries no zone (Date.parse would take it as local time), and the ISO text Windows gives carries its own. */
@@ -311,7 +315,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 		return !signalled;
 	}
 
-	let ended = false, lock: Extract<Taken, { ok: true }> | undefined, slot: Held | undefined, current: { pid: number; exited: Promise<Ended> } | undefined;
+	let ended = false, lock: Extract<Taken, { ok: true }> | undefined, slot: Held | undefined, capEnv: Record<string, string> = {}, capped: string | undefined, current: { pid: number; exited: Promise<Ended> } | undefined;
 	/** The lock (and a heavy slot still held, when the run ended the gate) go before the outcome line, so whoever reads the line finds them free. */
 	const finish = (status: "passed" | "failed" | "stopped", message: string, exit?: number) => {
 		ended = true;
@@ -351,7 +355,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 	/** Runs a command through the shell in a group of its own; ends when it exits, when a signal came, when `deadline` (a time of the clock) passed, or when a beat could not be written (the group is then killed first). */
 	async function runChild(command: string, stdout: number, stderr: number, beat: () => void, deadline?: number): Promise<Ended> {
 		const file = "/bin/sh"; // a literal absolute path: the gate runs where there are process groups, which is where this is
-		const child = spawn(file, ["-c", command], { cwd, detached: true, stdio: ["ignore", stdout, stderr], env: slot ? { ...d.env, SB_HEAVY_HELD: String(slot.k) } : d.env }); // a heavy command inside takes no second slot (review F007)
+		const child = spawn(file, ["-c", command], { cwd, detached: true, stdio: ["ignore", stdout, stderr], env: slot ? { ...d.env, ...capEnv, SB_HEAVY_HELD: String(slot.k) } : d.env }); // a heavy command inside takes no second slot (review F007)
 		const exited = new Promise<Ended>((done) => {
 			child.once("exit", (code, signal) => done({ code, signal }));
 			child.once("error", (error) => done({ code: null, signal: null, error }));
@@ -439,11 +443,19 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 			} finally {
 				ticket.leave();
 			}
+			// The step's runner caps at the level the slot was taken at (the spec's Q2: train steps too), never above the gate's own environment; an assignment in the run is kept.
+			if (slot) try {
+				const caps = capsOf(run, { level: table.count().level, threads: (d.threads ?? readJobThreads)(stateDir), env: d.env, rules: readHeavyConfig(stateDir).rules }), log = heavyLog(stateDir, d.env);
+				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: slot.id, var: name, value: value.slice(0, 40) });
+				capEnv = Object.fromEntries(caps?.set ?? []);
+				capped = caps && capLine(caps);
+			} catch { /* no level read: no caps */ }
 		}
 
 		// ---- run
 		mkdirSync(dirname(logFile), { recursive: true });
 		const log = openSync(logFile, "a", 0o600), ranFrom = clock.now();
+		if (capped) writeSync(log, `${capped}\n`);
 		const tail = () => tailOf(logFile);
 		const running = () => {
 			const l = readLoad();
