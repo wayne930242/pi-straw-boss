@@ -18,7 +18,7 @@ const ask = { pass: "r3", armed: false };
 function world({ kids = 0, loops = false, refusal = undefined as string | undefined, isTower = false } = {}) {
 	const handlers = new Map<string, ((e: unknown, ctx: unknown) => void)[]>(), commands = new Map<string, { handler(args: string, ctx: unknown): Promise<void> }>();
 	const sent: string[] = [], messages: { content: string; options: unknown }[] = [], notices: string[] = [];
-	const w = { t: 1_000_000, reloads: 0 };
+	const w = { t: 1_000_000, reloads: 0, changed: 0 };
 	const pi = {
 		on: (type: string, h: (e: unknown, ctx: unknown) => void) => handlers.set(type, [...(handlers.get(type) ?? []), h]),
 		registerCommand: (name: string, c: { handler(args: string, ctx: unknown): Promise<void> }) => commands.set(name, c),
@@ -29,7 +29,9 @@ function world({ kids = 0, loops = false, refusal = undefined as string | undefi
 	const kit = { pi, cfg: { version: "1.0.0", now: () => w.t }, s: { isTower }, guiDir, me: () => "sess-1", tell: (text: string) => notices.push(text) } as unknown as Kit;
 	const make = (version = "1.0.0") => {
 		(kit.cfg as { version: string }).version = version;
-		return createReloadSelf(kit, { subagents: async () => kids, loops: () => loops, refusal: () => refusal });
+		const self = createReloadSelf(kit, { subagents: async () => kids, loops: () => loops, refusal: () => refusal, changed: () => void w.changed++ });
+		self.register();
+		return self;
 	};
 	const fire = (type: string, e: Record<string, unknown> = {}) => (handlers.get(type) ?? []).forEach((h) => h({ type, ...e }, {}));
 	const run = async (line: string) => {
@@ -89,9 +91,13 @@ test("an idle settled session queues at once; the reloaded runtime reports the p
 	assert.equal(old.sent.length, 1);
 	// The new runtime: the same session, the code on disk; the old runtime's handlers are gone with it.
 	old.handlers.clear();
-	const fresh = createReloadSelf({ ...old.kit, cfg: { ...old.kit.cfg, version: "1.1.0" } } as Kit, { subagents: async () => 0, loops: () => false });
+	const fresh = createReloadSelf({ ...old.kit, cfg: { ...old.kit.cfg, version: "1.1.0" } } as Kit, { subagents: async () => 0, loops: () => false, changed: () => void old.w.changed++ });
+	assert.equal(old.handlers.size, 0, "nothing listens until the composition root registers it, after the train's sign");
+	fresh.register();
+	const before = old.w.changed;
 	old.fire("session_start", { reason: "reload" });
 	assert.deepEqual(fresh.facts(), { version: "1.1.0", start: "reload", reloaded: { pass: "r3", from: "1.0.0" } });
+	assert.equal(old.w.changed, before + 1, "the bridge is told to relay the new facts");
 	assert.equal(existsSync(join(old.guiDir, "reload-self", "sess-1.json")), false, "the record is spent");
 	assert.equal(old.messages.length, 1);
 	assert.equal(old.messages[0]!.content, "sb: reloaded by the command center (pass r3, sb 1.0.0 → 1.1.0). Its monitors and loops stopped with the reload: arm again what this session minds.");
@@ -130,7 +136,7 @@ test("the bridge: a reload from G for this bridge is checked in process and answ
 	});
 	const pi = { events, getCommands: () => [], on: (type: string, h: (e: unknown, ctx: unknown) => void) => handlers.set(type, [...(handlers.get(type) ?? []), h]) } as unknown as ExtensionAPI;
 	const asked: [unknown, InProcess][] = [];
-	startBridge(pi, { env: { HERDR_PANE_ID: "wA:p1", PI_INTERCOM_SESSION_ID: "S" }, dir, local: () => undefined, close: () => undefined, reload: { ask: async (a, f) => (asked.push([a, f]), { accepted: false, reason: "editor" }), facts: () => ({ version: "1.0.0", start: "reload", reloaded: { pass: "r3", from: "0.9.0" } }) } });
+	startBridge(pi, { env: { HERDR_PANE_ID: "wA:p1", PI_INTERCOM_SESSION_ID: "S" }, dir, local: () => undefined, close: () => undefined, reload: { register: () => {}, ask: async (a, f) => (asked.push([a, f]), { accepted: false, reason: "editor" }), facts: () => ({ version: "1.0.0", start: "reload", reloaded: { pass: "r3", from: "0.9.0" } }) } });
 	const ctx = { hasUI: true, isIdle: () => true, hasPendingMessages: () => false, ui: { notify: () => {}, getEditorText: () => "draft" }, sessionManager: { getSessionFile: () => "/s/S.jsonl", getBranch: () => [] } };
 	(handlers.get("session_start") ?? []).forEach((h) => h({ type: "session_start" }, ctx));
 	owners.set(guiNamespace("G"), { sessionId: "G", epoch: "e1" });

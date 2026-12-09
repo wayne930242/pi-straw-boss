@@ -22,10 +22,14 @@ export interface ReloadAsk { pass: string; armed: boolean; note?: string; noteOn
 export interface InProcess { busy: boolean; queued: boolean; dialog: boolean; /** The editor's text; undefined when it cannot be read. */ editor: string | undefined; monitors: number }
 /** What the bridge tells the hub of this session's sb, with every list it relays. */
 export interface SbFacts { version: string; start: string; reloaded?: { pass: string; from: string } }
-export interface ReloadSelf { ask(a: ReloadAsk, f: InProcess): Promise<{ accepted: boolean; reason?: string }>; facts(): SbFacts }
+/** `register` adds its pi event handlers: the composition root calls it after the train's sign, which must be the first `session_start` handler (trainguard.ts `registerTrainSigns`). */
+export interface ReloadSelf { ask(a: ReloadAsk, f: InProcess): Promise<{ accepted: boolean; reason?: string }>; facts(): SbFacts; register(): void }
 
-/** `refusal`: why this session never reloads this way (a tower run), or undefined. `subagents` and `loops` replace the reads of Herdr's panes and pi-loop-monitor's folder, for tests. */
-export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; subagents?(): Promise<number>; loops?(): boolean } = {}): ReloadSelf {
+/**
+ * `refusal`: why this session never reloads this way (a tower run), or undefined. `changed`: told when its facts change at a start (the bridge relays them again). `subagents` and `loops` replace the reads of
+ * Herdr's panes and pi-loop-monitor's folder, for tests.
+ */
+export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; changed?(): void; subagents?(): Promise<number>; loops?(): boolean } = {}): ReloadSelf {
 	const { pi, cfg, s, me, guiDir } = kit, file = () => join(guiDir, "reload-self", `${me().replace(/[^\w-]/g, "_")}.json`);
 	let scheduled: { token: string; sent: boolean } | undefined, settled = true, start = "startup", reloaded: SbFacts["reloaded"];
 	const kids = d.subagents ?? (async () => { const all = await panes(cfg.run); return subagents(all.find((p) => p.pane_id === s.at?.paneId), all, cfg.now()).filter((r) => !r.ended).length; });
@@ -35,9 +39,7 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		scheduled.sent = true;
 		pi.sendUserMessage(`/${RELOAD_COMMAND} ${scheduled.token}`, { expandPromptTemplates: true });
 	};
-	pi.on("agent_start", () => void (settled = false));
-	pi.on("agent_settled", () => void ((settled = true), fire()));
-	pi.on("session_start", (event) => {
+	const started = (event: unknown) => {
 		start = typeof (event as { reason?: unknown }).reason === "string" ? (event as { reason: string }).reason : "startup";
 		[scheduled, settled, reloaded] = [undefined, true, undefined];
 		if (start !== "reload") return;
@@ -48,7 +50,12 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		reloaded = { pass: kept.pass.slice(0, 16), from: kept.from.slice(0, 40) };
 		const text = `sb: reloaded by the command center (pass ${reloaded.pass}, sb ${reloaded.from} → ${cfg.version}).${kept.armed === true ? " Its monitors and loops stopped with the reload: arm again what this session minds." : ""}`;
 		pi.sendMessage({ customType: ENTRY, content: text, display: true }, { triggerTurn: false });
-	});
+	};
+	const register = () => {
+		pi.on("agent_start", () => void (settled = false));
+		pi.on("agent_settled", () => void ((settled = true), fire()));
+		pi.on("session_start", (event) => void (started(event), d.changed?.()));
+	};
 	pi.registerCommand(RELOAD_COMMAND, {
 		description: "sb's own step of a reload pass (typing it does nothing)",
 		handler: async (args, ctx) => {
@@ -78,5 +85,5 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		if (settled) fire();
 		return { accepted: true };
 	}
-	return { ask, facts: () => ({ version: cfg.version, start, ...(reloaded ? { reloaded } : {}) }) };
+	return { ask, register, facts: () => ({ version: cfg.version, start, ...(reloaded ? { reloaded } : {}) }) };
 }

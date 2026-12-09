@@ -104,7 +104,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		// Dialogs go to the GUI in the sb server, whose gui.json (in this session's slot of the state directory) names its intercom session; no hub runs in a session.
 		const retry = retryTurns();
 		let parking: Parking | undefined; // `/boss park` (park.ts): a session's own subagents, which `/boss park all` reaches through its bridge; a subagent parks none
-		const reload = env.PI_SUBAGENT_ID ? undefined : createReloadSelf(kit, { refusal: () => (runMode.active() ? "a tower run loads the new code with its next run" : undefined) }); // the reload pass's in-process path (reloadself.ts), asked through the bridge
+		const reload = env.PI_SUBAGENT_ID ? undefined : createReloadSelf(kit, { refusal: () => (runMode.active() ? "a tower run loads the new code with its next run" : undefined), changed: () => bridge.sync() }); // the reload pass's in-process path (reloadself.ts), asked through the bridge
 		const bridge = startBridge(pi, { verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined, close: (keep) => (closeSelf ? closeSelf(keep) : "A subagent is closed by the session that launched it."), ...(env.PI_SUBAGENT_ID ? {} : { reload, park: (op: "park" | "unpark") => (parking ? parking.run(op) : Promise.reject(new Error("this session parks no subagents"))) }) });
 		// Auto mode (auto.ts) is registered first of the guards and holds in every pi in Herdr, subagents included: it follows auto.json, refuses what would wait for the boss, and reaches the server through the session's look, or a plain ask where it has none.
 		const declined = registerDeclined(pi); // a cancel with no words may be a slipped Esc (declined.ts), subagents included
@@ -124,6 +124,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		warmStart(); // Windows tells a process's start time through PowerShell, 2 to 3 s: read this one's now, in the background, so the records written later carry it
 		const roles = createRoles(kit);
 		registerTrainSigns(kit, roles); // first of the session_start handlers: the sign of a train is held before any of them awaits
+		reload?.register(); // the reload pass's own session_start (reloadself.ts), after the train's sign
 		resultDelivery(pi); // sb's own steers whose loss leaves the model without a result or a required action are kept until pi delivers them (host/result-delivery.ts); after the train's sign, which must be the first session_start handler
 		registerPaneWarnings(kit);
 		registerDeliverySeen(pi); // after the train's sign: a second delivery of a tower's send reads as one line, not as the message again (deliveryseen.ts)
