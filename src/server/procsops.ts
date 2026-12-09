@@ -5,6 +5,9 @@ import { panes as herdrPanes, workspaces as herdrWorkspaces } from "../herdr.ts"
 import type { HerdrEvents } from "../server-watch.ts";
 import { inTestRun } from "./testguard.ts";
 import { createProcs, type Procs, type ProcsDeps, ProcsRefusal, protectedSet } from "./procs.ts";
+import { slotUseWatch } from "./slotuse.ts";
+import { heavyDirOf, openTable } from "../heavyslots.ts";
+import { lockDirOf } from "./trainlock.ts";
 import type { Reply, Request } from "./socket.ts";
 import type { CostMeter } from "./costmeter.ts";
 
@@ -55,6 +58,8 @@ export interface StartProcs {
 	events: HerdrEvents;
 	/** The stall watch (stallops.ts), which samples the table of each tick. */
 	watch?: ProcsDeps["watch"];
+	/** The primary server's: it measures the heavy slots' use from the table of each tick too (slotuse.ts). */
+	primary?: boolean;
 	/** The seams of a test (the process table, the kill sequence, the tick); the registry reads no table of this machine in a test run unless the test gives one. */
 	over?: Partial<ProcsDeps> & { tickMs?: number };
 	stops: (() => void)[];
@@ -71,12 +76,14 @@ export interface StartProcs {
 export function startProcs(o: StartProcs): Procs {
 	const error = (e: unknown) => o.log("error", { code: "procs", text: phrase(e) });
 	const quiet: Partial<ProcsDeps> = inTestRun() && !o.over?.read ? { read: async () => [], startOf: () => undefined } : {};
+	const heavy = heavyDirOf(lockDirOf(o.stateDir)), slots = openTable({ dir: heavy, slots: () => ({ total: 0, inForce: 0, level: "green" }) });
+	const watch = slotUseWatch({ stateDir: o.stateDir, dir: heavy, holders: () => slots.look().holders, now: o.now, log: o.log, on: Boolean(o.primary && !quiet.read), also: o.watch });
 	const procs = createProcs({
 		dir: o.dir, now: o.now, log: o.log, self: [o.pid], platform: o.platform, ...(process.getuid ? { ownUid: process.getuid() } : {}),
 		protect: (table) => protectedSet(table, { run: o.run, stateDir: o.stateDir, agentDir: o.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), self: o.pid }),
 		panes: async () => (await herdrPanes(o.run)).map((p) => ({ pane_id: p.pane_id, ...(p.terminal_id ? { terminal_id: p.terminal_id } : {}), ...(p.cwd ? { cwd: p.cwd } : {}), ...(p.workspace_id ? { workspace_id: p.workspace_id } : {}) })),
 		workspaces: async () => (await herdrWorkspaces(o.run)).flatMap((w) => (w.worktree?.is_linked_worktree && w.worktree.checkout_path ? [{ workspace_id: w.workspace_id, checkout_path: w.worktree.checkout_path }] : [])),
-		...(o.watch ? { watch: o.watch } : {}), ...quiet, ...o.over,
+		...(watch ? { watch } : {}), ...quiet, ...o.over,
 	});
 	// owners.json is written at the exit: a change that waits for its minute is not lost (S2).
 	let next: ReturnType<typeof setTimeout> | undefined;

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { classifyCwd, inodeOnDisk, readCwds, type Cwd } from "../procs/cwd.ts";
 import { reap as realReap, type KillReport } from "../procs/kill.ts";
 import { killSet, type Owned, type Place, type Protect } from "../procs/killset.ts";
-import { readOwners } from "../procs/marker.ts";
+import { type Marks, readMarks } from "../procs/marker.ts";
 import { baseName, descendants, isOrphan, readTable, refOf, sameProc, type Proc, type Ref } from "../procs/table.ts";
 import { type Checkout, checkoutOf, physical, under } from "../procs/worktree.ts";
 import { startOf } from "../startof.ts";
@@ -48,6 +48,8 @@ export interface ProcsDeps {
 	read?: () => Promise<Proc[] | undefined>;
 	cwds?: (pids: readonly number[]) => Promise<Map<number, Cwd>>;
 	markers?: (pids: readonly number[]) => Promise<Map<number, string>>;
+	/** The owner and heavy-slot markers of each pid (one read gives both); `markers` alone stands for it with owners only. */
+	marks?: (pids: readonly number[]) => Promise<Map<number, Marks>>;
 	inode?: (path: string) => string | null;
 	checkout?: (cwd: string) => Checkout;
 	/** The start time of a pid now (the identity of an owner). */
@@ -65,8 +67,8 @@ export interface ProcsDeps {
 	reap?: (refs: readonly Ref[], options?: { groups?: boolean }) => Promise<KillReport>;
 	/** Pids that must outlive any reap: this server. */
 	self?: number[];
-	/** Gets the table of each tick (the stall watch, stallwatch.ts): it runs behind the tick, which never waits for it. */
-	watch?: (table: readonly Proc[]) => Promise<void>;
+	/** Gets the table of each tick (the stall watch, stallwatch.ts; the slot use, slotuse.ts, with `heavyIds`: the SB_HEAVY_ID of the processes it asks, through the marker cache): it runs behind the tick, which never waits for it. */
+	watch?: (table: readonly Proc[], heavyIds: (procs: readonly Proc[]) => Promise<Map<number, string>>) => Promise<void>;
 	ownUid?: number;
 	platform?: NodeJS.Platform;
 }
@@ -101,7 +103,8 @@ export class ProcsRefusal extends Error {}
 
 export function createProcs(d: ProcsDeps): Procs {
 	const folder = join(d.dir, "procs"), file = join(folder, OWNERS_FILE);
-	const read = d.read ?? (() => readTable()), cwdsOf = d.cwds ?? ((pids) => readCwds(pids)), markersOf = d.markers ?? ((pids) => readOwners(pids));
+	const read = d.read ?? (() => readTable()), cwdsOf = d.cwds ?? ((pids) => readCwds(pids)), markers = d.markers;
+	const marksOf = d.marks ?? (markers ? async (pids: readonly number[]) => new Map([...(await markers(pids))].map(([pid, owner]): [number, Marks] => [pid, { owner }])) : (pids: readonly number[]) => readMarks(pids));
 	const inode = d.inode ?? inodeOnDisk, checkout = d.checkout ?? checkoutOf, probe = d.startOf ?? startOf, reap = d.reap ?? ((refs, options) => realReap(refs, options));
 	const platform = d.platform ?? process.platform, self = d.self ?? [process.pid], real = d.real ?? physical, exists = d.exists ?? existsSync;
 	const owners = new Map<string, OwnerRecord>();
@@ -123,26 +126,25 @@ export function createProcs(d: ProcsDeps): Procs {
 		return table;
 	};
 	/**
-	 * The owner marker each process carried when it was read, by (pid, start time, program): a process's starting environment does not change, so a reap reads only the processes it has not
-	 * seen (S1 of docs/specs/2026-12-03-priority-load.md). A new program name under the same pid and start time is an exec and is read again; a pid that left the table is dropped.
+	 * The markers each process carried when it was read, by (pid, start time, program): a process's starting environment does not change, so a reap reads only the processes it has not
+	 * seen (S1 of docs/specs/2026-12-03-priority-load.md). A new program name under the same pid and start time is an exec and is read again; a pid that left `table` is dropped.
 	 */
-	const markerSeen = new Map<number, { started: string; comm: string; id: string | undefined }>();
-	async function markersCached(procs: readonly Proc[]): Promise<Map<number, string>> {
-		const out = new Map<number, string>(), ask: Proc[] = [], here = new Set<number>();
+	const markerSeen = new Map<number, { started: string; comm: string; marks: Marks | undefined }>();
+	async function markersCached(procs: readonly Proc[], table: readonly Proc[] = procs): Promise<Map<number, Marks>> {
+		const out = new Map<number, Marks>(), ask: Proc[] = [], here = new Set(table.map((p) => p.pid));
 		for (const p of procs) {
-			here.add(p.pid);
 			const seen = markerSeen.get(p.pid);
-			if (seen && seen.started === p.started && seen.comm === p.comm) (seen.id && out.set(p.pid, seen.id));
+			if (seen && seen.started === p.started && seen.comm === p.comm) (seen.marks && out.set(p.pid, seen.marks));
 			else ask.push(p);
 		}
 		for (const pid of markerSeen.keys()) if (!here.has(pid)) markerSeen.delete(pid);
 		if (!ask.length) return out;
-		const got = await markersOf(ask.map((p) => p.pid)), at = d.now();
+		const got = await marksOf(ask.map((p) => p.pid)), at = d.now();
 		for (const p of ask) {
-			const id = got.get(p.pid);
-			if (id) out.set(p.pid, id);
+			const marks = got.get(p.pid);
+			if (marks) out.set(p.pid, marks);
 			// A marker is kept at once; "none" only for a process that was read well after it started (and whose start time reads as one).
-			if (id || at - startMs(p.started) >= MARKER_SETTLE_MS) markerSeen.set(p.pid, { started: p.started, comm: p.comm, id });
+			if (marks || at - startMs(p.started) >= MARKER_SETTLE_MS) markerSeen.set(p.pid, { started: p.started, comm: p.comm, marks });
 		}
 		return out;
 	}
@@ -259,7 +261,7 @@ export function createProcs(d: ProcsDeps): Procs {
 		// A bounded reap walks to a child only where the child works in the root: so the folders of what the orphans in the root started are read too.
 		const placed = bounded ? descendants(table, [...places].filter(([, at]) => !at.removed && owner.roots.some((root) => under(at.path, root))).map(([pid]) => pid)) : [];
 		for (const [pid, cwd] of placed.length ? await cwdsOf(placed.filter((p) => !p.zombie).map((p) => p.pid)) : []) places.set(pid, { path: cwd.path, removed: classifyCwd(cwd, inode(cwd.path)) === "removed" });
-		const markers = await markersCached(table.filter((p) => !p.zombie));
+		const markers = new Map([...(await markersCached(table.filter((p) => !p.zombie)))].flatMap(([pid, m]) => (m.owner ? [[pid, m.owner] as [number, string]] : [])));
 		const protect = (await d.protect?.(table)) ?? [];
 		const { targets, spared } = killSet({ owner, live, table, places, markers, protect, reapers: reapersOf(table), self: [...self, ...(bounded?.spare ?? [])], held, ...(d.ownUid !== undefined ? { ownUid: d.ownUid } : {}), ...(bounded ? { children: "placed" as const } : {}) });
 		const report: KillReport = targets.length ? await reap(targets.map((t) => refOf(t.proc)), ...(bounded ? [{ groups: false }] : [])) : { termed: 0, killed: 0, skipped: 0, groups: 0, left: [] };
@@ -348,7 +350,7 @@ export function createProcs(d: ProcsDeps): Procs {
 	async function tickOnce(): Promise<void> {
 		const table = await readNow();
 		if (!table) return;
-		void d.watch?.(table).catch((error: Error) => d.log("procs-error", { text: `the tick's watch failed: ${String(error?.message).slice(0, 160)}` }));
+		void d.watch?.(table, async (procs) => new Map([...(await markersCached(procs, table))].flatMap(([pid, m]) => (m.heavy ? [[pid, m.heavy] as [number, string]] : [])))).catch((error: Error) => d.log("procs-error", { text: `the tick's watch failed: ${String(error?.message).slice(0, 160)}` }));
 		await lookAtWorkspaces();
 		let changed = false, adopted = false;
 		for (const r of [...owners.values()]) {

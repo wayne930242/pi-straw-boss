@@ -8,8 +8,9 @@ import { execFileExe } from "../exe.mjs";
 import type { Proc } from "./proc.ts";
 export * from "./proc.ts";
 
-export const PS_ARGS = ["-A", "-o", "pid=,ppid=,pgid=,uid=,stat=,lstart=,time=,comm="];
-const ROW = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4})\s+(\S+)\s+(.+?)\s*$/;
+export const PS_ARGS = ["-A", "-o", "pid=,ppid=,pgid=,uid=,stat=,rss=,lstart=,time=,comm="];
+/** The rss column may be missing (a row in the form before it was asked for): the start time, which begins with a weekday's name, tells. */
+const ROW = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(?:(\d+)\s+)?(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4})\s+(\S+)\s+(.+?)\s*$/;
 
 /** `[d-][hh:]mm:ss[.cc]` (Linux, macOS) as seconds. */
 export function cpuSeconds(text: string): number | undefined {
@@ -21,14 +22,14 @@ export function cpuSeconds(text: string): number | undefined {
 	return Number(m[1] ?? 0) * 86400 + clock + Number(m[3] ?? 0);
 }
 
-/** The rows of `ps -A -o pid=,ppid=,pgid=,uid=,stat=,lstart=,time=,comm=`; a line that does not parse is dropped. */
+/** The rows of `ps -A -o pid=,ppid=,pgid=,uid=,stat=,rss=,lstart=,time=,comm=`; a line that does not parse is dropped. */
 export function parsePs(text: string): Proc[] {
 	const table: Proc[] = [];
 	for (const line of text.split("\n")) {
 		const m = ROW.exec(line);
-		const cpu = m ? cpuSeconds(m[7]!) : undefined;
+		const cpu = m ? cpuSeconds(m[8]!) : undefined;
 		if (!m || cpu === undefined) continue;
-		table.push({ pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), uid: Number(m[4]), started: m[6]!, cpu, comm: m[8]!, zombie: m[5]!.startsWith("Z") });
+		table.push({ pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), uid: Number(m[4]), started: m[7]!, cpu, ...(m[6] ? { rssKb: Number(m[6]) } : {}), comm: m[9]!, zombie: m[5]!.startsWith("Z") });
 	}
 	return table;
 }

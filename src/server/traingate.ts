@@ -430,7 +430,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 		const table = heavy && (() => { try { const t = d.heavy?.(stateDir, dir); return t && t.count().total > 0 ? t : undefined; } catch { return undefined; } })();
 		if (heavy && table) {
 			const name = `train ${String(sb.app)} #${id}`;
-			const ticket = table.ticket({ session: code, name, label: name, class: heavy.class, tier: "high", head: run.replace(/\s+/g, " ").trim().slice(0, 80), pid: d.pid });
+			const ticket = table.ticket({ threads: () => (d.threads ?? readJobThreads)(stateDir), session: code, name, label: name, class: heavy.class, tier: "high", head: run.replace(/\s+/g, " ").trim().slice(0, 80), pid: d.pid });
 			try {
 				for (let told = -Infinity; ;) {
 					let a: Attempt;
@@ -445,7 +445,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 			}
 			// The step's runner caps at the level the slot's take read (the spec's Q2: train steps too; review RV-F002), never above the gate's own environment; an assignment in the run is kept.
 			if (slot?.level) try {
-				const caps = capsOf(run, { level: slot.level, threads: (d.threads ?? readJobThreads)(stateDir), env: d.env, rules: readHeavyConfig(stateDir).rules }), log = heavyLog(stateDir, d.env);
+				const caps = capsOf(run, { level: slot.level, threads: slot.threads ?? (d.threads ?? readJobThreads)(stateDir), env: d.env, rules: readHeavyConfig(stateDir).rules }), log = heavyLog(stateDir, d.env);
 				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: slot.id, var: name, value: value.slice(0, 40) });
 				capEnv = Object.fromEntries(caps?.set ?? []);
 				capped = caps && capLine(caps);

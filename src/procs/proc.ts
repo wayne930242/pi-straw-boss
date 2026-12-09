@@ -9,6 +9,8 @@ export interface Proc {
 	started: string;
 	/** Cpu time used so far, in seconds. */
 	cpu: number;
+	/** Resident memory in KB (`ps` rss); absent in a row read without it. */
+	rssKb?: number;
 	/** The program as `ps` names it (a path on macOS; on Linux the thread name); `programOf` for display. */
 	comm: string;
 	/** Linux only, set by `named` (not by `readTable`): the file name of the program, from the link `/proc/<pid>/exe`. There `comm` is the name of the main thread, which a program may set for itself (node 24 sets "MainThread"), so `programOf` prefers this. Absent where the link cannot be read (another account's process, a kernel thread, a zombie). */

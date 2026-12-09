@@ -10,6 +10,7 @@ import { readJobThreads } from "../host/jobenv.ts";
 import { isTier } from "../priority.ts";
 import { endGroup } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
+import { megabytes, readSlotUse, useText } from "./slotuse.ts";
 import { lockDirOf } from "./trainlock.ts";
 
 // `cli.mjs heavy run` and `heavy list` (docs/specs/2026-12-05-load-gate.md §4.4, §4.5). `run` is what a heavy `MonitorCreate` runs (heavyguard.ts rewrites it): it waits for a heavy slot, printing a
@@ -30,11 +31,11 @@ export interface HeavyIo {
 const realSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const usage = (io: HeavyIo, why?: string) => (io.err(`${why ? `${why}\n` : ""}${USAGE}\n`), 2);
 
-function listText(l: Look, now: number): string {
-	const min = (at: number) => Math.max(0, Math.floor((now - at) / 60_000));
+function listText(l: Look, now: number, use: ReturnType<typeof readSlotUse>): string {
+	const min = (at: number) => Math.max(0, Math.floor((now - at) / 60_000)), used = (id: string) => ((u) => (u ? [useText(u), `peak ${megabytes(u.peakRssMb)}, ${u.peakProcs} procs`, `cpu ${Math.round(u.cpuS)} s`] : []))(use?.get(id));
 	return [
-		...(heavyLines(l, now)[0] ? heavyLines(l, now) : [`heavy 0/${l.count.inForce}: nothing held or waiting`]), `slots ${l.count.inForce} of ${l.count.total} in force (${l.count.level})`,
-		...l.holders.map((h) => `held ${h.k}: ${h.label} (${[h.name, h.tier, h.class, ...(h.bypass ? [`bypass ${h.bypass}`] : []), `pid ${h.pid}`, `${min(Date.parse(h.since))} min`].filter(Boolean).join(", ")}): ${h.head}`),
+		...(heavyLines(l, now, use)[0] ? heavyLines(l, now, use) : [`heavy 0/${l.count.inForce}: nothing held or waiting`]), `slots ${l.count.inForce} of ${l.count.total} in force (${l.count.level})`,
+		...l.holders.map((h) => `held ${h.k}: ${h.label} (${[h.name, h.tier, h.class, ...(h.bypass ? [`bypass ${h.bypass}`] : []), `pid ${h.pid}`, `${min(Date.parse(h.since))} min`, ...used(h.id)].filter(Boolean).join(", ")}): ${h.head}`),
 		...l.waiters.map((w, i) => `waiting ${i + 1}: ${w.name || w.label} (${w.tier}, ${w.class}) ${w.label} · ${min(w.queuedAt)} min: ${w.head}`),
 	].join("\n") + "\n";
 }
@@ -44,8 +45,8 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 	const table = () => io.table ?? openTable({ dir: heavyDirOf(lockDirOf(io.stateDir)), ...stateReadings(io.stateDir, now), now, log: heavyLog(io.stateDir, io.env) });
 	if (sub === "list") {
 		if (rest.some((r) => r !== "--json")) return usage(io, `unknown option ${rest.find((r) => r !== "--json")}`);
-		const l = table().look();
-		io.out(rest.length ? `${JSON.stringify(l)}\n` : listText(l, now()));
+		const l = table().look(), use = readSlotUse(io.stateDir, now());
+		io.out(rest.length ? `${JSON.stringify({ ...l, use: [...(use?.values() ?? [])] })}\n` : listText(l, now(), use));
 		return 0;
 	}
 	if (sub !== "run") return usage(io, sub ? `unknown heavy command ${sub}` : undefined);
@@ -67,7 +68,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 		const t = table();
 		if (!io.env.SB_HEAVY_HELD && t.count().total > 0) {
 			const head = (program[1] === "-c" ? program[2] ?? "" : program.join(" ")).replace(/\s+/g, " ").trim().slice(0, 80), cwd = io.cwd ?? process.cwd();
-			const ticket = t.ticket({ session, name: (flags.name ?? "").slice(0, 80), label: (flags.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: cls as HeavyClass, tier, head, ...(bypass ? { bypass } : {}) });
+			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, name: (flags.name ?? "").slice(0, 80), label: (flags.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: cls as HeavyClass, tier, head, ...(bypass ? { bypass } : {}) });
 			try {
 				for (let told = -Infinity; ;) {
 					const a = ticket.try();
@@ -81,7 +82,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 			}
 			if (held?.level && !bypass) try {
 				const command = program[1] === "-c" ? program[2] ?? "" : program.map((w) => `'${w.replaceAll("'", `'\\''`)}'`).join(" ");
-				caps = capsOf(command, { level: held.level, threads: io.threads?.() ?? readJobThreads(io.stateDir), env: io.env, rules: readHeavyConfig(io.stateDir).rules });
+				caps = capsOf(command, { level: held.level, threads: held.threads ?? io.threads?.() ?? readJobThreads(io.stateDir), env: io.env, rules: readHeavyConfig(io.stateDir).rules });
 				const log = io.log ?? heavyLog(io.stateDir, io.env), line = caps && capLine(caps);
 				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held.id, var: name, value: value.slice(0, 40) });
 				if (line) io.out(`${line}\n`);
@@ -108,7 +109,7 @@ async function runProgram(program: string[], held: Held | undefined, io: HeavyIo
 		return 127;
 	}
 	const group = (io.platform ?? process.platform) !== "win32";
-	const child = spawn(file, program.slice(1), { cwd: io.cwd ?? process.cwd(), stdio: "inherit", detached: group, env: { ...io.env, SB_HEAVY_SLOT_FILE: undefined, ...(held ? { SB_HEAVY_HELD: String(held.k) } : {}) } });
+	const child = spawn(file, program.slice(1), { cwd: io.cwd ?? process.cwd(), stdio: "inherit", detached: group, env: { ...io.env, SB_HEAVY_SLOT_FILE: undefined, ...(held ? { SB_HEAVY_HELD: String(held.k), SB_HEAVY_ID: held.id } : {}) } });
 	const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null; error?: Error }>((done) => {
 		child.once("exit", (code, signal) => done({ code, signal }));
 		child.once("error", (error) => done({ code: null, signal: null, error }));

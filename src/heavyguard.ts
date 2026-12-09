@@ -13,7 +13,7 @@ import type { TurnProof } from "./todoledger.ts";
 // The heavy-slot guard (docs/specs/2026-12-05-load-gate.md §4.1, §4.4), in every session sb loads in: at pi's `tool_call`, a heavy `bash` call waits for a slot inside the handler, which pi awaits before
 // the tool runs (no process is added, Escape ends the wait), and holds it in this process until that call's `tool_result`, or its `tool_execution_end` when it never ran; a heavy `MonitorCreate`, which
 // outlives its call, is rewritten to `cli.mjs heavy run`, which waits and holds the slot for the command's life. A train gate's command is the train guard's (registered before this one) and takes its
-// own slot. The command sb lets run carries `SB_HEAVY_HELD`, so a heavy command inside it (a test that starts pi) takes no second slot. The boss's own turns and towers pass the line and still count.
+// own slot. The command sb lets run carries `SB_HEAVY_HELD`, so a heavy command inside it takes no second slot, and `SB_HEAVY_ID`, by which the server measures its processes (server/slotuse.ts). The boss's own turns and towers pass the line and still count.
 // A `bash` call that waited in line also gets its runner's caps at the level its slot was taken at (heavycaps.ts; docs/specs/2026-12-09-load-allocation.md §1), and its result says what was set.
 
 const STATUS = "sb-heavy", GATE = / train gate --spec /, WRAPPED = / heavy run --class /;
@@ -76,7 +76,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		else {
 			const seen: { first?: Waiting } = {};
 			try {
-				held = await tableOf().take(req, { sleep, signal: ctx.signal, onWait: (a) => { seen.first ??= a; status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting}`); } });
+				held = await tableOf().take({ ...req, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, { sleep, signal: ctx.signal, onWait: (a) => { seen.first ??= a; status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting}`); } });
 			} catch {
 				held = undefined; // a table that cannot be read or written gates nothing
 			} finally {
@@ -87,11 +87,11 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			if (seen.first) line = waitedLine(held.waitedMs, seen.first);
 		}
 		// The caps of the level the slot's take read (review RV-F002), so a call sharing it gets that level too; a boss-turn or tower call gets none (the spec's Q1).
-		const level = held.level, caps = level && !req.bypass ? capsOf(input.command, { level, threads: d.threads?.() ?? readJobThreads(d.stateDir), env: d.env, rules: cfg.rules }) : undefined;
+		const level = held.level, caps = level && !req.bypass ? capsOf(input.command, { level, threads: held.threads ?? d.threads?.() ?? readJobThreads(d.stateDir), env: d.env, rules: cfg.rules }) : undefined;
 		for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held.id, var: name, value: value.slice(0, 40) });
 		const capped = caps && capLine(caps), lines = [line, capped].filter(Boolean).join("\n");
 		calls.set(event.toolCallId, { held, ...(lines ? { line: lines } : {}), ...(event.parentToolCallId ? { parent: event.parentToolCallId } : {}) });
-		input.command = [`export SB_HEAVY_HELD=${held.k}`, ...(capped ? [capExports(caps!)] : []), input.command].join("\n");
+		input.command = [`export SB_HEAVY_HELD=${held.k} SB_HEAVY_ID=${held.id}`, ...(capped ? [capExports(caps!)] : []), input.command].join("\n");
 		return undefined;
 	});
 	pi.on("tool_result", (event) => {

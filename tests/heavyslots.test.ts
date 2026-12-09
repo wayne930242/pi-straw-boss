@@ -17,6 +17,8 @@ import { until } from "./tick-clock.ts";
 // `orderKey` order with a 10-minute aging step; bypass for the boss's own turns and towers; liveness from heartbeats and `process.kill(pid, 0)`, never `ps`. The guard waits inside pi's `tool_call` for
 // `bash` and rewrites a heavy `MonitorCreate` to `cli.mjs heavy run`. Generic names only: the apps are `api` and `web`.
 
+/** A bash call's prefix without its holder id (SB_HEAVY_ID, random; tests/slotuse.test.ts checks it). */
+const noId = (command: string) => command.replace(/ SB_HEAVY_ID=[0-9a-f]{16}\n/, "\n");
 const ROOT = process.env.SB_TEST_ROOT!;
 const MIN = 60_000;
 const cleanup: (() => void)[] = [];
@@ -630,7 +632,7 @@ test("a heavy bash call waits inside tool_call, shows its place, holds its slot 
 	await pass(w, 3 * MIN + 12_000, () => statuses.length, () => x.beat());
 	x.release();
 	assert.equal(await call, undefined);
-	assert.equal(input.command, "export SB_HEAVY_HELD=1\nnpm test", "a heavy command it starts takes no second slot");
+	assert.equal(noId(input.command), "export SB_HEAVY_HELD=1\nnpm test", "a heavy command it starts takes no second slot");
 	assert.equal(statuses.at(-1), undefined, "the status is cleared");
 	assert.deepEqual(locks(w), ["1.lock"]);
 	assert.equal(JSON.parse(readFileSync(join(w.dir, "1.lock"), "utf8")).name, "web-test");
@@ -703,7 +705,7 @@ test("two heavy bash calls of one batch share one slot (the second's preflight c
 	const a = { command: "npm test" }, b = { command: "npm run build" };
 	await pi.fire("tool_call", { toolName: "bash", toolCallId: "p1", input: a }, ctxOf());
 	assert.equal(await pi.fire("tool_call", { toolName: "bash", toolCallId: "p2", input: b }, ctxOf()), undefined);
-	assert.equal(b.command, "export SB_HEAVY_HELD=1\nnpm run build");
+	assert.equal(noId(b.command), "export SB_HEAVY_HELD=1\nnpm run build");
 	await result(pi, "p1", a);
 	assert.deepEqual(locks(w), ["1.lock"], "held while the other call runs");
 	await result(pi, "p2", b);
