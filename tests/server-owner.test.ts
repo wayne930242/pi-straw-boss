@@ -129,6 +129,8 @@ test("review R-F001: past 64 train boards the newest are read (departure order, 
 });
 
 test("review R-F002: the server builds the owner op's sources before its socket takes requests (a request in the start window reads them)", () => {
+	// A check of the source's order, not of behaviour (re-review RR-F002): the window is between listenControl and the record's write, where the new server's secret is in no file a client can read, and the
+	// only waits there are a hello to a live rival (its pid and start time) and the attention's first read; staging either takes a second real server or a hung read, not a cheap seam.
 	const main = readFileSync(join(import.meta.dirname, "..", "src", "server", "main.ts"), "utf8");
 	const built = main.indexOf("const ownerOps: OwnerOps ="), listens = main.indexOf("await listenControl(");
 	assert.ok(built > 0 && listens > 0, "both are found");
