@@ -12,6 +12,8 @@
 
 > 「也讓指揮中心拿到 herdr cli reload or monitor reload 的能力」（見第五節）
 
+> 「文件也記得改。我們這個架構和舊的不一樣。需要指揮中心的時機通常會是在需要做 evals 和調整架構、整體負荷問題的時猴。一般來說指揮中心只會有一個 main。然後雖然找 main 要透過塔台。但是允許 main 快速找到目標 tower or agnet 甚至 subagent 來快速溝通。以及讓有 subagent or agent 卡死或遇到摩擦的時候快速找到它。」（見第四節、四之一、C5、C7）
+
 所以：主塔台還是主塔台，負責跟你對話、轉達。它多了一個直接向它回報的 main（下稱**直屬 main**），是一個長期開著的 pi，做的就是現在這個協調 main 手動在做的事。**指揮中心**是「主塔台＋直屬 main＋直屬 main 派出去的 worker」這一整組的名字，不是把主塔台改名。
 
 沿用的規則：server 的熱路徑不啟動程序、不阻塞；正在跑的工作不會自己被停掉；誰能看、能改哪些資料由你決定；合併到共用分支和部署要有你的話；GUI 永遠不是必要的，每個操作都要先能從 pi 裡做。
@@ -91,6 +93,8 @@
 
 ## 四、直屬 main 的職責
 
+需要指揮中心的時候有三種：**evals**（量 agent、skill、套件表現如何，以及某次設定改動的效果）、**調整 agent 系統的架構**、**整體負載問題**。平常各專案的工作不經過它。一般只有一個 main，要平行就自己派 worker。
+
 **交給程式偵測，不靠模型輪詢的：**紅燈超過 30 分鐘、磁碟快滿、排隊超過 4 小時的啟動、停滯或閒著的 main（現在的容量監看）、每天的 worktree 報告。
 
 **直屬 main 自己做的：**
@@ -99,6 +103,14 @@
 - **磁碟與 worktree：**照現有規則跑 `cli.mjs worktrees prune --apply`（乾淨、已合併、48 小時、裡面沒有 pane）；結束的列車 worktree 用一般的 `git worktree remove` 移除；更大的東西回報主塔台。
 - **安裝與升級：**照第三節的空檔流程，之後跑一輪 reload（第五節）；收到 `reload-stale` 通知也會跑一輪。只裝你核准的 sb 和你自己套件的版本；發新版、升級 pi 本身要你的話（Q4）。
 - **常駐監看：**你交代它盯的東西，用 `boss_watch` 或 `MonitorCreate` 掛著，重啟後重新掛上。
+
+## 四之一、快速找到人、直接講話
+
+工作只能透過塔台交給直屬 main（Q2）。反方向是開放的：直屬 main 可以在這台電腦上找到任何塔台、main、列車或子 agent，直接跟它講話，不必經塔台轉達。
+
+- **找人：**`cli.mjs find <名稱|session|pane|待辦|票號>`，以及直屬 main 的 `board_read {find}`，列出每個符合的對象：種類（塔台、main、列車、子 agent）、session、pane、工作區、上層 main、狀態（在做、閒置、停滯、掛掉）、最後動作時間。只讀 server 本來就有的登記表、停滯監看和擁有者檔案，不啟動程序。
+- **直接講話：**直屬 main 用 id 直接傳訊給塔台、main、列車或子 agent（`intercom`；子 agent 用 `subagent_steer`，sb 也允許直屬 main 用）。這種訊息都標明「來自指揮中心」，對方的塔台看板上也會有一份副本，不會瞞著塔台。
+- **卡住與摩擦：**`cli.mjs stuck` 列出超過安靜門檻的停滯 session（停滯通知、工具卡住、沒進度）、上層 main 已經不在的子 agent、超過期限的等待、最近的摩擦紀錄和失敗的檢查，每筆附 pane，直屬 main 可以馬上去看。卡住的子 agent 只能由它的 main 去 steer 或取消；它的 main 不在時，直屬 main 也可以。
 
 ## 五、幫 main reload
 
@@ -176,8 +188,9 @@
 | C2 主塔台與直屬 main 對話 | `tower_send {to: "main"}`、閘門放行直屬 main、詢問 `H<n>`、直屬 main 的來訊過濾 | `tests/headmain-channel.test.ts`、`tests/headgate.test.ts`：只有你的話觸發的那一輪才蓋 `relay=boss`；別的 session 冒用同樣的標頭被擋；專案 main 寄來的只拿到回條、不啟動一輪；關著時等最多 24 小時 | C1、Q2 |
 | C3 狀況與雜務送進指揮中心 | 裝置狀況送主塔台；`disk-low`／`disk-critical`；`ps` 加 `rss=`；接上紅燈通知；雜務直接送直屬 main | `tests/command-route.test.ts`、`tests/capwatch.test.ts`：每種通知在各種有人／沒人的情況下送對地方；紅燈每次只發一則，列前 10 名，且沒有啟動任何程序 | C2、`feat/red-notice`、Q3 |
 | C4 維護保留 | `cli.mjs hold maintenance`，列車閘門遵守 | `tests/maintenance-hold.test.ts`、`tests/train-gate.test.ts`：新步驟等、跑著的不動、過期自動失效 | C1、Q4 |
-| C5 名稱、UI、文件 | 工作區標籤、GUI 地圖、主題用詞、文件、截圖 | `tests/headmain-ui.test.ts`、`cd site && npm ci && npm run build` | C2、Q6 |
-| C6 reload 批次 | `reloadgate.ts`、`reloadpass.ts`、`cli.mjs reload`、session 內部 reload、Herdr 打字備援、`/boss reload`、`reload-stale` | `tests/reloadgate.test.ts`、`tests/reloadpass.test.ts`：在忙、有子 agent、有 monitor 的不 reload；輸入框有字就不動；啟動者最後；同時最多 3 個、紅燈 1 個；期限到了記下原因；列車跑著且不在保留期間就跳過；打字只打在非焦點、閒置 2 分鐘的 pane；打了沒看到 reload 記失敗；塔台每一輪和子 agent 永遠不是對象 | Q7 |
+| C5 名稱、UI、文件 | 工作區標籤、GUI 地圖、主題用詞、截圖；文件（你說「文件也記得改。我們這個架構和舊的不一樣」）：`how-it-works` 兩種語言新增「指揮中心」一章取代舊的主塔台說明（用途：evals、架構、整體負載；一個 main；工作經塔台進來、對外可直接找人；reload；找卡住的），README 架構圖，網站概念頁與指令頁兩種語言 | `tests/headmain-ui.test.ts`、`cd site && npm ci && npm run build` | C2、Q6 |
+| C7 找人、直接講話、找卡住的 | `find.ts`、`cli.mjs find`／`stuck`、`board_read {find}`、直屬 main 直接傳訊的標記與塔台副本、上層不在時直屬 main 可 steer／取消子 agent | `tests/find.test.ts`、`tests/stuck.test.ts`、`tests/command-direct.test.ts`：各種對象都找得到（名稱、session 前綴、pane、待辦、票號，含掛掉與交接後的）；停滯、孤兒子 agent、過期等待、摩擦紀錄各列一次附 pane；直接傳訊帶標記並抄送塔台；不是直屬 main 就不能 steer 別人的子 agent | C1 |
+| C6 reload 批次 | `reloadgate.ts`、`reloadpass.ts`、`cli.mjs reload`、session 內部 reload、Herdr 打字備援、`/boss reload`、`reload-stale` | `tests/reloadgate.test.ts`、`tests/reloadpass.test.ts`：在忙、有子 agent、有 monitor 的不 reload；輸入框有字就不動；啟動者最後；同時最多 3 個、紅燈 1 個；期限到了記下原因；列車跑著且不在保留期間就跳過；任何閒置的 pane 都可以打（Q7），但不打進有焦點且輸入框有字的 pane；打了沒看到 reload 記失敗；塔台每一輪和子 agent 永遠不是對象 | Q7 |
 
 ## 風險
 

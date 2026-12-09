@@ -12,6 +12,8 @@ Status: proposed 2026-12-09 on sb 0.155.1 (origin/main c9179a51). Nothing is bui
 
 > 「也讓指揮中心拿到 herdr cli reload or monitor reload 的能力」 (2026-12-09; §5)
 
+> 「文件也記得改。我們這個架構和舊的不一樣。需要指揮中心的時機通常會是在需要做 evals 和調整架構、整體負荷問題的時猴。一般來說指揮中心只會有一個 main。然後雖然找 main 要透過塔台。但是允許 main 快速找到目標 tower or agnet 甚至 subagent 來快速溝通。以及讓有 subagent or agent 卡死或遇到摩擦的時候快速找到它。」 (2026-12-09; §4, §4a, C5, C7)
+
 So the head tower stays the head tower, a tower that talks with the boss and relays. It gets one main of its own that reports to it directly (the **head's main**), a long-lived pi like the coordinator main that does this work by hand today. The **command center** (指揮中心) is the head tower plus its main plus that main's workers. It is a name for the group, not a rename of the head tower.
 
 Standing rules kept: no spawn and no blocking in a server hot path ([load gate](2026-12-05-load-gate.md#boss-words-binding)); running work never stops on its own (load gate §1); who may see or change data is the boss's; shared merges and deploys need his words; the GUI is never required, and every operation works from pi first.
@@ -129,6 +131,8 @@ The main installs a version the boss approved only in a gap no train needs. That
 
 ## 4. Duties of the head's main
 
+The command center is called on for three things: **evals** (measuring how agents, skills and packages do, and what a setup change did), **architecture changes** to the agent system, and **overall load**. Day-to-day project work never goes through it. It has one main, as a rule; it parallelizes with its own workers.
+
 In code, so no model polls: red over 30 minutes, disk low, a queued launch that waits past 4 hours (load gate P5), stale and under mains (today's capacity watch), and the daily worktree report.
 
 By the main, in its turns:
@@ -138,6 +142,14 @@ By the main, in its turns:
 - **Disk and worktrees**: `cli.mjs worktrees prune --apply` under its existing rules (clean, merged, 48 hours, no pane in it); remove the worktrees of ended trains with a plain `git worktree remove`; report anything larger to the head.
 - **Installs and upgrades**: §3's gap, then a reload pass (§5); a `reload-stale` notice starts a pass too. It installs versions of sb and the boss's packages that the boss approved; publishing a release and upgrading pi itself need his words ([Q4](#open-questions-for-the-boss)).
 - **Standing watches**: what the boss asks it to mind, armed with `boss_watch` or `MonitorCreate`, and re-armed after a restart.
+
+## 4a. Finding and reaching anyone fast
+
+Work reaches the command main only through towers (Q2). The other direction is open: the command main may find any tower, main, train or subagent on this computer and talk to it directly, without a tower relaying.
+
+- **Directory:** `cli.mjs find <name|session|pane|todo|ticket>` and the command main's `board_read {find}` return each match with kind (tower, main, train, subagent), session id, pane, workspace, parent main, state (working, idle, stalled, dead) and last activity. It reads the registry, stallwatch and owners files the server already keeps; no spawn.
+- **Direct talk:** the command main messages a tower, main, train or subagent by that id (`intercom`, or `subagent_steer` for a subagent its owner launched, which sb allows the command main as well). Each such message carries `from: command center`, and the target's tower gets a copy on its board, so nothing is hidden from it.
+- **Stuck and friction:** `cli.mjs stuck` lists sessions stalled past their quiet threshold (stall advisories, blocked tool, no-progress), subagents whose parent is gone, waits past their `until`, and the latest friction notes and failed-check runs, each with its pane so the command main can look at it at once. A stuck subagent may be steered or cancelled only through its owner main, or by the command main when the owner is gone.
 
 ## 5. Reloading mains
 
@@ -242,14 +254,21 @@ Each slice: red tests first, `npm run check` and `npm test`, the docs it changes
 - **Depends on:** C1 merged, Q4. **Workspace:** isolated worktree `feat/maintenance-hold`.
 
 ### C5. Names, UI, docs
+- **Docs (boss: 「文件也記得改。我們這個架構和舊的不一樣」):** `docs/how-it-works.md` and its twin get a new "Command center" chapter that replaces the head tower's old description (what it is for: evals, architecture, overall load; one main; work in through towers, direct reach out; reload; finding stuck work), the README architecture picture, and the site's concepts and commands pages in both languages.
 - **Files:** the workspace label, `gui/messages/*.json`, the map's base and unit, theme nouns, `docs/how-it-works.md` and its twin, `site/src/content/docs/reference/commands.md` and its zh-TW twin, READMEs with screenshots from `npm run gui:demo`.
 - **Red tests:** the label migration finds the workspace by token and relabels it once; the map draws the main as a unit of the command center's base; `cd site && npm run build` passes with every anchor.
 - **Acceptance:** `npm run test:one -- tests/headmain-ui.test.ts` and `cd site && npm ci && npm run build`.
 - **Depends on:** C2 merged, Q6. **Workspace:** sequential.
 
+### C7. Find, reach, unstick
+- **Files:** `src/server/find.ts` (new, pure over the registry, stallwatch, owners and capacity files), `src/server/cli.ts` (`find`, `stuck`), `board_read {find}`, the command main's direct-message stamp and tower copy, `subagent_steer`/`subagent_cancel` admitted for the command main when the owner is gone.
+- **Red tests:** `tests/find.test.ts` (each kind found by name, session prefix, pane, todo uid and ticket; dead and successor sessions); `tests/stuck.test.ts` (stall, orphaned subagent, expired wait, friction note each listed once with its pane); `tests/command-direct.test.ts` (a direct message carries the stamp and copies the target's tower; a non-command main cannot steer another main's subagent).
+- **Acceptance:** `npm run test:one -- tests/find.test.ts tests/stuck.test.ts tests/command-direct.test.ts`.
+- **Depends on:** C1. **Workspace:** isolated worktree `feat/command-find`.
+
 ### C6. The reload pass
 - **Files:** `src/server/reloadgate.ts` (new, pure), `src/server/reloadpass.ts` (new: the pass, its file, its order, the deadline), `src/server/cli.ts` (`reload`, `reload status`, `reload cancel`, `--watch`), the session side (`src/server-look.ts` reads the mark; a new `src/reloadself.ts` checks the guards in process, queues `/boss-reload` at `agent_settled`, and reports `reloaded` after the restart), the Herdr fallback (`send-text`, `send-keys`), `/boss reload`, and the `reload-stale` notice.
-- **Red tests:** `tests/reloadgate.test.ts`, a table with one row per guard; `tests/reloadpass.test.ts`: a working pane, a session with live subagents, and one with a running monitor are not reloaded; the editor not empty holds the in-process path and never types; the starter goes last; at most 3 at a time, 1 at red; the deadline ends the pass with each wait's reason; a train with a running step is skipped outside a hold; a session older than the in-process step is typed only when it is unfocused and idle for 2 minutes; a typed reload with no `reason: "reload"` start is `failed`; a tower run and a subagent are never targets; the spawn spy shows no spawn outside the fallback's two Herdr calls.
+- **Red tests:** `tests/reloadgate.test.ts`, a table with one row per guard; `tests/reloadpass.test.ts`: a working pane, a session with live subagents, and one with a running monitor are not reloaded; the editor not empty holds the in-process path and never types; the starter goes last; at most 3 at a time, 1 at red; the deadline ends the pass with each wait's reason; a train with a running step is skipped outside a hold; any idle pane may be typed into (Q7), never a focused pane with text in its editor; a typed reload with no `reason: "reload"` start is `failed`; a tower run and a subagent are never targets; the spawn spy shows no spawn outside the fallback's two Herdr calls.
 - **Acceptance:** `npm run test:one -- tests/reloadgate.test.ts` and `npm run test:one -- tests/reloadpass.test.ts`.
 - **Depends on:** Q7. **Workspace:** isolated worktree `feat/reload-pass`.
 
