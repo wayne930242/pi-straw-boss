@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createReloadPasses, DEADLINE_MS, endLine, type Seen, type Starter, TYPED_LOOKS } from "../src/server/reloadpass.ts";
+import { TYPE_IDLE_MS } from "../src/server/reloadgate.ts";
+
+// The reload pass (src/server/reloadpass.ts, docs/specs/2026-12-09-command-center.md §5, slice C6): a world of sessions as a look sees them, the in-process answers and the typing faked, the clock owned.
+
+const MIN = 60_000;
+const unit = (session: string, over: Partial<Seen> = {}): Seen => ({ session, name: session, role: "main", pane: `p-${session}`, remote: false, status: "idle", focused: false, subagents: 0, monitors: 0, bridge: { id: `b-${session}-1`, reload: true, version: "1.0.0", start: "startup" }, ...over });
+
+function world(seen: Seen[]) {
+	const w = {
+		t: 1_000_000_000, seen, red: false, trains: false, hold: false,
+		requests: [] as { session: string; note?: string; noteOnly?: true }[], typed: [] as string[], logs: [] as string[],
+		answers: new Map<string, { accepted: boolean; reason?: string } | undefined>(), editors: new Map<string, "empty" | "text" | "unknown">(),
+		dir: mkdtempSync(join(tmpdir(), "sb-reload-")),
+	};
+	const make = () => createReloadPasses({
+		dir: w.dir, now: () => w.t, log: (event, facts) => w.logs.push(`${event} ${JSON.stringify(facts)}`), look: async () => structuredClone(w.seen),
+		request: async (session, ask) => (w.requests.push({ session, ...(ask.note ? { note: ask.note } : {}), ...(ask.noteOnly ? { noteOnly: true as const } : {}) }), ask.noteOnly ? { accepted: false, reason: "note" } : w.answers.has(session) ? w.answers.get(session) : { accepted: true }),
+		editor: async (session) => w.editors.get(session) ?? "empty", type: async (pane) => void w.typed.push(pane), red: () => w.red, trainsRun: () => w.trains, hold: () => w.hold, version: () => "2.0.0", every: () => () => {},
+	});
+	const passes = make();
+	/** The session's sb came back from a reload: a new bridge whose start says so. */
+	const reloaded = (session: string, pass?: string, start = "reload") => {
+		const s = w.seen.find((x) => x.session === session)!;
+		s.bridge = { id: `b-${session}-${Math.random()}`, reload: true, version: "2.0.0", start, ...(pass ? { reloaded: { pass, from: s.bridge?.version ?? "?" } } : {}) };
+	};
+	const asked = () => w.requests.filter((r) => !r.noteOnly).map((r) => r.session);
+	return { w, passes, make, reloaded, asked };
+}
+const boss: Starter = { kind: "boss" };
+const settle = async (passes: { step(): Promise<void> }) => { await passes.step(); };
+
+test("a working pane, a session with live subagents, and one with a running monitor are not reloaded; at the deadline each is skipped with the reason it waited for", async () => {
+	const { w, passes, asked } = world([unit("busy", { status: "working" }), unit("kids", { subagents: 2 }), unit("armed", { monitors: 1 })]);
+	const { pass } = await passes.start({ starter: boss });
+	await settle(passes);
+	assert.deepEqual(asked(), [], "nothing asked");
+	assert.deepEqual(pass.targets.map((t) => [t.name, t.state, t.why]), [["busy", "waiting", "busy"], ["kids", "waiting", "subagents"], ["armed", "waiting", "monitor"]]);
+	w.t += DEADLINE_MS;
+	await settle(passes);
+	const ended = passes.status(pass.id)!;
+	assert.equal(ended.outcome, "done");
+	assert.deepEqual(ended.targets.map((t) => [t.name, t.state, t.why]), [["busy", "skipped", "busy"], ["kids", "skipped", "subagents"], ["armed", "skipped", "monitor"]]);
+	assert.equal(endLine(ended), `reload ${pass.id} ended · 0 reloaded · 0 typed · 3 skipped (busy: busy; kids: subagents; armed: monitor) · 0 failed`);
+	assert.deepEqual(w.typed, [], "nothing typed");
+});
+
+test("--include-armed reloads a session whose monitor runs", async () => {
+	const { passes, asked } = world([unit("armed", { monitors: 1 })]);
+	await passes.start({ starter: boss, armed: true });
+	await settle(passes);
+	assert.deepEqual(asked(), ["armed"]);
+});
+
+test("an editor with text holds the in-process path and is never typed into, however often the session says so", async () => {
+	const { w, passes, asked } = world([unit("draft")]);
+	w.answers.set("draft", { accepted: false, reason: "editor" });
+	const { pass } = await passes.start({ starter: boss });
+	for (let i = 0; i < 5; i++) await settle(passes);
+	assert.deepEqual(asked(), ["draft", "draft", "draft", "draft", "draft"]);
+	assert.deepEqual(w.typed, []);
+	w.t += DEADLINE_MS;
+	await settle(passes);
+	assert.deepEqual(passes.status(pass.id)!.targets.map((t) => [t.state, t.why]), [["skipped", "editor"]]);
+	assert.deepEqual(w.typed, []);
+});
+
+test("the session that started the pass goes last, told the others' result first", async () => {
+	const { passes, reloaded, asked, w } = world([unit("me"), unit("a"), unit("b")]);
+	const { pass } = await passes.start({ starter: { kind: "command", session: "me" } });
+	await settle(passes);
+	assert.deepEqual(asked(), ["a", "b"], "the starter waits for the others");
+	assert.equal(pass.targets.find((t) => t.name === "me")!.why, "starter");
+	reloaded("a", pass.id);
+	reloaded("b", pass.id);
+	await settle(passes);
+	assert.deepEqual(asked(), ["a", "b", "me"]);
+	assert.match(w.requests.at(-1)!.note ?? "", /^reload r1 ended · 2 reloaded/);
+	reloaded("me", pass.id);
+	await settle(passes);
+	const ended = passes.status(pass.id)!;
+	assert.equal(ended.outcome, "done");
+	assert.deepEqual(ended.targets.map((t) => [t.name, t.state, t.how, t.from, t.to]), [["me", "reloaded", "process", "1.0.0", "2.0.0"], ["a", "reloaded", "process", "1.0.0", "2.0.0"], ["b", "reloaded", "process", "1.0.0", "2.0.0"]]);
+	assert.equal(w.requests.filter((r) => r.noteOnly).length, 0, "a starter that reloaded was told before, not again");
+});
+
+test("a starter that was not reloaded is told the result at the end, as a note", async () => {
+	const { passes, reloaded, w } = world([unit("me", { status: "working" }), unit("a")]);
+	const { pass } = await passes.start({ starter: { kind: "boss", session: "me" } });
+	await settle(passes);
+	reloaded("a", pass.id);
+	w.t += DEADLINE_MS;
+	await settle(passes);
+	assert.deepEqual(w.requests.filter((r) => r.noteOnly).map((r) => r.session), ["me"]);
+	assert.match(w.requests.at(-1)!.note!, /1 reloaded · 0 typed · 1 skipped \(me: busy\)/);
+});
+
+test("at most 3 reloads at a time, and 1 at red; the oldest bundle first", async () => {
+	const s = [unit("a", { bridge: { id: "ba", reload: true, version: "1.2.0" } }), unit("b", { bridge: { id: "bb", reload: true, version: "1.0.0" } }), unit("c"), unit("d", { bridge: { id: "bd", reload: true, version: "0.9.0" } }), unit("e")];
+	const one = world(structuredClone(s));
+	await one.passes.start({ starter: boss });
+	await settle(one.passes);
+	assert.deepEqual(one.asked(), ["d", "b", "c"], "three, oldest first");
+	one.reloaded("d");
+	await settle(one.passes);
+	assert.deepEqual(one.asked(), ["d", "b", "c", "e"], "a slot freed by a reload is taken");
+	const red = world(structuredClone(s));
+	red.w.red = true;
+	await red.passes.start({ starter: boss });
+	await settle(red.passes);
+	assert.deepEqual(red.asked(), ["d"]);
+	assert.equal(red.passes.status()!.targets.find((t) => t.name === "a")!.why, "red");
+});
+
+test("a train with a running step waits outside a maintenance hold and is skipped at the deadline; inside a hold it is reloaded; an integrator too", async () => {
+	const { w, passes, asked } = world([unit("car", { role: "train" }), unit("integ", { duty: "integrator" }), unit("plain")]);
+	w.trains = true;
+	const { pass } = await passes.start({ starter: boss });
+	await settle(passes);
+	assert.deepEqual(asked(), ["plain"]);
+	w.t += DEADLINE_MS;
+	await settle(passes);
+	assert.deepEqual(passes.status(pass.id)!.targets.filter((t) => t.name !== "plain").map((t) => [t.name, t.state, t.why]), [["car", "skipped", "train"], ["integ", "skipped", "train"]]);
+	const held = world([unit("car", { role: "train" })]);
+	[held.w.trains, held.w.hold] = [true, true];
+	await held.passes.start({ starter: boss });
+	await settle(held.passes);
+	assert.deepEqual(held.asked(), ["car"]);
+});
+
+test("typing: any idle pane whose editor reads empty is typed into, a focused one after 2 minutes idle, never one with text", async () => {
+	const older = { id: "old", reload: false, version: "0.150.2" };
+	const { w, passes, reloaded } = world([unit("away", { bridge: { ...older, id: "o1" } }), unit("here", { focused: true, bridge: { ...older, id: "o2" } }), unit("draft", { focused: true, bridge: { ...older, id: "o3" } })]);
+	w.editors.set("draft", "text");
+	const { pass } = await passes.start({ starter: boss });
+	await settle(passes);
+	assert.deepEqual(w.typed, ["p-away"], "an unfocused idle pane at once");
+	assert.deepEqual(pass.targets.map((t) => [t.name, t.state, t.why]), [["away", "typed", undefined], ["here", "waiting", "focused"], ["draft", "waiting", "editor"]]);
+	w.t += TYPE_IDLE_MS;
+	await settle(passes);
+	assert.deepEqual(w.typed, ["p-away", "p-here"], "the focused pane after 2 minutes idle");
+	reloaded("away");
+	reloaded("here");
+	w.t += DEADLINE_MS;
+	await settle(passes);
+	const ended = passes.status(pass.id)!;
+	assert.deepEqual(ended.targets.map((t) => [t.name, t.state, t.how ?? t.why]), [["away", "reloaded", "typed"], ["here", "reloaded", "typed"], ["draft", "skipped", "editor"]]);
+	assert.match(endLine(ended), /0 reloaded · 2 typed \(away: sb 0\.150\.2 → 2\.0\.0; here: sb 0\.150\.2 → 2\.0\.0\)/);
+});
+
+test("a session whose sb did not answer twice is typed into", async () => {
+	const { w, passes } = world([unit("mute")]);
+	w.answers.set("mute", undefined);
+	await passes.start({ starter: boss });
+	await settle(passes);
+	await settle(passes);
+	assert.deepEqual(w.typed, []);
+	await settle(passes);
+	assert.deepEqual(w.typed, ["p-mute"]);
+});
+
+test("a typed reload with no start of reason reload is failed; a new start of another reason does not count", async () => {
+	const { passes, reloaded, w } = world([unit("old", { bridge: { id: "o", reload: false } })]);
+	const { pass } = await passes.start({ starter: boss });
+	await settle(passes);
+	assert.deepEqual(w.typed, ["p-old"]);
+	reloaded("old", undefined, "new");
+	for (let i = 0; i <= TYPED_LOOKS; i++) await settle(passes);
+	assert.deepEqual(passes.status(pass.id)!.targets.map((t) => [t.state, t.why]), [["failed", "no reload seen"]]);
+});
+
+test("tower runs, the head, subagents, other panes and a teammate's units are never targets; --stale keeps only the sessions on another sb", async () => {
+	const { passes } = world([unit("t", { role: "tower" }), unit("h", { role: "head" }), unit("sub", { role: "subagent" }), unit("x", { role: "outside" }), unit("far", { remote: true }), unit("chat", { role: "member" }), unit("new", { bridge: { id: "n", reload: true, version: "2.0.0" } }), unit("bare", { bridge: undefined })]);
+	const { pass } = await passes.start({ starter: boss, stale: true });
+	assert.deepEqual(pass.targets.map((t) => t.name), ["chat", "bare"]);
+});
+
+test("named sessions: by name, id or id prefix; a name that matches none is listed; a second start joins the running pass", async () => {
+	const { passes } = world([unit("api-main-1234"), unit("web"), unit("ops")]);
+	const first = await passes.start({ starter: boss, sessions: ["web", "nobody"] });
+	assert.deepEqual(first.pass.targets.map((t) => t.name), ["web"]);
+	assert.deepEqual(first.pass.unmatched, ["nobody"]);
+	const second = await passes.start({ starter: boss, sessions: ["api-", "web", "ops"] });
+	assert.equal(second.joined, true);
+	assert.equal(second.pass.id, first.pass.id);
+	assert.deepEqual(second.pass.targets.map((t) => t.name), ["web", "api-main-1234", "ops"]);
+});
+
+test("cancel ends the pass and skips what waits; a restarted server takes up a pass that has not ended", async () => {
+	const one = world([unit("a", { status: "working" }), unit("b", { status: "working" })]);
+	const { pass } = await one.passes.start({ starter: boss });
+	await settle(one.passes);
+	const again = one.make();
+	assert.equal(again.status()?.id, pass.id, "the file is read back");
+	assert.equal(again.status()?.ended, undefined);
+	assert.deepEqual(again.cancel(pass.id)?.targets.map((t) => [t.state, t.why]), [["skipped", "cancelled"], ["skipped", "cancelled"]]);
+	assert.equal(again.status(pass.id)?.outcome, "cancelled");
+	const next = await again.start({ starter: boss });
+	assert.equal(next.pass.id, "r2");
+});
+
+test("the pass spawns nothing of its own", async () => {
+	const cp = createRequire(import.meta.url)("node:child_process") as Record<string, (...a: unknown[]) => unknown>;
+	const names = ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"], real = Object.fromEntries(names.map((n) => [n, cp[n]!]));
+	let calls = 0;
+	for (const n of names) cp[n] = (...a: unknown[]) => (calls++, real[n]!(...a));
+	syncBuiltinESMExports();
+	try {
+		const { w, passes, reloaded } = world([unit("a"), unit("b", { bridge: { id: "o", reload: false } })]);
+		const { pass } = await passes.start({ starter: boss });
+		await settle(passes);
+		reloaded("a", pass.id);
+		reloaded("b");
+		await settle(passes);
+		w.t += MIN;
+		assert.equal(passes.status(pass.id)?.outcome, "done");
+		assert.equal(calls, 0);
+	} finally {
+		Object.assign(cp, real);
+		syncBuiltinESMExports();
+	}
+});

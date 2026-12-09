@@ -1,0 +1,237 @@
+import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { writeJson } from "../capacity.ts";
+import { newer } from "../semver.ts";
+import { reloadGate, targetGate, type WaitReason } from "./reloadgate.ts";
+
+// The reload pass (docs/specs/2026-12-09-command-center.md §5): after an install the running pi sessions keep the old code until each one reloads; the pass reloads them, one look at a time, in the
+// sb server. It lives in `<state dir>/reload/<pass id>.json`, so the CLI that asked may exit and the pass goes on, and a restarted server takes up a pass that has not ended.
+// Each look reads the net afresh (`look`), asks the gate (reloadgate.ts) for each target, and acts: an in-process request through the session's bridge (its own sb queues `/boss-reload` and
+// calls `ctx.reload()`), or `/reload` typed with the Herdr CLI. A reload counts only once the session's bridge comes back from a start whose reason is `reload`. Oldest bundle first; the
+// session that started the pass last, told the result first. Nothing here spawns but the two Herdr calls of a typed reload, and nothing runs on a request path: a look runs on the pass's own timer.
+
+/** How often the pass looks while it runs. */
+export const LOOK_MS = 5_000;
+/** The deadline when none is asked for. */
+export const DEADLINE_MS = 30 * 60_000;
+/** Looks after a typed `/reload` with no reload seen before it is `failed: no reload seen`. */
+export const TYPED_LOOKS = 24;
+/** Ended passes kept on disk. */
+const KEEP = 20;
+
+/** One session as a look sees it. `bridge`: the session's bridge as the hub has it now (its id changes with every start of its sb). */
+export interface Seen {
+	session: string; name: string; role: string; duty?: string; pane?: string; remote: boolean;
+	/** Herdr's agent status of its pane (the net's mark). */ status: string;
+	focused: boolean; subagents: number; monitors: number | undefined;
+	bridge?: { id: string; reload: boolean; version?: string; start?: string; reloaded?: { pass: string; from: string } };
+}
+/** Who started a pass: the boss (`/boss reload`, a shell's `cli.mjs reload`), the command main (a session; C1 will hold it to the session the server opened), or the server's own pass after an install. */
+export type Starter = { kind: "boss"; session?: string } | { kind: "command"; session: string } | { kind: "server" };
+export type TargetState = "waiting" | "requested" | "typed" | "reloaded" | "skipped" | "failed";
+export interface Target { session: string; name: string; pane?: string; state: TargetState; why?: string; from?: string; to?: string; how?: "process" | "typed"; bridge?: string; asked?: number; looks?: number; idleSince?: number; unanswered?: number; said?: string }
+export interface Pass { id: string; starter: Starter; why?: string; started: number; deadline: number; armed: boolean; stale: boolean; targets: Target[]; unmatched?: string[]; ended?: number; outcome?: "done" | "cancelled" }
+export interface StartAsk { starter: Starter; sessions?: string[]; stale?: boolean; armed?: boolean; deadlineMs?: number; why?: string }
+
+export interface PassDeps {
+	dir: string;
+	now(): number;
+	log(event: string, facts: Record<string, string | number | boolean>): void;
+	/** A fresh reading of the sessions of this computer. */
+	look(): Promise<Seen[]>;
+	/** Asks the session's sb to reload itself; undefined when it did not answer. `note` is told to it first; `noteOnly` only tells it. */
+	request(session: string, ask: { pass: string; armed: boolean; note?: string; noteOnly?: true }): Promise<{ accepted: boolean; reason?: string } | undefined>;
+	/** What the session's sb reads in its editor, asked only before typing. */
+	editor(session: string): Promise<"empty" | "text" | "unknown">;
+	/** Types `/reload` and Enter into the pane (two Herdr calls, with their timeouts). */
+	type(pane: string): Promise<void>;
+	red(): boolean;
+	trainsRun(): boolean;
+	/** A maintenance hold lives (C4 is not built: none). */
+	hold(): boolean;
+	/** The pi-straw-boss version on disk, which `--stale` compares a session's loaded one with. */
+	version(): string;
+	/** Who may start a pass (C1 is not built: a command main is any caller's session for now). */
+	may?(starter: Starter): string | undefined;
+	/** Runs `fn` every `ms` until the returned stop; the pass's own timer. */
+	every?(ms: number, fn: () => void): () => void;
+}
+
+const terminal = (s: TargetState) => s === "reloaded" || s === "skipped" || s === "failed";
+const inFlight = (s: TargetState) => s === "requested" || s === "typed";
+const starterOf = (p: Pass) => ("session" in p.starter ? p.starter.session : undefined);
+
+/** One line of where the pass stands: `reload r3 · 6/11 done · 3 waiting (api: subagents, web: busy) · deadline 14:40`. */
+export function progressLine(p: Pass, at: (ms: number) => string = clock): string {
+	const done = p.targets.filter((t) => terminal(t.state)).length, waiting = p.targets.filter((t) => t.state === "waiting"), going = p.targets.filter((t) => inFlight(t.state)).length;
+	if (p.ended) return endLine(p);
+	return [`reload ${p.id}`, `${done}/${p.targets.length} done`, ...(going ? [`${going} reloading`] : []), ...(waiting.length ? [`${waiting.length} waiting (${waiting.map((t) => `${t.name}: ${t.why ?? "next"}`).join(", ")})`] : []), `deadline ${at(p.deadline)}`].join(" · ");
+}
+/** The notice at the end: `reload r3 ended · 9 reloaded · 1 typed (old sb 0.150.2) · 2 skipped (api: subagents; web: monitor) · 0 failed`. */
+export function endLine(p: Pass): string {
+	const of = (s: TargetState) => p.targets.filter((t) => t.state === s), typed = of("reloaded").filter((t) => t.how === "typed"), skipped = of("skipped"), failed = of("failed");
+	const list = (ts: Target[]) => (ts.length ? ` (${ts.map((t) => `${t.name}: ${t.why}`).join("; ")})` : "");
+	return [`reload ${p.id} ${p.outcome === "cancelled" ? "cancelled" : "ended"}`, `${of("reloaded").length - typed.length} reloaded`, `${typed.length} typed${typed.length ? ` (${typed.map((t) => `${t.name}: sb ${t.from ?? "?"} → ${t.to ?? "?"}`).join("; ")})` : ""}`, `${skipped.length} skipped${list(skipped)}`, `${failed.length} failed${list(failed)}`].join(" · ");
+}
+const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
+
+/** The passes of one server: one runs at a time, and a second start adds its sessions to the running one. */
+export function createReloadPasses(d: PassDeps) {
+	let active: Pass | undefined, stop: (() => void) | undefined, looking: Promise<void> | undefined;
+	const save = (p: Pass) => {
+		try { writeJson(d.dir, `${p.id}.json`, p); } catch (error) { d.log("reload-save-failed", { pass: p.id, error: String((error as Error).message).slice(0, 200) }); }
+	};
+	const files = () => { try { return readdirSync(d.dir).filter((f) => /^r\d+\.json$/.test(f)).sort((a, b) => Number(a.slice(1, -5)) - Number(b.slice(1, -5))); } catch { return []; } };
+	const read = (id: string): Pass | undefined => { try { return JSON.parse(readFileSync(join(d.dir, `${id}.json`), "utf8")) as Pass; } catch { return undefined; } };
+	const arm = () => {
+		if (stop || !active) return;
+		stop = (d.every ?? ((ms, fn) => ((t) => () => clearInterval(t))(setInterval(fn, ms).unref())))(LOOK_MS, () => void step());
+	};
+	const disarm = () => { stop?.(); stop = undefined; };
+	// A pass that had not ended when the server stopped goes on.
+	const left = files().map((f) => read(f.slice(0, -5))).filter((p): p is Pass => Boolean(p && !p.ended)).at(-1);
+	if (left) (active = left, arm());
+
+	/** The targets of an ask among the sessions a look found, and the names it gave that match none. */
+	function pick(ask: StartAsk, seen: Seen[], taken: Set<string>) {
+		const disk = d.version(), unmatched: string[] = [];
+		let pool = seen.filter((s) => targetGate({ role: s.role, remote: s.remote }).in);
+		if (ask.sessions?.length) {
+			const named = new Set<string>();
+			for (const want of ask.sessions) {
+				const hit = pool.filter((s) => s.session === want || s.name === want || (want.length >= 4 && s.session.startsWith(want)));
+				if (!hit.length) unmatched.push(want);
+				hit.forEach((s) => named.add(s.session));
+			}
+			pool = pool.filter((s) => named.has(s.session));
+		}
+		if (ask.stale) pool = pool.filter((s) => !s.bridge?.version || s.bridge.version !== disk);
+		return { targets: pool.filter((s) => !taken.has(s.session)).map((s): Target => ({ session: s.session, name: s.name, ...(s.pane ? { pane: s.pane } : {}), state: "waiting", ...(s.bridge?.version ? { from: s.bridge.version } : {}) })), unmatched };
+	}
+
+	async function start(ask: StartAsk): Promise<{ pass: Pass; added: number; joined: boolean }> {
+		const no = d.may?.(ask.starter);
+		if (no) throw new Error(no);
+		const seen = await d.look(), now = d.now();
+		if (active) {
+			const { targets, unmatched } = pick(ask, seen, new Set(active.targets.map((t) => t.session)));
+			active.targets.push(...targets);
+			if (unmatched.length) active.unmatched = [...(active.unmatched ?? []), ...unmatched];
+			targets.forEach((t) => d.log("reload-target", { pass: active!.id, session: t.session.slice(0, 8), name: t.name }));
+			save(active);
+			return { pass: active, added: targets.length, joined: true };
+		}
+		const last = files().at(-1), id = `r${last ? Number(last.slice(1, -5)) + 1 : 1}`;
+		const { targets, unmatched } = pick(ask, seen, new Set());
+		const pass: Pass = { id, starter: ask.starter, ...(ask.why ? { why: ask.why } : {}), started: now, deadline: now + (ask.deadlineMs ?? DEADLINE_MS), armed: ask.armed === true, stale: ask.stale === true, targets, ...(unmatched.length ? { unmatched } : {}) };
+		d.log("reload-start", { pass: id, by: ask.starter.kind, targets: targets.length, armed: pass.armed, stale: pass.stale });
+		for (const f of files().slice(0, -KEEP)) try { rmSync(join(d.dir, f), { force: true }); } catch { /* an old pass's file stays */ }
+		active = pass;
+		save(pass);
+		arm();
+		void step();
+		return { pass, added: targets.length, joined: false };
+	}
+
+	/** One look of the running pass; at most one runs at a time. */
+	function step(): Promise<void> {
+		if (looking) return looking;
+		looking = lookOnce().catch((error: unknown) => d.log("reload-look-failed", { error: String((error as Error)?.message ?? error).slice(0, 200) })).finally(() => (looking = undefined));
+		return looking;
+	}
+	async function lookOnce() {
+		const p = active;
+		if (!p) return disarm();
+		const seen = await d.look(), now = d.now(), by = new Map(seen.map((s) => [s.session, s])), past = now >= p.deadline, red = d.red(), trains = d.trainsRun(), hold = d.hold();
+		const end = (t: Target, state: "skipped" | "failed", why: string) => {
+			Object.assign(t, { state, why });
+			d.log("reload-skip", { pass: p.id, session: t.session.slice(0, 8), state, why });
+		};
+		// What reloaded since the last look, and what is gone.
+		for (const t of p.targets.filter((x) => !terminal(x.state))) {
+			const s = by.get(t.session);
+			if (!s) { end(t, inFlight(t.state) ? "failed" : "skipped", "gone"); continue; }
+			if (inFlight(t.state) && s.bridge && s.bridge.id !== t.bridge && s.bridge.start === "reload") {
+				const from = s.bridge.reloaded?.pass === p.id ? s.bridge.reloaded.from : t.from;
+				Object.assign(t, { state: "reloaded", how: t.state === "typed" ? "typed" : "process", ...(from ? { from } : {}), ...(s.bridge.version ? { to: s.bridge.version } : {}) });
+				d.log("reload-done", { pass: p.id, session: t.session.slice(0, 8), how: t.how!, from: t.from ?? "?", to: t.to ?? "?" });
+				continue;
+			}
+			if (inFlight(t.state)) {
+				t.looks = (t.looks ?? 0) + 1;
+				if ((t.state === "typed" && t.looks > TYPED_LOOKS) || (t.state === "requested" && past && t.looks > TYPED_LOOKS)) end(t, "failed", "no reload seen");
+			}
+			if (t.state === "waiting") t.idleSince = s.status === "idle" || s.status === "done" ? (t.idleSince ?? now) : undefined;
+		}
+		// Oldest bundle first (an sb that does not say its version is older than any that does); the starter last.
+		const starter = starterOf(p), order = p.targets.filter((t) => t.state === "waiting").sort((a, b) => (a.session === starter ? 1 : 0) - (b.session === starter ? 1 : 0) || versionOrder(a.from, b.from));
+		let flying = p.targets.filter((t) => inFlight(t.state)).length;
+		for (const t of order) {
+			const s = by.get(t.session)!, others = p.targets.some((x) => x.session !== t.session && !terminal(x.state));
+			if (past && t.said) { end(t, "skipped", t.said); continue; }
+			const facts = {
+				status: s.status, idleMs: t.idleSince === undefined ? 0 : now - t.idleSince, focused: s.focused, bridge: s.bridge ? (s.bridge.reload ? "reload" as const : "older" as const) : "none" as const, subagents: s.subagents, monitors: s.monitors, armed: p.armed,
+				editor: "empty" as "empty" | "text" | "unknown", train: s.role === "train" || s.duty === "integrator", trainsRun: trains, hold, red, inFlight: flying, starterLast: t.session === starter && others, unanswered: t.unanswered ?? 0, pastDeadline: past,
+			};
+			let verdict = reloadGate(facts);
+			// The editor is read only for a target the gate would type into, or hold for its focus alone: a busy pane's is never asked.
+			if (verdict.do === "type" || (verdict.do !== "request" && verdict.why === "focused")) verdict = reloadGate({ ...facts, editor: await d.editor(t.session) });
+			if (verdict.do === "skip") { end(t, "skipped", verdict.why); continue; }
+			if (verdict.do === "wait") { t.why = verdict.why satisfies WaitReason; continue; }
+			if (verdict.do === "request") {
+				const note = t.session === starter ? endLine({ ...p, targets: p.targets.filter((x) => x !== t), ended: now, outcome: "done" }) : undefined;
+				const r = await d.request(t.session, { pass: p.id, armed: p.armed, ...(note ? { note } : {}) });
+				if (!r) { t.unanswered = (t.unanswered ?? 0) + 1; t.why = "no answer"; continue; }
+				if (!r.accepted) { t.why = t.said = (r.reason ?? "refused").slice(0, 120); continue; }
+				Object.assign(t, { state: "requested", asked: now, looks: 0, bridge: s.bridge?.id, ...(s.bridge?.version ? { from: s.bridge.version } : {}) });
+				delete t.why; delete t.said;
+				d.log("reload-request", { pass: p.id, session: t.session.slice(0, 8), name: t.name });
+			} else {
+				if (!t.pane) { end(t, "skipped", "no pane"); continue; }
+				try { await d.type(t.pane); } catch (error) { end(t, "failed", `typing failed: ${String((error as Error).message).slice(0, 100)}`); continue; }
+				Object.assign(t, { state: "typed", asked: now, looks: 0, bridge: s.bridge?.id, from: s.bridge?.version ?? t.from ?? "older" });
+				delete t.why;
+				d.log("reload-typed", { pass: p.id, session: t.session.slice(0, 8), name: t.name, pane: t.pane });
+			}
+			flying++;
+		}
+		if (p.targets.every((t) => terminal(t.state))) finish(p, "done");
+		else save(p);
+	}
+
+	function finish(p: Pass, outcome: "done" | "cancelled") {
+		Object.assign(p, { ended: d.now(), outcome });
+		save(p);
+		const reloaded = p.targets.filter((t) => t.state === "reloaded").length, skipped = p.targets.filter((t) => t.state === "skipped").length, failed = p.targets.filter((t) => t.state === "failed").length;
+		d.log("reload-end", { pass: p.id, outcome, reloaded, skipped, failed });
+		// The starter hears the result: told first when it reloads itself, else now, in its own sb (a notice, no turn).
+		const starter = starterOf(p);
+		if (starter && !p.targets.some((t) => t.session === starter && t.state === "reloaded")) void d.request(starter, { pass: p.id, armed: false, note: endLine(p), noteOnly: true }).catch(() => undefined);
+		if (active === p) (active = undefined, disarm());
+	}
+
+	return {
+		start,
+		step,
+		/** The running pass, or the one named, or the last. */
+		status(id?: string): Pass | undefined {
+			if (id) return active?.id === id ? active : read(id);
+			return active ?? ((f) => (f ? read(f.slice(0, -5)) : undefined))(files().at(-1));
+		},
+		cancel(id: string): Pass | undefined {
+			if (!active || active.id !== id) return undefined;
+			const p = active;
+			for (const t of p.targets) if (t.state === "waiting") Object.assign(t, { state: "skipped", why: "cancelled" });
+			finish(p, "cancelled");
+			return p;
+		},
+		stop: disarm,
+	};
+}
+export type ReloadPasses = ReturnType<typeof createReloadPasses>;
+
+/** Older first: no version (an sb older than the pass's own reports) before any, then by semver. */
+function versionOrder(a: string | undefined, b: string | undefined) {
+	if (!a || !b) return (a ? 1 : 0) - (b ? 1 : 0);
+	return newer(a, b) ? 1 : newer(b, a) ? -1 : 0;
+}
