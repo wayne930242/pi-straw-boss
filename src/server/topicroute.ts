@@ -15,29 +15,35 @@ import { type Disk, realDisk } from "../procs/worktree.ts";
 
 const expand = (p: string) => (p === "~" || p.startsWith("~/") ? homedir() + p.slice(1) : p);
 /**
- * A relative path read in a session's folder: in `cwd`, else at the top of the checkout `cwd` is in, wherever its first folder is. None when neither holds it, or no folder is known: the text is then a repository
- * name (`skald/apps/web`). So `apps/web` sent from the skald checkout is skald's, and a bare `apps` in an MP Center main's topic is MP Center's, never a text that matches the other (skald main, 2026-12-09).
+ * The folders a relative path is read in: a session's folder, then the top of the checkout it is in. A relative path is read in the first that holds its first folder; with none, the text is a repository name
+ * (`skald/apps/web`). So `apps/web` sent from the skald checkout is skald's, and a bare `apps` in an MP Center main's topic is MP Center's, never a text that matches the other (skald main, 2026-12-09). Looked up
+ * once per folder and route, not per main or entry (RV-F003).
  */
-export function localPath(rel: string, cwd: string | undefined, disk: Disk = realDisk): string | undefined {
+const foldersOf = (cwd: string | undefined, disk: Disk): string[] => (cwd ? [...new Set([cwd, repoAt(cwd, disk)?.root].filter((f): f is string => !!f))] : []);
+function within(rel: string, folders: readonly string[], disk: Disk): string | undefined {
 	const first = rel.split("/")[0];
-	if (!cwd || !first) return undefined;
-	for (const base of [cwd, repoAt(cwd, disk)?.root]) if (base && disk.kind(join(base, first)) !== undefined) return resolve(base, rel);
+	if (first) for (const f of folders) if (disk.kind(join(f, first)) !== undefined) return resolve(f, rel);
 	return undefined;
 }
-/** Where a route is: its path, a relative one read in its sender's folder (`localPath`); none when it is a repository name. */
-export function routePath(route: string, from: string | undefined, disk: Disk = realDisk): string | undefined {
+/** Where a route is: its path, a relative one read in its sender's folders; none when it is a repository name. */
+function pathIn(route: string, folders: readonly string[], disk: Disk): string | undefined {
 	const t = route.trim(), path = expand(t);
-	return isAbsolute(path) ? path : localPath(t, from, disk);
+	return isAbsolute(path) ? path : within(t, folders, disk);
+}
+/** Whether a topic's entries cover a route whose path (if any) is known, its bare entries read in their main's folders. */
+function covered(entries: readonly string[], route: string, path: string | undefined, own: readonly string[], disk: Disk): boolean {
+	const repos = entries.map((e) => (isAbsolute(e) ? e : (within(e, own, disk) ?? e)));
+	if (path) return topicCovers({ repos }, path, disk);
+	// A route that is no path of its sender's (no folder known, or its first folder is not there: a tower run in its state folder) is a name: it meets an entry by its name, a bare entry also by its own text (RV-F001).
+	const want = route.trim().toLowerCase();
+	return [...new Set([...repos.map((e) => entryName(e, disk)), ...entries.filter((e) => !isAbsolute(e))])].some((e) => ((n) => n === want || want.startsWith(`${n}/`))(e.toLowerCase()));
 }
 /**
  * Whether a topic covers a route, one way only: a path by repository and folder, a name when an entry's name is the route's or a folder above it (an app topic never covers its whole repository). `from` is the
- * sender's folder, in which a relative route is read; `own` the topic's main's, in which a bare entry is read (`localPath`), so the two meet as paths and a path in one repository never matches another's entry.
+ * sender's folder, in which a relative route is read; `own` the topic's main's, in which a bare entry is read, so the two meet as paths and a path in one repository never matches another's entry.
  */
 export function routeCovered(topic: Pick<Topic, "repos">, route: string, at: { from?: string; own?: string } = {}, disk: Disk = realDisk): boolean {
-	const repos = topic.repos.map((e) => (isAbsolute(e) ? e : (localPath(e, at.own, disk) ?? e))), path = routePath(route, at.from, disk);
-	if (path) return topicCovers({ repos }, path, disk);
-	const want = route.trim().toLowerCase();
-	return repos.some((e) => ((n) => n === want || want.startsWith(`${n}/`))(entryName(e, disk).toLowerCase()));
+	return covered(topic.repos, route, pathIn(route, foldersOf(at.from, disk), disk), foldersOf(at.own, disk), disk);
 }
 
 /** A pending event for a route this run is handling. Offered is not taken; parked, stale and other runs' events do not count. Identify the route by its original header, including calls queued by older servers. */
@@ -55,14 +61,21 @@ export function pendingRouteEvent(slot: Slot, workspace: string, run: string, se
  */
 export const towerSender = (id: string) => id.startsWith("sb-tower-") || id.startsWith("sb-head");
 
-export interface RouteInput { stateDir: string; net: { sessions: Session[]; ps: Pane[] }; workspace: string; from: { id: string; name?: string }; route: string }
+export interface RouteInput { stateDir: string; net: { sessions: Session[]; ps: Pane[] }; workspace: string; from: { id: string; name?: string }; route: string; /** The disk the folders are read on (a test counts its lookups). */ disk?: Disk }
 
-/** Who covers a route, by the one rule the notice and the direct path (towerdirect.ts) share: the sender's own topic, and the live mains of this computer, the sender excluded, whose topic covers the route. A relative route is read in the sender's folder and a bare entry in its main's (its intercom `cwd`, else its pane's); `path` is where the route is, when it is a path. */
+/** A route's path as a topic entry keeps it: inside the repository's main checkout, not a linked worktree that is removed once its work lands (RV-F002; a path in no checkout as it is). */
+const stablePath = (path: string, disk: Disk) => ((at) => (at ? join(at.repo, at.rel) : path))(repoAt(path, disk));
+
+/**
+ * Who covers a route, by the one rule the notice and the direct path (towerdirect.ts) share: the sender's own topic, and the live mains of this computer, the sender excluded, whose topic covers the route. A relative
+ * route is read in the sender's folder and a bare entry in its main's (its intercom `cwd`, else its pane's); `path` is where the route is, when it is a path, as a topic entry would keep it.
+ */
 export function routeMatch(i: RouteInput) {
-	const topics = readTopics(topicsDir(i.stateDir)), mains = netMembers(i.net.sessions, i.net.ps).filter(holdsTopic), own = topics.get(i.from.id);
-	const cwd = (id: string) => ((s) => s?.cwd || i.net.ps.find((p) => p.pane_id === s?.herdrLocation?.paneId)?.cwd || undefined)(i.net.sessions.find((s) => s.id === id)), from = cwd(i.from.id);
-	const covering = mains.filter((m) => m.s.id !== i.from.id && topics.has(m.s.id) && routeCovered(topics.get(m.s.id)!, i.route, { from, own: cwd(m.s.id) }));
-	return { topics, own, ownCovers: own !== undefined && routeCovered(own, i.route, { from, own: from }), covering, path: routePath(i.route, from) };
+	const disk = i.disk ?? realDisk, topics = readTopics(topicsDir(i.stateDir)), mains = netMembers(i.net.sessions, i.net.ps).filter(holdsTopic), own = topics.get(i.from.id);
+	const cwd = (id: string) => ((s) => s?.cwd || i.net.ps.find((p) => p.pane_id === s?.herdrLocation?.paneId)?.cwd || undefined)(i.net.sessions.find((s) => s.id === id));
+	const from = foldersOf(cwd(i.from.id), disk), path = pathIn(i.route, from, disk);
+	const covering = mains.filter((m) => m.s.id !== i.from.id && topics.has(m.s.id) && covered(topics.get(m.s.id)!.repos, i.route, path, foldersOf(cwd(m.s.id), disk), disk));
+	return { topics, own, ownCovers: own !== undefined && covered(own.repos, i.route, path, from, disk), covering, ...(path ? { path: stablePath(path, disk) } : {}) };
 }
 export type RouteMatch = ReturnType<typeof routeMatch>;
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, test } from "node:test";
@@ -456,7 +456,7 @@ test("a topic lock of a live owner is never taken over however old, a dead owner
 // A route path relative to its sender (skald main, 2026-12-09): `apps/web/...` sent from the skald checkout went to an MP Center main whose topic names a bare `apps`. A relative route is a path in its sender's
 // folder when its first folder is there; a bare entry is a folder of its own main's when its first folder is there; either way they meet as paths, by repository, never by text.
 test("a relative route resolves against its sender's folder and a bare topic entry against its own main's, so a path in one repository never reaches the main of another", () => {
-	const root = mkdtempSync(join(tmpdir(), "sb-route-rel-"));
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "sb-route-rel-")));
 	const mk = (name: string, ...dirs: string[]) => (mkdirSync(join(root, name, ".git", "worktrees"), { recursive: true }), dirs.forEach((d) => mkdirSync(join(root, name, d), { recursive: true })), join(root, name));
 	const skald = mk("skald", "apps/web/modules/notebooks", "apps/web/data/dnd5e-2024"), mp = mk("moldplan-center", "apps/fe2");
 	const stateDir = mkdtempSync(join(tmpdir(), "sb-route-rel-state-")), dir = topicsDir(stateDir);
@@ -479,4 +479,41 @@ test("a relative route resolves against its sender's folder and a bare topic ent
 	assert.deepEqual(match("skald-x", "moldplan-center/apps/fe2").covering.map((c) => c.s.id), ["mp-main"], "and by its repository's name");
 	assert.ok(!routeCovered({ repos: ["apps"] }, join(skald, "apps", "web")), "a bare entry with no main's folder is a repository name only");
 	assert.ok(routeCovered({ repos: ["apps"] }, "apps/web", {}) && !routeCovered({ repos: ["apps"] }, "apps/web", { from: skald, own: mp }), "a name route stays a name without folders; with them, a path");
+});
+
+// Review of the relative route (RV-F001..F003, 2026-12-09): a route sb cannot read as a path still meets a bare entry by its text; a main opened for a route in a linked worktree gets the main checkout's path; the
+// sender's folder and each main's are looked up once per route, not once per main or entry.
+test("a route that is no path of its sender's still meets a bare entry by name, a worktree route is suggested as its main checkout's path, and each folder is looked up once per route", () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "sb-route-rv-")));
+	const mk = (name: string, ...dirs: string[]) => (mkdirSync(join(root, name, ".git", "worktrees"), { recursive: true }), dirs.forEach((d) => mkdirSync(join(root, name, d), { recursive: true })), join(root, name));
+	const skald = mk("skald", "apps/web"), mp = mk("moldplan-center", "apps/fe2"), towerDir = join(root, "state");
+	mkdirSync(towerDir);
+	// RV-F001: no sender folder, or one without the route's first folder (a tower run in its state folder): the bare entry's text still matches, as before the fix.
+	assert.ok(routeCovered({ repos: ["apps/approval-api"] }, "apps/approval-api", { own: mp }), "no sender folder: the bare entry by name");
+	assert.ok(routeCovered({ repos: ["apps/approval-api"] }, "apps/approval-api", { from: towerDir, own: mp }), "a sender folder without apps: the bare entry by name");
+	assert.ok(!routeCovered({ repos: ["apps"] }, "apps/web", { from: skald, own: mp }), "a route that is a path of its sender's never meets another main's bare entry by text");
+	const stateDir = mkdtempSync(join(tmpdir(), "sb-route-rv-state-")), dir = topicsDir(stateDir);
+	const topic = (session: string, repos: string[]) => writeTopic(dir, { v: 1, session, name: session, scope: "x", repos, by: "tower", at: Date.now() });
+	topic("mp-main", ["apps/approval-api"]);
+	const at = (id: string, pane: string, cwd: string) => ({ id, name: id, cwd, herdrLocation: { status: "idle", workspace: { id: "wS", label: id }, tab: { id: `t-${pane}`, label: id }, paneId: pane } });
+	const ps = (n: number) => Array.from({ length: n }, (_, k) => ({ pane_id: `p${k + 1}`, tokens: { sb_role: "main" } })) as never[];
+	const towerNet = { sessions: [at("mp-main", "p1", mp), at("sb-tower-ws", "p2", towerDir)] as never[], ps: ps(1) };
+	assert.deepEqual(routeMatch({ stateDir, net: towerNet, workspace: "wS", from: { id: "sb-tower-ws" }, route: "apps/approval-api" }).covering.map((c) => c.s.id), ["mp-main"], "a tower's route still finds the main");
+	// RV-F002: a sender in a linked worktree of skald; the suggested topic is skald's own path, which outlives the worktree.
+	const wt = join(root, "worktrees", "skald", "feat"), admin = join(skald, ".git", "worktrees", "feat");
+	mkdirSync(join(wt, "apps", "web"), { recursive: true });
+	mkdirSync(admin, { recursive: true });
+	writeFileSync(join(wt, ".git"), `gitdir: ${admin}\n`);
+	writeFileSync(join(admin, "gitdir"), `${join(wt, ".git")}\n`);
+	const wtNet = { sessions: [at("mp-main", "p1", mp), at("skald-wt", "p2", wt)] as never[], ps: ps(2) };
+	const notice = routeNotice({ stateDir, net: wtNet, workspace: "wS", from: { id: "skald-wt" }, route: "apps/web/new" });
+	assert.ok(notice.includes(`repos: [${JSON.stringify(join(skald, "apps", "web", "new"))}]`), notice);
+	// RV-F003: the sender's first folder and each main's checkout are looked up once per route, however many mains and bare entries there are.
+	topic("mp-main", ["zz1", "zz2", "zz3"]);
+	["m2", "m3"].forEach((m) => topic(m, ["zz4"]));
+	const probes = new Map<string, number>(), disk = { ...realDisk, kind(p: string) { probes.set(p, (probes.get(p) ?? 0) + 1); return realDisk.kind(p); } };
+	const many = { sessions: [at("mp-main", "p1", mp), at("m2", "p2", mp), at("m3", "p3", mp), at("skald-s", "p4", skald)] as never[], ps: ps(4) };
+	routeMatch({ stateDir, net: many, workspace: "wS", from: { id: "skald-s" }, route: "apps/web/x", disk });
+	assert.equal(probes.get(join(skald, "apps")), 1, "the route's first folder in its sender's folder: once");
+	assert.equal(probes.get(join(mp, ".git")), 3, "each main's checkout: once per main, not once per entry");
 });
