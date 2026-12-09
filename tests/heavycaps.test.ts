@@ -25,20 +25,28 @@ test("the cap per heavy command is T at green, half of it at amber and 1 at red:
 	for (const [level, n] of [["green", "4"], ["amber", "2"], ["red", "1"]] as const) {
 		const caps: Caps = capsOf("npx vitest run", { level, threads: T, env: {} })!;
 		assert.equal(caps.workers, Number(n));
-		assert.deepEqual(caps.set, [["VITEST_MAX_WORKERS", n], ["VITEST_MAX_THREADS", n], ["VITEST_MAX_FORKS", n], ["SB_JOB_THREADS", n]]);
+		assert.deepEqual(caps.set, [["VITEST_MAX_WORKERS", n], ["VITEST_MAX_THREADS", n], ["VITEST_MAX_FORKS", n], ["SB_JOB_THREADS", n], ["VITEST_MIN_THREADS", "1"], ["VITEST_MIN_FORKS", "1"]]);
 	}
 	assert.equal(capsOf("npx vitest run", { level: "red", threads: 0, env: {} }), undefined, "capacity.jobThreads 0 turns the caps off with the launch exports");
 });
 
 test("only lower: a session value of 2 at green stays 2, one of 8 at red becomes 1; MAKEFLAGS keeps its other flags", () => {
 	const green = capsOf("vitest run", { level: "green", threads: 4, env: { VITEST_MAX_WORKERS: "2", VITEST_MAX_THREADS: "4", VITEST_MAX_FORKS: "9" } })!;
-	assert.deepEqual(green.set, [["VITEST_MAX_FORKS", "4"], ["SB_JOB_THREADS", "4"]], "2 stays 2 and 4 is already the cap: neither is exported");
+	assert.deepEqual(green.set, [["VITEST_MAX_FORKS", "4"], ["SB_JOB_THREADS", "4"], ["VITEST_MIN_FORKS", "1"]], "2 stays 2 and 4 is already the cap: neither is exported");
 	const red = capsOf("vitest run", { level: "red", threads: 4, env: { VITEST_MAX_WORKERS: "8", SB_JOB_THREADS: "4" } })!;
-	assert.deepEqual(red.set, [["VITEST_MAX_WORKERS", "1"], ["VITEST_MAX_THREADS", "1"], ["VITEST_MAX_FORKS", "1"], ["SB_JOB_THREADS", "1"]]);
+	assert.deepEqual(red.set, [["VITEST_MAX_WORKERS", "1"], ["VITEST_MAX_THREADS", "1"], ["VITEST_MAX_FORKS", "1"], ["SB_JOB_THREADS", "1"], ["VITEST_MIN_THREADS", "1"], ["VITEST_MIN_FORKS", "1"]]);
 	const odd = capsOf("vitest run", { level: "amber", threads: 4, env: { VITEST_MAX_WORKERS: "50%", VITEST_MAX_THREADS: "0" } })!;
 	assert.deepEqual(odd.set.slice(0, 2), [["VITEST_MAX_WORKERS", "2"], ["VITEST_MAX_THREADS", "2"]], "a value that is no whole number above 0 is replaced");
 	const make = (MAKEFLAGS: string | undefined) => capsOf("make all", { level: "red", threads: 4, env: { MAKEFLAGS } })!.set.find(([name]) => name === "MAKEFLAGS")?.[1];
 	assert.deepEqual([make(undefined), make("-j8"), make("-s -j8 -k"), make("-s"), make("-j1")], ["-j1", "-j1", "-s -j1 -k", "-s -j1", undefined]);
+});
+
+test("a lowered Vitest pool maximum brings a minimum of 1, since Vitest 2 and 3 default the minimum to cores - 1 and refuse one above the maximum (review RV-F001)", () => {
+	const set = (env: Record<string, string>, command = "vitest run") => capsOf(command, { level: "amber", threads: 4, env })!.set.filter(([name]) => /^VITEST_M(?:IN|AX)_(?:THREADS|FORKS)$/.test(name));
+	assert.deepEqual(set({}), [["VITEST_MAX_THREADS", "2"], ["VITEST_MAX_FORKS", "2"], ["VITEST_MIN_THREADS", "1"], ["VITEST_MIN_FORKS", "1"]]);
+	assert.deepEqual(set({ VITEST_MIN_THREADS: "2", VITEST_MIN_FORKS: "3" }), [["VITEST_MAX_THREADS", "2"], ["VITEST_MAX_FORKS", "2"], ["VITEST_MIN_FORKS", "1"]], "a session minimum no higher than the new maximum stays; one above it goes to 1");
+	assert.deepEqual(set({ VITEST_MAX_THREADS: "1", VITEST_MAX_FORKS: "2", VITEST_MIN_FORKS: "9" }), [], "no maximum exported, no minimum touched");
+	assert.deepEqual(set({}, "VITEST_MIN_FORKS=2 VITEST_MAX_THREADS=3 vitest run"), [["VITEST_MAX_FORKS", "2"]], "the command's own assignments are kept");
 });
 
 test("each runner gets its own variables; tsc gets none; a package script or a program sb does not know gets every one", () => {
@@ -49,7 +57,7 @@ test("each runner gets its own variables; tsc gets none; a package script or a p
 	assert.deepEqual(names("dotnet test Api.sln"), ["DOTNET_PROCESSOR_COUNT", "SB_JOB_THREADS"]);
 	assert.deepEqual(names("npx playwright test"), ["SB_JOB_THREADS"], "Playwright reads no variable; its project config may read SB_JOB_THREADS");
 	assert.deepEqual(names("npx tsc --noEmit -p packages/x"), [], "one thread");
-	assert.deepEqual(names("npx tsc --noEmit && npx vitest run"), ["VITEST_MAX_WORKERS", "VITEST_MAX_THREADS", "VITEST_MAX_FORKS", "SB_JOB_THREADS"], "every segment counts, not only the first heavy one");
+	assert.deepEqual(names("npx tsc --noEmit && npx vitest run"), ["VITEST_MAX_WORKERS", "VITEST_MAX_THREADS", "VITEST_MAX_FORKS", "SB_JOB_THREADS", "VITEST_MIN_THREADS", "VITEST_MIN_FORKS"], "every segment counts, not only the first heavy one");
 	assert.deepEqual(names("bun run test:e2e"), [...CAP_VARS], "a runner behind a script is unseen");
 	assert.deepEqual(names("scripts/agent/gate.sh unit"), [...CAP_VARS], "so is a program sb does not know");
 	for (const list of Object.values(RUNNER_VARS)) for (const name of list) assert.ok(CAP_VARS.includes(name), name);
@@ -59,7 +67,7 @@ test("an assignment in the command itself is the agent's choice: kept and not ex
 	for (const command of ["VITEST_MAX_WORKERS=8 npx vitest run", "env VITEST_MAX_WORKERS=8 vitest run", "export VITEST_MAX_WORKERS=8; vitest run"]) {
 		const caps = capsOf(command, { level: "red", threads: 4, env: { VITEST_MAX_WORKERS: "2" } })!;
 		assert.deepEqual(caps.kept, [["VITEST_MAX_WORKERS", "8"]], command);
-		assert.deepEqual(caps.set.map(([name]) => name), ["VITEST_MAX_THREADS", "VITEST_MAX_FORKS", "SB_JOB_THREADS"], command);
+		assert.deepEqual(caps.set.map(([name]) => name), ["VITEST_MAX_THREADS", "VITEST_MAX_FORKS", "SB_JOB_THREADS", "VITEST_MIN_THREADS", "VITEST_MIN_FORKS"], command);
 	}
 });
 
@@ -67,7 +75,7 @@ test("the result line says the level and the worker count and names what was set
 	const one = capsOf("pytest -n auto", { level: "red", threads: 4, env: { SB_JOB_THREADS: "1" } })!;
 	assert.equal(capLine(one), "sb: red, so this run gets 1 worker (PYTEST_XDIST_AUTO_NUM_WORKERS=1).");
 	const four = capsOf("npx vitest run", { level: "green", threads: 4, env: {} })!;
-	assert.equal(capLine(four), "sb: green, so this run gets 4 workers (VITEST_MAX_WORKERS=4, VITEST_MAX_THREADS=4, VITEST_MAX_FORKS=4 and 1 more).");
+	assert.equal(capLine(four), "sb: green, so this run gets 4 workers (VITEST_MAX_WORKERS=4, VITEST_MAX_THREADS=4, VITEST_MAX_FORKS=4 and 3 more).");
 	assert.equal(capLine(capsOf("pytest", { level: "green", threads: 4, env: { PYTEST_XDIST_AUTO_NUM_WORKERS: "4", SB_JOB_THREADS: "3" } })!), undefined);
 	assert.equal(capExports(capsOf("make", { level: "red", threads: 4, env: { MAKEFLAGS: "-s" } })!), "export MAKEFLAGS='-s -j1'\nexport CMAKE_BUILD_PARALLEL_LEVEL=1\nexport SB_JOB_THREADS=1");
 });
@@ -78,7 +86,9 @@ test("each variable is one its runner reads: the installed copies checked for th
 		SB_JOB_THREADS: "sb's own: a project's config reads it (Playwright's workers, a script's pool)",
 		VITEST_MAX_WORKERS: "vitest 4.0.18, 4.1.10 and 5.1.0 dist: `resolved.maxWorkers = Number.parseInt(process.env.VITEST_MAX_WORKERS)`",
 		VITEST_MAX_THREADS: "vitest 2.1.9 and 3.2.4 dist: poolOptions.threads.maxThreads",
-		VITEST_MAX_FORKS: "vitest 2.1.9 and 3.2.4 dist: poolOptions.forks.maxForks",
+		VITEST_MAX_FORKS: "vitest 2.1.9 and 3.2.4 dist: poolOptions.forks.maxForks; alone it crashes them (tinypool's RangeError: minForks defaults to cores - 1), so a minimum of 1 goes with it",
+		VITEST_MIN_THREADS: "vitest 2.1.9 and 3.2.4 dist: poolOptions.threads.minThreads; 1 passes on 2.1.9, 3.2.4, 4.0.8 and 5.1.0 (review RV-F001)",
+		VITEST_MIN_FORKS: "vitest 2.1.9 and 3.2.4 dist: poolOptions.forks.minForks; 1 passes on 2.1.9, 3.2.4, 4.0.8 and 5.1.0 (review RV-F001)",
 		PYTEST_XDIST_AUTO_NUM_WORKERS: "pytest-xdist: the count of -n auto and -n logical (none installed here; its docs)",
 		DOTNET_PROCESSOR_COUNT: ".NET 6 and later, 8.0.31 here: Environment.ProcessorCount, which MSBuild's nodes and xUnit's parallelism follow",
 		GOMAXPROCS: "go 1.25.1: `go help build` -p and `go help testflag` -parallel default to GOMAXPROCS (so GOFLAGS=-p is not needed)",
@@ -93,6 +103,7 @@ test("each variable is one its runner reads: the installed copies checked for th
 	assert.deepEqual([...CAP_VARS].sort(), Object.keys(readBy).sort());
 	const launch = jobExports(4)!;
 	for (const name of CAP_VARS) assert.ok(launch.includes(`export ${name}`), `the launch exports ${name} too, as the fallback`);
+	for (const name of ["VITEST_MIN_THREADS", "VITEST_MIN_FORKS"]) assert.ok(launch.includes(`: "\${${name}:=1}"; export ${name}`), `the launch's ${name} is 1, never above its maximum`);
 });
 
 // ---- where the caps are applied
@@ -133,12 +144,12 @@ test("a heavy bash call gets the caps of the level it took its slot at, in its p
 	const w = world(1), pi = guard(w, { env: { SB_JOB_THREADS: "4" } });
 	const a = { command: "npx vitest run" };
 	await call(pi, "a", a);
-	assert.equal(a.command, "export SB_HEAVY_HELD=1\nexport VITEST_MAX_WORKERS=1\nexport VITEST_MAX_THREADS=1\nexport VITEST_MAX_FORKS=1\nexport SB_JOB_THREADS=1\nnpx vitest run");
+	assert.equal(a.command, "export SB_HEAVY_HELD=1\nexport VITEST_MAX_WORKERS=1\nexport VITEST_MAX_THREADS=1\nexport VITEST_MAX_FORKS=1\nexport SB_JOB_THREADS=1\nexport VITEST_MIN_THREADS=1\nexport VITEST_MIN_FORKS=1\nnpx vitest run");
 	w.level = "green";
 	const b = { command: "pytest -n auto" };
 	await call(pi, "b", b);
 	assert.equal(b.command, "export SB_HEAVY_HELD=1\nexport PYTEST_XDIST_AUTO_NUM_WORKERS=1\nexport SB_JOB_THREADS=1\npytest -n auto", "the batch's slot was taken at red");
-	assert.equal((await result(pi, "a", a))?.content?.[0]?.text, "sb: red, so this run gets 1 worker (VITEST_MAX_WORKERS=1, VITEST_MAX_THREADS=1, VITEST_MAX_FORKS=1 and 1 more).\nok");
+	assert.equal((await result(pi, "a", a))?.content?.[0]?.text, "sb: red, so this run gets 1 worker (VITEST_MAX_WORKERS=1, VITEST_MAX_THREADS=1, VITEST_MAX_FORKS=1 and 3 more).\nok");
 	await result(pi, "b", b);
 	const c = { command: "npx tsc --noEmit" };
 	await call(pi, "c", c);
@@ -150,7 +161,7 @@ test("an assignment in the command is kept and logged heavy-cap-kept; boss and t
 	const w = world(3), pi = guard(w);
 	const inline = { command: "VITEST_MAX_WORKERS=8 npx vitest run" };
 	await call(pi, "i", inline);
-	assert.equal(inline.command, "export SB_HEAVY_HELD=1\nexport VITEST_MAX_THREADS=1\nexport VITEST_MAX_FORKS=1\nexport SB_JOB_THREADS=1\nVITEST_MAX_WORKERS=8 npx vitest run");
+	assert.equal(inline.command, "export SB_HEAVY_HELD=1\nexport VITEST_MAX_THREADS=1\nexport VITEST_MAX_FORKS=1\nexport SB_JOB_THREADS=1\nexport VITEST_MIN_THREADS=1\nexport VITEST_MIN_FORKS=1\nVITEST_MAX_WORKERS=8 npx vitest run");
 	assert.ok(w.logs.some((l) => l.startsWith("heavy-cap-kept ") && l.includes('"var":"VITEST_MAX_WORKERS"') && l.includes('"value":"8"')), w.logs.join("\n"));
 	await result(pi, "i", inline);
 	for (const who of [{ boss: true }, { tower: true }]) {
@@ -167,7 +178,7 @@ test("heavy run sets the caps in its program's environment at the level it took 
 	const program = ["sh", "-c", `echo "$VITEST_MAX_WORKERS $SB_JOB_THREADS $GOMAXPROCS" > '${seen}'`];
 	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--", ...program], io), 0);
 	assert.equal(readFileSync(seen, "utf8"), "1 1 1\n", "a program sb does not know gets every variable, 8 lowered to 1");
-	assert.equal(out.join(""), "sb: red, so this run gets 1 worker (SB_JOB_THREADS=1, VITEST_MAX_WORKERS=1, VITEST_MAX_THREADS=1 and 11 more).\n");
+	assert.equal(out.join(""), "sb: red, so this run gets 1 worker (SB_JOB_THREADS=1, VITEST_MAX_WORKERS=1, VITEST_MAX_THREADS=1 and 13 more).\n");
 	out.length = 0;
 	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--bypass", "boss", "--", ...program], io), 0);
 	assert.equal(readFileSync(seen, "utf8"), "8  \n", "the boss's own run is left as it is");

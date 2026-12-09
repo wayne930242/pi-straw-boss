@@ -607,7 +607,7 @@ test("heavy slots: a train step gets the caps of the level its slot was taken at
 	const g = start(w, step(w, 1, { run: `: heavy; echo "$VITEST_MAX_WORKERS $GOMAXPROCS $SB_JOB_THREADS" > '${ran}'` }), { heavy: red, threads: () => 4, env });
 	assert.equal(await g.done, 0);
 	assert.equal(readFileSync(ran, "utf8"), "1 1 1\n");
-	assert.match(readFileSync(join(w.work, "step-1.log"), "utf8"), /^sb: red, so this run gets 1 worker \(SB_JOB_THREADS=1, VITEST_MAX_WORKERS=1, VITEST_MAX_THREADS=1 and 11 more\)\.\n/);
+	assert.match(readFileSync(join(w.work, "step-1.log"), "utf8"), /^sb: red, so this run gets 1 worker \(SB_JOB_THREADS=1, VITEST_MAX_WORKERS=1, VITEST_MAX_THREADS=1 and 13 more\)\.\n/);
 	const plain = join(w.work, "plain");
 	assert.equal(await start(w, step(w, 2, { run: `echo "[$GOMAXPROCS]" > '${plain}'` }), { heavy: red, threads: () => 4, env }).done, 0);
 	assert.equal(readFileSync(plain, "utf8"), "[]\n", "a run that is not heavy takes no slot and no caps");

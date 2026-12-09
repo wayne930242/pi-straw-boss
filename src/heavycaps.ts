@@ -5,7 +5,7 @@ import { heavyOf, type HeavyRules, segments } from "./heavy.ts";
 // `T` (the job threads, floor(cores / slots)) at green, half of it at amber, 1 at red. Each runner gets the variables it reads; a runner behind a package script, or a program sb does not know, gets
 // every one. The value only lowers: a whole number the session already has and that is no higher stays, and an assignment in the command itself is the agent's choice and is kept. Pure.
 
-const VITEST = ["VITEST_MAX_WORKERS", "VITEST_MAX_THREADS", "VITEST_MAX_FORKS"], CARGO = ["CARGO_BUILD_JOBS", "RUST_TEST_THREADS", "NEXTEST_TEST_THREADS"], DOTNET = ["DOTNET_PROCESSOR_COUNT"];
+const VITEST = ["VITEST_MAX_WORKERS", "VITEST_MAX_THREADS", "VITEST_MAX_FORKS", "VITEST_MIN_THREADS", "VITEST_MIN_FORKS"], CARGO = ["CARGO_BUILD_JOBS", "RUST_TEST_THREADS", "NEXTEST_TEST_THREADS"], DOTNET = ["DOTNET_PROCESSOR_COUNT"];
 /** The variables each runner reads, by the program `heavyOf` names (checked against installed copies in tests/heavycaps.test.ts). Jest, Playwright, Mocha and `node --test` read none: their flags are slice C2's. */
 export const RUNNER_VARS: Readonly<Record<string, readonly string[]>> = {
 	vitest: VITEST, pytest: ["PYTEST_XDIST_AUTO_NUM_WORKERS"], "cargo test": CARGO, "cargo build": ["CARGO_BUILD_JOBS"], "go test": ["GOMAXPROCS"], "go build": ["GOMAXPROCS"],
@@ -14,7 +14,10 @@ export const RUNNER_VARS: Readonly<Record<string, readonly string[]>> = {
 /** Programs that run on one thread: no variable, not even `SB_JOB_THREADS`. */
 const ONE_THREAD = new Set(["tsc", "vue-tsc"]);
 /** Every variable, in the order a result line names them: what an unseen runner may read. */
-export const CAP_VARS: readonly string[] = ["SB_JOB_THREADS", ...VITEST, "PYTEST_XDIST_AUTO_NUM_WORKERS", ...DOTNET, "GOMAXPROCS", ...CARGO, "CMAKE_BUILD_PARALLEL_LEVEL", "MAKEFLAGS", "RAYON_NUM_THREADS", "OMP_NUM_THREADS"];
+export const CAP_VARS: readonly string[] = ["SB_JOB_THREADS", ...VITEST.slice(0, 3), "PYTEST_XDIST_AUTO_NUM_WORKERS", ...DOTNET, "GOMAXPROCS", ...CARGO, "CMAKE_BUILD_PARALLEL_LEVEL", "MAKEFLAGS", "RAYON_NUM_THREADS", "OMP_NUM_THREADS", ...VITEST.slice(3)];
+/** Vitest 2 and 3 default a pool's minimum to cores - 1 and refuse one above its maximum (tinypool's RangeError; review RV-F001): a lowered maximum brings a minimum of 1, unless the session's is already no higher. */
+export const MIN_OF: Readonly<Record<string, string>> = { VITEST_MAX_THREADS: "VITEST_MIN_THREADS", VITEST_MAX_FORKS: "VITEST_MIN_FORKS" };
+const MINS = new Set(Object.values(MIN_OF)), whole = (v: string | undefined) => (/^\d+$/.test((v ?? "").trim()) ? Number(v) : 0);
 
 /** The workers a heavy command gets at a level: `threads` at green, half at amber, 1 at red; never under 1. */
 export const levelCap = (threads: number, level: Pressure) => (level === "red" ? 1 : Math.max(1, level === "amber" ? Math.floor(threads / 2) : threads));
@@ -39,7 +42,7 @@ function lowered(name: string, cap: number, current: string | undefined): string
 		if (m) return Number(m[2]) >= 1 && Number(m[2]) <= cap ? undefined : now.replace(/(^|\s)-j\d+(?=\s|$)/, `$1-j${cap}`);
 		return now ? `${now.replace(/(^|\s)-j(?=\s|$)/, "$1").trim()} -j${cap}`.trim() : `-j${cap}`;
 	}
-	const n = /^\d+$/.test((current ?? "").trim()) ? Number(current) : 0;
+	const n = whole(current);
 	return n >= 1 && n <= cap ? undefined : String(cap);
 }
 
@@ -52,10 +55,14 @@ export function capsOf(command: string, o: { level: Pressure; threads: number; e
 		if (m && names.includes(m[1]!) && !assigned.has(m[1]!)) assigned.set(m[1]!, m[2]!);
 	}
 	const set = names.flatMap((name): [string, string][] => {
-		if (assigned.has(name)) return [];
+		if (assigned.has(name) || MINS.has(name)) return [];
 		const value = lowered(name, workers, o.env[name]);
 		return value === undefined ? [] : [[name, value]];
 	});
+	for (const [name, value] of [...set]) {
+		const min = MIN_OF[name], n = min ? whole(o.env[min]) : 0;
+		if (min && !assigned.has(min) && !(n >= 1 && n <= Number(value))) set.push([min, "1"]);
+	}
 	return { level: o.level, workers, set, kept: [...assigned] };
 }
 
