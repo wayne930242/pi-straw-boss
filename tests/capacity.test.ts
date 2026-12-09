@@ -159,6 +159,7 @@ test("the device row: rows carry pause and stale; the line and the files", () =>
 	writeDevice(dir, d);
 	assert.deepEqual(readDevice(dir, NOW + 4 * MIN), d);
 	assert.equal(readDevice(dir, NOW + 6 * MIN), undefined, "a row over 5 minutes old is no reading");
+	assert.deepEqual([readDevice(dir, NOW + 50 * MIN, 60 * MIN), readDevice(dir, NOW + 61 * MIN, 60 * MIN)], [d, undefined], "unless the reader names a longer limit");
 	writeCap(dir, cap("s-1", { open: 2, ready: [{ points: 2 }] }));
 	mkdirSync(join(dir, "x"), { recursive: true });
 	writeFileSync(join(dir, "other.json"), JSON.stringify({ v: 1, session: "s-2", updated: NOW, doing: [], ready: [], open: 0 }));
