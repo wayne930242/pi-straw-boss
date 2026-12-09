@@ -564,6 +564,15 @@ test("Escape during a wait removes the waiter", async () => {
 	assert.equal(locks(w).length, 1);
 });
 
+test("a clock rollback after a heartbeat cannot shorten reported held time below measured awake time", () => {
+	const w = world();
+	let mono = 0, released: Record<string, unknown> | undefined;
+	const h = w.table({ mono: () => mono, log: (event, facts) => { if (event === "heavy-released") released = facts; } }).ticket(req("holder")).try().held!;
+	w.t += 30_000; mono += 30_000; h.beat();
+	w.t -= 1_000; h.release();
+	assert.deepEqual([released?.heldMs, released?.awakeMs], [30_000, 30_000]);
+});
+
 test("the board line names the holders, how long they have held, and the waiters", () => {
 	const w = world(3), t = w.table();
 	const a = t.ticket(req("web-test", "normal", { label: "web vitest" })).try().held!;
