@@ -18,6 +18,7 @@ import { baseFolder, type DeskRecord, deskLockFor, ensureIntegration, makeBase, 
 import { ensureTowerVia } from "./towerclient.ts";
 import { onFatal } from "./fatal.ts";
 import { askProcs, runProcs } from "./procscli.ts";
+import { runOwner } from "./ownercli.ts";
 import { runDoctor } from "./doctorcli.ts";
 import { type PaneDeps, runPane } from "./panecli.ts";
 import { runWard } from "./wardcli.ts";
@@ -51,7 +52,7 @@ const FLAGS: Record<string, { value: string[]; switch: string[] }> = {
 	attention: { value: [], switch: [] }, worktrees: { value: [], switch: ["json", "apply"] },
 	park: { value: [], switch: ["all", "json"] }, unpark: { value: [], switch: ["all", "json"] },
 	up: { value: ["timeout", "dir", "label", "reason"], switch: ["exact", "force"] }, serve: { value: [], switch: [] }, stop: { value: [], switch: [] }, status: { value: [], switch: [] },
-	restart: { value: ["reason", "by"], switch: ["downgrade", "force"] }, logs: { value: ["lines"], switch: ["follow"] }, prompt: { value: ["workspace", "state-dir"], switch: [] }, procs: { value: ["owner", "checkout"], switch: [] }, pane: { value: ["checkout"], switch: ["force"] }, ward: { value: ["item", "until"], switch: ["stop"] }, doctor: { value: ["session"], switch: ["json"] }, train: { value: [], switch: [] }, run: { value: ["by", "detach", "detach-reason", "acl-token"], switch: ["detached"] }, prune: { value: [], switch: ["dry-run"] },
+	restart: { value: ["reason", "by"], switch: ["downgrade", "force"] }, logs: { value: ["lines"], switch: ["follow"] }, prompt: { value: ["workspace", "state-dir"], switch: [] }, procs: { value: ["owner", "checkout"], switch: [] }, pane: { value: ["checkout"], switch: ["force"] }, ward: { value: ["item", "until"], switch: ["stop"] }, doctor: { value: ["session"], switch: ["json"] }, train: { value: [], switch: [] }, run: { value: ["by", "detach", "detach-reason", "acl-token"], switch: ["detached"] }, prune: { value: [], switch: ["dry-run"] }, owner: { value: [], switch: ["json"] },
 };
 // `train` has a word of its own, and each word its flags.
 const TRAIN: Record<string, { value: string[]; switch: string[] }> = {
@@ -83,6 +84,8 @@ export function parseArgs(argv: string[]): Args {
 	if (command === "pane") flags.pane = rest.shift()!;
 	if (command === "ward" && (rest[0] === undefined || rest[0].startsWith("--"))) throw new UsageError(`ward needs the pane: ward PANE [--item ID] [--until 2h] [--stop]\n${USAGE}`);
 	if (command === "ward") flags.pane = rest.shift()!;
+	if (command === "owner" && (rest[0] === undefined || rest[0].startsWith("--"))) throw new UsageError(`owner needs the ticket id: owner <id> [--json]\n${USAGE}`);
+	if (command === "owner") flags.ticket = rest.shift()!;
 	for (let i = 0; i < rest.length; i++) {
 		const flag = rest[i]!.replace(/^--/, "");
 		if (!rest[i]!.startsWith("--")) throw new UsageError(`unexpected argument ${rest[i]}\n${USAGE}`);
@@ -205,6 +208,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 			case "run": return await runDetached();
 			case "prompt": return await promptCommand();
 			case "procs": return await runProcs(ctx, flags, { out: json, err });
+			case "owner": return await runOwner((request) => askProcs(ctx, request), String(flags.ticket), flags.json === true, { out, err }); // who owns a ticket now (ownercli.ts)
 			case "pane": return await runPane(ctx, flags, { out, err, env, run: deps.herdrCli ?? herdrRun, ...(deps.pane ? { over: deps.pane } : {}) });
 			case "park": case "unpark": return await runParkAll(ctx, command, flags.json === true, { out, err });
 			case "ward": return runWard({ err });

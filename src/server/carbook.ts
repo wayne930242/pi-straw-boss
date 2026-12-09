@@ -233,6 +233,8 @@ export class CarBook {
 	appNamesOf(checkout: string | undefined) { return this.landing.appNamesOf(checkout); }
 	noteTrain(t: Omit<TrainRecord, "at">): void { this.landing.noteTrain(t); }
 	trainOf(project: string, code: string) { return this.landing.trainOf(project, code); }
+	/** The owner lookup's read (docs/specs/2026-12-09-owner-lookup.md §1): the forwards, each life with whether its train holds its head (a car riding it), and the history a start took back. No copy: read only. */
+	ownerRead() { return { forwards: this.forwards, unconfirmed: [...this.unconfirmed.values()], lives: [...this.cars].flatMap(([project, held]) => [...held.values()].map(({ file }) => ({ project, file, riding: ((r) => r !== undefined && Boolean(this.trainOf(project, String(r.train))?.heads.includes(file.car.head)))(file.states.find((s) => s.state === "received")) }))) }; }
 	// ---- the registration: defense in depth
 
 	register(req: Parameters<CarRegistration["register"]>[0]) { return this.registration.register(req); }

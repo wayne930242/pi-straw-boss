@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { CarBook } from "../src/server/carbook.ts";
+import { ownerReply, type OwnerOps } from "../src/server/ownerops.ts";
+import { ownerLines } from "../src/owner.ts";
+import { writeHeir } from "../src/carry.ts";
+import { postItem, claimItem, poolKey } from "../src/pool/store.ts";
+import { run as cli } from "../src/server/cli.ts";
+import { runOwner } from "../src/server/ownercli.ts";
+import { fakeClock } from "./fake-clock.ts";
+import { carWorld, type CarWorld, COORD, INTEG, repo, startOf, TRAIN } from "./train-car-rig.ts";
+import { forwardEntry, cleanup } from "./train-guard-rig.ts";
+import { CODE, SHA_A } from "./train-fixtures.ts";
+import { type CarCtx, type CarToolDeps, trainCar } from "../src/traincar.ts";
+
+// The server op `owner` (docs/specs/2026-12-09-owner-lookup.md, slice 3): the car book in the server's memory joined with the files of this computer, under the 2 s cutoff, and `cli.mjs owner <id>` over the control socket.
+
+const worlds: CarWorld[] = [];
+afterEach(() => (worlds.splice(0).forEach((w) => w.done()), cleanup()));
+const world = (o: { store?: boolean } = {}) => (worlds.push(carWorld(o)), worlds.at(-1)!);
+const integratorDeps = (w: CarWorld): CarToolDeps => ({ role: () => "main", train: () => undefined, manifest: () => undefined, client: w.integ, home: w.root });
+const ctx = (...entries: unknown[]): CarCtx => ({ cwd: "/", sessionManager: { getBranch: () => entries } });
+const live = (...sessions: string[]) => ({ at: Date.parse("2026-11-07T08:00:00Z"), facts: sessions.map((session) => ({ session, name: `${session} name`, workspace: "wA", workspaceLabel: "Acme", tab: "main", role: "main" as const, state: "working", workers: [] })) });
+const ops = (w: CarWorld, over: Partial<OwnerOps> = {}): OwnerOps => ({ stateDir: w.stateDir, now: w.now, book: () => w.book, look: () => live(COORD, INTEG, TRAIN), sleep: () => new Promise(() => {}), ...over });
+type Answer = { ok: boolean; error?: string; owners: { kind: string; relation: string; session?: string; via?: string[]; state?: string; train?: string; item?: string; since?: string }[]; partial?: string[]; cars?: string; conflict: boolean };
+const ask = async (o: OwnerOps, ticket: unknown) => (await ownerReply(o, { cmd: "owner", ticket })!) as unknown as Answer;
+const cars = (a: Answer) => a.owners.filter((x) => x.kind === "car").map((x) => `${x.relation}:${x.session}:${x.state}${x.train ? `:${x.train}` : ""}`);
+
+test("a slip forwarded, then received for train T, then landed shows forwarded, riding, landed in turn; a bad id is refused", async () => {
+	const w = world();
+	const { pushed } = repo(w);
+	await w.opened();
+	w.forwarded();
+	assert.deepEqual(cars(await ask(ops(w), "t-15")), [`forwarded:${COORD}:forwarded`], "case folded");
+	await trainCar(integratorDeps(w), { car: "T-15", state: "received", train: CODE, departs: "next train", project: "acme" }, ctx(forwardEntry(COORD)));
+	assert.deepEqual(cars(await ask(ops(w), "T-15")), [`riding:${COORD}:received:${CODE}`]);
+	const secret = (await w.call({ cmd: "cars-register", session: TRAIN, pid: 222, pane: "wA:p2", started: startOf(222) }))?.secret;
+	assert.equal((await w.call({ cmd: "cars-set", secret, state: "landed", car: { app: "web", head: SHA_A }, fields: { version: "1", commit: pushed } }))?.ok, true);
+	const landed = await ask(ops(w), "T-15");
+	assert.deepEqual(cars(landed), [`landed:${COORD}:landed:${CODE}`]);
+	assert.equal(landed.ok, true);
+	assert.match(ownerLines(landed as never, "UTC").join("\n"), new RegExp(`^T-15  landed +car "${COORD} name" .*train ${CODE}`));
+	const bad = await ask(ops(w), "T 15");
+	assert.equal(bad.ok, false);
+	assert.match(bad.error!, /letters, digits/);
+	assert.equal(ownerReply(ops(w), { cmd: "status" }), undefined, "another command is not the op's");
+});
+
+test("a dead main's capacity file shows dead; a claimed pool item maps through a handover to the head; the book's absence is said", async () => {
+	const w = world();
+	const cap = join(w.stateDir, "capacity");
+	mkdirSync(cap, { recursive: true });
+	writeFileSync(join(cap, "gone-1.json"), JSON.stringify({ v: 1, session: "gone-1", updated: w.now(), doing: [], ready: [], open: 1, tickets: [{ id: "MP-7", todo: 4, status: "in_progress", since: w.now() - 60_000 }], line: { at: w.now(), now: "x", items: [], who: "old main" } }));
+	const project = join(w.root, "proj");
+	mkdirSync(project, { recursive: true });
+	const item = postItem(w.stateDir, { project: poolKey(project).project, task: { subject: "fix the page", metadata: { ticket: "MP-7" } }, by: "boss", now: w.now() });
+	assert.ok(!("refusal" in claimItem(w.stateDir, poolKey(project).key, item.id, { by: "old-1", now: w.now() })));
+	writeHeir(w.stateDir, "old-1", "new-1", w.now());
+	const got = await ask(ops(w, { book: () => undefined, look: () => live("new-1") }), "mp-7");
+	const main = got.owners.find((o) => o.kind === "main")!, claimed = got.owners.find((o) => o.kind === "pool")!;
+	assert.deepEqual([main.session, main.state, main.relation], ["gone-1", "dead", "doing"]);
+	assert.deepEqual([claimed.relation, claimed.session, claimed.via, claimed.item, claimed.state], ["claimed", "new-1", ["old-1"], item.id, undefined]);
+	assert.match(got.cars ?? "", /^unknown/);
+	assert.equal(got.conflict, false);
+});
+
+test("a source that stalls is cut off at 2 s on the clock and named in partial; the rest still answer", async () => {
+	const w = world();
+	const clock = fakeClock(w.now());
+	// The other file sources answer at once here (real reads finish on libuv's pool, out of the test's clock); the car book is the server's memory.
+	const instant = Object.fromEntries((["owed", "closeouts", "pool", "trainboard", "jobs"] as const).map((n) => [n, async () => []]));
+	w.forwarded();
+	const pending = ask(ops(w, { now: clock.now, sleep: (ms) => new Promise<void>((r) => clock.at(ms, r)), sources: { capacity: () => new Promise(() => {}), ...instant } }), "T-15");
+	await new Promise((r) => setImmediate(r));
+	clock.advance(2000);
+	const got = await pending;
+	assert.deepEqual(got.partial, ["capacity"]);
+	assert.deepEqual(cars(got), [`forwarded:${COORD}:forwarded`]);
+	assert.equal(clock.elapsed(), 2000);
+});
+
+test("after a restart a received car shows unconfirmed (restart)", async () => {
+	const w = world({ store: true });
+	repo(w);
+	await w.opened();
+	w.forwarded();
+	await trainCar(integratorDeps(w), { car: "T-15", state: "received", train: CODE, departs: "next train", project: "acme" }, ctx(forwardEntry(COORD)));
+	w.book.flush();
+	const book = new CarBook({ ...w.deps, secret: () => "secret-restart" } as never);
+	await book.restored;
+	const got = await ask(ops(w, { book: () => book }), "T-15");
+	assert.deepEqual(cars(got), [`waiting:${COORD}:unconfirmed (restart):${CODE}`]);
+});
+
+test("cli.mjs owner: the lines or --json from the server's answer; with no server it refuses and says how to start one; the id is required", async () => {
+	const w = world();
+	w.forwarded();
+	const answer = await ask(ops(w), "T-15"), out: string[] = [], err: string[] = [];
+	assert.equal(await runOwner(async (r) => (assert.deepEqual(r, { cmd: "owner", ticket: "T-15" }), { ok: true, reply: answer as never }), "T-15", false, { out: (t) => void out.push(t), err: (t) => void err.push(t) }), 0);
+	assert.match(out.join(""), new RegExp(`^T-15  forwarded car "${COORD} name" \\(Acme/main, forwarded\\) since \\d\\d:\\d\\d\\n`));
+	out.length = 0;
+	assert.equal(await runOwner(async () => ({ ok: true, reply: answer as never }), "T-15", true, { out: (t) => void out.push(t), err: () => {} }), 0);
+	assert.equal(JSON.parse(out.join("")).ticket, "T-15");
+	assert.equal(await cli(["owner", "MP-1"], { stateDir: w.stateDir, out: (t) => void out.push(t), err: (t) => void err.push(t) }), 1);
+	assert.match(err.join(""), /no sb server is running.*cli\.mjs up/s);
+	assert.equal(await cli(["owner"], { stateDir: w.stateDir, out: () => {}, err: () => {} }), 2);
+	assert.equal(await cli(["owner", "--json"], { stateDir: w.stateDir, out: () => {}, err: () => {} }), 2);
+});

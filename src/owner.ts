@@ -65,3 +65,14 @@ export function ownersOf(o: { ticket: string; at: number; hits: readonly Hit[]; 
 	const conflict = doing.size > 1;
 	return { ticket: o.ticket, at: iso(o.at), conflict, ...(conflict ? { line: `conflict: ${doing.size} live mains have ${o.ticket} in progress (${[...doing].map((s) => s!.slice(0, 8)).join(", ")}); one of them should hand it over or drop it` } : {}), owners: owners.map(({ i: _i, ...x }) => x) };
 }
+
+const hhmm = (iso: string, timeZone?: string) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, ...(timeZone ? { timeZone } : {}) }).format(new Date(iso));
+/** The CLI's and `/boss owner`'s lines: one per owner (`MP-6804  doing     main "box2 MP" (MP/main, working) todo #14 since 07:12, child w running`) in local time, then what the answer could not see. */
+export function ownerLines(a: OwnerAnswer, timeZone?: string): string[] {
+	const rows = a.owners.map((o) => {
+		const where = [[o.workspace, o.tab].filter(Boolean).join("/"), o.state].filter(Boolean).join(", "), e = o.evidence[0] ?? { source: "" };
+		const what = [e.todo !== undefined ? `todo #${e.todo}` : "", o.train ? `train ${o.train}` : "", o.item ? `item ${o.item}` : "", o.device ? `device ${o.device}` : "", o.via ? `via ${o.via.map((x) => x.slice(0, 8)).join(" ")}` : "", o.taken ? `${o.taken.how} by ${o.taken.by.slice(0, 8)}` : "", o.match === "subject" ? "(named in its text)" : ""].filter(Boolean).join(" ");
+		return `${a.ticket}  ${o.relation.padEnd(9)} ${o.kind} "${o.name ?? o.session?.slice(0, 8) ?? "?"}"${where ? ` (${where})` : ""}${what ? ` ${what}` : ""}${o.since ? ` since ${hhmm(o.since, timeZone)}` : ""}${o.child ? `, child ${o.child.name}${o.child.state ? ` ${o.child.state}` : ""}` : ""}`;
+	});
+	return [...(a.line ? [a.line] : []), ...(rows.length ? rows : [`${a.ticket}: no owner found on this computer`]), ...(a.partial ? [`partial: ${a.partial.join(", ")} did not answer within 2 s`] : []), ...(a.cars ? [`cars: ${a.cars}`] : []), ...(a.net ? [`net: ${a.net}`] : []), ...(a.unknown ?? []).map((u) => `unknown: ${u.device} (${u.why})`)];
+}
