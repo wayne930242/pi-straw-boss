@@ -38,6 +38,7 @@ import { createLog, tailLog } from "./log.ts";
 import { type Cars, carsReply, startCars } from "./carops.ts";
 import { type AskOps, startAsks } from "./askops.ts";
 import { procsReply, startProcs, type StartProcs } from "./procsops.ts";
+import { reloadReply, startReloads } from "./reloadwire.ts"; import type { ReloadPasses } from "./reloadpass.ts";
 import { type StartWatches, startWatches, type WatchRoutes, watchReply } from "./watchesops.ts";
 import { type StartThreads, startThreads, threadReply } from "./threadsops.ts";
 import { startStall, type StartStall } from "./stallops.ts";
@@ -205,7 +206,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	const follower = slot.primary ? undefined : createAutoFollower({ dir: slot.stateDir, primary: { ...slot, primary: true, dir: slot.stateDir }, log: (event, facts) => log.line(event, facts), showParked: () => towers?.showParked(), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } });
 	// An unattended device has no boss at it (autoops.ts): the link holder says which this computer is.
 	const unattended = () => Boolean(link?.holder) && !link!.attended();
-	let dog: WatchRoutes | undefined, threads: ReturnType<typeof startThreads> | undefined, cars: Cars | undefined, waitsHub: WaitsHub | undefined, bossAsks: AskOps | undefined; // the watch routes (watchesops.ts), assigned with the GUI host; the book of cars and the notice sender (carops.ts), and the wait router (linkwaitsops.ts), assigned before the first request is taken
+	let reloads: ReloadPasses | undefined, dog: WatchRoutes | undefined, threads: ReturnType<typeof startThreads> | undefined, cars: Cars | undefined, waitsHub: WaitsHub | undefined, bossAsks: AskOps | undefined; // the watch routes (watchesops.ts), assigned with the GUI host; the book of cars and the notice sender (carops.ts), and the wait router (linkwaitsops.ts), assigned before the first request is taken
 	// The Allows the dialog hub gave (a gate or an approval closed with a yes) and the asks the towers made for their mains: both are held for the tower service (B6).
 	const allows = createAllows({ now }), asks = createAsks(slot, now);
 
@@ -466,7 +467,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		}
 		const followed = follower?.reply(request); if (followed) return followed;
 		const autoAnswer = autoReply(auto, request, unattended); if (autoAnswer) return autoAnswer;
-		const owners = procsReply(procs, request) ?? watchReply(dog, request, () => towerRuns().enabled) ?? threadReply(threads?.threads, request, threads?.sessionsDir ?? ""); if (owners) return owners;
+		const owners = procsReply(procs, request) ?? watchReply(dog, request, () => towerRuns().enabled) ?? threadReply(threads?.threads, request, threads?.sessionsDir ?? "") ?? reloadReply(reloads, request); if (owners) return owners;
 		const carsAnswer = carsReply(cars, request); if (carsAnswer) return carsAnswer;
 		const asksAnswer = bossAsks?.reply(request); if (asksAnswer) return asksAnswer;
 		const tower = entryReply(towers, cfg.run, request) ?? towerCommand(request, run);
@@ -703,6 +704,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	};
 	dog = startWatches({ net: guiHost.watchNet(), now, slot, holder: () => link?.holder, send: async (to, text, facts) => Boolean(await towers?.watchSend(to.workspace, to.session, text, facts).catch(() => false)), log: (event, facts) => log.line(event, facts), stops, ...(o.watches ? { over: o.watches } : {}),
 		ward: { run: cfg.run, monitorPanes: () => new Set(guiHost!.dialogs().hub.monitors().map((m) => m.pane)), loopsDir: join(homedir(), ".pi", "loops"), owner: async (secret) => (cars ? cars.book.sessionOf(secret) : "the server is still starting") } });
+	if (slot.primary) stops.push((reloads = startReloads({ dir: join(slot.stateDir, "reload"), stateDir: slot.stateDir, root: packageRoot(), version, now, log: (event, facts) => log.line(event, facts), read: () => guiHost!.watchNet().read(), lookup: (key) => guiHost!.watchNet().lookup(key), hub: () => guiHost!.dialogs().hub, world: () => cfg.world(), run: cfg.run })).stop); // the reload pass (reloadwire.ts, docs/specs/2026-12-09-command-center.md §5)
 	threads = startThreads({ slot, env, now, log: (event, facts) => log.line(event, facts), stops, ...(o.threads ? { over: o.threads } : {}) }); // the review threads (threadsops.ts, docs/specs/2026-11-23-lite-b2-d-e-f.md §2)
 	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), log: (event, facts) => log.line(event, facts) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
 	stops.push(() => bossAsks?.stop());

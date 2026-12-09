@@ -37,6 +37,7 @@ import { runCapacity } from "./capcli.ts";
 import { USAGE } from "./cliusage.ts";
 import { runParkAll } from "./clipark.ts";
 import { runHeavy } from "./heavycli.ts";
+import { runReload } from "./reloadcli.ts";
 
 // `up --dir <folder> --label <name>` adds the desk steps (docs/specs/2026-10-26-desk-mode.md S5, S6; desk.ts): Herdr's pi integration, the home base, and its tower, which the server makes.
 // `cli.mjs` is what shells, supervisors, and the server's own start run (docs/specs/2026-10-26-sb-backend.md, Process model and lifecycle): `up`, `serve`, `stop`, `status`,
@@ -161,6 +162,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	if (argv[0] === "capacity") return ((slot) => runCapacity(argv.slice(1), { stateDir: slot.stateDir, logFile: fileOf(slot, "log"), now: Date.now, out, err }))(slotOf(deps.stateDir ?? stateDirOf(env), env)); // the load monitor's reports (capcli.ts)
 	if (argv[0] === "heavy") return runHeavy(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // heavy-job slots (heavycli.ts): a heavy MonitorCreate's wrapper, and the table
 	if (argv[0] === "job") return runJobExec(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, err }); // a box's link job, started detached by its runner (jobs/exec.ts)
+	if (argv[0] === "reload") return runReload(argv.slice(1), { env, out, err, ask: (request) => askProcs(makeCtx({ env, slot: slotOf(deps.stateDir ?? stateDirOf(env), env), version: deps.version ?? VERSION, cli: deps.cli ?? selfPath(), by: "cli reload", ...deps.ctx }), request) }); // the reload pass (reloadcli.ts), its own words and flags
 	if (argv[0] === "pool") return runPool(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, out, err }); // the work pool (pool/cli.ts), its own words and flags
 	let args: Args;
 	try {

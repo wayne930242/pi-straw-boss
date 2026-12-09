@@ -7,6 +7,7 @@ export const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout S
        cli.mjs prune --dry-run   (count stale server state without changing it)
        cli.mjs park --all [--json]   (park the subagents of every live main on this computer)
        cli.mjs unpark --all [--json]   (ask those mains to resume their parked subagents)
+       cli.mjs reload [--session ID|NAME[,…]] [--stale] [--include-armed] [--deadline 30m] [--why TEXT] [--watch] [--json] | reload status [PASS] [--watch] | reload cancel PASS   (a reload pass: idle mains, chatters and trains reload the sb on disk; --watch: one JSONL progress line per look)
        cli.mjs procs [list]
        cli.mjs doctor --session ID|PREFIX|PANE [--json]   (another session's tools and loads: a fresh load, its session file, its pane; exit 1 on a fault)
        cli.mjs procs reap (--owner ID | --checkout PATH)   (kill what an ended worker left; refused while a live worker works in the checkout)
