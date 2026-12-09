@@ -51,7 +51,8 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// boss_rotate (docs/specs/2026-11-30-boss-rotate.md; measured): new, beside boss_handover for every joined session, 533 characters, kept out of the trimmed set as the other new ones are: all 11,897 to 12,430.
 	// B5 board_read's `only` (waits) and `wait` (L<n>) (2026-12-02; measured, +139): trimmed 7,631 to 7,770, all 12,430 to 12,570.
 	// Todo pool B2 (docs/specs/2026-12-02-todo-pool.md §8, 2026-12-02; measured, -553): board_set goes, its snooze is boss_snooze ({why, for?, watch?, todo?} and one line): trimmed 7,770 to 7,217, all 13,665 to 13,112.
-	assert.ok(trimmed <= 7_217, `the trimmed tools hold ${trimmed} characters`);
+	// The owner lookup (docs/specs/2026-12-09-owner-lookup.md, 2026-12-09; measured, +72): board_read's `ticket`, who owns a ticket id now (section owners alone), its description cut to one clause: trimmed 7,217 to 7,289, all 13,671 to 13,744 (+73).
+	assert.ok(trimmed <= 7_289, `the trimmed tools hold ${trimmed} characters`);
 	const all = tools.reduce((n, t) => n + size(t), 0);
 	// The work pool (docs/specs/2026-12-02-todo-pool.md §3, A3, 2026-12-02; measured): `pool` is new, registered at the join for every joined session (post, claim, return, drop, list), 1,095 characters, kept out of the trimmed set as the other new ones are: all 12,570 to 13,665.
 	// Todo pool B4 (2026-12-02; measured, -18): boss_wrap no longer says "clear your board" (the line goes with the session): all 13,112 to 13,094.
@@ -63,7 +64,8 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// Standing-main watch default (Straw Link B2, 2026-12-06; measured, +35): boss_watch `until` names the 48h standing default: all 13,636 to 13,671.
 	// link_job (Straw Link A4 and A3, docs/specs/2026-12-06-straw-link-later.md §0, 2026-12-06; measured 1,162 characters): registered only where Straw Link is set up, so this unlinked main is unchanged; a linked main and a subagent carry it.
 	assert.ok(!a.tools.has("link_job"), "no Straw Link here: no link_job");
-	assert.ok(all <= 13_671, `all of sb's tools hold ${all} characters`);
+	// The owner lookup (2026-12-09; measured, +73): board_read's `ticket`, as above: all 13,671 to 13,744.
+	assert.ok(all <= 13_744, `all of sb's tools hold ${all} characters`);
 });
 
 test("the trimmed descriptions keep the sentences that carry a rule: boss_snooze's what and how, call_tower's three points, boss_wait_ask over ask_user_question", async () => {
