@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import fs, { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { afterEach, mock, test } from "node:test";
@@ -147,4 +147,25 @@ test("review R-F003: the lineage's role records are read once per request with f
 	const car = got.owners.find((o) => o.kind === "car")!;
 	assert.deepEqual([car.session, car.via], ["new-2", ["old-2"]]);
 	assert.deepEqual(reads.mock.calls.map((c) => String(c.arguments[0])).filter((p) => p.includes(join(w.stateDir, "roles"))), []);
+});
+
+test("review R-F004: ledger and open files are no mains; past 64 mains' files the newest are read and capacity is named in partial", async () => {
+	const w = world(), dir = join(w.stateDir, "capacity");
+	mkdirSync(dir, { recursive: true });
+	const file = (session: string, ticket: string, age: number) => {
+		const path = join(dir, `${session}.json`);
+		writeFileSync(path, JSON.stringify({ v: 1, session, updated: w.now(), doing: [], ready: [], open: 1, tickets: [{ id: ticket, todo: 1, status: "in_progress", since: w.now() }] }));
+		utimesSync(path, (w.now() - age) / 1000, (w.now() - age) / 1000);
+	};
+	// 60 mains and 100 ledger files that sort before them: the mains are all read, and nothing is cut.
+	for (let i = 0; i < 100; i++) writeFileSync(join(dir, `ledger-${String(i).padStart(3, "0")}.json`), "{}");
+	for (let i = 0; i < 60; i++) file(`m${String(i).padStart(3, "0")}`, `AB-${i}`, (70 - i) * 60_000);
+	const few = await ask(ops(w), "AB-59");
+	assert.deepEqual([few.owners.map((o) => o.session), few.partial], [["m059"], undefined]);
+	// 71 mains: the newest by its file's time is read though its name sorts last, and the cut is said.
+	for (let i = 60; i < 70; i++) file(`m${String(i).padStart(3, "0")}`, `AB-${i}`, (70 - i) * 60_000);
+	file("zz-newest", "AB-77", 0);
+	const got = await ask(ops(w), "AB-77");
+	assert.deepEqual(got.owners.map((o) => o.session), ["zz-newest"]);
+	assert.deepEqual(got.partial, ["capacity"]);
 });

@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { safeSession } from "./board.ts";
 import { clean } from "./boardtext.ts";
@@ -43,9 +43,10 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : u
 const todoRelation = (status: unknown): Relation => (status === "in_progress" ? "doing" : status === "completed" ? "done" : "next");
 const at = (iso: unknown) => ((t) => (Number.isFinite(t) ? t : undefined))(Date.parse(String(iso)));
 
-/** A main's capacity file: its ticket index (an older file's plan nodes), and its open todos whose subject names the id. */
-async function capacity(dir: string, key: string): Promise<Hit[]> {
-	const names = (await list(dir, (n) => n.endsWith(".json") && !n.startsWith("_"))).slice(0, FILES);
+/** A main's capacity file: its ticket index (an older file's plan nodes), and its open todos whose subject names the id. The ledger's and the opener's files there are no mains; past 64 mains, the 64 newest, the cut named (review R-F004). */
+async function capacity(dir: string, key: string, cut: (source: Source) => void): Promise<Hit[]> {
+	const all = await list(dir, (n) => n.endsWith(".json") && !n.startsWith("_") && !/^(?:ledger|workspace-open)-/.test(n) && safeSession(n.slice(0, -5)));
+	const names = all.length <= FILES ? all : (cut("capacity"), (await Promise.all(all.map(async (n) => [n, (await stat(join(dir, n)).catch(() => undefined))?.mtimeMs ?? 0] as const))).sort((a, b) => b[1] - a[1]).slice(0, FILES).map(([n]) => n));
 	return (await Promise.all(names.map(async (n) => {
 		const session = n.slice(0, -5), c = await json(join(dir, n));
 		if (!c || c.session !== session || !safeSession(session)) return [];
@@ -147,7 +148,7 @@ export function carHits(c: CarRead, key: string): Hit[] {
 /** The answer for one query: every source started at once, each cut off at the deadline (`partial`), the hits joined by the core. */
 export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerDeps): Promise<OwnerAnswer> {
 	const s = d.stateDir, cuts = new Set<Source>(), cut = (source: Source) => void cuts.add(source), read: Record<Source, (key: string) => Promise<Hit[]>> = {
-		capacity: (k) => capacity(join(s, "capacity"), k), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => pool(poolsDir(s), k),
+		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => pool(poolsDir(s), k),
 		trainboard: (k) => trainboard(trainboardDir(s), k, cut), jobs: (k) => jobs(join(s, "jobs", "run"), k), cars: async (k) => (d.cars ? carHits(d.cars, k) : []), ...d.sources,
 	};
 	const files = lineageFiles(s).catch(() => ({ records: [], closeouts: [] })), late = (d.sleep ?? ((ms) => new Promise<void>((r) => void setTimeout(r, ms).unref())))(DEADLINE_MS).then(() => undefined);
