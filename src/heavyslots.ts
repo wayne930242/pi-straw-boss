@@ -14,7 +14,7 @@ import { lockDirOf } from "./server/trainlock.ts";
 // the first `free` in `orderKey` order (a 10-minute aging step; urgent first, no bypass). A boss-turn or tower request takes a slot at once, past the line, and counts as a holder. Liveness spawns
 // nothing: a holder refreshes its file's mtime every 30 s, and it is dead once `process.kill(pid, 0)` fails or its file is over 3 minutes old; a waiter refreshes its own file at each 2 s look.
 // The slots in force shrink with the device's pressure level (green all, amber one fewer, red one) and take nothing back. Everything here is synchronous file work but `take`'s sleep.
-// Wake safety (docs/specs/2026-12-09-load-allocation.md §4): a waiter's look over 60 s late, a holder's beat over 90 s late, or a first look that finds a live holder's file and the device row both old
+// Wake safety (docs/specs/2026-12-09-load-allocation.md §4): a waiter's look over 60 s late, a holder's beat over 90 s late, or a first look that finds the device row 5 minutes to 6 hours old
 // means the machine slept or stood still. It marks the wake in the table's folder (`wake`, its mtime), and for 60 s after the mark every process's look evicts nothing (a holder or waiter counts while its
 // pid lives), reads a row up to 6 h old as the level it carries, and takes no slot; past the minute, while the server lives and has written no row since the mark, up to 5 minutes.
 
@@ -117,11 +117,6 @@ export function openTable(d: TableDeps) {
 		log("heavy-wake", facts);
 		try { if (!((markAt() ?? -Infinity) >= wall)) (writeFileSync(markFile, "", { mode: 0o600 }), utimesSync(markFile, wall / 1000, wall / 1000)); } catch { /* unmarked */ }
 	};
-	/** The slot of a holder whose pid lives and whose file is over 3 minutes old: its process did not beat, as after a sleep. */
-	const stalled = () => list(dir).flatMap((name) => {
-		const m = LOCK.exec(name), file = join(dir, name), at = m ? mtimeOf(file) : undefined, body = at !== undefined && now() - at > STALE_MS ? parse(read(file)) : undefined;
-		return isBody(body) && alive(body.pid) ? [Number(m![1])] : [];
-	})[0];
 
 	/** The live holders by slot; with `evict`, a dead one's file is moved aside, checked to be the body judged dead, and removed (a live one moved by a race is linked back). */
 	function holders(pass: Pass): Holder[] {
@@ -232,14 +227,14 @@ export function openTable(d: TableDeps) {
 		const who = { v: 1 as const, id, pid, session: req.session, name: req.name, label: req.label, class: req.class, tier: req.tier, head: req.head };
 		const leave = () => { try { unlinkSync(waitFile); } catch { /* not waiting */ } };
 		let last: Stamp | undefined; // this ticket's previous look
-		/** Whether a look at `at` falls in the machine's wake, once it marked its own gap since `last` or, as a first look, a live holder that did not beat while the row is old too (`read`, up to 6 h). */
+		/** Whether a look at `at` falls in the machine's wake, once it marked its own gap since `last` or, as a first look, a device row (`read`, up to 6 h) over 5 minutes old. */
 		const waking = (at: Stamp, read: SlotCount) => {
-			const first = !last, gap = last ? gapOf(last, at) : 0, old = read.rowAt === undefined || at.wall - read.rowAt > DEVICE_FRESH_MS;
+			const first = !last, gap = last ? gapOf(last, at) : 0;
 			if ((last = at), gap > POLL_MS + JITTER_MS + WAKE_MS) markWake(at.wall, { id, gapMs: Math.round(gap), why: "look" });
 			let mark = markAt();
-			// Not again over a mark newer than the row: a server that is gone gives one quiet minute.
-			const k = first && old && !(mark !== undefined && mark > (read.rowAt ?? -Infinity)) ? stalled() : undefined;
-			if (k !== undefined) (markWake(at.wall, { id, slot: k, why: "holder" }), (mark = markAt()));
+			// With or without a holder that missed its beats; a missing row marks nothing, and nothing marks again over a mark newer than the row, so a server that is gone gives one quiet minute.
+			const rowAge = read.rowAt === undefined ? undefined : at.wall - read.rowAt;
+			if (first && rowAge !== undefined && rowAge > DEVICE_FRESH_MS && rowAge <= WAKE_ROW_MS && !(mark !== undefined && mark > read.rowAt!)) (markWake(at.wall, { id, rowAgeMs: rowAge, why: "row" }), (mark = markAt()));
 			const age = mark === undefined || at.wall < mark ? Infinity : at.wall - mark;
 			return age < WAKE_MS || (age < WAKE_MAX_MS && !(read.rowAt !== undefined && read.rowAt > mark!) && (d.writer?.() ?? false));
 		};

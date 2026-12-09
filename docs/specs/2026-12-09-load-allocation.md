@@ -142,7 +142,7 @@ Each looker (a waiting bash guard, `heavy run`, the train gate, the server's sam
 - reads a device row older than 5 minutes as the level it carries, not as green, and takes no slot on it;
 - takes no slot at all, so holders refresh and the server writes a fresh row first.
 
-In the slot table the wake is the machine's, not one process's (W1 review F001, 2026-12-09; it only delays new starts): a look that finds its gap, a holder's beat over `HEARTBEAT_MS` + 60 s late, or a first look that finds a live holder's file over 3 minutes old while the device row is over 5 minutes old (unless a mark newer than the row exists) writes a mark, `locks/heavy/wake`, and every process's look within 60 s of it follows the rules above; past the minute it still does while the server lives and has written no device row since the mark, 5 minutes after the mark at most (review F002).
+In the slot table the wake is the machine's, not one process's (W1 review F001, 2026-12-09; it only delays new starts): a look that finds its gap, a holder's beat over `HEARTBEAT_MS` + 60 s late, or a first look that finds the device row between 5 minutes and 6 hours old, with or without a holder that missed its beats (a missing row, or a mark newer than the row, marks nothing; review F003) writes a mark, `locks/heavy/wake`, and every process's look within 60 s of it follows the rules above; past the minute it still does while the server lives and has written no device row since the mark, 5 minutes after the mark at most (review F002).
 
 A row older than 6 hours, or one written by a server that is gone, still reads green (fail open). This rule needs no knowledge of the platform's clocks, so Linux and Windows get it too.
 

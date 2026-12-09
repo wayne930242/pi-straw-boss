@@ -394,7 +394,7 @@ test("a holder's beat that comes over 90 s late marks the wake: a fresh requeste
 	h.release();
 });
 
-test("a first look that finds a live holder's file over 3 minutes old and the device row over 5 marks the wake; with a fresh row it is a stall and is evicted; a gone server gives one quiet minute (review F001)", () => {
+test("a first look that finds the device row over 5 minutes old marks the wake, so a live holder's old file is not evicted; with a fresh row it is a stall and is evicted; a gone server gives one quiet minute (review F001, F003)", () => {
 	const w = world(3), board = capDir(join(w.base, "board")), proc = () => w.table({ slots: (rowMs?: number) => slotCountOf(w.base, w.t, rowMs) });
 	writeFileSync(join(w.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 3 } }));
 	const row = (pressure: Pressure) => writeDevice(board, { v: 1, at: w.t, points: 0, load1: 40, cores: 14, pressure, ready: 0, open: 0, unattended: false, mains: [] });
@@ -406,7 +406,7 @@ test("a first look that finds a live holder's file over 3 minutes old and the de
 	assert.equal(first.held, undefined);
 	assert.deepEqual(!first.held && !first.off && [first.count.level, first.count.inForce, first.holders.map((x) => x.name)], ["red", 1, ["h"]], "the row's level, and the holder counts");
 	assert.deepEqual(locks(w), ["1.lock"]);
-	assert.ok(w.logs.some((l) => l.startsWith("heavy-wake ") && l.includes('"why":"holder"')));
+	assert.ok(w.logs.some((l) => l.startsWith("heavy-wake ") && l.includes('"why":"row"')));
 	w.t += 60_000; // the server is gone: it wrote no row, and nobody beat
 	const after = proc().ticket(req("after")).try();
 	assert.equal(after.held?.k, 1, "a mark newer than the row is not made again: the stale holder is evicted and the slot taken at green");
@@ -463,6 +463,26 @@ test("the wake outlasts its minute while the server lives and has written no row
 	gone.w.t += 2_000;
 	assert.equal(gone.d.try().held?.k, 2, "no server to write a row: the wake ends at its minute, green (fail open)");
 	gone.x.release();
+});
+
+test("a first look that finds the device row between 5 minutes and 6 hours old marks the wake with nothing held or waiting across the sleep, once per row; a missing row marks nothing (review F003)", () => {
+	const w = world(3), board = capDir(join(w.base, "board")), proc = () => w.table({ slots: (rowMs?: number) => slotCountOf(w.base, w.t, rowMs), writer: () => true });
+	writeFileSync(join(w.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 3 } }));
+	const row = (pressure: Pressure) => writeDevice(board, { v: 1, at: w.t, points: 0, load1: 40, cores: 14, pressure, ready: 0, open: 0, unattended: false, mains: [] });
+	row("red");
+	w.t += 50 * MIN; // nothing held, nothing waiting across the sleep
+	const fresh = ["a", "b", "c"].map((n) => { w.t += 3_000; const t = proc().ticket(req(n)); return { t, a: t.try() }; });
+	assert.deepEqual(fresh.map((f) => f.a.held), [undefined, undefined, undefined], "none takes at the old row's green");
+	assert.deepEqual(fresh.map((f) => levelOf(f.a)), [[1, "red"], [1, "red"], [1, "red"]], "the row's own level");
+	assert.equal(w.logs.filter((l) => l.startsWith("heavy-wake ") && l.includes('"why":"row"')).length, 1, "marked once: not again over a mark newer than the row");
+	for (let s = 0; s < 30; s++) (w.t += 2_000, fresh.forEach((f) => assert.equal(f.t.try().held, undefined))); // they look every 2 s: still the wake, the server lives and wrote no row
+	row("red"); // the server's first row after the wake
+	assert.deepEqual(fresh.map((f) => f.t.try().held?.k), [1, undefined, undefined], "its row ends the wake: red, one in force");
+
+	const m = world(3);
+	writeFileSync(join(m.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 3 } }));
+	assert.equal(m.table({ slots: (rowMs?: number) => slotCountOf(m.base, m.t, rowMs), writer: () => true }).ticket(req("n")).try().held?.k, 1, "no row at all: no wake, green");
+	assert.equal(m.logs.filter((l) => l.startsWith("heavy-wake ")).length, 0);
 });
 
 test("the server that writes the row lives while its record's pid does: no record, a gone pid, or a broken file is no server; read with no process spawned (review F002)", () => {
