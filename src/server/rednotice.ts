@@ -111,7 +111,9 @@ export function createRedNotice(d: RedNoticeDeps) {
 				tried = now;
 				const list = await top(), ok = await d.tellHead(redNoticeText(dev, d.now(), list, d.ramBytes), `capacity:red-held:${dev.levelSince}`).catch(() => false);
 				d.log(ok ? "capacity-red-told" : "capacity-red-untold", { minutes, ...("error" in list ? { ps: "failed" } : { procs: list.procs.length }) });
-				if (ok) (writeJson(d.dir, RED_NOTICE_FILE, { v: 1, since: dev.levelSince, at: now }), (told = dev.levelSince));
+				if (!ok) return;
+				told = dev.levelSince; // told before the record: a record that cannot be written repeats no notice in this run (redwatch-F002)
+				try { writeJson(d.dir, RED_NOTICE_FILE, { v: 1, since: dev.levelSince, at: now }); } catch (error) { d.log("capacity-red-error", { text: String((error as Error).message).slice(0, 200) }); }
 			} catch (error) {
 				d.log("capacity-red-error", { text: String((error as Error).message).slice(0, 200) });
 			} finally { busy = false; }

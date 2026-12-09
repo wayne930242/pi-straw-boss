@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -151,6 +151,19 @@ test("a ps that fails still tells the red, saying the list was not read; two loo
 	await Promise.all([notice.look(red(since)), notice.look(red(since))]);
 	assert.equal(two.w.ps, 1);
 	assert.equal(two.w.told.length, 1);
+});
+
+test("a record that cannot be written still ends the episode's notice: no second notice in the same episode (redwatch-F002)", async () => {
+	const { w, make } = world(), notice = make(), since = w.clock.now() - RED_NOTICE_MS;
+	mkdirSync(join(w.dir, RED_NOTICE_FILE, "x"), { recursive: true }); // a folder in the record's place: the rename onto it throws
+	await notice.look(red(since));
+	assert.equal(w.told.length, 1);
+	assert.ok(w.logs.some((l) => l.startsWith("capacity-red-error ")), "the failed write is logged");
+	w.clock.advance(10 * MIN);
+	await notice.look(red(since));
+	w.clock.advance(10 * MIN);
+	await notice.look(red(since));
+	assert.equal(w.told.length, 1, "told once in the episode though its record was not written");
 });
 
 test("Windows reads no process table: the notice says so, and no ps runs", async () => {
