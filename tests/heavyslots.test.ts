@@ -5,10 +5,10 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { boardCommand } from "../src/boardcmd.ts";
-import type { Pressure } from "../src/capacity.ts";
+import { capDir, type Pressure, readDevice, writeDevice } from "../src/capacity.ts";
 import { heavyGuard, registerHeavy, towerRun } from "../src/heavyguard.ts";
 import { heavySlots } from "../src/heavy.ts";
-import { heavyLines, type HeavyRequest, openTable, readHeavyConfig, slotsInForce } from "../src/heavyslots.ts";
+import { heavyLines, type HeavyRequest, openTable, readHeavyConfig, serverLives, slotCountOf, slotsInForce, stateReadings } from "../src/heavyslots.ts";
 import type { Tier } from "../src/priority.ts";
 import { runHeavy } from "../src/server/heavycli.ts";
 import { until } from "./tick-clock.ts";
@@ -28,7 +28,8 @@ function world(total = 3): World {
 	cleanup.push(() => rmSync(base, { recursive: true, force: true }));
 	const w: World = {
 		base, dir: join(base, "locks", "heavy"), t: Date.parse("2026-12-05T08:00:00Z"), total, level: "green", logs: [],
-		table: (over = {}) => openTable({ dir: w.dir, now: () => w.t, slots: () => ({ total: w.total, inForce: slotsInForce(w.total, w.level), level: w.level }), log: (event, facts) => w.logs.push(`${event} ${JSON.stringify(facts)}`), ...over }),
+		// A running server: the row is written now (`rowAt`), so only the wake rules read it otherwise.
+		table: (over = {}) => openTable({ dir: w.dir, now: () => w.t, slots: () => ({ total: w.total, inForce: slotsInForce(w.total, w.level), level: w.level, rowAt: w.t }), log: (event, facts) => w.logs.push(`${event} ${JSON.stringify(facts)}`), ...over }),
 	};
 	return w;
 }
@@ -60,7 +61,7 @@ test("the slots in force shrink at amber and red, and no holder is taken back", 
 	const held = ["a", "b", "c"].map((n) => t.ticket(req(n)).try().held!);
 	assert.deepEqual(held.map((h) => h.k), [1, 2, 3]);
 	w.level = "red";
-	assert.deepEqual(t.look().count, { total: 3, inForce: 1, level: "red" });
+	assert.deepEqual(t.look().count, { total: 3, inForce: 1, level: "red", rowAt: w.t });
 	assert.equal(locks(w).length, 3, "the three holders keep running");
 	const d = t.ticket(req("d"));
 	assert.equal(d.try().held, undefined);
@@ -98,9 +99,7 @@ test("order: a high waiter goes before an older normal one, and a normal waiter 
 	const x = t.ticket(req("x")).try().held!;
 	const normal = t.ticket(req("n", "normal"));
 	normal.try();
-	w.t += 5 * MIN;
-	x.beat();
-	normal.try(); // a live waiter refreshes its file at each look
+	for (let m = 0; m < 5; m += 1) (w.t += MIN, x.beat(), normal.try()); // a live waiter refreshes its file at each look (and one 5 minutes apart would be a wake)
 	const high = t.ticket(req("h", "high"));
 	const h = high.try();
 	assert.deepEqual(h.held === undefined && !h.off && [h.place, h.waiting], [1, 2], "the high one is first in line");
@@ -166,7 +165,7 @@ function spawnSpy() {
 }
 
 test("a holder whose pid is gone or whose file is over 3 minutes old is freed, a live fresh one is kept, and no ps is spawned", () => {
-	const w = world(3), t = w.table({ now: Date.now });
+	const w = world(3), t = w.table({ now: Date.now, slots: () => ({ total: 3, inForce: 3, level: "green", rowAt: Date.now() }) }); // a server that writes its row: the stalled holder is no sleep
 	const gone = spawnSync(process.execPath, ["-e", ""]).pid;
 	mkdirSync(w.dir, { recursive: true });
 	const body = (name: string, pid: number) => JSON.stringify({ v: 1, id: name.padEnd(16, "0").slice(0, 16), pid, session: `s-${name}`, name, label: `api ${name}`, class: "build", tier: "normal", head: "dotnet build", since: new Date().toISOString() });
@@ -213,9 +212,321 @@ test("a holder that lost its slot takes it back at a later beat once that slot i
 	a.beat();
 	assert.equal(JSON.parse(readFileSync(join(w.dir, "1.lock"), "utf8")).name, "a", "free: taken back");
 	assert.ok(w.logs.some((l) => l.startsWith("heavy-retaken ") && l.includes('"slot":1')));
+	w.t += 60_000; // past the wake a's late beat marked
+	a.beat();
 	assert.equal(t.ticket(req("c")).try().held, undefined, "it counts again");
 	a.release();
 	assert.deepEqual(locks(w), [], "its release removes the file it took back");
+});
+
+// ---- wake safety (docs/specs/2026-12-09-load-allocation.md §4, W1): a look over 60 s past its 2.5 s interval means its process slept or stood still; for 60 s it evicts nothing and takes nothing
+
+/** Looks again every 2 s for `ms` (no beat comes from the holders), and returns the last attempt. */
+function lookFor(w: World, ticket: ReturnType<ReturnType<typeof openTable>["ticket"]>, ms: number) {
+	let a = ticket.try();
+	for (let passed = 0; passed < ms; passed += 2_000) (w.t += 2_000), (a = ticket.try());
+	return a;
+}
+
+test("after a 50-minute sleep the first look evicts none of three holders with hour-old files; once 60 s pass without their beats they are evicted and the waiter takes a slot; no process spawned", () => {
+	const w = world(3), t = w.table();
+	const held = ["a", "b", "c"].map((n) => t.ticket(req(n)).try().held!);
+	const d = t.ticket(req("d"));
+	assert.equal(d.try().held, undefined);
+	const spy = spawnSpy();
+	try {
+		w.t += 50 * MIN; // the machine slept: no heartbeat came
+		const first = d.try();
+		assert.equal(first.held, undefined);
+		assert.deepEqual(locks(w), ["1.lock", "2.lock", "3.lock"], "no holder is evicted at the wake");
+		assert.deepEqual(!first.held && !first.off && [first.holders.length, first.ahead], [3, ["a", "b", "c"]], "a live pid still counts while its file is old");
+		assert.ok(w.logs.some((l) => l.startsWith("heavy-wake ") && l.includes(`"id":"${d.id}"`)), "the wake is logged");
+		assert.equal(lookFor(w, d, 58_000).held, undefined, "nothing for 58 s");
+		assert.equal(locks(w).length, 3);
+		assert.equal(w.logs.filter((l) => l.startsWith("heavy-lost ")).length, 0);
+		w.t += 2_000;
+		assert.equal(d.try().held?.k, 1, "60 s without a beat: evicted, and the waiter takes the first slot");
+		assert.equal(w.logs.filter((l) => l.startsWith("heavy-lost ") && l.includes('"why":"stale"')).length, 3);
+		assert.equal(spy.calls(), 0, "no process spawned");
+	} finally {
+		spy.restore();
+		for (const h of held) h.release();
+	}
+});
+
+test("holders that beat within the wake's minute keep their slots after it", () => {
+	const w = world(2), t = w.table();
+	const held = ["a", "b"].map((n) => t.ticket(req(n)).try().held!);
+	const d = t.ticket(req("d"));
+	d.try();
+	w.t += 50 * MIN;
+	assert.equal(d.try().held, undefined);
+	w.t += 10_000;
+	for (const h of held) h.beat(); // their timers fire at the wake
+	assert.equal(lookFor(w, d, 60_000).held, undefined, "both live, both kept");
+	assert.equal(locks(w).length, 2);
+	assert.equal(w.logs.filter((l) => l.startsWith("heavy-lost ")).length, 0);
+	for (const h of held) h.release();
+});
+
+test("a device row 50 minutes old that says red keeps 1 slot in force through the wake's minute (it read green, 3); after it, with no server, a stale row reads green again; a row 7 hours old reads green", () => {
+	const w = world(3), board = capDir(join(w.base, "board"));
+	writeFileSync(join(w.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 3 } }));
+	const row = (pressure: Pressure) => writeDevice(board, { v: 1, at: w.t, points: 0, load1: 40, cores: 14, pressure, ready: 0, open: 0, unattended: false, mains: [] });
+	const t = w.table({ slots: (rowMs?: number) => slotCountOf(w.base, w.t, rowMs) });
+	row("red");
+	const x = t.ticket(req("x")).try().held!;
+	const d = t.ticket(req("d"));
+	const before = d.try();
+	const seen = (a: ReturnType<typeof d.try>) => !a.held && !a.off && [a.count.total, a.count.inForce, a.count.level];
+	assert.deepEqual(seen(before), [3, 1, "red"]);
+	w.t += 50 * MIN;
+	assert.equal(readDevice(board, w.t), undefined, "a row over 5 minutes old is no reading");
+	assert.equal(readDevice(board, w.t, 6 * 60 * MIN)?.pressure, "red", "under an age limit of 6 h it is");
+	const woke = d.try();
+	assert.deepEqual(seen(woke), [3, 1, "red"], "the level it carries, not green");
+	x.beat();
+	const late = lookFor(w, d, 58_000);
+	assert.deepEqual(seen(late), [3, 1, "red"]);
+	w.t += 2_000;
+	x.beat();
+	assert.equal(d.try().held?.k, 2, "the wake's minute over, with no live server to renew the row it reads green (fail open)");
+	x.release();
+
+	const w7 = world(3), board7 = capDir(join(w7.base, "board"));
+	writeFileSync(join(w7.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 3 } }));
+	writeDevice(board7, { v: 1, at: w7.t, points: 0, load1: 40, cores: 14, pressure: "red", ready: 0, open: 0, unattended: false, mains: [] });
+	const t7 = w7.table({ slots: (rowMs?: number) => slotCountOf(w7.base, w7.t, rowMs) });
+	const y = t7.ticket(req("y")).try().held!;
+	const e = t7.ticket(req("e"));
+	e.try();
+	w7.t += 7 * 60 * MIN;
+	const seven = e.try();
+	assert.deepEqual(!seven.held && !seven.off && seven.count, { total: 3, inForce: 3, level: "green" }, "7 hours old: green, no row");
+	assert.equal(seven.held, undefined, "and still nothing taken in the wake's minute");
+	y.release();
+});
+
+test("a waiter after a jump takes nothing for 60 s though a slot is free, nor does a new request of the same process; a boss-turn command still runs at once", () => {
+	const w = world(1), t = w.table();
+	const x = t.ticket(req("x")).try().held!;
+	const d = t.ticket(req("d"));
+	d.try();
+	w.t += 50 * MIN;
+	x.release(); // its run ended at the wake
+	assert.equal(d.try().held, undefined, "the slot is free, but this process just woke");
+	const e = t.ticket(req("e", "urgent"));
+	assert.equal(e.try().held, undefined, "a request new to this process waits out the minute too");
+	const boss = t.ticket(req("boss", "normal", { bypass: "boss" })).try().held;
+	assert.ok(boss, "the boss's own turn passes the line as ever");
+	boss.release();
+	w.t += 30_000;
+	assert.equal(d.try().held, undefined);
+	assert.equal(e.try().held, undefined);
+	w.t += 30_000;
+	assert.ok(e.try().held, "60 s on, the first in line takes it");
+	assert.equal(d.try().held, undefined);
+});
+
+test("only a looker's own gap counts: a request after an hour with no wait takes at once, and a look 1 min after the last is no wake", () => {
+	const w = world(1), t = w.table();
+	t.ticket(req("a")).try().held!.release();
+	w.t += 60 * MIN;
+	const b = t.ticket(req("b")).try().held;
+	assert.ok(b, "an idle hour is no sleep");
+	const c = t.ticket(req("c"));
+	c.try();
+	w.t += MIN;
+	b.beat();
+	b.release();
+	assert.ok(c.try().held, "60 s apart is within the 62.5 s a look may take");
+	assert.equal(w.logs.filter((l) => l.startsWith("heavy-wake ")).length, 0);
+});
+
+test("a stall the wall clock hides (it was set back) counts by the monotonic gap", () => {
+	const w = world(1);
+	let mono = 0;
+	const t = w.table({ mono: () => mono });
+	const x = t.ticket(req("x")).try().held!;
+	const d = t.ticket(req("d"));
+	d.try();
+	mono += 5 * MIN; // the process stood still 5 minutes, and the wall clock was set back as much
+	x.release();
+	assert.equal(d.try().held, undefined);
+	assert.ok(w.logs.some((l) => l.startsWith("heavy-wake ")));
+	mono += 60_000;
+	w.t += 60_000;
+	assert.ok(d.try().held);
+});
+
+// The wake is the machine's (review F001): a mark in the table's folder, written by a waiter's late look, a holder's late beat, or a first look that finds a live holder's file and the device row
+// both old; any process's look within a minute of it is in the wake. One table per process, as heavyguard (per pi), heavy run (per process) and the train gate (per step) make them.
+
+test("a waiter's late look marks the wake for every process: a fresh requester of another process takes and evicts nothing in its minute (review F001)", () => {
+	const w = world(3);
+	w.level = "red";
+	const h = w.table().ticket(req("h")).try().held!;
+	const waiter = w.table().ticket(req("w"));
+	assert.equal(waiter.try().held, undefined);
+	w.t += 50 * MIN;
+	assert.equal(waiter.try().held, undefined);
+	const fresh = w.table().ticket(req("train", "high")).try();
+	assert.equal(fresh.held, undefined, "a train gate step, a new heavy run, a pi that did not wait across the sleep: none takes");
+	assert.deepEqual([locks(w), w.logs.filter((l) => l.startsWith("heavy-lost "))], [["1.lock"], []], "and none evicts the holder");
+	h.beat(); // its timer fires at the wake, and then every 30 s
+	for (let i = 0; i < 2; i++) (w.t += 30_000, h.beat());
+	assert.equal(w.table().ticket(req("late")).try().held, undefined, "the minute over, the live holder still fills the one slot at red");
+	h.release();
+});
+
+test("a holder's beat that comes over 90 s late marks the wake: a fresh requester waits a minute though slots are free (review F001)", () => {
+	const w = world(3);
+	const h = w.table().ticket(req("h")).try().held!;
+	w.t += 50 * MIN;
+	h.beat(); // its timer fires at the wake
+	assert.ok(w.logs.some((l) => l.startsWith("heavy-wake ") && l.includes('"why":"beat"')));
+	const fresh = w.table().ticket(req("n"));
+	assert.equal(fresh.try().held, undefined, "two slots free, but the machine just woke");
+	assert.equal(lookFor(w, fresh, 58_000).held, undefined);
+	w.t += 2_000;
+	h.beat();
+	assert.equal(fresh.try().held?.k, 2, "its minute over");
+	h.release();
+});
+
+test("a first look that finds the device row over 5 minutes old marks the wake, so a live holder's old file is not evicted; with a fresh row it is a stall and is evicted; a gone server gives one quiet minute (review F001, F003)", () => {
+	const w = world(3), board = capDir(join(w.base, "board")), proc = () => w.table({ slots: (rowMs?: number) => slotCountOf(w.base, w.t, rowMs) });
+	writeFileSync(join(w.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 3 } }));
+	const row = (pressure: Pressure) => writeDevice(board, { v: 1, at: w.t, points: 0, load1: 40, cores: 14, pressure, ready: 0, open: 0, unattended: false, mains: [] });
+	row("red");
+	const h = proc().ticket(req("h")).try().held!;
+	w.t += 50 * MIN; // nobody waited across the sleep, and nobody beat yet
+	const fresh = proc().ticket(req("train", "high"));
+	const first = fresh.try();
+	assert.equal(first.held, undefined);
+	assert.deepEqual(!first.held && !first.off && [first.count.level, first.count.inForce, first.holders.map((x) => x.name)], ["red", 1, ["h"]], "the row's level, and the holder counts");
+	assert.deepEqual(locks(w), ["1.lock"]);
+	assert.ok(w.logs.some((l) => l.startsWith("heavy-wake ") && l.includes('"why":"row"')));
+	w.t += 60_000; // the server is gone: it wrote no row, and nobody beat
+	const after = proc().ticket(req("after")).try();
+	assert.equal(after.held?.k, 1, "a mark newer than the row is not made again: the stale holder is evicted and the slot taken at green");
+	after.held?.release();
+	h.release();
+
+	const s = world(3), stalled = s.table().ticket(req("s")).try().held!;
+	s.level = "red";
+	s.t += 4 * MIN; // the server wrote this minute (the world's row is fresh): the holder stood still alone
+	assert.equal(s.table().ticket(req("n")).try().held?.k, 1, "a stall with a fresh row is evicted as before");
+	assert.equal(s.logs.filter((l) => l.startsWith("heavy-wake ")).length, 0);
+	stalled.release();
+});
+
+/** A red row, a holder, and a waiter that looked before a 50-minute sleep and once after it; `writer` says whether the server that writes the row lives. */
+function slept(writer: () => boolean) {
+	const w = world(3), board = capDir(join(w.base, "board"));
+	writeFileSync(join(w.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 3 } }));
+	const row = (pressure: Pressure) => writeDevice(board, { v: 1, at: w.t, points: 0, load1: 40, cores: 14, pressure, ready: 0, open: 0, unattended: false, mains: [] });
+	row("red");
+	const t = w.table({ slots: (rowMs?: number) => slotCountOf(w.base, w.t, rowMs), writer });
+	const x = t.ticket(req("x")).try().held!, d = t.ticket(req("d"));
+	d.try();
+	w.t += 50 * MIN;
+	assert.equal(d.try().held, undefined);
+	/** Looks every 2 s for `ms`, the holder beating every 30 s as its timer does; the last attempt. */
+	const wait = (ms: number) => {
+		let a = d.try();
+		for (let p = 2_000; p <= ms; p += 2_000) (w.t += 2_000, p % 30_000 === 0 && x.beat(), (a = d.try()));
+		return a;
+	};
+	x.beat();
+	return { w, row, x, d, wait };
+}
+const levelOf = (a: ReturnType<ReturnType<ReturnType<typeof openTable>["ticket"]>["try"]>) => !a.held && !a.off && [a.count.inForce, a.count.level];
+
+test("the wake outlasts its minute while the server lives and has written no row since the mark, ends at the row it writes, and lasts 5 minutes at most; a gone server's ends at its minute (review F002)", () => {
+	const live = slept(() => true);
+	const minute = live.wait(60_000);
+	assert.deepEqual([minute.held, levelOf(minute)], [undefined, [1, "red"]], "a minute on, no new row: still the wake, still red");
+	live.w.t += 10_000;
+	live.row("amber"); // the server's first row after the wake
+	assert.equal(live.d.try().held?.k, 2, "its row ends the wake: amber, 2 in force, one held");
+	live.x.release();
+
+	const stuck = slept(() => true);
+	assert.deepEqual(levelOf(stuck.wait(298_000)), [1, "red"], "4 min 58 s: still the wake");
+	stuck.w.t += 2_000;
+	assert.equal(stuck.d.try().held?.k, 2, "5 minutes after the mark the wake ends, and the old row reads green");
+	stuck.x.release();
+
+	const gone = slept(() => false);
+	assert.equal(gone.wait(58_000).held, undefined);
+	gone.w.t += 2_000;
+	assert.equal(gone.d.try().held?.k, 2, "no server to write a row: the wake ends at its minute, green (fail open)");
+	gone.x.release();
+});
+
+test("a first look that finds the device row between 5 minutes and 6 hours old marks the wake with nothing held or waiting across the sleep, once per row; a missing row marks nothing (review F003)", () => {
+	const w = world(3), board = capDir(join(w.base, "board")), proc = () => w.table({ slots: (rowMs?: number) => slotCountOf(w.base, w.t, rowMs), writer: () => true });
+	writeFileSync(join(w.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 3 } }));
+	const row = (pressure: Pressure) => writeDevice(board, { v: 1, at: w.t, points: 0, load1: 40, cores: 14, pressure, ready: 0, open: 0, unattended: false, mains: [] });
+	row("red");
+	w.t += 50 * MIN; // nothing held, nothing waiting across the sleep
+	const fresh = ["a", "b", "c"].map((n) => { w.t += 3_000; const t = proc().ticket(req(n)); return { t, a: t.try() }; });
+	assert.deepEqual(fresh.map((f) => f.a.held), [undefined, undefined, undefined], "none takes at the old row's green");
+	assert.deepEqual(fresh.map((f) => levelOf(f.a)), [[1, "red"], [1, "red"], [1, "red"]], "the row's own level");
+	assert.equal(w.logs.filter((l) => l.startsWith("heavy-wake ") && l.includes('"why":"row"')).length, 1, "marked once: not again over a mark newer than the row");
+	for (let s = 0; s < 30; s++) (w.t += 2_000, fresh.forEach((f) => assert.equal(f.t.try().held, undefined))); // they look every 2 s: still the wake, the server lives and wrote no row
+	row("red"); // the server's first row after the wake
+	assert.deepEqual(fresh.map((f) => f.t.try().held?.k), [1, undefined, undefined], "its row ends the wake: red, one in force");
+
+	const m = world(3);
+	writeFileSync(join(m.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 3 } }));
+	assert.equal(m.table({ slots: (rowMs?: number) => slotCountOf(m.base, m.t, rowMs), writer: () => true }).ticket(req("n")).try().held?.k, 1, "no row at all: no wake, green");
+	assert.equal(m.logs.filter((l) => l.startsWith("heavy-wake ")).length, 0);
+});
+
+test("a clock stepped back after the mark keeps the wake: a mark up to a minute ahead is the wake's start (review F004)", () => {
+	const w = world(1), t = w.table();
+	const x = t.ticket(req("x")).try().held!, d = t.ticket(req("d"));
+	d.try();
+	w.t += 50 * MIN;
+	assert.equal(d.try().held, undefined); // marks the wake now
+	w.t -= 1_000; // the wall clock is stepped back a second
+	const n = w.table().ticket(req("n", "urgent")).try();
+	assert.deepEqual([n.held, locks(w), w.logs.filter((l) => l.startsWith("heavy-lost "))], [undefined, ["1.lock"], []], "in the wake: x's old file is not evicted and nothing is taken");
+	x.release();
+});
+
+test("a mark over a minute ahead of the clock is no wake, and a wake found now overwrites it (review F004)", () => {
+	const w = world(1), t = w.table();
+	const x = t.ticket(req("x")).try().held!, d = t.ticket(req("d"));
+	d.try();
+	w.t += 50 * MIN;
+	const ahead = (w.t + 10 * MIN) / 1000;
+	writeFileSync(join(w.dir, "wake"), "");
+	utimesSync(join(w.dir, "wake"), ahead, ahead); // a mark left by a clock that ran 10 minutes fast
+	x.release(); // its run ended at the wake
+	assert.equal(d.try().held, undefined, "d's late look marks the wake now, over the mark ahead");
+	assert.equal(lookFor(w, d, 58_000).held, undefined);
+	w.t += 2_000;
+	assert.equal(d.try().held?.k, 1, "and it ends a minute later, not 10 minutes later");
+});
+
+test("the server that writes the row lives while its record's pid does: no record, a gone pid, or a broken file is no server; read with no process spawned (review F002)", () => {
+	const w = world(), record = join(w.base, "server.json"), gone = spawnSync(process.execPath, ["-e", ""]).pid;
+	const spy = spawnSpy();
+	try {
+		assert.equal(serverLives(w.base), false, "no record");
+		writeFileSync(record, JSON.stringify({ pid: process.pid, socket: "/s", secret: "x" }), { mode: 0o600 });
+		assert.deepEqual([serverLives(w.base), stateReadings(w.base, () => w.t).writer()], [true, true]);
+		writeFileSync(record, JSON.stringify({ pid: gone, socket: "/s", secret: "x" }), { mode: 0o600 });
+		assert.equal(serverLives(w.base), false, "its pid is gone");
+		writeFileSync(record, "{ not json", { mode: 0o600 });
+		assert.equal(serverLives(w.base), false);
+		assert.equal(spy.calls(), 0);
+	} finally {
+		spy.restore();
+	}
 });
 
 test("slots turned off while requests wait let them through with no slot, their waiter files gone (review F003)", async () => {
@@ -254,12 +565,9 @@ test("Escape during a wait removes the waiter", async () => {
 test("the board line names the holders, how long they have held, and the waiters", () => {
 	const w = world(3), t = w.table();
 	const a = t.ticket(req("web-test", "normal", { label: "web vitest" })).try().held!;
-	w.t += 2 * MIN;
-	a.beat();
+	for (let m = 0; m < 2; m++) (w.t += MIN, a.beat()); // a beat 2 minutes late would mark a wake
 	const b = t.ticket(req("train web #4", "high", { label: "train web #4", name: "" })).try().held!;
-	w.t += 2 * MIN;
-	a.beat();
-	b.beat();
+	for (let m = 0; m < 2; m++) (w.t += MIN, a.beat(), b.beat());
 	t.ticket(req("api-build", "normal", { label: "api dotnet build" })).try();
 	t.ticket(req("late")).try();
 	t.ticket(req("later")).try();
@@ -298,6 +606,15 @@ function guard(w: World, o: { env?: NodeJS.ProcessEnv; boss?: () => boolean; tow
 	heavyGuard(pi as never, { env: o.env ?? {}, stateDir: w.base, table: w.table(), config: () => ({ slots: w.total, rules: {} }), bossTurn: o.boss ?? (() => false), tower: o.tower ?? (() => false), now: () => w.t, sleep: fast, node: "/node", cli: "/cli.mjs" });
 	return pi;
 }
+/** Moves the clock `ms` in steps of at most 48 s, each after a look of the waiting call (`looks` counts them) and followed by `beat`: a wait the waiter saw pass, never a wake. */
+async function pass(w: World, ms: number, looks: () => number, beat: () => void) {
+	for (let left = ms; left > 0; left -= 48_000) {
+		const seen = looks();
+		await until(() => looks() > seen, "a look");
+		w.t += Math.min(48_000, left);
+		beat();
+	}
+}
 const result = (pi: ReturnType<typeof fakePi>, id: string, input: Record<string, unknown>) => pi.fire("tool_result", { toolName: "bash", toolCallId: id, input, content: [{ type: "text", text: "ok" }], isError: false }, ctxOf());
 
 test("a heavy bash call waits inside tool_call, shows its place, holds its slot with SB_HEAVY_HELD for the call's life, and its result says how long it waited", async () => {
@@ -309,10 +626,7 @@ test("a heavy bash call waits inside tool_call, shows its place, holds its slot 
 	const call = pi.fire("tool_call", { toolName: "bash", toolCallId: "b1", input }, ctxOf(statuses)).finally(() => (done = true));
 	await until(() => statuses.includes("waiting for a heavy slot · 1st of 1"), "the wait's status");
 	assert.equal(done, false);
-	w.t += 2 * MIN;
-	x.beat();
-	w.t += 72_000;
-	x.beat();
+	await pass(w, 3 * MIN + 12_000, () => statuses.length, () => x.beat());
 	x.release();
 	assert.equal(await call, undefined);
 	assert.equal(input.command, "export SB_HEAVY_HELD=1\nnpm test", "a heavy command it starts takes no second slot");

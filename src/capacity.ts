@@ -318,10 +318,10 @@ export const roomFor = (d: Pick<DeviceCap, "budget" | "points" | "minReady" | "l
 export const underFor = (d: Pick<DeviceCap, "under">, now: number): number | undefined => (d.under !== undefined && now - d.under >= UNDER_HOLD_MS ? now - d.under : undefined);
 
 export const writeDevice = (dir: string, d: DeviceCap) => writeJson(dir, DEVICE, d);
-/** The device row the server wrote, when it is under 5 minutes old. */
-export function readDevice(dir: string, now: number): DeviceCap | undefined {
+/** The device row the server wrote, when it is no older than `maxMs`: 5 minutes, or what a reader that knows better asks (the slot table in a wake's minute, heavyslots.ts). */
+export function readDevice(dir: string, now: number, maxMs = DEVICE_FRESH_MS): DeviceCap | undefined {
 	const raw = readJson(join(dir, DEVICE)) as Partial<DeviceCap> | undefined;
-	if (raw?.v !== 1 || num(raw.at, 0, 8.64e15) === undefined || now - raw.at! > DEVICE_FRESH_MS || !Array.isArray(raw.mains)) return undefined;
+	if (raw?.v !== 1 || num(raw.at, 0, 8.64e15) === undefined || now - raw.at! > maxMs || !Array.isArray(raw.mains)) return undefined;
 	return raw as DeviceCap;
 }
 export const readSent = (dir: string): Record<string, number> => Object.fromEntries(Object.entries(readJson(join(dir, SENT)) ?? {}).filter((e): e is [string, number] => typeof e[1] === "number"));
