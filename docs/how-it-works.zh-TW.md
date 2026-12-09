@@ -862,7 +862,7 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 **答案。** JSON，含 `ticket`、`at`、`conflict` 與 `owners`；每一筆有 `kind`（`main`、`train`、`integrator`、`car`、`pool`、`job`、`closeout`）、`relation`（`doing`、`next`、`done`、`forwarded`、`waiting`、`riding`、`landed`、`returned`、`dropped`、`open`、`claimed`、`sent`、`owes`）、`match`、session 與它的名稱、工作區與分頁、狀態、`since`、綁定的子代理與它是否在跑，以及 `evidence`。順序是進行中、等待中、已結束。來源提到的 session（車的協調者、工作池認領者、已死的主智慧體）會沿著它的傳承（交接、輪替、收養）對到最新的那一個，舊 id 放在 `via`。server 最近一次看網路時沒看到的主智慧體標為 `dead`，收尾紀錄標為 `closed`。兩個活著的主智慧體都以票號把它標成進行中時，`conflict: true`，並附一行說明。CLI 每個持有者印一行，用本地時間。
 
-**界限。** 這個操作只在被請求時跑：用 `fs/promises` 讀檔（最多 64 個容量檔與 64 個列車看板），用容量監看最近一次看到的網路（不呼叫 Herdr 或 git，不開行程），2 秒後停下，沒回應的來源列在 `partial`。其他連結的裝置列在 `unknown`，因為它們的看板不帶票號。
+**界限。** 這個操作只在被請求時跑：用 `fs/promises` 讀檔（最新的 64 個主智慧體容量檔與最新的 64 個列車看板；傳承要追的角色紀錄與收尾紀錄每次請求只讀一次），用容量監看最近一次看到的網路（不呼叫 Herdr 或 git，不開行程），2 秒後停下。沒及時回應、或在上限處被截掉的來源列在 `partial`。其他連結的裝置列在 `unknown`，因為它們的看板不帶票號。
 
 **沒有 server 時。** `board_read({ ticket })` 與 `/boss owner` 用 session 自己看到的網路自行讀檔，並說 `cars: unknown (sb server not running)`；`cli.mjs owner` 會拒絕，並說明如何啟動 server。遠端回合裡 `board_read` 不給 `owners`，就像不給 `pool`。塔台回合的 `board_read({ ticket })` 直接問 server 的操作。
 
