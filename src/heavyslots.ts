@@ -6,7 +6,7 @@ import { capDir, DEVICE_FRESH_MS, type Pressure, readDevice } from "./capacity.t
 import { type HeavyClass, type HeavyRules, heavySlots } from "./heavy.ts";
 import { compareRank, isTier, orderKey, type Tier } from "./priority.ts";
 import { createLog, type Fact } from "./server/log.ts";
-import { fileOf, slotOf } from "./server/record.ts";
+import { FILES, fileOf, readOwnedText, slotOf } from "./server/record.ts";
 import { lockDirOf } from "./server/trainlock.ts";
 
 // Heavy-job slots (docs/specs/2026-12-05-load-gate.md §4.2 to §4.4): one table for the machine, `<state dir>/locks/heavy/`, beside the train gate's named locks. A held slot is `<k>.lock`, made by the hard
@@ -16,11 +16,11 @@ import { lockDirOf } from "./server/trainlock.ts";
 // The slots in force shrink with the device's pressure level (green all, amber one fewer, red one) and take nothing back. Everything here is synchronous file work but `take`'s sleep.
 // Wake safety (docs/specs/2026-12-09-load-allocation.md §4): a waiter's look over 60 s late, a holder's beat over 90 s late, or a first look that finds a live holder's file and the device row both old
 // means the machine slept or stood still. It marks the wake in the table's folder (`wake`, its mtime), and for 60 s after the mark every process's look evicts nothing (a holder or waiter counts while its
-// pid lives), reads a row up to 6 h old as the level it carries, and takes no slot.
+// pid lives), reads a row up to 6 h old as the level it carries, and takes no slot; past the minute, while the server lives and has written no row since the mark, up to 5 minutes.
 
 export const HEARTBEAT_MS = 30_000, STALE_MS = 3 * 60_000, POLL_MS = 2_000, JITTER_MS = 500, SLOT_STEP_MIN = 10;
-/** A look over `WAKE_MS` past its interval (`POLL_MS + JITTER_MS`) is a wake, which lasts `WAKE_MS`; in it a device row up to `WAKE_ROW_MS` old gives its level, an older one green (fail open). */
-export const WAKE_MS = 60_000, WAKE_ROW_MS = 6 * 3600_000;
+/** A look over `WAKE_MS` past its interval (`POLL_MS + JITTER_MS`) is a wake, which lasts `WAKE_MS`, or up to `WAKE_MAX_MS` until the server writes a row; in it a device row up to `WAKE_ROW_MS` old gives its level, an older one green (fail open). */
+export const WAKE_MS = 60_000, WAKE_MAX_MS = 5 * 60_000, WAKE_ROW_MS = 6 * 3600_000;
 const WAKE = "wake", LOCK = /^([1-9]\d{0,3})\.lock$/, WAIT = /^[0-9a-f]{16}\.json$/, CLASSES: readonly string[] = ["test", "build", "browser"];
 
 /** The table's folder in the folder of the named locks (`lockDirOf` in server/trainlock.ts). */
@@ -49,6 +49,17 @@ export function slotCountOf(stateDir: string, now: number, rowMs = DEVICE_FRESH_
 	const total = readHeavyConfig(stateDir, hw).slots, row = readDevice(capDir(join(stateDir, "board")), now, rowMs), level = row?.pressure ?? "green";
 	return { total, inForce: slotsInForce(total, level), level, ...(row ? { rowAt: row.at } : {}) };
 }
+/** Whether the primary sb server, which writes the device row each minute, has a record whose pid lives; no spawn. */
+export function serverLives(stateDir: string): boolean {
+	try {
+		const pid = (JSON.parse(readOwnedText(join(stateDir, FILES.record)) ?? "null") as { pid?: unknown } | null)?.pid;
+		return Number.isSafeInteger(pid) && (pid as number) > 0 && pidAlive(pid as number);
+	} catch {
+		return false;
+	}
+}
+/** A table's readings of a state folder: the slot count (its level from a device row up to `rowMs` old) and whether the server that writes the row lives. */
+export const stateReadings = (stateDir: string, now: () => number) => ({ slots: (rowMs: number) => slotCountOf(stateDir, now(), rowMs), writer: () => serverLives(stateDir) });
 
 export type HeavyLog = (event: string, facts: Record<string, Fact>) => void;
 /** Lines in the slot's server.log, made on the first event; a log that cannot be written loses the line. */
@@ -68,7 +79,7 @@ export interface Off { held?: undefined; off: true }
 export type Attempt = { held: Held; off?: undefined } | Off | Waiting;
 export interface Ticket { id: string; queuedAt: number; /** One look: the waiter's file written or refreshed, the dead freed, a free slot taken when this request's turn has come; with the slots off, none and no waiter. */ try(): Attempt; leave(): void }
 export interface Look { holders: Holder[]; waiters: Waiter[]; count: SlotCount }
-export interface TableDeps { dir: string; /** The slot count, its level from a device row no older than `rowMs`. */ slots(rowMs: number): SlotCount; now?(): number; /** `performance.now()`: a gap is the larger of the two clocks', so a stall the wall clock hides (it was set back) still counts. */ mono?(): number; alive?(pid: number): boolean; log?: HeavyLog; heartbeatMs?: number }
+export interface TableDeps { dir: string; /** The slot count, its level from a device row no older than `rowMs`. */ slots(rowMs: number): SlotCount; now?(): number; /** `performance.now()`: a gap is the larger of the two clocks', so a stall the wall clock hides (it was set back) still counts. */ mono?(): number; alive?(pid: number): boolean; log?: HeavyLog; heartbeatMs?: number; /** Whether the server that writes the device row lives; unknown ends a wake at its minute. */ writer?(): boolean }
 /** A pass over the table: `evict` frees the dead, `read` frees nothing, `wake` frees nothing and counts every entry whose pid lives, whatever its file's age. */
 type Pass = "evict" | "read" | "wake";
 type Stamp = { wall: number; mono: number };
@@ -229,7 +240,8 @@ export function openTable(d: TableDeps) {
 			// Not again over a mark newer than the row: a server that is gone gives one quiet minute.
 			const k = first && old && !(mark !== undefined && mark > (read.rowAt ?? -Infinity)) ? stalled() : undefined;
 			if (k !== undefined) (markWake(at.wall, { id, slot: k, why: "holder" }), (mark = markAt()));
-			return mark !== undefined && at.wall >= mark && at.wall - mark < WAKE_MS;
+			const age = mark === undefined || at.wall < mark ? Infinity : at.wall - mark;
+			return age < WAKE_MS || (age < WAKE_MAX_MS && !(read.rowAt !== undefined && read.rowAt > mark!) && (d.writer?.() ?? false));
 		};
 		/** The waiter's file, written whole under another name and renamed into place, or refreshed. */
 		const enter = () => {

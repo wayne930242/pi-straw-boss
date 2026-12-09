@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { resolveExe } from "../exe.mjs";
 import type { HeavyClass } from "../heavy.ts";
-import { type Held, heavyDirOf, heavyLines, heavyLog, JITTER_MS, type Look, openTable, ordinal, POLL_MS, slotCountOf, type Table } from "../heavyslots.ts";
+import { type Held, heavyDirOf, heavyLines, heavyLog, JITTER_MS, type Look, openTable, ordinal, POLL_MS, stateReadings, type Table } from "../heavyslots.ts";
 import { isTier } from "../priority.ts";
 import { endGroup } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
@@ -38,7 +38,7 @@ function listText(l: Look, now: number): string {
 
 export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep, [sub, ...rest] = argv;
-	const table = () => io.table ?? openTable({ dir: heavyDirOf(lockDirOf(io.stateDir)), slots: (rowMs) => slotCountOf(io.stateDir, now(), rowMs), now, log: heavyLog(io.stateDir, io.env) });
+	const table = () => io.table ?? openTable({ dir: heavyDirOf(lockDirOf(io.stateDir)), ...stateReadings(io.stateDir, now), now, log: heavyLog(io.stateDir, io.env) });
 	if (sub === "list") {
 		if (rest.some((r) => r !== "--json")) return usage(io, `unknown option ${rest.find((r) => r !== "--json")}`);
 		const l = table().look();

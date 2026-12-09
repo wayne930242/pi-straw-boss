@@ -8,7 +8,7 @@ import { boardCommand } from "../src/boardcmd.ts";
 import { capDir, type Pressure, readDevice, writeDevice } from "../src/capacity.ts";
 import { heavyGuard, registerHeavy, towerRun } from "../src/heavyguard.ts";
 import { heavySlots } from "../src/heavy.ts";
-import { heavyLines, type HeavyRequest, openTable, readHeavyConfig, slotCountOf, slotsInForce } from "../src/heavyslots.ts";
+import { heavyLines, type HeavyRequest, openTable, readHeavyConfig, serverLives, slotCountOf, slotsInForce, stateReadings } from "../src/heavyslots.ts";
 import type { Tier } from "../src/priority.ts";
 import { runHeavy } from "../src/server/heavycli.ts";
 import { until } from "./tick-clock.ts";
@@ -269,7 +269,7 @@ test("holders that beat within the wake's minute keep their slots after it", () 
 	for (const h of held) h.release();
 });
 
-test("a device row 50 minutes old that says red keeps 1 slot in force through the wake's minute (it read green, 3); after it a stale row reads green again; a row 7 hours old reads green", () => {
+test("a device row 50 minutes old that says red keeps 1 slot in force through the wake's minute (it read green, 3); after it, with no server, a stale row reads green again; a row 7 hours old reads green", () => {
 	const w = world(3), board = capDir(join(w.base, "board"));
 	writeFileSync(join(w.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 3 } }));
 	const row = (pressure: Pressure) => writeDevice(board, { v: 1, at: w.t, points: 0, load1: 40, cores: 14, pressure, ready: 0, open: 0, unattended: false, mains: [] });
@@ -290,7 +290,7 @@ test("a device row 50 minutes old that says red keeps 1 slot in force through th
 	assert.deepEqual(seen(late), [3, 1, "red"]);
 	w.t += 2_000;
 	x.beat();
-	assert.equal(d.try().held?.k, 2, "the wake's minute over, a row the server did not renew reads green (fail open)");
+	assert.equal(d.try().held?.k, 2, "the wake's minute over, with no live server to renew the row it reads green (fail open)");
 	x.release();
 
 	const w7 = world(3), board7 = capDir(join(w7.base, "board"));
@@ -419,6 +419,67 @@ test("a first look that finds a live holder's file over 3 minutes old and the de
 	assert.equal(s.table().ticket(req("n")).try().held?.k, 1, "a stall with a fresh row is evicted as before");
 	assert.equal(s.logs.filter((l) => l.startsWith("heavy-wake ")).length, 0);
 	stalled.release();
+});
+
+/** A red row, a holder, and a waiter that looked before a 50-minute sleep and once after it; `writer` says whether the server that writes the row lives. */
+function slept(writer: () => boolean) {
+	const w = world(3), board = capDir(join(w.base, "board"));
+	writeFileSync(join(w.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 3 } }));
+	const row = (pressure: Pressure) => writeDevice(board, { v: 1, at: w.t, points: 0, load1: 40, cores: 14, pressure, ready: 0, open: 0, unattended: false, mains: [] });
+	row("red");
+	const t = w.table({ slots: (rowMs?: number) => slotCountOf(w.base, w.t, rowMs), writer });
+	const x = t.ticket(req("x")).try().held!, d = t.ticket(req("d"));
+	d.try();
+	w.t += 50 * MIN;
+	assert.equal(d.try().held, undefined);
+	/** Looks every 2 s for `ms`, the holder beating every 30 s as its timer does; the last attempt. */
+	const wait = (ms: number) => {
+		let a = d.try();
+		for (let p = 2_000; p <= ms; p += 2_000) (w.t += 2_000, p % 30_000 === 0 && x.beat(), (a = d.try()));
+		return a;
+	};
+	x.beat();
+	return { w, row, x, d, wait };
+}
+const levelOf = (a: ReturnType<ReturnType<ReturnType<typeof openTable>["ticket"]>["try"]>) => !a.held && !a.off && [a.count.inForce, a.count.level];
+
+test("the wake outlasts its minute while the server lives and has written no row since the mark, ends at the row it writes, and lasts 5 minutes at most; a gone server's ends at its minute (review F002)", () => {
+	const live = slept(() => true);
+	const minute = live.wait(60_000);
+	assert.deepEqual([minute.held, levelOf(minute)], [undefined, [1, "red"]], "a minute on, no new row: still the wake, still red");
+	live.w.t += 10_000;
+	live.row("amber"); // the server's first row after the wake
+	assert.equal(live.d.try().held?.k, 2, "its row ends the wake: amber, 2 in force, one held");
+	live.x.release();
+
+	const stuck = slept(() => true);
+	assert.deepEqual(levelOf(stuck.wait(298_000)), [1, "red"], "4 min 58 s: still the wake");
+	stuck.w.t += 2_000;
+	assert.equal(stuck.d.try().held?.k, 2, "5 minutes after the mark the wake ends, and the old row reads green");
+	stuck.x.release();
+
+	const gone = slept(() => false);
+	assert.equal(gone.wait(58_000).held, undefined);
+	gone.w.t += 2_000;
+	assert.equal(gone.d.try().held?.k, 2, "no server to write a row: the wake ends at its minute, green (fail open)");
+	gone.x.release();
+});
+
+test("the server that writes the row lives while its record's pid does: no record, a gone pid, or a broken file is no server; read with no process spawned (review F002)", () => {
+	const w = world(), record = join(w.base, "server.json"), gone = spawnSync(process.execPath, ["-e", ""]).pid;
+	const spy = spawnSpy();
+	try {
+		assert.equal(serverLives(w.base), false, "no record");
+		writeFileSync(record, JSON.stringify({ pid: process.pid, socket: "/s", secret: "x" }), { mode: 0o600 });
+		assert.deepEqual([serverLives(w.base), stateReadings(w.base, () => w.t).writer()], [true, true]);
+		writeFileSync(record, JSON.stringify({ pid: gone, socket: "/s", secret: "x" }), { mode: 0o600 });
+		assert.equal(serverLives(w.base), false, "its pid is gone");
+		writeFileSync(record, "{ not json", { mode: 0o600 });
+		assert.equal(serverLives(w.base), false);
+		assert.equal(spy.calls(), 0);
+	} finally {
+		spy.restore();
+	}
 });
 
 test("slots turned off while requests wait let them through with no slot, their waiter files gone (review F003)", async () => {

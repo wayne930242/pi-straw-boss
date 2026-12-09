@@ -12,7 +12,7 @@ import { type Json, isObject, validateStep } from "../train/spec.ts";
 import { loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait, waitMessage } from "../train/waits.ts";
 import { holderAlive, holderOf, lockDirOf, takeLock, type Taken } from "./trainlock.ts";
 import { heavyOf } from "../heavy.ts";
-import { type Attempt, type Held, heavyDirOf, heavyLog, JITTER_MS, openTable, ordinal, POLL_MS, readHeavyConfig, slotCountOf, type Table } from "../heavyslots.ts";
+import { type Attempt, type Held, heavyDirOf, heavyLog, JITTER_MS, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
 
 // The train gate wrapper (docs/specs/2026-11-07-train-workers.md §8): `cli.mjs train gate --spec <file>` is the process a train's `MonitorCreate` runs for a `run` step. It reads the step's frozen spec, waits while a load, lock, lane or target
 // wait is unresolved, runs the command in a process group of its own with the lock held in this process, verifies it, and ends with one outcome line and an exit code (0 passed, 1 failed, 3 refused, 143 stopped). Every line is one JSON object of at
@@ -79,7 +79,7 @@ export const gateDeps = (env: NodeJS.ProcessEnv = process.env, over: Partial<Gat
 	home: env.HOME || homedir(),
 	pid: process.pid,
 	lockDir: (stateDir) => lockDirOf(stateDir),
-	heavy: (stateDir, lockDir) => openTable({ dir: heavyDirOf(lockDir), slots: (rowMs) => slotCountOf(stateDir, Date.now(), rowMs), log: heavyLog(stateDir, env) }),
+	heavy: (stateDir, lockDir) => openTable({ dir: heavyDirOf(lockDir), ...stateReadings(stateDir, Date.now), log: heavyLog(stateDir, env) }),
 	...over,
 });
 
