@@ -15,41 +15,52 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 
 /** The 12-09 table: an OrbStack VM, an e2e Next server under a worktree's node, a worker pi in a worktree, a main's pi, and small fry. */
 const TABLE: MemProc[] = [
-	{ pid: 1, ppid: 0, rssKb: 20_000, args: "/sbin/launchd" },
-	{ pid: 700, ppid: 1, rssKb: 6_081_740, args: "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine" },
-	{ pid: 701, ppid: 1, rssKb: 300_000, args: "/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper vmgr -build-id 1" },
-	{ pid: 900, ppid: 1, rssKb: 30_000, args: "-zsh" },
-	{ pid: 901, ppid: 900, rssKb: 900_000, args: "pi" },
-	{ pid: 950, ppid: 901, rssKb: 40_000, args: "/bin/zsh -c cd /Users/u/.herdr/worktrees/skald/e2e-x && npx playwright test" },
-	{ pid: 951, ppid: 950, rssKb: 200_000, args: "node /Users/u/.herdr/worktrees/skald/e2e-x/node_modules/.bin/next start -p 3100" },
-	{ pid: 952, ppid: 951, rssKb: 3_355_443, args: "next-server (v15.1.0)" },
-	{ pid: 960, ppid: 1, rssKb: 450_000, args: "pi" },
-	{ pid: 970, ppid: 1, rssKb: 120_000, args: "/usr/local/bin/node /opt/tools/thing.js --token=SECRET123" },
+	{ pid: 1, ppid: 0, rssKb: 20_000, comm: "/sbin/launchd", args: "/sbin/launchd" },
+	{ pid: 700, ppid: 1, rssKb: 6_081_740, comm: "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine", args: "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine" },
+	{ pid: 701, ppid: 1, rssKb: 300_000, comm: "/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper", args: "/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper vmgr -build-id 1" },
+	{ pid: 900, ppid: 1, rssKb: 30_000, comm: "-zsh", args: "-zsh" },
+	{ pid: 901, ppid: 900, rssKb: 900_000, comm: "/usr/local/bin/node", args: "pi" },
+	{ pid: 950, ppid: 901, rssKb: 40_000, comm: "/bin/zsh", args: "/bin/zsh -c cd /Users/u/.herdr/worktrees/skald/e2e-x && npx playwright test" },
+	{ pid: 951, ppid: 950, rssKb: 200_000, comm: "/usr/local/bin/node", args: "node /Users/u/.herdr/worktrees/skald/e2e-x/node_modules/.bin/next start -p 3100" },
+	{ pid: 952, ppid: 951, rssKb: 3_355_443, comm: "/usr/local/bin/node", args: "next-server (v15.1.0)" },
+	{ pid: 960, ppid: 1, rssKb: 450_000, comm: "/usr/local/bin/node", args: "pi" },
+	{ pid: 970, ppid: 1, rssKb: 120_000, comm: "/usr/local/bin/node", args: "/usr/local/bin/node /opt/tools/thing.js --token=SECRET123" },
 ];
 const CWDS = new Map([[901, "/Users/u/projects/skald"], [960, "/Users/u/.herdr/worktrees/pi-straw-boss/feat-red-notice"], [700, "/"]]);
 const SESSIONS = [{ name: "skald main", cwd: "/Users/u/projects/skald" }, { name: "home", cwd: HOME }];
 
-test("ps rows: pid, ppid, resident KB and the command line; a row that does not parse is dropped", () => {
-	assert.deepEqual(parseMem("  952   951 3355443 next-server (v15.1.0)\n  bad row\n 1 0 20000 /sbin/launchd\n"), [{ pid: 952, ppid: 951, rssKb: 3355443, args: "next-server (v15.1.0)" }, { pid: 1, ppid: 0, rssKb: 20000, args: "/sbin/launchd" }]);
+/** `ps` output as it comes, read as latin1 (one char per byte): the header line's run of `C` marks the comm column, padded by bytes; the command line follows it. */
+const HEAD = "C".repeat(60), psRow = (pid: string, comm: string, args: string) => `${pid} ${Buffer.from(comm, "utf8").toString("latin1").padEnd(HEAD.length)} ${Buffer.from(args, "utf8").toString("latin1")}`;
+test("ps rows: pid, ppid, resident KB, the executable's path (spaces and non-ASCII kept) and the command line; a row that does not parse is dropped", () => {
+	const text = [`${" ".repeat(19)} ${HEAD} `, psRow("  952   951 3355443", "/usr/local/bin/node", "next-server (v15.1.0)"), "  bad row", psRow("  708     1  290912", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --flag"), psRow("    7     1      10", "/tmp/測試 x/sl", "/tmp/測試 x/sl 5"), ""].join("\n");
+	assert.deepEqual(parseMem(text), [
+		{ pid: 952, ppid: 951, rssKb: 3355443, comm: "/usr/local/bin/node", args: "next-server (v15.1.0)" },
+		{ pid: 708, ppid: 1, rssKb: 290912, comm: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", args: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --flag" },
+		{ pid: 7, ppid: 1, rssKb: 10, comm: "/tmp/測試 x/sl", args: "/tmp/測試 x/sl 5" },
+	]);
+	assert.deepEqual(parseMem("  952   951 3355443 next-server (v15.1.0)\n"), [{ pid: 952, ppid: 951, rssKb: 3355443, comm: "", args: "next-server (v15.1.0)" }], "no comm column: the command line alone");
 });
 
-test("a process is named by its program, never its arguments: a title, a script under an interpreter, a bundle", () => {
-	assert.equal(procName("next-server (v15.1.0)"), "next-server");
-	assert.equal(procName("node /a/node_modules/.bin/vitest run --reporter dot"), "node vitest");
-	assert.equal(procName("/usr/local/bin/node /opt/tools/thing.js --token=SECRET123"), "node thing.js");
-	assert.equal(procName("/usr/local/bin/node --max-old-space-size=8000"), "node");
-	assert.equal(procName("/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper vmgr -build-id 1"), "OrbStack Helper");
-	assert.equal(procName("-zsh"), "zsh");
+test("a process is named by its executable (comm), never its arguments: a title, a script under an interpreter, a bundle", () => {
+	assert.equal(procName("/usr/local/bin/node", "next-server (v15.1.0)"), "next-server");
+	assert.equal(procName("/usr/local/bin/node", "node /a/node_modules/.bin/vitest run --reporter dot"), "node vitest");
+	assert.equal(procName("/usr/local/bin/node", "/usr/local/bin/node /opt/tools/thing.js --token=SECRET123"), "node thing.js");
+	assert.equal(procName("/usr/local/bin/node", "/usr/local/bin/node --max-old-space-size=8000"), "node");
+	assert.equal(procName("/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper", "/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper vmgr -build-id 1"), "OrbStack Helper");
+	assert.equal(procName("-zsh", "-zsh"), "zsh");
 	// Command lines carry secrets (connection strings, tokens): an interpreter's first argument is named only when it is a script file, never a bare word.
-	assert.equal(procName("python3 Server=db;Password=hunter2"), "python3");
-	assert.equal(procName("node sk-live-abc123"), "node");
-	assert.equal(procName("python3 manage.py runserver"), "python3 manage.py");
-	assert.equal(procName("node postgres://u:pw@db/app"), "node", "a URL with a password is no path");
-	// redwatch-F001: a bundle path among the arguments is no executable path; the bundle comes only from the program itself.
-	assert.equal(procName("/usr/bin/xcrun notarytool --password=hunter2 Foo.app/Contents/MacOS/Foo"), "xcrun");
-	assert.doesNotMatch(procName("/usr/bin/xcrun notarytool --password=hunter2 Foo.app/Contents/MacOS/Foo"), /hunter2|--password/);
-	assert.equal(procName("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --type=renderer"), "Google Chrome", "a bundle path with a space still names its bundle");
-	assert.equal(procName("/usr/bin/open -a Foo.app/Contents/MacOS/Foo"), "open");
+	const py = "/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python";
+	assert.equal(procName(py, "python3 Server=db;Password=hunter2"), "python3");
+	assert.equal(procName("/usr/local/bin/node", "node sk-live-abc123"), "node");
+	assert.equal(procName(py, "python3 manage.py runserver"), "python3 manage.py");
+	assert.equal(procName("/usr/local/bin/node", "node postgres://u:pw@db/app"), "node", "a URL with a password is no path");
+	// redwatch-F001 and its P3: a bundle among the arguments names nothing; the bundle comes only from the executable's own path.
+	for (const args of ["/usr/bin/xcrun notarytool --password=hunter2 Foo.app/Contents/MacOS/Foo", "/usr/bin/xcrun notarytool Foo.app/Contents/MacOS/Foo"]) {
+		assert.equal(procName("/usr/bin/xcrun", args), "xcrun", args);
+	}
+	assert.equal(procName("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --type=renderer"), "Google Chrome", "a bundle path with a space still names its bundle");
+	assert.equal(procName("/usr/bin/open", "/usr/bin/open -a Foo.app/Contents/MacOS/Foo"), "open");
+	assert.equal(procName("", "/usr/bin/xcrun notarytool Foo.app/Contents/MacOS/Foo"), "xcrun", "no comm: the command line's first word only");
 });
 
 test("the top consumers by resident size, each with its owner: a worktree by its cwd or an ancestor's command line, a session by its folder, a container VM noted", () => {

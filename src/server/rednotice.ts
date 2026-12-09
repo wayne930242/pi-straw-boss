@@ -14,8 +14,9 @@ import { line } from "../safetext.ts";
 // none while no head tower is up, and a notice nobody took is tried again after `RETRY_MS`. Nothing here returns a command line: a process is named by its program (and an interpreter's script) only.
 
 export const RED_NOTICE_MS = 30 * 60_000, RETRY_MS = 10 * 60_000, TOP = 8, RED_NOTICE_FILE = "_red-notice.json";
-/** One row of `ps -A -o pid=,ppid=,rss=,args=`: resident size in KB, and the command line, read only to name the program and find its owner. */
-export interface MemProc { pid: number; ppid: number; rssKb: number; args: string }
+/** One row of the process table: resident size in KB, the executable's path (macOS `comm`: the full path, spaces kept, never an argument), and the command line, read only for an interpreter's script,
+ * a process title, and the owner. */
+export interface MemProc { pid: number; ppid: number; rssKb: number; comm: string; args: string }
 export interface TopProc { pid: number; rssKb: number; name: string; owner?: string; vm: boolean }
 export interface KnownSession { name: string; cwd: string }
 export interface RedNoticeDeps {
@@ -36,19 +37,34 @@ export interface RedNoticeDeps {
 }
 export type RedLook = Partial<Pick<DeviceCap, "pressure" | "levelSince" | "load1" | "cores" | "busyPct" | "memPct" | "swapGrowPct" | "psiFull60">>;
 
-const ROW = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*?)\s*$/;
-export const parseMem = (text: string): MemProc[] => text.split("\n").flatMap((l) => ((m) => (m ? [{ pid: Number(m[1]), ppid: Number(m[2]), rssKb: Number(m[3]), args: m[4]! }] : []))(ROW.exec(l)));
-const psMem = () => new Promise<MemProc[]>((resolve, reject) => void execFileExe("ps", ["-A", "-o", "pid=,ppid=,rss=,args="], { encoding: "utf8", maxBuffer: 1 << 25, deadline: 5000, env: { ...process.env, LC_ALL: "C" } }, (error, out) => (error && !out ? reject(error) : resolve(parseMem(String(out))))));
+// A `comm` column that is not the last is cut to its header's width (16 by default), so its header is a long run of `C`: that one header line marks the column, padded in bytes, so the output is read as
+// latin1 (one char per byte) and each field decoded from UTF-8 after the cut. A path longer than `COMM_WIDTH` is cut, never mixed with the arguments after it.
+const COMM_WIDTH = 1024, ROW = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*?)\s*$/, NUMS = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+$/;
+const utf8 = (latin1: string) => Buffer.from(latin1, "latin1").toString("utf8");
+/** The rows of the table under its `C` header; without that header (a `ps` that printed none), the command line alone. A row that does not parse is dropped. */
+export function parseMem(text: string): MemProc[] {
+	const lines = text.split("\n"), head = lines.findIndex((l) => /^\s*C+\s*$/.test(l));
+	if (head < 0) return lines.flatMap((l) => ((m) => (m ? [{ pid: Number(m[1]), ppid: Number(m[2]), rssKb: Number(m[3]), comm: "", args: utf8(m[4]!) }] : []))(ROW.exec(l)));
+	const from = lines[head]!.indexOf("C"), to = lines[head]!.lastIndexOf("C") + 1;
+	return lines.flatMap((l, i) => {
+		const m = i === head ? null : NUMS.exec(l.slice(0, from));
+		return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), rssKb: Number(m[3]), comm: utf8(l.slice(from, to)).trimEnd(), args: utf8(l.slice(to)).trim() }] : [];
+	});
+}
+const psMem = () => new Promise<MemProc[]>((resolve, reject) => void execFileExe("ps", ["-A", "-o", `pid=,ppid=,rss=,comm=${"C".repeat(COMM_WIDTH)},args=`], { encoding: "latin1", maxBuffer: 1 << 26, deadline: 5000, env: { ...process.env, LC_ALL: "C" } }, (error, out) => (error && !out ? reject(error) : resolve(parseMem(String(out))))));
 const lsofCwds = async (pids: readonly number[]) => new Map([...(await readCwds(pids))].map(([pid, c]) => [pid, c.path] as const));
 
 const INTERPRETER = /^(?:node|bun|deno|tsx|python[\d.]*|ruby|perl)$/, SCRIPT = /^[\w.@+-]+\.(?:[cm]?[jt]s|py|rb|pl)$/, PATH = /^[\w.@+~-]*\/[\w./@+~-]*[\w.+~-]$/;
-/** The program of a command line: a macOS bundle's name, a process title's first word, an interpreter with its script's file name; never an argument (command lines carry passwords and tokens), so a first argument that is neither a script file nor a plain path (no `:`, `=`, quote or space) is left out. */
-export function procName(args: string): string {
-	// A bundle only from the program's own path: from the start to its first `/Contents/MacOS/`, with no `=`, `:`, quote or ` -` on the way (redwatch-F001: a bundle among the arguments named them).
-	const path = /^(\/[^=:"']*?)\.(?:app|xpc)\/Contents\/MacOS\//.exec(args)?.[1];
-	if (path && !/\s-/.test(path)) return line(basename(path)).slice(0, 60);
-	const [first = "", next] = args.trim().split(/\s+/), program = basename(first).replace(/^-/, "");
-	return line(INTERPRETER.test(program) && next && (SCRIPT.test(next) || PATH.test(next)) ? `${program} ${basename(next)}` : program).slice(0, 60);
+const WORD = /^[\w.@+-]+$/, BUNDLE = /([^/]+)\.(?:app|xpc)\/Contents\/MacOS\/[^/]+$/;
+/** The program of a process: a macOS bundle's name from its executable's path (`comm`, which holds no argument), an interpreter with its script's file name, a process title's first word, else the
+ * executable's file name. Never an argument (command lines carry passwords and tokens): of the command line only its first word and an interpreter's script (a file name or plain path, no `:`, `=`, quote
+ * or space) are read, and a bundle among its arguments names nothing (redwatch-F001). */
+export function procName(comm: string, args: string): string {
+	const bundle = BUNDLE.exec(comm)?.[1], [first = "", next] = args.trim().split(/\s+/), argv0 = basename(first).replace(/^-/, "");
+	const program = bundle ?? (basename(comm).replace(/^-/, "") || argv0), script = next && (SCRIPT.test(next) || PATH.test(next)) ? basename(next) : undefined;
+	// An interpreter as the command line names it (`python3`, not the framework's `Python` bundle); a title a program set for itself (`next-server` under node) when its first word is a plain word.
+	const name = INTERPRETER.test(argv0) ? (script ? `${argv0} ${script}` : argv0) : INTERPRETER.test(program) && script ? `${program} ${script}` : (bundle ?? (argv0 !== program && WORD.test(argv0) ? argv0 : program));
+	return line(name).slice(0, 60);
 }
 const VM = /Virtualization\.VirtualMachine|OrbStack|com\.docker|Docker Desktop|qemu-system|vfkit|krunkit|limactl|colima|hyperkit/i;
 const WORKTREE = /\.herdr\/worktrees\/([^/\s'"]+)\/([^/\s'"]+)/;
@@ -69,7 +85,7 @@ export function topMemory(table: readonly MemProc[], cwds: ReadonlyMap<number, s
 	return [...table].sort((a, b) => b.rssKb - a.rssKb).slice(0, n).map((p) => {
 		let owner: string | undefined, at: MemProc | undefined = p;
 		for (let hops = 0; at && owner === undefined && hops <= 8; hops++, at = at.ppid > 1 && at.ppid !== at.pid ? byPid.get(at.ppid) : undefined) owner = ownerIn(cwds.get(at.pid)) ?? ownerIn(at.args);
-		return { pid: p.pid, rssKb: p.rssKb, name: procName(p.args), ...(owner ? { owner } : {}), vm: VM.test(p.args) };
+		return { pid: p.pid, rssKb: p.rssKb, name: procName(p.comm, p.args), ...(owner ? { owner } : {}), vm: VM.test(p.args) };
 	});
 }
 
