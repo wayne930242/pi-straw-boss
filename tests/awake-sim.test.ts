@@ -15,6 +15,7 @@ import { createRedNotice } from "../src/server/rednotice.ts";
 // awake time the machine really had. It interleaves awake time, sleeps of seconds to hours, a weekend's hourly dark wakes, stalls both clocks see, wall-clock steps, server restarts (a new process,
 // whose monotonic clock starts again), queued launches, damaged `_slept.json` files and spells when it cannot be written (a full disk), samples and capacity looks with the red notice beside them, and checks after each step:
 //   S1  a waking sample never changes the level;          S2  a sample after a sleep the process can see is waking;
+//   S3  waking begins only after a real sleep, never after a stall or a restart alone (review RV3-F001; the CPU ticks of `os.cpus()` run only while awake);
 //   L1  a look whose sample is under 5 truly awake minutes old carries its level (the first row after a sleep keeps the level);
 //   Q1  no maximum-wait grant before 60 truly awake minutes; Q2  0 ≤ awakeMs ≤ waitedMs;  Q3  maximum-wait grants at least 15 truly awake minutes apart;
 //   R1  the red notice only after 30 truly awake minutes of red;
@@ -44,7 +45,7 @@ async function serverRun(c: Config, seed: number): Promise<string[]> {
 	const rnd = mulberry32(seed), pick = <T>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)]!, between = (a: number, b: number) => Math.floor(a + rnd() * (b - a));
 	const root = mkdtempSync(join(tmpdir(), "psb-awake-sim-")), cap = capDir(join(root, "board")), loadDir = join(cap, "load"), trace: string[] = [], bad: string[] = [];
 	const start = Date.UTC(2026, 11, 9, 9, 0);
-	let wall = start, mono = 0, truth = 0, steppedBack = false, load = 5, logs: { event: string; facts: Record<string, unknown> }[] = [], told: string[] = [];
+	let wall = start, mono = 0, truth = 0, ticks = 7e6, steppedBack = false, sleptSince = 0, steppedSince = false, wasWaking = false, load = 5, logs: { event: string; facts: Record<string, unknown> }[] = [], told: string[] = [];
 	const fail = (i: number, prop: string, detail: string) => bad.push(`${c.model} seed=${seed} step=${i} ${prop}: ${detail}\n    ${trace.slice(-12).join("\n    ")}`);
 	const log = (event: string, facts: Record<string, unknown>) => void logs.push({ event, facts });
 	const mains = [{ session: "s-web", name: "web", workspace: "w1", role: "main" as const, state: "idle" as const, workers: [] }];
@@ -56,17 +57,18 @@ async function serverRun(c: Config, seed: number): Promise<string[]> {
 		mono = between(1_000, 1e7); // a new process: its monotonic clock starts anywhere
 		sampler = createLoadSampler({
 			dir: loadDir, now: () => wall, mono: () => mono, log, platform: "darwin",
-			os: { loadavg: () => [load, 1, 1], cores: () => 14, cpus: () => [{ times: { user: 1, nice: 0, sys: 0, idle: 1, irq: 0 } }], totalmem: () => 48 * GB, availableMemory: () => 24 * GB },
+			os: { loadavg: () => [load, 1, 1], cores: () => 14, cpus: () => [{ times: { user: ticks, nice: 0, sys: 0, idle: 0, irq: 0 } }], totalmem: () => 48 * GB, availableMemory: () => 24 * GB },
 			listSwap: async () => [], swap: async () => "total = 0.00M  used = 0.00M  free = 0.00M", self: { cpu: () => ({ user: 0, system: 0 }), rss: () => 1, lag: () => ({ p99: 5, max: 40 }) },
 		});
 		watch = createCapWatch({ dir: cap, now: () => wall, mono: () => mono, log, budget: () => undefined, load: (slept) => loadOf(sampler.latest(), wall, () => ({ load1: 2, cores: 14 }), "darwin", mono, slept), unattended: () => false, mains: async () => mains, allies: () => [], tell: async () => true, grant: async (_s, text) => (told.push(text), true) }, sampler.latest()?.sample.level ?? null);
 		notice = createRedNotice({ dir: cap, now: () => wall, log, head: () => true, tellHead: async (text) => (told.push(`NOTICE ${text}`), true), sessions: () => [], procs: async () => [], cwds: async () => new Map(), exes: async () => new Map(), platform: "darwin", home: "/Users/u" });
 		prevLevel = sampler.latest()?.sample.level;
+		wasWaking = false;
 		sinceSample = { asleep: 0, any: false };
 		lastSampleTruth = undefined;
 	};
-	const awake = (ms: number) => void ((wall += ms), (mono += ms), (truth += ms));
-	const sleep = (ms: number) => void ((wall += ms), (mono += c.model === "mac" ? ms : 0), (sinceSample.asleep += ms));
+	const awake = (ms: number) => void ((wall += ms), (mono += ms), (truth += ms), (ticks += ms));
+	const sleep = (ms: number) => void ((wall += ms), (mono += c.model === "mac" ? ms : 0), (sinceSample.asleep += ms), (sleptSince += ms));
 	/** Sleeps a model can see: on the Mac, or across a restart, only those past a look's interval + 60 s. */
 	const sleepMs = () => (wall - start > 12 * DAY ? 0 : pick(c.short ? [between(5_000, 2 * MIN), between(2 * MIN, HOUR), between(HOUR, 6 * HOUR), between(6 * HOUR, 12 * HOUR)] : [between(2 * MIN + 1_000, HOUR), between(HOUR, 6 * HOUR), between(6 * HOUR, 12 * HOUR)]));
 	const look = async (i: number) => {
@@ -110,7 +112,8 @@ async function serverRun(c: Config, seed: number): Promise<string[]> {
 		if (!s) return;
 		if (s.waking && prevLevel !== undefined && s.level !== prevLevel) fail(i, "S1 a waking sample changed the level", `${prevLevel} -> ${s.level}`);
 		if (sinceSample.any && sinceSample.asleep >= (c.model === "mac" ? 2 * MIN + 1 : MIN) && !s.waking && !steppedBack) fail(i, "S2 a sample after a sleep is not waking", `asleep ${sinceSample.asleep} ms`);
-		(prevLevel = s.level), (sinceSample = { asleep: 0, any: true }), (lastSampleTruth = truth);
+		if (s.waking && !wasWaking && sleptSince === 0 && !steppedSince) fail(i, "S3 waking began with no sleep", `${s.asleepMs ?? "?"} ms counted asleep`);
+		(prevLevel = s.level), (sinceSample = { asleep: 0, any: true }), (lastSampleTruth = truth), (wasWaking = Boolean(s.waking)), (sleptSince = 0), (steppedSince = false);
 	};
 	const restart = async (i: number) => (boot(), await sample(i), await look(i));
 	try {
@@ -124,7 +127,7 @@ async function serverRun(c: Config, seed: number): Promise<string[]> {
 				trace.push(`${i} lid closed, ${n} dark wakes`);
 				for (let k = 0; k < n; k++) (sleep(HOUR - 20_000), awake(20_000), await look(i));
 			} else if (r < 0.40) ((ms) => (awake(ms), trace.push(`${i} stall ${ms}`)))(between(30_000, 15 * MIN));
-			else if (r < 0.42 && c.clockSteps) ((ms) => ((wall += ms), ms < 0 && (steppedBack = true), trace.push(`${i} clock step ${ms}`)))(pick([-1, 1]) * between(MIN, 2 * HOUR));
+			else if (r < 0.42 && c.clockSteps) ((ms) => ((wall += ms), (steppedSince = true), ms < 0 && (steppedBack = true), trace.push(`${i} clock step ${ms}`)))(pick([-1, 1]) * between(MIN, 2 * HOUR));
 			else if (r < 0.44 && c.restarts) (trace.push(`${i} restart`), await restart(i));
 			else if (r < 0.49) {
 				if (tickets.size < (c.red ? 12 : 6)) ((t) => (tickets.set(t.id, truth), trace.push(`${i} queue ${t.id}`)))(queue.add({ session: "s-web", name: `w${i}`, tier: pick(["low", "normal", "high"] as const), points: 1 }).ticket);

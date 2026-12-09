@@ -6,7 +6,7 @@ import { writeJson } from "../capacity.ts";
 // but on macOS Node's (`performance.now()`, CLOCK_MONOTONIC_RAW) runs on while the Mac sleeps (measured 28.8 h ahead of CLOCK_UPTIME_RAW; review RV-W2-F001). So each looker uses the spec's "Per
 // process" rule: a step more than 60 s past its expected interval means the process slept or stood still, and counts no awake time, unless the monotonic clock visibly stopped in it (Linux), where
 // its own gap is the awake part. An on-time step counts the smaller of the two gaps. The cost on the Mac: the last interval before a sleep, and any stall over the interval + 60 s, count as asleep;
-// that only makes a grant or a notice later, never earlier. Across processes the sb server keeps the spans it saw asleep in `<state dir>/capacity/_slept.json` (written only when it finds one), and
+// in waits, holds and the red notice that only makes a grant or a notice later, never earlier (the sampler's waking minutes start only on a real sleep: loadsampler.ts). Across processes the sb server keeps the spans it saw asleep in `<state dir>/capacity/_slept.json` (written only when it finds one), and
 // a wait that began before a span counts the wall time less the sleep in it. No spawn, one small file read.
 
 export interface Stamp { wall: number; mono: number }

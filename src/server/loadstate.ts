@@ -24,8 +24,11 @@ export function restorePressure(dir: string, now: number, log: (event: string, f
 	} catch (e) { log("load-state-reset", { reason: (e as NodeJS.ErrnoException).code ?? "invalid checkpoint" }); }
 	return undefined;
 }
-/** The time of the last sample the checkpoint names, however old: a restart tells the gap since it (RV-W2-F004). */
-export function checkpointAt(dir: string): number | undefined {
-	try { const at = (JSON.parse(readFileSync(join(dir, FILE), "utf8")) as { at?: unknown } | null)?.at; return integer(at) ? at : undefined; } catch { return undefined; }
+/** The time of the last sample the checkpoint names, however old, and the CPU ticks per core then: a restart tells the gap since it (RV-W2-F004), and whether the computer slept in it (RV3-F001). */
+export function checkpointAt(dir: string): { at: number; ticks?: number } | undefined {
+	try {
+		const v = JSON.parse(readFileSync(join(dir, FILE), "utf8")) as { at?: unknown; ticks?: unknown } | null;
+		return integer(v?.at) ? { at: v.at, ...(typeof v.ticks === "number" && Number.isFinite(v.ticks) && v.ticks >= 0 ? { ticks: v.ticks } : {}) } : undefined;
+	} catch { return undefined; }
 }
-export const savePressure = (dir: string, at: number, state: PressureState) => writeJson(dir, FILE, { v: 1, at, state });
+export const savePressure = (dir: string, at: number, state: PressureState, ticks?: number) => writeJson(dir, FILE, { v: 1, at, state, ...(ticks !== undefined ? { ticks } : {}) });

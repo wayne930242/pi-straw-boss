@@ -180,11 +180,11 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 		else untold.add(mark);
 		return told;
 	};
-	return {
+	const watch = {
 		/** The spans this watch saw asleep, in memory: the red notice counts them even when their file did not write (RV-W2-F003). */
 		slept: (): readonly Slept[] => slept,
-		/** One look: the device row written and returned, and the events of the flags entered since the last look. */
-		async tick(): Promise<DeviceCap | undefined> {
+		/** One look, without its timing (`tick`): the device row written and returned, and the events of the flags entered since the last look. */
+		async look(): Promise<DeviceCap | undefined> {
 			const now = d.now(), monoAt = d.mono?.(), mains = await d.mains().catch(() => undefined); // both clocks read together, before the awaits
 			if (!mains) return undefined;
 			const facts = await heavyMainFacts(d, knownMoves(mains, sent), sent, now);
@@ -330,7 +330,16 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			try { writeSent(d.dir, sent); } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 			return dev;
 		},
+		/** One look, and `capacity-look-slow` when it ran over its interval (review RV3-F002): the next step is then late and counts asleep, so the field shows whether that happens. */
+		async tick(): Promise<DeviceCap | undefined> {
+			const t0 = d.now(), m0 = d.mono?.();
+			try { return await watch.look(); } finally {
+				const ms = Math.min(d.now() - t0, m0 !== undefined ? d.mono!() - m0 : Infinity);
+				if (ms > lookEvery) d.log("capacity-look-slow", { ms: Math.round(ms), everyMs: lookEvery });
+			}
+		},
 	};
+	return watch;
 }
 
 /** `held-room` (the controller's side): a box this device holds, whose echo says the hold is honoured, with a point of room and load under 0.7 per core for 10 minutes, is told to the holding main alone. */

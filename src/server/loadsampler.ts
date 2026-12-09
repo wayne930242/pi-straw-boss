@@ -14,8 +14,10 @@ import { asleepStep, awakeStep, LATE_MS, type Stamp } from "./awake.ts";
 // or `/proc/meminfo` on Linux, which gives the swap too; macOS swap through one `sysctl` every 10 minutes, the only spawn. Every reading is fail-soft: one that throws, is not a number, or does not exist
 // on the platform is unknown, which counts as green, and is logged once per server run. A sample still running when the next is due is skipped, and nothing is thrown out of the sampler.
 // Wake safety (docs/specs/2026-12-09-load-allocation.md §4): a step between two samples asleep a minute or more (server/awake.ts: one over its interval + 60 s, unless the monotonic clock visibly
-// stopped in it, which only Linux's does; on macOS Node's runs on through a sleep) is a sleep or a stand-still, logged once (`device-slept`); so is the gap since the checkpoint's last sample after a
-// restart, over the interval + 60 s. The samples within 5 awake minutes after it are `waking` and enter or leave no level, for the load of everything waking at once is no load of the work.
+// stopped in it, which only Linux's does; on macOS Node's runs on through a sleep) counts no awake time. It is a sleep, logged once (`device-slept`), only when the computer slept in it: the monotonic
+// clock visibly stopped, or the CPU ticks of `os.cpus()` per core, which stop while the computer sleeps and run through a stall, moved over 60 s less than the wall clock (review RV3-F001; no spawn).
+// Otherwise the server stood still, which `server-health` tells. Across a restart the checkpoint's last sample and its ticks tell the same, and unknown ticks tell no sleep. The samples within 5 awake
+// minutes after a sleep are `waking` and enter or leave no level, for the load of everything waking at once is no load of the work.
 
 export const SAMPLE_MS = 60_000, SWAP_EVERY_MS = 10 * 60_000, PRESSURE_LOG_MS = 10 * 60_000, KEEP_DAYS = 14, HEALTH_LAG_MS = 1000;
 /** A step asleep this long is a sleep; the samples this many awake ms after it are waking. */
@@ -53,7 +55,7 @@ export interface LoadSampler {
 	latest(): Latest | undefined;
 	stop(): void;
 }
-type Metric = "swapfiles" | "psi" | "cpu" | "mem" | "meminfo" | "swap" | "serverCpu" | "serverRss" | "lag";
+type Metric = "ticks" | "swapfiles" | "psi" | "cpu" | "mem" | "meminfo" | "swap" | "serverCpu" | "serverRss" | "lag";
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const round = (n: number, places = 1) => Math.round(n * 10 ** places) / 10 ** places;
@@ -71,7 +73,7 @@ export function createLoadSampler(d: SamplerDeps): LoadSampler {
 	let busy = false, lastCpu: { idle: number; total: number } | undefined, lastSelf: { at: number; used: number } | undefined;
 	let swapAt: number | undefined, swapMb: number | undefined, day: string | undefined, logged: { level: Pressure; at: number } | undefined;
 	/** The last sample's two clocks, and the awake ms since the last sleep while its samples are waking. */
-	let stamp: Stamp | undefined, wakeAwake: number | undefined, lastAt = checkpointAt(d.dir); // the last sample before this process, until its first
+	let stamp: Stamp | undefined, wakeAwake: number | undefined, lastSaved = checkpointAt(d.dir), lastTicks: number | undefined; // the last sample before this process, until its first; the ticks per core at the last sample
 	const mono = d.mono ?? (() => performance.now());
 	const unknown = (metric: Metric, why: unknown): undefined => {
 		if (!told.has(metric)) (told.add(metric), d.log("load-metric-unknown", { metric, platform, why: String(why instanceof Error ? why.message : why).replace(/\s+/g, " ").slice(0, 200) }));
@@ -106,9 +108,14 @@ export function createLoadSampler(d: SamplerDeps): LoadSampler {
 	async function take(): Promise<LoadSample> {
 		const now = d.now(), at = { wall: now, mono: mono() }, cores = read("cpu", () => os.cores(), (n) => isNum(n) && n > 0);
 		// Across a restart there is no monotonic clock to compare: a gap since the checkpoint's last sample over the interval + 60 s is all asleep or stood still (RV-W2-F004).
-		const restart = !stamp && lastAt !== undefined && now - lastAt > every + LATE_MS, asleep = stamp ? asleepStep(stamp, at, every) : restart ? now - lastAt! : 0, step = stamp ? awakeStep(stamp, at, every) : 0;
-		lastAt = undefined;
-		if (asleep >= SLEPT_MS) {
+		const saved = stamp ? undefined : lastSaved, restart = saved !== undefined && now - saved.at > every + LATE_MS, gap = stamp ? now - stamp.wall : restart ? now - saved.at : 0;
+		const asleep = stamp ? asleepStep(stamp, at, every) : restart ? gap : 0, step = stamp ? awakeStep(stamp, at, every) : 0;
+		const ticks = read("ticks", () => ((c) => (cpuTimes(c)?.total ?? NaN) / c.length)(os.cpus())), before = stamp ? lastTicks : saved?.ticks;
+		const cpuGap = ticks !== undefined && before !== undefined && ticks >= before ? ticks - before : undefined; // ticks that went back (a reboot) tell nothing
+		// A sleep, not a stand-still: the monotonic clock or the CPU ticks stopped over 60 s of the gap. Unknown ticks: in one process a late step is taken as a sleep (nearly all are); across a restart, not.
+		const slept = asleep >= SLEPT_MS && ((stamp !== undefined && at.mono - stamp.mono <= gap - LATE_MS) || (cpuGap !== undefined ? cpuGap < gap - LATE_MS : !restart));
+		(lastSaved = undefined), (lastTicks = ticks);
+		if (slept) {
 			d.log("device-slept", { from: new Date(now - asleep - step).toISOString(), to: new Date(now).toISOString(), wallMs: asleep + step, awakeMs: step, ...(restart && { restart }) });
 			wakeAwake = 0;
 			if (state) state = (({ redFrom: _r, clearFrom: _c, ...held }) => held)(state); // figures held before a sleep are not held across it
@@ -133,12 +140,12 @@ export function createLoadSampler(d: SamplerDeps): LoadSampler {
 		const facts = { ...signals, ...(load1 !== undefined ? { load1: round(load1, 2) } : {}), ...(cores !== undefined ? { cores } : {}), ...(busyPct !== undefined ? { busyPct } : {}), ...(memPct !== undefined ? { memPct } : {}), ...(swap !== undefined ? { swapMb: swap } : {}) };
 		const sample: LoadSample = {
 			t: new Date(now).toISOString(), ...facts, level: state.level, ...(serverCpuPct !== undefined ? { serverCpuPct } : {}), ...(rss !== undefined ? { serverRssMb: Math.round(rss / 1048576) } : {}),
-			...(isNum(lag?.p99) ? { lagP99Ms: lag.p99 } : {}), ...(isNum(lag?.max) ? { lagMaxMs: lag.max } : {}), ...(waking ? { waking: true as const } : {}), ...(asleep >= SLEPT_MS ? { asleepMs: asleep } : {}),
+			...(isNum(lag?.p99) ? { lagP99Ms: lag.p99 } : {}), ...(isNum(lag?.max) ? { lagMaxMs: lag.max } : {}), ...(waking ? { waking: true as const } : {}), ...(slept ? { asleepMs: asleep } : {}),
 		};
 		if (!logged || logged.level !== state.level || now - logged.at >= PRESSURE_LOG_MS) (d.log("capacity-pressure", { level: state.level, ...facts, ...(waking && { waking }) }), (logged = { level: state.level, at: now }));
 		if (!waking && (sample.lagMaxMs ?? 0) > HEALTH_LAG_MS) d.log("server-health", { lagMaxMs: sample.lagMaxMs!, ...(serverCpuPct !== undefined ? { cpuPct: serverCpuPct } : {}), ...(sample.serverRssMb !== undefined ? { rssMb: sample.serverRssMb } : {}) });
 		await write(now, sample);
-		try { savePressure(d.dir, now, state); } catch (e) { if (!told.has("checkpoint")) { told.add("checkpoint"); d.log("load-state-write-failed", { reason: (e as NodeJS.ErrnoException).code ?? "write failed" }); } }
+		try { savePressure(d.dir, now, state, ticks); } catch (e) { if (!told.has("checkpoint")) { told.add("checkpoint"); d.log("load-state-write-failed", { reason: (e as NodeJS.ErrnoException).code ?? "write failed" }); } }
 		last = { at: now, sample, mono: at.mono };
 		return sample;
 	}
