@@ -153,7 +153,15 @@ A row older than 6 hours, or one written by a server that is gone, still reads g
 
 ### Awake time for waits and holds
 
-Waits and holds are counted in awake time: the server adds `min(wall gap, monotonic gap)` per tick to each admission ticket and each slot holder. It applies to the admission's maximum wait (60 minutes, one start per 15 at red; [Q6](#open-questions-for-the-boss)), `capacity waits`, `heavy-taken waitedMs`, `heavy-released heldMs` (both gain `awakeMs`), the 1 h report, and the red notice's 30 minutes. Wall time stays in the logs beside it.
+Waits and holds are counted in awake time. It applies to the admission's maximum wait (60 minutes, one start per 15 at red, both in awake time; [Q6](#open-questions-for-the-boss)), `capacity waits`, `heavy-taken waitedMs`, `heavy-released heldMs` (both gain `awakeMs`), the 1 h report, and the red notice's 30 minutes. A grant's 10-minute life stays wall time. Wall time stays in the logs beside it.
+
+Amended 2026-12-10 (review RV-W2-F001): this first said each step adds `min(wall gap, monotonic gap)`, which assumed the monotonic clock stops while the computer sleeps. Linux's does; on macOS Node's (`performance.now()`, CLOCK_MONOTONIC_RAW) runs on (measured 28.8 h ahead of CLOCK_UPTIME_RAW on the boss's Mac), so that rule saw no sleep there. Each looker now applies the "Per process" rule above to its own steps, with its expected interval (the sampler's and the capacity look's minute, a waiter's 2.5 s, a holder's 30 s heartbeat, the procs tick's 30 s):
+
+    awake step = wall gap ≤ interval + 60 s ? min(wall gap, monotonic gap)
+               : monotonic gap ≤ wall gap − 60 s ? min(wall gap, monotonic gap)   (the monotonic clock visibly stopped: Linux)
+               : 0                                                               (slept or stood still)
+
+The rest of the gap is asleep: the sampler's `device-slept` and `waking`, and the capacity look's spans in `_slept.json` (kept 14 days, 500 at most, the two oldest merged past that), which waits that began before them subtract. Across a restart, where no monotonic clock compares, the gap since the last look (`_sent.json`) or the last sample (`pressure.json`) over the interval + 60 s is noted the same way. The cost on the Mac: the awake time of the last interval before a sleep, and any stall over the interval + 60 s, count as asleep. That errs only toward later grants and notices, never earlier, which is the intended direction.
 
 ## Slices
 

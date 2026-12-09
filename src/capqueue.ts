@@ -93,7 +93,7 @@ export function queueSummary(tickets: readonly Ticket[]): { tiers: Partial<Recor
 /** What the server tells a main: its grant, or why its ticket went (a start is no drop). */
 export interface QueueNotice { id: string; session: string; kind: "grant" | "drop"; text: string }
 /** One look's facts: the level (undefined when no fresh sample: green), the live sessions, and the mains' capacity files, whose open todos say which todos are done. `slept`: the spans the computer slept
- * (server/awake.ts), which a wait does not count (docs/specs/2026-12-09-load-allocation.md Q6): the maximum wait is 60 awake minutes. */
+ * (server/awake.ts), which a wait does not count (docs/specs/2026-12-09-load-allocation.md Q6): the maximum wait is 60 awake minutes, and its pace 15 awake minutes (decided 2026-12-10); a grant's life is wall time. */
 export interface QueueLook { now: number; slept?: readonly Slept[]; level: Pressure | undefined; live: ReadonlySet<string>; caps: readonly Pick<MainCap, "session" | "open" | "todos">[]; log(event: string, facts: Record<string, string | number | boolean>): void }
 const grantText = (t: Ticket, why?: "maxwait") => `sb: «${t.name || "unnamed"}» may start now${why ? " (it waited over 60 min at full load)" : ""}; call subagent with that name within 10 min.`;
 
@@ -132,7 +132,7 @@ export function createQueueWatch(dir: string) {
 			const waiting = ordered(kept, open).filter((x) => !x.ticket.granted && !x.rank.blocked && !isStarting(x.ticket, o.now)).map((x) => x.ticket), picks: { t: Ticket; why?: "maxwait" }[] = [];
 			if (level === "green") picks.push(...waiting.slice(0, QUEUE.green).map((t) => ({ t })));
 			else if (level === "amber") { if (waiting[0] && o.now - last >= QUEUE.amberEveryMs - EARLY_MS) picks.push({ t: waiting[0] }); }
-			else if (o.now - maxwait >= QUEUE.maxWaitEveryMs - EARLY_MS) ((t) => t && picks.push({ t, why: "maxwait" }))(waiting.find((t) => awake(t) >= QUEUE.maxWaitMs));
+			else if (awakeBetween(o.slept ?? [], maxwait, o.now) >= QUEUE.maxWaitEveryMs - EARLY_MS) ((t) => t && picks.push({ t, why: "maxwait" }))(waiting.find((t) => awake(t) >= QUEUE.maxWaitMs));
 			if (released) for (const t of waiting.filter(t => !picks.some(p => p.t.id === t.id)).slice(0, released)) picks.push({ t });
 			const grants = picks.filter(({ t }) => existsSync(file(t.id))); // a launch that started in the meantime took its ticket
 			// The pace first: a server that dies between the two never grants again before its time.

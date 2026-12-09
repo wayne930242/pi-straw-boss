@@ -17,7 +17,7 @@ function world(t: TestContext, measured = false) {
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const clock = fakeClock(Date.parse("2026-12-05T08:54:00Z")), mains: MainFacts[] = [], messages: [string, string][] = [], offline = new Set<string>();
 	let pressure: Pressure | undefined, routes = 0, load1 = 12;
-	const logs: string[] = [], newSampler = () => measured ? createLoadSampler({ dir: join(dir, "load"), now: clock.now, log: e => { logs.push(e); }, platform: "linux",
+	const logs: string[] = [], newSampler = () => measured ? createLoadSampler({ dir: join(dir, "load"), now: clock.now, mono: clock.now, log: e => { logs.push(e); }, platform: "linux",
 		os: { loadavg: () => [load1], cores: () => 14 }, readText: async f => f.endsWith("meminfo") ? "MemTotal: 1000 kB\nMemAvailable: 500 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB" : "", self: { lag: () => undefined } }) : undefined;
 	let sampler = newSampler();
 	t.after(() => sampler?.stop());
@@ -71,6 +71,8 @@ test("restarting while red keeps the gate closed before and after sampling; a re
 	assert.equal(q.find("one", "build")?.granted, undefined, "not even a transient green grant");
 	assert.equal(w.messages.length, 0);
 	q.remove(ticket.id);
+	// 7 minutes since the last sample: the server slept or stood still (RV-W2-F004), so the samples of the next 5 awake minutes are waking and change nothing.
+	for (let i = 0; i < 4; i++) assert.equal((await w.sample(1))?.pressure, "red");
 	for (let i = 0; i < 5; i++) assert.equal((await w.sample(1))?.pressure, "red");
 	w.restart(); // five cool samples already: keep clearFrom, not just the level
 	for (let i = 0; i < 5; i++) assert.equal((await w.sample(1))?.pressure, "red");
@@ -94,7 +96,8 @@ for (const reset of ["expired", "corrupt", "missing"] as const) test(`sampler ch
 	else if (reset === "missing") rmSync(join(w.dir, "load", "pressure.json"));
 	else writeFileSync(join(w.dir, "load", "pressure.json"), JSON.stringify({ v: 1, at: w.clock.now(), state: { level: "red", hot: 2, since: "wrong" } }));
 	w.logs.length = 0; w.restart();
-	assert.equal((await w.sample(40))?.pressure, "green");
+	// An expired checkpoint is 11 minutes old at the first sample: slept or stood still (RV-W2-F004), so it and the next 4 are waking and enter no level.
+	for (let i = 0; i <= (reset === "expired" ? 5 : 0); i++) assert.equal((await w.sample(40))?.pressure, "green");
 	assert.equal((await w.sample(40))?.pressure, "amber");
 	assert.deepEqual(w.messages, []);
 	assert.equal(w.logs.filter(e => e === "load-state-reset").length, 1);

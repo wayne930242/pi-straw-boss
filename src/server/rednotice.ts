@@ -6,7 +6,7 @@ import { clock, type DeviceCap, writeJson } from "../capacity.ts";
 import { readCwds } from "../procs/cwd.ts";
 import { redText } from "../redwhy.ts";
 import { line } from "../safetext.ts";
-import { awakeBetween, readSlept } from "./awake.ts";
+import { awakeBetween, type Slept } from "./awake.ts";
 
 // The head tower's notice of a long red (boss 2026-12-09: 「紅燈超過30分鐘就通知 head tower，列出吃記憶體的程式」). On 12-09 the Mac stayed red 54 minutes on swap growth while an e2e Next server (3.2 GB) and an
 // OrbStack stack (5.8 GB) held the memory, and nobody was told which. Once a red has held `RED_NOTICE_MS` on this device, the capacity look hands its row here; one notice goes to the head tower with what holds
@@ -14,7 +14,8 @@ import { awakeBetween, readSlept } from "./awake.ts";
 // process's cwd or in its own or an ancestor's command line. A container VM shows as one process; the notice says so. Once per red episode: the mark in `_red-notice.json` stays until a known level that is not
 // red, so a restart or a lost `levelSince` repeats nothing. The look runs beside the capacity look, never awaited by it: one `ps` and one cwd read of the top processes per notice, each bounded by a deadline,
 // none while no head tower is up, and a notice nobody took is tried again after `RETRY_MS`. Nothing here returns a command line: a process is named by its program (and an interpreter's script) only.
-// The 30 minutes are awake time (docs/specs/2026-12-09-load-allocation.md Q6): the red's wall time less the spans the server saw the computer asleep (awake.ts), read once the wall time reaches them.
+// The 30 minutes are awake time (docs/specs/2026-12-09-load-allocation.md Q6): the red's wall time less the spans the capacity watch saw the computer asleep (awake.ts), its list in memory, so a
+// `_slept.json` that did not write (ENOSPC) or does not read counts no sleep as awake (RV-W2-F003).
 
 export const RED_NOTICE_MS = 30 * 60_000, RETRY_MS = 10 * 60_000, TOP = 8, RED_NOTICE_FILE = "_red-notice.json";
 /** One row of the process table: resident size in KB, `comm`, and the command line. `comm` is argv[0] or a title the process set (`exec -a`, `process.title`; Linux: a settable 15-char task name), so it
@@ -120,8 +121,8 @@ export function createRedNotice(d: RedNoticeDeps) {
 		} catch (error) { return { error: (error as Error).message || String(error) }; }
 	};
 	return {
-		/** One look at the device row the capacity look wrote. Never rejects. */
-		async look(dev: RedLook): Promise<void> {
+		/** One look at the device row the capacity look wrote, with the spans that look's watch saw asleep (`watch.slept()`). Never rejects. */
+		async look(dev: RedLook, slept: readonly Slept[]): Promise<void> {
 			if (busy) return;
 			busy = true;
 			try {
@@ -133,7 +134,7 @@ export function createRedNotice(d: RedNoticeDeps) {
 					return;
 				}
 				if (told !== undefined || dev.levelSince === undefined || now - dev.levelSince < RED_NOTICE_MS || (tried !== undefined && now - tried < RETRY_MS)) return;
-				const awake = awakeBetween(readSlept(d.dir), dev.levelSince, now), minutes = Math.floor(awake / 60_000);
+				const awake = awakeBetween(slept, dev.levelSince, now), minutes = Math.floor(awake / 60_000);
 				if (awake < RED_NOTICE_MS) return;
 				if (!d.head()) return void (!untold && ((untold = true), d.log("capacity-red-untold", { minutes, why: "no head tower" })));
 				tried = now;

@@ -6,7 +6,7 @@ import { afterEach, test } from "node:test";
 import { capDir, type MainFacts, readDevice, writeCap } from "../src/capacity.ts";
 import { createQueue, queueDir } from "../src/capqueue.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
-import { awakeBetween, noteSlept, readSlept } from "../src/server/awake.ts";
+import { asleepIn, awakeBetween, awakeStep, noteSlept, readSlept, SLEPT_MAX, type Slept } from "../src/server/awake.ts";
 import { runCapacity } from "../src/server/capcli.ts";
 import { createCapWatch, loadOf } from "../src/server/capwatch.ts";
 import { createLoadSampler, dayOf, type LoadSample, type SamplerDeps } from "../src/server/loadsampler.ts";
@@ -15,16 +15,21 @@ import { fakeClock } from "./fake-clock.ts";
 
 // Wake-aware sampler and awake time (docs/specs/2026-12-09-load-allocation.md §4, slice W2; boss Q6: the 60-minute maximum wait, the 1 h report and the red notice's 30 minutes count awake time only).
 // The 12-09 evening: the Mac slept 18:06 to 21:18 with dark wakes, each sample after a sleep read a load of 350 and up, and the admission waits read 3.4 h. Every clock here is the test's: the wall clock
-// moves while the monotonic one stands still, which is what a sleep looks like to the sb server.
+// moves while the computer sleeps; the monotonic one stops with it on Linux (`stops`) and runs on with it on macOS (`mac`: Node's clock is CLOCK_MONOTONIC_RAW there, measured 28.8 h ahead of
+// CLOCK_UPTIME_RAW; review RV-W2-F001). Every scenario runs under both, so a fix that only works where the monotonic clock stops fails here.
 
 const MIN = 60_000, GB = 1024 ** 3;
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "psb-awake-")); dirs.push(d); return d; };
 const cpu = { times: { user: 1, nice: 0, sys: 0, idle: 1, irq: 0 } };
+type Model = "stops" | "mac";
+const MODELS: readonly Model[] = ["stops", "mac"];
+/** What the monotonic clock does over `ms` of sleep in a model. */
+const monoAsleep = (model: Model, ms: number) => (model === "mac" ? ms : 0);
 
 /** A sampler on 14 cores whose load the test sets, over a wall clock and a monotonic one the test moves apart. */
-function sampled(o: Partial<SamplerDeps> = {}) {
+function sampled(o: Partial<SamplerDeps> = {}, model: Model = "stops") {
 	const w = { at: new Date(2026, 11, 9, 18, 0).getTime(), mono: 1_000_000, load: 7, lagMax: 40, logs: [] as { event: string; facts: Record<string, unknown> }[], dir: join(tmp(), "load") };
 	const sampler = createLoadSampler({
 		dir: w.dir, now: () => w.at, mono: () => w.mono, log: (event, facts) => void w.logs.push({ event, facts }), platform: "darwin",
@@ -33,13 +38,13 @@ function sampled(o: Partial<SamplerDeps> = {}) {
 		self: { cpu: () => ({ user: 0, system: 0 }), rss: () => 1, lag: () => ({ p99: 5, max: w.lagMax }) }, ...o,
 	});
 	/** One sample `ms` after the last, awake (both clocks move) unless `asleep` (the wall clock alone). */
-	const after = async (ms: number, asleep = false) => { w.at += ms; if (!asleep) w.mono += ms; return (await sampler.sample())!; };
+	const after = async (ms: number, asleep = false) => { w.at += ms; w.mono += asleep ? monoAsleep(model, ms) : ms; return (await sampler.sample())!; };
 	const lines = () => readFileSync(join(w.dir, `${dayOf(w.at)}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l) as LoadSample & { waking?: boolean; asleepMs?: number });
 	return { w, sampler, after, lines };
 }
 
-test("a sample after a 49-minute sleep with load1 365 is waking and leaves green green; 5 awake minutes later samples count again", async () => {
-	const { w, sampler, after, lines } = sampled();
+for (const model of MODELS) test(`${model}: a sample after a 49-minute sleep with load1 365 is waking and leaves green green; 5 awake minutes later samples count again`, async () => {
+	const { w, sampler, after, lines } = sampled({}, model);
 	assert.equal((await sampler.sample())!.level, "green");
 	await after(MIN);
 	w.load = 365;
@@ -60,8 +65,8 @@ test("a sample after a 49-minute sleep with load1 365 is waking and leaves green
 	assert.equal((await after(MIN)).level, "amber", "counted again");
 });
 
-test("a waking sample leaves red red: a red that was clearing before the sleep does not leave on the first sample after it", async () => {
-	const { w, sampler, after } = sampled();
+for (const model of MODELS) test(`${model}: a waking sample leaves red red: a red that was clearing before the sleep does not leave on the first sample after it`, async () => {
+	const { w, sampler, after } = sampled({}, model);
 	w.load = 30; // 2.1 per core: red after 3 minutes
 	await sampler.sample();
 	for (let i = 0; i < 3; i++) await after(MIN);
@@ -73,49 +78,158 @@ test("a waking sample leaves red red: a red that was clearing before the sleep d
 	for (let i = 0; i < 4; i++) assert.equal((await after(MIN)).level, "red");
 });
 
-test("a stall the monotonic clock saw too is no sleep: its sample counts", async () => {
-	const { w, sampler, after } = sampled();
-	await sampler.sample();
-	w.load = 30;
-	await after(3 * MIN);
-	assert.equal((await after(MIN)).level, "amber", "both clocks moved 3 minutes: awake, and counted");
-	assert.equal(w.logs.filter((l) => l.event === "device-slept").length, 0);
+// The spec's "Per process" rule (§4): a step past its expected interval by 60 s means the process slept or stood still, whatever the clocks say; on the Mac nothing else can tell. Such a step counts
+// no awake time unless the monotonic clock visibly stopped in it (it moved 60 s or more less than the wall clock: Linux), where its own gap is the awake part.
+test("awakeStep: an on-time step counts the smaller gap; a late one counts nothing, unless the monotonic clock visibly stopped in it", () => {
+	const at = (wall: number, mono: number) => ({ wall, mono }), o = at(0, 0), every = MIN;
+	assert.equal(awakeStep(o, at(MIN, MIN), every), MIN, "on time, both clocks");
+	assert.equal(awakeStep(o, at(2 * MIN, 2 * MIN), every), 2 * MIN, "interval + 60 s is still on time");
+	assert.equal(awakeStep(o, at(90_000, 30_000), every), 30_000, "on time, the monotonic clock stopped 60 s (Linux): its gap");
+	assert.equal(awakeStep(o, at(49 * MIN, 49 * MIN), every), 0, "late, both clocks moved (a Mac sleep, or a stall): asleep");
+	assert.equal(awakeStep(o, at(49 * MIN, 20_000), every), 20_000, "late, the monotonic clock stopped (Linux sleep): its gap");
+	assert.equal(awakeStep(o, at(2 * MIN + 1, 2 * MIN + 1), every), 0, "1 ms past interval + 60 s");
+	assert.equal(awakeStep(o, at(-5 * MIN, 20_000), every), 0, "the wall clock set back");
+	assert.equal(awakeStep(o, at(3 * 3600_000, 2_000), 2_500), 2_000, "a waiter's interval");
 });
 
-test("the first device row after the server's own sleep carries the level from before it, not green", async () => {
-	const { w, sampler, after } = sampled(), dir = join(w.dir, "..");
+for (const model of MODELS) test(`${model}: a stall over the interval + 60 s is the process standing still: the sample after it is waking; one within it counts`, async () => {
+	const { w, sampler, after } = sampled({}, model);
+	await sampler.sample();
+	w.load = 30;
+	await after(2 * MIN);
+	assert.equal((await after(MIN)).level, "amber", "both clocks moved 2 minutes, on time: awake, and counted");
+	assert.equal(w.logs.filter((l) => l.event === "device-slept").length, 0);
+	const stalled = await after(3 * MIN);
+	assert.equal(stalled.waking, true, "3 minutes on both clocks: slept or stood still");
+	assert.equal(stalled.level, "amber", "it neither enters nor leaves a level");
+	assert.equal(w.logs.filter((l) => l.event === "device-slept").length, 1);
+});
+
+for (const model of MODELS) test(`${model}: the sampler's checkpoint tells a sleep across a restart: its first sample is waking when the last was over the interval + 60 s before`, async () => {
+	const first = sampled({}, model);
+	first.w.load = 365;
+	await first.sampler.sample();
+	await first.after(MIN);
+	const t = first.w.at;
+	const quick = sampled({ dir: first.w.dir, now: () => t + 90_000 }, model);
+	assert.equal((await quick.sampler.sample())!.waking, undefined, "a restart 90 s later: on time");
+	const late = sampled({ dir: first.w.dir, now: () => t + 90_000 + 30 * MIN }, model);
+	late.w.load = 365;
+	const woke = (await late.sampler.sample())!;
+	assert.deepEqual([woke.waking, woke.asleepMs, woke.level], [true, 30 * MIN, "green"], "30 minutes down or asleep: waking, the load of the wake enters no level");
+	assert.deepEqual(late.w.logs.find((l) => l.event === "device-slept")?.facts, { from: new Date(t + 90_000).toISOString(), to: new Date(t + 90_000 + 30 * MIN).toISOString(), wallMs: 30 * MIN, awakeMs: 0, restart: true });
+});
+
+for (const model of MODELS) test(`${model}: the first device row after the server's own sleep carries the level from before it, not green`, async () => {
+	const { w, sampler, after } = sampled({}, model), dir = join(w.dir, "..");
 	w.load = 30;
 	await sampler.sample();
 	for (let i = 0; i < 3; i++) await after(MIN);
 	assert.equal(sampler.latest()!.sample.level, "red");
-	const watch = createCapWatch({ dir, now: () => w.at, mono: () => w.mono, log: () => {}, budget: () => undefined, load: () => loadOf(sampler.latest(), w.at, () => ({ load1: 2, cores: 14 }), "darwin", w.mono), unattended: () => false, mains: async () => [], allies: () => [], tell: async () => true });
+	const watch = createCapWatch({ dir, now: () => w.at, mono: () => w.mono, log: () => {}, budget: () => undefined, load: (slept) => loadOf(sampler.latest(), w.at, () => ({ load1: 2, cores: 14 }), "darwin", w.mono, slept), unattended: () => false, mains: async () => [], allies: () => [], tell: async () => true });
 	assert.equal((await watch.tick())!.pressure, "red");
 	w.at += 49 * MIN; // asleep: the look comes before the sampler's first sample after the wake
+	w.mono += monoAsleep(model, 49 * MIN);
 	assert.equal((await watch.tick())!.pressure, "red", "the level of before the sleep, so the slot table does not read green");
 	assert.deepEqual(readSlept(dir), [[w.at - 49 * MIN, w.at]], "the server noted the sleep");
-	w.at += 6 * MIN;
-	w.mono += 6 * MIN;
-	assert.equal((await watch.tick())!.pressure, undefined, "a sample 6 awake minutes old is no reading");
+	assert.deepEqual(watch.slept(), readSlept(dir), "and keeps it in memory");
+	const rows: (string | undefined)[] = [];
+	for (let i = 0; i < 6; i++) (w.at += MIN), (w.mono += MIN), rows.push((await watch.tick())!.pressure);
+	assert.deepEqual(rows, ["red", "red", "red", "red", "red", undefined], "a sample 6 awake minutes old is no reading");
 });
 
-test("a ticket queued before a 3-hour sleep is not granted by the maximum wait at wake, only after 60 awake minutes", async () => {
+for (const model of MODELS) test(`${model}: the capacity watch notes a sleep across a restart from its last look on disk`, async () => {
+	const dir = tmp(), clock = fakeClock(Date.parse("2026-12-09T10:00:00Z"));
+	const make = (mono: number) => createCapWatch({ dir, now: clock.now, mono: () => mono, log: () => {}, budget: () => undefined, load: () => ({ load1: 2, cores: 14 }), unattended: () => false, mains: async () => [], allies: () => [], tell: async () => true });
+	await make(model === "mac" ? 9e6 : 1e6).tick();
+	clock.advance(90_000);
+	await make(5_000).tick(); // a new process: its monotonic clock starts again
+	assert.deepEqual(readSlept(dir), [], "a restart 90 s after the last look: on time");
+	const last = clock.now();
+	clock.advance(3 * 3600_000);
+	const third = make(7_000);
+	await third.tick();
+	assert.deepEqual(readSlept(dir), [[last, last + 3 * 3600_000]], "3 hours since the last look: slept or stood still");
+	assert.deepEqual(third.slept(), readSlept(dir));
+});
+
+/** A capacity watch at red over the test's two clocks, with one main and the launch queue; `awake` looks once a minute on both clocks, `sleep` moves the wall clock (and the Mac's monotonic one). */
+function redWatch(model: Model) {
 	const root = tmp(), dir = capDir(join(root, "board")), clock = fakeClock(Date.parse("2026-12-09T10:00:00Z")), logs: string[] = [], told: string[] = [];
 	let mono = 5_000_000;
 	const mains: MainFacts[] = [{ session: "s-web", name: "web", workspace: "w1", role: "main", state: "idle", workers: [] }];
 	const watch = createCapWatch({ dir, now: clock.now, mono: () => mono, log: (event, facts) => void logs.push(`${event} ${Object.entries(facts).map(([k, v]) => `${k}=${v}`).join(" ")}`), budget: () => undefined, load: () => ({ load1: 31, cores: 14, pressure: "red" }), unattended: () => false, mains: async () => mains, allies: () => [], tell: async () => true, grant: async (_s, text) => (told.push(text), true) });
 	writeCap(dir, { v: 1, session: "s-web", updated: clock.now(), doing: [], ready: [], open: 0 });
-	createQueue(queueDir(dir), clock.now).add({ session: "s-web", name: "web-test", tier: "normal", points: 1 });
+	const queue = createQueue(queueDir(dir), clock.now);
 	const awake = async (minutes: number) => { for (let i = 0; i < minutes; i++) (clock.advance(MIN), (mono += MIN), await watch.tick()); };
+	const sleep = (ms: number) => void (clock.advance(ms), (mono += monoAsleep(model, ms)));
+	return { dir, clock, logs, told, watch, queue, awake, sleep, grants: () => logs.filter((l) => l.startsWith("admit-granted ")) };
+}
+
+for (const model of MODELS) test(`${model}: a ticket queued before a 3-hour sleep is not granted by the maximum wait at wake, only after 60 awake minutes`, async () => {
+	const { told, watch, queue, awake, sleep, grants } = redWatch(model);
+	queue.add({ session: "s-web", name: "web-test", tier: "normal", points: 1 });
 	await watch.tick();
 	await awake(6);
-	clock.advance(3 * 3600_000); // asleep
+	sleep(3 * 3600_000);
 	await watch.tick();
 	assert.deepEqual(told, [], "6 awake minutes: the maximum wait has not come");
 	await awake(53);
 	assert.deepEqual(told, [], "59 awake minutes");
 	await awake(1);
 	assert.deepEqual(told, ["sb: «web-test» may start now (it waited over 60 min at full load); call subagent with that name within 10 min."]);
-	assert.match(logs.find((l) => l.startsWith("admit-granted "))!, /\bwaitedMs=14400000 awakeMs=3600000 level=red why=maxwait\b/);
+	assert.match(grants()[0]!, /\bwaitedMs=14400000 awakeMs=3600000 level=red why=maxwait\b/);
+});
+
+// Decided 2026-12-10: the 15 minutes between maximum-wait grants count awake time too, so a second ticket is not granted right at the wake because wall time passed in the sleep; a grant's 10-minute life stays wall time.
+for (const model of MODELS) test(`${model}: the pace between maximum-wait grants counts awake time: a second ticket is not granted at the wake`, async () => {
+	const { told, watch, queue, awake, sleep, grants } = redWatch(model);
+	queue.add({ session: "s-web", name: "web-a", tier: "normal", points: 1 });
+	queue.add({ session: "s-web", name: "web-b", tier: "normal", points: 1 });
+	await watch.tick();
+	await awake(60);
+	assert.equal(told.length, 1, "the first ticket after 60 awake minutes");
+	await awake(1);
+	sleep(3 * 3600_000);
+	await watch.tick();
+	assert.equal(told.length, 1, "1 awake minute since the last maximum-wait grant: none at the wake");
+	await awake(13);
+	assert.equal(told.length, 1, "14 awake minutes");
+	await awake(1);
+	assert.equal(told.length, 2, "15 awake minutes");
+	assert.ok(grants().every((l) => / why=maxwait /.test(l)));
+});
+
+// RV-W2-F002: the lid closed Friday evening with a 20-second dark wake each hour. The spans are kept 14 days, so a ticket queued before them and a red seen before them still count them out after the weekend.
+for (const model of MODELS) test(`${model}: a weekend with the lid closed and hourly dark wakes grants nothing by the maximum wait and sends no red notice`, async () => {
+	const { dir, clock, told, watch, queue, awake, sleep } = redWatch(model), notices: string[] = [];
+	const notice = createRedNotice({ dir, now: clock.now, log: () => {}, head: () => true, tellHead: async (text) => (notices.push(text), true), sessions: () => [], procs: async () => [], cwds: async () => new Map(), exes: async () => new Map(), platform: "darwin", home: "/Users/u" });
+	queue.add({ session: "s-web", name: "web-test", tier: "normal", points: 1 });
+	await notice.look((await watch.tick())!, watch.slept());
+	await awake(10); // 10 awake minutes of red, then the lid closes
+	for (let h = 1; h <= 50; h++) {
+		sleep(3600_000 - 20_000);
+		clock.advance(20_000);
+		await notice.look((await watch.tick())!, watch.slept());
+	}
+	assert.deepEqual([told, notices], [[], []], "about 27 minutes awake in 50 hours: no grant, no notice");
+	assert.ok(asleepIn(watch.slept(), clock.now() - 50 * 3600_000, clock.now()) >= 49 * 3600_000, "every night of the weekend kept");
+});
+
+test("past 500 spans the two oldest merge, none is dropped: the sleep they cover stays asleep", () => {
+	const dir = tmp(), H = 3600_000, t0 = Date.parse("2026-12-01T00:00:00Z");
+	let spans: Slept[] = [];
+	for (let i = 0; i < SLEPT_MAX + 3; i++) spans = noteSlept(dir, spans, [t0 + i * 30 * MIN, t0 + i * 30 * MIN + 20 * MIN], t0 + i * 30 * MIN + 20 * MIN);
+	assert.equal(spans.length, SLEPT_MAX);
+	assert.deepEqual(spans[0], [t0, t0 + 110 * MIN], "the four oldest merged into one: the gaps between them count asleep, which only delays");
+	assert.deepEqual(readSlept(dir), spans);
+	assert.equal(awakeBetween(spans, t0, t0 + 150 * MIN), 20 * MIN, "the awake minutes after the merged span");
+	writeFileSync(join(dir, "_slept.json"), JSON.stringify({ v: 1, slept: Array.from({ length: 700 }, (_, i) => [t0 + i * H, t0 + i * H + 30 * MIN]) }));
+	const read = readSlept(dir);
+	assert.equal(read.length, SLEPT_MAX, "a longer file reads bounded");
+	assert.equal(read[0]![0], t0, "from its oldest span");
+	const now = t0 + 30 * 24 * H;
+	assert.deepEqual(noteSlept(dir, [[t0, t0 + H], [now - 13 * 24 * H, now - 13 * 24 * H + H]], [now - MIN, now], now), [[now - 13 * 24 * H, now - 13 * 24 * H + H], [now - MIN, now]], "kept 14 days");
 });
 
 test("capacity waits reports awake waits: the 12-09 shapes give minutes, not 3.4 h; capacity load shows the asleep minutes and leaves them out of the levels", async () => {
@@ -144,25 +258,36 @@ test("capacity waits reports awake waits: the 12-09 shapes give minutes, not 3.4
 	assert.match(out.join(""), /19:00 .*asleep 60m/);
 });
 
-test("the red notice's 30 minutes count awake time only", async () => {
+test("the red notice's 30 minutes count awake time only, from the watch's list in memory: a file that did not write counts nothing awake", async () => {
 	const dir = tmp(), clock = fakeClock(Date.parse("2026-12-09T10:00:00Z")), told: string[] = [], since = clock.now();
 	const notice = createRedNotice({ dir, now: clock.now, log: () => {}, head: () => true, tellHead: async (text) => (told.push(text), true), sessions: () => [], procs: async () => [], cwds: async () => new Map(), exes: async () => new Map(), platform: "darwin", home: "/Users/u" });
 	const red = { pressure: "red" as const, levelSince: since, load1: 30, cores: 14 };
-	noteSlept(dir, [], [since + 5 * MIN, since + 185 * MIN], since + 185 * MIN); // the server saw the computer asleep 3 hours
+	const slept: Slept[] = [[since + 5 * MIN, since + 185 * MIN]]; // the server saw the computer asleep 3 hours
+	writeFileSync(join(dir, "_slept.json"), "{not json"); // its write failed (RV-W2-F003): the disk says nothing
 	clock.advance(190 * MIN);
-	await notice.look(red);
+	await notice.look(red, slept);
 	assert.deepEqual(told, [], "190 minutes of wall time, 10 awake");
 	clock.advance(20 * MIN - 1);
-	await notice.look(red);
+	await notice.look(red, slept);
 	assert.deepEqual(told, []);
 	clock.advance(1);
-	await notice.look(red);
+	await notice.look(red, slept);
 	assert.equal(told.length, 1, "30 awake minutes");
 	assert.match(told[0]!, /^capacity red-30m · this computer has been red for 30 min awake \(since \d\d:\d\d; asleep 180 min of it\)\./);
-	assert.equal(awakeBetween(readSlept(dir), since, clock.now()), 30 * MIN);
 });
 
-test("heavy-taken and heavy-released carry the awake time beside the wall time", () => {
+test("a sleep whose file write fails is still in the watch's list, which the red notice reads", async () => {
+	const dir = tmp(), clock = fakeClock(Date.parse("2026-12-09T10:00:00Z")), logs: string[] = [];
+	mkdirSync(join(dir, "_slept.json")); // nothing can be written there
+	const watch = createCapWatch({ dir, now: clock.now, mono: () => 1e6, log: (event) => void logs.push(event), budget: () => undefined, load: () => ({ load1: 2, cores: 14 }), unattended: () => false, mains: async () => [], allies: () => [], tell: async () => true });
+	await watch.tick();
+	clock.advance(3 * 3600_000);
+	await watch.tick();
+	assert.ok(logs.includes("capacity-error"));
+	assert.deepEqual(watch.slept(), [[clock.now() - 3 * 3600_000, clock.now()]]);
+});
+
+for (const model of MODELS) test(`${model}: heavy-taken and heavy-released carry the awake time beside the wall time`, () => {
 	const base = tmp(), logs: string[] = [];
 	let wall = Date.parse("2026-12-09T10:00:00Z"), mono = 1_000_000;
 	const table = openTable({ dir: join(base, "locks", "heavy"), now: () => wall, mono: () => mono, slots: () => ({ total: 1, inForce: slotsInForce(1, "green"), level: "green", rowAt: wall }), log: (event, facts) => void logs.push(`${event} ${JSON.stringify(facts)}`) });
@@ -171,18 +296,19 @@ test("heavy-taken and heavy-released carry the awake time beside the wall time",
 	assert.equal(b.try().held, undefined);
 	a.release();
 	(wall += 2000), (mono += 2000);
-	wall += 3 * 3600_000; // asleep
+	(wall += 3 * 3600_000), (mono += monoAsleep(model, 3 * 3600_000)); // asleep
 	assert.equal(b.try().held, undefined, "the look after a sleep takes nothing for a minute (W1)");
 	(wall += 61_000), (mono += 61_000);
 	const held = b.try().held!;
 	assert.ok(held);
+	// On the Mac the late look's step counts nothing, its 2 s awake before the sleep included: the cost of a clock that runs through sleep, which only errs late.
 	const taken = JSON.parse(logs.filter((l) => l.startsWith("heavy-taken "))[1]!.slice("heavy-taken ".length));
-	assert.deepEqual([taken.waitedMs, taken.awakeMs], [3 * 3600_000 + 63_000, 63_000]);
+	assert.deepEqual([taken.waitedMs, taken.awakeMs], [3 * 3600_000 + 63_000, model === "mac" ? 61_000 : 63_000]);
 	(wall += 30_000), (mono += 30_000);
 	held.beat();
-	wall += 2 * 3600_000; // asleep while it holds
+	(wall += 2 * 3600_000), (mono += monoAsleep(model, 2 * 3600_000)); // asleep while it holds
 	(wall += 1000), (mono += 1000);
 	held.release();
 	const released = JSON.parse(logs.filter((l) => l.startsWith("heavy-released ")).at(-1)!.slice("heavy-released ".length));
-	assert.deepEqual([released.heldMs, released.awakeMs], [2 * 3600_000 + 31_000, 31_000]);
+	assert.deepEqual([released.heldMs, released.awakeMs], [2 * 3600_000 + 31_000, model === "mac" ? 30_000 : 31_000]);
 });

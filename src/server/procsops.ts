@@ -4,7 +4,7 @@ import type { HerdrRun } from "../herdr.ts";
 import { panes as herdrPanes, workspaces as herdrWorkspaces } from "../herdr.ts";
 import type { HerdrEvents } from "../server-watch.ts";
 import { inTestRun } from "./testguard.ts";
-import { createProcs, type Procs, type ProcsDeps, ProcsRefusal, protectedSet } from "./procs.ts";
+import { createProcs, type Procs, type ProcsDeps, ProcsRefusal, protectedSet, SLOW_TICK_MS } from "./procs.ts";
 import { slotUseWatch } from "./slotuse.ts";
 import { heavyDirOf, openTable } from "../heavyslots.ts";
 import { lockDirOf } from "./trainlock.ts";
@@ -77,7 +77,7 @@ export function startProcs(o: StartProcs): Procs {
 	const error = (e: unknown) => o.log("error", { code: "procs", text: phrase(e) });
 	const quiet: Partial<ProcsDeps> = inTestRun() && !o.over?.read ? { read: async () => [], startOf: () => undefined } : {};
 	const heavy = heavyDirOf(lockDirOf(o.stateDir)), slots = openTable({ dir: heavy, slots: () => ({ total: 0, inForce: 0, level: "green" }) });
-	const watch = slotUseWatch({ stateDir: o.stateDir, dir: heavy, holders: () => slots.look().holders, now: o.now, log: o.log, on: Boolean(o.primary && !quiet.read), also: o.watch });
+	const watch = slotUseWatch({ stateDir: o.stateDir, dir: heavy, holders: () => slots.look().holders, now: o.now, every: SLOW_TICK_MS, log: o.log, on: Boolean(o.primary && !quiet.read), also: o.watch });
 	const procs = createProcs({
 		dir: o.dir, now: o.now, log: o.log, self: [o.pid], platform: o.platform, ...(process.getuid ? { ownUid: process.getuid() } : {}),
 		protect: (table) => protectedSet(table, { run: o.run, stateDir: o.stateDir, agentDir: o.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), self: o.pid }),

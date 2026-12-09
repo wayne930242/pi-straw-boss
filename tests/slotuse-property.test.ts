@@ -54,7 +54,7 @@ for (let seed = 1; seed <= 48; seed++) test(`seed ${seed}`, async () => {
 		];
 		const base = join(dir, "state");
 		let wall = T0;
-		const use = createSlotUse({ file: usageFileOf(base), now: () => wall, mono: () => wall, holders: () => holders, still: () => false, log: (e: string, f: unknown) => logs.push(`${e} ${JSON.stringify(f)}`) });
+		const use = createSlotUse({ file: usageFileOf(base), now: () => wall, mono: () => wall, every: 30_000, holders: () => holders, still: () => false, log: (e: string, f: unknown) => logs.push(`${e} ${JSON.stringify(f)}`) });
 		await use.tick(table, ids); wall += 10_000; await use.tick(table, ids); wall += 60_000; await use.tick(table, ids);
 		const list = use.list();
 		// attribution: never overcount, never another's

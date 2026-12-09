@@ -31,7 +31,7 @@ function world(o: { holders?: Holder[] } = {}) {
 		base, wall: T0, mono: 1_000_000, table: [] as Proc[], holders: o.holders ?? [holder()], still: new Set<string>(), marks: new Map<number, string>(), asked: [] as number[][], logs: [] as { event: string; facts: Record<string, unknown> }[],
 	};
 	const deps: SlotUseDeps = {
-		file: usageFileOf(base), now: () => w.wall, mono: () => w.mono, holders: () => w.holders, still: (h) => w.still.has(h.id), log: (event, facts) => w.logs.push({ event, facts }),
+		file: usageFileOf(base), now: () => w.wall, mono: () => w.mono, every: 30_000, holders: () => w.holders, still: (h) => w.still.has(h.id), log: (event, facts) => w.logs.push({ event, facts }),
 	};
 	const use = createSlotUse(deps);
 	const ids = async (procs: readonly Proc[]) => (w.asked.push(procs.map((p) => p.pid).sort((a, b) => a - b)), new Map([...w.marks].filter(([pid]) => procs.some((p) => p.pid === pid))));
@@ -122,6 +122,20 @@ test("awake time grows by the smaller of the wall and the monotonic step: it sto
 	await tick(-5 * MIN, 10_000); // the wall clock set back
 	assert.equal(use.list()[0]!.awakeMs, 20_000);
 	assert.equal(use.list()[0]!.wallMs, w.wall - T0);
+});
+
+test("on the Mac, whose monotonic clock runs through a sleep, a tick over the procs interval + 60 s late adds no awake time (review RV-W2-F001)", async () => {
+	const { w, use, tick } = world();
+	w.table = runTree();
+	await tick();
+	await tick(10_000);
+	assert.equal(use.list()[0]!.awakeMs, 10_000);
+	await tick(30_000);
+	assert.equal(use.list()[0]!.awakeMs, 40_000, "a slow tick (30 s) is on time");
+	await tick(50 * MIN, 50 * MIN); // both clocks moved 50 minutes: the Mac slept, or the server stood still
+	assert.equal(use.list()[0]!.awakeMs, 40_000);
+	await tick(10_000);
+	assert.equal(use.list()[0]!.awakeMs, 50_000);
 });
 
 test("_heavy-usage.json is written at the first tick with a holder and then once a minute, with what the board reads; nothing is written while nothing is held", async () => {

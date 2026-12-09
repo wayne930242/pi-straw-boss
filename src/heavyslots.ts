@@ -20,7 +20,8 @@ import { lockDirOf } from "./server/trainlock.ts";
 // Wake safety (docs/specs/2026-12-09-load-allocation.md §4): a waiter's look over 60 s late, a holder's beat over 90 s late, or a first look that finds the device row 5 minutes to 6 hours old
 // means the machine slept or stood still. It marks the wake in the table's folder (`wake`, its mtime), and for 60 s after the mark every process's look evicts nothing (a holder or waiter counts while its
 // pid lives), reads a row up to 6 h old as the level it carries, and takes no slot; past the minute, while the server lives and has written no row since the mark, up to 5 minutes.
-// `heavy-taken` and `heavy-released` carry the awake time of the wait and the hold (`awakeMs`, the smaller of the two clocks' gaps summed over the looks and beats) beside the wall time.
+// `heavy-taken` and `heavy-released` carry the awake time of the wait and the hold (`awakeMs`, server/awake.ts `awakeStep` summed over the looks and beats: a late one adds nothing unless the monotonic clock
+// visibly stopped, as macOS's runs on through a sleep) beside the wall time.
 
 export const HEARTBEAT_MS = 30_000, STALE_MS = 3 * 60_000, POLL_MS = 2_000, JITTER_MS = 500, SLOT_STEP_MIN = 10;
 /** A look over `WAKE_MS` past its interval (`POLL_MS + JITTER_MS`) is a wake, which lasts `WAKE_MS`, or up to `WAKE_MAX_MS` until the server writes a row; in it a device row up to `WAKE_ROW_MS` old gives its level, an older one green (fail open). */
@@ -207,7 +208,7 @@ export function openTable(d: TableDeps) {
 		const beat = () => {
 			if (released) return;
 			const at = stamp(), gap = gapOf(beatAt, at);
-			heldAwake += awakeStep(beatAt, at);
+			heldAwake += awakeStep(beatAt, at, d.heartbeatMs ?? HEARTBEAT_MS);
 			if ((beatAt = at), gap > (d.heartbeatMs ?? HEARTBEAT_MS) + WAKE_MS) markWake(at.wall, { id: body.id, slot: k, gapMs: Math.round(gap), why: "beat" });
 			if (!lost && read(file) !== raw) (lost = true), log("heavy-lost", { id: body.id, slot: k, why: "taken" });
 			if (lost) return void (relink(k, raw, body.id) && ((lost = false), log("heavy-retaken", { id: body.id, slot: k })));
@@ -223,7 +224,7 @@ export function openTable(d: TableDeps) {
 				released = true;
 				clearInterval(timer);
 				if (!lost && read(file) === raw) try { unlinkSync(file); } catch { /* gone */ }
-				log("heavy-released", { id: body.id, slot: k, heldMs: now() - took, awakeMs: heldAwake + awakeStep(beatAt, stamp()) });
+				log("heavy-released", { id: body.id, slot: k, heldMs: now() - took, awakeMs: heldAwake + awakeStep(beatAt, stamp(), d.heartbeatMs ?? HEARTBEAT_MS) });
 			},
 		};
 	}
@@ -236,7 +237,7 @@ export function openTable(d: TableDeps) {
 		/** Whether a look at `at` falls in the machine's wake, once it marked its own gap since `last` or, as a first look, a device row (`read`, up to 6 h) over 5 minutes old. */
 		const waking = (at: Stamp, read: SlotCount) => {
 			const first = !last, gap = last ? gapOf(last, at) : 0;
-			if (last) awake += awakeStep(last, at);
+			if (last) awake += awakeStep(last, at, POLL_MS + JITTER_MS);
 			if ((last = at), gap > POLL_MS + JITTER_MS + WAKE_MS) markWake(at.wall, { id, gapMs: Math.round(gap), why: "look" });
 			let mark = markAt(at.wall);
 			// With or without a holder that missed its beats; a missing row marks nothing, and nothing marks again over a mark newer than the row, so a server that is gone gives one quiet minute.

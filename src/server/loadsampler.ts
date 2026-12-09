@@ -3,18 +3,19 @@ import { appendFile, mkdir, readdir, readFile, unlink } from "node:fs/promises";
 import { availableParallelism, cpus, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
 import { type Pressure, pressureOf } from "../capacity.ts";
-import { restorePressure, savePressure } from "./loadstate.ts";
+import { checkpointAt, restorePressure, savePressure } from "./loadstate.ts";
 import { loopLag } from "./costmeter.ts";
 import { allocatedSwap, psi60, busyShare, cpuTimes, meminfo, swapUsedMb } from "./load.ts";
-import { asleepStep, awakeStep, type Stamp } from "./awake.ts";
+import { asleepStep, awakeStep, LATE_MS, type Stamp } from "./awake.ts";
 
 // The local load monitor (docs/specs/2026-12-03-priority-load.md §8): once a minute, inside the sb server, on an unref'd timer, it reads the machine's CPU and memory and the server's own cost with Node
 // built-ins only, gives the pressure level (capacity.ts `pressureOf`), and appends one JSON line to `<state dir>/capacity/load/<YYYY-MM-DD>.jsonl` (local date, kept 14 days). Its hysteresis checkpoint protects the launch gate and idle wakes across a restart.
 // What it reads, per platform: the load per core on macOS and Linux, the busy share of `os.cpus()` deltas on Windows (whose load is [0,0,0]); the memory available from `process.availableMemory()`,
 // or `/proc/meminfo` on Linux, which gives the swap too; macOS swap through one `sysctl` every 10 minutes, the only spawn. Every reading is fail-soft: one that throws, is not a number, or does not exist
 // on the platform is unknown, which counts as green, and is logged once per server run. A sample still running when the next is due is skipped, and nothing is thrown out of the sampler.
-// Wake safety (docs/specs/2026-12-09-load-allocation.md §4): a step between two samples asleep a minute or more (the wall clock moved past the monotonic one, which stops while the computer sleeps) is a
-// sleep, logged once (`device-slept`); the samples within 5 awake minutes after it are `waking` and enter or leave no level, for the load of everything waking at once is no load of the work.
+// Wake safety (docs/specs/2026-12-09-load-allocation.md §4): a step between two samples asleep a minute or more (server/awake.ts: one over its interval + 60 s, unless the monotonic clock visibly
+// stopped in it, which only Linux's does; on macOS Node's runs on through a sleep) is a sleep or a stand-still, logged once (`device-slept`); so is the gap since the checkpoint's last sample after a
+// restart, over the interval + 60 s. The samples within 5 awake minutes after it are `waking` and enter or leave no level, for the load of everything waking at once is no load of the work.
 
 export const SAMPLE_MS = 60_000, SWAP_EVERY_MS = 10 * 60_000, PRESSURE_LOG_MS = 10 * 60_000, KEEP_DAYS = 14, HEALTH_LAG_MS = 1000;
 /** A step asleep this long is a sleep; the samples this many awake ms after it are waking. */
@@ -28,8 +29,10 @@ export interface SamplerDeps {
 	/** `<state dir>/capacity/load`. */
 	dir: string;
 	now(): number;
-	/** A monotonic clock that stops while the computer sleeps (`performance.now`). */
+	/** The monotonic clock (`performance.now`): it stops in a Linux suspend, and runs on through a Mac's sleep. */
 	mono?(): number;
+	/** The interval between samples (`SAMPLE_MS`): a step over it + 60 s is a sleep or a stand-still. */
+	every?: number;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	platform?: NodeJS.Platform;
 	os?: Partial<SamplerOs>;
@@ -63,12 +66,12 @@ const sysctlSwap = () => new Promise<string>((resolve, reject) => void execFileE
 export function createLoadSampler(d: SamplerDeps): LoadSampler {
 	const platform = d.platform ?? process.platform, os = { ...realOs, ...d.os }, keep = d.keepDays ?? KEEP_DAYS, delay = d.self?.lag ? undefined : loopLag(); // its window of the server's one histogram (costmeter.ts, review F002): no timer of its own
 	const self: SamplerSelf = { cpu: () => process.cpuUsage(), rss: () => process.memoryUsage.rss(), lag: delay ? () => delay.window() : () => undefined, ...d.self };
-	const told = new Set<Metric | "file" | "checkpoint">(), saved = restorePressure(d.dir, d.now(), d.log);
+	const told = new Set<Metric | "file" | "checkpoint">(), saved = restorePressure(d.dir, d.now(), d.log), every = d.every ?? SAMPLE_MS;
 	let state = saved?.state, last: Latest | undefined = saved && { at: saved.at, sample: { t: new Date(saved.at).toISOString(), level: saved.state.level }, restored: true };
 	let busy = false, lastCpu: { idle: number; total: number } | undefined, lastSelf: { at: number; used: number } | undefined;
 	let swapAt: number | undefined, swapMb: number | undefined, day: string | undefined, logged: { level: Pressure; at: number } | undefined;
 	/** The last sample's two clocks, and the awake ms since the last sleep while its samples are waking. */
-	let stamp: Stamp | undefined, wakeAwake: number | undefined;
+	let stamp: Stamp | undefined, wakeAwake: number | undefined, lastAt = checkpointAt(d.dir); // the last sample before this process, until its first
 	const mono = d.mono ?? (() => performance.now());
 	const unknown = (metric: Metric, why: unknown): undefined => {
 		if (!told.has(metric)) (told.add(metric), d.log("load-metric-unknown", { metric, platform, why: String(why instanceof Error ? why.message : why).replace(/\s+/g, " ").slice(0, 200) }));
@@ -102,9 +105,11 @@ export function createLoadSampler(d: SamplerDeps): LoadSampler {
 
 	async function take(): Promise<LoadSample> {
 		const now = d.now(), at = { wall: now, mono: mono() }, cores = read("cpu", () => os.cores(), (n) => isNum(n) && n > 0);
-		const asleep = stamp ? asleepStep(stamp, at) : 0, step = stamp ? awakeStep(stamp, at) : 0;
-		if (stamp && asleep >= SLEPT_MS) {
-			d.log("device-slept", { from: new Date(stamp.wall).toISOString(), to: new Date(now).toISOString(), wallMs: now - stamp.wall, awakeMs: step });
+		// Across a restart there is no monotonic clock to compare: a gap since the checkpoint's last sample over the interval + 60 s is all asleep or stood still (RV-W2-F004).
+		const restart = !stamp && lastAt !== undefined && now - lastAt > every + LATE_MS, asleep = stamp ? asleepStep(stamp, at, every) : restart ? now - lastAt! : 0, step = stamp ? awakeStep(stamp, at, every) : 0;
+		lastAt = undefined;
+		if (asleep >= SLEPT_MS) {
+			d.log("device-slept", { from: new Date(now - asleep - step).toISOString(), to: new Date(now).toISOString(), wallMs: asleep + step, awakeMs: step, ...(restart && { restart }) });
 			wakeAwake = 0;
 			if (state) state = (({ redFrom: _r, clearFrom: _c, ...held }) => held)(state); // figures held before a sleep are not held across it
 		} else if (wakeAwake !== undefined && (wakeAwake += step) >= WAKING_MS) wakeAwake = undefined;
@@ -167,7 +172,7 @@ export function createLoadSampler(d: SamplerDeps): LoadSampler {
 }
 
 /** The sampler of this server: one sample now and one a minute on an unref'd timer. Returns it with its stop. */
-export function startLoadSampler(d: SamplerDeps & { every?: number }): LoadSampler {
+export function startLoadSampler(d: SamplerDeps): LoadSampler {
 	const sampler = createLoadSampler(d), timer = setInterval(() => void sampler.sample(), d.every ?? SAMPLE_MS);
 	timer.unref?.();
 	void sampler.sample();

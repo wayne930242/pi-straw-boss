@@ -7,7 +7,7 @@ import { endOf, type HeldBy, holderName, holdOf, readHold, readIgnored, shortOf,
 import type { EndedHold, Hold } from "../link/holds.ts";
 import type { Item } from "../pool/rule.ts";
 import { freshPressure } from "./loadstate.ts";
-import { asleepStep, noteSlept, readSlept, SLEPT_MIN_MS } from "./awake.ts";
+import { addSlept, asleepStep, awakeBetween, LATE_MS, readSlept, type Slept, SLEPT_MIN_MS, writeSlept } from "./awake.ts";
 import type { LoadSample } from "./loadsampler.ts";
 import { recovered, recoveryEvents, recoveryMark, RED_SEEN } from "./caprecovery.ts";
 import { heldRoomText, heldText, holdEndedText, holdEndedThereText, HOLDER_CAP_HINT } from "../moments.ts";
@@ -35,8 +35,9 @@ export type CapKind = "heavy-wait" | "recovered" | "under" | "under-30m" | "stal
 /** A device still silent this long after its first notice is escalated once, for the boss (`silent-2h`): the 2 hours are sb's, not a tower's or a standing main's own timer. */
 export const SILENT_ESCALATE_MS = 2 * 3600_000;
 /**
- * B3 (boss 2026-12-06): a silence is judged only over the time this device watched. The watch is broken when the wall clock moved this much more than the monotonic one between two looks (the computer slept: macOS and Linux stop
- * the monotonic clock then), or when two looks are `LOOK_GAP_MS` apart on both (the server stood still); an offline teammate counts once this device has watched `OFFLINE_WATCH_MS`, an old board once it has watched `SILENT_MS`.
+ * B3 (boss 2026-12-06): a silence is judged only over the time this device watched. The watch is broken when the wall clock moved this much more than the monotonic one between two looks (the computer slept: Linux stops
+ * the monotonic clock then; on macOS Node's runs on through a sleep, so there only the next arm catches one, RV-W2-F001), or when two looks are `LOOK_GAP_MS` apart (slept, or the server stood still); an offline teammate counts
+ * once this device has watched `OFFLINE_WATCH_MS`, an old board once it has watched `SILENT_MS`.
  */
 export const AWAY_MS = 3 * MIN, LOOK_GAP_MS = 10 * MIN, OFFLINE_WATCH_MS = 5 * MIN;
 /** The watch's own marks in `_sent.json`: the time of its last look and since when it has watched without a break, so a restart within `LOOK_GAP_MS` goes on watching. */
@@ -68,8 +69,8 @@ export interface CapDeps {
 	adjust?(): Omit<CapAdjust, "v"> | undefined;
 	/** `capacity.staleMinutes` and `capacity.staleUnattendedMinutes` of config.json; today's 120 and 30 without it. */
 	stale?(): StaleMs;
-	/** The machine's load, and its pressure level and memory readings when the load monitor has a fresh sample (`loadOf`). */
-	load(): { load1: number; cores: number; pressure?: Pressure; busyPct?: number; memPct?: number; swapGrowPct?: number; psiFull60?: number };
+	/** The machine's load, and its pressure level and memory readings when the load monitor has a fresh sample (`loadOf`), given the spans this watch saw asleep. */
+	load(slept: readonly Slept[]): { load1: number; cores: number; pressure?: Pressure; busyPct?: number; memPct?: number; swapGrowPct?: number; psiFull60?: number };
 	unattended(): boolean;
 	/** The live mains and trains; undefined when the net cannot be read (nothing is written then). */
 	mains(): Promise<MainFacts[] | undefined>;
@@ -86,8 +87,11 @@ export interface CapDeps {
 	grant?(session: string, text: string, kind: "grant" | "drop"): Promise<boolean>;
 	/** Every session the broker listed at this look's reading, of any Herdr slot: a queued launch's main is gone only when it is not among them; none: the live mains and trains. */
 	alive?(): ReadonlySet<string> | undefined;
-	/** A monotonic clock that stops while the computer sleeps (`performance.now`), against which the wall clock's jumps tell this device's own gaps (B3); none: the watch never breaks (a test's world). */
+	/** The monotonic clock (`performance.now`; it stops in a Linux suspend and runs on through a Mac's sleep), which with the look interval tells this device's own gaps (B3, server/awake.ts); none: the
+	 *  watch never breaks and notes no sleep (a test's world). */
 	mono?(): number;
+	/** The interval between looks (60 s): a look over it + 60 s after the last, in this process or (from `_sent.json`) the one before a restart, follows a sleep or a stand-still. */
+	every?: number;
 }
 /** The mark in `_sent.json` of a box's hold its mains were told of, kept until they are told it ended (so a restart repeats neither). */
 const HOLD_MARK = "hold:", HOLD_MAIN = "holdmain:";
@@ -125,9 +129,10 @@ export function knownMoves<F extends Pick<MainFacts, "session" | "worked" | "mov
 }
 
 /** The watch's load from the load monitor's latest sample (server/loadsampler.ts) while it is under 5 minutes old (a restored level alone: the sampler's 10-minute restart window); else `fallback` (the server's own loadavg), with no level. Windows' sample has no load1: 0, as its loadavg says; elsewhere an unknown load1 is the live loadavg, never 0 (review F001).
- * With the monotonic clock now (`mono`) and at the sample, its age is awake time: the first look after the server's own sleep keeps the level of before it, rather than a row with none, which reads green and ends the slot table's wake (docs/specs/2026-12-09-load-allocation.md W2). */
-export function loadOf(latest: { at: number; restored?: true; mono?: number; sample: Pick<LoadSample, "load1" | "cores" | "level" | "busyPct" | "memPct" | "swapGrowPct" | "psiFull60"> } | undefined, now: number, fallback: () => { load1: number; cores: number }, platform: NodeJS.Platform = process.platform, mono?: number): ReturnType<CapDeps["load"]> {
-	const age = latest && latest.mono !== undefined && mono !== undefined ? Math.min(now - latest.at, mono - latest.mono) : latest ? now - latest.at : Infinity;
+ * Its age is awake time: the wall time less the spans the watch saw asleep (`slept`), and no more than the monotonic clock's gap (`mono` now and at the sample), so the first look after the server's own sleep keeps
+ * the level of before it, rather than a row with none, which reads green and ends the slot table's wake (docs/specs/2026-12-09-load-allocation.md W2). */
+export function loadOf(latest: { at: number; restored?: true; mono?: number; sample: Pick<LoadSample, "load1" | "cores" | "level" | "busyPct" | "memPct" | "swapGrowPct" | "psiFull60"> } | undefined, now: number, fallback: () => { load1: number; cores: number }, platform: NodeJS.Platform = process.platform, mono?: number, slept: readonly Slept[] = []): ReturnType<CapDeps["load"]> {
+	const age = !latest ? Infinity : Math.min(awakeBetween(slept, latest.at, now), latest.mono !== undefined && mono !== undefined ? mono - latest.mono : Infinity);
 	if (!latest || (latest.restored ? !freshPressure(latest.at, now) : age > DEVICE_FRESH_MS)) return fallback();
 	const s = latest.sample;
 	return { ...(s.cores !== undefined ? { load1: s.load1 ?? (platform === "win32" ? 0 : fallback().load1), cores: s.cores } : fallback()), pressure: s.level, ...(s.busyPct !== undefined && { busyPct: s.busyPct }), ...(s.memPct !== undefined ? { memPct: s.memPct } : {}), ...(s.swapGrowPct !== undefined ? { swapGrowPct: s.swapGrowPct } : {}), ...(s.psiFull60 !== undefined && { psiFull60: s.psiFull60 }) };
@@ -143,7 +148,8 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 	const woken = new Set<string>(); // this look's successful main dispatch hints and grants: neither needs a second wake on a red drop
 	const holds = new Map<string, string>(); // why each main with open todos is not stale, last logged (field 2026-12-05: a silent box main had to be explained from its log)
 	const queue = createQueueWatch(queueDir(d.dir)); // the red gate's launch queue (capqueue.ts): its grants and drops each look
-	let slept = readSlept(d.dir); // the spans this server saw the computer asleep (awake.ts): the queue's maximum wait and the red notice count awake time
+	let slept = readSlept(d.dir); // the spans this server saw the computer asleep (awake.ts): the queue's maximum wait, the red notice and the sample's age count awake time
+	const lookEvery = d.every ?? MIN;
 	/** Since when each box this device holds has had room (`held-room`), by `<team>:<device>`; when each teammate device was last among the allies, and when this watch started (R-F001). */
 	const roomSince = new Map<string, number>(), seenAt = new Map<string, number>(), started = d.now();
 	/** Since when this device has watched without a break (B3): kept from the file across a restart within `LOOK_GAP_MS`, else from now; with no monotonic clock, always. */
@@ -175,6 +181,8 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 		return told;
 	};
 	return {
+		/** The spans this watch saw asleep, in memory: the red notice counts them even when their file did not write (RV-W2-F003). */
+		slept: (): readonly Slept[] => slept,
 		/** One look: the device row written and returned, and the events of the flags entered since the last look. */
 		async tick(): Promise<DeviceCap | undefined> {
 			const now = d.now(), monoAt = d.mono?.(), mains = await d.mains().catch(() => undefined); // both clocks read together, before the awaits
@@ -184,8 +192,9 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			if (d.mono) {
 				const mono = monoAt ?? d.mono(), wall = now - (lastLook?.wall ?? now), still = mono - (lastLook?.mono ?? mono);
 				if (lastLook && (wall - still > AWAY_MS || wall > LOOK_GAP_MS)) (watchedSince = now, d.log("capacity-observer-away", { minutes: Math.round(wall / MIN) }));
-				const asleep = lastLook ? asleepStep(lastLook, { wall: now, mono }) : 0;
-				if (asleep >= SLEPT_MIN_MS) try { slept = noteSlept(d.dir, slept, [now - asleep, now], now); } catch (error) { (slept = [...slept, [now - asleep, now]]), d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
+				// Asleep since the last look; at a restart's first, the gap since the last look on disk over the interval + 60 s (no monotonic clock to compare; RV-W2-F004).
+				const asleep = lastLook ? asleepStep(lastLook, { wall: now, mono }, lookEvery) : sent[LOOK_AT] !== undefined && now - sent[LOOK_AT] > lookEvery + LATE_MS ? now - sent[LOOK_AT] : 0;
+				if (asleep >= SLEPT_MIN_MS) try { (slept = addSlept(slept, [now - asleep, now], now)), writeSlept(d.dir, slept); } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 				lastLook = { wall: now, mono };
 				Object.assign(sent, { [LOOK_AT]: now, [WATCHED]: watchedSince });
 			}
@@ -193,7 +202,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			purgeCaps(d.dir, new Set(facts.map((m) => m.session)), now);
 			// The first end seen of each snooze, by its identity (review F001; docs/specs/2026-11-28-stale-snooze.md).
 			const caps = readCaps(d.dir), ends: SnoozeEnds = Object.fromEntries(Object.entries(sent).flatMap(([k, at]) => (k.startsWith(SNOOZE_END) ? [[k.slice(SNOOZE_END.length), at]] : [])));
-			const { load1, cores, pressure, busyPct, memPct, swapGrowPct, psiFull60 } = d.load(), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), adjust: d.adjust?.(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...((pool) => (pool ? { pool } : {}))(d.poolItems?.()) });
+			const { load1, cores, pressure, busyPct, memPct, swapGrowPct, psiFull60 } = d.load(slept), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), adjust: d.adjust?.(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...((pool) => (pool ? { pool } : {}))(d.poolItems?.()) });
 			for (const [id, at] of Object.entries(ends)) sent[SNOOZE_END + id] = at;
 			const every = dev.unattended ? spans.unattendedMs : spans.attendedMs; // the stale reminder's interval, its repeat, and its throttle
 			underSince = roomFor(dev) ? (underSince ?? now) : undefined;

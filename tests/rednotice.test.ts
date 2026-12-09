@@ -112,12 +112,12 @@ const red = (since: number) => ({ pressure: "red" as const, levelSince: since, l
 
 test("a red told once after 30 minutes, with what holds it and the top memory; no ps before then, none again in the episode, nor after a restart", async () => {
 	const { w, make } = world(), notice = make(), since = w.clock.now();
-	await notice.look(red(since));
+	await notice.look(red(since), []);
 	w.clock.advance(RED_NOTICE_MS - MIN);
-	await notice.look(red(since));
+	await notice.look(red(since), []);
 	assert.equal(w.ps, 0, "29 minutes: no ps");
 	w.clock.advance(MIN);
-	await notice.look(red(since));
+	await notice.look(red(since), []);
 	assert.equal(w.ps, 1);
 	assert.equal(w.told.length, 1);
 	const { text, key } = w.told[0]!;
@@ -129,26 +129,26 @@ test("a red told once after 30 minutes, with what holds it and the top memory; n
 	assert.doesNotMatch(text, /SECRET123|--token|-p 3100/, "no argument reaches the notice");
 	assert.ok(existsSync(join(w.dir, RED_NOTICE_FILE)));
 	w.clock.advance(20 * MIN);
-	await notice.look(red(since));
-	await make().look(red(w.clock.now() - 5 * MIN)); // a restart that lost the row's levelSince: the same episode, as no known non-red level came between
-	await notice.look({ pressure: undefined, levelSince: undefined });
-	await notice.look(red(since));
+	await notice.look(red(since), []);
+	await make().look(red(w.clock.now() - 5 * MIN), []); // a restart that lost the row's levelSince: the same episode, as no known non-red level came between
+	await notice.look({ pressure: undefined, levelSince: undefined }, []);
+	await notice.look(red(since), []);
 	assert.equal(w.ps, 1, "one ps per notice");
 	assert.equal(w.told.length, 1, "once per red episode; an unknown level ends none");
 });
 
 test("a known level that is not red ends the episode: the next red is told again after its own 30 minutes", async () => {
 	const { w, make } = world(), notice = make();
-	await notice.look(red(w.clock.now() - RED_NOTICE_MS));
+	await notice.look(red(w.clock.now() - RED_NOTICE_MS), []);
 	assert.equal(w.told.length, 1);
 	w.clock.advance(15 * MIN);
-	await notice.look({ pressure: "amber", levelSince: w.clock.now() });
+	await notice.look({ pressure: "amber", levelSince: w.clock.now() }, []);
 	assert.equal(existsSync(join(w.dir, RED_NOTICE_FILE)), false);
 	assert.match(w.logs.at(-1)!, /^capacity-red-cleared /);
 	const again = w.clock.now();
-	await notice.look(red(again));
+	await notice.look(red(again), []);
 	w.clock.advance(RED_NOTICE_MS);
-	await notice.look(red(again));
+	await notice.look(red(again), []);
 	assert.equal(w.told.length, 2);
 	assert.equal(w.told[1]!.key, `capacity:red-held:${again}`);
 });
@@ -156,33 +156,33 @@ test("a known level that is not red ends the episode: the next red is told again
 test("no head tower: no ps, logged once; a head that does not take it is tried again 10 minutes later with a new ps", async () => {
 	const { w, make } = world(), notice = make(), since = w.clock.now() - RED_NOTICE_MS;
 	w.head = false;
-	await notice.look(red(since));
+	await notice.look(red(since), []);
 	w.clock.advance(MIN);
-	await notice.look(red(since));
+	await notice.look(red(since), []);
 	assert.equal(w.ps, 0);
 	assert.equal(w.logs.filter((l) => l.startsWith("capacity-red-untold ")).length, 1);
 	w.head = true;
 	w.answer = false;
-	await notice.look(red(since));
+	await notice.look(red(since), []);
 	assert.equal(w.ps, 1);
 	w.clock.advance(9 * MIN);
-	await notice.look(red(since));
+	await notice.look(red(since), []);
 	assert.equal(w.ps, 1, "not before 10 minutes");
 	w.answer = true;
 	w.clock.advance(MIN);
-	await notice.look(red(since));
+	await notice.look(red(since), []);
 	assert.equal(w.ps, 2);
 	assert.equal(w.told.length, 2);
-	await notice.look(red(since));
+	await notice.look(red(since), []);
 	assert.equal(w.told.length, 2);
 });
 
 test("a ps that fails still tells the red, saying the list was not read; two looks at once run one ps", async () => {
 	const { w, make } = world({ procs: async () => { throw new Error("spawn ps ENOENT"); } });
-	await make().look(red(w.clock.now() - RED_NOTICE_MS));
+	await make().look(red(w.clock.now() - RED_NOTICE_MS), []);
 	assert.match(w.told[0]!.text, /\nTop memory: not read \(spawn ps ENOENT\)\.\n/);
 	const two = world(), notice = two.make(), since = two.w.clock.now() - RED_NOTICE_MS;
-	await Promise.all([notice.look(red(since)), notice.look(red(since))]);
+	await Promise.all([notice.look(red(since), []), notice.look(red(since), [])]);
 	assert.equal(two.w.ps, 1);
 	assert.equal(two.w.told.length, 1);
 });
@@ -190,19 +190,19 @@ test("a ps that fails still tells the red, saying the list was not read; two loo
 test("a record that cannot be written still ends the episode's notice: no second notice in the same episode (redwatch-F002)", async () => {
 	const { w, make } = world(), notice = make(), since = w.clock.now() - RED_NOTICE_MS;
 	mkdirSync(join(w.dir, RED_NOTICE_FILE, "x"), { recursive: true }); // a folder in the record's place: the rename onto it throws
-	await notice.look(red(since));
+	await notice.look(red(since), []);
 	assert.equal(w.told.length, 1);
 	assert.ok(w.logs.some((l) => l.startsWith("capacity-red-error ")), "the failed write is logged");
 	w.clock.advance(10 * MIN);
-	await notice.look(red(since));
+	await notice.look(red(since), []);
 	w.clock.advance(10 * MIN);
-	await notice.look(red(since));
+	await notice.look(red(since), []);
 	assert.equal(w.told.length, 1, "told once in the episode though its record was not written");
 });
 
 test("Windows reads no process table: the notice says so, and no ps runs", async () => {
 	const { w, make } = world({ platform: "win32" });
-	await make().look(red(w.clock.now() - RED_NOTICE_MS));
+	await make().look(red(w.clock.now() - RED_NOTICE_MS), []);
 	assert.equal(w.ps, 0);
 	assert.match(w.told[0]!.text, /\nTop memory: not read \(no process table on Windows\)\.\n/);
 });

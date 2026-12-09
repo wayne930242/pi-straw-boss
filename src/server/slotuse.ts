@@ -4,13 +4,15 @@ import { capDir } from "../capacity.ts";
 import type { Holder } from "../heavyslots.ts";
 import { descendants, type Proc } from "../procs/proc.ts";
 import type { ProcsDeps } from "./procs.ts";
+import { awakeStep } from "./awake.ts";
 import { writeJson } from "./record.ts";
 
 // Measured slots (docs/specs/2026-12-09-load-allocation.md §2, M1): what each heavy-slot holder really uses, from the table the procs tick already reads (no process of its own). A holder that runs its
 // command in a process of its own (`heavy run`, the train gate) has that pid's descendants for its tree; a bash call's holder is its pi (`tree: "marked"`), whose tree is the processes that carry its
 // SB_HEAVY_ID (asked through the registry's marker cache, only below that pi) and their descendants, never the pi's other children. Per holder: the process count, summed RSS and CPU, their peaks, the
-// cores of the last minute, and the awake time it held the slot (each tick adds the smaller of the wall and the monotonic step, so a sleep adds nothing). `_heavy-usage.json` beside the device row once
-// a minute; `heavy-measured` once per hold when it is gone. Nothing here names a process: the holder's label is the slot table's.
+// cores of the last minute, and the awake time it held the slot (each tick adds server/awake.ts `awakeStep` over the procs interval: a tick over it + 60 s late adds nothing unless the monotonic clock
+// visibly stopped, as macOS's runs on through a sleep; RV-W2-F001). `_heavy-usage.json` beside the device row once a minute; `heavy-measured` once per hold when it is gone. Nothing here names a process:
+// the holder's label is the slot table's.
 
 export const USAGE_FILE = "_heavy-usage.json", WRITE_EVERY_MS = 60_000, USE_FRESH_MS = 2 * 60_000, CORES_WINDOW_MS = 60_000;
 /** The use of one holder, as `_heavy-usage.json` keeps it. */
@@ -35,6 +37,8 @@ export function readSlotUse(stateDir: string, now: number): Map<string, SlotUse>
 export interface SlotUseDeps {
 	/** `_heavy-usage.json` (`usageFileOf`). */
 	file: string; now(): number; mono(): number;
+	/** The procs tick's longest interval (procs.ts `SLOW_TICK_MS`): a tick over it + 60 s after the last follows a sleep or a stand-still. */
+	every: number;
 	/** The live holders of the slot table, read only. */
 	holders(): Holder[];
 	/** Whether a holder the table no longer lists live still holds its slot (its file is there with its id and its pid lives): after a sleep its file is stale until its next beat. */
@@ -70,7 +74,7 @@ export function createSlotUse(d: SlotUseDeps) {
 			if (busy) return;
 			busy = true;
 			try {
-				const at = { wall: d.now(), mono: d.mono() }, step = last ? Math.max(0, Math.min(at.wall - last.wall, at.mono - last.mono)) : 0, first = !last;
+				const at = { wall: d.now(), mono: d.mono() }, step = last ? awakeStep(last, at, d.every) : 0, first = !last;
 				const started = new Map(table.map((p) => [p.pid, p.started]));
 				const held = new Map(d.holders().map((h) => [h.id, h]));
 				for (const [id, r] of recs) if (!held.has(id) && r.started !== undefined && r.started === started.get(r.holder.pid) && d.still(r.holder)) held.set(id, r.holder);
@@ -123,8 +127,8 @@ export function stillHeld(dir: string, h: Holder): boolean {
 }
 type Watch = NonNullable<ProcsDeps["watch"]>;
 /** The procs tick's watch of the primary server: the slot use of the table `dir` (`holders`, read only) beside `also` (the stall watch); `also` alone when `on` is false. */
-export function slotUseWatch(o: { stateDir: string; dir: string; holders(): Holder[]; now(): number; log: SlotUseDeps["log"]; on: boolean; also?: Watch | undefined }): Watch | undefined {
+export function slotUseWatch(o: { stateDir: string; dir: string; holders(): Holder[]; now(): number; every: number; log: SlotUseDeps["log"]; on: boolean; also?: Watch | undefined }): Watch | undefined {
 	if (!o.on) return o.also;
-	const use = createSlotUse({ file: usageFileOf(o.stateDir), now: o.now, mono: () => performance.now(), holders: o.holders, still: (h) => stillHeld(o.dir, h), log: o.log });
+	const use = createSlotUse({ file: usageFileOf(o.stateDir), now: o.now, mono: () => performance.now(), every: o.every, holders: o.holders, still: (h) => stillHeld(o.dir, h), log: o.log });
 	return async (table, heavyIds) => void (await Promise.all([o.also?.(table, heavyIds), use.tick(table, heavyIds)]));
 }
