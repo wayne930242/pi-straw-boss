@@ -200,6 +200,17 @@ test("named sessions: by name, id or id prefix; a name that matches none is list
 	assert.deepEqual(second.pass.targets.map((t) => t.name), ["web", "api-main-1234", "ops"]);
 });
 
+test("a name or id prefix that matches more than one session refuses the start, and nothing is done; an exact name wins over a prefix", async () => {
+	const { passes, w } = world([unit("api-1111-aaaa"), unit("api-1111-bbbb"), unit("twin"), { ...unit("twin-2"), name: "twin" }, unit("web"), unit("webhook")]);
+	await assert.rejects(passes.start({ starter: boss, sessions: ["web", "api-1111"] }), /^Error: api-1111 names more than one session \(api-1111-aaaa, api-1111-bbbb\); nothing was done$/);
+	await assert.rejects(passes.start({ starter: boss, sessions: ["twin"] }), /twin names more than one session/);
+	assert.equal(passes.status(), undefined);
+	assert.deepEqual(w.requests, []);
+	assert.deepEqual((await passes.start({ starter: boss, sessions: ["web"] })).pass.targets.map((t) => t.name), ["web"], "web, not webhook");
+	await assert.rejects(passes.start({ starter: boss, sessions: ["api-1111"] }), /names more than one session/, "nor added to a running pass");
+	assert.deepEqual(passes.status()!.targets.map((t) => t.name), ["web"]);
+});
+
 test("cancel ends the pass and skips what waits; a restarted server takes up a pass that has not ended", async () => {
 	const one = world([unit("a", { status: "working" }), unit("b", { status: "working" })]);
 	const { pass } = await one.passes.start({ starter: boss });

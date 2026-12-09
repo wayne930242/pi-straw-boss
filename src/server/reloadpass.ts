@@ -99,7 +99,9 @@ export function createReloadPasses(d: PassDeps) {
 		if (ask.sessions?.length) {
 			const named = new Set<string>();
 			for (const want of ask.sessions) {
-				const hit = pool.filter((s) => s.session === want || s.name === want || (want.length >= 4 && s.session.startsWith(want)));
+				// An exact id or name first, else an id prefix of 4 characters or more; one that names more than one session refuses the whole start.
+				const exact = pool.filter((s) => s.session === want || s.name === want), hit = exact.length ? exact : pool.filter((s) => want.length >= 4 && s.session.startsWith(want));
+				if (hit.length > 1) throw new Error(`${want} names more than one session (${hit.map((s) => s.session).join(", ")}); nothing was done`);
 				if (!hit.length) unmatched.push(want);
 				hit.forEach((s) => named.add(s.session));
 			}
