@@ -108,3 +108,19 @@ test("cli.mjs owner: the lines or --json from the server's answer; with no serve
 	assert.equal(await cli(["owner"], { stateDir: w.stateDir, out: () => {}, err: () => {} }), 2);
 	assert.equal(await cli(["owner", "--json"], { stateDir: w.stateDir, out: () => {}, err: () => {} }), 2);
 });
+
+test("review R-F001: past 64 train boards the newest are read (departure order, train codes only) and trainboard is named in partial", async () => {
+	const w = world(), dir = join(w.stateDir, "trainboard", "acme");
+	// 70 trains from 2026-10-01-a on, ten a day; the ticket rides the newest only. `cars` and `departures` are no trains.
+	const codes = Array.from({ length: 70 }, (_, i) => `2026-10-${String(1 + Math.floor(i / 10)).padStart(2, "0")}-${"abcdefghij"[i % 10]}`);
+	for (const [i, code] of codes.entries()) {
+		mkdirSync(join(dir, code), { recursive: true });
+		writeFileSync(join(dir, code, "board.json"), JSON.stringify({ v: 1, project: "acme", app: "web", code, writer: { session: `train-${i}`, pid: 1, started: "x" }, updated: "2026-10-07T00:00:00Z", round: 1, cars: [{ tickets: [i === 69 ? "AB-9" : `OLD-${i}`], branch: "b", head: "f".repeat(40), coordinator: "c", departs: "next", accept: "/a" }], steps: [] }));
+	}
+	for (const other of ["cars", "departures"]) mkdirSync(join(dir, other), { recursive: true });
+	const got = await ask(ops(w), "AB-9");
+	assert.deepEqual(got.owners.filter((o) => o.kind === "train").map((o) => `${o.relation}:${o.session}:${o.train}`), [`riding:train-69:${codes[69]}`]);
+	assert.deepEqual(got.partial, ["trainboard"]);
+	assert.equal((await ask(ops(w), "OLD-1")).owners.filter((o) => o.kind === "train").length, 0, "the oldest are the ones cut");
+	assert.equal((await ask(ops(w), "OLD-6")).owners.filter((o) => o.kind === "train").length, 1);
+});

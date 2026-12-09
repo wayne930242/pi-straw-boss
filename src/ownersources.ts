@@ -9,6 +9,7 @@ import { lineageOf } from "./pool/lineage.ts";
 import { poolsDir } from "./pool/store.ts";
 import { readTickets } from "./ticketindex.ts";
 import { trainboardDir } from "./train/board.ts";
+import { compareCodes, isCode } from "./train/spec.ts";
 
 // Who owns ticket X now (docs/specs/2026-12-09-owner-lookup.md §1, §6): the sources this computer holds, read on request only, with fs/promises, at most 64 capacity files and 64 train boards, and cut off at 2 s (`partial`).
 // The sb server answers with its car book and its latest look of the net (server/ownerops.ts); a session whose server is down reads the files alone and says the cars are unknown (boardowner.ts).
@@ -85,16 +86,17 @@ async function pool(dir: string, key: string): Promise<Hit[]> {
 			evidence: [{ source: "pool", state: String(it.state), ...(typeof claim?.by === "string" && !holder ? { by: clean(claim.by, 40) } : {}), ...(away?.remote ? { remote: clean(away.remote.state, 20), ...(away.remote.holder ? { holder: clean(away.remote.holder, 40) } : {}) } : {}), ...(from ? { from: clean(from.label, 40) } : {}) }] } satisfies Hit];
 	}))).flat()))).flat();
 }
-/** The train boards: the cars a train rides (or dropped), and the integrator's forming trains; 64 boards at most. */
-async function trainboard(dir: string, key: string): Promise<Hit[]> {
-	const out: Hit[] = [];
-	let boards = 0;
-	for (const project of await list(dir, (n) => !n.startsWith("."))) {
+/** The train boards: the cars a train rides (or dropped), and the integrator's forming trains; the 64 newest boards in departure order, the cut named (review R-F001: boards are kept 30 days). */
+async function trainboard(dir: string, key: string, cut: (source: Source) => void): Promise<Hit[]> {
+	const out: Hit[] = [], projects = await list(dir, (n) => !n.startsWith("."));
+	const all = (await Promise.all(projects.map(async (project) => (await list(join(dir, project), isCode)).map((code) => ({ project, code }))))).flat().sort((a, b) => compareCodes(b.code, a.code));
+	if (all.length > FILES) cut("trainboard");
+	const read = new Set(all.slice(0, FILES).map((x) => `${x.project}/${x.code}`));
+	for (const project of projects) {
 		const yard = await json(join(dir, project, "yard.json")), writer = str((yard?.writer as { session?: unknown } | undefined)?.session);
 		for (const t of arr(yard?.trains)) for (const c of arr(t.cars)) if (Array.isArray(c.tickets) && c.tickets.some((x) => sameTicket(x, key)))
 			out.push({ kind: "integrator", relation: "waiting", match: "ticket", ...(writer ? { session: writer } : {}), train: clean(t.code, 40), app: clean(t.app, 40), head: clean(c.head, 40), state: clean(t.status, 20), ...(at(yard!.updated) !== undefined ? { at: at(yard!.updated)! } : {}), evidence: [{ source: "yard", status: clean(t.status, 20) }] });
-		for (const code of await list(join(dir, project), (n) => !n.includes("."))) {
-			if (++boards > FILES) return out;
+		for (const code of await list(join(dir, project), (n) => read.has(`${project}/${n}`))) {
 			const b = await json(join(dir, project, code, "board.json")), end = await json(join(dir, project, code, "end.json")), session = str((b?.writer as { session?: unknown } | undefined)?.session);
 			if (!b) continue;
 			const base = { kind: "train" as const, match: "ticket" as const, ...(session ? { session } : {}), train: clean(b.code, 40), app: clean(b.app, 40) };
@@ -133,13 +135,13 @@ export function carHits(c: CarRead, key: string): Hit[] {
 
 /** The answer for one query: every source started at once, each cut off at the deadline (`partial`), the hits joined by the core. */
 export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerDeps): Promise<OwnerAnswer> {
-	const s = d.stateDir, read: Record<Source, (key: string) => Promise<Hit[]>> = {
+	const s = d.stateDir, cuts = new Set<Source>(), cut = (source: Source) => void cuts.add(source), read: Record<Source, (key: string) => Promise<Hit[]>> = {
 		capacity: (k) => capacity(join(s, "capacity"), k), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => pool(poolsDir(s), k),
-		trainboard: (k) => trainboard(trainboardDir(s), k), jobs: (k) => jobs(join(s, "jobs", "run"), k), cars: async (k) => (d.cars ? carHits(d.cars, k) : []), ...d.sources,
+		trainboard: (k) => trainboard(trainboardDir(s), k, cut), jobs: (k) => jobs(join(s, "jobs", "run"), k), cars: async (k) => (d.cars ? carHits(d.cars, k) : []), ...d.sources,
 	};
 	const late = (d.sleep ?? ((ms) => new Promise<void>((r) => void setTimeout(r, ms).unref())))(DEADLINE_MS).then(() => undefined);
 	const got = await Promise.all((Object.keys(read) as Source[]).map(async (name) => [name, await Promise.race([read[name](q.key).catch((): Hit[] => []), late])] as const));
-	const lineage = new Map<string, string[]>(), partial = got.filter(([, h]) => h === undefined).map(([name]) => name);
+	const lineage = new Map<string, string[]>(), partial = got.filter(([name, h]) => h === undefined || cuts.has(name)).map(([name]) => name); // late, or cut at its cap
 	const answer = ownersOf({ ticket: q.ticket, at: d.now, hits: got.flatMap(([, h]) => h ?? []), lineage: (x) => lineage.get(x) ?? (lineage.set(x, lineageOf(s, x)), lineage.get(x)!), ...(d.live ? { live: d.live } : {}) });
 	return { ...answer, ...(d.unknown?.length ? { unknown: d.unknown } : {}), ...(partial.length ? { partial } : {}), ...(d.cars ? {} : { cars: `unknown (${d.carsWhy ?? "sb server not running"})` }), ...(d.live ? {} : { net: `unknown (${d.netWhy ?? "no recent look of the net"}): no main is said live or dead` }) };
 }
