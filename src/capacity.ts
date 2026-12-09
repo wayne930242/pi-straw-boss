@@ -300,8 +300,10 @@ const clearOf = (level: Pressure, r: PressureReading) => level === "red" ? !over
 /**
  * The next level from the last state and one sample at `now`. Amber is entered on 2 samples in a row over its figures, red when its figures have held 3 minutes (from green or amber). Red leaves to amber, never
  * to green, once under its leave figures for 10 minutes and 10 minutes after it was entered; amber leaves to green after 5 and 5. A sample between a level's leave and enter figures changes nothing and restarts its clear time.
+ * A waking sample (taken within 5 awake minutes of a wake, docs/specs/2026-12-09-load-allocation.md §4) changes nothing: the level stays what it was before the sleep.
  */
 export function pressureOf(prev: PressureState | undefined, r: PressureReading, now: number): PressureState {
+	if (r.waking) return prev ?? { level: "green", since: now, hot: 0 };
 	const was = prev ?? { level: "green" as Pressure, since: now, hot: 0 }, hot = over(r, PRESSURE.amber) ? was.hot + 1 : 0, redFrom = over(r, PRESSURE.red) ? (was.redFrom ?? now) : undefined;
 	const enter = (level: Pressure): PressureState => ({ level, since: now, hot, ...(redFrom !== undefined ? { redFrom } : {}), ...(clearOf(level, r) ? { clearFrom: now } : {}) });
 	if (was.level !== "red" && redFrom !== undefined && now - redFrom >= PRESSURE.redHoldMs) return enter("red");

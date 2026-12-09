@@ -7,6 +7,7 @@ import { endOf, type HeldBy, holderName, holdOf, readHold, readIgnored, shortOf,
 import type { EndedHold, Hold } from "../link/holds.ts";
 import type { Item } from "../pool/rule.ts";
 import { freshPressure } from "./loadstate.ts";
+import { asleepStep, noteSlept, readSlept, SLEPT_MIN_MS } from "./awake.ts";
 import type { LoadSample } from "./loadsampler.ts";
 import { recovered, recoveryEvents, recoveryMark, RED_SEEN } from "./caprecovery.ts";
 import { heldRoomText, heldText, holdEndedText, holdEndedThereText, HOLDER_CAP_HINT } from "../moments.ts";
@@ -123,9 +124,11 @@ export function knownMoves<F extends Pick<MainFacts, "session" | "worked" | "mov
 	return facts.map((m) => (m.movedUnknown && m.worked === undefined && (sent[NOTICE_MOVED + m.session] ?? 0) > 0 ? { ...m, worked: sent[NOTICE_MOVED + m.session]! } : m));
 }
 
-/** The watch's load from the load monitor's latest sample (server/loadsampler.ts) while it is under 5 minutes old (a restored level alone: the sampler's 10-minute restart window); else `fallback` (the server's own loadavg), with no level. Windows' sample has no load1: 0, as its loadavg says; elsewhere an unknown load1 is the live loadavg, never 0 (review F001). */
-export function loadOf(latest: { at: number; restored?: true; sample: Pick<LoadSample, "load1" | "cores" | "level" | "busyPct" | "memPct" | "swapGrowPct" | "psiFull60"> } | undefined, now: number, fallback: () => { load1: number; cores: number }, platform: NodeJS.Platform = process.platform): ReturnType<CapDeps["load"]> {
-	if (!latest || (latest.restored ? !freshPressure(latest.at, now) : now - latest.at > DEVICE_FRESH_MS)) return fallback();
+/** The watch's load from the load monitor's latest sample (server/loadsampler.ts) while it is under 5 minutes old (a restored level alone: the sampler's 10-minute restart window); else `fallback` (the server's own loadavg), with no level. Windows' sample has no load1: 0, as its loadavg says; elsewhere an unknown load1 is the live loadavg, never 0 (review F001).
+ * With the monotonic clock now (`mono`) and at the sample, its age is awake time: the first look after the server's own sleep keeps the level of before it, rather than a row with none, which reads green and ends the slot table's wake (docs/specs/2026-12-09-load-allocation.md W2). */
+export function loadOf(latest: { at: number; restored?: true; mono?: number; sample: Pick<LoadSample, "load1" | "cores" | "level" | "busyPct" | "memPct" | "swapGrowPct" | "psiFull60"> } | undefined, now: number, fallback: () => { load1: number; cores: number }, platform: NodeJS.Platform = process.platform, mono?: number): ReturnType<CapDeps["load"]> {
+	const age = latest && latest.mono !== undefined && mono !== undefined ? Math.min(now - latest.at, mono - latest.mono) : latest ? now - latest.at : Infinity;
+	if (!latest || (latest.restored ? !freshPressure(latest.at, now) : age > DEVICE_FRESH_MS)) return fallback();
 	const s = latest.sample;
 	return { ...(s.cores !== undefined ? { load1: s.load1 ?? (platform === "win32" ? 0 : fallback().load1), cores: s.cores } : fallback()), pressure: s.level, ...(s.busyPct !== undefined && { busyPct: s.busyPct }), ...(s.memPct !== undefined ? { memPct: s.memPct } : {}), ...(s.swapGrowPct !== undefined ? { swapGrowPct: s.swapGrowPct } : {}), ...(s.psiFull60 !== undefined && { psiFull60: s.psiFull60 }) };
 }
@@ -140,6 +143,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 	const woken = new Set<string>(); // this look's successful main dispatch hints and grants: neither needs a second wake on a red drop
 	const holds = new Map<string, string>(); // why each main with open todos is not stale, last logged (field 2026-12-05: a silent box main had to be explained from its log)
 	const queue = createQueueWatch(queueDir(d.dir)); // the red gate's launch queue (capqueue.ts): its grants and drops each look
+	let slept = readSlept(d.dir); // the spans this server saw the computer asleep (awake.ts): the queue's maximum wait and the red notice count awake time
 	/** Since when each box this device holds has had room (`held-room`), by `<team>:<device>`; when each teammate device was last among the allies, and when this watch started (R-F001). */
 	const roomSince = new Map<string, number>(), seenAt = new Map<string, number>(), started = d.now();
 	/** Since when this device has watched without a break (B3): kept from the file across a restart within `LOOK_GAP_MS`, else from now; with no monotonic clock, always. */
@@ -173,13 +177,15 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 	return {
 		/** One look: the device row written and returned, and the events of the flags entered since the last look. */
 		async tick(): Promise<DeviceCap | undefined> {
-			const now = d.now(), mains = await d.mains().catch(() => undefined);
+			const now = d.now(), monoAt = d.mono?.(), mains = await d.mains().catch(() => undefined); // both clocks read together, before the awaits
 			if (!mains) return undefined;
 			const facts = await heavyMainFacts(d, knownMoves(mains, sent), sent, now);
 			// B3: a wake (the wall clock past the monotonic one) or a long stand-still breaks the watch; no spawn, two clock reads.
 			if (d.mono) {
-				const mono = d.mono(), wall = now - (lastLook?.wall ?? now), still = mono - (lastLook?.mono ?? mono);
+				const mono = monoAt ?? d.mono(), wall = now - (lastLook?.wall ?? now), still = mono - (lastLook?.mono ?? mono);
 				if (lastLook && (wall - still > AWAY_MS || wall > LOOK_GAP_MS)) (watchedSince = now, d.log("capacity-observer-away", { minutes: Math.round(wall / MIN) }));
+				const asleep = lastLook ? asleepStep(lastLook, { wall: now, mono }) : 0;
+				if (asleep >= SLEPT_MIN_MS) try { slept = noteSlept(d.dir, slept, [now - asleep, now], now); } catch (error) { (slept = [...slept, [now - asleep, now]]), d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 				lastLook = { wall: now, mono };
 				Object.assign(sent, { [LOOK_AT]: now, [WATCHED]: watchedSince });
 			}
@@ -193,7 +199,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			underSince = roomFor(dev) ? (underSince ?? now) : undefined;
 			if (underSince !== undefined) dev.under = underSince;
 			// The launch queue (docs/specs/2026-12-05-load-gate.md §2.3, §2.5): drops and grants at this look's level, then the queue and the readings a refusal names on the row; amber or red holds since the look that first read it.
-			const q = ((): ReturnType<typeof queue.tick> => { try { return queue.tick({ now, level: pressure, live: d.alive?.() ?? new Set(facts.map((m) => m.session)), caps, log: d.log }); } catch (error) { return (d.log("admit-error", { text: (error as Error).message.slice(0, 200) }), { notices: [], tickets: [] }); } })(), sum = queueSummary(q.tickets); // a queue that fails leaves the row and the flags alone
+			const q = ((): ReturnType<typeof queue.tick> => { try { return queue.tick({ now, slept, level: pressure, live: d.alive?.() ?? new Set(facts.map((m) => m.session)), caps, log: d.log }); } catch (error) { return (d.log("admit-error", { text: (error as Error).message.slice(0, 200) }), { notices: [], tickets: [] }); } })(), sum = queueSummary(q.tickets); // a queue that fails leaves the row and the flags alone
 			const levelSince = pressure && pressure !== "green" ? (prior?.pressure === pressure ? (prior.levelSince ?? now) : now) : undefined;
 			Object.assign(dev, { ...(levelSince !== undefined ? { levelSince } : {}), ...(busyPct !== undefined && { busyPct }), ...(memPct !== undefined ? { memPct } : {}), ...(swapGrowPct !== undefined ? { swapGrowPct } : {}), ...(psiFull60 !== undefined && { psiFull60 }), ...(q.tickets.length ? { queued: sum.tiers } : {}) });
 			for (const r of dev.mains) if (sum.names.has(r.session)) r.queued = sum.names.get(r.session)!;

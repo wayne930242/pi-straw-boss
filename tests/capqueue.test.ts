@@ -47,7 +47,7 @@ test("grants come in orderKey order: none at red, one a minute at amber, up to t
 	const amber = tick("amber");
 	assert.deepEqual(amber.notices.map((n) => [n.session, n.kind]), [["s-api", "grant"]]);
 	assert.equal(amber.notices[0]!.text, "sb: «api-high» may start now; call subagent with that name within 10 min.");
-	assert.match(w.logs.at(-1)!, /^admit-granted id=q_[0-9a-f]{10} tier=high waitedMs=0 level=amber session=s-api$/);
+	assert.match(w.logs.at(-1)!, /^admit-granted id=q_[0-9a-f]{10} tier=high waitedMs=0 awakeMs=0 level=amber session=s-api$/);
 	w.clock.advance(30_000);
 	assert.deepEqual(tick("amber").notices, [], "amber: one a minute");
 	w.clock.advance(30_000);
@@ -186,7 +186,7 @@ test("the maximum wait: at red, one ticket that waited 60 minutes is granted eve
 	w.clock.advance(1);
 	const first = tick("red");
 	assert.deepEqual(first.notices.map((n) => n.text), ["sb: «web-a» may start now (it waited over 60 min at full load); call subagent with that name within 10 min."]);
-	assert.match(w.logs.at(-1)!, /^admit-granted id=\S+ tier=low waitedMs=3600000 level=red why=maxwait session=s-web$/);
+	assert.match(w.logs.at(-1)!, /^admit-granted id=\S+ tier=low waitedMs=3600000 awakeMs=3600000 level=red why=maxwait session=s-web$/);
 	w.queue.remove(w.queue.find("s-web", "web-a")!.id); // its launch started
 	w.clock.advance(5 * MIN);
 	assert.deepEqual(tick("red").notices, [], "api-b waited 60 minutes now, but the last went 5 minutes ago");

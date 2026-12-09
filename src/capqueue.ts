@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { safeSession } from "./board.ts";
 import { type MainCap, nameKey, type Pressure, writeJson } from "./capacity.ts";
 import { compareRank, type Edge, isTier, orderKey, type Rank, type Tier } from "./priority.ts";
+import { awakeBetween, type Slept } from "./server/awake.ts";
 
 // Launch queue (docs/specs/2026-12-05-load-gate.md §2.3–4): mains write their own tickets and may withdraw them until starting.
 // The server grants eligible tickets in priority order each capacity look. Withdrawn live grants pass to the next eligible ticket.
@@ -91,8 +92,9 @@ export function queueSummary(tickets: readonly Ticket[]): { tiers: Partial<Recor
 
 /** What the server tells a main: its grant, or why its ticket went (a start is no drop). */
 export interface QueueNotice { id: string; session: string; kind: "grant" | "drop"; text: string }
-/** One look's facts: the level (undefined when no fresh sample: green), the live sessions, and the mains' capacity files, whose open todos say which todos are done. */
-export interface QueueLook { now: number; level: Pressure | undefined; live: ReadonlySet<string>; caps: readonly Pick<MainCap, "session" | "open" | "todos">[]; log(event: string, facts: Record<string, string | number | boolean>): void }
+/** One look's facts: the level (undefined when no fresh sample: green), the live sessions, and the mains' capacity files, whose open todos say which todos are done. `slept`: the spans the computer slept
+ * (server/awake.ts), which a wait does not count (docs/specs/2026-12-09-load-allocation.md Q6): the maximum wait is 60 awake minutes. */
+export interface QueueLook { now: number; slept?: readonly Slept[]; level: Pressure | undefined; live: ReadonlySet<string>; caps: readonly Pick<MainCap, "session" | "open" | "todos">[]; log(event: string, facts: Record<string, string | number | boolean>): void }
 const grantText = (t: Ticket, why?: "maxwait") => `sb: «${t.name || "unnamed"}» may start now${why ? " (it waited over 60 min at full load)" : ""}; call subagent with that name within 10 min.`;
 
 /** The server's side, once per capacity look. The last grant and the last maximum-wait grant are kept in `_grants.json`, so a restart keeps their pace. */
@@ -102,7 +104,7 @@ export function createQueueWatch(dir: string) {
 		active: (id: string) => activeFiles(dir).includes(`${id}.json`), // recheck just before an asynchronous send
 		told: createQueue(dir).told,
 		tick(o: QueueLook): { notices: QueueNotice[]; tickets: Ticket[] } {
-			const notices: QueueNotice[] = [], kept: Ticket[] = [], level = o.level ?? "green";
+			const notices: QueueNotice[] = [], kept: Ticket[] = [], level = o.level ?? "green", awake = (t: Ticket) => awakeBetween(o.slept ?? [], t.queuedAt, o.now);
 			// A capacity file that lists every open todo says which are done; one that lists none, or only some, says nothing.
 			const openOf = new Map(o.caps.map((c) => [c.session, c.todos && c.todos.length >= c.open ? new Set(c.todos.map((t) => t.id)) : undefined])), open = (s: string) => openOf.get(s);
 			const drop = (t: Ticket, why: string, told?: string) => {
@@ -130,7 +132,7 @@ export function createQueueWatch(dir: string) {
 			const waiting = ordered(kept, open).filter((x) => !x.ticket.granted && !x.rank.blocked && !isStarting(x.ticket, o.now)).map((x) => x.ticket), picks: { t: Ticket; why?: "maxwait" }[] = [];
 			if (level === "green") picks.push(...waiting.slice(0, QUEUE.green).map((t) => ({ t })));
 			else if (level === "amber") { if (waiting[0] && o.now - last >= QUEUE.amberEveryMs - EARLY_MS) picks.push({ t: waiting[0] }); }
-			else if (o.now - maxwait >= QUEUE.maxWaitEveryMs - EARLY_MS) ((t) => t && picks.push({ t, why: "maxwait" }))(waiting.find((t) => o.now - t.queuedAt >= QUEUE.maxWaitMs));
+			else if (o.now - maxwait >= QUEUE.maxWaitEveryMs - EARLY_MS) ((t) => t && picks.push({ t, why: "maxwait" }))(waiting.find((t) => awake(t) >= QUEUE.maxWaitMs));
 			if (released) for (const t of waiting.filter(t => !picks.some(p => p.t.id === t.id)).slice(0, released)) picks.push({ t });
 			const grants = picks.filter(({ t }) => existsSync(file(t.id))); // a launch that started in the meantime took its ticket
 			// The pace first: a server that dies between the two never grants again before its time.
@@ -139,7 +141,7 @@ export function createQueueWatch(dir: string) {
 				const next: Ticket = { ...t, granted: { at: o.now, level, ...(why ? { why } : {}) } };
 				writeJson(dir, `${t.id}.json`, next);
 				kept.splice(kept.indexOf(t), 1, next);
-				o.log("admit-granted", { id: t.id, tier: t.tier, waitedMs: o.now - t.queuedAt, level, ...(why ? { why } : {}), session: t.session });
+				o.log("admit-granted", { id: t.id, tier: t.tier, waitedMs: o.now - t.queuedAt, awakeMs: awake(t), level, ...(why ? { why } : {}), session: t.session });
 				notices.push({ id: t.id, session: t.session, kind: "grant", text: grantText(t, why) });
 			}
 			const live = notices.length ? new Set(activeFiles(dir)) : undefined;

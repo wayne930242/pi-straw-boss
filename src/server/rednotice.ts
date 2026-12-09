@@ -6,6 +6,7 @@ import { clock, type DeviceCap, writeJson } from "../capacity.ts";
 import { readCwds } from "../procs/cwd.ts";
 import { redText } from "../redwhy.ts";
 import { line } from "../safetext.ts";
+import { awakeBetween, readSlept } from "./awake.ts";
 
 // The head tower's notice of a long red (boss 2026-12-09: 「紅燈超過30分鐘就通知 head tower，列出吃記憶體的程式」). On 12-09 the Mac stayed red 54 minutes on swap growth while an e2e Next server (3.2 GB) and an
 // OrbStack stack (5.8 GB) held the memory, and nobody was told which. Once a red has held `RED_NOTICE_MS` on this device, the capacity look hands its row here; one notice goes to the head tower with what holds
@@ -13,6 +14,7 @@ import { line } from "../safetext.ts";
 // process's cwd or in its own or an ancestor's command line. A container VM shows as one process; the notice says so. Once per red episode: the mark in `_red-notice.json` stays until a known level that is not
 // red, so a restart or a lost `levelSince` repeats nothing. The look runs beside the capacity look, never awaited by it: one `ps` and one cwd read of the top processes per notice, each bounded by a deadline,
 // none while no head tower is up, and a notice nobody took is tried again after `RETRY_MS`. Nothing here returns a command line: a process is named by its program (and an interpreter's script) only.
+// The 30 minutes are awake time (docs/specs/2026-12-09-load-allocation.md Q6): the red's wall time less the spans the server saw the computer asleep (awake.ts), read once the wall time reaches them.
 
 export const RED_NOTICE_MS = 30 * 60_000, RETRY_MS = 10 * 60_000, TOP = 8, RED_NOTICE_FILE = "_red-notice.json";
 /** One row of the process table: resident size in KB, `comm`, and the command line. `comm` is argv[0] or a title the process set (`exec -a`, `process.title`; Linux: a settable 15-char task name), so it
@@ -98,10 +100,10 @@ export function topMemory(table: readonly MemProc[], cwds: ReadonlyMap<number, s
 }
 
 const size = (kb: number) => (kb >= 1024 * 1024 ? `${Math.round((kb / 1024 / 1024) * 10) / 10} GB` : `${Math.round(kb / 1024)} MB`);
-/** The notice: since when, what holds red, the top processes (or why they were not read), and that sb ends nothing. */
-export function redNoticeText(dev: RedLook, now: number, top: { procs: TopProc[]; at: number } | { error: string }, ramBytes?: number): string {
-	const since = dev.levelSince ?? now, list = "error" in top ? [`Top memory: not read (${line(top.error).slice(0, 200)}).`] : [`Top memory now (resident size, one ps at ${clock(top.at, now)}):`, ...top.procs.map((p) => `- ${size(p.rssKb)} · pid ${p.pid} · ${p.name}${p.vm ? " · a container VM (OrbStack, Docker): the memory of the containers in it, not one program" : ""}${p.owner ? ` · ${p.owner}` : ""}`)];
-	return [`capacity red-30m · this computer has been red for ${Math.floor((now - since) / 60_000)} min (since ${clock(since, now)}). ${redText(dev, ramBytes)}`, ...list, "sb stops nothing that runs: ask the main that owns a process, or the boss, before ending any of them."].join("\n");
+/** The notice: since when (in awake minutes, with the asleep ones when there are any), what holds red, the top processes (or why they were not read), and that sb ends nothing. */
+export function redNoticeText(dev: RedLook, now: number, top: { procs: TopProc[]; at: number } | { error: string }, ramBytes?: number, awakeMs?: number): string {
+	const since = dev.levelSince ?? now, awake = awakeMs ?? now - since, asleep = Math.floor((now - since - awake) / 60_000), list = "error" in top ? [`Top memory: not read (${line(top.error).slice(0, 200)}).`] : [`Top memory now (resident size, one ps at ${clock(top.at, now)}):`, ...top.procs.map((p) => `- ${size(p.rssKb)} · pid ${p.pid} · ${p.name}${p.vm ? " · a container VM (OrbStack, Docker): the memory of the containers in it, not one program" : ""}${p.owner ? ` · ${p.owner}` : ""}`)];
+	return [`capacity red-30m · this computer has been red for ${Math.floor(awake / 60_000)} min${asleep >= 1 ? " awake" : ""} (since ${clock(since, now)}${asleep >= 1 ? `; asleep ${asleep} min of it` : ""}). ${redText(dev, ramBytes)}`, ...list, "sb stops nothing that runs: ask the main that owns a process, or the boss, before ending any of them."].join("\n");
 }
 
 export function createRedNotice(d: RedNoticeDeps) {
@@ -131,10 +133,11 @@ export function createRedNotice(d: RedNoticeDeps) {
 					return;
 				}
 				if (told !== undefined || dev.levelSince === undefined || now - dev.levelSince < RED_NOTICE_MS || (tried !== undefined && now - tried < RETRY_MS)) return;
-				const minutes = Math.floor((now - dev.levelSince) / 60_000);
+				const awake = awakeBetween(readSlept(d.dir), dev.levelSince, now), minutes = Math.floor(awake / 60_000);
+				if (awake < RED_NOTICE_MS) return;
 				if (!d.head()) return void (!untold && ((untold = true), d.log("capacity-red-untold", { minutes, why: "no head tower" })));
 				tried = now;
-				const list = await top(), ok = await d.tellHead(redNoticeText(dev, d.now(), list, d.ramBytes), `capacity:red-held:${dev.levelSince}`).catch(() => false);
+				const list = await top(), ok = await d.tellHead(redNoticeText(dev, d.now(), list, d.ramBytes, awake), `capacity:red-held:${dev.levelSince}`).catch(() => false);
 				d.log(ok ? "capacity-red-told" : "capacity-red-untold", { minutes, ...("error" in list ? { ps: "failed" } : { procs: list.procs.length }) });
 				if (!ok) return;
 				told = dev.levelSince; // told before the record: a record that cannot be written repeats no notice in this run (redwatch-F002)
