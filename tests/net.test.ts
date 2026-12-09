@@ -17,7 +17,7 @@ test("outside Herdr nothing registers; a pi-herdr-agents worker runs only the di
 	const worker = world.agent({ id: "worker", pane: "wA:p9", tab: "wA:t1", env: { PI_SUBAGENT_ID: "run-1" } });
 	for (const agent of [outside, worker]) {
 		await agent.start();
-		assert.deepEqual(agent.registered, agent === worker ? ["session_start", "before_agent_start", "input", "message_start", "turn_end", "session_tree", "session_compact", "agent_settled", "tool_execution_start", "tool_execution_end", "session_shutdown", "tool_result", "tool_call", "project_trust", "agent_end"] : [], `${agent.id} registered handlers`);
+		assert.deepEqual(agent.registered, agent === worker ? ["session_start", "before_agent_start", "input", "message_start", "turn_end", "session_tree", "session_compact", "agent_settled", "tool_execution_start", "tool_execution_end", "session_shutdown", "tool_result", "tool_call", "project_trust", "agent_end", "agent_start"] : [], `${agent.id} registered handlers`);
 		assert.deepEqual([...agent.tools.values()].map((t) => [t.name, (t as { defaultActive?: boolean }).defaultActive]), agent === worker ? [["thread_post", false], ["thread_wait", false]] : []);
 		assert.equal(agent.commands.size, 0);
 		assert.deepEqual(await agent.run(), {});
