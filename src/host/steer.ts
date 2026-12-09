@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@weihung1017/maestro/pi/subagents/state";
 import { RUN_END_EVENT, type RunEnd, runEndOf } from "./run-end.ts";
 import { steerSender } from "./steer-bus.ts";
+import { agyPeerNames } from "./agy-peers.ts";
 import { isAgy, sendToAgy } from "./agy-send.ts";
 
 interface Launch { id: string; name: string; file: string; scripts: string }
@@ -37,14 +38,26 @@ function lastEndFile(ctx: ExtensionContext, target: Launch): string | undefined 
 const finalFile = (end: RunEnd) => end.attempts?.findLast(a => a.sessionFile)?.sessionFile ?? end.sessionFile;
 const answer = (status: "delivered" | "unconfirmed" | "refused", text: string, resume?: { sessionPath: string; name: string; message: string }) => ({ content: [{ type: "text" as const, text }], details: { status, ...(resume && { resume }) } });
 
+function children(ctx: ExtensionContext) {
+	const owned = launches(ctx), runs = readGlobalSlot<SubagentRuntime>(RUNTIME_KEY)?.runningSubagents;
+	const record = (r: Launch) => { const row = runs?.get(r.id); return row?.launchScriptFile && dirname(row.launchScriptFile) === r.scripts && row.name === r.name ? row : undefined; };
+	const live = (r: Launch) => { const row = record(r); return row && !row.cancelState && !row.persistent && row.activity?.phase !== "done" && ["starting", "running"].includes(row.lifecycle.process.kind) ? row : undefined; };
+	return { owned, record, live };
+}
 export function registerSteer(pi: ExtensionAPI): void {
-	const sendSteer = steerSender(pi);
+	const sendSteer = steerSender(pi), nameFree = agyPeerNames(pi);
+	pi.on("tool_call", (event, ctx) => {
+		if (event.toolName !== "intercom") return;
+		const { action, to } = event.input;
+		if ((action !== "send" && action !== "ask") || typeof to !== "string") return;
+		const { owned, live } = children(ctx), agy = owned.filter(r => isAgy(live(r)));
+		const hit = agy.find(r => r.id === to) ?? agy.find(r => r.name === to && nameFree(to));
+		if (hit) return { block: true, reason: `${hit.name} is an agy child; intercom cannot reach it — use subagent_steer (it types into its pane through Herdr)` };
+	});
 	pi.registerTool({ name: "subagent_steer", label: "Steer a running child", description: "Give a running child that you launched or resumed a correction, by exact name or run id. A busy child takes it at the next step; an idle child starts a turn. Do not resend an unconfirmed steer blindly.",
 		parameters: Type.Object({ name: Type.Optional(Type.String()), id: Type.Optional(Type.String()), message: Type.String({ minLength: 1 }) }),
 		async execute(_call, { name, id, message }, signal, _update, ctx) {
-			const owned = launches(ctx), runs = readGlobalSlot<SubagentRuntime>(RUNTIME_KEY)?.runningSubagents;
-			const record = (r: Launch) => { const row = runs?.get(r.id); return row?.launchScriptFile && dirname(row.launchScriptFile) === r.scripts && row.name === r.name ? row : undefined; };
-			const live = (r: Launch) => { const row = record(r); return row && !row.cancelState && !row.persistent && row.activity?.phase !== "done" && ["starting", "running"].includes(row.lifecycle.process.kind) ? row : undefined; };
+			const { owned, record, live } = children(ctx);
 			const candidates = (rs: Launch[]) => rs.map(r => `${JSON.stringify(r.name)} (${r.id})`).join(", ") || "none";
 			const current = owned.filter(live), matches = (rows: Launch[]) => rows.filter(r => id !== undefined ? r.id === id : r.name === name);
 			if ((id === undefined) === (name === undefined) || !message.trim()) return answer("refused", `Give exactly one full name or run id and a nonempty message. Running children: ${candidates(current)}`);

@@ -20,6 +20,12 @@ async function world() {
 	writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "pi-intercom", version: "0.19.0" }));
 	writeFileSync(join(dir, "index.ts"), ""); f.foreign(join(dir, "index.ts"), { tool: "intercom" });
 	Object.assign(f.ctx.sessionManager, { getEntries: () => entries, getSessionDir: () => dir, getSessionId: () => "parent", getSessionFile: () => join(dir, "now_parent.jsonl") });
+	let presence: ((e: object) => void) | undefined;
+	f.pi.events.on("intercom:extension-register", raw => {
+		const r = raw as { namespace: string; onEvent(e: object): void; onReady(c: object): void };
+		if (r.namespace !== "sb.agy-route") return;
+		presence = r.onEvent; r.onReady({ listSessions: async () => [], unregister() {} }); presence({ type: "connection", connected: true, supported: true });
+	});
 	createHost({ choice: () => ({ host: "sb", from: "test" }), root })(f.pi);
 	await f.emit("session_start");
 	const steer = f.tools.findLast(t => t.name === "subagent_steer")?.tool;
@@ -37,8 +43,20 @@ async function world() {
 		return { id, name };
 	};
 	const call = (args: { id?: string; name?: string }, message = "Check the units.") => steer.execute("call", { ...args, message }, undefined, undefined, f.ctx) as Promise<{ details: { status: string }; content: { text: string }[] }>;
-	return { f, add, call, sends, refuse: (text: string | undefined) => { refusal = text; } };
+	const guard = async (to: string, action = "send") => {
+		for (const h of f.handlers.get("tool_call") ?? []) { const r = await h({ type: "tool_call", toolName: "intercom", input: { action, to } }, f.ctx); if (r !== undefined) return r; }
+	};
+	return { f, add, call, sends, guard, presence: (e: object) => presence?.(e), refuse: (text: string | undefined) => { refusal = text; } };
 }
+
+test("intercom guards only this session's live agy addresses and yields a shared name to pi", async () => {
+	const w = await world(), run = w.add("gemini"), blocked = { block: true, reason: "gemini is an agy child; intercom cannot reach it — use subagent_steer (it types into its pane through Herdr)" };
+	assert.deepEqual(await w.guard(run.id), blocked); assert.deepEqual(await w.guard(run.name, "ask"), blocked);
+	w.presence({ type: "session_joined", session: { id: "main", name: "Gemini" } });
+	assert.equal(await w.guard(run.name), undefined); assert.deepEqual(await w.guard(run.id), blocked);
+	assert.equal(await w.guard(w.add("foreign", { owner: "another" }).id), undefined);
+	assert.equal(await w.guard(w.add("reader", { agy: false }).id), undefined); assert.deepEqual(w.sends, []);
+});
 
 test("a steer to an agy child goes through the run session and is confirmed", async () => {
 	const w = await world(), run = w.add("gemini");
