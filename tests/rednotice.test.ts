@@ -40,6 +40,11 @@ test("a process is named by its program, never its arguments: a title, a script 
 	assert.equal(procName("/usr/local/bin/node --max-old-space-size=8000"), "node");
 	assert.equal(procName("/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper vmgr -build-id 1"), "OrbStack Helper");
 	assert.equal(procName("-zsh"), "zsh");
+	// Command lines carry secrets (connection strings, tokens): an interpreter's first argument is named only when it is a script file, never a bare word.
+	assert.equal(procName("python3 Server=db;Password=hunter2"), "python3");
+	assert.equal(procName("node sk-live-abc123"), "node");
+	assert.equal(procName("python3 manage.py runserver"), "python3 manage.py");
+	assert.equal(procName("node postgres://u:pw@db/app"), "node", "a URL with a password is no path");
 });
 
 test("the top consumers by resident size, each with its owner: a worktree by its cwd or an ancestor's command line, a session by its folder, a container VM noted", () => {

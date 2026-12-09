@@ -41,13 +41,13 @@ export const parseMem = (text: string): MemProc[] => text.split("\n").flatMap((l
 const psMem = () => new Promise<MemProc[]>((resolve, reject) => void execFileExe("ps", ["-A", "-o", "pid=,ppid=,rss=,args="], { encoding: "utf8", maxBuffer: 1 << 25, deadline: 5000, env: { ...process.env, LC_ALL: "C" } }, (error, out) => (error && !out ? reject(error) : resolve(parseMem(String(out))))));
 const lsofCwds = async (pids: readonly number[]) => new Map([...(await readCwds(pids))].map(([pid, c]) => [pid, c.path] as const));
 
-const INTERPRETER = /^(?:node|bun|deno|tsx|python[\d.]*|ruby|perl)$/;
-/** The program of a command line: a macOS bundle's name, a process title's first word, an interpreter with its script's file name; never an argument. */
+const INTERPRETER = /^(?:node|bun|deno|tsx|python[\d.]*|ruby|perl)$/, SCRIPT = /^[\w.@+-]+\.(?:[cm]?[jt]s|py|rb|pl)$/, PATH = /^[\w.@+~-]*\/[\w./@+~-]*[\w.+~-]$/;
+/** The program of a command line: a macOS bundle's name, a process title's first word, an interpreter with its script's file name; never an argument (command lines carry passwords and tokens), so a first argument that is neither a script file nor a plain path (no `:`, `=`, quote or space) is left out. */
 export function procName(args: string): string {
 	const bundle = [...args.matchAll(/([^/]+)\.(?:app|xpc)\/Contents\/MacOS\//g)].at(-1)?.[1];
 	if (bundle) return line(bundle).slice(0, 60);
 	const [first = "", next] = args.trim().split(/\s+/), program = basename(first).replace(/^-/, "");
-	return line(INTERPRETER.test(program) && next && !next.startsWith("-") ? `${program} ${basename(next)}` : program).slice(0, 60);
+	return line(INTERPRETER.test(program) && next && (SCRIPT.test(next) || PATH.test(next)) ? `${program} ${basename(next)}` : program).slice(0, 60);
 }
 const VM = /Virtualization\.VirtualMachine|OrbStack|com\.docker|Docker Desktop|qemu-system|vfkit|krunkit|limactl|colima|hyperkit/i;
 const WORKTREE = /\.herdr\/worktrees\/([^/\s'"]+)\/([^/\s'"]+)/;
