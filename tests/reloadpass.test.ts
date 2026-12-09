@@ -237,7 +237,7 @@ test("cancel ends the pass and skips what waits; a restarted server takes up a p
 	assert.equal(next.pass.id, "r2");
 });
 
-test("a cancel while a look waits on a session ends the look: nothing after it is asked or typed, and the cancelled pass is not written over", async () => {
+test("a cancel while a look waits on a session ends the look: nothing after it is asked or typed, the cancelled pass keeps its outcome, and a session that took the ask before the cancel is recorded as reloading", async () => {
 	for (const path of ["request", "type"] as const) {
 		const older = path === "type" ? { bridge: { id: "o", reload: false } } : {};
 		const { w, passes, asked } = world([unit("a", older), unit("b", older)]);
@@ -248,8 +248,9 @@ test("a cancel while a look waits on a session ends the look: nothing after it i
 		assert.deepEqual(path === "request" ? asked() : w.typed, path === "request" ? ["a"] : ["p-a"], `${path}: nothing after the cancel`);
 		const read = passes.status(pass.id)!;
 		assert.equal(read.outcome, "cancelled", path);
-		assert.deepEqual(read.targets.map((t) => [t.name, t.state, t.why]), [["a", "skipped", "cancelled"], ["b", "skipped", "cancelled"]], path);
-		assert.equal(w.logs.filter((l) => /^reload-(request|typed|end) /.test(l)).map((l) => l.split(" ")[0]).join(","), "reload-end", `${path}: one end, the cancel's`);
+		// The session took the ask (or got the keys) before the cancel landed: the record says it will reload, not that it was skipped (review RR-F001).
+		assert.deepEqual(read.targets.map((t) => [t.name, t.state, t.why]), [["a", path === "request" ? "requested" : "typed", `${path === "request" ? "accepted" : "typed"} before the cancel, will reload`], ["b", "skipped", "cancelled"]], path);
+		assert.equal(w.logs.filter((l) => /^reload-(request|typed|end) /.test(l)).map((l) => l.split(" ")[0]).join(","), `reload-end,reload-${path === "request" ? "request" : "typed"}`, `${path}: one end, the cancel's, then the late ask that will reload`);
 	}
 });
 

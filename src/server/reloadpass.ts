@@ -147,6 +147,13 @@ export function createReloadPasses(d: PassDeps) {
 		// A cancel may land during any await of a look: from then on the look acts on nothing and writes nothing (the cancel wrote the pass).
 		const cut = (t?: Target) => Boolean(p.ended) || (t !== undefined && t.state !== "waiting");
 		if (cut()) return;
+		/** A session that took the ask, or got the keys, before a cancel landed will reload: the cancelled pass's record says so (it was written as skipped). */
+		const late = (t: Target, state: "requested" | "typed", s: Seen) => {
+			if (t.state !== "skipped" || t.why !== "cancelled") return;
+			Object.assign(t, { state, why: `${state === "requested" ? "accepted" : "typed"} before the cancel, will reload`, asked: now, looks: 0, bridge: s.bridge?.id, ...(s.bridge?.version ? { from: s.bridge.version } : {}) });
+			d.log(state === "requested" ? "reload-request" : "reload-typed", { pass: p.id, session: t.session.slice(0, 8), name: t.name, late: true });
+			save(p);
+		};
 		const end = (t: Target, state: "skipped" | "failed", why: string) => {
 			Object.assign(t, { state, why });
 			d.log("reload-skip", { pass: p.id, session: t.session.slice(0, 8), state, why });
@@ -186,7 +193,7 @@ export function createReloadPasses(d: PassDeps) {
 			if (verdict.do === "request") {
 				const note = t.session === starter ? endLine({ ...p, targets: p.targets.filter((x) => x !== t), ended: now, outcome: "done" }) : undefined;
 				const r = await d.request(t.session, { pass: p.id, armed: p.armed, ...(note ? { note } : {}) });
-				if (cut(t)) return;
+				if (cut(t)) return void (r?.accepted && late(t, "requested", s));
 				if (!r) { t.unanswered = (t.unanswered ?? 0) + 1; t.why = "no answer"; continue; }
 				if (!r.accepted) { t.why = t.said = (r.reason ?? "refused").slice(0, 120); continue; }
 				Object.assign(t, { state: "requested", asked: now, looks: 0, bridge: s.bridge?.id, ...(s.bridge?.version ? { from: s.bridge.version } : {}) });
@@ -196,7 +203,7 @@ export function createReloadPasses(d: PassDeps) {
 				if (!t.pane) { end(t, "skipped", "no pane"); continue; }
 				let failed: unknown;
 				try { await d.type(t.pane); } catch (error) { failed = error ?? "failed"; }
-				if (cut(t)) return;
+				if (cut(t)) return void (failed === undefined && late(t, "typed", s));
 				if (failed !== undefined) { end(t, "failed", `typing failed: ${String((failed as Error).message ?? failed).slice(0, 160)}`); continue; }
 				Object.assign(t, { state: "typed", asked: now, looks: 0, bridge: s.bridge?.id, from: s.bridge?.version ?? t.from ?? "older" });
 				delete t.why;
