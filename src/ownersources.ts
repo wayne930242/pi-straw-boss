@@ -2,6 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { safeSession } from "./board.ts";
 import { clean } from "./boardtext.ts";
+import { heirsDir } from "./carry.ts";
 import { closeoutPath, closeoutsDir } from "./closeout.ts";
 import type { CloseoutRecord } from "./closeoutrule.ts";
 import { OWED_MS, owedDir } from "./owed.ts";
@@ -120,12 +121,13 @@ async function jobs(dir: string, key: string): Promise<Hit[]> {
 }
 type Memo = NonNullable<Parameters<typeof lineageOf>[2]>;
 const KEYED = (n: string) => /^[0-9a-f]{32}\.json$/.test(n);
-/** The role records and close-outs the lineage follows (pool/lineage.ts), read once per request with fs/promises and checked as their sync readers check them (review R-F003). */
+/** The role records, close-outs and heir marks the lineage follows (pool/lineage.ts), read once per request with fs/promises and checked as their sync readers check them (review R-F003, RR-F001). */
 async function lineageFiles(s: string): Promise<Required<Memo>> {
 	const [roles, outs] = [rolesDir(s), closeoutsDir(s)], text = (file: string) => readFile(file, "utf8").catch(() => "");
 	const records = (await Promise.all((await list(roles, KEYED)).map(async (n) => ((path, r) => (r?.file && path === recordPath(s, r.file) ? [{ path, record: r as RoleRecord & { file: string } }] : []))(join(roles, n), parseRecord(await text(join(roles, n))))))).flat();
 	const closeouts = (await Promise.all((await list(outs, KEYED)).map(async (n) => ((path, r) => (r?.v === 1 && typeof r.at === "number" && typeof r.main?.session === "string" && typeof r.main.file === "string" && Array.isArray(r.runs) && path === closeoutPath(s, r.main.file) ? [{ path, record: r }] : []))(join(outs, n), (await json(join(outs, n))) as CloseoutRecord | undefined)))).flat();
-	return { records, closeouts };
+	const heirs = new Map((await Promise.all((await list(heirsDir(s))).map(async (n) => ((from, to) => (from && typeof to === "string" ? [[from, to] as const] : []))((() => { try { return decodeURIComponent(n.slice(0, -5)); } catch { return ""; } })(), (await json(join(heirsDir(s), n)))?.to)))).flat());
+	return { records, closeouts, heirs };
 }
 const END: Record<string, Relation> = { landed: "landed", returned: "returned", dropped: "dropped" };
 /** The car book: each car life of the ticket (its last state, riding when its train holds its head), the history a restart took back, and the forwards no life took up yet. */
@@ -151,9 +153,9 @@ export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerD
 		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => pool(poolsDir(s), k),
 		trainboard: (k) => trainboard(trainboardDir(s), k, cut), jobs: (k) => jobs(join(s, "jobs", "run"), k), cars: async (k) => (d.cars ? carHits(d.cars, k) : []), ...d.sources,
 	};
-	const files = lineageFiles(s).catch(() => ({ records: [], closeouts: [] })), late = (d.sleep ?? ((ms) => new Promise<void>((r) => void setTimeout(r, ms).unref())))(DEADLINE_MS).then(() => undefined);
+	const files = lineageFiles(s).catch(() => ({ records: [], closeouts: [], heirs: new Map<string, string>() })), late = (d.sleep ?? ((ms) => new Promise<void>((r) => void setTimeout(r, ms).unref())))(DEADLINE_MS).then(() => undefined);
 	const got = await Promise.all((Object.keys(read) as Source[]).map(async (name) => [name, await Promise.race([read[name](q.key).catch((): Hit[] => []), late])] as const));
 	const memo = await Promise.race([files, late]), lineage = new Map<string, string[]>(), partial = [...got.filter(([name, h]) => h === undefined || cuts.has(name)).map(([name]) => name), ...(memo ? [] : ["lineage"])]; // late, or cut at its cap
-	const answer = ownersOf({ ticket: q.ticket, at: d.now, hits: got.flatMap(([, h]) => h ?? []), lineage: (x) => lineage.get(x) ?? (lineage.set(x, lineageOf(s, x, memo ?? { records: [], closeouts: [] })), lineage.get(x)!), ...(d.live ? { live: d.live } : {}) });
+	const answer = ownersOf({ ticket: q.ticket, at: d.now, hits: got.flatMap(([, h]) => h ?? []), lineage: (x) => lineage.get(x) ?? (lineage.set(x, lineageOf(s, x, memo ?? { records: [], closeouts: [], heirs: new Map() })), lineage.get(x)!), ...(d.live ? { live: d.live } : {}) });
 	return { ...answer, ...(d.unknown?.length ? { unknown: d.unknown } : {}), ...(partial.length ? { partial } : {}), ...(d.cars ? {} : { cars: `unknown (${d.carsWhy ?? "sb server not running"})` }), ...(d.live ? {} : { net: `unknown (${d.netWhy ?? "no recent look of the net"}): no main is said live or dead` }) };
 }

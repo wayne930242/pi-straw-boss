@@ -6,7 +6,7 @@ import { afterEach, mock, test } from "node:test";
 import { CarBook } from "../src/server/carbook.ts";
 import { ownerReply, type OwnerOps } from "../src/server/ownerops.ts";
 import { ownerLines } from "../src/owner.ts";
-import { writeHeir } from "../src/carry.ts";
+import { heirsDir, writeHeir } from "../src/carry.ts";
 import { recordPath } from "../src/roles.ts";
 import { postItem, claimItem, poolKey } from "../src/pool/store.ts";
 import { run as cli } from "../src/server/cli.ts";
@@ -168,4 +168,17 @@ test("review R-F004: ledger and open files are no mains; past 64 mains' files th
 	const got = await ask(ops(w), "AB-77");
 	assert.deepEqual(got.owners.map((o) => o.session), ["zz-newest"]);
 	assert.deepEqual(got.partial, ["capacity"]);
+});
+
+test("re-review RR-F001: the heir marks of a handover under way are read once per request with fs/promises, never with readFileSync, and still map", async () => {
+	const w = world();
+	writeHeir(w.stateDir, "old-4", "new-4", w.now());
+	w.forwarded("old-4");
+	const reads = mock.method(fs, "readFileSync");
+	syncBuiltinESMExports();
+	let got: Answer;
+	try { got = await ask(ops(w, { look: () => live("new-4") }), "T-15"); } finally { mock.restoreAll(); syncBuiltinESMExports(); }
+	const car = got.owners.find((o) => o.kind === "car")!;
+	assert.deepEqual([car.session, car.via], ["new-4", ["old-4"]]);
+	assert.deepEqual(reads.mock.calls.map((c) => String(c.arguments[0])).filter((p) => p.includes(heirsDir(w.stateDir))), []);
 });

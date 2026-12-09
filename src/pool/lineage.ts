@@ -12,12 +12,12 @@ export function lineageHead(stateDir: string, session: string): string {
 	return lineageOf(stateDir, session).at(-1)!;
 }
 /** The holder, then each session its lineage reached, head last. */
-export function lineageOf(stateDir: string, session: string, memo: { records?: ReturnType<typeof readRecords>; closeouts?: ReturnType<typeof listCloseouts> } = {}): string[] { // `memo`: the records read once for a caller that follows many sessions (the owner lookup reads them async)
+export function lineageOf(stateDir: string, session: string, memo: { records?: ReturnType<typeof readRecords>; closeouts?: ReturnType<typeof listCloseouts>; heirs?: ReadonlyMap<string, string> } = {}): string[] { // `memo`: the records read once for a caller that follows many sessions (the owner lookup reads them async)
 	const handedTo = (id: string) => (memo.records ??= readRecords(stateDir)).find((r) => idOfFile(r.record.file) === id)?.record.handedOver?.to;
 	const adopter = (id: string) => ((c) => (c?.record.taken?.how === "adopt" ? c.record.taken.by : undefined))((memo.closeouts ??= listCloseouts(stateDir)).find((c) => c.record.main.session === id));
 	const chain = [session];
 	for (let step = 0; step < LINEAGE_STEPS; step++) {
-		const at = chain.at(-1)!, next = heirOf(stateDir, at) ?? handedTo(at) ?? adopter(at);
+		const at = chain.at(-1)!, next = (memo.heirs ? memo.heirs.get(at) : heirOf(stateDir, at)) ?? handedTo(at) ?? adopter(at);
 		if (!next || chain.includes(next)) break;
 		chain.push(next);
 	}
