@@ -1,4 +1,5 @@
 import { readFileSync, rmSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { execFileExe } from "../exe.mjs";
 import { clock, type DeviceCap, writeJson } from "../capacity.ts";
@@ -14,8 +15,8 @@ import { line } from "../safetext.ts";
 // none while no head tower is up, and a notice nobody took is tried again after `RETRY_MS`. Nothing here returns a command line: a process is named by its program (and an interpreter's script) only.
 
 export const RED_NOTICE_MS = 30 * 60_000, RETRY_MS = 10 * 60_000, TOP = 8, RED_NOTICE_FILE = "_red-notice.json";
-/** One row of the process table: resident size in KB, the executable's path (macOS `comm`: the full path, spaces kept, never an argument), and the command line, read only for an interpreter's script,
- * a process title, and the owner. */
+/** One row of the process table: resident size in KB, `comm`, and the command line. `comm` is argv[0] or a title the process set (`exec -a`, `process.title`; Linux: a settable 15-char task name), so it
+ * may hold a secret: it names the program only as a path to a file that exists (`fileExes`, redwatch-F003). The command line is read only for its first word, an interpreter's script, and the owner. */
 export interface MemProc { pid: number; ppid: number; rssKb: number; comm: string; args: string }
 export interface TopProc { pid: number; rssKb: number; name: string; owner?: string; vm: boolean }
 export interface KnownSession { name: string; cwd: string }
@@ -31,6 +32,8 @@ export interface RedNoticeDeps {
 	sessions(): readonly KnownSession[];
 	procs?(): Promise<MemProc[]>;
 	cwds?(pids: readonly number[]): Promise<Map<number, string>>;
+	/** The rows whose `comm` is an absolute path to a file, by pid (default `fileExes`). */
+	exes?(rows: readonly MemProc[]): Promise<Map<number, string>>;
 	ramBytes?: number;
 	home?: string;
 	platform?: NodeJS.Platform;
@@ -56,12 +59,17 @@ const lsofCwds = async (pids: readonly number[]) => new Map([...(await readCwds(
 
 const INTERPRETER = /^(?:node|bun|deno|tsx|python[\d.]*|ruby|perl)$/, SCRIPT = /^[\w.@+-]+\.(?:[cm]?[jt]s|py|rb|pl)$/, PATH = /^[\w.@+~-]*\/[\w./@+~-]*[\w.+~-]$/;
 const WORD = /^[\w.@+-]+$/, BUNDLE = /([^/]+)\.(?:app|xpc)\/Contents\/MacOS\/[^/]+$/;
-/** The program of a process: a macOS bundle's name from its executable's path (`comm`, which holds no argument), an interpreter with its script's file name, a process title's first word, else the
- * executable's file name. Never an argument (command lines carry passwords and tokens): of the command line only its first word and an interpreter's script (a file name or plain path, no `:`, `=`, quote
- * or space) are read, and a bundle among its arguments names nothing (redwatch-F001). */
-export function procName(comm: string, args: string): string {
-	const bundle = BUNDLE.exec(comm)?.[1], [first = "", next] = args.trim().split(/\s+/), argv0 = basename(first).replace(/^-/, "");
-	const program = bundle ?? (basename(comm).replace(/^-/, "") || argv0), script = next && (SCRIPT.test(next) || PATH.test(next)) ? basename(next) : undefined;
+/** The `comm` of each row that is an absolute path to a file that exists: only such a path names a program, as a title or `exec -a` string shaped like a path is no file (redwatch-F003). One stat each. */
+export async function fileExes(rows: readonly MemProc[]): Promise<Map<number, string>> {
+	const found = await Promise.all(rows.map(async (p) => (p.comm.startsWith("/") && (await stat(p.comm).then((s) => s.isFile(), () => false)) ? [[p.pid, p.comm] as const] : [])));
+	return new Map(found.flat());
+}
+/** The program of a process: a macOS bundle's name from its executable path (`exe`: a `comm` checked by `fileExes`, else ""), an interpreter with its script's file name, a process title's first word, else
+ * the executable's file name. Never an argument (command lines carry passwords and tokens): of the command line only its first word and an interpreter's script (a file name or plain path, no `:`, `=`,
+ * quote or space) are read, and a bundle among its arguments names nothing (redwatch-F001). Without `exe`, the command line's first word alone. */
+export function procName(exe: string, args: string): string {
+	const bundle = BUNDLE.exec(exe)?.[1], [first = "", next] = args.trim().split(/\s+/), argv0 = basename(first).replace(/^-/, "");
+	const program = bundle ?? (basename(exe).replace(/^-/, "") || argv0), script = next && (SCRIPT.test(next) || PATH.test(next)) ? basename(next) : undefined;
 	// An interpreter as the command line names it (`python3`, not the framework's `Python` bundle); a title a program set for itself (`next-server` under node) when its first word is a plain word.
 	const name = INTERPRETER.test(argv0) ? (script ? `${argv0} ${script}` : argv0) : INTERPRETER.test(program) && script ? `${program} ${script}` : (bundle ?? (argv0 !== program && WORD.test(argv0) ? argv0 : program));
 	return line(name).slice(0, 60);
@@ -71,7 +79,7 @@ const WORKTREE = /\.herdr\/worktrees\/([^/\s'"]+)\/([^/\s'"]+)/;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The `n` processes with the most resident memory, each with its owner: the first of its cwd, its command line, then its ancestors' (8 at most) that names a worktree or a session's folder (not the home or the root). */
-export function topMemory(table: readonly MemProc[], cwds: ReadonlyMap<number, string>, sessions: readonly KnownSession[], n: number, home: string): TopProc[] {
+export function topMemory(table: readonly MemProc[], cwds: ReadonlyMap<number, string>, exes: ReadonlyMap<number, string>, sessions: readonly KnownSession[], n: number, home: string): TopProc[] {
 	const byPid = new Map(table.map((p) => [p.pid, p])), folders = sessions.filter((s) => s.cwd && s.cwd !== home && s.cwd !== "/").sort((a, b) => b.cwd.length - a.cwd.length);
 	const ownerIn = (text: string | undefined): string | undefined => {
 		if (!text) return undefined;
@@ -85,7 +93,7 @@ export function topMemory(table: readonly MemProc[], cwds: ReadonlyMap<number, s
 	return [...table].sort((a, b) => b.rssKb - a.rssKb).slice(0, n).map((p) => {
 		let owner: string | undefined, at: MemProc | undefined = p;
 		for (let hops = 0; at && owner === undefined && hops <= 8; hops++, at = at.ppid > 1 && at.ppid !== at.pid ? byPid.get(at.ppid) : undefined) owner = ownerIn(cwds.get(at.pid)) ?? ownerIn(at.args);
-		return { pid: p.pid, rssKb: p.rssKb, name: procName(p.comm, p.args), ...(owner ? { owner } : {}), vm: VM.test(p.args) };
+		return { pid: p.pid, rssKb: p.rssKb, name: procName(exes.get(p.pid) ?? "", p.args), ...(owner ? { owner } : {}), vm: VM.test(p.args) };
 	});
 }
 
@@ -103,9 +111,10 @@ export function createRedNotice(d: RedNoticeDeps) {
 	const top = async (): Promise<{ procs: TopProc[]; at: number } | { error: string }> => {
 		if (platform === "win32") return { error: "no process table on Windows" };
 		try {
-			const at = d.now(), table = await (d.procs ?? psMem)(), pids = [...table].sort((a, b) => b.rssKb - a.rssKb).slice(0, TOP).map((p) => p.pid);
+			const at = d.now(), table = await (d.procs ?? psMem)(), rows = [...table].sort((a, b) => b.rssKb - a.rssKb).slice(0, TOP), pids = rows.map((p) => p.pid);
 			const cwds = await (d.cwds ?? lsofCwds)(pids).catch(() => new Map<number, string>()); // the owners from command lines alone
-			return { procs: topMemory(table, cwds, d.sessions(), TOP, d.home ?? process.env.HOME ?? ""), at };
+			const exes = await (d.exes ?? fileExes)(rows).catch(() => new Map<number, string>()); // the names from first words alone
+			return { procs: topMemory(table, cwds, exes, d.sessions(), TOP, d.home ?? process.env.HOME ?? ""), at };
 		} catch (error) { return { error: (error as Error).message || String(error) }; }
 	};
 	return {

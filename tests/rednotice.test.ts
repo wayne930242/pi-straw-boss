@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { createRedNotice, type MemProc, parseMem, procName, RED_NOTICE_FILE, RED_NOTICE_MS, type RedNoticeDeps, topMemory } from "../src/server/rednotice.ts";
+import { createRedNotice, fileExes, type MemProc, parseMem, procName, RED_NOTICE_FILE, RED_NOTICE_MS, type RedNoticeDeps, topMemory } from "../src/server/rednotice.ts";
 import { fakeClock } from "./fake-clock.ts";
 
 // The head tower's notice of a long red (boss 2026-12-09: 「紅燈超過30分鐘就通知 head tower，列出吃記憶體的程式」): once a red has held 30 minutes on this device, one notice to the head tower with what holds it
@@ -26,6 +26,7 @@ const TABLE: MemProc[] = [
 	{ pid: 960, ppid: 1, rssKb: 450_000, comm: "/usr/local/bin/node", args: "pi" },
 	{ pid: 970, ppid: 1, rssKb: 120_000, comm: "/usr/local/bin/node", args: "/usr/local/bin/node /opt/tools/thing.js --token=SECRET123" },
 ];
+const EXES = new Map(TABLE.flatMap((p) => (p.comm.startsWith("/") ? [[p.pid, p.comm] as const] : [])));
 const CWDS = new Map([[901, "/Users/u/projects/skald"], [960, "/Users/u/.herdr/worktrees/pi-straw-boss/feat-red-notice"], [700, "/"]]);
 const SESSIONS = [{ name: "skald main", cwd: "/Users/u/projects/skald" }, { name: "home", cwd: HOME }];
 
@@ -61,10 +62,32 @@ test("a process is named by its executable (comm), never its arguments: a title,
 	assert.equal(procName("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --type=renderer"), "Google Chrome", "a bundle path with a space still names its bundle");
 	assert.equal(procName("/usr/bin/open", "/usr/bin/open -a Foo.app/Contents/MacOS/Foo"), "open");
 	assert.equal(procName("", "/usr/bin/xcrun notarytool Foo.app/Contents/MacOS/Foo"), "xcrun", "no comm: the command line's first word only");
+	// redwatch-F003: `comm` is argv[0] or a title a process sets (`exec -a`, `process.title`), so procName takes only an executable path checked to be a file; without one, the command line's first word.
+	assert.equal(procName("", "x: password=hunter2"), "x:");
+	assert.equal(procName("", "ghp_TOKEN 6"), "ghp_TOKEN", "no more than the first word");
+	assert.equal(procName("", "-zsh"), "zsh");
+});
+
+test("an executable path is trusted only when it is a file: a title or `exec -a` string shaped like a path or bundle is not (redwatch-F003)", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "psb-exe-")), real = join(dir, "Foo Bar.app", "Contents", "MacOS", "Foo Bar");
+	dirs.push(dir);
+	mkdirSync(join(dir, "Foo Bar.app", "Contents", "MacOS"), { recursive: true });
+	writeFileSync(real, "");
+	const table: MemProc[] = [
+		{ pid: 1, ppid: 0, rssKb: 30, comm: real, args: `${real} --token=SECRET` },
+		{ pid: 2, ppid: 0, rssKb: 20, comm: "x: user=alice password=hunter2 db", args: "x: user=alice password=hunter2 db" },
+		{ pid: 3, ppid: 0, rssKb: 10, comm: "/Applications/Evil.app/Contents/MacOS/ghp_TOKENABC", args: "/Applications/Evil.app/Contents/MacOS/ghp_TOKENABC 6" },
+		{ pid: 4, ppid: 0, rssKb: 5, comm: dir, args: "worker --pw=hunter2" },
+	];
+	const exes = await fileExes(table);
+	assert.deepEqual([...exes], [[1, real]]);
+	const names = topMemory(table, new Map(), exes, [], 4, HOME).map((p) => p.name);
+	assert.deepEqual(names, ["Foo Bar", "x:", "ghp_TOKENABC", "worker"]);
+	assert.doesNotMatch(names.join(" "), /hunter2|password|SECRET|Evil/);
 });
 
 test("the top consumers by resident size, each with its owner: a worktree by its cwd or an ancestor's command line, a session by its folder, a container VM noted", () => {
-	const top = topMemory(TABLE, CWDS, SESSIONS, 4, HOME);
+	const top = topMemory(TABLE, CWDS, EXES, SESSIONS, 4, HOME);
 	assert.deepEqual(top.map((p) => [p.pid, p.name, p.owner, p.vm]), [
 		[700, "com.apple.Virtualization.VirtualMachine", undefined, true],
 		[952, "next-server", "worktree skald/e2e-x", false],
@@ -81,7 +104,7 @@ function world(over: Partial<RedNoticeDeps> = {}) {
 	const make = () => createRedNotice({
 		dir, now: clock.now, log: (event, facts) => void logs.push(`${event} ${JSON.stringify(facts)}`), ramBytes: 48 * GIB, home: HOME, platform: "darwin",
 		head: () => w.head, tellHead: async (text, key) => (told.push({ text, key }), w.answer), sessions: () => SESSIONS,
-		procs: async () => (w.ps++, TABLE), cwds: async (pids) => new Map(pids.flatMap((p) => (CWDS.has(p) ? [[p, CWDS.get(p)!] as const] : []))), ...over,
+		procs: async () => (w.ps++, TABLE), exes: async (rows) => new Map(rows.flatMap((p) => (EXES.has(p.pid) ? [[p.pid, EXES.get(p.pid)!] as const] : []))), cwds: async (pids) => new Map(pids.flatMap((p) => (CWDS.has(p) ? [[p, CWDS.get(p)!] as const] : []))), ...over,
 	});
 	return { w, make };
 }
