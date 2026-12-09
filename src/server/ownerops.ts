@@ -32,3 +32,5 @@ export function ownerReply(o: OwnerOps, request: Request): Promise<Reply> | unde
 	return lookupOwners(q, { stateDir: o.stateDir, now, ...(cars ? { cars } : { carsWhy: "the sb server is still starting" }), ...(live ? { live } : { netWhy: "the sb server has no look of the net from the last 5 minutes" }),
 		unknown: (o.allies?.() ?? []).map((d) => ({ device: d.label, why: "teammates' boards carry no tickets" })), ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.sources ? { sources: o.sources } : {}) }).then((a) => ({ ok: true, ...a }), (error: Error) => ({ ok: false, error: error.message }));
 }
+/** The answer for a tower run's `board_read {ticket}` (runtools.ts): the op's, a refusal thrown. */
+export const ownerAnswer = async (o: OwnerOps, ticket: unknown): Promise<Record<string, unknown>> => (({ ok, error, ...a }) => { if (!ok) throw new Error(String(error)); return a; })(await ownerReply(o, { cmd: "owner", ticket })!);

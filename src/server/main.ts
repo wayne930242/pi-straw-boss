@@ -36,7 +36,7 @@ import { operateOff } from "./operateoff.ts";
 import { operateWire, type OperateWire } from "./operatewire.ts";
 import { createLog, tailLog } from "./log.ts";
 import { type Cars, carsReply, startCars } from "./carops.ts";
-import { type OwnerOps, ownerReply } from "./ownerops.ts";
+import { ownerAnswer, type OwnerOps, ownerReply } from "./ownerops.ts";
 import { type AskOps, startAsks } from "./askops.ts";
 import { procsReply, startProcs, type StartProcs } from "./procsops.ts";
 import { type StartWatches, startWatches, type WatchRoutes, watchReply } from "./watchesops.ts";
@@ -469,7 +469,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		const autoAnswer = autoReply(auto, request, unattended); if (autoAnswer) return autoAnswer;
 		const owners = procsReply(procs, request) ?? watchReply(dog, request, () => towerRuns().enabled) ?? threadReply(threads?.threads, request, threads?.sessionsDir ?? ""); if (owners) return owners;
 		const carsAnswer = carsReply(cars, request); if (carsAnswer) return carsAnswer;
-		const owned = ownerReply({ stateDir: slot.stateDir, now, book: () => cars?.book, look: () => looked, allies: () => link?.holder?.allySeen() ?? [] }, request); if (owned) return owned; // who owns a ticket now (ownerops.ts)
+		const owned = ownerReply(ownerOps, request); if (owned) return owned; // who owns a ticket now (ownerops.ts)
 		const asksAnswer = bossAsks?.reply(request); if (asksAnswer) return asksAnswer;
 		const tower = entryReply(towers, cfg.run, request) ?? towerCommand(request, run);
 		if (tower) return tower;
@@ -681,7 +681,9 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		world: () => cfg.world(), hasLiveTower: (ws) => Boolean(towers?.identityOf(ws)),
 		...o.ledgerSweep,
 	}) : undefined;
+	const ownerOps: OwnerOps = { stateDir: slot.stateDir, now, book: () => cars?.book, look: () => looked, allies: () => link?.holder?.allySeen() ?? [] }; // the owner lookup's sources (ownerops.ts)
 	const serverTools: ServerTools = {
+		owner: (ticket) => ownerAnswer(ownerOps, ticket),
 		...(ledgerSweep ? { ledgerSweep: ledgerSweep.run } : {}),
 		status: () => ({ state: phase === "ready" ? "live" : phase, version, pid, mode, desk, uptimeMs: now() - startedAt, log: fileOf(slot, "log"), ...(own.lastError ? { lastError: own.lastError } : {}), ...(readRecord(slot)?.lastRestart ? { lastRestart: readRecord(slot)!.lastRestart } : {}) }),
 		logs: (lines) => tailLog(fileOf(slot, "log"), lines),
