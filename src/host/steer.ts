@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@weihung1017/maestro/pi/subagents/state";
 import { RUN_END_EVENT, type RunEnd, runEndOf } from "./run-end.ts";
 import { steerSender } from "./steer-bus.ts";
+import { isAgy, sendToAgy } from "./agy-send.ts";
 
 interface Launch { id: string; name: string; file: string; scripts: string }
 /** A replacement pi can retain Maestro's process-wide running map, and a fork can copy another session's tool results. Require the launch acknowledgement
@@ -56,6 +57,9 @@ export function registerSteer(pi: ExtensionAPI): void {
 				return answer("refused", `This run ended or is no longer available. Once its pane has stopped, use subagent_resume ${JSON.stringify(resume)}.`, resume);
 			};
 			if (!row) return ended();
+			// An agy child has no pi-intercom: Maestro types the steer into its Herdr pane, or says why it did not (agy at its own prompt, pane state unread).
+			if (isAgy(row)) { const sent = await sendToAgy(readGlobalSlot<SubagentRuntime>(RUNTIME_KEY), row, message);
+				return sent.ok ? answer("delivered", `Delivered to agy child ${JSON.stringify(target.name)} (${target.id}): typed into its Herdr pane.`) : answer("refused", `Not sent to agy child ${JSON.stringify(target.name)} (${target.id}): ${sent.error}`); }
 			const off = pi.events.on(RUN_END_EVENT, raw => {
 				const end = raw as RunEnd;
 				if (end?.id === target.id) eventFile = finalFile(end);
