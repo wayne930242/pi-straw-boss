@@ -23,6 +23,7 @@ test("starterGate: until C1 only the boss, the server's own pass, and a standing
 	assert.equal(starterGate({ kind: "command", session: "std" }, seen), undefined);
 	for (const session of ["co", "plain", "chat", "tw", "far", "nobody"]) assert.equal(starterGate({ kind: "command", session }, seen), STARTER_REFUSED, session);
 	assert.match(STARTER_REFUSED, /ask the boss \(\/boss reload\) or the head tower/);
+	assert.match(STARTER_REFUSED, /do not change your kind \(boss_duty\) for this/, "the refusal is no hint to become a standing main (review RR-F002)");
 });
 
 test("reloadGate: a target no guard holds is asked in process, and one whose sb has no in-process reload is typed into", () => {

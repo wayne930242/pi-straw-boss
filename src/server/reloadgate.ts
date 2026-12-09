@@ -81,7 +81,7 @@ function holdOf(f: ReloadFacts): WaitReason | undefined {
 	return undefined;
 }
 
-export const STARTER_REFUSED = "Only the boss or this computer's standing main starts a reload pass: ask the boss (/boss reload) or the head tower.";
+export const STARTER_REFUSED = "Only the boss or this computer's standing main starts a reload pass: ask the boss (/boss reload) or the head tower; do not change your kind (boss_duty) for this.";
 /**
  * Who may start a pass, until C1 holds it to the command main the server opened (boss 2026-12-09, 「只有我和常駐值勤 main（建議）」): the boss (his typed `/boss reload`, or a shell with no intercom id), the server's own pass,
  * and a main of this computer whose kind is `standing`, as the look found it. Every other main, a chatter, a tower, and a session the look does not know are refused.
