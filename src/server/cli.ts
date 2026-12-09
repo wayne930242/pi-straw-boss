@@ -311,7 +311,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 		const trains = flags.force === true ? undefined : trainsRefusal(runningTrains(slot.stateDir, { ...(deps.train?.now ? { now: deps.train.now } : {}), ...(deps.train?.alive ? { alive: deps.train.alive } : {}) }), "give --force with --reason to restart anyway");
 		if (trains) return (err(`${trains}\n`), 1);
 		const done = await restart(ctx, { reason, downgrade: flags.downgrade === true });
-		json({ server: done.server, pid: done.record.pid, version: done.record.version, url: guiUrl(done.record) });
+		json({ server: done.server, pid: done.record.pid, version: done.record.version, ...(done.record.gui ? { guiPort: done.record.gui.port } : {}) });
 		return 0;
 	}
 

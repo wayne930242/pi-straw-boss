@@ -74,7 +74,8 @@ test("packaged: the packed package installs with pi's npm flags (no pi packages 
 		assert.match(await page.text(), /Straw Net/);
 		const gui = JSON.parse(readFileSync(join(agent, "straw-boss", "gui.json"), "utf8")) as { pid: number; owner: string; port: number };
 		assert.deepEqual([gui.pid, gui.owner, `http://127.0.0.1:${gui.port}/`], [up.pid, `sb server (pid ${up.pid})`, url.replace(/[0-9a-f]{32}\/$/, "")]);
-		assert.equal(sb("status").url, url, "status prints the same URL");
+		assert.deepEqual(live.gui, { port: gui.port });
+		assert.equal(live.url, undefined, "status does not print a launch URL");
 		const broker = join(agent, "intercom", "broker.pid");
 		if (existsSync(broker)) started.push(Number(readFileSync(broker, "utf8").trim()));
 		const stopping = Date.now();

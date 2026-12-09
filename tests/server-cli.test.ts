@@ -68,15 +68,19 @@ test("status says gone with no server, and never prints the secret or the socket
 	assert.ok(!live.out.includes(world.record()!.secret) && !live.out.includes(world.record()!.socket) && !live.out.includes("secret"));
 });
 
-test("status carries the GUI's url from the record; a GUI stopped on purpose is gui-stopped while the server runs, and up starts it again on the same port under the same token and it answers 200", async () => {
+test("status reports the GUI port and stopped state without the launch URL; up reopens the GUI at its original URL", async () => {
 	const s = await world.start();
 	await s.handle.ready;
 	const gui = world.record()!.gui!, url = `http://127.0.0.1:${gui.port}/${gui.token}/`;
-	assert.equal((await cli(["status"])).json?.url, url);
+	const live = await cli(["status"]);
+	assert.equal(live.out.includes(gui.token), false, "status must not disclose the GUI token");
+	assert.deepEqual(live.json?.gui, { port: gui.port });
+	assert.equal(live.json?.url, undefined);
 	const record = world.record()!;
 	assert.equal((await callControl(record.socket, record.secret, { cmd: "gui-stop" })).reply?.ok, true);
 	const stopped = await cli(["status"]);
-	assert.deepEqual([stopped.json?.state, stopped.json?.url], ["gui-stopped", url]);
+	assert.deepEqual([stopped.json?.state, stopped.json?.gui], ["gui-stopped", { port: gui.port, stopped: true }]);
+	assert.equal(stopped.out.includes(gui.token), false, "status must not disclose the stopped GUI's token");
 	await assert.rejects(fetch(url), "the page is down");
 	const up = await cli(["up"]);
 	assert.equal(up.code, 0, up.err);
@@ -375,6 +379,10 @@ test("restart restarts with a reason and says what it did; it refuses a stopped 
 	assert.equal(done.code, 0);
 	assert.equal(done.json?.server, "restarted");
 	assert.equal(done.json?.version, "0.44.0");
+	const gui = world.record()!.gui!;
+	assert.equal(done.out.includes(gui.token), false, "restart must not disclose the GUI token");
+	assert.equal(done.json?.url, undefined);
+	assert.equal(done.json?.guiPort, gui.port);
 	assert.match(await import("node:fs").then((fs) => fs.readFileSync(fileOf(world.slot, "log"), "utf8")), /restart reason="from the test" by="cli restart"/);
 	const old = await cli(["restart"], { version: "0.43.0" });
 	assert.equal(old.code, 1);

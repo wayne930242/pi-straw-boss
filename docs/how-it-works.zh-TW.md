@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 801f442c947a -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ c7909e794eed -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -3490,8 +3490,8 @@ sequenceDiagram
 | `up [--dir FOLDER --label NAME] [--timeout SECONDS] [--exact] [--force --reason TEXT]` | 確保有 server 在執行；印出一行 JSON（`url`（GUI 的，server 回應 200 之後取自 server 自己的答案）、`pid`、`started`、`version`、`package`、`mode`、`desk`、`server` = `found`、`started`、`restarted` 或 `upgraded`、`log`、`steps`（herdr、version、server、gui；帶 `--dir` 時還有 integration、base、tower）、`warnings`）。`up` 是老闆自己的啟動，所以它會啟動被刻意停掉的 GUI；無法恢復的遠端存取是 `remote_off` 警告，想要卻無法回來的 Wi-Fi 存取是 `lan_off`。`--timeout` 限制這次呼叫的等待，也就是鎖的等待與啟動等待加總，以及桌面步驟的每次 Herdr 呼叫（Windows 上預設 90 秒，其他地方 30 秒），從 `up` 在執行中的 `node` 行程裡開始它的步驟那一刻起算：在那之前啟動 `node` 與載入 CLI，以及在答案寫出之後離開，都在它之外（安靜的機器上約 0.5 秒，資源吃緊的機器上還要多幾秒：在 4 vCPU 上跑 16 個忙碌行程時，`--timeout 5` 在牆鐘上 11.7 秒才結束，其中 5.3 秒是呼叫自己的），所以呼叫者對 `up` 自己的上限應該是 timeout 加一點餘裕；等待逾時時，stderr 上的 JSON 會在 `step` 旁邊以 `wait` 指名它：`lock`、`start`、`hello` 或 `exit`。執行中的較新 server 是 `warnings` 裡的 `server_newer`，在 `--exact` 下則是在步驟 `version` 以結束碼 1 結束。`--dir` 與 `--label` 會加入桌面步驟，且需要 `STRAW_BOSS_DESK=1`（[桌面模式](#桌面模式up---dir)）：`integration`，然後在 `gui` 之前是 `base` 與 `tower`，輸出中有 `workspace`、`pane`、`tower`、`created`、`integration`。 |
 | `serve` | 在前景執行 server，給 supervisor（systemd、launchd）用。它會在同一個連接埠上（同一個 token 之下）接管獨立的 server；另一個存活的 `serve` 會讓它以 4 結束。 |
 | `stop` | 刻意停止 server（`server.json` 裡的 `stopped`）；pi session 不會再次啟動它（它們的查看會放過已停止的 server），只有老闆的指令（`up`、`serve`、`/boss server`）才會清除它。對 `serve` server 會被拒絕，結束碼 5：請停止它的 supervisor。 |
-| `status` | 印出一行 JSON：`state`（`live`、`restarting`、`stopped`、`gui-stopped` 或 `gone`，[shell 的狀態](#shell-的狀態)）、紀錄的事實（絕不含密鑰）、GUI 的 `url`、存活 server 的運行時間與遠端存取（`remote`）、Wi-Fi 存取（`lan`：是否想要且已開啟、連接埠、不含 token 的入口 `url`、提供服務的位址與它們的介面、待處理配對請求的數量，以及一個 `note`），以及它消失時的上次啟動錯誤。server 停止時也能運作。 |
-| `restart [--reason TEXT] [--by TEXT] [--downgrade] [--force]` | 在同一個連接埠、同一個 token 之下重啟（`--downgrade` 到 D27 之前的套件會產生新的 token，並解除每個裝置的配對）。原因是單行 1 到 200 個字元；`--by` 在 log 中指名提出者（GUI 的 Restart 按鈕使用它）。有火車在跑時拒絕，exit 1；需要 `--reason` 的 `--force` 照樣重啟。 |
+| `status` | 印出一行 JSON：`state`（`live`、`restarting`、`stopped`、`gui-stopped` 或 `gone`，[shell 的狀態](#shell-的狀態)）、紀錄的事實（絕不含密鑰）、GUI 的 `port` 與設定時才顯示的 `stopped`（不含 token 或啟動網址）、存活 server 的運行時間與遠端存取（`remote`）、Wi-Fi 存取（`lan`：是否想要且已開啟、連接埠、不含 token 的入口 `url`、提供服務的位址與它們的介面、待處理配對請求的數量，以及一個 `note`），以及它消失時的上次啟動錯誤。server 停止時也能運作。 |
+| `restart [--reason TEXT] [--by TEXT] [--downgrade] [--force]` | 在同一個連接埠、同一個 token 之下重啟（`--downgrade` 到 D27 之前的套件會產生新的 token，並解除每個裝置的配對）。JSON 會回傳 `server`、`pid`、`version`，有 GUI 紀錄時也會回傳 `guiPort`，但不含啟動網址。原因是單行 1 到 200 個字元；`--by` 在 log 中指名提出者（GUI 的 Restart 按鈕使用它）。有火車在跑時拒絕，exit 1；需要 `--reason` 的 `--force` 照樣重啟。 |
 | `logs [--lines N] [--follow]` | 印出 log 的尾端（預設 200 行）。 |
 
 結束碼：0 完成；1 某個步驟失敗（stderr 上一行 JSON）；2 用法錯誤；3 server 無法執行（`start-error.json` 說明原因）；4 `serve` 發現有存活的 `serve`；5 `stop` 發現是 `serve` server。
