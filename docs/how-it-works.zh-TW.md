@@ -849,6 +849,25 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 </details>
 
+#### 誰持有這張票
+
+`cli.mjs owner <id> [--json]`、`board_read({ ticket })` 與 `/boss owner <id>` 回答這台電腦上現在誰持有一張票，答案來自 sb server 的同一個操作 `owner`（`src/owner.ts`、`src/ownersources.ts`、`src/server/ownerops.ts`、`src/boardowner.ts`；設計是 `docs/specs/2026-12-09-owner-lookup.md`）。它列出每一筆命中，不替你挑一筆。
+
+<details>
+<summary>細節</summary>
+
+**來源。** 每個主智慧體的容量檔：它的票號索引（每個帶票號的未完成 todo，接著是已完成的，最多 64 筆，各帶 `since`，即那張票第一次出現在那個 todo 上的時間，`/reload` 後保留），以及主旨提到這個 id 的未完成 todo。另有主智慧體欠的回覆、收尾紀錄（收尾時帶票號的未完成 todo，以及誰接手）、工作池的項目、列車看板與調車場、這台裝置替隊友跑的 link job，以及 server 記憶體裡的車簿（轉交、正在列車上或等列車的車、它的結局，重啟後則以 `unconfirmed (restart)` 顯示的歷史）。索引不離開這台電腦：容量讀取端不讀它，所以看板、裝置列與送給盟友的線路都不帶它。
+
+**比對。** 查詢與每個記錄的 id 都先過看板的票號檢查（`ticketField`），再不分大小寫：`mp-6804` 就是 `MP-6804`，而 `#92` 不是 `skald#92`。檢查後變空的 id 會被拒絕，並說明允許的格式。命中分 `ticket`（記錄的 id）與 `subject`（id 以完整詞出現在 todo 主旨、計畫節點、工作池任務或欠的回覆開頭：`fix MP-123:` 裡有 `MP-123`，`MP-1234` 裡沒有）。
+
+**答案。** JSON，含 `ticket`、`at`、`conflict` 與 `owners`；每一筆有 `kind`（`main`、`train`、`integrator`、`car`、`pool`、`job`、`closeout`）、`relation`（`doing`、`next`、`done`、`forwarded`、`waiting`、`riding`、`landed`、`returned`、`dropped`、`open`、`claimed`、`sent`、`owes`）、`match`、session 與它的名稱、工作區與分頁、狀態、`since`、綁定的子代理與它是否在跑，以及 `evidence`。順序是進行中、等待中、已結束。來源提到的 session（車的協調者、工作池認領者、已死的主智慧體）會沿著它的傳承（交接、輪替、收養）對到最新的那一個，舊 id 放在 `via`。server 最近一次看網路時沒看到的主智慧體標為 `dead`，收尾紀錄標為 `closed`。兩個活著的主智慧體都以票號把它標成進行中時，`conflict: true`，並附一行說明。CLI 每個持有者印一行，用本地時間。
+
+**界限。** 這個操作只在被請求時跑：用 `fs/promises` 讀檔（最多 64 個容量檔與 64 個列車看板），用容量監看最近一次看到的網路（不呼叫 Herdr 或 git，不開行程），2 秒後停下，沒回應的來源列在 `partial`。其他連結的裝置列在 `unknown`，因為它們的看板不帶票號。
+
+**沒有 server 時。** `board_read({ ticket })` 與 `/boss owner` 用 session 自己看到的網路自行讀檔，並說 `cars: unknown (sb server not running)`；`cli.mjs owner` 會拒絕，並說明如何啟動 server。遠端回合裡 `board_read` 不給 `owners`，就像不給 `pool`。塔台回合的 `board_read({ ticket })` 直接問 server 的操作。
+
+</details>
+
 ### 現在有事要老闆回答嗎？
 
 指示器可以定期讀取 `<state dir>/attention.json` 或執行 `cli.mjs attention`，兩者都不需要擁有者的控制 socket。
