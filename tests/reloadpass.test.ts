@@ -10,7 +10,7 @@ import { TYPE_IDLE_MS } from "../src/server/reloadgate.ts";
 // The reload pass (src/server/reloadpass.ts, docs/specs/2026-12-09-command-center.md §5, slice C6): a world of sessions as a look sees them, the in-process answers and the typing faked, the clock owned.
 
 const MIN = 60_000;
-const unit = (session: string, over: Partial<Seen> = {}): Seen => ({ session, name: session, role: "main", pane: `p-${session}`, remote: false, status: "idle", focused: false, subagents: 0, monitors: 0, bridge: { id: `b-${session}-1`, reload: true, version: "1.0.0", start: "startup" }, ...over });
+const unit = (session: string, over: Partial<Seen> = {}): Seen => ({ session, name: session, role: "main", pane: `p-${session}`, remote: false, status: "idle", focused: false, subagents: 0, monitors: 0, loops: false, bridge: { id: `b-${session}-1`, reload: true, version: "1.0.0", start: "startup" }, ...over });
 
 function world(seen: Seen[]) {
 	const w = {

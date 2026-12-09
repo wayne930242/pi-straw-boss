@@ -23,7 +23,7 @@ const KEEP = 20;
 export interface Seen {
 	session: string; name: string; role: string; duty?: string; pane?: string; remote: boolean;
 	/** Herdr's agent status of its pane (the net's mark). */ status: string;
-	focused: boolean; subagents: number; monitors: number | undefined;
+	focused: boolean; subagents: number; monitors: number | undefined; /** An active loop (pi-loop-monitor's file). */ loops: boolean;
 	bridge?: { id: string; reload: boolean; version?: string; start?: string; reloaded?: { pass: string; from: string } };
 }
 /** Who started a pass: the boss (`/boss reload`, a shell's `cli.mjs reload`), the command main (a session; C1 will hold it to the session the server opened), or the server's own pass after an install. */
@@ -172,7 +172,7 @@ export function createReloadPasses(d: PassDeps) {
 			const s = by.get(t.session)!, others = p.targets.some((x) => x.session !== t.session && !terminal(x.state));
 			if (past && t.said) { end(t, "skipped", t.said); continue; }
 			const facts = {
-				status: s.status, idleMs: t.idleSince === undefined ? 0 : now - t.idleSince, focused: s.focused, bridge: s.bridge ? (s.bridge.reload ? "reload" as const : "older" as const) : "none" as const, subagents: s.subagents, monitors: s.monitors, armed: p.armed,
+				status: s.status, idleMs: t.idleSince === undefined ? 0 : now - t.idleSince, focused: s.focused, bridge: s.bridge ? (s.bridge.reload ? "reload" as const : "older" as const) : "none" as const, subagents: s.subagents, monitors: s.monitors, loops: s.loops, armed: p.armed,
 				editor: "empty" as "empty" | "text" | "unknown", train: s.role === "train" || s.duty === "integrator", trainsRun: trains, hold, red, inFlight: flying, starterLast: t.session === starter && others, unanswered: t.unanswered ?? 0, pastDeadline: past,
 			};
 			let verdict = reloadGate(facts);

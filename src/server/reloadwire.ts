@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Hub } from "../dialogs.ts";
 import type { HerdrRun, World } from "../herdr.ts";
 import type { Found, Net, Unit } from "../net.ts";
+import { armedLoop } from "./capops.ts";
 import { freshPressure } from "./loadstate.ts";
 import { runningTrains } from "./restartguard.ts";
 import { starterGate } from "./reloadgate.ts";
@@ -16,8 +18,8 @@ import type { Reply, Request } from "./socket.ts";
 /** Each of the two Herdr calls of a typed reload. */
 export const TYPE_MS = 5_000;
 
-/** The sessions of a reading as the pass sees them: each unit with its role, its pane's focus, its live subagents, and its bridge. */
-export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> | undefined; bridgeOf: Hub["bridgeOf"]; world?: Pick<World, "panes" | "workspaces"> }): Seen[] {
+/** The sessions of a reading as the pass sees them: each unit with its role, its pane's focus, its live subagents, its active loops, and its bridge. */
+export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> | undefined; bridgeOf: Hub["bridgeOf"]; world?: Pick<World, "panes" | "workspaces">; /** Whether the session has an active loop (its pi-loop-monitor file). */ loops?(session: string): boolean }): Seen[] {
 	const focused = (pane: string | undefined) => {
 		const p = pane ? d.world?.panes.find((x) => x.pane_id === pane) : undefined, w = p && d.world?.workspaces.find((x) => x.workspace_id === p.workspace_id);
 		return Boolean(w?.focused && w.active_tab_id === p!.tab_id);
@@ -26,7 +28,7 @@ export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> |
 		const pane = d.lookup(u.key)?.pane, b = d.bridgeOf(u.key);
 		return {
 			session: u.key, name: u.name, role: u.role, ...(u.duty ? { duty: u.duty } : {}), ...(pane ? { pane } : {}), remote, status: u.mark, focused: focused(pane), subagents: u.subs.filter((x) => !x.ended).length,
-			monitors: b ? b.running : undefined, ...(b ? { bridge: { id: b.id, reload: b.reload, ...(b.sb ? { version: b.sb.version, start: b.sb.start, ...(b.sb.reloaded ? { reloaded: b.sb.reloaded } : {}) } : {}) } } : {}),
+			monitors: b ? b.running : undefined, loops: d.loops?.(u.key) ?? false, ...(b ? { bridge: { id: b.id, reload: b.reload, ...(b.sb ? { version: b.sb.version, start: b.sb.start, ...(b.sb.reloaded ? { reloaded: b.sb.reloaded } : {}) } : {}) } } : {}),
 		};
 	};
 	const out: Seen[] = [];
@@ -68,6 +70,7 @@ export function diskVersion(root: string, fallback: string): string {
 
 export interface StartReloads {
 	dir: string; stateDir: string; root: string; version: string; now(): number;
+	/** pi-loop-monitor's folder (`~/.pi/loops` by default). */ loopsDir?: string;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** A fresh reading of the net, with the hub's bridges bound to it. */
 	read(): Promise<Net>;
@@ -84,7 +87,7 @@ export function startReloads(o: StartReloads): ReloadPasses {
 		hold: () => false, // C4 (the maintenance hold) is not built: a train step holds trains and integrators until it ends
 		look: async () => {
 			const [net, world] = await Promise.all([o.read(), o.world().catch(() => undefined)]);
-			return seenOf(net, { lookup: o.lookup, bridgeOf: (s) => o.hub().bridgeOf(s), ...(world ? { world } : {}) });
+			return seenOf(net, { lookup: o.lookup, bridgeOf: (s) => o.hub().bridgeOf(s), loops: (s) => armedLoop(o.loopsDir ?? join(homedir(), ".pi", "loops"), s, o.now()), ...(world ? { world } : {}) });
 		},
 		request: (session, ask) => o.hub().reload(session, ask),
 		editor: async (session) => ((e) => (e === "empty" ? "empty" : e === "text" || e === "command" ? "text" : "unknown"))((await o.hub().probe(session))?.editor),

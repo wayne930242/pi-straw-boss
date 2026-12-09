@@ -26,6 +26,8 @@ export interface ReloadFacts {
 	subagents: number;
 	/** Its running monitors as its bridge relays them; undefined when they cannot be read. */
 	monitors: number | undefined;
+	/** An active loop of pi-loop-monitor's, read from its file (`~/.pi/loops`), so the typing path holds for one too. */
+	loops: boolean;
 	/** `--include-armed`: a running monitor or loop does not hold it (a reload stops them). */
 	armed: boolean;
 	/** What its own sb reads in the editor, asked only before typing. */
@@ -69,7 +71,7 @@ function holdOf(f: ReloadFacts): WaitReason | undefined {
 	if (!idle(f.status)) return "busy";
 	if (f.subagents > 0) return "subagents";
 	if (f.bridge === "none" || f.monitors === undefined) return "unknown"; // its bridge may come back (a server restart drops them all until each session relays again)
-	if (f.monitors > 0 && !f.armed) return "monitor";
+	if ((f.monitors > 0 || f.loops) && !f.armed) return "monitor";
 	if (f.train && f.trainsRun && !f.hold) return "train";
 	if (f.inFlight >= (f.red ? SLOTS_RED : SLOTS)) return f.red ? "red" : "slots";
 	if (f.bridge === "reload" && f.unanswered < REQUEST_TRIES) return undefined;

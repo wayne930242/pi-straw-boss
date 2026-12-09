@@ -22,7 +22,7 @@ import { ServerWorld } from "./server-world.ts";
 // The reload pass's ways in (docs/specs/2026-12-09-command-center.md §5): `cli.mjs reload` and its control requests, `/boss reload`, the server's reading of the net, the hub's verb, and the typed reload's two Herdr calls.
 
 const unit = (key: string, over: Partial<Unit> = {}): Unit => ({ id: key, key, control: true, name: key, role: "main", mark: "idle", subs: [], ...over });
-const seen = (session: string, over: Partial<Seen> = {}): Seen => ({ session, name: session, role: "main", pane: `p-${session}`, remote: false, status: "idle", focused: false, subagents: 0, monitors: 0, bridge: { id: `b-${session}`, reload: true, version: "1.0.0", start: "startup" }, ...over });
+const seen = (session: string, over: Partial<Seen> = {}): Seen => ({ session, name: session, role: "main", pane: `p-${session}`, remote: false, status: "idle", focused: false, subagents: 0, monitors: 0, loops: false, bridge: { id: `b-${session}`, reload: true, version: "1.0.0", start: "startup" }, ...over });
 
 function passes(world: Seen[] = [seen("api"), seen("web", { status: "working", duty: "standing" }), seen("co", { duty: "coordinator", status: "working" })]) {
 	return createReloadPasses({
@@ -130,12 +130,12 @@ test("seenOf: every unit with its role, its pane's focus, its live subagents, an
 		head: { key: "H", name: "head", mark: "idle", state: "standing", asks: [] },
 	};
 	const out = seenOf(net, {
-		lookup: (key) => ({ pane: `p${key}` }),
+		lookup: (key) => ({ pane: `p${key}` }), loops: (s) => s === "C",
 		bridgeOf: (s) => (s === "M" ? { id: "bM", reload: true, running: 1, sb: { version: "1.0.0", start: "reload", reloaded: { pass: "r1", from: "0.9.0" } } } : s === "C" ? { id: "bC", reload: false, running: 0 } : undefined),
 		world: { panes: [{ pane_id: "pM", tab_id: "wA:t1", workspace_id: "wA" }, { pane_id: "pC", tab_id: "wA:t2", workspace_id: "wA" }], workspaces: [{ workspace_id: "wA", label: "A", focused: true, active_tab_id: "wA:t1" }] },
 	});
-	assert.deepEqual(out.map((s) => [s.session, s.role, s.remote, s.focused, s.subagents, s.monitors]), [["M", "main", false, true, 1, 1], ["K", "subagent", false, false, 0, undefined], ["E", "subagent", false, false, 0, undefined], ["C", "member", false, false, 0, 0], ["X", "outside", false, false, 0, undefined], ["T", "tower", false, false, 0, undefined], ["R", "main", true, false, 0, undefined], ["H", "head", false, false, 0, undefined]]);
-	assert.deepEqual(out[0], { session: "M", name: "M", role: "main", duty: "integrator", pane: "pM", remote: false, status: "idle", focused: true, subagents: 1, monitors: 1, bridge: { id: "bM", reload: true, version: "1.0.0", start: "reload", reloaded: { pass: "r1", from: "0.9.0" } } });
+	assert.deepEqual(out.map((s) => [s.session, s.role, s.remote, s.focused, s.subagents, s.monitors, s.loops]), [["M", "main", false, true, 1, 1, false], ["K", "subagent", false, false, 0, undefined, false], ["E", "subagent", false, false, 0, undefined, false], ["C", "member", false, false, 0, 0, true], ["X", "outside", false, false, 0, undefined, false], ["T", "tower", false, false, 0, undefined, false], ["R", "main", true, false, 0, undefined, false], ["H", "head", false, false, 0, undefined, false]]);
+	assert.deepEqual(out[0], { session: "M", name: "M", role: "main", duty: "integrator", pane: "pM", remote: false, status: "idle", focused: true, subagents: 1, monitors: 1, loops: false, bridge: { id: "bM", reload: true, version: "1.0.0", start: "reload", reloaded: { pass: "r1", from: "0.9.0" } } });
 	assert.equal(out[3]!.status, "working");
 });
 
@@ -180,17 +180,19 @@ test("the typed reload is exactly two Herdr calls with their timeouts; the serve
 		pressure("red", now - 11 * 60_000);
 		assert.equal(redNow(dir, now), false, "a stale sample");
 		assert.equal(trainsRun(dir, () => now), false);
+		mkdirSync(join(dir, "loops"), { recursive: true });
+		writeFileSync(join(dir, "loops", "loops-C.json"), JSON.stringify({ loops: [{ status: "active", expiresAt: now + 60_000 }] }));
 		const run: [string[], number | undefined][] = [];
 		const reloads = startReloads({
-			dir: join(dir, "reload"), stateDir: dir, root: dir, version: "2.0.0", now: () => now, log: () => {}, lookup: (key) => ({ pane: `p${key}` }), world: async () => ({ panes: [], workspaces: [] }),
-			read: async () => ({ bases: [{ id: "w", label: "w", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units: [unit("A"), unit("B")] }] }] }),
+			dir: join(dir, "reload"), stateDir: dir, root: dir, loopsDir: join(dir, "loops"), version: "2.0.0", now: () => now, log: () => {}, lookup: (key) => ({ pane: `p${key}` }), world: async () => ({ panes: [], workspaces: [] }),
+			read: async () => ({ bases: [{ id: "w", label: "w", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units: [unit("A"), unit("B"), unit("C")] }] }] }),
 			hub: () => ({ bridgeOf: (s) => ({ id: `b${s}`, reload: s === "A", running: 0 }), reload: async () => ({ accepted: true }), probe: async () => ({ editor: "empty" }) }),
 			run: async (args, ms) => (run.push([args, ms]), ""),
 		});
 		const { pass } = await reloads.start({ starter: { kind: "boss" } });
 		await reloads.step();
 		reloads.stop();
-		assert.deepEqual(pass.targets.map((t) => [t.name, t.state]), [["A", "requested"], ["B", "typed"]]);
+		assert.deepEqual(pass.targets.map((t) => [t.name, t.state, t.why]), [["A", "requested", undefined], ["B", "typed", undefined], ["C", "waiting", "monitor"]], "C's active loop holds it");
 		assert.deepEqual(run.map(([a]) => a.slice(0, 2).join(" ")), ["pane send-text", "pane send-keys"], "the typed reload's two calls, and no other");
 		assert.equal(spawned, 0, "nothing of the server's own spawns");
 	} finally {
