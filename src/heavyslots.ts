@@ -72,7 +72,7 @@ export interface HeavyRequest { session: string; name: string; /** The project a
 interface Body { v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; since: string; bypass?: "boss" | "tower" }
 export interface Holder extends Body { k: number }
 export interface Waiter { v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; queuedAt: number }
-export interface Held { id: string; k: number; waitedMs: number; /** Refreshes the file's mtime, or finds it taken over (`heavy-lost`). The holder's timer runs it every 30 s. */ beat(): void; release(): void }
+export interface Held { id: string; k: number; waitedMs: number; /** The level the take read (heavycaps.ts caps by it); none for a bypass. */ level?: Pressure | undefined; /** Refreshes the file's mtime, or finds it taken over (`heavy-lost`). The holder's timer runs it every 30 s. */ beat(): void; release(): void }
 export interface Waiting { held?: undefined; off?: undefined; place: number; waiting: number; free: number; count: SlotCount; holders: Holder[]; /** The holders and the waiters ahead, by name. */ ahead: string[] }
 /** The slots were turned off (`capacity.heavySlots: 0`) while the request waited: it runs with no slot (review F003). */
 export interface Off { held?: undefined; off: true }
@@ -212,7 +212,7 @@ export function openTable(d: TableDeps) {
 		timer.unref?.();
 		log(body.bypass ? "heavy-bypass" : "heavy-taken", body.bypass ? { id: body.id, slot: k, class: body.class, why: body.bypass } : { id: body.id, slot: k, class: body.class, tier: body.tier, waitedMs: took - queuedAt, level: count?.level });
 		return {
-			id: body.id, k, waitedMs: took - queuedAt, beat,
+			id: body.id, k, waitedMs: took - queuedAt, level: count?.level, beat,
 			release() {
 				if (released) return;
 				released = true;

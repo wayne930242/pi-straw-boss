@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
 import { autoSlots, heavySlots } from "../heavy.ts";
+import { CAP_VARS, MIN_OF } from "../heavycaps.ts";
 
 interface Capacity { heavySlots?: unknown; jobThreads?: unknown }
 const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
@@ -38,9 +39,9 @@ export function admittedExports(command: string, now = Date.now()): string | und
 
 export function jobExports(threads: number): string | undefined {
 	if (!whole(threads) || threads === 0) return undefined;
-	const names = ["SB_JOB_THREADS", "VITEST_MAX_THREADS", "VITEST_MAX_FORKS", "VITEST_MAX_WORKERS", "PYTEST_XDIST_AUTO_NUM_WORKERS", "DOTNET_PROCESSOR_COUNT", "GOMAXPROCS", "CARGO_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "RAYON_NUM_THREADS", "OMP_NUM_THREADS", "MAKEFLAGS", "UV_THREADPOOL_SIZE"];
-	return names.map(name => {
-		const value = name === "MAKEFLAGS" ? `-j${threads}` : name === "UV_THREADPOOL_SIZE" ? Math.min(4, threads) : threads;
+	// The variables the level caps lower at slot time (heavycaps.ts), set once here as the fallback for a runner sb does not see; and libuv's pool, which is no worker count and has no level cap.
+	return [...CAP_VARS, "UV_THREADPOOL_SIZE"].map(name => {
+		const value = name === "MAKEFLAGS" ? `-j${threads}` : name === "UV_THREADPOOL_SIZE" ? Math.min(4, threads) : Object.values(MIN_OF).includes(name) ? 1 : threads; // a pool's minimum is 1 (review RV-F001)
 		return `: "\${${name}:=${value}}"; export ${name}`;
 	}).join("\n");
 }

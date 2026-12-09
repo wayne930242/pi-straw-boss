@@ -1,7 +1,9 @@
 import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type Heavy, heavyOf } from "./heavy.ts";
-import { type Held, heavyDirOf, heavyLog, type HeavyConfig, type HeavyRequest, openTable, ordinal, readHeavyConfig, stateReadings, type Table, type Waiting } from "./heavyslots.ts";
+import { capExports, capLine, capsOf } from "./heavycaps.ts";
+import { type HeavyConfig, heavyDirOf, heavyLog, type HeavyLog, type HeavyRequest, type Held, openTable, ordinal, readHeavyConfig, stateReadings, type Table, type Waiting } from "./heavyslots.ts";
+import { readJobThreads } from "./host/jobenv.ts";
 import { isTier } from "./priority.ts";
 import { lockDirOf } from "./server/trainlock.ts";
 import { serverCli } from "./server/version.ts";
@@ -12,6 +14,7 @@ import type { TurnProof } from "./todoledger.ts";
 // the tool runs (no process is added, Escape ends the wait), and holds it in this process until that call's `tool_result`, or its `tool_execution_end` when it never ran; a heavy `MonitorCreate`, which
 // outlives its call, is rewritten to `cli.mjs heavy run`, which waits and holds the slot for the command's life. A train gate's command is the train guard's (registered before this one) and takes its
 // own slot. The command sb lets run carries `SB_HEAVY_HELD`, so a heavy command inside it (a test that starts pi) takes no second slot. The boss's own turns and towers pass the line and still count.
+// A `bash` call that waited in line also gets its runner's caps at the level its slot was taken at (heavycaps.ts; docs/specs/2026-12-09-load-allocation.md §1), and its result says what was set.
 
 const STATUS = "sb-heavy", GATE = / train gate --spec /, WRAPPED = / heavy run --class /;
 const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
@@ -29,8 +32,8 @@ interface GuardPi { on: ExtensionAPI["on"]; getSessionName?(): string | undefine
 interface Ctx { cwd?: string; signal?: AbortSignal | undefined; ui?: { setStatus?(key: string, text: string | undefined): void }; sessionManager?: { getSessionId(): string } }
 export interface HeavyGuardDeps {
 	env: NodeJS.ProcessEnv; stateDir: string; bossTurn(): boolean; tower(): boolean;
-	/** For tests: the table, the config, the clock, the poll's sleep, and the wrapper's node and cli paths. */
-	table?: Table; config?(): HeavyConfig; now?(): number; sleep?(ms: number): Promise<void>; node?: string; cli?: string;
+	/** For tests: the table, the config, the clock, the poll's sleep, the wrapper's node and cli paths, the job threads (`capacity.jobThreads`) and the log. */
+	table?: Table; config?(): HeavyConfig; now?(): number; sleep?(ms: number): Promise<void>; node?: string; cli?: string; threads?(): number; log?: HeavyLog;
 }
 
 export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
@@ -38,7 +41,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 	let table = d.table;
 	const tableOf = () => (table ??= openTable({ dir: heavyDirOf(lockDirOf(d.stateDir)), ...stateReadings(d.stateDir, now), now, log: heavyLog(d.stateDir, d.env) }));
 	// A slot and how many open calls hold it: the calls of one batch share one (pi runs each call's preflight before any of them, so a second call could never wait for the first one's run).
-	const refs = new Map<Held, number>(), calls = new Map<string, { held: Held; line?: string; parent?: string }>();
+	const refs = new Map<Held, number>(), log = d.log ?? heavyLog(d.stateDir, d.env), calls = new Map<string, { held: Held; line?: string; parent?: string }>();
 	const status = (ctx: Ctx, text: string | undefined) => { try { ctx.ui?.setStatus?.(STATUS, text); } catch { /* no UI */ } };
 	const drop = (held: Held) => { const n = (refs.get(held) ?? 1) - 1; if (n > 0) refs.set(held, n); else (refs.delete(held), held.release()); };
 	const end = (id: string) => {
@@ -60,8 +63,8 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		if (event.toolName !== "bash" && event.toolName !== "MonitorCreate") return undefined;
 		const input = event.input as Record<string, unknown>;
 		if (typeof input?.command !== "string" || d.env.SB_HEAVY_HELD) return undefined;
-		let found: Heavy | undefined;
-		try { const cfg = config(); found = cfg.slots > 0 ? heavyOf(input.command, cfg.rules) : undefined; } catch { return undefined; }
+		let found: Heavy | undefined, cfg: HeavyConfig;
+		try { cfg = config(); found = cfg.slots > 0 ? heavyOf(input.command, cfg.rules) : undefined; } catch { return undefined; }
 		if (!found) return undefined;
 		const req = requestOf(ctx, found, input.command);
 		if (event.toolName === "MonitorCreate") {
@@ -83,8 +86,12 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			refs.set(held, 1);
 			if (seen.first) line = waitedLine(held.waitedMs, seen.first);
 		}
-		calls.set(event.toolCallId, { held, ...(line ? { line } : {}), ...(event.parentToolCallId ? { parent: event.parentToolCallId } : {}) });
-		input.command = `export SB_HEAVY_HELD=${held.k}\n${input.command}`;
+		// The caps of the level the slot's take read (review RV-F002), so a call sharing it gets that level too; a boss-turn or tower call gets none (the spec's Q1).
+		const level = held.level, caps = level && !req.bypass ? capsOf(input.command, { level, threads: d.threads?.() ?? readJobThreads(d.stateDir), env: d.env, rules: cfg.rules }) : undefined;
+		for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held.id, var: name, value: value.slice(0, 40) });
+		const capped = caps && capLine(caps), lines = [line, capped].filter(Boolean).join("\n");
+		calls.set(event.toolCallId, { held, ...(lines ? { line: lines } : {}), ...(event.parentToolCallId ? { parent: event.parentToolCallId } : {}) });
+		input.command = [`export SB_HEAVY_HELD=${held.k}`, ...(capped ? [capExports(caps!)] : []), input.command].join("\n");
 		return undefined;
 	});
 	pi.on("tool_result", (event) => {

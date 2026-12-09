@@ -601,9 +601,10 @@ function fakePi() {
 	};
 }
 const ctxOf = (statuses: (string | undefined)[] = [], signal?: AbortSignal) => ({ cwd: "/work/web", signal, hasUI: true, ui: { setStatus: (key: string, text: string | undefined) => key === "sb-heavy" && statuses.push(text) }, sessionManager: { getSessionId: () => "sess-1" } });
+/** A guard with the job threads off (`capacity.jobThreads: 0`), so no level caps: tests/heavycaps.test.ts has them. */
 function guard(w: World, o: { env?: NodeJS.ProcessEnv; boss?: () => boolean; tower?: () => boolean } = {}) {
 	const pi = fakePi();
-	heavyGuard(pi as never, { env: o.env ?? {}, stateDir: w.base, table: w.table(), config: () => ({ slots: w.total, rules: {} }), bossTurn: o.boss ?? (() => false), tower: o.tower ?? (() => false), now: () => w.t, sleep: fast, node: "/node", cli: "/cli.mjs" });
+	heavyGuard(pi as never, { env: o.env ?? {}, stateDir: w.base, table: w.table(), config: () => ({ slots: w.total, rules: {} }), bossTurn: o.boss ?? (() => false), tower: o.tower ?? (() => false), now: () => w.t, sleep: fast, node: "/node", cli: "/cli.mjs", threads: () => 0 });
 	return pi;
 }
 /** Moves the clock `ms` in steps of at most 48 s, each after a look of the waiting call (`looks` counts them) and followed by `beat`: a wait the waiter saw pass, never a wake. */
@@ -816,7 +817,7 @@ test("heavy run waits for a slot with a progress line, runs the command with SB_
 
 test("heavy run prints only its waiting lines, as before link jobs; with SB_HEAVY_SLOT_FILE it writes when the wait ended into that file, which the program's environment does not carry (review RV3-F001)", async () => {
 	const w = world(1), out: string[] = [], slot = join(w.base, "slot.json"), seen = join(w.base, "seen");
-	const io = { stateDir: w.base, env: { ...process.env, SB_HEAVY_HELD: undefined, SB_HEAVY_SLOT_FILE: undefined }, out: (t: string) => out.push(t), err: (t: string) => out.push(t), table: w.table(), now: () => w.t, sleep: fast, cwd: w.base, signals: () => {} };
+	const io = { stateDir: w.base, env: { ...process.env, SB_HEAVY_HELD: undefined, SB_HEAVY_SLOT_FILE: undefined }, out: (t: string) => out.push(t), err: (t: string) => out.push(t), table: w.table(), now: () => w.t, sleep: fast, cwd: w.base, signals: () => {}, threads: () => 0 }; // no level caps' line: tests/heavycaps.test.ts
 	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--name", "t", "--label", "t", "--", "sh", "-c", "exit 0"], io), 0);
 	assert.deepEqual(out, [], "no line when no wait");
 	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--name", "t", "--label", "t", "--", "sh", "-c", `echo "x$SB_HEAVY_SLOT_FILE" > '${seen}'`], { ...io, env: { ...io.env, SB_HEAVY_SLOT_FILE: slot } }), 0);
