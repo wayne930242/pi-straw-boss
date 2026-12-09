@@ -45,6 +45,11 @@ test("a process is named by its program, never its arguments: a title, a script 
 	assert.equal(procName("node sk-live-abc123"), "node");
 	assert.equal(procName("python3 manage.py runserver"), "python3 manage.py");
 	assert.equal(procName("node postgres://u:pw@db/app"), "node", "a URL with a password is no path");
+	// redwatch-F001: a bundle path among the arguments is no executable path; the bundle comes only from the program itself.
+	assert.equal(procName("/usr/bin/xcrun notarytool --password=hunter2 Foo.app/Contents/MacOS/Foo"), "xcrun");
+	assert.doesNotMatch(procName("/usr/bin/xcrun notarytool --password=hunter2 Foo.app/Contents/MacOS/Foo"), /hunter2|--password/);
+	assert.equal(procName("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --type=renderer"), "Google Chrome", "a bundle path with a space still names its bundle");
+	assert.equal(procName("/usr/bin/open -a Foo.app/Contents/MacOS/Foo"), "open");
 });
 
 test("the top consumers by resident size, each with its owner: a worktree by its cwd or an ancestor's command line, a session by its folder, a container VM noted", () => {

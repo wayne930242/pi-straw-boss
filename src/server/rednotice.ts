@@ -44,8 +44,9 @@ const lsofCwds = async (pids: readonly number[]) => new Map([...(await readCwds(
 const INTERPRETER = /^(?:node|bun|deno|tsx|python[\d.]*|ruby|perl)$/, SCRIPT = /^[\w.@+-]+\.(?:[cm]?[jt]s|py|rb|pl)$/, PATH = /^[\w.@+~-]*\/[\w./@+~-]*[\w.+~-]$/;
 /** The program of a command line: a macOS bundle's name, a process title's first word, an interpreter with its script's file name; never an argument (command lines carry passwords and tokens), so a first argument that is neither a script file nor a plain path (no `:`, `=`, quote or space) is left out. */
 export function procName(args: string): string {
-	const bundle = [...args.matchAll(/([^/]+)\.(?:app|xpc)\/Contents\/MacOS\//g)].at(-1)?.[1];
-	if (bundle) return line(bundle).slice(0, 60);
+	// A bundle only from the program's own path: from the start to its first `/Contents/MacOS/`, with no `=`, `:`, quote or ` -` on the way (redwatch-F001: a bundle among the arguments named them).
+	const path = /^(\/[^=:"']*?)\.(?:app|xpc)\/Contents\/MacOS\//.exec(args)?.[1];
+	if (path && !/\s-/.test(path)) return line(basename(path)).slice(0, 60);
 	const [first = "", next] = args.trim().split(/\s+/), program = basename(first).replace(/^-/, "");
 	return line(INTERPRETER.test(program) && next && (SCRIPT.test(next) || PATH.test(next)) ? `${program} ${basename(next)}` : program).slice(0, 60);
 }
