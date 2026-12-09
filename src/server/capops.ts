@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
-import { availableParallelism, homedir, loadavg } from "node:os";
+import { availableParallelism, homedir, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
 import { safeSession } from "../board.ts";
 import { lineEntries } from "../boardline.ts";
@@ -15,6 +15,7 @@ import { type AllySeen, type CapDeps, type CapEvent, createCapWatch, loadOf } fr
 import { startLoadSampler } from "./loadsampler.ts";
 import { stallTarget } from "./stallops.ts";
 import { createPoolWatch } from "./poolwatch.ts";
+import { createRedNotice, type KnownSession, type RedNoticeDeps } from "./rednotice.ts";
 import { devicePool } from "../pool/store.ts";
 import { autoLook, type PlaceDeps, syncRemote } from "../pool/place.ts";
 import { inTestRun } from "./testguard.ts";
@@ -76,6 +77,8 @@ export interface StartCap {
 	from?: string;
 	/** The seams of a test; in a test run there is no watch without them. */
 	over?: Partial<CapDeps>;
+	/** The red notice's seams (rednotice.ts); with `over` and none of these, a test's watch has no red notice, so it runs no `ps`. */
+	red?: Partial<RedNoticeDeps>;
 	every?: number;
 }
 
@@ -107,10 +110,12 @@ export async function tellCap(e: CapEvent, o: Pick<StartCap, "run" | "towers" | 
 export function startCap(o: StartCap): (() => void) | undefined {
 	if (inTestRun() && !o.over) return undefined;
 	const boardDir = join(o.stateDir, "board"), worked = o.from !== undefined ? createWorked(o.from) : undefined, cwds = new Map<string, string>();
+	let known: KnownSession[] = []; // the sessions of the last reading with their folders, the red notice's owners
+	const tellHead = async (text: string, key: string) => { const t = o.towers(), to = t?.head.status()?.workspace; return to !== undefined && t!.runs.notice(to, text, key); };
 	// The work pool's look rides on the same minute (poolwatch.ts): the sessions alive and their folders come from the reading the mains were made of.
 	const pool = createPoolWatch({ stateDir: o.stateDir, now: o.now, log: o.log, tell: (to, text) => o.tellSession(to, text).then((r) => r === "delivered" || r === "queued", () => false), budget: () => readBudget(o.stateDir), live: () => new Set(cwds.keys()), cwdOf: (id) => cwds.get(id) || undefined,
 		tellTower: async (workspace, text, key) => { const t = o.towers(), to = t ? stallTarget(workspace, await herdrWorkspaces(o.run).catch(() => []), t.status().map((r) => r.workspace), t.head.status()?.workspace) : undefined; return to !== undefined && t!.runs.notice(to, text, key); },
-		tellHead: async (text, key) => { const t = o.towers(), to = t?.head.status()?.workspace; return to !== undefined && t!.runs.notice(to, text, key); },
+		tellHead,
 		ledgerMoves: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "todo-ledger", "moves"), auto: async () => { const p = o.place?.(); if (p) (await autoLook(p), syncRemote(p)); await o.box?.tick(); return 0; } });
 	// The local load monitor (loadsampler.ts) samples once a minute on its own timer; the watch reads its latest sample (a test's seams bring their own load).
 	const sampler = o.over ? undefined : startLoadSampler({ dir: join(capDir(boardDir), "load"), now: o.now, log: o.log });
@@ -121,6 +126,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			const sessions = await o.sessions(), panes = await herdrPanes(o.run), monitors = o.monitorPanes(), now = o.now();
 			cwds.clear();
 			for (const x of sessions) cwds.set(x.id, panes.find((p) => p.pane_id === x.herdrLocation?.paneId)?.cwd ?? "");
+			known = sessions.map((x) => ({ name: nameOf(x), cwd: cwds.get(x.id) || x.cwd || "" }));
 			const facts = mainFacts(sessions, panes, boardDir, now, (file) => { try { return statSync(file).mtimeMs; } catch { return undefined; } },
 				(id, pane) => (pane !== undefined && monitors.has(pane)) || armedLoop(join(homedir(), ".pi", "loops"), id, now), o.workerPoints?.(), o.watches, worked);
 			o.activity?.(facts);
@@ -131,11 +137,13 @@ export function startCap(o: StartCap): (() => void) | undefined {
 		alive: () => (cwds.size ? new Set(cwds.keys()) : undefined), // every session of the reading, a main of another Herdr slot's too
 		...o.over,
 	}, sampler ? sampler.latest()?.sample.level ?? null : undefined);
+	// A red held 30 minutes is told to the head tower with the top memory (rednotice.ts): beside the look, never awaited by it, as its `ps` may take seconds.
+	const red = o.over && !o.red ? undefined : createRedNotice({ dir: capDir(boardDir), now: o.now, log: o.log, head: () => o.towers()?.head.status()?.workspace !== undefined, tellHead, sessions: () => known, ramBytes: totalmem(), ...o.red });
 	let busy = false;
 	const tick = () => {
 		if (busy) return;
 		busy = true;
-		void watch.tick().catch((error: Error) => o.log("capacity-error", { text: error.message.slice(0, 200) })).finally(() => (busy = false));
+		void watch.tick().then((dev) => void (dev && red?.look(dev))).catch((error: Error) => o.log("capacity-error", { text: error.message.slice(0, 200) })).finally(() => (busy = false));
 	};
 	const timer = setInterval(tick, o.every ?? 60_000);
 	timer.unref?.();

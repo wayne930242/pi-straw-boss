@@ -68,7 +68,7 @@ description: pi-straw-boss 給智慧體的每個工具，以及每個 /boss 指�
 使用 pi-todo-ledger 時，可在 `todo` 建立或更新待辦時設定 `metadata.priority`，例如 `{"action":"update","id":2,"metadata":{"priority":"high"}}`。
 要把待辦升為 `urgent`，或替仍是急件的待辦更換工單，請在老闆發起的這一輪操作；子工作者啟動時的任務說明不算。否則，這個 session 分支上成功的 `team_work` start、pickup 或 `ttt` show 必須明列同一張工單的優先級為 Urgent。目前沒有工單工具會回傳優先級。Shell 輸出和標籤都不算。
 從 sb 指定的交接來源匯入急件，可保留優先級。用 `pool` 新發急件時，sb 查發件者的證明；移入既有待辦時，則核對原清單。領件者可沿用發件時核實的優先級。
-有人值守的電腦滿載（`red`）時，不是急件的 `worker` 啟動不會出發，而是在[啟動佇列](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)拿一張號碼牌，拒絕訊息會寫出它排第幾。`writer` 只有在記憶體狀況還不容許解除紅燈時才排隊；單是 CPU 滿載不必等。先做別的事：可以出發時 sb 會送來 `kind=capacity_grant` 訊息，再在 10 分鐘內用同一個名稱呼叫 `subagent`。佇列依優先級排序；reader、scout、planner、reviewer、續跑、列車自己的步驟和子智慧體自己的啟動都不必等；紅燈遲遲不退時，等滿 60 分鐘的啟動照樣出發，每 15 分鐘一個。
+有人值守的電腦滿載（`red`）時，不是急件的 `worker` 啟動不會出發，而是在[啟動佇列](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)拿一張號碼牌，拒絕訊息會先寫出撐住紅燈的讀數（各附紅燈門檻與解除門檻）、紅燈怎麼解除，以及它排第幾。紅燈撐滿 30 分鐘時，sb 會通知主塔台一次，列出吃最多記憶體的程序。`writer` 只有在記憶體狀況還不容許解除紅燈時才排隊；單是 CPU 滿載不必等。先做別的事：可以出發時 sb 會送來 `kind=capacity_grant` 訊息，再在 10 分鐘內用同一個名稱呼叫 `subagent`。佇列依優先級排序；reader、scout、planner、reviewer、續跑、列車自己的步驟和子智慧體自己的啟動都不必等；紅燈遲遲不退時，等滿 60 分鐘的啟動照樣出發，每 15 分鐘一個。
 
 ## 角色與狀態
 

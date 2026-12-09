@@ -252,7 +252,7 @@ test("the capacity watch grants each look, tells the main, and puts the queue on
 	await watch.tick();
 	assert.deepEqual(told, [], "red: no grant");
 	const dev = readDevice(dir, clock.now())!;
-	assert.equal(capLine(dev, clock.now()), "capacity 0 pts · load 31 / 14 cores · red 12 min · 3 queued (1 high, 2 normal) · ready 0");
+	assert.equal(capLine(dev, clock.now()), "capacity 0 pts · load 31 / 14 cores · red 12 min (swap +6.5 % RAM/10 min, memory 9 % available, load 2.21/core) · 3 queued (1 high, 2 normal) · ready 0");
 	assert.deepEqual([dev.memPct, dev.swapGrowPct], [9, 6.5], "the readings a refusal names");
 	assert.deepEqual(rowCap(dev, "s-web", clock.now()).queued, ["web-test", "web-lint"]);
 	pressure = "amber";

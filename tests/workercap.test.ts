@@ -220,10 +220,11 @@ test("on an attended device at red a normal worker gets a ticket whose block rea
 	const branch = ledger([{ id: 1, owner: "web-schema" }, { id: 2, owner: "web-hotfix", priority: "urgent", blockedBy: [1] }, { id: 3, owner: "web-test" }]);
 	const refused = a.admit("c1", worker("web-test"), branch);
 	assert.equal(refused?.block, true);
-	assert.match(refused!.reason, /^sb: this computer is under full load \(red for 12 min: load 31 on 14 cores, memory 9 % free, swap \+\d+(\.\d)? GB in 10 min\); the launch of «web-test» \(normal\) waits as 1st of 1\. Do other work; sb sends a grant when it may start, then call subagent again with the same name, or subagent_cancel with that name to withdraw it\.$/);
+	// What holds red comes first, with its red and clear figures, then how red clears and which memory figure is meant (boss 2026-12-09: a red held by swap read as a broken gate when the load led).
+	assert.match(refused!.reason, /^sb: this computer is under full load \(red for 12 min\)\. Holding it red: swap grew 6\.5 % of RAM \(\d+(\.\d)? GB\) in 10 min \(red ≥ 5, clears < 2\.5\); memory available 9 % \(red < 10, clears ≥ 13\); load 31 on 14 cores \(2\.21 per core; red ≥ 2, clears < 1\.75\)\. Red leaves to amber once every reading stays under its clear figure for 10 min\. Memory available is Node's process\.availableMemory\(\) [^«]* reads higher\. The launch of «web-test» \(normal\) waits as 1st of 1\. Do other work; sb sends a grant when it may start, then call subagent again with the same name, or subagent_cancel with that name to withdraw it\.$/);
 	assert.match(d.logs.at(-1)!, /^admit-queued id=q_[0-9a-f]{10} tier=normal points=1 session=s-a$/);
 	d.clock.advance(MIN);
-	assert.match(b.admit("c2", worker("api-fix"))?.reason ?? "", /the launch of «api-fix» \(normal\) waits as 2nd of 2\./, "another main's launch queues behind it");
+	assert.match(b.admit("c2", worker("api-fix"))?.reason ?? "", /The launch of «api-fix» \(normal\) waits as 2nd of 2\./, "another main's launch queues behind it");
 
 	assert.equal(a.admit("c3", worker("web-hotfix"), branch), undefined, "an urgent todo's launch passes (its tier was checked when the todo was written)");
 	assert.equal(a.admit("c4", worker("web-schema"), branch), undefined, "so does the launch of its prerequisite, which counts as urgent");
@@ -241,7 +242,7 @@ test("a writer passes CPU red but queues on the sampler's red memory signals", (
 		d.row = { points: 1, pressure: "red", cores: 8, load1: 24, ...facts };
 		const refusal = cap.admit("write", writer);
 		assert.equal(Boolean(refusal), waits, JSON.stringify(facts));
-		if ("memPct" in facts && facts.memPct === 12.9) assert.match(refusal!.reason, /memory 12\.9 % free/);
+		if ("memPct" in facts && facts.memPct === 12.9) assert.match(refusal!.reason, /Holding it red: memory available 12\.9 % \(red < 10, clears ≥ 13\)/);
 		if ("psiFull60" in facts && waits) assert.match(refusal!.reason, /memory PSI full avg60 2/);
 		assert.equal(Boolean(d.queue.find("s-a", "manual")), waits);
 		assert.equal(cap.admit("scout", { agent: "scout", name: "survey" }), undefined);

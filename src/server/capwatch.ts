@@ -68,7 +68,7 @@ export interface CapDeps {
 	/** `capacity.staleMinutes` and `capacity.staleUnattendedMinutes` of config.json; today's 120 and 30 without it. */
 	stale?(): StaleMs;
 	/** The machine's load, and its pressure level and memory readings when the load monitor has a fresh sample (`loadOf`). */
-	load(): { load1: number; cores: number; pressure?: Pressure; memPct?: number; swapGrowPct?: number; psiFull60?: number };
+	load(): { load1: number; cores: number; pressure?: Pressure; busyPct?: number; memPct?: number; swapGrowPct?: number; psiFull60?: number };
 	unattended(): boolean;
 	/** The live mains and trains; undefined when the net cannot be read (nothing is written then). */
 	mains(): Promise<MainFacts[] | undefined>;
@@ -124,10 +124,10 @@ export function knownMoves<F extends Pick<MainFacts, "session" | "worked" | "mov
 }
 
 /** The watch's load from the load monitor's latest sample (server/loadsampler.ts) while it is under 5 minutes old (a restored level alone: the sampler's 10-minute restart window); else `fallback` (the server's own loadavg), with no level. Windows' sample has no load1: 0, as its loadavg says; elsewhere an unknown load1 is the live loadavg, never 0 (review F001). */
-export function loadOf(latest: { at: number; restored?: true; sample: Pick<LoadSample, "load1" | "cores" | "level" | "memPct" | "swapGrowPct" | "psiFull60"> } | undefined, now: number, fallback: () => { load1: number; cores: number }, platform: NodeJS.Platform = process.platform): ReturnType<CapDeps["load"]> {
+export function loadOf(latest: { at: number; restored?: true; sample: Pick<LoadSample, "load1" | "cores" | "level" | "busyPct" | "memPct" | "swapGrowPct" | "psiFull60"> } | undefined, now: number, fallback: () => { load1: number; cores: number }, platform: NodeJS.Platform = process.platform): ReturnType<CapDeps["load"]> {
 	if (!latest || (latest.restored ? !freshPressure(latest.at, now) : now - latest.at > DEVICE_FRESH_MS)) return fallback();
 	const s = latest.sample;
-	return { ...(s.cores !== undefined ? { load1: s.load1 ?? (platform === "win32" ? 0 : fallback().load1), cores: s.cores } : fallback()), pressure: s.level, ...(s.memPct !== undefined ? { memPct: s.memPct } : {}), ...(s.swapGrowPct !== undefined ? { swapGrowPct: s.swapGrowPct } : {}), ...(s.psiFull60 !== undefined && { psiFull60: s.psiFull60 }) };
+	return { ...(s.cores !== undefined ? { load1: s.load1 ?? (platform === "win32" ? 0 : fallback().load1), cores: s.cores } : fallback()), pressure: s.level, ...(s.busyPct !== undefined && { busyPct: s.busyPct }), ...(s.memPct !== undefined ? { memPct: s.memPct } : {}), ...(s.swapGrowPct !== undefined ? { swapGrowPct: s.swapGrowPct } : {}), ...(s.psiFull60 !== undefined && { psiFull60: s.psiFull60 }) };
 }
 
 export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
@@ -187,7 +187,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			purgeCaps(d.dir, new Set(facts.map((m) => m.session)), now);
 			// The first end seen of each snooze, by its identity (review F001; docs/specs/2026-11-28-stale-snooze.md).
 			const caps = readCaps(d.dir), ends: SnoozeEnds = Object.fromEntries(Object.entries(sent).flatMap(([k, at]) => (k.startsWith(SNOOZE_END) ? [[k.slice(SNOOZE_END.length), at]] : [])));
-			const { load1, cores, pressure, memPct, swapGrowPct, psiFull60 } = d.load(), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), adjust: d.adjust?.(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...((pool) => (pool ? { pool } : {}))(d.poolItems?.()) });
+			const { load1, cores, pressure, busyPct, memPct, swapGrowPct, psiFull60 } = d.load(), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), adjust: d.adjust?.(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...((pool) => (pool ? { pool } : {}))(d.poolItems?.()) });
 			for (const [id, at] of Object.entries(ends)) sent[SNOOZE_END + id] = at;
 			const every = dev.unattended ? spans.unattendedMs : spans.attendedMs; // the stale reminder's interval, its repeat, and its throttle
 			underSince = roomFor(dev) ? (underSince ?? now) : undefined;
@@ -195,7 +195,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			// The launch queue (docs/specs/2026-12-05-load-gate.md §2.3, §2.5): drops and grants at this look's level, then the queue and the readings a refusal names on the row; amber or red holds since the look that first read it.
 			const q = ((): ReturnType<typeof queue.tick> => { try { return queue.tick({ now, level: pressure, live: d.alive?.() ?? new Set(facts.map((m) => m.session)), caps, log: d.log }); } catch (error) { return (d.log("admit-error", { text: (error as Error).message.slice(0, 200) }), { notices: [], tickets: [] }); } })(), sum = queueSummary(q.tickets); // a queue that fails leaves the row and the flags alone
 			const levelSince = pressure && pressure !== "green" ? (prior?.pressure === pressure ? (prior.levelSince ?? now) : now) : undefined;
-			Object.assign(dev, { ...(levelSince !== undefined ? { levelSince } : {}), ...(memPct !== undefined ? { memPct } : {}), ...(swapGrowPct !== undefined ? { swapGrowPct } : {}), ...(psiFull60 !== undefined && { psiFull60 }), ...(q.tickets.length ? { queued: sum.tiers } : {}) });
+			Object.assign(dev, { ...(levelSince !== undefined ? { levelSince } : {}), ...(busyPct !== undefined && { busyPct }), ...(memPct !== undefined ? { memPct } : {}), ...(swapGrowPct !== undefined ? { swapGrowPct } : {}), ...(psiFull60 !== undefined && { psiFull60 }), ...(q.tickets.length ? { queued: sum.tiers } : {}) });
 			for (const r of dev.mains) if (sum.names.has(r.session)) r.queued = sum.names.get(r.session)!;
 			writeDevice(d.dir, (prior = dev));
 			// Observability only: on an unattended device, each main with open todos that is not stale has its reason logged once, and again only when it changes; the rule itself is staleFacts'.
