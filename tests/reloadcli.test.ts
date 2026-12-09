@@ -161,6 +161,19 @@ test("the hub: a bridge's sb and reload verb are kept, a reload goes to the brid
 	assert.equal(await hub.reload("nobody", { pass: "r2", armed: false }), undefined);
 });
 
+test("a typed reload whose Enter failed says `/reload` was left in the editor; one whose text failed does not", async () => {
+	const failing = (which: string) => async (args: string[]) => { if (args[1] === which) throw new Error("herdr timed out"); return ""; };
+	await assert.rejects(typeInto(failing("send-keys"))("wA:p3"), /^Error: Enter was not pressed, so `\/reload` is left in its editor: herdr timed out$/);
+	await assert.rejects(typeInto(failing("send-text"))("wA:p3"), /^Error: herdr timed out$/);
+	const p = createReloadPasses({
+		dir: mkdtempSync(join(tmpdir(), "sb-reloadcli-")), now: () => 1, log: () => {}, look: async () => [seen("old", { bridge: { id: "o", reload: false } })], request: async () => ({ accepted: true }), editor: async () => "empty", type: typeInto(failing("send-keys")),
+		red: () => false, trainsRun: () => false, hold: () => false, version: () => "2.0.0", every: () => () => {},
+	});
+	const { pass } = await p.start({ starter: { kind: "boss" } });
+	await p.step();
+	assert.deepEqual(p.status(pass.id)!.targets.map((t) => [t.state, t.why]), [["failed", "typing failed: Enter was not pressed, so `/reload` is left in its editor: herdr timed out"]]);
+});
+
 test("the typed reload is exactly two Herdr calls with their timeouts; the server's reads spawn nothing", async () => {
 	const calls: [string[], number | undefined][] = [];
 	await typeInto(async (args, ms) => (calls.push([args, ms]), ""))("wA:p3");

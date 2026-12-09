@@ -45,7 +45,8 @@ export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> |
 /** `/reload` and Enter into the pane: the two Herdr calls, each with its timeout. */
 export const typeInto = (run: HerdrRun) => async (pane: string) => {
 	await run(["pane", "send-text", pane, "/reload"], TYPE_MS);
-	await run(["pane", "send-keys", pane, "enter"], TYPE_MS);
+	// The text is in the pane's editor now: a failed Enter says so, for whoever reads the pass (the boss clears it by hand).
+	await run(["pane", "send-keys", pane, "enter"], TYPE_MS).catch((error: unknown) => { throw new Error(`Enter was not pressed, so \`/reload\` is left in its editor: ${String((error as Error)?.message ?? error)}`); });
 };
 /** Whether the load monitor's last sample (fresh, under 10 minutes) says red. */
 export function redNow(stateDir: string, now: number): boolean {

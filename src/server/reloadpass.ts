@@ -197,7 +197,7 @@ export function createReloadPasses(d: PassDeps) {
 				let failed: unknown;
 				try { await d.type(t.pane); } catch (error) { failed = error ?? "failed"; }
 				if (cut(t)) return;
-				if (failed !== undefined) { end(t, "failed", `typing failed: ${String((failed as Error).message ?? failed).slice(0, 100)}`); continue; }
+				if (failed !== undefined) { end(t, "failed", `typing failed: ${String((failed as Error).message ?? failed).slice(0, 160)}`); continue; }
 				Object.assign(t, { state: "typed", asked: now, looks: 0, bridge: s.bridge?.id, from: s.bridge?.version ?? t.from ?? "older" });
 				delete t.why;
 				d.log("reload-typed", { pass: p.id, session: t.session.slice(0, 8), name: t.name, pane: t.pane });
