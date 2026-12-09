@@ -392,7 +392,7 @@ test("the device row carries the load monitor's level, and its line shows amber 
 	await watch.tick();
 	const dev = readDevice(w.dir, w.clock.now())!;
 	assert.equal(dev.pressure, "red");
-	assert.match(capLine(dev, w.clock.now()), /^capacity 1 pts · load 30 \/ 8 cores · red · ready 0$/);
+	assert.match(capLine(dev, w.clock.now()), /^capacity 1 pts · load 30 \/ 8 cores · red \(load 3\.75\/core\) · ready 0$/);
 	assert.equal(capSection(dev, w.clock.now(), new Set()).pressure, "red");
 	w.pressure = "green";
 	await watch.tick();
@@ -406,6 +406,7 @@ test("loadOf: the latest sample while it is under 5 minutes old, else the fallba
 	assert.deepEqual(loadOf({ at: now - 6 * MIN, sample }, now, fallback), { load1: 1, cores: 2 }, "a stale sample: the fallback, no level");
 	assert.deepEqual(loadOf(undefined, now, fallback), { load1: 1, cores: 2 });
 	assert.deepEqual(loadOf({ at: now, sample: { cores: 8, level: "red" } }, now, fallback, "win32"), { load1: 0, cores: 8, pressure: "red" }, "Windows: its loadavg is 0 too");
+	assert.deepEqual(loadOf({ at: now, sample: { cores: 8, busyPct: 98, level: "red" } }, now, fallback, "win32"), { load1: 0, cores: 8, pressure: "red", busyPct: 98 }, "Windows: the busy share goes on the row, the reading a red refusal names there (2026-12-09)");
 	assert.deepEqual(loadOf({ at: now, sample: { cores: 8, level: "amber" } }, now, fallback, "linux"), { load1: 1, cores: 8, pressure: "amber" }, "elsewhere an unknown load1 is the live loadavg, never 0 (review F001)");
 	assert.deepEqual(loadOf({ at: now, sample: { cores: 8, level: "amber" } }, now, fallback, "darwin"), { load1: 1, cores: 8, pressure: "amber" });
 	assert.deepEqual(loadOf({ at: now, sample: { level: "green" } }, now, fallback), { load1: 1, cores: 2, pressure: "green" }, "no cores read: the fallback's numbers, the sample's level");

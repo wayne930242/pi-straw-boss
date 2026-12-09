@@ -10,6 +10,7 @@ import { todosOf } from "./items.ts";
 import { lineageHead } from "./pool/lineage.ts";
 import { noteAdmitted } from "./host/jobenv.ts";
 import { isTier, orderKey, type Tier } from "./priority.ts";
+import { redText } from "./redwhy.ts";
 import { createLog, type Log } from "./server/log.ts";
 import { FILES } from "./server/record.ts";
 import { snapshotScan } from "./todo.ts";
@@ -29,7 +30,7 @@ function runningWorkers(weigh: (name: string) => number): number[] | undefined {
 }
 
 /** The device's capacity as the sb server last wrote it (capacity.ts `readDevice`): points in use, when the row was sampled, and the mains it sampled with their running workers; its level, since when, and the readings behind it. */
-export interface Room { points: number; at?: number; mains?: readonly { session: string; workers?: readonly string[] }[]; /** The pool claims the row counts in use (review F002). */ pool?: { claims?: readonly { uid: string; by: string; points: number }[] }; unattended?: boolean; pressure?: Pressure | undefined; levelSince?: number; load1?: number; cores?: number; memPct?: number; swapGrowPct?: number; psiFull60?: number }
+export interface Room { points: number; at?: number; mains?: readonly { session: string; workers?: readonly string[] }[]; /** The pool claims the row counts in use (review F002). */ pool?: { claims?: readonly { uid: string; by: string; points: number }[] }; unattended?: boolean; pressure?: Pressure | undefined; levelSince?: number; load1?: number; cores?: number; busyPct?: number; memPct?: number; swapGrowPct?: number; psiFull60?: number }
 /** What the cap reads of the device: its fresh row, the reservations every main of it shares (capres.ts), this main's session id, the budget now, and whether a person is at it; the launch queue, the server log, and the clock. */
 export interface DeviceSide { room(): Room | undefined; store: Reservations; session(): string | undefined; budget(): number | undefined; attended(): boolean; /** The lineage head of a claim's holder (pool/lineage.ts): a successor's launch takes over its predecessor's claim (review R2-F002). */ head?(by: string): string; queue?: Queue; log?(event: string, facts: Record<string, string | number>): void; now?(): number }
 /** What the red gate knows of the launching session (§2.2): it is itself a subagent, its turn was started by the boss's input (its launches queue as `high` at least), it is a train. */
@@ -53,10 +54,9 @@ const MIN = 60_000, tierRank = { low: 1, normal: 2, high: 3, urgent: 4 } as cons
 const raise = (tier: Tier, to: Tier | undefined): Tier => (to && tierRank[to] > tierRank[tier] ? to : tier);
 const ordinal = (n: number) => `${n}${["th", "st", "nd", "rd"][n % 100 >= 11 && n % 100 <= 13 ? 0 : n % 10] ?? "th"}`;
 const todos = (ids: readonly number[]) => (ids.length === 1 ? `todo #${ids[0]} is` : `todos ${ids.slice(0, -1).map((n) => `#${n}`).join(", ")} and #${ids.at(-1)} are`);
-/** The refusal at red: the level with since when and the readings that made it, the ticket's place and the queue's size, and the open prerequisites (`blockers`) it waits on, which no grant passes (review RV-F001). */
+/** The refusal at red: the level with since when, the readings that hold it with their figures and how it clears (redwhy.ts), the ticket's place and the queue's size, and the open prerequisites (`blockers`) it waits on, which no grant passes (review RV-F001). */
 function fullLoad(r: Room, t: Ticket, place: number, size: number, now: number, blockers: readonly number[]): string {
-	const facts = [...(r.load1 && r.cores ? [`load ${pts(r.load1)} on ${r.cores} cores`] : []), ...(r.memPct !== undefined ? [`memory ${pts(r.memPct)} % free`] : []), ...(r.swapGrowPct ? [`swap +${Math.round((r.swapGrowPct / 100) * (totalmem() / 2 ** 30) * 10) / 10} GB in 10 min`] : []), ...(r.psiFull60 !== undefined && r.psiFull60 >= PRESSURE.redOut.signals.psiFull60 ? [`memory PSI full avg60 ${pts(r.psiFull60)}`] : [])];
-	return `sb: this computer is under full load (red${r.levelSince !== undefined ? ` for ${Math.max(0, Math.floor((now - r.levelSince) / MIN))} min` : ""}${facts.length ? `: ${facts.join(", ")}` : ""}); the launch of «${t.name || "unnamed"}» (${t.tier}) waits as ${ordinal(place)} of ${size}.${blockers.length ? ` It starts only after ${todos(blockers)} done; finish ${blockers.length === 1 ? "it" : "them"} or removeBlockedBy, then call subagent again.` : ""} Do other work; sb sends a grant when it may start, then call subagent again with the same name, or subagent_cancel with that name to withdraw it.`;
+	return `sb: this computer is under full load (red${r.levelSince !== undefined ? ` for ${Math.max(0, Math.floor((now - r.levelSince) / MIN))} min` : ""}). ${redText(r, totalmem())} The launch of «${t.name || "unnamed"}» (${t.tier}) waits as ${ordinal(place)} of ${size}.${blockers.length ? ` It starts only after ${todos(blockers)} done; finish ${blockers.length === 1 ? "it" : "them"} or removeBlockedBy, then call subagent again.` : ""} Do other work; sb sends a grant when it may start, then call subagent again with the same name, or subagent_cancel with that name to withdraw it.`;
 }
 /** The row shows a launch: it lists the main's session with a running worker of the launch's (folded) name. */
 const shows = (r: Room, h: Holder) => (h.worker.startsWith("pool:") ? (r.pool?.claims ?? []).some((c) => `pool:${c.uid}` === h.worker) : h.self ? h.session !== "" && (r.mains ?? []).some((m) => m.session === h.session) : h.worker !== "" && (r.mains?.find((m) => m.session === h.session)?.workers ?? []).some((w) => nameKey(w) === h.worker));
