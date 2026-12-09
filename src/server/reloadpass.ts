@@ -142,6 +142,9 @@ export function createReloadPasses(d: PassDeps) {
 		const p = active;
 		if (!p) return disarm();
 		const seen = await d.look(), now = d.now(), by = new Map(seen.map((s) => [s.session, s])), past = now >= p.deadline, red = d.red(), trains = d.trainsRun(), hold = d.hold();
+		// A cancel may land during any await of a look: from then on the look acts on nothing and writes nothing (the cancel wrote the pass).
+		const cut = (t?: Target) => Boolean(p.ended) || (t !== undefined && t.state !== "waiting");
+		if (cut()) return;
 		const end = (t: Target, state: "skipped" | "failed", why: string) => {
 			Object.assign(t, { state, why });
 			d.log("reload-skip", { pass: p.id, session: t.session.slice(0, 8), state, why });
@@ -175,11 +178,13 @@ export function createReloadPasses(d: PassDeps) {
 			let verdict = reloadGate(facts);
 			// The editor is read only for a target the gate would type into, or hold for its focus alone: a busy pane's is never asked.
 			if (verdict.do === "type" || (verdict.do !== "request" && verdict.why === "focused")) verdict = reloadGate({ ...facts, editor: await d.editor(t.session) });
+			if (cut(t)) return;
 			if (verdict.do === "skip") { end(t, "skipped", verdict.why); continue; }
 			if (verdict.do === "wait") { t.why = verdict.why satisfies WaitReason; continue; }
 			if (verdict.do === "request") {
 				const note = t.session === starter ? endLine({ ...p, targets: p.targets.filter((x) => x !== t), ended: now, outcome: "done" }) : undefined;
 				const r = await d.request(t.session, { pass: p.id, armed: p.armed, ...(note ? { note } : {}) });
+				if (cut(t)) return;
 				if (!r) { t.unanswered = (t.unanswered ?? 0) + 1; t.why = "no answer"; continue; }
 				if (!r.accepted) { t.why = t.said = (r.reason ?? "refused").slice(0, 120); continue; }
 				Object.assign(t, { state: "requested", asked: now, looks: 0, bridge: s.bridge?.id, ...(s.bridge?.version ? { from: s.bridge.version } : {}) });
@@ -187,13 +192,17 @@ export function createReloadPasses(d: PassDeps) {
 				d.log("reload-request", { pass: p.id, session: t.session.slice(0, 8), name: t.name });
 			} else {
 				if (!t.pane) { end(t, "skipped", "no pane"); continue; }
-				try { await d.type(t.pane); } catch (error) { end(t, "failed", `typing failed: ${String((error as Error).message).slice(0, 100)}`); continue; }
+				let failed: unknown;
+				try { await d.type(t.pane); } catch (error) { failed = error ?? "failed"; }
+				if (cut(t)) return;
+				if (failed !== undefined) { end(t, "failed", `typing failed: ${String((failed as Error).message ?? failed).slice(0, 100)}`); continue; }
 				Object.assign(t, { state: "typed", asked: now, looks: 0, bridge: s.bridge?.id, from: s.bridge?.version ?? t.from ?? "older" });
 				delete t.why;
 				d.log("reload-typed", { pass: p.id, session: t.session.slice(0, 8), name: t.name, pane: t.pane });
 			}
 			flying++;
 		}
+		if (cut()) return;
 		if (p.targets.every((t) => terminal(t.state))) finish(p, "done");
 		else save(p);
 	}

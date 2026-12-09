@@ -16,13 +16,13 @@ function world(seen: Seen[]) {
 	const w = {
 		t: 1_000_000_000, seen, red: false, trains: false, hold: false,
 		requests: [] as { session: string; note?: string; noteOnly?: true }[], typed: [] as string[], logs: [] as string[],
-		answers: new Map<string, { accepted: boolean; reason?: string } | undefined>(), editors: new Map<string, "empty" | "text" | "unknown">(),
+		answers: new Map<string, { accepted: boolean; reason?: string } | undefined>(), during: undefined as ((session: string) => void) | undefined, editors: new Map<string, "empty" | "text" | "unknown">(),
 		dir: mkdtempSync(join(tmpdir(), "sb-reload-")),
 	};
 	const make = () => createReloadPasses({
 		dir: w.dir, now: () => w.t, log: (event, facts) => w.logs.push(`${event} ${JSON.stringify(facts)}`), look: async () => structuredClone(w.seen),
-		request: async (session, ask) => (w.requests.push({ session, ...(ask.note ? { note: ask.note } : {}), ...(ask.noteOnly ? { noteOnly: true as const } : {}) }), ask.noteOnly ? { accepted: false, reason: "note" } : w.answers.has(session) ? w.answers.get(session) : { accepted: true }),
-		editor: async (session) => w.editors.get(session) ?? "empty", type: async (pane) => void w.typed.push(pane), red: () => w.red, trainsRun: () => w.trains, hold: () => w.hold, version: () => "2.0.0", every: () => () => {},
+		request: async (session, ask) => (w.requests.push({ session, ...(ask.note ? { note: ask.note } : {}), ...(ask.noteOnly ? { noteOnly: true as const } : {}) }), await Promise.resolve(), ask.noteOnly ? undefined : w.during?.(session), ask.noteOnly ? { accepted: false, reason: "note" } : w.answers.has(session) ? w.answers.get(session) : { accepted: true }),
+		editor: async (session) => w.editors.get(session) ?? "empty", type: async (pane) => (w.typed.push(pane), await Promise.resolve(), w.during?.(pane)), red: () => w.red, trainsRun: () => w.trains, hold: () => w.hold, version: () => "2.0.0", every: () => () => {},
 	});
 	const passes = make();
 	/** The session's sb came back from a reload: a new bridge whose start says so. */
@@ -211,6 +211,22 @@ test("cancel ends the pass and skips what waits; a restarted server takes up a p
 	assert.equal(again.status(pass.id)?.outcome, "cancelled");
 	const next = await again.start({ starter: boss });
 	assert.equal(next.pass.id, "r2");
+});
+
+test("a cancel while a look waits on a session ends the look: nothing after it is asked or typed, and the cancelled pass is not written over", async () => {
+	for (const path of ["request", "type"] as const) {
+		const older = path === "type" ? { bridge: { id: "o", reload: false } } : {};
+		const { w, passes, asked } = world([unit("a", older), unit("b", older)]);
+		w.during = () => void passes.cancel("r1");
+		const { pass } = await passes.start({ starter: boss });
+		await settle(passes);
+		await settle(passes);
+		assert.deepEqual(path === "request" ? asked() : w.typed, path === "request" ? ["a"] : ["p-a"], `${path}: nothing after the cancel`);
+		const read = passes.status(pass.id)!;
+		assert.equal(read.outcome, "cancelled", path);
+		assert.deepEqual(read.targets.map((t) => [t.name, t.state, t.why]), [["a", "skipped", "cancelled"], ["b", "skipped", "cancelled"]], path);
+		assert.equal(w.logs.filter((l) => /^reload-(request|typed|end) /.test(l)).map((l) => l.split(" ")[0]).join(","), "reload-end", `${path}: one end, the cancel's`);
+	}
 });
 
 test("the pass spawns nothing of its own", async () => {
