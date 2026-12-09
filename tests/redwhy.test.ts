@@ -13,8 +13,8 @@ test("the 12-09 red: swap growth alone holds it, load and memory are under their
 	assert.deepEqual(why.clear, ["memory available 19.2 %", "load 6.7 on 14 cores (0.48 per core)"]);
 	assert.deepEqual(why.short, ["swap +6.3 % RAM/10 min"]);
 	assert.equal(redText({ load1: 6.7, cores: 14, memPct: 19.2, swapGrowPct: 6.3 }, 48 * GIB),
-		`Holding it red: swap grew 6.3 % of RAM (3 GB) in 10 min (red ≥ 5, clears < 2.5). ${redClears()} Under their clear figures: memory available 19.2 %; load 6.7 on 14 cores (0.48 per core). ${MEMORY_METRIC}`);
-	assert.equal(redClears(), "Red leaves to amber once every reading stays under its clear figure for 10 min.");
+		`Holding it red: swap grew 6.3 % of RAM (3 GB) in 10 min (red ≥ 5, clears < 2.5). ${redClears} Under their clear figures: memory available 19.2 %; load 6.7 on 14 cores (0.48 per core). ${MEMORY_METRIC}`);
+	assert.equal(redClears, "Red leaves to amber once every reading stays under its clear figure for 10 min.");
 	assert.match(MEMORY_METRIC, /process\.availableMemory\(\).*memory_pressure/);
 });
 
@@ -38,6 +38,6 @@ test("Windows: the busy share stands for the CPU, and its load of 0 is not named
 });
 
 test("no reading holds it: the text says so, and unknown readings are left out", () => {
-	assert.equal(redText({}), `No reading holds it red now. ${redClears()}`);
+	assert.equal(redText({}), `No reading holds it red now. ${redClears}`);
 	assert.deepEqual(redWhy({ load1: Number.NaN, cores: 14 }), { holding: [], clear: [], short: [] });
 });
