@@ -17,7 +17,7 @@ export interface Pane { pane_id: string; tab_id: string; workspace_id?: string; 
 export interface HerdrTab { tab_id: string; workspace_id: string; label?: string }
 export interface Location { status: string; workspace?: { id: string; label: string }; tab?: { id: string; label: string }; paneId?: string }
 /** A live pi-intercom session; `status` is idle, thinking, or tool:<name>. */
-export interface Session { id: string; name?: string; status?: string; herdrLocation?: Location }
+export interface Session { id: string; name?: string; status?: string; herdrLocation?: Location; /** The folder pi-intercom says the session runs in. */ cwd?: string }
 // The tower tab is labelled with the Nerd Font radio tower glyph (md-radio_tower, U+F043B) alone. The role marks (the `sb_mark` token, and the
 // dashboard's rows) are one glyph per kind (`KIND_MARK` below); a main with no known kind keeps Font Awesome's star (U+F005), a member the person (U+F007), and a subagent with no known kind `[sub]`.
 export const TOWER_LABEL = "\u{f043b}";

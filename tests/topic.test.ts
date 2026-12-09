@@ -8,7 +8,7 @@ import { World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
 import { covers, entryName, targetName, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, revOf, topicCovers, TopicConflict, topicsDir, withTopicLock, writeTopic, type Topic } from "../src/topic.ts";
 import { realDisk } from "../src/procs/worktree.ts";
-import { routeCovered, routeNotice } from "../src/server/topicroute.ts";
+import { routeCovered, routeMatch, routeNotice } from "../src/server/topicroute.ts";
 
 // A main's topic (docs/specs/2026-11-30-topic-mains.md): the store, the repository identity, the migration of a main without one, boss_topic (reword and narrow, never widen), and the tower's records
 // (tower_topic, boss_open_main's topic). The tower decides topics (the boss, relayed 2026-11-29); a promotion only proposes one.
@@ -451,4 +451,32 @@ test("a topic lock of a live owner is never taken over however old, a dead owner
 	assert.equal(existsSync(lock), false, "and released");
 	withTopicLock(file, () => own(process.pid, "someone who took it meanwhile"));
 	assert.equal(ownerOf(lock), "someone who took it meanwhile", "a lock no longer ours is left to its owner");
+});
+
+// A route path relative to its sender (skald main, 2026-12-09): `apps/web/...` sent from the skald checkout went to an MP Center main whose topic names a bare `apps`. A relative route is a path in its sender's
+// folder when its first folder is there; a bare entry is a folder of its own main's when its first folder is there; either way they meet as paths, by repository, never by text.
+test("a relative route resolves against its sender's folder and a bare topic entry against its own main's, so a path in one repository never reaches the main of another", () => {
+	const root = mkdtempSync(join(tmpdir(), "sb-route-rel-"));
+	const mk = (name: string, ...dirs: string[]) => (mkdirSync(join(root, name, ".git", "worktrees"), { recursive: true }), dirs.forEach((d) => mkdirSync(join(root, name, d), { recursive: true })), join(root, name));
+	const skald = mk("skald", "apps/web/modules/notebooks", "apps/web/data/dnd5e-2024"), mp = mk("moldplan-center", "apps/fe2");
+	const stateDir = mkdtempSync(join(tmpdir(), "sb-route-rel-state-")), dir = topicsDir(stateDir);
+	const topic = (session: string, repos: string[]) => writeTopic(dir, { v: 1, session, name: session, scope: "x", repos, by: "tower", at: Date.now() });
+	topic("mp-main", ["apps"]);
+	topic("skald-web", [join(skald, "apps", "web")]);
+	topic("skald-x", [join(skald, "apps", "web", "data")]);
+	const at = (id: string, pane: string, cwd: string) => ({ id, name: id, cwd, herdrLocation: { status: "idle", workspace: { id: pane === "p1" ? "wMP" : "wS", label: id }, tab: { id: `t-${pane}`, label: id }, paneId: pane } });
+	const net = { sessions: [at("mp-main", "p1", mp), at("skald-web", "p2", skald), at("skald-x", "p3", skald)] as never[], ps: ["p1", "p2", "p3"].map((p) => ({ pane_id: p, tokens: { sb_role: "main" } })) as never[] };
+	const match = (from: string, route: string) => routeMatch({ stateDir, net, workspace: "wS", from: { id: from, name: from }, route });
+	for (const route of ["apps/web/modules/notebooks", "apps/web/data/dnd5e-2024"]) {
+		const m = match("skald-x", route);
+		assert.deepEqual(m.covering.map((c) => c.s.id), ["skald-web"], `${route} from skald goes to the skald main, never to MP Center's bare apps`);
+		assert.ok(!routeNotice({ stateDir, net, workspace: "wS", from: { id: "skald-x" }, route }).includes("mp-main"), "nor does the notice name it");
+	}
+	assert.ok(match("skald-web", "apps/web/data/dnd5e-2024").covering.some((c) => c.s.id === "skald-x") && match("skald-web", "apps/web/data/dnd5e-2024").ownCovers, "the sender's own topic covers its own relative path");
+	assert.deepEqual(match("skald-x", "apps/fe2").covering.map((c) => c.s.id), [], "apps/fe2 from skald is skald's apps/fe2, which no main here covers");
+	assert.ok(routeNotice({ stateDir, net, workspace: "wS", from: { id: "skald-x" }, route: "apps/fe2" }).includes(`repos: [${JSON.stringify(join(skald, "apps", "fe2"))}]`), "a main opened for it gets the path, not a bare name another repository could match");
+	assert.deepEqual(match("skald-x", join(mp, "apps", "fe2")).covering.map((c) => c.s.id), ["mp-main"], "MP Center's bare apps covers its own apps folder by path");
+	assert.deepEqual(match("skald-x", "moldplan-center/apps/fe2").covering.map((c) => c.s.id), ["mp-main"], "and by its repository's name");
+	assert.ok(!routeCovered({ repos: ["apps"] }, join(skald, "apps", "web")), "a bare entry with no main's folder is a repository name only");
+	assert.ok(routeCovered({ repos: ["apps"] }, "apps/web", {}) && !routeCovered({ repos: ["apps"] }, "apps/web", { from: skald, own: mp }), "a name route stays a name without folders; with them, a path");
 });
