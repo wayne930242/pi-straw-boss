@@ -62,7 +62,8 @@ export function targetGate(t: { role: string; remote: boolean }): { in: true } |
 /** What the pass does with one target at this look. A wait past the deadline is a skip with the reason it waited for. */
 export function reloadGate(f: ReloadFacts): ReloadVerdict {
 	const held = holdOf(f);
-	if (held) return f.pastDeadline ? { do: "skip", why: held } : { do: "wait", why: held };
+	// The starter waits for the others past the deadline too: by then each of them is skipped or seen through, so its wait ends.
+	if (held) return f.pastDeadline && held !== "starter" ? { do: "skip", why: held } : { do: "wait", why: held };
 	return f.bridge === "reload" && f.unanswered < REQUEST_TRIES ? { do: "request" } : { do: "type" };
 }
 

@@ -44,13 +44,18 @@ const rows: [string, Partial<ReloadFacts>, string][] = [
 	["a train session while a train step runs and no hold", { train: true, trainsRun: true }, "train"],
 	["three reloads in flight", { inFlight: SLOTS }, "slots"],
 	["one reload in flight at red", { red: true, inFlight: SLOTS_RED }, "red"],
-	["the starter while others are left", { starterLast: true }, "starter"],
 	["typing: the editor has text", { bridge: "older", editor: "text" }, "editor"],
 	["typing: the editor cannot be read", { bridge: "older", editor: "unknown" }, "editor"],
 	["typing: a focused pane idle under 2 minutes", { bridge: "older", focused: true, idleMs: TYPE_IDLE_MS - 1 }, "focused"],
 ];
 test("reloadGate: each guard alone makes the target wait, with its reason", () => {
 	for (const [name, over, why] of rows) assert.deepEqual(reloadGate(ok(over)), { do: "wait", why }, name);
+});
+
+test("reloadGate: the starter waits while others are left, past the deadline too (the others end by then: each is skipped or seen through)", () => {
+	assert.deepEqual(reloadGate(ok({ starterLast: true })), { do: "wait", why: "starter" });
+	assert.deepEqual(reloadGate(ok({ starterLast: true, pastDeadline: true })), { do: "wait", why: "starter" });
+	assert.deepEqual(reloadGate(ok({ pastDeadline: true, status: "working" })), { do: "skip", why: "busy" }, "a starter with nobody left is judged like any target");
 });
 
 test("reloadGate: past the deadline a wait becomes a skip with the reason it waited for", () => {

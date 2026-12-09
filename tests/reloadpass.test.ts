@@ -98,6 +98,19 @@ test("a coordinator, a chatter or an unknown session that asks is refused and no
 	assert.equal((await passes.start({ starter: { kind: "command", session: "std" } })).pass.id, "r1");
 });
 
+test("at the deadline the starter keeps waiting while another is still reloading, and goes once that one is seen through", async () => {
+	const { w, passes, reloaded, asked } = world([unit("me", { duty: "standing" }), unit("a")]);
+	const { pass } = await passes.start({ starter: { kind: "command", session: "me" } });
+	await settle(passes);
+	assert.deepEqual(asked(), ["a"]);
+	w.t += DEADLINE_MS;
+	await settle(passes);
+	assert.deepEqual(passes.status(pass.id)!.targets.map((t) => [t.name, t.state, t.why]), [["me", "waiting", "starter"], ["a", "requested", undefined]]);
+	reloaded("a", pass.id);
+	await settle(passes);
+	assert.deepEqual(asked(), ["a", "me"]);
+});
+
 test("a starter that was not reloaded is told the result at the end, as a note", async () => {
 	const { passes, reloaded, w } = world([unit("me", { status: "working" }), unit("a")]);
 	const { pass } = await passes.start({ starter: { kind: "boss", session: "me" } });
