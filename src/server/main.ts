@@ -207,6 +207,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// An unattended device has no boss at it (autoops.ts): the link holder says which this computer is.
 	const unattended = () => Boolean(link?.holder) && !link!.attended();
 	let dog: WatchRoutes | undefined, threads: ReturnType<typeof startThreads> | undefined, cars: Cars | undefined, waitsHub: WaitsHub | undefined, bossAsks: AskOps | undefined, looked: ReturnType<NonNullable<OwnerOps["look"]>>; // the watch routes (watchesops.ts), assigned with the GUI host; the book of cars and the notice sender (carops.ts), and the wait router (linkwaitsops.ts), assigned before the first request is taken
+	const ownerOps: OwnerOps = { stateDir: slot.stateDir, now, book: () => cars?.book, look: () => looked, allies: () => link?.holder?.allySeen() ?? [] }; // the owner lookup's sources (ownerops.ts), built before the socket takes requests (review R-F002)
 	// The Allows the dialog hub gave (a gate or an approval closed with a yes) and the asks the towers made for their mains: both are held for the tower service (B6).
 	const allows = createAllows({ now }), asks = createAsks(slot, now);
 
@@ -681,7 +682,6 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		world: () => cfg.world(), hasLiveTower: (ws) => Boolean(towers?.identityOf(ws)),
 		...o.ledgerSweep,
 	}) : undefined;
-	const ownerOps: OwnerOps = { stateDir: slot.stateDir, now, book: () => cars?.book, look: () => looked, allies: () => link?.holder?.allySeen() ?? [] }; // the owner lookup's sources (ownerops.ts)
 	const serverTools: ServerTools = {
 		owner: (ticket) => ownerAnswer(ownerOps, ticket),
 		...(ledgerSweep ? { ledgerSweep: ledgerSweep.run } : {}),

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { CarBook } from "../src/server/carbook.ts";
@@ -123,4 +123,11 @@ test("review R-F001: past 64 train boards the newest are read (departure order, 
 	assert.deepEqual(got.partial, ["trainboard"]);
 	assert.equal((await ask(ops(w), "OLD-1")).owners.filter((o) => o.kind === "train").length, 0, "the oldest are the ones cut");
 	assert.equal((await ask(ops(w), "OLD-6")).owners.filter((o) => o.kind === "train").length, 1);
+});
+
+test("review R-F002: the server builds the owner op's sources before its socket takes requests (a request in the start window reads them)", () => {
+	const main = readFileSync(join(import.meta.dirname, "..", "src", "server", "main.ts"), "utf8");
+	const built = main.indexOf("const ownerOps: OwnerOps ="), listens = main.indexOf("await listenControl(");
+	assert.ok(built > 0 && listens > 0, "both are found");
+	assert.ok(built < listens, "ownerOps is built before listenControl, so the request chain never meets it uninitialized");
 });
