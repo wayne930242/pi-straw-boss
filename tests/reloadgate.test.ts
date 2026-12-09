@@ -38,6 +38,8 @@ const rows: [string, Partial<ReloadFacts>, string][] = [
 	["busy: Herdr cannot say", { status: "unknown" }, "busy"],
 	["live subagents", { subagents: 1 }, "subagents"],
 	["a running monitor or loop", { monitors: 1 }, "monitor"],
+	["no bridge: its monitors cannot be read from outside (a bridge comes back after a server restart)", { bridge: "none", monitors: undefined }, "unknown"],
+	["a bridge whose monitors cannot be read", { monitors: undefined }, "unknown"],
 	["a train session while a train step runs and no hold", { train: true, trainsRun: true }, "train"],
 	["three reloads in flight", { inFlight: SLOTS }, "slots"],
 	["one reload in flight at red", { red: true, inFlight: SLOTS_RED }, "red"],
@@ -63,11 +65,6 @@ test("reloadGate: what lets a target through", () => {
 	assert.deepEqual(reloadGate(ok({ inFlight: SLOTS - 1 })), { do: "request" });
 	assert.deepEqual(reloadGate(ok({ bridge: "older", focused: true, idleMs: TYPE_IDLE_MS })), { do: "type" }, "a focused pane with an empty editor, idle 2 minutes");
 	assert.deepEqual(reloadGate(ok({ bridge: "older", idleMs: 0 })), { do: "type" }, "any idle pane that is not focused, with an empty editor (Q7)");
-});
-
-test("reloadGate: a session whose monitors and subagents cannot be read from outside is skipped at once as unknown", () => {
-	assert.deepEqual(reloadGate(ok({ bridge: "none", monitors: undefined })), { do: "skip", why: "unknown" });
-	assert.deepEqual(reloadGate(ok({ monitors: undefined })), { do: "skip", why: "unknown" });
 });
 
 test("reloadGate: the guards are asked in order (busy, subagents, monitor, train, load, typing)", () => {

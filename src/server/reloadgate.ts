@@ -10,8 +10,8 @@ export const TYPE_IDLE_MS = 2 * 60_000;
 /** In-process requests that got no answer before the pass types instead. */
 export const REQUEST_TRIES = 2;
 
-export type WaitReason = "starter" | "busy" | "subagents" | "monitor" | "train" | "slots" | "red" | "editor" | "focused";
-export type ReloadVerdict = { do: "request" } | { do: "type" } | { do: "wait"; why: WaitReason } | { do: "skip"; why: WaitReason | "unknown" };
+export type WaitReason = "starter" | "busy" | "subagents" | "monitor" | "unknown" | "train" | "slots" | "red" | "editor" | "focused";
+export type ReloadVerdict = { do: "request" } | { do: "type" } | { do: "wait"; why: WaitReason } | { do: "skip"; why: WaitReason };
 
 export interface ReloadFacts {
 	/** Herdr's agent status of the pane (the net's mark): only idle and done count as idle. */
@@ -60,16 +60,15 @@ export function targetGate(t: { role: string; remote: boolean }): { in: true } |
 /** What the pass does with one target at this look. A wait past the deadline is a skip with the reason it waited for. */
 export function reloadGate(f: ReloadFacts): ReloadVerdict {
 	const held = holdOf(f);
-	if (held === "unknown") return { do: "skip", why: "unknown" };
 	if (held) return f.pastDeadline ? { do: "skip", why: held } : { do: "wait", why: held };
 	return f.bridge === "reload" && f.unanswered < REQUEST_TRIES ? { do: "request" } : { do: "type" };
 }
 
-function holdOf(f: ReloadFacts): WaitReason | "unknown" | undefined {
+function holdOf(f: ReloadFacts): WaitReason | undefined {
 	if (f.starterLast) return "starter";
 	if (!idle(f.status)) return "busy";
 	if (f.subagents > 0) return "subagents";
-	if (f.bridge === "none" || f.monitors === undefined) return "unknown";
+	if (f.bridge === "none" || f.monitors === undefined) return "unknown"; // its bridge may come back (a server restart drops them all until each session relays again)
 	if (f.monitors > 0 && !f.armed) return "monitor";
 	if (f.train && f.trainsRun && !f.hold) return "train";
 	if (f.inFlight >= (f.red ? SLOTS_RED : SLOTS)) return f.red ? "red" : "slots";
