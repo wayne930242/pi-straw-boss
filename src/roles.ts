@@ -48,6 +48,10 @@ export function loadRecord(record: string, problem?: (why: string) => void): Rol
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") problem?.((error as Error).message);
 		return undefined;
 	}
+	return parseRecord(raw);
+}
+/** A record's text as `loadRecord` checks it (the owner lookup reads the files with fs/promises, ownersources.ts). */
+export function parseRecord(raw: string): RoleRecord | undefined {
 	try {
 		const r = JSON.parse(raw) as Partial<RoleRecord>;
 		if (r.duty !== undefined && !isMainKind(r.duty)) delete r.duty; // a kind that is none says nothing; the role still stands

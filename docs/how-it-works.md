@@ -849,6 +849,25 @@ A main on an attended device can hold a teammate's unattended box: while the hol
 
 </details>
 
+#### Who owns a ticket
+
+`cli.mjs owner <id> [--json]`, `board_read({ ticket })` and `/boss owner <id>` answer who holds a ticket on this computer now, from one sb server op, `owner` (`src/owner.ts`, `src/ownersources.ts`, `src/server/ownerops.ts`, `src/boardowner.ts`; the design is `docs/specs/2026-12-09-owner-lookup.md`). It lists every hit and picks none.
+
+<details>
+<summary>Details</summary>
+
+**Sources.** Each main's capacity file: its ticket index (every open todo with a ticket, then the done ones, 64 at most, each with `since`, when its ticket was first seen on that todo, kept across a `/reload`), and its open todos whose subject names the id. The replies a main owes, the close-out records (the open todos with a ticket at the close, and who took them), the work pool's items, the train boards and the yard, the link jobs this device runs for a teammate, and the car book in the server's memory (a forward, a car riding a train or waiting for one, its end, and after a restart its history as `unconfirmed (restart)`). The index never leaves the computer: the capacity readers leave it out, so no board, device row or ally wire carries it.
+
+**Matching.** The query and each recorded id pass the board's ticket check (`ticketField`), then fold case: `abc-42` is `ABC-42`, and `#92` is not `acme#92`. An id the check empties is refused with the allowed form. A hit is `ticket` (the recorded id) or `subject` (the id as a whole token of a todo subject, a plan node, a pool task or an owed reply's first words: `ABC-12` is in `fix ABC-12:` and not in `ABC-123`).
+
+**The answer.** JSON with `ticket`, `at`, `conflict` and `owners`, each with `kind` (`main`, `train`, `integrator`, `car`, `pool`, `job`, `closeout`), `relation` (`doing`, `next`, `done`, `forwarded`, `waiting`, `riding`, `landed`, `returned`, `dropped`, `open`, `claimed`, `sent`, `owes`), `match`, the session, its name, workspace and tab, its state, `since`, the bound child and whether it runs, and `evidence`. Doing comes first, then waiting, then ended. A session a source names (a car's coordinator, a pool claim's holder, a dead main) is mapped to the head of its lineage (handover, rotation, adopt), with the old ids as `via`. A main the server's latest look of the net does not show is `dead`, and a close-out is `closed`. Two live mains holding the ticket in progress by its id set `conflict: true` and a line that says so. The CLI prints one line per owner in local time.
+
+**Bounds.** The op runs on a request only: it reads with `fs/promises` (the 64 newest mains' capacity files and the 64 newest train boards; the role records and close-outs the lineage follows once per request), uses the capacity watch's last look of the net (no Herdr or git call, no process), and stops at 2 s. `partial` names each source that did not answer in time or was cut at its cap. Other linked devices are listed under `unknown`, since their boards carry no tickets.
+
+**Without the server.** `board_read({ ticket })` and `/boss owner` read the files themselves with the session's own look of the net and say `cars: unknown (sb server not running)`; `cli.mjs owner` refuses and says how to start the server. In a remote turn `board_read` leaves `owners` out, as it does `pool`. A tower run's `board_read({ ticket })` asks the server's op directly.
+
+</details>
+
 ### Does the boss need to answer?
 
 An indicator can poll `<state dir>/attention.json` or run `cli.mjs attention`; neither needs the owner socket.

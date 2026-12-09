@@ -30,6 +30,12 @@ const POISON = [PATH, "ghp_", MAIL, "me@", "corp.example"];
 const poisoned = (tag: string) => `${tag} ${PATH} ${MAIL} ${TOKEN}`;
 const WS = poisoned("ws"), TAB = poisoned("tab"), NAME = poisoned("nm"), BY = poisoned("by"), TODO = poisoned("todo");
 const OUTSIDE = "OutsideWorkspaceZ", OUTSIDE_NAME = "OutsideTowerNameZ";
+// The ticket index of a main's capacity file (docs/specs/2026-12-09-owner-lookup.md, S2) is this computer's own: no board, device row or capacity wire carries it.
+const INDEXED = "IDX-9091";
+function indexTickets(boardDir: string, session: string): void {
+	const file = join(boardDir, "..", "capacity", `${session}.json`), cap = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+	writeFileSync(file, JSON.stringify({ ...cap, tickets: [{ id: INDEXED, todo: 1, status: "in_progress", owner: "w-idx", since: Date.now() }] }));
+}
 // Work that is not the project's: a tab whose panes are outside it (or have no directory) and a session there. No ally path may name any of these.
 const OUTSIDE_ALL = [OUTSIDE, OUTSIDE_NAME, "OtherClientAcme", "NoCwdTabZ", "OutsideTabZ", "OutsideSessionZ", "HeadWorkspaceZ", "HeadSessionZ"];
 const leaks = (text: string) => POISON.filter((p) => text.includes(p));
@@ -89,6 +95,7 @@ function poisonedNet(a: Rig): void {
 	// The entry the main's todo list makes (the real derivation): its tasks must never reach an ally, and its name only scrubbed.
 	const derived = deriveBoard({ name: NAME, todos: [{ id: 1, subject: TODO, status: "in_progress" }, { id: 2, subject: `${TODO} 2`, status: "pending" }], root: a.project })!;
 	writeLine(a.boardDir, "main-1", derived.text, Date.now(), { src: "todo", ...(derived.count ? { count: derived.count } : {}), ...(derived.who ? { who: derived.who } : {}) });
+	indexTickets(a.boardDir, "main-1");
 }
 
 /** The paths of the holder: what computer B holds of computer A after A has sent its board and its presence, and what B's tower and B's confirm list hold of A's messages. */
@@ -138,9 +145,10 @@ async function remoteTurnPaths(): Promise<Path[]> {
 	await a.tower.start();
 	await main.start();
 	await main.promote();
-	main.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: TODO, status: "in_progress", activeForm: TODO }, { id: 2, subject: `${TODO} 2`, status: "pending" }], nextId: 3 } });
+	main.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: TODO, status: "in_progress", activeForm: TODO, metadata: { ticket: INDEXED } }, { id: 2, subject: `${TODO} 2`, status: "pending" }], nextId: 3 } });
 	await main.fire("turn_end");
 	await untilAsync(async () => text(await a.tower.tool("board_read", { scope: "local" })).includes('"t"'), "the auto entry");
+	assert.ok(readFileSync(join(a.world.stateDir, "capacity", "main-1.json"), "utf8").includes(`"tickets":[{"id":"${INDEXED}"`), "the main's own index holds the ticket");
 	const call = (name: string) => async () => text(await a.tower.tool(name, {}));
 	const remote = async (name: string) => {
 		await a.tower.fire("message_start", { message: remoteMessage(bob, "bob-mac") });
@@ -211,6 +219,7 @@ async function allyRunPaths(): Promise<Path[]> {
 	const derived = deriveBoard({ name: NAME, todos: [{ id: 1, subject: TODO, status: "in_progress" }], root: proj })!;
 	mkdirSync(join(world.stateDir, "board"), { recursive: true });
 	writeLine(join(world.stateDir, "board"), "main-1", derived.text, Date.now(), { src: "todo", ...(derived.count ? { count: derived.count } : {}), ...(derived.who ? { who: derived.who } : {}) });
+	indexTickets(join(world.stateDir, "board"), "main-1");
 	const allyToken = world.expose!.runs.mint("wA", { kind: "ally", device: "d1", level: "reply", team: "team-1" });
 	// A local run's token comes from a claimed run; the ally's token is minted, and a local one is minted the same way.
 	const localToken = world.expose!.runs.mint("wA", { kind: "local" });
@@ -264,6 +273,7 @@ test("no path that leaves for an ally carries a path, a token, or an email addre
 		for (const x of p.forbid ?? []) if (typeof x === "string" ? out.includes(x) : x.test(out)) found.push(`${p.name}: ${x} is not in this ally's scope`);
 		for (const x of p.require ?? []) if (!out.includes(x)) found.push(`${p.name}: ${x} missing from the scope`);
 		for (const l of leaks(out)) found.push(`${p.name}: ${l}`);
+		if (out.includes(INDEXED)) found.push(`${p.name}: the ticket index left the computer`);
 		// A path that carried no label at all would pass for the wrong reason: a scrubbed label shows the mark.
 		if (!p.forbid && !out.includes("…")) found.push(`${p.name}: no scrubbed label in the output`);
 	}

@@ -104,7 +104,8 @@ export function createCloseout(d: CloseoutDeps) {
 			return { id: r.id, name: r.name, ...(r.agent ? { agent: r.agent } : {}), ...(item ? { item } : {}), ...(subject ? { subject } : {}), session: r.session, ...(cwd ? { cwd } : {}), ...(worktree ? { worktree } : {}), ...(branch ? { branch } : {}), ...(r.autoExit ? {} : { autoExit: false as const }), state: x.verdict.state, ...(pane ? { pane } : {}), stop, launcher: r.launcher };
 		}));
 		const plainRuns = () => runs.map(({ stop: _s, launcher: _l, ...x }) => x);
-		const record: CloseoutRecord = { v: 1, at, step: "closing", main, role: d.roleRecord() ?? null, lineage: [...new Set(open.map((x) => x.run.launcher))], runs: plainRuns() };
+		const tickets = (todos ?? []).flatMap((t) => (t.ticket && t.status !== "completed" ? [{ id: t.ticket, todo: t.id, status: t.status }] : [])).slice(0, 64); // for the owner lookup (docs/specs/2026-12-09-owner-lookup.md)
+		const record: CloseoutRecord = { v: 1, at, step: "closing", main, role: d.roleRecord() ?? null, lineage: [...new Set(open.map((x) => x.run.launcher))], runs: plainRuns(), ...(tickets.length ? { tickets } : {}) };
 		writeCloseout(path, record); // the record first: a close-out cut off after this is still told
 		d.mark(runs.filter((r) => r.stop === "cancel").map((r) => r.id));
 		await Promise.all(runs.map(async (r) => {

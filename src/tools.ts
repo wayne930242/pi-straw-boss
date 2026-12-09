@@ -2,6 +2,7 @@ import { lstatSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { Type, type Static, type TSchema } from "typebox";
 import { boardWaits, readBoard } from "./boardread.ts";
+import { ownersFor } from "./boardowner.ts";
 import type { CapFill } from "./capfill.ts";
 import type { BossPair } from "./bosspair.ts";
 import type { Digest } from "./digest.ts";
@@ -112,10 +113,12 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					device: Type.Optional(Type.String({ description: "Only this peer's board and waits (short id, id, label)." })),
 					only: Type.Optional(Type.Literal("waits", { description: "Section waits alone." })),
 					wait: Type.Optional(Type.String({ description: "One link wait, L<n>." })),
+					ticket: Type.Optional(Type.String({ description: "Who owns this ticket id now on this computer: section owners alone (mains, cars, trains, pool, jobs, close-outs)." })),
 					...(pair ? { thread: Type.Optional(Type.String({ description: "T<n>, or <owner8>/T<n> of another main." })) } : {}), // a tower run has no review threads
 				}),
 				async (params) => {
-					const { scope, device, thread, only, wait } = params as { scope?: "local" | "remote" | "all"; device?: string; thread?: string; only?: "waits"; wait?: string };
+					const { scope, device, thread, only, wait, ticket } = params as { scope?: "local" | "remote" | "all"; device?: string; thread?: string; only?: "waits"; wait?: string; ticket?: string };
+					if (ticket !== undefined && !link.remoteScope() && role() !== "member") return ((owners) => ({ text: JSON.stringify({ owners }, null, 2), details: { owners } }))(await ownersFor(ticket, { ask: cfg.ask ?? server?.ask, stateDir: guiDir, now: cfg.now(), net: () => read() })); // docs/specs/2026-12-09-owner-lookup.md: never in a remote turn
 					if (thread !== undefined && device !== undefined) throw new Error("thread is local; omit device to read it");
 					if (thread !== undefined && pair) return pair.read(thread); // a review thread (bosspair.ts, docs/specs/2026-11-23-lite-b2-d-e-f.md §2.3)
 					// In a remote turn the towers section is for the senders, so its labels and names are scrubbed.

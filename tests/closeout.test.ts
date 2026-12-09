@@ -121,3 +121,11 @@ test("live-2: a wrap-up, a handover's close and a tower's close after a done rep
 		assert.equal(quit, 1, why);
 	}
 });
+
+test("the record names the open todos that carry a ticket (the owner lookup, docs/specs/2026-12-09-owner-lookup.md S2); a done one or one with none is left out", async () => {
+	const w = world();
+	const todos = () => [{ id: 3, subject: "port", status: "in_progress" as const, ticket: "MP-3" }, { id: 4, subject: "docs", status: "pending" as const, ticket: "MP-4" }, { id: 5, subject: "old", status: "completed" as const, ticket: "MP-5" }, { id: 6, subject: "none", status: "pending" as const }];
+	assert.equal(await w.make([w.run("r1", "tracked")], { todos }).run(), "closed");
+	assert.deepEqual(readCloseout(closeoutPath(w.state, w.file))!.tickets, [{ id: "MP-3", todo: 3, status: "in_progress" }, { id: "MP-4", todo: 4, status: "pending" }]);
+	w.close();
+});

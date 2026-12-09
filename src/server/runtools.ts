@@ -52,6 +52,8 @@ export interface ServerTools {
 	ledgerSweep?(key: string): Promise<unknown>;
 	/** Restarts the server; the one-a-minute limit is decided there, by the server. Rejects with the reason it refuses. */
 	restart(reason: string, by: string): Promise<void>;
+	/** Who owns a ticket now (ownerops.ts): a local run's `board_read {ticket}`, section owners alone. */
+	owner?(ticket: unknown): Promise<Record<string, unknown>>;
 }
 export interface ToolHost {
 	reach: Reach;
@@ -553,6 +555,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			return json(result);
 		}
 		case "board_read": {
+			if (args.ticket !== undefined && host.server.owner) return json({ owners: await host.server.owner(args.ticket) }); // never in an ally run (scopedBoards)
 			const scope = args.scope === "local" || args.scope === "remote" ? args.scope : "all", device = opt(args, "device");
 			const waitsOnly = waitArgs(args);
 			const link = {
