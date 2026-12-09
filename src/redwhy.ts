@@ -1,4 +1,4 @@
-import { PRESSURE, type PressureReading } from "./capacity.ts";
+import { PRESSURE, type PressureReading } from "./pressurefigures.ts";
 
 // Why a device is red, in words (boss 2026-12-09: the Mac stayed red 54 minutes on swap growth alone while its load read 6.7 on 14 cores, and the refusal led with the load, so the gate looked broken).
 // Red leaves only once every reading is under its clear figure (`PRESSURE.redOut`) for 10 minutes, so a reading at or over its clear figure is what holds red now: it is named first, with its red and
@@ -7,8 +7,8 @@ import { PRESSURE, type PressureReading } from "./capacity.ts";
 /** The readings of a device row that can hold red: the load per core, or the busy share where it is read (Windows), memory available, swap growth, and Linux PSI full. */
 export type RedReading = Pick<PressureReading, "load1" | "cores" | "busyPct" | "memPct" | "swapGrowPct" | "psiFull60">;
 export interface RedWhy { /** At or over its clear figure, with its figures. */ holding: string[]; /** Known and under its clear figure. */ clear: string[]; /** The holding readings in short, for the device line. */ short: string[] }
-/** How red ends. A function, as `PRESSURE` is read only at a call: capacity.ts imports this module for its device line. */
-export const redClears = () => `Red leaves to amber once every reading stays under its clear figure for ${PRESSURE.redMs / 60_000} min.`;
+/** How red ends. */
+export const redClears = `Red leaves to amber once every reading stays under its clear figure for ${PRESSURE.redMs / 60_000} min.`;
 /** Which memory figure `memPct` is: on 12-09 it read 19.2 % while macOS `memory_pressure` said "free 45%" at the same minute. */
 export const MEMORY_METRIC = "Memory available is Node's process.availableMemory() (MemAvailable on Linux) as a share of RAM; macOS memory_pressure counts its free percentage otherwise and reads higher.";
 
@@ -34,5 +34,5 @@ export function redWhy(r: RedReading, ramBytes?: number): RedWhy {
 /** The red in sentences: what holds it, how it clears, the readings under their clear figures, and which memory figure they are. */
 export function redText(r: RedReading, ramBytes?: number): string {
 	const why = redWhy(r, ramBytes);
-	return [why.holding.length ? `Holding it red: ${why.holding.join("; ")}.` : "No reading holds it red now.", redClears(), ...(why.clear.length ? [`Under their clear figures: ${why.clear.join("; ")}.`] : []), ...(known(r.memPct) ? [MEMORY_METRIC] : [])].join(" ");
+	return [why.holding.length ? `Holding it red: ${why.holding.join("; ")}.` : "No reading holds it red now.", redClears, ...(why.clear.length ? [`Under their clear figures: ${why.clear.join("; ")}.`] : []), ...(known(r.memPct) ? [MEMORY_METRIC] : [])].join(" ");
 }

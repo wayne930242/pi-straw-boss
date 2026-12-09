@@ -10,7 +10,10 @@ import { type PoolFacts, poolCap } from "./pool/cap.ts";
 import type { Item } from "./pool/rule.ts";
 import { readSnoozes, type Snooze, snoozeEnd, snoozeId, type WatchFact } from "./snooze.ts";
 import { adjustWho, budgetNow, type CapAdjust } from "./capadjust.ts";
+import { type MemorySignal, PRESSURE, type PressureReading } from "./pressurefigures.ts";
 import { redWhy } from "./redwhy.ts";
+
+export { PRESSURE, type PressureReading } from "./pressurefigures.ts";
 
 // Device capacity on the work board (docs/specs/2026-11-24-capacity.md): what each main has running and ready in points, and the device row the sb server writes once a minute from them, the
 // load and the budget. A main's own session writes its facts (capfill.ts); the server joins them with the subagents it sees running (server/capwatch.ts). Points are the box rule's, kept on the todo
@@ -286,12 +289,8 @@ export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: numb
 }
 
 /** Device pressure from the load sampler (docs/specs/2026-12-03-priority-load.md §3). */ export type Pressure = "green" | "amber" | "red";
-type MemorySignal = "swapPct" | "swapGrowPct" | "psiSome60" | "psiFull60";
-export interface PressureReading extends Partial<Record<MemorySignal, number | undefined>> { load1?: number | undefined; cores?: number | undefined; busyPct?: number | undefined; memPct?: number | undefined }
 /** The level, since when, the samples in a row at amber or worse (`hot`), since when the red figures have held, and since when the current level's leave figures have. */
 export interface PressureState { level: Pressure; since: number; hot: number; redFrom?: number; clearFrom?: number }
-/** Enter and leave figures (load per core, busy %, memory % available) and the times: amber on 2 samples, red held 3 min; amber leaves to green after 5 min clear, red to amber after 10; each holds its dwell. */
-export const PRESSURE = { amber: { perCore: 1, busy: 85, mem: 25, signals: { swapGrowPct: 2, swapPct: 50, psiSome60: 10 } }, amberOut: { perCore: 0.85, busy: 75, mem: 30, signals: { swapGrowPct: 1, swapPct: 40, psiSome60: 5 } }, red: { perCore: 2, busy: 97, mem: 10, signals: { swapGrowPct: 5, psiFull60: 5 } }, redOut: { perCore: 1.75, busy: 90, mem: 13, signals: { swapGrowPct: 2.5, psiFull60: 2 } }, amberSamples: 2, redHoldMs: 3 * MIN, amberMs: 5 * MIN, redMs: 10 * MIN } as const;
 const finite = (v: number | undefined): v is number => typeof v === "number" && Number.isFinite(v);
 /** The CPU at or over a figure: the busy share when read, else the load per core; unknown is never over. */
 const cpuAt = (r: PressureReading, f: { perCore: number; busy: number }) => (finite(r.busyPct) ? r.busyPct >= f.busy : finite(r.load1) && finite(r.cores) && r.cores > 0 ? r.load1 / r.cores >= f.perCore : false);
