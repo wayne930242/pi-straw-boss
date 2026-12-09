@@ -46,6 +46,7 @@
   },
   "scripts": {
     "check": "npm run gui:i18n && tsc --noEmit && tsc --noEmit -p gui",
+    "check:fast": "tsc --noEmit && tsc --noEmit -p gui && env -u SB_HEAVY_HELD SB_CHECK_FAST=1 npm run test:one -- tests/pure-imports.test.ts tests/imports.test.ts tests/tools-budget.test.ts tests/twin.test.ts",
     "gui:build": "npm run gui:i18n && vite build gui",
     "budgets": "node scripts/budgets.mjs",
     "gui:dev": "npm run gui:i18n && vite gui",

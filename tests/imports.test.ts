@@ -53,8 +53,20 @@ test("the manifest ships only src, the built GUI and server bundles, prompts, th
 	for (const entry of manifest.pi.extensions) assert.ok(existsSync(join(root, entry)), entry);
 });
 
+function skipUnbuiltGui(fast: boolean, builtDirExists: boolean) {
+	return fast && !builtDirExists && "dist/gui is absent; npm test builds the GUI and checks its assets";
+}
+const guiArtifactTest = { skip: skipUnbuiltGui(process.env.SB_CHECK_FAST === "1", existsSync(join(root, "dist/gui"))) };
+
+test("only the fast check may omit artifact checks, and only without dist/gui", () => {
+	assert.match(String(skipUnbuiltGui(true, false)), /dist\/gui is absent/);
+	assert.equal(skipUnbuiltGui(true, true), false);
+	assert.equal(skipUnbuiltGui(false, false), false);
+	assert.equal(skipUnbuiltGui(false, true), false);
+});
+
 // The block chunk bundles code under licenses that ask for their notice to go with copies (the npm package ships dist/gui): pi-better-show (MIT) and yaml (ISC).
-test("NOTICE.md carries the notices of what the block chunk bundles, with the version and licence text of each", () => {
+test("NOTICE.md carries the notices of what the block chunk bundles, with the version and licence text of each", guiArtifactTest, () => {
 	const notice = readFileSync(join(root, "NOTICE.md"), "utf8");
 	const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { devDependencies: Record<string, string> };
 	const shipped = (name: string) => JSON.parse(readFileSync(join(root, "node_modules", name, "package.json"), "utf8")) as { version: string };
@@ -1303,7 +1315,7 @@ test("the Zen theme's entry imports zenrows.ts, which registers the Zen keymap r
 	assert.match(readFileSync(join(root, "gui/zenrows.ts"), "utf8"), /KEYMAP\.zen\s*=|KEYMAP\[["']zen["']\]\s*=/);
 });
 
-test("the built themes and page stay within their byte budgets", () => {
+test("the built themes and page stay within their byte budgets", guiArtifactTest, () => {
 	const figures = measureBudgets(join(root, "dist/gui"));
 	const budgets = JSON.parse(readFileSync(join(root, "tests/budgets.json"), "utf8"));
 	assert.deepEqual(Object.keys(figures).sort(), Object.keys(budgets).sort(), "one budget for every theme and page group");
