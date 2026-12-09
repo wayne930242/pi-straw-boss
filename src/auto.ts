@@ -142,6 +142,10 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 		const k = kind();
 		send(offNotice(new Date(cfg.now()).toISOString(), k), (k === "main" || k === "train") && hadTurn && idle());
 	}
+	/** Whether the session's branch holds a turn of its model's. */
+	const hadAssistant = (c: ExtensionContext) => {
+		try { return c.sessionManager.getBranch().some((e) => e.type === "message" && e.message.role === "assistant"); } catch { return false; }
+	};
 	/** Asks the server whether the file's write is its own; acts once per confirmed rev. A server that does not answer is waited for (the next poll). */
 	async function poll() {
 		if (checking) return;
@@ -163,8 +167,11 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 	}
 	/** Registered by the entry point after the train signs (their session_start handler must come first, index.ts). */
 	function attach() {
-		pi.on("session_start", (_event, context) => {
+		pi.on("session_start", (event, context) => {
 			ctx = context;
+			// A /reload (every sb install) or an in-session /resume builds this again while the session may sit idle with no agent_start to come: its turns are read from its branch (RV2-F001). Never at a
+			// startup, `pi -c` included: a startup dialog may still hold its launch prompt, whose place a started turn would take (0.154.1).
+			if (event.reason === "reload" || event.reason === "resume") hadTurn ||= hadAssistant(context);
 			refresh();
 			clearInterval(timer);
 			timer = setInterval(() => void poll(), cfg.adoptMs || POLL_MS);

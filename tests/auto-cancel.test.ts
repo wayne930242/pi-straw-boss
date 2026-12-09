@@ -430,3 +430,26 @@ test("the end of auto mode wakes an idle train after its first turn; a tower run
 	}
 	assert.equal((await run({ silent: true })).length, 0, "an ally run hears nothing");
 });
+
+// RV2-F001: a /reload (every sb install) builds the extension again, and an idle main waits with no agent_start to come. A reload or an in-session /resume reads its turns from its branch; a startup (`pi -c`)
+// never does, since its launch prompt may still be held by a startup dialog and a started turn would take its place (0.154.1).
+test("a reloaded or resumed main that had turns is woken by the end of auto mode; one started with earlier turns (pi -c) is not", async () => {
+	const auto = server();
+	const started = async (id: string, pane: string, reason: string) => {
+		const a = world.agent({ id, pane, tab: "wA:t1", ui: true, deps: { adoptMs: 15, ask: async (request) => (request.cmd === "auto-check" ? { ok: true, own: auto.check(request.rev, request.hash) } : { ok: false, error: "no server" }) } });
+		a.transcript.push({ type: "message", id: "u1", message: { role: "user", content: "go" } }, { type: "message", id: "a1", message: { role: "assistant", content: [{ type: "text", text: "on it" }] } });
+		await a.fire("session_start", { reason });
+		await world.quiet();
+		return a;
+	};
+	const reloaded = await started("m6", "wA:p1", "reload"), resumed = await started("m7", "wA:p2", "resume"), launched = await started("m8", "wA:p3", "startup");
+	const offs = (a: Agent) => sentTexts(a).filter((m) => m.content.includes("auto mode ended"));
+	auto.switchOn(pi);
+	await until(() => [reloaded, resumed, launched].every((a) => sentTexts(a).length >= 1), "the on notices");
+	auto.switchOff(pi);
+	await until(() => [reloaded, resumed, launched].every((a) => offs(a).length === 1), "the off notices");
+	assert.equal(offs(reloaded)[0]!.triggerTurn, true, "a reloaded main that had turns is woken");
+	assert.equal(offs(resumed)[0]!.triggerTurn, true, "so is one resumed in its session");
+	assert.equal(offs(launched)[0]!.triggerTurn, undefined, "a startup is never woken before its own first turn");
+	assert.equal(offs(launched)[0]!.deliverAs, "nextTurn");
+});
