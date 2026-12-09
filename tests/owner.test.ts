@@ -13,7 +13,7 @@ const answer = (hits: Hit[], o: { lineage?: (s: string) => string[]; live?: Map<
 test("the query: ticketField's form, case folded; nothing else rewritten; an id ticketField empties is refused with the allowed form", () => {
 	assert.deepEqual(ownerQuery(" mp-6804 "), { ticket: "mp-6804", key: "mp-6804" });
 	assert.equal(sameTicket("MP-6804", "mp-6804"), true);
-	assert.equal(sameTicket("skald#92", "#92"), false, "a bare number names nothing across trackers");
+	assert.equal(sameTicket("acme#92", "#92"), false, "a bare number names nothing across trackers");
 	assert.equal(sameTicket("#92", "#92"), true);
 	for (const bad of ["", "MP 6804", "MP-6804;rm", 42, "\u0007"]) {
 		const q = ownerQuery(bad);
@@ -22,14 +22,14 @@ test("the query: ticketField's form, case folded; nothing else rewritten; an id 
 	}
 });
 
-test("a subject names the id only as a whole token: MP-123 is in 'fix MP-123:' and not in 'MP-1234'; #92 is not in skald#92", () => {
+test("a subject names the id only as a whole token: MP-123 is in 'fix MP-123:' and not in 'MP-1234'; #92 is not in acme#92", () => {
 	assert.equal(tokenIn("fix MP-123: the page", "mp-123"), true);
 	assert.equal(tokenIn("done with mp-123.", "mp-123"), true);
 	assert.equal(tokenIn("(MP-123)", "mp-123"), true);
 	assert.equal(tokenIn("fix MP-1234", "mp-123"), false);
 	assert.equal(tokenIn("fix XMP-123", "mp-123"), false);
 	assert.equal(tokenIn("see MP-123.5", "mp-123"), false);
-	assert.equal(tokenIn("skald#92 merged", "#92"), false);
+	assert.equal(tokenIn("acme#92 merged", "#92"), false);
 	assert.equal(tokenIn("issue #92 merged", "#92"), true);
 });
 

@@ -22,4 +22,4 @@ export async function ownersFor(ticket: unknown, d: OwnerSide): Promise<OwnerAns
 	return lookupOwners(q, { stateDir: d.stateDir, now: d.now, carsWhy: why, ...(live ? { live } : { netWhy: "this session could not read the net" }) });
 }
 /** `/boss owner <id>`: the CLI's lines, or how to ask. */
-export const bossOwner = async (args: string, d: OwnerSide): Promise<string> => (args.trim() ? ownerLines(await ownersFor(args.trim(), d)).join("\n") : "Usage: /boss owner <ticket id>, such as /boss owner MP-123: who owns it now on this computer (mains, cars, trains, pool items, jobs, close-outs).");
+export const bossOwner = async (args: string, d: OwnerSide): Promise<string> => (args.trim() ? ownerLines(await ownersFor(args.trim(), d)).join("\n") : "Usage: /boss owner <ticket id>, such as /boss owner ABC-123: who owns it now on this computer (mains, cars, trains, pool items, jobs, close-outs).");

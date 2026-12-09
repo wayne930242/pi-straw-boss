@@ -20,9 +20,9 @@ export interface Owner extends Omit<Hit, "at"> { via?: string[]; since?: string 
 export interface Live { name: string; state: string; workspace?: string; tab?: string; workers?: string[] }
 export interface OwnerAnswer { ticket: string; at: string; conflict: boolean; line?: string; owners: Owner[]; unknown?: { device: string; why: string }[]; partial?: string[]; cars?: string; net?: string }
 
-export const TICKET_FORM = "a ticket id is 1 to 40 letters, digits and _ # . / - (such as MP-123 or acme/web#42)";
+export const TICKET_FORM = "a ticket id is 1 to 40 letters, digits and _ # . / - (such as ABC-123 or acme/web#42)";
 const fold = (id: string) => id.toLowerCase();
-/** A recorded id as it is compared: ticketField's form, case folded; nothing else is rewritten (`#92` and `skald#92` stay two ids). */
+/** A recorded id as it is compared: ticketField's form, case folded; nothing else is rewritten (`#92` and `acme#92` stay two ids). */
 export const ticketKey = (raw: unknown): string | undefined => ((t) => (t ? fold(t) : undefined))(ticketField(raw).ticket);
 export const sameTicket = (recorded: unknown, key: string) => ticketKey(recorded) === fold(key);
 /** The query: the id as asked and its key, or why it is refused. */
@@ -67,7 +67,7 @@ export function ownersOf(o: { ticket: string; at: number; hits: readonly Hit[]; 
 }
 
 const hhmm = (iso: string, timeZone?: string) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, ...(timeZone ? { timeZone } : {}) }).format(new Date(iso));
-/** The CLI's and `/boss owner`'s lines: one per owner (`MP-6804  doing     main "box2 MP" (MP/main, working) todo #14 since 07:12, child w running`) in local time, then what the answer could not see. */
+/** The CLI's and `/boss owner`'s lines: one per owner (`ABC-42  doing     main "box2 api" (api/main, working) todo #14 since 07:12, child w running`) in local time, then what the answer could not see. */
 export function ownerLines(a: OwnerAnswer, timeZone?: string): string[] {
 	const rows = a.owners.map((o) => {
 		const where = [[o.workspace, o.tab].filter(Boolean).join("/"), o.state].filter(Boolean).join(", "), e = o.evidence[0] ?? { source: "" };
