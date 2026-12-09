@@ -79,7 +79,7 @@ export const gateDeps = (env: NodeJS.ProcessEnv = process.env, over: Partial<Gat
 	home: env.HOME || homedir(),
 	pid: process.pid,
 	lockDir: (stateDir) => lockDirOf(stateDir),
-	heavy: (stateDir, lockDir) => openTable({ dir: heavyDirOf(lockDir), slots: () => slotCountOf(stateDir, Date.now()), log: heavyLog(stateDir, env) }),
+	heavy: (stateDir, lockDir) => openTable({ dir: heavyDirOf(lockDir), slots: (rowMs) => slotCountOf(stateDir, Date.now(), rowMs), log: heavyLog(stateDir, env) }),
 	...over,
 });
 

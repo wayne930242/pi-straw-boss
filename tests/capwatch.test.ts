@@ -46,7 +46,8 @@ test("only the main whose own command is queued trades stale reminders for 50-mi
 	const held = table.ticket(req).try().held!, ticket = table.ticket({ ...req, session: main.session });
 	t.after(() => { held.release(); ticket.leave(); });
 	let watch = make();
-	const tick = async (min: number) => { w.clock.advance(min * MIN); held.beat(); ticket.try(); return watch.tick(); };
+	// The holder beats and the waiter looks each minute, as live ones do: a waiter's look 50 minutes after its last is a wake, which takes nothing for a minute (heavyslots.ts).
+	const tick = async (min: number) => { for (let i = 0; i < min; i++) (w.clock.advance(MIN), held.beat(), ticket.try()); held.beat(); ticket.try(); return watch.tick(); };
 	await tick(0); await tick(31);
 	assert.deepEqual(w.told.map(e => [e.kind, e.key]), [["stale", "s-st"]], "a holder, even with the same display name, gets its normal reminder");
 	await tick(19); watch = make(); await tick(1); await tick(49);
@@ -66,7 +67,7 @@ for (const gap of ["stale heartbeat", "absent main", "absent on release", "busy 
 	const req = { session: main.session, name: "api", label: "tests", class: "test", tier: "normal", head: "npm test" } as const;
 	const held = table.ticket({ ...req, session: "other" }).try().held!; let ticket = table.ticket(req), watch = make();
 	t.after(() => { held.release(); ticket.leave(); });
-	const tick = async (min: number, beat = true) => { w.clock.advance(min * MIN); held.beat(); if (beat) ticket.try(); await watch.tick(); };
+	const tick = async (min: number, look = true) => { for (let i = 0; i < min; i++) (w.clock.advance(MIN), held.beat(), look && ticket.try()); held.beat(); if (look) ticket.try(); await watch.tick(); }; // a look each minute, as above
 	const warms = () => w.told.filter(e => e.kind === "heavy-wait").length;
 	await tick(0);
 	if (gap === "busy pane") {

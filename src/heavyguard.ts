@@ -36,7 +36,7 @@ export interface HeavyGuardDeps {
 export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 	const now = d.now ?? Date.now, sleep = d.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))), config = d.config ?? (() => readHeavyConfig(d.stateDir));
 	let table = d.table;
-	const tableOf = () => (table ??= openTable({ dir: heavyDirOf(lockDirOf(d.stateDir)), slots: () => slotCountOf(d.stateDir, now()), now, log: heavyLog(d.stateDir, d.env) }));
+	const tableOf = () => (table ??= openTable({ dir: heavyDirOf(lockDirOf(d.stateDir)), slots: (rowMs) => slotCountOf(d.stateDir, now(), rowMs), now, log: heavyLog(d.stateDir, d.env) }));
 	// A slot and how many open calls hold it: the calls of one batch share one (pi runs each call's preflight before any of them, so a second call could never wait for the first one's run).
 	const refs = new Map<Held, number>(), calls = new Map<string, { held: Held; line?: string; parent?: string }>();
 	const status = (ctx: Ctx, text: string | undefined) => { try { ctx.ui?.setStatus?.(STATUS, text); } catch { /* no UI */ } };
