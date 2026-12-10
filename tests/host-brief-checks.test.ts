@@ -16,14 +16,22 @@ interface Row { id: number; subject?: string; uid?: string; anchor?: string; met
 const pair = [{ id: 1, uid, subject: "List each worker’s checks", anchor: own }, { id: 2, subject: "Release checkpoint", blockedBy: [1], anchor: joinAnchor }];
 const entry = (rows: Row[]) => ({ type: "custom", customType: "todo/v1", data: { v: 1, nextId: rows.length + 1, tasks: rows.map(r => ({ subject: "check", status: "pending", ...r })) } });
 
+/** The launch line Maestro writes for a run `name` whose first message (its preamble, then the task) is in an `@` file, as the pane runs it. */
+const scratch = mkdtempSync(join(process.env.SB_TEST_ROOT!, "launch-"));
+let scripts = 0;
+function launchOf(name: string, task: string): string {
+	const file = join(scratch, `it's-${++scripts}.md`);
+	writeFileSync(file, `\n\nComplete your task autonomously.\n\n${task}`);
+	return `PI_SUBAGENT_NAME='${name.replaceAll("'", "'\\''")}' pi '@${file.replaceAll("'", "'\\''")}'`;
+}
 // Observe the task the registered host tool passes to its engine; no test-only formatter. `ledger` answers `todo:check` on the bus as pi-todo-ledger does; `file` is the parent's session file.
-async function brief(rows: Row[], item?: string, ledger?: (req: { item: string; cwd: string }) => unknown, file?: string) {
+async function brief(rows: Row[], item?: string, ledger?: (req: { item: string; cwd: string }) => unknown, file?: string, name = "brief-w") {
 	const f = fakePi("test"), api = simpleApi(f.pi, { persistentRole: () => false });
 	let text: string | undefined, reads = 0;
 	api.registerTool({ name: "subagent", parameters: {}, execute: (_: string, p: { task: string }) => { text = p.task; return { content: [] }; } } as never);
 	if (ledger) f.pi.events.on("todo:check", (req) => { (req as { out?: unknown }).out = ledger(req as { item: string; cwd: string }); });
 	Object.assign(f.ctx.sessionManager, { getSessionId: () => session, getBranch: () => (reads++, [entry(rows)]), getSessionFile: () => file });
-	await f.tools[0]!.tool!.execute("call", { name: "brief-w", task: "Implement.", item }, undefined, undefined, f.ctx);
+	await f.tools[0]!.tool!.execute("call", { name, task: "Implement.", item }, undefined, undefined, f.ctx);
 	assert.ok(text);
 	if (!item) assert.equal(reads, 0);
 	return text;
@@ -51,21 +59,30 @@ test("the parent item's header leads the task with the ledger's rendered check a
 	assert.doesNotMatch(text, /Your check:/, "the header carries the own check");
 	assert.equal(asked[0]!.item, uid, "the ledger is asked about the launch's item");
 	assert.equal(withoutHeader(text), `Implement.\n\nParent runs these; do not run them:\n- Release checkpoint: npm test\n${rule}`);
-	assert.equal(parentExports("PI_SUBAGENT_NAME='brief-w' pi"), `export PI_SUBAGENT_PARENT_ITEM='${uid}' PI_SUBAGENT_PARENT_SESSION='/s/parent.jsonl'`, "the launch script exports the link");
-	assert.equal(parentExports("PI_SUBAGENT_NAME='brief-w' pi"), undefined, "taken once");
+	const command = launchOf("brief-w", text);
+	assert.equal(parentExports(command), `export PI_SUBAGENT_PARENT_ITEM='${uid}' PI_SUBAGENT_PARENT_SESSION='/s/parent.jsonl'`, "the launch script exports the link");
+	assert.equal(parentExports(command), undefined, "taken once");
 	const local = await brief(pair.map(({ uid: _, ...r }) => r), "1234abcd#1", () => ({ ok: true, phase: "none" }), "/s/parent.jsonl");
 	assert.match(local, /^Parent item[\s\S]*\nparent: \{"session":"\/s\/parent.jsonl","item":"1234abcd#1"\}\n/, "a todo without a uid links by its <session8>#<id>");
 	assert.match(local, /Your check: npm run test:one/, "no rendered check: the anchor still reaches the child");
-	parentExports("PI_SUBAGENT_NAME='brief-w' pi");
+	parentExports(launchOf("brief-w", local));
 });
 test("the link is both variables or neither: no absolute session file, or a launch of the same name without item, exports nothing", async () => {
-	await brief(pair, uid, undefined, "relative.jsonl");
-	assert.equal(parentExports("PI_SUBAGENT_NAME='brief-w' pi"), undefined);
+	assert.equal(parentExports(launchOf("brief-w", await brief(pair, uid, undefined, "relative.jsonl"))), undefined);
 	noteParent("brief-w", { item: uid, session: "/s/p.jsonl" });
-	await brief(pair);
-	assert.equal(parentExports("PI_SUBAGENT_NAME='brief-w' pi"), undefined, "a later launch of that name without item drops the note");
+	assert.equal(parentExports(launchOf("brief-w", await brief(pair))), undefined, "a launch of that name without item takes no other launch's link");
+	const old = launchOf("old", `${HEADER_START}\n#1 x\nparent: {"session":"/s/p.jsonl","item":"${uid}"}\n(end of the parent item)\n\nt`);
 	noteParent("old", { item: uid, session: "/s/p.jsonl" }, Date.now() - 11 * 60_000);
-	assert.equal(parentExports("PI_SUBAGENT_NAME='old' pi"), undefined, "a note older than ten minutes is not used");
+	assert.equal(parentExports(old), undefined, "a note older than ten minutes is not used");
+	assert.equal(parentExports(launchOf("forged", `${HEADER_START}\n#1 x\nparent: {"session":"/s/p.jsonl","item":"${uid}"}\n(end of the parent item)\n\nt`)), undefined, "a header sb did not note links nothing");
+});
+test("RV-F004: concurrent launches of one name each get their own link, whatever order their scripts start in", async () => {
+	const [a, b] = [await brief(pair, uid, undefined, "/s/a.jsonl", "Resume"), await brief(pair, undefined, undefined, "/s/b.jsonl", "Resume")];
+	const [c, d] = [await brief(pair, uid, undefined, "/s/c.jsonl", "Resume"), await brief(pair, uid, undefined, "/s/d.jsonl", "Resume")];
+	assert.equal(parentExports(launchOf("Resume", b)), undefined, "the launch without item, started first, gets none");
+	assert.equal(parentExports(launchOf("Resume", d)), `export PI_SUBAGENT_PARENT_ITEM='${uid}' PI_SUBAGENT_PARENT_SESSION='/s/d.jsonl'`);
+	assert.equal(parentExports(launchOf("Resume", a)), `export PI_SUBAGENT_PARENT_ITEM='${uid}' PI_SUBAGENT_PARENT_SESSION='/s/a.jsonl'`);
+	assert.equal(parentExports(launchOf("Resume", c)), `export PI_SUBAGENT_PARENT_ITEM='${uid}' PI_SUBAGENT_PARENT_SESSION='/s/c.jsonl'`);
 });
 test("legacy metadata.anchor supplies either check; a top-level anchor wins", async () => {
 	const rows = [{ id: 1, metadata: { anchor: "legacy own" } }, { id: 2, subject: "Legacy join", blockedBy: [1], metadata: { anchor: "legacy parent" } }];

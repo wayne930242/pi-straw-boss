@@ -1,3 +1,4 @@
+import { closeSync, openSync, readSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
 // The parent link of a launch with `item` (pi-todo-ledger CONTRACT.md, Nested ledger; its 2026-12-10 todo-anchor spec, sb section "Brief header"): sb sets PI_SUBAGENT_PARENT_ITEM and
@@ -24,21 +25,38 @@ export function withoutHeader(task: string): string {
 	return end < 0 ? task : task.slice(end + HEADER_END.length + 1).replace(/^\n+/, "");
 }
 
-/** The links noted for the launches about to start, by the run's name (its `PI_SUBAGENT_NAME`): a global slot, so a host kept across a /reload reads what the reloaded surface noted. */
-const LINKS = Symbol.for("pi-straw-boss/parent-links"), KEEP_MS = 10 * 60_000;
-const links = () => ((globalThis as Record<symbol, Map<string, ParentLink & { at: number }> | undefined>)[LINKS] ??= new Map());
-/** Notes the link of the launch `name` (none: a launch of that name without one), for its launch script (`parentExports`). */
+/**
+ * The links noted for the launches about to start, by the run's name (its `PI_SUBAGENT_NAME`): a global slot, so a host kept across a /reload reads what the reloaded surface noted. Two launches
+ * may share a name (two resumes named "Resume"), so a name holds a list and a launch script takes the one its own first message names in its header (RV-F004): a launch without that header, and
+ * a header sb did not note, link nothing.
+ */
+const LINKS = Symbol.for("pi-straw-boss/parent-links"), KEEP_MS = 10 * 60_000, HEAD_BYTES = 64 * 1024;
+type Noted = ParentLink & { at: number };
+const links = () => ((globalThis as Record<symbol, Map<string, Noted[]> | undefined>)[LINKS] ??= new Map<string, Noted[]>());
+/** Notes the link of a launch named `name`, for its launch script (`parentExports`); none: nothing to note. */
 export function noteParent(name: string, link: ParentLink | undefined, now = Date.now()): void {
 	const map = links();
-	for (const [key, l] of map) if (now - l.at > KEEP_MS) map.delete(key);
-	if (link) map.set(name, { ...link, at: now });
-	else map.delete(name);
+	for (const [key, list] of map) { const kept = list.filter((l) => now - l.at <= KEEP_MS); if (kept.length) map.set(key, kept); else map.delete(key); }
+	if (link) map.set(name, [...(map.get(name) ?? []), { ...link, at: now }]);
 }
-const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
-/** The exports of the parent link for the launch `command` names, taken once: both variables, or none. */
+const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`, unq = (s: string) => s.replaceAll("'\\''", "'");
+/** The first 64 KB of a launch's first message. */
+function head(file: string): string {
+	let fd: number | undefined;
+	try { fd = openSync(file, "r"); const buf = Buffer.alloc(HEAD_BYTES); return buf.subarray(0, readSync(fd, buf, 0, HEAD_BYTES, 0)).toString("utf8"); } catch { return ""; } finally { if (fd !== undefined) closeSync(fd); }
+}
+/** The link the header of a first message names: the `parent:` line of the first parent-item block. */
+function linkOf(text: string): ParentLink | undefined {
+	const start = text.indexOf(`${HEADER_START}\n`), end = start < 0 ? -1 : text.indexOf(`\n${HEADER_END}`, start);
+	const line = end < 0 ? undefined : text.slice(start, end).split("\n").find((l) => l.startsWith("parent: "));
+	try { const l = line && (JSON.parse(line.slice("parent: ".length)) as Partial<ParentLink>); return l && typeof l.item === "string" && typeof l.session === "string" ? { item: l.item, session: l.session } : undefined; } catch { return undefined; }
+}
+/** The exports of the parent link for the launch `command` runs, taken once: both variables, or none. Its first message is the `@` file the command names. */
 export function parentExports(command: string, now = Date.now()): string | undefined {
-	const name = /(?:^|\s)PI_SUBAGENT_NAME='((?:[^']|'\\'')*)'/.exec(command)?.[1]?.replaceAll("'\\''", "'"), map = links(), l = name === undefined ? undefined : map.get(name);
-	if (!l || name === undefined) return undefined;
-	map.delete(name);
-	return now - l.at > KEEP_MS ? undefined : `export PI_SUBAGENT_PARENT_ITEM=${q(l.item)} PI_SUBAGENT_PARENT_SESSION=${q(l.session)}`;
+	const name = /(?:^|\s)PI_SUBAGENT_NAME='((?:[^']|'\\'')*)'/.exec(command)?.[1], list = name === undefined ? undefined : links().get(unq(name));
+	const file = list?.length ? /(?:^|\s)'@((?:[^']|'\\'')*)'/.exec(command)?.[1] : undefined, link = file ? linkOf(head(unq(file))) : undefined;
+	const at = link ? list!.findIndex((l) => l.item === link.item && l.session === link.session && now - l.at <= KEEP_MS) : -1;
+	if (at < 0) return undefined;
+	list!.splice(at, 1);
+	return `export PI_SUBAGENT_PARENT_ITEM=${q(link!.item)} PI_SUBAGENT_PARENT_SESSION=${q(link!.session)}`;
 }
