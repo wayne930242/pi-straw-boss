@@ -80,3 +80,38 @@ test("a change of a session sb has not seen fails closed in a train: the guard c
 	const member = rig({ todo: "ledger", train: false, main: false });
 	assert.equal(await member.guards.get(LEDGER_GUARD)!({ op: "clear", params: { action: "clear" }, before: [], after: [], sessionId: "another", cwd: member.cwd }), undefined, "a session that is neither a train nor a main is not checked");
 });
+
+// A train step's check registered with the ledger as sb's runner check (pi-todo-ledger CONTRACT.md, Runner checks; train/runnercheck.ts): sb sets it on the call's own input before the tool sees it.
+test("beside the ledger a step's create carries sb's runner check, a batch's each step too; a step naming another check is refused", async () => {
+	const r = rig({ todo: "ledger" });
+	assert.equal((await r.create(run(r))).ok, true);
+	assert.deepEqual((r.changes.at(-1)!.params as Record<string, unknown>).check, { runner: "sb", result: "metadata.sb.result" }, "the ledger is asked with the check in the call");
+	assert.equal((await r.todo({ action: "create", tasks: [{ subject: "a", metadata: { sb: run(r) } }, { subject: "b", metadata: { sb: run(r) }, check: { runner: "sb", result: "metadata.sb.result" } }] })).ok, true);
+	assert.deepEqual(((r.changes.at(-1)!.params as Record<string, unknown>).tasks as Record<string, unknown>[]).map((t) => t.check), [{ runner: "sb", result: "metadata.sb.result" }, { runner: "sb", result: "metadata.sb.result" }]);
+	const other = await r.fire("tool_call", { toolName: "todo", toolCallId: "x", input: { action: "create", subject: "s", metadata: { sb: run(r) }, check: { commands: ["npm test"] } } });
+	assert.match(String(other?.reason), /^sb: a train step's check is sb's runner check \{"runner":"sb","result":"metadata.sb.result"\}/);
+	const batch = await r.fire("tool_call", { toolName: "todo", toolCallId: "y", input: { action: "create", tasks: [{ subject: "a", metadata: { sb: run(r) } }, { subject: "b", metadata: { sb: run(r) }, check: { runner: "ci", result: "metadata.ci.result" } }] } });
+	assert.match(String(batch?.reason), /^sb: tasks\[1\]: a train step's check/);
+	assert.match(String((await r.fire("tool_call", { toolName: "todo", toolCallId: "z", input: { action: "update", id: 1, check: { verdicts: [{ kind: "review", text: "x" }] } } }))?.reason), /runner check/);
+	const plain = rig({ todo: "rpiv" }); // beside rpiv-todo, which takes no check
+	assert.equal((await plain.create(run(plain))).ok, true);
+	assert.equal(plain.list.tasks.length, 1);
+	const input: Record<string, unknown> = { action: "create", subject: "s", metadata: { sb: run(plain) } };
+	await plain.fire("tool_call", { toolName: "todo", toolCallId: "w", input });
+	assert.equal(input.check, undefined, "rpiv-todo takes no check: sb sets none");
+});
+
+test("a step the ledger reports shown while still open wakes the train once at the minute look; a closed step or another phase does not", async () => {
+	const r = rig({ todo: "ledger" });
+	const sent: string[] = [];
+	const send = (text: string) => void sent.push(text);
+	const step = (id: number, uid: string, status: string) => ({ id, uid, subject: "s", status, metadata: { sb: { ...run(r), kind: "full-check" } } });
+	r.emit("todo:changed", { v: 1, sessionId: SESSION_ID, tasks: [step(1, "t_aaaaaaaaaa", "in_progress"), step(2, "t_bbbbbbbbbb", "completed"), step(3, "t_cccccccccc", "pending")], phases: { t_aaaaaaaaaa: "shown", t_bbbbbbbbbb: "shown", t_cccccccccc: "armed" } });
+	r.guard.remind(r.ctx as never, send);
+	assert.deepEqual(sent, ["Train #1 full-check: the ledger shows its check (sb's outcome passed) while the step is still open. Complete it with its result and start the next eligible step."]);
+	r.guard.remind(r.ctx as never, send);
+	assert.equal(sent.length, 1, "said once");
+	r.emit("todo:changed", { v: 1, sessionId: "another", tasks: [step(4, "t_dddddddddd", "in_progress")], phases: { t_dddddddddd: "shown" } });
+	r.guard.remind(r.ctx as never, send);
+	assert.equal(sent.length, 1, "another session's list is not this train's");
+});
