@@ -864,7 +864,9 @@ Set a todo's `waitsOn` to space-separated links, for example `car:817d7ebf1 car:
 
 A `car:` link takes 7–40 hex digits. A `train:` link is reached at its first landing or its recorded end (including `none`); `item:` when the pool item is done; `todo:<session8>#<id>` or `todo:<uid>` when the capacity file records completion or deletion. Dropping an item does not satisfy its link. `ticket:` and `release:` parse but stay open. Free text is not searched for links.
 
-The server checks once a minute and again when its car book changes. Each notice goes to the waiter's current successor, or to the tower if that session is offline. A local capacity file lists its open link waits and its 64 most recent closures. Neither index travels over Straw Link; `pool/_sent.json` keeps already delivered notices from repeating after restart. The server does not edit the todo.
+If a car prefix matches two heads, a train code occurs in two projects, or two sessions share the first eight digits of their UUID, sb sends one `ambiguous` notice for the link instead of counting it as reached. Use a longer unique car SHA, the `car:<sha>` of the car you need on the train, or the task's `todo:<uid>` rather than its session prefix. If even the full car head is shared, use a unique train or todo link.
+
+The server checks once a minute and again when its car book changes. Each notice goes to the waiter's current successor, or to the tower if that session is offline. A local capacity file lists its open link waits and its 64 most recent closures. Neither index travels over Straw Link; `pool/_sent.json` keeps already delivered notices from repeating after restart. Moving a todo to a successor keeps its UID and does not repeat the notice. An older todo without a UID is keyed by its local `#id`; if the move renumbers it, it can receive the notice again. A minute check removes wake records at least seven days old only when the todo no longer has a link wait anywhere in its lineage. The server does not edit the todo.
 
 #### Who owns a ticket
 

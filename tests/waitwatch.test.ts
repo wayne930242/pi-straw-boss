@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -40,6 +40,38 @@ test('train end, pool state, closed todo by id and uid are proofs; ticket, relea
 	await watch.tick([], caps, undefined, devicePool(w.dir));
 	assert.equal(w.told.length, 4); for (const m of w.told) assert.match(m.text, /3 of 7/); assert.match(w.told[1]!.text, /dropped/);
 });
+test('minute prune: after seven days keep only tasks still waiting in the same lineage, even across renumbering', async () => {
+	const w = rig(), start = w.deps.now(), week = 7 * 86_400_000, sent = () => Object.keys(JSON.parse(readFileSync(join(w.dir, 'pool', '_sent.json'), 'utf8'))).filter(k => k.startsWith('wake:'));
+	const watch = createPoolWatch(w.deps); w.end(0, 'landed');
+	await watch.tick([], [w.cap, { ...w.cap, session: other }]); assert.equal(sent().length, 2);
+	writeHeir(w.dir, waiter, successor, start); w.live.add(successor);
+	const imported = { ...w.cap, session: successor, waits: [{ ...w.cap.waits[0]!, id: 71 }] };
+	w.deps.now = () => start + week - 1; await watch.tick([], [imported]); assert.equal(sent().length, 2);
+	w.deps.now = () => start + week; await watch.tick([], [imported]); assert.deepEqual(sent().map(k => k.split(':')[1]), [waiter]);
+	await watch.tick([], []); assert.deepEqual(sent(), []);
+});
+
+test('a snapshot import or appended move keeps the ledger UID: a renumbered wait gets no second landing', async () => {
+	const w = rig(); w.end(0, 'landed'); await createPoolWatch(w.deps).tick([], [w.cap]);
+	writeHeir(w.dir, waiter, successor, w.deps.now()); w.live.add(successor);
+	const received = { ...w.cap, session: successor, waits: [{ ...w.cap.waits[0]!, id: 71 }] };
+	await createPoolWatch(w.deps).tick([], [received]); assert.equal(w.told.length, 1);
+	const fresh = { ...received, waits: [{ ...received.waits[0]!, uid: 't_zyxwvutsrq' }] };
+	await createPoolWatch(w.deps).tick([], [fresh]); assert.equal(w.told.length, 2, 'distinct todo with the same local id and wait still receives its own notice');
+});
+
+test('ambiguous car prefix, train code and session8: one actionable notice each, no permission to clear the wait', async () => {
+	const w = rig(), code = '2026-12-09-a', wait = { ...w.cap, waits: [{ id: 38, links: ['car:817d7ebf1', `train:${code}`, `todo:${other}#42`] }] };
+	w.end(0, 'landed'); await createPoolWatch(w.deps).tick([], [wait]); // an earlier landing for this prefix is no proof once it collides
+	for (const p of ['mp', 'skald']) writeEnd(w.dir, p, code, { v: 1, outcome: 'none', reason: 'no cars', evidence: 'yard', at: '2026-12-10T12:00:00Z', by: other });
+	const car = w.deps.waitCars()[0]!; w.deps.waitCars().push({ ...car, car: { ...car.car, head: '817d7ebf1'.padEnd(40, 'f') } });
+	const caps = [wait, ...['-one', '-two'].map(suffix => ({ ...w.cap, waits: [], session: other + suffix, closed: [{ id: 42 }] }))];
+	await createPoolWatch(w.deps).tick([], caps); await createPoolWatch(w.deps).tick([], caps);
+	const messages = w.told.slice(1).map(m => m.text); assert.equal(messages.length, 3);
+	for (const m of messages) { assert.match(m, /ambiguous.*0 of 3/); assert.doesNotMatch(m, /clear waitsOn/); }
+	assert.match(messages[0]!, /longer.*SHA/i); assert.match(messages[1]!, /car:/); assert.match(messages[2]!, /todo:<uid>/);
+});
+
 test('returned is announced but not reached; an absent waiter goes to the tower', async () => {
 	const w = rig(); w.live.delete(waiter); w.end(0, 'returned'); w.end(1, 'landed');
 	await createPoolWatch(w.deps).tick([], [w.cap]);

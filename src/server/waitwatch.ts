@@ -17,25 +17,36 @@ export interface WaitDeps {
 	stateDir: string; now(): number; waitCars?(): readonly CarFile[];
 	waitDelivery?(): Promise<WaitDelivery | undefined>;
 }
+const WEEK = 7 * 24 * 3_600_000;
+const taskKey = (w: { id: number; uid?: string }) => w.uid ?? `#${w.id}`;
 export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) {
-	let caps: readonly MainCap[] = [], items: readonly Item[] = [], again = false, running: Promise<void> | undefined;
+	let caps: readonly MainCap[] = [], items: readonly Item[] = [], again = false, minute = false, running: Promise<void> | undefined;
 	const look = async () => {
 		const snapshot = caps, waiters = snapshot.flatMap(c => (c.waits ?? []).map(w => ({ session: c.session, ...w })));
-		if (!waiters.length || !d.waitDelivery) return;
-		const resolve = waitResolver(d.stateDir, snapshot, items, d.waitCars?.() ?? []), states = new Map(await Promise.all([...new Set(waiters.flatMap(w => w.links))].map(async l => [l, await resolve(l)] as const)));
-		if (![...states.values()].some(f => f.state !== 'open')) return;
+		const cutoff = d.now() - WEEK, expired = minute ? Object.entries(sent.marks).flatMap(([k, at]) => k.startsWith('wake:') && at <= cutoff ? [k] : []) : [];
+		minute = false;
+		const resolve = waitResolver(d.stateDir, snapshot, items, waiters.length ? d.waitCars?.() ?? [] : []), states = new Map(await Promise.all([...new Set(waiters.flatMap(w => w.links))].map(async l => [l, await resolve(l)] as const)));
+		const due = [...states.values()].some(f => f.state !== 'open');
+		if (!expired.length && (!due || !d.waitDelivery)) return;
 		const routing = await lineageFiles(d.stateDir), chains = new Map<string, string[]>();
 		const lineage = (id: string) => { let chain = chains.get(id); if (!chain) chains.set(id, chain = lineageOf(d.stateDir, id, routing)); return chain; };
+		if (expired.length) {
+			const active = new Set(waiters.map(w => `${lineage(w.session).at(-1)}:${taskKey(w)}`));
+			const stale = expired.filter(k => { const [, s, task] = k.split(':'); return s && !active.has(`${lineage(s).at(-1)}:${task}`); });
+			for (const k of stale) delete sent.marks[k];
+			if (stale.length) await sent.save(); // persists even when pool offers are disabled
+		}
+		if (!due || !d.waitDelivery) return;
 		const prior = new Map<string, Set<string>>();
 		for (const mark of Object.keys(sent.marks)) if (mark.startsWith('wake:')) { const [, session, task] = mark.split(':'); if (session && task) { if (!prior.has(task)) prior.set(task, new Set()); prior.get(task)!.add(session); } }
 		let delivery: WaitDelivery | undefined;
 		for (const w of waiters) {
-			const chain = lineage(w.session), target = chain.at(-1)!, task = w.uid ?? `#${w.id}`;
+			const chain = lineage(w.session), target = chain.at(-1)!, task = taskKey(w);
 			const aliases = [...new Set([w.session, target, ...(prior.get(task) ?? [])])].filter(s => lineage(s).at(-1) === target);
 			const key = (s: string, link: string, state: string) => `wake:${s}:${task}:${link}:${state}`;
 			const told = (link: string, state: string) => aliases.some(s => sent.marks[key(s, link, state)] !== undefined);
 			// A delivered landing remains proof for this waiter when the book restarts or a closure ages out of its source index.
-			const reached = w.links.filter(l => states.get(l)?.state === 'landed' || told(l, 'landed')).length;
+			const reached = w.links.filter(l => states.get(l)?.state === 'landed' || (states.get(l)?.state === 'open' && told(l, 'landed') && !told(l, 'ambiguous'))).length;
 			for (const l of w.links) {
 				const f = states.get(l)!; if (f.state === 'open') continue;
 				const k = key(target, l, f.state); if (told(l, f.state)) continue;
@@ -56,5 +67,5 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		again = true;
 		return running ??= (async () => { try { do { again = false; await look(); } while (again); } finally { running = undefined; } })();
 	};
-	return { kick, update(c: readonly MainCap[], i: readonly Item[]) { caps = c; items = i; return kick(); } };
+	return { kick, update(c: readonly MainCap[], i: readonly Item[]) { caps = c; items = i; minute = true; return kick(); } };
 }
