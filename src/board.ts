@@ -1,5 +1,6 @@
 import { BOARD, clean, fold } from "./boardtext.ts";
 export { BOARD, clean, cleanText } from "./boardtext.ts";
+import type { Background } from "./background.ts";
 import { createHash } from "node:crypto";
 import { ticketField } from "./boardticket.ts";
 import { isGraph, type MainKind } from "./duty.ts";
@@ -73,7 +74,7 @@ export function forAllies(e: { now: string; items: BoardItem[]; src: Src; count?
 export const wireId = (device: string, session: string): string => createHash("sha256").update(device).update(session).digest().subarray(0, 8).toString("hex");
 
 /** A live main as the join needs it (the net reading `tower_list` already does). `role`: "train" for a train, whose line fills from its todos as a main's does. */
-export interface LiveMain { activity?: string; steers?: { name: string; at: string }[]; role?: "train"; session: string; name: string; workspaceId: string; workspace: string; tab: string; state: string; cwd?: string; /** It commands work (a subagent of it runs): its entry is not stale. */ commanding?: boolean; /** Its kind (`sb_duty`): a standing main minds one system with no end, so its entry is never stale (docs/specs/2026-11-09-agent-kinds.md Phase 2). */ duty?: MainKind; /** Its Herdr pane shows `agent_status` working: its entry is not stale, whatever the broker says (boss 2026-11-26 「herdr state 還在 working 的 agent 不必被詢問」). */ paneWorking?: boolean }
+export interface LiveMain { background?: Background; activity?: string; steers?: { name: string; at: string }[]; role?: "train"; session: string; name: string; workspaceId: string; workspace: string; tab: string; state: string; cwd?: string; /** It commands work (a subagent of it runs): its entry is not stale. */ commanding?: boolean; /** Its kind (`sb_duty`): a standing main minds one system with no end, so its entry is never stale (docs/specs/2026-11-09-agent-kinds.md Phase 2). */ duty?: MainKind; /** Its Herdr pane shows `agent_status` working: its entry is not stale, whatever the broker says (boss 2026-11-26 「herdr state 還在 working 的 agent 不必被詢問」). */ paneWorking?: boolean }
 export interface LocalRow {
 	activity?: string; role?: "train";
 	session: string;

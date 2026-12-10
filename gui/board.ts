@@ -63,6 +63,9 @@ export function rowCapText(r: BoardViewRow, o?: Opts): string {
 }
 /** A row's snoozes of its stale reminder, the reason last (docs/specs/2026-11-28-stale-snooze.md): `snoozed until 14:30: CI runs · #3 snoozed until train-a changes: lands next`. */
 export const snoozeText = (r: BoardViewRow, o?: Opts): string => (r.snoozes ?? []).map((s) => `${s.todo !== undefined ? `#${s.todo} ` : ""}${s.watch !== undefined ? m.board_snoozed_watch({ key: s.watch, why: s.why }, o) : m.board_snoozed({ time: hm(s.until), why: s.why }, o)}`).join(m.board_cap_sep({}, o));
+// Keep the wait and its clock separate from the main's own board line; refresh the words in place like the line's age below.
+const activityFacts = new WeakMap<HTMLElement, NonNullable<BoardViewRow["background"]>>();
+function activityLine(b: NonNullable<BoardViewRow["background"]>) { const el = h("p", { class: "board-activity" }); activityFacts.set(el, b); return el; }
 const stateWord = (r: BoardViewRow) => (!live(r) ? (r.open ? m.board_open_word() : m.board_ended_word()) : r.stale ? m.board_idle_word() : (LABEL[r.state as Mark] ?? LABEL.unknown)());
 
 const say = (box: HTMLElement, text: string) => {
@@ -108,7 +111,7 @@ function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: num
 			...(rowCapText(r) ? [h("span", { class: "board-cap", ...(r.paused ? { "data-paused": "" } : {}) }, rowCapText(r))] : []),
 			...(snoozeText(r) ? [h("span", { class: "board-snooze" }, snoozeText(r))] : []),
 			...(r.updated !== undefined ? [h("span", { class: "board-age", "data-updated": String(r.updated) }, ageText(now - r.updated))] : [])),
-		...(r.activity ? [h("p", { class: "board-now" }, r.activity)] : []),
+		...(r.background ? [activityLine(r.background)] : []),
 		r.now === undefined ? h("p", { class: "board-none" }, m.board_no_line()) : h("p", { class: "board-now" }, r.now),
 		...(r.steers ?? []).map(s => h("p", { class: "board-steer" }, m.board_child_steered({ name: s.name, at: s.at }))),
 		...(supply ? [supply] : []),
@@ -142,6 +145,10 @@ export function fillBoard(box: HTMLElement, net: Net | undefined, force = false,
 		const keep = unfolded.get(box) ?? unfolded.set(box, new Set()).get(box)!, body = box.querySelector<HTMLElement>(".board-rows");
 		body?.setAttribute("aria-label", m.board_label());
 		body?.replaceChildren(h("p", { class: "board-note", role: "status" }, notes.get(box) ?? ""), tray, ...(net?.capacity ? [colsHead()] : []), ...boardGroups(rows).map((g) => h("section", { class: "board-group", "data-ended": String(g.ended) }, h("h4", null, g.label), h("ul", null, ...g.rows.map((r) => rowOf(box, net, r, now, keep))))), ...[poolFold(net?.pool, io, (text) => (say(box, text), redraw(box))), alliesOf(net)].filter((x) => x !== undefined));
+	}
+	for (const el of box.querySelectorAll<HTMLElement>(".board-activity")) {
+		const b = activityFacts.get(el)!, words = b.kind === "monitor" ? m.board_monitor_wait : b.target === "loop" ? m.board_loop_wake : b.target === "monitor" ? m.board_monitor_wake : m.board_pending_wake;
+		const text = words({ label: b.label, minutes: Math.max(0, Math.floor((now - b.at) / 60_000)) }); if (el.textContent !== text) el.textContent = text;
 	}
 	for (const age of box.querySelectorAll<HTMLElement>("[data-updated]")) age.textContent = ageText(now - Number(age.dataset.updated));
 }

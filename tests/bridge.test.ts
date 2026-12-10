@@ -152,10 +152,34 @@ test("a second monitor outlives the first and a fired loop outlives an unrelated
 	assert.equal((await fact())?.label, "second");
 	s.events.emit("loop:fire", { loopId: "5", prompt: "private" });
 	s.events.emit("monitor:finished", { monitorId: "2", status: "completed" });
-	s.fire("agent_settled"); assert.equal((await fact())?.label, "loop #5");
+	s.fire("agent_settled"); assert.equal((await fact())?.label, "#5");
 	s.fire("tool_result", { toolName: "LoopDelete", input: { id: "5" }, isError: true }); assert.equal((await fact())?.kind, "wake");
 	s.fire("tool_result", { toolName: "LoopDelete", input: { id: "5" }, isError: false }); assert.equal(await fact(), undefined);
 	s.fire("session_shutdown");
+});
+
+function wakeRig() {
+	const s = session(); s.own();
+	const fact = async () => { await tick(); return (s.published.at(-1)!.payload as Dialogs).background; };
+	return { ...s, fact, fireLoop: (loopId: string) => s.events.emit("loop:fire", { loopId, recurring: true }) };
+}
+test("a coalesced wake keeps its original age and publishes no second transition", async t => {
+	let now = 1000; t.mock.method(Date, "now", () => now);
+	const s = wakeRig(); t.after(() => s.fire("session_shutdown"));
+	s.fireLoop("7"); const first = await s.fact(), count = s.published.length;
+	now += 60_000; s.fireLoop("7"); assert.deepEqual(await s.fact(), first); assert.equal(s.published.length, count);
+});
+test("a discarded wake on public loop expiry frees its row immediately", async t => {
+	const s = wakeRig(); t.after(() => s.fire("session_shutdown"));
+	s.fireLoop("7"); assert.ok(await s.fact()); s.events.emit("loops:expired", { loopId: "7" }); assert.equal(await s.fact(), undefined);
+});
+test("an old discarded wake is forgotten only when pi is idle and its queue is empty", async t => {
+	let now = 1000, busy = false, queued = false; t.mock.method(Date, "now", () => now);
+	const s = wakeRig(); t.after(() => s.fire("session_shutdown")); Object.assign(s.ctx, { isIdle: () => !busy, hasPendingMessages: () => queued });
+	s.fireLoop("7"); now += 60_000; s.fire("agent_settled"); assert.ok(await s.fact(), "a fresh wake may still arrive");
+	now += 10 * 60_000; busy = true; s.fire("agent_settled"); assert.ok(await s.fact()); busy = false; queued = true;
+	s.fire("agent_settled"); assert.ok(await s.fact()); queued = false; s.fire("agent_settled"); assert.equal(await s.fact(), undefined);
+	s.fireLoop("8"); await s.fact(); now += 5 * 60_000; s.bridge.sync(); assert.equal(await s.fact(), undefined, "no later turn is needed for an idle dashboard discard");
 });
 
 test("the session's todo list in short goes with the dialogs: read from the branch at the start, after a tool call or a tree move, sent only when it changed", () => {

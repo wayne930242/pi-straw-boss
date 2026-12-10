@@ -115,6 +115,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	};
 	// gui.json names the server's session; it is read at the session's start and then on every mtime change, checked every 2 s (unref'd).
 	const follow = () => {
+		background?.sweep(); // even an idle session with no next turn can lose a wake in the loop dashboard
 		const at = (statSync(join(dir, "gui.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0) + (statSync(join(dir, "hub.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0);
 		if (queued.length && !waits()) requeue([]); // pi emptied its queue without delivering (Esc, Alt+Up)
 		if (at === seen) return false;
@@ -357,7 +358,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		editor = (nonce, flags) => probeEditor(ctx, nonce, flags, bindingReport);
 		ui = ctx;
 		ticket = taken = undefined;
-		background = trackBackground(bus, fact => { bus.emit(BACKGROUND_EVENT, fact); push(); });
+		background = trackBackground(bus, fact => { bus.emit(BACKGROUND_EVENT, fact); push(); }, () => idle() && !waits());
 		monitors = trackMonitors(bus, () => push());
 		offs = [...OWNERS.map((o) => o.listen(bus, report)), listenDocs(bus, (d) => ((docs = d), changed())), () => monitors?.off(), () => background?.off()];
 		seen = -1; // a new session file (/new, /resume) is told to the server at once

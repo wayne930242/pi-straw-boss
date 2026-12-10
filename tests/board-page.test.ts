@@ -100,6 +100,24 @@ test("a row says its state in words: the net's mark, 'idle over 2 hours', 'ended
 	assert.equal(ageText(3 * 86_400_000), "3d ago");
 });
 
+test("localized monitor and wake activity sits apart from the board line and follows the display clock", async t => {
+	reset(); const b = box(), n = net(), { mainsOfNet, boardRows } = await import("../src/boardview.ts");
+	const u = n.bases[0]!.tabs[0]!.units[0]!;
+	const { getLocale, overwriteGetLocale } = await import("../gui/paraglide/runtime.js");
+	const saved = getLocale(); t.after(() => overwriteGetLocale(() => saved));
+	u.mark = "commanding"; u.background = { kind: "monitor", label: "merge", at: NOW - MIN };
+	const snapshot = () => { n.board = boardRows([], mainsOfNet(n), NOW); n.board[0]!.now = "release"; }; snapshot();
+	const text = () => rowEl(b, "s-1").querySelector(".board-activity")?.textContent;
+	overwriteGetLocale(() => "en"); fillBoard(b as never, n); assert.equal(text(), "Waiting on monitor merge, 1 min");
+	overwriteGetLocale(() => "zh-TW"); fillBoard(b as never, n); assert.equal(text(), "等待監看 merge，已等 1 分鐘");
+	fillBoard(b as never, n, false, NOW + MIN); assert.equal(text(), "等待監看 merge，已等 2 分鐘");
+	assert.equal(rowEl(b, "s-1").querySelector(".board-now")?.textContent, "release");
+	for (const [target, label, noun] of [["loop", "#5", "迴圈"], ["monitor", "merge", "監看"]] as const) {
+		u.background = { kind: "wake", target, label, at: NOW - MIN }; snapshot(); fillBoard(b as never, n);
+		assert.equal(text(), `等待處理${noun} ${label} 的喚醒通知，已等 1 分鐘`);
+	}
+});
+
 test("only a live main's name opens its session page, by the route the net's own unit makes; an ended row has no link", () => {
 	reset();
 	const b = box();

@@ -2893,7 +2893,7 @@ A main or a train asks the sb server to watch one unit of the net with `boss_wat
 
 | `state` | When |
 |---|---|
-| `changed` | The unit's mark, a monitor's status or exit code, the todo progress, a train's state, step or wait, or a subagent's mark differs from what was last told. |
+| `changed` | The unit's mark, what it is waiting for in the background (a monitor or a fired wake), a monitor's status or exit code, the todo progress, a train's state, step or wait, or a subagent's mark differs from what was last told. |
 | `stalled` | `quiet` is set and the unit has not moved for that long: no change of its mark or note, no new tick, no new monitor line. It comes once per quiet spell. A subagent has only its mark and note to move. |
 | `load` | A monitor's newest progress line carries a load over the monitor's own maximum (in practice a train's gate wrapper). It comes once per crossing. |
 | `idle` | `idle` is set and the unit or main has read idle (a tower unit standing by, a main idle or done) for that long, counted from the first reading that found it so. It comes once per idle spell. |
@@ -2902,7 +2902,7 @@ A main or a train asks the sb server to watch one unit of the net with `boss_wat
 | `expired` | `until` has passed. The watch ends. |
 | `gone` | The unit left the net, with the key of its successor when one took its place. The watch ends. |
 
-The local board and watch show what an otherwise idle session is waiting for: a running monitor or a fired loop whose wake it has yet to finish handling. The watch shows the wait's age instead of reporting the session idle or stalled. When several states apply, the order is `gone`, `expired`, `offline`, `waiting`, `changed`, `load`, `idle`, `stalled`. Output lines, a monitor's last line, a note, ticks, and load readings under the limit wake nothing. The line is written by the code, on one line: `watch <key>: <state> · mark … · todo d/t … · monitor <id>: <status>[ exit n][, load x/y] · train … · subagents … · N link waits`; it carries no transcript, no path, and no monitor command.
+The local board and watch show what an otherwise idle session is waiting for: a running monitor or a fired loop whose wake it has yet to finish handling. The watch shows the wait's age instead of reporting the session idle or stalled. A repeat fire does not restart the same wait. An expired loop clears its undelivered wake; if the loop drops a wake without announcing it, sb stops showing it after five minutes once the session is idle with no queued messages. When several states apply, the order is `gone`, `expired`, `offline`, `waiting`, `changed`, `load`, `idle`, `stalled`. Output lines, a monitor's last line, a note, ticks, and load readings under the limit wake nothing. The line is written by the code, on one line: `watch <key>: <state> · mark … · todo d/t … · monitor <id>: <status>[ exit n][, load x/y] · train … · subagents … · N link waits`; it carries no transcript, no path, and no monitor command.
 
 **The readings.** The server judges on the readings the GUI takes of the net (every 2 s while a page is open, every 10 s otherwise). With the GUI stopped, the route reads the net itself every 10 s while any watch is open. A gap of more than 60 s between two readings (a sleeping Mac) starts the quiet clock again.
 

@@ -2893,7 +2893,7 @@ sb 隨附它的智慧體所用的 pi-herdr-agents 角色：`roles/` 裡的 `work
 
 | `state` | 什麼時候 |
 |---|---|
-| `changed` | 單位的標記、某個 monitor 的狀態或結束碼、todo 進度、火車的狀態、步驟或等待事項、某個子智慧體的標記，和上次告知的不同。 |
+| `changed` | 單位的標記、它在背景等待的監看或喚醒通知、某個 monitor 的狀態或結束碼、todo 進度、火車的狀態、步驟或等待事項、某個子智慧體的標記，和上次告知的不同。 |
 | `stalled` | 設了 `quiet`，而單位已經這麼久沒有動靜：標記和備註沒變、沒有新的 tick、monitor 沒有新的輸出行。每段安靜期只回一次。子智慧體只有標記和備註可以算動靜。 |
 | `load` | 某個 monitor 最新的進度行帶著超過它自己上限的負載（實際上這種 monitor 是火車的 gate 包裝）。每次越線只回一次。 |
 | `idle` | 設了 `idle`，而這個單位或主智慧體讀起來閒置（塔台單位待命、主智慧體 idle 或 done）已達那麼久，從第一次讀到它閒置時算起。每段閒置只回一次。 |
@@ -2902,7 +2902,7 @@ sb 隨附它的智慧體所用的 pi-herdr-agents 角色：`roles/` 裡的 `work
 | `expired` | `until` 已過。盯守結束。 |
 | `gone` | 單位離開了網；有 session 接替它時，附上接替者的鍵。盯守結束。 |
 
-工作階段看似閒置時，本機看板和 watch 會列出它在等什麼：監看還在執行，或迴圈已觸發、工作階段尚未處理完喚醒通知。watch 會顯示等了多久，不會把這段時間報成閒置或停滯。同時符合好幾項時，順序是 `gone`、`expired`、`offline`、`waiting`、`changed`、`load`、`idle`、`stalled`。輸出行、monitor 的最後一行、備註、tick，以及沒有超過上限的負載讀數，都不會喚醒。那一行由程式寫成，只有一行：`watch <key>: <state> · mark … · todo d/t … · monitor <id>: <status>[ exit n][, load x/y] · train … · subagents … · N link waits`；裡面沒有對話紀錄、沒有路徑，也沒有 monitor 的指令。
+工作階段看似閒置時，本機看板和 watch 會列出它在等什麼：監看還在執行，或迴圈已觸發、工作階段尚未處理完喚醒通知。watch 會顯示等了多久，不會把這段時間報成閒置或停滯。同一個迴圈再次觸發時，原本的等待時間繼續累計。迴圈過期時，尚未送達的喚醒通知會清掉。若迴圈沒告知就丟棄通知，等候滿五分鐘後，只要工作階段已閒置且沒有排隊的訊息，sb 就不再顯示這筆等待。同時符合好幾項時，順序是 `gone`、`expired`、`offline`、`waiting`、`changed`、`load`、`idle`、`stalled`。輸出行、monitor 的最後一行、備註、tick，以及沒有超過上限的負載讀數，都不會喚醒。那一行由程式寫成，只有一行：`watch <key>: <state> · mark … · todo d/t … · monitor <id>: <status>[ exit n][, load x/y] · train … · subagents … · N link waits`；裡面沒有對話紀錄、沒有路徑，也沒有 monitor 的指令。
 
 **讀網**。server 用 GUI 讀網的結果來判定（有頁面開著時每 2 秒讀一次，其他時候每 10 秒）。GUI 停掉時，只要還有盯守，這條路由就自己每 10 秒讀一次網。兩次讀網相隔超過 60 秒（電腦睡眠）時，安靜的計時重新開始。
 
