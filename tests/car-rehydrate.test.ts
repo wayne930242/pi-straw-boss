@@ -5,7 +5,7 @@ import { afterEach, test } from "node:test";
 import { CarBook } from "../src/server/carbook.ts";
 import type { SavedBook } from "../src/server/carstore.ts";
 import { AWAY_MS, rehydrator } from "../src/server/carrehydrate.ts";
-import { writeBoard, writeEnd } from "../src/train/board.ts";
+import { boardPath, writeBoard, writeEnd } from "../src/train/board.ts";
 import type { CarView } from "../src/train/cars.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
 import { carWorld, type CarWorld, COORD, INTEG, repo } from "./train-car-rig.ts";
@@ -69,23 +69,37 @@ test("a removed head with no recorded fate gets a return notice", async () => {
 	assert.ok(book.pending().some(p => p.file.car.head === SHA_B && p.entry.state === "returned" && String(p.entry.reason).includes("car dropped from train")));
 });
 
-test("a departed car with a missing coordinator is returned with a notice", async () => {
-	const { w, book } = await restarted();
-	w.opens.set(`acme/${CODE}`, { main: "train", sender: INTEG, kept: { heads: [SHA_B] } });
-	const look = back(w, book, [COORD, INTEG]);
-	await look.tick();
+test("an open train keeps its missing coordinator's receipt held until a fresh receipt allows landing", async () => {
+	const { w, book } = await restarted(), at = new Date(w.now()).toISOString();
+	await w.opened("develop", [SHA_A]);
+	writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: INTEG, pid: 1, started: at }, updated: at, round: 1, cars: [], steps: [] });
+	const look = back(w, book, [COORD2, INTEG]);
+	assert.equal(await look.tick(), false);
 	w.tick(AWAY_MS);
 	assert.equal(await look.tick(), true);
-	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received,returned"]);
-	assert.ok(book.pending().some(p => p.file.car.head === SHA_B && p.entry.state === "returned"));
+	assert.equal(await look.tick(), true);
+	assert.deepEqual((await w.integ.restart())?.entries.map(e => e.head), [SHA_A]);
+	assert.ok(!book.pending().some(p => p.file.car.head === SHA_A));
+	assert.equal(w.logs.filter(l => l.includes('"outcome":"held"') && l.includes("open train")).length, 1);
+	w.forwarded();
+	await trainCar(integratorDeps(w), received("T-15"), ctx(forwardEntry(COORD)));
+	await w.train.set({ state: "landed", car: { head: SHA_A }, fields: { version: "1", commit: repo(w).pushed } });
+	assert.ok(book.pending().some(p => p.file.car.head === SHA_A && p.entry.state === "landed"));
 });
 
-test("a departed train can land its car after take-back", async () => {
-	const { w, book } = await restarted();
-	await w.opened("develop", [SHA_B]);
-	assert.equal(await back(w, book, [COORD, COORD2, INTEG]).tick(), true);
-	await w.train.set({ state: "landed", car: { head: SHA_B }, fields: { version: "1", commit: repo(w).pushed } });
-	assert.ok(book.pending().some(p => p.file.car.head === SHA_B && p.entry.state === "landed"));
+for (const board of ["missing", "corrupt", "mismatched"] as const) test(`${board} board with a landed end leaves receipts on the resend list`, async () => {
+	const { w, book } = await restarted(), at = new Date(w.now()).toISOString();
+	writeEnd(w.stateDir, "acme", CODE, { v: 1, outcome: "landed", commit: SHA_B, reason: "merged", evidence: "/r/log", by: INTEG, at });
+	if (board === "corrupt") writeFileSync(boardPath(w.stateDir, "acme", CODE), "{");
+	if (board === "mismatched") writeBoard(w.stateDir, { v: 1, project: "acme", app: "other", code: CODE, writer: { session: INTEG, pid: 1, started: at }, updated: at, round: 1, cars: [], steps: [] });
+	const look = back(w, book, [INTEG, COORD, COORD2]);
+	assert.equal(await look.tick(), false);
+	w.tick(AWAY_MS);
+	assert.equal(await look.tick(), true);
+	assert.equal(await look.tick(), true);
+	assert.deepEqual((await w.integ.restart())?.entries.map(e => e.head).sort(), [SHA_A, SHA_B]);
+	assert.deepEqual(book.pending(), []);
+	assert.equal(w.logs.filter(l => l.includes('"outcome":"held"') && l.includes("board")).length, 2);
 });
 
 for (const days of [1, 8]) test(`a ${days}-day-old queued car survives save and restart with a checked slip; a refused slip returns`, async () => {

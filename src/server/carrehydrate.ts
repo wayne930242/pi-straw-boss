@@ -18,7 +18,7 @@ export const AWAY_MS = 30_000;
 const REASON_CHARS = 600;
 
 export interface RehydrateDeps {
-	book: Pick<CarBook, "heldCars" | "adopt" | "restored" | "restartRule">;
+	book: Pick<CarBook, "heldCars" | "adopt" | "restored" | "restartRule" | "holdForResend">;
 	now(): number;
 	/** The session ids the broker lists now; undefined when it cannot be asked (not connected yet), and nothing is decided. */
 	sessions(): Promise<readonly string[] | undefined>;
@@ -58,7 +58,7 @@ async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<strin
  * asked decides nothing.
  */
 export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
-	const missed = new Map<Unconfirmed, number>();
+	const missed = new Map<Unconfirmed, number>(), waiting = new WeakMap<Unconfirmed, number>();
 	return {
 		async tick() {
 			await d.book.restored;
@@ -70,6 +70,13 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 			for (const u of held) {
 				const rule = d.book.restartRule(u);
 				if (rule === "skip") continue;
+				if (rule && "wait" in rule) {
+					const since = waiting.get(u) ?? now;
+					waiting.set(u, since);
+					if (now - since >= AWAY_MS) d.book.holdForResend(u, rule.wait);
+					continue;
+				}
+				waiting.delete(u);
 				const found = rule ?? await verdict(d, u, live), why = found?.why;
 				if (found && "missing" in found && found.missing && now - (missed.get(u) ?? (missed.set(u, now), now)) < AWAY_MS) continue;
 				const receipt = u.file.states[0]!, label = u.file.car.tickets[0] ?? u.key;
