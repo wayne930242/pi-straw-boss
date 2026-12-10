@@ -167,7 +167,11 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		const host = createHost(kit, { connected: membership.connected, ask: cfg.ask ?? look?.ask });
 		closeSelf = createClosing(kit, mainCloseout(kit, () => host.sessions())); // a main closed for good stops its unfinished subagent runs with it (closeout.ts)
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn });
-		const wrap = createWrapUp(kit, { reach, closeSelf, blockers: () => bridge.turn?.blockers(), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: (c) => rot.look(c) }); // idle wrap-up and boss_wrap (wrapup.ts)
+		const wrap = createWrapUp(kit, { reach, closeSelf, blockers: () => bridge.turn?.blockers(), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
+			if (!s.isTrain) return rot.look(c);
+			if (!s.closing && c.isIdle() && !c.hasPendingMessages()) trainGuard?.remind(c, content => pi.sendMessage({ customType: "straw-boss-train-step", content, display: true }, { triggerTurn: true }));
+			return true;
+		} }); // idle wrap-up and boss_wrap (wrapup.ts)
 		const rot = createRotationClose(kit, { control, running: () => wrap.running(), reach, closeSelf, remote: () => Boolean(link.remoteScope()) }); // an old main closes itself once its successor took over (rotclose.ts)
 		const rotate = createRotate(kit, { membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks }); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
 		const watch = createBossWatch(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });

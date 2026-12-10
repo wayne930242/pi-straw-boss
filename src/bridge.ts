@@ -12,6 +12,7 @@ import { bindingReport } from "./bindings.ts";
 import { draftReader, writeDraft } from "./topicpending.ts";
 import { dequeueKey } from "./dequeuebind.ts";
 import { joined, MAX_PULL, type Pull, pulled } from "./pull.ts";
+import { BACKGROUND_EVENT, type Background, trackBackground } from "./background.ts";
 import { type Monitor, trackMonitors } from "./monitors.ts";
 import { todoOfBranch, type TodoSum } from "./todo.ts";
 import type { ParkReport } from "./park.ts";
@@ -52,7 +53,7 @@ export type Outcome = "accepted" | "rejected" | "stale" | "busy" | "unknown";
 export interface Ack { version: 1; type: "ack"; bridgeId: string; id: string; answerId: string; outcome: Outcome; reason?: string; by?: string }
 /** `closed`: dialogs closed in the last 2 minutes (at most 16), so an answer that comes late hears who closed it, and a resent one that won, that it won. */
 /** `documents`: what the document owner lists now; `docsCut` when they did not fit the message (they are dropped first). `queued`: the session's queue, oldest first. `monitors`: its background monitors. `todo`: its todo list in short. */
-export interface Dialogs { version: 1; type: "dialogs"; bridgeId: string; pane: string; file: string | null; dialogs: Dialog[]; secretOpen?: boolean; closed: Closed[]; documents?: Doc[]; docsCut?: true; queued?: Queued[]; monitors?: Monitor[]; todo?: TodoSum; /** The verbs this bridge answers beyond the first ones (`park`: /boss park all; `reload`: the reload pass), so a hub tells an older session apart from one that did not answer. */ can?: ("park" | "reload")[]; /** This session's sb: the version it loaded, how its runtime started, and the pass that reloaded it (reloadself.ts). */ sb?: SbFacts }
+export interface Dialogs { version: 1; type: "dialogs"; bridgeId: string; pane: string; file: string | null; dialogs: Dialog[]; secretOpen?: boolean; closed: Closed[]; documents?: Doc[]; docsCut?: true; queued?: Queued[]; monitors?: Monitor[]; background?: Background; todo?: TodoSum; /** The verbs this bridge answers beyond the first ones (`park`: /boss park all; `reload`: the reload pass), so a hub tells an older session apart from one that did not answer. */ can?: ("park" | "reload")[]; /** This session's sb: the version it loaded, how its runtime started, and the pass that reloaded it (reloadself.ts). */ sb?: SbFacts }
 /** `allow`: the dialog was a gate or an approval and ended with an explicit yes, whoever gave it (the page, the terminal, the sender's device). */
 export interface Closed { id: string; by: string; answerId?: string; allow?: true }
 export interface ProbeResult extends Editor { version: 1; type: "probe-result"; bridgeId: string; probeId: string }
@@ -106,7 +107,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		const closed = final ? [] : [...recs.values()].filter((r) => r.state === "closed" && !r.d.secret).map((r) => ({ id: r.d.id, by: r.by!, ...(r.by === "remote" && (r.won ?? r.answerId) ? { answerId: r.won ?? r.answerId } : {}), ...(r.allow ? { allow: true as const } : {}) }));
 		const queue = final ? [] : queued.slice(0, MAX_QUEUED).map((q) => ({ ...q, text: clipQueued(q.text) }));
 		const mons = final ? [] : (monitors?.list() ?? []);
-		let msg: Dialogs = { version: 1, type: "dialogs", bridgeId, pane: env.HERDR_PANE_ID!, file: file() ?? null, dialogs, secretOpen: !final && open().some(r => r.state === "open" && r.d.secret), closed, documents: final ? [] : docs, ...(queue.length ? { queued: queue } : {}), ...(mons.length ? { monitors: mons } : {}), ...(todo && !final ? { todo } : {}), ...(park || reload ? { can: [...(park ? ["park" as const] : []), ...(reload ? ["reload" as const] : [])] } : {}), ...(reload ? { sb: reload.facts() } : {}) };
+		let msg: Dialogs = { version: 1, type: "dialogs", bridgeId, pane: env.HERDR_PANE_ID!, file: file() ?? null, dialogs, secretOpen: !final && open().some(r => r.state === "open" && r.d.secret), closed, documents: final ? [] : docs, ...(queue.length ? { queued: queue } : {}), ...(mons.length ? { monitors: mons } : {}), ...(!final && background?.current() ? { background: background.current() } : {}), ...(todo && !final ? { todo } : {}), ...(park || reload ? { can: [...(park ? ["park" as const] : []), ...(reload ? ["reload" as const] : [])] } : {}), ...(reload ? { sb: reload.facts() } : {}) };
 		const big = () => Buffer.byteLength(JSON.stringify(msg)) > MAX_MESSAGE; // in bytes, as the broker counts
 		if (big()) msg = { ...msg, documents: [], docsCut: true }; // the documents go first: they stay in the terminal, and the unit says so
 		if (big()) msg = { ...msg, dialogs: dialogs.map(({ select, questions, ...d }) => ({ ...d, big: true as const })) }; // shown read-only: too long to show
@@ -313,7 +314,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		if (doc?.kind === "html") submitForm(bus, m.id, m.answerId, m.fields, out);
 		else out({ accepted: false, reason: "closed" });
 	}
-	let monitors: ReturnType<typeof trackMonitors> | undefined;
+	let monitors: ReturnType<typeof trackMonitors> | undefined, background: ReturnType<typeof trackBackground> | undefined;
 	const requeue = (next: Queued[]) => {
 		if (next.length === queued.length && next.every((q, i) => q === queued[i])) return;
 		queued = next;
@@ -323,6 +324,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		if (e.streamingBehavior) requeue([...queued, { text: e.text, as: e.streamingBehavior }]);
 	});
 	pi.on("message_start", (e) => {
+		background?.message(e.message);
 		const msg = e.message as { role?: string; content?: unknown };
 		if (msg.role !== "user" || !queued.length) return;
 		const text = typeof msg.content === "string" ? msg.content : Array.isArray(msg.content) ? msg.content.map((b: { type?: string; text?: string }) => (b?.type === "text" ? (b.text ?? "") : "")).join("") : "";
@@ -337,8 +339,10 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	pi.on("session_tree", retodo);
 	pi.on("session_compact", retodo);
 	pi.on("agent_settled", () => {
+		background?.settled();
 		if (queued.length && !waits()) requeue([]);
 	});
+	pi.on("tool_result", e => { if (!e.isError && (e.toolName === "LoopDelete" || e.toolName === "LoopUpdate" || e.toolName === "MonitorStop")) background?.dismiss(e.toolName, e.input); });
 	pi.on("session_start", (_e, ctx) => {
 		offs.forEach((off) => off());
 		docs = [];
@@ -353,8 +357,9 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		editor = (nonce, flags) => probeEditor(ctx, nonce, flags, bindingReport);
 		ui = ctx;
 		ticket = taken = undefined;
+		background = trackBackground(bus, fact => { bus.emit(BACKGROUND_EVENT, fact); push(); });
 		monitors = trackMonitors(bus, () => push());
-		offs = [...OWNERS.map((o) => o.listen(bus, report)), listenDocs(bus, (d) => ((docs = d), changed())), () => monitors?.off()];
+		offs = [...OWNERS.map((o) => o.listen(bus, report)), listenDocs(bus, (d) => ((docs = d), changed())), () => monitors?.off(), () => background?.off()];
 		seen = -1; // a new session file (/new, /resume) is told to the server at once
 		follow();
 		if (!poll) (poll = setInterval(follow, POLL_MS)).unref?.();

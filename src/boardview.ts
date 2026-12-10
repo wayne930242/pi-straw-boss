@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import type { PoolFacts } from "./pool/cap.ts";
 import { type PoolRow, poolRows } from "./pool/view.ts";
 import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, type Src } from "./board.ts";
+import { backgroundText } from "./background.ts";
 import { lineEntries } from "./boardline.ts";
 import type { Plan } from "./boardplan.ts";
 import { capDir, capLine, type DeviceCap, readDevice, rowCap, snoozeLine, underFor } from "./capacity.ts";
@@ -21,6 +22,7 @@ type Keyed = { key: string; subs: Keyed[] };
  * (as `board_read`); `open`: see below. A live main with no line is a row with its name and tab only.
  */
 export interface BoardViewRow {
+	activity?: string;
 	steers?: LiveMain["steers"];
 	session: string;
 	workspace: string;
@@ -59,9 +61,9 @@ const unitsOf = (v: unknown) => (Array.isArray(v) ? v.slice(0, 32).flatMap((u: {
 export const MAX_ENDED = 100;
 
 /** The live mains of the net snapshot the server already built (units of this computer's own bases; a box this computer operates is another computer's board). */
-export function mainsOfNet(net: Pick<Net, "bases">): LiveMain[] {
+export function mainsOfNet(net: Pick<Net, "bases">, now = Date.now()): LiveMain[] {
 	return net.bases.filter((b) => !b.box).flatMap((b) => b.tabs.flatMap((t) => t.units.filter((u) => u.role === "main" || u.role === "train").map((u): LiveMain => ({
-		session: u.key, steers: u.subs.flatMap(s => s.steeredAt ? [{ name: s.name, at: s.steeredAt }] : []), ...(u.role === "train" ? { role: "train" as const } : {}), name: clean(u.name, 40), workspaceId: b.id, workspace: clean(b.label, 40), tab: clean(t.label, 40), state: u.mark, commanding: u.mark === "commanding", ...(u.role === "main" && isCoordinatorDuty(u.duty) ? { duty: u.duty } : {}),
+		session: u.key, ...(u.mark === "commanding" && u.background ? { activity: backgroundText(u.background, now) } : {}), steers: u.subs.flatMap(s => s.steeredAt ? [{ name: s.name, at: s.steeredAt }] : []), ...(u.role === "train" ? { role: "train" as const } : {}), name: clean(u.name, 40), workspaceId: b.id, workspace: clean(b.label, 40), tab: clean(t.label, 40), state: u.mark, commanding: u.mark === "commanding", ...(u.role === "main" && isCoordinatorDuty(u.duty) ? { duty: u.duty } : {}),
 	}))));
 }
 
@@ -80,8 +82,8 @@ export function boardRows(entries: Entry[], mains: LiveMain[], now: number, open
 	return [...live, ...ended].map((r): BoardViewRow => {
 		const updated = r.now === undefined ? undefined : written.get(r.session), plan = r.now === undefined ? undefined : plans.get(r.session), { stale, ...cap } = rowCap(dev, r.session, now), mr = dev?.mains.find((x) => x.session === r.session), until = mr?.paused?.until, units = unitsOf(mr?.units);
 		return {
-			session: r.session, ...(steers.has(r.session) && { steers: steers.get(r.session) }), workspace: r.workspace, tab: r.tab, main: r.main || r.who || "", ...(r.role ? { role: r.role } : {}), state: r.state, ...(r.now !== undefined ? { now: r.now } : {}), items: r.items, ...(plan ? { plan } : {}),
-			...(r.src ? { src: r.src } : {}), ...(r.count ? { count: r.count } : {}), ...(updated !== undefined ? { updated } : {}), ...((stale ?? r.stale) ? { stale: true as const } : {}), ...(r.state === "ended" && open.has(r.session) ? { open: true as const } : {}), ...cap, ...(until !== undefined ? { pausedUntil: until } : {}), ...(units ? { units } : {}),
+			session: r.session, ...(r.activity && { activity: r.activity }), ...(steers.has(r.session) && { steers: steers.get(r.session) }), workspace: r.workspace, tab: r.tab, main: r.main || r.who || "", ...(r.role ? { role: r.role } : {}), state: r.state, ...(r.now !== undefined ? { now: r.now } : {}), items: r.items, ...(plan ? { plan } : {}),
+			...(r.src ? { src: r.src } : {}), ...(r.count ? { count: r.count } : {}), ...(updated !== undefined ? { updated } : {}), ...(!r.activity && (stale ?? r.stale) ? { stale: true as const } : {}), ...(r.state === "ended" && open.has(r.session) ? { open: true as const } : {}), ...cap, ...(until !== undefined ? { pausedUntil: until } : {}), ...(units ? { units } : {}),
 		};
 	});
 }
@@ -114,7 +116,7 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 			try {
 				const open = openSessions(net);
 				for (const id of live) open.add(id);
-				const rows = boardRows(entries(o.dir), mainsOfNet(net), o.now(), open, readDevice(capDir(o.dir), o.now()));
+				const rows = boardRows(entries(o.dir), mainsOfNet(net, o.now()), o.now(), open, readDevice(capDir(o.dir), o.now()));
 				return rows.length ? rows : undefined;
 			} catch {
 				return undefined;
@@ -151,7 +153,7 @@ export function boardText(rows: BoardViewRow[], now: number, dev?: DeviceCap, ho
 	const head = `Work board: ${plural(rows.length - bare, "line")}${notes.length ? ` (${notes.join(", ")})` : ""}`;
 	const lines = rows.map((r) => {
 		const count = doneCount(r);
-		return [[r.workspace, r.tab].filter(Boolean).join(" › "), r.main || r.session.slice(0, 8), ...(r.role ? ["train"] : []), r.open ? "not a main" : r.state, r.now ?? "no line", ...(r.steers ?? []).map(s => `${s.name} steered ${s.at}`), ...(count ? [`${count.done}/${count.total}`] : []), ...(r.updated !== undefined ? [agoText(now - r.updated)] : []), ...(r.points !== undefined ? [`${r.points} pts`] : []), ...(r.ready ? [`${r.ready} ready`] : []), ...(r.paused ? [r.paused] : []), ...(r.queued?.length ? [`queued ${r.queued.join(", ")}`] : []), ...(r.snoozes ?? []).map((s) => snoozeLine(s, now)), ...(r.stale ? ["stale"] : [])].filter(Boolean).join(" · ");
+		return [[r.workspace, r.tab].filter(Boolean).join(" › "), r.main || r.session.slice(0, 8), ...(r.role ? ["train"] : []), r.open ? "not a main" : r.state, r.activity, r.now ?? "no line", ...(r.steers ?? []).map(s => `${s.name} steered ${s.at}`), ...(count ? [`${count.done}/${count.total}`] : []), ...(r.updated !== undefined ? [agoText(now - r.updated)] : []), ...(r.points !== undefined ? [`${r.points} pts`] : []), ...(r.ready ? [`${r.ready} ready`] : []), ...(r.paused ? [r.paused] : []), ...(r.queued?.length ? [`queued ${r.queued.join(", ")}`] : []), ...(r.snoozes ?? []).map((s) => snoozeLine(s, now)), ...(r.stale ? ["stale"] : [])].filter(Boolean).join(" · ");
 	});
 	return [head, ...(dev ? [capLine(dev, now)] : []), ...holds, ...lines].join("\n"); // `holds`: a device hold's lines (hold.ts `holdLines`)
 }

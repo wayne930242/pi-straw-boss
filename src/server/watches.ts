@@ -1,3 +1,4 @@
+import { backgroundOf, backgroundText } from "../background.ts";
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -61,6 +62,8 @@ export function lineOf(key: string, r: Reply, w?: Pick<WatchAdd, "quietMs" | "id
 	const head = state === "stalled" && w?.quietMs ? `stalled (quiet ${span(w.quietMs)})` : state === "idle" && w?.idleMs ? `idle (for ${span(w.idleMs)})` : state === "gone" && r.successor ? `gone (successor ${plain(r.successor)})` : state;
 	const parts = [head];
 	if (typeof u.mark === "string") parts.push(`mark ${u.mark}`);
+	const background = backgroundOf(u.background);
+	if (background && u.mark === "commanding") parts.push(backgroundText(background, typeof r.now === "number" ? r.now : undefined));
 	if (typeof u.state === "string") parts.push(`state ${plain(u.state)}`);
 	const todo = u.todo as { done: number; total: number; now?: string } | undefined;
 	if (todo) parts.push(`todo ${todo.done}/${todo.total}${todo.now ? ` ${plain(todo.now)}` : ""}`);

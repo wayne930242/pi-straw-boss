@@ -73,9 +73,9 @@ export function forAllies(e: { now: string; items: BoardItem[]; src: Src; count?
 export const wireId = (device: string, session: string): string => createHash("sha256").update(device).update(session).digest().subarray(0, 8).toString("hex");
 
 /** A live main as the join needs it (the net reading `tower_list` already does). `role`: "train" for a train, whose line fills from its todos as a main's does. */
-export interface LiveMain { steers?: { name: string; at: string }[]; role?: "train"; session: string; name: string; workspaceId: string; workspace: string; tab: string; state: string; cwd?: string; /** It commands work (a subagent of it runs): its entry is not stale. */ commanding?: boolean; /** Its kind (`sb_duty`): a standing main minds one system with no end, so its entry is never stale (docs/specs/2026-11-09-agent-kinds.md Phase 2). */ duty?: MainKind; /** Its Herdr pane shows `agent_status` working: its entry is not stale, whatever the broker says (boss 2026-11-26 「herdr state 還在 working 的 agent 不必被詢問」). */ paneWorking?: boolean }
+export interface LiveMain { activity?: string; steers?: { name: string; at: string }[]; role?: "train"; session: string; name: string; workspaceId: string; workspace: string; tab: string; state: string; cwd?: string; /** It commands work (a subagent of it runs): its entry is not stale. */ commanding?: boolean; /** Its kind (`sb_duty`): a standing main minds one system with no end, so its entry is never stale (docs/specs/2026-11-09-agent-kinds.md Phase 2). */ duty?: MainKind; /** Its Herdr pane shows `agent_status` working: its entry is not stale, whatever the broker says (boss 2026-11-26 「herdr state 還在 working 的 agent 不必被詢問」). */ paneWorking?: boolean }
 export interface LocalRow {
-	role?: "train";
+	activity?: string; role?: "train";
 	session: string;
 	workspaceId?: string;
 	workspace: string;
@@ -104,7 +104,7 @@ export function joinLocal(entries: Entry[], mains: LiveMain[], now: number, o: {
 	const live = mains.map((m): LocalRow => {
 		const found = byId.get(m.session), e = found && finished(found) && now - found.updated > ENDED_MS ? undefined : found;
 		return {
-			session: m.session, ...(m.role ? { role: m.role } : {}), workspaceId: m.workspaceId, workspace: m.workspace, tab: m.tab, main: m.name, state: m.state, items: e?.items ?? [],
+			session: m.session, ...(m.activity && { activity: m.activity }), ...(m.role ? { role: m.role } : {}), workspaceId: m.workspaceId, workspace: m.workspace, tab: m.tab, main: m.name, state: m.state, items: e?.items ?? [],
 			...(e ? { now: e.now, src: e.src, ...(e.count ? { count: e.count } : {}), ...(e.who ? { who: e.who } : {}), lineChangedSecondsAgo: Math.max(0, Math.round((now - e.updated) / 1000)), ...(m.state === "idle" && !m.paneWorking && !m.commanding && m.duty !== "standing" && now - e.updated > STALE_MS ? { stale: true as const } : {}) } : {}), ...(m.cwd ? { cwd: m.cwd } : {}),
 		};
 	});

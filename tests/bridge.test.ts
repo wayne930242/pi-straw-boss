@@ -142,6 +142,22 @@ test("the session's monitors go with the dialogs, from pi-loop-monitor's events,
 	assert.equal(monitors(), undefined, "no longer listening");
 });
 
+test("a second monitor outlives the first and a fired loop outlives an unrelated turn, without exposing its prompt or a command", async () => {
+	const s = session(); s.own();
+	const fact = async () => { await new Promise<void>(r => setImmediate(r)); return (s.published.at(-1)!.payload as Dialogs).background; };
+	s.events.emit("monitor:started", { monitorId: "1", command: "private" });
+	s.events.emit("monitor:started", { monitorId: "2", description: "second" });
+	assert.equal((await fact())?.label, "#1");
+	s.events.emit("monitor:finished", { monitorId: "1", status: "completed" });
+	assert.equal((await fact())?.label, "second");
+	s.events.emit("loop:fire", { loopId: "5", prompt: "private" });
+	s.events.emit("monitor:finished", { monitorId: "2", status: "completed" });
+	s.fire("agent_settled"); assert.equal((await fact())?.label, "loop #5");
+	s.fire("tool_result", { toolName: "LoopDelete", input: { id: "5" }, isError: true }); assert.equal((await fact())?.kind, "wake");
+	s.fire("tool_result", { toolName: "LoopDelete", input: { id: "5" }, isError: false }); assert.equal(await fact(), undefined);
+	s.fire("session_shutdown");
+});
+
 test("the session's todo list in short goes with the dialogs: read from the branch at the start, after a tool call or a tree move, sent only when it changed", () => {
 	const s = session(), branch: unknown[] = [];
 	const state = (tasks: { id: number; subject: string; status: string }[]) => ({ type: "custom", customType: "rpiv-todo-state", data: { tasks, nextId: tasks.length + 1 } });

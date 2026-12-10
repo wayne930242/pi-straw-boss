@@ -7,6 +7,7 @@ import { type HeadChapter, type HeadSeam, type HeadUnit, headUnit, serviceMark }
 import { type HerdrRun, type HerdrWorld, isHead, isSub, type Pane, parentOf, type Session, type Workspace, worldOf } from "./herdr.ts";
 import { type Pending, type Relayed, withPending } from "./ask.ts";
 import type { Shelf } from "./documents.ts";
+import type { Background } from "./background.ts";
 import type { Monitor } from "./monitors.ts";
 import { canonical } from "./history.ts";
 import { type NetEvent, type Tick, trackActivity } from "./activity.ts";
@@ -22,7 +23,7 @@ import type { TrustAsk } from "./trust/types.ts";
 // and subagents (linked to their launcher the way the tower dashboard links them), and sub workspaces as outposts.
 
 /** `since`, `ticks`, `todo`, and the net's `events`: what it did lately (activity.ts). */
-type Lately = { since?: number; ticks?: Tick[]; todo?: TodoSum };
+type Lately = { background?: Background; since?: number; ticks?: Tick[]; todo?: TodoSum };
 /** `key` names the unit in routes and the API; `control` says a live pi pane backs it. `outside` units are pi panes the net does not hold (D1). */
 /** A message typed while the agent works, waiting in pi's queue: `steer` reaches it at its next turn, `followUp` when the run ends. */
 /** `start`: an event of a tower the sb server has not started yet; it waits for the run to start and is queued behind no turn (a pi's own queue says `steer` or `followUp`). */

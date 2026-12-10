@@ -109,7 +109,7 @@ export function parseManifest(text: string, read: (path: string) => string | und
 
 export type RunState = "starting" | "running" | "passed" | "failed" | "stopped" | "refused" | "stale" | "unverified" | "ran another spec";
 interface Run {
-	step: number; frozen: string; command: string; description: string; call: string; at: number; state: RunState; monitor?: string;
+	step: number; frozen: string; command: string; description: string; call: string; at: number; state: RunState; monitor?: string; session?: string; endedAt?: number; nudged?: true;
 	/** The first wrapper line the stream showed: the file it read (`spec`) and its nonce (`run`). It is printed before the command exists. */
 	first?: { spec: string; run: string }; conflict?: true;
 	/** The last line the stream showed, if it was a wrapper line. */
@@ -158,6 +158,7 @@ export class RunBook {
 	finished(d: Json, code: string) {
 		const run = this.of(d);
 		if (!run) return;
+		run.endedAt = this.now();
 		const reported = isObject(d.reportedOutcome) && typeof d.reportedOutcome.status === "string" ? d.reportedOutcome.status : undefined;
 		const word = (s: string | undefined): RunState => (s === "stopped" || s === "refused" ? s : "failed");
 		if (d.status === "stopped") run.state = d.reason === "timeout" ? "stale" : "stopped";
@@ -527,7 +528,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		// Rewritten in place (spike (b)): pi hands this same object to the tool, with no new validation, so the types stay and `description` is left alone.
 		input.command = gateCommand(env.node, env.cli, file);
 		input.timeout = Math.max(MIN_TIMEOUT_MS, typeof input.timeout === "number" && Number.isFinite(input.timeout) ? input.timeout : 0);
-		book.begin({ step: id, frozen: createHash("sha256").update(text).digest("hex"), command: input.command as string, description: String(input.description), call: String(event.toolCallId) });
+		book.begin({ step: id, session: env.session().id, frozen: createHash("sha256").update(text).digest("hex"), command: input.command as string, description: String(input.description), call: String(event.toolCallId) });
 		return undefined;
 	}
 
@@ -710,7 +711,21 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	pi.events?.on("monitor:started", (d) => isObject(d) && book.started(d));
 	pi.events?.on("monitor:output", (d) => isObject(d) && book.output(d));
 	pi.events?.on("monitor:finished", (d) => { const me = env.train(); if (isObject(d) && me) book.finished(d, me.code); });
-	return { book, manifestOf };
+	// The normal onDone wins. One minute after a run actually ended, the train's minute look can recover a missed wake; it neither polls the command nor certifies the step.
+	function remind(ctx: Ctx, send: (text: string) => void) {
+		const me = env.train();
+		if (!me || !book.runs.some(r => r.endedAt !== undefined && !r.nudged)) return;
+		const { rows } = rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch()));
+		for (const row of rows) {
+			const sb = sbOf(row);
+			if (row.status !== "in_progress" || !sb || sb.train !== me.code || sb.project !== me.project || sb.kind === "hold") continue;
+			const run = book.runs.findLast(r => r.step === row.id);
+			if (!run || run.session !== env.session().id || run.endedAt === undefined || run.nudged || env.now() - run.endedAt < 60_000 || run.frozen !== specHash(sb)) continue;
+			send(`Train #${row.id} ${String(sb.kind)} is still in progress. Monitor #${run.monitor} ended (${run.state}). Check its evidence, record the result and start the next eligible step.`);
+			run.nudged = true; return;
+		}
+	}
+	return { book, manifestOf, remind };
 }
 export type TrainGuard = ReturnType<typeof createTrainGuard>;
 

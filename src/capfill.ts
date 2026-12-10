@@ -1,3 +1,4 @@
+import { type Background, BACKGROUND_EVENT, backgroundOf } from "./background.ts";
 import { join } from "node:path";
 import { deriveBoard, moreOf } from "./boardauto.ts";
 import { todosOf } from "./items.ts";
@@ -25,6 +26,7 @@ export interface CapFill {
 
 export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): CapFill {
 	const dir = capDir(join(guiDir, "board")), snapshotOf = snapshotScan();
+	let background: Background | undefined;
 	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], tickets: TicketRow[] = [], last: string | undefined, wrote: string | undefined, restored = false;
 	const branch = (): readonly unknown[] => { try { return ctx?.sessionManager?.getBranch() ?? []; } catch { return []; } }; // a replaced session's context throws
 	// The whole ledger is projected again only when its snapshot changed (snapshotScan hands back the same one until a todo write): a refresh runs at every tool call (Performance in the stale-snooze spec).
@@ -66,9 +68,9 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 				at.key = JSON.stringify(at.facts);
 			}
 			line = lineFor(id, snapshot);
-			const facts = at.facts, key = `${at.key}${JSON.stringify([pause ?? null, snoozes, line ?? null])}`;
+			const facts = at.facts, key = `${at.key}${JSON.stringify([background, pause ?? null, snoozes, line ?? null])}`;
 			if (key === last && wrote === id) return;
-			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(pause ? { pause } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
+			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(background && { background }), ...(pause ? { pause } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
 			writeCap(dir, cap);
 			[last, wrote] = [key, id];
 		} catch (error) {
@@ -77,13 +79,14 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		}
 	};
 	const again = (c: unknown) => ((ctx = (c as typeof ctx) ?? ctx), refresh());
+	pi.events?.on(BACKGROUND_EVENT, data => { background = backgroundOf(data); refresh(); });
 	pi.events?.on(PAUSE_EVENT, (data) => {
 		const said = pauseOf(data, cfg.now());
 		if (!said) return;
 		pause = said.state === "paused" ? said.pause : undefined;
 		refresh();
 	});
-	pi.on("session_start", (_e, c) => ((last = undefined), (restored = false), (line = undefined), (pause = undefined), (snoozes = []), (tickets = []), again(c)));
+	pi.on("session_start", (_e, c) => ((background = undefined), (last = undefined), (restored = false), (line = undefined), (pause = undefined), (snoozes = []), (tickets = []), again(c)));
 	pi.on("turn_start", (_e, c) => ((pause = undefined), (snoozes = snoozes.filter((s) => s.until > cfg.now())), again(c)));
 	pi.on("turn_end", (_e, c) => again(c));
 	pi.on("tool_execution_end", (_e, c) => again(c)); // the todo tool ends here

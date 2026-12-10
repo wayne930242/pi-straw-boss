@@ -1379,7 +1379,7 @@ e2e 和 UAT 在送出車廂單之前，在協調者自己的分支上進行，�
 
 ##### 步驟
 
-火車的每個 todo 都是一個帶有 `metadata.sb` 規格的步驟：一種類型（assemble、review、full-check、merge、ci、deploy、deploy-verify、rollback、land、hold：只是分類，流程是 skill 的事；只有 `hold` 在進行中時，火車也會讓出位置，見下方）、讓它通過的檢查、`holds`（一條車道或目標），以及它需要的負載。擴充裡的防護會拒絕解析不了的規格（搭配 rpiv-todo 時，它在 `tool_call` 檢查 `todo` 呼叫；搭配 [pi-todo-ledger](https://github.com/wayne930242/pi-todo-ledger) 時，它是透過該套件公開契約註冊的變更防護 `sb-train`，被拒的呼叫在 ledger 顯示為 `Error: guard sb-train refused: <reason>`；兩條路徑的規則相同，每次呼叫只跑一次），並把 `MonitorCreate` 呼叫改寫成經過 `cli.mjs train gate --spec <file>`，它會等負載和 `<state>/locks/` 底下指名的整台機器鎖，執行指令，並印出一行 JSON `progress`（永遠帶有 `message`，等待時帶有 `load`）。被丟掉的車廂會開始新的一輪：火車的 todo 被重寫，被取代的步驟以 `void` 結束。
+火車的每個 todo 都是一個帶有 `metadata.sb` 規格的步驟：一種類型（assemble、review、full-check、merge、ci、deploy、deploy-verify、rollback、land、hold：只是分類，流程是 skill 的事；只有 `hold` 在進行中時，火車也會讓出位置，見下方）、讓它通過的檢查、`holds`（一條車道或目標），以及它需要的負載。擴充裡的防護會拒絕解析不了的規格（搭配 rpiv-todo 時，它在 `tool_call` 檢查 `todo` 呼叫；搭配 [pi-todo-ledger](https://github.com/wayne930242/pi-todo-ledger) 時，它是透過該套件公開契約註冊的變更防護 `sb-train`，被拒的呼叫在 ledger 顯示為 `Error: guard sb-train refused: <reason>`；兩條路徑的規則相同，每次呼叫只跑一次），並把 `MonitorCreate` 呼叫改寫成經過 `cli.mjs train gate --spec <file>`，它會等負載和 `<state>/locks/` 底下指名的整台機器鎖，執行指令，並印出一行 JSON `progress`（永遠帶有 `message`，等待時帶有 `load`）。列車每次啟動監看都用 `onDone` 要求喚醒。若監看結束滿一分鐘，原步驟仍在進行，sb 下次查到列車閒置時會提醒它核對結果。每次監看只提醒一次，不會替步驟記為通過。被丟掉的車廂會開始新的一輪：火車的 todo 被重寫，被取代的步驟以 `void` 結束。
 
 ##### Hold、車道、目標
 
@@ -2902,7 +2902,7 @@ sb 隨附它的智慧體所用的 pi-herdr-agents 角色：`roles/` 裡的 `work
 | `expired` | `until` 已過。盯守結束。 |
 | `gone` | 單位離開了網；有 session 接替它時，附上接替者的鍵。盯守結束。 |
 
-同時符合好幾項時，順序是 `gone`、`expired`、`offline`、`waiting`、`changed`、`load`、`idle`、`stalled`。輸出行、monitor 的最後一行、備註、tick，以及沒有超過上限的負載讀數，都不會喚醒。那一行由程式寫成，只有一行：`watch <key>: <state> · mark … · todo d/t … · monitor <id>: <status>[ exit n][, load x/y] · train … · subagents … · N link waits`；裡面沒有對話紀錄、沒有路徑，也沒有 monitor 的指令。
+工作階段看似閒置時，本機看板和 watch 會列出它在等什麼：監看還在執行，或迴圈已觸發、工作階段尚未處理完喚醒通知。watch 會顯示等了多久，不會把這段時間報成閒置或停滯。同時符合好幾項時，順序是 `gone`、`expired`、`offline`、`waiting`、`changed`、`load`、`idle`、`stalled`。輸出行、monitor 的最後一行、備註、tick，以及沒有超過上限的負載讀數，都不會喚醒。那一行由程式寫成，只有一行：`watch <key>: <state> · mark … · todo d/t … · monitor <id>: <status>[ exit n][, load x/y] · train … · subagents … · N link waits`；裡面沒有對話紀錄、沒有路徑，也沒有 monitor 的指令。
 
 **讀網**。server 用 GUI 讀網的結果來判定（有頁面開著時每 2 秒讀一次，其他時候每 10 秒）。GUI 停掉時，只要還有盯守，這條路由就自己每 10 秒讀一次網。兩次讀網相隔超過 60 秒（電腦睡眠）時，安靜的計時重新開始。
 

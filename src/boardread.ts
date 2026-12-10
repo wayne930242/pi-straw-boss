@@ -1,10 +1,11 @@
+import { backgroundText } from "./background.ts";
 import { dirname } from "node:path";
 import { allyLabel } from "./boardauto.ts";
 import { clean, forAllies, joinLocal, type LiveMain, withoutTickets } from "./board.ts";
 import { waitSection } from "./link/boardwaits.ts";
 export { boardWaits } from "./link/boardwaits.ts";
 import { lineEntries } from "./boardline.ts";
-import { capDir, capSection, readDevice, rowCap } from "./capacity.ts";
+import { capDir, capSection, type MainCap, readCaps, readDevice, rowCap } from "./capacity.ts";
 import { holdSections } from "./hold.ts";
 import { commanding, sessionMark, subagentsOfAll } from "./netdata.ts";
 import type { Pane, Session } from "./herdr.ts";
@@ -34,11 +35,12 @@ export interface BoardReadInput {
 }
 
 /** The live mains and trains of the net as the join needs them; `label` cleans (or scrubs) the texts the net holds. */
-export function liveMains(net: BoardReadInput["net"], now: number, label: (text: string) => string): LiveMain[] {
+export function liveMains(net: BoardReadInput["net"], now: number, label: (text: string) => string, caps: MainCap[] = []): LiveMain[] {
+	const backgrounds = new Map(caps.map(c => [c.session, c.background]));
 	const children = subagentsOfAll(net.ps, now);
 	return netMembers(net.sessions, net.ps).filter((m) => m.role === "main" || m.role === "train").map((m): LiveMain => {
-		const pane = net.ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), subs = children(pane);
-		return { session: m.s.id, steers: subs.flatMap(s => s.steeredAt ? [{ name: label(s.text), at: s.steeredAt }] : []), ...(m.role === "train" ? { role: "train" as const } : {}), name: label(nameOf(m.s)), workspaceId: m.workspace.id, workspace: label(m.workspace.label), tab: label(m.tab.label), state: sessionMark(m.s, pane), commanding: commanding(sessionMark(m.s, pane), subs.map((r) => r.mark)) === "commanding", ...(m.duty ? { duty: m.duty } : {}), ...(pane?.agent_status === "working" ? { paneWorking: true } : {}), ...(pane?.cwd ? { cwd: pane.cwd } : {}) };
+		const pane = net.ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), subs = children(pane), mark = sessionMark(m.s, pane), bg = mark === "idle" ? backgrounds.get(m.s.id) : undefined;
+		return { session: m.s.id, steers: subs.flatMap(s => s.steeredAt ? [{ name: label(s.text), at: s.steeredAt }] : []), ...(m.role === "train" ? { role: "train" as const } : {}), name: label(nameOf(m.s)), workspaceId: m.workspace.id, workspace: label(m.workspace.label), tab: label(m.tab.label), state: bg ? "commanding" : mark, ...(bg && { activity: backgroundText(bg, now) }), commanding: commanding(mark, subs.map((r) => r.mark), !!bg) === "commanding", ...(m.duty ? { duty: m.duty } : {}), ...(pane?.agent_status === "working" ? { paneWorking: true } : {}), ...(pane?.cwd ? { cwd: pane.cwd } : {}) };
 	});
 }
 
@@ -51,8 +53,8 @@ export async function readBoard(o: BoardReadInput): Promise<Record<string, unkno
 	if (o.scope !== "remote" && o.device === undefined) {
 		// In a remote turn the labels are scrubbed from the raw text and cut last (the same gate as on the wire).
 		const label = (t: string) => (scope ? allyLabel(t) : clean(t, 40));
-		const mains = liveMains(o.net, o.now, label);
-		let rows = joinLocal(lineEntries(o.dir, o.now), mains, o.now);
+		const caps = readCaps(capDir(o.dir), o.now), mains = liveMains(o.net, o.now, label, caps);
+		let rows = joinLocal(lineEntries(o.dir, o.now, caps), mains, o.now);
 		// In a remote turn: only entries of mains inside the project the senders' teams bind. An ended entry has no directory to prove it, so it stays out.
 		// And as the allies get them: an auto-filled entry as the main's name and done count only.
 		if (scope) rows = rows.filter((r) => scope.project !== undefined && r.cwd !== undefined && inside(r.cwd, scope.project)).map((r) => (r.now === undefined ? r : { ...r, ...forAllies({ now: r.now, items: r.items, src: r.src ?? "set", count: r.count, who: r.who }, scope.shareTickets === true) }));
@@ -66,7 +68,7 @@ export async function readBoard(o: BoardReadInput): Promise<Record<string, unkno
 		const topicOf = (r: { session: string; role?: string }) => ((t) => (t && holdsTopic({ role: r.role ?? "main", duty: kinds.get(r.session) ?? null }) ? { topic: topicView(t) } : {}))(topics.get(r.session));
 		// The replies a main owes (owed.ts): who asked, when, and the first words; this computer's own, never in a remote turn.
 		const owed = scope ? new Map() : readOwed(owedDir(dirname(o.dir)), o.now), owedOf = (r: { session: string }) => ((list) => (list?.length ? { owed: list.map((i: { from: string; at: number; text: string }) => ({ from: i.from, at: new Date(i.at).toISOString(), text: i.text })) } : {}))(owed.get(r.session));
-		out.local = rows.map((r) => ({ ...(r.role ? { role: r.role } : {}), workspace: r.workspace, tab: r.tab, main: r.main, kind: kinds.get(r.session) ?? null, ...topicOf(r), ...owedOf(r), state: r.state, ...(r.now ? { now: r.now } : {}), items: r.items, ...(r.lineChangedSecondsAgo !== undefined ? { lineChangedSecondsAgo: r.lineChangedSecondsAgo } : {}), ...((c) => ({ ...c, stale: c.stale ?? r.stale }))(cap(r.session)) })).map(({ stale, ...r }) => (stale ? { ...r, stale: true } : r));
+		out.local = rows.map((r) => ({ ...(r.role ? { role: r.role } : {}), workspace: r.workspace, tab: r.tab, main: r.main, kind: kinds.get(r.session) ?? null, ...topicOf(r), ...owedOf(r), state: r.state, ...(!scope && r.activity && { activity: r.activity }), ...(r.now ? { now: r.now } : {}), items: r.items, ...(r.lineChangedSecondsAgo !== undefined ? { lineChangedSecondsAgo: r.lineChangedSecondsAgo } : {}), ...((c) => ({ ...c, stale: !r.activity && (c.stale ?? r.stale) }))(cap(r.session)) })).map(({ stale, ...r }) => (stale ? { ...r, stale: true } : r));
 		if (dev) out.capacity = capSection(dev, o.now, new Set(rows.map((r) => r.session)));
 		if (!scope) ((p) => p.length && (out.pool = p.map((r) => ({ ...r, ...(r.due !== undefined ? { due: new Date(r.due).toISOString() } : {}) }))))(poolRows(dirname(o.dir))); // the work pool (docs/specs/2026-12-02-todo-pool.md): this computer's own, never in a remote turn
 		if (!scope) ((j) => j.length && (out.jobs = j))(jobRows(dirname(o.dir), o.now)); // the link jobs this device runs for teammates (docs/specs/2026-12-06-straw-link-later.md §1), never in a remote turn

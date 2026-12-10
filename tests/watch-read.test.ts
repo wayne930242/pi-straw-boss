@@ -6,6 +6,8 @@ import { afterEach, test } from "node:test";
 import type { Monitor } from "../src/monitors.ts";
 import type { Found, Net, Unit } from "../src/net.ts";
 import { callControl, listenControl, newSecret, type Reply, type Request } from "../src/server/socket.ts";
+import { lineOf } from "../src/server/watches.ts";
+import { withPending } from "../src/ask.ts";
 import { watchReply } from "../src/server/watchesops.ts";
 import { createWatchRead, HOLD_MS, type WatchNet } from "../src/server/watchread.ts";
 import type { Yards } from "../src/train/yardview.ts";
@@ -74,6 +76,16 @@ test("a stamp that is absent, not one of this server's, or from another server i
 	const held = w.hold({ since: first.since });
 	await settle();
 	assert.equal(held.reply(), undefined, "this server's own stamp of the same facts holds");
+});
+
+test("a finished monitor whose loop is waking pi is not reported idle or stalled; watch names the wait, not the command", async () => {
+	const wake = { kind: "wake", label: "monitor merge check", at: 1_700_000_000_000 - 120_000 } as const;
+	const n = netOf([unit({ mark: "idle" })]);
+	await withPending(n, () => undefined, { dialogsOf: () => [], merge: () => ({}) as never, backgroundOf: () => wake } as Parameters<typeof withPending>[2]);
+	const w = world(n), first = await w.ask();
+	assert.equal(first.unit?.mark, "commanding"); assert.match(lineOf("u1", first), /waiting on wake for monitor merge check, 2 min/);
+	assert.equal(await w.follow({ since: first.since, idleMs: 60_000, quietMs: 60_000 }, () => n, 120_000), undefined);
+	w.watch.stop();
 });
 
 test("a late poll result does not roll back a reading already pushed to the watch", async () => {

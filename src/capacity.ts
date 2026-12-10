@@ -1,4 +1,5 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { type Background, backgroundOf } from "./background.ts";
 import { dirname, join } from "node:path";
 import { BOARD, type BoardItem, clean, cleanPlan, cleanText, type Count, safeSession, STALE_MS } from "./board.ts";
 import type { Plan } from "./boardplan.ts";
@@ -41,7 +42,7 @@ export interface CapTodo { id: number; subject: string; until?: number }
  */
 export interface Line { at: number; now: string; items: BoardItem[]; count?: Count; who?: string; plan?: Plan }
 /** What a main writes: its in-progress todos that have an owner (`doing`), its pending todos whose blockers are all done (`ready`), its open todos (the count, and each: `todos`), its pause, and its snoozes of the stale reminder. */
-export interface MainCap { v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[]; /** Its board line (B1). */ line?: Line; /** Its todos with a ticket (ticketindex.ts): written, never read back by `readCaps`, so no board or device row carries it. */ tickets?: TicketRow[] }
+export interface MainCap { background?: Background; v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[]; /** Its board line (B1). */ line?: Line; /** Its todos with a ticket (ticketindex.ts): written, never read back by `readCaps`, so no board or device row carries it. */ tickets?: TicketRow[] }
 
 const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
 interface PriorityFacts { tier?: Tier; ticket?: string; labels?: string[] }
@@ -171,8 +172,8 @@ function capOf(path: string, name: string): MainCap[] {
 	const p = raw.pause as Record<string, unknown> | undefined, at = num(p?.at, 0, 8.64e15), until = num(p?.until, 0, 8.64e15), detail = clean(p?.detail, DETAIL);
 	const pause = p?.reason === "quota" && at !== undefined ? { reason: "quota" as const, at, ...(until !== undefined ? { until } : {}), ...(detail ? { detail } : {}) } : undefined;
 	const todos = Array.isArray(raw.todos) ? raw.todos.slice(0, TODOS).flatMap((t: Record<string, unknown> | null): CapTodo[] => (Number.isInteger(t?.id) && (t!.id as number) >= 1 ? [{ id: t!.id as number, subject: clean(t!.subject, SUBJECT), ...(num(t!.until, 0, 8.64e15) !== undefined ? { until: t!.until as number } : {}) }] : [])) : undefined;
-	const snoozes = readSnoozes(raw.snoozes), line = lineOf(raw.line);
-	return [{ v: 1, session, updated: raw.updated as number, doing: jobsOf(raw.doing), ready: jobsOf(raw.ready, 200), ...(Array.isArray(raw.deadlines) ? { deadlines: raw.deadlines.slice(0, 200).filter((n) => num(n, 0, 8.64e15) !== undefined) } : {}), open: typeof raw.open === "number" && raw.open >= 0 ? Math.min(Math.floor(raw.open), OPEN_MAX) : 0, ...(pause ? { pause } : {}), ...(todos ? { todos } : {}), ...(todos && num(raw.rest, 0, 8.64e15) !== undefined ? { rest: raw.rest as number } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) }];
+	const snoozes = readSnoozes(raw.snoozes), line = lineOf(raw.line), background = backgroundOf(raw.background);
+	return [{ v: 1, session, ...(background && { background }), updated: raw.updated as number, doing: jobsOf(raw.doing), ready: jobsOf(raw.ready, 200), ...(Array.isArray(raw.deadlines) ? { deadlines: raw.deadlines.slice(0, 200).filter((n) => num(n, 0, 8.64e15) !== undefined) } : {}), open: typeof raw.open === "number" && raw.open >= 0 ? Math.min(Math.floor(raw.open), OPEN_MAX) : 0, ...(pause ? { pause } : {}), ...(todos ? { todos } : {}), ...(todos && num(raw.rest, 0, 8.64e15) !== undefined ? { rest: raw.rest as number } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) }];
 }
 /** The reader's check of a line: the board's caps again by cutting, a count within 0..total..200, a plan through `cleanPlan`; none without a time and a `now`. */
 function lineOf(raw: unknown): Line | undefined {
@@ -266,10 +267,10 @@ export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: numb
 		const minReady = ready.length ? Math.min(...ready.map((j) => j.points)) : undefined, units = new Map<string, { name: string; points: number }>();
 		for (const j of weighted) units.set(nameKey(j.owner!), { name: clean(j.owner, 40), points: round((units.get(nameKey(j.owner!))?.points ?? 0) + j.points) });
 		if (self !== undefined) units.set(nameKey(m.name), { name: clean(m.name, 40), points: self });
-		const sf = staleFacts({ ...m, points }, c, o.unattended, o.now, o.stale, o.ends);
+		const sf = staleFacts({ ...m, background: m.background || !!c?.background, points }, c, o.unattended, o.now, o.stale, o.ends);
 		const readyIds = new Set(ready.flatMap(j => j.todo ?? []));
 		for (const s of sf.snoozes) { if (s.todo === undefined) readyIds.clear(); else readyIds.delete(s.todo); }
-		const idle = m.state === "idle" && !["working", "blocked"].includes(m.paneStatus ?? "") && !m.commanding && !own.size && !doing.length && !c?.pause;
+		const idle = m.state === "idle" && !["working", "blocked"].includes(m.paneStatus ?? "") && !m.commanding && !own.size && !doing.length && !c?.pause && !c?.background;
 		const idleReady = idle && readyIds.size > 0 && c?.todos?.some(t => readyIds.has(t.id) && (t.until === undefined || t.until <= o.now));
 		for (const w of m.workers) if (!units.has(nameKey(w))) units.set(nameKey(w), { name: clean(w, 40), points: fallback(w) });
 		return {

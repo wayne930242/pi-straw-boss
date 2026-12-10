@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { registerTrainGuard, signsOfTrain } from "../src/trainguard.ts";
-import { World } from "./fakes.ts";
+import { World, type AgentOptions } from "./fakes.ts";
 import { sb } from "./train-fixtures.ts";
 
 // The guard as the extension wires it (docs/specs/2026-11-07-train-workers.md §7, task 4): a train opened by a tower is guarded and briefed as a train, a main is not touched, and with the merge train off nothing is registered.
@@ -24,8 +24,8 @@ afterEach(async () => {
 const MANIFEST = "train:\n  project: acme\n  app: web\n  code: 2026-11-06-m\n";
 type Blocked = { block?: boolean; reason?: string } | undefined;
 
-async function withTrain() {
-	world.herdr.onAgentStart = (pane) => void Object.assign(world.agent({ id: "train-1", name: "train 1106m", pane: pane.pane_id, env: { STRAW_BOSS_ROLE: pane.env?.find((e) => e.startsWith("STRAW_BOSS_ROLE="))?.slice(16) ?? "" } }), { file: "/sessions/train-1.jsonl" }).start();
+async function withTrain(deps?: AgentOptions["deps"]) {
+	world.herdr.onAgentStart = (pane) => void Object.assign(world.agent({ id: "train-1", name: "train 1106m", deps, pane: pane.pane_id, env: { STRAW_BOSS_ROLE: pane.env?.find((e) => e.startsWith("STRAW_BOSS_ROLE="))?.slice(16) ?? "" } }), { file: "/sessions/train-1.jsonl" }).start();
 	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
 	await tower.start();
 	const sender = world.agent({ id: "sender-1", name: "integ-acme", pane: "wA:p1", tab: "wA:t1" });
@@ -45,6 +45,38 @@ test("a train opened by the tower is guarded: a todo without a step is blocked, 
 	assert.equal(await call(train, "todo", { action: "create", subject: "step", metadata: { sb: sb({}, {}) } }), undefined);
 	assert.match((await call(train, "MonitorCreate", { command: "npm test" }))?.reason ?? "", /^sb: a train's monitor runs one step: describe it "train 1106m #<id> <kind>"/);
 	assert.equal(await call(train, "bash", { command: "ls" }), undefined, "its other tools are none of the guard's");
+});
+
+test("an idle train with a finished check and no onDone delivery gets one turn, never a manufactured pass", async () => {
+	let now = Date.now(), look!: () => Promise<void>;
+	const { train } = await withTrain({ now: () => now, idleLook: fn => (look = fn, () => {}) });
+	await world.quiet();
+	const step = sb();
+	train.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "tests", status: "in_progress", metadata: { sb: step } }], nextId: 2 } });
+	const input = { description: "train 1106m #1 full-check", command: "npm test" };
+	assert.equal(await call(train, "MonitorCreate", input), undefined);
+	train.emit("monitor:started", { ...input, monitorId: "7" });
+	const wakes = () => train.sent.filter(m => m.customType === "straw-boss-train-step");
+	now += 600_000; await look(); assert.equal(wakes().length, 0, "a long-running check is not stuck");
+	train.emit("monitor:finished", { monitorId: "7", status: "error", exitCode: 1 });
+	await look(); assert.equal(wakes().length, 0, "give the ordinary wake its turn");
+	now += 120_000; train.pending = true; await look(); train.pending = false;
+	train.idle = false; await look(); train.idle = true; assert.equal(wakes().length, 0);
+	await look(); await look(); assert.equal(wakes().length, 1, "one fallback for this finished run");
+	assert.match(wakes()[0]!.content, /#1 full-check.*failed/); assert.equal(wakes()[0]!.triggerTurn, true);
+});
+
+test("the local board reports what an idle train is waiting for, through the turn handling its completion", async () => {
+	const { train, sender } = await withTrain(); await world.quiet();
+	const row = async () => ((await sender.tool("board_read", { scope: "local" })).details as { local: { main: string; state: string; activity?: string }[] }).local.find(r => r.main === "train 1106m")!;
+	train.emit("monitor:started", { monitorId: "7", command: "private-command", description: "merge check" });
+	await world.quiet(); assert.equal((await row()).state, "commanding"); assert.match((await row()).activity!, /waiting on monitor merge check, /);
+	train.emit("monitor:finished", { monitorId: "7", status: "completed", exitCode: 0 });
+	train.emit("loop:fire", { loopId: "8", timestamp: Date.now(), monitorOutcome: { monitorId: "7" } });
+	await world.quiet(); assert.match((await row()).activity!, /wake.*monitor merge check/);
+	await train.fire("message_start", { message: { role: "custom", customType: "pi-loop-monitor", details: { loopId: "8" } } });
+	assert.equal((await row()).state, "commanding", "the broker can still say idle during the wake's turn");
+	await train.fire("agent_settled"); await world.quiet(); assert.equal((await row()).state, "idle");
 });
 
 test("the guard asks the session's pi which skills it loaded: a train whose pi lists no `deploying` is refused, and with both it passes", async () => {
