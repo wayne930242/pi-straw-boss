@@ -27,7 +27,7 @@ import type { Roles } from "./roles.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { TRAIN, type TrainId, trainFromRequest, trainFromToken, trainToken } from "./trainrole.ts";
 import { integrationOff } from "./trainswitch.ts";
-import { shownOpenSteps, type StepPhase, withRunnerChecks } from "./train/runnercheck.ts";
+import { mergeShown, type StepPhase, withRunnerChecks } from "./train/runnercheck.ts";
 
 // The guard of the train's session (docs/specs/2026-11-07-train-workers.md §7, §21; todo #125 task 4): a `tool_call` handler on the session's own tools. In a train it handles every `todo` and `MonitorCreate` call; in the integrator, the `todo`
 // calls that carry a `metadata.sb`. Policy reads `event.input`; state reads the session branch (the todo list) with the call applied to a copy. A blocked call leaves the list as it was and the model reads the reason.
@@ -650,8 +650,8 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		register();
 	});
 	// A ledger that loaded first restores the list at session_start. Its phases name a step whose runner check is shown while the step is still open (train/runnercheck.ts), for the minute look.
-	const shown = new Map<string, StepPhase[]>(), told = new Set<string>();
-	pi.events?.on(CHANGED_EVENT, (d) => { if (!isObject(d) || d.v !== 1) return; ledger = true; if (env.train() && typeof d.sessionId === "string") shown.set(d.sessionId, shownOpenSteps(d)); });
+	const shown = new Map<string, Map<string, StepPhase>>(), told = new Set<string>();
+	pi.events?.on(CHANGED_EVENT, (d) => { if (!isObject(d) || d.v !== 1) return; ledger = true; if (env.train() && typeof d.sessionId === "string") mergeShown(shown.get(d.sessionId) ?? (shown.set(d.sessionId, new Map()), shown.get(d.sessionId)!), d); });
 	pi.on("session_start", (_event, ctx) => remember(ctx));
 	pi.on("session_tree", (_event, ctx) => remember(ctx));
 
@@ -662,7 +662,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		if (!isObject(input)) return undefined;
 		let reasons: string[];
 		// Beside the ledger, a train's steps register their check as sb's runner check before the tool sees the call (train/runnercheck.ts).
-		if (event.toolName === "todo" && ledger && env.train()) { const refused = withRunnerChecks(input); if (refused.length) return { block: true, reason: refused.join("\n") } satisfies Block; }
+		if (event.toolName === "todo" && ledger && env.train()) { const refused = withRunnerChecks(input, (id) => ((row) => row !== undefined && isStep(row))(rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch())).rows.find((r) => r.id === id))); if (refused.length) return { block: true, reason: refused.join("\n") } satisfies Block; }
 		if (event.toolName === "MonitorCreate") reasons = monitorReasons(event, input, ctx);
 		else if (event.toolName === "todo" && !ledger) reasons = await todoReasons(input, ctx, () => rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch())));
 		else return undefined; // beside the ledger, its guard judges the todo call
@@ -722,7 +722,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		if (!me) return;
 		let session: string | undefined;
 		try { session = ctx.sessionManager.getSessionId?.(); } catch { /* a replaced session */ }
-		const next = ((session && shown.get(session)) || []).find((p) => !told.has(p.uid));
+		const next = [...((session && shown.get(session)) || new Map<string, StepPhase>()).values()].find((p) => !told.has(p.uid));
 		if (next) return void (told.add(next.uid), send(`Train #${next.id} ${next.kind}: the ledger shows its check (sb's outcome passed) while the step is still open. Complete it with its result and start the next eligible step.`));
 		if (!book.runs.some(r => r.endedAt !== undefined && !r.nudged)) return;
 		const { rows } = rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch()));

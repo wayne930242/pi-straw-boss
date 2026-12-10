@@ -115,3 +115,24 @@ test("a step the ledger reports shown while still open wakes the train once at t
 	r.guard.remind(r.ctx as never, send);
 	assert.equal(sent.length, 1, "another session's list is not this train's");
 });
+
+test("RV-F001: an update's check is the train's business only on a step: a plain todo's passes, a step's other check is still refused", async () => {
+	const r = rig({ todo: "ledger" });
+	r.list.tasks.push({ id: 7, subject: "note", status: "pending" });
+	r.persist();
+	assert.equal(await r.fire("tool_call", { toolName: "todo", toolCallId: "p", input: { action: "update", id: 7, check: { commands: ["npm test"] } } }), undefined, "a plain todo of the train's session");
+	assert.equal((await r.create(run(r))).ok, true);
+	const step = r.list.nextId - 1;
+	assert.match(String((await r.fire("tool_call", { toolName: "todo", toolCallId: "s", input: { action: "update", id: step, check: { commands: ["npm test"] } } }))?.reason), /runner check/);
+	assert.match(String((await r.fire("tool_call", { toolName: "todo", toolCallId: "m", input: { action: "update", id: 7, metadata: { sb: run(r) }, check: { commands: ["npm test"] } } }))?.reason), /runner check/, "an update that makes it a step");
+});
+
+test("RV-F002: the shown steps merge per uid: an event that does not touch a shown step keeps its wake, one that touches it again settles it", async () => {
+	const r = rig({ todo: "ledger" }), sent: string[] = [];
+	const step = (id: number, uid: string, status: string) => ({ id, uid, subject: "s", status, metadata: { sb: { ...run(r), kind: "ci" } } });
+	r.emit("todo:changed", { v: 1, sessionId: SESSION_ID, tasks: [step(1, "t_aaaaaaaaaa", "in_progress"), step(2, "t_bbbbbbbbbb", "in_progress")], phases: { t_aaaaaaaaaa: "shown", t_bbbbbbbbbb: "shown" } });
+	r.emit("todo:changed", { v: 1, sessionId: SESSION_ID, tasks: [step(1, "t_aaaaaaaaaa", "in_progress"), step(2, "t_bbbbbbbbbb", "completed"), step(3, "t_cccccccccc", "pending")], phases: { t_bbbbbbbbbb: "shown", t_cccccccccc: "armed" } });
+	r.guard.remind(r.ctx as never, (t) => void sent.push(t));
+	r.guard.remind(r.ctx as never, (t) => void sent.push(t));
+	assert.deepEqual(sent.map((t) => t.slice(0, 9)), ["Train #1 "], "#1 untouched keeps its wake; #2 touched and completed goes");
+});
