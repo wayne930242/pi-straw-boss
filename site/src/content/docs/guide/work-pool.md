@@ -70,6 +70,6 @@ A box hands no work back to its controller: it asks with `link_wait`.
 ## On the page
 
 The head page's work board has a **Pool** fold: each item with its state, holder, points and due time, and **Drop** to end one.
-`/boss pool` and `/boss board` show the same in pi, and `board_read` gives agents the items in section `pool`.
+`/boss pool` and `/boss board` show the same in pi, and `board_read {only:"pool"}` gives agents the pool items.
 
 The full rules are in [The work pool](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#the-work-pool).

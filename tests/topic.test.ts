@@ -184,7 +184,11 @@ test("migration: a main with no topic keeps working; sb derives a provisional to
 	await a.run();
 	const t = readTopic(topicsDir(world.stateDir), "main-1")!;
 	assert.deepEqual([t.by, t.name, t.repos], ["derived", "sb main", [r.sb]]);
-	const board = (await a.tool("board_read", { scope: "local" })).details as { local: { main: string; topic?: { name: string; repos: string[]; provisional?: string } }[] };
+	for (const filter of [{repo:"pi-straw-boss"}, {topic:"SB main"}]) {
+		const q = (await a.tool("board_read", {level:"query", ...filter})).details as {local: {main:string}[]};
+		assert.deepEqual(q.local.map(row => row.main), ["sb main"]);
+	}
+	const board = (await a.tool("board_read", { level: "detail", name: "sb main" })).details as { local: { main: string; topic?: { name: string; repos: string[]; provisional?: string } }[] };
 	assert.deepEqual(board.local.find((x) => x.main === "sb main")?.topic, { name: "sb main", scope: t.scope, repos: ["pi-straw-boss"], provisional: "derived" });
 	assert.ok(a.active?.includes("boss_topic"), "boss_topic is active for a main");
 	assert.match(a.tools.get("boss_topic")!.description, /Once the tower records it, sb refuses workers, worktrees and todos outside it; while it is provisional, sb lets them through and tells you to ask the tower to confirm\./, "the description says when sb refuses");
@@ -341,7 +345,7 @@ test("an integrator holds no topic: none derived at its turn, none on the board,
 	assert.ok(!integ.active?.includes("boss_topic"), "boss_topic is not active for it");
 	// A topic file left from before (an older sb derived one): never shown, never a candidate.
 	writeTopic(topicsDir(world.stateDir), { v: 1, session: "integ-1", name: "integ FE2", scope: "x", repos: [r.ttt], by: "derived", at: Date.now() });
-	const board = (await integ.tool("board_read", { scope: "local" })).details as { local: { main: string; topic?: unknown }[] };
+	const board = (await integ.tool("board_read", { level: "detail", name: "integ FE2" })).details as { local: { main: string; topic?: unknown }[] };
 	assert.equal(board.local.find((x) => x.main === "integ FE2")?.topic, undefined, "the board shows no topic for it");
 	const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
 	await tower.start();

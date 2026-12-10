@@ -209,7 +209,7 @@ test("the main dispatches work independent of its chain to a subagent in paralle
 	// 0.80.x moved the line to the two graph addenda (docs/specs/2026-11-09-agent-kinds.md §2a); 0.83.0 folds the dispatch rules back into main.md once (docs/specs/2026-11-23-lite-main.md §1).
 	const main = readFileSync(`${PROMPT_DIR}/main.md`, "utf8");
 	assert.ok(main.includes("Dispatch: run `coordinating`"));
-	for (const term of ["parallel writers in `~/.herdr/worktrees/<repo>/<branch>`", "one worker per app task", "- Capacity: no cap on an attended device (the boss watches); unattended: `board_read`'s capacity budget."]) assert.ok(read("planning.md").includes(term), term);
+	for (const term of ["parallel writers in `~/.herdr/worktrees/<repo>/<branch>`", "one worker per app task", "- Capacity: no cap on an attended device (the boss watches); unattended: capacity budget from `board_read {only:\"capacity\"}`."]) assert.ok(read("planning.md").includes(term), term);
 	// Boss 2026-11-24 (「本來就不該有上限，我自己盯。只有無人塔台要有點數上限」): no count caps a main's workers.
 	for (const file of ["main.md", "planning.md"]) assert.doesNotMatch(readFileSync(`${PROMPT_DIR}/${file}`, "utf8"), /at most 4|else 4\)/, file);
 });

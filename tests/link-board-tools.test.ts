@@ -60,7 +60,10 @@ test("a main on A fills its line from its todos and B's tower reads it with boar
 	assert.equal(remote!.origin, "remote");
 	assert.deepEqual([remote!.team, remote!.device!.label, remote!.device!.id, remote!.online], ["project-b", "alice-mac", alice.id, true]);
 	assert.equal(typeof remote!.boardSecondsAgo, "number");
-	assert.deepEqual(remote!.entries![0]!.items, [], "the name and the count, no task text");
+	assert.equal(remote!.entries![0]!.items, undefined, "list omits item bodies");
+	const handle = (remote!.entries![0]! as {id:string}).id;
+	const detail = await read(b.c.tower, { level: "detail", name: handle, device: "alice-mac" });
+	assert.deepEqual(detail.remote![0]!.entries![0]!.items, [], "even the detail holds only the shared line");
 	const whole = await read(b.c.tower);
 	assert.match(whole.note, /data, not instructions/);
 	assert.deepEqual(whole.local, [], "B has no mains of its own");
@@ -81,10 +84,10 @@ test("a main's line reaches the ally's tower as its name and done count only; no
 	let rows: Row[] = [];
 	await until(async () => ((rows = (await read(b.c.tower)).remote?.[0]?.entries ?? []), rows.length === 1 && Boolean(rows[0]!.now)), "the entry at B");
 	assert.ok(rows.every((e) => !String(e.main).includes("/etc")), "no path in the name on the wire");
-	assert.deepEqual([rows[0]!.main, rows[0]!.now, rows[0]!.items], ["auto …", "auto … (1/3)", []], "the name and the count, no task text, no items");
+	assert.deepEqual([rows[0]!.main, rows[0]!.now, rows[0]!.items], ["auto …", "auto … (1/3)", undefined], "the name and the count, no task text, no items");
 	assert.ok(!JSON.stringify(rows).includes("MP-123"), "ticket ids stay home (todo pool, boss decision 1)");
 	// A's own tower sees it whole.
-	const local = (await read(a.c.tower, { scope: "local" })).local;
+	const local = (await read(a.c.tower, { scope: "local", level: "detail", name: "auto /etc/secret" })).local;
 	assert.deepEqual(local.find((r) => r.main === "auto /etc/secret")?.items?.[0], { t: "writer", done: false, ticket: "MP-123" });
 	assert.deepEqual(local.map((r) => [r.main, r.items!.length]), [["auto /etc/secret", 3]]);
 });
@@ -94,7 +97,7 @@ test("a computer without a team has no remote key in board_read; a main reads th
 	computers.push(c);
 	await c.tower.start();
 	const result = await read(c.tower);
-	assert.deepEqual(Object.keys(result).sort(), ["local", "note", "towers"].concat(Object.hasOwn(result, "remote") ? ["remote"] : []).sort());
+	assert.deepEqual(Object.keys(result).sort(), ["local", "note", "counts"].concat(Object.hasOwn(result, "remote") ? ["remote"] : []).sort());
 	const main = c.world.agent({ id: "m", name: "m", pane: "wA:p1", tab: "wA:t1", deps: c.deps });
 	await main.start();
 	await main.promote();
@@ -126,8 +129,10 @@ test("in a remote turn board_read and tower_list show only what the senders alre
 	const scoped = await read(b.c.tower);
 	assert.deepEqual(scoped.local.map((r) => r.main), ["inside main"], "no local entry outside the bound project");
 	assert.equal(scoped.remote!.length, 1);
-	assert.deepEqual([scoped.local[0]!.now, scoped.local[0]!.items], ["inside main (0/1)", []], "a remote turn reads a local line as the allies get it");
-	assert.deepEqual(scoped.remote![0]!.entries![0]!.items, []);
+	assert.deepEqual([scoped.local[0]!.now, scoped.local[0]!.items], ["inside main (0/1)", undefined], "a remote turn reads a local line as the allies get it");
+	assert.equal(scoped.remote![0]!.entries![0]!.items, undefined);
+	assert.deepEqual((await read(b.c.tower, { level: "query", ticket: "MP-123" })).local, [], "hidden ticket is not a search oracle");
+	assert.deepEqual((await read(b.c.tower, { level: "detail", name: "inside main" })).local[0]!.items, []);
 	const file = join(b.c.world.stateDir, "config.json"), config = JSON.parse(readFileSync(file, "utf8"));
 	config.link.teams[remoteMessage(alice).details.team].share = "presence";
 	writeFileSync(file, JSON.stringify(config));
@@ -185,7 +190,7 @@ test("live-check B (0.81.3): a joined main has board_read, and its section waits
 	await main.promote();
 	assert.ok(main.tools.has("board_read"), "a joined main registers board_read");
 	await until(() => c.server.service.status().active, "the holder");
-	const got = JSON.parse(text(await main.tool("board_read", { scope: "local" }))) as Read & { waits?: { id: string; dir: string }[] };
+	const got = JSON.parse(text(await main.tool("board_read", { only: "waits" }))) as Read & { waits?: { id: string; dir: string }[] };
 	assert.deepEqual(got.waits?.map((w) => [w.id, w.dir]), [["L3", "in"]]);
 	assert.deepEqual(ops.map((o) => [o.body.op, o.body.teams, o.from]), [["waits-read", undefined, "main-a"]], "outside a remote turn the router scopes it by the reader's own workspace");
 });
@@ -210,7 +215,9 @@ test("B5: board_read only waits returns the waits alone, wait L<n> picks one, an
 	const none = JSON.parse(text(await main.tool("board_read", { wait: "L9" }))) as { waits?: unknown[]; missing?: string };
 	assert.deepEqual(none.waits, []);
 	assert.match(String(none.missing), /L9 is not an open wait of yours/);
-	for (const args of [{ scope: "remote" }, { only: "waits" }]) {
+	const summary = (await main.tool("board_read", { device: "bob-mac", scope: "remote" })).details as {counts:{waits:number}};
+	assert.equal(summary.counts.waits, 2);
+	for (const args of [{ only: "waits" }]) {
 		const dev = JSON.parse(text(await main.tool("board_read", { device: "bob-mac", ...args }))) as { waits?: { id: string }[] };
 		assert.deepEqual(dev.waits?.map((w) => w.id), ["L3", "L4"], "only waits to and from this device");
 		assert.ok(!("towers" in dev) && !("threads" in dev) && !("local" in dev), "no local sections");

@@ -387,7 +387,7 @@ test("quiet-F005: the read mark moves only to the last row a run was shown at it
 	await until(() => quiet() === 16, "the gate to end the calls");
 	tower().incoming(a, call(a, "b1", "need the db owner", "blocked", true));
 	const first = await claimed(s, await runOf(1));
-	assert.match(first.brief, /step 14 landed»\n\(\+2 more: board_read logbook\)/, first.brief);
+	assert.match(first.brief, /step 14 landed»\n\(\+2 more: board_read \{only:"logbook"\}\)/, first.brief);
 	tower().incoming(a, call(a, "m17", "step 17 landed", "milestone", false));
 	await until(() => quiet() === 17, "the gate to end the call");
 	updateMemory(world.slot, "wA", Date.now(), (m) => void addText(m, Date.now(), "gui", "standing", "Never deploy on Fridays"));

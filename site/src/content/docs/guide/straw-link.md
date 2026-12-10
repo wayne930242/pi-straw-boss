@@ -88,7 +88,7 @@ See [Setting up an unattended device](/pi-straw-boss/docs/guide/unattended-devic
 
 Replies to this computer's asks still get through at either limit. Up to three open notes on each wait it raised get through too, but only while that wait is open. On later local turns, the session that asked can reread the teammate's verified reply in full. Unsolicited messages stay hidden.
 
-Use `board_read {device: "box"}` for that peer's board and waits in either direction, without the local tab and tower list. If `call_tower linkWait` says your answer or note was queued, don't resend it: the server retries when the workspace tower can send again. If delivery fails permanently or seven days pass, the server tells you or your successor which wait and peer were affected. If it can't reach either of you, it puts the failure on the boss's list. A closing report goes to the raiser or its live successor; if neither can take it, a standing main or the boss gets it.
+Use `board_read {device: "box"}` for that peer's board summary; add `only:"waits"` to read waits in either direction. If `call_tower linkWait` says your answer or note was queued, don't resend it: the server retries when the workspace tower can send again. If delivery fails permanently or seven days pass, the server tells you or your successor which wait and peer were affected. If it can't reach either of you, it puts the failure on the boss's list. A closing report goes to the raiser or its live successor; if neither can take it, a standing main or the boss gets it.
 
 To withdraw only L1384, use `call_tower` with `why: milestone` and `waitsOn: {device: "box", cancel: true, wait: "L1384"}`. Without `wait`, you withdraw **all** your open waits to that device.
 

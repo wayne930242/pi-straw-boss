@@ -111,7 +111,7 @@ test("a main is reminded at its next turn, once per turn, sees it on the board, 
 	assert.deepEqual(await turn(a), [], "the turn the ask started has no reminder");
 	const file = join(owedDir(world.stateDir), "main-1.json");
 	assert.ok(existsSync(file), "the board's file is written at the turn's end");
-	const board = (await a.tool("board_read", { scope: "local" })).details as { local: { main: string; owed?: { from: string; text: string }[] }[] };
+	const board = (await a.tool("board_read", { level: "detail", name: "sb main" })).details as { local: { main: string; owed?: { from: string; text: string }[] }[] };
 	assert.deepEqual(board.local.find((r) => r.main === "sb main")?.owed?.map((o) => [o.from, o.text]), [["integ v3", "is MP-5730 ready for ws01?"]]);
 	a.transcript.push(assistant() as never);
 	const [first, ...more] = await turn(a);

@@ -1,0 +1,72 @@
+import type { BoardItem, Count } from "./board.ts";
+import { safeSession } from "./board.ts";
+import { NOTE, readBoard, type BoardReadInput } from "./boardread.ts";
+import { capDir } from "./capacity.ts";
+import type { AllyBoard } from "./link/holdertypes.ts";
+import { ownTickets } from "./ticketindex.ts";
+
+/** Rows reach this projection after the project, team and sharing gates. Only a local reader gets a session or repo to match. */
+export interface BoardEntry extends Record<string, unknown> {
+	main: string; kind: string | null; role?: string; workspace: string; tab: string; state: string; now?: string; activity?: string; stale?: boolean;
+	session?: string; repo?: string; count?: Count; items: BoardItem[]; topic?: { name: string; scope: string; repos: string[] };
+}
+export interface BoardData extends Record<string, unknown> {
+	local?: BoardEntry[]; capacity?: Record<string, unknown>; remote?: Omit<AllyBoard, "teamId">[]; logbook?: { recent: string[]; elsewhere: string[] }; waits?: unknown[];
+}
+const sections = ["towers", "logbook", "threads", "capacity", "pool", "jobs", "held", "holds"];
+const json = (details: unknown) => ({ details, text: JSON.stringify(details, null, 2) });
+const folded = (s: string) => s.trim().toLowerCase();
+const term = (args: Record<string, unknown>, key: string) => typeof args[key] === "string" ? folded(args[key]) : "";
+const matchesId = (id: string | undefined, q: string, prefix: boolean) => !!id && (folded(id) === q || (prefix && q.length >= 8 && folded(id).startsWith(q)));
+
+export function summary({ main, session, workspace, tab, kind, role, state, now, activity, count, items, stale }: BoardEntry) {
+	return { main, ...(session && { session, ...(activity && { activity }) }), workspace, tab, kind, ...(role && { role }), state, ...(now && { now }), count: count ?? { done: items.filter(i => i.done).length, total: items.length }, ...(stale && { stale }) };
+}
+
+/** JSON with one physical line per listed entry, not one per field or checklist item. Tool details contain exactly what the text shows. */
+function compact(details: { note: string; local?: unknown[]; remote?: { entries: unknown[] }[]; counts?: unknown }) {
+	const lines = <T>(items: T[], show: (item: T) => string) => items.length ? `[\n${items.map(show).join(",\n")}\n]` : "[]";
+	const fields = [`"note":${JSON.stringify(details.note)}`];
+	if (details.local) fields.push(`"local":${lines(details.local, r => JSON.stringify(r))}`);
+	if (details.remote) fields.push(`"remote":${lines(details.remote, ({ entries, ...peer }) => `{${Object.entries(peer).map(([k,v]) => `${JSON.stringify(k)}:${JSON.stringify(v)}`).join(",")},"entries":${lines(entries, e => JSON.stringify(e))}}`)}`);
+	if (details.counts) fields.push(`"counts":${JSON.stringify(details.counts)}`);
+	return { details, text: `{\n${fields.join(",\n")}\n}` };
+}
+
+interface Extras { towers(): Promise<unknown>; threads?(): Promise<unknown[] | undefined> }
+export async function boardResult(input: BoardReadInput, args: Record<string, unknown>, extras: Extras) {
+	if (args.only === "waits" || typeof args.wait === "string") return json(await readBoard({ ...input, only: "waits", ...(typeof args.wait === "string" && { wait: args.wait }) }));
+	const only = args.only, peer = input.device !== undefined || input.scope === "remote", threads = () => !peer ? extras.threads?.() : undefined;
+	if (only !== undefined && (typeof only !== "string" || !sections.includes(only))) throw new Error(`only: waits or ${sections.join(", ")}`);
+	if (only === "towers") return json({ note: NOTE, ...(!peer && { towers: await extras.towers() }) });
+	if (only === "threads") { const rows = await threads(); return json({ note: NOTE, ...(rows && { threads: rows }) }); }
+	const level = args.level ?? "list", name = term(args, "name"), topic = term(args, "topic"), repo = term(args, "repo"), ticket = term(args, "ticket");
+	if (level !== "list" && level !== "query" && level !== "detail") throw new Error("level: list, query or detail");
+	if (!only && level === "detail" && !name) throw new Error("detail needs a main name, handle or session id; or use thread, wait or only");
+	if (!only && level === "list" && (name || topic || repo)) throw new Error("Use level query to filter mains, or detail with name for one main");
+	const board = await readBoard({ ...input, selectors: level === "query" && repo ? "repos" : "rows" });
+	if (typeof only === "string") {
+		const key = only === "held" ? "heldBy" : only;
+		const peers = (key === "capacity" || key === "holds" || key === "heldBy") && board.remote?.map(p => ({ device: p.device, ...(p[key] && { [key]: p[key] }) }));
+		return json({ note: NOTE, ...(Object.hasOwn(board, only) && { [only]: board[only] }), ...(peers && { remote: peers }) });
+	}
+	const exact = level === "detail" && (board.local?.some(r => folded(r.main) === name || folded(r.session ?? "") === name) || board.remote?.some(p => p.entries.some(e => folded(e.main) === name || folded(e.id) === name)));
+	const match = (r: Pick<BoardEntry, "main" | "items" | "topic" | "session" | "repo">, id = r.session) => {
+		if (level === "detail") return folded(r.main) === name || matchesId(id, name, !exact);
+		if (level === "list") return true;
+		if (name && !folded(r.main).includes(name)) return false;
+		if (topic && ![r.topic?.name, r.topic?.scope].some(t => t && folded(t).includes(topic))) return false;
+		if (repo && ![...(r.topic?.repos ?? []), r.repo].some(p => p && (folded(p) === repo || folded(p).startsWith(`${repo}/`)))) return false;
+		// Only the local, authorized row carries a session id. A peer's wire handle is never a file lookup key.
+		return !ticket || r.items.some(i => i.ticket && folded(i.ticket) === ticket) || !!(r.session && safeSession(r.session) && ownTickets(capDir(input.dir), r.session).some(t => folded(t.id) === ticket));
+	};
+	const local = board.local?.filter(r => match(r));
+	const remote = board.remote?.map(({ entries, origin, team, device, online, boardSecondsAgo }) => ({ origin, team, device, online, boardSecondsAgo, entries: entries.filter(e => match({ main: e.main, items: e.items }, e.id)) })).filter(p => level === "list" || p.entries.length);
+	if (level === "detail") {
+		const n = (local?.length ?? 0) + (remote?.reduce((sum, p) => sum + p.entries.length, 0) ?? 0);
+		if (n !== 1) throw new Error(n ? "Ambiguous main: query its name, then use its session id or device and handle" : "No matching main in scope");
+		return json({ note: NOTE, ...(local?.length && { local }), ...(remote?.length && { remote }) });
+	}
+	const counts = level === "list" && { waits: board.waits?.length ?? 0, logbook: (board.logbook?.recent.length ?? 0) + (board.logbook?.elsewhere.length ?? 0), threads: (await threads())?.length ?? 0 };
+	return compact({ note: NOTE, ...(local && { local: local.map(summary) }), ...(remote && { remote: remote.map(p => ({ ...p, entries: p.entries.map(({ items: _items, ...e }) => e) })) }), ...(counts && { counts }) });
+}

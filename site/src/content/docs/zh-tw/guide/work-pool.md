@@ -70,6 +70,6 @@ pool {"action": "post", "task": {"subject": "Port the parser", "anchor": "npm te
 ## 在頁面上
 
 總塔台頁面的工作看板有一個 **工作池** 摺疊區：每個項目的狀態、認領者、點數與到期時間，以及結束它的 **撤下** 按鈕。
-pi 裡的 `/boss pool` 和 `/boss board` 顯示一樣的內容，智慧體則從 `board_read` 的 `pool` 區段讀到這些項目。
+pi 裡的 `/boss pool` 和 `/boss board` 顯示一樣的內容，智慧體則用 `board_read {only:"pool"}` 讀取工作池項目。
 
 完整規則見[工作池](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#工作池)。
