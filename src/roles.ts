@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isMainKind, type MainKind } from "./duty.ts";
 import { TOWER_LABEL } from "./herdr.ts";
@@ -30,7 +31,7 @@ import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./t
 export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" }
 export interface RoleRecord { role: "tower" | "main" | "train"; pane: string; tab: string; workspace: string; terminal?: string; file?: string; openedBy?: string; /** A train's project and code (docs/specs/2026-11-07-train-workers.md §3.3). */ train?: TrainId; /** A main's kind, for a restore before its first message, when pi has written no entry yet (docs/specs/2026-11-09-agent-kinds.md §6). */ duty?: MainKind; at: number; ended?: Ended; /** A main that opened its successor with boss_handover, once that successor took the handoff (RVR-F004): never raised as dead or revived, however it ends. */ handedOver?: HandedOver; /** When the main sent its wrap milestone (wrapup.ts): its workspace's tower, or the device's standing main, may close it whoever opened it (closemain.ts). */ wrapped?: number }
 /** The successor a main handed its work to: when, its session id, and the tab and pane it was opened in (the tower's refusal names the tab). */
-export interface HandedOver { at: number; to: string; tab?: string; pane?: string; /** A rotation in the same pane (boss_rotate, rotate.ts): a wait card's notice follows it (rotationmarks.ts). */ rotated?: true }
+export interface HandedOver { at: number; to: string; tab?: string; pane?: string; /** A rotation in the same pane (boss_rotate, rotate.ts): a wait card's notice follows it (rotationmarks.ts). */ rotated?: true; closed?: true }
 /** Where a session runs now: the pane, tab, and workspace of the record must all be these. `tabLabel` is the label Herdr lists for the tab now, the proof of a tower's or a train's tab; left out, neither role is given back. */
 export interface Here { paneId?: string; tabId?: string; workspaceId?: string; terminalId?: string; tabLabel?: string }
 
@@ -96,15 +97,22 @@ export function readRecords(stateDir: string): { path: string; record: RoleRecor
 	});
 }
 
+/** The same session-file bindings, without blocking the server's notice loop. */
+export async function roleFiles(state: string): Promise<ReturnType<typeof readRecords>> {
+	const dir = rolesDir(state), names = (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter(e => e.isFile() && /^[a-f0-9]{32}\.json$/.test(e.name));
+	return (await Promise.all(names.map(async e => { const path = join(dir, e.name), r = parseRecord(await readFile(path, "utf8").catch(() => "")); return r?.file && path === recordPath(state, r.file) ? [{ path, record: { ...r, file: r.file } }] : []; }))).flat();
+}
+
 /** The role records of the sessions on this machine, in `roles/` of the state directory. */
 export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 	const dir = rolesDir(guiDir);
 	const path = (file: string) => recordPath(guiDir, file);
 	const load = (record: string, quiet = false): RoleRecord | undefined => loadRecord(record, quiet ? undefined : (why) => tell(`Straw Boss: could not read this session's role record: ${why}`, "warning"));
 	// A record marked rotated (boss_rotate) is lineage only, for its wait cards (rotationmarks.ts): its session gave the pane to the one it rotated to, so it holds, claims, and restores nothing (rotate review F004).
+	const lineageOnly = (r: RoleRecord) => r.handedOver?.rotated || r.handedOver?.closed;
 	const within = (here: Here): RoleRecord | undefined => {
 		const record = s.file ? load(path(s.file)) : undefined;
-		return record && record.handedOver?.rotated !== true && here.paneId === record.pane && here.tabId === record.tab && here.workspaceId === record.workspace ? record : undefined;
+		return record && !lineageOnly(record) && here.paneId === record.pane && here.tabId === record.tab && here.workspaceId === record.workspace ? record : undefined;
 	};
 	/** The newest main record of a tab. A tab has one, but a demoted main's record from before the one-record rule may be left beside it. */
 	const mainOf = (tab: string, workspace: string): RoleRecord | undefined => {
@@ -112,11 +120,14 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 		try {
 			names = readdirSync(dir).filter((name) => name.endsWith(".json"));
 		} catch { /* no records */ }
-		const mains = names.flatMap((name) => load(join(dir, name), true) ?? []).filter((r) => r.role === "main" && r.tab === tab && r.workspace === workspace && r.handedOver?.rotated !== true);
+		const mains = names.flatMap((name) => load(join(dir, name), true) ?? []).filter((r) => r.role === "main" && r.tab === tab && r.workspace === workspace && !lineageOnly(r));
 		return mains.sort((a, b) => b.at - a.at)[0];
 	};
-	const forget = () => {
-		if (s.file) rmSync(path(s.file), { force: true });
+	const forget = (handed = false) => {
+		if (!s.file) return;
+		const h = handed && load(path(s.file), true)?.handedOver;
+		if (h) patchRecord(guiDir, s.file, { handedOver: { ...h, closed: true } }); // keep the lineage, not the pane claim
+		else rmSync(path(s.file), { force: true });
 	};
 	return {
 		/**
@@ -186,7 +197,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 					const other = join(dir, name), record = load(other, true);
 					// A tab has one main: the others' records, a demoted main's among them, would race this one at a restore. A main that rotated into this pane stays (boss_rotate): no restore takes a handed-over
 					// record back, it is older than this one, and its mark is what sends its wait cards on (rotationmarks.ts).
-					const rival = role === "main" && record?.role === "main" && record.tab === s.at.tabId && record.workspace === s.at.workspaceId && record.handedOver?.rotated !== true;
+					const rival = role === "main" && record?.role === "main" && record.tab === s.at.tabId && record.workspace === s.at.workspaceId && !lineageOnly(record);
 					if (rival) rmSync(other, { force: true });
 				} catch { /* gone already, or unreadable: left for the next write */ }
 			}

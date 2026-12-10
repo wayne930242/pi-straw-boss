@@ -9,7 +9,7 @@ import { OWED_MS, owedDir } from "./owed.ts";
 import { type Hit, type Live, type OwnerAnswer, ownersOf, type Relation, sameTicket, tokenIn } from "./owner.ts";
 import { lineageOf } from "./pool/lineage.ts";
 import { poolsDir } from "./pool/store.ts";
-import { parseRecord, recordPath, rolesDir, type RoleRecord } from "./roles.ts";
+import { roleFiles } from "./roles.ts";
 import { readTickets } from "./ticketindex.ts";
 import { trainboardDir } from "./train/board.ts";
 import { compareCodes, isCode } from "./train/spec.ts";
@@ -123,8 +123,7 @@ type Memo = NonNullable<Parameters<typeof lineageOf>[2]>;
 const KEYED = (n: string) => /^[0-9a-f]{32}\.json$/.test(n);
 /** The role records, close-outs and heir marks the lineage follows (pool/lineage.ts), read once per request with fs/promises and checked as their sync readers check them (review R-F003, RR-F001). */
 async function lineageFiles(s: string): Promise<Required<Memo>> {
-	const [roles, outs] = [rolesDir(s), closeoutsDir(s)], text = (file: string) => readFile(file, "utf8").catch(() => "");
-	const records = (await Promise.all((await list(roles, KEYED)).map(async (n) => ((path, r) => (r?.file && path === recordPath(s, r.file) ? [{ path, record: r as RoleRecord & { file: string } }] : []))(join(roles, n), parseRecord(await text(join(roles, n))))))).flat();
+	const outs = closeoutsDir(s), records = await roleFiles(s);
 	const closeouts = (await Promise.all((await list(outs, KEYED)).map(async (n) => ((path, r) => (r?.v === 1 && typeof r.at === "number" && typeof r.main?.session === "string" && typeof r.main.file === "string" && Array.isArray(r.runs) && path === closeoutPath(s, r.main.file) ? [{ path, record: r }] : []))(join(outs, n), (await json(join(outs, n))) as CloseoutRecord | undefined)))).flat();
 	const heirs = new Map((await Promise.all((await list(heirsDir(s))).map(async (n) => ((from, to) => (from && typeof to === "string" ? [[from, to] as const] : []))((() => { try { return decodeURIComponent(n.slice(0, -5)); } catch { return ""; } })(), (await json(join(heirsDir(s), n)))?.to)))).flat());
 	return { records, closeouts, heirs };

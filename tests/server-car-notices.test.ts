@@ -79,6 +79,14 @@ for (const state of ["returned", "dropped", "landed"] as const) test(`after wrap
 	assert.deepEqual(noticeSatisfied(w.book.read("acme"), ["T-15"], state), [], "the train's notice gate passes");
 });
 
+test("a wrapped successor sends a predecessor's return straight to the tower", async () => {
+	const { w, ic, sender } = await setup({ wrapped: async id => id === SUCC, successor: id => id === COORD ? SUCC : id });
+	await sender.tick(); ic.sessions = []; ic.sent = [];
+	await w.train.set({ car: { head: SHA_A }, state: "returned", fields: { reason: "rework" } });
+	await sender.tick();
+	assert.deepEqual(ic.sent.map(s => [s.to, fieldsOf(s.text)?.why]), [["sb-tower-wa", "blocked"]]);
+});
+
 test("one message per (car, state), to the coordinator's session id, under a car_notice header that names the session that set the state; the broker's socket_delivered is recorded as delivered", async () => {
 	const { w, ic, sender, status } = await setup();
 	await sender.tick();

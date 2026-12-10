@@ -10,6 +10,7 @@ import { fakeClock } from "./fake-clock.ts";
 import { pruneState } from "../src/server/stateprune.ts";
 import { fileOf } from "../src/server/record.ts";
 import { ledgerPath } from "../src/revive.ts";
+import { setWrapEnd, wrapPath } from "../src/wraprecord.ts";
 import { writeBoard } from "../src/train/board.ts";
 
 const DAY = 86_400_000, NOW = new Date(2026, 10, 23, 12).getTime();
@@ -111,6 +112,20 @@ test("an old revive ledger without a role or lock goes, but a retained role, loc
 
 const HOUR = 3_600_000;
 const scanRoles = (w: TowerWorld, now: number, recovering = false) => pruneState({ slot: w.slot, env: w.env, now: () => now, recovering: () => recovering, panes: async () => [], workspaces: async () => [], sessions: async () => [] });
+
+test("expired wrap records go only after the last held or unconfirmed car of the lineage", async () => {
+	const w = new TowerWorld();
+	try {
+		const next = role(w, 1), old = role(w, 2, { handedOver: { at: NOW - 20 * DAY, to: next.id } });
+		const ids = [next.id, old.id, "expired", "recent"], paths = ids.map(id => wrapPath(w.stateDir, id));
+		for (const [i, id] of ids.entries()) { await setWrapEnd(w.stateDir, id, true); const sec = (NOW - (i === 3 ? 2 : 4) * DAY) / 1000; utimesSync(paths[i]!, sec, sec); }
+		const holders = [old.id], deps = { slot: w.slot, env: w.env, now: () => NOW, panes: async () => [], workspaces: async () => [], sessions: async () => [], carHolders: () => holders };
+		assert.equal((await pruneState(deps, true)).roles.remove, 1); assert.ok(paths.every(existsSync));
+		await pruneState(deps); assert.deepEqual(paths.map(existsSync), [true, true, false, true]);
+		holders[0] = next.id; await pruneState(deps); assert.deepEqual(paths.map(existsSync), [true, true, false, true]);
+		holders.length = 0; await pruneState(deps); assert.deepEqual(paths.map(existsSync), [false, false, false, true]);
+	} finally { await w.close(); }
+});
 
 test("a role whose pane is absent during the restore window is kept and gets no sighting", async () => {
 	const w = new TowerWorld();

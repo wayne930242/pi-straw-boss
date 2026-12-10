@@ -23,7 +23,7 @@ export interface RehydrateDeps {
 	/** The session ids the broker lists now; undefined when it cannot be asked (not connected yet), and nothing is decided. */
 	sessions(): Promise<readonly string[] | undefined>;
 	/** The session a coordinator's work went on to (peertargets.ts `successorOf`); the coordinator itself when none. */
-	successor(id: string): string;
+	successor(id: string): string | Promise<string>;
 	wrapped?(id: string): Promise<boolean>;
 	/** The checkout of the workspace a live session runs in, where its project's apps.json is; undefined when the session is not found. */
 	checkout(session: string): Promise<string | undefined>;
@@ -41,8 +41,8 @@ function riding(u: Unconfirmed) {
 
 /** Why a held car is not taken back (`missing` when a session was not found, which a first look does not decide), or undefined when it may be. */
 async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<string>): Promise<{ why: string; missing?: true } | undefined> {
-	const coordinator = u.file.coordinator, next = d.successor(coordinator), integrator = u.file.states[0]!.by.session, moved = next !== coordinator;
-	if (!live.has(coordinator) && !(moved && live.has(next)) && !await d.wrapped?.(coordinator)) return { why: `its coordinator ${coordinator}${moved ? ` and the session its work went on to (${next}) are` : " is"} not live`, missing: true };
+	const coordinator = u.file.coordinator, next = await d.successor(coordinator), integrator = u.file.states[0]!.by.session, moved = next !== coordinator;
+	if (!live.has(coordinator) && !(moved && live.has(next)) && !await d.wrapped?.(coordinator) && !(moved && await d.wrapped?.(next))) return { why: `its coordinator ${coordinator}${moved ? ` and the session its work went on to (${next}) are` : " is"} not live`, missing: true };
 	const facts = u.slip ? slipFacts(u.slip) : undefined;
 	if (!u.slip || !facts) return { why: "its saved slip cannot be parsed" };
 	if (facts.app !== u.file.app || facts.head !== u.file.car.head || facts.branch !== u.file.car.branch || facts.tickets.join(" ") !== u.file.car.tickets.join(" ")) return { why: "its saved slip names another car" };

@@ -12,6 +12,10 @@ import { line } from "../safetext.ts";
 import type { Slot } from "./record.ts";
 import { towersDir, writeDurable } from "./towerstore.ts";
 import { type SweepDeps, sweepTrainboards } from "./trainsweep.ts";
+import { ENDED_KEEP_MS } from "./carkeep.ts";
+import { carLineages, savedHolders } from "./wrapprune.ts";
+import { wrapPath } from "../wraprecord.ts";
+import { fileId } from "../peertargets.ts";
 import { writerAlive } from "./traingate.ts";
 
 // Retention table: roles need 14d of inactivity, no holder, and no live/revivable successor; towers need 14d since a successful missing look;
@@ -30,6 +34,7 @@ export interface PruneDeps {
 	panes(): Promise<Pane[]>;
 	workspaces(): Promise<Workspace[]>;
 	sessions(): Promise<Session[]>;
+	carHolders?(): Iterable<string>;
 	alive?: NonNullable<SweepDeps["alive"]>;
 	/** Rechecked after asynchronous reads: a server that lost the slot can't remove anything. */
 	skip?(): boolean;
@@ -135,15 +140,22 @@ export async function pruneState(d: PruneDeps, dryRun = false): Promise<PruneRep
 
 	attempt("roles", () => {
 		const folder = rolesDir(root);
-		const names = new Set(entries(folder).filter((e) => e.isFile() && /^[a-f0-9]{32}\.json$/.test(e.name)).map((e) => join(folder, e.name)));
+		const listing = entries(folder), names = new Set(listing.filter((e) => e.isFile() && /^[a-f0-9]{32}\.json$/.test(e.name)).map((e) => join(folder, e.name)));
 		out.roles.scanned = names.size;
 		// Role records predate slots and have no slot field. The primary cannot prove absence in a secondary Herdr, even after its server stops.
 		if (entries(join(root, "servers")).some((e) => /^[a-f0-9]{16}$/.test(e.name))) { out.skipped.roles = "role records are shared with a secondary Herdr"; return; }
 		const records = readRecords(root).filter((r) => names.has(r.path));
+		const handed = new Map(records.flatMap(({ record }) => record.role === "main" && record.handedOver ? [[fileId(record.file), record.handedOver.to] as const] : []));
+		const protectedIds = carLineages(d.carHolders?.() ?? savedHolders(slot.dir, now), handed), wraps = new Set([...protectedIds].map(id => wrapPath(root, id)));
+		for (const entry of listing) if (entry.isFile() && /^[a-f0-9]{64}\.wrap$/.test(entry.name)) {
+			out.roles.scanned++;
+			const path = join(folder, entry.name), st = stat(path);
+			if (st?.isFile() && st.size === 0 && now - st.mtimeMs >= ENDED_KEEP_MS && !wraps.has(path)) { remove(path); out.roles.remove++; }
+		}
 		const recent = records.map(({ path, record }) => {
 			const file = stat(record.file), stored = stat(path), id = idOfName(record.file) ?? sessionHeader(record.file)?.id;
 			const kept = !stored?.isFile() || !Number.isFinite(record.at) || now - Math.max(record.at, stored.mtimeMs, record.ended?.at ?? 0, record.handedOver?.at ?? 0) <= ROLE_AGE ||
-				paneIds.has(record.pane) || paneFiles.has(record.file) || (id !== undefined && active.has(id)) ||
+				paneIds.has(record.pane) || paneFiles.has(record.file) || (id !== undefined && active.has(id)) || protectedIds.has(fileId(record.file)) ||
 				(file !== undefined && now - file.mtimeMs <= STALE_MS) ||
 				(record.train !== undefined && record.role === "train" && trainRestoreNeeded(root, record.train, now));
 			return { path, record, id, kept, stored };

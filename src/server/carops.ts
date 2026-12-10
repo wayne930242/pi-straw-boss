@@ -9,6 +9,7 @@ import { trainFromToken } from "../trainrole.ts";
 import { receiptAcceptance } from "../train/acceptfile.ts";
 import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
 import { CarNotices, TICK_MS } from "./carnotices.ts";
+import { roleFiles } from "../roles.ts";
 import { endedByWrap } from "../wraprecord.ts";
 import { rehydrator } from "./carrehydrate.ts";
 import { carStore } from "./carstore.ts";
@@ -137,12 +138,12 @@ export function startCars(o: StartCars): Cars {
 	});
 	o.stops.push(() => book.flush());
 	// A coordinator that cannot be told, whose work a live session took over (a rotation or a handover), has the notice sent there by code (docs/specs/2026-12-02-tower-direct.md §3).
-	const wrapped = (id: string) => endedByWrap(o.slot.stateDir, id);
-	notices = new CarNotices({ book, wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor: (id) => successorOf(id, handovers(o.slot.stateDir), ""), direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
+	const wrapped = (id: string) => endedByWrap(o.slot.stateDir, id), successor = async (id: string) => successorOf(id, handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), "");
+	notices = new CarNotices({ book, wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
 	notices.start();
 	o.stops.push(() => notices?.stop());
 	// The received cars the saved copy brought back are taken back, or returned, once the broker can say who is live (todo #256); the look stops when none is left.
-	const successor = (id: string) => successorOf(id, handovers(o.slot.stateDir), ""), back = rehydrator({ book, wrapped, now: o.now, log: o.log, successor, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
+	const back = rehydrator({ book, wrapped, now: o.now, log: o.log, successor, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
 	const timer = setInterval(() => void back.tick().then((done) => done && clearInterval(timer), (e: Error) => o.log("cars-rehydrate", { error: e.message.slice(0, 200) })), TICK_MS);
 	timer.unref?.();
 	o.stops.push(() => clearInterval(timer));

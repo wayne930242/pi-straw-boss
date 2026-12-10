@@ -86,7 +86,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		return reply(`Wrapped up: the tower has your summary${opener ? (told ? ", and so does the session that asked for this main" : `; the session that asked for this main (${opener}) did not take it`) : ""}: your board line goes with this session, which quits when this turn ends and its pane closes: end your turn now.`, { wrapped: true, ...(auto && { auto }) });
 	};
 
-	let closer = false;
+	let closer = false, askingPool: Promise<void> | undefined;
 	// RV-F001: a turn after the wrap's is new work: the main is no longer done, and the mark goes.
 	pi.on("agent_start", () => dropWrapped({ pi, s, guiDir }));
 	// boss_close_wrapped is registered with the net tools and active only for a standing main (as sb_ward follows its role, wardtool.ts).
@@ -117,8 +117,9 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 					if (!pool && d.attended?.() === false) return finish(text, true, true);
 					if (!c.hasUI) {
 						if (!pool) throw new Error("This session has no terminal to ask the boss in");
-						await d.reach.callTower(`For the boss: ${title}\n${question}`, undefined, true, "blocked");
-						return reply("No terminal here: the wrap question went to the boss through the tower. Nothing closed.", { wrapped: false });
+						nudge.clock.hold();
+						if (s.saved.poolWrapAsked !== me()) await (askingPool ??= d.reach.callTower(`For the boss: ${title}\n${question}`, undefined, true, "blocked").then(() => { pi.appendEntry(ENTRY, { poolWrapAsked: (s.saved.poolWrapAsked = me()) }); }).finally(() => { askingPool = undefined; }));
+						return reply("The tower has your wrap question. The boss's answer arrives as a message. Claim, drop or reassign the posts as directed, then call boss_wrap again. Nothing closed.", { wrapped: false });
 					}
 					const yes = pool ? await asBoss(() => c.ui.confirm(title, question)) : await c.ui.confirm(title, text), auto = !pool && s.autoOn();
 					if (!yes && !auto) return (nudge.clock.hold(), reply("The boss said not now: nothing closed. Keep this session open and do nothing more about wrapping up; sb does not ask again until you have worked again.", { wrapped: false }));

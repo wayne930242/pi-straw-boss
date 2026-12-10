@@ -126,14 +126,14 @@ const directed = (it: Item, now: number) => Boolean(it.for && now < it.for.until
  * topic covers the item's own targets (`offers`), so an item with no target is offered to nobody. Each main is offered an item once per round: an item waits 30 minutes for the main offered it, then goes to the next,
  * and a decline moves it on at once. One offer per main per look. `red`: an attended device at full load is offered only an `urgentProven` item.
  */
-export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], now: number, sent: Readonly<Record<string, number>>, pool: readonly Item[] = items, red = false): { item: Item; main: PoolMain }[] {
+export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], now: number, sent: Readonly<Record<string, number>>, pool: readonly Item[] = items, red = false, posters?: ReadonlyMap<string, readonly string[]>): { item: Item; main: PoolMain }[] {
 	const out: { item: Item; main: PoolMain }[] = [], taken = new Set<string>();
 	const idle = mains.filter(idleFor).sort((a, b) => (a.idleSince ?? now) - (b.idleSince ?? now));
 	const order = items.filter((it) => !red || urgentProven(it)).sort((a, b) => Number(directed(b, now)) - Number(directed(a, now)) || a.posted.at - b.posted.at);
 	for (const it of order) {
 		if (pending(it, sent, now)) continue;
 		const asked = new Set(offeredTo(it, sent).map((o) => o.session)), no = declinedBy(it);
-		const m = idle.find((x) => it.posted.by !== `session:${x.session}` && !taken.has(x.session) && !asked.has(x.session) && !no.has(x.session) && claimable(it, pool, now, x.session) && !mayClaim(x, it) && (directed(it, now) || x.offers?.(it) === true));
+		const m = idle.find((x) => it.posted.by !== `session:${x.session}` && !posters?.get(it.posted.by)?.includes(x.session) && !taken.has(x.session) && !asked.has(x.session) && !no.has(x.session) && claimable(it, pool, now, x.session) && !mayClaim(x, it) && (directed(it, now) || x.offers?.(it) === true));
 		if (m) (taken.add(m.session), out.push({ item: it, main: m }));
 	}
 	return out;

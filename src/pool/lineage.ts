@@ -23,6 +23,12 @@ export function lineageOf(stateDir: string, session: string, memo: { records?: R
 	}
 	return chain;
 }
+/** The posting sessions and their successors, computed once per distinct poster in a pool look. */
+export function posterLineages(state: string, items: readonly { posted: { by: string } }[]): Map<string, string[]> {
+	const memo = {}, result = new Map<string, string[]>();
+	for (const { posted: { by } } of items) if (by.startsWith("session:") && !result.has(by)) result.set(by, lineageOf(state, by.slice(8), memo));
+	return result;
+}
 /** Whether `session` holds what `holder` claimed: it is the head of the holder's lineage (the holder itself when it never handed over). */
 export const holdsFor = (stateDir: string, holder: string, session: string) => lineageHead(stateDir, holder) === session; // only the head: a holder that handed over holds nothing (review F004)
 /** A main that handed over and now closes on purpose (its role record, and with it `handedOver.to`, goes): its claims move to its successor's lineage head under each item's lock, so the successor keeps them (review F001). */

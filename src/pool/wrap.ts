@@ -2,11 +2,13 @@ import { readdirSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { ledgerList } from "../forkimport.ts";
 import { artifacts, readJson } from "../netdata.ts";
+import { posterLineages } from "./lineage.ts";
 import { readItems, readPools } from "./store.ts";
 
 /** Only a wrap reads these records. The boss sees paths, never worktree or session contents. */
 export function poolAtWrap(state: string, session: string, file: string | undefined, branch: readonly unknown[]): string {
-	const items = readPools(state).flatMap(p => readItems(state, p.key)).filter(it => it.state === "open" && it.posted.by === `session:${session}`);
+	const open = readPools(state).flatMap(p => readItems(state, p.key)).filter(it => it.state === "open"), posters = posterLineages(state, open);
+	const items = open.filter(it => posters.get(it.posted.by)?.includes(session));
 	if (!items.length) return "";
 	const paths = new Set<string>();
 	const add = (path: unknown) => { if (typeof path === "string" && isAbsolute(path) && statSync(path, { throwIfNoEntry: false })?.isDirectory()) paths.add(path); };

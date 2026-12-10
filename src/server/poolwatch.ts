@@ -3,7 +3,7 @@ import { isAbsolute, join } from "node:path";
 import type { DeviceCap, MainCap, MainFacts } from "../capacity.ts";
 import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
-import { lineageHead } from "../pool/lineage.ts";
+import { lineageHead, posterLineages } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
 import { claimable, droppedText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
@@ -144,7 +144,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				const items = readItems(d.stateDir, key), open = items.filter((it) => claimable(it, items, now, it.for?.session) && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts)
 				for (const it of items) if (it.state === "open") rounds.add(`${it.id}#${offerRound(it)}:`);
 				const offeredNow = new Set<string>();
-				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, items, red)) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item, main.session)] = now, offered.add(main.session), offeredNow.add(item.id)); // one offer per main per look, over every pool; at an attended device's red only urgent items (docs/specs/2026-12-05-load-gate.md §2.1)
+				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, items, red, posterLineages(d.stateDir, open))) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item, main.session)] = now, offered.add(main.session), offeredNow.add(item.id)); // one offer per main per look, over every pool; at an attended device's red only urgent items (docs/specs/2026-12-05-load-gate.md §2.1)
 				// No target, or no covering main took it: one notice to the project's tower, once per 2 hours. An item held back for an attended device's red is neither (review RV-F002).
 				for (const it of open) {
 					if (red && !urgentProven(it)) continue;

@@ -148,6 +148,12 @@ test("a wrapped coordinator's passing slip survives; an unmarked disappearance s
 	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received,returned"]);
 });
 
+test("a successor's wrap retains its predecessor's car on restart", async () => {
+	const { w, book } = await restarted();
+	assert.equal(await back(w, book, [COORD, INTEG], async id => id === "sess-coord-2b").tick(), true);
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received"]);
+});
+
 test("wrap never excuses a slip that no longer passes", async () => {
 	const { w, book } = await restarted();
 	apps(w, { budget: 8 });

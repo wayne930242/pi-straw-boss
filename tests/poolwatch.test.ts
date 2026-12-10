@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { repos } from "./topic-fixture.ts";
 import type { MainCap, MainFacts } from "../src/capacity.ts";
+import { writeHeir } from "../src/carry.ts";
 import { closeoutPath } from "../src/closeout.ts";
 import { recordPath } from "../src/roles.ts";
 import { claimItem, finishItem, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
@@ -42,6 +43,14 @@ function journal(w: ReturnType<typeof world>, session: string, task: Record<stri
 	writeFileSync(recordPath(w.dir, file), JSON.stringify({ role: "main", pane: "w1:p9", tab: "w1:t9", workspace: "w1", file, at: 1 }));
 	return file;
 }
+
+test("the pool skips the poster's successor and offers its item to another main", async () => {
+	const w = world(); w.main("successor"); w.main("other");
+	writeHeir(w.dir, "old", "middle", w.now()); writeHeir(w.dir, "middle", "successor", w.now());
+	postItem(w.dir, { project: w.r.sb, task: w.at("Review"), by: "session:old", now: w.now() });
+	await createPoolWatch(w.deps).tick(w.facts, w.caps);
+	assert.deepEqual(w.told.map(t => t.to), ["other"]);
+});
 
 test("one offer to one idle main, never again to it; none to a working pane", async () => {
 	const w = world(), watch = createPoolWatch(w.deps);

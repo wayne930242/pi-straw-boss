@@ -13,7 +13,7 @@ import { iso } from "./phrase.ts";
 //     coordinator, which for a slip is the forward's sender (the stamp's fwd-from), never the slip's own field, and the integrator. The coordinator's resend and the tower's forward set everything again.
 //   - Train opens are not kept here: a train is the book's again only when the tower opens it again (a repeated open, or the opener's take-back of the live train on the same manifest). `landed` is checked only against a remote read before the train existed (F006):
 //     the one an open in this server's life read, or, for a train `train end` ended, the one its open's row in the tower's opener ledger keeps (trainrestart-F002), never what the checkout names after the open.
-// Only live records are saved: a forward for the 24 hours it counts, a received car with its slip until it ends, ended cars for three days and other history for a week at most. The newest that fit under the byte cap of the copy are kept (F005).
+// Only live records are saved: a forward for the 24 hours it counts, a received car until it ends, ended cars for three days and other history for a week at most. The newest that fit under the byte cap of the copy are kept (F005).
 
 /** How long a forward counts (carbook.ts), and how many are kept. */
 export const FORWARD_KEEP_MS = 24 * 3600_000, MAX_FORWARDS = 512;
@@ -45,10 +45,10 @@ export interface Dropped { what: string; why: string }
 export interface Restored { lives: Unconfirmed[]; held: SavedForward[]; omitted: number; dropped: Dropped[] }
 
 const ageOf = (at: string | number, now: number) => now - (typeof at === "number" ? at : Date.parse(at));
-/** A received car with its slip stays actionable while queued. History keeps its age limits. */
-export function liveLife({ file, slip, endedAt }: { file: CarFile; slip?: string; endedAt?: string }, now: number): boolean {
+/** An unended receipt stays in the live book even if its slip was too long to save. Restart eligibility is checked separately. */
+export function liveLife({ file, endedAt }: { file: CarFile; slip?: string; endedAt?: string }, now: number): boolean {
 	const ended = endedAt ?? endOf(file)?.at, last = file.states.at(-1)?.at;
-	if (!ended && slip && file.states[0]?.state === "received") return true;
+	if (!ended && file.states[0]?.state === "received") return true;
 	if (ended && ageOf(ended, now) >= ENDED_KEEP_MS) return false;
 	return last !== undefined && ageOf(last, now) < LIVE_KEEP_MS;
 }

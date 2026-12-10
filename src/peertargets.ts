@@ -22,8 +22,8 @@ export function lastWriter(entries: readonly unknown[], me: string): { id: strin
 export const fileId = (file: string) => basename(file, ".jsonl").split("_").pop()!;
 
 /** Each main that handed over (roles.ts `handedOver`, written once its successor took the handoff), by session id: the successor's id. */
-export function handovers(stateDir: string): Map<string, string> {
-	return new Map(readRecords(stateDir).flatMap(({ record }) => (record.role === "main" && record.handedOver ? [[fileId(record.file), record.handedOver.to] as const] : [])));
+export function handovers(stateDir: string, records = readRecords(stateDir)): Map<string, string> {
+	return new Map(records.flatMap(({ record }) => (record.role === "main" && record.handedOver ? [[fileId(record.file), record.handedOver.to] as const] : [])));
 }
 /** `id`, or the main its work went to by one handover after another; never `me` (a successor asking after the main it took over from gets that main). */
 export function successorOf(id: string, handed: ReadonlyMap<string, string>, me: string): string {

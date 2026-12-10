@@ -13,7 +13,7 @@ import { cleanup, forwardEntry, handoffOf, MANIFEST_HEADER, rig, type Rig, slipB
 // ticket on two cars is told apart by app and head.
 
 const worlds: CarWorld[] = [];
-const world = () => (worlds.push(carWorld()), worlds.at(-1)!);
+const world = (store = false) => (worlds.push(carWorld({ store })), worlds.at(-1)!);
 afterEach(() => (worlds.splice(0).forEach((w) => w.done()), cleanup()));
 
 const refused = (promise: Promise<unknown>, pattern: RegExp | string) => assert.rejects(promise, typeof pattern === "string" ? (e: Error) => (assert.ok(e.message.includes(pattern), `${e.message}\n(wanted ${pattern})`), true) : pattern);
@@ -161,6 +161,15 @@ for (const state of ["received", "returned", "dropped"] as const) test(`the rece
 	assert.equal(view!.file.states.at(-1)!.state, state);
 	if (state === "received") assert.deepEqual(view!.file.states.map(s => s.train), [next], "one car and one receipt, now on the new train");
 	else await refused(trainCar(deps, { ...received, train: next }, ctx), "no forward by a tower");
+});
+
+test("an oversized slip still leaves its integrator a live receipt after eight days", async () => {
+	const w = world(true), text = slipBlock({ review: `P0=0 P1=0 ${"r".repeat(8192)}` }), ctx = integratorCtx(forwardEntry(COORD, text));
+	w.book.noteForward({ from: COORD, to: [INTEG], fwd: "a".repeat(16), text });
+	await trainCar(integratorDeps(w), received, ctx);
+	w.tick(8 * 86_400_000); w.forwarded(COORD, SHA_B); w.book.flush();
+	await trainCar(integratorDeps(w), { car: "T-15", state: "returned", reason: "rework", project: "acme" }, ctx);
+	assert.equal(w.book.read("acme")[0]?.file.states.at(-1)?.state, "returned");
 });
 
 test("a received car cannot be rebooked away from a live train awaiting take-back", async () => {

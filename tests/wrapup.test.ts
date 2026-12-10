@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
+import { recordPath } from "../src/roles.ts";
 import { artifacts } from "../src/netdata.ts";
 import { postItem, claimItem, poolKey } from "../src/pool/store.ts";
 import { ledgerFile } from "../src/server/ledger.ts";
@@ -413,6 +414,16 @@ test("own unclaimed posts and same-turn moves need the boss even under auto; onl
 	await until(() => world.gone.has(a.id), "wrap shutdown finished");
 });
 
+test("after rotation the successor needs the boss for its predecessor's unclaimed post", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start(); const { a } = await mainRig();
+	const file = join(world.stateDir, "date_old.jsonl"); mkdirSync(join(world.stateDir, "roles"), { recursive: true });
+	writeFileSync(recordPath(world.stateDir, file), JSON.stringify({ file, role: "main", pane: "old:p", workspace: "wA", tab: "old:t", at: 1, handedOver: { to: a.id, rotated: true, at: 2 } }));
+	const it = postItem(world.stateDir, { by: "session:old", now: Date.now(), project: world.stateDir, task: { subject: "ws02" } });
+	auto(true, 1); const done = a.tool("boss_wrap", { summary: "Done." });
+	await until(() => a.dialogs.length || a.stopped, "asked or auto-approved"); assert.ok(a.dialogs[0]); assert.ok(String(a.dialogs[0].second).includes(it.id));
+	a.dialogs[0].settle(false); assert.deepEqual((await done).details, { wrapped: false });
+});
+
 test("without a terminal an unclaimed post sends the question through the tower, never a wrap milestone", async () => {
 	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
 	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1" });
@@ -420,6 +431,9 @@ test("without a terminal an unclaimed post sends the question through the tower,
 	const it = postItem(world.stateDir, { by: `session:${a.id}`, now: Date.now(), project: world.stateDir, task: { subject: "Check ws02" } });
 	const result = await a.tool("boss_wrap", { summary: "Handoff." });
 	assert.equal((result.details as { wrapped: boolean }).wrapped, false);
+	const again = await a.tool("boss_wrap", { summary: "Another try." });
+	assert.equal(world.broker.delivered.filter(d => d.to === "tower-wA" && d.message.includes("why=blocked")).length, 1);
+	assert.match(textOf(again), /answer.*message.*(claim|drop).*reassign.*again/i);
 	assert.ok(world.broker.delivered.some(d => d.to === "tower-wA" && d.message.includes("why=blocked") && d.message.includes(it.id) && d.message.includes("Check ws02")));
 	assert.equal(a.stopped, false);
 });

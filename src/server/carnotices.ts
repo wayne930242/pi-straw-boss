@@ -30,7 +30,7 @@ export interface NoticeDeps {
 	tower(workspace: string): string;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 	/** The session a coordinator's work went on to, after one rotation or handover after another (peertargets.ts `successorOf`); the coordinator itself when none. */
-	successor?(coordinator: string): string;
+	successor?(coordinator: string): string | Promise<string>;
 	/** Whether the direct path takes car slips and their notices (`towerRuns.direct`, docs/specs/2026-12-02-tower-direct.md): off, a coordinator that cannot be told goes to the tower as before. */
 	direct?(): boolean;
 }
@@ -79,7 +79,12 @@ export class CarNotices {
 		const openReceipt = state === "received" && file.states.length === 1;
 		if (record.deliveredAt || (!openReceipt && now - Date.parse(entry.at) > KEEP_MS)) return;
 		const wrap = this.d.wrap;
-		if (state !== "received" && wrap && await wrap.ended(file.coordinator)) {
+		const wrapped = async (id: string, ended: (session: string) => Promise<boolean>) => {
+			if (await ended(id)) return true;
+			const next = await this.d.successor?.(id);
+			return !!next && next !== id && ended(next);
+		};
+		if (state !== "received" && wrap && await wrapped(file.coordinator, wrap.ended)) {
 			const ws = entry.by.workspace;
 			if (!ws) return;
 			const car = `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head}`;
@@ -156,7 +161,7 @@ export class CarNotices {
 		const workspace = entry.by.workspace, intercom = this.d.intercom();
 		if (!workspace || !intercom) return;
 		// The coordinator's work went on to a live session (a rotation or a handover): the notice goes there by code, once per state, and the tower hears it only when that session does not take it.
-		const next = !wrappedRework && this.d.direct?.() !== false ? this.d.successor?.(file.coordinator) : undefined;
+		const next = !wrappedRework && this.d.direct?.() !== false ? await this.d.successor?.(file.coordinator) : undefined;
 		if (next !== undefined && next !== file.coordinator && !record.attempts.some((a) => a.answer?.startsWith(SUCCESSOR))) {
 			const live = await intercom.listSessions().then((all) => all.some((x) => x.id === next), () => undefined);
 			if (live === undefined) return; // the broker cannot be asked: the next look tries again

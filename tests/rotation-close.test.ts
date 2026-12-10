@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
+import { handovers } from "../src/peertargets.ts";
 import { lineEntries } from "../src/boardline.ts";
 import { createRotationClose, ROT_CAP_MS } from "../src/rotclose.ts";
 import { ENTRY } from "../src/state.ts";
@@ -70,6 +71,7 @@ test("the successor's own send to the old main is its takeover: the idle old mai
 	await until(() => closed(m), "the old main quit and its pane closed");
 	assert.equal(lineEntries(join(world.stateDir, "board")).some((e) => e.session === "main-1"), false, "no line after its close");
 	assert.equal(successor.stopped, false, "the successor runs on");
+	assert.equal(handovers(world.stateDir).get(m.id), successor.id, "cars and pool posts still find their successor after the old main closes");
 });
 
 test("the successor's call_peer to its caller, the old main, is its takeover too; a call_peer ask, or one to another session, is not", async () => {
