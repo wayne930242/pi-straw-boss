@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { shellCalls } from "../src/heavy/commands.ts";
 import { heavyOf, heavySlots } from "../src/heavy.ts";
 import { jobThreads } from "../src/host/jobenv.ts";
 
@@ -105,6 +106,27 @@ const reviewHeavy = [
 for (const cmd of reviewHeavy) test(`executed shell work: ${JSON.stringify(cmd)}`, () => assert.equal(heavyOf(cmd)?.class, "test"));
 test("data without a shell consumer remains light", () => {
 	for (const cmd of ["cat > x.sh <<'EOF'\nnpm test\nEOF", "sh x.sh", "echo 'npm test' | cat", "cat <<'EOF' | bash -c ':'\nnpm test\nEOF", "cat <<'EOF' | bash </dev/null\nnpm test\nEOF", "cat > r.md <<'EOF'\n$(npm test)\nEOF", "f() { npm test; }; true", "command -v npm test"]) assert.equal(heavyOf(cmd), undefined, cmd);
+});
+
+const made = "cat > run.sh <<'EOF'\nnpm test\nEOF\n";
+for (const check of ["bash -n run.sh", "bash -en run.sh", "bash -o noexec run.sh"]) test(`syntax check only: ${check}`, () => {
+	assert.equal(heavyOf(`${made}chmod +x run.sh && ${check} && echo ok`), undefined);
+});
+test("noexec does not read stdin or -c as executable source", () => {
+	assert.equal(heavyOf("sh -n <<EOF\nnpm test\nEOF"), undefined);
+	assert.equal(heavyOf("bash -nc 'npm test'"), undefined);
+	assert.equal(heavyOf("bash -c 'npm test' -- -n")?.program, "npm test", "an argument after the script is not a shell flag");
+});
+test("function and script expansions spend the same source budget before walking a body", () => {
+	const body = "{ echo ok; }", source = `f() ${body}; sh -c 'echo ok'; f; f`;
+	const recovered: string[] = []; let walks = 0;
+	shellCalls(source, w => { if (w[0] === "echo") walks++; return w; }, s => { recovered.push(s); return []; }, body.length + "echo ok".length);
+	assert.deepEqual(recovered, [source]);
+	assert.equal(walks, 2, "one shell string and the first function body fit; the second body is never walked");
+});
+for (const cmd of ["cat <<EOF | (cd x; sh)\nnpm test\nEOF", "cat <<EOF | { cd x; bash; }\nnpm test\nEOF", "tee x.sh <<'EOF' >/dev/null\nnpm test\nEOF\nbash x.sh", `${made}cat run.sh | sh`]) test(`literal stdin transfer: ${JSON.stringify(cmd)}`, () => assert.equal(heavyOf(cmd)?.program, "npm test"));
+test("only the remaining pipe input feeds a group shell", () => {
+	for (const cmd of ["cat <<EOF | { cat >/dev/null; sh; }\nnpm test\nEOF", "cat <<EOF | (sh </dev/null)\nnpm test\nEOF", "tee x.sh <<'EOF' >/dev/null\nnpm test\nEOF", `${made}cat unrelated.sh | sh`]) assert.equal(heavyOf(cmd), undefined, cmd);
 });
 
 test("slots come from cores and memory, one function for the slot table and the job threads (review F005)", () => {

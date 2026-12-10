@@ -1,5 +1,5 @@
 import { forEachChild, parse, type CommandArgument, type Function as ShellFunction, type SyntaxNode } from "unbash";
-import { shellStreams } from "./streams.ts";
+import { consume, type Pipe, shellStreams } from "./streams.ts";
 
 /** hitOnly marks a guess in malformed text: it may find a runner but cannot establish a long-lived server. */
 export interface Call { argv: string[]; text: string; assignments: string[]; hitOnly?: boolean }
@@ -17,6 +17,7 @@ function script(argv: string[], stdin: string | undefined, file: (name?: string)
 		const arg = args[i]!;
 		if (arg === "--" || arg === "-") return !forceStdin && args[i + 1] ? file(args[i + 1]) : stdin;
 		if (!arg.startsWith("-")) return forceStdin ? stdin : file(arg);
+		if (/^-[^-]*n/.test(arg) || (arg === "-o" && args[i + 1] === "noexec")) return;
 		if (arg === "-o" || arg === "-O" || arg === "--rcfile" || arg === "--init-file") { i++; continue; }
 		if (/^-[^-]*c/.test(arg)) return args[i + 1];
 		if (/^-[^-]*s/.test(arg)) forceStdin = true;
@@ -25,16 +26,17 @@ function script(argv: string[], stdin: string | undefined, file: (name?: string)
 }
 
 /** Parse, never expand or execute. Only known producer output that reaches a shell is read as source. */
-export function shellCalls(source: string, core: (w: string[]) => string[], fallback: (s: string) => Call[]): Call[] {
+export function shellCalls(source: string, core: (w: string[]) => string[], fallback: (s: string) => Call[], byteBudget = source.length + 512 * 1024): Call[] {
 	const calls: Call[] = [], streams = shellStreams(), activeSource = new Set<string>();
-	let expansions = 0, remaining = source.length + 512 * 1024;
+	let expansions = 0, remaining = byteBudget;
+	const charge = (length: number) => { if (++expansions > 512 || (remaining -= length) < 0) throw new Error("shell expansion limit"); };
 	function read(text: string, depth: number) {
 		const recover = () => { for (const c of fallback(text)) calls.push(c); };
 		if (activeSource.has(text)) return;
-		if (depth > 0 && (++expansions > 512 || (remaining -= text.length) < 0)) throw new Error("script expansion limit");
+		if (depth > 0) charge(text.length);
 		if (depth > 8) { recover(); return; }
 		const functions = new Map<string, ShellFunction>(), active = new Set<ShellFunction>();
-		function visit(n: SyntaxNode, level: number, pipe?: string): string | undefined {
+		function visit(n: SyntaxNode, level: number, pipe?: Pipe): string | undefined {
 			if (level > 160 || (n.type === "Script" && n.errors?.length)) throw new Error("incomplete shell syntax");
 			if (n.type === "Function") { functions.set(n.name.value, n); return; }
 			if (n.type === "HereDoc") {
@@ -43,8 +45,19 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 				return;
 			}
 			if (n.type === "Pipeline") {
-				for (const stage of n.commands) pipe = visit(stage, level + 1, pipe);
-				return pipe;
+				let output: string | undefined;
+				for (const [i, stage] of n.commands.entries()) output = visit(stage, level + 1, i === 0 ? pipe : { text: output });
+				return output;
+			}
+			if (n.type === "Subshell" || n.type === "BraceGroup") return visit(n.body, level + 1, pipe);
+			if (n.type === "Statement") return visit(n.command, level + 1, pipe);
+			if (n.type === "CompoundList" || n.type === "AndOr") {
+				for (const cmd of n.commands) visit(cmd, level + 1, pipe); // same stdin, not a new pipeline between statements
+				return;
+			}
+			if (n.type === "Redirected") {
+				for (const r of n.redirects) visit(r, level + 1);
+				visit(n.command, level + 1, streams.input(n, pipe)); return;
 			}
 			forEachChild(n, child => visit(child, level + 1));
 			if (n.type !== "Command") return;
@@ -52,13 +65,14 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 			const assignments = [...n.prefix.filter(p => p.type === "Assignment").map(value), ...raw.slice(0, start).filter(w => /^[A-Za-z_]\w*=/.test(w)), ...(argv[0] === "export" ? argv.slice(1) : [])];
 			const visible = words.slice(start).map((w, i) => i === 0 || (w.type === "Word" && !w.parts?.some(p => p.type !== "Literal" && p.type !== "Glob")) ? value(w) : "");
 			calls.push({ argv, text: visible.join(" "), assignments });
-			const stdin = streams.input(n, pipe), fn = functions.get(argv[0] ?? "");
+			const input = streams.input(n, pipe), stdin = input?.text, fn = functions.get(argv[0] ?? "");
 			if (fn && !active.has(fn)) {
-				if (++expansions > 512) throw new Error("function expansion limit");
-				active.add(fn); visit(fn.body, level + 1); active.delete(fn);
+				charge(fn.body.end - fn.body.pos);
+				active.add(fn); visit(fn.body, level + 1, input); active.delete(fn);
 			} else if (!fn) {
 				const inner = script(argv, stdin, streams.file);
 				if (inner) read(inner, depth + 1);
+				consume(input, argv);
 			}
 			return streams.output(n, argv, words, stdin);
 		}
