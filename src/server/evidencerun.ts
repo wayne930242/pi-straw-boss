@@ -46,6 +46,7 @@ export async function fitGzip(text: Buffer, limit: number = JOB_LIMITS.file): Pr
 
 export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Promise<void> } {
 	const procs = new Map<string, { child: ChildProcess; timer: ReturnType<typeof setTimeout>; stopped?: "cancelled" | "revoked" | "timeout" }>(), life = d.procs ?? createProcs();
+	const ending = new Set<string>(); // child closed: its slot is free, but this server still owns its result
 	const halt = (child: ChildProcess) => life.stopChild(child, d.killAfterMs);
 	const move = (rec: Pick<RunRecord, "id">, from: readonly RunState[], change: Partial<RunRecord>) => transition(d.stateDir, rec.id, from, change);
 	const audit = (rec: RunRecord, outcome: string, bytes: number) => {
@@ -87,6 +88,7 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		const finish = async (code: number | null, error?: string): Promise<void> => {
 			const p = procs.get(rec.id);
 			clearTimeout(timer);
+			ending.add(rec.id);
 			procs.delete(rec.id);
 			soon(); // a slot is free: the next approved query starts
 			const now = readRun(d.stateDir, rec.id) ?? started, body = Buffer.concat(out), stopped = p?.stopped;
@@ -101,16 +103,19 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 			const lines = body.toString("utf8").split("\n").filter((l, i, all) => l !== "" || i < all.length - 1).length;
 			return end(now, "pass", `${lines} lines, ${kb(size)}${cut ? " (cut at maxBytes)" : ""} · approved by ${now.approval?.by ?? "?"}`, 0, { body: result, total: result.length });
 		};
-		const failed = (error: Error) => d.log("evidence-end-failed", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) });
-		child.once("close", (code: number | null) => void (procs.has(rec.id) && finish(code).catch(failed)));
-		child.once("error", (error: Error) => { if (procs.has(rec.id)) void finish(null, error.message).catch(failed); });
+		const closed = (code: number | null, error?: string) => {
+			if (!procs.has(rec.id)) return; // error and close may both fire; finish takes the child synchronously
+			void finish(code, error).catch((cause: Error) => d.log("evidence-end-failed", { id: rec.id.slice(0, 8), error: cause.message.slice(0, 120) })).finally(() => ending.delete(rec.id));
+		};
+		child.once("close", closed);
+		child.once("error", (error: Error) => closed(null, error.message));
 	}
 	const targets = () => readEvidence(d.stateDir).targets;
 	async function pass(): Promise<void> {
 		d.approval.tick();
 		const all = readRuns(d.stateDir).filter((r) => r.kind === "evidence");
 		// A query a stopped server left running: its output went with that server, so it is reaped (when it is still that process) and ended.
-		const left = all.filter((r) => r.state === "running" && !procs.has(r.id)), looks = await life.look(left.map((r) => ({ ...(r.pid !== undefined ? { pid: r.pid } : {}), ...(r.started ? { started: r.started } : {}), owner: evidenceOwner(r) })));
+		const left = all.filter((r) => r.state === "running" && !procs.has(r.id) && !ending.has(r.id)), looks = await life.look(left.map((r) => ({ ...(r.pid !== undefined ? { pid: r.pid } : {}), ...(r.started ? { started: r.started } : {}), owner: evidenceOwner(r) })));
 		for (const [i, rec] of left.entries()) {
 			const look = looks[i]!;
 			if (look.state === "unknown") continue;

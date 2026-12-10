@@ -9,7 +9,7 @@ import { jobsDir, readRun, readRuns, type RunRecord, runWork, writeRun } from ".
 import type { JobWire } from "../src/link/jobwire.ts";
 import { createApproval } from "../src/server/evidenceapprove.ts";
 import { createProcs } from "../src/jobs/proc.ts";
-import { createEvidence, evidenceOwner, fitGzip } from "../src/server/evidencerun.ts";
+import { createEvidence, evidenceOwner, fitGzip, type EvidenceDeps } from "../src/server/evidencerun.ts";
 import { until } from "./link/fakes.ts";
 
 // The device that serves evidence runs an approved query (docs/specs/2026-12-06-straw-link-later.md §2 "Who runs it"): the target's program with the query on stdin or in `{file}`, stdout cut at
@@ -39,7 +39,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-function rig(o: { killAfterMs?: number } = {}) {
+function rig(o: Partial<Pick<EvidenceDeps, "killAfterMs" | "procs" | "label">> = {}) {
 	const log: string[] = [];
 	const approval = createApproval({ stateDir, now: Date.now, log: (e) => void log.push(e), send: (rec, m) => void sent.push({ rec, m }), standing: async () => [], tell: async () => false, cards: { raise: () => undefined, pressed: () => undefined, close: () => {} } });
 	return createEvidence({ stateDir, now: Date.now, log: (e) => void log.push(e), send: (rec, m) => void sent.push({ rec, m }), approval, allowed: () => undefined, label: () => "mac", env: { PATH: process.env.PATH }, ...o });
@@ -77,6 +77,21 @@ test("{file} mode writes query.sql and passes its path; stdout past maxBytes is 
 	assert.match(big, /x{2048}\n\[sb: cut here at the target's maxBytes/);
 	const bad = ask(ev, "fail"), m = await resultOf(bad.id);
 	assert.deepEqual([m.outcome, m.exit, m.line, m.file], ["fail", 2, "psql: could not connect to postgres://***@db.example/ws01", undefined]);
+});
+
+test("a look after child close but before result.txt is written must not report a provider restart", async () => {
+	const looked = Promise.withResolvers<void>();
+	const ev = rig({
+		// The header asks for the label after close, immediately before the asynchronous result write.
+		label: () => { void ev.tick().then(looked.resolve); return "mac"; },
+		procs: { ...createProcs(), look: async recs => recs.map(() => ({ state: "gone" })) },
+	});
+	const rec = ask(ev, "file", "select 2;");
+	await looked.promise;
+	const result = await resultOf(rec.id);
+	assert.equal(result.outcome, "pass", result.line);
+	assert.match(gunzipSync(result.file!.gz).toString(), /file says: select 2;/);
+	assert.equal(sent.filter(s => s.m.id === rec.id && s.m.op === "result").length, 1);
 });
 
 test("a query past its time limit is ended and says timeout; two run at once and the third waits for a slot", async () => {
