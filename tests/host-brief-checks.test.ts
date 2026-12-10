@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createHost } from "../src/host/index.ts";
 import { HerdrSurfaceProvider } from "../src/host/herdr/herdr-surface-provider.ts";
 import { simpleApi } from "../src/host/surface.ts";
+import { HEADER_START, noteParent, parentExports, withoutHeader } from "../src/host/parentlink.ts";
 import { fakePi } from "./host-fake.ts";
 
 const session = "1234abcd-1234-4567-8901-abcd12345678", uid = "t_abcdefghij";
@@ -15,13 +16,14 @@ interface Row { id: number; subject?: string; uid?: string; anchor?: string; met
 const pair = [{ id: 1, uid, subject: "List each worker’s checks", anchor: own }, { id: 2, subject: "Release checkpoint", blockedBy: [1], anchor: joinAnchor }];
 const entry = (rows: Row[]) => ({ type: "custom", customType: "todo/v1", data: { v: 1, nextId: rows.length + 1, tasks: rows.map(r => ({ subject: "check", status: "pending", ...r })) } });
 
-// Observe the task the registered host tool passes to its engine; no test-only formatter.
-async function brief(rows: Row[], item?: string) {
+// Observe the task the registered host tool passes to its engine; no test-only formatter. `ledger` answers `todo:check` on the bus as pi-todo-ledger does; `file` is the parent's session file.
+async function brief(rows: Row[], item?: string, ledger?: (req: { item: string; cwd: string }) => unknown, file?: string) {
 	const f = fakePi("test"), api = simpleApi(f.pi, { persistentRole: () => false });
 	let text: string | undefined, reads = 0;
 	api.registerTool({ name: "subagent", parameters: {}, execute: (_: string, p: { task: string }) => { text = p.task; return { content: [] }; } } as never);
-	Object.assign(f.ctx.sessionManager, { getSessionId: () => session, getBranch: () => (reads++, [entry(rows)]) });
-	await f.tools[0]!.tool!.execute("call", { task: "Implement.", item }, undefined, undefined, f.ctx);
+	if (ledger) f.pi.events.on("todo:check", (req) => { (req as { out?: unknown }).out = ledger(req as { item: string; cwd: string }); });
+	Object.assign(f.ctx.sessionManager, { getSessionId: () => session, getBranch: () => (reads++, [entry(rows)]), getSessionFile: () => file });
+	await f.tools[0]!.tool!.execute("call", { name: "brief-w", task: "Implement.", item }, undefined, undefined, f.ctx);
 	assert.ok(text);
 	if (!item) assert.equal(reads, 0);
 	return text;
@@ -36,8 +38,34 @@ test("a bound worker gets its check and the parent gets the direct join, not ano
 	}
 });
 test("no item leaves the task unchanged without reading the branch", async () => assert.equal(await brief(pair), "Implement."));
-test("no anchor and no dependents, an unknown item or another session's id leaves the task unchanged", async () => {
-	for (const item of [uid, "1234abcd#9", "ffffffff#2"]) assert.equal(await brief([{ id: 1, uid }, { id: 2, anchor: "other" }], item), "Implement.");
+test("an unknown item or another session's id leaves the task unchanged; a todo of the launcher's own gets its header even with no anchor and no dependents", async () => {
+	for (const item of ["1234abcd#9", "ffffffff#2"]) assert.equal(await brief([{ id: 1, uid }, { id: 2, anchor: "other" }], item), "Implement.");
+	assert.equal(await brief([{ id: 1, uid, subject: "Bare" }, { id: 2, anchor: "other" }], uid), `${HEADER_START}\n#1 Bare\nYour own todos only subdivide this item: create one only for a step smaller than it, with a check that covers that step. Working the whole item, create none and show this check.\n(end of the parent item)\n\nImplement.`);
+});
+test("the parent item's header leads the task with the ledger's rendered check and the link; the joins follow it without restating the own check", async () => {
+	const rendered = "Check #1 (armed, bound to feat/x @ 5f0c2a9)\n  run:    npm run test:one -- tests/host-brief-checks.test.ts";
+	const asked: { item: string; cwd: string }[] = [];
+	const text = await brief(pair, uid, (req) => (asked.push(req), { ok: true, phase: "armed", rendered }), "/s/parent.jsonl");
+	assert.ok(text.startsWith(`${HEADER_START}\n#1 List each worker’s checks\n${rendered}\nparent: {"session":"/s/parent.jsonl","item":"${uid}"}\n`), text);
+	assert.ok(text.includes(`(end of the parent item)\n\nImplement.\n\nParent runs these; do not run them:\n- Release checkpoint: npm test\n${rule}`), text);
+	assert.doesNotMatch(text, /Your check:/, "the header carries the own check");
+	assert.equal(asked[0]!.item, uid, "the ledger is asked about the launch's item");
+	assert.equal(withoutHeader(text), `Implement.\n\nParent runs these; do not run them:\n- Release checkpoint: npm test\n${rule}`);
+	assert.equal(parentExports("PI_SUBAGENT_NAME='brief-w' pi"), `export PI_SUBAGENT_PARENT_ITEM='${uid}' PI_SUBAGENT_PARENT_SESSION='/s/parent.jsonl'`, "the launch script exports the link");
+	assert.equal(parentExports("PI_SUBAGENT_NAME='brief-w' pi"), undefined, "taken once");
+	const local = await brief(pair.map(({ uid: _, ...r }) => r), "1234abcd#1", () => ({ ok: true, phase: "none" }), "/s/parent.jsonl");
+	assert.match(local, /^Parent item[\s\S]*\nparent: \{"session":"\/s\/parent.jsonl","item":"1234abcd#1"\}\n/, "a todo without a uid links by its <session8>#<id>");
+	assert.match(local, /Your check: npm run test:one/, "no rendered check: the anchor still reaches the child");
+	parentExports("PI_SUBAGENT_NAME='brief-w' pi");
+});
+test("the link is both variables or neither: no absolute session file, or a launch of the same name without item, exports nothing", async () => {
+	await brief(pair, uid, undefined, "relative.jsonl");
+	assert.equal(parentExports("PI_SUBAGENT_NAME='brief-w' pi"), undefined);
+	noteParent("brief-w", { item: uid, session: "/s/p.jsonl" });
+	await brief(pair);
+	assert.equal(parentExports("PI_SUBAGENT_NAME='brief-w' pi"), undefined, "a later launch of that name without item drops the note");
+	noteParent("old", { item: uid, session: "/s/p.jsonl" }, Date.now() - 11 * 60_000);
+	assert.equal(parentExports("PI_SUBAGENT_NAME='old' pi"), undefined, "a note older than ten minutes is not used");
 });
 test("legacy metadata.anchor supplies either check; a top-level anchor wins", async () => {
 	const rows = [{ id: 1, metadata: { anchor: "legacy own" } }, { id: 2, subject: "Legacy join", blockedBy: [1], metadata: { anchor: "legacy parent" } }];
@@ -49,7 +77,7 @@ test("a dependent without an anchor still names the parent's checkpoint", async 
 });
 test("long checks fit in 600 characters and count the omitted checkpoints", async () => {
 	const joins = Array.from({ length: 25 }, (_, i) => ({ id: i + 2, subject: `Join ${i}: ${"s".repeat(200)}`, blockedBy: [1], anchor: `npm run check${i} ${"x".repeat(600)}` }));
-	const block = (await brief([{ id: 1, uid, anchor: own.repeat(20) }, ...joins], uid)).slice("Implement.".length);
+	const text = await brief([{ id: 1, uid, anchor: own.repeat(20) }, ...joins], uid), block = text.slice(text.indexOf("Implement.") + "Implement.".length);
 	assert.ok(block.length <= 600 && block.endsWith(rule), block);
 	const shown = block.match(/^- Join \d+/gm)?.length ?? 0;
 	assert.ok(shown > 0 && shown < joins.length && block.includes("npm run check0"), block);
@@ -67,7 +95,9 @@ test("the real launch and resume commands give the child's first message the cur
 	t.mock.method(p, "isAvailable", () => true); t.mock.method(p, "createSurface", async () => "test-pane");
 	t.mock.method(p, "waitForShellReady", async () => {}); t.mock.method(p, "closeSurface", async () => {});
 	t.mock.method(p, "waitForSurfaceAbsence", async () => {}); t.mock.method(p, "listSurfaces", async () => []);
-	t.mock.method(p, "runScript", async (_: string, command: string) => {
+	let exports: string | undefined;
+	t.mock.method(p, "runScript", async function (this: HerdrSurfaceProvider, _: string, command: string) {
+		exports = this.launchLines(command);
 		const arg = /'@([^']+\.md)'/.exec(command); assert.ok(arg, command);
 		message = readFileSync(arg[1]!, "utf8");
 		childSession = /--session '([^']+)'/.exec(command)![1]!;
@@ -94,7 +124,9 @@ test("the real launch and resume commands give the child's first message the cur
 		await assert.rejects(async () => def.execute("call", { ...params, name: "brief", item }, undefined, undefined, f.ctx), /captured first message/);
 		assert.ok(message.includes(instruction));
 		assert.equal(dirname(activityFile), join(dir, "artifacts", parent, "subagent-activity"), "the run the host supervises belongs to the current caller");
-		if (!item) { assert.equal(message, instruction, "a cross-parent resume does not carry the old item's checks"); continue; }
+		if (!item) { assert.equal(message, instruction, "a cross-parent resume does not carry the old item's checks"); assert.doesNotMatch(exports ?? "", /PI_SUBAGENT_PARENT/); continue; }
+		assert.ok(`\n${message}`.includes(`\n${HEADER_START}\n#1 List each worker’s checks\nparent: {"session":${JSON.stringify(file)},"item":"${uid}"}\n`), message);
+		assert.match(exports ?? "", new RegExp(`export PI_SUBAGENT_PARENT_ITEM='${uid}' PI_SUBAGENT_PARENT_SESSION='${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}'`), "the launch and every resume pass the link again");
 		await t.test(`${tool} first-message artifact (${parent})`, () => assert.ok(message.includes(`Your check: ${own}`) && message.includes(`Release checkpoint: ${rows[1]!.anchor}`) && message.includes(rule), message));
 	}
 });

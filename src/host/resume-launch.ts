@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { readSubagentSessionPolicy, readSubagentSystemPrompt } from "@weihung1017/maestro/adapters/pi/session";
 import { loadAgentDefaults, resolveDenyTools } from "@weihung1017/maestro/pi/subagents/catalog";
 import { createBriefChecks } from "./brief-checks.ts";
+import { withoutHeader } from "./parentlink.ts";
 import { snapshotOfBranch } from "../todo.ts";
 import { encoded } from "../straggler.ts";
 import type { ResumeMark, resumeTranscript } from "./resume-transcript.ts";
@@ -47,8 +48,9 @@ export function freshLaunchPlan(pi: ExtensionAPI, ctx: ExtensionContext, mark: R
 	const model = old.model ?? string(launch?.model), thinking = old.thinking ?? string(launch?.thinking);
 	if (!model || !/^[^/\s,]+\/[^\s,]+$/.test(model) || !thinking) throw new Error("the saved model or thinking level could not be recovered");
 	const item = boundItem(branch, mark.file, sm.getSessionId(), string(launch?.item));
-	const savedTask = string(launch?.task) ?? old.task, follow = string(input.message);
-	const block = saved && typeof launch?.item === 'string' && createBriefChecks()(launch.item, {getBranch:()=>branch.slice(0,saved.index), getSessionId:()=>sm.getSessionId()});
+	const raw = string(launch?.task) ?? old.task, savedTask = raw === undefined ? undefined : withoutHeader(raw), follow = string(input.message); // the parent item's header comes again with the new launch
+	const checks = createBriefChecks(), then = {getBranch:()=>branch.slice(0,saved?.index ?? 0), getSessionId:()=>sm.getSessionId()};
+	const block = saved && typeof launch?.item === 'string' ? [checks(launch.item, then), checks(launch.item, then, false)].find(b => b && (savedTask === b || savedTask?.endsWith(`\n\n${b}`))) : undefined;
 	const original = block && savedTask?.endsWith(`\n\n${block}`) ? savedTask.slice(0,-block.length-2) : block && savedTask === block ? undefined : savedTask;
 	const task = ["Your previous session could not be resumed. Continue in this fresh session.", original && `Original task:\n${original}`, old.report && `Previous assistant report:\n${encoded(name, old.report, Infinity)}`, follow && `Resume message:\n${follow}`].filter(Boolean).join("\n\n");
 	const systemPrompt = !agent && readSubagentSystemPrompt(mark.file)?.prompt;

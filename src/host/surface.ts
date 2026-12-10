@@ -6,6 +6,8 @@ import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@weihung1017/
 import { requestWithdrawal } from "../queue/withdraw-bus.ts";
 import { loadAgentDefaults, SubagentParams } from "@weihung1017/maestro/pi/subagents/catalog";
 import { createBriefChecks } from "./brief-checks.ts";
+import { noteParent, parentHeader, parentLink, type ParentLink } from "./parentlink.ts";
+import { askCheck } from "../todocontract.ts";
 import { resumeFallback } from "./resume-fallback.ts";
 import { RUN_END_EVENT, runEndOf } from "./run-end.ts";
 import { parkedEnded, parkedResult, setHostCancel, unmarkParked } from "./park.ts";
@@ -112,6 +114,17 @@ export function childCwd(pi: ExtensionAPI, tool: string, input: { cwd?: unknown;
 /** The API Maestro registers through: drops the tools and commands above, refuses the dropped parameters before Maestro sees the call, and tells each run's end (run-end.ts). */
 export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 	const checkBlock = createBriefChecks();
+	/** What a launch or resume with `item` carries to its child: the parent item's header with the ledger's rendered check (`todo:check`, asked in the child's folder `cwd`), the link, and the joins' block. */
+	const briefOf = (item: unknown, cwd: string | undefined, resume: boolean, ctx: { sessionManager: Parameters<typeof checkBlock>[1] & { getSessionFile(): string | undefined } }): { header?: string; block?: string; link?: ParentLink } | undefined => {
+		if (typeof item !== "string" || !item) return undefined;
+		const row = checkBlock.row(item, ctx.sessionManager);
+		if (!row) return undefined;
+		const reply = cwd ? askCheck(pi.events, item, cwd, resume) : undefined, rendered = reply?.ok && "rendered" in reply ? reply.rendered : undefined;
+		let file: string | undefined;
+		try { file = ctx.sessionManager.getSessionFile(); } catch { /* a replaced session: no link */ }
+		const link = parentLink(row.uid ?? item, file), block = checkBlock(item, ctx.sessionManager, rendered === undefined);
+		return { header: parentHeader(row.id, row.subject, rendered, link), ...(block ? { block } : {}), ...(link ? { link } : {}) };
+	};
 	let modelCatalog: string | undefined, steerRegistered = false;
 	const registerTool = (tool: ToolDefinition) => {
 		if (DROPPED_TOOLS.includes(tool.name)) return;
@@ -156,11 +169,13 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 				pi.events.emit(TOPIC_GATE_EVENT, q);
 				if (q.refusal) throw new Error(q.refusal);
 			}
-			const block = typeof input.item === "string" && (launch || resume) ? checkBlock(input.item, ctx.sessionManager) : undefined;
+			// The parent item's header before the task and its link in the child's environment (parentlink.ts), and the checks the parent runs after it (brief-checks.ts).
+			const brief = launch || resume ? briefOf(input.item, cwd, resume, ctx) : undefined, block = [brief?.header, input[key], brief?.block].filter((x) => typeof x === "string" && x).join("\n\n");
+			if (launch || resume) noteParent(typeof input.name === "string" && input.name ? input.name : "Resume", brief?.link);
 			const finish = (launch || resume) ? fallback.watch(resume, id, params as Record<string, unknown>, ctx) : undefined;
 			let ack: unknown;
 			try {
-				const result = await tool.execute(id, block ? { ...input, [key]: input[key] ? `${input[key]}\n\n${block}` : block } : input, signal, onUpdate, ctx);
+				const result = await tool.execute(id, block && block !== input[key] ? { ...input, [key]: block } : input, signal, onUpdate, ctx);
 				if (!result.isError) ack = result.details;
 				if (!list || !modelCatalog || result.isError) return result;
 				return { ...result, content: [...result.content, { type: "text", text: modelCatalog }] };
