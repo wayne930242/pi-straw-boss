@@ -559,3 +559,42 @@ test("recheck-3: boss_wrap never names the main by pi-intercom's subagent-chat i
 	r.a.dialogs[0]!.settle(false);
 	await first;
 });
+
+// boss_wrap and pi-todo-ledger (its CONTRACT.md, "Event `todo:phase`" and "Branch state and cleanup"): the open todos' completion read afresh, and the merged branches' cleanup lines, listed and never run.
+test("boss_wrap names what each open todo lacks, by the ledger's todo:phase read afresh, and lists the cleanup lines of merged branches without running them", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const unattended = { read: () => JSON.stringify({ unattended: true }), stat: () => ({ uid: 0, symlink: false }), writable: () => false };
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ui: true, deps: { link: { policy: unattended } } });
+	await a.start();
+	await a.promote();
+	const asked: Record<string, unknown>[] = [];
+	const reports: Record<string, unknown> = {
+		t_aaaaaaaaaa: { phase: "armed", bound: true, completable: false, missing: { commands: ["npm test"], red: ["npm run test:one -- tests/x.test.ts"], verdicts: [{ index: 0, kind: "review", text: "fresh reviewer" }] }, reason: "#1 …" },
+		t_bbbbbbbbbb: { phase: "shown", bound: true, completable: true, missing: { commands: [], red: [], verdicts: [] } },
+		t_cccccccccc: { phase: "none", bound: true, completable: false, missing: { commands: [], red: [], verdicts: [] }, reason: "no check on a branch with commits of its own" },
+	};
+	const cleanup = ["git -C '/r/app/.git' worktree remove '/w/feat-a'", "git -C '/r/app/.git' branch -d 'feat/a'"];
+	a.bus.set("todo:phase", [(req) => { const r = req as { session: string; items: string[]; fresh?: boolean; out?: unknown }; asked.push({ ...r }); r.out = Promise.resolve({ items: Object.fromEntries(r.items.map((u) => [u, reports[u]])) }); }]);
+	a.bus.set("todo:branches", [(req) => { const r = req as { session: string; fresh?: boolean; out?: unknown }; asked.push({ ...r }); r.out = Promise.resolve({ branches: [
+		{ session: r.session, id: 4, subject: "done", status: "completed", repo: "/r/app/.git", ref: "feat/a", worktree: "/w/feat-a", state: "merged", head: "5f0c2a9", cleanup },
+		{ session: r.session, id: 1, subject: "open", status: "pending", repo: "/r/app/.git", ref: "feat/b", state: "unpushed", head: "1234567", cleanup: [] },
+	] }); }]);
+	const tasks = [{ id: 1, uid: "t_aaaaaaaaaa", subject: "a", status: "in_progress" }, { id: 2, uid: "t_bbbbbbbbbb", subject: "b", status: "pending" }, { id: 3, uid: "t_cccccccccc", subject: "c", status: "pending" }, { id: 4, uid: "t_dddddddddd", subject: "d", status: "completed" }];
+	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 5, tasks } });
+	const refused = await a.tool("boss_wrap", { summary: "Done." }).then(() => "", (e: Error) => e.message);
+	assert.match(refused, /^Not ready to wrap up: open todos #1, #2, #3: complete or delete each \(a task you reported blocked to its owner: delete it\); the ledger now: #1 lacks a green run of `npm test` on the head; a failing run first of `npm run test:one -- tests\/x\.test\.ts`; a review verdict \(fresh reviewer\) \| #2 completable now \| #3 not completable: no check on a branch with commits of its own\./);
+	assert.ok(refused.includes(`\nMerged branches of your todos, to clean up yourself (sb runs none of these; git refuses what is not merged):\n${cleanup.join("\n")}\nKept (not merged, a todo still open, or unread): feat/b (#1, unpushed).`), refused);
+	assert.deepEqual(asked.map((r) => [r.session, r.fresh, r.items]), [["main-1", true, ["t_aaaaaaaaaa", "t_bbbbbbbbbb", "t_cccccccccc"]], ["main-1", true, undefined]], "the open todos' uids, and every bound todo's branch, read afresh");
+	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 5, tasks: tasks.map((t) => ({ ...t, status: "completed" })) } });
+	let done: Awaited<ReturnType<typeof a.tool>> | undefined;
+	void a.tool("boss_wrap", { summary: "Done." }).then((r) => (done = r));
+	await until(() => done !== undefined, "wrapped");
+	assert.match(textOf(done!), /Wrapped up[\s\S]*end your turn now\.\nMerged branches of your todos[\s\S]*branch -d 'feat\/a'/);
+	await until(() => a.stopped, "session closed");
+});
+
+test("boss_wrap without a ledger answering says what it said before", async () => {
+	const r = await mainRig();
+	r.a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, uid: "t_aaaaaaaaaa", subject: "open", status: "pending" }] } });
+	await assert.rejects(r.a.tool("boss_wrap", { summary: "Done." }), (e: Error) => e.message === "Not ready to wrap up: open todos #1: complete or delete each (a task you reported blocked to its owner: delete it).");
+});

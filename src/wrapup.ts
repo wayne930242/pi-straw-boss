@@ -17,6 +17,7 @@ import { ENTRY } from "./state.ts";
 import type { Kit } from "./state.ts";
 import { createProbe, type ProbeDeps } from "./stillruns.ts";
 import { snapshotOfBranch } from "./todo.ts";
+import { cleanupReport, openTodoReport } from "./wrapledger.ts";
 
 // Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md, part 1; boss 2026-11-25): a coordinator or integrator main that entered sb's workflow (engaged.ts; boss 2026-12-05) idle 30 minutes is asked once whether its work is done (the nudge, an idle wake of idlewake.ts),
 // and `boss_wrap` asks the boss in this pane before it reports and closes the session as /boss close does. Auto mode and unattended devices approve without a dialog unless the main posted pool work nobody has taken.
@@ -52,7 +53,8 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	watchEngaged(kit); // the nudge waits for the session to enter sb's workflow (engaged.ts; boss 2026-12-05)
 	const look = idleWakes(kit, [nudge, armWake(cfg.now, d.duty, probe, held), worker], d.first);
 
-	type Ctx = Pick<ExtensionContext, "hasUI" | "hasPendingMessages">;
+	type Ctx = Pick<ExtensionContext, "hasUI" | "hasPendingMessages"> & { sessionManager?: { getSessionId(): string } };
+	const sessionOf = (c: Ctx) => { try { return c.sessionManager?.getSessionId() ?? me(); } catch { return me(); } };
 	/** Why this call may not wrap up at all, in the order the checks run; `text` is the summary as one line. */
 	const refusal = (text: string): string | undefined => {
 		if (s.isTower || role() === "tower") return "A tower does not wrap up: it ends with its runs";
@@ -66,11 +68,11 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	};
 	/** What would be lost by closing: asked before the boss is, and again after his yes, since the dialog may stand for hours (a message queued, a monitor a parallel call started; RV-F001). */
 	const notReady = async (c: Ctx) => {
-		const open = (todosOf(snapshotOfBranch(s.branch())) ?? []).filter((t) => t.status !== "completed");
-		return [...(open.length ? [`open todos ${open.map((t) => `#${t.id}`).join(", ")}: complete or delete each (a task you reported blocked to its owner: delete it)`] : []), ...(c.hasPendingMessages() ? ["messages wait in your queue: read them first"] : []), ...(await probe.wrap())];
+		const open = (todosOf(snapshotOfBranch(s.branch())) ?? []).filter((t) => t.status !== "completed"), ledger = open.length ? await openTodoReport(pi.events, sessionOf(c), open) : undefined; // per todo, what its completion lacks (wrapledger.ts)
+		return [...(open.length ? [`open todos ${open.map((t) => `#${t.id}`).join(", ")}: complete or delete each (a task you reported blocked to its owner: delete it)${ledger ? `; ${ledger}` : ""}`] : []), ...(c.hasPendingMessages() ? ["messages wait in your queue: read them first"] : []), ...(await probe.wrap())];
 	};
 	/** Approved and nothing runs: the milestone, the opener, the board, the close. */
-	const finish = async (text: string, auto: boolean, unattended = false) => {
+	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string) => {
 		const line = `${name()} (session ${me()}) wrapped up, ${unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
 		try { await d.reach.callTower(line, undefined, false, "milestone"); } catch (error) {
 			return reply(`The tower did not take the wrap-up milestone (${(error as Error).message}): nothing closed. Try boss_wrap again later.`, { wrapped: false });
@@ -83,7 +85,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		const told = opener ? (await d.reach.send(opener, line).catch(() => ({ status: "failed" }))).status === "sent" : undefined;
 		const refused = d.closeSelf(false, "wrap"); // a normal end: no close-out (closing.ts)
 		if (refused) return (dropWrapped({ pi, s, guiDir }), reply(`Told the tower, but the session did not close: ${refused}`, { wrapped: false })); // RV-F001: it works on, so nobody else closes it
-		return reply(`Wrapped up: the tower has your summary${opener ? (told ? ", and so does the session that asked for this main" : `; the session that asked for this main (${opener}) did not take it`) : ""}: your board line goes with this session, which quits when this turn ends and its pane closes: end your turn now.`, { wrapped: true, ...(auto && { auto }) });
+		return reply(`Wrapped up: the tower has your summary${opener ? (told ? ", and so does the session that asked for this main" : `; the session that asked for this main (${opener}) did not take it`) : ""}: your board line goes with this session, which quits when this turn ends and its pane closes: end your turn now.${cleanup ? `\n${cleanup}` : ""}`, { wrapped: true, ...(auto && { auto }) });
 	};
 
 	let closer = false, askingPool: Promise<void> | undefined;
@@ -109,12 +111,12 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 				execute: (_id, { summary }, _signal, _update, c) => noted((async () => {
 					const text = summary.replace(/\s+/g, " ").trim(), refused = refusal(text);
 					if (refused) throw new Error(refused);
-					const why = await notReady(c);
-					if (why.length) throw new Error(`Not ready to wrap up: ${why.join("; ")}.`);
+					const why = await notReady(c), cleanup = await cleanupReport(pi.events, sessionOf(c)); // listed, never run (wrapledger.ts)
+					if (why.length) throw new Error(`Not ready to wrap up: ${why.join("; ")}.${cleanup ? `\n${cleanup}` : ""}`);
 					const pending = () => (d.flushMoves(c.cwd ?? cfg.cwd()), poolAtWrap(guiDir, me(), s.file, s.branch()));
 					const pool = pending(), title = `Wrap up ${name()}?`, question = `${text}\n\n${pool}`;
-					if (!pool && s.autoOn()) return finish(text, true);
-					if (!pool && d.attended?.() === false) return finish(text, true, true);
+					if (!pool && s.autoOn()) return finish(text, true, false, cleanup);
+					if (!pool && d.attended?.() === false) return finish(text, true, true, cleanup);
 					if (!c.hasUI) {
 						if (!pool) throw new Error("This session has no terminal to ask the boss in");
 						nudge.clock.hold();
@@ -126,7 +128,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 					const since = await notReady(c), latest = pending();
 					if (latest && latest !== pool) since.push("unclaimed pool work or its worktrees changed");
 					if (since.length) return reply(`${auto ? "Auto mode approved" : "The boss said yes"}, but while he was asked: ${since.join("; ")}. Nothing closed and nothing was sent: handle them, then call boss_wrap again.`, { wrapped: false });
-					return finish(text, auto);
+					return finish(text, auto, false, cleanup);
 				})()),
 			});
 			if (closer || !d.control) return;
