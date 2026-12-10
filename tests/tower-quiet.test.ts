@@ -432,8 +432,8 @@ test("quiet-F008: a row cuts the sender's words before it fences them, and fence
 });
 
 test("quiet-F009: call_tower's slip note reads a slip on lines as the gate does; a heads-up with no end stays open the day", () => {
-	assert.match(withMoment({ text: "Sent." }, "car: moldplan-frontend-2\ntickets: MP-5801\nbranch: agent/mp-5801", "shared").text, /carries a car slip/);
-	assert.match(withMoment({ text: "Sent." }, "car: web | tickets: MP-1", "shared").text, /carries a car slip/);
+	assert.match(withMoment({ text: "Sent." }, "car: moldplan-frontend-2\ntickets: MP-5801\nbranch: agent/mp-5801", "shared").text, /Slip sent\. Complete the handoff on sb.s received notice/);
+	assert.match(withMoment({ text: "Sent." }, "car: web | tickets: MP-1", "shared").text, /Slip sent\. Complete the handoff on sb.s received notice/);
 	assert.equal(withMoment({ text: "Sent." }, "deploying ws01", "shared").text, "Sent.");
 	assert.equal(untilOf("deploying ws01", 0), BOOK_KEEP_MS);
 });
