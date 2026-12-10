@@ -1,3 +1,5 @@
+import { asBoss } from "./autoscope.ts";
+import { poolAtWrap } from "./pool/wrap.ts";
 import { mainName } from "./closeoutrule.ts";
 import type { NormalEnd } from "./closing.ts";
 import { Type } from "typebox";
@@ -17,7 +19,7 @@ import { createProbe, type ProbeDeps } from "./stillruns.ts";
 import { snapshotOfBranch } from "./todo.ts";
 
 // Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md, part 1; boss 2026-11-25): a coordinator or integrator main that entered sb's workflow (engaged.ts; boss 2026-12-05) idle 30 minutes is asked once whether its work is done (the nudge, an idle wake of idlewake.ts),
-// and `boss_wrap` asks the boss in this pane before it reports and closes the session as /boss close does. Auto mode keeps the nudge and approves wrap without a dialog, and so does an unattended device, where nobody answers a dialog (boss 2026-12-02).
+// and `boss_wrap` asks the boss in this pane before it reports and closes the session as /boss close does. Auto mode and unattended devices approve without a dialog unless the main posted pool work nobody has taken.
 // A standing main has no end, so no nudge and no boss_wrap: its own wake (idlewake.ts `armWake`) tells it to re-arm what it minds. Each call is a `wrap` event of the ledger (server/ledger.ts).
 
 export const CLOSE_WRAPPED = "boss_close_wrapped", CLOSE_WRAPPED_DESCRIPTION = "Close a main of this device, of any workspace, that sent its wrap milestone (boss_wrap) but is still open: asks it to quit as /boss close would. Refused for a main that sent none, and while it has a running turn, a queued message, an open dialog, a monitor, or a subagent.";
@@ -28,6 +30,7 @@ export const idleClock = (now: () => number, idleMs = IDLE_MS) => clockOf(now, i
 
 export interface WrapDeps extends ProbeDeps {
 	reach: Pick<Reach, "callTower" | "send">;
+	flushMoves(cwd: string): void;
 	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	duty(): string;
 	remote(): boolean;
@@ -108,12 +111,19 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 					if (refused) throw new Error(refused);
 					const why = await notReady(c);
 					if (why.length) throw new Error(`Not ready to wrap up: ${why.join("; ")}.`);
-					if (s.autoOn()) return finish(text, true);
-					if (d.attended?.() === false) return finish(text, true, true); // no boss sits at an unattended device: notReady above still gates it
-					if (!c.hasUI) throw new Error("This session has no terminal to ask the boss in");
-					const yes = await c.ui.confirm(`Wrap up ${name()}?`, text), auto = s.autoOn();
+					const pending = () => (d.flushMoves(c.cwd ?? cfg.cwd()), poolAtWrap(guiDir, me(), s.file, s.branch()));
+					const pool = pending(), title = `Wrap up ${name()}?`, question = `${text}\n\n${pool}`;
+					if (!pool && s.autoOn()) return finish(text, true);
+					if (!pool && d.attended?.() === false) return finish(text, true, true);
+					if (!c.hasUI) {
+						if (!pool) throw new Error("This session has no terminal to ask the boss in");
+						await d.reach.callTower(`For the boss: ${title}\n${question}`, undefined, true, "blocked");
+						return reply("No terminal here: the wrap question went to the boss through the tower. Nothing closed.", { wrapped: false });
+					}
+					const yes = pool ? await asBoss(() => c.ui.confirm(title, question)) : await c.ui.confirm(title, text), auto = !pool && s.autoOn();
 					if (!yes && !auto) return (nudge.clock.hold(), reply("The boss said not now: nothing closed. Keep this session open and do nothing more about wrapping up; sb does not ask again until you have worked again.", { wrapped: false }));
-					const since = await notReady(c);
+					const since = await notReady(c), latest = pending();
+					if (latest && latest !== pool) since.push("unclaimed pool work or its worktrees changed");
 					if (since.length) return reply(`${auto ? "Auto mode approved" : "The boss said yes"}, but while he was asked: ${since.join("; ")}. Nothing closed and nothing was sent: handle them, then call boss_wrap again.`, { wrapped: false });
 					return finish(text, auto);
 				})()),

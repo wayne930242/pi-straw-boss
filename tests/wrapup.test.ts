@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
+import { artifacts } from "../src/netdata.ts";
+import { postItem, claimItem, poolKey } from "../src/pool/store.ts";
 import { ledgerFile } from "../src/server/ledger.ts";
 import { createRemoteTurns } from "../src/link/hooks.ts";
 import { MESSAGE_TYPE } from "../src/link/turn.ts";
@@ -382,6 +384,46 @@ test("boss_wrap asks the boss in the pane: no closes nothing and holds the nudge
 	assert.equal(await endedByWrap(world.stateDir, r.a.id), true, "readable by a restarted sb server");
 });
 
+test("own unclaimed posts and same-turn moves need the boss even under auto; only existing worktrees are listed", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ui: true });
+	a.file = join(world.stateDir, "date_main-1.jsonl");
+	await a.start(); await a.promote(); auto(true, 1);
+	const dir = join(artifacts(a.file), "worktree-runs"), wt = join(world.stateDir, "parser-wt"), bound = join(world.stateDir, "bound-wt");
+	for (const path of [dir, wt, bound]) mkdirSync(path, { recursive: true });
+	for (const [id, path] of [["kid", wt], ["gone", `${wt}-gone`]]) writeFileSync(join(dir, `${id}.json`), JSON.stringify({ path, branch: "not-for-display" }));
+	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, status: "deleted", subject: "ws02", metadata: { boundBranch: { worktree: bound } } }] } });
+	const post = (subject: string, by = `session:${a.id}`) => postItem(world.stateDir, { by, now: Date.now(), project: world.stateDir, task: { subject }, for: { session: "ws02-owner", until: 0 } });
+	const own = post("Review backup"), taken = post("Already taken");
+	claimItem(world.stateDir, poolKey(taken.project).key, taken.id, { by: "holder", now: Date.now() }); post("Not mine", "session:else");
+	const movePath = join(world.stateDir, "move.json");
+	writeFileSync(movePath, JSON.stringify({ kind: "todo/move-v1", moveId: "move1", from: a.id, to: "pool", tasks: [{ id: 1, subject: "Move ws02" }] }));
+	await a.fire("tool_result", { toolName: "todo", input: { action: "move", to: "pool" }, details: { movePath }, isError: false });
+	for (const yes of [false, true]) {
+		const count = a.dialogs.length, done = a.call("boss_wrap", { summary: "Handoff." });
+		await until(() => a.dialogs.length > count || a.stopped, "asked or wrapped");
+		assert.equal(a.stopped, false, "must not auto-approve");
+		const dialog = a.dialogs[count]!, question = String(dialog.second);
+		for (const fact of [own.id, "Review backup", "ws02-owner", "Move ws02", wt, bound]) assert.ok(question.includes(fact), fact);
+		assert.doesNotMatch(question, /Already taken|Not mine|parser-wt-gone|not-for-display/);
+		dialog.settle(yes); const result = await done;
+		assert.equal((result.result.details as { wrapped: boolean }).wrapped, yes);
+	}
+	assert.ok(world.broker.delivered.some(d => d.message.includes("the boss agreeing: Handoff.")));
+	await until(() => world.gone.has(a.id), "wrap shutdown finished");
+});
+
+test("without a terminal an unclaimed post sends the question through the tower, never a wrap milestone", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1" });
+	await a.start(); await a.promote(); auto(true, 1);
+	const it = postItem(world.stateDir, { by: `session:${a.id}`, now: Date.now(), project: world.stateDir, task: { subject: "Check ws02" } });
+	const result = await a.tool("boss_wrap", { summary: "Handoff." });
+	assert.equal((result.details as { wrapped: boolean }).wrapped, false);
+	assert.ok(world.broker.delivered.some(d => d.to === "tower-wA" && d.message.includes("why=blocked") && d.message.includes(it.id) && d.message.includes("Check ws02")));
+	assert.equal(a.stopped, false);
+});
+
 test("quitting a coordinator without boss_wrap leaves no wrap end", async () => {
 	const { a } = await mainRig();
 	await a.stop("quit");
@@ -404,7 +446,7 @@ for (const during of [false, true]) test(`auto approves wrap ${during ? "during 
 	assert.equal(a.dialogs.length, during ? 1 : 0);
 	assert.ok(world.broker.delivered.some((d) => d.to === "tower-wA" && d.message.includes("auto mode approving: Done.")));
 	assert.match(readFileSync(ledgerFile(world.stateDir, Date.now()), "utf8"), /"why":"auto-wrapped"/);
-	await until(() => a.stopped, "session closed");
+	await until(() => world.gone.has(a.id), "session shutdown finished");
 });
 
 test("A1: on an unattended device boss_wrap approves without a dialog (no boss sits at it); an open todo still refuses", async () => {

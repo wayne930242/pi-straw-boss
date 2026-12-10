@@ -61,6 +61,14 @@ test("the offer: one idle main per item, longest idle first, among those whose t
 	assert.deepEqual(pickOffer([a], [main({ kind: "integrator" })], NOW, {}), [], "an integrator is never offered");
 });
 
+test("offers skip the poster, including after expiry and after return; explicit claims stay possible", () => {
+	const poster = main({ session: "s0", idleSince: 0 }), other = main();
+	for (const it of [item(), item({ for: { session: "m2", until: NOW - MIN } }), item({ claims: 1, last: { at: NOW, outcome: "returned" } })]) {
+		assert.deepEqual(pickOffer([it], [poster, other], NOW, {}).map(o => o.main.session), [other.session]);
+		assert.ok(claimable(it, [it], NOW, poster.session) && !mayClaim(poster, it));
+	}
+});
+
 test("an item with no target of its own is offered to no main, and goes to the tower at once", () => {
 	const it = item(), mains = [main({ session: "m1", offers: () => false }), main({ session: "m2", offers: undefined })];
 	assert.deepEqual(pickOffer([it], mains, NOW, {}), [], "a main whose topic covers the project is not offered an untargeted item");

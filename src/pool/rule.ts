@@ -133,7 +133,7 @@ export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], no
 	for (const it of order) {
 		if (pending(it, sent, now)) continue;
 		const asked = new Set(offeredTo(it, sent).map((o) => o.session)), no = declinedBy(it);
-		const m = idle.find((x) => !taken.has(x.session) && !asked.has(x.session) && !no.has(x.session) && claimable(it, pool, now, x.session) && !mayClaim(x, it) && (directed(it, now) || x.offers?.(it) === true));
+		const m = idle.find((x) => it.posted.by !== `session:${x.session}` && !taken.has(x.session) && !asked.has(x.session) && !no.has(x.session) && claimable(it, pool, now, x.session) && !mayClaim(x, it) && (directed(it, now) || x.offers?.(it) === true));
 		if (m) (taken.add(m.session), out.push({ item: it, main: m }));
 	}
 	return out;
