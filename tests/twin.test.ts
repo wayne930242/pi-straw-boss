@@ -14,6 +14,15 @@ test('both manuals and references explain the risk contract',()=>{
 });
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 
+test("both manuals, command references and CLI usage name the heavy queue match", () => {
+	for (const lang of ["", "zh-tw/"]) {
+		const manual = readFileSync(join(REPO, lang ? "docs/how-it-works.zh-TW.md" : "docs/how-it-works.md"), "utf8");
+		for (const text of ["· matched: dotnet test", "queued for heavy slot 2 of 3 (matched: dotnet test)", "--matched <m>"]) assert.ok(manual.includes(text), text);
+		assert.ok(readFileSync(join(REPO, `site/src/content/docs/${lang}reference/commands.md`), "utf8").includes("[--matched <m>]"));
+	}
+	assert.ok(readFileSync(join(REPO, "src/server/heavycli.ts"), "utf8").includes("[--matched <m>]"));
+});
+
 test("the integrator and both languages document the optional carrier of landed and dropped cars", () => {
 	for (const file of ["prompts/integrator.md", "docs/how-it-works.md", "docs/how-it-works.zh-TW.md", ...["", "zh-tw/"].map((lang) => `site/src/content/docs/${lang}reference/commands.md`)]) {
 		const lines = readFileSync(join(REPO, file), "utf8").split("\n");

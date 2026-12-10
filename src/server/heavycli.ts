@@ -20,7 +20,7 @@ import { lockDirOf } from "./trainlock.ts";
 // so comes first (heavycaps.ts; none for a boss or tower bypass). One small Node process for a command that runs minutes to hours. A table that cannot be read
 // runs the program without a slot. `list` prints the holders and the waiters, read only. Exit codes: as the program's, 2 usage, 127 a program not found.
 
-const USAGE = `usage: cli.mjs heavy run --class test|build|browser --tier low|normal|high|urgent --session ID [--name NAME] [--label LABEL] [--bypass boss|tower] -- PROGRAM [ARG...]   (waits for a heavy slot and runs the program holding it)
+const USAGE = `usage: cli.mjs heavy run --class test|build|browser --tier low|normal|high|urgent --session ID [--name NAME] [--label LABEL] [--matched <m>] [--bypass boss|tower] -- PROGRAM [ARG...]   (waits for a heavy slot and runs the program holding it)
        cli.mjs heavy list [--json]   (the heavy slots' holders and waiters)`;
 const CLASSES: readonly string[] = ["test", "build", "browser"], FLAGS = /^--(class|tier|session|name|label|matched|bypass)$/, BEAT_MS = 60_000, GRACE_MS = 4000;
 

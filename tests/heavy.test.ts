@@ -93,6 +93,20 @@ test("only executable shell words, not data, select a runner", () => {
 	assert.equal(heavyOf("bash <<A <<B\nnpm test\nA\ntrue\nB"), undefined, "only the last stdin redirection feeds the shell");
 });
 
+const reviewHeavy = [
+	"npm test\necho 'next", "npm test && echo 'next", 'npm test; echo "vite', 'bash <<EOF\nnpm test\necho "next\n',
+	"cat <<EOF | sh\nnpm test\nEOF", "cat <<'EOF' | bash -s\ncd x && dotnet test\nEOF",
+	"cat > /tmp/x.sh <<'EOF'\nnpm test\nEOF\nsh /tmp/x.sh",
+	...["bash x.sh", "./x.sh", "x.sh", "source x.sh", ". x.sh"].map(cmd => `cat > x.sh <<'EOF'\nnpm test\nEOF\n${cmd}`),
+	"f() { npm test; }; f", "function run { npm test; }; run",
+	"cat > r.md <<EOF\n$(npm test 2>&1 | tail -20)\nEOF",
+	"nohup npm test", "exec npm test", "command npm test", "builtin eval 'npm test'", "zsh -c 'npm test'", "bash <<< 'npm test'", "echo 'npm test' | sh", "printf '%s\\n' 'npm test' | sh",
+];
+for (const cmd of reviewHeavy) test(`executed shell work: ${JSON.stringify(cmd)}`, () => assert.equal(heavyOf(cmd)?.class, "test"));
+test("data without a shell consumer remains light", () => {
+	for (const cmd of ["cat > x.sh <<'EOF'\nnpm test\nEOF", "sh x.sh", "echo 'npm test' | cat", "cat <<'EOF' | bash -c ':'\nnpm test\nEOF", "cat <<'EOF' | bash </dev/null\nnpm test\nEOF", "cat > r.md <<'EOF'\n$(npm test)\nEOF", "f() { npm test; }; true", "command -v npm test"]) assert.equal(heavyOf(cmd), undefined, cmd);
+});
+
 test("slots come from cores and memory, one function for the slot table and the job threads (review F005)", () => {
 	assert.equal(heavySlots({}, 14, 48), 3);
 	assert.equal(heavySlots({ heavySlots: 64 }, 14, 48), 64);

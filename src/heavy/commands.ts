@@ -1,49 +1,70 @@
-import { forEachChild, parse, type Command, type CommandArgument, type SyntaxNode } from "unbash";
+import { forEachChild, parse, type CommandArgument, type Function as ShellFunction, type SyntaxNode } from "unbash";
+import { shellStreams } from "./streams.ts";
 
-/** One argv (wrappers removed), text visible to custom rules, and assignments for runner caps. */
-export interface Call { argv: string[]; text: string; assignments: string[] }
+/** hitOnly marks a guess in malformed text: it may find a runner but cannot establish a long-lived server. */
+export interface Call { argv: string[]; text: string; assignments: string[]; hitOnly?: boolean }
 const value = (w: CommandArgument) => w.type === "Word" ? w.value : `${w.name}=${w.value.type === "Word" ? w.value.value : ""}`;
-const shell = /(?:^|\/)(?:ba)?sh$/;
+const shell = /(?:^|\/)(?:bash|sh|zsh)$/;
 
-/** Only sh/bash with no script operand reads its commands from stdin. For -c, the following word is the script; subsequent words are its positional parameters. */
-function script(argv: string[], command: Command): string | undefined {
+/** A shell reads either its -c string, a named script, or stdin. Positional arguments after -s do not name a script. */
+function script(argv: string[], stdin: string | undefined, file: (name?: string) => string | undefined) {
 	const [name, ...args] = argv;
 	if (name === "eval") return args.join(" ");
-	if (!name || !shell.test(name)) return;
-	let stdin = false;
+	if (name === "." || name === "source") return file(args[0]);
+	if (!name || !shell.test(name)) return file(name);
+	let forceStdin = false;
 	for (let i = 0; i < args.length; ++i) {
 		const arg = args[i]!;
-		if (arg === "--" || arg === "-") { if (args[i + 1] && !stdin) return; break; }
-		if (!arg.startsWith("-")) { if (!stdin) return; break; }
+		if (arg === "--" || arg === "-") return !forceStdin && args[i + 1] ? file(args[i + 1]) : stdin;
+		if (!arg.startsWith("-")) return forceStdin ? stdin : file(arg);
 		if (arg === "-o" || arg === "-O" || arg === "--rcfile" || arg === "--init-file") { i++; continue; }
 		if (/^-[^-]*c/.test(arg)) return args[i + 1];
-		if (/^-[^-]*s/.test(arg)) stdin = true;
+		if (/^-[^-]*s/.test(arg)) forceStdin = true;
 	}
-	const input = command.redirects.findLast(r => r.descriptor ? r.descriptor.type === "FileDescriptor" && r.descriptor.value === 0 : r.operator.startsWith("<"));
-	if (input?.type === "HereDoc") return input.operator === "<<-" ? input.body.text.replace(/^\t+/gm, "") : input.body.text;
+	return stdin;
 }
 
-/** Parse, never expand or execute. A quoted argument stays one argv entry for a runner's own options; its contents (and substitutions and assignments) are not search text for arbitrary regexes. */
+/** Parse, never expand or execute. Only known producer output that reaches a shell is read as source. */
 export function shellCalls(source: string, core: (w: string[]) => string[], fallback: (s: string) => Call[]): Call[] {
-	const calls: Call[] = [];
+	const calls: Call[] = [], streams = shellStreams(), activeSource = new Set<string>();
+	let expansions = 0, remaining = source.length + 512 * 1024;
 	function read(text: string, depth: number) {
-		if (depth > 8) { for (const c of fallback(text)) calls.push(c); return; }
-		function visit(n: SyntaxNode, level: number) {
+		const recover = () => { for (const c of fallback(text)) calls.push(c); };
+		if (activeSource.has(text)) return;
+		if (depth > 0 && (++expansions > 512 || (remaining -= text.length) < 0)) throw new Error("script expansion limit");
+		if (depth > 8) { recover(); return; }
+		const functions = new Map<string, ShellFunction>(), active = new Set<ShellFunction>();
+		function visit(n: SyntaxNode, level: number, pipe?: string): string | undefined {
 			if (level > 160 || (n.type === "Script" && n.errors?.length)) throw new Error("incomplete shell syntax");
-			if (n.type === "HereDoc" && !n.closing) throw new Error("unterminated heredoc");
-			if (n.type === "HereDoc" || n.type === "Function") return; // data, or a definition rather than an invocation
-			if (n.type === "Command") {
-				const words = n.name ? [n.name, ...n.args] : [], raw = words.map(value), argv = core(raw), start = raw.length - argv.length;
-				const assignments = [...n.prefix.filter(p => p.type === "Assignment").map(value), ...raw.slice(0, start).filter(w => /^[A-Za-z_]\w*=/.test(w)), ...(argv[0] === "export" ? argv.slice(1) : [])];
-				const visible = words.slice(start).map((w, i) => i === 0 || (w.type === "Word" && !w.parts?.some(p => p.type !== "Literal" && p.type !== "Glob")) ? value(w) : "");
-				calls.push({ argv, text: visible.join(" "), assignments });
-				const inner = script(argv, n);
-				if (inner) read(inner, depth + 1);
+			if (n.type === "Function") { functions.set(n.name.value, n); return; }
+			if (n.type === "HereDoc") {
+				if (!n.closing) throw new Error("unterminated heredoc");
+				if (!n.delimiter?.quoted) for (const part of n.body.parts ?? []) visit(part, level + 1);
+				return;
+			}
+			if (n.type === "Pipeline") {
+				for (const stage of n.commands) pipe = visit(stage, level + 1, pipe);
+				return pipe;
 			}
 			forEachChild(n, child => visit(child, level + 1));
+			if (n.type !== "Command") return;
+			const words = n.name ? [n.name, ...n.args] : [], raw = words.map(value), argv = core(raw), start = raw.length - argv.length;
+			const assignments = [...n.prefix.filter(p => p.type === "Assignment").map(value), ...raw.slice(0, start).filter(w => /^[A-Za-z_]\w*=/.test(w)), ...(argv[0] === "export" ? argv.slice(1) : [])];
+			const visible = words.slice(start).map((w, i) => i === 0 || (w.type === "Word" && !w.parts?.some(p => p.type !== "Literal" && p.type !== "Glob")) ? value(w) : "");
+			calls.push({ argv, text: visible.join(" "), assignments });
+			const stdin = streams.input(n, pipe), fn = functions.get(argv[0] ?? "");
+			if (fn && !active.has(fn)) {
+				if (++expansions > 512) throw new Error("function expansion limit");
+				active.add(fn); visit(fn.body, level + 1); active.delete(fn);
+			} else if (!fn) {
+				const inner = script(argv, stdin, streams.file);
+				if (inner) read(inner, depth + 1);
+			}
+			return streams.output(n, argv, words, stdin);
 		}
 		const before = calls.length;
-		try { visit(parse(text), 0); } catch { calls.length = before; for (const c of fallback(text)) calls.push(c); }
+		activeSource.add(text);
+		try { visit(parse(text), 0); } catch { calls.length = before; recover(); } finally { activeSource.delete(text); }
 	}
 	read(source, 0);
 	return calls;

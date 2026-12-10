@@ -15,7 +15,12 @@ export function core(segment: readonly string[]): string[] {
 		while (w.length && (ASSIGN.test(w[0]!) || w[0] === "{" || w[0] === "}" || w[0] === "!")) w.shift();
 		const head = nameOf(w[0] ?? "");
 		if (head === "env") (w.shift(), dropFlags(w, ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]));
-		else if (head === "time") (w.shift(), dropFlags(w));
+		else if (head === "command") {
+			w.shift();
+			while (w[0]?.startsWith("-")) { const flag = w.shift()!; if (flag === "--") break; if (/[vV]/.test(flag)) return []; } // name lookup
+		}
+		else if (head === "time" || head === "nohup" || head === "builtin") (w.shift(), dropFlags(w));
+		else if (head === "exec") (w.shift(), dropFlags(w, ["-a"]));
 		else if (head === "nice") (w.shift(), dropFlags(w, ["-n", "--adjustment"]));
 		else if (head === "sudo") (w.shift(), dropFlags(w, ["-u", "--user", "-g", "--group", "-D", "--chdir", "-h", "--host", "-p", "--prompt", "-C", "--close-from", "-T", "--command-timeout"]));
 		else if (head === "timeout" || head === "gtimeout") (w.shift(), dropFlags(w, ["-k", "--kill-after", "-s", "--signal"]), w.shift());

@@ -122,12 +122,12 @@ export function runners(command: string, rules: HeavyRules = {}) {
 	const calls = shellCalls(command, core, raw => {
 		// On incomplete syntax keep the old segment match and check raw command boundaries without trusting their quotes.
 		const old = segments(raw), loose = raw.split(/[\n;|&()'"`]+/).map(s => s.trim().split(/\s+/));
-		const calls = [...old, ...loose].map((w): Call => ({ argv: core(w), text: w.join(" "), assignments: w.filter(x => /^\w+=/.test(x)) }));
+		const calls = [...old, ...loose].map((w, i): Call => ({ argv: core(w), text: w.join(" "), assignments: i < old.length ? w.filter(x => /^\w+=/.test(x)) : [], hitOnly: i >= old.length }));
 		const words = raw.match(/[^\s'"`;|&()]+/g) ?? [];
-		for (let i = 0; i < words.length; i++) { const argv = words.slice(i, i + 8); if (match(argv)) calls.push({ argv, text: argv.join(" "), assignments: [] }); }
+		for (let i = 0; i < words.length; i++) { const argv = words.slice(i, i + 8); if (match(argv)) calls.push({ argv, text: argv.join(" "), assignments: [], hitOnly: true }); }
 		return calls;
 	});
-	const hits = calls.some(c => serves(c.argv, c.text)) ? [] : calls.flatMap(({ argv, text }): Heavy[] => {
+	const hits = calls.some(c => !c.hitOnly && serves(c.argv, c.text)) ? [] : calls.flatMap(({ argv, text }): Heavy[] => {
 		if (!argv[0] || skip.some(r => r.test(text))) return [];
 		const hit = match(argv), rule = !hit && add.find(r => r.test(text));
 		return hit ? [hit] : rule ? [{ class: "build", program: nameOf(argv[0]), pattern: rule.source }] : [];
