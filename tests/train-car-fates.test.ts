@@ -150,14 +150,38 @@ test("a train is live while Herdr lists its pane as that train, though the broke
 	assert.match((await trainCar(integratorDeps(w), dropped, ctx)).text, /^Car T-15 is dropped\./);
 });
 
-test("the integrator whose forward of a received car is no longer held is told the forward expired and the way back; the tower's forward again lets the end through", async () => {
+for (const state of ["received", "returned", "dropped"] as const) test(`the receiving integrator can set ${state} after 25 hours without a new forward`, async () => {
 	const { w, evidence, ctx } = await rode();
 	w.gone(TRAIN);
-	w.tick(24 * 3_600_000 + 1);
-	const dropped = { car: "T-15", state: "dropped", round: 1, reason: "unit red", evidence, project: "acme" } satisfies CarParams;
-	await refused(trainCar(integratorDeps(w), dropped, ctx), `sb: car T-15 was received by this session, but the tower's forward of its slip has expired (the sb server keeps a forward 24 h, and the newest 512, in memory only): ask its coordinator ${COORD} to send its slip to the tower again (call_tower why=shared); the tower forwards it again, and then set dropped`);
+	w.tick(25 * 3_600_000);
+	const next = "2026-11-07-a", deps = integratorDeps(w);
+	const params = state === "received" ? { ...received, train: next } : { car: "T-15", state, reason: "unit red", project: "acme", ...(state === "dropped" ? { round: 1, evidence } : {}) };
+	await trainCar(deps, params, ctx);
+	const [view] = w.book.read("acme");
+	assert.equal(view!.file.states.at(-1)!.state, state);
+	if (state === "received") assert.deepEqual(view!.file.states.map(s => s.train), [next], "one car and one receipt, now on the new train");
+	else await refused(trainCar(deps, { ...received, train: next }, ctx), "no forward by a tower");
+});
+
+test("a received car cannot be rebooked away from a live train awaiting take-back", async () => {
+	const w = world();
 	w.forwarded();
-	assert.match((await trainCar(integratorDeps(w), dropped, ctx)).text, /^Car T-15 is dropped\./);
+	const deps = integratorDeps(w), ctx = integratorCtx(forwardEntry(COORD));
+	await trainCar(deps, received, ctx);
+	w.opens.set(`acme/${CODE}`, { main: TRAIN, sender: INTEG, kept: { heads: [SHA_A] } });
+	w.tick(25 * 3600_000);
+	await refused(trainCar(deps, { ...received, train: "2026-11-07-a" }, ctx), /pane .* carries train/);
+	assert.equal(w.book.read("acme")[0]?.file.states[0]?.train, CODE);
+});
+
+test("evicting a loose forward does not evict a receipt, and does not grant its identity to another project", async () => {
+	const { w, ctx } = await rode();
+	w.gone(TRAIN);
+	for (let i = 0; i < 512; i++) w.forwarded(COORD, SHA_B);
+	assert.equal(w.book.forwardOf(SHA_A, INTEG), undefined, "the loose forward really was evicted");
+	const end = { car: "T-15", state: "returned", reason: "rework", project: "other" } as const;
+	await refused(trainCar(integratorDeps(w), end, ctx), "no forward by a tower");
+	await trainCar(integratorDeps(w), { ...end, project: "acme" }, ctx);
 });
 
 test("an integrator that did not receive the car does not end it, though a tower forwarded the slip to it too", async () => {

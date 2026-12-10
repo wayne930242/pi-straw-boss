@@ -178,8 +178,8 @@ export class CarLanding {
 		const record = fields.carrier === undefined ? booked : this.trainOf(project, code);
 		// A train `train end` ended that this server holds no open of: its integrator sets its cars' fates, `landed` checked against its workspace checkout (`landedNow`); a carrier that names that train is the same.
 		const byEnd = !record && code === String(receipt.train) && this.trainEnded(project, code) !== undefined;
-		if (byEnd) {
-			// end.json is a file any process of the user can write: the train is gone only when no pane carries its code (review trainrestart-F001).
+		if (byEnd || (state === "received" && !booked && this.d.openOf?.(project, String(receipt.train)))) {
+			// Neither end.json nor an open awaiting take-back proves the train is gone: check its panes (trainrestart-F001).
 			let held: string[];
 			try { held = this.d.trainPanes ? await this.d.trainPanes(project, code) : ["(no pane list)"]; } catch (error) { throw refusal(`sb: cannot tell whether train ${code} is live (Herdr's pane list could not be read: ${String((error as Error)?.message ?? error).slice(0, 200)}): try again`); }
 			if (held.length) throw refusal(`sb: pane ${held.join(", ")} carries train ${code}, so it runs whatever its end.json says: the train sets its cars' fates; once its pane is closed, its integrator sets them`);

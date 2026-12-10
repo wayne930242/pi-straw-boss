@@ -27,7 +27,7 @@ const states = (views: readonly CarView[]) => views.map((v) => `${v.file.car.tic
 const apps = (w: CarWorld, integration: Record<string, unknown>) => writeFileSync(join(w.checkout, ".straw-boss", "apps.json"), JSON.stringify({ apps: [{ name: "web", dir: ".", integration: { base: "develop", ...integration } }] }));
 
 /** T-15 (head A, coordinator COORD) and T-16 (head B, coordinator COORD2) received for train CODE, T-15's received notice told; then the server starts again on the same folder. */
-async function restarted() {
+async function restarted(queueAge = 0) {
 	const w = world();
 	repo(w);
 	w.forwarded();
@@ -36,6 +36,7 @@ async function restarted() {
 	w.book.noteForward({ fwd: "b".repeat(16), from: COORD2, to: [INTEG], text: b });
 	await trainCar(integratorDeps(w), received("T-16"), ctx(forwardEntry(COORD2, b)));
 	const told = w.book.pending().find((p) => p.file.car.head === SHA_A)!;
+	w.tick(queueAge); // save, then restart after the queue has waited this long
 	w.book.updateNotice("acme", told.name, told.entry, (r) => { r.deliveredAt = new Date(w.now()).toISOString(); });
 	w.book.flush();
 	// Use the format saved before risk, lane and deploy were required at intake.
@@ -75,8 +76,19 @@ test("a departed train can land its car after take-back", async () => {
 	assert.ok(book.pending().some(p => p.file.car.head === SHA_B && p.entry.state === "landed"));
 });
 
-test("a day-old receipt expires without checking its coordinator", async () => {
+for (const days of [1, 8]) test(`a ${days}-day-old queued car survives save and restart with a checked slip; a refused slip returns`, async () => {
+	const { w, book } = await restarted(days * 24 * 3600_000);
+	const other = book.heldCars().find(u => u.file.car.head === SHA_B);
+	assert.ok(other, "the waiting receipt reached the restart check");
+	other.slip = other.slip!.replace("fix/t-16", "fix/other");
+	assert.equal(await back(w, book, [INTEG], async () => true).tick(), true);
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received,returned"]);
+	await w.integ.set({ car: { head: SHA_A, project: "acme" }, state: "returned", fields: { reason: "rework" } }); // still actionable without a resend
+});
+
+test("a day-old legacy receipt expires without checking its coordinator", async () => {
 	const { w, book } = await restarted();
+	for (const u of book.heldCars()) delete u.slip;
 	w.tick(24 * 3600_000);
 	assert.equal(await back(w, book, []).tick(), true);
 	assert.deepEqual(book.pending(), []);

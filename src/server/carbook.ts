@@ -176,14 +176,14 @@ export class CarBook {
 		const rode = new Set<string>();
 		for (const [project, lives] of this.cars) {
 			for (const [key, h] of lives) {
-				if (!liveLife(h.file, now)) { lives.delete(key); continue; }
+				if (!liveLife(h, now)) { lives.delete(key); continue; }
 				const r = h.file.states.find((s) => s.state === "received");
 				if (r) rode.add(`${project}/${String(r.train)}`);
 			}
 			if (!lives.size) this.cars.delete(project);
 		}
 		this.landing.reclaimTrains(now, rode);
-		for (const [key, u] of this.unconfirmed) if (!liveLife(u.file, now, u.endedAt)) this.unconfirmed.delete(key);
+		for (const [key, u] of this.unconfirmed) if (!liveLife(u, now)) this.unconfirmed.delete(key);
 		this.landing.reclaimFailures(now);
 	}
 	/** Writes the saved copy once the changes of this turn are made (a microtask): the changes of one turn are one write. */
@@ -319,8 +319,6 @@ export class CarBook {
 		this.dirty();
 	}
 
-	// ---- setting a state
-
 	/**
 	 * Sets are taken one at a time. The git check at `received` (`unlanded`, a fetch of the base) runs before the request joins that queue, since it reads nothing the book holds: a train's `landed` behind a few receipts is not held up by their fetches
 	 * (car-forward-F002). Inside the queue the check runs again only when the book changed in between so that the receipt needs it and it was not run.
@@ -366,11 +364,10 @@ export class CarBook {
 		if (setter.role === "train" && car.project !== undefined && car.project !== project) throw refusal(`sb: this train works for project ${project}, not ${String(car.project)}`);
 		if (setter.role === "train" && state === "received") throw refusal("sb: only the integrator sets received");
 
-		let weight: ReceiptWeight = {}, file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, slipText: string | undefined, joins: Joined | undefined;
+		let rebook: StateEntry | undefined, weight: ReceiptWeight = {}, file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, slipText: string | undefined, joins: Joined | undefined;
 		if (setter.role === "main") {
 			// The integrator's: the slip arrived as a tower's forward to this session; the car is what that slip says, and the session that sent it to the tower is the coordinator. Nothing of the car comes from the caller.
-			const sent = this.forwardOf(head, setter.session);
-			if (!sent && state !== "received") this.expiredForward(project, head, setter.session, state);
+			const sent = this.receivedSlip(project, head, car.app, setter.session) ?? this.forwardOf(head, setter.session);
 			if (!sent) throw refusal(`sb: no forward by a tower carries head ${head.slice(0, 12)} to this session: a car slip reaches the integrator only as a forward from sb or the tower (the code stamps fwd-from).${restartWord(this.kept, this.since, this.d.now())}`);
 			const slip = sent.slip;
 			if (slip.over) throw refusal(slip.over);
@@ -378,6 +375,7 @@ export class CarBook {
 			name = carFileName(slip.app, head);
 			held = this.cars.get(project)?.get(name);
 			file = held?.file;
+			if (file && file.car.head !== head) throw refusal("sb: another car has the same short head");
 			label = slip.tickets[0] ?? name;
 			const claims: [string, boolean][] = [["app", car.app === undefined || car.app === slip.app], ["tickets", car.tickets === undefined || same(car.tickets, slip.tickets)], ["branch", car.branch === undefined || car.branch === slip.branch], ["coordinator", car.coordinator === undefined || car.coordinator === slip.coordinator]];
 			const off = claims.find(([, ok]) => !ok);
@@ -385,16 +383,19 @@ export class CarBook {
 			// A forward the tower made after the car ended is its coordinator sending the same head again (#14): the car starts a new life, and the state set here is its first. A landed car is not received again in any life (#15); returned, it tells the coordinator so.
 			const ended = file ? endOf(file) : undefined;
 			// Only a state at receipt starts a life: a car is dropped or landed in the life it was received in.
+			if (state === "received" && [...(this.cars.get(project)?.entries() ?? [])].some(([key, h]) => key.startsWith(`${name}${PAST}`) && h.file.states.some(s => s.state === "received" && s.train === fields.train))) throw refusal(`sb: car ${label} rode train ${String(fields.train)} in an earlier life and left it; received names the train it rides now`);
 			if (ended && sent.at > Date.parse(ended.at) && (state === "received" || state === "returned")) {
 				if (ended.state === "landed" && state === "received") throw refusal(landedWord(label, head, `landed in ${String(ended.version).slice(0, 60)}`));
 				// A train reads the life received for its own code (`lifeFor`), so a new life does not ride a train an earlier life of the car left.
-				const rode = [...(this.cars.get(project)?.entries() ?? [])].some(([key, h]) => (key === name || key.startsWith(`${name}${PAST}`)) && h.file.states.some((s) => s.state === "received" && s.train === fields.train));
-				if (state === "received" && rode) throw refusal(`sb: car ${label} rode train ${String(fields.train)} in an earlier life and left it; received names the train it rides now`);
+				if (state === "received" && file!.states.some(s => s.state === "received" && s.train === fields.train)) throw refusal(`sb: car ${label} rode train ${String(fields.train)} in an earlier life and left it; received names the train it rides now`);
 				before = held;
 				held = file = undefined;
 			}
 			const receipt = file?.states.find((s) => s.state === "received");
-			if (receipt && state === "received") throw refusal(`sb: car ${label} is already received`);
+			if (receipt && state === "received") {
+				if (receipt.train === fields.train) throw refusal(`sb: car ${label} is already received`);
+				rebook = receipt; // same car and handoff, subject to the receiving session and live-train checks below
+			}
 			if (!receipt && (state === "dropped" || state === "landed")) throw refusal(`sb: car ${label} was never received, so it is on no train`);
 			if (!slip.coordinator) throw refusal("sb: the slip names no coordinator");
 			if (receipt) await this.landing.endsReceived(project, file!, receipt, setter, state, fields, head, label);
@@ -441,7 +442,8 @@ export class CarBook {
 		}
 		let next: CarFile;
 		if (state === 'received' && checked?.app === file.app && checked.clash) file = {...file, clash:checked.clash};
-		try { next = addState(file, { state, fields, by: setter, at: iso(this.d.now()) }); } catch (error) { throw refusal((error as Error).message); }
+		if (rebook) { Object.assign(rebook, fields); next = file; } // keep the receipt's notice and identity, including a delivery in flight
+		else try { next = addState(file, { state, fields, by: setter, at: iso(this.d.now()) }); } catch (error) { throw refusal((error as Error).message); }
 		Object.assign(next, weight);
 		if (joins) joinTrain(this.d, joins.record, head);
 		// A new life starts with a notice record of its own, written at once so the journal never shows the new file beside the old life's record.
@@ -465,7 +467,7 @@ export class CarBook {
 		const board = b.ok && b.board.code === code && b.board.project === project ? b.board : undefined;
 		const yard = readYard(yardPath(this.d.stateDir, project));
 		const kept = this.d.openOf?.(project, code)?.kept, departed = this.trainOf(project, code)?.heads.includes(head) || (kept && openHeads(kept).includes(head)) || board?.cars.some(c => c.head === head) || (yard.ok && yard.yard.project === project && yard.yard.trains.some(t => t.code === code && t.status === "opened" && t.cars.some(c => c.head === head)));
-		const why = board && boardState(board, { now, alive: false, end: readEnd(path).end }) === "ended" ? "train ended" : board?.removed?.some(c => c.head === head) ? "car dropped from train" : !liveForward({ at: Date.parse(receipt.at) }, now) ? "receipt expired" : undefined;
+		const why = board && boardState(board, { now, alive: false, end: readEnd(path).end }) === "ended" ? "train ended" : board?.removed?.some(c => c.head === head) ? "car dropped from train" : !u.slip && !liveForward({ at: Date.parse(receipt.at) }, now) ? "receipt expired" : undefined;
 		if (why) {
 			this.unconfirmed.delete(`${project}\0${u.key}`);
 			this.dirty();
@@ -503,14 +505,12 @@ export class CarBook {
 		this.d.log?.("cars-set", { project, state: next.states.at(-1)!.state, car: label.slice(0, 40) });
 		queueMicrotask(() => this.d.onChange?.());
 	}
-	/**
-	 * The refusal of an integrator's state for a car it received whose forward the server no longer holds (TCR-F002): a forward counts `KEEP_MS` and the newest `MAX_FORWARDS`, and a train that runs long or stalls outlives it. The car's identity
-	 * still comes from a forward alone, so nothing is set; the word says why and the way back, a forward of the slip again. A car this session did not receive, or one that ended, gets the refusal it would get anyway.
-	 */
-	private expiredForward(project: string, head: string, session: string, state: CarState): void {
-		const held = [...(this.cars.get(project)?.entries() ?? [])].find(([key, h]) => !key.includes(PAST) && h.file.car.head === head)?.[1], file = held?.file;
-		const receipt = file?.states.find((s) => s.state === "received");
-		if (!file || !receipt || receipt.by.session !== session || endOf(file)) return;
-		throw refusal(`sb: car ${file.car.tickets[0] ?? head.slice(0, 12)} was received by this session, but the tower's forward of its slip has expired${restartWord(this.kept, this.since, this.d.now()) ? ` or went with the sb server's restart at ${iso(this.since)}` : ""} (the sb server keeps a forward ${KEEP_MS / 3_600_000} h, and the newest ${MAX_FORWARDS}${this.kept.kind === "memory" ? ", in memory only" : ""}): ask its coordinator ${file.coordinator} to send its slip to the tower again (call_tower why=shared); the tower forwards it again, and then set ${state}`);
+	/** The identity this integrator already received in this project. It grants nothing on another head, app, project, or later life. */
+	private receivedSlip(project: string, head: string, app: unknown, session: string): (Pick<ForwardRecord, "at" | "from" | "blocks"> & { slip: SlipFacts }) | undefined {
+		const cars = this.cars.get(project), found = isName(app) && cars?.get(carFileName(app, head));
+		const lives = (found ? [found] : app === undefined ? [...(cars?.values() ?? [])] : []).filter(({ file }) => file.car.head === head && !endOf(file) && file.states[0]?.by.session === session && file.states[0]?.state === "received");
+		if (lives.length > 1) throw refusal("sb: several received cars have that head: give app");
+		const file = lives[0]?.file;
+		return file && { from: file.coordinator, at: Date.parse(file.states[0]!.at), slip: { ...file.car, app: file.app, coordinator: file.coordinator } };
 	}
 }

@@ -76,7 +76,8 @@ export class CarNotices {
 	private async step(item: ReturnType<CarBook["pending"]>[number]): Promise<void> {
 		const { project, name, file, entry } = item, state = entry.state, record: StateNotice = item.notice ?? { attempts: [] };
 		const now = this.d.now();
-		if (record.deliveredAt || now - Date.parse(entry.at) > KEEP_MS) return;
+		const openReceipt = state === "received" && file.states.length === 1;
+		if (record.deliveredAt || (!openReceipt && now - Date.parse(entry.at) > KEEP_MS)) return;
 		const wrap = this.d.wrap;
 		if (state !== "received" && wrap && await wrap.ended(file.coordinator)) {
 			const ws = entry.by.workspace;

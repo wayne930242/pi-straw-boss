@@ -13,7 +13,7 @@ import { iso } from "./phrase.ts";
 //     coordinator, which for a slip is the forward's sender (the stamp's fwd-from), never the slip's own field, and the integrator. The coordinator's resend and the tower's forward set everything again.
 //   - Train opens are not kept here: a train is the book's again only when the tower opens it again (a repeated open, or the opener's take-back of the live train on the same manifest). `landed` is checked only against a remote read before the train existed (F006):
 //     the one an open in this server's life read, or, for a train `train end` ended, the one its open's row in the tower's opener ledger keeps (trainrestart-F002), never what the checkout names after the open.
-// Only live records are saved: a forward for the 24 hours it counts, a car until three days after it ended or a week after its last state. The newest that fit under the byte cap of the copy are kept (F005).
+// Only live records are saved: a forward for the 24 hours it counts, a received car with its slip until it ends, ended cars for three days and other history for a week at most. The newest that fit under the byte cap of the copy are kept (F005).
 
 /** How long a forward counts (carbook.ts), and how many are kept. */
 export const FORWARD_KEEP_MS = 24 * 3600_000, MAX_FORWARDS = 512;
@@ -45,9 +45,10 @@ export interface Dropped { what: string; why: string }
 export interface Restored { lives: Unconfirmed[]; held: SavedForward[]; omitted: number; dropped: Dropped[] }
 
 const ageOf = (at: string | number, now: number) => now - (typeof at === "number" ? at : Date.parse(at));
-/** Whether a car is still kept: ended three days ago at most (`endedAt` when its end is not in the file), or changed a week ago at most. */
-export function liveLife(file: CarFile, now: number, endedAt?: string): boolean {
+/** A received car with its slip stays actionable while queued. History keeps its age limits. */
+export function liveLife({ file, slip, endedAt }: { file: CarFile; slip?: string; endedAt?: string }, now: number): boolean {
 	const ended = endedAt ?? endOf(file)?.at, last = file.states.at(-1)?.at;
+	if (!ended && slip && file.states[0]?.state === "received") return true;
 	if (ended && ageOf(ended, now) >= ENDED_KEEP_MS) return false;
 	return last !== undefined && ageOf(last, now) < LIVE_KEEP_MS;
 }
@@ -82,7 +83,7 @@ export interface Keep { forwards: readonly AnyForward[]; lives: readonly Life[];
 export function savedOf(now: number, k: Keep, maxBytes = Infinity): SavedBook {
 	const newest = <T>(list: readonly T[], at: (x: T) => string | number) => [...list].sort((a, b) => ageOf(at(a), now) - ageOf(at(b), now));
 	// History a start took back whose end it cut (a `landed` or `dropped`) is not saved again: a later start would take it for a car that has not ended (F013).
-	const cars = [...k.lives.filter((l) => liveLife(l.file, now)), ...k.unconfirmed.filter((l) => liveLife(l.file, now, l.endedAt) && !(l.endedAt && !endOf(l.file)))].map((l) => ({ life: savedLife(l), at: l.file.states.at(-1)?.at ?? "" }));
+	const cars = [...k.lives.filter((l) => liveLife(l, now)), ...k.unconfirmed.filter((l) => liveLife(l, now) && !(l.endedAt && !endOf(l.file)))].map((l) => ({ life: savedLife(l), at: l.file.states.at(-1)?.at ?? "" }));
 	// Do not save a finished car's slip as an orphan when its larger car file cannot fit. Keep other slips of that forward.
 	const finished = finishedSlips();
 	for (const { file } of k.lives) finished.note(file);
@@ -160,7 +161,7 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
 		if (keys.has(key)) { dropped.push({ what: label, why: "the copy holds it twice" }); continue; }
 		keys.add(key);
 		if (noticeWrong) dropped.push({ what: `the notice record of ${label}`, why: noticeWrong });
-		if (!liveLife(life.file, now, life.endedAt)) continue;
+		if (!liveLife(life, now)) continue;
 		finished.note(life.file, got.end);
 		lives.push(life);
 		const to = life.file.states[0]!.by.session;
@@ -216,7 +217,7 @@ export function restartEntries(unconfirmed: Iterable<Unconfirmed>, held: readonl
 	const out: RestartEntry[] = [];
 	for (const u of unconfirmed) {
 		const first = u.file.states[0];
-		if (!first || u.endedAt || endOf(u.file) || !liveLife(u.file, now) || reached.has(`${u.file.car.head}\0${first.by.session}`)) continue;
+		if (!first || u.endedAt || endOf(u.file) || !liveLife(u, now) || reached.has(`${u.file.car.head}\0${first.by.session}`)) continue;
 		out.push({ app: u.file.app, tickets: [...u.file.car.tickets], head: u.file.car.head, coordinator: u.file.coordinator, integrator: first.by.session, at: first.at, state: "received", project: u.project });
 	}
 	for (const f of held) {

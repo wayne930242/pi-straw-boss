@@ -61,7 +61,7 @@ stateDiagram-v2
 
 A returned or dropped car that its coordinator sends again with the same head, its slip put right, is received or returned as a new car would be. A landed car is not received again: a car lands once, and the coordinator of one that is sent again is told it is on the base already. A car the integrator receives for a train that is already open joins that train while it has not run its first assemble, and sb tells the train to assemble it; after that the receipt is refused, and the car goes with the next train.
 
-As coordinator, complete the car todo with sb's `received` notice as evidence. Take the next ready task; if nothing remains, call `boss_wrap` and name the car and head. Only work that needs the landed change waits. After wrap, a return or drop goes straight to the tower for reassignment; a landing goes in its logbook without waking it.
+If landing is all that remains of a car todo, complete it with sb's `received` notice as evidence. Never move unfinished work to the pool just to wrap. Take the next ready task; if nothing remains, call `boss_wrap` and name the car and head. Only work that needs the landed change waits. After wrap, a return or drop goes straight to the tower for reassignment; a landing goes in its logbook without waking it.
 
 Integrators:
 

@@ -188,6 +188,8 @@ test("merge train: main hands integration cars over with why shared, planning st
 	// 0.92.0 (just-in-time prompts): a slip's wait for the car notice is call_tower's result, the board's privacy and "not a report" board_set's description (tests/just-in-time.test.ts).
 	assert.match(SLIP_NOTE, /received notice/);
 	assert.match(main, /`received`.*todo.*ready.*boss_wrap.*car and head/);
+	assert.match(main, /only landing remains/);
+	assert.match(main, /Never pool unfinished work to wrap/);
 	const plan = readFileSync(`${PROMPT_DIR}/planning.md`, "utf8");
 	for (const term of ["`Light checks`", "once, by the integrator", "`integrating`'s Principle", "`blockedBy`", "landed change", "receipt"]) assert.ok(plan.includes(term), `planning.md names ${term}`);
 	for (const file of ["tower.md", "tower-run.md"]) {
@@ -307,7 +309,7 @@ test("train workers: train.md ends with its own block of the seven seams in the 
 	const at = (seam: string) => mainLines.find((line) => line.startsWith(`- ${seam}:`))!;
 	assert.ok(at("Batch owner").includes("one integrator per project schedules; tower opens each departed `train`"));
 	assert.ok(at("Record").includes("under `{{state}}/trains/<project>/`") && at("Record").includes("integrator owns `<app>.json`; train owns `<app>/<code>.json`"), "Record names the index and the per-train files, both under trains/");
-	assert.match(at("Handoff route"), /`received` completes your car todo: cite the notice/);
+	assert.match(at("Handoff route"), /`received`.*car todo.*cite the notice/);
 	assert.ok(at("Approval").includes("`accept` for acceptance"), "the boss's nod on acceptance is quoted in accept");
 });
 
