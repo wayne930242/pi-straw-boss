@@ -324,13 +324,13 @@ for (const model of MODELS) test(`${model}: heavy-taken and heavy-released carry
 	(wall += 2000), (mono += 2000);
 	(wall += 3 * 3600_000), (mono += monoAsleep(model, 3 * 3600_000)); // asleep
 	assert.equal(b.try().held, undefined, "the look after a sleep takes nothing for a minute (W1)");
-	(wall += 61_000), (mono += 61_000);
+	(wall += 61_000), (mono += 60_999.75); // fractional monotonic time rounds up in heavy-taken
 	const held = b.try().held!;
 	assert.ok(held);
 	// On the Mac the late look's step counts nothing, its 2 s awake before the sleep included: the cost of a clock that runs through sleep, which only errs late.
 	const taken = JSON.parse(logs.filter((l) => l.startsWith("heavy-taken "))[1]!.slice("heavy-taken ".length));
 	assert.deepEqual([taken.waitedMs, taken.awakeMs], [3 * 3600_000 + 63_000, model === "mac" ? 61_000 : 63_000]);
-	(wall += 30_000), (mono += 30_000);
+	(wall += 30_000), (mono += 29_999.75); // likewise in heavy-released
 	held.beat();
 	(wall += 2 * 3600_000), (mono += monoAsleep(model, 2 * 3600_000)); // asleep while it holds
 	(wall += 1000), (mono += 1000);

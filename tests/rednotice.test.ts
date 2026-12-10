@@ -42,6 +42,20 @@ test("ps rows: pid, ppid, resident KB, the executable's path (spaces and non-ASC
 	assert.deepEqual(parseMem("  952   951 3355443 next-server (v15.1.0)\n"), [{ pid: 952, ppid: 951, rssKb: 3355443, comm: "", args: "next-server (v15.1.0)" }], "no comm column: the command line alone");
 });
 
+test("seeded canaries in command arguments never enter the process name", () => {
+	let seed = 373;
+	const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+	for (let i = 0; i < 64; i++) {
+		const secret = `canary-${next().toString(36)}`, gap = [" ", "  ", "\t"][next() % 3]!;
+		for (const arg of [secret, `KEY=${secret}`, `https://user:${secret}@example.test/job.js`, `--token=${secret}`, `'${secret} words'`, `"two ${secret}"`, `<<<"${secret}"`]) {
+			for (const [cmd, name] of [["node", "node"], ["python3 /opt/run.py", "python3 run.py"], ["curl", "curl"]] as const) {
+				const args = `${cmd}${gap}${arg}`, exe = `/usr/bin/${cmd.split(" ")[0]}`;
+				assert.equal(procName(exe, args), name, args);
+			}
+		}
+	}
+});
+
 test("a process is named by its executable (comm), never its arguments: a title, a script under an interpreter, a bundle", () => {
 	assert.equal(procName("/usr/local/bin/node", "next-server (v15.1.0)"), "next-server");
 	assert.equal(procName("/usr/local/bin/node", "node /a/node_modules/.bin/vitest run --reporter dot"), "node vitest");
