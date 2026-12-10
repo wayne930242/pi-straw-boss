@@ -128,6 +128,7 @@ export function noticeLine(car: Pick<YardCar, "tickets" | "notice">): NoticeView
 		return { text: m.yard_notice_unreadable({ ticket, reason: why.said }), tone: "unreadable", ...(why.title ? { title: why.title } : {}) };
 	}
 	const state = CAR[n.state](), from = (text: string) => (n.journal ? m.yard_notice_from_file({ text }) : text);
+	if (n.status === "recorded") return { text: from(m.yard_notice_recorded({ ticket, state })), tone: "told" };
 	if (n.status === "delivered") return { text: from(m.yard_notice_delivered({ ticket, state })), tone: "told" };
 	if (n.status === "escalated") return { text: from(m.yard_notice_escalated({ ticket })), tone: "escalated" };
 	return { text: from(n.attempts > 0 ? m.yard_notice_pending({ ticket, state, attempts: n.attempts }) : m.yard_notice_pending_first({ ticket, state })), tone: "pending", ...(n.last ? { detail: m.yard_notice_last({ answer: n.last }) } : {}) };

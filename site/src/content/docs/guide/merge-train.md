@@ -61,6 +61,8 @@ stateDiagram-v2
 
 A returned or dropped car that its coordinator sends again with the same head, its slip put right, is received or returned as a new car would be. A landed car is not received again: a car lands once, and the coordinator of one that is sent again is told it is on the base already. A car the integrator receives for a train that is already open joins that train while it has not run its first assemble, and sb tells the train to assemble it; after that the receipt is refused, and the car goes with the next train.
 
+As coordinator, complete the car todo with sb's `received` notice as evidence. Take the next ready task; if nothing remains, call `boss_wrap` and name the car and head. Only work that needs the landed change waits. After wrap, a return or drop goes straight to the tower for reassignment; a landing goes in its logbook without waking it.
+
 Integrators:
 
 - A project has one integrator on the whole computer. Its project is `integration.project` at the top of `apps.json`, else the repository's folder name; set it when your integrator already runs under another name.

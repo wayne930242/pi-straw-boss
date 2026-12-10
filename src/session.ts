@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { ExtensionContext, SessionStartEvent } from "@earendil-works/pi-coding-agent";
 import type { Briefing } from "./briefing.ts";
 import type { Control } from "./closemain.ts";
+import { setWrapEnd } from "./wraprecord.ts";
 import type { Digest } from "./digest.ts";
 import type { Guard } from "./guard.ts";
 import { isHead, isSub, type Place, panes, place, report, tabs, TOWER_LABEL, waitFor, workspaces } from "./herdr.ts";
@@ -155,6 +156,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		s.duty = isMainKind(s.saved.duty) ? s.saved.duty : undefined; // the migration's guard is this live value (docs/specs/2026-11-09-agent-kinds.md §2)
 		s.branch = () => ctx.sessionManager.getBranch();
 		s.file = ctx.sessionManager.getSessionFile();
+		if (s.saved.wrapped) await setWrapEnd(guiDir, ctx.sessionManager.getSessionId(), false); // the boss resumed this session: it is no longer ended
 		armSignals(); // pi has its signal handlers by now; a SIGHUP or SIGTERM is told apart from a typed /quit at the shutdown (signalseen.ts)
 		// A tower here is one by its process: started with STRAW_BOSS_ROLE=tower (state.ts), or a tower already in an earlier start of this process. A Herdr restore resumes the pane into this session
 		// file without the variable: the saved entry or the role record then claims the role, and the claim is proven against Herdr with the workspace check below (`towerProof`), never taken from the file.
@@ -411,6 +413,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		if (runMode.mode !== "normal") return;
 		// This session's board entry goes with the session on quit, new, resume, and fork (its id is done in this process); a reload keeps it.
 		if (s.closing && !s.closing.keepRole && s.saved.successor?.main) try { handOnClaims(guiDir, (ctx as { sessionManager?: { getSessionId?(): string } } | undefined)?.sessionManager?.getSessionId?.() || me(), s.saved.successor.main, cfg.now()); } catch { /* the lineage head still names the successor until the record goes */ } // pool claims follow a handover (pool/lineage.ts)
+		if (s.closing?.wrapSession && event.reason === "quit" && !signalSeen()) await setWrapEnd(guiDir, s.closing.wrapSession, true).catch(e => tell(`Could not record wrap: ${e.message}`, "warning"));
 		if (s.closing && !s.closing.keepRole) roles.forget(); // closed on purpose: a Herdr restore does not bring it back (roles.ts)
 		// Ended without a close: how is kept on the record, so a tower's revive tells a quit from a death (dead.ts). A crash or a pane Herdr closed runs none of this, and leaves no mark.
 		else if (!s.closing && event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit");

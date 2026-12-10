@@ -130,6 +130,7 @@ test("a car's departure condition: alone, with another car, after and by a time;
 test("each car's notice line: told, telling with its try, reported up, and one that cannot be read said so", () => {
 	const told = T.noticeLine(car({ tickets: ["T-12"], notice: { state: "landed", status: "delivered", attempts: 1, at: iso(MIN) } }))!;
 	assert.deepEqual([told.text, told.tone], ["已通知 T-12：已落地", "told"]);
+	assert.equal(T.noticeLine(car({ notice: { state: "landed", status: "recorded", attempts: 0 } }))!.text, "已記入日誌：T-15 已落地（送車者已收工）");
 	const pending = T.noticeLine(car({ tickets: ["T-15"], notice: { state: "returned", status: "pending", attempts: 2, last: "queued" } }))!;
 	assert.deepEqual([pending.text, pending.tone, pending.detail, pending.title], ["通知中 T-15：退回（重試 2）", "pending", "最後一次回覆：queued", undefined], "the broker's last answer is text on the card, not a tooltip");
 	assert.equal(T.noticeLine(car({ notice: { state: "received", status: "pending", attempts: 0 } }))!.text, "通知中 T-15：已收件");

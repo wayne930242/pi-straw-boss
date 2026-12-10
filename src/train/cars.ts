@@ -169,7 +169,7 @@ export const OUTCOMES = ["delivered", "queued", "failed", "not-live", "unknown"]
 export type Outcome = (typeof OUTCOMES)[number];
 export interface Attempt { at: string; outcome: Outcome; answer?: string }
 /** `tower`: the attempts to tell the tower that the coordinator could not be (§5.5, step 5); `escalatedAt` is set when one of them was taken. */
-export interface StateNotice { id?: string; attempts: Attempt[]; deliveredAt?: string; escalatedAt?: string; tower?: Attempt[] }
+export interface StateNotice { id?: string; attempts: Attempt[]; deliveredAt?: string; escalatedAt?: string; /** Settled for a coordinator that wrapped (landed milestone or rework sent to the tower). */ recordedAt?: string; tower?: Attempt[] }
 /** `<car file>.notice.json`: per state, what the server sent and what the broker answered (the server is its one writer). */
 export interface NoticeRecord { v: 1; states: Partial<Record<CarState, StateNotice>> }
 const MAX_ATTEMPTS = 64, MAX_ANSWER = 600;
@@ -197,18 +197,19 @@ export function validateNoticeRecord(value: unknown): string[] {
 			if (!Array.isArray(list) || list.length > MAX_ATTEMPTS) out.push(`${path}.${key} must be a list of at most ${MAX_ATTEMPTS} attempts`);
 			else list.forEach((attempt, i) => out.push(...attemptRefusals(attempt, `${path}.${key}[${i}]`)));
 		}
-		for (const key of ["deliveredAt", "escalatedAt"] as const) if (present(entry[key]) && !isoTime(entry[key])) out.push(`${path}.${key} must be an ISO time with its zone`);
+		for (const key of ["deliveredAt", "escalatedAt", "recordedAt"] as const) if (present(entry[key]) && !isoTime(entry[key])) out.push(`${path}.${key} must be an ISO time with its zone`);
 		if (present(entry.id) && !text(entry.id, 128)) out.push(`${path}.id must be a string of at most 128 characters`);
 	}
 	return out;
 }
-export type NoticeStatus = { kind: "pending"; attempts: number; last?: string } | { kind: "delivered" | "escalated"; attempts: number; at: string };
+export type NoticeStatus = { kind: "pending"; attempts: number; last?: string } | { kind: "delivered" | "escalated" | "recorded"; attempts: number; at: string };
 
-/** A notice is told when the broker said `socket_delivered` (`deliveredAt`) or the tower was told the coordinator is gone (`escalatedAt`); queued, failed and unknown attempts are not. */
+/** A notice settles on socket delivery, tower escalation, or a landing recorded for a wrapped coordinator; queued, failed and unknown attempts are not enough. */
 export function noticeStatus(record: NoticeRecord | undefined, state: CarState): NoticeStatus {
 	const entry = record?.states[state], attempts = entry?.attempts ?? [];
 	if (entry && isoTime(entry.deliveredAt)) return { kind: "delivered", attempts: attempts.length, at: entry.deliveredAt };
 	if (entry && isoTime(entry.escalatedAt)) return { kind: "escalated", attempts: attempts.length, at: entry.escalatedAt };
+	if (state === "landed" && entry && isoTime(entry.recordedAt)) return { kind: "recorded", attempts: attempts.length, at: entry.recordedAt };
 	const last = attempts.at(-1);
 	return last ? { kind: "pending", attempts: attempts.length, last: last.answer ?? last.outcome } : { kind: "pending", attempts: 0 };
 }

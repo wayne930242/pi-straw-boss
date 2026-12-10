@@ -28,11 +28,11 @@ export const afterExit = (pid: number, args: string[]) => {
  */
 /** A close that is a normal end (the boss: 「Wrap up or handoff 掉的，記得都要當成正常結束」): a wrap-up, a handover's close, a tower's close after a done report. It runs no close-out. */
 export type NormalEnd = "wrap" | "handover" | "done";
-export function createClosing({ cfg, s }: Kit, closeout?: () => Promise<unknown>) {
+export function createClosing({ cfg, s, me }: Kit, closeout?: () => Promise<unknown>) {
 	return (keepPane: boolean, normal?: NormalEnd): string | undefined => {
 		if (!s.quit) return "This session has not started yet.";
 		if (s.closing) return undefined; // a close under way already waits for its close-out and quits once (SR-F001)
-		s.closing = { keepPane };
+		s.closing = { keepPane, ...(normal === "wrap" ? { wrapSession: me() } : {}) };
 		// A main closed for good stops its unfinished subagent runs first (closeout.ts), for 20 s at most; whatever it reached, the close goes on.
 		const out = Promise.race([Promise.resolve().then(() => (normal ? undefined : closeout?.())).catch(() => {}), cfg.sleep(CLOSEOUT_MS)]);
 		void out.then(() => {

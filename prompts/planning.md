@@ -29,7 +29,7 @@ Plan record: one todo per task. A quick scout needs no todo.
 
 A checkpoint todo is `blockedBy` its contributors; `item` adds join anchors automatically.
 <!-- integration -->
-Car slip = handoff. Brief car workers to declare `risk:` in their final report at the final head, running the project rating command if named. Follow `integrating`'s Principle: before handoff clear P0/P1 review, test your change and run the project skill's `Light checks`. `Full gates` run once, by the integrator, on the integrated pre-dev head. Before sending the slip, run `integration.accept` on your branch per `## Acceptance`, get the boss's nod, write absolute paths in `accept:` and `evidence`, and use the main prompt's `train check`: `--accept <file> --app-accept <integration.accept> --slip <slip>` (`--accept none` for empty `integration.accept`); a `human` anchor is this acceptance, not the train's.
+Car slip = handoff; receipt is its evidence. Only a todo `blockedBy` the landed change waits. Workers report final-head `risk:`; run the project's rating command if named. Follow `integrating`'s Principle: before handoff clear P0/P1 review, test your change and run the project skill's `Light checks`. `Full gates` run once, by the integrator, on the integrated pre-dev head. Before handoff run `integration.accept` on your branch per `## Acceptance`, get the boss's nod, write absolute paths in `accept:` and `evidence`, and run `train check`: `--accept <file> --app-accept <integration.accept> --slip <slip>` (`--accept none` for empty `integration.accept`); a `human` anchor is this acceptance, not the train's.
 <!-- /integration -->
 
 ## 4. Seam bindings

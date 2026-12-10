@@ -4,7 +4,7 @@ import type { CarState } from "./train/cars.ts";
 // the code that chooses one stays where the moment happens. Each names its moment and who reads it. Imports nothing at run time, so the sb server (src/server/) takes its own from here too.
 
 /** The idle nudge (idlewake.ts, wired in wrapup.ts): a coordinator or integrator main idle 30 minutes with nothing running. */
-export const NUDGE_TEXT = "sb: you have been idle 30 minutes. Is your work done? If work remains: dispatch your ready todos now; none ready, take your next eligible work; or clean up stale todos. If you wait on someone other than the boss, set that todo's `metadata.waitsOn` (who) and stop. If it is done: answer the intercom asks you owe, remove the worktrees you made, complete or delete every todo, stop your monitors and loops, write a daily memory entry if you have a memory tool, then call boss_wrap with a summary: auto mode approves; otherwise it asks the boss before this pane closes.";
+export const NUDGE_TEXT = "sb: you have been idle 30 minutes. A received car alone is not a wait. If work remains: dispatch your ready todos now; none ready, take your next eligible work; or clean up stale todos. If you wait on someone other than the boss, set that todo's `metadata.waitsOn` (who) and stop. If it is done: answer the intercom asks you owe, remove the worktrees you made, complete or delete every todo, stop your monitors and loops, write a daily memory entry if you have a memory tool, then call boss_wrap with a summary naming any received car and head: auto mode approves; otherwise it asks the boss before this pane closes.";
 /** The worker's nudge (wrapup.ts): a worker opened for a teammate's device, idle 15 minutes with nothing running and no final report (docs/specs/2026-11-26-ally-workers.md). */
 export const WORKER_NUDGE = "sb: you have been idle 15 minutes. Finish the brief now, or send your final report with call_tower why: milestone (blocked or done): it is your only one, and your pane closes after it. At 60 minutes idle without it the box stops you and keeps your worktree.";
 /** `boss_wrap`'s description (wrapup.ts): every main that has the tool, on every turn. */
@@ -25,7 +25,7 @@ export const ROUTE_NOTE = "sb hands it to the main whose topic covers it, or the
 /** The end of a route's work a tower hands a main for its sender, by sb or a run's `forward` alike (server/towerdirect.ts `handedText`, docs/specs/2026-12-02-tower-direct.md §4): that main, which owes the result to the sender. */
 export const handedNote = (sender: string) => `(sb: handed to you because your topic covers this work. Send the result to session ${sender}, which asked for it, with intercom send (to: "${sender}"), not to the tower.)`;
 /** After a `shared` call whose message carries a car slip (link/waitcall.ts `withMoment`): the main that sent the slip. */
-export const SLIP_NOTE = "It carries a car slip: the car has not landed until sb's car notice says landed, and a returned car is yours to rework.";
+export const SLIP_NOTE = "Slip sent. Complete the handoff on sb's received notice, not this forward.";
 /** A capacity notice (server/capops.ts `tellCap`): the end of the copy the main whose work it is gets (`under`, `stale`). */
 export const MAIN_CAP_HINT = " · your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) in your todos, and reply to whoever asked";
 /** The stale reminder's own copy ends with how to snooze it, in the same line (docs/specs/2026-11-28-stale-snooze.md). */
@@ -34,7 +34,7 @@ export const SNOOZE_HINT = " · or snooze this reminder: boss_snooze {why, for: 
 export const ACT_ON_IT = "This is the boss's answer to your wait: act on it.";
 /** A car notice (server/carnotices.ts): what the coordinator does next, after the line it is sent. A dropped car has no rule of its own. */
 export const NOTICE_NEXT: Record<CarState, string> = {
-	received: "Its task has not landed yet: wait for the landed notice.",
+	received: "Complete the car todo with this receipt as evidence. Do ready work; wait only for a todo blocked on landing. If done, call boss_wrap naming car and head.",
 	returned: "Rework the car, then send a new car slip.",
 	dropped: "",
 	landed: "The car landed. Complete a car-landed todo; a deployment todo still needs deployment evidence.",
@@ -52,7 +52,7 @@ export const holdEndedText = (who: string, why: string) => `sb: the hold of this
 export const HELD_CAP_HINT = " · this device is held: finish the item in hand or report it blocked; start no new work; delete, or set `metadata.waitsOn`, on todos you will not start";
 export const HELD_STANDING_HINT = " · this device is held: do not dispatch new work here";
 /** A held box's idle nudge (wrapup.ts) and standing wake (idlewake.ts `armWake`), and the line its revives and tower briefs carry (revive.ts, server/towerbrief.ts). */
-export const HELD_NUDGE = "sb: you have been idle 30 minutes, and this device is held by a teammate's main. Finish the item in hand or report it blocked; take no next eligible work; set `metadata.waitsOn` on the todos you will not start, or delete them. If your work is done, wrap up as usual: answer the asks you owe, remove your worktrees, complete or delete every todo, stop your monitors and loops, then call boss_wrap with a summary.";
+export const HELD_NUDGE = "sb: you have been idle 30 minutes, and this device is held by a teammate's main. Finish the item in hand or report it blocked; take no next eligible work; set `metadata.waitsOn` on the todos you will not start, or delete them. A received car alone is not a wait. If done, wrap up as usual: answer the asks you owe, remove your worktrees, complete or delete every todo, stop your monitors and loops, then call boss_wrap with a summary naming any received car and head.";
 export const HELD_ARM_TEXT = "sb: you have nothing armed, and this device is held by a teammate's main: arm only the watches over work that runs now, not loops or watches that pick new tickets, and say in your todos that the device is held.";
 export const heldLine = (who: string) => `This device is held by ${who}: route no new work to this device's own mains; answer a request for new work from anyone else: held by ${who}.`;
 /** The holding main's room notice (server/capwatch.ts `held-room`): a box it holds has had room for 10 minutes. */

@@ -186,9 +186,10 @@ test("merge train: main hands integration cars over with why shared, planning st
 	const main = readFileSync(`${PROMPT_DIR}/main.md`, "utf8");
 	for (const term of ["`integration`", "only integrators claim pre-dev branches", "never merge to base", "`why: shared`", "tower forwards slip to integrator"]) assert.ok(main.includes(term), `main.md names ${term}`);
 	// 0.92.0 (just-in-time prompts): a slip's wait for the car notice is call_tower's result, the board's privacy and "not a report" board_set's description (tests/just-in-time.test.ts).
-	assert.ok(SLIP_NOTE.includes("the car has not landed until sb's car notice says landed"));
+	assert.match(SLIP_NOTE, /received notice/);
+	assert.match(main, /`received`.*todo.*ready.*boss_wrap.*car and head/);
 	const plan = readFileSync(`${PROMPT_DIR}/planning.md`, "utf8");
-	for (const term of ["`Light checks`", "once, by the integrator", "`integrating`'s Principle"]) assert.ok(plan.includes(term), `planning.md names ${term}`);
+	for (const term of ["`Light checks`", "once, by the integrator", "`integrating`'s Principle", "`blockedBy`", "landed change", "receipt"]) assert.ok(plan.includes(term), `planning.md names ${term}`);
 	for (const file of ["tower.md", "tower-run.md"]) {
 		const text = readFileSync(`${PROMPT_DIR}/${file}`, "utf8");
 		for (const term of file === "tower.md" ? ["`integration`", "integrator", "boss_open_main"] : ["`integration`", "integrator", "boss_open_main", "integrator.md"]) assert.ok(text.includes(term), `${file} names ${term}`);
@@ -306,7 +307,7 @@ test("train workers: train.md ends with its own block of the seven seams in the 
 	const at = (seam: string) => mainLines.find((line) => line.startsWith(`- ${seam}:`))!;
 	assert.ok(at("Batch owner").includes("one integrator per project schedules; tower opens each departed `train`"));
 	assert.ok(at("Record").includes("under `{{state}}/trains/<project>/`") && at("Record").includes("integrator owns `<app>.json`; train owns `<app>/<code>.json`"), "Record names the index and the per-train files, both under trains/");
-	assert.ok(at("Handoff route").includes("sb sends received/returned/dropped/landed to `coordinator` (sender's session ID)"));
+	assert.match(at("Handoff route"), /`received` completes your car todo: cite the notice/);
 	assert.ok(at("Approval").includes("`accept` for acceptance"), "the boss's nod on acceptance is quoted in accept");
 });
 
@@ -367,7 +368,7 @@ test("train workers: planning, apps-config, main and the tower prompts say the n
 	assert.ok(run.includes("answer the integrator with `tower_reply`: the train's session id, or the refusal"), "the integrator hears the train's open");
 	assert.ok(read("tower.md").includes("needs the tower runs (`towerRuns.enabled`)") && !read("tower.md").includes("`forward:"), "the resident tower forwards nothing");
 	assert.ok(read("tower-run.md").includes("once per code") && read("tower-run.md").includes("two opened mains"), "tower-run.md opens one train per code, outside the two");
-	assert.ok(read("tower-run.md").includes("a car notice") && read("tower-run.md").includes("coordinator that is gone"), "tower-run.md routes the sb server's blocked about a car notice");
+	assert.ok(read("tower-run.md").includes("car notice") && read("tower-run.md").includes("coordinator that is gone"), "tower-run.md routes the sb server's blocked about a car notice");
 	// Issue #13: the integrator's session hands the tower a `returned` notice the sb server lost (carwait.ts), and the run passes it on.
 	assert.ok(read("tower-run.md").includes("One from an integrator about a `returned` notice sb cannot confirm carries the notice: when that coordinator is live, send it the notice with `tower_reply` (`to`: its session id)"), "tower-run.md passes on a returned notice the integrator hands it");
 });

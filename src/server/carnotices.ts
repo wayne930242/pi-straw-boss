@@ -1,4 +1,5 @@
 import { iso } from "./phrase.ts";
+import { addEntry, cutText } from "./logbook.ts";
 import { createHash } from "node:crypto";
 import type { IntercomLike } from "./kit.ts";
 import { stamp } from "../header.ts";
@@ -21,6 +22,7 @@ export type Intercom = Pick<IntercomLike, "listSessions" | "send">;
 
 export interface NoticeDeps {
 	book: CarBook;
+	wrap?: { ended(id: string): Promise<boolean>; logDir: string };
 	now(): number;
 	/** The server's own intercom connection; undefined while the broker is not connected. */
 	intercom(): Intercom | undefined;
@@ -75,6 +77,17 @@ export class CarNotices {
 		const { project, name, file, entry } = item, state = entry.state, record: StateNotice = item.notice ?? { attempts: [] };
 		const now = this.d.now();
 		if (record.deliveredAt || now - Date.parse(entry.at) > KEEP_MS) return;
+		const wrap = this.d.wrap;
+		if (state !== "received" && wrap && await wrap.ended(file.coordinator)) {
+			const ws = entry.by.workspace;
+			if (!ws) return;
+			const car = `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head}`;
+			if (state === "landed") {
+				addEntry(wrap.logDir, { kind: "milestone", workspace: ws, label: ws, at: now, from: { id: entry.by.session, name: entry.by.name }, msg: idStem(item), text: cutText(`${car} — ${stateLine(file, entry)}`) }, now);
+				this.d.book.updateNotice(project, name, entry, r => { r.recordedAt = iso(now); });
+			} else await this.escalate(item, "", `${car} was ${state}: ${entry.reason}. Its coordinator ${file.coordinator} wrapped. Route rework to the main covering the topic, or open one.`);
+			return;
+		}
 		const intercom = this.d.intercom();
 		if (!intercom) return;
 		// Keyed by the state's own life (its id stem names the moment it was set), not by the car's file name, which a new life takes over (car-forward-F001).
@@ -132,7 +145,7 @@ export class CarNotices {
 	}
 
 	/** One `blocked` call to the tower of the setter's workspace, naming the car, the state, the coordinator and the notice text. It counts once the tower's mailbox has it. */
-	private async escalate(item: ReturnType<CarBook["pending"]>[number], why: string): Promise<void> {
+	private async escalate(item: ReturnType<CarBook["pending"]>[number], why: string, wrappedRework?: string): Promise<void> {
 		const { project, name, file, entry } = item, state = entry.state, record: StateNotice = this.d.book.noticeOf(project, name, entry) ?? { attempts: [] };
 		if (record.escalatedAt) return;
 		const tries = record.tower ?? [], now = this.d.now();
@@ -142,7 +155,7 @@ export class CarNotices {
 		const workspace = entry.by.workspace, intercom = this.d.intercom();
 		if (!workspace || !intercom) return;
 		// The coordinator's work went on to a live session (a rotation or a handover): the notice goes there by code, once per state, and the tower hears it only when that session does not take it.
-		const next = this.d.direct?.() !== false ? this.d.successor?.(file.coordinator) : undefined;
+		const next = !wrappedRework && this.d.direct?.() !== false ? this.d.successor?.(file.coordinator) : undefined;
 		if (next !== undefined && next !== file.coordinator && !record.attempts.some((a) => a.answer?.startsWith(SUCCESSOR))) {
 			const live = await intercom.listSessions().then((all) => all.some((x) => x.id === next), () => undefined);
 			if (live === undefined) return; // the broker cannot be asked: the next look tries again
@@ -155,7 +168,7 @@ export class CarNotices {
 			}
 		}
 		const to = this.d.tower(workspace), by = entry.by;
-		const text = `car ${file.car.tickets[0] ?? "?"} is ${state} (${project}/${file.app}) and its coordinator ${file.coordinator} could not be told: ${why}. The notice: ${this.line(item)}`;
+		const text = wrappedRework ?? `car ${file.car.tickets[0] ?? "?"} is ${state} (${project}/${file.app}) and its coordinator ${file.coordinator} could not be told: ${why}. The notice: ${this.line(item)}`;
 		const message = stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "call_tower", scope: "tower", to: [{ name: "tower", id: to, role: "tower" }], reply: false, why: "blocked" }, text);
 		let attempt: Attempt;
 		let taken = false;
@@ -168,7 +181,10 @@ export class CarNotices {
 		}
 		this.d.book.updateNotice(project, name, entry, (r) => {
 			(r.tower ??= []).push(attempt);
-			if (taken) r.escalatedAt = iso(this.d.now());
+			if (taken) {
+				r.escalatedAt = iso(this.d.now());
+				if (wrappedRework) r.recordedAt = r.escalatedAt;
+			}
 		});
 		this.d.log?.("cars-escalate", { project, state: state as CarState, taken });
 	}

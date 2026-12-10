@@ -7,7 +7,7 @@ import { slipRefusals } from "../train/slipcheck.ts";
 
 // Received cars taken back after an sb server restart (todo #256; the boss, 2026-12-04: speed up delivery; a resend of every slip cost about ten minutes). The book's saved copy brings each car back as history (carkeep.ts); this takes a car
 // the integrator had received and that had not ended back as the book's own again, so its coordinator sends nothing, when two things still hold: its slip passes the check the tower's door runs (`slipRefusals`: the parse, the app's
-// `integration.accept`, `risk:` for a budgeted app, and its coordinator), read against the apps.json of its integrator's workspace now, and its coordinator, or the live session its work went on to, is live. Any other car is returned
+// `integration.accept`, `risk:` for a budgeted app, and its coordinator), read against the apps.json of its integrator's workspace now, and its coordinator wrapped normally, is live, or has a live successor. Any other car is returned
 // with the reason, so the notice sender tells its coordinator (or the tower, when nobody is live) to send the slip again, as before. Trains are not this: a train is the book's again when its integrator reopens it on the same
 // manifest (train/takeback.ts), and `landed` still trusts only what that open's row keeps.
 // A car taken back keeps its saved notice record with its deliveries, so a received notice already told is not sent again; the forward of its slip comes back with it (sent at its receipt), so the integrator can set it, and it ages
@@ -24,6 +24,7 @@ export interface RehydrateDeps {
 	sessions(): Promise<readonly string[] | undefined>;
 	/** The session a coordinator's work went on to (peertargets.ts `successorOf`); the coordinator itself when none. */
 	successor(id: string): string;
+	wrapped?(id: string): Promise<boolean>;
 	/** The checkout of the workspace a live session runs in, where its project's apps.json is; undefined when the session is not found. */
 	checkout(session: string): Promise<string | undefined>;
 	/** The door's check of a slip (train/slipcheck.ts `slipRefusals`). */
@@ -41,7 +42,7 @@ function riding(u: Unconfirmed) {
 /** Why a held car is not taken back (`missing` when a session was not found, which a first look does not decide), or undefined when it may be. */
 async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<string>): Promise<{ why: string; missing?: true } | undefined> {
 	const coordinator = u.file.coordinator, next = d.successor(coordinator), integrator = u.file.states[0]!.by.session, moved = next !== coordinator;
-	if (!live.has(coordinator) && !(moved && live.has(next))) return { why: `its coordinator ${coordinator}${moved ? ` and the session its work went on to (${next}) are` : " is"} not live`, missing: true };
+	if (!live.has(coordinator) && !(moved && live.has(next)) && !await d.wrapped?.(coordinator)) return { why: `its coordinator ${coordinator}${moved ? ` and the session its work went on to (${next}) are` : " is"} not live`, missing: true };
 	const facts = u.slip ? slipFacts(u.slip) : undefined;
 	if (!u.slip || !facts) return { why: "its saved slip cannot be parsed" };
 	if (facts.app !== u.file.app || facts.head !== u.file.car.head || facts.branch !== u.file.car.branch || facts.tickets.join(" ") !== u.file.car.tickets.join(" ")) return { why: "its saved slip names another car" };

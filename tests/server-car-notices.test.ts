@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { fieldsOf } from "../src/header.ts";
+import { readBook } from "../src/server/logbook.ts";
 import { CarBook } from "../src/server/carbook.ts";
 import { CarNotices, type Intercom } from "../src/server/carnotices.ts";
 import { noticeStatus, noticeSatisfied } from "../src/train/cars.ts";
@@ -31,20 +32,44 @@ class FakeIntercom implements Intercom {
 	};
 	to(id: string) { return this.sent.filter((s) => s.to === id); }
 }
-async function setup(o: { successor?: (id: string) => string; direct?: () => boolean } = {}) {
+async function setup(o: { successor?: (id: string) => string; direct?: () => boolean; wrapped?: (id: string) => Promise<boolean> } = {}) {
 	const w = carWorld();
 	worlds.push(w);
 	repo(w);
 	await w.opened();
 	w.forwarded();
 	const ic = new FakeIntercom();
-	const sender = new CarNotices({ book: w.book, now: w.now, intercom: () => ic, tower: (ws) => `sb-tower-${ws.toLowerCase()}`, ...o });
+	const sender = new CarNotices({ book: w.book, wrap: o.wrapped && { ended: o.wrapped, logDir: w.dir }, now: w.now, intercom: () => ic, tower: (ws) => `sb-tower-${ws.toLowerCase()}`, ...o });
 	const ctx: CarCtx = { cwd: "/", sessionManager: { getBranch: () => [forwardEntry(COORD)] } };
 	await trainCar({ role: () => "main", train: () => undefined, manifest: () => undefined, client: w.integ, home: w.root }, { car: "T-15", state: "received", train: "2026-11-06-m", departs: "next train", project: "acme" }, ctx);
 	const status = () => noticeStatus(w.book.read("acme")[0]!.notice, "received");
 	return { w, ic, sender, status };
 }
 const SECOND = 1000;
+
+for (const state of ["returned", "dropped", "landed"] as const) test(`after wrap: ${state} goes to the right place once, on the first look`, async () => {
+	let wrapped = false;
+	const { w, ic, sender } = await setup({ wrapped: async id => wrapped && id === COORD });
+	await sender.tick();
+	wrapped = true;
+	ic.sessions = [];
+	ic.sent = [];
+	const evidence = `${w.root}/red`;
+	w.freeze(evidence);
+	await w.train.set({ car: { head: SHA_A }, state, fields: state === "landed" ? { version: "1", commit: repo(w).pushed } : state === "returned" ? { reason: "rework" } : { reason: "rework", round: 1, evidence } });
+	await sender.tick();
+	await sender.tick();
+	const rows = readBook(w.dir, w.now()).entries;
+	if (state === "landed") {
+		assert.deepEqual(ic.sent, []);
+		assert.deepEqual(rows.map(r => [r.kind, r.workspace, r.woke]), [["milestone", "wA", undefined]]);
+		assert.ok(rows[0]!.text.includes(SHA_A) && rows[0]!.text.includes("T-15"));
+	} else {
+		assert.deepEqual(ic.sent.map(s => [s.to, fieldsOf(s.text)?.why]), [["sb-tower-wa", "blocked"]]);
+		for (const word of [state, "T-15", SHA_A, "web", "rework", "topic"]) assert.ok(ic.sent[0]!.text.includes(word), word);
+	}
+	assert.deepEqual(noticeSatisfied(w.book.read("acme"), ["T-15"], state), [], "the train's notice gate passes");
+});
 
 test("one message per (car, state), to the coordinator's session id, under a car_notice header that names the session that set the state; the broker's socket_delivered is recorded as delivered", async () => {
 	const { w, ic, sender, status } = await setup();
@@ -54,7 +79,7 @@ test("one message per (car, state), to the coordinator's session id, under a car
 	assert.equal(sent.to, COORD, "addressed by session id");
 	const fields = fieldsOf(sent.text)!;
 	assert.deepEqual([fields.from, fields.id, fields.role, fields.kind, fields.scope, fields.reply], ["integ acme", INTEG, "main", "car_notice", "session", "none"]);
-	assert.match(sent.text, /\] received: your car T-15 \(a{12}\) rides train 1106m; it departs next train\. Its task has not landed yet: wait for the landed notice\.$/); // the next step comes with the notice (docs/specs/2026-11-26-just-in-time-prompts.md)
+	assert.match(sent.text, /\] received: your car T-15 \(a{12}\) rides train 1106m; it departs next train\. Complete the car todo with this receipt as evidence\..*boss_wrap.*car and head\.$/); // the next step comes with the notice (docs/specs/2026-11-26-just-in-time-prompts.md)
 	const view = w.book.read("acme")[0]!;
 	assert.equal(status().kind, "delivered");
 	assert.equal(view.notice!.states.received!.attempts.length, 1);
@@ -104,7 +129,7 @@ test("queued, a failure, and an unknown outcome are not delivered: tried again a
 	const fields = fieldsOf(tower[0]!.text)!;
 	assert.deepEqual([fields.kind, fields.why, fields.reply, fields.from, fields.id], ["call_tower", "blocked", "none", "integ acme", INTEG]);
 	assert.match(tower[0]!.text, /car T-15 is received \(acme\/web\) and its coordinator sess-coord-1 could not be told: 4 sends were not delivered \(last: queued\)\. The notice: received: your car T-15/);
-	assert.match(tower[0]!.text, /\. Its task has not landed yet: wait for the landed notice\.$/, "the tower relays the notice with its next step (RV-F002)");
+	assert.match(tower[0]!.text, /\. Complete the car todo with this receipt as evidence\..*boss_wrap.*car and head\.$/, "the tower relays the notice with its next step (RV-F002)");
 	assert.equal(status().kind, "escalated");
 	assert.deepEqual(noticeSatisfied([w.book.read("acme")[0]!], ["T-15"], "returned"), ["sb: car T-15 has no terminal state yet"]);
 	w.tick(3600 * SECOND);

@@ -91,7 +91,7 @@ test("legacy receipts stay on the private resend list, never the notification qu
 	assert.equal((await w.integ.restart())?.entries.length, 2);
 });
 
-const back = (w: CarWorld, book: CarBook, live: string[]) => rehydrator({ book, now: w.now, sessions: async () => live, successor: (id) => (id === COORD2 ? "sess-coord-2b" : id), checkout: async () => w.checkout });
+const back = (w: CarWorld, book: CarBook, live: string[], wrapped?: (id: string) => Promise<boolean>) => rehydrator({ book, wrapped, now: w.now, sessions: async () => live, successor: (id) => (id === COORD2 ? "sess-coord-2b" : id), checkout: async () => w.checkout });
 
 test("todo #256: a received car whose slip passes and whose coordinator is live comes back as the book's own, with no second received notice; a second look and a second start take nothing twice", async () => {
 	const { w, book } = await restarted();
@@ -127,6 +127,22 @@ test("todo #256: a coordinator missing at two looks, its successor gone too, get
 	const succeeded = await restartedWith(["sess-coord-2b", COORD, INTEG]);
 	assert.deepEqual(states(await succeeded.w.integ.read("acme")), ["T-15:received", "T-16:received"], "COORD2's work went on to a live session");
 });
+test("a wrapped coordinator's passing slip survives; an unmarked disappearance still returns the car", async () => {
+	const { w, book } = await restarted();
+	const look = back(w, book, [INTEG], async id => id === COORD);
+	await look.tick();
+	w.tick(AWAY_MS);
+	assert.equal(await look.tick(), true);
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received,returned"]);
+});
+
+test("wrap never excuses a slip that no longer passes", async () => {
+	const { w, book } = await restarted();
+	apps(w, { budget: 8 });
+	assert.equal(await back(w, book, [INTEG], async () => true).tick(), true);
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received,returned", "T-16:received,returned"]);
+});
+
 async function restartedWith(live: string[]) {
 	const r = await restarted();
 	await back(r.w, r.book, live).tick();

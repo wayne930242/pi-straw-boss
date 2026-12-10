@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { endedByWrap, wrapPath } from "../src/wraprecord.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -359,6 +360,8 @@ test("boss_wrap asks the boss in the pane: no closes nothing and holds the nudge
 	r.a.dialogs[0]!.settle(false);
 	assert.match(textOf(await first), /The boss said not now: nothing closed/);
 	assert.equal(r.a.stopped, false);
+	const marker = wrapPath(world.stateDir, "main-1");
+	assert.equal(existsSync(marker), false, "a declined wrap is not an end");
 	assert.equal(world.broker.delivered.filter((d) => d.to === "tower-wA").length, 0, "nothing sent on a no");
 	r.advance(2 * IDLE_MS);
 	await r.look();
@@ -374,6 +377,15 @@ test("boss_wrap asks the boss in the pane: no closes nothing and holds the nudge
 	await until(() => !existsSync(entry), "the line goes with the session");
 	await until(() => r.a.stopped, "the session quit");
 	await until(() => world.herdr.calls.some((c) => c[0] === "pane" && c[1] === "close" && c[2] === "wA:p1"), "its pane closed");
+	assert.ok(existsSync(marker), "a completed boss_wrap leaves a durable end record");
+	assert.equal(readFileSync(marker, "utf8"), "", "no summary or session content");
+	assert.equal(await endedByWrap(world.stateDir, r.a.id), true, "readable by a restarted sb server");
+});
+
+test("quitting a coordinator without boss_wrap leaves no wrap end", async () => {
+	const { a } = await mainRig();
+	await a.stop("quit");
+	assert.equal(existsSync(wrapPath(world.stateDir, a.id)), false);
 });
 
 for (const during of [false, true]) test(`auto approves wrap ${during ? "during confirmation" : "without a UI"}`, async () => {
@@ -458,7 +470,7 @@ test("RV-F001: a message queued or a monitor started while the boss was asked: h
 // 0.91.0 (boss 2026-11-25: 「收工規則也可以在提示收工的時候再給」): the wrap-up steps reach the main with the nudge and boss_wrap's own description and results; main.md's done line is 0.89.0's again.
 test("main.md holds no wrap-up rule: the nudge carries every step, and boss_wrap's description says what it does", () => {
 	const main = readFileSync(join(PROMPT_DIR, "main.md"), "utf8");
-	assert.ok(!main.includes("boss_wrap") && !main.includes("daily memory entry"));
+	assert.ok(!main.includes("daily memory entry")); // the receipt names boss_wrap; the wrap procedure stays in the nudge
 	assert.ok(!main.includes("leave the board cleared."), "todo pool B4: the line goes with the todos and the session");
 	for (const step of ["answer the intercom asks you owe", "remove the worktrees you made", "complete or delete every todo", "stop your monitors and loops", "write a daily memory entry if you have a memory tool", "call boss_wrap with a summary"]) assert.ok(NUDGE_TEXT.includes(step), step);
 	assert.match(WRAP_DESCRIPTION, /auto mode approves/);

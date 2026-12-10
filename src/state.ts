@@ -101,7 +101,7 @@ export interface State {
 	remoteOrigin: string | undefined;
 	// Closing: `quit` is pi's shutdown for this session, `closing` says it was asked for (and whether the pane stays).
 	quit: (() => void) | undefined;
-	closing: { keepPane: boolean; /** A close-out started and wrote no record: the role record stays, so the main is no silent `closed` (closeout.ts). */ keepRole?: true } | undefined;
+	closing: { keepPane: boolean; wrapSession?: string; /** A close-out started and wrote no record: the role record stays, so the main is no silent `closed` (closeout.ts). */ keepRole?: true } | undefined;
 	/** Whether auto mode is on as this session last read it (auto.ts); the Straw Link gate asks it. */
 	autoOn: () => boolean;
 }

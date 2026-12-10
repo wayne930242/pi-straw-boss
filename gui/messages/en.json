@@ -1395,6 +1395,7 @@
 	"yard_notice_delivered": "Told {ticket}: {state}",
 	"yard_notice_pending_first": "Telling {ticket}: {state}",
 	"yard_notice_pending": "Telling {ticket}: {state} (try {attempts})",
+	"yard_notice_recorded": "Logbook: {ticket} {state} (sender wrapped up)",
 	"yard_notice_escalated": "Reported to the tower: the sender of {ticket} cannot be reached",
 	"yard_notice_unreadable": "Notice of {ticket} unreadable: {reason}",
 	"yard_notice_last": "Last answer: {answer}",

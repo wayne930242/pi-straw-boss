@@ -119,7 +119,7 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 	};
 	const answer = async (from: string, reqId: string, interrupt: boolean) => {
 		const refused = await judge(from, interrupt).catch((error: Error) => ({ reason: `it could not check itself: ${error.message}` }));
-		const quit = refused ? undefined : closeSelf(false, "done"); // the tower's close after a done report or a handover: a normal end, no close-out (closing.ts)
+		const quit = refused ? undefined : closeSelf(false, s.saved.wrapped ? "wrap" : "done"); // the tower's close after a wrap, done report or handover: a normal end, no close-out (closing.ts)
 		const why = refused ?? (quit ? { reason: quit } : undefined);
 		send({ type: "close-main-result", to: from, reqId, accepted: !why, ...(why ?? {}) });
 	};

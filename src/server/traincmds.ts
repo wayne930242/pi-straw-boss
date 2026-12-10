@@ -479,7 +479,7 @@ async function end(flags: Record<string, string | true>, io: TrainIo): Promise<n
 
 // ---- notices
 
-export interface NoticeState { state: string; at: string; by: { role: string; name: string; session: string }; text?: string; status: "pending" | "delivered" | "escalated" | "unreadable"; attempts: { at: string; outcome: string; answer?: string }[]; towerAttempts: number; deliveredAt?: string; escalatedAt?: string }
+export interface NoticeState { state: string; at: string; by: { role: string; name: string; session: string }; text?: string; status: "pending" | "delivered" | "escalated" | "recorded" | "unreadable"; attempts: { at: string; outcome: string; answer?: string }[]; towerAttempts: number; deliveredAt?: string; escalatedAt?: string }
 export interface NoticeCar { project: string; app: string; tickets: string[]; branch: string; head: string; coordinator: string; states: NoticeState[] }
 /** `source`: these are the files on disk, which the server wrote and a train could also have written, not the server's own record (its memory). `unreadable`: the car and notice files that failed, with why. */
 export interface Notices { source: "journal on disk"; cars: NoticeCar[]; truncated: boolean; unreadable: { project: string; file: string; reason: string }[] }

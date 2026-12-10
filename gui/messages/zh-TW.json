@@ -1196,6 +1196,7 @@
 	"yard_notice_delivered": "已通知 {ticket}：{state}",
 	"yard_notice_pending_first": "通知中 {ticket}：{state}",
 	"yard_notice_pending": "通知中 {ticket}：{state}（重試 {attempts}）",
+	"yard_notice_recorded": "已記入日誌：{ticket} {state}（送車者已收工）",
 	"yard_notice_escalated": "已上報塔台：{ticket} 的送車者聯絡不上",
 	"yard_notice_unreadable": "讀不到 {ticket} 的通知紀錄：{reason}",
 	"yard_notice_last": "最後一次回覆：{answer}",

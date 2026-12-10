@@ -68,7 +68,7 @@ test("integration: main.md keeps the base rule and the slip's route; the slip's 
 	const slip = "car: web | tickets: T-1 | branch: feat/x | head: " + "a".repeat(40);
 	assert.equal(withMoment({ text: "Sent." }, slip, "shared").text, `Sent. ${SLIP_NOTE}`);
 	assert.equal(withMoment({ text: "Sent." }, "port 5432 for 1 h", "shared").text, "Sent.", "a plain heads-up gets no note");
-	assert.equal(withNext("received", "received: your car T-1 (aaaaaaaaaaaa) rides train 1106m; it departs next"), "received: your car T-1 (aaaaaaaaaaaa) rides train 1106m; it departs next. Its task has not landed yet: wait for the landed notice.");
+	assert.equal(withNext("received", "received: your car T-1 (aaaaaaaaaaaa) rides train 1106m; it departs next"), "received: your car T-1 (aaaaaaaaaaaa) rides train 1106m; it departs next. Complete the car todo with this receipt as evidence. Do ready work; wait only for a todo blocked on landing. If done, call boss_wrap naming car and head.");
 	assert.equal(withNext("returned", "returned: your car T-1 (aaaaaaaaaaaa): no accept."), "returned: your car T-1 (aaaaaaaaaaaa): no accept. Rework the car, then send a new car slip.");
 	assert.equal(withNext("landed", "landed in 1.2.0, your commit is abc"), "landed in 1.2.0, your commit is abc. The car landed. Complete a car-landed todo; a deployment todo still needs deployment evidence.");
 	assert.equal(withNext("dropped", "dropped from train 1106m round 1: red; evidence /e"), "dropped from train 1106m round 1: red; evidence /e");

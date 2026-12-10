@@ -288,7 +288,7 @@ export class CarBook {
 			for (const [name, h] of held) {
 				for (const entry of h.file.states) {
 					const notice = h.notice?.states[entry.state];
-					if (notice?.deliveredAt) continue;
+					if (notice?.deliveredAt || notice?.recordedAt) continue;
 					out.push({ project, name, file: h.file, entry, ...(notice ? { notice } : {}) });
 				}
 			}
