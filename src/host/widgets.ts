@@ -1,6 +1,7 @@
 // Copied from pi-herdr-agents f1590cb, with the run-row changes of 2045e55 (branch feat/run-rows-probe; MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md. sb: one row per worker, name · model · state · time.
 import type { RunRows } from "./run-rows.ts";
 import type { Nudger } from "./nudge.ts";
+import { rollupOf, rollupText } from "./rollup.ts";
 import { cachedHeavyWaits, waitDetail } from "../heavy/waits.ts";
 import { childAdvisory, childProjection, observeQueue, queueState } from "./queued-child.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -234,7 +235,8 @@ export function createWidgetController(
 						: waiting ? `queued for a heavy slot (${waitDetail(waiting, now)})` : statusConfig.enabled
 							? formatLifecycleWidgetLabel(projection, now).trim()
 							: "starting…";
-			const right = `${model} · ${state} · ${elapsed} `;
+			const child = rollupOf(agent.id, now); // the child's own todos on its parent item (rollup.ts)
+			const right = `${model} · ${state}${child ? ` · ${rollupText(child)}` : ""} · ${elapsed} `;
 
 			lines.push(borderLine(left, right, width, accent));
 		}

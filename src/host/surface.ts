@@ -7,6 +7,7 @@ import { requestWithdrawal } from "../queue/withdraw-bus.ts";
 import { loadAgentDefaults, SubagentParams } from "@weihung1017/maestro/pi/subagents/catalog";
 import { createBriefChecks } from "./brief-checks.ts";
 import { noteParent, parentHeader, parentLink, type ParentLink } from "./parentlink.ts";
+import { noteRun } from "./rollup.ts";
 import { askCheck } from "../todocontract.ts";
 import { resumeFallback } from "./resume-fallback.ts";
 import { RUN_END_EVENT, runEndOf } from "./run-end.ts";
@@ -177,6 +178,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 			try {
 				const result = await tool.execute(id, block && block !== input[key] ? { ...input, [key]: block } : input, signal, onUpdate, ctx);
 				if (!result.isError) ack = result.details;
+				if (brief?.link && !result.isError) noteRun(String((ack as { id?: unknown } | undefined)?.id ?? ""), brief.link.item, brief.link.session); // the widget's child rollup (rollup.ts)
 				if (!list || !modelCatalog || result.isError) return result;
 				return { ...result, content: [...result.content, { type: "text", text: modelCatalog }] };
 			} finally { finish?.(ack); }
