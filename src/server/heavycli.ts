@@ -20,9 +20,9 @@ import { lockDirOf } from "./trainlock.ts";
 // so comes first (heavycaps.ts; none for a boss or tower bypass). One small Node process for a command that runs minutes to hours. A table that cannot be read
 // runs the program without a slot. `list` prints the holders and the waiters, read only. Exit codes: as the program's, 2 usage, 127 a program not found.
 
-const USAGE = `usage: cli.mjs heavy run --class test|build|browser --tier low|normal|high|urgent --session ID [--name NAME] [--label LABEL] [--bypass boss|tower] -- PROGRAM [ARG...]   (waits for a heavy slot and runs the program holding it)
+const USAGE = `usage: cli.mjs heavy run --class test|build|browser --tier low|normal|high|urgent --session ID [--name NAME] [--label LABEL] [--matched <m>] [--bypass boss|tower] -- PROGRAM [ARG...]   (waits for a heavy slot and runs the program holding it)
        cli.mjs heavy list [--json]   (the heavy slots' holders and waiters)`;
-const CLASSES: readonly string[] = ["test", "build", "browser"], FLAGS = /^--(class|tier|session|name|label|bypass)$/, BEAT_MS = 60_000, GRACE_MS = 4000;
+const CLASSES: readonly string[] = ["test", "build", "browser"], FLAGS = /^--(class|tier|session|name|label|matched|bypass)$/, BEAT_MS = 60_000, GRACE_MS = 4000;
 
 export interface HeavyIo {
 	stateDir: string; env: NodeJS.ProcessEnv; out(text: string): void; err(text: string): void;
@@ -69,12 +69,12 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 		const t = table();
 		if (!io.env.SB_HEAVY_HELD && t.count().total > 0) {
 			const head = (program[1] === "-c" ? program[2] ?? "" : program.join(" ")).replace(/\s+/g, " ").trim().slice(0, 80), cwd = io.cwd ?? process.cwd();
-			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, name: (flags.name ?? "").slice(0, 80), label: (flags.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: cls as HeavyClass, tier, head, ...(bypass ? { bypass } : {}) });
+			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: flags.matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: (flags.name ?? "").slice(0, 80), label: (flags.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: cls as HeavyClass, tier, head, ...(bypass ? { bypass } : {}) });
 			try {
 				for (let told = -Infinity; ;) {
 					const a = ticket.try();
 					if (a.held || a.off) { held = a.held; break; } // turned off meanwhile: it runs with no slot (review F003)
-					if (now() - told >= BEAT_MS) (told = now(), io.out(`${JSON.stringify({ progress: { message: `waiting for a heavy slot: ${ordinal(a.place)} of ${a.waiting}` } })}\n`));
+					if (now() - told >= BEAT_MS) (told = now(), io.out(`${JSON.stringify({ progress: { message: `waiting for a heavy slot: ${ordinal(a.place)} of ${a.waiting}${flags.matched ? ` · matched: ${flags.matched.slice(0, 100)}` : ""}` } })}\n`));
 					await Promise.race([sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stopped]);
 					if (signalled) return 128 + constants.signals.SIGTERM;
 				}
@@ -82,7 +82,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 				ticket.leave();
 			}
 			if (held?.level && !bypass) try {
-				const command = program[1] === "-c" ? program[2] ?? "" : program.map((w) => `'${w.replaceAll("'", `'\\''`)}'`).join(" ");
+				const command = program.map((w) => `'${w.replaceAll("'", `'\\''`)}'`).join(" "); // preserve argv: only the shell classifier decides whether a -c argument is code
 				caps = capsOf(command, { level: held.level, threads: held.threads ?? io.threads?.() ?? readJobThreads(io.stateDir), env: io.env, rules: readHeavyConfig(io.stateDir).rules });
 				const log = io.log ?? heavyLog(io.stateDir, io.env), line = caps && capLine(caps);
 				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held.id, var: name, value: value.slice(0, 40) });

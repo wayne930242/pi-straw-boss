@@ -1450,6 +1450,7 @@
 	"board_idle_word": "idle over 2 hours",
 	"board_ended_word": "ended",
 	"board_no_line": "No board line written",
+	"board_heavy_queue": "queued for heavy slot {place} of {waiting} (matched: {label})",
 	"board_monitor_wait": "Waiting on monitor {label}, {minutes} min",
 	"board_monitor_wake": "Waiting for wake from monitor {label}, {minutes} min",
 	"board_loop_wake": "Waiting for wake from loop {label}, {minutes} min",

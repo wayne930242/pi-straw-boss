@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { shellCalls } from "../src/heavy/commands.ts";
 import { heavyOf, heavySlots } from "../src/heavy.ts";
 import { jobThreads } from "../src/host/jobenv.ts";
 
@@ -70,6 +71,62 @@ test("a server, a watcher or an interactive mode anywhere in a command makes the
 test("--watch=false, --watchAll=false and --watch=0 are not watching: the command is heavy (review F006)", () => {
 	for (const command of ["vitest --watch=false", "vitest run --watch=0", "jest --watchAll=false", "jest --watch-all=false", "npm test -- --watch=false", "tsc --watch=false -p web", "vitest --no-watch"]) assert.ok(classOf(command), command);
 	for (const command of ["vitest --watch=true", "jest --watchAll=1", "vitest --watch"]) assert.equal(classOf(command), undefined, command);
+});
+
+// 1207zu, reduced to the script writer: the nested quotes in str.replace used to expose the semicolon to the segment splitter.
+const writer = `cd /work; S=scripts; sed -e 's/old/new/g' old/full.sh > $S/full.sh; python3 - <<'EOF'
+p='scripts/full.sh'; s=open(p).read()
+s=s.replace('''exit "$c"''','''"$runner" --run 'set -o pipefail; dotnet test app.csproj 2>&1 | grep Failed'; d=$?
+exit "$d"''')
+open(p,'w').write(s)
+EOF
+cat $S/full.sh | head -12; ls tests | grep Unit`;
+test("1207zu writes a script, but runs no test", () => {
+	assert.equal(heavyOf(writer), undefined);
+	assert.equal(heavyOf(writer, { add: ["dotnet test"] }), undefined);
+});
+test("only executable shell words, not data, select a runner", () => {
+	for (const cmd of ['echo "dotnet test"', 'git commit -m "run npm test"', "# npm test", "node <<-END\n\tnpm test\n\tEND", "cat <<EOF | sh -c ':'\nnpm test\nEOF", 'echo \'$(npm test)\'']) assert.equal(heavyOf(cmd, { add: ["npm test|dotnet test"] }), undefined, cmd);
+	for (const cmd of ['bash -c "npm test"', 'cd x && npm test', 'bash <<EOF\nnpm test\nEOF', 'eval "cd x && npm test"', 'echo "$(npm test)"', 'echo `npm test`', '(env CI=1 sudo -u build nice -n 4 timeout 2m xargs -n 1 npm test)', 'sh -ec "npm test"', 'npm te\\st']) assert.equal(heavyOf(cmd)?.program, 'npm test', cmd);
+	assert.equal(heavyOf("bash script.sh <<EOF\nnpm test\nEOF"), undefined, "a script operand, not a shell reading commands from stdin");
+	for (const malformed of ["echo 'unterminated; dotnet test", "echo 'unterminated text mentions dotnet test", "python <<END\ndotnet test"]) assert.equal(heavyOf(malformed)?.program, "dotnet test", "invalid syntax falls back conservatively");
+	assert.equal(heavyOf('echo "--watch" && npm test')?.program, 'npm test');
+	assert.equal(heavyOf("bash <<A <<B\nnpm test\nA\ntrue\nB"), undefined, "only the last stdin redirection feeds the shell");
+});
+
+const reviewHeavy = [
+	"npm test\necho 'next", "npm test && echo 'next", 'npm test; echo "vite', 'bash <<EOF\nnpm test\necho "next\n',
+	"cat <<EOF | sh\nnpm test\nEOF", "cat <<'EOF' | bash -s\ncd x && dotnet test\nEOF",
+	"cat > /tmp/x.sh <<'EOF'\nnpm test\nEOF\nsh /tmp/x.sh",
+	...["bash x.sh", "./x.sh", "x.sh", "source x.sh", ". x.sh"].map(cmd => `cat > x.sh <<'EOF'\nnpm test\nEOF\n${cmd}`),
+	"f() { npm test; }; f", "function run { npm test; }; run",
+	"cat > r.md <<EOF\n$(npm test 2>&1 | tail -20)\nEOF",
+	"nohup npm test", "exec npm test", "command npm test", "builtin eval 'npm test'", "zsh -c 'npm test'", "bash <<< 'npm test'", "echo 'npm test' | sh", "printf '%s\\n' 'npm test' | sh",
+];
+for (const cmd of reviewHeavy) test(`executed shell work: ${JSON.stringify(cmd)}`, () => assert.equal(heavyOf(cmd)?.class, "test"));
+test("data without a shell consumer remains light", () => {
+	for (const cmd of ["cat > x.sh <<'EOF'\nnpm test\nEOF", "sh x.sh", "echo 'npm test' | cat", "cat <<'EOF' | bash -c ':'\nnpm test\nEOF", "cat <<'EOF' | bash </dev/null\nnpm test\nEOF", "cat > r.md <<'EOF'\n$(npm test)\nEOF", "f() { npm test; }; true", "command -v npm test"]) assert.equal(heavyOf(cmd), undefined, cmd);
+});
+
+const made = "cat > run.sh <<'EOF'\nnpm test\nEOF\n";
+for (const check of ["bash -n run.sh", "bash -en run.sh", "bash -o noexec run.sh"]) test(`syntax check only: ${check}`, () => {
+	assert.equal(heavyOf(`${made}chmod +x run.sh && ${check} && echo ok`), undefined);
+});
+test("noexec does not read stdin or -c as executable source", () => {
+	assert.equal(heavyOf("sh -n <<EOF\nnpm test\nEOF"), undefined);
+	assert.equal(heavyOf("bash -nc 'npm test'"), undefined);
+	assert.equal(heavyOf("bash -c 'npm test' -- -n")?.program, "npm test", "an argument after the script is not a shell flag");
+});
+test("function and script expansions spend the same source budget before walking a body", () => {
+	const body = "{ echo ok; }", source = `f() ${body}; sh -c 'echo ok'; f; f`;
+	const recovered: string[] = []; let walks = 0;
+	shellCalls(source, w => { if (w[0] === "echo") walks++; return w; }, s => { recovered.push(s); return []; }, body.length + "echo ok".length);
+	assert.deepEqual(recovered, [source]);
+	assert.equal(walks, 2, "one shell string and the first function body fit; the second body is never walked");
+});
+for (const cmd of ["cat <<EOF | (cd x; sh)\nnpm test\nEOF", "cat <<EOF | { cd x; bash; }\nnpm test\nEOF", "tee x.sh <<'EOF' >/dev/null\nnpm test\nEOF\nbash x.sh", `${made}cat run.sh | sh`]) test(`literal stdin transfer: ${JSON.stringify(cmd)}`, () => assert.equal(heavyOf(cmd)?.program, "npm test"));
+test("only the remaining pipe input feeds a group shell", () => {
+	for (const cmd of ["cat <<EOF | { cat >/dev/null; sh; }\nnpm test\nEOF", "cat <<EOF | (sh </dev/null)\nnpm test\nEOF", "tee x.sh <<'EOF' >/dev/null\nnpm test\nEOF", `${made}cat unrelated.sh | sh`]) assert.equal(heavyOf(cmd), undefined, cmd);
 });
 
 test("slots come from cores and memory, one function for the slot table and the job threads (review F005)", () => {

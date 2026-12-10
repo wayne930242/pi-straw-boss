@@ -148,7 +148,7 @@ export function fillBoard(box: HTMLElement, net: Net | undefined, force = false,
 	}
 	for (const el of box.querySelectorAll<HTMLElement>(".board-activity")) {
 		const b = activityFacts.get(el)!, words = b.kind === "monitor" ? m.board_monitor_wait : b.target === "loop" ? m.board_loop_wake : b.target === "monitor" ? m.board_monitor_wake : m.board_pending_wake;
-		const text = words({ label: b.label, minutes: Math.max(0, Math.floor((now - b.at) / 60_000)) }); if (el.textContent !== text) el.textContent = text;
+		const text = b.kind === "heavy" ? m.board_heavy_queue({ label: b.label, place: b.place, waiting: b.waiting }) : words({ label: b.label, minutes: Math.max(0, Math.floor((now - b.at) / 60_000)) }); if (el.textContent !== text) el.textContent = text;
 	}
 	for (const age of box.querySelectorAll<HTMLElement>("[data-updated]")) age.textContent = ageText(now - Number(age.dataset.updated));
 }

@@ -56,6 +56,7 @@ test("each runner gets its own variables; tsc gets none; a package script or a p
 	assert.deepEqual(names("uv run pytest -n auto tests"), ["PYTEST_XDIST_AUTO_NUM_WORKERS", "SB_JOB_THREADS"]);
 	assert.deepEqual(names("cargo test --workspace"), ["CARGO_BUILD_JOBS", "RUST_TEST_THREADS", "NEXTEST_TEST_THREADS", "SB_JOB_THREADS"]);
 	assert.deepEqual(names("cd api && go test ./..."), ["GOMAXPROCS", "SB_JOB_THREADS"]);
+	assert.deepEqual(names("python3 <<'PY'\ncargo build\nPY\nbash -c 'dotnet test'"), ["DOTNET_PROCESSOR_COUNT", "SB_JOB_THREADS"], "the renderer and caps see the same executable commands");
 	assert.deepEqual(names("dotnet test Api.sln"), ["DOTNET_PROCESSOR_COUNT", "SB_JOB_THREADS"]);
 	assert.deepEqual(names("npx playwright test"), ["SB_JOB_THREADS"], "Playwright reads no variable; its project config may read SB_JOB_THREADS");
 	assert.deepEqual(names("npx tsc --noEmit -p packages/x"), [], "one thread");

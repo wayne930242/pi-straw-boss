@@ -1,14 +1,13 @@
-// What a heavy command is (docs/specs/2026-12-05-load-gate.md §4.1): a test runner, a build, a type-check, or a browser automation run. Pure: `heavyOf` splits a shell command into its segments
-// (`&&`, `||`, `;`, `|`, `&`, newlines and parentheses outside quotes), drops what only wraps a program (`VAR=value`, `env`, `time`, `nice`, `npx`, `pnpm exec`/`dlx`, `yarn dlx`, `bunx`, `uv run`), and
-// matches each segment's program and subcommand against the table below. A command with a watcher, a dev server or an interactive UI in any segment is never heavy: a slot held for hours stops the rest. `capacity.heavy` in config.json adds or skips
-// segments by regex, per machine. A runner behind a project script is a miss and runs ungated, as before. `heavySlots` is how many may run at once, for the slot table and the job threads alike.
+import { shellCalls, type Call } from "./heavy/commands.ts";
+import { core, dropFlags, nameOf } from "./heavy/prefix.ts";
+
+// Heavy commands (docs/specs/2026-12-05-load-gate.md §4.1). Only argv from executable shell syntax reaches the table; a long-lived server still vetoes a slot for the batch.
 
 export type HeavyClass = "test" | "build" | "browser";
-export interface Heavy { class: HeavyClass; /** The program and its subcommand, for the board: `vitest`, `dotnet build`, `npm run test:one`. */ program: string }
+export interface Heavy { class: HeavyClass; pattern?: string; /** The program and its subcommand, for the board: `vitest`, `dotnet build`, `npm run test:one`. */ program: string }
 /** `capacity.heavy` of config.json: regexes a segment (its words joined by one space) is matched against. */
 export interface HeavyRules { add?: readonly string[]; skip?: readonly string[] }
 
-const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const SCRIPT_TEST = /^test/, SCRIPT_BUILD = /^(?:build|check|typecheck|type-check|lint)/;
 const CHROME = new Set(["chromium", "chromium-browser", "chrome", "google-chrome", "google-chrome-stable"]);
 
@@ -38,31 +37,6 @@ export function segments(command: string): string[][] {
 	return out;
 }
 
-/** A program's name as the table knows it: the last part of a path, without a Windows extension. */
-const nameOf = (word: string) => word.replace(/^.*[\\/]/, "").replace(/\.(?:exe|cmd|bat)$/i, "");
-/** Drops leading flags; a flag in `valued` takes the next word too unless it carries `=`. */
-const dropFlags = (w: string[], valued: readonly string[] = []) => {
-	while (w[0]?.startsWith("-")) if (valued.includes(w.shift()!) && w.length) w.shift();
-	return w;
-};
-
-/** The words of the program a segment runs, its wrappers dropped; nothing for a segment that runs nothing heavy by itself (`cd dir`). */
-function core(segment: readonly string[]): string[] {
-	const w = [...segment];
-	for (;;) {
-		while (w.length && (ASSIGN.test(w[0]!) || w[0] === "{" || w[0] === "}" || w[0] === "!")) w.shift();
-		const head = nameOf(w[0] ?? "");
-		if (head === "cd") return [];
-		if (head === "env") (w.shift(), dropFlags(w, ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]));
-		else if (head === "time") (w.shift(), dropFlags(w));
-		else if (head === "nice") (w.shift(), dropFlags(w, ["-n", "--adjustment"]));
-		else if (head === "npx" || head === "bunx") (w.shift(), dropFlags(w, ["-p", "--package", "-c", "--call"]));
-		else if ((head === "pnpm" && (w[1] === "exec" || w[1] === "dlx")) || (head === "yarn" && w[1] === "dlx")) (w.splice(0, 2), dropFlags(w, ["--package", "-p"]));
-		else if (head === "uv" && w[1] === "run") (w.splice(0, 2), dropFlags(w, ["--with", "--python", "-p", "--project", "--directory", "--package", "--extra", "--group", "--env-file"]));
-		else return w;
-	}
-}
-
 /** One slot per 4 cores and per 12 GiB of memory, 1 to 8. */
 export const autoSlots = (cores: number, memGiB: number) => Math.max(1, Math.min(8, Math.floor(cores / 4), Math.floor(memGiB / 12)));
 /** `capacity.heavySlots` when it is a whole number 0 to 64 (0 turns the slots off), else `autoSlots`: heavyslots.ts sizes the table with it, host/jobenv.ts the threads of each job (review F005). */
@@ -90,12 +64,12 @@ function scriptCall(prog: string, rest: readonly string[]): { script: string; vi
 const WATCH = /^--watch(?:All|-all)?(?:=(?!(?:false|0)$).*)?$/, SERVE_SCRIPT = /^(?:dev|start|serve|preview)(?:$|[:._-])|watch/;
 const composeUp = (w: readonly string[]) => (w.includes("up") || w.includes("watch")) && !w.some((r) => r === "-d" || r === "--detach");
 /** Whether a segment's program serves, watches, or waits on a person (review F002): a dev or preview server, a watcher, an interactive UI. It runs until someone stops it, so no command that holds one is heavy. */
-function serves(words: readonly string[]): boolean {
+function serves(words: readonly string[], visible: string): boolean {
 	const [first, ...rest] = words;
 	if (!first) return false;
 	const prog = nameOf(first), has = (...flags: string[]) => rest.some((r) => flags.includes(r)), sub = rest.find((r) => !r.startsWith("-"));
 	if (has("--version", "--help")) return false;
-	if (rest.some((r) => WATCH.test(r) || /^--ui(?:=|$)/.test(r))) return true;
+	if (rest.some((r) => (WATCH.test(r) || /^--ui(?:=|$)/.test(r)) && (visible.split(" ").includes(r) || match(words)))) return true;
 	switch (prog) {
 		case "vitest": return rest[0] === "watch" || rest[0] === "dev" || has("-w");
 		case "mocha": case "tsc": case "vue-tsc": return has("-w");
@@ -143,14 +117,22 @@ const compile = (list: readonly string[] | undefined) => (list ?? []).slice(0, 5
 
 /** Whether `command` runs something heavy, and what: its first heavy segment; nothing when any segment serves or watches (`npm run build && npm run start`). A segment `rules.skip` matches is not heavy;
  * one `rules.add` matches is a build unless the table says more. */
-export function heavyOf(command: string, rules: HeavyRules = {}): Heavy | undefined {
-	const add = compile(rules.add), skip = compile(rules.skip), all = segments(command);
-	if (all.some((words) => serves(core(words)))) return undefined;
-	for (const words of all) {
-		const text = words.join(" ");
-		if (skip.some((r) => r.test(text))) continue;
-		const hit = match(core(words)) ?? (add.some((r) => r.test(text)) ? found("build", words.slice(0, 2).join(" ").slice(0, 40)) : undefined);
-		if (hit) return hit;
-	}
-	return undefined;
+export function runners(command: string, rules: HeavyRules = {}) {
+	const add = compile(rules.add), skip = compile(rules.skip);
+	const calls = shellCalls(command, core, raw => {
+		// On incomplete syntax keep the old segment match and check raw command boundaries without trusting their quotes.
+		const old = segments(raw), loose = raw.split(/[\n;|&()'"`]+/).map(s => s.trim().split(/\s+/));
+		const calls = [...old, ...loose].map((w, i): Call => ({ argv: core(w), text: w.join(" "), assignments: i < old.length ? w.filter(x => /^\w+=/.test(x)) : [], hitOnly: i >= old.length }));
+		const words = raw.match(/[^\s'"`;|&()]+/g) ?? [];
+		for (let i = 0; i < words.length; i++) { const argv = words.slice(i, i + 8); if (match(argv)) calls.push({ argv, text: argv.join(" "), assignments: [], hitOnly: true }); }
+		return calls;
+	});
+	const hits = calls.some(c => !c.hitOnly && serves(c.argv, c.text)) ? [] : calls.flatMap(({ argv, text }): Heavy[] => {
+		if (!argv[0] || skip.some(r => r.test(text))) return [];
+		const hit = match(argv), rule = !hit && add.find(r => r.test(text));
+		return hit ? [hit] : rule ? [{ class: "build", program: nameOf(argv[0]), pattern: rule.source }] : [];
+	});
+	return { hits, assignments: calls.flatMap(c => c.assignments) };
 }
+export const heavyOf = (command: string, rules?: HeavyRules) => runners(command, rules).hits[0];
+export const matched = (h: Heavy) => (h.pattern ? `${h.program} /${h.pattern}/` : h.program).replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, 100);

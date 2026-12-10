@@ -73,10 +73,10 @@ export function heavyLog(stateDir: string, env: NodeJS.ProcessEnv): HeavyLog {
 	return (event, facts) => { try { (log ??= createLog(fileOf(slotOf(stateDir, env), "log"))).line(event, facts); } catch { /* no log */ } };
 }
 
-export interface HeavyRequest { threads?(): number; session: string; name: string; /** The project and program, for the board: `web vitest`, `train web #4`. */ label: string; class: HeavyClass; tier: Tier; /** The command's first 80 characters. */ head: string; pid?: number; bypass?: "boss" | "tower"; /** A bash call's slot, held by its pi: its processes are the ones that carry its SB_HEAVY_ID (server/slotuse.ts); without it, the holder pid's descendants. */ tree?: "marked" }
+export interface HeavyRequest { matched?: string; unit?: string; threads?(): number; session: string; name: string; /** The project and program, for the board: `web vitest`, `train web #4`. */ label: string; class: HeavyClass; tier: Tier; /** The command's first 80 characters. */ head: string; pid?: number; bypass?: "boss" | "tower"; /** A bash call's slot, held by its pi: its processes are the ones that carry its SB_HEAVY_ID (server/slotuse.ts); without it, the holder pid's descendants. */ tree?: "marked" }
 interface Body { cap?: number; v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; since: string; bypass?: "boss" | "tower"; tree?: "marked" }
 export interface Holder extends Body { k: number }
-export interface Waiter { v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; queuedAt: number }
+export interface Waiter { matched?: string; unit?: string; v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; queuedAt: number }
 export interface Held { threads?: number; id: string; k: number; waitedMs: number; /** The level the take read (heavycaps.ts caps by it); none for a bypass. */ level?: Pressure | undefined; /** Refreshes the file's mtime, or finds it taken over (`heavy-lost`). The holder's timer runs it every 30 s. */ beat(): void; release(): void }
 export interface Waiting { held?: undefined; off?: undefined; place: number; waiting: number; free: number; count: SlotCount; holders: Holder[]; /** The holders and the waiters ahead, by name. */ ahead: string[] }
 /** The slots were turned off (`capacity.heavySlots: 0`) while the request waited: it runs with no slot (review F003). */
@@ -232,7 +232,7 @@ export function openTable(d: TableDeps) {
 
 	function ticket(req: HeavyRequest): Ticket {
 		const id = hex(8), queuedAt = now(), pid = req.pid ?? process.pid, waitFile = join(waitDir, `${id}.json`);
-		const who = { v: 1 as const, id, pid, session: req.session, name: req.name, label: req.label, class: req.class, tier: req.tier, head: req.head, ...(req.tree ? { tree: req.tree } : {}) };
+		const who = { v: 1 as const, id, pid, session: req.session, ...(req.matched && { matched: req.matched, unit: req.unit ?? req.session }), name: req.name, label: req.label, class: req.class, tier: req.tier, head: req.head, ...(req.tree ? { tree: req.tree } : {}) };
 		const leave = () => { try { unlinkSync(waitFile); } catch { /* not waiting */ } };
 		let last: Stamp | undefined, awake = 0; // this ticket's previous look, and the awake time of its wait
 		/** Whether a look at `at` falls in the machine's wake, once it marked its own gap since `last` or, as a first look, a device row (`read`, up to 6 h) over 5 minutes old. */

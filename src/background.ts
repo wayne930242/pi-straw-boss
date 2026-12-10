@@ -1,15 +1,8 @@
+import { type Background, label, rec } from "./activity/facts.ts";
+export { type Background, backgroundOf, backgroundText } from "./activity/facts.ts";
 import type { Bus } from "./owners.ts";
 
-/** Local display facts only. A description may be shown; never substitute a monitor command, loop prompt or output. */
-export interface Background { kind: "monitor" | "wake"; label: string; at: number; target?: "monitor" | "loop" }
 export const BACKGROUND_EVENT = "straw-boss:background";
-const rec = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object";
-const label = (x: unknown) => typeof x === "string" ? x.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 100) : "";
-export function backgroundOf(x: unknown): Background | undefined {
-	if (rec(x) && (x.kind === "monitor" || x.kind === "wake") && label(x.label) && typeof x.at === "number" && Number.isSafeInteger(x.at) && x.at >= 0) return { kind: x.kind, label: label(x.label), at: x.at, ...(x.kind === "wake" && (x.target === "monitor" || x.target === "loop") && { target: x.target }) };
-	return undefined;
-}
-export const backgroundText = (b: Background, now?: number) => `waiting on ${b.kind === "wake" ? `wake for${b.target ? ` ${b.target}` : ""}` : "monitor"} ${b.label}${now === undefined ? "" : `, ${Math.max(0, Math.floor((now - b.at) / 60_000))} min`}`;
 
 /** Observe pi-loop-monitor's public events, not its private store. Keep a fired wake through the turn handling it: the broker can still say idle as that turn starts. */
 export function trackBackground(bus: Bus, changed: (b?: Background) => void, quiet: () => boolean, now = Date.now) {

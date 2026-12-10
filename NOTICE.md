@@ -162,6 +162,26 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## unbash (shell parser bundled in `dist/server`)
+
+```text
+ISC License
+
+Copyright (c) Lars Kappert
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+```
+
 ## pi-herdr-agents (`src/host/`, `config.json.example`)
 
 The Maestro host under `src/host/` (the Herdr legacy surface provider, the surface binding, the marker transport, the widgets and renderers, the child entry, the engine-build hook and the load stamp) and `config.json.example` are copied from [pi-herdr-agents](https://github.com/giuseppecrj/pi-herdr-agents) at commit `f1590cb` (the weihung fork, `wayne930242/pi-herdr-agents`); `src/host/run-rows.ts` and the run-row changes in `src/host/widgets.ts` come from that fork's branch `feat/run-rows-probe` at `2045e55`, and `skills/pi-straw-boss-subagents/SKILL.md` is adapted from its `skills/pi-herdr-agents/SKILL.md`. Each copied file names its source in its first line; `src/host/engine.ts` and `src/host/child.ts` are adapted from its `pi-extension/subagents/index.ts` and `child.ts`.

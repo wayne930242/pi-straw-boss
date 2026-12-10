@@ -1251,6 +1251,7 @@
 	"board_idle_word": "閒置超過 2 小時",
 	"board_ended_word": "已結束",
 	"board_no_line": "沒有寫工作板",
+	"board_heavy_queue": "重工作業排隊中，第 {place} 位，共 {waiting} 位（符合：{label}）",
 	"board_monitor_wait": "等待監看 {label}，已等 {minutes} 分鐘",
 	"board_monitor_wake": "等待處理監看 {label} 的喚醒通知，已等 {minutes} 分鐘",
 	"board_loop_wake": "等待處理迴圈 {label} 的喚醒通知，已等 {minutes} 分鐘",
