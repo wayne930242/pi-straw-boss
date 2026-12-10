@@ -61,11 +61,12 @@ test("heavy run finds the matched rule again from the command when the wrapper p
 	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "hgr-")), out: string[] = [];
 	const table = () => openTable({ dir: join(base, "locks", "heavy"), now: () => 0, slots: () => ({ total: 1, inForce: 1, level: "green", rowAt: 0 }) });
 	const other = table().ticket({ session: "s-x", name: "x", label: "api build", class: "build", tier: "normal", head: "dotnet build" }).try().held!;
-	let leave = (_: string) => {};
-	const io = { stateDir: base, env: { ...process.env, SB_HEAVY_HELD: undefined }, out: (t: string) => void out.push(t), err: (t: string) => void out.push(t), table: table(), now: () => 0, sleep: () => new Promise<void>((done) => setTimeout(done, 2)), cwd: base, signals: (l: (signal: string) => void) => void (leave = l) };
+	let leave = (_: string) => {}, wrote = () => {};
+	const first = new Promise<void>((done) => (wrote = done)); // its first line, which heavy run prints at once
+	const io = { stateDir: base, env: { ...process.env, SB_HEAVY_HELD: undefined }, out: (t: string) => void (out.push(t), wrote()), err: (t: string) => void out.push(t), table: table(), now: () => 0, sleep: () => new Promise<void>((done) => setTimeout(done, 2)), cwd: base, signals: (l: (signal: string) => void) => void (leave = l) };
 	const running = runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s", "--name", "n", "--label", "l", "--", "sh", "-c", "npm test"], io);
 	try {
-		for (let i = 0; i < 500 && !out.length; i++) await new Promise((done) => setTimeout(done, 2));
+		await Promise.race([first, running]); // a run that ended before printing fails below, never hangs
 		assert.deepEqual(JSON.parse(out[0]!), { progress: { message: "waiting for a heavy slot: 1st of 1 · matched: npm test" } });
 	} finally {
 		leave("SIGTERM"); // whatever the assertion said: the waiting run ends, so the process does
