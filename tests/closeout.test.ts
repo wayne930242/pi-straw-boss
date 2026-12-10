@@ -114,7 +114,7 @@ test("live-2: a wrap-up, a handover's close and a tower's close after a done rep
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	for (const why of ["wrap", "handover", "done"] as const) {
 		let ran = 0, quit = 0;
-		const kit = { cfg: { env: {}, run: async () => "{}", sleep: async () => {} }, s: { quit: () => void quit++ } } as unknown as Kit;
+		const kit = { cfg: { env: {}, run: async () => "{}", sleep: async () => {} }, s: { quit: () => void quit++ }, me: () => "s-1" } as unknown as Kit;
 		createClosing(kit, async () => void ran++)(false, why);
 		for (let i = 0; i < 10 && !quit; i++) (await new Promise<void>((r) => setImmediate(r)), t.mock.timers.tick(50));
 		assert.equal(ran, 0, why);
