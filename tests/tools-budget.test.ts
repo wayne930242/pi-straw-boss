@@ -89,9 +89,9 @@ test("board_read carries the towers section boss_status gave, and a member gets 
 	await a.start();
 	await m.start();
 	await a.promote();
-	const main = (await a.tool("board_read")).details as { towers: { me: { id: string }; tabs: { main: string | null }[] }; local?: unknown };
+	const main = (await a.tool("board_read", { only: "towers" })).details as { towers: { me: { id: string }; tabs: { main: string | null }[] }; local?: unknown };
 	assert.equal(main.towers.me.id, "main-1");
-	assert.ok(main.local !== undefined, "the board itself");
+	assert.ok(main.local === undefined, "no unrelated board rows");
 	const member = (await m.tool("board_read")).details as { towers: { tabs: { main: string | null }[] }; local?: unknown };
 	assert.deepEqual(Object.keys(member), ["towers"]);
 	assert.equal(member.towers.tabs.find((t) => t.main)?.main, "main-1", "the member finds its main");

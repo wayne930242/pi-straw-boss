@@ -718,7 +718,10 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 讀取時先去掉控制字元、格式字元和頭尾空白，只接受英文字母、數字、`-`、`_`、`#`、`/` 和 `.`，最多保留 40 個字元。編號為空或含其他字元，就不加欄位。
 工單編號只留在這台電腦：一行送給隊友時只有主智慧體的名稱和完成數，`presence` 也不傳看板條目（0.134.0 之前，分享的 `board_set` 清單可以帶編號）。
 
-`board_read({ scope?, device? })`（塔台和主智慧體能用；聊天者只拿到 `towers` 區段）回答 JSON：一則說明遠端條目是資料的 `note`、`local`（每個運作中主智慧體的工作區、分頁、名稱、`kind`、狀態、`now`、`items`、`lineChangedSecondsAgo`（看板文字距上次變更的秒數，不是主智慧體多久沒工作）；沒有條目的運作中主智慧體只顯示它的名稱和分頁；閒置主智慧體的舊條目帶 `stale: true`，值守主智慧體的不會；`kind` 是 `coordinator`、`integrator` 或 `standing`，取自主智慧體的 `sb_duty`，和 `tower_list` 讀到的相同，火車、已結束的條目，以及沒有發布種類的主智慧體為 null；隊友的 `remote` 列沒有它），以及只在設定了 Straw Link 時才有的 `remote`（每個隊友裝置一列：`origin: "remote"`、團隊在這台電腦上的名稱、裝置的 id、短 id 和**取自名冊的**標籤、`online`、`boardSecondsAgo`，以及它的條目），以及 `towers`（0.83.0 之前 `boss_status` 給的內容：這個 session、這個工作區與它的塔台、主塔台與自動模式、每個分頁的主智慧體與種類，以及其他工作區的塔台；在遠端輪次裡和 `tower_list` 一樣限定範圍並清理），以及 `logbook`（遠端輪次裡沒有：`recent` 是這個工作區最近一天的里程碑與報備，新的在前，`elsewhere` 是其他工作區仍有效的報備；見[帳本](#帳本)）。`scope` 是 `local`、`remote` 或 `all`；`device` 讀一個隊友（和 `tower_send` 的解析方式相同，所以未知或有歧義的名稱是一個錯誤，並列出候選者），並略過本機的部分。盒子有回報主智慧體的活動時間時，控制端的遠端看板列與 `link:<short>` 監看都會顯示 `activeMinutesAgo`，用控制端的時鐘計算距離最後活動過了幾個整分鐘。經過的分鐘數改變不會重送看板，也不會喚醒監看。遠端文字保留它的字元，但會失去控制和格式字元，並再截斷一次。
+`board_read` 預設用 `level:"list"`，每位主智慧體一行 JSON，列出名稱、種類、狀態、目前的工作與已完成數／總數。`counts` 只列等待、帳本紀錄與可見審查串的筆數，不含內文。聊天者仍只拿到 `towers`。
+`level:"query"` 只列符合條件的行：`name` 與 `topic` 比對部分文字，`repo` 比對程式庫名稱，`ticket` 比對工單編號。多個條件須同時符合，比對不分大小寫。單給 `ticket` 仍是查工單負責人。
+`level:"detail"` 加 `name` 讀取一列明細，可填完整名稱、session id（或至少八個字元且能唯一辨識的前綴），或隊友條目 id。`thread` 讀一個審查串；`only:"waits"` 讀等待清單，`wait` 只讀一筆。下列其他區段也用 `only` 指定：`towers`、`threads`、`logbook`、`capacity`、`jobs`、`pool`、`held` 或 `holds`。
+`note` 說明遠端條目是資料。完整的 `local` 列包含每個運作中主智慧體的工作區、分頁、名稱、`kind`、狀態、`now`、`items`、`lineChangedSecondsAgo`（看板文字距上次變更的秒數，不是主智慧體多久沒工作）；沒有條目的運作中主智慧體只顯示它的名稱和分頁；閒置主智慧體的舊條目帶 `stale: true`，值守主智慧體的不會；`kind` 是 `coordinator`、`integrator` 或 `standing`，取自主智慧體的 `sb_duty`，和 `tower_list` 讀到的相同，火車、已結束的條目，以及沒有發布種類的主智慧體為 null；隊友的列沒有種類。設有 Straw Link 時，`remote` 列出隊友裝置（每個隊友裝置一列：`origin: "remote"`、團隊在這台電腦上的名稱、裝置的 id、短 id 和**取自名冊的**標籤、`online`、`boardSecondsAgo`，以及它的條目）。`only:"towers"` 取得 `towers`（0.83.0 之前 `boss_status` 給的內容：這個 session、這個工作區與它的塔台、主塔台與自動模式、每個分頁的主智慧體與種類，以及其他工作區的塔台；在遠端輪次裡和 `tower_list` 一樣限定範圍並清理），`only:"logbook"` 則取得 `logbook`（遠端輪次裡沒有：`recent` 是這個工作區最近一天的里程碑與報備，新的在前，`elsewhere` 是其他工作區仍有效的報備；見[帳本](#帳本)）。`scope` 是 `local`、`remote` 或 `all`；`device` 讀一個隊友（和 `tower_send` 的解析方式相同，所以未知或有歧義的名稱是一個錯誤，並列出候選者），並略過本機的部分。盒子有回報主智慧體的活動時間時，控制端的遠端看板列與 `link:<short>` 監看都會顯示 `activeMinutesAgo`，用控制端的時鐘計算距離最後活動過了幾個整分鐘。經過的分鐘數改變不會重送看板，也不會喚醒監看。遠端文字保留它的字元，但會失去控制和格式字元，並再截斷一次。
 
 #### 在遠端輪次裡
 
@@ -2937,7 +2940,7 @@ server 還會再回答 `watch-read` 一個版本（舊版的監控者子智慧�
 
 **主智慧體的喚醒**。串關閉時，兩個成員的 `thread_wait` 都回傳 `closed`；各自寫下最終報告，以 `#n` 引用貼文，然後結束，pi-herdr-agents 就像對任何子智慧體一樣送出兩份結果。server 自己不送主智慧體任何東西，所以復活的主智慧體（同一個 session id）仍擁有它的串，並透過[孤立的子智慧體](#孤立的子智慧體)拾取結果；交接也不改變什麼：接手者讀舊主智慧體的串，不會多出新的喚醒路徑。需要決定的子智慧體先貼 `blocked`，讓對方停止等待，再呼叫 `caller_ping`。
 
-**閱讀**。`board_read` 在 `threads` 區段列出主智慧體的串（未關閉的在前，最多 10 個），`board_read({ thread: "T<n>" })` 給出一個串的貼文，最新的在最後、16 KB 以內，裝在一個每行都以 `| ` 開頭的框裡，所以子智慧體的文字不會被當成 sb 的；`<owner8>/T<n>` 讀這台電腦上另一個主智慧體的串（接手者讀前任的）。隊友的輪次不能讀。
+**閱讀**。`board_read {only:"threads"}` 在 `threads` 區段列出主智慧體的串（未關閉的在前，最多 10 個），`board_read({ thread: "T<n>" })` 給出一個串的貼文，最新的在最後、16 KB 以內，裝在一個每行都以 `| ` 開頭的框裡，所以子智慧體的文字不會被當成 sb 的；`<owner8>/T<n>` 讀這台電腦上另一個主智慧體的串（接手者讀前任的）。隊友的輪次不能讀。
 
 **儲存**。server 資料夾裡的 `threads/<owner8>/T<n>.jsonl` 存放貼文（只附加，權限 600），`T<n>.json` 存放擁有者、成員、輪數、成員的活動檔與 `item`，關閉之後再加上 `closed`（毫秒）與 `closedAs`（`done`、`blocked` 或 `abandoned`）。輪數、最後一則貼文與關閉都從貼文讀回，所以 server 重啟後每個串都還在；已關閉的串在關閉 7 天後刪除檔案。
 
@@ -4473,7 +4476,7 @@ Straw Boss 給智慧體一組工具（`boss_*`、`tower_*`、`call_tower`、`boa
 
 | `tower_reply` | 僅塔台 run（不含主塔台） | 以塔台的標頭，用 intercom 名稱或 session id 回答一個本機 session（主智慧體或聊天者）。`reply` 說明是否等待答案；`basis` 在自動模式下指出對 blocked 的 `call_tower` 的回答依據什麼；`forward` 把車廂單（[合併火車](#合併火車)）或 route 呼叫的工作（[主智慧體的主題](#主智慧體的主題)）照原樣送出，標上寄件者。 |
 | `tower_done` | 僅塔台 run | 以一份給下一次執行的交接筆記結束這次執行：每行一項，1 到 1,200 個字元。`wakeAfter`（5 到 240 分鐘）要求一次後續執行，只限本機 run。老闆在執行裡時，執行不會結束（[執行中的老闆](#執行中的老闆)）。 |
-| `board_read` | 塔台、主智慧體；聊天者只拿到 `towers` 區段 | 工作看板：這台電腦上，以及透過 Straw Link 在隊友電腦上，每個主智慧體的一行目前工作與檢查清單、未結的 link 等待，`towers` 區段（每個分頁的主智慧體與種類、這個工作區的塔台、主塔台、其他塔台；0.83.0 之前是 `boss_status`）、`logbook` 區段（sb 為塔台記下的里程碑與報備），以及主智慧體的審查串；`thread` 讀一個串的貼文；`only: "waits"` 只回傳 `waits` 區段，`wait: "L<n>"` 只回傳一個等待，以 JSON 形式（見[工作看板](#工作看板)）。 |
+| `board_read` | 塔台、主智慧體；聊天者只拿到 `towers` 區段 | 工作看板：`list` 每位主智慧體一行，並列出各區段筆數；`query` 篩選這些行，`detail` 讀一位主智慧體的檢查清單。用 `only` 選區段：未結的 link 等待、`towers`（每個分頁的主智慧體與種類、這個工作區的塔台、主塔台、其他塔台；0.83.0 之前是 `boss_status`）、`logbook` 區段（sb 為塔台記下的里程碑與報備），以及主智慧體的審查串；`thread` 讀一個串的貼文；`only: "waits"` 只回傳 `waits` 區段，`wait: "L<n>"` 只回傳一個等待，以 JSON 形式（見[工作看板](#工作看板)）。 |
 | `boss_snooze` | 已加入且不是塔台的 session（只有分頁的主智慧體） | 延後停滯提醒：`why`，加上 `for`（`30m`）或 `watch`（一個 `boss_watch` 鍵，直到它下次變化）；`todo` 只延後一個 todo。它在 0.134.0 取代了 `board_set`；主智慧體的看板行由它的 todo 清單而來。 |
 | `link_request` | 設好 Straw Link 的受管電腦上的每個 session（session 啟動時決定），以及本機塔台 run | 以一個理由請求一個 Straw Link 動作（create、invite、invite-unattended、join、trust、leave、remove、role、rotate）。老闆在一個顯示動作、每個引數、理由與這個 session 的對話框裡核准每一個；沒有任何東西會未經詢問就執行。在無人值守裝置上與遠端輪次裡會被拒絕。 |
 | `call_tower` | 已加入的 session 與塔台 | 在標頭之下送一則訊息給這個工作區的塔台，或依 id 或完整標籤送給另一個工作區的。沒有塔台在跑時會開啟塔台分頁。`why`（在 pi 裡必填：`milestone`、`shared`、`blocked`，或 `route` 搭配 `route`，也就是主題之外那件工作所在的 repository）寫進標頭。`reply`（預設 true）說明是否期望塔台回答。`boss`（搭配 `why: blocked`）是只有老闆能做的決定，在本機主智慧體的面板裡問（見[主智慧體呼叫塔台時](#主智慧體呼叫塔台時)）。sb 把 `milestone` 或 `shared` 呼叫記進帳本，只照[帳本](#帳本)說的時機喚醒塔台。 |

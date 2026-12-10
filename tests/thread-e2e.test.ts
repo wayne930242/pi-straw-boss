@@ -130,7 +130,8 @@ test("a main pairs a worker and a reviewer; they go through two repair rounds an
 	assert.deepEqual([...heard(c, p, mark), ...results], ["subagent_result fix-auth", "subagent_result fix-auth-review"]);
 	const read = await p.tool("board_read", { thread: "T1" });
 	assert.match((read.content[0] as { text: string }).text, /^Thread P\/T1: worker fix-auth, reviewer fix-auth-review, 2\/3 repair rounds, 6 posts; closed: done by reviewer at #6\.\n<<< review thread T1/);
-	const board = (await p.tool("board_read")).details as { threads?: { thread: string; closed?: unknown }[] };
+	assert.deepEqual(((await p.tool("board_read")).details as { counts: { threads: number } }).counts.threads, 1);
+	const board = (await p.tool("board_read", { only: "threads" })).details as { threads?: { thread: string; closed?: unknown }[] };
 	assert.equal(board.threads?.[0]?.thread, "T1");
 });
 

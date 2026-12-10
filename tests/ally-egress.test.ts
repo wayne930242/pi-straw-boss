@@ -147,7 +147,7 @@ async function remoteTurnPaths(): Promise<Path[]> {
 	await main.promote();
 	main.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: TODO, status: "in_progress", activeForm: TODO, metadata: { ticket: INDEXED } }, { id: 2, subject: `${TODO} 2`, status: "pending" }], nextId: 3 } });
 	await main.fire("turn_end");
-	await untilAsync(async () => text(await a.tower.tool("board_read", { scope: "local" })).includes('"t"'), "the auto entry");
+	await untilAsync(async () => text(await a.tower.tool("board_read", { scope: "local", level: "detail", name: "main-1" })).includes('"t"'), "the auto entry");
 	assert.ok(readFileSync(join(a.world.stateDir, "capacity", "main-1.json"), "utf8").includes(`"tickets":[{"id":"${INDEXED}"`), "the main's own index holds the ticket");
 	const call = (name: string) => async () => text(await a.tower.tool(name, {}));
 	const remote = async (name: string) => {

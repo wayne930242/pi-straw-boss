@@ -216,7 +216,7 @@ export function createThreads(d: ThreadsDeps) {
 		read(owner: string, ref: string): Reply {
 			const m = /^(?:([A-Za-z0-9_-]{1,8})\/)?(T[0-9]+)$/.exec(ref);
 			const t = m ? (m[1] ? all.get(key(m[1], m[2]!)) : ownOf(find(owner, m[2]!), owner)) : undefined;
-			if (!t) return no(`no thread ${ref}${m?.[1] ? "" : " of this session"}: board_read lists your threads`);
+			if (!t) return no(`no thread ${ref}${m?.[1] ? "" : " of this session"}: board_read {only:"threads"} lists your threads`);
 			const posts = [...t.posts];
 			let cut = 0;
 			while (posts.length > 1 && JSON.stringify(posts).length > READ_BYTES) (posts.shift(), cut++);

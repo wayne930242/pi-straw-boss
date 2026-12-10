@@ -38,7 +38,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** What `boss_status` answered before 0.83.0: `board_read`'s section towers (docs/specs/2026-11-23-lite-b2-d-e-f.md §1.5), in the shape of a tool result. */
 export async function towersOf(agent: { tool(name: string, params?: Record<string, unknown>): Promise<{ details?: unknown }> }): Promise<{ details: unknown; content: { type: "text"; text: string }[] }> {
-	const towers = ((await agent.tool("board_read")).details as { towers: unknown }).towers;
+	const towers = ((await agent.tool("board_read", { only: "towers" })).details as { towers: unknown }).towers;
 	return { details: towers, content: [{ type: "text", text: JSON.stringify(towers, null, 2) }] };
 }
 export async function until(check: () => unknown, what: string, ms = 3000): Promise<void> {

@@ -129,7 +129,7 @@ The two children post to each other on that thread (`thread_post`, `thread_wait`
 Only the reviewer posts `fix` (one repair round each) and `done` (its approval, which closes the thread); either member may post `blocked`, which closes it too.
 A `fix` past the round cap, 2 hours without a post, or a member that ended without a close makes the server close the thread `blocked`.
 Only the main's two paired children get the thread tools, from their first run; any other child, and a child of another main, has none.
-`board_read` lists the main's threads, and `board_read` with `thread` shows one thread's posts.
+`board_read {only:"threads"}` lists the main's threads, and `board_read` with `thread` shows one thread's posts.
 The rules are in [Review threads](/pi-straw-boss/docs/reference/how-it-works/the-role-pack/#review-threads).
 
 ## How a tower runs
@@ -182,7 +182,7 @@ Routine milestones and heads-ups go to the logbook without waking the tower. Rea
 
 ## What a tower knows
 
-- **The work board.** A main's line is its todo list and its name, kept in its capacity file; nobody writes it by hand (`board_set` went in 0.134.0, its snooze is `boss_snooze`). A tower reads every main's entry with `board_read`, here and on teammates' computers. Teammates see only an automatic entry's name and progress. The boss's head page draws an automatic entry's open todos as a plan: steps by dependency, each todo's state in words, its owner (a link to that agent's session, with Focus), and what it waits on and until when. Teammates never get the plan. See [The work board](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#the-work-board).
+- **The work board.** A main's line is its todo list and its name, kept in its capacity file; nobody writes it by hand (`board_set` went in 0.134.0, its snooze is `boss_snooze`). A tower calls `board_read` for one line per main, `level:"query"` with a name, topic, ticket or repository to narrow the list, and `level:"detail"` with `name` to open one row. Teammates see only an automatic entry's name and progress. The boss's head page draws an automatic entry's open todos as a plan: steps by dependency, each todo's state in words, its owner (a link to that agent's session, with Focus), and what it waits on and until when. Teammates never get the plan. See [The work board](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#the-work-board).
 - **The digest.** Joins, subagent launches, and renames in its workspace since its last run, read once and cleared.
 - **Its memory.** See above.
 - **The dashboard.** A live view in the tower's tab of who joined and what they and their subagents are doing.
