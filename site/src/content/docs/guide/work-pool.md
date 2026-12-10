@@ -38,6 +38,12 @@ Two mains that claim at once cannot both win.
 An item with no target, or one no covering main took, is a `pool_waits` notice to the project's tower, which decides who takes it or opens a main for it.
 When no main of its workspace can take it, the tower marks it unplaceable and the head tower routes it, or, as its last resort, opens a new workspace with its own tower for it.
 
+## Waiting on a board item
+
+Set `waitsOn` on the todo that needs the result, for example `todo {"action":"update","id":38,"waitsOn":"car:817d7ebf1 car:a2e6a6c1e"}`.
+The sb server tells you about each landing, whoever sent the car slip. When both cars have landed, clear the wait and take the todo. A returned or dropped car still needs your decision.
+For a pool item use `item:<id>`. The server also recognizes `train:<code>`, `todo:<session8>#<id>`, and `todo:<uid>`; ticket and release links do not wake you yet.
+
 ## Standing work
 
 `pool post` with `every` (`30m`, `2h`, `1d`, up to 7 days) makes a standing item: once a run is done, it comes due again after that time.

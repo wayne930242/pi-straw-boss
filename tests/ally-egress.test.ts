@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { pushBody } from '../src/link/pool.ts';
+import { postItem } from '../src/pool/store.ts';
 import { deriveBoard } from "../src/boardauto.ts";
 import { writeLine } from "./lines.ts";
 import { workspaces } from "../src/herdr.ts";
@@ -31,10 +33,10 @@ const poisoned = (tag: string) => `${tag} ${PATH} ${MAIL} ${TOKEN}`;
 const WS = poisoned("ws"), TAB = poisoned("tab"), NAME = poisoned("nm"), BY = poisoned("by"), TODO = poisoned("todo");
 const OUTSIDE = "OutsideWorkspaceZ", OUTSIDE_NAME = "OutsideTowerNameZ";
 // The ticket index of a main's capacity file (docs/specs/2026-12-09-owner-lookup.md, S2) is this computer's own: no board, device row or capacity wire carries it.
-const INDEXED = "IDX-9091";
+const INDEXED = "IDX-9091", WAIT = 'car:fee1dead9', CLOSED_UID = 't_zyxwvutsrq';
 function indexTickets(boardDir: string, session: string): void {
 	const file = join(boardDir, "..", "capacity", `${session}.json`), cap = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-	writeFileSync(file, JSON.stringify({ ...cap, tickets: [{ id: INDEXED, todo: 1, status: "in_progress", owner: "w-idx", since: Date.now() }] }));
+	writeFileSync(file, JSON.stringify({ ...cap, waits: [{ id: 1, links: [WAIT] }], closed: [{ id: 2, uid: CLOSED_UID }], tickets: [{ id: INDEXED, todo: 1, status: "in_progress", owner: "w-idx", since: Date.now() }] }));
 }
 // Work that is not the project's: a tab whose panes are outside it (or have no directory) and a session there. No ally path may name any of these.
 const OUTSIDE_ALL = [OUTSIDE, OUTSIDE_NAME, "OtherClientAcme", "NoCwdTabZ", "OutsideTabZ", "OutsideSessionZ", "HeadWorkspaceZ", "HeadSessionZ"];
@@ -56,6 +58,11 @@ afterEach(async () => {
 	await world?.close();
 	world = undefined;
 	rmSync(root, { recursive: true, force: true });
+});
+
+test('a pool task carrying a local board wait is not pushed or silently unblocked', () => {
+	const it = postItem(root, { project: root, now: 1, by: 'boss', task: { subject: 'UAT', metadata: { waitsOn: WAIT } } });
+	assert.throws(() => pushBody(it), /local board links/);
 });
 
 const text = (r: { content: { type: string; text?: string }[] }) => r.content.map((x) => x.text).join("");
@@ -145,7 +152,7 @@ async function remoteTurnPaths(): Promise<Path[]> {
 	await a.tower.start();
 	await main.start();
 	await main.promote();
-	main.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: TODO, status: "in_progress", activeForm: TODO, metadata: { ticket: INDEXED } }, { id: 2, subject: `${TODO} 2`, status: "pending" }], nextId: 3 } });
+	main.entries.push({ customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: TODO, status: "in_progress", activeForm: TODO, metadata: { ticket: INDEXED, waitsOn: WAIT } }, { id: 2, subject: `${TODO} 2`, status: "pending" }], nextId: 3 } });
 	await main.fire("turn_end");
 	await untilAsync(async () => text(await a.tower.tool("board_read", { scope: "local", level: "detail", name: "main-1" })).includes('"t"'), "the auto entry");
 	assert.ok(readFileSync(join(a.world.stateDir, "capacity", "main-1.json"), "utf8").includes(`"tickets":[{"id":"${INDEXED}"`), "the main's own index holds the ticket");
@@ -273,6 +280,7 @@ test("no path that leaves for an ally carries a path, a token, or an email addre
 		for (const x of p.forbid ?? []) if (typeof x === "string" ? out.includes(x) : x.test(out)) found.push(`${p.name}: ${x} is not in this ally's scope`);
 		for (const x of p.require ?? []) if (!out.includes(x)) found.push(`${p.name}: ${x} missing from the scope`);
 		for (const l of leaks(out)) found.push(`${p.name}: ${l}`);
+		if (out.includes(WAIT) || out.includes(CLOSED_UID)) found.push(`${p.name}: the local wait index left the computer`);
 		if (out.includes(INDEXED)) found.push(`${p.name}: the ticket index left the computer`);
 		// A path that carried no label at all would pass for the wrong reason: a scrubbed label shows the mark.
 		if (!p.forbid && !out.includes("…")) found.push(`${p.name}: no scrubbed label in the output`);

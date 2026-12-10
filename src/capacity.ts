@@ -8,6 +8,7 @@ import { isTier, type Tier } from "./priority.ts";
 import { todoDeadlines } from "./todoledger.ts";
 import type { Todo } from "./items.ts";
 import { type PoolFacts, poolCap } from "./pool/cap.ts";
+import { readWaitIndex, type WaitIndex } from './pool/waitindex.ts';
 import type { Item } from "./pool/rule.ts";
 import { readSnoozes, type Snooze, snoozeEnd, snoozeId, type WatchFact } from "./snooze.ts";
 import { adjustWho, budgetNow, type CapAdjust } from "./capadjust.ts";
@@ -42,7 +43,7 @@ export interface CapTodo { id: number; subject: string; until?: number }
  */
 export interface Line { at: number; now: string; items: BoardItem[]; count?: Count; who?: string; plan?: Plan }
 /** What a main writes: its in-progress todos that have an owner (`doing`), its pending todos whose blockers are all done (`ready`), its open todos (the count, and each: `todos`), its pause, and its snoozes of the stale reminder. */
-export interface MainCap { background?: Background; v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[]; /** Its board line (B1). */ line?: Line; /** Its todos with a ticket (ticketindex.ts): written, never read back by `readCaps`, so no board or device row carries it. */ tickets?: TicketRow[] }
+export interface MainCap extends WaitIndex { background?: Background; v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[]; /** Its board line (B1). */ line?: Line; /** Its todos with a ticket (ticketindex.ts): written, never read back by `readCaps`, so no board or device row carries it. */ tickets?: TicketRow[] }
 
 const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
 interface PriorityFacts { tier?: Tier; ticket?: string; labels?: string[] }
@@ -148,7 +149,7 @@ export function writeCap(dir: string, cap: MainCap): void {
 }
 export const removeCap = (dir: string, session: string) => void (safeSession(session) && rmSync(join(dir, `${session}.json`), { force: true }));
 /** Every main's file that passes the check; the server's own files and anything else are skipped. */
-export function readCaps(dir: string, at: number = Date.now()): MainCap[] {
+export function readCaps(dir: string, at: number = Date.now(), withWaits = false): MainCap[] {
 	let names: string[] = [];
 	try { names = readdirSync(dir).filter((n) => n.endsWith(".json") && !n.startsWith("_")); } catch { /* none yet */ }
 	// A file is parsed again only when its stat moved (identity, size, and times to the nanosecond, r4-F001) or ten minutes passed: a main's file lists up to 5,000 todos, and the watch reads every one each minute (Performance in the stale-snooze spec).
@@ -159,7 +160,8 @@ export function readCaps(dir: string, at: number = Date.now()): MainCap[] {
 		if (!st) return [];
 		const key = `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`, keep = old && old.key === key && at - old.checked < REVALIDATE_MS;
 		now.set(path, keep ? old : { key, checked: at, caps: capOf(path, name) });
-		return keep ? old.caps : now.get(path)!.caps;
+		const caps = keep ? old.caps : now.get(path)!.caps;
+		return withWaits ? caps : caps.map(c => { if (!c.waits && !c.closed) return c; const { waits: _w, closed: _c, ...ordinary } = c; return ordinary; });
 	});
 }
 const REVALIDATE_MS = 10 * MIN;
@@ -173,7 +175,7 @@ function capOf(path: string, name: string): MainCap[] {
 	const pause = p?.reason === "quota" && at !== undefined ? { reason: "quota" as const, at, ...(until !== undefined ? { until } : {}), ...(detail ? { detail } : {}) } : undefined;
 	const todos = Array.isArray(raw.todos) ? raw.todos.slice(0, TODOS).flatMap((t: Record<string, unknown> | null): CapTodo[] => (Number.isInteger(t?.id) && (t!.id as number) >= 1 ? [{ id: t!.id as number, subject: clean(t!.subject, SUBJECT), ...(num(t!.until, 0, 8.64e15) !== undefined ? { until: t!.until as number } : {}) }] : [])) : undefined;
 	const snoozes = readSnoozes(raw.snoozes), line = lineOf(raw.line), background = backgroundOf(raw.background);
-	return [{ v: 1, session, ...(background && { background }), updated: raw.updated as number, doing: jobsOf(raw.doing), ready: jobsOf(raw.ready, 200), ...(Array.isArray(raw.deadlines) ? { deadlines: raw.deadlines.slice(0, 200).filter((n) => num(n, 0, 8.64e15) !== undefined) } : {}), open: typeof raw.open === "number" && raw.open >= 0 ? Math.min(Math.floor(raw.open), OPEN_MAX) : 0, ...(pause ? { pause } : {}), ...(todos ? { todos } : {}), ...(todos && num(raw.rest, 0, 8.64e15) !== undefined ? { rest: raw.rest as number } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) }];
+	return [{ ...readWaitIndex(raw), v: 1, session, ...(background && { background }), updated: raw.updated as number, doing: jobsOf(raw.doing), ready: jobsOf(raw.ready, 200), ...(Array.isArray(raw.deadlines) ? { deadlines: raw.deadlines.slice(0, 200).filter((n) => num(n, 0, 8.64e15) !== undefined) } : {}), open: typeof raw.open === "number" && raw.open >= 0 ? Math.min(Math.floor(raw.open), OPEN_MAX) : 0, ...(pause ? { pause } : {}), ...(todos ? { todos } : {}), ...(todos && num(raw.rest, 0, 8.64e15) !== undefined ? { rest: raw.rest as number } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) }];
 }
 /** The reader's check of a line: the board's caps again by cutting, a count within 0..total..200, a plan through `cleanPlan`; none without a time and a `now`. */
 function lineOf(raw: unknown): Line | undefined {

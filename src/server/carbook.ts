@@ -62,6 +62,10 @@ import { changedAt, newestFiles } from './carfiles.ts';
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 export class CarBook {
 	private readonly cars = new Map<string, Map<string, Held>>();
+	private readonly listeners = new Set<() => void>();
+	onState(fn: () => void) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+	/** Only confirmed current lives; archived rides and unconfirmed restart history are not board facts. */
+	waitCars(): CarFile[] { return [...this.cars.values()].flatMap(held => [...held].flatMap(([k, h]) => k.includes(PAST) ? [] : [h.file])); }
 	private readonly registration: CarRegistration;
 	private forwards: ForwardRecord[] = [];
 	private readonly landing: CarLanding;
@@ -505,7 +509,7 @@ export class CarBook {
 		this.writeCar(project, name, stored);
 		this.dirty();
 		this.d.log?.("cars-set", { project, state: next.states.at(-1)!.state, car: label.slice(0, 40) });
-		queueMicrotask(() => this.d.onChange?.());
+		queueMicrotask(() => { this.d.onChange?.(); for (const fn of this.listeners) fn(); });
 	}
 	/** The identity this integrator already received in this project. It grants nothing on another head, app, project, or later life. */
 	private receivedSlip(project: string, head: string, app: unknown, session: string): (Pick<ForwardRecord, "at" | "from" | "blocks"> & { slip: SlipFacts }) | undefined {
