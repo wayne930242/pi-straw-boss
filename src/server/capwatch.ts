@@ -80,7 +80,7 @@ export interface CapDeps {
 	/** This device's own holds of teammates' boxes and the ones that ended within the hour (link/holds.json); none without Straw Link. */
 	holds?(): { holds: Hold[]; ended: EndedHold[] };
 	/** The work pool's look (poolwatch.ts, docs/specs/2026-12-02-todo-pool.md §4) over the same facts, after the device row is written. */
-	pool?(facts: MainFacts[], caps: MainCap[], dev: DeviceCap): Promise<void>;
+	pool?(facts: MainFacts[], caps: MainCap[], dev: DeviceCap, items?: Item[]): Promise<void>;
 	/** Every pool item of the device, ready work and claimed points of the row (§7). */
 	poolItems?(): Item[] | undefined;
 	/** Tells a main of the launch queue (capqueue.ts, docs/specs/2026-12-05-load-gate.md §2.3): its grant (`kind=capacity_grant`), or why its ticket went; true when it took it. */
@@ -201,8 +201,8 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			woken.clear();
 			purgeCaps(d.dir, new Set(facts.map((m) => m.session)), now);
 			// The first end seen of each snooze, by its identity (review F001; docs/specs/2026-11-28-stale-snooze.md).
-			const caps = readCaps(d.dir), ends: SnoozeEnds = Object.fromEntries(Object.entries(sent).flatMap(([k, at]) => (k.startsWith(SNOOZE_END) ? [[k.slice(SNOOZE_END.length), at]] : [])));
-			const { load1, cores, pressure, busyPct, memPct, swapGrowPct, psiFull60 } = d.load(slept), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), adjust: d.adjust?.(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...((pool) => (pool ? { pool } : {}))(d.poolItems?.()) });
+			const caps = readCaps(d.dir, now, true), ends: SnoozeEnds = Object.fromEntries(Object.entries(sent).flatMap(([k, at]) => (k.startsWith(SNOOZE_END) ? [[k.slice(SNOOZE_END.length), at]] : [])));
+			const items = d.poolItems?.(), { load1, cores, pressure, busyPct, memPct, swapGrowPct, psiFull60 } = d.load(slept), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), adjust: d.adjust?.(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...(items && { pool: items }) });
 			for (const [id, at] of Object.entries(ends)) sent[SNOOZE_END + id] = at;
 			const every = dev.unattended ? spans.unattendedMs : spans.attendedMs; // the stale reminder's interval, its repeat, and its throttle
 			underSince = roomFor(dev) ? (underSince ?? now) : undefined;
@@ -217,7 +217,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			if (dev.unattended) for (const r of dev.mains) ((why) => why !== holds.get(r.session) && (why ? (holds.set(r.session, why), d.log("capacity-not-stale", { main: r.name, session: r.session, why, open: r.open })) : holds.delete(r.session)))(r.open > 0 && !r.stale ? r.hold : undefined);
 			for (const k of holds.keys()) if (!dev.mains.some((r) => r.session === k)) holds.delete(k);
 			for (const n of q.notices) { if (n.kind === "grant" && !queue.active(n.id)) continue; const ok = Boolean(await d.grant?.(n.session, n.text, n.kind).catch(() => false)); if (ok && n.kind === "grant") woken.add(n.session); if (!ok) d.log("admit-untold", { kind: n.kind, session: n.session }); if (n.kind === "grant") try { queue.told(n.id, ok); } catch { /* sent again next look, or counted unused */ } }
-			await d.pool?.(facts, caps, dev).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
+			await d.pool?.(facts, caps, dev, items).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			// A main whose Herdr pane is working is not asked (boss 2026-11-26): its own copy of `under` is not sent, and `under-30m` tells its tower and the standing main to ask it nothing.
 			const bySession = new Map(facts.map(m => [m.session, m]));
 			const standing = (subject?: string) => dev.mains.find((r) => r.standing && r.session !== subject)?.session;

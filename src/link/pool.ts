@@ -1,6 +1,7 @@
 import { CanonError, cutBytes, dec, enc, readStr, str } from "./canon.ts";
 import type { Evidence, Item, PoolTask, PoolWorker } from "../pool/rule.ts";
 import { withHistory } from "../pool/rule.ts";
+import { parseLinks } from '../pool/links.ts';
 import { checkTask } from "../pool/task.ts";
 
 // The link messages of the work pool across devices (docs/specs/2026-12-02-todo-pool.md §8, Phase C): the home pushes an item to a teammate's device, the target stores it and acks, the home writes `sent`
@@ -36,6 +37,9 @@ const text = (v: unknown, max: number) => (typeof v === "string" ? cutBytes(v, m
 
 /** The task as it leaves its home: no `metadata.herdr` (session paths), `boundBranch` (a path of this computer), `pool`, and no owner. */
 export function wireTask(t: PoolTask): PoolTask {
+	// A link wait is a fact of this computer. Do not send it, or silently release the task by stripping its blocker.
+	const links = parseLinks(t.metadata?.waitsOn);
+	if (links && links !== 'invalid') throw new CanonError('a task waiting on local board links stays here; clear its wait before pushing it');
 	const { owner: _o, ...rest } = t, metadata = isObject(t.metadata) ? (({ herdr: _h, boundBranch: _b, pool: _p, ...m }) => m)(t.metadata) : undefined;
 	return { ...rest, ...(metadata ? { metadata } : {}) } as PoolTask;
 }

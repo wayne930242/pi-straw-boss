@@ -1,6 +1,7 @@
 import { type Background, BACKGROUND_EVENT, backgroundOf } from "./background.ts";
 import { join } from "node:path";
 import { deriveBoard, moreOf } from "./boardauto.ts";
+import { waitIndexer } from './pool/waitindex.ts';
 import { todosOf } from "./items.ts";
 import { capDir, capOfTodos, capTasksOf, type Line, type MainCap, openOf, PAUSE_EVENT, type Pause, pauseOf, readCaps, removeCap, snoozeSaid, writeCap } from "./capacity.ts";
 import type { Ask } from "./host.ts";
@@ -26,7 +27,7 @@ export interface CapFill {
 
 export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): CapFill {
 	const dir = capDir(join(guiDir, "board")), snapshotOf = snapshotScan();
-	let background: Background | undefined;
+	let background: Background | undefined, indexWaits = waitIndexer();
 	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], tickets: TicketRow[] = [], last: string | undefined, wrote: string | undefined, restored = false;
 	const branch = (): readonly unknown[] => { try { return ctx?.sessionManager?.getBranch() ?? []; } catch { return []; } }; // a replaced session's context throws
 	// The whole ledger is projected again only when its snapshot changed (snapshotScan hands back the same one until a todo write): a refresh runs at every tool call (Performance in the stale-snooze spec).
@@ -45,7 +46,8 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		// A /reload keeps the pause and the snoozes its file holds (the model is still stopped); read once, when the session's id is known (pi-intercom may set it after the start).
 		if (restored) return;
 		restored = true;
-		const mine = readCaps(dir).find((x) => x.session === id);
+		const mine = readCaps(dir, cfg.now(), true).find((x) => x.session === id);
+		indexWaits = waitIndexer(mine?.closed);
 		pause ??= mine?.pause;
 		if (!snoozes.length) snoozes = mine?.snoozes ?? [];
 		line ??= mine?.line; // a /reload keeps the line's own age
@@ -64,7 +66,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 				const open = new Set(list.filter((t) => t.status !== "completed").map((t) => t.id));
 				if (held.some((id) => !open.has(id))) snoozes = snoozes.filter((s) => s.todo === undefined || open.has(s.todo));
 				tickets = ticketIndex.build(todosOf(snapshot) ?? [], tickets, cfg.now()); // the owner lookup's index, built with the rest only when the list changed
-				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))), ...(tickets.length ? { tickets } : {}) }];
+				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...indexWaits(snapshot), ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))), ...(tickets.length ? { tickets } : {}) }];
 				at.key = JSON.stringify(at.facts);
 			}
 			line = lineFor(id, snapshot);

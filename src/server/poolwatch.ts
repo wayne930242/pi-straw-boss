@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import type { DeviceCap, MainCap, MainFacts } from "../capacity.ts";
 import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
@@ -11,7 +11,8 @@ import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, read
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
-import { writeJson } from "../capacity.ts";
+import { poolSent } from './poolsent.ts';
+import { createWaitWatch, type WaitDeps } from './waitwatch.ts';
 import { revertDue, reverted } from "../link/pool.ts";
 
 // The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4), once a minute with the capacity watch (capwatch.ts): the lease of each claim from its holder's state (no heartbeat), one offer of an item to
@@ -20,7 +21,7 @@ import { revertDue, reverted } from "../link/pool.ts";
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const MIN = 60_000;
-export interface PoolWatchDeps {
+export interface PoolWatchDeps extends WaitDeps {
 	stateDir: string; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** One message from the server to a live session. */ tell(session: string, text: string): Promise<boolean>;
 	/** A notice to the tower of `workspace` (the head tower when it has none). */ tellTower(workspace: string | undefined, text: string, key: string): Promise<boolean>;
@@ -52,8 +53,8 @@ const pidAlive = (pid: number | undefined) => { if (!pid) return false; try { pr
 
 export function createPoolWatch(d: PoolWatchDeps) {
 	lockWait.ms = 0; // the server's event loop never spins on a busy item: the look skips it until the next minute (review R2-F004)
-	const sentFile = join(d.stateDir, "pool", "_sent.json");
-	let sent: Record<string, number> = (() => { try { const v = JSON.parse(readFileSync(sentFile, "utf8")); return isObject(v) ? (v as Record<string, number>) : {}; } catch { return {}; } })(), swept = false;
+	const journal = poolSent(d.stateDir), sent = journal.marks, waits = createWaitWatch(d, journal);
+	let swept = false;
 	const topicOf = (session: string): Topic | undefined => readTopic(topicsDir(d.stateDir), session);
 	/** The item's own targets: its task's `metadata.cwd` and anchor paths; a teammate's push names its project, so that is its target. */
 	const ownTargets = (it: Item) => ((t) => (t.length || !it.from ? t : [it.project]))(taskTargets(it.task as Json, it.project));
@@ -111,7 +112,9 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		};
 	};
 	return {
-		async tick(facts: readonly MainFacts[], caps: readonly MainCap[], dev?: DeviceCap): Promise<void> {
+		kick: waits.kick,
+		async tick(facts: readonly MainFacts[], caps: readonly MainCap[], dev?: DeviceCap, items: readonly Item[] = []): Promise<void> {
+			await waits.update(caps, items).catch((error: Error) => d.log('wait-error', { text: error.message.slice(0, 200) }));
 			const now = d.now();
 			if (!poolEnabled(d.stateDir)) return; // pool.enabled: false: no lease, offer, notice or sweep (§8)
 			if (!swept && d.ledgerMoves) {
@@ -161,8 +164,8 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			}
 			await d.auto?.().catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			// An offer is kept while its item is open in that round, so a main is never offered it twice; a `waits:` mark for 4 hours.
-			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (k.startsWith("waits:") ? now - at < 2 * WAITS_EVERY_MS : rounds.has(k.slice(0, k.indexOf(":") + 1)))));
-			try { writeJson(join(d.stateDir, "pool"), "_sent.json", sent); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }
+			for (const [k, at] of Object.entries(sent)) if (!k.startsWith('wake:') && !(k.startsWith('waits:') ? now - at < 2 * WAITS_EVERY_MS : rounds.has(k.slice(0, k.indexOf(':') + 1)))) delete sent[k];
+			try { await journal.save(); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }
 		},
 	};
 }

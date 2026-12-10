@@ -50,7 +50,9 @@ export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof her
 	});
 }
 
+import type { Cars } from './carops.ts';
 export interface StartCap {
+	cars?: Cars;
 	stateDir: string;
 	now(): number;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
@@ -113,7 +115,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 	let known: KnownSession[] = []; // the sessions of the last reading with their folders, the red notice's owners
 	const tellHead = async (text: string, key: string) => { const t = o.towers(), to = t?.head.status()?.workspace; return to !== undefined && t!.runs.notice(to, text, key); };
 	// The work pool's look rides on the same minute (poolwatch.ts): the sessions alive and their folders come from the reading the mains were made of.
-	const pool = createPoolWatch({ stateDir: o.stateDir, now: o.now, log: o.log, tell: (to, text) => o.tellSession(to, text).then((r) => r === "delivered" || r === "queued", () => false), budget: () => readBudget(o.stateDir), live: () => new Set(cwds.keys()), cwdOf: (id) => cwds.get(id) || undefined,
+	const pool = createPoolWatch({ ...(o.cars?.waitDelivery && { waitCars: () => o.cars!.book.waitCars(), waitDelivery: o.cars.waitDelivery }), stateDir: o.stateDir, now: o.now, log: o.log, tell: (to, text) => o.tellSession(to, text).then((r) => r === "delivered" || r === "queued", () => false), budget: () => readBudget(o.stateDir), live: () => new Set(cwds.keys()), cwdOf: (id) => cwds.get(id) || undefined,
 		tellTower: async (workspace, text, key) => { const t = o.towers(), to = t ? stallTarget(workspace, await herdrWorkspaces(o.run).catch(() => []), t.status().map((r) => r.workspace), t.head.status()?.workspace) : undefined; return to !== undefined && t!.runs.notice(to, text, key); },
 		tellHead,
 		ledgerMoves: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "todo-ledger", "moves"), auto: async () => { const p = o.place?.(); if (p) (await autoLook(p), syncRemote(p)); await o.box?.tick(); return 0; } });
@@ -132,7 +134,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			o.activity?.(facts);
 			return facts;
 		},
-		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: (facts, caps, dev) => pool.tick(facts, caps, dev), poolItems: () => devicePool(o.stateDir),
+		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: (facts, caps, dev, items) => pool.tick(facts, caps, dev, items), poolItems: () => devicePool(o.stateDir),
 		grant: (session, text, kind) => o.tellSession(session, text, kind === "grant" ? "capacity_grant" : undefined).then((r) => r === "delivered" || r === "queued", () => false), // the launch queue's notices (capqueue.ts)
 		alive: () => (cwds.size ? new Set(cwds.keys()) : undefined), // every session of the reading, a main of another Herdr slot's too
 		...o.over,
@@ -145,8 +147,9 @@ export function startCap(o: StartCap): (() => void) | undefined {
 		busy = true;
 		void watch.tick().then((dev) => void (dev && red?.look(dev, watch.slept()))).catch((error: Error) => o.log("capacity-error", { text: error.message.slice(0, 200) })).finally(() => (busy = false));
 	};
+	const unsubscribe = o.cars?.book.onState(() => { void pool.kick().catch((error: Error) => o.log('wait-error', { text: error.message.slice(0, 200) })); });
 	const timer = setInterval(tick, o.every ?? 60_000);
 	timer.unref?.();
 	tick();
-	return () => (clearInterval(timer), sampler?.stop());
+	return () => (unsubscribe?.(), clearInterval(timer), sampler?.stop());
 }

@@ -8,6 +8,7 @@ import { panes, workspaces } from "../herdr.ts";
 import { trainFromToken } from "../trainrole.ts";
 import { receiptAcceptance } from "../train/acceptfile.ts";
 import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
+import { waitDelivery } from './waitdelivery.ts';
 import { CarNotices, TICK_MS } from "./carnotices.ts";
 import { roleFiles } from "../roles.ts";
 import { endedByWrap } from "../wraprecord.ts";
@@ -25,7 +26,7 @@ import { joinTrainOpen, trainOpenOf } from "./towerstore.ts";
 // The server's side of the car book (carbook.ts) and the notice sender (carnotices.ts): the control-socket commands `cars-register`, `cars-check`, `cars-set`, `cars-read`, and the wiring of both to the broker, Herdr and a timer.
 // Kept out of main.ts, which carries a line budget.
 
-export interface Cars { book: CarBook; notices: CarNotices; /** The car rows of a session (docs/specs/2026-11-28-car-rows.md): the cars it coordinates or received, from the yards the page reads. */ rows?(session: string): CarFact[]; ended?(session: string, slip: unknown): boolean | null }
+export interface Cars { waitDelivery?: () => ReturnType<typeof waitDelivery>; book: CarBook; notices: CarNotices; /** The car rows of a session (docs/specs/2026-11-28-car-rows.md): the cars it coordinates or received, from the yards the page reads. */ rows?(session: string): CarFact[]; ended?(session: string, slip: unknown): boolean | null }
 
 /** How long one reading of the yards answers every session's `cars-rows` (each session asks every 15 s). */
 const ROWS_FRESH_MS = 5_000;
@@ -154,5 +155,5 @@ export function startCars(o: StartCars): Cars {
 		if (!read || now - read.at > ROWS_FRESH_MS || now < read.at) read = { at: now, cars: (yards.yards({ trains: [], mains: new Set(), integrators: new Set() })?.projects ?? []).flatMap((p) => p.cars ?? []) };
 		return read.cars.filter((c) => c.coordinator === session || c.integrator === session);
 	};
-	return { book, notices, rows, ended: (session, slip) => endedSlip(o.slot.stateDir, book, session, slip) };
+	return { book, notices, waitDelivery: () => waitDelivery(o.slot, o.client()), rows, ended: (session, slip) => endedSlip(o.slot.stateDir, book, session, slip) };
 }

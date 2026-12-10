@@ -858,6 +858,16 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 </details>
 
+#### 等待看板上的工作
+
+把連結用空格隔開，填進 todo 的 `waitsOn`，例如 `car:817d7ebf1 car:a2e6a6c1e`。即使是別人送的車單，每台車落地時，sb server 都會通知等待的主智慧體。第一則通知寫 `1 of 2`；直到 `2 of 2`，才會提醒它清除 `waitsOn`。車被撤下或退回也會通知，但不算落地。
+
+`car:` 後接 7 到 40 個十六進位數字。`train:` 等到第一台車落地，或等到列車留下結束紀錄（包括 `none`）；`item:` 等到工作池項目完成；`todo:<session8>#<id>` 或 `todo:<uid>` 等到容量檔記下該 todo 已完成或刪除。工作池項目被撤下不算完成。`ticket:`、`release:` 能辨識，但會維持等待。一般文字不會被當成連結。
+
+如果車的 SHA 前綴對應兩個提交、兩個專案用了同一列車代碼，或兩個 session 的 UUID 前八碼相同，sb 只會為該連結送一次 `ambiguous` 通知，不會把它算成已達成。車的 SHA 可多填幾碼，直到只對應一台車；列車代碼重複時，改填你要等的那台車的 `car:<sha>`；session 前綴重複時，改用該筆 todo 的 `todo:<uid>`。若連完整的車頭 SHA 都相同，改用能辨別的列車或 todo 連結。
+
+sb server 每分鐘檢查一次，車籍狀態改變時也會檢查。已經交接的主智慧體由接班者收通知；如果該 session 不在線，就改通知塔台。本機容量檔列出尚未結束的連結等待，以及最近 64 筆完成或刪除的 todo。兩份索引都不經 Straw Link 傳送；`pool/_sent.json` 記下已送達的通知，重啟後不重送。把 todo 移給接班者會保留 UID，不會重送通知。沒有 UID 的舊 todo 則以本機 `#id` 辨識；如果移交後換了編號，就可能再收到一次通知。每分鐘檢查時，只有當 todo 所在的 session 和接班者都不再保有這筆連結等待，才會清掉至少七天前的通知紀錄。sb server 不會代改 todo。
+
 #### 誰持有這張票
 
 `cli.mjs owner <id> [--json]`、`board_read({ ticket })` 與 `/boss owner <id>` 回答這台電腦上現在誰持有一張票，答案來自 sb server 的同一個操作 `owner`（`src/owner.ts`、`src/ownersources.ts`、`src/server/ownerops.ts`、`src/boardowner.ts`；設計是 `docs/specs/2026-12-09-owner-lookup.md`）。它列出每一筆命中，不替你挑一筆。

@@ -59,7 +59,7 @@ const BUDGETS: Record<string, number> = { "main.md": 199, "tower.md": 588, "memb
 // 2026-12-03 (offers by target, docs/specs/2026-12-02-todo-pool.md change log; boss 「是否能讓塔台判斷要把工作丟給誰」; measured): tower.md on 626 to 638 and off 556 to 568 (`pool_waits`: the covering main claims it,
 // else boss_open_main `pool`; none fits: `pool unplaceable` with why).
 // 2026-12-04 (a car's `needs:`, todo #254; measured): main.md on 355 to 360 (the slip key for a car that needs another app's deployed version).
-const ON_BUDGETS: Record<string, number> = { "main.md": 360, "tower.md": 658 };
+const ON_BUDGETS: Record<string, number> = { "main.md": 375 /* 2026-12-11: board-link waits, measured integration-on words */, "tower.md": 658 };
 // 2026-11-08 (todo #125 task 5, TP-F004): `{{cli}}` is the command that runs cli.mjs.
 // pool: the main's pool line, rendered only while the work pool is on (review F018).
 // ticketClose: the integrator's close line, rendered at session start only when this session has the team_work tool.
@@ -417,7 +417,7 @@ test("TB-F006, F008, F009: the prompts give the code's form, the todo order, abs
 // Box ↔ Mac waits (docs/specs/2026-11-21-box-mac-waits.md §6, §9 anchor 10): one clause each, inside the budgets above.
 test("box-mac waits: main.md blocks with waitsOn and names standing, tower-run.md forwards waitsOn and binds by default, ally-run.md escalates, standing.md watches with boss_watch", () => {
 	const main = read("main.md"), run = read("tower-run.md"), ally = read("ally-run.md"), standing = read("standing.md"), tower = read("tower.md");
-	assert.ok(!main.includes("waitsOn") && CALL_TOWER_DESCRIPTION.includes("a teammate device: waitsOn") && !main.includes("`standing`"), "main.md: call_tower's and boss_duty's descriptions since 0.92.0");
+	assert.ok(main.includes('todo `waitsOn`') && !main.includes('waitsOn {device') && CALL_TOWER_DESCRIPTION.includes("a teammate device: waitsOn") && !main.includes("`standing`"), "main.md: call_tower's and boss_duty's descriptions since 0.92.0");
 	assert.ok(run.includes("A device's answer never enters a tower run") && run.includes("leaving `reply` out binds the one main") && run.includes("Use `reply: false` only for a pure notice") && run.includes("pass the first line's `[event id: <id>]` value to `tower_send` as `waitsOn.event`"), "tower-run.md");
 	assert.ok(!run.includes("A teammate's device never answers you"), "the old rule is gone");
 	assert.ok(ally.includes("call `ally_escalate` once per item") && ally.includes("\"Mains here\""), "ally-run.md");
