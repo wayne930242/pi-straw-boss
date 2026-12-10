@@ -3,7 +3,7 @@ import { constants } from "node:os";
 import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { resolveExe } from "../exe.mjs";
-import type { HeavyClass } from "../heavy.ts";
+import { type HeavyClass, heavyOf, matched as matchedOf } from "../heavy.ts";
 import { type Caps, capLine, capsOf } from "../heavycaps.ts";
 import { heavyDirOf, heavyLines, heavyLog, type HeavyLog, type Held, JITTER_MS, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
 import { readJobThreads } from "../host/jobenv.ts";
@@ -69,6 +69,8 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 		const t = table();
 		if (!io.env.SB_HEAVY_HELD && t.count().total > 0) {
 			const head = (program[1] === "-c" ? program[2] ?? "" : program.join(" ")).replace(/\s+/g, " ").trim().slice(0, 80), cwd = io.cwd ?? process.cwd();
+			// sb's own wrapper passes no --matched (CONTRACT.md's form of pi-todo-ledger): the rule that matched is found again from the command.
+			if (flags.matched === undefined) try { const found = heavyOf(program[1] === "-c" ? program[2] ?? "" : program.join(" "), readHeavyConfig(io.stateDir).rules); if (found) flags.matched = matchedOf(found); } catch { /* no rule read: no matched */ }
 			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: flags.matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: (flags.name ?? "").slice(0, 80), label: (flags.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: cls as HeavyClass, tier, head, ...(bypass ? { bypass } : {}) });
 			try {
 				for (let told = -Infinity; ;) {

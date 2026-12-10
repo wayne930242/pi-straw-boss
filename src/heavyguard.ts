@@ -18,9 +18,11 @@ import type { TurnProof } from "./todoledger.ts";
 
 const STATUS = "sb-heavy", GATE = / train gate --spec /, WRAPPED = / heavy run --class /;
 const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
-/** The wrapper a heavy `MonitorCreate` runs instead of its command (server/heavycli.ts). */
+/** The wrapper a heavy `MonitorCreate` runs instead of its command (server/heavycli.ts), in the one form pi-todo-ledger's CONTRACT.md ("sb's wrapper forms") reads as sb's: no `--matched`, which the run finds again from the command. */
 export const heavyRunCommand = (node: string, cli: string, r: HeavyRequest, command: string) =>
-	[quote(node), quote(cli), "heavy", "run", "--class", r.class, "--tier", r.tier, "--session", quote(r.session), "--name", quote(r.name), "--label", quote(r.label), ...(r.matched ? ["--matched", quote(r.matched)] : []), ...(r.bypass ? ["--bypass", r.bypass] : []), "--", "sh", "-c", quote(command)].join(" ");
+	[quote(node), quote(cli), "heavy", "run", "--class", r.class, "--tier", r.tier, "--session", quote(r.session), "--name", quote(r.name), "--label", quote(r.label), ...(r.bypass ? ["--bypass", r.bypass] : []), "--", "sh", "-c", quote(command)].join(" ");
+/** The warning of a ledger that loaded after sb: sb's handler would rewrite a check before the ledger's reads it, and no wrapped check would be witnessed. */
+export const LEDGER_ORDER = "sb: pi-todo-ledger loaded after pi-straw-boss, so sb's heavy-slot wrapper rewrites a command before the ledger reads it, and the ledger witnesses no wrapped check. List pi-todo-ledger before pi-straw-boss in settings.json packages, then /reload.";
 
 /** `45 s`, `3 min 12 s`, `1 h 4 min`. */
 export const span = (ms: number) => { const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${m} min` : m ? `${m} min ${s % 60} s` : `${s} s`; };
@@ -28,12 +30,14 @@ const names = (list: readonly string[]) => (!list.length ? "none" : list.length 
 /** The first line of a result that waited: `sb: waited 3 min 12 s for a heavy slot (red: 1 of 3 slots; ahead: train web #4).` */
 export const waitedLine = (ms: number, a: Waiting) => `sb: waited ${span(ms)} for a heavy slot (${a.count.level}: ${a.count.inForce} of ${a.count.total} slots; ahead: ${names(a.ahead)}).`;
 
-interface GuardPi { on: ExtensionAPI["on"]; getSessionName?(): string | undefined }
+interface GuardPi { on: ExtensionAPI["on"]; getSessionName?(): string | undefined; events?: { on(event: string, handler: (data: unknown) => void): unknown } }
 interface Ctx { cwd?: string; signal?: AbortSignal | undefined; ui?: { setStatus?(key: string, text: string | undefined): void }; sessionManager?: { getSessionId(): string } }
 export interface HeavyGuardDeps {
 	env: NodeJS.ProcessEnv; stateDir: string; bossTurn(): boolean; tower(): boolean;
 	/** For tests: the table, the config, the clock, the poll's sleep, the wrapper's node and cli paths, the job threads (`capacity.jobThreads`) and the log. */
 	table?: Table; config?(): HeavyConfig; now?(): number; sleep?(ms: number): Promise<void>; node?: string; cli?: string; threads?(): number; log?: HeavyLog;
+	/** Says `LEDGER_ORDER` once, at the first command rewritten after pi-todo-ledger was heard loading after sb. */
+	warn?(text: string): void;
 }
 
 export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
@@ -59,6 +63,11 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		return { session, matched: matched(found), unit: d.env.PI_SUBAGENT_ID ?? session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), ...(bypass ? { bypass } : {}) };
 	};
 
+	// pi runs `tool_call` handlers in load order and this one rewrites the call's own input in place: pi-todo-ledger's handler must come first to read the command the agent wrote. Its `todo:ready`,
+	// sent as it loads, reaches this listener only when it loaded after sb (CONTRACT.md, "sb's wrapper forms").
+	let ledgerAfter = false, warned = false;
+	pi.events?.on("todo:ready", () => void (ledgerAfter = true));
+	const rewritten = () => void (ledgerAfter && !warned && ((warned = true), d.warn?.(LEDGER_ORDER)));
 	pi.on("tool_call", async (event, ctx: Ctx) => {
 		if (event.toolName !== "bash" && event.toolName !== "MonitorCreate") return undefined;
 		const input = event.input as Record<string, unknown>;
@@ -68,7 +77,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		if (!found) return undefined;
 		const req = requestOf(ctx, found, input.command);
 		if (event.toolName === "MonitorCreate") {
-			if (input.herdrPaneId === undefined && !GATE.test(input.command) && !WRAPPED.test(input.command)) input.command = heavyRunCommand(d.node ?? process.execPath, d.cli ?? serverCli(), req, input.command);
+			if (input.herdrPaneId === undefined && !GATE.test(input.command) && !WRAPPED.test(input.command)) (input.command = heavyRunCommand(d.node ?? process.execPath, d.cli ?? serverCli(), req, input.command), rewritten());
 			return undefined;
 		}
 		let held: Held | undefined = [...refs.keys()][0], line: string | undefined;
@@ -91,7 +100,8 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held.id, var: name, value: value.slice(0, 40) });
 		const capped = caps && capLine(caps), lines = [line, capped].filter(Boolean).join("\n");
 		calls.set(event.toolCallId, { held, ...(lines ? { line: lines } : {}), ...(event.parentToolCallId ? { parent: event.parentToolCallId } : {}) });
-		input.command = [`export SB_HEAVY_HELD=${held.k} SB_HEAVY_ID=${held.id}`, ...(capped ? [capExports(caps!)] : []), input.command].join("\n");
+		input.command = [`export SB_HEAVY_HELD=${held.k} SB_HEAVY_ID=${held.id}`, ...(capped ? [capExports(caps!)] : []), input.command].join("\n"); // the same object pi hands the tool: CONTRACT.md's bash form
+		rewritten();
 		return undefined;
 	});
 	pi.on("tool_result", (event) => {
@@ -114,5 +124,5 @@ export const towerRun = (run: RunLike | undefined) => Boolean(run?.active() && r
 /** The guard of a session: the boss's turn is L2's (`registerPriority`; in a child only a witnessed terminal submit), a tower is a tower session or a tower run (`towerRun`). `run` is created before this is
  * registered, so its `tool_call` refusals come first and a call it refuses never waits for a slot. */
 export function registerHeavy(kit: Kit, proof?: TurnProof, run?: RunLike): void {
-	heavyGuard(kit.pi, { env: kit.cfg.env, stateDir: kit.guiDir, bossTurn: () => proof?.(undefined) === "boss-turn", tower: () => Boolean(kit.s.isTower || towerRun(run)) });
+	heavyGuard(kit.pi, { env: kit.cfg.env, stateDir: kit.guiDir, bossTurn: () => proof?.(undefined) === "boss-turn", tower: () => Boolean(kit.s.isTower || towerRun(run)), warn: (text) => kit.tell(text, "warning") });
 }

@@ -765,7 +765,7 @@ test("a heavy MonitorCreate is rewritten to heavy run; a train gate command, a l
 	const pi = guard(w, { env: { SB_TIER: "high" } });
 	const monitor = { command: "npm test", description: "unit" };
 	assert.equal(await pi.fire("tool_call", { toolName: "MonitorCreate", toolCallId: "m1", input: monitor }, ctxOf()), undefined);
-	assert.equal(monitor.command, "'/node' '/cli.mjs' heavy run --class test --tier high --session 'sess-1' --name 'web-test' --label 'web npm test' --matched 'npm test' -- sh -c 'npm test'");
+	assert.equal(monitor.command, "'/node' '/cli.mjs' heavy run --class test --tier high --session 'sess-1' --name 'web-test' --label 'web npm test' -- sh -c 'npm test'", "no --matched: pi-todo-ledger's CONTRACT.md form, which heavy run finds again (heavyguard-contract.test.ts)");
 	assert.deepEqual(locks(w), [], "the wrapper takes the slot, not the session");
 	for (const [env, session] of [[{ PI_INTERCOM_SESSION_ID: "stable-main" }, "stable-main"], [{ PI_INTERCOM_SESSION_ID: "inherited-id", PI_SUBAGENT_ID: "child-run" }, "sess-1"]] as const) {
 		const command = { command: "npm test" };
