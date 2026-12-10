@@ -5,7 +5,7 @@ import { afterEach, test } from "node:test";
 import { CarBook } from "../src/server/carbook.ts";
 import type { SavedBook } from "../src/server/carstore.ts";
 import { AWAY_MS, rehydrator } from "../src/server/carrehydrate.ts";
-import { writeBoard } from "../src/train/board.ts";
+import { writeBoard, writeEnd } from "../src/train/board.ts";
 import type { CarView } from "../src/train/cars.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
 import { carWorld, type CarWorld, COORD, INTEG, repo } from "./train-car-rig.ts";
@@ -49,23 +49,35 @@ async function restarted(queueAge = 0) {
 	(w as { book: CarBook }).book = book;
 	return { w, book };
 }
-test("restart never notifies for a receipt on a landed train, even without a saved delivery", async () => {
+for (const end of ["none", "landed", "passed", "failed"] as const) test(`restart after ${end}: only the car on the final board of a landed train is skipped`, async () => {
 	const { w, book } = await restarted(), at = new Date(w.now()).toISOString();
-	writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: INTEG, pid: 1, started: at }, updated: at, round: 1, cars: [], steps: [{ id: 1, kind: "land", name: "land", status: "completed", round: 1, outcome: "passed" }] });
-	assert.equal(await back(w, book, [INTEG]).tick(), true);
-	assert.deepEqual(book.pending(), []);
+	const rider = { head: SHA_B, tickets: ["T-16"], branch: "fix/t-16", coordinator: COORD2, departs: "next", accept: "/r/accept.json" };
+	writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: INTEG, pid: 1, started: at }, updated: at, round: 1, cars: [rider], steps: [{ id: 1, kind: "land", name: "land", status: "completed", round: 1, outcome: end === "failed" ? "failed" : "passed" }] });
+	if (end === "none" || end === "landed") writeEnd(w.stateDir, "acme", CODE, { v: 1, outcome: end, ...(end === "landed" ? { commit: SHA_B } : {}), reason: end === "none" ? "stopped before merge" : "merged", evidence: "/r/end.log", by: INTEG, at });
+	assert.equal(await back(w, book, [COORD, COORD2, INTEG]).tick(), true);
+	const landed = end === "landed" || end === "passed";
+	assert.deepEqual(states(await w.integ.read("acme")), landed ? ["T-15:received"] : ["T-15:received", "T-16:received"]);
+	assert.deepEqual(book.pending().map(p => p.entry.state), landed ? [] : ["received"]);
+	assert.equal(w.logs.filter(line => line.includes("head on landed train's final board") && line.includes("T-16")).length, landed ? 1 : 0);
 	assert.equal(await w.integ.restart(), undefined);
 });
 
-test("a departed car with a missing coordinator stays in history without a notice", async () => {
+test("a removed head with no recorded fate gets a return notice", async () => {
+	const { w, book } = await restarted(), at = new Date(w.now()).toISOString();
+	writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: INTEG, pid: 1, started: at }, updated: at, round: 1, cars: [], steps: [], removed: [{ ticket: "T-16", head: SHA_B, why: "failed assemble" }] });
+	assert.equal(await back(w, book, [INTEG, COORD, COORD2]).tick(), true);
+	assert.ok(book.pending().some(p => p.file.car.head === SHA_B && p.entry.state === "returned" && String(p.entry.reason).includes("car dropped from train")));
+});
+
+test("a departed car with a missing coordinator is returned with a notice", async () => {
 	const { w, book } = await restarted();
 	w.opens.set(`acme/${CODE}`, { main: "train", sender: INTEG, kept: { heads: [SHA_B] } });
 	const look = back(w, book, [COORD, INTEG]);
 	await look.tick();
 	w.tick(AWAY_MS);
 	assert.equal(await look.tick(), true);
-	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received (restart)"]);
-	assert.deepEqual(book.pending(), []);
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received,returned"]);
+	assert.ok(book.pending().some(p => p.file.car.head === SHA_B && p.entry.state === "returned"));
 });
 
 test("a departed train can land its car after take-back", async () => {
@@ -86,21 +98,20 @@ for (const days of [1, 8]) test(`a ${days}-day-old queued car survives save and 
 	await w.integ.set({ car: { head: SHA_A, project: "acme" }, state: "returned", fields: { reason: "rework" } }); // still actionable without a resend
 });
 
-test("a day-old legacy receipt expires without checking its coordinator", async () => {
+test("a day-old legacy receipt expires with a return notice", async () => {
 	const { w, book } = await restarted();
 	for (const u of book.heldCars()) delete u.slip;
 	w.tick(24 * 3600_000);
 	assert.equal(await back(w, book, []).tick(), true);
-	assert.deepEqual(book.pending(), []);
-	assert.deepEqual((await w.integ.restart())?.entries, []);
+	assert.equal(book.pending().filter(p => p.entry.state === "returned" && String(p.entry.reason).includes("receipt expired")).length, 2);
 });
 
-test("legacy receipts stay on the private resend list, never the notification queue", async () => {
+test("missing slips return the receipt with a notice", async () => {
 	const { w, book } = await restarted();
 	for (const u of book.heldCars()) delete u.slip;
-	assert.equal(await back(w, book, []).tick(), true);
-	assert.deepEqual(book.pending(), []);
-	assert.equal((await w.integ.restart())?.entries.length, 2);
+	assert.equal(await back(w, book, [INTEG, COORD, COORD2]).tick(), true);
+	assert.equal(book.pending().filter(p => p.entry.state === "returned").length, 2);
+	assert.equal(await w.integ.restart(), undefined);
 });
 
 const back = (w: CarWorld, book: CarBook, live: string[], wrapped?: (id: string) => Promise<boolean>) => rehydrator({ book, wrapped, now: w.now, sessions: async () => live, successor: (id) => (id === COORD2 ? "sess-coord-2b" : id), checkout: async () => w.checkout });

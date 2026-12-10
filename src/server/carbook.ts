@@ -6,7 +6,7 @@ import { CarLanding } from "./carlanding.ts";
 import { join as joinTrain, type Joined, joining, tellJoined } from "./carjoin.ts";
 import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontext.ts";
 import { isAbsolute, join } from "node:path";
-import { boardPath, boardState, carsDir, readBoard, readEnd, readYard, trainboardDir, yardPath } from "../train/board.ts";
+import { boardPath, endOf as boardEnd, carsDir, readBoard, readEnd, trainboardDir } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
 import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
@@ -15,7 +15,6 @@ import { slipBlocks, slipLines } from "../train/accept.ts";
 import { writePrivate } from "../trainboard.ts";
 import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, MAX_SLIP_CHARS, RESTART_KEEP_MS, restartEntries, restartWord, restoredOf, savedOf, type Kept, type Unconfirmed } from "./carkeep.ts";
 import type { Loaded, SavedForward } from "./carstore.ts";
-import { openHeads } from "../train/takeback.ts";
 
 // The server's book of cars (docs/specs/2026-11-07-train-workers.md §5.5, §24; todo #125 task 5a). Every car state is set here, and every check that rests on a state or a notice asks here. The train's shell runs as the same user as pi and this server: it can
 // open the control socket, name any session, pid and pane, and write any file under the state folder. Node gives the server no peer credentials of a socket. So no secret and no file proves who a caller is, and nothing the guard or the integrator relies on
@@ -461,34 +460,35 @@ export class CarBook {
 	}
 
 	/** The cars a start took back that were received and have not ended, of which the book holds no life now: what carrehydrate.ts takes back or returns (todo #256). */
-	heldCars(): Unconfirmed[] { return [...this.unconfirmed.values()].filter((u) => !u.key.includes(PAST) && !u.endedAt && !endOf(u.file) && u.file.states[0]?.state === "received" && !this.viewOf(u.project, u.file.app, u.file.car.head) && this.waiting(u)); }
-	private readonly historyOnly = new WeakSet<Unconfirmed>();
+	heldCars(): Unconfirmed[] { return [...this.unconfirmed.values()].filter((u) => !u.key.includes(PAST) && !u.endedAt && !endOf(u.file) && u.file.states[0]?.state === "received" && !this.viewOf(u.project, u.file.app, u.file.car.head)); }
 	private logSkipped(u: Unconfirmed, why: string): void {
 		this.d.log?.("cars-rehydrated", { project: u.project, car: (u.file.car.tickets[0] ?? u.key).slice(0, 40), outcome: "skipped", why });
 	}
-	/** Train records can rule out a take-back, never authorize one. A legacy receipt remains private resend history. */
-	private waiting(u: Unconfirmed, returning = false): boolean {
+	/** A board can rule out a take-back, never authorize one. No backfill for a head on the landed train's final board. */
+	restartRule(u: Unconfirmed): "skip" | { why: string } | undefined {
 		const receipt = u.file.states[0]!, code = String(receipt.train), { project } = u, { head } = u.file.car;
-		const path = boardPath(this.d.stateDir, project, code), b = readBoard(path), now = this.d.now();
-		const board = b.ok && b.board.code === code && b.board.project === project ? b.board : undefined;
-		const yard = readYard(yardPath(this.d.stateDir, project));
-		const kept = this.d.openOf?.(project, code)?.kept, departed = this.trainOf(project, code)?.heads.includes(head) || (kept && openHeads(kept).includes(head)) || board?.cars.some(c => c.head === head) || (yard.ok && yard.yard.project === project && yard.yard.trains.some(t => t.code === code && t.status === "opened" && t.cars.some(c => c.head === head)));
-		const why = board && boardState(board, { now, alive: false, end: readEnd(path).end }) === "ended" ? "train ended" : board?.removed?.some(c => c.head === head) ? "car dropped from train" : !u.slip && !liveForward({ at: Date.parse(receipt.at) }, now) ? "receipt expired" : undefined;
-		if (why) {
-			this.unconfirmed.delete(`${project}\0${u.key}`);
-			this.dirty();
-			this.logSkipped(u, why);
-			return false;
+		const key = `${project}\0${u.key}`;
+		if (this.unconfirmed.get(key) !== u) return "skip";
+		const path = boardPath(this.d.stateDir, project, code), b = readBoard(path);
+		const board = b.ok && b.board.code === code && b.board.project === project && b.board.app === u.file.app ? b.board : undefined;
+		if (board?.removed?.some(c => c.head === head)) return { why: "car dropped from train" };
+		if (board?.cars.some(c => c.head === head)) {
+			const end = boardEnd(board, readEnd(path).end);
+			const landed = end ? end.outcome === "landed" : board.steps.some(s => s.round === board.round && s.kind === "land" && s.status === "completed" && s.outcome !== "failed" && s.outcome !== "void");
+			if (landed) {
+				this.unconfirmed.delete(key);
+				this.dirty();
+				this.logSkipped(u, "head on landed train's final board");
+				return "skip";
+			}
 		}
-		if (this.historyOnly.has(u)) return false;
-		if (u.slip && !(departed && returning)) return true;
-		this.logSkipped(u, u.slip ? "departed car kept as history" : "legacy receipt without slip");
-		this.historyOnly.add(u);
-		return false;
+		if (!u.slip && !liveForward({ at: Date.parse(receipt.at) }, this.d.now())) return { why: "receipt expired" };
+		return undefined;
 	}
 	/** A car a start took back made this book's life again (carrehydrate.ts): with the forward of its slip when it rides on, and the sender looks at once. False when the car is held no longer (the integrator set it again meanwhile). */
 	adopt(u: Unconfirmed, life: { file: CarFile; notice?: NoticeRecord; slip?: string }, forward?: ForwardRecord): boolean {
-		if (this.unconfirmed.get(`${u.project}\0${u.key}`) !== u || this.viewOf(u.project, u.file.app, u.file.car.head) || !this.waiting(u, !forward)) return false;
+		const rule = this.restartRule(u);
+		if (rule === "skip" || (rule && forward) || this.viewOf(u.project, u.file.app, u.file.car.head)) return false;
 		if (forward) this.forwards = [...this.forwards, forward].slice(-MAX_FORWARDS);
 		this.keep(u.project, u.key, life, undefined, u.file.car.tickets[0] ?? u.key);
 		return true;

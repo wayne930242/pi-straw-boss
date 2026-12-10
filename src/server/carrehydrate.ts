@@ -18,7 +18,7 @@ export const AWAY_MS = 30_000;
 const REASON_CHARS = 600;
 
 export interface RehydrateDeps {
-	book: Pick<CarBook, "heldCars" | "adopt" | "restored">;
+	book: Pick<CarBook, "heldCars" | "adopt" | "restored" | "restartRule">;
 	now(): number;
 	/** The session ids the broker lists now; undefined when it cannot be asked (not connected yet), and nothing is decided. */
 	sessions(): Promise<readonly string[] | undefined>;
@@ -68,8 +68,10 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 			if (!ids) return false;
 			const live = new Set(ids), now = d.now();
 			for (const u of held) {
-				const found = await verdict(d, u, live), why = found?.why;
-				if (found?.missing && now - (missed.get(u) ?? (missed.set(u, now), now)) < AWAY_MS) continue;
+				const rule = d.book.restartRule(u);
+				if (rule === "skip") continue;
+				const found = rule ?? await verdict(d, u, live), why = found?.why;
+				if (found && "missing" in found && found.missing && now - (missed.get(u) ?? (missed.set(u, now), now)) < AWAY_MS) continue;
 				const receipt = u.file.states[0]!, label = u.file.car.tickets[0] ?? u.key;
 				if (why === undefined) {
 					const { life, forward } = riding(u);
