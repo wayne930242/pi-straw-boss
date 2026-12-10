@@ -58,13 +58,13 @@ test("standing.md carries what every standing turn needs and none of main.md's d
 // The full-suite fix (2026-12-01; measured): 5,425 to 5,564 (+139): main.md's Dispatch line keeps the dispatch rules a lite main reads before planning.md (owning app, todo, `blockedBy`, worktree, capacity budget).
 test("no growth from the fold: main.md + planning.md stays within its measured character budget, and main.md has at most 27 lines", () => {
 	const sum = read("main").length + read("planning").length;
-	assert.ok(sum <= 6054 /* isolated worker dispatch (+86 measured) */ /* a car's needs: (todo #254, 2026-12-04; measured, +33): main.md names the slip key */ /* the work pool (2026-12-02, docs/specs/2026-12-02-todo-pool.md A9; measured, +70): main.md hands work off to the pool and claims its offers */ /* 0.131.0 (measured): a bound todo's anchor is one command per code span (pi-todo-ledger witnessed runs) */, `the two files hold ${sum} characters`);
+	assert.ok(sum <= 6095 /* 0.158.2 board_read levels (measured, +41): the capacity budget reads `board_read {only:"capacity"}` */ /* isolated worker dispatch (+86 measured) */ /* a car's needs: (todo #254, 2026-12-04; measured, +33): main.md names the slip key */ /* the work pool (2026-12-02, docs/specs/2026-12-02-todo-pool.md A9; measured, +70): main.md hands work off to the pool and claims its offers */ /* 0.131.0 (measured): a bound todo's anchor is one command per code span (pi-todo-ledger witnessed runs) */, `the two files hold ${sum} characters`);
 	assert.ok(lines(read("main")) <= 27, `main.md has ${lines(read("main"))} lines`);
 });
 
 test("the coordinator section fits 60% of its previous 4,180 characters; paths expand once", () => {
 	const text = compose("coordinator", false).trim();
-	assert.ok(text.length <= 2702, `${text.length} characters`); // 2026-12-04 (a car's needs:, todo #254; measured): 2,669 to 2,702 // 2026-11-30 (one main per topic; measured): 2,508 to 2,550 for the topic line
+	assert.ok(text.length <= 2717, `${text.length} characters`); // 2026-12-10 (board_read levels, 0.158.2; measured): 2,702 to 2,717 // 2026-12-04 (a car's needs:, todo #254; measured): 2,669 to 2,702 // 2026-11-30 (one main per topic; measured): 2,508 to 2,550 for the topic line
 	for (const word of ["{{dir}}", "{{cli}}", "{{state}}"]) assert.equal(text.split(word).length, 2, word);
 });
 
