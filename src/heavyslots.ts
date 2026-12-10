@@ -216,7 +216,7 @@ export function openTable(d: TableDeps) {
 		};
 		const timer = setInterval(beat, d.heartbeatMs ?? HEARTBEAT_MS);
 		timer.unref?.();
-		log(body.bypass ? "heavy-bypass" : "heavy-taken", body.bypass ? { id: body.id, slot: k, class: body.class, why: body.bypass } : { id: body.id, slot: k, class: body.class, tier: body.tier, waitedMs: took - queuedAt, awakeMs: waitedAwake, level: count?.level });
+		log(body.bypass ? "heavy-bypass" : "heavy-taken", body.bypass ? { id: body.id, slot: k, class: body.class, why: body.bypass } : { id: body.id, slot: k, class: body.class, tier: body.tier, waitedMs: took - queuedAt, awakeMs: Math.round(waitedAwake), level: count?.level });
 		return {
 			id: body.id, k, waitedMs: took - queuedAt, level: count?.level, beat,
 			release() {
@@ -225,7 +225,7 @@ export function openTable(d: TableDeps) {
 				clearInterval(timer);
 				if (!lost && read(file) === raw) try { unlinkSync(file); } catch { /* gone */ }
 				const at = stamp(), awakeMs = heldAwake + awakeStep(beatAt, at, d.heartbeatMs ?? HEARTBEAT_MS);
-				log("heavy-released", { id: body.id, slot: k, heldMs: heldDuration(at.wall - took, awakeMs), awakeMs });
+				log("heavy-released", { id: body.id, slot: k, heldMs: Math.round(heldDuration(at.wall - took, awakeMs)), awakeMs: Math.round(awakeMs) });
 			},
 		};
 	}
