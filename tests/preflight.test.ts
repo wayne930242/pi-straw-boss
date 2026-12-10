@@ -73,15 +73,58 @@ test("an item of another session, a tombstoned todo, and a list that is no ledge
 });
 
 type Handler = (event: Record<string, unknown>, ctx?: unknown) => unknown;
-function world(entries: unknown[]) {
-	const handlers = new Map<string, Handler[]>();
-	const pi = { on: (type: string, h: Handler) => void handlers.set(type, [...(handlers.get(type) ?? []), h]) };
-	const pf = createPreflight(pi as never);
-	const ctx = { sessionManager: { getBranch: () => entries, getSessionId: () => SESSION } };
-	const call = (id: string, input: Record<string, unknown>) => pf.admit(id, "subagent", input, ctx as never);
+/** A ledger on the event bus: `answer` fills the reply slot of `todo:check` (pi-todo-ledger CONTRACT.md); `null` is no ledger at all. */
+type Answer = ((req: { v: 1; item: string; cwd: string; resume?: boolean }) => unknown) | null;
+function world(entries: unknown[], answer: Answer = () => ({ ok: true, phase: "none" }), cwdOf?: (tool: string, input: Record<string, unknown>) => string | undefined) {
+	const handlers = new Map<string, Handler[]>(), asked: { v: 1; item: string; cwd: string; resume?: boolean }[] = [];
+	const events = { emit: (name: string, req: { v: 1; item: string; cwd: string; out?: unknown }) => { if (name !== "todo:check") return; asked.push({ ...req }); if (answer) req.out = answer(req); }, on: () => () => {} };
+	const pi = { on: (type: string, h: Handler) => void handlers.set(type, [...(handlers.get(type) ?? []), h]), events };
+	const pf = createPreflight(pi as never, cwdOf && ((tool, input) => cwdOf(tool, input)));
+	const ctx = { cwd: "/w/main", sessionManager: { getBranch: () => entries, getSessionId: () => SESSION } };
+	const call = (id: string, input: Record<string, unknown>, tool = "subagent") => pf.admit(id, tool, input, ctx as never);
 	const result = (id: string, isError = false) => (handlers.get("tool_result") ?? []).map((h) => h({ toolName: "subagent", toolCallId: id, input: {}, content: [{ type: "text", text: "started" }], isError })).find((x) => x !== undefined) as { content: { text: string }[] } | undefined;
-	return { call, result, turnEnd: () => (handlers.get("turn_end") ?? []).forEach((h) => h({})), entries };
+	return { call, result, turnEnd: () => (handlers.get("turn_end") ?? []).forEach((h) => h({})), entries, asked };
 }
+
+test("a launch or resume with item asks the ledger about its check in the child's folder, before anything starts, and relays its refusal", () => {
+	const refusal = '#3 "Port the parser": "npm run typecheck" is not in the repository at /w/feat: /w/feat/package.json has no script "typecheck"; closest: npm run check';
+	const w = world([entry([{ id: 3, uid: "t_aaaaaaaaaa", anchor: "npm test" }])], (req) => (req.cwd === "/w/feat" ? { ok: false, refusals: [refusal], closest: { "npm run typecheck": "npm run check" } } : { ok: true, phase: "armed", rendered: "Check #3 (armed)" }), (tool, input) => (tool === "subagent_resume" ? "/w/feat" : typeof input.cwd === "string" ? input.cwd : "/w/main"));
+	const refused = w.call("c1", { item: "t_aaaaaaaaaa", cwd: "/w/feat", task: "t" }) as { block: true; reason: string };
+	assert.equal(refused.block, true);
+	assert.ok(refused.reason.startsWith(refusal), refused.reason);
+	assert.match(refused.reason, /nothing was launched/);
+	assert.deepEqual(w.asked[0], { v: 1, item: "t_aaaaaaaaaa", cwd: "/w/feat" });
+	assert.equal(w.result("c1"), undefined, "a refused launch leaves no warning behind");
+	assert.match((w.call("c2", { item: "t_aaaaaaaaaa", sessionPath: "/s/child.jsonl" }, "subagent_resume") as { reason: string }).reason, /closest: npm run check/, "a resume is asked too");
+	assert.equal(w.asked[1]!.resume, true);
+	assert.equal(w.call("c3", { item: "t_aaaaaaaaaa", cwd: "/w/other" }), undefined, "a check the repository runs passes");
+	assert.equal(w.result("c3"), undefined, "and says nothing: the ledger's own launch hook puts its instructions on the result");
+	assert.equal(w.call("c4", { name: "scout" }), undefined);
+	assert.equal(w.asked.length, 3, "a launch without item asks nothing");
+});
+
+test("no ledger answering launches and warns; a todo with no check or a verdict-only check is never refused", () => {
+	const none = world([entry([{ id: 3, anchor: "npm test" }])], null);
+	assert.equal(none.call("c1", { item: local(3) }), undefined);
+	assert.match(none.result("c1")!.content[1]!.text, /no todo ledger answered for item 0a1b2c3d#3, so its check was not validated/);
+	for (const reply of [{ ok: true, phase: "none" }, { ok: true, phase: "draft", rendered: "Check #3 (draft)\n  verdicts: 0 review (fresh reviewer): not recorded" }]) {
+		const w = world([entry([{ id: 3, anchor: "npm test" }])], () => reply);
+		assert.equal(w.call("c1", { item: local(3) }), undefined);
+		assert.equal(w.result("c1"), undefined, JSON.stringify(reply));
+	}
+	const odd = world([entry([{ id: 3, anchor: "npm test" }])], () => ({ ok: "maybe" }));
+	assert.equal(odd.call("c1", { item: local(3) }), undefined, "a reply of another shape is no answer: never a refusal");
+	assert.match(odd.result("c1")!.content[1]!.text, /no todo ledger answered/);
+});
+
+test("a todo that carries a check is not judged by the anchor heuristics; a legacy string anchor still is", () => {
+	const s = snapshot([{ id: 1 }, { id: 2, anchor: "tests pass" }]);
+	(s.tasks[0] as Record<string, unknown>).check = { verdicts: [{ kind: "review", text: "fresh reviewer" }] };
+	(s.tasks[1] as Record<string, unknown>).check = { commands: ["npm test"] };
+	assert.deepEqual(preflightOf(s, local(1), SESSION), { warnings: [] });
+	assert.deepEqual(preflightOf(s, local(2), SESSION), { warnings: [] });
+	assert.match(preflightOf(snapshot([{ id: 2, anchor: "tests pass" }]), local(2), SESSION)!.warnings[0]!, /names no runnable check/);
+});
 
 test("the subagent call: a cycle blocks it; a warning rides on its result once; a launch without item is not looked at", () => {
 	const w = world([entry([{ id: 1, blockedBy: [1] }, { id: 2 }, { id: 3, anchor: "npm test" }])]);

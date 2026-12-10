@@ -375,7 +375,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			return; // Steering an existing run never promotes its caller or reserves another worker slot.
 		}
 		if (!SUBAGENT_TOOLS.includes(event.toolName) || runMode.active()) return;
-		if (event.toolName === "subagent") { const refused = preflight.admit(event.toolCallId, event.toolName, event.input, ctx); if (refused) return refused; } // its todo is looked at in every session, one barred from the net too (preflight.ts)
+		{ const refused = preflight.admit(event.toolCallId, event.toolName, event.input, ctx); if (refused) return refused; } // its todo and the ledger's word on its check, in every session, one barred from the net too, before any slot (preflight.ts)
 		// Two pis on one session file corrupt it (docs/specs/2026-11-23-tower-revive.md §6), save a pane a straggler notice offered for adoption; and a rescue caught in the loop rule (host/rescue.ts).
 		if (event.toolName === "subagent_resume") { const refused = await rescue.call(event.input); if (refused) return refused; }
 		await checked; // a subagent launched while session start still asks Herdr about the workspace waits for the answer

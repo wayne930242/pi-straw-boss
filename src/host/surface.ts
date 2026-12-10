@@ -4,7 +4,7 @@ import { Type } from "typebox";
 import { type ExtensionAPI, getAgentDir, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@weihung1017/maestro/pi/subagents/state";
 import { requestWithdrawal } from "../queue/withdraw-bus.ts";
-import { SubagentParams } from "@weihung1017/maestro/pi/subagents/catalog";
+import { loadAgentDefaults, SubagentParams } from "@weihung1017/maestro/pi/subagents/catalog";
 import { createBriefChecks } from "./brief-checks.ts";
 import { resumeFallback } from "./resume-fallback.ts";
 import { RUN_END_EVENT, runEndOf } from "./run-end.ts";
@@ -98,6 +98,15 @@ export function resumeCwd(sessionPath: unknown): string | undefined {
 			return head.type === "session" && typeof head.cwd === "string" && head.cwd ? head.cwd : undefined;
 		} finally { closeSync(fd); }
 	} catch { return undefined; }
+}
+
+/** The folder the child of a `subagent` (by `launchCwd`, with its role's own `cwd`) or `subagent_resume` (by `resumeCwd`) call starts in; undefined when a resume's file cannot be read. */
+export function childCwd(pi: ExtensionAPI, tool: string, input: { cwd?: unknown; agent?: unknown; sessionPath?: unknown }, parentCwd: string): string | undefined {
+	if (tool === "subagent_resume") return resumeCwd(input.sessionPath);
+	const agent = typeof input.agent === "string" && input.agent ? input.agent : undefined;
+	let roleCwd: string | undefined;
+	try { const cwd = agent ? (loadAgentDefaults(agent, pi) as { cwd?: unknown } | null)?.cwd : undefined; roleCwd = typeof cwd === "string" && cwd ? cwd : undefined; } catch { /* an unreadable role: the call's cwd or the parent's */ }
+	return launchCwd(input, roleCwd, parentCwd);
 }
 
 /** The API Maestro registers through: drops the tools and commands above, refuses the dropped parameters before Maestro sees the call, and tells each run's end (run-end.ts). */

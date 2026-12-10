@@ -1,14 +1,18 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { itemKey } from "./peertargets.ts";
 import { snapshotScan } from "./todo.ts";
+import { askCheck } from "./todocontract.ts";
+import { childCwd } from "./host/surface.ts";
 
 // The todo preflight (docs/specs/2026-11-28-todo-preflight.md; boss 2026-11-28 「todo 驗收檢查」): a static look at the todo a launch works on, at the moment sb dispatches for it (`subagent` with
 // `item`, `boss_pair` with `item`). It reads the raw `todo/v1` snapshot of the launcher's branch (the whole ledger, tombstones included, not the board's 200 rows) through an incremental scan.
 // sb gates no dispatch on bookkeeping (0.83.0 removed the plan gate), so a missing or vague anchor and a deleted or unknown blocker only warn, on the tool's result; a cycle in what the todo
-// waits on refuses, because that todo can never become ready and a worker on it starts work out of order.
+// waits on refuses, because that todo can never become ready and a worker on it starts work out of order. The todo's check is the ledger's to judge (pi-todo-ledger CONTRACT.md, Event `todo:check`; Boss decision 6 of
+// its 2026-12-10 todo-anchor spec): a launch or resume with `item` asks it synchronously before any pane or capacity slot, and is refused with the ledger's words when the check names a command the child's
+// repository lacks; with no ledger answering it launches and warns. A todo that carries a `check` is no longer judged by the prose heuristics below, which stay for a legacy string anchor.
 
 export interface Preflight { refusal?: string; warnings: string[] }
-type Raw = { id?: unknown; uid?: unknown; status?: unknown; anchor?: unknown; metadata?: { anchor?: unknown }; blockedBy?: unknown };
+type Raw = { id?: unknown; uid?: unknown; status?: unknown; anchor?: unknown; check?: unknown; metadata?: { anchor?: unknown }; blockedBy?: unknown };
 
 /** Words that open a command line: an anchor that starts with one is runnable as written. */
 const COMMANDS = /^(?:npm|npx|pnpm|yarn|bun|bunx|node|deno|tsc|vitest|jest|go|cargo|make|just|uv|uvx|pytest|python3?|pip|dotnet|mvn|gradle|git|gh|glab|curl|bash|sh|zsh|rg|grep|ls|test|diff|jq|docker|kubectl|helm|terraform|ansible(?:-playbook)?|herdr|pi|sb|playwright|agent-browser|swift|xcodebuild|ruby|bundle|rake|php|composer|mix|elixir|ttt)\b/i;
@@ -86,7 +90,8 @@ export function preflightOf(snapshot: unknown, item: string, session: string): P
 	const cycle = cycleFrom(id, (n) => openBlockers(x, n));
 	if (cycle) return { refusal: `sb preflight: todo #${id} waits on a blockedBy cycle (${cycle.map((n) => `#${n}`).join(" → ")}), so it never becomes ready: break the cycle with todo update removeBlockedBy, then launch again.`, warnings: [] };
 	const warnings: string[] = [];
-	if ((snapshot as { v?: unknown }).v === 1) {
+	const checked = typeof task.check === "object" && task.check !== null; // the ledger validates a check (`todo:check`): no prose heuristic for it
+	if ((snapshot as { v?: unknown }).v === 1 && !checked) {
 		const anchor = task.anchor ?? task.metadata?.anchor;
 		const problem = anchorProblem(anchor);
 		if (problem === "missing") warnings.push(`sb preflight: todo #${id} has no anchor. Set the check that shows it done with todo update anchor (a command, or what is seen), so the result can be judged against it.`);
@@ -100,10 +105,20 @@ export function preflightOf(snapshot: unknown, item: string, session: string): P
 	return { warnings };
 }
 
-type Ctx = { sessionManager: { getBranch(): readonly unknown[]; getSessionId(): string } };
+type Ctx = { cwd?: string; sessionManager: { getBranch(): readonly unknown[]; getSessionId(): string } };
+/** The folder a launch's child starts in, for the ledger's lookup of the check's commands; undefined when it cannot be told (a resume whose file is gone). */
+export type CwdOf = (tool: string, input: Record<string, unknown>, ctx: Ctx) => string | undefined;
+
+/** The ledger's word on the check of the todo a launch binds: a refusal to relay, a warning, or nothing. */
+export function ledgerCheck(events: Pick<ExtensionAPI, "events">["events"] | undefined, item: string, cwd: string, resume: boolean): { refusal: string } | { warning: string } | undefined {
+	const reply = askCheck(events, item, cwd, resume);
+	if (!reply) return { warning: `sb: no todo ledger answered for item ${item}, so its check was not validated before this launch.` };
+	if (!reply.ok) return { refusal: `${reply.refusals.join("\n")}\nsb: nothing was launched: name the command the repository runs in the todo's check (todo update check), then launch again.` };
+	return undefined;
+}
 
 /** The preflight a session runs at its launches: one incremental scan of its branch, and the warnings each call carries to its result. With `pi`, those warnings ride on the launches' results (`register`). */
-export function createPreflight(pi?: Pick<ExtensionAPI, "on">) {
+export function createPreflight(pi?: Pick<ExtensionAPI, "on"> & Partial<Pick<ExtensionAPI, "events">>, cwdOf: CwdOf = (tool, input, ctx) => childCwd(pi as ExtensionAPI, tool, input, ctx.cwd ?? process.cwd())) {
 	const scan = snapshotScan(), pending = new Map<string, string>();
 	/** The preflight of a launch's `item` on the session's branch, or undefined without one or when the branch cannot be read (a replaced session's context throws). */
 	const check = (item: unknown, ctx: Ctx | undefined): Preflight | undefined => {
@@ -112,11 +127,19 @@ export function createPreflight(pi?: Pick<ExtensionAPI, "on">) {
 	};
 	const api = {
 		check,
-		/** pi's `tool_call` of a launch: the refusal of a cycle; warnings wait for the call's result. */
-		admit(toolCallId: string, _tool: string, input: unknown, ctx: Ctx | undefined): { block: true; reason: string } | undefined {
-			const p = check((input as { item?: unknown } | null | undefined)?.item, ctx);
+		/** pi's `tool_call` of a launch or resume: the refusal of a cycle, then the ledger's of the todo's check; warnings wait for the call's result. */
+		admit(toolCallId: string, tool: string, input: unknown, ctx: Ctx | undefined): { block: true; reason: string } | undefined {
+			const item = (input as { item?: unknown } | null | undefined)?.item, p = check(item, ctx);
 			if (p?.refusal) return { block: true, reason: p.refusal };
-			if (p?.warnings.length) pending.set(toolCallId, p.warnings.join("\n"));
+			const warnings = [...(p?.warnings ?? [])];
+			if (typeof item === "string" && item && ctx) {
+				let cwd: string | undefined;
+				try { cwd = cwdOf(tool, input as Record<string, unknown>, ctx); } catch { /* no folder: as none answered */ }
+				const word = cwd ? ledgerCheck(pi?.events, item, cwd, tool === "subagent_resume") : { warning: `sb: the folder of this launch's child could not be read, so the check of item ${item} was not validated.` };
+				if (word && "refusal" in word) return { block: true, reason: word.refusal };
+				if (word) warnings.push(word.warning);
+			}
+			if (warnings.length) pending.set(toolCallId, warnings.join("\n"));
 			return undefined;
 		},
 		/** The warnings ride on the launch's result, once; a call the turn ended without a result (another extension blocked it) leaves none behind. */
