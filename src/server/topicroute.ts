@@ -81,7 +81,7 @@ export type RouteMatch = ReturnType<typeof routeMatch>;
 
 /** The notice of a route call whose net could not be read: the run reads the topics itself. */
 export const blindNotice = (from: { id: string; name?: string }, route: string, why: string) =>
-	`sb route: ${fenced(from.name ?? from.id, 40)} (${from.id.slice(0, 8)}) hands off work in ${fenced(route, 200)}; sb could not read the net (${cutText(why, 80)}): board_read section towers shows each main's topic.`;
+	`sb route: ${fenced(from.name ?? from.id, 40)} (${from.id.slice(0, 8)}) hands off work in ${fenced(route, 200)}; sb could not read the net (${cutText(why, 80)}): board_read {only:"towers"} shows each main's topic.`;
 
 /** The sb notice of a route call: who covers it here and elsewhere on this computer, or what to open. */
 export function routeNotice(i: RouteInput, match: RouteMatch = routeMatch(i)): string {

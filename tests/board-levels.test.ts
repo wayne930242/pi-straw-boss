@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
+import { summary } from "../src/boardlevels.ts";
 import { World } from "./fakes.ts";
 import { writeLine } from "./lines.ts";
+
+test("only a local main's summary carries its background activity", () => {
+	const row = { main: "ci", kind: null, state: "commanding", workspace: "", tab: "", items: [], activity: "waiting for CI" };
+	assert.equal(summary({ ...row, session: "ci-session" }).activity, row.activity);
+	assert.ok(!Object.hasOwn(summary(row), "activity"), "a remote turn has no local session selector");
+});
 
 test("40 mains with 30 items each: list has one physical line per main, query filters, detail opens just one", async (t) => {
 	const world = new World(); t.after(() => world.stopAll());

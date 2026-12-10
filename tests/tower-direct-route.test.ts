@@ -265,7 +265,7 @@ test("the route path's own fallbacks: an unreadable net, a sender or a covering 
 	const text = route(sb as never, "r1", "ttt", WORK).content.text;
 	const blind = fakeCall(text);
 	await directRoute(deps({ read: async () => { throw new Error("herdr is down"); } }), blind.call, "ttt");
-	assert.match(blind.got.queued[0]!.note, /sb could not read the net \(herdr is down\): board_read section towers shows each main's topic/);
+	assert.match(blind.got.queued[0]!.note, /sb could not read the net \(herdr is down\): board_read \{only:"towers"\} shows each main's topic/);
 	assert.deepEqual([blind.got.queued[0]!.dlv, blind.got.seen, blind.got.lines[0]!.outcome], [derived("r1"), 0, "fallback"]);
 	const peer = fakeCall(text);
 	await directRoute(deps({ read: net({ p1: { sb_opened_by: "link:dddd" } }) }), peer.call, "ttt");

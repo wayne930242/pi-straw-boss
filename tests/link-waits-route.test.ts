@@ -191,8 +191,22 @@ test("a fourth open card of one device folds into the third: three cards, the th
 	for (let i = 0; i < 4; i++) await w.router.take(item({ what: `step ${i}` }), "w15X");
 	const shown = cards();
 	assert.equal(shown.length, 3);
-	assert.match(shown[2]!.card!.happened, / And 1 more from waydosoft; board_read \(section waits\) lists them\.$/);
+	assert.match(shown[2]!.card!.happened, / And 1 more from waydosoft; board_read \{only:"waits"\} lists them\.$/);
 	assert.deepEqual(ledger().map((e) => [e.card, e.folded ?? false]), [[shown[0]!.id, false], [shown[1]!.id, false], [shown[2]!.id, false], [shown[2]!.id, true]]);
+});
+
+for (const [locale, legacy, fresh] of [
+	["en", " And 1 more from waydosoft; board_read (section waits) lists them.", (n: number) => ` And ${n} more from waydosoft; board_read {only:\"waits\"} lists them.`],
+	["zh-TW", " 另有 1 項來自 waydosoft，見 board_read 的 waits 區。", (n: number) => ` 另有 ${n} 項來自 waydosoft，見 board_read {only:\"waits\"}。`],
+] as const) test(`a ${locale} card replaces both old and new fold hints, without accumulating them`, async () => {
+	const w = world({ locale });
+	for (let i = 0; i < 4; i++) await w.router.take(item({ what: `step ${i}` }), "w15X");
+	const third = cards()[2]!;
+	updateMemory(slot, "w15X", w.t, m => { m.entries.find(e => e.id === third.id)!.card!.happened = `base${legacy}`; });
+	for (const n of [2, 3]) {
+		await w.router.take(item({ what: `more ${n}` }), "w15X");
+		assert.equal(cards()[2]!.card!.happened, `base${fresh(n)}`);
+	}
 });
 
 test("the sender's side: a wait it sent hears each state in a code-written line to its raiser, closes when its ask is answered, and a raiser gone for two sweeps cancels it", async () => {

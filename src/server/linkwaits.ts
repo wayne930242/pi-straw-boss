@@ -183,21 +183,21 @@ const WORDS = {
 		happened: (label: string, what: string, kind: WaitKind) => kind === "incident" ? `${label} (teammate device) reports a problem that touches work here: «${what}».` : kind === "reply" ? `${label} (teammate device) answered an ask whose main is gone: «${what}».` : kind === "question" ? `${label} (teammate device) asks this computer's standing main: «${what}».` : `${label} (teammate device) waits on this computer: «${what}».`,
 		quoted: (excerpt: string) => ` Its message, in the teammate's words: «${excerpt}».`,
 		told: (names: string[]) => names.length ? ` Told ${names.join(", ")}, gone without answering.` : " No main here to tell.",
-		do: (label: string, kind: WaitKind) => kind === "reply" ? `Read the answer (board_read, section waits), then press done; nothing goes back to ${label}.` : kind === "incident" ? `Press done once it is handled here: ${label} hears that you marked it done. Press decline if it is not this computer's: ${label} hears it was declined.` : `Press done if it is handled here: ${label} hears that you marked it done and stops waiting. Press decline if nobody here will do it: ${label} hears it was declined. For an answer in words, have a main answer it with call_tower linkWait.`,
+		do: (label: string, kind: WaitKind) => kind === "reply" ? `Read the answer (board_read {only:"waits"}), then press done; nothing goes back to ${label}.` : kind === "incident" ? `Press done once it is handled here: ${label} hears that you marked it done. Press decline if it is not this computer's: ${label} hears it was declined.` : `Press done if it is handled here: ${label} hears that you marked it done and stops waiting. Press decline if nobody here will do it: ${label} hears it was declined. For an answer in words, have a main answer it with call_tower linkWait.`,
 		after: (label: string) => `Your press goes back to ${label} as a code-written line; the wait closes.`,
-		more: (n: number, label: string) => ` And ${n} more from ${label}; board_read (section waits) lists them.`,
+		more: (n: number, label: string) => ` And ${n} more from ${label}; board_read {only:"waits"} lists them.`,
 	},
 	"zh-TW": {
 		happened: (label: string, what: string, kind: WaitKind) => kind === "incident" ? `${label}（隊友裝置）回報一個碰到這台電腦工作的問題：「${what}」。` : kind === "reply" ? `${label}（隊友裝置）回覆了一個提問者已離開的問題：「${what}」。` : kind === "question" ? `${label}（隊友裝置）問這台電腦的值守：「${what}」。` : `${label}（隊友裝置）在等這台電腦：「${what}」。`,
 		quoted: (excerpt: string) => `它的訊息（隊友原話）：「${excerpt}」。`,
 		told: (names: string[]) => names.length ? `已通知 ${names.join("、")}，但對方沒回覆就離開了。` : "這裡沒有可以通知的主智慧體。",
-		do: (label: string, kind: WaitKind) => kind === "reply" ? `看完回覆（board_read 的 waits 區）後按完成；不會回傳任何東西給 ${label}。` : kind === "incident" ? `這裡處理好了就按完成：${label} 會收到你已標為完成。不是這台電腦的事就按婉拒：${label} 會收到婉拒。` : `這裡處理好了就按完成：${label} 會收到你已標為完成，不再等待。這裡沒有人會做就按婉拒：${label} 會收到婉拒。要用文字回覆，請一位主智慧體用 call_tower linkWait 回覆。`,
+		do: (label: string, kind: WaitKind) => kind === "reply" ? `看完回覆（board_read {only:"waits"}）後按完成；不會回傳任何東西給 ${label}。` : kind === "incident" ? `這裡處理好了就按完成：${label} 會收到你已標為完成。不是這台電腦的事就按婉拒：${label} 會收到婉拒。` : `這裡處理好了就按完成：${label} 會收到你已標為完成，不再等待。這裡沒有人會做就按婉拒：${label} 會收到婉拒。要用文字回覆，請一位主智慧體用 call_tower linkWait 回覆。`,
 		after: (label: string) => `你按下的結果會以程式寫好的一句話回給 ${label}，等待隨之結束。`,
-		more: (n: number, label: string) => ` 另有 ${n} 項來自 ${label}，見 board_read 的 waits 區。`,
+		more: (n: number, label: string) => ` 另有 ${n} 項來自 ${label}，見 board_read {only:"waits"}。`,
 	},
 } as const;
 /** The fold line a third card carries, in either locale (it is replaced, not added to, at each fold). */
-const MORE = / (And \d+ more( from [^;]*)?; see board_read\.|And \d+ more from .*; board_read \(section waits\) lists them\.|另有 \d+ 項(來自 .*，見 board_read 的 waits 區|，見 board_read)。)$/u;
+const MORE = / (And \d+ more( from [^;]*)?; see board_read\.|And \d+ more from .*; board_read (?:\(section waits\)|\{only:"waits"\}) lists them\.|另有 \d+ 項(來自 .*，見 board_read (?:的 waits 區|\{only:"waits"\})|，見 board_read)。)$/u;
 /** The teammate's message as a card quotes it: its first line `[waits on you: …]` dropped, whitespace folded, control and format characters removed. */
 const excerptOf = (text: string) => clean(text.replace(/^\[waits on you: [^\]\n]*\]\s*/, ""), TEXT_SHOWN); // control and format characters go, as checkCard drops them (WR3B-F002)
 
