@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { MainCap } from '../capacity.ts';
+import { CLOSEOUT_MS } from '../closeoutrule.ts';
 import { lineageFiles } from '../ownersources.ts';
 import { lineageOf } from '../pool/lineage.ts';
 import type { Item } from '../pool/rule.ts';
@@ -23,7 +24,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 	let caps: readonly MainCap[] = [], items: readonly Item[] = [], again = false, minute = false, running: Promise<void> | undefined;
 	const look = async () => {
 		const snapshot = caps, waiters = snapshot.flatMap(c => (c.waits ?? []).map(w => ({ session: c.session, ...w })));
-		const cutoff = d.now() - WEEK, expired = minute ? Object.entries(sent.marks).flatMap(([k, at]) => k.startsWith('wake:') && at <= cutoff ? [k] : []) : [];
+		const now = d.now(), cutoff = now - WEEK, expired = minute && snapshot.length ? Object.entries(sent.marks).flatMap(([k, at]) => k.startsWith('wake:') && at <= cutoff ? [k] : []) : [];
 		minute = false;
 		const resolve = waitResolver(d.stateDir, snapshot, items, waiters.length ? d.waitCars?.() ?? [] : []), states = new Map(await Promise.all([...new Set(waiters.flatMap(w => w.links))].map(async l => [l, await resolve(l)] as const)));
 		const due = [...states.values()].some(f => f.state !== 'open');
@@ -32,7 +33,13 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		const lineage = (id: string) => { let chain = chains.get(id); if (!chain) chains.set(id, chain = lineageOf(d.stateDir, id, routing)); return chain; };
 		if (expired.length) {
 			const active = new Set(waiters.map(w => `${lineage(w.session).at(-1)}:${taskKey(w)}`));
-			const stale = expired.filter(k => { const [, s, task] = k.split(':'); return s && !active.has(`${lineage(s).at(-1)}:${task}`); });
+			const recoverable = new Set(routing.records.map(r => idOfFile(r.record.file)));
+			for (const { record } of routing.closeouts) if (now - record.at <= CLOSEOUT_MS) recoverable.add(record.main.session);
+			const stale = expired.filter(k => {
+				const [, session, task] = k.split(':'); if (!session) return false;
+				const head = lineage(session).at(-1)!;
+				return !recoverable.has(session) && !recoverable.has(head) && !active.has(`${head}:${task}`);
+			});
 			for (const k of stale) delete sent.marks[k];
 			if (stale.length) await sent.save(); // persists even when pool offers are disabled
 		}
@@ -44,12 +51,18 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			const chain = lineage(w.session), target = chain.at(-1)!, task = taskKey(w);
 			const aliases = [...new Set([w.session, target, ...(prior.get(task) ?? [])])].filter(s => lineage(s).at(-1) === target);
 			const key = (s: string, link: string, state: string) => `wake:${s}:${task}:${link}:${state}`;
-			const told = (link: string, state: string) => aliases.some(s => sent.marks[key(s, link, state)] !== undefined);
+			const last = (link: string, state: string) => aliases.reduce((at, s) => Math.max(at, sent.marks[key(s, link, state)] ?? -Infinity), -Infinity);
 			// A delivered landing remains proof for this waiter when the book restarts or a closure ages out of its source index.
-			const reached = w.links.filter(l => states.get(l)?.state === 'landed' || (states.get(l)?.state === 'open' && told(l, 'landed') && !told(l, 'ambiguous'))).length;
+			const reached = w.links.filter(l => states.get(l)?.state === 'landed' || (states.get(l)?.state === 'open' && last(l, 'landed') > last(l, 'ambiguous'))).length;
 			for (const l of w.links) {
 				const f = states.get(l)!; if (f.state === 'open') continue;
-				const k = key(target, l, f.state); if (told(l, f.state)) continue;
+				const k = key(target, l, f.state), previous = last(l, f.state);
+				if (previous !== -Infinity) {
+					// A known state can become current again without a second notice. Keep the order across a restart.
+					const contrary = f.state === 'landed' ? last(l, 'ambiguous') : f.state === 'ambiguous' ? last(l, 'landed') : -Infinity;
+					if (contrary >= previous && now > previous) { sent.marks[k] = now; await sent.save(); }
+					continue;
+				}
 				delivery ??= await d.waitDelivery(); if (!delivery) return;
 				const text = `sb: todo #${w.id} waits on ${l}${f.detail ?? `: ${f.state}`} (${reached} of ${w.links.length} links reached)${reached === w.links.length ? `: clear waitsOn and take #${w.id}.` : '.'}`;
 				const msg = `wait-${createHash('sha256').update(k).digest('hex').slice(0, 32)}`;

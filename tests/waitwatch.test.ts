@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { writeEnd } from '../src/train/board.ts';
 import { devicePool, postItem, updateItem, poolKey } from '../src/pool/store.ts';
+import { closeoutPath, writeCloseout } from '../src/closeout.ts';
+import { recordPath, rolesDir } from '../src/roles.ts';
 import { writeHeir } from '../src/carry.ts';
 import { emptyCar } from '../src/train/cars.ts';
 import { createPoolWatch } from '../src/server/poolwatch.ts';
@@ -48,7 +50,23 @@ test('minute prune: after seven days keep only tasks still waiting in the same l
 	const imported = { ...w.cap, session: successor, waits: [{ ...w.cap.waits[0]!, id: 71 }] };
 	w.deps.now = () => start + week - 1; await watch.tick([], [imported]); assert.equal(sent().length, 2);
 	w.deps.now = () => start + week; await watch.tick([], [imported]); assert.deepEqual(sent().map(k => k.split(':')[1]), [waiter]);
-	await watch.tick([], []); assert.deepEqual(sent(), []);
+	await watch.tick([], []); assert.equal(sent().length, 1, 'a missing cap snapshot cannot prove that a wait ended');
+	await watch.tick([], [{ ...imported, waits: [] }]); assert.deepEqual(sent(), []);
+});
+
+test('a purged cap does not forget the wakes of a recoverable session or its successor', async () => {
+	const w = rig(), day = 86_400_000, start = w.deps.now(), watch = createPoolWatch(w.deps), file = (s: string) => join(w.dir, `${s}.jsonl`);
+	w.end(0, 'landed'); await watch.tick([], [w.cap, { ...w.cap, session: other }]);
+	mkdirSync(rolesDir(w.dir)); writeFileSync(recordPath(w.dir, file(waiter)), JSON.stringify({ role: 'main', workspace: 'ws', pane: 'p', tab: 't', file: file(waiter), at: start }));
+	writeHeir(w.dir, other, successor, start); w.live.add(successor);
+	const closed = start + 7 * day;
+	writeCloseout(closeoutPath(w.dir, file(successor)), { v: 1, at: closed, step: 'closed', main: { session: successor, file: file(successor), name: 'next', workspace: 'ws' }, lineage: [], runs: [], role: null });
+	const unrelated = { ...w.cap, session: 'other-main', waits: [] };
+	w.deps.now = () => closed + day; await watch.tick([], [unrelated]);
+	const revived = createPoolWatch(w.deps); await revived.tick([], [w.cap, { ...w.cap, session: successor }]);
+	assert.equal(w.told.length, 2, 'the role and the close-out at the reopen deadline both retain the receipts');
+	w.deps.now = () => closed + day + 1; await revived.tick([], [unrelated]);
+	const marks = JSON.parse(readFileSync(join(w.dir, 'pool', '_sent.json'), 'utf8')); assert.deepEqual(Object.keys(marks).map(k => k.split(':')[1]), [waiter]);
 });
 
 test('a snapshot import or appended move keeps the ledger UID: a renumbered wait gets no second landing', async () => {
@@ -70,6 +88,18 @@ test('ambiguous car prefix, train code and session8: one actionable notice each,
 	const messages = w.told.slice(1).map(m => m.text); assert.equal(messages.length, 3);
 	for (const m of messages) { assert.match(m, /ambiguous.*0 of 3/); assert.doesNotMatch(m, /clear waitsOn/); }
 	assert.match(messages[0]!, /longer.*SHA/i); assert.match(messages[1]!, /car:/); assert.match(messages[2]!, /todo:<uid>/);
+});
+
+for (const sequence of ['AL', 'LA', 'LAL', 'ALA']) test(`when the car book loses a prefix, only its latest unambiguous landing counts (${sequence})`, async () => {
+	const w = rig(), cars = w.deps.waitCars(), first = cars[0]!, second = cars[1]!, collision = { ...first, car: { ...first.car, head: '817d7ebf1'.padEnd(40, 'f') } };
+	let time = w.deps.now(), cap = w.cap; w.deps.now = () => time; w.end(0, 'landed');
+	for (const [i, state] of [...sequence].entries()) {
+		if (i === 1) { writeHeir(w.dir, waiter, successor, time); w.live.add(successor); cap = { ...cap, session: successor }; }
+		cars.splice(0, cars.length, first, second, ...(state === 'A' ? [collision] : [])); time++; await createPoolWatch(w.deps).tick([], [cap]);
+	}
+	w.end(1, 'landed'); cars.splice(0, cars.length, second); time++; await createPoolWatch(w.deps).tick([], [cap]);
+	assert.equal(w.told.length, 3, 'no repeated state notice across rotation or restart');
+	assert.match(w.told[2]!.text, sequence.endsWith('L') ? /2 of 2.*clear waitsOn/ : /1 of 2/);
 });
 
 test('returned is announced but not reached; an absent waiter goes to the tower', async () => {
