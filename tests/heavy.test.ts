@@ -72,6 +72,27 @@ test("--watch=false, --watchAll=false and --watch=0 are not watching: the comman
 	for (const command of ["vitest --watch=true", "jest --watchAll=1", "vitest --watch"]) assert.equal(classOf(command), undefined, command);
 });
 
+// 1207zu, reduced to the script writer: the nested quotes in str.replace used to expose the semicolon to the segment splitter.
+const writer = `cd /work; S=scripts; sed -e 's/old/new/g' old/full.sh > $S/full.sh; python3 - <<'EOF'
+p='scripts/full.sh'; s=open(p).read()
+s=s.replace('''exit "$c"''','''"$runner" --run 'set -o pipefail; dotnet test app.csproj 2>&1 | grep Failed'; d=$?
+exit "$d"''')
+open(p,'w').write(s)
+EOF
+cat $S/full.sh | head -12; ls tests | grep Unit`;
+test("1207zu writes a script, but runs no test", () => {
+	assert.equal(heavyOf(writer), undefined);
+	assert.equal(heavyOf(writer, { add: ["dotnet test"] }), undefined);
+});
+test("only executable shell words, not data, select a runner", () => {
+	for (const cmd of ['echo "dotnet test"', 'git commit -m "run npm test"', "# npm test", "node <<-END\n\tnpm test\n\tEND", "cat <<EOF | sh -c ':'\nnpm test\nEOF", 'echo \'$(npm test)\'']) assert.equal(heavyOf(cmd, { add: ["npm test|dotnet test"] }), undefined, cmd);
+	for (const cmd of ['bash -c "npm test"', 'cd x && npm test', 'bash <<EOF\nnpm test\nEOF', 'eval "cd x && npm test"', 'echo "$(npm test)"', 'echo `npm test`', '(env CI=1 sudo -u build nice -n 4 timeout 2m xargs -n 1 npm test)', 'sh -ec "npm test"', 'npm te\\st']) assert.equal(heavyOf(cmd)?.program, 'npm test', cmd);
+	assert.equal(heavyOf("bash script.sh <<EOF\nnpm test\nEOF"), undefined, "a script operand, not a shell reading commands from stdin");
+	for (const malformed of ["echo 'unterminated; dotnet test", "echo 'unterminated text mentions dotnet test", "python <<END\ndotnet test"]) assert.equal(heavyOf(malformed)?.program, "dotnet test", "invalid syntax falls back conservatively");
+	assert.equal(heavyOf('echo "--watch" && npm test')?.program, 'npm test');
+	assert.equal(heavyOf("bash <<A <<B\nnpm test\nA\ntrue\nB"), undefined, "only the last stdin redirection feeds the shell");
+});
+
 test("slots come from cores and memory, one function for the slot table and the job threads (review F005)", () => {
 	assert.equal(heavySlots({}, 14, 48), 3);
 	assert.equal(heavySlots({ heavySlots: 64 }, 14, 48), 64);

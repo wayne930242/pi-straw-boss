@@ -1,5 +1,5 @@
 import type { Pressure } from "./capacity.ts";
-import { heavyOf, type HeavyRules, segments } from "./heavy.ts";
+import { runners, type HeavyRules } from "./heavy.ts";
 
 // Runner caps by level (docs/specs/2026-12-09-load-allocation.md §1): when a heavy command takes its slot, sb sets its runner's worker count for that command only, from the level of that moment:
 // `T` (the job threads, floor(cores / slots)) at green, half of it at amber, 1 at red. Each runner gets the variables it reads; a runner behind a package script, or a program sb does not know, gets
@@ -27,9 +27,8 @@ type Env = Readonly<Record<string, string | undefined>>;
 const quoteWord = (w: string) => `'${w.replaceAll("'", `'\\''`)}'`;
 
 /** The variables a command's runners read: each heavy segment's runner's, `SB_JOB_THREADS` unless all run on one thread, every one for a script or a program sb does not know (or no runner seen). */
-function varsOf(command: string, rules: HeavyRules): readonly string[] {
-	const programs = segments(command).flatMap((words) => heavyOf(words.map(quoteWord).join(" "), rules)?.program ?? []);
-	if (!programs.length || programs.some((p) => !RUNNER_VARS[p])) return CAP_VARS;
+function varsOf(programs: string[]): readonly string[] {
+	if (!programs.length || programs.some((p) => !Object.hasOwn(RUNNER_VARS, p))) return CAP_VARS;
 	const names = new Set(programs.flatMap((p) => RUNNER_VARS[p]!));
 	if (programs.some((p) => !ONE_THREAD.has(p))) names.add("SB_JOB_THREADS");
 	return [...names];
@@ -49,8 +48,8 @@ function lowered(name: string, cap: number, current: string | undefined): string
 /** The caps of `command` at `level`, against the session's `env`; nothing when the job threads are off (`capacity.jobThreads: 0`). */
 export function capsOf(command: string, o: { level: Pressure; threads: number; env: Env; rules?: HeavyRules }): Caps | undefined {
 	if (!Number.isSafeInteger(o.threads) || o.threads <= 0) return undefined;
-	const workers = levelCap(o.threads, o.level), names = varsOf(command, o.rules ?? {}), assigned = new Map<string, string>();
-	for (const words of segments(command)) for (const word of words) {
+	const scan = runners(command, o.rules), workers = levelCap(o.threads, o.level), names = varsOf(scan.hits.map(h => h.program)), assigned = new Map<string, string>();
+	for (const word of scan.assignments) {
 		const m = /^([A-Z_][A-Z0-9_]*)=(.*)$/s.exec(word);
 		if (m && names.includes(m[1]!) && !assigned.has(m[1]!)) assigned.set(m[1]!, m[2]!);
 	}

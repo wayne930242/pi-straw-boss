@@ -60,10 +60,10 @@ export function lineOf(key: string, r: Reply, w?: Pick<WatchAdd, "quietMs" | "id
 	if (typeof r.ward === "string") return plain(r.ward, MAX_LINE);
 	const u = (r.unit ?? {}) as Record<string, unknown>, state = String(r.state);
 	const head = state === "stalled" && w?.quietMs ? `stalled (quiet ${span(w.quietMs)})` : state === "idle" && w?.idleMs ? `idle (for ${span(w.idleMs)})` : state === "gone" && r.successor ? `gone (successor ${plain(r.successor)})` : state;
-	const parts = [head];
-	if (typeof u.mark === "string") parts.push(`mark ${u.mark}`);
-	const background = backgroundOf(u.background);
-	if (background && u.mark === "commanding") parts.push(backgroundText(background, typeof r.now === "number" ? r.now : undefined));
+	const background = backgroundOf(u.background), queued = background?.kind === "heavy";
+	const parts = queued && state === "changed" ? [] : [head];
+	if (!queued && typeof u.mark === "string") parts.push(`mark ${u.mark}`);
+	if (background && (queued || u.mark === "commanding")) parts.push(backgroundText(background, typeof r.now === "number" ? r.now : undefined));
 	if (typeof u.state === "string") parts.push(`state ${plain(u.state)}`);
 	const todo = u.todo as { done: number; total: number; now?: string } | undefined;
 	if (todo) parts.push(`todo ${todo.done}/${todo.total}${todo.now ? ` ${plain(todo.now)}` : ""}`);

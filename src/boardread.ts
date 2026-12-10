@@ -1,3 +1,4 @@
+import { queueFacts } from "./heavy/waits.ts";
 import { backgroundText } from "./background.ts";
 import { basename, dirname } from "node:path";
 import { allyLabel } from "./boardauto.ts";
@@ -34,12 +35,12 @@ export interface BoardReadInput {
 }
 
 /** The live mains and trains of the net as the join needs them; `label` cleans (or scrubs) the texts the net holds. */
-export function liveMains(net: BoardReadInput["net"], now: number, label: (text: string) => string, caps: MainCap[] = []): LiveMain[] {
+export function liveMains(net: BoardReadInput["net"], now: number, label: (text: string) => string, caps: MainCap[] = [], waits?: ReturnType<typeof queueFacts>): LiveMain[] {
 	const backgrounds = new Map(caps.map(c => [c.session, c.background]));
 	const children = subagentsOfAll(net.ps, now);
 	return netMembers(net.sessions, net.ps).filter((m) => m.role === "main" || m.role === "train").map((m): LiveMain => {
-		const pane = net.ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), subs = children(pane), mark = sessionMark(m.s, pane), bg = mark === "idle" ? backgrounds.get(m.s.id) : undefined;
-		return { session: m.s.id, steers: subs.flatMap(s => s.steeredAt ? [{ name: label(s.text), at: s.steeredAt }] : []), ...(m.role === "train" ? { role: "train" as const } : {}), name: label(nameOf(m.s)), workspaceId: m.workspace.id, workspace: label(m.workspace.label), tab: label(m.tab.label), state: bg ? "commanding" : mark, ...(bg && { activity: backgroundText(bg, now) }), commanding: commanding(mark, subs.map((r) => r.mark), !!bg) === "commanding", ...(m.duty ? { duty: m.duty } : {}), ...(pane?.agent_status === "working" ? { paneWorking: true } : {}), ...(pane?.cwd ? { cwd: pane.cwd } : {}) };
+		const pane = net.ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), subs = children(pane), mark = sessionMark(m.s, pane), bg = mark === "idle" ? backgrounds.get(m.s.id) : undefined, activity = waits?.get(m.s.id) ?? bg;
+		return { session: m.s.id, steers: subs.flatMap(s => s.steeredAt ? [{ name: label(s.text), at: s.steeredAt }] : []), ...(m.role === "train" ? { role: "train" as const } : {}), name: label(nameOf(m.s)), workspaceId: m.workspace.id, workspace: label(m.workspace.label), tab: label(m.tab.label), state: bg ? "commanding" : mark, ...(activity && { activity: backgroundText(activity, now) }), commanding: commanding(mark, subs.map((r) => r.mark), !!bg) === "commanding", ...(m.duty ? { duty: m.duty } : {}), ...(pane?.agent_status === "working" ? { paneWorking: true } : {}), ...(pane?.cwd ? { cwd: pane.cwd } : {}) };
 	});
 }
 
@@ -51,7 +52,7 @@ export async function readBoard(o: BoardReadInput): Promise<BoardData> {
 	if (o.scope !== "remote" && o.device === undefined) {
 		// In a remote turn the labels are scrubbed from the raw text and cut last (the same gate as on the wire).
 		const label = (t: string) => (scope ? allyLabel(t) : clean(t, 40));
-		const caps = readCaps(capDir(o.dir), o.now), mains = liveMains(o.net, o.now, label, caps);
+		const caps = readCaps(capDir(o.dir), o.now), mains = liveMains(o.net, o.now, label, caps, !scope ? queueFacts(dirname(o.dir), o.now) : undefined);
 		let rows = joinLocal(lineEntries(o.dir, o.now, caps), mains, o.now);
 		// In a remote turn: only entries of mains inside the project the senders' teams bind. An ended entry has no directory to prove it, so it stays out.
 		// And as the allies get them: an auto-filled entry as the main's name and done count only.

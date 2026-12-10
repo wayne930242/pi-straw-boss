@@ -121,7 +121,7 @@ export interface Relayed { dialogsOf(key: string): Dialog[] | undefined; merge(k
 
 const unitsOf = (b: Net["bases"][number]) => [...(b.tower ? [b.tower, ...b.tower.subs] : []), ...[...b.tabs.flatMap((t) => t.units), ...b.outside].flatMap((u) => [u, ...u.subs])];
 /** Adds what each waiting unit waits on (and takes a subagent that still watches a running monitor out of the finished), and the documents each unit shows, to a snapshot. A unit with a relayed dialog waits even before Herdr reports its pane blocked. */
-export async function withPending(net: Net, fileOf: (key: string) => string | undefined, relayed?: Relayed): Promise<Net> {
+export async function withPending(net: Net, fileOf: (key: string) => string | undefined, relayed?: Relayed, queue?: ReadonlyMap<string, Background>): Promise<Net> {
 	const jobs: Promise<unknown>[] = [];
 	for (const b of net.bases)
 		for (const u of unitsOf(b)) {
@@ -130,7 +130,7 @@ export async function withPending(net: Net, fileOf: (key: string) => string | un
 			const queued = relayed?.queuedOf?.(u.key);
 			if (queued?.length && !["standing", "waking", "held"].includes((u as { service?: { state: string } }).service?.state ?? "running")) u.queued = queued; // a tower the server has not started has no pi to queue: its rows are the service's own (`start`), whatever a bridge on its old pane relays
 			const monitors = relayed?.monitorsOf?.(u.key); if (monitors?.length) u.monitors = monitors;
-			const background = relayed?.backgroundOf?.(u.key); if (background) u.background = background;
+			const background = relayed?.backgroundOf?.(u.key); if (background || queue?.has(u.key)) u.background = queue?.get(u.key) ?? background;
 			const occupied = background || monitors?.some(x => x.status === "running");
 			const todo = relayed?.todoOf?.(u.key); if (todo) u.todo = todo;
 			// A unit marked done, or a subagent whose run is recorded done, whose pi is alive (control) and watches a running monitor has not finished: it wakes when the monitor reports.

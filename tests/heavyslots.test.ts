@@ -7,6 +7,7 @@ import { afterEach, test } from "node:test";
 import { boardCommand } from "../src/boardcmd.ts";
 import { capDir, type Pressure, readDevice, writeDevice } from "../src/capacity.ts";
 import { heavyGuard, registerHeavy, towerRun } from "../src/heavyguard.ts";
+import { queueFacts } from "../src/heavy/waits.ts";
 import { heavySlots } from "../src/heavy.ts";
 import { heavyLines, type HeavyRequest, openTable, readHeavyConfig, serverLives, slotCountOf, slotsInForce, stateReadings } from "../src/heavyslots.ts";
 import type { Tier } from "../src/priority.ts";
@@ -636,13 +637,16 @@ test("a heavy bash call waits inside tool_call, shows its place, holds its slot 
 	const input = { command: "npm test" };
 	let done = false;
 	const call = pi.fire("tool_call", { toolName: "bash", toolCallId: "b1", input }, ctxOf(statuses)).finally(() => (done = true));
-	await until(() => statuses.includes("waiting for a heavy slot · 1st of 1"), "the wait's status");
+	await until(() => statuses.length > 0, "the wait's status");
+	assert.equal(statuses[0], "waiting for a heavy slot · 1st of 1 · matched: npm test");
+	assert.deepEqual(queueFacts(w.base, w.t).get("sess-1"), { kind: "heavy", place: 1, waiting: 1, label: "npm test", at: w.t });
 	assert.equal(done, false);
 	await pass(w, 3 * MIN + 12_000, () => statuses.length, () => x.beat());
 	x.release();
 	assert.equal(await call, undefined);
 	assert.equal(noId(input.command), "export SB_HEAVY_HELD=1\nnpm test", "a heavy command it starts takes no second slot");
 	assert.equal(statuses.at(-1), undefined, "the status is cleared");
+	assert.equal(queueFacts(w.base, w.t).size, 0, "the board and watch stop showing the queue fact once the slot is taken");
 	assert.deepEqual(locks(w), ["1.lock"]);
 	assert.equal(JSON.parse(readFileSync(join(w.dir, "1.lock"), "utf8")).name, "web-test");
 	const end = await result(pi, "b1", input);
@@ -761,7 +765,7 @@ test("a heavy MonitorCreate is rewritten to heavy run; a train gate command, a l
 	const pi = guard(w, { env: { SB_TIER: "high" } });
 	const monitor = { command: "npm test", description: "unit" };
 	assert.equal(await pi.fire("tool_call", { toolName: "MonitorCreate", toolCallId: "m1", input: monitor }, ctxOf()), undefined);
-	assert.equal(monitor.command, "'/node' '/cli.mjs' heavy run --class test --tier high --session 'sess-1' --name 'web-test' --label 'web npm test' -- sh -c 'npm test'");
+	assert.equal(monitor.command, "'/node' '/cli.mjs' heavy run --class test --tier high --session 'sess-1' --name 'web-test' --label 'web npm test' --matched 'npm test' -- sh -c 'npm test'");
 	assert.deepEqual(locks(w), [], "the wrapper takes the slot, not the session");
 	for (const [env, session] of [[{ PI_INTERCOM_SESSION_ID: "stable-main" }, "stable-main"], [{ PI_INTERCOM_SESSION_ID: "inherited-id", PI_SUBAGENT_ID: "child-run" }, "sess-1"]] as const) {
 		const command = { command: "npm test" };
@@ -809,9 +813,9 @@ test("heavy run waits for a slot with a progress line, runs the command with SB_
 	const x = other.ticket(req("x", "normal", { label: "api dotnet build" })).try().held!;
 	const out: string[] = [], file = join(w.base, "held");
 	const io = { stateDir: w.base, env: { ...process.env, SB_HEAVY_HELD: undefined }, out: (t: string) => out.push(t), err: (t: string) => out.push(t), table: w.table(), now: () => w.t, sleep: fast, cwd: w.base, signals: () => {} };
-	const running = runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--name", "web-test", "--label", "web npm test", "--", "sh", "-c", `echo "$SB_HEAVY_HELD" > '${file}'; exit 3`], io);
+	const running = runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--name", "web-test", "--label", "web npm test", "--matched", "npm test", "--", "sh", "-c", `echo "$SB_HEAVY_HELD" > '${file}'; exit 3`], io);
 	await until(() => out.some((l) => l.includes("waiting for a heavy slot")), "the progress line");
-	assert.deepEqual(JSON.parse(out[0]!), { progress: { message: "waiting for a heavy slot: 1st of 1" } });
+	assert.deepEqual(JSON.parse(out[0]!), { progress: { message: "waiting for a heavy slot: 1st of 1 · matched: npm test" } });
 	const listed: string[] = [];
 	assert.equal(await runHeavy(["list"], { ...io, out: (t: string) => listed.push(t) }), 0);
 	assert.match(listed.join(""), /^heavy 1\/1: api dotnet build \(x, 0 min\) · 1 waiting\n/);

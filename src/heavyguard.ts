@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { type Heavy, heavyOf } from "./heavy.ts";
+import { type Heavy, heavyOf, matched } from "./heavy.ts";
 import { capExports, capLine, capsOf } from "./heavycaps.ts";
 import { type HeavyConfig, heavyDirOf, heavyLog, type HeavyLog, type HeavyRequest, type Held, openTable, ordinal, readHeavyConfig, stateReadings, type Table, type Waiting } from "./heavyslots.ts";
 import { readJobThreads } from "./host/jobenv.ts";
@@ -20,7 +20,7 @@ const STATUS = "sb-heavy", GATE = / train gate --spec /, WRAPPED = / heavy run -
 const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 /** The wrapper a heavy `MonitorCreate` runs instead of its command (server/heavycli.ts). */
 export const heavyRunCommand = (node: string, cli: string, r: HeavyRequest, command: string) =>
-	[quote(node), quote(cli), "heavy", "run", "--class", r.class, "--tier", r.tier, "--session", quote(r.session), "--name", quote(r.name), "--label", quote(r.label), ...(r.bypass ? ["--bypass", r.bypass] : []), "--", "sh", "-c", quote(command)].join(" ");
+	[quote(node), quote(cli), "heavy", "run", "--class", r.class, "--tier", r.tier, "--session", quote(r.session), "--name", quote(r.name), "--label", quote(r.label), ...(r.matched ? ["--matched", quote(r.matched)] : []), ...(r.bypass ? ["--bypass", r.bypass] : []), "--", "sh", "-c", quote(command)].join(" ");
 
 /** `45 s`, `3 min 12 s`, `1 h 4 min`. */
 export const span = (ms: number) => { const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${m} min` : m ? `${m} min ${s % 60} s` : `${s} s`; };
@@ -56,7 +56,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		let session = d.env.PI_SUBAGENT_ID || "session";
 		try { session = (!d.env.PI_SUBAGENT_ID && d.env.PI_INTERCOM_SESSION_ID) || ctx.sessionManager?.getSessionId() || session; } catch { /* a replaced session */ }
 		const bypass = d.tower() ? "tower" : d.bossTurn() ? "boss" : undefined, name = d.env.PI_SUBAGENT_NAME || pi.getSessionName?.() || session.slice(0, 8);
-		return { session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), ...(bypass ? { bypass } : {}) };
+		return { session, matched: matched(found), unit: d.env.PI_SUBAGENT_ID ?? session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), ...(bypass ? { bypass } : {}) };
 	};
 
 	pi.on("tool_call", async (event, ctx: Ctx) => {
@@ -76,7 +76,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		else {
 			const seen: { first?: Waiting } = {};
 			try {
-				held = await tableOf().take({ ...req, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, { sleep, signal: ctx.signal, onWait: (a) => { seen.first ??= a; status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting}`); } });
+				held = await tableOf().take({ ...req, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, { sleep, signal: ctx.signal, onWait: (a) => { seen.first ??= a; status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting} · matched: ${req.matched}`); } });
 			} catch {
 				held = undefined; // a table that cannot be read or written gates nothing
 			} finally {

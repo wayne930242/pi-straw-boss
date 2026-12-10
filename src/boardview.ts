@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import type { PoolFacts } from "./pool/cap.ts";
 import { type PoolRow, poolRows } from "./pool/view.ts";
 import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, type Src } from "./board.ts";
+import { cachedWaits, queueFacts } from "./heavy/waits.ts";
 import { type Background, backgroundText } from "./background.ts";
 import { lineEntries } from "./boardline.ts";
 import type { Plan } from "./boardplan.ts";
@@ -63,7 +64,7 @@ export const MAX_ENDED = 100;
 /** The live mains of the net snapshot the server already built (units of this computer's own bases; a box this computer operates is another computer's board). */
 export function mainsOfNet(net: Pick<Net, "bases">): LiveMain[] {
 	return net.bases.filter((b) => !b.box).flatMap((b) => b.tabs.flatMap((t) => t.units.filter((u) => u.role === "main" || u.role === "train").map((u): LiveMain => ({
-		session: u.key, ...(u.mark === "commanding" && u.background ? { background: u.background } : {}), steers: u.subs.flatMap(s => s.steeredAt ? [{ name: s.name, at: s.steeredAt }] : []), ...(u.role === "train" ? { role: "train" as const } : {}), name: clean(u.name, 40), workspaceId: b.id, workspace: clean(b.label, 40), tab: clean(t.label, 40), state: u.mark, commanding: u.mark === "commanding", ...(u.role === "main" && isCoordinatorDuty(u.duty) ? { duty: u.duty } : {}),
+		session: u.key, ...((u.mark === "commanding" || u.background?.kind === "heavy") && u.background ? { background: u.background } : {}), steers: u.subs.flatMap(s => s.steeredAt ? [{ name: s.name, at: s.steeredAt }] : []), ...(u.role === "train" ? { role: "train" as const } : {}), name: clean(u.name, 40), workspaceId: b.id, workspace: clean(b.label, 40), tab: clean(t.label, 40), state: u.mark, commanding: u.mark === "commanding", ...(u.role === "main" && isCoordinatorDuty(u.duty) ? { duty: u.duty } : {}),
 	}))));
 }
 
@@ -109,8 +110,8 @@ export function cachedEntries(read: (dir: string) => Entry[] = lineEntries) {
 
 /** What the net reads the board through (`netSource`'s `board`): nothing when there is no row, so an empty computer's snapshot has no `board`. A failed read leaves the board out and the net up. `entries`: how the folder is parsed (a test counts it). */
 export function boardSeam(o: { dir: string; now(): number; entries?: (dir: string) => Entry[] }) {
-	const entries = cachedEntries(o.entries);
-	return {
+	const entries = cachedEntries(o.entries), waits = cachedWaits(dirname(o.dir), queueFacts);
+	return { waits: () => waits(o.now()),
 		/** `live`: the session ids the broker lists now; a session it lists is open even when Herdr's reading has no pane for it (BV2-F002, the rule `/boss board` uses). */
 		rows(net: Pick<Net, "bases">, live: readonly string[] = []): BoardViewRow[] | undefined {
 			try {
