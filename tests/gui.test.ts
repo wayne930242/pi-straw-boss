@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs, { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { get, request, type IncomingMessage } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -22,6 +23,12 @@ writeFileSync(join(dir, "assets", "Symbols-ab12.woff2"), Buffer.from([0x77, 0x4f
 writeFileSync(join(dir, "assets", "done-cd34.mp3"), Buffer.from([0x49, 0x44, 0x33, 0x04]));
 writeFileSync(join(dir, "manifest.webmanifest"), '{"name":"Straw Net","start_url":"./"}');
 writeFileSync(join(dir, "icon-192.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+const script = "function bundled() { return 42; }\n".repeat(200), hashed = "assets/app-T0rapmUl.js";
+mkdirSync(join(dir, ".wire", "assets"), { recursive: true });
+writeFileSync(join(dir, ".wire", "list.json"), JSON.stringify([hashed, "assets/done-cd34.mp3", "assets/Symbols-ab12.woff2"]));
+writeFileSync(join(dir, hashed), script);
+writeFileSync(join(dir, ".wire", hashed + ".br"), brotliCompressSync(Buffer.from(script)));
+writeFileSync(join(dir, ".wire", hashed + ".gz"), gzipSync(script));
 writeFileSync(join(scratch, "secret.txt"), "outside the bundle");
 const running: Gui[] = [];
 after(async () => {
@@ -92,6 +99,27 @@ test("the page and its assets are served under the token, with no caching and a 
 	assert.equal((await raw(gui, `/${gui.token}/assets/missing.js`)).status, 404);
 	assert.equal((await raw(gui, `/${gui.token}/..%2fsecret.txt`)).status, 404, "nothing outside the bundle is served");
 	assert.equal((await raw(gui, `/${gui.token}/assets/..%2f..%2fsecret.txt`)).status, 404);
+});
+
+test("only built fingerprinted assets get immutable caching, never a page, an unlisted asset or a refusal", async () => {
+	const gui = await serve(async () => net("a"));
+	for (const [path, cache] of [[hashed, "private, max-age=31536000, immutable"], ["assets/app.js", "no-store"], ["index.html", "no-store"], ["w/a", "no-store"], ["api/unknown", "no-store"], ["manifest.webmanifest", "no-store"]]) {
+		const r = await raw(gui, `/${gui.token}/${path}`);
+		assert.equal(r.headers["cache-control"], cache, path);
+		assert.match(String(r.headers["content-security-policy"]), /default-src 'none'/);
+	}
+	assert.equal((await raw(gui, `/wrong/${hashed}`)).status, 403);
+});
+
+test("compressible static assets negotiate variants without exposing sidecars", async () => {
+	const gui = await serve(async () => net("a"));
+	for (const [accept, encoding] of [["gzip, br", "br"], ["br;q=0,gzip", "gzip"], ["gzip;q=0.8, br;q=0.3", "gzip"], ["gzip;q=0, br;q=0", null]] as const) {
+		const r = await fetch(gui.url + hashed, { headers: { "accept-encoding": accept } });
+		assert.equal(r.headers.get("content-encoding"), encoding);
+		assert.equal(r.headers.get("vary"), "Accept-Encoding");
+		assert.equal(await r.text(), script);
+	}
+	for (const path of [".wire/list.json", `.wire/${hashed}.br`]) assert.equal((await raw(gui, `/${gui.token}/${path}`)).status, 404);
 });
 
 test("a package update that replaces the bundle under a running server leaves its page and assets as they were at start", async () => {

@@ -1,6 +1,7 @@
 import { execFileExe } from "./exe.mjs";
 import { system32, system32Path } from "./winpath.ts";
 import { createHash, randomBytes } from "node:crypto";
+import { staticAssets } from "./guiassets.ts";
 import { netSplice } from "./guidelta.ts";
 import { statSync } from "node:fs";
 import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from "node:http";
@@ -80,7 +81,7 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 		throw new Error(`The GUI bundle is missing (${dir}); build it with npm run gui:build`);
 	}
 	// The bundle, themes included, is read once at start (guithemes.ts): a package update replaces dist/gui under a running server, whose page names the old assets.
-	const themes = listBundle(dir), bundle = themes.bundle;
+	const themes = listBundle(dir), bundle = themes.bundle, asset = staticAssets(bundle);
 	// `build` names this bundle in the page and in each stream's hello: a page from another build, reconnecting to this server, reloads itself.
 	const html = bundle.get("index.html")!, build = createHash("sha256").update(html).digest("hex").slice(0, 16);
 	// The token and the CSRF secret outlive a listener that gets both of its ports back (D27, the boss's choice: a restart keeps the address, so an open page and an installed app go on). A listener that had to move to
@@ -328,11 +329,9 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 		if (file === "index.html") return void res.writeHead(200, { ...HEADERS, "content-type": TYPES[".html"] }).end(pageOf());
 		// A remote page installs with the fixed entry as its start URL: the token in its own address changes with every listener, and an installed app cannot follow it.
 		if (file === "manifest.webmanifest" && who.remote && remoteManifest) return void res.writeHead(200, { ...HEADERS, "content-type": TYPES[".webmanifest"] }).end(remoteManifest);
-		const body = themes.fileOf(file);
-		if (!body) return void fail(404);
-		// A font's, sound's, or theme file's name carries its content hash, so a phone keeps it instead of fetching it on every page load.
-		const keep = /\.(woff2|mp3)$|^themes\//.test(file) ? { "cache-control": "private, max-age=31536000, immutable" } : {};
-		res.writeHead(200, { ...HEADERS, ...keep, "content-type": TYPES[extname(file)] ?? "application/octet-stream" }).end(body);
+		const hit = asset(file, req.headers["accept-encoding"]);
+		if (!hit) return void fail(404);
+		res.writeHead(hit.body ? 200 : 406, { ...HEADERS, ...hit.headers, "content-type": TYPES[extname(file)] ?? "application/octet-stream" }).end(hit.body);
 	};
 	const lanHandler = handler("lan", () => server) as LanHandler;
 	routes = { local: handler("local", () => server), remote: handler("remote", () => remoteServer) };

@@ -14,6 +14,8 @@ const dir = join(scratch, "bundle");
 mkdirSync(join(dir, "themes", "geek"), { recursive: true });
 mkdirSync(join(dir, "assets"), { recursive: true });
 const HEAD = '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" type="image/svg+xml" href="./icon.svg"><link rel="stylesheet" href="./assets/app.css"><!--sb-theme--><script src="./assets/boot.js"></script></head><body></body></html>';
+mkdirSync(join(dir, ".wire"));
+writeFileSync(join(dir, ".wire", "list.json"), JSON.stringify(["themes/geek/geek-ab12.css"]));
 writeFileSync(join(dir, "index.html"), HEAD);
 writeFileSync(join(dir, "assets", "app.css"), "body{}");
 writeFileSync(join(dir, "themes.json"), JSON.stringify({ standard: { contract: 1, color: "#1a1b26" }, geek: { contract: 1, color: "#000000", css: "themes/geek/geek-ab12.css", module: "themes/geek/geek-cd34.js", icon: "themes/geek/favicon-ef56.svg" }, raven: { css: "themes/raven/raven-ab12.css", icon: "icon.svg" } }));

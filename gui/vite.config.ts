@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import { metaTag, themeData } from "../scripts/theme-data.ts";
+import { wireAssets } from "../scripts/vite-wire.ts";
 import { themes } from "../scripts/vite-themes.ts";
 
 // `npm run gui:build` bundles the page into dist/gui, the static bundle `/boss gui` serves and the package ships.
@@ -19,7 +20,7 @@ export default defineConfig(({ command }) => {
 		base: "./",
 		// The live server writes <base href> into the page it serves; the dev server does the same so routes like /w/<id>/s/<key> load.
 		// The demo has no server to write it, so its build carries the base it is served under.
-		plugins: [themes(import.meta.dirname), { name: "dev-theme-map", apply: "serve", transformIndexHtml(html) {
+		plugins: [...(demo === undefined ? [wireAssets()] : []), themes(import.meta.dirname), { name: "dev-theme-map", apply: "serve", transformIndexHtml(html) {
 			const map = themeData(import.meta.dirname, file => file);
 			return html.replace("</head>", `${metaTag(map)}\n</head>`);
 		} }, { name: "dev-base", apply: demo === undefined ? "serve" : "build", transformIndexHtml: (html: string) => html.replace("<head>", `<head>\n<base href="${demo ?? "/"}">`) }],

@@ -17,7 +17,6 @@ export function listBundle(dir: string) {
 	})();
 	return {
 		bundle,
-		fileOf: (file: string): Buffer | undefined => bundle.get(file),
 		/** The page for a default view: when it is a theme, its stylesheet link goes where the build left the marker (after the entry's own stylesheet, so the cascade is as it was) and the tab icon is its icon. Standard and Auto add nothing. */
 		page(html: string, view: string): string {
 			const theme = Object.hasOwn(map, view) ? map[view] : undefined;
