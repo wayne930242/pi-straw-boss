@@ -1,10 +1,9 @@
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openStore, StoreBusy, storeDirFor, type Store } from "@weihung1017/work-store";
 import type { Remote } from "@weihung1017/work-store/rules";
 import { homeOf, ITEMS_MARKER, markerText, poolDir, poolKey, readPools } from "./store.ts";
-import { splitItem, writeSide } from "./side.ts";
+import { sideLock, splitItem, writeSide } from "./side.ts";
 import type { Item } from "./rule.ts";
 
 // The move of sb's pool into the work store (docs/specs/2026-12-11-work-store.md §8): once per pool, by the server, under the store lock and each old item's lock. Each item becomes a record (its uid kept, a new
@@ -17,22 +16,6 @@ const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null 
 export interface Migrated { key: string; project: string; moved: number; skipped: number; failed: { id: string; why: string }[]; before: Record<string, number>; after: Record<string, number>; /** The pool waits for a later call: its store or an old item is locked. */ busy?: string }
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 const count = (into: Record<string, number>, k: string) => void (into[k] = (into[k] ?? 0) + 1);
-
-/** An old item's lock (`items/<id>.lock`, as an older sb takes it): made whole in one rename, taken over only from an owner whose pid is gone; a live one is busy, and the pool waits for the next look. */
-function oldLock<T>(items: string, id: string, fn: () => T): T {
-	const lock = join(items, `${id}.lock`), token = randomUUID(), made = `${lock}.${token}.new`;
-	for (let tries = 0; ; tries++) {
-		mkdirSync(made, { mode: 0o700 });
-		writeFileSync(join(made, "owner"), JSON.stringify({ pid: process.pid, token }), { mode: 0o600 });
-		try { renameSync(made, lock); break; } catch { rmSync(made, { recursive: true, force: true }); }
-		let pid = 0;
-		try { pid = Number(JSON.parse(readFileSync(join(lock, "owner"), "utf8")).pid); } catch { /* unreadable: busy */ }
-		const gone = pid > 0 && (() => { try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code !== "EPERM"; } })();
-		if (!gone || tries > 2) throw new StoreBusy(lock, `by an older sb's process ${pid || "unknown"}`);
-		try { renameSync(lock, `${lock}.${token}.gone`); rmSync(`${lock}.${token}.gone`, { recursive: true, force: true }); } catch { /* another taker moved it */ }
-	}
-	try { return fn(); } finally { try { if (JSON.parse(readFileSync(join(lock, "owner"), "utf8")).token === token) rmSync(lock, { recursive: true, force: true }); } catch { /* gone */ } }
-}
 
 /**
  * An old item as a record and its sidecar: the item's own split, stamped with this state folder's `home`, and a ticket whose source it names bound as `remote` (§8, the table). A dropped item's push ended before
@@ -58,32 +41,32 @@ function moveAll(items: string, store: Store, side: string, project: string, m: 
 	for (const name of names) {
 		const id = name.slice(0, -5);
 		try {
-			oldLock(items, id, () => {
+			sideLock(items, id, () => { // an old item's lock, as an older sb takes it (`items/<id>.lock`)
 				const it = readOld(join(items, name));
 				if (!it || it.id !== id) return void m.failed.push({ id, why: "unreadable" });
 				if (store.get(id, { archived: true })) return void (again || m.skipped++);
 				const { record, side: s } = migrateItem({ ...it, project }, home);
 				count(m.before, it.state);
-				writeSide(side, id, s);
-				store.create("pool", record);
+				// The item's last change time stays the record's `updated`; its sidecar is written under the new record's lock.
+				store.create("pool", { ...record, updated: new Date(it.history.at(-1)?.at ?? it.posted.at).toISOString() }, { before: () => writeSide(side, id, s) });
 				count(m.after, record.local.state);
 				m.moved++;
 			});
 		} catch (error) { if (error instanceof StoreBusy) throw error; m.failed.push({ id, why: (error as Error).message.slice(0, 200) }); }
 	}
 }
-/** Every pool of the state folder that still has `items/`, moved; a pool busy now (its store or an old item locked) is left for the next call. */
+/** Every pool of the state folder that still has `items/`, moved under the store lock (`exclusive`, with an explicit `waitMs`); a pool busy now (its store or an old item locked) is left for the next call. */
 export function migratePools(stateDir: string, version: string, o: { waitMs?: number; now?: number } = {}): Migrated[] {
 	const out: Migrated[] = [], home = homeOf(stateDir);
 	for (const { key, project } of readPools(stateDir)) {
 		const folder = poolDir(stateDir, key), items = join(folder, ITEMS_MARKER);
 		if (!isDir(items)) continue;
 		const at = poolKey(project), side = poolDir(stateDir, at.key), store = openStore(storeDirFor(at.project).dir, { waitMs: o.waitMs ?? 0 });
-		const lock = (store as unknown as { withLock<T>(name: string, fn: () => T): T }).withLock.bind(store);
 		const m: Migrated = { key, project: at.project, moved: 0, skipped: 0, failed: [], before: {}, after: {} };
 		try {
-			if (!store.info()) store.init({ root: at.project });
-			lock("_store", () => {
+			// The sync store's `exclusive` holds the store lock, waiting `waitMs` (0 at the server's look); `init` and the creates nest inside it.
+			store.exclusive(() => {
+				if (!store.info()) store.init({ root: at.project });
 				if (side !== folder) (mkdirSync(side, { recursive: true, mode: 0o700 }), writeFileSync(join(side, "project.json"), `${JSON.stringify({ project: at.project, key: at.key })}\n`, { mode: 0o600 }));
 				moveAll(items, store, side, at.project, m, home);
 				// An item that cannot move goes aside to `items.failed/`, so the marker stands and no old sb writes where nobody reads (RV-F008).

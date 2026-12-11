@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { storeDirFor } from "@weihung1017/work-store";
+import { openStore, storeDirFor } from "@weihung1017/work-store";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -108,19 +108,19 @@ test("F014: a standing item returned on any path (a script, a failed open) count
 });
 
 test("F012: an item lock is taken over only from an exited owner, never for its age, and a live owner's lock is never removed", async () => {
-	const { withItemLock } = await import("../src/pool/store.ts");
 	const { mkdirSync, writeFileSync, utimesSync } = await import("node:fs");
+	const touch = (dir: string, key: string, id: string, v: number) => updateItem(dir, key, id, undefined, (x) => ({ ...x, runs: v }))?.runs; // the record lock comes with the store's transact (work-store 0.2.0 has no public lock)
 	const dir = mkdtempSync(join(tmpdir(), "sb-pool-f12-")), r = repos(), key = poolKey(r.sb).key, it = postItem(dir, { project: r.sb, task: { subject: "w" }, by: "boss", now: Date.now() });
 	const lock = join(storeDirFor(r.sb).dir, "locks", `${it.id}.lock`), old = new Date(Date.now() - 3600_000); // the work store's record lock (docs/specs/2026-12-11-work-store.md §5)
 	// A live owner (this process, another call's token), an hour old: not broken.
 	mkdirSync(lock, { recursive: true });
 	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "other", host: hostname() }));
 	utimesSync(lock, old, old);
-	assert.throws(() => withItemLock(dir, key, it.id, () => 1), /locked/);
+	assert.throws(() => touch(dir, key, it.id, 1), /locked/);
 	assert.ok(existsSync(join(lock, "owner")), "the live owner's lock stays");
 	// An exited owner: taken over at once.
 	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: 2 ** 22 + 12345, token: "dead", host: hostname() }));
-	assert.equal(withItemLock(dir, key, it.id, () => 7), 7);
+	assert.equal(touch(dir, key, it.id, 7), 7);
 	assert.equal(existsSync(lock), false);
 });
 
@@ -135,7 +135,6 @@ test("F019: a return for 'not imported' re-checks the import under the lock, so 
 });
 
 test("R2-F004: a lock whose owner pid was reused (its start time differs) is taken over", async () => {
-	const { withItemLock } = await import("../src/pool/store.ts");
 	const { startedLater } = await import("../src/startof.ts");
 	const { mkdirSync, writeFileSync } = await import("node:fs");
 	await startedLater(process.pid);
@@ -143,5 +142,10 @@ test("R2-F004: a lock whose owner pid was reused (its start time differs) is tak
 	const lock = join(storeDirFor(r.sb).dir, "locks", `${it.id}.lock`);
 	mkdirSync(lock, { recursive: true });
 	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "before-reboot", host: hostname(), start: { kind: "ps-lstart-utc", value: "Fri Jan  1 00:00:00 1999" } }));
-	assert.equal(withItemLock(dir, key, it.id, () => 5), 5);
+	assert.equal(updateItem(dir, key, it.id, undefined, (x) => ({ ...x, runs: 5 }))?.runs, 5);
+});
+
+test("RV-F004: the pool takes no store-internal lock: the record lock comes with create's before, transact and transactSteps, the store lock with exclusive", () => {
+	const dir = fileURLToPath(new URL("../src/pool/", import.meta.url));
+	for (const f of readdirSync(dir).filter((n) => n.endsWith(".ts"))) assert.doesNotMatch(readFileSync(join(dir, f), "utf8"), /\bwithLock\b/, `src/pool/${f}`);
 });

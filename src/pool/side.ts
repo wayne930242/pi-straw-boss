@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { StoreBusy } from "@weihung1017/work-store";
 import type { Holder, Local, NewRecord, WorkRecord } from "@weihung1017/work-store/rules";
 import type { Claim, Item, ItemState, PoolTask } from "./rule.ts";
 
@@ -31,6 +32,26 @@ export function writeSide(pool: string, id: string, s: Side | undefined): void {
 	mkdirSync(join(pool, "side"), { recursive: true, mode: 0o700 });
 	const temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
 	try { writeFileSync(temp, `${JSON.stringify(s)}\n`, { mode: 0o600 }); renameSync(temp, file); } catch (error) { rmSync(temp, { force: true }); throw error; }
+}
+/**
+ * sb's lock on a uid that has no record (`<dir>/<id>.lock`): a pushed item waiting for its home's confirm lives in the sidecar alone, and its record is created under this lock, so two writers never both create
+ * it. Made whole in one rename, taken over only from an owner whose pid is gone (an older sb's `items/<id>.lock` has the same shape); a live one is waited for up to `waitMs`, then busy. Reads no pid's start.
+ */
+export function sideLock<T>(dir: string, id: string, fn: () => T, waitMs = 0): T {
+	const lock = join(dir, `${id}.lock`), token = randomUUID(), made = `${lock}.${token}.new`, until = Date.now() + waitMs;
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	for (let tries = 0; ; tries++) {
+		mkdirSync(made, { mode: 0o700 });
+		writeFileSync(join(made, "owner"), JSON.stringify({ pid: process.pid, token }), { mode: 0o600 });
+		try { renameSync(made, lock); break; } catch { rmSync(made, { recursive: true, force: true }); }
+		let pid = 0;
+		try { pid = Number(JSON.parse(readFileSync(join(lock, "owner"), "utf8")).pid); } catch { /* unreadable: busy */ }
+		const gone = pid > 0 && pid !== process.pid && (() => { try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code !== "EPERM"; } })();
+		if (gone && tries < 3) { try { renameSync(lock, `${lock}.${token}.gone`); rmSync(`${lock}.${token}.gone`, { recursive: true, force: true }); } catch { /* another taker moved it */ } continue; }
+		if (Date.now() >= until) throw new StoreBusy(lock, `by process ${pid || "unknown"}`);
+		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+	}
+	try { return fn(); } finally { try { if (JSON.parse(readFileSync(join(lock, "owner"), "utf8")).token === token) rmSync(lock, { recursive: true, force: true }); } catch { /* gone */ } }
 }
 /** The sidecar's own fields of `was`, which no `Item` carries, kept under the facts of `next`. */
 export const keepSide = (was: Side | undefined, next: Side): Side => ({ ...Object.fromEntries(SIDE_ONLY.flatMap((k) => (was?.[k] !== undefined ? [[k, was[k]]] : []))), ...next });

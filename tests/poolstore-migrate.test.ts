@@ -76,6 +76,14 @@ test("the live shapes become records and sidecars with their uids, and the pool 
 	assert.equal(claimable(readItem(w.state, w.key, P6)!, readItems(w.state, w.key), NOW), true, "its after item is done");
 });
 
+test("the migration keeps each item's last change time as its record's updated (NewRecord.updated)", () => {
+	const w = livePool();
+	migratePools(w.state, "0.162.0-test", { now: NOW });
+	assert.equal(w.record(P3).updated, new Date(NOW - 3 * MIN).toISOString());
+	assert.equal(w.record(P6).updated, new Date(NOW - 60 * MIN).toISOString());
+	assert.equal(w.record(P1).updated, new Date(NOW - 5 * MIN).toISOString());
+});
+
 test("RV-F010: a ticket: wait is reached only by a record bound to that ticket, never by items that only carry it", async () => {
 	const w = livePool();
 	migratePools(w.state, "0.162.0-test", { now: NOW });

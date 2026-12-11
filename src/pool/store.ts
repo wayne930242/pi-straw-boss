@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { openStore, OwnershipError, projectRoot, StoreBusy, storeDirFor, storeKey, type Store, type WorkRecord } from "@weihung1017/work-store";
 import { allowed, changedFields, isRefusal, type LinkState, linkStateFrom, phase, step, type TimeEvent } from "@weihung1017/work-store/rules";
 import { receivedRefusal, type ReceivedCheck, refuseClaim } from "./target.ts";
-import { itemOf, keepSide, readSide, type Side, splitItem, writeSide } from "./side.ts";
+import { itemOf, keepSide, readSide, type Side, sideLock, splitItem, writeSide } from "./side.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
 import { timeBlocked } from "./timeblock.ts";
 
@@ -36,7 +36,7 @@ function put(file: string, value: unknown): void {
 }
 /** How long a held record lock is retried, with no sleep; the server's look sets 0 and skips a busy item until the next minute (review R2-F004). */
 export const lockWait = { ms: LOCK_WAIT_MS };
-interface Pool { store: Store; project: string; folder: string; lock<T>(id: string, fn: () => T): T }
+interface Pool { store: Store; project: string; folder: string }
 const stores = new Map<string, Store>(), dirs = new Map<string, string>();
 /** The store of a project, opened once per folder and wait (its tombs are cached by mtime). */
 function storeOf(project: string): Pool["store"] {
@@ -54,19 +54,12 @@ function poolAt(stateDir: string, key: string): Pool | undefined {
 	let project: unknown;
 	try { project = JSON.parse(readFileSync(join(folder, "project.json"), "utf8"))?.project; } catch { return undefined; }
 	if (typeof project !== "string") return undefined;
-	const store = storeOf(project), withLock = (store as unknown as { withLock?: <T>(name: string, fn: () => T) => T }).withLock;
-	if (typeof withLock !== "function") throw new Error("this work-store release has no record lock sb can take");
-	return { store, project, folder, lock: <T,>(id: string, fn: () => T) => withLock.call(store, id, fn) as T };
+	return { store: storeOf(project), project, folder };
 }
+/** sb's lock on an id with no record yet (side.ts `sideLock`), under the pool's `side/`. */
+const noRecordLock = <T,>(p: Pool, id: string, fn: () => T) => sideLock(join(p.folder, "side"), id, fn, lockWait.ms);
 /** A busy record says so in the pool's words; other errors pass. */
 const busy = (id: string, error: unknown) => (error instanceof StoreBusy ? new Error(`pool item ${id} stays locked (${error.message})`) : error);
-/** `fn` under the item's record lock (review F012): taken over only from an owner that exited, never for its age, released only while it is still this call's (§5). Past `lockWait` the call is refused: try again. */
-export function withItemLock<T>(stateDir: string, key: string, id: string, fn: () => T): T {
-	needId(id);
-	const p = poolAt(stateDir, key);
-	if (!p) throw new Error(`no pool ${key} here`);
-	try { return p.lock(id, fn); } catch (error) { throw busy(id, error); }
-}
 
 /** The transition a write makes, checked against the time-block table (§6); a change of no state passes. */
 function checkStep(before: WorkRecord, after: WorkRecord, now: number): void {
@@ -103,16 +96,16 @@ function mutate(stateDir: string, key: string, id: string, change: (was: Item | 
 				});
 				if (seen) return out;
 			}
-			const made = p.lock(id, () => {
+			// No record: sb's own lock on the id, so a pushed item's sidecar and the record's creation never race; the sidecar is written by create's `before`, under the new record's lock (§6, Order).
+			const made = noRecordLock(p, id, () => {
 				if (p.store.get(id)) return "again" as const;
 				if (p.store.get(id, { archived: true })) throw new Error(`pool item ${id} ended here before and its record is archived; it is not taken again`);
 				const side = readSide(p.folder, id), next = change(side && !side.removed ? side.pending : undefined);
 				if (!next) return undefined;
 				if (next.from && next.from.confirmed === undefined) return (writeSide(p.folder, id, { ...(side ?? { v: 1 }), pending: next, ...patch }), next);
 				const { record, side: s } = splitItem(next, undefined, homeOf(stateDir)), { pending: _p, removed: _r, ...was } = side ?? { v: 1 as const };
-				writeSide(p.folder, id, { ...keepSide(was as Side, s), ...patch });
 				if (!p.store.info()) p.store.init({ root: p.project });
-				p.store.create("pool", record);
+				p.store.create("pool", record, { before: () => writeSide(p.folder, id, { ...keepSide(was as Side, s), ...patch }) });
 				return next;
 			});
 			if (made !== "again") return made;
@@ -242,7 +235,7 @@ const dropMoves = (stateDir: string, key: string, id: string) => { try { for (co
 /** An item and its claim files gone at once: a `pool run` the device had no room for (review F002). The store keeps no delete, so its record is dropped and leaves sb's view. */
 export function removeItem(stateDir: string, key: string, id: string): void {
 	const p = poolAt(stateDir, key);
-	if (p && !p.store.get(id)) p.lock(id, () => p.store.get(id) || writeSide(p.folder, id, undefined));
+	if (p && !p.store.get(id)) noRecordLock(p, id, () => p.store.get(id) || writeSide(p.folder, id, undefined));
 	else updateItem(stateDir, key, id, undefined, (it) => (({ claim: _c, ...rest }) => (it.state === "done" || it.state === "dropped" ? rest : { ...rest, state: "dropped" as const, history: withHistory(it, { at: Date.now(), what: "removed" }) }))(it), { removed: true });
 	dropMoves(stateDir, key, id);
 }
