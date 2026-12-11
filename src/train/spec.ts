@@ -151,7 +151,7 @@ const KIND_LIST = KINDS.join(", ");
 export const STEP_REQUIRED = `sb: every todo of a train is a step: add metadata.sb (kinds: ${KIND_LIST})`;
 const NAME_HELP = "a path-safe name (letters, digits, ., _, -; 1 to 64 characters)";
 const FIELDS = ["v", "project", "app", "train", "round", "kind", "name", "spec", "result"];
-const SPEC_FIELDS = ["check", "on", "load", "lock", "holds", "cars", "removed"];
+const SPEC_FIELDS = ["check", "on", "load", "lock", "holds", "cars", "removed", "stack"];
 const CHECK_FIELDS: Record<CheckType, string[]> = {
 	run: ["type", "cwd", "run", "log", "verify", "expect", "poll"],
 	git: ["type", "cwd", "contains", "ref"],
@@ -270,6 +270,19 @@ function carsRefusals(spec: Json, kind: unknown): string[] {
 	return out;
 }
 
+/** A stacked assemble's `spec.stack` (docs/specs/2026-12-11-stacked-trains.md §2): the base train's code, its round, and its head B; an assemble step only, and never a re-cut. */
+function stackSpecRefusals(spec: Json, kind: unknown): string[] {
+	const at = "metadata.sb.spec.stack", stack = spec.stack, out: string[] = [];
+	if (kind !== "assemble") out.push("sb: only an assemble step takes stack");
+	if (present(spec.recut)) out.push("sb: an assemble takes stack or recut, not both");
+	if (!isObject(stack)) return [...out, `sb: ${at} must be an object`];
+	out.push(...unknownKeys(stack, ["on", "round", "head"], at));
+	if (!isCode(stack.on)) out.push(`sb: ${at}.on must be the base train's code (YYYY-MM-DD-<letters>)`);
+	if (!isWhole(stack.round, 1)) out.push(`sb: ${at}.round must be the base train's round, a whole number from 1`);
+	if (!SHA_RE.test(String(stack.head))) out.push(`sb: ${at}.head must be 40 hex, the base train's head`);
+	return out;
+}
+
 function resultRefusals(sb: Json, result: unknown, check: Json | undefined): string[] {
 	const at = "metadata.sb.result";
 	if (!isObject(result)) return [`sb: ${at} must be an object`];
@@ -330,6 +343,7 @@ export function validateStep(value: unknown, opts: StepOptions = {}): string[] {
 		}
 		if (present(spec.holds)) out.push(...holdsRefusals(spec.holds));
 		if (present(spec.cars) || present(spec.removed)) out.push(...carsRefusals(spec, value.kind));
+		if (present(spec.stack)) out.push(...stackSpecRefusals(spec, value.kind));
 	}
 	if (opts.status !== undefined) {
 		if (opts.status === "completed" && !present(value.result)) out.push("sb: completed needs a result in metadata.sb.result");

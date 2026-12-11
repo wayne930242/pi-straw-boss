@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { boardPath, readStackFile, trainboardDir, writePrivate } from "./board.ts";
-import { isObject, type Json, SHA_RE } from "./spec.ts";
+import { compareCodes, isObject, type Json, SHA_RE } from "./spec.ts";
 import { baseBreak, MAX_REMOVED_HEADS, MAX_STACK_BYTES, type RemovedCar, STACK_FILE, type StackFile, type StackPart, validateStack } from "./stackfile.ts";
 import type { TrainFacts } from "./waits.ts";
 
@@ -135,3 +135,43 @@ export function writeStack(stateDir: string, project: string, code: string, stac
 }
 /** A train's `stack.json`, read and checked; none when it is not there or does not read. */
 export const readStack = (stateDir: string, project: string, code: string): StackFile | undefined => readStackFile(boardPath(stateDir, project, code)).stack;
+
+// ---- the stacked assemble (§1, slice S3)
+
+/**
+ * Why train `me` may not start or pass a stacked assemble on `on` (§1), from the trains of its project as read now; empty when it may. `overlap` is the train's own, from its departure snapshot. Fails closed: a base or a train of
+ * the app whose `stack.json` is unknown refuses, and so does a board that cannot be read.
+ */
+export function stackStartRefusals(me: { project: string; code: string; app: string }, overlap: 0 | 1 | undefined, on: { on: string; round: number; head: string }, trains: readonly TrainFacts[]): string[] {
+	const word = (why: string) => [`sb: a stacked assemble on ${on.on} is refused: ${why}; assemble on the base instead`];
+	if (overlap !== 1) return word(`app ${me.app} departed with integration.overlap ${overlap ?? 0}, not 1`);
+	const base = trains.find((t) => t.project === me.project && t.code === on.on);
+	if (!base) return word(`train ${on.on} has no board in project ${me.project}`);
+	if (base.app !== me.app) return word(`train ${on.on} is of app ${base.app ?? "unknown"}, not ${me.app}`);
+	if (compareCodes(on.on, me.code) >= 0) return word(`train ${on.on} departed after ${me.code}`);
+	if (base.state !== "live") return word(`train ${on.on} is ${base.state}`);
+	if (!base.stack) return word(`train ${on.on} has no current stack.json (a train on an older sb, a failed write, or one behind its board), so it is unknown`);
+	if (base.stack.round !== on.round || base.stack.head !== on.head) return word(`train ${on.on} names head ${base.stack.head?.slice(0, 12) ?? "none"} in round ${base.stack.round}, not ${on.head.slice(0, 12)} in round ${on.round}`);
+	if (!base.stack.ready) return word(`train ${on.on} is not ready to merge`);
+	if (base.stack.merged) return word(`train ${on.on} has merged already`);
+	for (const t of trains) {
+		if (t.code === me.code || t.project !== me.project || t.state === "ended") continue;
+		if (t.state === "unreadable") {
+			if (!t.unwritten || t.unwritten.app === me.app) return word(`train ${t.code}'s board cannot be read, so whether it is stacked is unknown`);
+			continue;
+		}
+		if (t.app !== me.app) continue;
+		if (t.stackUnknown) return word(`train ${t.code} of app ${me.app} has no current stack.json, so whether it is stacked is unknown`);
+		const state = t.stack?.stack?.state;
+		if (state === "stacked" || state === "broken") return word(`train ${t.code} of app ${me.app} is ${state} already (one stacked train per app)`);
+	}
+	return [];
+}
+
+/** What a stacked assemble's pass adds to §1's rule (§2): its `git` check contains B, and no kept car head of the train is an ancestor of B, which would carry and land a car of the base train a second time. */
+export function stackPassRefusals(on: { on: string; head: string }, check: Json, cars: readonly { ticket: string; head: string }[], isAncestor: (older: string, newer: string) => boolean): string[] {
+	const out: string[] = [];
+	if (check.type !== "git" || !Array.isArray(check.contains) || !check.contains.includes(on.head)) out.push(`sb: a stacked assemble passes on a git check whose contains holds ${on.on}'s head ${on.head.slice(0, 12)}`);
+	for (const car of cars) if (car.head !== on.head && isAncestor(car.head, on.head)) out.push(`sb: car ${car.ticket} (${car.head.slice(0, 12)}) is already in ${on.on}'s head ${on.head.slice(0, 12)}: it would land twice; remove it from this train`);
+	return out;
+}

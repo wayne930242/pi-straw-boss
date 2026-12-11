@@ -19,7 +19,7 @@ import { type CarView, currentLife, coordinatorWord, forwardsFor, forwardsOf, no
 import { fieldsOf } from "./headerfields.ts";
 import { type Effect, isObject, type Json, shortCode, STEP_REQUIRED, todoEffects, validateStep } from "./train/spec.ts";
 import { heldInMove } from "./train/moves.ts";
-import { readStack, stackOf, writeStack } from "./train/stack.ts";
+import { readStack, stackOf, stackPassRefusals, stackStartRefusals, writeStack } from "./train/stack.ts";
 import { isCurrent } from "./train/stackfile.ts";
 import { type FactStep, stepWaits, type TrainFacts, type Wait, waitMessage } from "./train/waits.ts";
 import { type Acceptor, buildBoard, buildYard, freezeStep, type Row } from "./trainboard.ts";
@@ -429,6 +429,20 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			if (waits.length) return [`sb: step #${effect.id} ${waitMessage(waits)}; start it when it is free`];
 		}
 		const result = asked.result;
+		// A stacked assemble (stacked trains §1, §2): §1's rule at its start and again at its pass, on the boards as read now.
+		const passing = effect.status === "completed" && isObject(result) && result.outcome === "passed";
+		if (asked.kind === "assemble" && isObject(spec.stack) && ((effect.status === "in_progress" && before?.status !== "in_progress") || passing)) {
+			const read = others(me.project), on = spec.stack as { on: string; round: number; head: string };
+			if ("error" in read) return [`sb: step #${effect.id} cannot stack: ${read.error}`];
+			const config = configOf(ctx, String(app), me), refused = stackStartRefusals({ ...me, app: String(app) }, config.ok ? config.overlap : undefined, on, read.trains);
+			if (refused.length) return refused;
+			if (passing) {
+				const kept = (info?.cars ?? []).flatMap((c) => (c.head && !(Array.isArray(spec.removed) && (spec.removed as Json[]).some((r) => r.ticket === c.ticket)) ? [{ ticket: c.ticket, head: c.head }] : []));
+				const inCheck = expand(String(check.cwd ?? "."), ctx), known = isAncestorIn(ctx, String(app));
+				const more = stackPassRefusals(on, check, kept, (older, newer) => { try { git(inCheck, ["--no-replace-objects", "-c", "core.commitGraph=false", "merge-base", "--is-ancestor", older, newer], { GIT_GRAFT_FILE: devNull }); return true; } catch { return known(older, newer); } });
+				if (more.length) return more.map((r) => r.replace(/^sb: /, `sb: step #${effect.id}: `));
+			}
+		}
 		// A round opens with its assemble, and its other steps wait until that assemble has passed: an assemble that exists but cannot pass yet (a removed car's notice is still pending) holds the round (SB4-F003). A void completion is always allowed, and an assemble that is itself void (skipped) does not hold its round.
 		if (asked.kind !== "assemble" && (effect.status === "in_progress" || (effect.status === "completed" && isObject(result) && result.outcome !== "void"))) {
 			const assembles = [...shadow.values()].flatMap((r) => { const s = sbOf(r); return r.id !== effect.id && s?.kind === "assemble" && s.round === round ? [{ id: r.id, passed: r.status === "completed" && isObject(s.result) && (s.result.outcome === "passed" || s.result.outcome === "void") }] : []; });
