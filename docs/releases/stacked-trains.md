@@ -1,5 +1,0 @@
-# Stacked trains (unreleased)
-
-An app with `integration.overlap: 1` in `apps.json` stacks its trains one deep: the next train assembles and runs its full gates on the head of the train still merging, and re-cuts onto the base once that train's merge is on the base. When the re-cut changes only the paths in `integration.recutIgnore`, the gates stand; otherwise they run again on the re-cut head. sb refuses a stacked train's merge, CI, deploy and land until its re-cut passed, and breaks the round when the base train moves, ends without landing, or turns red. `overlap` is off by default; turn it on per app after this release, v3 first, with the reason for the change. See docs/how-it-works.md, Stacked trains.
-
-在 `apps.json` 設 `integration.overlap: 1` 的 app 會把火車疊一層：下一列火車在仍在合併的火車 head 上組裝並跑完整檢查，等那列火車的合併進了 base 再重切。重切只改到 `integration.recutIgnore` 列出的路徑時，檢查照舊成立，否則在重切後的 head 上重跑。重切通過前，sb 拒絕疊著的火車合併、CI、部署與落地；底車換了 head、沒落地就結束或變紅時，這一輪就失效。`overlap` 預設關閉；這版發布後再逐個 app 開啟，v3 先，並附上變更理由。見 docs/how-it-works.md 的「Stacked trains」。
