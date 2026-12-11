@@ -263,15 +263,15 @@ export async function forwardWork(h: RunSide, ev: WorkEvent, target: Session): P
 	return { text: `Offered ${done.item.id} «${done.item.task.subject}» to ${name} (session ${target.id}) until ${clock(done.until)}. ${r.tower ? "Relay the outcome when the main reports" : `sb tells ${clean(r.name ?? r.id, 40)} where it went and who takes it`}; a decline or no answer comes back to you as dispatch_returned.`, details: { item: done.item.id, to: target.id, until: done.until }, settles: [ev.id] };
 }
 
-/**
- * The item a `boss_open_main` dispatches (§4): `forward` makes it from a work event, `pool` names a dispatched item (refused while offered, after this round's open, held, or withdrawn), and a plain open posts it
- * from `request` and `sender` (the tower's own words). The opener then claims it for the reserved id (pool/open.ts); a repository another workspace holds hands it to that workspace's tower (M11).
- */
 /** A topic the run gives must cover the item's target, checked before anything is posted or opened (spec §4; TD-F003, TD-F016). */
 export function topicMiss(repos: readonly unknown[] | undefined, it: Dispatched): string | undefined {
 	const list = (repos ?? []).filter((x): x is string => typeof x === "string"), target = typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project;
 	return list.length && !topicCovers({ repos: list }, target) ? `Nothing opened: the topic's repos do not cover pool item ${it.id}'s target ${targetName(target)}; record a topic whose repos cover it` : undefined;
 }
+/**
+ * The item a `boss_open_main` dispatches (§4): `forward` makes it from a work event, `pool` names a dispatched item (refused while offered, after this round's open, held, or withdrawn), and a plain open posts it
+ * from `request` and `sender` (the tower's own words). The opener then claims it for the reserved id (pool/open.ts); a repository another workspace holds hands it to that workspace's tower (M11).
+ */
 export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: string; request?: string; sender?: string; repos?: readonly unknown[] }): Promise<Dispatched | undefined> {
 	if (o.pool !== undefined) {
 		const found = findItem(h.stateDir, o.pool);
