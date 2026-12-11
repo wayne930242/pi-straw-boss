@@ -32,7 +32,7 @@ export interface Dispatch {
 	held?: { at: number };
 	offers: Offer[];
 	opened?: { main: string; at: number; round: number; failed?: number };
-	returned?: { at: number; round: number; why: string; told?: number };
+	/** `giveBack`: a holder gave it back and this round starts fresh (TD-F002); a decline, timeout or failed open leaves it out. */ returned?: { at: number; round: number; why: string; told?: number; giveBack?: true };
 	handed?: { to: string; from: string; at: number; round: number; told?: number };
 	/** `told`: when the pending offer's main heard the void line and the logbook got it (D7). */ withdrawn?: { by: string; at: number; told?: number };
 	noted?: { offered?: number; outcome?: number };
@@ -165,7 +165,7 @@ export const withHanded = (it: Dispatched, to: string, now: number): Dispatched 
  */
 export function withGiveBack(it: Dispatched, now: number, why: string, holderCopy?: string): Dispatched {
 	const d = it.dispatch, copy = holderCopy && holderCopy !== it.task.description ? holderCopy.slice(0, 4000) : d.holderCopy;
-	const next: Dispatch = d.round >= MAX_ROUND ? { ...d, ...(copy ? { holderCopy: copy } : {}), held: { at: now }, returned: { at: now, round: d.round, why } } : { ...d, ...(copy ? { holderCopy: copy } : {}), round: d.round + 1, returned: { at: now, round: d.round + 1, why } };
+	const next: Dispatch = d.round >= MAX_ROUND ? { ...d, ...(copy ? { holderCopy: copy } : {}), held: { at: now }, returned: { at: now, round: d.round, why } } : { ...d, ...(copy ? { holderCopy: copy } : {}), round: d.round + 1, returned: { at: now, round: d.round + 1, why, giveBack: true } };
 	const cwd = typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project;
 	return { ...it, task: { ...it.task, ...dispatchTask(next, cwd, it.task), subject: it.task.subject, anchor: it.task.anchor }, dispatch: next };
 }
@@ -265,7 +265,7 @@ export function returnedNotice(it: Dispatched): string {
 	const d = it.dispatch, last = [...d.offers].reverse().find((o) => o.round === (d.returned?.round ?? d.round) && o.outcome !== undefined && o.outcome !== "failed" && o.outcome !== "accepted");
 	const head = `dispatch_returned: ${it.id} «${it.task.subject}» for ${who(d.requester)}:`;
 	if (d.held) return `${head} its holder gave it back in round ${MAX_ROUND} (${d.returned?.why ?? "given back"}), so it is held for the boss: record a wait for the boss on it; no offer or open is taken.`;
-	const why = d.returned && d.returned.round > 1 && (!last || last.round !== d.returned.round || d.returned.at > last.at)
+	const why = d.returned?.giveBack
 		? `its holder gave it back (${d.returned.why}), so round ${d.round} starts: you may offer it once to a main whose scope fits (tower_reply {to, forward: "<this notice's event id>"}) or open one:`
 		: last?.outcome === "timeout" ? `${id8(last.to)} did not answer in 15 min. It is never offered again this round. Open a main for it:`
 		: last?.outcome === "closed" ? `${id8(last.to)} closed before answering. It is never offered again this round. Open a main for it:`

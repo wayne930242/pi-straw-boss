@@ -208,3 +208,29 @@ test("a main in another project claims and returns a dispatched item offered to 
 	other.cwd = w.stateDir; await other.start(); await other.promote();
 	assert.equal((await other.call("pool", { action: "claim", item: e.id })).isError, true, "another main may not claim it");
 });
+
+test("TD-F003, TD-F010: a dispatched open is refused before any tab when its topic misses the target; a plain open needs a request, runs mayOpen, and a standing duty never takes a dispatched pool item", async () => {
+	const s = await setup(), web = join(r.sb, "apps", "fe2");
+	const api = main("api", "p1", r.sb);
+	topic(api.id, [join(r.sb, "src")]);
+	tower().incoming(api, routeCall(api, "r1", web, WORK));
+	await until(() => tower().receipts.some((x) => x.messageId === "r1"), "the receipt");
+	const run = await takeRun(s), ev = run.events.find((e) => e.text.includes("Port the parser"))!, tabs = world.herdr.tabs.length;
+	const miss = await run.tool("boss_open_main", { forward: ev.id, sender: api.id, topic: { name: "src", scope: "the server", repos: [join(r.sb, "src")] } });
+	assert.equal(miss.ok, false, JSON.stringify(miss));
+	assert.match(String(miss.error), /^Nothing opened: the topic's repos do not cover pool item p_[a-z2-7]{10}'s target/);
+	assert.equal(world.herdr.tabs.length, tabs, "no tab opened");
+	const empty = await run.tool("boss_open_main", { sender: api.id, topic: { name: "web", scope: "web app", repos: [web] } });
+	assert.equal(empty.ok, false);
+	assert.match(String(empty.error), /request is required unless forward or pool is given/);
+	const first = await run.tool("boss_open_main", { request: "Tidy the web app", sender: api.id, topic: { name: "web", scope: "web app", repos: [web] } });
+	assert.equal(first.ok, true, JSON.stringify(first));
+	const again = await run.tool("boss_open_main", { request: "Tidy the web app", sender: api.id, topic: { name: "web", scope: "web app", repos: [web] } });
+	assert.equal(again.ok, false, "the same plain open names the same item, which mayOpen refuses");
+	assert.match(String(again.error), /^Nothing opened: /);
+	const item = String((first.details as { item: string }).item);
+	const standing = await run.tool("boss_open_main", { pool: item, duty: "standing", sender: api.id });
+	assert.equal(standing.ok, false);
+	assert.match(String(standing.error), /a standing main never takes a dispatched pool item/);
+	assert.equal(world.herdr.tabs.length, tabs + 1);
+});

@@ -267,11 +267,14 @@ export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: st
 		if (refusal) throw new Error(`Nothing opened: ${refusal}`);
 		return stand;
 	}
+	if (!o.request?.trim()) throw new Error("Nothing opened: request is required unless forward or pool is given (TD-F010)");
 	const cwd = await cwdOf(h, { id: "", kind: "tower", from: { id: h.identity }, body: "" }, net, { ...(o.repos ? { repos: o.repos } : {}) });
 	const sender = net.sessions.find((s) => s.id === o.sender || s.name === o.sender);
 	const requester: Requester = sender && !towerSender(sender.id) ? { id: sender.id, ...(sender.name ? { name: sender.name } : {}) } : towerRequester(h);
 	const event = `open:${createHash("sha256").update(`${requester.id}\n${o.request ?? ""}`).digest("hex").slice(0, 16)}`;
-	return postItemOnce(h.stateDir, newDispatch({ event, requester, tower: h.identity, body: o.request ?? "", cwd, project: poolKey(cwd).project, now: h.now(), uid: newUid() })).item as Dispatched;
+	const stand = postItemOnce(h.stateDir, newDispatch({ event, requester, tower: h.identity, body: o.request, cwd, project: poolKey(cwd).project, now: h.now(), uid: newUid() })).item as Dispatched, refusal = mayOpen(stand, h.identity);
+	if (refusal) throw new Error(`Nothing opened: ${refusal}`);
+	return stand;
 }
 /** The hand-over to the workspace that holds the item's repository (M11): `dispatch.tower` and `handed` set; the minute look sends that tower `dispatch_handed`. */
 export function handOver(h: RunSide, it: Dispatched, workspace: string): Dispatched {
