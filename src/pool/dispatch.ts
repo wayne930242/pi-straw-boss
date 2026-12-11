@@ -227,3 +227,58 @@ const hhmm = (at: number) => new Date(at).toTimeString().slice(0, 5);
 export { hhmm as clock };
 /** "in 15 min" style minutes left. */
 export const minutesLeft = (until: number, now: number) => Math.max(0, Math.ceil((until - now) / MIN));
+
+// --- texts (§5, §6, §7) -------------------------------------------------------------------------------------------------------------------------------------------------------------
+const who = (r: Requester) => `«${r.name ?? r.id}» (session ${r.id})`;
+const cwdOf = (it: Item) => (typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project);
+/** The offer to a main (§5): one intercom message under the tower identity, `kind=dispatch item=<id> reply=none`. */
+export function offerNotice(it: Dispatched, topic: { name: string; scope: string } | undefined, until: number, place: string): string {
+	const claim = JSON.stringify({ action: "claim", item: it.id }), ret = JSON.stringify({ action: "return", item: it.id, why: "not my scope: <one line>" });
+	return [
+		`sb dispatch: pool item ${it.id} «${it.task.subject}» for ${who(it.dispatch.requester)}, work in ${place}.`,
+		`${topic ? `Your topic «${topic.name}»: ${topic.scope}. ` : ""}Take it only if that scope fits:`,
+		`  pool ${claim}   (it lands in your todos with the request as it came, the requester, and its check)`,
+		"Not your scope:",
+		`  pool ${ret}`,
+		`A text reply does not take it, and neither does starting the work: only pool claim does. No answer by ${hhmm(until)} (15 min) returns it to the tower, which opens another main.`,
+		"",
+		it.dispatch.body,
+	].join("\n");
+}
+/** The requester's first line (§6). */
+export const offeredLine = (it: Dispatched, to: { id: string; name: string }, until: number, direct: boolean, route?: string) =>
+	direct
+		? `sb: your work in ${route ?? cwdOf(it)} became pool item ${it.id} «${it.task.subject}», offered to ${to.name} (session ${to.id}), whose topic covers it; it answers by ${hhmm(until)}. sb tells you who takes it. No tower run woke.`
+		: `sb: the tower offered your work as pool item ${it.id} «${it.task.subject}» to ${to.name} (session ${to.id}); it answers by ${hhmm(until)}. sb tells you who takes it.`;
+/** The requester's second line (§6): the offered main took it, or an opened main did (after a decline or timeout, or with no offer before). */
+export function takenLine(it: Dispatched, taker: { id: string; name: string }): string {
+	const d = it.dispatch, last = [...d.offers].reverse().find((o) => o.round === d.round && o.outcome !== undefined && o.outcome !== "failed");
+	if (!d.opened || d.opened.main !== taker.id) return `sb: ${taker.name} took pool item ${it.id} «${it.task.subject}» as a todo; it sends you the result.`;
+	const opened = `the tower opened main ${taker.name} (session ${taker.id})`;
+	if (!last) return `sb: ${opened} for your work, pool item ${it.id} «${it.task.subject}»; it took it as a todo and sends you the result.`;
+	const before = last.outcome === "timeout" ? `${id8(last.to)} did not answer in 15 min` : `${id8(last.to)} declined pool item ${it.id} «${it.task.subject}»${last.why ? ` (${last.why})` : ""}`;
+	return `sb: ${before}; ${opened}, which took it as a todo and sends you the result.`;
+}
+const openCall = (it: Dispatched) => `boss_open_main ${JSON.stringify({ pool: it.id, sender: it.dispatch.requester.id, topic: { name: "…", scope: "…", repos: [cwdOf(it)] } })}`;
+/** `dispatch_returned` to the placing tower (§7): why it came back, and the ready calls. */
+export function returnedNotice(it: Dispatched): string {
+	const d = it.dispatch, last = [...d.offers].reverse().find((o) => o.round === (d.returned?.round ?? d.round) && o.outcome !== undefined && o.outcome !== "failed" && o.outcome !== "accepted");
+	const head = `dispatch_returned: ${it.id} «${it.task.subject}» for ${who(d.requester)}:`;
+	if (d.held) return `${head} its holder gave it back in round ${MAX_ROUND} (${d.returned?.why ?? "given back"}), so it is held for the boss: record a wait for the boss on it; no offer or open is taken.`;
+	const why = d.returned && d.returned.round > 1 && (!last || last.round !== d.returned.round || d.returned.at > last.at)
+		? `its holder gave it back (${d.returned.why}), so round ${d.round} starts: you may offer it once to a main whose scope fits (tower_reply {to, forward: "<this notice's event id>"}) or open one:`
+		: last?.outcome === "timeout" ? `${id8(last.to)} did not answer in 15 min. It is never offered again this round. Open a main for it:`
+		: last?.outcome === "closed" ? `${id8(last.to)} closed before answering. It is never offered again this round. Open a main for it:`
+		: last ? `${id8(last.to)} declined it${last.why ? ` (${last.why})` : ""}. It is never offered again this round. Open a main for it:`
+		: `${d.returned?.why ?? "it came back"}. Open a main for it:`;
+	return `${head} ${why} ${openCall(it)}; nobody here: pool_unplaceable ${JSON.stringify({ item: it.id, why: "…" })}.`;
+}
+/** `dispatch_handed` to the tower that holds the item's repository (M11): one offer of its own this round, or an open. */
+export const handedNotice = (it: Dispatched, fromLabel: string) =>
+	`dispatch_handed: ${it.id} «${it.task.subject}» for ${who(it.dispatch.requester)} came from the tower of ${fromLabel}: its work is in ${cwdOf(it)}, which your workspace holds. Offer it once to a main of yours whose scope fits: tower_reply {to: <session id>, forward: "<this notice's event id>"}; none fits: ${openCall(it)}.`;
+/** The answer to a main's decline of a dispatched item (RV-F015). */
+export const declinedAnswer = (id: string) => `Declined ${id}; it goes back to the tower, which opens a main for it.`;
+/** The intake's line to a main that answers an offer in text (RV-F009). */
+export const textReplyLine = (id: string) => `sb: you hold an open offer, ${id}; only pool ${JSON.stringify({ action: "claim", item: id })} takes it, and pool {"action":"return",…} declines it.`;
+/** To a main whose pending offer was withdrawn (A2). */
+export const voidLine = (it: Item) => `sb: the offer of pool item ${it.id} «${it.task.subject}» is void: its requester withdrew it. Do not claim it.`;

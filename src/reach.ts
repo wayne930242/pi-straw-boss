@@ -181,12 +181,12 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 		return { name: nameOf(mine) || s.ownName || me(), id: me(), role: role() ?? "session", ...(head ? { head: true } : {}), ...(head ? { workspace: "head" } : workspace ? { workspace: workspace.label } : {}) };
 	};
 	/** The message under its header, once for the whole audience: every recipient reads the same line, with the others named in it. */
-	const deliver = async (targets: Session[], message: string, kind: Kind, scope: string, reply: boolean, net: Net, origin?: string, why?: Why, extra: Pick<Stamp, "ask" | "relay" | "inReplyTo" | "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route" | "fork"> = {}, confirm = false, quiet = false) => {
+	const deliver = async (targets: Session[], message: string, kind: Kind, scope: string, reply: boolean, net: Net, origin?: string, why?: Why, extra: Pick<Stamp, "ask" | "relay" | "inReplyTo" | "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route" | "fork" | "item"> = {}, confirm = false, quiet = false) => {
 		const line = stamp({ from: selfParty(net), kind, scope, to: targets.map((x) => partyOf(x, net)), reply, ...(origin ?? s.remoteOrigin ? { origin: (origin ?? s.remoteOrigin)! } : {}), ...(why ? { why } : {}), ...extra }, message);
 		return Promise.all(targets.map(async (x) => ({ id: x.id, name: nameOf(x), ...(await send(x.id, line, true, confirm, quiet)) })));
 	};
 	/** One session by id, with a header. The result is intercom's. `quiet`: a note the receiver reads on its next turn, which starts none (the sb server's sends only). */
-	const post = async (to: string, message: string, kind: Kind, scope: string, reply: boolean, origin?: string, why?: Why, extra: Pick<Stamp, "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route" | "fork"> = {}, confirm = false, retry = false, quiet = false): Promise<SendResult> => {
+	const post = async (to: string, message: string, kind: Kind, scope: string, reply: boolean, origin?: string, why?: Why, extra: Pick<Stamp, "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route" | "fork" | "item"> = {}, confirm = false, retry = false, quiet = false): Promise<SendResult> => {
 		const net = await read(retry);
 		const [result] = await deliver([net.sessions.find((x) => x.id === to) ?? { id: to }], message, kind, scope, reply, net, origin, why, extra, confirm, quiet);
 		return result!;

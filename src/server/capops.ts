@@ -70,7 +70,9 @@ export interface StartCap {
 	/** Latest capacity reading for the Link reporter; no second scan. */
 	activity?(facts: MainFacts[]): void;
 	/** One intercom message from the server to a live session (boardpanel.ts `tellVia`), under its own kind or `kind`. */
-	tellSession(session: string, text: string, kind?: "capacity_grant"): Promise<unknown>;
+	tellSession(session: string, text: string, kind?: "capacity_grant", o?: { noWake?: boolean }): Promise<unknown>;
+	/** Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §4 step 4, §7): the requester tower (by identity) expects a main's milestone; a dispatch outcome goes into the placing tower's logbook. */
+	expectFor?(tower: string, main: string): void; bookFor?: import("./dispatch.ts").LookHost["book"];
 	/** The work pool's placement across devices (poolwire.ts `placeOf`), while a link holder runs: the minute's `auto` look pushes with it. */
 	place?(): PlaceDeps | undefined;
 	/** The box's side (poolbox.ts): what ended here goes home, a worker item waiting for a tower is tried again. */
@@ -112,12 +114,14 @@ export async function tellCap(e: CapEvent, o: Pick<StartCap, "run" | "towers" | 
 export function startCap(o: StartCap): (() => void) | undefined {
 	if (inTestRun() && !o.over) return undefined;
 	const boardDir = join(o.stateDir, "board"), worked = o.from !== undefined ? createWorked(o.from) : undefined, cwds = new Map<string, string>();
-	let known: KnownSession[] = []; // the sessions of the last reading with their folders, the red notice's owners
+	let known: (KnownSession & { id: string })[] = []; // the sessions of the last reading with their folders, the red notice's owners
 	const tellHead = async (text: string, key: string) => { const t = o.towers(), to = t?.head.status()?.workspace; return to !== undefined && t!.runs.notice(to, text, key); };
 	// The work pool's look rides on the same minute (poolwatch.ts): the sessions alive and their folders come from the reading the mains were made of.
 	const pool = createPoolWatch({ ...(o.cars?.waitDelivery && { waitCars: () => o.cars!.book.waitCars(), waitDelivery: o.cars.waitDelivery }), stateDir: o.stateDir, now: o.now, log: o.log, tell: (to, text) => o.tellSession(to, text).then((r) => r === "delivered" || r === "queued", () => false), budget: () => readBudget(o.stateDir), live: () => new Set(cwds.keys()), cwdOf: (id) => cwds.get(id) || undefined,
 		tellTower: async (workspace, text, key) => { const t = o.towers(), to = t ? stallTarget(workspace, await herdrWorkspaces(o.run).catch(() => []), t.status().map((r) => r.workspace), t.head.status()?.workspace) : undefined; return to !== undefined && t!.runs.notice(to, text, key); },
-		tellHead,
+		tellHead, note: (to, text) => o.tellSession(to, text, undefined, { noWake: true }).then((r) => r === "delivered" || r === "queued", () => false),
+		towerWorkspace: (id) => ((t) => t?.status().find((r) => r.id === id)?.workspace ?? (t?.head.status()?.id === id ? t.head.status()?.workspace : undefined))(o.towers()),
+		nameOf: (id) => known.find((k) => k.id === id)?.name, ...(o.expectFor ? { expect: o.expectFor } : {}), ...(o.bookFor ? { book: o.bookFor } : {}),
 		ledgerMoves: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "todo-ledger", "moves"), auto: async () => { const p = o.place?.(); if (p) (await autoLook(p), syncRemote(p)); await o.box?.tick(); return 0; },
 		cancelPush: async (a, item) => { const p = o.place?.(); return p ? (await p.send(a.team, a.device, { op: "cancel", pushId: a.pushId, item }), true) : false; } });
 	// The local load monitor (loadsampler.ts) samples once a minute on its own timer; the watch reads its latest sample (a test's seams bring their own load).
@@ -129,7 +133,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			const sessions = await o.sessions(), panes = await herdrPanes(o.run), monitors = o.monitorPanes(), now = o.now();
 			cwds.clear();
 			for (const x of sessions) cwds.set(x.id, panes.find((p) => p.pane_id === x.herdrLocation?.paneId)?.cwd ?? "");
-			known = sessions.map((x) => ({ name: nameOf(x), cwd: cwds.get(x.id) || x.cwd || "" }));
+			known = sessions.map((x) => ({ id: x.id, name: nameOf(x), cwd: cwds.get(x.id) || x.cwd || "" }));
 			const facts = mainFacts(sessions, panes, boardDir, now, (file) => { try { return statSync(file).mtimeMs; } catch { return undefined; } },
 				(id, pane) => (pane !== undefined && monitors.has(pane)) || armedLoop(join(homedir(), ".pi", "loops"), id, now), o.workerPoints?.(), o.watches, worked);
 			o.activity?.(facts);

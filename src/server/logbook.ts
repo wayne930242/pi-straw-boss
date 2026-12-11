@@ -13,7 +13,8 @@ export const LOGBOOK_FILE = "logbook.json";
 export const BOOK_KEEP_MS = 24 * 3600_000;
 const BOOK_MAX = 400, TEXT_MAX = 300;
 /** `route`: a route call sb handed to the one main whose topic covers it (towerdirect.ts `directRoute`, docs/specs/2026-12-02-tower-direct.md §4), with no run. */
-export type BookKind = "milestone" | "heads-up" | "route";
+/** `dispatch`: a dispatched item's offer outcome (docs/specs/2026-12-11-tower-dispatch.md §7): accepted, declined, timeout, closed, opened, handed, returned, held, withdrawn. */
+export type BookKind = "milestone" | "heads-up" | "route" | "dispatch";
 /**
  * One entry. `text` is the sender's message under its header, folded and cut: the sender's own words, never an instruction. A heads-up has `until` and the `resources` read from its text; `woke` marks an entry whose
  * call woke a tower run (it reached the run as an event), and `clash` says what it overlapped. `msg` is the intercom message's base id (a retry's `~r<n>` removed, towerseen.ts `baseId`) and `hash` the SHA-256 of its
@@ -137,7 +138,7 @@ const CLASH_MAX = 140;
 export function entryLine(e: BookEntry, now: number, max = ROW_MAX): string {
 	const end = e.kind === "heads-up" ? ((e.until ?? 0) > now ? `, open until ${hhmm(e.until!)}` : ", ended") : "";
 	const woke = e.woke ? (e.clash && Array.from(e.clash).length <= CLASH_MAX ? `, woke the tower: ${e.clash}` : ", woke the tower") : "";
-	const to = e.kind === "route" && e.to ? ` to ${fenced(e.to.name, 40)} (${fold(e.to.id).slice(0, 8)}) in ${fenced(e.route ?? "", 60)}` : "";
+	const to = (e.kind === "route" || e.kind === "dispatch") && e.to ? ` to ${fenced(e.to.name, 40)} (${fold(e.to.id).slice(0, 8)}) in ${fenced(e.route ?? "", 60)}` : "";
 	const head = `${hhmm(e.at)} ${e.kind} from ${fenced(e.from.name, 40)} (${fold(e.from.id).slice(0, 8)})${to}${end}${woke}: `;
 	return head + fenced(e.text, Math.max(8, max - Array.from(head).length - 2));
 }
