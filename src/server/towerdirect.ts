@@ -9,7 +9,11 @@ import { slipsInText } from "../train/cars.ts";
 import { slipRefusals } from "../train/slipcheck.ts";
 import { clean } from "../board.ts";
 import { nameOf } from "../reach.ts";
-import { topicLine } from "../topic.ts";
+import { isAbsolute } from "node:path";
+import { newDispatch, type Dispatched } from "../pool/dispatch.ts";
+import { newUid, poolKey } from "../pool/store.ts";
+import { readTopic, targetName, type Topic, topicLine, topicsDir } from "../topic.ts";
+import type { OfferResult } from "./dispatch.ts";
 import { DELIVERY_UNKNOWN } from "./confirmsend.ts";
 import { handedNote } from "../moments.ts";
 import { cutText } from "./logbook.ts";
@@ -175,6 +179,9 @@ export interface RouteDeps {
 	openedAnywhere?(session: string): string | undefined;
 	/** The hand-off as a logbook entry of kind `route` (logbook.ts), which the next run's brief shows. */
 	book(entry: { from: { id: string; name: string }; to: { id: string; name: string }; route: string; text: string; msg: string; hash: string }): void;
+	/** Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md M1, D5): the offer of a pool item under the tower identity (dispatch.ts `offerDispatch`, its note the sender's line); none while the pool is off (M10), which keeps the text hand-off. */
+	offer?(made: Dispatched, to: { id: string; name: string }, o: { place: string; route: string; topic?: Topic; note(text: string): Promise<unknown> }): Promise<OfferResult>;
+	identity?: string;
 }
 
 /**
@@ -209,6 +216,19 @@ export async function directRoute(d: RouteDeps, c: DirectCall, route: string): P
 	if (match.covering.length !== 1) return fallback(match.covering.length ? "several" : "none", notice);
 	const to = match.covering[0]!.s, name = clean(nameOf(to), 40);
 	if (peer(to.id)) return fallback("peer-main", `${notice} sb did not hand it to ${name} (session ${to.id}): it was opened for a teammate's device.`);
+	// Tower dispatch (M6): code offers only to a single covering main whose matching entry is narrower than a repository root; a whole-repository topic says nothing about scope, so a run judges it.
+	if (d.offer) {
+		if (!match.covering[0]!.narrow) return fallback("whole-repo", notice);
+		const at = match.at ?? readTopic(topicsDir(d.stateDir), to.id)?.repos.find((r) => isAbsolute(r)) ?? (to.cwd || net.ps.find((p) => p.pane_id === to.herdrLocation?.paneId)?.cwd);
+		if (!at) return fallback("no-path", notice);
+		const made = newDispatch({ event: fwd, requester: { id: c.from.id, ...(c.from.name ? { name: c.from.name } : {}) }, tower: d.identity ?? "", route, body, cwd: at, project: poolKey(at).project, now: Date.now(), uid: newUid() });
+		const topic = readTopic(topicsDir(d.stateDir), to.id);
+		const got = await d.offer(made, { id: to.id, name }, { place: targetName(at), route: shown, ...(topic ? { topic } : {}), note: (text) => c.reply(text, false) }).catch((cause: Error) => ({ status: "refused" as const, detail: cut(cause.message, 160) }));
+		if (got.status === "failed" || got.status === "refused") return fallback(got.status === "failed" ? "delivery" : "refused", `${notice} sb offered it to ${name} (session ${to.id}) first, and ${got.status === "failed" ? "the offer did not reach it, so it does not count" : "the offer was refused"} (${got.detail}).`);
+		c.seen();
+		directLine(c, "route", "delivered", name);
+		return true;
+	}
 	const handed = handedText(body, c.from.id), dlv = deliveryId(fwd, sendOf("tower_reply", to.id, handed, { reply: true }));
 	const sent = await d.handOff(to.id, handed, { fwd, fwdFrom: c.from.id, dlv }).catch((cause: Error) => ({ status: "failed", code: "error", detail: cause.message }));
 	if (sent.status !== "sent") {

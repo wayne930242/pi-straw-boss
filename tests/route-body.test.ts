@@ -24,12 +24,14 @@ async function routedRun() {
 	const [id, pi] = [...world.pis][0]!;
 	let token: unknown;
 	await until(async () => Boolean(token = (await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })).token), "the run's claim");
-	world.herdr.onAgentStart = p => { p.tokens.sb_role = "main"; world.sessions.push({ id: "new-main", herdrLocation: { status: "current", paneId: p.pane_id } }); };
+	// A plain open posts a dispatched item (docs/specs/2026-12-11-tower-dispatch.md §4): its pi joins under the session id reserved for the item's claim.
+	world.herdr.onAgentStart = (p, args) => { const at = args.indexOf("--session-id"); joined.id = at >= 0 ? args[at + 1]! : "new-main"; p.tokens.sb_role = "main"; world.sessions.push({ id: joined.id, herdrLocation: { status: "current", paneId: p.pane_id } }); };
 	const poll = async () => (await ask(s, { cmd: "run-poll", token, idle: true })).event as { id: string; text: string };
 	const take = async (id: string) => assert.equal((await ask(s, { cmd: "run-taken", token, id })).ok, true);
 	const open = (sender: string, raw = false) => ask(s, raw ? { cmd: "open-main", token, workspace: "wA", request: body, sender } : { cmd: "run-tool", token, tool: "boss_open_main", args: { request: body, sender } });
 	return { client, poll, take, open, sender };
 }
+const joined = { id: "new-main" };
 
 test("the first idle delivery carries both the route guidance and the sender's whole request", async () => {
 	const { poll } = await routedRun();
@@ -57,5 +59,5 @@ test("a route opens no tab until this run takes the sender's pending events, inc
 	const opened = await open(sender.name);
 	assert.equal(opened.ok, true, JSON.stringify(opened));
 	assert.equal(created(), before + 1);
-	assert.ok(client.sent.some(s => s.to === "new-main" && s.text.includes(body)));
+	assert.ok(client.sent.some(s => s.to === joined.id && s.text.includes(body)));
 });

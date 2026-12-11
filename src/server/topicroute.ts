@@ -98,9 +98,10 @@ export function routeNotice(i: RouteInput, match: RouteMatch = routeMatch(i)): s
 	const head = `sb route: ${who} hands off work in ${route}${own ? `, outside its topic ${topicLine(own)}` : ""}.`;
 	if (match.ownCovers) return `${head} Its own topic already covers ${route}: answer it with tower_reply that it may do the work itself.`;
 	const parts = [head];
-	const asTower = towerSender(i.from.id), hand = asTower ? `Hand the work to one with tower_reply (to: its session id; the request verbatim, with the boss's words), and tell ${who} where it went.` : `Hand the work to one with tower_reply (to: its session id; forward: the [event id: <id>] value on this event's first line), which sends the request as it came, stamped with its sender, who gets the result; tell ${who} where it went.`;
+	// Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §4): the work is offered as a pool item to the one main whose scope fits, else a main is opened for it; the run never widens a topic to fit work.
+	const hand = `Offer it to the one whose scope fits: tower_reply {to: <session id>, forward: "<event id>"} (the [event id: …] on this event's first line). If no scope fits, open a main instead.`;
 	if (here.length) parts.push(`Mains of this workspace whose topic covers it: ${here.map(line).join("; ")}. ${hand}`);
-	if (elsewhere.length) parts.push(`${here.length ? "Also" : "Mains"} of other workspaces: ${elsewhere.map((m) => `${line(m)} in ${clean(m.workspace.label, 40)}`).join("; ")}${asTower ? "; reach one through its tower with tower_send." : here.length ? "; hand it to one of them the same way." : `. ${hand}`}`);
-	if (!covering.length) parts.push(`No live main's topic covers it: open one with boss_open_main (the request verbatim, sender ${i.from.id}, topic {name, scope, repos: [${JSON.stringify(match.path ?? clean(i.route, 200))}]}). Widen ${who}'s own topic with tower_topic instead only when it asks for that and the work belongs with it.`);
+	if (elsewhere.length) parts.push(`${here.length ? "Also" : "Mains"} of other workspaces: ${elsewhere.map((m) => `${line(m)} in ${clean(m.workspace.label, 40)}`).join("; ")}${here.length ? "." : `. ${hand}`}`);
+	if (!covering.length) parts.push(`No live main's topic covers it: open one with boss_open_main {forward: "<event id>", sender: "${i.from.id}", topic: {name, scope, repos: [${JSON.stringify(match.path ?? clean(i.route, 200))}]}}. Widen ${who}'s own topic with tower_topic instead only when it asks for that and the work belongs with it.`);
 	return parts.join(" ");
 }

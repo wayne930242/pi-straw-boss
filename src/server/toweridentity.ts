@@ -1,4 +1,4 @@
-import { hintOffers } from "./dispatch.ts";
+import { hintOffers, offerDispatch } from "./dispatch.ts";
 import { poolEnabled } from "../pool/store.ts";
 import type { Live } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
@@ -79,6 +79,9 @@ export function createTowerIdentity(core: TowersCore) {
 		handOff: (to, body, stamp) => l.reach!.post(to, body, "tower_reply", "session", true, undefined, undefined, stamp, true),
 		openedAnywhere: openedAnywhere(l),
 		book: (e) => void addEntry(slot.dir, { kind: "route", workspace: l.record.workspace, label: l.record.label, at: now(), ...e }, now()),
+		// Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md D5): the single narrow covering main is offered a pool item; with the pool off, the text hand-off as before (M10).
+		identity: l.record.id,
+		...(poolEnabled(slot.stateDir) ? { offer: (made, to, o) => offerDispatch({ stateDir: slot.stateDir, now, identity: l.record.id, post: (target, text, extra) => l.reach!.post(target, text, "dispatch", "session", false, undefined, undefined, extra, true), note: (_s, text) => o.note(text), log: (event, facts) => log.line(event, facts), book: (e) => void addEntry(slot.dir, { kind: e.kind, workspace: l.record.workspace, label: l.record.label, at: now(), from: e.from, to: e.to, route: e.route, text: e.text }, now()) }, made, to, { by: "sb", place: o.place, route: o.route, ...(o.topic ? { topic: o.topic } : {}) }) } satisfies Partial<RouteDeps> : {}),
 	});
 	/** What a train's direct path reads (towertrain.ts): the local opener, noted in the car book, and the close of a main this tower opened, which the run's `boss_close_main` does too. */
 	const trainDeps = (l: Live): TrainDeps => ({
