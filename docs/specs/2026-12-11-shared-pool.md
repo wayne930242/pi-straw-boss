@@ -12,6 +12,8 @@ Status: proposed 2026-12-11 on sb 0.158.4 (`origin/main` 530477b3). Nothing is b
 
 > 12/11: 「然後 todo claim 可以從 ttt 也可以從 board ，看優先性，如果 issue 比較優先就先取，然後 board 如果已經被 todo 認領就預設 filter 掉，ttt 也是，一但被 claim 就不要再被重複 claim」
 
+> 12/11: 「也要注意，todo 可以排「blocking time」，這個在 time 抵達以前都要當做 block」
+
 Standing rules this design keeps: allies see a main only as `<name> (done/total)` and never its items or tickets (boss 10/28, 12/06); the owner point query runs only between devices with `dispatch` trust (owner-lookup Q1=d, 12/09); no process is spawned and nothing blocks in a server hot path ([load gate](2026-12-05-load-gate.md)); pi-todo-ledger is the only writer of todos; sb does not call trackers itself (owner lookup §1).
 
 ## The case that started it (12/10)
@@ -59,6 +61,8 @@ A link names one thing on the board or beyond it. The form is one token, `kind:r
 | `item:<p_id>` | A pool item | It ends `done`, `dropped` or `promoted` (a promoted item continues as `ticket:<id>`) |
 
 A link has one of these states: `open`, `landed` (done, closed or reached), `dropped`, `returned`. `landed` satisfies it. `dropped` and `returned` do not: the waiter is told, and decides. A wait with several links is satisfied when all of them are.
+
+**Time blocks (boss 12/11).** A todo's `until` (the ledger's deadline field) and an item's `until` are a block until that time arrives, whether or not `waitsOn` is set: a todo with a future `until` counts as blocked in the `waits` index, the board, `ready` counts and the wrap report; an item with a future `until` is neither claimable, offered, ranked, nor pushed, and is shown blocked with its time. When the time arrives the block ends by itself: a todo whose only wait was the time, or an item, is told once (`time reached`), like a reached link; with links too, the wait ends when the time has arrived and every link is reached. `pool post` and `pool wait` take `until` (ISO 8601, or a duration such as `2h`); headlines to `dispatch` peers carry the kind `time`. A past `until` blocks nothing. Nudges never go out for a time block (no one owns the clock).
 
 ### What reminds whom
 
