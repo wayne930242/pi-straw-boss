@@ -1,3 +1,4 @@
+import { poolWait } from './waittool.ts';
 import { done } from './done.ts';
 import { resolve } from "node:path";
 import { Type } from "typebox";
@@ -21,10 +22,10 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 export const POOL_DESCRIPTION = "The project's work pool. post: hand off work, fresh (task) or todos you moved with todo {action:\"move\",ids,to:\"pool\"} (move: its movePath); every makes it standing (5m to 7d); for directs it to one main; device pushes it to a teammate's device by label (auto: here first, then a box with room after 5 min), worker opens a worker main there on that branch. claim: take an item (the oldest you may, or item), then import the file it names; decline (why) an offer not yours. return gives it back with your progress; drop ends it (poster or tower); unplaceable (a tower, why): no main here can take it. list shows the items.";
 export const poolParameters = () => Type.Object({
-	action: Type.Union([Type.Literal("post"), Type.Literal("claim"), Type.Literal("done"), Type.Literal("decline"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
+	action: Type.Union([Type.Literal("post"), Type.Literal("wait"), Type.Literal("claim"), Type.Literal("done"), Type.Literal("decline"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
 	task: Type.Optional(Type.Object({ subject: Type.String(), description: Type.Optional(Type.String()), activeForm: Type.Optional(Type.String()), anchor: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())) })),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
-	after: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
+	waitsOn: Type.Optional(Type.Array(Type.String())), after: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
 	device: Type.Optional(Type.String()), worker: Type.Optional(Type.Object({ branch: Type.String(), base: Type.Optional(Type.String()), model: Type.Optional(Type.String()) })),
 });
 
@@ -51,8 +52,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	/** A poster's refusal, or none (§3, "Who may post"). */
 	const refusePoster = () => {
 		if (d.remote()) return "a teammate's turn posts no pool work: its work arrives through its ally run";
-		if (s.isTrain || role() === "train") return "a train posts no pool work";
-		if (!who()) return "only a tab's main or a tower posts pool work (a chatter promotes first)";
+		if (!role()) return 'a local agent session is required';
 		return undefined;
 	};
 	const projectOf = (cwd: string, given?: string) => {
@@ -115,7 +115,9 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			return { text: items.length ? `Posted ${items.map((i) => `${i.id} «${i.task.subject}»`).join(", ")} to the pool of ${project}.${auto}${hint}${away.length ? ` ${away.join(" ")}` : ""}` : "That move was posted already.", details: { items: items.map((i) => i.id) } };
 		}
 		if (d.remote()) throw new Error("a teammate's turn takes no pool action here: this computer's pool is its own"); // review F017
+		if (!who() && p.action !== 'wait') throw new Error('this agent may only post or wait; only a tab main claims');
 		const { key, project } = projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined), items = readItems(guiDir, key);
+		if (p.action === 'wait') return poolWait(guiDir,key,me(),ledger(),p);
 		if (p.action === "list") return { text: items.length ? items.map((i) => `${i.id} ${i.state}${i.claim ? ` by ${i.claim.by.slice(0, 8)}` : ""}${i.away ? ` → ${i.away.label}${i.away.remote ? ` · ${i.away.remote.state}${i.away.remote.holder ? ` · ${i.away.remote.holder}` : ""}` : ""}` : ""}${i.from ? ` from ${i.from.label}` : ""}${i.kind === "standing" ? ` standing due ${new Date(i.due ?? 0).toISOString()}` : ""} «${i.task.subject}» (${i.task.points ?? 1} pt)`).join("\n") : `The pool of ${project} is empty.`, details: { items } };
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
 		if (p.action === "claim") {
@@ -166,7 +168,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	// Registered inactive with the net tools, and active only while the session is a tab's main or a tower (a chatter promotes first), as boss_topic is.
 	pi.on("before_agent_start", () => {
 		if (!registered) return;
-		const active = pi.getActiveTools(), want = who() && poolEnabled(guiDir) ? [...new Set([...active, "pool"])] : active.filter((n) => n !== "pool");
+		const active = pi.getActiveTools(), want = role() && poolEnabled(guiDir) ? [...new Set([...active, "pool"])] : active.filter((n) => n !== "pool");
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
 	// A move to `pool` this turn that no `pool post` took: posted with the defaults when the turn ends.

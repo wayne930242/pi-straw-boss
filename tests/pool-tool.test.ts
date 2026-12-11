@@ -28,7 +28,7 @@ async function mainAt(id: string, cwd: string, pane = `w${id}:p1`): Promise<{ m:
 	return { m, ledger, moves };
 }
 
-test("a main posts fresh work to its own project; a started binding, a member and a subagent are refused", async () => {
+test("a main posts fresh work to its own project; a started binding is refused; members and children can post", async () => {
 	const r = repos(), { m } = await mainAt("m1", r.wt);
 	const ok = await m.call("pool", { action: "post", task: { subject: "Port the parser", points: 2 } });
 	assert.equal(ok.isError, false, text(ok));
@@ -43,10 +43,10 @@ test("a main posts fresh work to its own project; a started binding, a member an
 	member.cwd = r.sb;
 	await member.start();
 	const refused = await member.call("pool", { action: "post", task: { subject: "x" } });
-	assert.equal(refused.isError, true);
+	assert.equal(refused.isError, false);
 	const child = world.agent({ id: "kid", pane: "wk:p1", tab: "wk:t1", env: { PI_SUBAGENT_ID: "kid" } });
 	await child.start();
-	assert.equal(child.tools.has("pool"), false, "a subagent has no pool tool");
+	assert.equal(child.tools.has("pool"), true, "a subagent gets the short pool tool");
 });
 
 test("fresh urgent pool posts require the poster's current proof; caller priorityProof never grants it", async () => {
@@ -174,7 +174,7 @@ test("a workspace tower posts only to the projects of its own workspace's panes"
 	void m;
 });
 
-test("F003: a member's move to pool is refused by the guard and tombstones nothing; nothing is posted at its turn's end", async () => {
+test("a member may hand off an unrelated todo without claiming pool work", async () => {
 	const r = repos(), moves = mkdtempSync(join(tmpdir(), "sb-pool-f3-")), member = world.agent({ id: "mem3", pane: "wf3:p2", tab: "wf3:t1" });
 	member.cwd = r.sb;
 	const ledger = attachLedger(member, moves), lead = world.agent({ id: "lead3", pane: "wf3:p1", tab: "wf3:t1" });
@@ -184,11 +184,10 @@ test("F003: a member's move to pool is refused by the guard and tombstones nothi
 	await member.call("todo", { action: "create", tasks: [{ subject: "teammate work" }] });
 	assert.equal(member.tokens.sb_role, "member");
 	const moved = await member.call("todo", { action: "move", ids: [1], to: "pool" });
-	assert.equal(moved.isError, true, text(moved));
-	assert.match(text(moved), /pool/);
-	assert.equal(ledger.state.tasks[0]!.status, "pending", "not tombstoned");
+	assert.equal(moved.isError, false, text(moved));
+	assert.equal(ledger.state.tasks[0]!.status, "deleted");
 	await member.fire("agent_end", {});
-	assert.equal(readItems(world.stateDir, poolKey(r.sb).key).length, 0);
+	assert.equal(readItems(world.stateDir, poolKey(r.sb).key).length, 1);
 });
 
 test("F009: a workspace tower drops only items of its own workspace's projects", async () => {
