@@ -2,7 +2,7 @@ import type { Kit } from "../state.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "../todoledger.ts";
 import { holdsFor } from "./lineage.ts";
 import { type Item, nextDue, staleText } from "./rule.ts";
-import { finishItem, readItem, returnItem, updateItem } from "./store.ts";
+import { finishItem, handItem, readItem, returnItem, updateItem } from "./store.ts";
 
 // The fence and done (docs/specs/2026-12-02-todo-pool.md §4): the change guard `sb-pool` judges each task of a call that carries `metadata.pool`. An import or an update counts only in the session that holds the
 // claim, or the head of its holder's lineage; a delete always passes and, when this session holds the claim, returns the item with this copy; a move (a fork) passes, and once committed hands the claim to the move's
@@ -61,7 +61,7 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 			try {
 				if (t.status === "deleted" && isObject(t.moved) && typeof t.moved.to === "string") {
 					const to = t.moved.to;
-					updateItem(guiDir, m.key, m.item, m.claim, (x) => ({ ...x, claim: { ...x.claim!, by: to }, history: [...x.history, { at: now, what: "moved", n: m.claim, by: to }].slice(-20) }));
+					handItem(guiDir, m.key, m.item, m.claim, to, now); // the record's holder moves with the claim (handOp, RV2-F001)
 				} else if (t.status === "deleted") returnItem(guiDir, m.key, m.item, { n: m.claim, now, why: "its holder deleted its copy", copy: t, ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
 				else if (t.status === "completed") finishItem(guiDir, m.key, m.item, { n: m.claim, now, ...((sha) => (sha ? { sha } : {}))(shaOf(t)), evidence: t.evidence });
 				else if (it.claim.imported === undefined) updateItem(guiDir, m.key, m.item, m.claim, (x) => ({ ...x, claim: { ...x.claim!, imported: now } }));

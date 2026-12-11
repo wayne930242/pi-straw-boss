@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { openStore, storeDirFor } from "@weihung1017/work-store";
 import { type Agent, World } from "./fakes.ts";
 import { attachLedger, type Ledger } from "./ledger-fake.ts";
 import { repos } from "./topic-fixture.ts";
@@ -109,6 +110,7 @@ test("a fork move of a claimed todo makes the fork's main the holder; completing
 	const moved = await m.call("todo", { action: "move", ids: [1], to: "fork-1" });
 	assert.equal(moved.isError, false, text(moved));
 	assert.equal(readItem(world.stateDir, key, it.id)!.claim!.by, "fork-1");
+	assert.deepEqual(openStore(storeDirFor(r.sb).dir).get(it.id)!.local.holder, { kind: "session", session: "fork-1", todo: true }, "RV2-F001: the record's holder moves with the claim (handOp)");
 	const { m: f } = await mainAt("fork-1", r.sb);
 	const imp = await f.call("todo", { action: "import", path: (moved.result.details as { movePath: string }).movePath, append: true });
 	assert.equal(imp.isError, false, text(imp));
