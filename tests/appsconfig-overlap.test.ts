@@ -29,15 +29,15 @@ test("recutIgnore needs overlap 1, and refuses absolute, parent and dotted-key e
 	assert.deepEqual(refusals({ apps: [app({ overlap: 1, recutIgnore: ["CHANGELOG.md", "package.json#version", "apps/v3/meta.json"] })] }), []);
 });
 
-test("appIntegrationOf returns overlap and recutIgnore, with defaults 0 and none", () => {
+test("appIntegrationOf returns overlap and recutIgnore, absent when not set (0 and none)", () => {
 	const on = appIntegrationOf("apps.json", undefined, app({ overlap: 1, recutIgnore: ["package.json#version"] }), "v3");
 	assert.ok(on.ok);
 	assert.equal(on.overlap, 1);
 	assert.deepEqual(on.recutIgnore, ["package.json#version"]);
 	const off = appIntegrationOf("apps.json", undefined, app({}), "v3");
 	assert.ok(off.ok);
-	assert.equal(off.overlap, 0);
-	assert.deepEqual(off.recutIgnore, []);
+	assert.equal(off.overlap, undefined, "absent is 0, and the result keeps its old shape");
+	assert.equal(off.recutIgnore, undefined);
 	assert.equal(appIntegrationOf("apps.json", undefined, app({ overlap: 2 }), "v3").ok, false);
 });
 

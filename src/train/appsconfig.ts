@@ -173,7 +173,7 @@ export function appIntegrationOf(file: string, defaults: Record<string, unknown>
 	const refusals = integrationRefusals(file, app, entry.integration), accept = parseAppAccept(entry.integration.accept);
 	const limits = sizing(defaults ?? {}, entry.integration);
 	if (typeof limits === 'string') return {ok:false,refusal:`sb: ${file}: app ${app}: ${limits}`};
-	return refusals.length || !accept.ok ? { ok: false, refusal: `sb: ${refusals.join("; ")}` } : { ok: true, accept: accept.accept, sizing: limits, overlap: entry.integration.overlap === 1 ? 1 : 0, recutIgnore: Array.isArray(entry.integration.recutIgnore) ? (entry.integration.recutIgnore as string[]) : [] };
+	return refusals.length || !accept.ok ? { ok: false, refusal: `sb: ${refusals.join("; ")}` } : { ok: true, accept: accept.accept, sizing: limits, ...(entry.integration.overlap === 1 ? { overlap: 1 as const } : {}), ...(Array.isArray(entry.integration.recutIgnore) && entry.integration.recutIgnore.length ? { recutIgnore: entry.integration.recutIgnore as string[] } : {}) };
 }
 
 /** The refusal of a car slip's apps for the merge train: an `apps.json` that is not there or cannot be read, an app it does not name, and an app with no `integration` (it keeps today's flow, and takes no integrator). Fails closed. */
