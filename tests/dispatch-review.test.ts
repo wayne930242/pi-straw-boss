@@ -89,3 +89,17 @@ test("TD-F004: the resident pi tower's queued offer goes as kind=dispatch with i
 	await dispatchLook(b.host(NOW + 17 * 60_000));
 	assert.ok(b.sent.some((s) => s.to === T && /^dispatch_returned: /.test(s.text)), JSON.stringify(b.sent));
 });
+
+import { lookupOwners } from "../src/ownersources.ts";
+import { pushItem } from "../src/pool/away.ts";
+test("TD-F008, TD-F009: the owner lookup leaves a dispatched item out, and no device push takes one", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-td-f008-")), r = repos(), key = poolKey(r.sb).key;
+	const it = postItemOnce(dir, newDispatch({ event: "e-mp9", requester: { id: "req" }, tower: T, body: "MP-9 fix the parser", cwd: r.sb, project: poolKey(r.sb).project, now: NOW, uid: "t_dddddddddd" })).item;
+	const got = await lookupOwners({ ticket: "MP-9", key: "MP-9" }, { stateDir: dir, now: NOW, sleep: () => new Promise(() => {}) });
+	assert.equal(JSON.stringify(got).includes(it.id), false, JSON.stringify(got));
+	updateItem(dir, key, it.id, undefined, (x) => ({ ...withOffer(x as Dispatched, { to: "m1", at: NOW, by: "run", dlv: "d1", tower: T }), for: { session: "m1", until: NOW + 15 * 60_000 } })); // its offer pending
+	const sent: unknown[] = [];
+	await pushItem({ stateDir: dir, key, id: it.id, target: { team: "t1", device: "d1", label: "box" }, now: NOW, send: async (...a) => void sent.push(a) }).catch(() => undefined);
+	assert.deepEqual(sent, [], "a dispatched item never goes to a device (work store §8)");
+	assert.equal(readItem(dir, key, it.id)?.state, "open");
+});

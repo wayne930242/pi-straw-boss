@@ -81,7 +81,7 @@ const POOL: Record<string, Relation> = { open: "open", claimed: "claimed", sendi
 async function pool(stateDir: string, key: string): Promise<Hit[]> {
 	return readPools(stateDir).flatMap((p) => readItems(stateDir, p.key)).flatMap((it): Hit[] => {
 		const relation = POOL[it.state], match = sameTicket(it.task.metadata?.ticket, key) ? "ticket" : tokenIn(it.task.subject, key) ? "subject" : undefined;
-		if (!relation || !match) return [];
+		if (!relation || !match || it.dispatch) return []; // a dispatched item is seen only by towers and its lineages (the boss, A1: 「維持現在的範圍」; TD-F008)
 		const { claim, away, from } = it;
 		const holder = relation === "claimed" && claim && !claim.by.startsWith("script:") ? claim.by : undefined, when = relation === "claimed" ? claim?.at : relation === "sent" ? away?.at : it.posted.at;
 		return [{ kind: "pool", relation, match, ...(holder ? { session: holder } : {}), ...(relation === "sent" && away ? { device: clean(away.label, 40) } : {}), item: it.id, ...(when !== undefined ? { at: when } : {}),

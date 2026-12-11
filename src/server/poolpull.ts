@@ -13,7 +13,7 @@ export async function pullOp(holder:Pick<LinkHolder,'resolveTeammate'|'capsFor'|
  if(!q.approve){await holder.sendPool(target.team,target.id,{op:'pull',item:q.item,pushId:randomBytes(16).toString('hex')});return {ok:true,text:`${q.item}: requested, not claimed. The home checks eligibility; directed work needs its poster’s approval.`};}
  const found=findItem(d.stateDir,q.item),peer=d.targets().find(t=>t.team===target.team&&t.device===target.id);
  if(!found||!peer)throw new Error('no such local item or teammate');
- const allow=(it:Item)=>holder.dispatchPeer(peer.device) && it.posted.by.startsWith('session:') && holdsFor(d.stateDir,it.posted.by.slice(8),q.from) && !it.device && !it.from && it.kind==='once' && claimable(it,readItems(d.stateDir,found.key),d.now(),it.for?.session,poolLinks(d.stateDir,found.key)) && it.history.some(h=>h.what==='pull'&&h.by===peer.device&&h.why===peer.team&&h.n===offerRound(it));
+ const allow=(it:Item)=>!it.dispatch && holder.dispatchPeer(peer.device) && it.posted.by.startsWith('session:') && holdsFor(d.stateDir,it.posted.by.slice(8),q.from) && !it.device && !it.from && it.kind==='once' && claimable(it,readItems(d.stateDir,found.key),d.now(),it.for?.session,poolLinks(d.stateDir,found.key)) && it.history.some(h=>h.what==='pull'&&h.by===peer.device&&h.why===peer.team&&h.n===offerRound(it));
  if(!allow(found.item))throw new Error('approval requires the home poster, its open claimable item and a current dispatch peer request');
  await placeItem(d,found.key,q.item,peer,undefined,allow);return {ok:true,text:`Approved ${q.item} for ${peer.label}; awaiting the push acknowledgement.`};
 }
