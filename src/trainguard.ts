@@ -21,7 +21,7 @@ import { type Effect, isObject, type Json, shortCode, STEP_REQUIRED, todoEffects
 import { heldInMove } from "./train/moves.ts";
 import { readStack, stackOf, stackPassRefusals, stackStartRefusals, writeStack } from "./train/stack.ts";
 import { baseBreak, isCurrent } from "./train/stackfile.ts";
-import { type OnBase, recutRefusals } from "./train/recut.ts";
+import { AFTER_GATES, type OnBase, phaseRefusals, recutRefusals } from "./train/recut.ts";
 import { type FactStep, stepWaits, type TrainFacts, type Wait, waitMessage } from "./train/waits.ts";
 import { type Acceptor, buildBoard, buildYard, freezeStep, type Row } from "./trainboard.ts";
 import type { MainDuty } from "./mainduty.ts";
@@ -456,6 +456,15 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		}
 		if (asked.kind === "assemble" && isObject(spec.recut) && ((effect.status === "in_progress" && before?.status !== "in_progress") || passing)) {
 			const refused = recutGate(effect.id, spec, passing ? (result as Json) : undefined, shadow, me, String(app), info, ctx, onBase);
+			if (refused.length) return refused;
+		}
+		// The phase after the gates of a stacked round (stacked trains §3, §5): nothing merges before the re-cut passed, and a merge starts on R with every gate standing.
+		const starting = effect.status === "in_progress" && before?.status !== "in_progress";
+		if (AFTER_GATES.includes(String(asked.kind)) && (starting || passing)) {
+			const rows = [...shadow.values()].filter((r) => r.id !== effect.id), part = rows.some((r) => isObject(sbOf(r)?.spec) && isObject((sbOf(r)!.spec as Json).stack)) ? readStack(env.stateDir, me.project, me.code)?.stack : undefined;
+			const read = part ? others(me.project) : undefined, base = read && !("error" in read) ? read.trains.find((t) => t.code === part!.on) : undefined;
+			const broken = part ? brokenWord(part, base, round) : undefined, on = isObject(spec.on) && typeof spec.on.head === "string" ? spec.on.head : undefined;
+			const refused = phaseRefusals(effect.id, String(asked.kind), rows, { starting, ...(on ? { on } : {}), ...(broken ? { broken } : {}) });
 			if (refused.length) return refused;
 		}
 		// A round opens with its assemble, and its other steps wait until that assemble has passed: an assemble that exists but cannot pass yet (a removed car's notice is still pending) holds the round (SB4-F003). A void completion is always allowed, and an assemble that is itself void (skipped) does not hold its round.

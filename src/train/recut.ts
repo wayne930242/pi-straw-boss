@@ -1,6 +1,7 @@
 import { devNull } from "node:os";
 import { isObject } from "./spec.ts";
 import type { StackFile } from "./stackfile.ts";
+import { gatesNotStanding, roundFacts, type StackRow, stepFacts } from "./stack.ts";
 
 // The re-cut of a stacked train (docs/specs/2026-12-11-stacked-trains.md §3, slice S4): once the base train N merged its head B, the train merges the base tip D into its stacked head S, giving R, and the guard checks, in the re-cut's
 // folder, with the train's git and no fetch, that D is on the base (the server's word), that R holds D and every kept car, which paths S and R differ by (the tree verdict), and that no kept car carries a car N removed. Every
@@ -84,3 +85,23 @@ export function recutRefusals(c: RecutCheck): string[] {
 	return out;
 }
 
+// ---- the phase after the gates (§3, §5; slice S5)
+
+/** The kinds that come after the gates: in a round that began stacked none starts, nor passes, before the re-cut passed. */
+export const AFTER_GATES = ["merge", "ci", "deploy", "deploy-verify", "land"];
+
+/**
+ * Why step `id` of kind `kind` may not start or pass now in a round that began stacked (§3, §5); empty when it may, and for a round that did not begin stacked (sb checks no gate heads of unstacked trains). `broken` is the
+ * round's broken word (§4), `on` the step's `on.head`. At a merge's start every `full-check` and `review` name must stand (on R, or on S with a `same` tree) and its `on.head` must be R.
+ */
+export function phaseRefusals(id: number, kind: string, rows: readonly StackRow[], o: { starting: boolean; on?: string; broken?: string }): string[] {
+	if (!AFTER_GATES.includes(kind)) return [];
+	const r = roundFacts(stepFacts(rows));
+	if (!r.stack) return [];
+	if (o.broken) return [o.broken];
+	if (!r.recutPassed) return [`sb: step #${id} (${kind}) waits for this stacked round's re-cut${r.recut ? ` #${r.recut.id}` : ""} to pass: a stacked train merges nothing before the base train's merge is on the base (create the re-cut, an assemble with spec.recut, and pass it first)`];
+	if (kind !== "merge" || !o.starting) return [];
+	const out = gatesNotStanding(r).map((g) => `sb: step #${id} (merge): ${g.kind} ${g.name} does not stand (${g.why}): ${g.kind === "review" ? "run a delta review on" : "run it again on"} the re-cut head ${r.head!.slice(0, 12)}`);
+	if (o.on !== r.head) out.push(`sb: step #${id} (merge): its on.head must be the re-cut head ${r.head!.slice(0, 12)}, not ${o.on?.slice(0, 12) ?? "none"}`);
+	return out;
+}
