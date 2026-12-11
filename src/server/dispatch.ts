@@ -7,7 +7,7 @@ import { netMembers } from "../reach.ts";
 import type { WorkEvent } from "./runevents.ts";
 import { routeMatch, towerSender } from "./topicroute.ts";
 import { lineageHead, lineageOf } from "../pool/lineage.ts";
-import { clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, returnedNotice, takenLine, handedNotice, textReplyLine, withOffer, withOutcome } from "../pool/dispatch.ts";
+import { clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, returnedNotice, takenLine, handedNotice, textReplyLine, voidLine, withOffer, withOutcome } from "../pool/dispatch.ts";
 import { type Item, WAITS_EVERY_MS, withHistory } from "../pool/rule.ts";
 import { findItem, newUid, poolKey, postItemOnce, readItem, readItems, readPools, updateItem } from "../pool/store.ts";
 import { readRecords } from "../roles.ts";
@@ -104,7 +104,13 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 	}
 	async function lookOne(it: Dispatched, key: string): Promise<void> {
 		const d = it.dispatch, p = pendingOffer(d);
-		if (d.withdrawn) return;
+		if (d.withdrawn) { // withdrawn by its requester (the boss, A2: 「允許撤回」): a pending offer's main hears one void line, and the logbook records it once
+			if (d.withdrawn.told !== undefined) return;
+			if (p && !(await h.note(p.to, voidLine(it)).catch(() => false))) return;
+			updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.withdrawn ? { ...x, dispatch: { ...x.dispatch, withdrawn: { ...x.dispatch.withdrawn, told: now } } } : undefined));
+			h.log("dispatch", { item: it.id, outcome: "withdrawn", ...(p ? { to: p.to } : {}) });
+			return void book(it, "withdrawn", p?.to ?? d.withdrawn.by);
+		}
 		// An offer's outcome: accepted by its lineage's claim, declined (pool return on the open item), closed by the holder facts, or 15 minutes with no answer.
 		if (p?.queued) { // a pi tower's directed post (§4, the resident tower): the offer goes now, under the server's own name, and its 15 minutes start
 			const sent = await (h.tell ?? h.note)(p.to, offerNotice(it, readTopic(topicsDir(h.stateDir), p.to), now + OFFER_MS, typeof it.task.metadata?.cwd === "string" ? targetName(it.task.metadata.cwd) : it.project)).catch(() => false);

@@ -34,7 +34,7 @@ export interface Dispatch {
 	opened?: { main: string; at: number; round: number; failed?: number };
 	returned?: { at: number; round: number; why: string; told?: number };
 	handed?: { to: string; from: string; at: number; round: number; told?: number };
-	withdrawn?: { by: string; at: number };
+	/** `told`: when the pending offer's main heard the void line and the logbook got it (D7). */ withdrawn?: { by: string; at: number; told?: number };
 	noted?: { offered?: number; outcome?: number };
 }
 export type Dispatched = Item & { dispatch: Dispatch };
@@ -185,12 +185,12 @@ export function mayRead(it: Item, reader: { id?: string; tower?: boolean }, line
 	return [...touched(it), d.requester.id].some((s) => s === reader.id || lineage(s).includes(reader.id!));
 }
 /** The requester's lineage may withdraw (A2) while no main holds the item: offered, returned, fresh after a failed delivery, or handed. */
-export function mayWithdraw(it: Item, by: string, lineage: LineageOf): string | undefined {
+export function mayWithdraw(it: Item, by: string, lineage: LineageOf, name: (session: string) => string = (s) => s.slice(0, 8)): string | undefined {
 	const d = it.dispatch;
 	if (!d) return "not a dispatched item";
 	if (!(by === d.requester.id || lineage(d.requester.id).includes(by))) return `pool item ${it.id} is withdrawn only by its requester's lineage`;
 	const st = stateOf(it)!;
-	if (st === "claimed" || st === "opening") return `held by ${it.claim?.by ?? "a main"}: ask it to return or finish it (call_peer)`;
+	if (st === "claimed" || st === "opening") return `held by ${it.claim ? `${name(it.claim.by)} (session ${it.claim.by.slice(0, 8)})` : "a main"}: ask it to return or finish it (call_peer)`;
 	if (st === "withdrawn" || st === "done" || st === "dropped") return `pool item ${it.id} is ${st}`;
 	return undefined;
 }

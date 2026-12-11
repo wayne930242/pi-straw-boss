@@ -14,7 +14,7 @@ import { type Topic, taskTargets, topicCovers } from "../topic.ts";
 import { claimReservation, deviceRoom } from "../workercap.ts";
 import { holdsFor, lineageHead, lineageOf } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
-import { declinedAnswer, newDispatch, withOffer } from "./dispatch.ts";
+import { declinedAnswer, isDispatched, mayWithdraw, newDispatch, pendingOffer, withOffer, withWithdrawn } from "./dispatch.ts";
 import { claimable, claimedText, HISTORY, type Item, mayClaim, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
 import { claimItem, findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
 import {untilInput,timeBlocked} from './timeblock.ts';
@@ -197,6 +197,15 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			const copy = (ledgerList(s.branch())?.tasks ?? []).filter((t) => isObject(t.metadata) && isObject(t.metadata.pool) && t.metadata.pool.item === id && t.metadata.pool.claim === it.claim!.n).at(-1);
 			returnItem(guiDir, key, id, { n: it.claim.n, now, why: why ?? "given back", ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
 			return { text: `Returned ${id} to the pool with your latest copy. Delete your own copy of it (todo update status deleted).`, details: { item: id } };
+		}
+		if (p.action === "drop" && isDispatched(it) && (it.dispatch.requester.id === me() || lineage(it.dispatch.requester.id).includes(me())) && !(it.state === "claimed" && it.posted.by === `session:${me()}`)) {
+			// The requester's lineage withdraws its own request while no main holds it (the boss, A2: 「允許撤回」); a converted pool_waits item's poster keeps today's drop of a held item (RV-F025).
+			const refusal = mayWithdraw(it, me(), lineage);
+			if (refusal) throw new Error(`Not dropped: ${refusal}`);
+			const next = updateItem(guiDir, key, id, undefined, (x) => (isDispatched(x) && !mayWithdraw(x, me(), lineage) ? withWithdrawn(x, me(), now) : undefined));
+			if (!next) throw new Error(`Not dropped: pool item ${id} changed meanwhile; read it again`);
+			const offer = pendingOffer(it.dispatch);
+			return { text: `Withdrew ${id}${offer ? `; its offered main ${offer.to.slice(0, 8)} is told the offer is void at the server's next look` : ""}.`, details: { item: id } };
 		}
 		if (p.action === "drop") {
 			if (!(it.posted.by === `session:${me()}` || who() === "tower")) throw new Error(`Pool item ${id} is dropped by its poster, a tower of the project, or the boss`);
