@@ -11,6 +11,15 @@ type Json = Record<string, unknown>;
 export const record = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const string = (v: unknown) => typeof v === "string" && v ? v : undefined;
 
+export function needsInteractiveResume(pi: ExtensionAPI, path: unknown): boolean {
+	if (typeof path !== 'string') return false;
+	let policy;
+	try { policy = readSubagentSessionPolicy(path); } catch { return false; } // Maestro owns validation, including non-Pi resumes.
+	if (policy.version !== 2 || !policy.agent || policy.owner !== 'public' || policy.persistent) return false;
+	const role = loadAgentDefaults(policy.agent, pi);
+	return !!role && role.autoExit !== true;
+}
+
 /** pi-todo-ledger binds a resume by its session file (including earlier attempts), not by name or the `item` which only supplies the resume brief's checks. */
 function boundItem(branch: ReturnType<ExtensionContext['sessionManager']['getBranch']>, file: string, session: string, launchItem?: string): string | undefined {
 	const list = snapshotOfBranch(branch);

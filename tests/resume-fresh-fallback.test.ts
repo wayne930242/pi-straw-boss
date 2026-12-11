@@ -66,6 +66,15 @@ async function world(t: TestContext, options: {item?:string; refusal?:string; au
 	return {...c,f,end,failure,launches,ends,sent,delivered:deliver.promise};
 }
 
+test('resume forwards the saved non-auto-exit role default', async t => {
+	const c = child(t, false), f = fakePi('test');
+	const api = simpleApi(f.pi, {persistentRole:()=>false,delivery:resultDelivery(f.pi)});
+	let launched: Args | undefined;
+	api.registerTool({name:'subagent_resume',parameters:{},execute:async (_id:string, args:Args) => { launched = args; return {content:text('started')}; }} as never);
+	await f.tools[0]!.tool!.execute('resume', {sessionPath:c.file,name,message}, undefined, undefined, f.ctx);
+	assert.equal(launched?.autoExit, false);
+});
+
 for (const err of [boundary, missing, 'Cannot load the session transcript: invalid JSON']) test(`resume before any work: ${err}`, async t => {
 	const w = await world(t); w.add(msg('user',text(message))); w.failure(err); w.end(err);
 	const first = await w.delivered;

@@ -9,6 +9,7 @@ import { createBriefChecks } from "./brief-checks.ts";
 import { noteParent, parentHeader, parentLink, type ParentLink } from "./parentlink.ts";
 import { noteRun } from "./rollup.ts";
 import { askCheck } from "../todocontract.ts";
+import { needsInteractiveResume } from "./resume-launch.ts";
 import { resumeFallback } from "./resume-fallback.ts";
 import { RUN_END_EVENT, runEndOf } from "./run-end.ts";
 import { parkedEnded, parkedResult, setHostCancel, unmarkParked } from "./park.ts";
@@ -173,7 +174,8 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 			// The parent item's header before the task and its link in the child's environment (parentlink.ts), and the checks the parent runs after it (brief-checks.ts).
 			const brief = launch || resume ? briefOf(input.item, cwd, resume, ctx) : undefined, block = [brief?.header, input[key], brief?.block].filter((x) => typeof x === "string" && x).join("\n\n");
 			if (launch || resume) noteParent(typeof input.name === "string" && input.name ? input.name : "Resume", brief?.link);
-			const finish = (launch || resume) ? fallback.watch(resume, id, params as Record<string, unknown>, ctx) : undefined;
+			if (resume && input.autoExit === undefined && needsInteractiveResume(pi, input.sessionPath)) input.autoExit = false;
+			const finish = (launch || resume) ? fallback.watch(resume, id, { ...input, topicOverride }, ctx) : undefined;
 			let ack: unknown;
 			try {
 				const result = await tool.execute(id, block && block !== input[key] ? { ...input, [key]: block } : input, signal, onUpdate, ctx);
