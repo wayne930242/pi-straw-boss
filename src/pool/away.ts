@@ -6,7 +6,7 @@ import { inside } from "../link/routing.ts";
 import { doneText, homeTake, pushBody, pushed, type PoolWire, receivedItem, reverted, targetTake } from "../link/pool.ts";
 import { physical } from "../procs/worktree.ts";
 import type { Item } from "./rule.ts";
-import { findItem, poolEnabled, poolKey, putItem, readItems, readPools, updateItem } from "./store.ts";
+import { archivedHere, findItem, poolEnabled, poolKey, putItem, readItems, readPools, updateItem } from "./store.ts";
 
 const BOARD_POOL = 24;
 
@@ -48,6 +48,7 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 		if ("refusal" in mapped) return reply(msg, "refuse", mapped.refusal);
 		// An id is one item on this computer (review RV-F005): one in another pool here is refused, unless it is this same push again.
 		const elsewhere = findItem(d.stateDir, msg.item);
+		if (!elsewhere && archivedHere(mapped.project, msg.item)) return reply(msg, "refuse", `pool item ${msg.item} ended here before and its record is archived; this computer takes it no more`);
 		if (elsewhere && elsewhere.key !== poolKey(mapped.project).key) return elsewhere.item.from?.device === m.from && elsewhere.item.from.pushId === msg.pushId ? reply(msg, "ack") : reply(msg, "refuse", `this computer holds a pool item ${msg.item} already`);
 		let out = reply(msg, "ack");
 		const fresh = () => receivedItem(msg.push, { item: msg.item, pushId: msg.pushId, team: m.team, device: m.from, label: m.fromLabel, project: mapped.project, now });
@@ -95,10 +96,11 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 			if (msg.op === "confirm" || msg.op === "cancel") {
 				if (!found) return [];
 				let confirmed = false;
-				const next = updateItem(d.stateDir, found.key, msg.item, undefined, (it) => { const r = targetTake(it, msg, m.from, now); confirmed = r.confirmed === true; return r.item; });
+				// A copy dropped while a main here held it is marked told in the same write, so the server's look never tells it twice (RV-F011).
+				const next = updateItem(d.stateDir, found.key, msg.item, undefined, (it) => { const r = targetTake(it, msg, m.from, now); confirmed = r.confirmed === true; return r.item?.state === "dropped" && r.item.claim && d.tell ? { ...r.item, dropTold: now } : r.item; });
 				if (next && confirmed) d.confirmed?.(next);
 				// Taken back while a main here held it: that main is told now, then the claim goes (the server's look tells it when this computer has no session line).
-				if (next?.state === "dropped" && next.claim && d.tell) { d.tell(lineageHead(d.stateDir, next.claim.by), droppedText(next, next.project)); updateItem(d.stateDir, found.key, msg.item, undefined, (it) => (it.state === "dropped" ? (({ claim: _c, ...rest }) => rest)(it) : undefined)); }
+				if (next?.state === "dropped" && next.claim && d.tell) { d.tell(lineageHead(d.stateDir, next.claim.by), droppedText(next, next.project)); updateItem(d.stateDir, found.key, msg.item, undefined, (it) => (it.state === "dropped" ? (({ claim: _c, dropTold: _t, ...rest }) => rest)(it) : undefined)); }
 				return [];
 			}
 			return [];

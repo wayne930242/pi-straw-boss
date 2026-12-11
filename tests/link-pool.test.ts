@@ -214,3 +214,38 @@ test("a cancel of a confirmed item drops it on the target and tells its holder t
 	assert.match(told[0]!.text, /^pool_dropped: pool item p_cccccccccc/);
 	rmSync(dir, { recursive: true, force: true });
 });
+
+test("RV-F009: a push of an item whose copy ended here and was archived is refused with the reason, not thrown", async () => {
+	const { claimItem, finishItem, purgeItems } = await import("../src/pool/store.ts");
+	const dir = mkdtempSync(join(tmpdir(), "psb-linkpool-ended-")), state = join(dir, "state"), bound = join(dir, "projects");
+	mkdirSync(join(bound, "app"), { recursive: true });
+	const sink = createPoolLink({ stateDir: state, now: () => NOW, log: () => {}, project: () => bound });
+	const from = { team: TEAM_HEX, from: alice.id, fromLabel: "alice-mac", fromAttended: true, level: "dispatch" };
+	const push = (pushId: string) => sink.take({ ...from, message: { op: "push", pushId, item: "p_dddddddddd", push: { repo: "app", task: { subject: "Port the parser" }, posted: { at: NOW } } } });
+	assert.equal(push(PUSH)[0]?.op, "ack");
+	sink.take({ ...from, message: { op: "confirm", pushId: PUSH, item: "p_dddddddddd" } });
+	const key = poolKey(join(bound, "app")).key, got = claimItem(state, key, "p_dddddddddd", { by: "main-there", now: NOW, checkReceived: () => undefined });
+	assert.ok(!("refusal" in got));
+	finishItem(state, key, "p_dddddddddd", { n: got.n, now: NOW });
+	purgeItems(state, NOW + 8 * 86_400_000);
+	const again = push(OTHER)[0];
+	assert.equal(again?.op, "refuse");
+	assert.match(again?.op === "refuse" ? again.why : "", /ended here/);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("RV-F011: the holder of a copy a cancel dropped is marked told in the write that drops it", async () => {
+	const { claimItem } = await import("../src/pool/store.ts");
+	const dir = mkdtempSync(join(tmpdir(), "psb-linkpool-told-")), state = join(dir, "state"), bound = join(dir, "projects");
+	mkdirSync(join(bound, "app"), { recursive: true });
+	const sink = createPoolLink({ stateDir: state, now: () => NOW, log: () => {}, project: () => bound, tell: () => { throw new Error("the broker is down"); } });
+	const from = { team: TEAM_HEX, from: alice.id, fromLabel: "alice-mac", fromAttended: true, level: "dispatch" };
+	sink.take({ ...from, message: { op: "push", pushId: PUSH, item: "p_eeeeeeeeee", push: { repo: "app", task: { subject: "Port the parser" }, posted: { at: NOW } } } });
+	sink.take({ ...from, message: { op: "confirm", pushId: PUSH, item: "p_eeeeeeeeee" } });
+	const key = poolKey(join(bound, "app")).key;
+	assert.ok(!("refusal" in claimItem(state, key, "p_eeeeeeeeee", { by: "main-there", now: NOW, checkReceived: () => undefined })));
+	assert.throws(() => sink.take({ ...from, message: { op: "cancel", pushId: PUSH, item: "p_eeeeeeeeee" } }), /broker is down/);
+	const it = readItem(state, key, "p_eeeeeeeeee")!;
+	assert.deepEqual([it.state, it.claim?.by, it.dropTold], ["dropped", "main-there", NOW], "the look will not tell it again");
+	rmSync(dir, { recursive: true, force: true });
+});
