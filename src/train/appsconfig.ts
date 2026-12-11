@@ -132,10 +132,34 @@ function integrationRefusals(file: string, name: string, integration: Record<str
 	const out = checkStages(integration.stages).map((r) => `${file}: app ${name}: ${r.replace(/^sb: /, "")} (${MIGRATION}, step 2)`);
 	const accept = parseAppAccept(integration.accept);
 	if (!accept.ok) out.push(`${file}: app ${name}: ${accept.refusal.replace(/^sb: /, "")}`);
+	out.push(...stackRefusals(integration).map((r) => `${file}: app ${name}: ${r}`));
 	return out;
 }
 
-export type AppIntegration = { ok: true; accept: string[]; sizing?: Sizing } | { ok: false; refusal: string };
+/** Most entries `integration.recutIgnore` may list (docs/specs/2026-12-11-stacked-trains.md §6). */
+const MAX_RECUT_IGNORE = 16;
+const RECUT_KEY = /^[A-Za-z0-9_$@-]{1,64}$/;
+/** Why one `recutIgnore` entry is wrong, or undefined: a relative path with no `..`, `\` or empty part, optionally `#` and a top-level JSON key. */
+function recutEntryRefusal(entry: unknown): string | undefined {
+	const shown = String(JSON.stringify(entry)).slice(0, 80);
+	if (typeof entry !== "string" || !entry || entry.length > 512) return `integration.recutIgnore entries must be paths, not ${shown}`;
+	const [path, key, ...rest] = entry.split("#");
+	if (rest.length || (key !== undefined && !RECUT_KEY.test(key))) return `integration.recutIgnore entry ${shown} must be relative/path or relative/path#<top-level key>`;
+	if (path!.startsWith("/") || path!.includes("\\") || path!.split("/").some((part) => part === "" || part === "." || part === "..")) return `integration.recutIgnore entry ${shown} must be a relative path with no leading /, no .., no \\`;
+	return undefined;
+}
+/** The refusals of an app's stacking fields (§6): `overlap` 0 or 1, `recutIgnore` up to 16 path entries and only with `overlap: 1`. */
+function stackRefusals(integration: Record<string, unknown>): string[] {
+	const out: string[] = [], { overlap, recutIgnore } = integration;
+	if (overlap !== undefined && overlap !== 0 && overlap !== 1) out.push(`integration.overlap must be 0 or 1, not ${String(JSON.stringify(overlap)).slice(0, 40)}`);
+	if (recutIgnore === undefined) return out;
+	if (!Array.isArray(recutIgnore) || recutIgnore.length > MAX_RECUT_IGNORE) return [...out, `integration.recutIgnore must be a list of at most ${MAX_RECUT_IGNORE} paths`];
+	if (recutIgnore.length && overlap !== 1) out.push("integration.recutIgnore needs integration.overlap 1");
+	for (const entry of recutIgnore) { const why = recutEntryRefusal(entry); if (why) out.push(why); }
+	return out;
+}
+
+export type AppIntegration = { ok: true; accept: string[]; sizing?: Sizing; /** Stacked trains (§6): 1 lets the next train gate on this one's head; absent is 0. */ overlap?: 0 | 1; /** Paths, or `path#key`, a re-cut's tree verdict looks past; absent is none. */ recutIgnore?: string[] } | { ok: false; refusal: string };
 
 /** `integration.accept` of the app `app` in `<dir>/.straw-boss/apps.json`, after its `stages` and `accept` passed. Fails closed: a file, an app, or an `integration` that is not there is a refusal. */
 export function readAppIntegration(dir: string, app: string): AppIntegration {
@@ -149,7 +173,7 @@ export function appIntegrationOf(file: string, defaults: Record<string, unknown>
 	const refusals = integrationRefusals(file, app, entry.integration), accept = parseAppAccept(entry.integration.accept);
 	const limits = sizing(defaults ?? {}, entry.integration);
 	if (typeof limits === 'string') return {ok:false,refusal:`sb: ${file}: app ${app}: ${limits}`};
-	return refusals.length || !accept.ok ? { ok: false, refusal: `sb: ${refusals.join("; ")}` } : { ok: true, accept: accept.accept, sizing: limits };
+	return refusals.length || !accept.ok ? { ok: false, refusal: `sb: ${refusals.join("; ")}` } : { ok: true, accept: accept.accept, sizing: limits, overlap: entry.integration.overlap === 1 ? 1 : 0, recutIgnore: Array.isArray(entry.integration.recutIgnore) ? (entry.integration.recutIgnore as string[]) : [] };
 }
 
 /** The refusal of a car slip's apps for the merge train: an `apps.json` that is not there or cannot be read, an app it does not name, and an app with no `integration` (it keeps today's flow, and takes no integrator). Fails closed. */
@@ -181,6 +205,7 @@ export function validateApps(config: unknown, file: string, app?: string): strin
 		if (typeof max !== "number") out.push(`${file}: ${max.refusal.replace(/^apps\.json: /, "")}`);
 		if (top.project !== undefined && !isName(top.project)) out.push(`${file}: integration.project must be a path-safe name, not ${String(JSON.stringify(top.project)).slice(0, 80)}`);
 		out.push(...skillRefusal(`${file}: `, top.skill));
+		for (const key of ["overlap", "recutIgnore"]) if (top[key] !== undefined) out.push(`${file}: integration.${key} is set per app`);
 	}
 	if (config.apps !== undefined && !Array.isArray(config.apps)) return [...out, `${file}: apps must be a list`];
 	for (const entry of (config.apps ?? []) as unknown[]) {
