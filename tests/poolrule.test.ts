@@ -151,3 +151,10 @@ test("the texts hold the item id and the exact call as valid JSON", () => {
 	const marked = unplaceableText({ ...it, unplaceable: { at: NOW, by: "tower-w1", why: "no main covers billing", round: 0 } }, "app");
 	assert.ok(marked.startsWith("pool_unplaceable: p_aaaaaaaaaa") && marked.includes("no main covers billing"));
 });
+
+test("a dispatched item is never in pickOffer or waitsWhy (tower dispatch M9)", () => {
+	const d = item({ dispatch: { v: 1, requester: { id: "r" }, event: "e", tower: "sb-tower-wa", body: "x", round: 1, offers: [] } });
+	assert.equal(pickOffer([d], [main()], NOW, {}, none).length, 0);
+	assert.equal(waitsWhy(d, NOW + 3 * 3600_000, {}, { offered: false, targeted: true }), undefined);
+	assert.equal(pickOffer([item()], [main()], NOW, {}, none).length, 1);
+});

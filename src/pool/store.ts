@@ -5,6 +5,7 @@ import { openStore, OwnershipError, projectRoot, StepRefused, StoreBusy, storeDi
 import { allowed, changedFields, handOp, isRefusal, type LinkState, phase, step, type TimeEvent } from "@weihung1017/work-store/rules";
 import { receivedRefusal, type ReceivedCheck, refuseClaim } from "./target.ts";
 import { itemOf, keepSide, readSide, type Side, sideLock, splitItem, writeSide } from "./side.ts";
+import { type Dispatched, withGiveBack } from "./dispatch.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
 import { timeBlocked } from "./timeblock.ts";
 
@@ -174,6 +175,12 @@ export function postItem(stateDir: string, o: PostInput): Item {
 	mutate(stateDir, key, id, () => it);
 	return it;
 }
+/** A dispatched item (docs/specs/2026-12-11-tower-dispatch.md §3) written under its own id only where none is (D2): the item that stands, and whether this call made it. A direct try, a run's forward and a retry name one item. */
+export function postItemOnce(stateDir: string, it: Item): { item: Item; created: boolean } {
+	let was: Item | undefined;
+	const made = putItem(stateDir, it.project, it.id, (x) => ((was = x), x ? undefined : it));
+	return made ? { item: made, created: true } : { item: was!, created: false };
+}
 /** An item written as it is into its project's pool (one a teammate pushed here, Phase C); `fn` sees what the pool holds under that id first and returns the item to write, or none. */
 export function putItem(stateDir: string, project: string, id: string, fn: (was: Item | undefined) => Item | undefined): Item | undefined {
 	return mutate(stateDir, openPool(stateDir, project), id, fn);
@@ -196,7 +203,7 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 	const next = mutate(stateDir, key, id, (it) => {
 		if (!it) return undefined;
 		if (it.state === "claimed") return void (refusal = `pool item ${id} is claimed by ${holderName(it)} (claim ${it.claim?.n ?? "?"})`);
-		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by, poolLinks(stateDir, key))) return void (refusal = `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : timeBlocked(it.until,o.now) ? `blocked until ${new Date(it.until!).toISOString()}` : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.forUser !== undefined ? `assigned to ${it.forUser}` : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its waits are not done"})`);
+		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by, poolLinks(stateDir, key), o.opening !== undefined)) return void (refusal = `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : it.dispatch ? (it.dispatch.withdrawn ? "withdrawn by its requester" : it.dispatch.held ? "held for the boss" : "a tower's dispatched item: only the main it was offered to, or a main the tower opens, claims it") : timeBlocked(it.until,o.now) ? `blocked until ${new Date(it.until!).toISOString()}` : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.forUser !== undefined ? `assigned to ${it.forUser}` : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its waits are not done"})`);
 		let rejected: Item | undefined;
 		const why = refuseClaim(stateDir, it, o.now, o.checkReceived ?? receivedRefusal, (x) => (rejected = x));
 		if (why) return ((refusal = why), rejected);
@@ -244,6 +251,10 @@ export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
 export function returnItem(stateDir: string, key: string, id: string, o: { n: number; now: number; why: string; copy?: Record<string, unknown>; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (it) => {
 		if (o.unlessImported && it.claim?.imported !== undefined) return undefined;
+		if (it.dispatch && !o.drop) { // a give-back of a dispatched item (M8): round + 1, or held for the boss after round 3; the holder's copy kept apart (RV-F004)
+			const { claim: _c, priorityProof: _p, ...r } = withGiveBack(it as Dispatched, o.now, o.why.slice(0, 200), typeof o.copy?.description === "string" ? o.copy.description : undefined);
+			return { ...r, state: "open", last: { at: o.now, outcome: "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
+		}
 		const { claim: _c, priorityProof, ...rest } = it, task = backTask(it, o.copy), due = o.due ?? (it.kind === "standing" && !o.drop && !o.uncounted ? nextDue(it, o.now, "returned") : undefined); // every return path counts a standing item's returns (review F014)
 		return { ...rest, ...(priorityProof && task.metadata?.priority === "urgent" && task.metadata.ticket === it.task.metadata?.ticket ? { priorityProof } : {}), task, state: o.drop ? "dropped" : "open", ...(due ? { due: due.due, returns: due.returns, ...(due.held ? { held: { at: o.now } } : {}) } : {}), last: { at: o.now, outcome: o.drop ? "dropped" : "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: o.drop ? "dropped" : "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
 	});

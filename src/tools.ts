@@ -124,7 +124,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					// In a remote turn the towers section is for the senders, so its labels and names are scrubbed.
 					const remote = link.remoteScope(), towers = () => status(remote ? { project: remote.project } : undefined);
 					if (role() === "member") { const result = device === undefined ? { towers: await towers() } : {}; return { text: JSON.stringify(result, null, 2), details: result }; }
-					return boardResult({ dir: join(guiDir, "board"), now: cfg.now(), net: await read(), link, scope: scope ?? "all", reader:me(), towerLog:role()==='tower' && params.only==='logbook', workspace: s.at.workspaceId, slotDir: slotOf(cfg.stateDir ?? guiDir, cfg.env).dir, ...(device !== undefined ? { device } : {}), waits: boardWaits(op => link.waitOp(op), remote?.teams) }, params, { towers, ...(pair && { threads: () => pair.list() }) });
+					return boardResult({ dir: join(guiDir, "board"), now: cfg.now(), net: await read(), link, scope: scope ?? "all", reader:me(), readerTower:role()==='tower', towerLog:role()==='tower' && params.only==='logbook', workspace: s.at.workspaceId, slotDir: slotOf(cfg.stateDir ?? guiDir, cfg.env).dir, ...(device !== undefined ? { device } : {}), waits: boardWaits(op => link.waitOp(op), remote?.teams) }, params, { towers, ...(pair && { threads: () => pair.list() }) });
 				});
 			tool("boss_broadcast", "Send one message to other sessions in scope. all: every Pi on this machine (e.g. a sleep notice). Header is automatic.",
 				Type.Object({

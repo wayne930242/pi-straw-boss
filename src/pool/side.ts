@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { StoreBusy } from "@weihung1017/work-store";
 import type { Holder, Local, NewRecord, WorkRecord } from "@weihung1017/work-store/rules";
 import type { Claim, Item, ItemState, PoolTask } from "./rule.ts";
+import { type Dispatch, describe } from "./dispatch.ts";
 
 // The pool item as sb reads it: a record of the work store (docs/specs/2026-12-11-work-store.md §4) and this computer's sidecar (§6, "What stays in sb's sidecar"), `<pool>/side/<uid>.json`. `itemOf` builds the
 // `Item` view the pool's modules read, and `splitItem` takes an `Item` they wrote apart again: what the record holds goes to the record, the rest of sb's process facts to the sidecar. The same fact is never kept
@@ -20,7 +21,11 @@ export interface Side {
 	/** Taken back at once (`removeItem`): dropped in the store, gone from sb's view. */ removed?: true;
 	/** When the holder of a record dropped by someone else was told (B2): the sidecar claim goes after the notice, and a busy record is not told twice. */ dropTold?: number;
 	/** The push of an item that was dropped before the move into the store (RV-F001): kept as it was, and never taken back. */ awayEnded?: Item["away"];
+	/** A dispatched item's process facts (docs/specs/2026-12-11-tower-dispatch.md §8): its offers and what became of them; the rest of `dispatch` is the record's `ext.sb.dispatch`. */ dispatch?: SideDispatch;
 }
+/** The dispatch facts the sidecar keeps (§8): offers and declines are sidecar facts (work store §1). */
+const SIDE_KEYS = ["offers", "opened", "returned", "handed", "withdrawn", "noted"] as const;
+export type SideDispatch = Pick<Dispatch, (typeof SIDE_KEYS)[number]>;
 const SIDE_ONLY = ["removed", "pending", "awayEnded"] as const;
 export const sideFile = (pool: string, id: string) => join(pool, "side", `${id}.json`);
 export function readSide(pool: string, id: string): Side | undefined {
@@ -102,8 +107,10 @@ export function itemOf(r: WorkRecord, s: Side | undefined, project: string, home
 	const sb = r.ext?.sb ?? {}, xt = isObject(sb.task) ? sb.task : {}, ticket = r.remote?.id ?? (typeof sb.ticket === "string" ? sb.ticket : undefined);
 	const mapped = { ...(l.priority !== undefined ? { priority: l.priority } : {}), ...(l.cwd !== undefined ? { cwd: l.cwd } : {}), ...(ticket !== undefined ? { ticket } : {}) };
 	const metadata = isObject(xt.metadata) || Object.keys(mapped).length ? { ...(isObject(xt.metadata) ? xt.metadata : {}), ...mapped } : undefined;
+	const dispatch = isObject(sb.dispatch) ? ({ ...sb.dispatch, ...(side.dispatch ?? {}), offers: side.dispatch?.offers ?? [] } as Dispatch) : undefined;
 	const task = { ...xt, subject: l.title } as PoolTask;
-	put(task, "description", l.body ?? xt.description); put(task, "anchor", l.check ?? xt.anchor); put(task, "points", l.points ?? xt.points); put(task, "metadata", metadata);
+	// A dispatched record keeps no body: its description is rebuilt from `dispatch` (§8, RV-F023).
+	put(task, "description", dispatch ? describe(dispatch) : (l.body ?? xt.description)); put(task, "anchor", l.check ?? xt.anchor); put(task, "points", l.points ?? xt.points); put(task, "metadata", metadata);
 	const h = l.holder;
 	let state: ItemState = l.state as ItemState, claim: Claim | undefined = side.claim ? { ...side.claim, ...(h?.kind === "session" && h.todo ? { imported: side.claim.at } : {}) } : undefined, holder: Holder | undefined;
 	if (l.state === "claimed") {
@@ -118,7 +125,7 @@ export function itemOf(r: WorkRecord, s: Side | undefined, project: string, home
 		...(after.length ? { after } : {}), ...(links.length ? { links } : {}), ...(l.until !== undefined ? { until: Date.parse(l.until) } : {}), ...(l.every !== undefined ? { every: l.every } : {}), ...(l.due !== undefined ? { due: Date.parse(l.due) } : {}),
 		state, ...(claim ? { claim } : {}), ...(holder ? { holder } : {}), ...(foreign ? { foreign: true as const } : {}), ...(side.claims !== undefined ? { claims: side.claims } : {}), runs: side.runs ?? 0, ...(isObject(sb.last) ? { last: sb.last as Item["last"] } : {}),
 		...(side.returns !== undefined ? { returns: side.returns } : {}), ...(side.held ? { held: side.held } : {}), history: (l.log ?? []).map((e) => ({ ...e, at: Date.parse(e.at) })),
-		...(side.device ? { device: side.device } : {}), ...(side.away ? { away: side.away } : {}), ...(side.from ? { from: side.from } : {}), ...(side.declines ? { declines: side.declines } : {}), ...(side.unplaceable ? { unplaceable: side.unplaceable } : {}), ...(side.dropTold !== undefined ? { dropTold: side.dropTold } : {}),
+		...(side.device ? { device: side.device } : {}), ...(side.away ? { away: side.away } : {}), ...(side.from ? { from: side.from } : {}), ...(side.declines ? { declines: side.declines } : {}), ...(side.unplaceable ? { unplaceable: side.unplaceable } : {}), ...(side.dropTold !== undefined ? { dropTold: side.dropTold } : {}), ...(dispatch ? { dispatch } : {}),
 	};
 }
 
@@ -142,6 +149,7 @@ export function splitItem(it: Item, was?: WorkRecord, home?: string): { record: 
 	const l0 = was?.local, t = splitTask(it.task), state = it.state === "sending" || it.state === "sent" ? "claimed" : it.state;
 	const local = { ...(l0 ?? {}), state, title: t.title } as Local;
 	for (const k of ["body", "check", "points", "priority", "cwd"] as const) put(local, k, t[k]);
+	if (it.dispatch) { put(local, "body", undefined); delete t.rest.description; (local as Local & { reach?: "offered" }).reach = "offered"; } // offered to named sessions only, never removed (§8; the boss, A1: 「維持現在的範圍」)
 	let holder: Holder | undefined;
 	if (state === "claimed") {
 		if (it.away && (it.state === "sending" || it.state === "sent")) holder = l0?.holder?.kind === "device" && l0.holder.device === it.away.device ? l0.holder : { kind: "device", device: it.away.device, label: it.away.label };
@@ -160,13 +168,15 @@ export function splitItem(it: Item, was?: WorkRecord, home?: string): { record: 
 	const logs = new Map((l0?.log ?? []).map((e) => [JSON.stringify({ ...e, at: Date.parse(e.at) }), e]));
 	put(local, "log", it.history.map((h) => logs.get(JSON.stringify(h)) ?? { ...h, at: iso(h.at) }));
 	put(local, "ended", ended(state) ? (l0 && ended(l0.state) && l0.state === state && l0.ended ? l0.ended : iso((it.last?.outcome === state ? it.last.at : undefined) ?? it.history.at(-1)?.at ?? Date.now())) : undefined);
-	const { task: _t, ticket: _k, last: _l, ...sb0 } = was?.ext?.sb ?? {};
-	const sb = { ...sb0, ...(home !== undefined && (!was || (state === "claimed" && l0?.state !== "claimed")) ? { home } : {}), task: t.rest, ...(t.ticket !== undefined && t.ticket !== was?.remote?.id ? { ticket: t.ticket } : {}), ...(it.last ? { last: it.last } : {}) };
+	const { task: _t, ticket: _k, last: _l, dispatch: _d, ...sb0 } = was?.ext?.sb ?? {};
+	const dRecord = it.dispatch ? Object.fromEntries(Object.entries(it.dispatch).filter(([k]) => !(SIDE_KEYS as readonly string[]).includes(k))) : undefined;
+	const dSide = it.dispatch ? (Object.fromEntries(SIDE_KEYS.flatMap((k) => (it.dispatch![k] !== undefined ? [[k, it.dispatch![k]]] : []))) as SideDispatch) : undefined;
+	const sb = { ...sb0, ...(home !== undefined && (!was || (state === "claimed" && l0?.state !== "claimed")) ? { home } : {}), task: t.rest, ...(t.ticket !== undefined && t.ticket !== was?.remote?.id ? { ticket: t.ticket } : {}), ...(it.last ? { last: it.last } : {}), ...(dRecord ? { dispatch: dRecord } : {}) };
 	const posted = it.posted.by.startsWith("session:") ? { session: it.posted.by.slice(8) } : { sb: it.posted.by };
 	const record = { ...(was ?? { uid: it.id, created: iso(it.posted.at), by: { ...posted, ...(it.posted.name ? { name: it.posted.name } : {}) } }), local, ext: { ...(was?.ext ?? {}), sb } };
 	const { imported: _i, ...claim } = it.claim ?? ({} as Claim);
 	const side: Side = { v: 1, ...(it.claim ? { claim: claim as SideClaim } : {}), ...(it.claims !== undefined ? { claims: it.claims } : {}), ...(it.away ? { away: it.away } : {}), ...(it.from ? { from: it.from } : {}),
 		...(it.declines ? { declines: it.declines } : {}), ...(it.unplaceable ? { unplaceable: it.unplaceable } : {}), ...(it.priorityProof ? { priorityProof: it.priorityProof } : {}), ...(it.runs ? { runs: it.runs } : {}),
-		...(it.returns !== undefined ? { returns: it.returns } : {}), ...(it.held ? { held: it.held } : {}), ...(it.device ? { device: it.device } : {}), ...(it.dropTold !== undefined ? { dropTold: it.dropTold } : {}) };
+		...(it.returns !== undefined ? { returns: it.returns } : {}), ...(it.held ? { held: it.held } : {}), ...(it.device ? { device: it.device } : {}), ...(it.dropTold !== undefined ? { dropTold: it.dropTold } : {}), ...(dSide ? { dispatch: dSide } : {}) };
 	return { record: record as NewRecord & { local: Local }, side };
 }

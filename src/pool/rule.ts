@@ -2,6 +2,7 @@
 // holder makes of the claim. Pure: no IO, so the session, the server and the CLI share it (tests/pure-imports.test.ts).
 
 import { blocks, type Holder, type LinkState, type WorkRecord } from "@weihung1017/work-store/rules";
+import type { Dispatch } from './dispatch.ts';
 const MIN = 60_000, HOUR = 60 * MIN;
 /** A claim not imported is reminded after 10 minutes and returned after 30 (§4, the lease). */
 export const CLAIM_REMIND_MS = 10 * MIN, CLAIM_IMPORT_MS = 30 * MIN;
@@ -53,6 +54,7 @@ export interface Item {
 	/** Claimed through another sb state folder (its record's `ext.sb.home` is not this one's, RV-F005): left alone like a person's claim. */ foreign?: true;
 	/** The holder of a claimed record sb does not act for: a person, a device with no push from here, or a session claim its sidecar lost (docs/specs/2026-12-11-work-store.md §6). */ holder?: Holder;
 	/** Mains that declined it (`pool decline`), each in the offer round it was offered in: a claim starts a new round. */ declines?: { by: string; at: number; round: number; why?: string }[];
+	/** A tower handed it on (docs/specs/2026-12-11-tower-dispatch.md §3): written by sb only; the tower places it, never the generic offer (M9). */ dispatch?: Dispatch;
 	/** A tower of the project could not place it (`pool unplaceable`): the head tower is told once (`told`), and the project's tower hears no more `pool_waits` of it this round. */ unplaceable?: { at: number; by: string; why: string; round: number; told?: number };
 }
 
@@ -68,10 +70,12 @@ export const isJobClaim = (by: string) => /^script:job-[0-9a-f]{8}$/.test(by);
  */
 /** How the store answers a link (store.ts `poolLinks`). */
 export type Links = (token: string) => LinkState | undefined;
-export function claimable(it: Item, pool: readonly Item[], now: number, who: string | undefined, link: Links): boolean {
+export function claimable(it: Item, pool: readonly Item[], now: number, who: string | undefined, link: Links, opening = false): boolean {
+	// A dispatched item (tower dispatch D2, rule kept as today, RV-F019): only the offered lineage while its offer is pending or after its return, else only an opener's claim; never once withdrawn or held.
+	if (it.dispatch && (it.state !== "open" || it.dispatch.withdrawn || it.dispatch.held || (opening ? it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome === undefined) : !it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome !== "failed" && o.to === who)))) return false;
 	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return false; // a pushed item is offered only after its home confirmed it (Phase C)
 	const states = new Map(pool.map((x) => [x.id, x.state]));
-	return blocks(blockRecord(it), { now, ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") && states.has(t.slice(5)) ? itemLink(states.get(t.slice(5))) : link(t)) }).length === 0;
+	return blocks(blockRecord(it), { now, ...(it.dispatch ? { offered: offeredTo1(it.dispatch, who, opening) } : {}), ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") && states.has(t.slice(5)) ? itemLink(states.get(t.slice(5))) : link(t)) }).length === 0;
 }
 /** An item's state as an `item:` link: done is landed, dropped dropped, unknown none (the rules count it open). */
 const itemLink = (s: ItemState | undefined): LinkState | undefined => (s === undefined ? undefined : s === "done" ? "landed" : s === "dropped" ? "dropped" : "open");
@@ -79,7 +83,9 @@ const iso = (ms: number) => new Date(ms).toISOString();
 /** The part of a record the blocks read, from the item. */
 const blockRecord = (it: Item): WorkRecord => ({ v: 1, uid: it.id, alias: "L-1", aliases: [], created: iso(it.posted.at), updated: iso(it.posted.at), local: { state: "open", title: it.task.subject,
 	waits: [...(it.after ?? []).map((id) => `item:${id}`), ...(it.links ?? [])], ...(it.until !== undefined ? { until: iso(it.until) } : {}), ...(it.every !== undefined ? { every: it.every, due: iso(it.due ?? 0) } : {}),
-	...(it.forUser !== undefined ? { for: { user: it.forUser } } : it.for ? { for: { session: it.for.session, until: iso(it.for.until) } } : {}) } });
+	...(it.forUser !== undefined ? { for: { user: it.forUser } } : it.for ? { for: { session: it.for.session, until: iso(it.for.until) } } : {}), ...(it.dispatch ? { reach: "offered" as const } : {}) } });
+/** `ctx.offered` of a dispatched record (docs/specs/2026-12-11-tower-dispatch.md §8): the lineages offered it this round, the opened main, and an opener's reserved session; the boss, A1: 「維持現在的範圍」. */
+const offeredTo1 = (d: Dispatch, who: string | undefined, opening: boolean): string[] => [...d.offers.filter((o) => o.round === d.round && o.outcome !== "failed").map((o) => o.to), ...(d.opened && d.opened.round === d.round ? [d.opened.main] : []), ...(opening && who !== undefined ? [who] : [])];
 
 /** A standing item's next `due` after a run's end: done plus `every`; a return at once, the third in a row held two hours (§6). A once item's `due` is unused. */
 export function nextDue(it: Pick<Item, "every" | "returns">, at: number, outcome: "done" | "returned"): { due: number; returns: number; held?: true } {
@@ -105,6 +111,8 @@ export interface PoolMain {
 /** Why `m` may not claim `it`, or none (§4): a coordinator; a standing main for standing items and items for it; never an integrator, train, worker, tower, member or subagent. */
 export function mayClaim(m: PoolMain, it: Item): string | undefined {
 	if (!m.tabMain) return "only its tab's main claims pool work";
+	if (it.dispatch?.withdrawn) return "this dispatched item was withdrawn by its requester";
+	if (it.dispatch?.held) return "this dispatched item is held for the boss";
 	if (it.from?.worker) return "a pushed item with a worker is opened by the sb server for its worker (Phase C)";
 	const kind = m.kind ?? "coordinator";
 	if (kind === "standing") { if (it.kind !== "standing" && it.for?.session !== m.session) return "a standing main claims standing items and items for it only"; }
@@ -142,7 +150,8 @@ const directed = (it: Item, now: number) => Boolean(it.for && now < it.for.until
 export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], now: number, sent: Readonly<Record<string, number>>, link: Links, pool: readonly Item[] = items, red = false, posters?: ReadonlyMap<string, readonly string[]>): { item: Item; main: PoolMain }[] {
 	const out: { item: Item; main: PoolMain }[] = [], taken = new Set<string>();
 	const idle = mains.filter(idleFor).sort((a, b) => (a.idleSince ?? now) - (b.idleSince ?? now));
-	const order = items.filter((it) => !red || urgentProven(it)).sort((a, b) => Number(directed(b, now)) - Number(directed(a, now)) || a.posted.at - b.posted.at);
+	// A dispatched item is the tower's to place (M9).
+	const order = items.filter((it) => !it.dispatch && (!red || urgentProven(it))).sort((a, b) => Number(directed(b, now)) - Number(directed(a, now)) || a.posted.at - b.posted.at);
 	for (const it of order) {
 		if (pending(it, sent, now)) continue;
 		const asked = new Set(offeredTo(it, sent).map((o) => o.session)), no = declinedBy(it);
@@ -155,7 +164,7 @@ export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], no
 export type WaitsWhy = "untargeted" | "unclaimed" | "waited";
 /** `offered`: a main was offered it in this look. `targeted`: the item has targets of its own (or a teammate's push named its project). None while an offer waits, or once a tower marked it unplaceable this round. */
 export function waitsWhy(it: Item, now: number, sent: Readonly<Record<string, number>>, o: { offered: boolean; targeted: boolean }): WaitsWhy | undefined {
-	if (o.offered || pending(it, sent, now) || (it.unplaceable && it.unplaceable.round === offerRound(it))) return undefined;
+	if (it.dispatch || o.offered || pending(it, sent, now) || (it.unplaceable && it.unplaceable.round === offerRound(it))) return undefined;
 	if (!directed(it, now) && !o.targeted) return "untargeted";
 	if (offeredTo(it, sent).length || declinedBy(it).size) return "unclaimed";
 	return now - Math.max(it.posted.at, it.due ?? 0) >= WAITS_AFTER_MS ? "waited" : undefined;

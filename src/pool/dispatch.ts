@@ -1,0 +1,229 @@
+import { createHash } from "node:crypto";
+import { handedNote } from "../moments.ts";
+import { FOR_MS, type Item, type PoolTask } from "./rule.ts";
+
+// Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §3): every work a tower hands on is a pool item with `dispatch`, offered to one main or claimed by a main the tower opens. The pure rules: the item's id,
+// the item made from an event, its description (always rebuilt from `dispatch`), who may be offered it, the transitions, who reads it, and the texts. No IO (tests/pure-imports.test.ts). The server's side is
+// src/server/dispatch.ts; both stay apart from the pool's other modules so the move onto the work store stays mechanical.
+
+const MIN = 60_000;
+/** Offer timeout N (M5): equal to FOR_MS, the window in which a directed item is its main's alone. */
+export const OFFER_MS = FOR_MS;
+/** At most three rounds (M8): a give-back that would make round 4 holds the item for the boss. */
+export const MAX_ROUND = 3;
+export type OfferOutcome = "accepted" | "declined" | "timeout" | "closed" | "failed";
+export interface Offer { to: string; at: number; round: number; by: "sb" | "run"; dlv: string; outcome?: OfferOutcome; why?: string; /** The tower identity that made it (a hand-over's receiver gets one of its own, M11). */ tower?: string }
+export interface Requester { id: string; name?: string; tower?: true; /** A tower requester's workspace, named in the result line (RV-F018). */ workspace?: string }
+export interface Dispatch {
+	v: 1;
+	requester: Requester;
+	/** What the item was made from: a route call's derived id, the run's event id, or `item:<id>` for a converted pool_waits item. */
+	event: string;
+	/** The tower identity that places it. */
+	tower: string;
+	route?: string;
+	/** Provenance of the text, from the event's header, never from the run. */
+	boss?: { own: true } | { relayed: string };
+	/** The request as it came (RV-F004). */
+	body: string;
+	holderCopy?: string;
+	/** `1 + give-backs`, 1 to 3. */
+	round: number;
+	held?: { at: number };
+	offers: Offer[];
+	opened?: { main: string; at: number; round: number; failed?: number };
+	returned?: { at: number; round: number; why: string; told?: number };
+	handed?: { to: string; from: string; at: number; round: number; told?: number };
+	withdrawn?: { by: string; at: number };
+	noted?: { offered?: number; outcome?: number };
+}
+export type Dispatched = Item & { dispatch: Dispatch };
+export const isDispatched = (it: Item): it is Dispatched => it.dispatch !== undefined;
+
+const B32 = "abcdefghijklmnopqrstuvwxyz234567";
+/** The item's id for an event: `p_` and the first 10 base32 characters of sha256("dispatch:" + event), so a direct try, a run's forward and a retry name one item. */
+export function dispatchId(event: string): string {
+	const h = createHash("sha256").update(`dispatch:${event}`).digest();
+	return `p_${[...h.subarray(0, 10)].map((b) => B32[b % 32]).join("")}`;
+}
+/** The request's first non-empty line, cut to 120 characters. */
+export const whatOf = (body: string) => ((l) => (Array.from(l).length > 120 ? `${Array.from(l).slice(0, 119).join("")}…` : l))((body.split("\n").map((x) => x.trim()).find(Boolean) ?? "dispatched work").replace(/[\p{Cc}\p{Cf}]/gu, " "));
+/** The request's `check:` line, when it has one. */
+export const checkLine = (body: string) => /^\s*check:\s*(.+)$/im.exec(body)?.[1]?.trim() || undefined;
+const id8 = (id: string) => id.slice(0, 8);
+/** The task's check: the request's `check:` line, else the verdict that the result reached the requester. */
+export const checkOf = (d: Pick<Dispatch, "body" | "requester">) => checkLine(d.body) ?? `verdict: result sent to ${d.requester.name ?? d.requester.id} (${id8(d.requester.id)})`;
+/** The result line: handedNote for a session requester; for a tower requester, a milestone to its workspace's tower (RV-F018). */
+export const resultLine = (r: Requester) => (r.tower ? `Send the result with call_tower {why: "milestone", workspace: "${r.workspace ?? ""}"}.` : handedNote(r.id));
+/** sb's provenance line, written from the event's header. */
+export function provenance(d: Pick<Dispatch, "requester" | "boss" | "event">): string {
+	const who = `Requested by «${d.requester.name ?? d.requester.id}» (session ${d.requester.id})`;
+	if (!d.boss) return who;
+	return "own" in d.boss ? `${who}; the boss's own words to the tower (event ${d.event})` : `${who}; the boss's words relayed by the head tower (ask ${d.boss.relayed})`;
+}
+/** The task's description, always rebuilt from `dispatch` (RV-F004): provenance, the body as it came, the result line, then the last holder's notes under their own heading. */
+export const describe = (d: Dispatch) => [provenance(d), "", d.body, "", resultLine(d.requester), ...(d.holderCopy ? ["", "Last holder's notes (not the requester's words):", d.holderCopy] : [])].join("\n");
+/** The task of a dispatched item: subject, rebuilt description, check, and its target. */
+export const dispatchTask = (d: Dispatch, cwd: string, task: Partial<PoolTask> = {}): PoolTask => ({ ...task, subject: whatOf(d.body), description: describe(d), anchor: checkOf(d), metadata: { ...(task.metadata ?? {}), cwd } });
+
+export interface DispatchInput { event: string; requester: Requester; tower: string; route?: string; boss?: Dispatch["boss"]; body: string; cwd: string; project: string; now: number; uid: string }
+/** A new dispatched item, open in round 1, posted by the tower identity. */
+export function newDispatch(i: DispatchInput): Dispatched {
+	const dispatch: Dispatch = { v: 1, requester: i.requester, event: i.event, tower: i.tower, ...(i.route ? { route: i.route } : {}), ...(i.boss ? { boss: i.boss } : {}), body: i.body, round: 1, offers: [] };
+	return { v: 1, id: dispatchId(i.event), project: i.project, kind: "once", task: { ...dispatchTask(dispatch, i.cwd), uid: i.uid }, posted: { by: `session:${i.tower}`, at: i.now }, state: "open", runs: 0, history: [{ at: i.now, what: "posted", by: `session:${i.tower}` }], dispatch };
+}
+/** A pool_waits item converted (RV-F007): its poster becomes the requester, its id and poster stay. */
+export function convert(it: Item, o: { tower: string; requester: Requester; now: number }): Dispatched {
+	const body = [it.task.subject, it.task.description].filter(Boolean).join("\n\n");
+	const dispatch: Dispatch = { v: 1, requester: o.requester, event: `item:${it.id}`, tower: o.tower, body, round: 1, offers: [] };
+	const cwd = typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project;
+	return { ...it, task: { ...it.task, ...dispatchTask(dispatch, cwd, it.task), subject: it.task.subject, anchor: it.task.anchor ?? checkOf(dispatch) }, dispatch, history: [...it.history, { at: o.now, what: "dispatched", by: `session:${o.tower}` }].slice(-20) };
+}
+
+/** Where a dispatched item stands (§3, Transitions). */
+export type DState = "fresh" | "offered" | "returned" | "opening" | "claimed" | "handed" | "held" | "withdrawn" | "done" | "dropped";
+const counted = (o: Offer) => o.outcome !== "failed";
+/** The offer still waiting for its main, if any. */
+export const pendingOffer = (d: Dispatch) => d.offers.find((o) => o.round === d.round && o.outcome === undefined);
+/** The offers that count toward one per round, by the placing tower (after a hand-over in this round, only the receiver's). */
+const roundOffers = (d: Dispatch) => d.offers.filter((o) => o.round === d.round && counted(o) && (!d.handed || d.handed.round !== d.round || (o.tower ? o.tower === d.handed.to && o.at >= d.handed.at : o.at > d.handed.at)));
+export function stateOf(it: Item): DState | undefined {
+	const d = it.dispatch;
+	if (!d) return undefined;
+	if (d.withdrawn || it.state === "dropped") return d.withdrawn ? "withdrawn" : "dropped";
+	if (it.state === "done") return "done";
+	if (it.state === "claimed") return it.claim?.opening !== undefined ? "opening" : "claimed";
+	if (d.held) return "held";
+	if (pendingOffer(d)) return "offered";
+	if (d.handed && d.handed.round === d.round && !roundOffers(d).length && !(d.opened && d.opened.round === d.round && d.opened.at >= d.handed.at)) return "handed";
+	if (roundOffers(d).length || d.returned?.round === d.round || (d.opened && d.opened.round === d.round)) return "returned";
+	return "fresh";
+}
+
+/** The sessions an item was offered to (failed deliveries aside), held by, or opened for: never offered it again (M4). */
+export const touched = (it: Item) => [...new Set([...(it.dispatch?.offers ?? []).filter(counted).map((o) => o.to), ...it.history.filter((h) => h.what === "claimed" && h.by).map((h) => h.by!), ...(it.claim ? [it.claim.by] : []), ...(it.dispatch?.opened ? [it.dispatch.opened.main] : [])])];
+/** Lineage of a session: itself, then each successor (pool/lineage.ts `lineageOf`), the caller's IO. */
+export type LineageOf = (session: string) => readonly string[];
+const related = (a: string, b: string, lineage: LineageOf) => a === b || lineage(a).includes(b) || lineage(b).includes(a);
+
+/** Why `tower` may not offer `it` to `to` now, or none (§4 step 1, the refusals that depend on the item alone). */
+export function mayOffer(it: Item, to: string, tower: string, lineage: LineageOf, now: number): string | undefined {
+	const d = it.dispatch;
+	if (!d) return "not a dispatched item";
+	const st = stateOf(it)!;
+	if (st === "withdrawn") return `pool item ${it.id} was withdrawn by its requester`;
+	if (st === "held") return `pool item ${it.id} is held for the boss after ${MAX_ROUND} rounds: record a wait for the boss`;
+	if (st === "done" || st === "dropped" || st === "claimed" || st === "opening") return `pool item ${it.id} is ${st}`;
+	const p = pendingOffer(d);
+	if (p) return `pool item ${it.id} is offered to ${id8(p.to)} until ${hhmm(p.at + OFFER_MS)}; a dispatch_returned notice comes if it declines`;
+	if (d.tower !== tower) return `pool item ${it.id} is placed by another tower (${d.tower})`;
+	if (roundOffers(d).length) return "offered once this round: open a main with the boss_open_main call in the notice";
+	if (d.opened && d.opened.round === d.round && (!d.handed || d.opened.at >= d.handed.at)) return "a main was opened for it this round: open again with boss_open_main {pool} if that open failed";
+	const before = touched(it).find((s) => related(s, to, lineage));
+	if (before) return `${id8(to)} or its lineage was offered or held pool item ${it.id} before: open a main for it`;
+	void now;
+	return undefined;
+}
+/** Why `tower` may not open a main for `it` now, or none (§4, `boss_open_main {pool}`). */
+export function mayOpen(it: Item, tower: string): string | undefined {
+	const d = it.dispatch;
+	if (!d) return undefined;
+	const st = stateOf(it)!, p = pendingOffer(d);
+	if (st === "withdrawn") return `pool item ${it.id} was withdrawn by its requester`;
+	if (st === "held") return `pool item ${it.id} is held for the boss after ${MAX_ROUND} rounds: record a wait for the boss`;
+	if (p) return `offered to ${id8(p.to)} until ${hhmm(p.at + OFFER_MS)}; a dispatch_returned notice comes if it declines`;
+	if (st !== "fresh" && st !== "returned" && st !== "handed") return `pool item ${it.id} is ${st}`;
+	if (d.opened && d.opened.round === d.round && d.opened.failed === undefined && (!d.handed || d.opened.at >= d.handed.at)) return `a main was opened for pool item ${it.id} this round already`;
+	if (d.tower !== tower) return `pool item ${it.id} is placed by another tower (${d.tower})`;
+	return undefined;
+}
+
+/** The offer made (§4 step 2). `failed`: the delivery failed outright, so it does not count (RV-F016). */
+export function withOffer(it: Dispatched, o: { to: string; at: number; by: "sb" | "run"; dlv: string; tower: string; failed?: boolean }): Dispatched {
+	const d = it.dispatch, same = d.offers.findIndex((x) => x.dlv === o.dlv && x.round === d.round);
+	const offer: Offer = { to: o.to, at: o.at, round: d.round, by: o.by, dlv: o.dlv, tower: o.tower, ...(o.failed ? { outcome: "failed" as const } : {}) };
+	const offers = same >= 0 ? d.offers.map((x, i) => (i === same ? offer : x)) : [...d.offers, offer];
+	return { ...it, ...(o.failed ? { for: undefined } : { for: { session: o.to, until: o.at + OFFER_MS } }), dispatch: { ...d, offers } };
+}
+/** A pending offer's outcome (§7): accepted, or returned to the tower (declined, timeout, closed). */
+export function withOutcome(it: Dispatched, outcome: Exclude<OfferOutcome, "failed">, now: number, why?: string): Dispatched {
+	const d = it.dispatch, p = pendingOffer(d);
+	if (!p) return it;
+	const offers = d.offers.map((x) => (x === p ? { ...x, outcome, ...(why ? { why: why.slice(0, 200) } : {}) } : x));
+	const { for: _f, ...rest } = it;
+	return { ...rest, dispatch: { ...d, offers, ...(outcome === "accepted" ? {} : { returned: { at: now, round: d.round, why: why ?? outcome } }) } };
+}
+/** An opener's claim for its reserved id (§4): opened in this round. */
+export const withOpened = (it: Dispatched, main: string, now: number): Dispatched => ({ ...it, dispatch: { ...it.dispatch, opened: { main, at: now, round: it.dispatch.round } } });
+/** The open failed (`poolOpenFailed`): returned, not a new round; the run may open again. */
+export const withOpenFailed = (it: Dispatched, now: number): Dispatched => ((d) => ({ ...it, dispatch: { ...d, ...(d.opened ? { opened: { ...d.opened, failed: now } } : {}), returned: { at: now, round: d.round, why: "the open failed" } } }))(it.dispatch);
+/** Handed to another workspace's tower (M11): that tower places it from here on, with one offer of its own this round. */
+export const withHanded = (it: Dispatched, to: string, now: number): Dispatched => ((d) => ({ ...it, dispatch: { ...d, tower: to, handed: { to, from: d.tower, at: now, round: d.round } } }))(it.dispatch);
+/**
+ * A holder's give-back or a lapsed lease (M8): round + 1 with the holder's copy kept apart; a give-back in round 3 holds the item for the boss instead. The task's description is rebuilt, so the requester's
+ * words stay as they came.
+ */
+export function withGiveBack(it: Dispatched, now: number, why: string, holderCopy?: string): Dispatched {
+	const d = it.dispatch, copy = holderCopy && holderCopy !== it.task.description ? holderCopy.slice(0, 4000) : d.holderCopy;
+	const next: Dispatch = d.round >= MAX_ROUND ? { ...d, ...(copy ? { holderCopy: copy } : {}), held: { at: now }, returned: { at: now, round: d.round, why } } : { ...d, ...(copy ? { holderCopy: copy } : {}), round: d.round + 1, returned: { at: now, round: d.round + 1, why } };
+	const cwd = typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project;
+	return { ...it, task: { ...it.task, ...dispatchTask(next, cwd, it.task), subject: it.task.subject, anchor: it.task.anchor }, dispatch: next };
+}
+/** Withdrawn by its requester (A2). */
+export const withWithdrawn = (it: Dispatched, by: string, now: number): Dispatched => ((x) => ({ ...x, state: "dropped" as const, dispatch: { ...it.dispatch, withdrawn: { by, at: now } }, history: [...it.history, { at: now, what: "withdrawn", by }].slice(-20) }))((({ for: _f, ...r }) => r)(it));
+
+// Who may claim (`claimable`) and the refusal of a withdrawn or held item (`mayClaim`) are in rule.ts, which this module imports (no import back).
+
+/**
+ * Who may read a dispatched item (A1, boss 12/11: 「維持現在的範圍」): the towers, the offered main or its holder and their lineage, and the requester's lineage (it wrote the text and needs the id to withdraw,
+ * A2). The boss's GUI reads the pool apart from this. Any other item is everyone's.
+ */
+export function mayRead(it: Item, reader: { id?: string; tower?: boolean }, lineage: LineageOf): boolean {
+	const d = it.dispatch;
+	if (!d || reader.tower) return true;
+	if (!reader.id) return false;
+	return [...touched(it), d.requester.id].some((s) => s === reader.id || lineage(s).includes(reader.id!));
+}
+/** The requester's lineage may withdraw (A2) while no main holds the item: offered, returned, fresh after a failed delivery, or handed. */
+export function mayWithdraw(it: Item, by: string, lineage: LineageOf): string | undefined {
+	const d = it.dispatch;
+	if (!d) return "not a dispatched item";
+	if (!(by === d.requester.id || lineage(d.requester.id).includes(by))) return `pool item ${it.id} is withdrawn only by its requester's lineage`;
+	const st = stateOf(it)!;
+	if (st === "claimed" || st === "opening") return `held by ${it.claim?.by ?? "a main"}: ask it to return or finish it (call_peer)`;
+	if (st === "withdrawn" || st === "done" || st === "dropped") return `pool item ${it.id} is ${st}`;
+	return undefined;
+}
+
+/**
+ * The transitions (§3), one table in code: each row is walked by tests/dispatch-rule.test.ts. `via` names the function that makes it.
+ */
+export const TRANSITIONS: readonly { from: DState | "none"; to: DState; via: string }[] = [
+	{ from: "none", to: "offered", via: "offer" },
+	{ from: "none", to: "opening", via: "open" },
+	{ from: "none", to: "handed", via: "hand" },
+	{ from: "offered", to: "fresh", via: "deliveryFailed" },
+	{ from: "offered", to: "claimed", via: "accept" },
+	{ from: "offered", to: "returned", via: "decline" },
+	{ from: "offered", to: "returned", via: "timeout" },
+	{ from: "offered", to: "returned", via: "closed" },
+	{ from: "offered", to: "withdrawn", via: "withdraw" },
+	{ from: "returned", to: "opening", via: "open" },
+	{ from: "returned", to: "claimed", via: "lateAccept" },
+	{ from: "returned", to: "handed", via: "hand" },
+	{ from: "opening", to: "handed", via: "releaseAndHand" },
+	{ from: "handed", to: "offered", via: "offer" },
+	{ from: "handed", to: "opening", via: "open" },
+	{ from: "returned", to: "withdrawn", via: "withdraw" },
+	{ from: "fresh", to: "withdrawn", via: "withdraw" },
+	{ from: "opening", to: "claimed", via: "join" },
+	{ from: "opening", to: "returned", via: "openFailed" },
+	{ from: "claimed", to: "done", via: "done" },
+	{ from: "claimed", to: "returned", via: "giveBack" },
+	{ from: "claimed", to: "held", via: "giveBack3" },
+];
+
+const hhmm = (at: number) => new Date(at).toTimeString().slice(0, 5);
+export { hhmm as clock };
+/** "in 15 min" style minutes left. */
+export const minutesLeft = (until: number, now: number) => Math.max(0, Math.ceil((until - now) / MIN));

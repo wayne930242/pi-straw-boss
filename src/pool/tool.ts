@@ -137,7 +137,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (!who() && p.action !== 'wait') throw new Error('this agent may only post or wait; only a tab main claims');
 		const { key, project } = projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined), items = readItems(guiDir, key);
 		if (p.action === 'wait') return poolWait(guiDir,key,me(),ledger(),p,now);
-		if (p.action === 'list') { const {items:rows} = poolList(guiDir,now,p.all===true); return {text:rows.map(r=>JSON.stringify(r)).join('\n') || 'No open pool items.',details:{items:rows}}; }
+		if (p.action === 'list') { const {items:rows} = poolList(guiDir,now,p.all===true,Infinity,{ id: me(), tower: who() === 'tower' }); return {text:rows.map(r=>JSON.stringify(r)).join('\n') || 'No open pool items.',details:{items:rows}}; }
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
 		if (p.action === "claim") {
 			const m = self(cwd), as = (x: Item) => (x.for && lineageHead(guiDir, x.for.session) === me() ? x.for.session : me()); // a directed item follows its main's lineage
