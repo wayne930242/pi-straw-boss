@@ -302,7 +302,7 @@ test("stacked trains: train.md says when to stack, the re-cut as a run step, no 
 	const train = strip(read("train.md"), false);
 	for (const term of ["`overlap: 1`", "`spec.stack`", "`spec.recut.from`", "a `run` check that fetches the base and merges its tip `--no-ff`", "push nothing to `pre-dev/<code>` before the re-cut", "`result.head`, `onto`, `tree`", "gates stand on `same`", "A broken round", "starts a new round"]) assert.ok(train.includes(term), `train.md names ${term}`);
 	const cfg = read("apps-config.md");
-	for (const term of ["`integration.overlap`", "`integration.recutIgnore`", "authority keys", "squashes or rebases"]) assert.ok(cfg.includes(term), `apps-config.md names ${term}`);
+	for (const term of ["`integration.overlap`", "`integration.recutIgnore`", "authority keys once `sb config` classifies keys", "squashes or rebases"]) assert.ok(cfg.includes(term), `apps-config.md names ${term}`);
 });
 
 test("train workers: train.md ends with its own block of the seven seams in the order of seams.md, and main.md keeps six", () => {

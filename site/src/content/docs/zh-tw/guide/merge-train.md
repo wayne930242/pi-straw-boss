@@ -76,7 +76,7 @@ stateDiagram-v2
 ## 你要設定什麼
 
 - **`apps.json`**：頂層的 `integration`（`skill`、`minCars` 4、`budget`、`maxHeavy` 1、`maxCars` 4（設預算時為 32）、`maxWaitMin` 60、`maxTrains` 3），以及每個 app 的 `integration`（`base`、`skill`、`stages`、`accept`、`targets`）。[`prompts/apps-config.md`](https://github.com/wayne930242/pi-straw-boss/blob/main/prompts/apps-config.md) 說明每個欄位。
-- **疊車。** 每個 app 的 `integration.overlap: 1` 讓下一列火車在仍在合併的火車 head 上組裝並跑檢查，等那列火車合併後再重切到 base 上；重切只改到 `integration.recutIgnore` 列出的路徑（例如 `["CHANGELOG.md", "package.json#version"]`）時，檢查照舊成立。合併會 squash 或 rebase 的 app 請維持 `0`（預設）。兩者都是權限鍵：每次變更都要附上理由。見[疊車](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#疊車)。
+- **疊車。** 每個 app 的 `integration.overlap: 1` 讓下一列火車在仍在合併的火車 head 上組裝並跑檢查，等那列火車合併後再重切到 base 上；重切只改到 `integration.recutIgnore` 列出的路徑（例如 `["CHANGELOG.md", "package.json#version"]`）時，檢查照舊成立。合併會 squash 或 rebase 的 app 請維持 `0`（預設）。`sb config` 分類設定鍵之後兩者就是權限鍵；在那之前，每次變更都在 commit 訊息寫明理由。見[疊車](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#疊車)。
 - **階段。** `merge` 一定有，之後可選 `deploy`。`auto` 目標憑設定裡的長期指示接受每列火車；`strict` 目標（預設）只在每張車廂單都帶著你對它的授權時才接受火車。
 - **專案 skill。** 把專案的檢查和步驟寫在這裡。見[撰寫專案 skill](#撰寫專案-skill)。
 
