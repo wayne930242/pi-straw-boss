@@ -93,12 +93,24 @@ export function createStream(deps: Deps): Stream {
 				set({ state: "replaced" });
 			}, () => {});
 		});
-		mine.listen("message", (data) => {
+		let base: string | undefined; // belongs to this connection, never to an older source or a mutable rendered Net
+		const snapshot = (data: string) => {
 			if (source !== mine) return;
 			const net = parse<Net>(data);
+			base = net ? data : undefined;
 			if (net) deps.onNet(net);
 			set({ problem: net ? undefined : m.problem_snapshot() });
 			heard();
+		};
+		mine.listen("message", snapshot);
+		mine.listen("delta", (data) => {
+			if (source !== mine) return;
+			const patch = parse<unknown>(data);
+			if (!base || !Array.isArray(patch) || patch.length !== 3) return lost();
+			const [from, to, text] = patch;
+			if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from > to || to > base.length || typeof text !== "string") return lost();
+			snapshot(base.slice(0, from) + text + base.slice(to));
+			if (!base) lost();
 		});
 		mine.listen("ping", () => source === mine && heard());
 		mine.listen("problem", (data) => {

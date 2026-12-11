@@ -268,7 +268,7 @@ function serverView(raw: string, bare = false) {
 }
 /** The real stream: the server's events, relative to the page's <base href> so the token path carries over from any route. */
 function live(watch: string | null): Source {
-	const es = new EventSource(watch ? `events?watch=${encodeURIComponent(watch)}` : "events");
+	const es = new EventSource(`events?delta=1${watch ? `&watch=${encodeURIComponent(watch)}` : ""}`);
 	return {
 		onError: (handler) => (es.onerror = handler),
 		listen: (type, handler) => es.addEventListener(type, (event) => handler((event as MessageEvent<string>).data)),

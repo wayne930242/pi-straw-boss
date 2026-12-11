@@ -45,10 +45,10 @@ const raw = (gui: Gui, path: string, options: { host?: string; method?: string; 
 		req.on("error", reject).end();
 	});
 /** An open event stream: every event received so far, as { event, data }. */
-function listen(gui: Gui, watch?: string) {
+function listen(gui: Gui, watch?: string, delta = false) {
 	const events: { event: string; data: string }[] = [];
 	let closed = false;
-	const req = get(`${gui.url}events${watch ? `?watch=${encodeURIComponent(watch)}` : ""}`, { headers: { host: `127.0.0.1:${gui.port}` } }, (res) => {
+	const req = get(`${gui.url}events${watch ? `?watch=${encodeURIComponent(watch)}` : delta ? "?delta=1" : ""}`, { headers: { host: `127.0.0.1:${gui.port}` } }, (res) => {
 		res.setEncoding("utf8");
 		let buffer = "";
 		res.on("data", (chunk: string) => {
@@ -194,6 +194,25 @@ test("the stream sends the full snapshot on connect, again only on change, and a
 	assert.deepEqual(late.messages(), ["b"], "a new client gets the current net at once, not what it missed");
 	stream.close();
 	late.close();
+});
+
+test("a delta-aware stream gets a splice for a small change; old and reconnecting clients get full nets", async () => {
+	let label = "long name ".repeat(40) + "🛠️";
+	const gui = await serve(async () => net(label));
+	const a = listen(gui, undefined, true), old = listen(gui);
+	await until(() => a.messages().length === 1 && old.messages().length === 1, "initial snapshots");
+	const first = a.events.find(e => e.event === "message")!.data;
+	label = label.slice(0, -3) + "🚦";
+	await until(() => old.messages().length === 2, "legacy full change");
+	await until(() => a.events.some(e => e.event === "delta" || (e.event === "message" && e.data !== first)), "negotiated change");
+	const delta = a.events.find(e => e.event === "delta");
+	assert.ok(delta && delta.data.length < first.length);
+	const [start, end, text] = JSON.parse(delta.data);
+	assert.equal(first.slice(0, start) + text + first.slice(end), JSON.stringify(net(label)));
+	a.close(); old.close();
+	const late = listen(gui, undefined, true);
+	await until(() => late.messages().length > 0, "reconnect snapshot");
+	assert.deepEqual(late.messages(), [label]); late.close();
 });
 
 test("an unreadable net is reported as a problem once, and the next good read sends the snapshot again", async () => {

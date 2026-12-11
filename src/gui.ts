@@ -1,7 +1,8 @@
 import { execFileExe } from "./exe.mjs";
 import { system32, system32Path } from "./winpath.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { netSplice } from "./guidelta.ts";
+import { statSync } from "node:fs";
 import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join } from "node:path";
@@ -41,7 +42,7 @@ import { api, type Hub as Files, image, watchSession, type Watch, watchWorkspace
 // A box this computer operates (docs/specs/2026-11-07-link-operate.md §6.4) adds bases of its own to the net the pages read, and a request for one of its units (a key that starts with `x`) goes to its operate session (server/operatehost.ts) in place of
 // the local route: control.ts takes the POSTs, this file the GETs, the stream's `watch` target and the terminals' streams.
 // While remote access is on (remote.ts), paired devices of this machine's Tailscale user reach the same server through `tailscale serve`. The stream sends the full snapshot on connect and on every
-// change, plus a `ping` event every 15 s so a client can tell a silent drop from a quiet net. It polls only while someone listens.
+// change (a smaller splice instead when the page opts in), plus a `ping` event every 15 s so a client can tell a silent drop from a quiet net. It polls only while someone listens.
 // The page has routes (/<token>/w/<workspace>[/s/<session>] and /<token>/settings[/<section>]): any such URL answers the same index.html, which carries a <base href>
 // so its assets and the stream resolve from any depth. `events?watch=<session key>` adds that session's chat history to the stream,
 // `events?watch=w:<workspace id>` the last line of each session there; /api/history and /api/entry page through a session's file.
@@ -161,6 +162,12 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 	let poll: ReturnType<typeof setInterval> | undefined, beat: ReturnType<typeof setInterval> | undefined;
 	const send = (to: ServerResponse, data: string, event?: string) => to.writableEnded || to.write(`${event ? `event: ${event}\n` : ""}data: ${data}\n\n`); // a reading in flight at stop ends after the streams
 	const push = (data: string, event?: string) => clients.forEach((_, c) => send(c, data, event));
+	const splices = new Set<ServerResponse>();
+	const publish = (json: string, reset = false) => {
+		const patch = !reset && last && splices.size ? netSplice(last, json) : undefined;
+		last = json;
+		clients.forEach((_, c) => patch && splices.has(c) ? send(c, patch, "delta") : send(c, json));
+	};
 	// Every headless run's dialogs (docs/specs/2026-11-24-zen-f.md §7.3): a `run-dialogs` event to this computer's own pages only, whatever they watch, sent when they changed. A paired device's stream never gets one (`NO_RELAY`).
 	const runSeen = new Map<ServerResponse, string>();
 	const runDialogs = () => {
@@ -173,7 +180,7 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 		try {
 			const net = (local = await read()), json = JSON.stringify(host ? host.merge(net) : net);
 			const moved = json !== last;
-			if (moved || problem) push((last = json));
+			if (moved || problem) publish(json, problem !== undefined);
 			problem = undefined;
 			if (moved) operate.notify();
 			runDialogs();
@@ -201,7 +208,7 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 			return JSON.parse(last) as Net;
 		},
 	});
-	const events = (req: IncomingMessage, res: ServerResponse, target: string | null, remote?: { device: string; net: Network }) => {
+	const events = (req: IncomingMessage, res: ServerResponse, target: string | null, delta: boolean, remote?: { device: string; net: Network }) => {
 		res.writeHead(200, { ...HEADERS, "content-type": "text/event-stream", connection: "keep-alive" });
 		if (remote) remotes.set(res, remote);
 		// `hello` names this stream for the terminal mirrors it attaches (mirror.ts), which end with it; before the net's first reading, after it.
@@ -213,6 +220,7 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 		// A box's unit or base (a key of the operate host's) is watched through its session; any other target is a local one.
 		const watch = (target && host?.bridge.watch(target, to)) || (target?.startsWith("w:") ? watchWorkspace(files, target.slice(2), to) : target ? watchSession(files, target, to, { local: !remote }) : undefined);
 		clients.set(res, watch);
+		if (delta) splices.add(res);
 		if (last) res.write(`data: ${last}\n\n`);
 		pulse();
 		// The registry is filled by reading the net, so a watched page starts once a reading exists, and an attach finds its session then.
@@ -220,6 +228,7 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 		void (clients.size === 1 || first ? tick() : watch?.refresh())?.catch(() => {}).finally(() => first && hello());
 		req.on("close", () => {
 			clients.delete(res);
+			splices.delete(res);
 			remotes.delete(res);
 			runSeen.delete(res);
 			mirrors.close(stream);
@@ -308,7 +317,7 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 		if (req.method !== "GET") return void fail(403);
 		// The page loads its assets and the stream relative to its own URL, so that URL must end with a slash.
 		if (path.length === 0) return void res.writeHead(308, { ...HEADERS, location: `${pathname}/` }).end();
-		if (path.join("/") === "events") return events(req, res, url.searchParams.get("watch"), who.remote ? { device: who.device ?? "", net: wifi ? "lan" : "tailnet" } : undefined);
+		if (path.join("/") === "events") return events(req, res, url.searchParams.get("watch"), url.searchParams.get("delta") === "1", who.remote ? { device: who.device ?? "", net: wifi ? "lan" : "tailnet" } : undefined);
 		if (path[0] === "w" || path[0] === "settings") return void res.writeHead(200, { ...HEADERS, "content-type": TYPES[".html"] }).end(pageOf());
 		let file: string;
 		try {
@@ -331,7 +340,7 @@ export async function startGui({ stateDir, auto, asks, board, read, net, call, h
 	const unhost = host?.onChange(() => {
 		if (!local) return;
 		const json = JSON.stringify(host.merge(local));
-		if (json !== last) push((last = json));
+		if (json !== last) publish(json);
 	});
 	hub?.start(() => void (clients.size && tick())); // a relayed dialog shows at once, not at the next poll
 	const unwatch = trust?.watch(() => void (clients.size && tick())); // and so does a trust question

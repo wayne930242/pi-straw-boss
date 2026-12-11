@@ -19,7 +19,7 @@ class FakeSource implements Source {
 	send(type: "message" | "ping" | "problem", payload: unknown = "") {
 		this.raw(type, JSON.stringify(payload));
 	}
-	raw(type: "message" | "ping" | "problem", data: string) {
+	raw(type: "message" | "ping" | "problem" | "delta", data: string) {
 		this.handlers.get(type)?.(data);
 	}
 	error() {
@@ -71,6 +71,16 @@ test("a snapshot makes the stream live, records when the server was last heard, 
 	t.sources[0]!.send("ping");
 	assert.equal(t.state().lastContact, first! + 15_000);
 	assert.equal(t.sources.length, 1, "pings never reconnect");
+});
+
+test("a splice updates the current snapshot; a new stream without a base must reconnect", () => {
+	const t = setup(); t.stream.start();
+	const before = JSON.stringify(net("a")), after = JSON.stringify(net("b"));
+	t.sources[0]!.raw("message", before);
+	t.sources[0]!.raw("delta", JSON.stringify([10, before.length - 5, after.slice(10, -5)]));
+	assert.deepEqual(t.nets, ["a", "b"]);
+	t.stream.restart(); t.sources[1]!.raw("delta", '[0,0,""]');
+	assert.equal(t.sources[1]!.closed, true);
 });
 
 test("45 s without any message is a dead stream: it is closed and retried after the first backoff", () => {
