@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 575e86d37d3b -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ b2f3c61bccb5 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -2301,7 +2301,7 @@ Herdr 會重用已關閉工作區的 id，所以記錄只在它的工作區還�
 
 兩個 listener 執行同一個 handler。每個 URL 都以隨機 token 開頭（`http://127.0.0.1:<port>/<token>/`）；沒有它或帶有另一個 `Host` 標頭的請求會被以 403 拒絕，所以其他本機頁面讀不到網。唯一的寫入是 `/<token>/api/sessions/<key>/` 底下的 POST：`input`；`keys`，它接受來自即時顯示該終端機的頁面的一個按鍵板按鍵，或 Stop 的 Escape；`commands`，它向 session 的 bridge 詢問符合所打 `/name` 的指令，不呼叫任何 Herdr 方法；`answer`，它把對話框的答案交給它的擁有者，不送任何按鍵；以及 `mirror`，它在頁面自己的串流上顯示 pane 的畫面。只有這台電腦的頁面還可以送出（已配對裝置會得到 403）`server/stop`、`remote/pair`（新的一次性配對碼：配對屬於桌面）、`remote/on`、`remote/off`、`remote/devices`、`remote/unpair`、`remote/unpair-all`，以及 `/<token>/api/dismiss`（一個已完成的子智慧體，或 `all`）。每一個都需要頁面自己的 `Origin`、有送時的 `Sec-Fetch-Site: same-origin`、最多 64 KB 的 JSON 內容，以及寫進頁面的 CSRF secret；對 `input`、`keys` 和 `answer`，伺服器還會當場向 Herdr 確認該 pane 仍在該 session 的檔案上執行 pi（鏡像在第一次讀取之前和每 2 秒檢查一次，session 移到另一個 pane 時重新開始）。
 
-打字的文字絕不記錄。頁面是建置好的靜態 bundle；任何路由都回答同一個頁面，它帶有 `<base href>`，所以從任何深度都能載入。串流（`/<token>/events`）先報上自己的名字（`hello`，一個頁面用來附掛終端機鏡像的隨機 id；還沒讀過網的伺服器在第一次讀取後才報名），然後在連線時和每次變動時送出完整快照，每 15 秒一個 `ping`，Herdr 或 intercom 讀不到時送出 `problem` 事件；`events?watch=<session key>` 加上該 session 的歷史，`events?watch=w:<workspace id>` 加上那裡每個單位的最後一行。
+打字的文字絕不記錄。頁面是建置好的靜態 bundle；任何路由都回答同一個頁面，它帶有 `<base href>`，所以從任何深度都能載入。串流（`/<token>/events`）先報上自己的名字（`hello`，一個頁面用來附掛終端機鏡像的隨機 id；還沒讀過網的伺服器在第一次讀取後才報名），並在連線時送出完整快照。預設每次變動也都送完整快照。頁面若開啟 `events?delta=1`，而只傳變動的部分比較省，就會收到 `event: delta`；內容是 `[from, to, text]`，起訖位置以 UTF-16 碼元計算。串流每 15 秒送出一個 `ping`；讀不到 Herdr 或 intercom 時送出 `problem` 事件，恢復讀取後的第一份快照仍是完整的。`events?watch=<session key>` 加上該 session 的歷史，`events?watch=w:<workspace id>` 加上那裡每個單位的最後一行。
 
 `/<token>/api/history/<key>` 和 `/<token>/api/entry/<key>/<entry id>` 分頁讀取 session，以及完整取得一筆項目（上限 1 MB）。文件以 capability 提供，也就是伺服器給每份被列出文件的隨機 128 位元值，絕不用路徑：`/<token>/doc/<cap>/` 是 HTML 文件（最大 2 MB），其中每個 `cgi-bin:pi-answer` 表單指向一次性的 nonce（30 分鐘，綁定該文件），`/<token>/doc/<cap>/<file>` 是文件自己目錄之下的圖片、樣式表或字型（最大 8 MB，沒有 `..`，沒有指向目錄之外的 symlink），`/<token>/doc/<cap>/answer/<nonce>` 是一個表單答案（最多 64 個欄位，16 KB 的 query，12 KB 的答案，除了 tab 和換行之外沒有控制字元），而 `/<token>/api/doc/<cap>` 是以 JSON 提供的文字文件。
 
