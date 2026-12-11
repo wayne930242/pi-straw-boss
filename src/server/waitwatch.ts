@@ -27,6 +27,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		const now = d.now(), cutoff = now - WEEK, expired = minute && snapshot.length ? Object.entries(sent.marks).flatMap(([k, at]) => k.startsWith('wake:') && at <= cutoff ? [k] : []) : [];
 		minute = false;
 		const resolve = waitResolver(d.stateDir, snapshot, items, waiters.length ? d.waitCars?.() ?? [] : []), states = new Map(await Promise.all([...new Set(waiters.flatMap(w => w.links))].map(async l => [l, await resolve(l)] as const)));
+		for (const w of waiters) if (w.inferred) w.links = w.links.filter(l => !states.get(l)?.unknown);
 		const due = [...states.values()].some(f => f.state !== 'open');
 		if (!expired.length && (!due || !d.waitDelivery)) return;
 		const routing = await lineageFiles(d.stateDir), chains = new Map<string, string[]>();

@@ -23,6 +23,11 @@ function rig() {
 	const cap = { v: 1 as const, session: waiter, open: 1, updated: deps.now(), ready: [], doing: [], waits: [{ id: 38, uid: 't_abcdefghij', links: ['car:817d7ebf1', 'car:a2e6a6c1e'] }] };
 	return { dir, live, told, end, deps, cap };
 }
+test('only known candidates count in the denominator of a prose wait', async () => {
+	const w = rig(); w.end(0, 'landed');
+	await createPoolWatch(w.deps).tick([], [{ ...w.cap, waits: [{ id: 38, inferred: true, links: ['car:817d7ebf1', 'car:cafeface', 'train:2026-12-09-a'] }] }]);
+	assert.match(w.told[0]!.text, /1 of 1.*clear waitsOn/);
+});
 test('12/10: each landing of another coordinator’s car wakes #38 once, including after rotation and restart', async () => {
 	const w = rig(), watch = createPoolWatch(w.deps);
 	await watch.tick([], [w.cap]); w.end(0, 'landed'); await Promise.all([watch.kick(), watch.kick()]);

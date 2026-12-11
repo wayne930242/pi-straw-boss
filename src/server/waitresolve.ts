@@ -8,7 +8,7 @@ import { endOf, type CarFile } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
 
 type State = 'open' | 'landed' | 'dropped' | 'returned' | 'ambiguous';
-interface Fact { state: State; detail?: string }
+interface Fact { state: State; detail?: string; unknown?: true }
 const OPEN: Fact = { state: 'open' }, LANDED: Fact = { state: 'landed' };
 /** Read only regular bounded files, without holding the car setter or the server event loop on a filesystem read. */
 async function json(file: string, limit: number) {
@@ -36,7 +36,7 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 			if (b || e) found.set(project, !!found.get(project) || !!(b ? trainEnd(b, e) : e));
 		}
 		if (found.size > 1) return ambiguous('more than one project uses this train code; use car:<sha> for the car you need');
-		return found.size === 1 && [...found.values()][0] ? LANDED : OPEN;
+		return !found.size ? { state: 'open', unknown: true } : [...found.values()][0] ? LANDED : OPEN;
 	};
 	return async (link: string): Promise<Fact> => {
 		const i = link.indexOf(':'), ref = link.slice(i + 1);
@@ -45,7 +45,8 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 				const matches = cars.filter(c => c.car.head.startsWith(ref));
 				if (matches.length > 1) return ambiguous(new Set(matches.map(c => c.car.head)).size === matches.length ? 'use a longer unique car SHA' : 'the same head names more than one car; use a unique train:<code> or todo:<uid>');
 				const c = matches[0], e = c && endOf(c);
-				if (!c || !e || e.state === 'received') return OPEN;
+				if (!c) return { state: 'open', unknown: true };
+				if (!e || e.state === 'received') return OPEN;
 				return { state: e.state, detail: ` (${clean(c.app)}, ${clean(c.car.tickets.join(', '))}): ${e.state}${e.state === 'landed' ? ` in ${clean(e.version)} at ${clean(e.commit).slice(0, 12)}` : `: ${clean(e.reason)}`}` };
 			}
 			case 'train': return train(ref);

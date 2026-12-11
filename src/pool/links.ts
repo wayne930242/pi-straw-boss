@@ -1,6 +1,15 @@
 import { ticketField } from '../boardticket.ts';
 import { isCode, isName } from '../train/spec.ts';
 
+/** Only these whole tokens are worth checking against the car book and train board. Never keep the prose. */
+export function waitLinks(value: unknown) {
+	const list = parseLinks(value);
+	if (list !== undefined) return list === 'invalid' ? undefined : list;
+	if (typeof value !== 'string') return;
+	const links = [...new Set(value.split(/\s+/).flatMap(t => /^[a-f\d]{7,40}$/i.test(t) ? [`car:${t.toLowerCase()}`] : isCode(t) ? [`train:${t}`] : []))];
+	if (links.length) return { links, inferred: true as const };
+}
+
 /** A link list is opt-in, all-of, and never partly parsed. S2's validator distinguishes invalid lists from prose. */
 export function parseLinks(value: unknown): { links: string[] } | 'invalid' | undefined {
 	if (typeof value !== 'string') return;

@@ -862,7 +862,7 @@ A main on an attended device can hold a teammate's unattended box: while the hol
 
 Set a todo's `waitsOn` to space-separated links, for example `car:817d7ebf1 car:a2e6a6c1e`. The sb server tells the waiter when either car lands, even if someone else sent the slip. The first notice says `1 of 2`; only `2 of 2` asks the waiter to clear `waitsOn`. A dropped or returned car gets a notice but does not count as landed.
 
-A `car:` link takes 7–40 hex digits. A `train:` link is reached at its first landing or its recorded end (including `none`); `item:` when the pool item is done; `todo:<session8>#<id>` or `todo:<uid>` when the capacity file records completion or deletion. Dropping an item does not satisfy its link. `ticket:` and `release:` parse but stay open. Free text is not searched for links.
+A `car:` link takes 7–40 hex digits. A `train:` link is reached at its first landing or its recorded end (including `none`); `item:` when the pool item is done; `todo:<session8>#<id>` or `todo:<uid>` when the capacity file records completion or deletion. Dropping an item does not satisfy its link. `ticket:` and `release:` parse but stay open. In prose, a whole token counts only if it matches a known car head (at least seven hex digits) or a known train code. A ticket number alone does not count.
 
 If a car prefix matches two heads, a train code occurs in two projects, or two sessions share the first eight digits of their UUID, sb sends one `ambiguous` notice for the link instead of counting it as reached. Use a longer unique car SHA, the `car:<sha>` of the car you need on the train, or the task's `todo:<uid>` rather than its session prefix. If even the full car head is shared, use a unique train or todo link.
 

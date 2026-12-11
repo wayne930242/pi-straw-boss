@@ -1,14 +1,14 @@
-import { parseLinks } from './links.ts';
+import { parseLinks, waitLinks } from './links.ts';
 
 interface TodoKey { id: number; uid?: string }
-export interface WaitIndex { waits?: (TodoKey & { links: string[] })[]; closed?: TodoKey[] }
+export interface WaitIndex { waits?: (TodoKey & { links: string[]; inferred?: true })[]; closed?: TodoKey[] }
 const keyOf = (x: { id?: unknown; uid?: unknown } | null): TodoKey | undefined => x && typeof x.id === 'number' && Number.isSafeInteger(x.id) && x.id > 0 ? { id: x.id, ...(typeof x.uid === 'string' && /^t_[a-z2-7]{10}$/.test(x.uid) && { uid: x.uid }) } : undefined;
 const ident = (t: TodoKey) => `${t.id}:${t.uid ?? ''}`;
 export function readWaitIndex(raw: Record<string, unknown>): WaitIndex {
 	const closed = Array.isArray(raw.closed) ? raw.closed.slice(0, 64).flatMap(x => keyOf(x) ?? []) : [];
 	const waits = Array.isArray(raw.waits) ? raw.waits.flatMap(x => {
 		const key = keyOf(x), parsed = key && Array.isArray(x.links) && x.links.every((l: unknown) => typeof l === 'string' && !/\s/.test(l)) && parseLinks(x.links.join(' '));
-		return key && parsed && parsed !== 'invalid' ? [{ ...key, ...parsed }] : [];
+		return key && parsed && parsed !== 'invalid' ? [{ ...key, ...parsed, ...(x.inferred === true && { inferred: true as const }) }] : [];
 	}) : [];
 	return { ...(closed.length && { closed }), ...(waits.length && { waits }) };
 }
@@ -21,7 +21,7 @@ export function waitIndexer(prior: TodoKey[] = []) {
 		for (const x of Array.isArray(raw) ? raw : []) {
 			const key = keyOf(x); if (!key) continue;
 			if (x.status === 'completed' || x.status === 'deleted') ended.set(ident(key), key);
-			else if (x.status === 'pending' || x.status === 'in_progress') { const list = parseLinks(x.metadata?.waitsOn); if (list && list !== 'invalid') waits.push({ ...key, ...list }); }
+			else if (x.status === 'pending' || x.status === 'in_progress') { const list = waitLinks(x.metadata?.waitsOn); if (list) waits.push({ ...key, ...list }); }
 		}
 		const newest = [...ended.values()].reverse(), order = new Map<string, TodoKey>();
 		for (const x of [...newest.filter(t => seen && !seen.has(ident(t))), ...prior, ...newest]) if (ended.has(ident(x))) order.set(ident(x), x);
