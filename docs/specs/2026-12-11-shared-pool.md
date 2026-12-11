@@ -30,7 +30,7 @@ One dynamic pool that every agent on a computer shares, and that `dispatch`-trus
 
 ### An item
 
-Storage stays as today: per project, per device, `<state dir>/pool/<key>/items/<id>.json`, under the item's lock (`pool/store.ts`). What changes is what an agent writes and reads. An agent writes and reads only these fields; the rest of `Item` (`claim.n`, `history`, `away`, `from`, `declines`, the full `task`) stays internal.
+Storage moved to the work store (work-store spec §10, applied by its phase 2): each item is a record of `@weihung1017/work-store`, shared with ttt and kept in ttt's config folder per main checkout, plus sb's sidecar of this computer's facts in `<state dir>/pool/<key>/side/<id>.json`, written under the record's lock (`pool/store.ts`, `pool/side.ts`). The item fields an agent sees are unchanged. What changes is what an agent writes and reads. An agent writes and reads only these fields; the rest of `Item` (`claim.n`, `history`, `away`, `from`, `declines`, the full `task`) stays internal.
 
 | Field | Meaning | Written by |
 |---|---|---|
@@ -71,13 +71,15 @@ States: todo-blocked, todo-ready (in a session's list); pool-blocked, pool-open,
 | From | To | When |
 |---|---|---|
 | todo-blocked | todo-ready | the time arrives; told once |
-| todo-blocked | pool-blocked | `until` is more than 30 minutes away (Q1) and less than 24 hours: the todo moves to the pool (`todo move` to pool, then `pool post move`), its tombstone frees the session to wrap |
+| todo-blocked | pool-blocked | `until` is more than 30 minutes away (Q1) and less than 24 hours: the todo moves to the pool (`todo move` to pool, then `pool post move`), its tombstone frees the session to wrap. A move a person or agent asks for (`byHand`) may be under 30 minutes; in a project with no ttt binding any future `until` moves to the pool (work-store spec §6, rows 2 and 2b) |
 | todo-blocked | ttt-blocked | `until` is 24 hours or more away (Q2): moved and promoted in one step |
 | pool-blocked | ttt-blocked | the block outlasts 24 hours (Q2) |
 | pool-blocked | pool-open | the time arrives; the poster is told once |
 | ttt-blocked | ttt-open | the time arrives; until then the ticket is filtered out of the one-call claim (T3 candidates) by the pool record |
 | pool-open, ttt-open | claimed | a claim, once (existing rules) |
 | claimed | pool-open | a return (existing rules) |
+
+This table is rows 1–8 of the work store's `TIME_BLOCK` (work-store spec §6), which adds the store's own transitions (rows 2b and 9–21) and walks every record through them.
 
 Rules: a blocked item is not claimable, offered, ranked, pushed or nudged. On arrival the aged queue time and the 24-hour promotion clock start then, not at post. The poster's own lineage may reclaim a time-parked item (the "never offered back to its poster's lineage" rule does not apply). The wrap guard (「有未接的工作池項目就問我」) skips time-blocked items and the wrap summary lists each with its time (Q3). When a todo's `until` is more than 30 minutes away, sb appends the ready move call to the todo tool's result, and `boss_wrap` refuses while such a todo is still in the list (Q4); the ledger is not asked to refuse. The transitions live in one table in code; an exhaustive test walks every state and time and proves: nothing is both claimable and blocked; nothing is claimed twice; every block ends at its time unless the item ended; each piece of work lives in exactly one of todo, pool or ttt.
 
