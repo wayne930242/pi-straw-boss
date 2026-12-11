@@ -100,7 +100,7 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 	const book = (it: Dispatched, outcome: string, to: string) => { try { h.book?.({ kind: "dispatch", tower: it.dispatch.tower, from: { id: it.dispatch.requester.id, name: it.dispatch.requester.name ?? it.dispatch.requester.id }, to: { id: to, name: name(to) }, route: it.dispatch.route ?? "", text: `${outcome} ${it.id} «${it.task.subject}»` }); } catch { /* the logbook is best effort */ } };
 	const towerOf = (it: Dispatched) => h.towerWorkspace?.(it.dispatch.tower);
 	/** To the placing tower: its service, or with none (the resident pi tower, TD-F004) its own session. */
-	const toTower = async (it: Dispatched, text: string, key: string) => (await h.tellTower(towerOf(it), text, key).catch(() => false)) || (towerOf(it) === undefined && (await (h.tell ?? h.note)(it.dispatch.tower, text).catch(() => false)));
+	const toTower = async (it: Dispatched, text: (pi: boolean) => string, key: string) => (await h.tellTower(towerOf(it), text(false), key).catch(() => false)) || (towerOf(it) === undefined && (await (h.tell ?? h.note)(it.dispatch.tower, text(true)).catch(() => false))); // a pi tower gets the calls it has (TD-F014)
 	for (const { key } of readPools(h.stateDir)) for (const raw of readItems(h.stateDir, key)) {
 		if (!isDispatched(raw)) continue;
 		try { await lookOne(raw, key); } catch (e) { h.log("dispatch-error", { item: raw.id, text: cutText((e as Error).message, 200) }); }
@@ -157,7 +157,7 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 		}
 		if (it.state !== "open") return;
 		if (d.handed && d.handed.round === d.round && d.handed.told === undefined) {
-			const ok = await toTower(it, handedNotice(it, d.handed.from), `dispatch:${it.id}#${d.round}:handed`);
+			const from = d.handed.from, ok = await toTower(it, (pi) => handedNotice(it, from, pi), `dispatch:${it.id}#${d.round}:handed`);
 			if (ok) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.handed ? { ...x, dispatch: { ...x.dispatch, handed: { ...x.dispatch.handed, told: now } } } : undefined));
 			return;
 		}
@@ -172,7 +172,7 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 	}
 	async function returned(it: Dispatched, key: string, outcome: string): Promise<void> {
 		const d = it.dispatch, at = d.returned?.at ?? now;
-		const ok = await toTower(it, returnedNotice(it), `dispatch:${it.id}#${d.round}:${outcome}:${at}${outcome === "again" ? `:${now}` : ""}`);
+		const ok = await toTower(it, (pi) => returnedNotice(it, pi), `dispatch:${it.id}#${d.round}:${outcome}:${at}${outcome === "again" ? `:${now}` : ""}`);
 		if (ok) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.returned ? { ...x, dispatch: { ...x.dispatch, returned: { ...x.dispatch.returned, told: now } } } : undefined));
 		if (outcome === "held" || outcome === "returned") book(it, outcome, it.claim?.by ?? d.offers.at(-1)?.to ?? d.tower);
 	}
@@ -267,6 +267,11 @@ export async function forwardWork(h: RunSide, ev: WorkEvent, target: Session): P
  * The item a `boss_open_main` dispatches (§4): `forward` makes it from a work event, `pool` names a dispatched item (refused while offered, after this round's open, held, or withdrawn), and a plain open posts it
  * from `request` and `sender` (the tower's own words). The opener then claims it for the reserved id (pool/open.ts); a repository another workspace holds hands it to that workspace's tower (M11).
  */
+/** A topic the run gives must cover the item's target, checked before anything is posted or opened (spec §4; TD-F003, TD-F016). */
+export function topicMiss(repos: readonly unknown[] | undefined, it: Dispatched): string | undefined {
+	const list = (repos ?? []).filter((x): x is string => typeof x === "string"), target = typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project;
+	return list.length && !topicCovers({ repos: list }, target) ? `Nothing opened: the topic's repos do not cover pool item ${it.id}'s target ${targetName(target)}; record a topic whose repos cover it` : undefined;
+}
 export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: string; request?: string; sender?: string; repos?: readonly unknown[] }): Promise<Dispatched | undefined> {
 	if (o.pool !== undefined) {
 		const found = findItem(h.stateDir, o.pool);
@@ -277,7 +282,8 @@ export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: st
 	}
 	const net = await h.reach.read();
 	if (o.ev) {
-		const made = itemOfEvent(h, o.ev, await cwdOf(h, o.ev, net, { ...(o.repos ? { repos: o.repos } : {}) }));
+		const made = itemOfEvent(h, o.ev, await cwdOf(h, o.ev, net, { ...(o.repos ? { repos: o.repos } : {}) })), miss = topicMiss(o.repos, made);
+		if (miss) throw new Error(miss);
 		const stand = postItemOnce(h.stateDir, made).item as Dispatched, refusal = mayOpen(stand, h.identity);
 		if (refusal) throw new Error(`Nothing opened: ${refusal}`);
 		return stand;
@@ -287,7 +293,9 @@ export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: st
 	const sender = net.sessions.find((s) => s.id === o.sender || s.name === o.sender);
 	const requester: Requester = sender && !towerSender(sender.id) ? { id: sender.id, ...(sender.name ? { name: sender.name } : {}) } : towerRequester(h);
 	const event = `open:${createHash("sha256").update(`${requester.id}\n${o.request ?? ""}`).digest("hex").slice(0, 16)}`;
-	const stand = postItemOnce(h.stateDir, newDispatch({ event, requester, tower: h.identity, body: o.request, cwd, project: poolKey(cwd).project, now: h.now(), uid: newUid() })).item as Dispatched, refusal = mayOpen(stand, h.identity);
+	const fresh = newDispatch({ event, requester, tower: h.identity, body: o.request, cwd, project: poolKey(cwd).project, now: h.now(), uid: newUid() }), miss = topicMiss(o.repos, fresh);
+	if (miss) throw new Error(miss);
+	const stand = postItemOnce(h.stateDir, fresh).item as Dispatched, refusal = mayOpen(stand, h.identity);
 	if (refusal) throw new Error(`Nothing opened: ${refusal}`);
 	return stand;
 }

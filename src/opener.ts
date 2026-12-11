@@ -224,7 +224,7 @@ export function opener(env: OpenerEnv) {
 		const holder = holders.find((w) => covers.has(w)) ?? holders[0];
 		// Where a dispatched item opens (RV-F002): the checkout that holds its target when it is of the item's project, else the workspace's checkout when the workspace holds the project, else the project's main checkout.
 		const target = dispatched && typeof poolAt!.item.task.metadata?.cwd === "string" ? repoAt(poolAt!.item.task.metadata.cwd) : undefined;
-		const dir = (dispatched ? (target && target.repo === poolAt!.item.project ? target.root : hereHas ? (workspace.worktree?.checkout_path ?? env.cwd) : poolAt!.item.project) : undefined) ?? poolAt?.item.project ?? adopted?.record.main.cwd ?? plan?.fork.source.cwd ?? worker?.dir ?? workspace.worktree?.checkout_path ?? env.cwd;
+		const dir = (dispatched ? (target && (target.repo === poolAt!.item.project || target.root.startsWith(`${poolAt!.item.project}/`)) /* a submodule of the project opens in its own checkout (TD-F017) */ ? target.root : hereHas ? (workspace.worktree?.checkout_path ?? env.cwd) : poolAt!.item.project) : undefined) ?? poolAt?.item.project ?? adopted?.record.main.cwd ?? plan?.fork.source.cwd ?? worker?.dir ?? workspace.worktree?.checkout_path ?? env.cwd;
 		if (plan && label === undefined && !isRoleLabel(String(plan.topic.name).trim())) label = String(plan.topic.name); // a fork's tab is named for its topic
 		// A fork's main is opened once its topic is on disk and its handoff delivered (fork-review-F001); a failure of either leaves the fork to ask for again. One that joined before both (an open that stopped) is finished in its own pane.
 		const finishFork = async (main: Pick<Session, "id" | "name">, tab: string, pane: string) => {

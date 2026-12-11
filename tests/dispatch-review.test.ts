@@ -114,3 +114,26 @@ test("TD-F011: with pool.enabled false the route notice keeps 0.162's sentences,
 	assert.doesNotMatch(off, /forward: "<event id>"/);
 	assert.match(off, /open one with boss_open_main \(the request verbatim, sender 01api, topic/);
 });
+
+import { releasesOnClose } from "../src/pool/dispatch.ts";
+test("TD-F014: a resident pi tower's dispatch_returned names calls a pi tower has: boss_open_main with a request, pool unplaceable, and on a give-back only the open", async () => {
+	const a = pool({ to: "m1", at: NOW });
+	const got = claimItem(a.dir, a.key, a.id, { by: "m1", now: NOW + 1 });
+	assert.ok(!("refusal" in got));
+	await dispatchLook(a.host(NOW + 2)); // the accept
+	returnItem(a.dir, a.key, a.id, { n: got.n, now: NOW + 3, why: "too big" });
+	await dispatchLook(a.host(NOW + 4));
+	const text = a.sent.find((s) => s.to === T && /^dispatch_returned: /.test(s.text))?.text ?? "";
+	assert.match(text, new RegExp(`boss_open_main \\{"request":"Take pool item ${a.id}","pool":"${a.id}"`));
+	assert.match(text, new RegExp(`pool \\{"action":"unplaceable","item":"${a.id}"`));
+	assert.doesNotMatch(text, /pool_unplaceable|tower_reply|forward/);
+});
+
+test("TD-F015: an opener that never imported is a failed open; one that joined and imported, then closed, is a holder's give-back", () => {
+	const a = pool();
+	const opened = claimItem(a.dir, a.key, a.id, { by: "o1", now: NOW + 1, opening: NOW + 60_000 });
+	assert.ok(!("refusal" in opened));
+	assert.equal(releasesOnClose(a.read()), true, "never imported");
+	updateItem(a.dir, a.key, a.id, opened.n, (x) => ({ ...x, claim: { ...x.claim!, imported: NOW + 2 } }));
+	assert.equal(releasesOnClose(a.read()), false, "joined and imported");
+});

@@ -5,11 +5,12 @@ import { afterEach, beforeEach, test } from "node:test";
 import { bodyOf, fieldsOf, stamp } from "../src/header.ts";
 import type { Session } from "../src/herdr.ts";
 import { type Dispatched, newDispatch, withOffer } from "../src/pool/dispatch.ts";
-import { findItem, poolKey, postItem, postItemOnce, readItem } from "../src/pool/store.ts";
+import { findItem, poolKey, postItem, postItemOnce, readItem, readItems } from "../src/pool/store.ts";
 import { callControl } from "../src/server/socket.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
 import { readBook } from "../src/server/logbook.ts";
-import { topicsDir, writeTopic } from "../src/topic.ts";
+import { readTopic, topicCovers, topicsDir, writeTopic } from "../src/topic.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { type Running, until } from "./server-world.ts";
 import { repos } from "./topic-fixture.ts";
 import { TowerWorld } from "./tower-world.ts";
@@ -223,6 +224,7 @@ test("TD-F003, TD-F010: a dispatched open is refused before any tab when its top
 	assert.equal(miss.ok, false, JSON.stringify(miss));
 	assert.match(String(miss.error), /^Nothing opened: the topic's repos do not cover pool item p_[a-z2-7]{10}'s target/);
 	assert.equal(world.herdr.tabs.length, tabs, "no tab opened");
+	assert.deepEqual(readItems(world.stateDir, poolKey(r.sb).key).map((x) => x.id), [], "TD-F016: a refused open posts nothing");
 	const empty = await run.tool("boss_open_main", { sender: api.id, topic: { name: "web", scope: "web app", repos: [web] } });
 	assert.equal(empty.ok, false);
 	assert.match(String(empty.error), /request is required unless forward or pool is given/);
@@ -250,4 +252,20 @@ test("TD-F013: the hand-over goes to the first workspace whose main's topic cove
 	const handed = await run.tool("boss_open_main", { forward: ev.id, sender: api.id, topic: { name: "ttt", scope: "ttt", repos: [r.ttt] } });
 	assert.equal(handed.ok, true, JSON.stringify(handed));
 	assert.match(String(handed.text), /went to that workspace's tower \(sb-tower-wc\)/);
+});
+
+test("TD-F017: work in a submodule of the project opens in the submodule's checkout, so the opened main's derived topic covers it", async () => {
+	const s = await setup(), core = join(r.sb, "libs", "core"), at = join(core, "apps", "fe2");
+	mkdirSync(join(r.sb, ".git", "modules", "core", "worktrees"), { recursive: true });
+	mkdirSync(at, { recursive: true });
+	writeFileSync(join(core, ".git"), `gitdir: ${join(r.sb, ".git", "modules", "core")}\n`);
+	const api = main("api", "p1", r.sb);
+	topic(api.id, [join(r.sb, "src")]);
+	tower().incoming(api, routeCall(api, "r1", at, "work in the submodule"));
+	await until(() => tower().receipts.some((x) => x.messageId === "r1"), "the receipt");
+	const run = await takeRun(s), ev = run.events.find((e) => e.text.includes("work in the submodule"))!;
+	const opened = await run.tool("boss_open_main", { forward: ev.id, sender: api.id });
+	assert.equal(opened.ok, true, JSON.stringify(opened));
+	const t = readTopic(topicsDir(world.stateDir), String((opened.details as { main: string }).main));
+	assert.ok(t && topicCovers(t, at), JSON.stringify(t));
 });

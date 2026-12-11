@@ -170,7 +170,9 @@ export function withGiveBack(it: Dispatched, now: number, why: string, holderCop
 	return { ...it, task: { ...it.task, ...dispatchTask(next, cwd, it.task), subject: it.task.subject, anchor: it.task.anchor }, dispatch: next };
 }
 /** Back to the pool with no holder's give-back (TD-F007): an opener that never joined is a failed open; a pending offer is declined; else returned in the same round. */
-export const withRelease = (it: Dispatched, now: number, why: string): Dispatched => (it.claim?.opening !== undefined ? withOpenFailed(it, now) : pendingOffer(it.dispatch) ? withOutcome(it, "declined", now, why) : { ...it, dispatch: { ...it.dispatch, returned: { at: now, round: it.dispatch.round, why } } });
+export const withRelease = (it: Dispatched, now: number, why: string): Dispatched => (releasesOnClose(it) ? withOpenFailed(it, now) : pendingOffer(it.dispatch) ? withOutcome(it, "declined", now, why) : { ...it, dispatch: { ...it.dispatch, returned: { at: now, round: it.dispatch.round, why } } });
+/** Whether a closed holder's claim goes back as a failed open, keeping the round (TD-F007, TD-F015). */
+export const releasesOnClose = (it: Item): boolean => Boolean(it.dispatch && it.claim?.opening !== undefined && it.claim.imported === undefined); // a main that joined and imported, then closed, gives it back
 /** Withdrawn by its requester (A2). */
 export const withWithdrawn = (it: Dispatched, by: string, now: number): Dispatched => ((x) => ({ ...x, state: "dropped" as const, dispatch: { ...it.dispatch, withdrawn: { by, at: now } }, history: [...it.history, { at: now, what: "withdrawn", by }].slice(-20) }))((({ for: _f, ...r }) => r)(it));
 
@@ -261,23 +263,24 @@ export function takenLine(it: Dispatched, taker: { id: string; name: string }): 
 	const before = last.outcome === "timeout" ? `${id8(last.to)} did not answer in 15 min` : `${id8(last.to)} declined pool item ${it.id} «${it.task.subject}»${last.why ? ` (${last.why})` : ""}`;
 	return `sb: ${before}; ${opened}, which took it as a todo and sends you the result.`;
 }
-const openCall = (it: Dispatched) => `boss_open_main ${JSON.stringify({ pool: it.id, sender: it.dispatch.requester.id, topic: { name: "…", scope: "…", repos: [cwdOf(it)] } })}`;
+/** The open a tower makes for it: a run's, or a resident pi tower's, which opens with a request (TD-F014). */
+const openCall = (it: Dispatched, pi = false) => `boss_open_main ${JSON.stringify({ ...(pi ? { request: `Take pool item ${it.id}` } : {}), pool: it.id, sender: it.dispatch.requester.id, topic: { name: "…", scope: "…", repos: [cwdOf(it)] } })}`;
 /** `dispatch_returned` to the placing tower (§7): why it came back, and the ready calls. */
-export function returnedNotice(it: Dispatched): string {
+export function returnedNotice(it: Dispatched, pi = false): string {
 	const d = it.dispatch, last = [...d.offers].reverse().find((o) => o.round === (d.returned?.round ?? d.round) && o.outcome !== undefined && o.outcome !== "failed" && o.outcome !== "accepted");
 	const head = `dispatch_returned: ${it.id} «${it.task.subject}» for ${who(d.requester)}:`;
 	if (d.held) return `${head} its holder gave it back in round ${MAX_ROUND} (${d.returned?.why ?? "given back"}), so it is held for the boss: record a wait for the boss on it; no offer or open is taken.`;
 	const why = d.returned?.giveBack
-		? `its holder gave it back (${d.returned.why}), so round ${d.round} starts: you may offer it once to a main whose scope fits (tower_reply {to, forward: "<this notice's event id>"}) or open one:`
+		? pi ? `its holder gave it back (${d.returned.why}), so round ${d.round} starts. Open a main for it:` : `its holder gave it back (${d.returned.why}), so round ${d.round} starts: you may offer it once to a main whose scope fits (tower_reply {to, forward: "<this notice's event id>"}) or open one:`
 		: last?.outcome === "timeout" ? `${id8(last.to)} did not answer in 15 min. It is never offered again this round. Open a main for it:`
 		: last?.outcome === "closed" ? `${id8(last.to)} closed before answering. It is never offered again this round. Open a main for it:`
 		: last ? `${id8(last.to)} declined it${last.why ? ` (${last.why})` : ""}. It is never offered again this round. Open a main for it:`
 		: `${d.returned?.why ?? "it came back"}. Open a main for it:`;
-	return `${head} ${why} ${openCall(it)}; nobody here: pool_unplaceable ${JSON.stringify({ item: it.id, why: "…" })}.`;
+	return `${head} ${why} ${openCall(it, pi)}; nobody here: ${pi ? `pool ${JSON.stringify({ action: "unplaceable", item: it.id, why: "…" })}` : `pool_unplaceable ${JSON.stringify({ item: it.id, why: "…" })}`}.`;
 }
 /** `dispatch_handed` to the tower that holds the item's repository (M11): one offer of its own this round, or an open. */
-export const handedNotice = (it: Dispatched, fromLabel: string) =>
-	`dispatch_handed: ${it.id} «${it.task.subject}» for ${who(it.dispatch.requester)} came from the tower of ${fromLabel}: its work is in ${cwdOf(it)}, which your workspace holds. Offer it once to a main of yours whose scope fits: tower_reply {to: <session id>, forward: "<this notice's event id>"}; none fits: ${openCall(it)}.`;
+export const handedNotice = (it: Dispatched, fromLabel: string, pi = false) =>
+	`dispatch_handed: ${it.id} «${it.task.subject}» for ${who(it.dispatch.requester)} came from the tower of ${fromLabel}: its work is in ${cwdOf(it)}, which your workspace holds. ${pi ? `Open a main for it: ${openCall(it, true)}.` : `Offer it once to a main of yours whose scope fits: tower_reply {to: <session id>, forward: "<this notice's event id>"}; none fits: ${openCall(it)}.`}`;
 /** The answer to a main's decline of a dispatched item (RV-F015). */
 export const declinedAnswer = (id: string) => `Declined ${id}; it goes back to the tower, which opens a main for it.`;
 /** The intake's line to a main that answers an offer in text (RV-F009). */
