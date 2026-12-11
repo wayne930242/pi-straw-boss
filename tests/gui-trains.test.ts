@@ -317,3 +317,9 @@ test("stacked trains (§6): the train card's chip for each state, in both langua
 	assert.equal(stackEl.length, 1);
 	assert.equal(stackEl[0]!.textContent, "疊在 1211a 上");
 });
+
+test("RV3-F001: an unknown base wait reads as such in the yard, in both languages", () => {
+	const w = { base: { train: "unknown", round: 0, head: "", unknown: true as const } };
+	assert.equal(T.waitWords(w), "等底車：這列車的 stack.json 不是最新");
+	assert.equal(en(() => T.waitWords(w)), "waiting for its base: this train's stack.json is not current");
+});

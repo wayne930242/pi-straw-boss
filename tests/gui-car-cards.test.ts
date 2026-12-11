@@ -51,3 +51,11 @@ test("a main's unit card lists its cars, each with a button that opens the yard 
 	assert.deepEqual([items[1]!.dataset.tone, text(items[1]!, "car-wait"), items[1]!.find((x) => x.classes.has("car-see"))[0]!.dataset.yardCode], ["bad", "not the tip", undefined]);
 	assert.equal(card("m2").find((x) => x.classes.has("cars"))[0]!.hidden, true);
 });
+
+test("RV3-F001: a car card words an unknown base wait as such, in both languages, with no holder", () => {
+	const f = fact({ waits: [{ base: { train: "unknown", round: 0, head: "", unknown: true } }] });
+	locale = "zh-TW";
+	assert.equal(carCard(f, NOW).wait, "等底車：這列車的 stack.json 不是最新");
+	locale = "en";
+	try { assert.equal(carCard(f, NOW).wait, "waiting for its base: this train's stack.json is not current"); } finally { locale = "zh-TW"; }
+});

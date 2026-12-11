@@ -709,6 +709,17 @@ function stackedPair(w: World, base: Partial<{ merged: boolean; round: number; h
 	return (over: Record<string, unknown>) => (writeBoard(w.stateDir, board(on, { steps: [], round: Number(over.round ?? 1) })), file(on, over));
 }
 
+test("RV3-F001: a re-cut whose own stack.json is not current waits on an unknown base, with no holder in the gate file", async () => {
+	const w = world();
+	stackedPair(w);
+	writeFileSync(join(codeDir(w), "stack.json"), "garbage");
+	const g = start(w, step(w, 1, { run: "true" }, { recut: { from: SHA_A } }, { kind: "assemble", name: "re-cut" }), { alive: () => true });
+	await until(() => g.lines.length === 1, "the unknown base wait");
+	assert.equal(last(g).progress.message, "waiting: base unknown (this train's stack.json is not current)");
+	assert.deepEqual(last(g).sb.waits, [{ base: { train: "unknown", round: 0, head: "", unknown: true } }]);
+	assert.equal(readGate(join(codeDir(w), "gate-1.json"))?.holder, undefined);
+});
+
 test("a re-cut waits on its base train merging B (waiting: base ...), starts when the base's merge passed, and ends broken when the base starts a new round", async () => {
 	const w = world(), base = stackedPair(w);
 	const g = start(w, step(w, 1, { run: "true" }, { recut: { from: SHA_A } }, { kind: "assemble", name: "re-cut" }), { alive: () => true });

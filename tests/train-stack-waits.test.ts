@@ -129,7 +129,7 @@ test("RV-F006: N's newest land counts: a failed land followed by a passed rerun 
 	assert.equal(factsOf(read, { now: Date.parse("2026-12-11T09:01:00Z"), alive: () => true }).ended, "landed");
 });
 
-test("RV2-F002: an unknown base wait keeps its unknown mark through the yard and reads as such in car rows, with no holder", () => {
+test("RV2-F002: the car row words an unknown base wait as such, in both languages, with no holder", () => {
 	const w = { base: { train: "unknown", round: 0, head: "", unknown: true as const } };
 	assert.equal(waitWords(w, "en"), "waits base (this train's stack.json is not current)");
 	assert.equal(waitWords(w, "zh-TW"), "等底車（這列車的 stack.json 不是最新）");
