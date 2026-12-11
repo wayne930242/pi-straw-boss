@@ -200,3 +200,11 @@ test("the probe reads no branch while the session has no car and no slip, and re
 	w.todos([todo(1, "MP-5810 料號欄位", "in_progress", "t_aaaaaaaaab")]);
 	assert.equal(w.probe()!.rows[0]?.item, "t_aaaaaaaaab", "a changed branch is read again");
 });
+
+test("stacked trains (§6): a stacked train's car reads `on 1211a`, and `waits 1211a` while its re-cut waits on the base", () => {
+	const stacked = fact({ train: "2026-12-11-b", on: "2026-12-11-a", stage: { kind: "full-check", at: 3, of: 4, attempt: 1 } });
+	assert.deepEqual(factLine(stacked, "en", NOW), { line: "🚂 1211b ▰▰▱▱ full-check · on 1211a", tone: "ok" });
+	assert.deepEqual(factLine(stacked, "zh-TW", NOW), { line: "🚂 1211b ▰▰▱▱ full-check · 疊在 1211a 上", tone: "ok" });
+	const waiting = fact({ train: "2026-12-11-b", on: "2026-12-11-a", stage: { kind: "assemble", at: 1, of: 4, attempt: 2 }, waits: [{ base: { train: "2026-12-11-a", round: 1, head: SHA_B } }] });
+	assert.deepEqual(factLine(waiting, "en", NOW), { line: "🚂 1211b ▱▱▱▱ assemble (try 2) · on 1211a", wait: "waits 1211a", tone: "wait" });
+});

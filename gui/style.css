@@ -1527,6 +1527,8 @@ dialog.sheet.yard p { margin: 0; } dialog.sheet.yard .yard-counts { margin-top: 
 .yard-pill[data-current] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 35%, transparent); }
 .yard-wait { margin: 0; color: var(--gold); font-size: 13px; } .yard-need { margin: 0; color: var(--dim); font-size: 12px; } .yard-cut { margin: 0; color: var(--dim); font-size: 11px; }
 .yard-tickets-line { color: var(--dim); font: 12px var(--mono); }
+.yard-stack { --c: var(--accent); padding: 1px 8px; border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); border-radius: 999px; color: var(--c); font-size: 12px; }
+.yard-stack[data-stack="kept"] { --c: var(--ok); } .yard-stack[data-stack="rerun"] { --c: var(--gold); } .yard-stack[data-stack="broken"] { --c: var(--err-soft); }
 .yard-reason, .yard-problem { margin: 0; color: var(--err-soft); font-size: 13px; overflow-wrap: anywhere; } .yard-empty { margin: 8px 0 0; color: var(--dim); }
 .yard-cars { list-style: none; padding: 0; margin: 2px 0 0; display: grid; gap: 4px; }
 .yard-car { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 12.5px; }

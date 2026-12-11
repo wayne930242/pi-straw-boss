@@ -236,6 +236,7 @@ export function readYards(deps: YardDeps, join_: YardJoin): Yards | undefined {
 				...(board.removed?.length ? { removed: board.removed.slice(0, MAX_VIEW_CARS).map((r) => ((notice) => ({ ticket: clean(r.ticket, 64), why: clean(r.why, 300), ...(notice ? { notice } : {}) }))(r.head ? noticeOf(board.app, r.head) : undefined)) } : {}),
 				cars: board.cars.slice(0, MAX_VIEW_CARS).map((c) => carView(c, board.app, nods)), steps: shown.map(view), ...(steps.length > shown.length ? { stepsCut: steps.length - shown.length } : {}),
 				...(held.lanes.length || held.targets.length ? { holds: { lanes: held.lanes, targets: held.targets } } : {}),
+				...((p) => (p ? { stack: { on: clean(p.on, 32), state: p.state, ...(p.tree ? { tree: p.tree } : {}), ...(p.onto ? { onto: p.onto } : {}), ...(p.why ? { why: clean(p.why, 300) } : {}) } } : {}))(fact.stack?.stack),
 			};
 		};
 		// One train that cannot be shown is that train's `unreadable`, not the whole snapshot's (TY-F001).

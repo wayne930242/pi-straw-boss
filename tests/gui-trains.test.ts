@@ -302,3 +302,18 @@ test("a project with no train and no problem says so; a yard that could not be r
 	const bad = drawProject(T.projectView({ project: "acme", forming: [], trains: [], waiting: [], problem: "yard.json: cannot read" }, CTX, () => undefined)) as unknown as El;
 	assert.ok(bad.textContent.includes("調車場讀不到：yard.json: cannot read"));
 });
+
+test("stacked trains (§6): the train card's chip for each state, in both languages, and the yard draws it", () => {
+	const chip = (stack: YardTrainRow["stack"]) => T.trainView(train(N, { stack }), CTX).stack;
+	assert.deepEqual(chip({ on: "2026-12-11-a", state: "stacked" }), { text: "疊在 1211a 上", state: "stacked" });
+	assert.deepEqual(chip({ on: "2026-12-11-a", state: "recut", tree: "same", onto: SHA }), { text: "重切：沿用檢查", state: "kept" });
+	assert.deepEqual(chip({ on: "2026-12-11-a", state: "recut", tree: "differs" }), { text: "重切：重跑檢查", state: "rerun" });
+	assert.deepEqual(chip({ on: "2026-12-11-a", state: "broken", why: "base train 2026-12-11-a is red" }), { text: "底車失效：開新一輪", state: "broken", title: "base train 2026-12-11-a is red" });
+	assert.deepEqual(en(() => [chip({ on: "2026-12-11-a", state: "stacked" })?.text, chip({ on: "2026-12-11-a", state: "recut", tree: "same" })?.text, chip({ on: "2026-12-11-a", state: "recut", tree: "differs" })?.text, chip({ on: "2026-12-11-a", state: "broken" })?.text]), ["on 1211a", "re-cut: gates kept", "re-cut: gates rerun", "base broken: new round"]);
+	assert.equal(chip(undefined), undefined);
+	assert.equal(T.waitWords({ base: { train: "2026-12-11-a", round: 1, head: SHA } }), "等底車 1211a 合併");
+	const drawn = drawProject(T.projectView(project({ trains: [train(N, { stack: { on: "2026-12-11-a", state: "stacked" } })] }), CTX, () => undefined)) as unknown as El;
+	const stackEl = drawn.find((el) => el.classes.has("yard-stack"));
+	assert.equal(stackEl.length, 1);
+	assert.equal(stackEl[0]!.textContent, "疊在 1211a 上");
+});

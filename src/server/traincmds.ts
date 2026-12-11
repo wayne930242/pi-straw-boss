@@ -9,7 +9,8 @@ import { evidencePath } from "../train/evidencepath.ts";
 import { type Fetched, slipNeeds, type VersionSource } from "../train/needscheck.ts";
 import { appsPlaces, carRepos, enclosingAppsDir, openRefusal, projectAppsDir, readAppIntegration } from "../train/appsconfig.ts";
 import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, MAX_CLEARS, readBoard, readStackFile, readTrainboards, readUnwrittenClears, STALE_MS, UNWRITTEN_CLEARS, type Writer, writeBoard, writeUnwrittenClears } from "../train/board.ts";
-import { isName, isObject, SHA_RE, validateStep } from "../train/spec.ts";
+import { isName, isObject, SHA_RE, shortCode, validateStep } from "../train/spec.ts";
+import type { StackFile } from "../train/stackfile.ts";
 import { endOf as carEnd, noticeStatus, stateLine, type Attempt } from "../train/cars.ts";
 import { carsFolderOk, listCars, MAX_CAR_FILES } from "../trainboard.ts";
 import { holding, loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait, waitMessage } from "../train/waits.ts";
@@ -216,6 +217,8 @@ export interface TrainRow {
 	cars: { tickets: string[]; branch: string; head: string; coordinator: string }[]; holds?: { lanes: string[]; targets: string[] };
 	/** How `train end` ended it, when it did; `endProblem` when its `end.json` is there and was not taken. */
 	end?: BoardEnd; endProblem?: string;
+	/** Its `stack.json` while current (stacked trains §6). */
+	stack?: StackFile;
 }
 export interface Status { load?: { now: number; cores: number }; locks: { name: string; train: string; step: number; pid: number; since: string }[]; trains: TrainRow[]; truncated: boolean; unlisted: string[] }
 
@@ -231,7 +234,7 @@ export function trainStatus(io: Pick<TrainIo, "stateDir" | "now" | "alive" | "lo
 		const train = facts[i]!;
 		if (!read.ok) return { project: read.project, code: read.code, state: "unreadable", reason: read.reason, steps: [], cars: [] };
 		const { board } = read, steps = board.steps.map((s): StepRow => {
-			const fact: FactStep = { id: s.id, kind: s.kind, status: s.status, round: s.round, ...(s.holds ? { holds: s.holds } : {}), ...(s.load ? { load: s.load } : {}), ...(s.lock ? { lock: s.lock } : {}) };
+			const fact: FactStep = train.steps.find((x) => x.id === s.id) ?? { id: s.id, kind: s.kind, status: s.status, round: s.round, ...(s.holds ? { holds: s.holds } : {}), ...(s.load ? { load: s.load } : {}), ...(s.lock ? { lock: s.lock } : {}) };
 			const gate = s.status === "in_progress" ? readGate(join(dirname(read.file), `gate-${s.id}.json`)) : undefined;
 			return {
 				id: s.id, kind: s.kind, name: s.name, status: s.status, round: s.round, ...(s.outcome ? { outcome: s.outcome } : {}),
@@ -241,7 +244,7 @@ export function trainStatus(io: Pick<TrainIo, "stateDir" | "now" | "alive" | "lo
 		const held2 = holding(train);
 		return {
 			project: board.project, app: board.app, code: board.code, state: train.state, session: { id: board.writer.session, pid: board.writer.pid, live: alive(board.writer) }, round: board.round, steps,
-			cars: board.cars.map((c) => ({ tickets: c.tickets, branch: c.branch, head: c.head, coordinator: c.coordinator })), holds: { lanes: held2.lanes, targets: held2.targets }, ...(train.state === "ended" && endOf(board, read.end) ? { end: endOf(board, read.end)! } : {}), ...(read.endProblem ? { endProblem: read.endProblem } : {}),
+			cars: board.cars.map((c) => ({ tickets: c.tickets, branch: c.branch, head: c.head, coordinator: c.coordinator })), holds: { lanes: held2.lanes, targets: held2.targets }, ...(train.state === "ended" && endOf(board, read.end) ? { end: endOf(board, read.end)! } : {}), ...(read.endProblem ? { endProblem: read.endProblem } : {}), ...(train.stack ? { stack: train.stack } : {}),
 		};
 	});
 	return { ...(load ? { load } : {}), locks, trains, truncated, unlisted };
@@ -250,11 +253,22 @@ export function trainStatus(io: Pick<TrainIo, "stateDir" | "now" | "alive" | "lo
 const waitText = (w: Wait) => ("load" in w ? `load <=${w.load.max} (now ${w.load.now})` : "lock" in w ? `lock ${w.lock.name}${w.lock.holder ? ` held by ${w.lock.holder.train} #${w.lock.holder.step}` : ""}`
 	: "base" in w ? waitMessage([w]).replace(/^waiting: /, "") : "lane" in w ? `lane ${w.lane.app} held by ${w.lane.holder}${w.lane.why ? ` (${w.lane.why})` : ""}` : `target ${w.target.target} held by ${w.target.holder}${w.target.why ? ` (${w.target.why})` : ""}`);
 
+/** A stacked round in `train status` (stacked trains §6): on its base, re-cut with the gates kept or rerun, or broken. */
+export function stackWords(p: NonNullable<StackFile["stack"]>): string {
+	const on = shortOr(p.on);
+	if (p.state === "broken") return `broken: ${p.why ?? `base train ${on}`}`;
+	if (p.state === "recut") return p.tree === "same" ? `re-cut onto ${p.onto?.slice(0, 12) ?? "?"}, gates kept` : "re-cut, gates rerun";
+	return `on ${on} @ ${p.head.slice(0, 12)}, stacked`;
+}
+const shortOr = (code: string) => { try { return shortCode(code); } catch { return code; } };
+
 function render(s: Status): string {
 	const lines = [s.load ? `load ${Math.round(s.load.now * 10) / 10} on ${s.load.cores} cores` : "load unknown", s.locks.length ? `locks: ${s.locks.map((l) => `${l.name} (${l.train} #${l.step}, pid ${l.pid})`).join(", ")}` : "locks: none"];
 	for (const t of s.trains) {
 		lines.push(`${t.project} ${t.app ?? "?"} ${t.code} ${t.state}${t.session ? ` session ${t.session.id} ${t.session.live ? "live" : "gone"}` : ""}${t.round ? ` round ${t.round}` : ""}${t.reason ? ` (${t.reason})` : ""}`);
 		if (t.endProblem) lines.push(`  (${t.endProblem}; the train reads as it would without it)`);
+		const part = t.stack?.stack;
+		if (part) lines.push(`  stack: ${stackWords(part)}`);
 		if (t.end) lines.push(`  end ${t.end.outcome}${t.end.commit ? ` ${t.end.commit.slice(0, 12)}` : ""}: ${t.end.reason} (evidence: ${t.end.evidence}; ${t.end.by}, ${t.end.at})`);
 		for (const c of t.cars) lines.push(`  car ${c.tickets.join(",")} ${c.branch} (${c.coordinator})`);
 		for (const st of t.steps) lines.push(`  #${st.id} ${st.kind} ${st.name}: ${st.status}${st.outcome ? ` ${st.outcome}` : ""}${st.gate ? ` [${st.gate.state}: ${st.gate.message}]` : ""}${st.waits.length ? ` waits ${st.waits.map(waitText).join("; ")}` : ""}`);

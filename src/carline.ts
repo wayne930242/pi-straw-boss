@@ -22,14 +22,14 @@ const W = {
 	"zh-TW": {
 		attempt: (n: number) => `（第 ${n} 次）`, departed: "已出發", stale: "火車停滯", waiting: (app: string) => `🚉 ${app} 等發車`, landed: "已落地", returned: "↩ 退回", dropped: "剔除", sent: "📮 已送出", unreceived: "調度員還沒收",
 		load: (max: number, now: number) => `等負載 ≤${max}（現在 ${now}）`, lock: (name: string) => `等鎖 ${name}`, lockHeld: (name: string, holder: string) => `等 ${holder}（鎖 ${name}）`,
-		holder: (holder: string) => `等 ${holder}`, holderStale: (wait: string) => `${wait}（它已停滯）`, holderUnread: (wait: string) => `${wait}（它的看板讀不到）`,
+		holder: (holder: string) => `等 ${holder}`, on: (code: string) => `疊在 ${code} 上`, holderStale: (wait: string) => `${wait}（它已停滯）`, holderUnread: (wait: string) => `${wait}（它的看板讀不到）`,
 		departs: (cars: number, min: number, left: number) => `滿 ${cars} 節或 ${min} 分（${left > 0 ? `還 ${left} 分` : "時間到"}）`,
 		other: "其他車廂", trains: "火車", title: "車廂", none: "沒有車廂：這個 session 沒有還在路上、或 30 分鐘內結束的車。",
 	},
 	en: {
 		attempt: (n: number) => ` (try ${n})`, departed: "departed", stale: "train stalled", waiting: (app: string) => `🚉 ${app} waiting to depart`, landed: "landed", returned: "↩ returned", dropped: "dropped", sent: "📮 sent", unreceived: "not received yet",
 		load: (max: number, now: number) => `waits load ≤${max} (now ${now})`, lock: (name: string) => `waits lock ${name}`, lockHeld: (name: string, holder: string) => `waits ${holder} (lock ${name})`,
-		holder: (holder: string) => `waits ${holder}`, holderStale: (wait: string) => `${wait} (stalled)`, holderUnread: (wait: string) => `${wait} (board unreadable)`,
+		holder: (holder: string) => `waits ${holder}`, on: (code: string) => `on ${code}`, holderStale: (wait: string) => `${wait} (stalled)`, holderUnread: (wait: string) => `${wait} (board unreadable)`,
 		departs: (cars: number, min: number, left: number) => `leaves at ${cars} cars or ${min} min (${left > 0 ? `${left} min left` : "time is up"})`,
 		other: "Other cars", trains: "Trains", title: "Cars", none: "No cars: this session has no car on its way, nor one that ended in the last 30 minutes.",
 	},
@@ -70,7 +70,7 @@ export function factLine(f: CarFact, lang: Locale, now: number): { line: string;
 	switch (f.phase) {
 		case "riding": {
 			const waits = (f.waits ?? []).slice(0, 2).map((w) => waitWords(w, lang)).join(" · ");
-			return out(`🚂${at} ${stageWords(f, lang)}`, f.stale ? "warn" : waits ? "wait" : "ok", f.stale ? t.stale : waits || undefined);
+			return out(`🚂${at} ${stageWords(f, lang)}${f.on ? ` · ${t.on(short(f.on)!)}` : ""}`, f.stale ? "warn" : waits ? "wait" : "ok", f.stale ? t.stale : waits || undefined);
 		}
 		case "waiting": {
 			const d = f.departs, left = d ? Math.ceil((Date.parse(d.oldest) + d.maxWaitMin * 60_000 - now) / 60_000) : 0;

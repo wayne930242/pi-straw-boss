@@ -54,7 +54,10 @@ export interface YardTrainRow {
 	/** How many older steps were left out (a train shows its newest 64). */
 	stepsCut?: number;
 	holds?: { lanes: string[]; targets: string[] };
+	/** A stacked round (docs/specs/2026-12-11-stacked-trains.md §6): the base train, how it stands, and the re-cut's tree verdict. */
+	stack?: YardStack;
 }
+export interface YardStack { on: string; state: "stacked" | "recut" | "broken"; tree?: "same" | "differs"; onto?: string; why?: string }
 
 export interface YardFormingRow { code: string; app: string; status: "forming" | "departing" | "refused"; cars: YardCar[]; departs?: import("./risk.ts").Departs }
 

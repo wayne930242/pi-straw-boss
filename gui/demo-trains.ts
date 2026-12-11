@@ -5,9 +5,9 @@ import { getLocale } from "./paraglide/runtime.js";
 
 // The demo's trains (`?trains=<state>`, docs/specs/2026-11-07-train-workers.md §11.2): the yards of the net snapshot with invented projects, the integrator and the train units in a tab of the Harbor base, and the load. Every state of the page
 // has one: `all` (the default for `?trains`), `forming`, `running`, `waiting`, `mutual` (two trains wait for the same lane and target), `round2` (a car removed from a re-assembly), `notices` (every kind of car notice), `stale`, `ended`, `unreadable`,
-// `empty` (a yard with no train yet), and `loose` (a yard no unit of the net places: the header's chip). `&yard` opens the yard a moment after the page starts, for pictures.
+// `empty` (a yard with no train yet), `stacked` (a train gating on the head of the one merging, docs/specs/2026-12-11-stacked-trains.md, and a re-cut one), and `loose` (a yard no unit of the net places: the header's chip). `&yard` opens the yard a moment after the page starts, for pictures.
 
-export const TRAIN_STATES = ["all", "forming", "running", "waiting", "mutual", "round2", "notices", "stale", "ended", "unreadable", "empty", "loose"] as const;
+export const TRAIN_STATES = ["all", "forming", "running", "waiting", "mutual", "round2", "notices", "stale", "ended", "unreadable", "empty", "loose", "stacked"] as const;
 export type TrainState = (typeof TRAIN_STATES)[number];
 export const isTrainState = (value: string | null): value is TrainState => (TRAIN_STATES as readonly (string | null)[]).includes(value);
 
@@ -40,12 +40,17 @@ export function trainsDemo(net: Net, state: TrainState, now: number): void {
 	const stale = row("k", { state: "stale", writerLive: false, updated: ago(44), holds: { lanes: ["web"], targets: [] }, steps: [passed(1, "assemble", "assemble", { holds: { lane: "web" } }), step(2, "full-check", "completed", { name: "unit", outcome: "failed" }), step(3, "merge", "completed", { outcome: "void", why: "skipped" }), step(4, "merge", "in_progress", { holds: { lane: "web" } })] });
 	const ended = row("e", { state: "ended", writerLive: false, key: undefined, updated: ago(300), steps: [passed(1, "assemble"), passed(2, "review"), passed(3, "full-check", "unit"), passed(4, "merge"), passed(5, "ci"), passed(6, "land")] });
 	const bad = row("b", { state: "unreadable", key: undefined, reason: "file is 70 KB, more than 64 KB", reasonKind: "toobig", cars: [], steps: [] });
+	// A stacked pair: g merges its head while h, stacked on it, has gated there and waits on g's merge for its re-cut; i re-cut onto its base with the gates kept.
+	const merging = row("g", { app: "v3", steps: [passed(1, "assemble"), passed(2, "review"), passed(3, "full-check", "unit"), step(4, "merge", "in_progress"), step(5, "ci", "pending"), step(6, "land", "pending")], cars: [car(["T-60"])] });
+	const stackedOn = row("h", { app: "v3", holds: { lanes: ["v3"], targets: [] }, stack: { on: code("g"), state: "stacked" }, cars: [car(["T-61"])], steps: [passed(1, "assemble"), passed(2, "review"), passed(3, "full-check", "unit"), step(4, "assemble", "in_progress", { name: "re-cut", waits: [{ base: { train: code("g"), round: 1, head: SHA } }] }), step(5, "merge", "pending")] });
+	const recut = row("i", { app: "v3", stack: { on: code("f"), state: "recut", tree: "same", onto: SHA }, cars: [car(["T-62"])], steps: [passed(1, "assemble"), passed(2, "review"), passed(3, "full-check", "unit"), passed(4, "assemble", "re-cut"), step(5, "merge", "in_progress")] });
 	const forming = [
 		{ code: code("s"), app: "web", status: "forming" as const, cars: [car(["T-20"], { departs: "alone", accepted: [{ kind: "e2e", nod: said("測過了", "tested") }] }), car(["T-21"], { departs: "after 23:30", accepted: [] })], departs: { maxCars: 4, maxWaitMin: 60, oldest: ago(37) } },
 		{ code: code("u"), app: "api", status: "departing" as const, cars: [car(["T-22"], { departs: "by 18:00" })] }, { code: code("v"), app: "web", status: "refused" as const, cars: [car(["T-23"])] },
 	];
 	const parts: Record<TrainState, Partial<ProjectYard> & { trains: YardTrainRow[] }> = {
 		all: { trains: [running, waiting, mutualB, round2, notices, stale, ended, bad], waiting: [code("q")], forming },
+		stacked: { trains: [merging, stackedOn, recut], waiting: [code("h")] },
 		forming: { trains: [], waiting: [], forming }, running: { trains: [running], waiting: [] }, waiting: { trains: [running, waiting], waiting: [] }, mutual: { trains: [running, waiting, mutualA, mutualB], waiting: [code("p"), code("q")] },
 		round2: { trains: [round2], waiting: [] }, notices: { trains: [notices], waiting: [] }, stale: { trains: [stale], waiting: [] }, ended: { trains: [ended], waiting: [] }, unreadable: { trains: [bad], waiting: [] }, empty: { trains: [], waiting: [] }, loose: { trains: [], waiting: [] },
 	};

@@ -32,6 +32,8 @@ export interface CarFact {
 	stale?: true;
 	/** What the step in progress waits for. */
 	waits?: Wait[];
+	/** The base train a stacked train rides on, until its re-cut (stacked trains §6). */
+	on?: string;
 	/** The departure rule of the forming train a waiting car is in. */
 	departs?: import("./risk.ts").Departs;
 	/** A landed car's version; a returned or dropped car's reason, its first line. */
@@ -116,7 +118,7 @@ export function carFacts(input: FactInput): CarFact[] {
 			const view = riding.view, ended = view.state === "ended";
 			if (ended && now - (ms(view.updated) ?? 0) > KEEP_ENDED_MS) return;
 			const { stage, since, waits } = stageOf(view, ladder(app), input.seen, project);
-			return void out.push({ ...base, phase: "riding", train: view.code, since: since ?? ms(received?.at) ?? input.seen(`${project}/${view.code}`), ...(stage ? { stage } : {}), ...(view.state === "stale" ? { stale: true as const } : {}), ...(waits ? { waits } : {}) });
+			return void out.push({ ...base, phase: "riding", train: view.code, since: since ?? ms(received?.at) ?? input.seen(`${project}/${view.code}`), ...(stage ? { stage } : {}), ...(view.state === "stale" ? { stale: true as const } : {}), ...(waits ? { waits } : {}), ...(view.stack?.state === "stacked" ? { on: view.stack.on } : {}) });
 		}
 		const arrived = ms(forming?.cars.find((c) => c.head === head)?.arrived);
 		if (!forming && !received) return;

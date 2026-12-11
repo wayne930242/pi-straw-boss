@@ -25,6 +25,14 @@ export interface TrainView {
 	note?: string; cars: CarView[]; cut?: string; removed: string[];
 	/** Whether sb has told the coordinator of each car the round left out: a round that waits on a notice shows it (TB-F004). */
 	removedNotices: NoticeView[];
+	/** A stacked round's chip (stacked trains §6): on its base, re-cut with the gates kept or rerun, or its base broken. */
+	stack?: { text: string; state: "stacked" | "kept" | "rerun" | "broken"; title?: string };
+}
+/** The chip of a stacked round. */
+export function stackChip(s: NonNullable<YardTrainRow["stack"]>): NonNullable<TrainView["stack"]> {
+	if (s.state === "broken") return { text: m.yard_stack_broken(), state: "broken", ...(s.why ? { title: s.why } : {}) };
+	if (s.state === "recut") return s.tree === "same" ? { text: m.yard_stack_kept(), state: "kept" } : { text: m.yard_stack_rerun(), state: "rerun" };
+	return { text: m.yard_stack_on({ code: short(s.on) }), state: "stacked" };
 }
 export interface FormingView { short: string; app: string; status: YardFormingRow["status"]; word: string; condition?: string; cars: CarView[] }
 export interface ProjectView {
@@ -161,7 +169,7 @@ export function trainView(row: YardTrainRow, ctx: Ctx, locate: Locate = () => un
 		...base, status, ...(route ? { route } : {}), round: roundWords(row), tickets: [...new Set(row.cars.flatMap((c) => c.tickets))], wait, need: needWords(needy?.load, ctx.load?.cores), ...(note ? { note } : {}),
 		pills: row.steps.map((s): PillView => ({ id: s.id, text: pillText(s), title: m.yard_step_label({ kind: KIND[s.kind](), state: stateWord(s) }), state: stepState(s), round: s.round, current: s === first })),
 		cars: row.cars.map((c) => carView(c, false)), removed: (row.removed ?? []).map((r) => m.yard_removed_one({ ticket: r.ticket, why: r.why })), removedNotices: (row.removed ?? []).flatMap((r) => noticeLine({ tickets: [r.ticket], ...(r.notice ? { notice: r.notice } : {}) }) ?? []),
-		...(row.stepsCut ? { cut: m.yard_steps_cut({ count: row.stepsCut }) } : {}),
+		...(row.stepsCut ? { cut: m.yard_steps_cut({ count: row.stepsCut }) } : {}), ...(row.stack ? { stack: stackChip(row.stack) } : {}),
 	};
 }
 
