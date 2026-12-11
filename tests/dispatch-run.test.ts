@@ -8,6 +8,7 @@ import { type Dispatched, newDispatch, withOffer } from "../src/pool/dispatch.ts
 import { findItem, poolKey, postItem, postItemOnce, readItem } from "../src/pool/store.ts";
 import { callControl } from "../src/server/socket.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
+import { readBook } from "../src/server/logbook.ts";
 import { topicsDir, writeTopic } from "../src/topic.ts";
 import { type Running, until } from "./server-world.ts";
 import { repos } from "./topic-fixture.ts";
@@ -103,6 +104,8 @@ test("a run forwards a route: the main gets kind=dispatch with the body verbatim
 	assert.equal(it.task.anchor, "npm test -- parser");
 	assert.equal(it.task.metadata?.cwd, web);
 	assert.match(String(sentTo(api.id).at(-1)?.text), /the tower offered your work as pool item p_/);
+	// TD-F005: the run's offer writes the logbook's route entry, with the item.
+	assert.ok(readBook(world.slot.dir, Date.now()).entries.some((e) => e.kind === "route" && e.text.startsWith(`${f.item} «`) && (e as { to?: { id: string } }).to?.id === fe.id), JSON.stringify(readBook(world.slot.dir, Date.now()).entries));
 	const again = await run.tool("tower_reply", { to: other.id, message: "x", forward: ev.id });
 	assert.match(String(again.error), /topic does not cover|offered to fe until/);
 	topic(other.id, [r.sb]);

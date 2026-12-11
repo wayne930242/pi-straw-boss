@@ -73,6 +73,8 @@ export interface ToolHost {
 	link(body: Record<string, unknown>): Promise<Answer>;
 	/** The work board's folder, and the folder of the server's Herdr slot (its logbook, server/logbook.ts). */
 	boardDir: string; slotDir?: string;
+	/** Tower dispatch (TD-F005): the logbook entry of an offer the run makes, and the server log's line. */
+	book?: RunSide["book"]; log?(event: string, facts: Record<string, string | number | boolean>): void;
 	now(): number;
 	server: ServerTools;
 	/** A reply the run waits for: kept for the brief's open obligations. */
@@ -731,7 +733,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 /** The work event a forward names (runevents.ts `workEvent`), while the pool is on (M10). */
 const workOf = (host: ToolHost, id: string) => (host.stateDir && poolEnabled(host.stateDir) ? host.workEvent?.(id) : undefined);
 /** What the dispatch calls read of a run's host (dispatch.ts `RunSide`). */
-const sideOf = (host: ToolHost): RunSide => ({ stateDir: host.stateDir!, identity: host.identity, label: host.label, workspace: host.who.workspace, now: host.now, reach: host.reach as unknown as RunSide["reach"], peer: (id) => (host.openedAnywhere ?? host.openedFor)?.(id) !== undefined, expect: host.expect, ...(host.expectFor ? { expectFor: host.expectFor } : {}), ...(host.checkout ? { checkout: host.checkout } : {}), ...(host.towerIdOf ? { towerIdOf: host.towerIdOf } : {}), ...(host.note ? { note: host.note } : {}) });
+const sideOf = (host: ToolHost): RunSide => ({ stateDir: host.stateDir!, identity: host.identity, label: host.label, workspace: host.who.workspace, now: host.now, reach: host.reach as unknown as RunSide["reach"], peer: (id) => (host.openedAnywhere ?? host.openedFor)?.(id) !== undefined, expect: host.expect, ...(host.expectFor ? { expectFor: host.expectFor } : {}), ...(host.checkout ? { checkout: host.checkout } : {}), ...(host.towerIdOf ? { towerIdOf: host.towerIdOf } : {}), ...(host.note ? { note: host.note } : {}), ...(host.book ? { book: host.book } : {}), ...(host.log ? { log: host.log } : {}) });
 /** The open of a dispatched item (§4): the opener claims it for the reserved id; a repository another workspace holds hands it over instead (M11), with no tab opened. */
 async function openDispatched(host: ToolHost, args: Record<string, unknown>, extra: CallExtra, it: Dispatched): Promise<ToolResult> {
 	const r = it.dispatch.requester, sender = r.tower ? host.identity : r.id;

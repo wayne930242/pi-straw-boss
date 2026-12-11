@@ -1,3 +1,4 @@
+import { addEntry } from "./logbook.ts";
 import { closedOutLines } from "../closeout.ts";
 import type { Live } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
@@ -60,6 +61,8 @@ export function createTowerRunTool(core: TowersCore) {
 			// Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §4): the run's work events, another tower's expect (a hand-over's requester), the checkout, a workspace's tower identity, and the requester's noWake line.
 			workEvent: ev.workEvent, expectFor: (tower: string, main: string) => { const o = [...services.values()].find((x) => x.record.id === tower); if (o) try { addExpect(slot, o.record.workspace, { to: main, name: main.slice(0, 8), at: now(), first: "dispatched work" }, now()); } catch (cause) { error("expects", (cause as Error).message); } },
 			checkout: async () => (await workspaces(run)).find((w) => w.workspace_id === ws)?.worktree?.checkout_path ?? l.record.cwd, towerIdOf: (workspace: string) => towerId(slot, workspace),
+			book: (e: { kind: "route" | "dispatch"; from: { id: string; name: string }; to: { id: string; name: string }; route: string; text: string }) => { try { addEntry(slot.dir, { kind: e.kind, workspace: ws, label: l.record.label, at: now(), from: e.from, to: e.to, route: e.route, text: e.text }, now()); } catch (cause) { error("logbook", (cause as Error).message); } },
+			log: (event: string, facts: Record<string, string | number | boolean>) => log.line(event, facts),
 			note: (to: string, text: string) => l.reach!.post(to, text, "tower_reply", "session", false, undefined, undefined, {}, false, false, true),
 			forwardEvent: ev.forwardEvent, waitEvents: ev.waitEvents, allyMessages: () => core.hub.runs.allyMessages(request.token), askedIn: (ask: string) => core.hub.runs.askedIn(request.token, ask), ...(core.o.waits ? { waits: core.o.waits } : {}),
 			took: ev.took, copiesOf: ev.copiesOf, headEvents: ev.headEvents, deliveryOf: (ids: readonly string[], send: string) => core.hub.runs.deliveryOf(who.id, ids, send),
