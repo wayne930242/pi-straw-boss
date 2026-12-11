@@ -803,7 +803,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			onHolder: () => operateHost?.on(),
 			kit, stateDir: slot.stateDir, runsOn: () => readTowerRuns(slot.stateDir).enabled, version, pid, started: () => own.started,
 			notify: (text, level = "info") => log.line("link-notice", { level, text: phrase(text, 300) }), deps: o.link,
-			dialogAnswer: (a) => dialogsOut().answer(a), pool: poolSink({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, confirmed: (it) => void poolBox.confirmed(it), tell: (to, text) => void tellVia(() => client, serverId(slot), "capacity_notice")(to, text) }), // the work pool across devices (poolwire.ts)
+			dialogAnswer: (a) => dialogsOut().answer(a), pool: poolSink({ attended:()=>link?.attended()===true,stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, confirmed: (it) => void poolBox.confirmed(it), tell: (to, text) => void tellVia(() => client, serverId(slot), "capacity_notice")(to, text) }), // the work pool across devices (poolwire.ts)
 			// A `unit-stop` that passed the holder's checks: the tower service decides which main and whose, and the revoker carries it out (unitstop.ts). Its presence puts `unit-stop` in this box's caps.
 			unitStop: (a) => (towers ? towers.unitStop(a) : Promise.reject(new Error("The tower service is not running"))),
 			capAdjust: waitsHub!.capAdjust, jobs: waitsHub!.jobs.sink, // a box's worker cap moved by a teammate's standing main (capadjustops.ts), and the job wire (jobops.ts); their presence puts `cap.adjust` and `job.v1` in the caps

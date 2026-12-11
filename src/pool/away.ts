@@ -19,6 +19,7 @@ export interface PoolLinkDeps {
 	stateDir: string; now(): number; log: Log;
 	/** The folder `team` binds on this computer. */ project(team: string): string | undefined;
 	/** Why this computer takes no push from the sender (place.ts), or none. */ refuse?(m: PoolIn): string | undefined;
+	pullRefusal?(m: PoolIn,it: Item): string | undefined;
 	/** A pushed item was confirmed here: it may be offered, and a worker opened for it. */ confirmed?(it: Item): void;
 	/** One message to a live session of this computer: a pushed item's poster, told once it is done there. */ tell?(session: string, text: string): void;
 }
@@ -68,6 +69,14 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 			const found = findItem(d.stateDir, msg.item);
 			if(msg.op==='pull') {
 				const bound=d.project(m.team); if(m.level!=='dispatch'||!bound||!found||!d.tell||!poolEnabled(d.stateDir)||!inside(found.item.project,physical(bound)))return [];
+				if(!found.item.for){
+					const pushId=randomBytes(16).toString('hex');
+					const next=updateItem(d.stateDir,found.key,msg.item,undefined,it=>{
+						if(it.for||it.from||it.device||it.kind!=='once'||!claimable(it,readItems(d.stateDir,found.key),now)||!d.pullRefusal||d.pullRefusal(m,it))return;
+						const out=pushed(it,{team:m.team,device:m.from,label:m.fromLabel,pushId,now}); return {...out,away:{...out.away!,autoPull:true}};
+					});
+					return next?[{op:'push',pushId,item:next.id,push:pushBody(next),approvedPull:true}]:reply(msg,'refuse','item is not available for transfer');
+				}
 				const noted=updateItem(d.stateDir,found.key,msg.item,undefined,it=>{ if(!it.posted.by.startsWith('session:')||it.from||it.device||it.kind!=='once'||!claimable(it,readItems(d.stateDir,found.key),now,it.for?.session)||it.history.some(h=>h.what==='pull'&&h.by===m.from&&h.why===m.team&&h.n===offerRound(it)))return; return {...it,history:addHistory(it,{what:'pull',by:m.from,why:m.team,n:offerRound(it),at:now})}; });
 				if(noted)d.tell(noted.posted.by.slice(8),`Pool pull requested, not claimed. Approve with pool ${JSON.stringify({action:'post',item:msg.item,device:m.from})}.`); return [];
 			}
@@ -76,6 +85,7 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 				if (!found) return msg.op === "ack" ? [{ op: "cancel", pushId: msg.pushId, item: msg.item }] : [];
 				let back: PoolWire | undefined, done = false;
 				const next = updateItem(d.stateDir, found.key, msg.item, undefined, (it) => { const r = homeTake(it, msg, m.from, now); back = r.reply; done = r.done === true; return r.item; });
+				if (next?.away?.autoPull && msg.op==='ack' && next.state==='sent' && next.posted.by.startsWith('session:')) d.tell?.(next.posted.by.slice(8),`Pool item ${next.id} was claimed by ${next.away.label}.`);
 				if (next && done && next.posted.by.startsWith("session:")) d.tell?.(next.posted.by.slice(8), doneText(next));
 				if (next && done) d.log("pool-done-there", { item: next.id, by: m.from.slice(0, 6) });
 				return back ? [back] : [];

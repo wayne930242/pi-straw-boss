@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { heldHere } from "../hold.ts";
 import type { LinkHolder } from "../link/holder.ts";
 import { createPoolLink } from "../pool/away.ts";
-import { type PlaceDeps, placeItem, targetOf, targetRefusal } from "../pool/place.ts";
+import { homeRefusal, type PlaceDeps, placeItem, targetOf, targetRefusal } from "../pool/place.ts";
 import type { Item } from "../pool/rule.ts";
 import { findItem } from "../pool/store.ts";
 import { ASK_KEEP_MS, type Asks } from "./asks.ts";
@@ -14,8 +14,9 @@ type Log = (event: string, facts: Record<string, string | number | boolean>) => 
 interface Wire { stateDir: string; now(): number; log: Log; holder(): LinkHolder | undefined }
 
 /** The holder's `pool` option: pushes judged by trust and hold, mapped into the project the team binds here. */
-export const poolSink = (o: Wire & { confirmed?(it: Item): void; tell?(session: string, text: string): void }) => createPoolLink({
+export const poolSink = (o: Wire & { attended():boolean; confirmed?(it: Item): void; tell?(session: string, text: string): void }) => createPoolLink({
 	stateDir: o.stateDir, now: o.now, log: o.log, project: (team) => o.holder()?.policyOf(team)?.project,
+	pullRefusal:(m,item)=>{ const h=o.holder(), target=h?.poolTargets().find(t=>t.device===m.from && t.team===m.team); return h?.deviceId && target && h.dispatchPeer(m.from) ? homeRefusal({attended:o.attended(),self:h.deviceId,target,item,teamProject:h.policyOf(m.team)?.project}) : 'no dispatch peer'; },
 	refuse: (m) => targetRefusal(m, heldHere(o.stateDir, o.now())?.device), ...(o.confirmed ? { confirmed: o.confirmed } : {}), ...(o.tell ? { tell: o.tell } : {}),
 });
 /** What the placement reads of the holder: this device, whether it is attended, its teammates, a team's folder, and the send. */

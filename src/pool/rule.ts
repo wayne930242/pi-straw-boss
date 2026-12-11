@@ -31,7 +31,7 @@ export const ITEM_STATES: readonly ItemState[] = ["open", "claimed", "done", "dr
 /** A worker main the target opens for the item (§8, Phase C): its branch, base and model, checked there as a worker slip is. */
 export interface PoolWorker { branch: string; base?: string; model?: string }
 /** On the item's home: the teammate's device it was pushed to, the push, and what that device's board last said of it. */
-export interface Away { team: string; device: string; label: string; pushId: string; at: number; acked?: number; ask?: string; remote?: { state: string; holder?: string; sha?: string; at: number } }
+export interface Away { autoPull?:true; team: string; device: string; label: string; pushId: string; at: number; acked?: number; ask?: string; remote?: { state: string; holder?: string; sha?: string; at: number } }
 /** On the target: the device that pushed the item here and the push; offered only once `confirmed`; `reported` once its done went home. */
 export interface From { team: string; device: string; label: string; pushId: string; at: number; confirmed?: number; reported?: number; worker?: PoolWorker; ask?: string }
 export interface Item {
