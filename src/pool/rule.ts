@@ -171,7 +171,7 @@ const ago = (at: number, now: number) => `${Math.max(0, Math.floor((now - at) / 
 const pts = (it: Item) => `${it.task.points ?? 1} pt${(it.task.points ?? 1) === 1 ? "" : "s"}`;
 /** The offer to one idle main (§4, "The offer"): once per round; a decline moves the item on. */
 export const offerText = (it: Item, project: string, now: number) =>
-	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}» ${ago(it.posted.at, now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}, then import the file it names; not yours: pool ${JSON.stringify({ action: "decline", item: it.id, why: "…" })}.`;
+	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}» ${ago(it.posted.at, now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}, then import the file it names; not yours: pool ${JSON.stringify({ action: "return", item: it.id, why: "…" })}.`;
 const waitsWords: Record<WaitsWhy, (it: Item, now: number) => string> = {
 	untargeted: () => "has no target (no metadata.cwd or anchor path), so sb offers it to no main",
 	unclaimed: (it) => ((d) => `was offered to the mains whose topic covers it and none took it${d?.why ? ` (last decline: ${d.why})` : ""}`)((it.declines ?? []).filter((x) => x.round === offerRound(it)).at(-1)),

@@ -1,4 +1,6 @@
-import { poolWait } from './waittool.ts';
+import { poolList } from './list.ts';
+import { ticketField } from '../boardticket.ts';
+import { itemAfter, poolWait } from './waittool.ts';
 import { done } from './done.ts';
 import { resolve } from "node:path";
 import { Type } from "typebox";
@@ -20,10 +22,10 @@ import { branchProblem } from "../workerslip.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "The project's work pool. post: hand off work, fresh (task) or todos you moved with todo {action:\"move\",ids,to:\"pool\"} (move: its movePath); every makes it standing (5m to 7d); for directs it to one main; device pushes it to a teammate's device by label (auto: here first, then a box with room after 5 min), worker opens a worker main there on that branch. claim: take an item (the oldest you may, or item), then import the file it names; decline (why) an offer not yours. return gives it back with your progress; drop ends it (poster or tower); unplaceable (a tower, why): no main here can take it. list shows the items.";
+export const POOL_DESCRIPTION = "Shared work pool. post: what with check, points, ticket or a todo move. claim: take work, then import its file. wait: item or #todo. done: item without a todo or release link. return: give back work or decline an offer. list: open items; all adds claimed.";
 export const poolParameters = () => Type.Object({
-	action: Type.Union([Type.Literal("post"), Type.Literal("wait"), Type.Literal("claim"), Type.Literal("done"), Type.Literal("decline"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
-	task: Type.Optional(Type.Object({ subject: Type.String(), description: Type.Optional(Type.String()), activeForm: Type.Optional(Type.String()), anchor: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())) })),
+	action: Type.Union([Type.Literal("post"), Type.Literal("wait"), Type.Literal("claim"), Type.Literal("done"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
+	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
 	waitsOn: Type.Optional(Type.Array(Type.String())), after: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
 	device: Type.Optional(Type.String()), worker: Type.Optional(Type.Object({ branch: Type.String(), base: Type.Optional(Type.String()), model: Type.Optional(Type.String()) })),
@@ -99,10 +101,16 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (refusal) throw new Error(`Nothing was posted: ${refusal}`);
 			const { project, key: at } = projectOf(cwd, p.project as string | undefined);
 			await towerMay(at, project);
-			const device = deviceOf(p), by = `session:${me()}`, o = { project, by, name: name(), now, ...(device ? { device } : {}), ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(Array.isArray(p.after) ? { after: p.after as string[] } : {}) };
+			if (p.task !== undefined) throw new Error('post takes what, check, points and ticket instead of task');
+			if (p.what !== undefined) {
+				if (typeof p.what !== 'string' || !p.what.trim() || /[\r\n]/.test(p.what) || p.what.length>120) throw new Error('what is one line of at most 120 characters');
+				if (p.ticket !== undefined && (typeof p.ticket!=='string' || ticketField(p.ticket).ticket!==p.ticket)) throw new Error('invalid ticket');
+				p = {...p,task:{subject:p.what,anchor:p.check,points:p.points,metadata:{...(p.ticket ? {ticket:p.ticket} : {})}}};
+			}
+			const after = itemAfter(p), device = deviceOf(p), by = `session:${me()}`, o = { project, by, name: name(), now, ...(device ? { device } : {}), ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(after && { after }) };
 			const unknown = (o.after ?? []).filter((a) => !readItem(guiDir, at, a));
 			if (unknown.length) throw new Error(`after names no item of the pool of ${project}: ${unknown.join(", ")}`);
-			if ((p.task === undefined) === (p.move === undefined)) throw new Error("post takes task (fresh work) or move (a movePath from todo move to \"pool\"), one of them");
+			if ((p.task === undefined) === (p.move === undefined)) throw new Error("post takes what (fresh work) or move (a movePath from todo move to \"pool\"), one of them");
 			const items = p.task !== undefined ? [postTask(guiDir, p.task, o, d.priorityProof)] : postMove(guiDir, resolve(cwd, p.move as string), { ...o, from: me(), ledger });
 			if (typeof p.move === "string") pending.delete(resolve(cwd, p.move));
 			const away: string[] = [];
@@ -118,7 +126,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (!who() && p.action !== 'wait') throw new Error('this agent may only post or wait; only a tab main claims');
 		const { key, project } = projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined), items = readItems(guiDir, key);
 		if (p.action === 'wait') return poolWait(guiDir,key,me(),ledger(),p);
-		if (p.action === "list") return { text: items.length ? items.map((i) => `${i.id} ${i.state}${i.claim ? ` by ${i.claim.by.slice(0, 8)}` : ""}${i.away ? ` → ${i.away.label}${i.away.remote ? ` · ${i.away.remote.state}${i.away.remote.holder ? ` · ${i.away.remote.holder}` : ""}` : ""}` : ""}${i.from ? ` from ${i.from.label}` : ""}${i.kind === "standing" ? ` standing due ${new Date(i.due ?? 0).toISOString()}` : ""} «${i.task.subject}» (${i.task.points ?? 1} pt)`).join("\n") : `The pool of ${project} is empty.`, details: { items } };
+		if (p.action === 'list') { const {items:rows} = poolList(guiDir,now,p.all===true); return {text:rows.map(r=>JSON.stringify(r)).join('\n') || 'No open pool items.',details:{items:rows}}; }
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
 		if (p.action === "claim") {
 			const m = self(cwd), as = (x: Item) => (x.for && lineageHead(guiDir, x.for.session) === me() ? x.for.session : me()); // a directed item follows its main's lineage
@@ -138,14 +146,15 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (p.action === 'done') return done(kit, key, id, who() === 'main', mine);
 		const it = readItem(guiDir, key, id);
 		if (!it) throw new Error(`No pool item ${id} in the pool of ${project}`);
-		if (p.action === "decline") {
+		if (p.action === 'decline') throw new Error('use return to decline an offer');
+		if (p.action === 'return' && it.state === 'open') {
 			if (who() !== "main") throw new Error("only a tab's main declines a pool offer");
 			if (it.state !== "open") throw new Error(`Pool item ${id} is ${it.state}: there is nothing to decline`);
 			updateItem(guiDir, key, id, undefined, (x) => (x.state !== "open" || (x.declines ?? []).some((d) => d.by === me() && d.round === offerRound(x)) ? undefined : { ...x, declines: [...(x.declines ?? []), { by: me(), at: now, round: offerRound(x), ...(why ? { why } : {}) }].slice(-HISTORY), history: withHistory(x, { at: now, what: "declined", by: me(), ...(why ? { why } : {}) }) }));
 			return { text: `Declined ${id}; sb offers it to the next main whose topic covers it, or to the tower.`, details: { item: id } };
 		}
 		if (p.action === "unplaceable") {
-			if (who() !== "tower") throw new Error(`Only a tower of the project marks pool item ${id} unplaceable; a main declines it (pool {action: "decline"})`);
+			if (who() !== "tower") throw new Error(`Only a tower of the project marks pool item ${id} unplaceable; a main declines it (pool {action: "return"})`);
 			await towerMay(key, project);
 			const refusal = markUnplaceable(guiDir, key, id, { by: me(), why: why ?? "", now });
 			if (refusal) throw new Error(`Not marked: ${refusal}`);

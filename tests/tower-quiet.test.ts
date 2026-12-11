@@ -281,7 +281,7 @@ test("the logbook: resources, ends, expiry, and the readers (board_read's sectio
 test("board_read carries section logbook for the reader's workspace, and none in a remote turn", async () => {
 	const now = Date.now();
 	addEntry(world.stateDir, { kind: "milestone", workspace: "wA", label: "Alpha", at: now, from: { id: "main-1", name: "docs-main" }, text: "api landed" }, now);
-	const read = (remote: boolean) => readBoard({ dir: join(world.stateDir, "board"), now, net: { sessions: [], ps: [] }, scope: "local", workspace: "wA", link: { boards: async () => [], remoteScope: () => (remote ? { teams: ["t"], project: undefined } : undefined) } as never });
+	const read = (remote: boolean) => readBoard({ dir: join(world.stateDir, "board"), now, net: { sessions: [], ps: [] }, scope: "local", workspace: "wA", towerLog:true, link: { boards: async () => [], remoteScope: () => (remote ? { teams: ["t"], project: undefined } : undefined) } as never });
 	assert.match(((await read(false)).logbook as { recent: string[] }).recent[0]!, /milestone from «docs-main» \(main-1\): «api landed»/);
 	assert.equal((await read(true)).logbook, undefined, "a peer's turn sees no logbook");
 });

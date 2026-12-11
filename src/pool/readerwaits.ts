@@ -1,0 +1,14 @@
+import { dirname, join } from 'node:path';
+import { capDir, readCaps, readSent } from '../capacity.ts';
+import { devicePool } from './store.ts';
+import { waitResolver } from '../server/waitresolve.ts';
+
+export async function readerWaits(boardDir: string, reader: string, now: number) {
+	const dir = dirname(boardDir), caps = readCaps(capDir(boardDir),now), items = devicePool(dir) ?? [], resolve = waitResolver(dir,caps,items,[]), sent=readSent(join(dir,'pool'));
+	const own = caps.find(c=>c.session===reader)?.waits ?? [];
+	const todos = await Promise.all(own.map(async w => ({todo:w.id,links:(await Promise.all(w.links.map(async link=>{
+		const state = await resolve(link), prefix=`wake:${reader}:${w.uid ?? `#${w.id}`}:${link}:`, last=Object.entries(sent).filter(([k])=>k.startsWith(prefix)).sort((a,b)=>b[1]-a[1])[0]?.[0].slice(prefix.length);
+		if (w.inferred && state.unknown && !last) return []; return [`${link} ${state.state==='open' && last ? last : state.state}`];
+	}))).flat()})));
+	return [...todos.filter(w=>w.links.length),...items.filter(i=>(i.state==='open'||i.state==='claimed') && (i.posted.by===`session:${reader}` || i.claim?.by===reader) && i.after?.length).map(i=>({item:i.id,links:i.after!.map(id=>`item:${id} ${items.find(p=>p.id===id)?.state==='done'?'landed':'open'}`)}))];
+}

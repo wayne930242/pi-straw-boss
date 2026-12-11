@@ -59,7 +59,7 @@ test("one offer to one idle main, never again to it; none to a working pane", as
 	const it = postItem(w.dir, { project: w.r.sb, task: { ...w.at("Port the parser"), points: 2 }, by: "boss", now: w.now() });
 	await watch.tick(w.facts, w.caps);
 	assert.deepEqual(w.told.map((t) => t.to), ["idle-1"]);
-	assert.ok(w.told[0]!.text.includes(it.id) && w.told[0]!.text.includes('pool {"action":"claim"') && w.told[0]!.text.includes('pool {"action":"decline"'));
+	assert.ok(w.told[0]!.text.includes(it.id) && w.told[0]!.text.includes('pool {"action":"claim"') && w.told[0]!.text.includes('pool {"action":"return"'));
 	w.step(10 * MIN);
 	await watch.tick(w.facts, w.caps);
 	w.step(21 * MIN);

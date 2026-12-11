@@ -1,3 +1,4 @@
+import { jobRows } from '../jobs/view.ts';
 import { createHash, randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { gunzipSync } from "node:zlib";
@@ -144,7 +145,7 @@ export function createAsk(d: AskDeps) {
 			return a ? { ok: true, text: statusText(a), ask: a } : { ok: false, error: `No request ${key} on this computer` };
 		}
 		const mine = readAsks(d.stateDir).filter((a) => a.session === c.session).sort((x, y) => y.at - x.at).slice(0, 12);
-		return { ok: true, text: mine.length ? mine.map(statusText).join("\n") : "You have sent no link jobs from this session." };
+		const serving = jobRows(d.stateDir,d.now()); return { ok:true,serving,text:[...(mine.length ? mine.map(statusText) : ['You have sent no link jobs from this session.']),...serving.map(j=>`Providing ${j.kind} ${j.name} for ${j.from}: ${j.state} (${j.id})`)].join('\n') };
 	}
 	async function cancel(c: Caller, key: unknown): Promise<Answer> {
 		const a = typeof key === "string" ? findAsk(d.stateDir, key) : undefined;

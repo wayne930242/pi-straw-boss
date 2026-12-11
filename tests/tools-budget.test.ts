@@ -65,7 +65,7 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// link_job (Straw Link A4 and A3, docs/specs/2026-12-06-straw-link-later.md §0, 2026-12-06; measured 1,162 characters): registered only where Straw Link is set up, so this unlinked main is unchanged; a linked main and a subagent carry it.
 	assert.ok(!a.tools.has("link_job"), "no Straw Link here: no link_job");
 	// The owner lookup (2026-12-09; measured, +73): board_read's `ticket`, as above: all 13,671 to 13,744.
-	assert.ok(all <= 13_744, `all of sb's tools hold ${all} characters`);
+	assert.ok(all <= 13_171 /* measured: short post schema and lean board */,  `all of sb's tools hold ${all} characters`);
 });
 
 test("the trimmed descriptions keep the sentences that carry a rule: boss_snooze's what and how, call_tower's three points, boss_wait_ask over ask_user_question", async () => {

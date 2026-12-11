@@ -139,7 +139,7 @@ test("the texts hold the item id and the exact call as valid JSON", () => {
 	const it = item(), offer = offerText(it, "app", NOW);
 	assert.ok(offer.includes("p_aaaaaaaaaa") && offer.includes("«Port the parser»") && offer.includes("2 pts") && offer.includes("«api work»") && offer.includes("12 min ago"));
 	const calls = [...offer.matchAll(/pool (\{[^}]*\})/g)].map((m) => JSON.parse(m[1]!));
-	assert.deepEqual(calls, [{ action: "claim", item: "p_aaaaaaaaaa" }, { action: "decline", item: "p_aaaaaaaaaa", why: "…" }], "the claim call and the decline call");
+	assert.deepEqual(calls, [{ action: "claim", item: "p_aaaaaaaaaa" }, { action: "return", item: "p_aaaaaaaaaa", why: "…" }], "the claim call and the decline call");
 	for (const why of ["untargeted", "unclaimed", "waited"] as const) {
 		const waits = waitsText(it, "app", NOW, why);
 		assert.ok(waits.startsWith("pool_waits: p_aaaaaaaaaa"), why);

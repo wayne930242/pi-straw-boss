@@ -13,7 +13,7 @@ import { LinkStore } from "./store.ts";
 // control socket as its parent would); refused in every remote turn (hooks.ts) and absent from ally and tower runs. The sb server checks the caller again (server/jobops.ts) and runs nothing itself here.
 
 export const JOB_TOOL = "link_job";
-export const JOB_DESCRIPTION = "Straw Link jobs, no model involved. run: a gate a linked unattended box declares (device, job, ref), its one-line result and log come back. evidence: a query on the device that serves evidence (target, query or queryFile), approved there, its result file comes back. list: what a device serves. status, cancel: your requests. approve, decline: standing main of the provider. why is shown to the approver and grants nothing; dispute a refusal with call_tower why=blocked.";
+export const JOB_DESCRIPTION = "Straw Link jobs, no model involved. run: a gate a linked unattended box declares (device, job, ref), its one-line result and log come back. evidence: a query on the device that serves evidence (target, query or queryFile), approved there, its result file comes back. list: what a device serves. status: your requests and jobs served here. cancel: your request. approve, decline: standing main of the provider. why is shown to the approver and grants nothing; dispute a refusal with call_tower why=blocked.";
 export const jobParameters = () => Type.Object({
 	action: Type.Union(["run", "evidence", "list", "status", "cancel", "approve", "decline"].map((a) => Type.Literal(a))),
 	device: Type.Optional(Type.String()), job: Type.Optional(Type.String()), ref: Type.Optional(Type.String({ description: "run: a branch on origin or a 40-hex sha." })),
