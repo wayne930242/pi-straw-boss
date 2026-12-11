@@ -5,9 +5,9 @@ import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
 import { lineageHead, posterLineages } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
-import { claimable, droppedText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
+import { type Away, claimable, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
-import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
+import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
 import { migratePools } from "../pool/migrate.ts";
 import { VERSION } from "./version.ts";
 import { readRecords } from "../roles.ts";
@@ -34,6 +34,7 @@ export interface PoolWatchDeps extends WaitDeps {
 	/** pi-todo-ledger's move folder, swept at the first look. */ ledgerMoves?: string;
 	budget?(): number | undefined; checkReceived?: ReceivedCheck;
 	/** Phase C (§7): the push of `auto` items nobody here took in 5 minutes to a teammate box with room (place.ts `autoLook`). */ auto?(): Promise<number>;
+	/** The take-back `cancel` of a push to its device (B2); false when no link holder runs here. */ cancelPush?(away: Away, item: string): Promise<boolean>;
 }
 
 /** The newest copy of claim `n` of item `id` in a session file: the task of the latest `todo/v1` entry that carries it (read back from the end). */
@@ -106,6 +107,15 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		if (!returnItem(d.stateDir, key, it.id, { n, now, why: file && !copy && facts.kind !== "live" && facts.kind !== "script" ? `${why} (copy unreadable)` : why, ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}), ...(facts.kind === "live" ? { unlessImported: true as const } : {}) })) return;
 		d.log("pool-returned", { item: it.id, why });
 	}
+	/** A record dropped while a session held it or a device had it (B2): the notice once, marked first under the record's lock, then the sidecar claim and push go; a push only once its cancel went. */
+	async function dropped(key: string, it: Item, now: number): Promise<void> {
+		const fresh = it.dropTold === undefined;
+		if (fresh && !updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state === "dropped" && (x.claim || x.away) && x.dropTold === undefined ? { ...x, dropTold: now } : undefined))) return;
+		if (fresh && it.claim && !isScript(it.claim.by)) { const head = lineageHead(d.stateDir, it.claim.by); if (d.live().has(head)) await d.tell(head, droppedText(it, it.project)).catch(() => false); }
+		if (fresh && it.away && it.posted.by.startsWith("session:")) await d.tell(lineageHead(d.stateDir, it.posted.by.slice(8)), takenBackText(it, it.project)).catch(() => false);
+		const cancelled = !it.away || (await d.cancelPush?.(it.away, it.id).catch(() => false)) === true;
+		updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state !== "dropped" ? undefined : (({ claim: _c, away, dropTold, ...rest }) => ({ ...rest, ...(away && !cancelled ? { away, dropTold } : {}) }))(x)));
+	}
 	const mainOf = (f: MainFacts, caps: ReadonlyMap<string, MainCap>, dev: DeviceCap | undefined, now: number, held: boolean): PoolMain => {
 		const c = caps.get(f.session), budget = d.budget?.();
 		return {
@@ -136,13 +146,13 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			for (const { key } of readPools(d.stateDir)) {
 				for (const it of readItems(d.stateDir, key)) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
 				for (const it of readItems(d.stateDir, key)) if (revertDue(it, now)) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (revertDue(x, now) ? reverted(x, now) : undefined)); } catch { /* busy: the next look */ } // a push its device did not ack in 10 min (Phase C)
-				// A dropped item's holder is told once, and the item keeps no claim after (review F015).
-				for (const it of readItems(d.stateDir, key)) if (it.state === "dropped" && it.claim) {
-					const head = lineageHead(d.stateDir, it.claim.by);
-					// The claim goes first, so a busy item is told at a later look, once (review R2-F004).
-					try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.claim ? (({ claim: _c, ...rest }) => rest)(x) : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); continue; }
-					if (d.live().has(head)) await d.tell(head, droppedText(it, it.project)).catch(() => false);
-				}
+				// The record and its sidecar agree (§6, Order), each repair under the record's lock with no wait: a busy record, a claim in flight among them, is left for the next look.
+				for (const it of readItems(d.stateDir, key)) try {
+					if (it.state === "open" && it.claim) updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state === "open" && x.claim ? (({ claim: _c, ...rest }) => rest)(x) : undefined)); // a crash between the sidecar and the record
+					if (it.state === "claimed" && !it.claim && it.holder?.kind === "session" && returnUnheld(d.stateDir, key, it.id, now, "its claim record is missing")) d.log("pool-returned", { item: it.id, why: "its claim record is missing" });
+				} catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
+				// A dropped item's holder is told once, then the item keeps no claim (review F015); a push is taken back from its device and the poster told (B2).
+				for (const it of readItems(d.stateDir, key)) if (it.state === "dropped" && (it.claim || it.away)) await dropped(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
 				// A standing item held after three returns in a row: its poster and the project's tower are told once (§6).
 				for (const it of readItems(d.stateDir, key)) if (it.held && it.held.told === undefined) {
 					const near = facts.find((f) => f.role === "main" && covers(f.session, it)), poster = it.posted.by.startsWith("session:") ? it.posted.by.slice(8) : undefined, text = heldText(it, it.project);

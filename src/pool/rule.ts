@@ -196,6 +196,8 @@ export const unplaceableText = (it: Item, project: string) =>
 /** A standing item held after three returns in a row (§6), to its poster and the project's tower. */
 /** To the holder of an item dropped while it held it (review F015). */
 export const droppedText = (it: Item, project: string) => `pool_dropped: pool item ${it.id} «${it.task.subject}» in ${project} was dropped${it.history.at(-1)?.why ? ` (${it.history.at(-1)!.why})` : ""}; stop its work and delete your copy of it.`;
+/** To the poster of a pushed item dropped while its device had it (B2): sb sends the device the take-back cancel. */
+export const takenBackText = (it: Item, project: string) => `pool_dropped: pool item ${it.id} «${it.task.subject}» in ${project}, pushed to ${it.away?.label ?? "a teammate's device"}, was dropped${it.history.at(-1)?.why ? ` (${it.history.at(-1)!.why})` : ""}; sb takes it back from that device.`;
 export const heldText = (it: Item, project: string) => `pool_held: standing item ${it.id} «${it.task.subject}» in ${project} went back to the pool ${it.returns ?? RETURNS_HELD} times in a row (last: ${it.history.at(-1)?.why ?? "returned"}); it is held until ${new Date(it.due ?? 0).toISOString()}. Find why its runs do not finish, or drop it with pool ${JSON.stringify({ action: "drop", item: it.id })}.`;
 /** The claim's answer: the import call. */
 export const claimedText = (it: Item, n: number, file: string) => `Claimed ${it.id} «${it.task.subject}» (claim ${n}). Now call todo ${JSON.stringify({ action: "import", path: file, append: true })}.`;

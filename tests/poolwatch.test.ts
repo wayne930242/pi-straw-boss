@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { storeDirFor } from "@weihung1017/work-store";
+import { openStore, storeDirFor, type WorkRecord } from "@weihung1017/work-store";
+import { releaseOp } from "@weihung1017/work-store/rules";
+import { readSide, sideFile, writeSide } from "../src/pool/side.ts";
+import { pushItem } from "../src/pool/away.ts";
 import { join } from "node:path";
 import { test } from "node:test";
 import { repos } from "./topic-fixture.ts";
@@ -9,7 +12,7 @@ import type { MainCap, MainFacts } from "../src/capacity.ts";
 import { writeHeir } from "../src/carry.ts";
 import { closeoutPath } from "../src/closeout.ts";
 import { recordPath } from "../src/roles.ts";
-import { claimItem, finishItem, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
+import { claimItem, finishItem, poolDir, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
 import { staleText } from "../src/pool/rule.ts";
 import { topicsDir } from "../src/topic.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
@@ -362,4 +365,93 @@ test("at an attended device's red an item held back raises no pool_waits; an una
 	assert.equal(w.towers.length, 0, "held back for red: nothing for a tower to place");
 	await watch.tick(w.facts, w.caps, red(true));
 	assert.equal(w.towers.filter((t) => t.text.startsWith("pool_waits:")).length, 2);
+});
+
+// The pool on the work store (docs/specs/2026-12-11-work-store.md §6, Order; B2): the look's repairs of a record and its sidecar, each under the record's lock with no wait, and a drop through ttt.
+const storeOf = (w: ReturnType<typeof world>) => openStore(storeDirFor(w.r.sb).dir);
+const sideOf = (w: ReturnType<typeof world>, id: string) => readSide(poolDir(w.dir, w.key), id);
+const tttDrop = (w: ReturnType<typeof world>, id: string, why = "canceled in ttt") => storeOf(w).transact(id, "ttt", (r) => releaseOp(r, { now: w.now(), why, outcome: "dropped" }) as WorkRecord);
+
+test("a session-held record whose sidecar claim is gone returns to the pool as an expired lease", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.now() });
+	claimItem(w.dir, w.key, it.id, { by: "h-gone", now: w.now() });
+	rmSync(sideFile(poolDir(w.dir, w.key), it.id));
+	assert.deepEqual([readItem(w.dir, w.key, it.id)!.state, readItem(w.dir, w.key, it.id)!.holder?.kind], ["claimed", "session"]);
+	await watch.tick(w.facts, w.caps);
+	const back = readItem(w.dir, w.key, it.id)!;
+	assert.deepEqual([back.state, back.holder, storeOf(w).get(it.id)!.local.holder], ["open", undefined, undefined]);
+	assert.equal(back.history.at(-1)?.why, "its claim record is missing");
+});
+
+test("a sidecar claim on an open record (a crash between the two writes) is removed", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.now() });
+	writeSide(poolDir(w.dir, w.key), it.id, { v: 1, claim: { n: 1, by: "crashed", at: w.now() }, claims: 1 });
+	assert.equal(readItem(w.dir, w.key, it.id)!.claim?.by, "crashed");
+	await watch.tick(w.facts, w.caps);
+	assert.equal(sideOf(w, it.id)?.claim, undefined);
+	assert.equal(storeOf(w).get(it.id)!.local.state, "open");
+});
+
+test("a look run between a claim's sidecar write and its record write changes nothing: the record is busy and skipped", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.now() });
+	// The claim in flight: its sidecar written under the record's lock, the record not yet.
+	const lock = join(storeDirFor(w.r.sb).dir, "locks", `${it.id}.lock`);
+	mkdirSync(lock, { recursive: true });
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "claim-in-flight", host: hostname() }));
+	writeSide(poolDir(w.dir, w.key), it.id, { v: 1, claim: { n: 1, by: "claimer", at: w.now() }, claims: 1 });
+	const before = JSON.stringify(storeOf(w).get(it.id));
+	await watch.tick(w.facts, w.caps);
+	assert.equal(JSON.stringify(storeOf(w).get(it.id)), before, "the record is untouched");
+	assert.deepEqual(sideOf(w, it.id)?.claim, { n: 1, by: "claimer", at: w.now() }, "and so is the sidecar");
+	rmSync(lock, { recursive: true });
+});
+
+test("a ttt drop of a session-held record sends pool_dropped once, before the sidecar claim is removed", async () => {
+	const w = world(), watch = createPoolWatch(w.deps), seen: { text: string; claimed: boolean }[] = [];
+	w.main("h-ttt", { paneStatus: "working" });
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.now() });
+	claimItem(w.dir, w.key, it.id, { by: "h-ttt", now: w.now() });
+	tttDrop(w, it.id, "the boss canceled it");
+	w.deps.tell = async (to, text) => (to === "h-ttt" && seen.push({ text, claimed: sideOf(w, it.id)?.claim !== undefined }), true);
+	await watch.tick(w.facts, w.caps);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(seen.length, 1, "once");
+	assert.ok(seen[0]!.claimed, "while the sidecar still named the claim");
+	assert.match(seen[0]!.text, new RegExp(`^pool_dropped: pool item ${it.id}.*the boss canceled it`));
+	assert.equal(sideOf(w, it.id)?.claim, undefined);
+	assert.equal(readItem(w.dir, w.key, it.id)!.state, "dropped");
+});
+
+test("a ttt drop of a device-held record sends the device the take-back cancel and tells the poster, once", async () => {
+	const w = world(), cancels: { pushId: string; item: string; device: string }[] = [];
+	w.deps.cancelPush = async (a, item) => (cancels.push({ pushId: a.pushId, item, device: a.device }), true);
+	const watch = createPoolWatch(w.deps);
+	w.main("poster-dev", { paneStatus: "working" });
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "for the box" }, by: "session:poster-dev", now: w.now() });
+	const pushed = await pushItem({ stateDir: w.dir, key: w.key, id: it.id, target: { team: "t1", device: "dev-box", label: "box" }, now: w.now(), send: async () => {} });
+	assert.deepEqual(storeOf(w).get(it.id)!.local.holder, { kind: "device", device: "dev-box", label: "box" });
+	tttDrop(w, it.id);
+	await watch.tick(w.facts, w.caps);
+	await watch.tick(w.facts, w.caps);
+	assert.deepEqual(cancels, [{ pushId: pushed.away!.pushId, item: it.id, device: "dev-box" }]);
+	const told = w.told.filter((t) => t.to === "poster-dev" && t.text.includes(it.id));
+	assert.equal(told.length, 1);
+	assert.match(told[0]!.text, /^pool_dropped: .*pushed to box, was dropped/);
+	assert.equal(sideOf(w, it.id)?.away, undefined);
+});
+
+test("a record a person holds or is assigned through ttt is never offered (B1, Q4)", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	w.main("idle-b1");
+	postItem(w.dir, { project: w.r.sb, task: { subject: "the pool exists", metadata: { cwd: join(w.r.sb, "apps") } }, by: "boss", now: w.now() - 20 * MIN }).id;
+	const s = storeOf(w), at = join(w.r.sb, "apps");
+	const held = s.create("ttt", { local: { state: "claimed", title: "mine", cwd: at, holder: { kind: "user", user: "weihung" } } });
+	const assigned = s.create("ttt", { local: { state: "open", title: "for weihung", cwd: at, for: { user: "weihung" } } });
+	await watch.tick(w.facts, w.caps);
+	assert.ok(!w.told.some((t) => t.text.includes(held.uid) || t.text.includes(assigned.uid)), JSON.stringify(w.told));
+	assert.equal(w.told.filter((t) => t.to === "idle-b1").length, 1, "the main is offered the item sb may give");
+	assert.equal(readItem(w.dir, w.key, held.uid)!.state, "claimed", "the look leaves a person's claim alone");
 });
