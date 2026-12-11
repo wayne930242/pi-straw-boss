@@ -64,6 +64,23 @@ A link has one of these states: `open`, `landed` (done, closed or reached), `dro
 
 **Time blocks (boss 12/11).** A todo's `until` (the ledger's deadline field) and an item's `until` are a block until that time arrives, whether or not `waitsOn` is set: a todo with a future `until` counts as blocked in the `waits` index, the board, `ready` counts and the wrap report; an item with a future `until` is neither claimable, offered, ranked, nor pushed, and is shown blocked with its time. When the time arrives the block ends by itself: a todo whose only wait was the time, or an item, is told once (`time reached`), like a reached link; with links too, the wait ends when the time has arrived and every link is reached. `pool post` and `pool wait` take `until` (ISO 8601, or a duration such as `2h`); headlines to `dispatch` peers carry the kind `time`. A past `until` blocks nothing. Nudges never go out for a time block (no one owns the clock).
 
+**The time-block lifecycle (boss 12/11, form Q1–Q4, all recommendations).** Boss words: 「如果這個時間太長，應該要被送到 board or ttt，不該留在 todo，要讓 agent 可以提早關閉。而時間到時，再把該待辦放到可以收票的狀態（按照我們就有邏輯）。我希望你對這個狀態線拉得夠清楚，有必要的話可以畫狀態機驗」.
+
+States: todo-blocked, todo-ready (in a session's list); pool-blocked, pool-open, claimed (pool); ttt-blocked, ttt-open (a promoted item whose pool record keeps `ticket` and `until`). Transitions, and no others:
+
+| From | To | When |
+|---|---|---|
+| todo-blocked | todo-ready | the time arrives; told once |
+| todo-blocked | pool-blocked | `until` is more than 30 minutes away (Q1) and less than 24 hours: the todo moves to the pool (`todo move` to pool, then `pool post move`), its tombstone frees the session to wrap |
+| todo-blocked | ttt-blocked | `until` is 24 hours or more away (Q2): moved and promoted in one step |
+| pool-blocked | ttt-blocked | the block outlasts 24 hours (Q2) |
+| pool-blocked | pool-open | the time arrives; the poster is told once |
+| ttt-blocked | ttt-open | the time arrives; until then the ticket is filtered out of the one-call claim (T3 candidates) by the pool record |
+| pool-open, ttt-open | claimed | a claim, once (existing rules) |
+| claimed | pool-open | a return (existing rules) |
+
+Rules: a blocked item is not claimable, offered, ranked, pushed or nudged. On arrival the aged queue time and the 24-hour promotion clock start then, not at post. The poster's own lineage may reclaim a time-parked item (the "never offered back to its poster's lineage" rule does not apply). The wrap guard (「有未接的工作池項目就問我」) skips time-blocked items and the wrap summary lists each with its time (Q3). When a todo's `until` is more than 30 minutes away, sb appends the ready move call to the todo tool's result, and `boss_wrap` refuses while such a todo is still in the list (Q4); the ledger is not asked to refuse. The transitions live in one table in code; an exhaustive test walks every state and time and proves: nothing is both claimable and blocked; nothing is claimed twice; every block ends at its time unless the item ended; each piece of work lives in exactly one of todo, pool or ttt.
+
 ### What reminds whom
 
 All four run in the sb server's existing once-a-minute look (`server/capwatch.ts` → `poolwatch.ts`), plus a kick when the car book sets a state. Each notice is one code-written intercom line to the head of the target's lineage (handover, rotation, adopt), with the tower fallback carnotices.ts already uses when that session is not live. Each is sent once and keyed in `<state dir>/pool/_sent.json`, so a restart repeats nothing.
@@ -347,6 +364,7 @@ Each slice is red-test-first, ships its docs (`docs/how-it-works.md` and its zh-
 | S10 | Cross-device headlines (`pool.list`) and claims as pulls. | D1 | `src/link/pool.ts`, `src/link/holdertypes.ts`, `src/boardread.ts` | `tests/link-pool-list.test.ts`: a `dispatch` peer sees headlines, a lower trust sees a count, an older peer shows `unknown`. |
 | S11 | GUI: waits on the pool fold, promoted items gone; optional ledger display (L5). | L5 optional | `gui/board.ts`, `src/server/boardpanel.ts` | Demo-build screenshots in both READMEs; `tests/boardpanel.test.ts`. |
 | S12 | Subagents post and wait. | D2 | `src/pool/tool.ts`, `src/tools.ts` (`PARENT_ONLY`) | `tests/pool-child.test.ts`: a child posts; its claim is refused. |
+| S13 | **The time-block lifecycle** (§1, after Time blocks): the transition table, move-out on a far `until`, promotion of long blocks, re-entry on arrival, the wrap-guard exemption, the todo-result move call. | S1c, S9 (for the ttt rows), T3 | `src/pool/timeblock.ts`, `src/pool/rule.ts`, `src/pool/tool.ts`, `src/server/waitwatch.ts`, `src/wrapup.ts` | `tests/time-block-machine.test.ts`: the exhaustive walk and its four properties; a 45-minute todo block gets the move call; wrap refuses until it moves; a 10-hour parked item reopens at its time and its poster may reclaim it. |
 
 S1 is the fastest real value: it needs no ledger release, no pi-team-work release and no decision, and it closes the 12/10 case with the todos and car book that exist today. S1, S2, S4 and S6 can run in parallel worktrees after S1's `links.ts` lands (S2, S4 and S6 touch different files); S3 and S5 both edit `pool/tool.ts` and run in order; S7, S8 and S9 run in order after their pi-team-work releases.
 
