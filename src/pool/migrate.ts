@@ -44,7 +44,7 @@ function moveAll(items: string, store: Store, side: string, project: string, m: 
 			sideLock(items, id, () => { // an old item's lock, as an older sb takes it (`items/<id>.lock`)
 				const it = readOld(join(items, name));
 				if (!it || it.id !== id) return void m.failed.push({ id, why: "unreadable" });
-				if (store.get(id, { archived: true })) return void (again || m.skipped++);
+				if (store.get(id, { archived: true, reach: true })) return void (again || m.skipped++);
 				const { record, side: s } = migrateItem({ ...it, project }, home);
 				count(m.before, it.state);
 				// The item's last change time stays the record's `updated`; its sidecar is written under the new record's lock.

@@ -205,3 +205,17 @@ test("RV2-F006: a busy item's text names the item only; the lock's path, host an
 	lockWait.ms = 0;
 	try { assert.throws(() => updateItem(dir, key, it.id, undefined, (x) => ({ ...x, runs: 1 })), (e: Error) => e.message === `pool item ${it.id} stays locked by another sb or ttt process; try again`); } finally { lockWait.ms = was; }
 });
+
+test("work-store 0.2.1: a record pool offered to named sessions (local.reach) stays in sb's reads, writes and links", async () => {
+	const { poolLinks } = await import("../src/pool/store.ts");
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-reach-")), r = repos(), key = poolKey(r.sb).key, now = Date.now();
+	const it = postItem(dir, { project: r.sb, task: { subject: "offered" }, by: "boss", now });
+	const store = openStore(storeDirFor(r.sb).dir);
+	store.transact(it.id, "pool", (x) => ({ ...x, local: { ...x.local, reach: "offered" } }));
+	assert.equal(store.get(it.id), undefined, "the store hides it from a reader that does not ask");
+	assert.equal(readItem(dir, key, it.id)?.id, it.id);
+	assert.deepEqual(readItems(dir, key).map((x) => x.id), [it.id]);
+	assert.equal(updateItem(dir, key, it.id, undefined, (x) => ({ ...x, runs: 3 }))?.runs, 3);
+	assert.equal(store.get(it.id, { reach: true })?.local.reach, "offered", "sb's write keeps the reach");
+	assert.equal(poolLinks(dir, key)(`item:${it.id}`), "open");
+});

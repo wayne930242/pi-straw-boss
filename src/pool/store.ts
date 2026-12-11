@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { openStore, OwnershipError, projectRoot, StepRefused, StoreBusy, storeDirFor, storeKey, type Store, type WorkRecord } from "@weihung1017/work-store";
-import { allowed, changedFields, handOp, isRefusal, type LinkState, linkStateFrom, phase, step, type TimeEvent } from "@weihung1017/work-store/rules";
+import { allowed, changedFields, handOp, isRefusal, type LinkState, phase, step, type TimeEvent } from "@weihung1017/work-store/rules";
 import { receivedRefusal, type ReceivedCheck, refuseClaim } from "./target.ts";
 import { itemOf, keepSide, readSide, type Side, sideLock, splitItem, writeSide } from "./side.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
@@ -13,6 +13,8 @@ import { timeBlocked } from "./timeblock.ts";
 // files the claimant imports with `todo {action: "import", path, append: true}`. No pi imports: the server and the CLI write here too.
 const LOCK_WAIT_MS = 2000;
 const B32 = "abcdefghijklmnopqrstuvwxyz234567";
+/** sb reads every record of its pool, those offered to named sessions only (`local.reach`, work-store 0.2.1) included: who may claim one is the rules' `reach` block, not the read. */
+const REACH = { reach: true } as const;
 const mint = (prefix: string) => `${prefix}${[...randomBytes(10)].map((b) => B32[b % 32]).join("")}`;
 export const newItemId = () => mint("p_"), newUid = () => mint("t_");
 const ITEM_ID = /^p_[a-z2-7]{10}$/, KEY = /^[0-9a-f]{16}$/;
@@ -85,7 +87,7 @@ function mutate(stateDir: string, key: string, id: string, change: (was: Item | 
 	try {
 		for (;;) {
 			let out: Item | undefined, seen = false;
-			if (p.store.get(id)) {
+			if (p.store.get(id, REACH)) {
 				p.store.transact(id, "pool", (r) => {
 					seen = true;
 					const side = readSide(p.folder, id), next = change(itemOf(r, side, p.project, homeOf(stateDir)));
@@ -102,8 +104,8 @@ function mutate(stateDir: string, key: string, id: string, change: (was: Item | 
 			}
 			// No record: sb's own lock on the id, so a pushed item's sidecar and the record's creation never race; the sidecar is written by create's `before`, under the new record's lock (§6, Order).
 			const made = noRecordLock(p, id, () => {
-				if (p.store.get(id)) return "again" as const;
-				if (p.store.get(id, { archived: true })) throw new Error(`pool item ${id} ended here before and its record is archived; it is not taken again`);
+				if (p.store.get(id, REACH)) return "again" as const;
+				if (p.store.get(id, { archived: true, reach: true })) throw new Error(`pool item ${id} ended here before and its record is archived; it is not taken again`);
 				const side = readSide(p.folder, id), next = change(side && !side.removed ? side.pending : undefined);
 				if (!next) return undefined;
 				if (next.from && next.from.confirmed === undefined) return (writeSide(p.folder, id, { ...(side ?? { v: 1 }), pending: next, ...patch }), next);
@@ -122,7 +124,7 @@ export function readItem(stateDir: string, key: string, id: string): Item | unde
 	if (!isItemId(id)) return undefined;
 	const p = poolAt(stateDir, key);
 	if (!p) return undefined;
-	const r = p.store.get(id), side = readSide(p.folder, id);
+	const r = p.store.get(id, REACH), side = readSide(p.folder, id);
 	return r ? itemOf(r, side, p.project, homeOf(stateDir)) : side && !side.removed ? side.pending : undefined;
 }
 /** An item written as it is (a received item refused at its claim). */
@@ -131,20 +133,20 @@ export const writeItem = (stateDir: string, key: string, it: Item) => void mutat
 export function readItems(stateDir: string, key: string): Item[] {
 	const p = poolAt(stateDir, key);
 	if (!p) return [];
-	const { records } = p.store.list(), seen = new Set(records.map((r) => r.uid));
+	const { records } = p.store.list(REACH), seen = new Set(records.map((r) => r.uid));
 	const out = records.flatMap((r) => ((it) => (it ? [it] : []))(itemOf(r, readSide(p.folder, r.uid), p.project, homeOf(stateDir))));
 	let names: string[] = [];
 	try { names = readdirSync(join(p.folder, "side")).filter((n) => n.endsWith(".json")); } catch { /* none yet */ }
 	for (const n of names) if (!seen.has(n.slice(0, -5))) { const s = readSide(p.folder, n.slice(0, -5)); if (s?.pending && !s.removed) out.push(s.pending); }
 	return out;
 }
-/** How the store answers a link (`item:`, `ticket:`): its records, the tombs of the swept ones, and `ticket:` only from a record bound to it (§5, §7; RV-F002, RV-F010). One pool's, or every pool's. */
+/** How the store answers a link (`item:`, `ticket:`): `linkStates`, over its records (offered ones included), the tombs of the swept ones, and `ticket:` only from a record bound to it (§5, §7; RV-F002, RV-F010). One pool's, or every pool's. */
 export function poolLinks(stateDir: string, key?: string): (token: string) => LinkState | undefined {
-	const each = (key ? [key] : readPools(stateDir).map((x) => x.key)).flatMap((k) => ((p) => (p ? [linkStateFrom(p.store.list().records, p.store.tombs(), p.store.info()?.binding)] : []))(poolAt(stateDir, k)));
+	const each = (key ? [key] : readPools(stateDir).map((x) => x.key)).flatMap((k) => ((p) => (p ? [p.store.linkStates()] : []))(poolAt(stateDir, k)));
 	return (token) => { for (const f of each) { const got = f(token); if (got !== undefined) return got; } return undefined; };
 }
 /** Whether item `id` ended in the project's pool here and was swept to the archive (RV-F009). */
-export const archivedHere = (project: string, id: string) => isItemId(id) && !storeOf(poolKey(project).project).get(id) && Boolean(storeOf(poolKey(project).project).get(id, { archived: true }));
+export const archivedHere = (project: string, id: string) => isItemId(id) && !storeOf(poolKey(project).project).get(id, REACH) && Boolean(storeOf(poolKey(project).project).get(id, { archived: true, reach: true }));
 /** Every pool of the state folder: its key and project. */
 export function readPools(stateDir: string): { key: string; project: string }[] {
 	let names: string[] = [];
@@ -219,7 +221,7 @@ export function updateItem(stateDir: string, key: string, id: string, n: number 
  */
 export function handItem(stateDir: string, key: string, id: string, n: number, to: string, now: number): Item | undefined {
 	const p = poolAt(stateDir, key), mine = (r: WorkRecord) => ((it) => (it?.state === "claimed" && it.claim?.n === n && it.claim.by !== to && r.local.holder?.kind === "session" ? it : undefined))(p && itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir)));
-	const was = p && isItemId(id) ? p.store.get(id) : undefined;
+	const was = p && isItemId(id) ? p.store.get(id, REACH) : undefined;
 	if (!p || !was || !mine(was)) return undefined;
 	let out: Item | undefined;
 	try {
@@ -256,7 +258,7 @@ const dropMoves = (stateDir: string, key: string, id: string) => { try { for (co
 /** An item and its claim files gone at once: a `pool run` the device had no room for (review F002). The store keeps no delete, so its record is dropped and leaves sb's view. */
 export function removeItem(stateDir: string, key: string, id: string): void {
 	const p = poolAt(stateDir, key);
-	if (p && !p.store.get(id)) noRecordLock(p, id, () => p.store.get(id) || writeSide(p.folder, id, undefined));
+	if (p && !p.store.get(id, REACH)) noRecordLock(p, id, () => p.store.get(id, REACH) || writeSide(p.folder, id, undefined));
 	else updateItem(stateDir, key, id, undefined, (it) => (({ claim: _c, ...rest }) => (it.state === "done" || it.state === "dropped" ? rest : { ...rest, state: "dropped" as const, history: withHistory(it, { at: Date.now(), what: "removed" }) }))(it), { removed: true });
 	dropMoves(stateDir, key, id);
 }
