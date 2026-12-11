@@ -165,7 +165,9 @@ Outside this repository, and not this release's to do:
 - pi-anchorloop's `integrating`: the train playbook's Overlap gains the stacked variant when Settings has `overlap: 1` (gates on the base train's head, the tree rule, no re-gate when `same`), and the seams reference lists the setting.
 - moldplan-center's `integrate` skill: `references/assembly.md` Overlap and `references/gates.md` ("merge only if `git rev-parse train/<code>` still equals that SHA" becomes the tree rule for a stacked round); then v3's `apps.json` change above.
 
-## 9. Open questions for the boss
+## 9. Questions for the boss (decided 12/11)
+
+**Decided by the boss on 12/11 (form):** Q1 = authority keys; Q2 = refuse both (a) and (b); Q3 = not automatically, the urgent lane tells the stacked train by hand; Q4 = review stands on a `same` tree only. Each recommendation below is now binding. Q4 changes moldplan-center's `integrate` `references/assembly.md` step 4; that project's skill is updated with S8's follow-ups, by the main whose topic covers it.
 
 | # | Question | Recommendation | Why it is the boss's |
 |---|---|---|---|

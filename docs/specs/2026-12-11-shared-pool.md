@@ -307,7 +307,9 @@ The order of one ticket claim: (1) write the record `wx`; (2) T4 runs `ttt claim
 - **Straw Link peers.** Pushes keep `pool.v1`; an item is pushed only when its waits are reached, so an older target never sees `waits`. Cross-device listing (D1) is a new caps feature `pool.list`; a device without it shows as `unknown` in the pool view, as the owner op does.
 - **Without the sb server.** `board_read` reads pool files and capacity files itself, as it does today, and says `waits: unknown (sb server not running)`; no notice is sent while the server is down, and the first look after it starts sends what is due (the `_sent.json` keys decide).
 
-## 8. Decisions for the boss
+## 8. Decisions for the boss (decided 12/11)
+
+**Decided by the boss on 12/11 (form): every recommendation below, D1 to D10.** D1 headlines to `dispatch` peers, a count to others; D2 every agent posts and waits, only mains claim; D3 the lean `board_read`; D4 the default notice rates; D5 car heads and train codes only in free text; D6 aged queue time at equal tier; D7 the default promotion rules at 24 hours; D8 the holder (else poster, else tower) writes the ticket without asking; D9 pool items are exempt from the MP ticket-first rule until promoted; D10 one notice at 24 hours, no automatic drop.
 
 | # | Decision | Recommendation | Context |
 |---|---|---|---|
