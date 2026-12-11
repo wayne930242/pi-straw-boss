@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {untilOf} from './pool/timeblock.ts';
+export {untilOf};
 import { isTier } from "./priority.ts";
 
 // pi-todo-ledger's public contract, version 1 (its CONTRACT.md and schema/todo-v1.schema.json; docs/specs/2026-11-24-todo-ledger.md): the names and shapes sb reads and registers through, with no import of that package.
@@ -107,12 +109,6 @@ export function todoDeadlines(snapshot: unknown): Map<number, number> {
 		if (at !== undefined) dates.set(t.id, at);
 	}
 	return dates;
-}
-/** A `metadata.until` as an instant: a date, or a date and time with an uppercase T, hours 00 to 23, and an optional zone; a calendar day Date.parse would roll into the next month (2099-02-30) is none. */
-export function untilOf(s: unknown): number | undefined {
-	if (typeof s !== "string" || !/^\d{4}-\d\d-\d\d(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/.test(s)) return undefined;
-	const at = Date.parse(s), day = s.slice(0, 10), midnight = Date.parse(day);
-	return Number.isFinite(at) && Number.isFinite(midnight) && new Date(midnight).toISOString().startsWith(day) ? at : undefined;
 }
 const STATUSES = new Set(["pending", "in_progress", "completed", "deleted"]);
 const id = (v: unknown) => Number.isInteger(v) && (v as number) >= 1;

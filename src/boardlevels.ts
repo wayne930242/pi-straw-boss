@@ -24,11 +24,12 @@ export function summary({ main, session, workspace, tab, kind, role, state, now,
 }
 
 /** JSON with one physical line per listed entry, not one per field or checklist item. Tool details contain exactly what the text shows. */
-function compact(details: { note: string; local?: unknown[]; remote?: { entries: unknown[] }[]; counts?: unknown }) {
+function compact(details: { note: string; local?: unknown[]; remote?: { entries: unknown[] }[]; counts?: unknown; pool?: unknown[]; waits?: unknown[] }) {
 	const lines = <T>(items: T[], show: (item: T) => string) => items.length ? `[\n${items.map(show).join(",\n")}\n]` : "[]";
 	const fields = [`"note":${JSON.stringify(details.note)}`];
 	if (details.local) fields.push(`"local":${lines(details.local, r => JSON.stringify(r))}`);
 	if (details.remote) fields.push(`"remote":${lines(details.remote, ({ entries, ...peer }) => `{${Object.entries(peer).map(([k,v]) => `${JSON.stringify(k)}:${JSON.stringify(v)}`).join(",")},"entries":${lines(entries, e => JSON.stringify(e))}}`)}`);
+	for (const k of ['pool','waits'] as const) if (details[k]) fields.push(`"${k}":${lines(details[k],r=>JSON.stringify(r))}`);
 	if (details.counts) fields.push(`"counts":${JSON.stringify(details.counts)}`);
 	return { details, text: `{\n${fields.join(",\n")}\n}` };
 }
@@ -36,19 +37,19 @@ function compact(details: { note: string; local?: unknown[]; remote?: { entries:
 interface Extras { towers(): Promise<unknown>; threads?(): Promise<unknown[] | undefined> }
 export async function boardResult(input: BoardReadInput, args: Record<string, unknown>, extras: Extras) {
 	if (args.only === "waits" || typeof args.wait === "string") return json(await readBoard({ ...input, only: "waits", ...(typeof args.wait === "string" && { wait: args.wait }) }));
-	const only = args.only, peer = input.device !== undefined || input.scope === "remote", threads = () => !peer ? extras.threads?.() : undefined;
+	const only = args.only, peer = input.device !== undefined || input.scope === "remote";
 	if (only !== undefined && (typeof only !== "string" || !sections.includes(only))) throw new Error(`only: waits or ${sections.join(", ")}`);
 	if (only === "towers") return json({ note: NOTE, ...(!peer && { towers: await extras.towers() }) });
-	if (only === "threads") { const rows = await threads(); return json({ note: NOTE, ...(rows && { threads: rows }) }); }
+	const moved = only === 'jobs' ? 'link_job status' : only === 'threads' ? 'board_read {thread:"T<n>"}' : only === 'held' || only === 'holds' ? 'board_read {only:"capacity"}' : only === 'logbook' && !input.towerLog ? 'tower board_read {only:"logbook"} or /boss board log' : undefined;
+	if (moved) return json({moved});
 	const level = args.level ?? "list", name = term(args, "name"), topic = term(args, "topic"), repo = term(args, "repo"), ticket = term(args, "ticket");
 	if (level !== "list" && level !== "query" && level !== "detail") throw new Error("level: list, query or detail");
 	if (!only && level === "detail" && !name) throw new Error("detail needs a main name, handle or session id; or use thread, wait or only");
 	if (!only && level === "list" && (name || topic || repo)) throw new Error("Use level query to filter mains, or detail with name for one main");
 	const board = await readBoard({ ...input, selectors: level === "query" && repo ? "repos" : "rows" });
 	if (typeof only === "string") {
-		const key = only === "held" ? "heldBy" : only;
-		const peers = (key === "capacity" || key === "holds" || key === "heldBy") && board.remote?.map(p => ({ device: p.device, ...(p[key] && { [key]: p[key] }) }));
-		return json({ note: NOTE, ...(Object.hasOwn(board, only) && { [only]: board[only] }), ...(peers && { remote: peers }) });
+		if (only === 'capacity') return json({note:NOTE,...(!peer && {capacity:{...board.capacity,...(board.held && {held:board.held} || {}),...(board.holds && {holds:board.holds} || {})}}),...(board.remote && {remote:board.remote.map(p=>({device:p.device,capacity:{...p.capacity,...(p.heldBy && {held:p.heldBy}),...(p.holds && {holds:p.holds})}}))})});
+		return json({ note: NOTE, ...(Object.hasOwn(board, only) && { [only]: board[only] }) });
 	}
 	const exact = level === "detail" && (board.local?.some(r => folded(r.main) === name || folded(r.session ?? "") === name) || board.remote?.some(p => p.entries.some(e => folded(e.main) === name || folded(e.id) === name)));
 	const match = (r: Pick<BoardEntry, "main" | "items" | "topic" | "session" | "repo">, id = r.session) => {
@@ -61,12 +62,12 @@ export async function boardResult(input: BoardReadInput, args: Record<string, un
 		return !ticket || r.items.some(i => i.ticket && folded(i.ticket) === ticket) || !!(r.session && safeSession(r.session) && ownTickets(capDir(input.dir), r.session).some(t => folded(t.id) === ticket));
 	};
 	const local = board.local?.filter(r => match(r));
-	const remote = board.remote?.map(({ entries, origin, team, device, online, boardSecondsAgo }) => ({ origin, team, device, online, boardSecondsAgo, entries: entries.filter(e => match({ main: e.main, items: e.items }, e.id)) })).filter(p => level === "list" || p.entries.length);
+	const remote = board.remote?.map(({ entries, origin, team, device, online, boardSecondsAgo,poolList }) => ({ origin, team, device, online, boardSecondsAgo,...(!input.link.remoteScope() && {pool:poolList??'unknown'}), entries: entries.filter(e => match({ main: e.main, items: e.items }, e.id)) })).filter(p => level === "list" || p.entries.length);
 	if (level === "detail") {
 		const n = (local?.length ?? 0) + (remote?.reduce((sum, p) => sum + p.entries.length, 0) ?? 0);
 		if (n !== 1) throw new Error(n ? "Ambiguous main: query its name, then use its session id or device and handle" : "No matching main in scope");
 		return json({ note: NOTE, ...(local?.length && { local }), ...(remote?.length && { remote }) });
 	}
-	const counts = level === "list" && { waits: board.waits?.length ?? 0, logbook: (board.logbook?.recent.length ?? 0) + (board.logbook?.elsewhere.length ?? 0), threads: (await threads())?.length ?? 0 };
-	return compact({ note: NOTE, ...(local && { local: local.map(summary) }), ...(remote && { remote: remote.map(p => ({ ...p, entries: p.entries.map(({ items: _items, ...e }) => e) })) }), ...(counts && { counts }) });
+	const counts = level === 'list' && {...(board.poolCounts as object),waits:board.waits?.length ?? 0};
+	return compact({ note: NOTE, ...(local && { local: local.map(summary) }), ...(remote && { remote: remote.map(p => ({ ...p, entries: p.entries.map(({ items: _items, ...e }) => e) })) }), ...(counts && { counts,...(board.pool && {pool:board.pool as unknown[]} || {}),waits:board.waits ?? [] }) });
 }

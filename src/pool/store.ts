@@ -83,13 +83,14 @@ export function readPools(stateDir: string): { key: string; project: string }[] 
 	return names.flatMap((key) => { try { const p = JSON.parse(readFileSync(join(poolDir(stateDir, key), "project.json"), "utf8")); return typeof p?.project === "string" ? [{ key, project: p.project as string }] : []; } catch { return []; } });
 }
 
-export interface PostInput { priorityProof?: Item["priorityProof"]; project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
+import {timeBlocked} from './timeblock.ts';
+export interface PostInput { until?:number; priorityProof?: Item["priorityProof"]; project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
 /** A new item, open, with a uid minted when its task has none; a standing one is due at once. */
 export function postItem(stateDir: string, o: PostInput): Item {
 	const { project, key } = poolKey(o.project), id = newItemId();
 	put(join(poolDir(stateDir, key), "project.json"), { project, key });
 	const kind = o.every !== undefined ? "standing" : (o.kind ?? "once");
-	const it: Item = { v: 1, id, project, kind, ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...o.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(o.after?.length ? { after: o.after } : {}), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
+	const it: Item = { v: 1, id, project, kind, ...(timeBlocked(o.until,o.now) && {until:o.until}), ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...o.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(o.after?.length ? { after: o.after } : {}), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
 	withItemLock(stateDir, key, id, () => writeItem(stateDir, key, it));
 	return it;
 }
@@ -116,7 +117,7 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 		const it = readItem(stateDir, key, id);
 		if (!it) return { refusal: `no pool item ${id}` };
 		if (it.state === "claimed") return { refusal: `pool item ${id} is claimed by ${it.claim?.by ?? "another"} (claim ${it.claim?.n ?? "?"})` };
-		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by)) return { refusal: `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its after items are not done"})` };
+		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by)) return { refusal: `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : timeBlocked(it.until,o.now) ? `blocked until ${new Date(it.until!).toISOString()}` : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its after items are not done"})` };
 		const refusal = refuseClaim(stateDir, it, o.now, o.checkReceived, next => writeItem(stateDir, key, next));
 		if (refusal) return { refusal };
 		const n = (it.claims ?? it.claim?.n ?? 0) + 1, uid = it.kind === "standing" || (it.task.uid && o.uids?.has(it.task.uid)) || !it.task.uid ? newUid() : it.task.uid;

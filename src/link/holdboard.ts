@@ -15,6 +15,7 @@ import { buildEnvelope } from "./envelope.ts";
 import { RelayError } from "./errors.ts";
 import { type BoardWireEntry, type WireCap, encodePlaintext, LIMITS, type Presence, type WireHold, type WorkspaceState } from "./kinds.ts";
 import type { RosterState } from "./roster.ts";
+import {poolHeadlines,POOL_LIST} from './poolheadlines.ts';
 import { POOL_CAP, type PoolTarget } from "./pool.ts";
 import { inside, oneTeamEach, resolveDevice, type MemberRef, type NetView } from "./routing.ts";
 
@@ -123,7 +124,7 @@ export class HolderBoard {
 		if (!policy) return;
 		const sent = run.boardSent, now = this.c.now(), device = this.device!.keys.id;
 		// With `presence` a team gets no board; one that had a board and was then set to `presence` gets one empty board, so its allies' copy clears.
-		if (policy.share !== "status" && sent.wasEmpty) return;
+		if (policy.share !== 'status' && sent.wasEmpty) return;
 		const { state } = this.c.loadTeam(run.team), key = state.keys.get(state.epoch);
 		if (!key) return;
 		// Older decoders require exactly two fields per item. Keep the whole checklist readable for a mixed team.
@@ -137,15 +138,20 @@ export class HolderBoard {
 		const takes = policy.share === "status" && [...state.members.keys()].every((id) => id === device || this.sender.capsOf(run, id).includes(POOL_CAP));
 		const pool = ((rows) => (rows?.length ? rows : undefined))(takes ? this.c.o.pool?.board?.(run.team, (session) => ((x) => (x ? allyLabel(x.name) : undefined))(net.sessions.find((x) => x.id === session))) : undefined);
 		// The hash leaves out the reading's time and the load, which move at every reading: a board goes when its entries, its counts, its holds or its pool items change, and every 10 minutes while it carries capacity or a hold.
-		const hash = createHash("sha256").update(JSON.stringify([wanted, capacity && { ...capacity, at: 0, load1: 0 }, holds ?? null, pool ?? null])).digest("hex");
+		const recipients=[...state.members.keys()].filter(id=>id!==device); const enabled=(id:string)=>this.sender.capsOf(run,id).includes(POOL_LIST);
+		const listed=policy.share==='status' && recipients.some(enabled) ? await this.c.o.pool?.listing?.(run.team) : undefined;
+		const reports=recipients.map(id=>listed && enabled(id) ? poolHeadlines(listed,this.c.o.config().trust.get(id)??'none',now) : undefined);
+		const hash = createHash("sha256").update(JSON.stringify([recipients,reports,wanted, capacity && { ...capacity, at: 0, load1: 0 }, holds ?? null, pool ?? null])).digest("hex");
 		const changed = hash !== sent.hash || state.epoch !== sent.epoch;
 		if (!(changed ? now - sent.at >= (this.c.o.boardMinMs ?? BOARD_MIN_MS) : now - sent.at >= (capacity || holds ? CAP_REFRESH_MS : BOARD_REFRESH_MS))) return;
 		// `ts` rises by at least 1 per board, so a receiver's per-sender guard never drops a board for an equal clock reading.
 		const ts = Math.max(now, sent.ts + 1);
 		sent.at = now; // a failed post is tried again after the spacing, not on every tick
-		const envelope = buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq: 0, ts, kind: "board", to: [], plaintext: encodePlaintext("board", { entries: wanted, ...(capacity ? { capacity } : {}), ...(holds ? { holds } : {}), ...(pool ? { pool } : {}) }) });
+		const base={ entries:wanted,...(capacity && {capacity}),...(holds && {holds}),...(pool && {pool}) };
 		try {
-			await run.client.postEnvelope(run.teamId, envelope);
+			const targets=reports.some(Boolean)?recipients.map(id=>[id]):[[]];
+			for(const to of targets){ const id=to[0], report=id && listed && enabled(id) && this.c.o.config().teams.get(run.team)?.share==='status' && this.c.o.config().teams.get(run.team)?.project===policy.project ? poolHeadlines(listed,this.c.o.config().trust.get(id)??'none',now) : undefined;
+				await run.client.postEnvelope(run.teamId,buildEnvelope({team:run.teamId,epoch:state.epoch,teamKey:key,head:state.head,from:this.device!.keys,seq:0,ts,kind:'board',to,plaintext:encodePlaintext('board',{...base,...(report && {poolList:report})})})); }
 		} catch (error) {
 			if (error instanceof RelayError && error.code === "unknown-kind") {
 				// A relay older than the board kind: told once in the log, no board to this team for an hour, nobody else told.
@@ -155,7 +161,7 @@ export class HolderBoard {
 			}
 			throw error;
 		}
-		Object.assign(sent, { hash, ts, epoch: state.epoch, wasEmpty: wanted.length === 0 });
+		Object.assign(sent, { hash, ts, epoch: state.epoch, wasEmpty: wanted.length === 0 && !reports.some(Boolean) });
 	}
 
 	/**
@@ -275,6 +281,7 @@ export class HolderBoard {
 				const mains = status && listedStatus(status, now) ? status.mains : undefined;
 				rows.push({
 					origin: "remote", team: policies.get(run.team)?.name ?? run.team.slice(0, 6), teamId: run.team, device: { id, short: shortId(id), label },
+					...(o.only===undefined && {poolList:this.sender.capsOf(run,id).includes(POOL_LIST)?seen.board.poolList??'unknown':'unknown'}),
 					online: presence !== undefined && now - presence.at <= PRESENCE_ONLINE_MS, boardSecondsAgo: Math.max(0, Math.round((now - seen.at) / 1000)),
 					entries: seen.board.entries.slice(0, LIMITS.boardEntries).map((e): AllyBoardEntry => ({
 						id: clean(e.id, 16), workspace: clean(e.workspace, BOARD.label), tab: clean(e.tab, BOARD.label), main: clean(e.name, BOARD.label), ...cleanText(e),

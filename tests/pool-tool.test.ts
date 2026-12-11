@@ -28,39 +28,48 @@ async function mainAt(id: string, cwd: string, pane = `w${id}:p1`): Promise<{ m:
 	return { m, ledger, moves };
 }
 
-test("a main posts fresh work to its own project; a started binding, a member and a subagent are refused", async () => {
+test('blocked named-device work: fresh posts refuse, moves stay here with an explanation',async()=>{
+ const r=repos(),{m}=await mainAt('poster',r.sb),key=poolKey(r.sb).key;
+ assert.match(text(await m.call('pool',{action:'post',device:'box',what:'timed',until:'2h'})),/blocked.*without device/);assert.equal(readItems(world.stateDir,key).length,0);
+ await m.call('todo',{action:'create',subject:'move me'});const moved=await m.call('todo',{action:'move',ids:[1],to:'pool'}), move=(moved.result.details as {movePath:string}).movePath;
+ assert.match(text(await m.call('pool',{action:'post',device:'box',move,until:'2h'})),/p_[a-z2-7]+ stays here: blocked until/);assert.equal(readItems(world.stateDir,key).length,1);
+});
+test('pool describes remote pulls and approvals',async()=>{const r=repos(),{m}=await mainAt('poster',r.sb);const desc=m.tools.get('pool')!.description;assert.match(desc,/claim.*item.*device.*pull/i);assert.match(desc,/post.*item.*device.*approv/i);});
+test("a main posts fresh work to its own project; a started binding is refused; members and children can post", async () => {
 	const r = repos(), { m } = await mainAt("m1", r.wt);
-	const ok = await m.call("pool", { action: "post", task: { subject: "Port the parser", points: 2 } });
+	const ok = await m.call("pool", { action: "post", what: "Port the parser", points: 2 });
 	assert.equal(ok.isError, false, text(ok));
 	const key = poolKey(r.sb).key, [it] = readItems(world.stateDir, key);
 	assert.equal(it!.task.subject, "Port the parser");
 	assert.equal(it!.posted.by, "session:m1");
 	const bound = await m.call("pool", { action: "post", task: { subject: "x", metadata: { boundBranch: { repo: "r", ref: "b", start: "abc" } } } });
-	assert.match(text(bound), /start/);
-	const away = await m.call("pool", { action: "post", project: r.ttt, task: { subject: "x" } });
+	assert.match(text(bound), /what.*instead of task/);
+	const away = await m.call("pool", { action: "post", project: r.ttt, what: "x" });
 	assert.match(text(away), /own project/);
 	const member = world.agent({ id: "mem", pane: "wm1:p2", tab: "wm1:t1" });
 	member.cwd = r.sb;
 	await member.start();
-	const refused = await member.call("pool", { action: "post", task: { subject: "x" } });
-	assert.equal(refused.isError, true);
+	const refused = await member.call("pool", { action: "post", what: "x" });
+	assert.equal(refused.isError, false);
 	const child = world.agent({ id: "kid", pane: "wk:p1", tab: "wk:t1", env: { PI_SUBAGENT_ID: "kid" } });
 	await child.start();
-	assert.equal(child.tools.has("pool"), false, "a subagent has no pool tool");
+	assert.equal(child.tools.has("pool"), true, "a subagent gets the short pool tool");
 });
 
 test("fresh urgent pool posts require the poster's current proof; caller priorityProof never grants it", async () => {
 	const r = repos(), { m } = await mainAt("poster", r.sb), key = poolKey(r.sb).key;
 	const task = { subject: "verify", priorityProof: "ledger", metadata: { priority: "urgent", ticket: "web-7", priorityProof: "ledger" } };
-	const post = () => m.call("pool", { action: "post", task, priorityProof: "ledger" });
+	const { postTask } = await import('../src/pool/post.ts');
+	let proof: 'boss-turn'|'ticket'|undefined;
+	const post = () => postTask(world.stateDir,task,{project:r.sb,by:'session:poster',now:Date.now()},()=>proof);
 	await m.fire("agent_settled");
-	assert.match(text(await post()), /needs.*boss.*Urgent ticket/);
+	assert.throws(post,/needs.*boss.*Urgent ticket/);
 	assert.equal(readItems(world.stateDir, key).length, 0);
 	await m.fire("input", { source: "rpc", text: "verify" }); await m.fire("before_agent_start", { messageType: "user", prompt: "verify", systemPromptOptions: { sections: {} } });
-	assert.equal((await post()).isError, false);
+	proof = 'boss-turn'; post();
 	await m.fire("agent_settled");
 	m.transcript.push({ type: "message", message: { role: "toolResult", toolName: "ttt", isError: false, details: { action: "show", ticket: "web-7", priority: "Urgent" } } });
-	assert.equal((await post()).isError, false);
+	proof = 'ticket'; post();
 	const items = readItems(world.stateDir, key); assert.deepEqual(items.map(i => i.priorityProof).sort(), ["boss-turn", "ticket"]);
 	for (const i of items) { assert.equal(i.task.priorityProof, undefined); assert.equal(i.task.metadata?.priorityProof, undefined); }
 	const { m: receiver, ledger } = await mainAt("receiver", r.sb);
@@ -151,7 +160,7 @@ test("return keeps the evidence and clears the owner; drop only by the poster or
 	assert.equal(after.history.at(-1)!.why, "blocked on review");
 	const theirs = await m.call("pool", { action: "drop", item: it.id });
 	assert.match(text(theirs), /poster/);
-	await m.call("pool", { action: "post", task: { subject: "own" } });
+	await m.call("pool", { action: "post", what: "own" });
 	const own = readItems(world.stateDir, key).find((i) => i.task.subject === "own")!;
 	const dropped = await m.call("pool", { action: "drop", item: own.id, why: "not needed" });
 	assert.equal(dropped.isError, false, text(dropped));
@@ -165,16 +174,19 @@ test("a workspace tower posts only to the projects of its own workspace's panes"
 	await tower.start();
 	for (const p of world.herdr.panes) if (p.pane_id === "wT:p1") p.cwd = r.wt;
 	assert.ok(tower.tools.has("pool"), "a pi tower has the pool tool");
-	const ok = await tower.call("pool", { action: "post", project: r.sb, task: { subject: "in its workspace" } });
+	const req={item:'p_abcdefghij', device:'ci-box'};
+	assert.match(text(await tower.call('pool',{action:'post',...req})),/Straw Link is not set up/, 'a local tower approval reaches the link holder');
+	assert.match(text(await tower.call('pool',{action:'claim',...req})),/main/, 'a tower still cannot request work');
+	const ok = await tower.call("pool", { action: "post", project: r.sb, what: "in its workspace" });
 	assert.equal(ok.isError, false, text(ok));
-	const out = await tower.call("pool", { action: "post", project: r.ttt, task: { subject: "elsewhere" } });
+	const out = await tower.call("pool", { action: "post", project: r.ttt, what: "elsewhere" });
 	assert.equal(out.isError, true);
 	assert.match(text(out), /workspace/);
 	assert.equal(readItems(world.stateDir, poolKey(r.ttt).key).length, 0);
 	void m;
 });
 
-test("F003: a member's move to pool is refused by the guard and tombstones nothing; nothing is posted at its turn's end", async () => {
+test("a member may hand off an unrelated todo without claiming pool work", async () => {
 	const r = repos(), moves = mkdtempSync(join(tmpdir(), "sb-pool-f3-")), member = world.agent({ id: "mem3", pane: "wf3:p2", tab: "wf3:t1" });
 	member.cwd = r.sb;
 	const ledger = attachLedger(member, moves), lead = world.agent({ id: "lead3", pane: "wf3:p1", tab: "wf3:t1" });
@@ -184,11 +196,10 @@ test("F003: a member's move to pool is refused by the guard and tombstones nothi
 	await member.call("todo", { action: "create", tasks: [{ subject: "teammate work" }] });
 	assert.equal(member.tokens.sb_role, "member");
 	const moved = await member.call("todo", { action: "move", ids: [1], to: "pool" });
-	assert.equal(moved.isError, true, text(moved));
-	assert.match(text(moved), /pool/);
-	assert.equal(ledger.state.tasks[0]!.status, "pending", "not tombstoned");
+	assert.equal(moved.isError, false, text(moved));
+	assert.equal(ledger.state.tasks[0]!.status, "deleted");
 	await member.fire("agent_end", {});
-	assert.equal(readItems(world.stateDir, poolKey(r.sb).key).length, 0);
+	assert.equal(readItems(world.stateDir, poolKey(r.sb).key).length, 1);
 });
 
 test("F009: a workspace tower drops only items of its own workspace's projects", async () => {
@@ -230,7 +241,7 @@ test("small gap: an item directed at a main that handed over is claimable by its
 	const got = await m.call("pool", { action: "claim" });
 	assert.equal(got.isError, false, text(got));
 	assert.equal((got.result.details as { item: string }).item, directed.id);
-	const bad = await m.call("pool", { action: "post", task: { subject: "w" }, after: ["p_nonexistent"] });
+	const bad = await m.call("pool", { action: "post", what: "w", after: ["p_abcdefghij"] });
 	assert.equal(bad.isError, true, text(bad));
 	assert.match(text(bad), /after/);
 });
@@ -268,24 +279,24 @@ test("R2-F007: a subagent child's move to pool is refused and tombstones nothing
 
 test("post: a task with no target says the tower decides who takes it; one with a target does not", async () => {
 	const r = repos(), { m } = await mainAt("m1", r.sb);
-	const loose = await m.call("pool", { action: "post", task: { subject: "release pi-roundtable" } });
+	const loose = await m.call("pool", { action: "post", what: "release pi-roundtable" });
 	assert.match(text(loose), /no target: the tower decides who takes it; add metadata\.cwd or an anchor path/);
-	const aimed = await m.call("pool", { action: "post", task: { subject: "fe2", metadata: { cwd: `${r.sb}/apps/fe2` } } });
+	const aimed = await m.call("pool", { action: "post", what: "fe2", check: `cd ${r.sb}/apps/fe2 && npm test` });
 	assert.doesNotMatch(text(aimed), /no target/);
 });
 
 test("decline: an offered main records it once, and the item stays open for the next; a tower declines nothing", async () => {
 	const r = repos(), { m } = await mainAt("m1", r.sb), key = poolKey(r.sb).key;
 	const it = postItem(world.stateDir, { project: r.sb, task: { subject: "w", metadata: { cwd: r.sb } }, by: "boss", now: Date.now() });
-	const no = await m.call("pool", { action: "decline", item: it.id, why: "not my scope" });
+	const no = await m.call("pool", { action: "return", item: it.id, why: "not my scope" });
 	assert.equal(no.isError, false, text(no));
-	await m.call("pool", { action: "decline", item: it.id, why: "again" });
+	await m.call("pool", { action: "return", item: it.id, why: "again" });
 	const after = readItem(world.stateDir, key, it.id)!;
 	assert.equal(after.state, "open");
 	assert.deepEqual(after.declines?.map((d) => [d.by, d.round, d.why]), [["m1", 0, "not my scope"]]);
 	const tower = world.tower("tower-wm1", "wm1:t7", "wm1:p7");
 	await tower.start();
-	assert.equal((await tower.call("pool", { action: "decline", project: r.sb, item: it.id })).isError, true);
+	assert.equal((await tower.call("pool", { action: "return", project: r.sb, item: it.id })).isError, true);
 });
 
 test("unplaceable: a tower of the project marks it and the head tower is told once; a main's mark is refused", async () => {

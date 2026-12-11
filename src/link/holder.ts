@@ -599,6 +599,7 @@ export class LinkHolder {
 	private takeConfirmAnswer(run: TeamRun, roster: RosterState, header: Header, p: ConfirmAnswer): void { return this.dialogs.takeConfirmAnswer(run, roster, header, p); }
 	confirmRequests(): ConfirmView[] { return this.dialogs.confirmRequests(); }
 	answerConfirm(dialogId: string, allow: boolean, digest?: string): Promise<{ ok: true } | { ok: false; error: string }> { return this.dialogs.answerConfirm(dialogId, allow, digest); }
+	dispatchPeer(id:string) { return this.o.config().trust.get(id)==='dispatch'; }
 	policyOf(team: string): { project: string; share: Share } | undefined { return this.dialogs.policyOf(team); }
 	dialogControllers(): { team: string; device: string }[] { return this.dialogs.dialogControllers(); }
 	isAdmin(team: string, device: string): boolean { return this.dialogs.isAdmin(team, device); }

@@ -1,6 +1,7 @@
 // The work pool's rules (docs/specs/2026-12-02-todo-pool.md §2, §4, §6): an item's shape, which item may be claimed and by whom, which main is idle and so offered work, and what the state of a claim's
 // holder makes of the claim. Pure: no IO, so the session, the server and the CLI share it (tests/pure-imports.test.ts).
 
+import {timeBlocked} from './timeblock.ts';
 const MIN = 60_000, HOUR = 60 * MIN;
 /** A claim not imported is reminded after 10 minutes and returned after 30 (§4, the lease). */
 export const CLAIM_REMIND_MS = 10 * MIN, CLAIM_IMPORT_MS = 30 * MIN;
@@ -31,7 +32,7 @@ export const ITEM_STATES: readonly ItemState[] = ["open", "claimed", "done", "dr
 /** A worker main the target opens for the item (§8, Phase C): its branch, base and model, checked there as a worker slip is. */
 export interface PoolWorker { branch: string; base?: string; model?: string }
 /** On the item's home: the teammate's device it was pushed to, the push, and what that device's board last said of it. */
-export interface Away { team: string; device: string; label: string; pushId: string; at: number; acked?: number; ask?: string; remote?: { state: string; holder?: string; sha?: string; at: number } }
+export interface Away { autoPull?:true; team: string; device: string; label: string; pushId: string; at: number; acked?: number; ask?: string; remote?: { state: string; holder?: string; sha?: string; at: number } }
 /** On the target: the device that pushed the item here and the push; offered only once `confirmed`; `reported` once its done went home. */
 export interface From { team: string; device: string; label: string; pushId: string; at: number; confirmed?: number; reported?: number; worker?: PoolWorker; ask?: string }
 export interface Item {
@@ -39,7 +40,7 @@ export interface Item {
 	/** Written by the pool at post, never taken from a task. No mark on an older item means its claimant needs independent proof. */
 	priorityProof?: "ledger" | "boss-turn" | "ticket";
 	posted: { by: string; name?: string; at: number };
-	for?: { session: string; until: number }; after?: string[];
+	for?: { session: string; until: number }; after?: string[]; until?:number;
 	every?: number; due?: number; state: ItemState; claim?: Claim; /** Claims taken over the item's life: the next is `claims + 1`. */ claims?: number;
 	runs: number; last?: { at: number; outcome: "done" | "returned" | "dropped"; by?: string; sha?: string };
 	/** Returns in a row of a standing item (three hold it), and when it was held and its poster and tower told (§6). */ returns?: number; held?: { at: number; told?: number };
@@ -60,7 +61,7 @@ export const isJobClaim = (by: string) => /^script:job-[0-9a-f]{8}$/.test(by);
  * left out, a directed item counts as claimable only past its `until`.
  */
 export function claimable(it: Item, pool: readonly Item[], now: number, who?: string): boolean {
-	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return false; // a pushed item is offered only after its home confirmed it (Phase C)
+	if (timeBlocked(it.until,now) || it.state !== "open" || (it.from && it.from.confirmed === undefined)) return false; // a pushed item is offered only after its home confirmed it (Phase C)
 	const byId = new Map(pool.map((x) => [x.id, x]));
 	if ((it.after ?? []).some((id) => byId.get(id)?.state !== "done")) return false;
 	if (it.kind === "standing" && (it.due ?? 0) > now) return false;
@@ -171,7 +172,7 @@ const ago = (at: number, now: number) => `${Math.max(0, Math.floor((now - at) / 
 const pts = (it: Item) => `${it.task.points ?? 1} pt${(it.task.points ?? 1) === 1 ? "" : "s"}`;
 /** The offer to one idle main (§4, "The offer"): once per round; a decline moves the item on. */
 export const offerText = (it: Item, project: string, now: number) =>
-	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}» ${ago(it.posted.at, now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}, then import the file it names; not yours: pool ${JSON.stringify({ action: "decline", item: it.id, why: "…" })}.`;
+	`sb: the pool of ${project} has work you can take: ${it.id} «${it.task.subject}» (${pts(it)}, posted by «${it.posted.name ?? it.posted.by}» ${ago(it.posted.at, now)}). Claim it with pool ${JSON.stringify({ action: "claim", item: it.id })}, then import the file it names; not yours: pool ${JSON.stringify({ action: "return", item: it.id, why: "…" })}.`;
 const waitsWords: Record<WaitsWhy, (it: Item, now: number) => string> = {
 	untargeted: () => "has no target (no metadata.cwd or anchor path), so sb offers it to no main",
 	unclaimed: (it) => ((d) => `was offered to the mains whose topic covers it and none took it${d?.why ? ` (last decline: ${d.why})` : ""}`)((it.declines ?? []).filter((x) => x.round === offerRound(it)).at(-1)),

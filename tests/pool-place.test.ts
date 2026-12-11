@@ -135,6 +135,11 @@ test("the target's project stays inside the folder its team binds: a symlinked r
 	assert.ok("project" in mapProject(repo, "app"), "the bound folder that is the repository itself is the project");
 });
 
+test('auto waits quietly until the deadline and leaves five minutes for local claimants',async()=>{
+ const w=world(),until=NOW+10*MIN, {updateItem}=await import('../src/pool/store.ts');updateItem(w.a.state,w.key,w.posted.id,undefined,it=>({...it,device:{to:'auto'},until}));
+ for(const at of [until-1,until,until+AUTO_AFTER_MS-1]) {const logs:string[]=[];assert.equal(await autoLook({...deps(w,[target()],at),log:(s)=>{logs.push(s);}}),0);assert.deepEqual(logs,[]);}
+ assert.equal(await autoLook(deps(w,[target()],until+AUTO_AFTER_MS)),1);
+});
 test("auto: after 5 minutes nobody here took it, the look pushes it to the box with room, and to none when no box has room", async () => {
 	const w = world(), full = target({ device: EVE, label: "eve-box", cap: { points: 6, budget: 6, load1: 0.1, cores: 8, at: NOW } });
 	w.posted.device = { to: "auto" };

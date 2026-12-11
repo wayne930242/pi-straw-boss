@@ -5,6 +5,7 @@ import type { NormalEnd } from "./closing.ts";
 import { Type } from "typebox";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { armWake, idleClock as clockOf, idleWake, idleWakes } from "./idlewake.ts";
+import {timeBlocked,untilOf} from './pool/timeblock.ts';
 import { engaged, watchEngaged } from "./engaged.ts";
 import { todosOf } from "./items.ts";
 import { heldHere } from "./hold.ts";
@@ -69,7 +70,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	/** What would be lost by closing: asked before the boss is, and again after his yes, since the dialog may stand for hours (a message queued, a monitor a parallel call started; RV-F001). */
 	const notReady = async (c: Ctx) => {
 		const open = (todosOf(snapshotOfBranch(s.branch())) ?? []).filter((t) => t.status !== "completed"), ledger = open.length ? await openTodoReport(pi.events, sessionOf(c), open) : undefined; // per todo, what its completion lacks (wrapledger.ts)
-		return [...(open.length ? [`open todos ${open.map((t) => `#${t.id}`).join(", ")}: complete or delete each (a task you reported blocked to its owner: delete it)${ledger ? `; ${ledger}` : ""}`] : []), ...(c.hasPendingMessages() ? ["messages wait in your queue: read them first"] : []), ...(await probe.wrap())];
+		return [...(open.length ? [`open todos ${open.map((t) => `#${t.id}${timeBlocked(untilOf(t.until),cfg.now())?` (blocked until ${t.until})`:''}`).join(", ")}: complete or delete each (a task you reported blocked to its owner: delete it)${ledger ? `; ${ledger}` : ""}`] : []), ...(c.hasPendingMessages() ? ["messages wait in your queue: read them first"] : []), ...(await probe.wrap())];
 	};
 	/** Approved and nothing runs: the milestone, the opener, the board, the close. */
 	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string) => {

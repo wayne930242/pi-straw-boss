@@ -140,7 +140,7 @@ const entries: RosterEntry[] = (() => {
 	for (const who of ["dave", "eve"] as const) log.push(addEntry({ state: view(log), signer: alice, record: DEVICES[who], label: LABELS[who], attended: false, ...det(`add-${who}`) }));
 	return log;
 })();
-function rig(who: "alice" | "dave" | "eve", o: { pool?: boolean } = {}) {
+function rig(who: "alice" | "dave" | "eve", o: { pool?: boolean; share?: 'presence'|'status' } = {}) {
 	const keys = DEVICES[who], dir = join(root, who, "link"), project = join(root, `${who}-projects`), stateDir = join(root, who, "state");
 	mkdirSync(join(project, "app"), { recursive: true });
 	mkdirSync(stateDir, { recursive: true });
@@ -151,14 +151,28 @@ function rig(who: "alice" | "dave" | "eve", o: { pool?: boolean } = {}) {
 	const sink = createPoolLink({ stateDir, now: () => Date.now(), log: () => {}, project: () => project });
 	const holder = new LinkHolder({
 		runsOn: () => true, store, isHolder: () => true, attended: () => who === "alice", net: async () => netOf([[`tower-${who}`, `w-${who}`, `label-${who}`, project]]), relay: clientFor(relay),
-		config: () => ({ teams: new Map([[TEAM_HEX, { project, share: "status" as const, name: "moldplan" }]]), trust: new Map([[alice.id, "dispatch" as const]]), problems: [] }),
-		offer: () => {}, notify: () => {}, backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000, capsMs: 3600_000, capsMinMs: 5,
+		config: () => ({ teams: new Map([[TEAM_HEX, { project, share: o.share??'status' as const, name: "moldplan" }]]), trust: new Map([[alice.id, "dispatch" as const]]), problems: [] }),
+		boardDir:join(stateDir,'board'),boardMinMs:10,offer: () => {}, notify: () => {}, backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000, capsMs: 3600_000, capsMinMs: 5,
 		...(o.pool !== false ? { pool: sink } : {}),
 	});
 	cleanup.push(() => holder.stop());
 	return { holder, stateDir, project };
 }
 
+test('a presence team with a pool sink sends no pool fields',async()=>{
+ relay.addTeam(TEAM,[alice.id,dave.id,eve.id],entries);const a=rig('alice'),policy={share:'status' as 'presence'|'status'},d=rig('dave',policy),e=rig('eve');
+ postItem(d.stateDir,{project:d.project,by:'boss',now:1,task:{subject:'Private'}});await Promise.all([a.holder.start(),d.holder.start(),e.holder.start()]);
+ const board=()=>{const r=a.holder.boards({});return r.ok && r.boards.find(b=>b.device.id===dave.id);};await until(()=>JSON.stringify(board())?.includes('Private')===true,5000,'dispatch received status');
+ policy.share='presence';await until(()=>!JSON.stringify(board()).includes('Private'),5000,'presence clears the previous pool report');assert.ok(!JSON.stringify(board()).includes('"count":1'));
+});
+test('list headlines and counts go to separate addressee sets in one team',async()=>{
+ relay.addTeam(TEAM,[alice.id,dave.id,eve.id],entries); const a=rig('alice'), d=rig('dave'), e=rig('eve');
+ postItem(d.stateDir,{project:join(d.project,'app'),by:'boss',now:1,task:{subject:'Private headline'}});
+ await Promise.all([a.holder.start(),d.holder.start(),e.holder.start()]);
+ const report=(peer:typeof a)=>{const r=peer.holder.boards({});return r.ok?r.boards.find(b=>b.device.id===dave.id)?.poolList:undefined;};
+ await until(()=>JSON.stringify(report(a))?.includes('Private headline')===true && JSON.stringify(report(e))==='{"count":1}',5000,'one headline and one count');
+ assert.equal(JSON.stringify(report(e)).includes('Private headline'),false);
+});
 test("a holder with a pool sink lists pool.v1; the push goes only while every teammate lists it, and then push, ack and confirm cross the relay", async () => {
 	relay.addTeam(TEAM, [alice.id, dave.id, eve.id], entries);
 	const a = rig("alice"), d = rig("dave"), e = rig("eve", { pool: false });
