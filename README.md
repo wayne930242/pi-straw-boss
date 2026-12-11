@@ -20,6 +20,8 @@ English | [繁體中文](https://github.com/wayne930242/pi-straw-boss/blob/main/
 
 <p align="center"><img src="docs/gui-car-card.png" width="34%" alt="A main's unit card with its cars: one riding at its second full check on a ladder of the app's stages, one waiting for the load another train holds, one landed with its version, each with See this train"> <img src="docs/gui-car-yard.png" width="64%" alt="The yard opened from a car card, scrolled to that car's train and marked: its steps as pills, the load it needs, and each car's acceptance and notice"></p>
 
+<p align="center"><img src="docs/gui-stacked-trains.png" width="80%" alt="Stacked trains in the yard: 1211g merges while 1211h, stacked on it, has gated on its head and waits for its merge to re-cut; 1211i re-cut onto its base with the gates kept"></p>
+
 ![A workspace page with the questions waiting on the boss: a gold count on each asker's plate, and the list of open questions with their number, kind, subject, asker, place, the todo each blocks, the time, and Terminal](docs/gui-asks.png)
 
 ## Why

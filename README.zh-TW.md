@@ -20,6 +20,8 @@
 
 <p align="center"><img src="docs/gui-car-card.png" width="34%" alt="主代理單位卡上的車廂：一節在第二次全檢查、畫在 app 關卡的梯子上，一節在等另一班火車占用的負載，一節已落地並附版本號，每張都有「看這班火車」"> <img src="docs/gui-car-yard.png" width="64%" alt="從車廂小卡打開的調車場，捲到那節車廂的火車並加上標示：步驟畫成膠囊、需要的負載，以及每節車廂的驗收與通知"></p>
 
+<p align="center"><img src="docs/gui-stacked-trains.png" width="80%" alt="調車場裡的疊車：1211g 正在合併，疊在它上面的 1211h 已在它的 head 上跑完檢查，等它合併後重切；1211i 已重切到 base 上並沿用檢查"></p>
+
 ![工作區頁上等老闆回答的問題：每個發問者的圓牌上有金色計數，清單列出每題的編號、種類、主旨、發問者、位置、卡住的 todo、時間，以及「終端機」](docs/gui-asks.png)
 
 ## 為什麼需要它
