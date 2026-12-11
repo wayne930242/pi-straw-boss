@@ -7,6 +7,7 @@ import { acceptanceWord, KINDS } from "../src/train/spec.ts";
 import { BLOCKED_NOTE, CALL_TOWER_DESCRIPTION, MAIN_CAP_HINT, SLIP_NOTE } from "../src/moments.ts";
 import { strip } from "../src/trainswitch.ts";
 import { PROMPT_DIR } from "./fakes.ts";
+import { POOL_LINE } from "../src/briefing.ts";
 
 // tower.md was 150 words; the rule for opening a main for unowned work (boss_open_main: no asking the boss, what to pass, once, report a failure) took it to 180.
 // main.md was 150 words; renaming itself with boss_rename when its work turns to another task took it to 170.
@@ -41,7 +42,7 @@ import { PROMPT_DIR } from "./fakes.ts";
 // the notice, message, tool description, or result that arrives at that moment; main.md keeps the triggers.
 // Its review RV-F001 (measured): main.md off 388 to 394, on 620 to 626: "Idle with ready todos: dispatch them." stays, since under auto mode with no capacity budget nothing else says it.
 // Own-topic requests (2026-12-04), measured off/on: tower.md 588/658, tower-run.md 2689/3121.
-const BUDGETS: Record<string, number> = { "main.md": 199, "tower.md": 588, "member.md": 140, "member-no-main.md": 150 };
+const BUDGETS: Record<string, number> = { "main.md": 199, "tower.md": 605 /* tower dispatch D6 (2026-12-11; measured, +17): hand work as a pool item, scope not only repos, chatters take none, a decline or 15 minutes returns it */, "member.md": 140, "member-no-main.md": 150 };
 // Its review fixes (SB-F001, F003, F005: the Approval line quotes words already given and asks only when they are missing, the tower reports nothing back on a forwarded slip): main.md 680 to 700, tower.md 390 to 395, integrator.md 320 to 340 (SB-F002 and F006: the deploy gate before `Merge`, a subagent briefed for one step).
 // Train workers (docs/specs/2026-11-07-train-workers.md §13.1, task 8): tower.md on 424 to 471 (forward with `forward`, open a train with `role: "train"`, a car notice's `blocked`; off stays 402); main.md on 715 to 720 (Batch owner, Handoff route, Record and Approval say who schedules, who departs, who notifies, and where the boss's nod is quoted); integrator.md 340 to 380 and train.md ~450 have their own budgets below.
 // Fix round of task 8 (prompts-review.md, TP-F001 to F018): budgets = measured: main.md on 720 to 725, tower.md on 471 to 469 (the resident tower forwards nothing), planning.md on 670 to 681 (the check command), integrator.md 380 to 412 (todo lifecycle, legacy trains), train.md 450 to 511 (holds, load and lock, the Record file, the metadata.sb keys).
@@ -59,7 +60,7 @@ const BUDGETS: Record<string, number> = { "main.md": 199, "tower.md": 588, "memb
 // 2026-12-03 (offers by target, docs/specs/2026-12-02-todo-pool.md change log; boss 「是否能讓塔台判斷要把工作丟給誰」; measured): tower.md on 626 to 638 and off 556 to 568 (`pool_waits`: the covering main claims it,
 // else boss_open_main `pool`; none fits: `pool unplaceable` with why).
 // 2026-12-04 (a car's `needs:`, todo #254; measured): main.md on 355 to 360 (the slip key for a car that needs another app's deployed version).
-const ON_BUDGETS: Record<string, number> = { "main.md": 375 /* 2026-12-11: board-link waits, measured integration-on words */, "tower.md": 658 };
+const ON_BUDGETS: Record<string, number> = { "main.md": 375 /* 2026-12-11: board-link waits, measured integration-on words */, "tower.md": 675 /* tower dispatch D6 (2026-12-11; measured, +17) */ };
 // 2026-11-08 (todo #125 task 5, TP-F004): `{{cli}}` is the command that runs cli.mjs.
 // pool: the main's pool line, rendered only while the work pool is on (review F018).
 // ticketClose: the integrator's close line, rendered at session start only when this session has the team_work tool.
@@ -68,6 +69,19 @@ const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
 test("towers decide a main's own topic request instead of handing it off", () => {
 	for (const file of ["tower.md", "tower-run.md"]) assert.match(read(file), /change its own topic, use `tower_topic` for the requester or reply with the reason for refusing; never forward that request/i);
+});
+
+// Tower dispatch D6 (docs/specs/2026-12-11-tower-dispatch.md §9, C3): a tower no longer widens a topic to fit work; it offers by scope, chatters take none, and a main reads the dispatch clause only with the pool on.
+test("towers hand work as pool items by scope and never widen a topic to fit work; main.md's dispatch clause is the pool's", () => {
+	for (const file of ["tower.md", "tower-run.md"]) {
+		assert.doesNotMatch(read(file), /widen a topic when routing new work/);
+		assert.match(read(file), /chatters take (none|no dispatched work)/);
+		assert.match(read(file), /scope, not only its repos, fits/);
+	}
+	assert.match(read("tower-run.md"), /never to fit work to it/);
+	assert.match(read("tower-run.md"), /answer a `dispatch_returned` notice with the boss_open_main call it gives/);
+	assert.match(POOL_LINE, /A tower's `kind=dispatch` offer: claim it only if your topic's scope fits, else return it with why \(not my scope: \.\.\.\); a text reply does not take it\./);
+	assert.ok(!read("main.md").includes("kind=dispatch"), "only through {{pool}}, which renders while the pool is on");
 });
 
 test("every role prompt stays within its word budget", () => {

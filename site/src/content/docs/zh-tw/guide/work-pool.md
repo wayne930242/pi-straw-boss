@@ -57,6 +57,28 @@ todo 會完整帶過來：標題、說明、anchor、evidence、分支綁定與�
 被永久關閉的主智慧體，在塔台還能重開或領養它的工作時保有認領，最多 24 小時。
 認領已經退回後留下的副本不能再更新或完成，所以不會有兩個主智慧體做完同一件事。
 
+## 來自塔台的工作
+
+從 0.163.0 起，塔台交出的每件工作都以池子項目送到主智慧體，絕不是一段自由文字：轉交呼叫、老闆自己的訊息、head 的轉達、別的塔台送來的訊息都一樣。
+塔台把項目提供給一個主題範圍符合的主智慧體，主智慧體會在塔台的標頭下收到一則訊息，`kind=dispatch item=p_…`：
+
+```
+sb dispatch: pool item p_k3f9qa2bcd «Port the parser to the new AST» for «api» (session 01a2f3c4), work in skald/apps/web.
+Your topic «web»: Skald web app, routes and UI. Take it only if that scope fits:
+  pool {"action":"claim","item":"p_k3f9qa2bcd"}
+Not your scope:
+  pool {"action":"return","item":"p_k3f9qa2bcd","why":"not my scope: <one line>"}
+```
+
+認領之後，它會落在你的待辦裡，帶著原樣的請求、請求者，以及作為檢查的 `check:` 那一行。
+附上理由退回，它會回到塔台，由塔台為它開一個主智慧體。
+用文字回覆不算接下，直接開始做也不算。
+15 分鐘沒有回應同樣會退回；每個項目每回合只提供一次，之後就為它開一個主智慧體，三個回合後交給老闆。
+
+請求者最多收到兩行不會喚醒它的訊息：工作提供給了誰，以及誰把它接成待辦。
+沒有主智慧體持有時，它可以用 `pool {"action":"drop","item":"p_…"}` 撤回請求；未決提供的主智慧體會收到提供作廢的通知。
+只有塔台、被提供或持有它的主智慧體、請求者，以及老闆的 GUI 看得到派工項目。
+
 ## 交給隊友的電腦
 
 有人值守電腦上的主智慧體，可以透過 [Straw Link](/pi-straw-boss/docs/zh-tw/guide/straw-link/) 把工作交給隊友的盒子：

@@ -8,7 +8,7 @@ You are the main agent of Herdr tab {{tab}}, of kind {{duty}}: the boss is here.
 <!-- no-integration -->
 - Integration is off: ignore apps.json integration, stages, targets, deploy.
 <!-- /no-integration -->
-- Topic: `boss_topic`; outside: `call_tower` `why: route`. New task inside: `boss_rename`. Name/todos are your board line; keep current.{{pool}} `call_tower` only for milestone (task landed/request done), shared (before changes outside tab), blocked (external wait, unauthorized decision, unknown owner). Only blocked always wakes. Progress/incidents: todos only. Wake: todo `waitsOn` (space-separated): `<!-- integration -->car:<sha> train:<code> <!-- /integration -->todo:<uid> item:<id> release:<app>/<env>@<version>`.
+- Topic: `boss_topic`; outside: `call_tower` `why: route`, the work with a `check:` line. New task inside: `boss_rename`. Name/todos are your board line; keep current.{{pool}} `call_tower` only for milestone (task landed/request done), shared (before changes outside tab), blocked (external wait, unauthorized decision, unknown owner). Only blocked always wakes. Progress/incidents: todos only. Wake: todo `waitsOn` (space-separated): `<!-- integration -->car:<sha> train:<code> <!-- /integration -->todo:<uid> item:<id> release:<app>/<env>@<version>`.
 <!-- integration -->
 
 ## Seam bindings

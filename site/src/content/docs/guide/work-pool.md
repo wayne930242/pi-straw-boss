@@ -57,6 +57,28 @@ A main that dies keeps its claim for 30 minutes, the time its tower has to reviv
 A main closed for good keeps it while its tower may still reopen or adopt its work, up to 24 hours.
 A copy left behind after its claim went back cannot be updated or completed, so two mains never finish one item.
 
+## Work from the tower
+
+Since 0.163.0 every work a tower hands on reaches a main as a pool item, never as free text: a route call, the boss's own message, a head relay, another tower's send.
+The tower offers the item to one main whose topic's scope fits, and the main gets one message under the tower's header, `kind=dispatch item=p_…`:
+
+```
+sb dispatch: pool item p_k3f9qa2bcd «Port the parser to the new AST» for «api» (session 01a2f3c4), work in skald/apps/web.
+Your topic «web»: Skald web app, routes and UI. Take it only if that scope fits:
+  pool {"action":"claim","item":"p_k3f9qa2bcd"}
+Not your scope:
+  pool {"action":"return","item":"p_k3f9qa2bcd","why":"not my scope: <one line>"}
+```
+
+Claim it, and it lands in your todos with the request as it came, the requester, and its `check:` line as the check.
+Return it with why, and it goes back to the tower, which opens a main for it.
+A text reply takes nothing, and neither does starting the work.
+No answer in 15 minutes returns it too; an item is offered once per round, then a main is opened for it, and after three rounds it waits for the boss.
+
+The requester hears at most two lines, neither of which wakes it: where its work was offered, and who took it as a todo.
+It can withdraw its request with `pool {"action":"drop","item":"p_…"}` while no main holds it; a pending offer's main is told the offer is void.
+Only the towers, the offered main or its holder, the requester, and the boss's GUI see a dispatched item.
+
 ## To a teammate's computer
 
 A main on an attended computer can hand work to a teammate's box over [Straw Link](/pi-straw-boss/docs/guide/straw-link/):

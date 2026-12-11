@@ -201,7 +201,7 @@ const waitsWords: Record<WaitsWhy, (it: Item, now: number) => string> = {
 };
 /** The notice to the project's tower (§4, "When nobody claims"): the tower decides who takes it, or marks it unplaceable for the head tower. */
 export const waitsText = (it: Item, project: string, now: number, why: WaitsWhy) =>
-	`pool_waits: ${it.id} «${it.task.subject}» in ${project} ${waitsWords[why](it, now)}. Have the main that should take it claim it (pool ${JSON.stringify({ action: "claim", item: it.id })}), or open one: boss_open_main ${JSON.stringify({ pool: it.id, request: `Take pool item ${it.id}.` })}; nobody here: pool ${JSON.stringify({ action: "unplaceable", item: it.id, why: "…" })}.`;
+	`pool_waits: ${it.id} «${it.task.subject}» in ${project} ${waitsWords[why](it, now)}. Offer it to the main whose scope fits (tower_reply {to, forward: <this notice's event id>}), or open one: boss_open_main ${JSON.stringify({ pool: it.id, request: `Take pool item ${it.id}.` })}; nobody here: pool ${JSON.stringify({ action: "unplaceable", item: it.id, why: "…" })}.`;
 /** The notice to the head tower of an item a project's tower could not place. */
 export const unplaceableText = (it: Item, project: string) =>
 	`pool_unplaceable: ${it.id} «${it.task.subject}» in ${project}: its tower could not place it (${it.unplaceable?.why ?? "no reason given"}). Route it to the tower of another workspace whose mains cover its work; none fits: a wait for the boss to open a workspace for it.`;

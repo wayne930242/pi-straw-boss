@@ -146,7 +146,8 @@ test("the texts hold the item id and the exact call as valid JSON", () => {
 		const waits = waitsText(it, "app", NOW, why);
 		assert.ok(waits.startsWith("pool_waits: p_aaaaaaaaaa"), why);
 		assert.deepEqual(JSON.parse(/boss_open_main (\{[^}]*\})/.exec(waits)![1]!), { pool: "p_aaaaaaaaaa", request: "Take pool item p_aaaaaaaaaa." });
-		assert.deepEqual([...waits.matchAll(/pool (\{[^}]*\})/g)].map((m) => JSON.parse(m[1]!).action), ["claim", "unplaceable"]);
+		assert.deepEqual([...waits.matchAll(/pool (\{[^}]*\})/g)].map((m) => JSON.parse(m[1]!).action), ["unplaceable"]);
+		assert.match(waits, /Offer it to the main whose scope fits \(tower_reply \{to, forward: <this notice's event id>\}\)/); // tower dispatch D6: a pool_waits item is offered as a dispatched item
 	}
 	const marked = unplaceableText({ ...it, unplaceable: { at: NOW, by: "tower-w1", why: "no main covers billing", round: 0 } }, "app");
 	assert.ok(marked.startsWith("pool_unplaceable: p_aaaaaaaaaa") && marked.includes("no main covers billing"));
