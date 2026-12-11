@@ -145,6 +145,20 @@ test("R2-F004: a lock whose owner pid was reused (its start time differs) is tak
 	assert.equal(updateItem(dir, key, it.id, undefined, (x) => ({ ...x, runs: 5 }))?.runs, 5);
 });
 
+test("RV-F003: a hand-on moves the record's session holder through handOp in one locked chain, and the sidecar claim follows", async () => {
+	const { handOnClaims } = await import("../src/pool/lineage.ts");
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-hand-")), r = repos(), key = poolKey(r.sb).key, now = Date.now();
+	const it = postItem(dir, { project: r.sb, task: { subject: "w" }, by: "boss", now });
+	const got = claimItem(dir, key, it.id, { by: "m-closing", now });
+	assert.ok(!("refusal" in got));
+	handOnClaims(dir, "m-closing", "m-heir", now + 1);
+	const record = openStore(storeDirFor(r.sb).dir).get(it.id)!;
+	assert.deepEqual(record.local.holder, { kind: "session", session: "m-heir" });
+	assert.equal(record.local.log?.at(-1)?.what, "handed", "the line handOp writes");
+	const back = readItem(dir, key, it.id)!;
+	assert.deepEqual([back.state, back.claim?.by, back.claim?.n], ["claimed", "m-heir", got.n]);
+});
+
 test("RV-F004: the pool takes no store-internal lock: the record lock comes with create's before, transact and transactSteps, the store lock with exclusive", () => {
 	const dir = fileURLToPath(new URL("../src/pool/", import.meta.url));
 	for (const f of readdirSync(dir).filter((n) => n.endsWith(".ts"))) assert.doesNotMatch(readFileSync(join(dir, f), "utf8"), /\bwithLock\b/, `src/pool/${f}`);

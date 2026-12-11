@@ -2,8 +2,7 @@ import { heirOf } from "../carry.ts";
 import { listCloseouts } from "../closeout.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile, LINEAGE_STEPS } from "../stragglerscan.ts";
-import { withHistory } from "./rule.ts";
-import { readItems, readPools, updateItem } from "./store.ts";
+import { handItem, readItems, readPools } from "./store.ts";
 
 // The lineage head of a claim's holder (docs/specs/2026-12-02-todo-pool.md, Terms): the session reached from it by following role records' `handedOver.to` (boss_handover, boss_rotate), a handover's heir mark while
 // the record is not written yet (§5 G5), and a close-out taken by an adopt (the straggler spec's lineage read forwards), at most 8 steps. No claim is rewritten at a handover: the head holds it.
@@ -36,6 +35,6 @@ export function handOnClaims(stateDir: string, from: string, to: string, now: nu
 	const head = lineageHead(stateDir, to);
 	// Every claim whose lineage passes through the closing main, an earlier rotation's or adopt's included (review R2-F001); one item that fails is left to the server's look, and the rest still move (R2-F004).
 	for (const { key } of readPools(stateDir)) for (const it of readItems(stateDir, key)) if (it.state === "claimed" && it.claim && lineageOf(stateDir, it.claim.by).includes(from)) {
-		try { updateItem(stateDir, key, it.id, it.claim.n, (x) => ({ ...x, claim: { ...x.claim!, by: head }, history: withHistory(x, { at: now, what: "handed on", n: x.claim!.n, by: head }) })); } catch { /* busy: the server's look reads the lineage while the record lasts */ }
+		try { handItem(stateDir, key, it.id, it.claim.n, head, now); } catch { /* busy: the server's look reads the lineage while the record lasts */ }
 	}
 }

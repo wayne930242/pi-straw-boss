@@ -1,8 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { openStore, OwnershipError, projectRoot, StoreBusy, storeDirFor, storeKey, type Store, type WorkRecord } from "@weihung1017/work-store";
-import { allowed, changedFields, isRefusal, type LinkState, linkStateFrom, phase, step, type TimeEvent } from "@weihung1017/work-store/rules";
+import { openStore, OwnershipError, projectRoot, StepRefused, StoreBusy, storeDirFor, storeKey, type Store, type WorkRecord } from "@weihung1017/work-store";
+import { allowed, changedFields, handOp, isRefusal, type LinkState, linkStateFrom, phase, step, type TimeEvent } from "@weihung1017/work-store/rules";
 import { receivedRefusal, type ReceivedCheck, refuseClaim } from "./target.ts";
 import { itemOf, keepSide, readSide, type Side, sideLock, splitItem, writeSide } from "./side.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
@@ -209,6 +209,23 @@ export function updateItem(stateDir: string, key: string, id: string, n: number 
 	return mutate(stateDir, key, id, (it) => (!it || (n !== undefined && (it.state !== "claimed" || it.claim?.n !== n)) ? undefined : change(it)), patch);
 }
 
+/**
+ * Claim `n` handed on to session `to` (a closing main's successor): `handOp` moves the record's session holder (row 22), then the sidecar claim follows, as one chain under the record's lock (`transactSteps`).
+ * Nothing when the claim is no longer `n`, is not this state folder's, or `to` holds it already.
+ */
+export function handItem(stateDir: string, key: string, id: string, n: number, to: string, now: number): Item | undefined {
+	const p = poolAt(stateDir, key), mine = (r: WorkRecord) => ((it) => (it?.state === "claimed" && it.claim?.n === n && it.claim.by !== to && r.local.holder?.kind === "session" ? it : undefined))(p && itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir)));
+	const was = p && isItemId(id) ? p.store.get(id) : undefined;
+	if (!p || !was || !mine(was)) return undefined;
+	let out: Item | undefined;
+	try {
+		p.store.transactSteps(id, "pool", [
+			(r) => (mine(r) && r.local.holder?.kind === "session" ? handOp(r, { ...r.local.holder, session: to }, now) : { refused: true as const, code: "holder" as const, reason: `claim ${n} changed meanwhile` }),
+			(r) => { const side = readSide(p.folder, id)!; writeSide(p.folder, id, { ...side, claim: { ...side.claim!, by: to } }); out = itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir)); return r; },
+		]);
+	} catch (error) { if (error instanceof StepRefused) return undefined; throw busy(id, error); }
+	return out;
+}
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** The task as it goes back to the pool: the holder's latest copy (`copy`), status pending and owner cleared, its runs, binding and evidence kept; `metadata.pool` dropped. */
 export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
