@@ -29,7 +29,9 @@ test("a stacked train and an unknown overlap-1 train hold the lane with no decla
 	assert.deepEqual(holding(facts(N1, { stackUnknown: true })).lanes, []);
 	assert.deepEqual(holding(facts(N1, { stack: stack() })).lanes, [], "a current unstacked file holds nothing");
 	assert.deepEqual(holding(facts(N1, { state: "ended", stack: stackedOn() })).lanes, []);
-	assert.deepEqual(holding(facts(N1, { state: "stale", stack: stackedOn(), clears: [{ lane: "web", reason: "gone", by: "t", at: "2026-12-11T09:00:00Z" }] })).lanes, [], "a stale train's clear releases it");
+	assert.deepEqual(holding(facts(N1, { state: "stale", stack: stackedOn({ cleared: true }) })).lanes, [], "a stale train's clear of this round releases it");
+	assert.deepEqual(holding(facts(N1, { state: "stale", stack: stackedOn(), clears: [{ lane: "web", reason: "gone", by: "t", at: "2026-12-11T09:00:00Z" }] })).lanes, ["web"], "RV-F010: a board clear of an older round does not release a later stacked round");
+	assert.deepEqual(holding(facts(N1, { state: "stale", stackUnknown: true, overlap: 1, clears: [{ lane: "web", reason: "gone", by: "t", at: "2026-12-11T09:00:00Z" }] })).lanes, [], "an unknown train is released by the board's clear");
 	assert.deepEqual(holding(facts(N1, { state: "live", stack: stackedOn(), clears: [{ lane: "web", reason: "gone", by: "t", at: "2026-12-11T09:00:00Z" }] })).lanes, ["web"], "a live one holds again");
 });
 
@@ -101,4 +103,27 @@ test("train clear --lane releases a stale stacked train, keeps updated, records 
 	const round2 = [...rows, { ...step({ round: 2 }, { on: { head: SHA_A }, stack: { on: N, round: 2, head: SHA_A } }, { head: SHA_A }), id: 2 }];
 	const fresh = stackOf({ app: "web", updated: "2026-12-11T08:02:00.000Z", rows: round2, manifestHeads: new Map(), existing: revived });
 	assert.deepEqual([fresh.round, fresh.stack?.state, fresh.stack?.cleared], [2, "stacked", undefined]);
+});
+
+test("RV-F008: a re-cut whose own stack.json is unknown waits on an unknown base", () => {
+	const recut = { id: 3, kind: "assemble", status: "in_progress" as const, round: 1, recut: true as const };
+	const me = facts(N1, { stackUnknown: true, steps: [recut] });
+	const got = stepWaits(me, recut, { trains: [me] });
+	assert.deepEqual(got, [{ base: { train: "unknown", round: 0, head: "", unknown: true } }]);
+	assert.equal(waitMessage(got), "waiting: base unknown (this train's stack.json is not current)");
+});
+
+test("RV-F002: a round stacked again on the same base head after a cleared round starts clean", () => {
+	const step = (id: number, round: number) => ({ id, status: "completed", metadata: { sb: { ...sb({ kind: "assemble", name: "round", train: N1, round }, { on: { head: SHA_C }, stack: { on: N, round: 1, head: SHA_B } }), result: result({ head: SHA_C }) } } });
+	const broken = stackOf({ app: "web", updated: "2026-12-11T08:01:00.000Z", rows: [step(1, 1)], manifestHeads: new Map(), existing: { ...stackedOn({ cleared: true }), updated: "x" } });
+	assert.equal(broken.stack?.state, "broken");
+	const again = stackOf({ app: "web", updated: "2026-12-11T08:02:00.000Z", rows: [step(1, 1), step(2, 2)], manifestHeads: new Map(), existing: broken });
+	assert.deepEqual([again.round, again.stack?.state, again.stack?.cleared], [2, "stacked", undefined]);
+});
+
+test("RV-F006: N's newest land counts: a failed land followed by a passed rerun ends landed", () => {
+	const writer = { session: "s", pid: 4242, started: "2026-12-11T08:00:00.000Z" };
+	const read = { project: "acme", code: N, file: "", ok: true as const, board: { v: 1 as const, project: "acme", app: "web", code: N, writer, updated: "2026-12-11T09:00:00.000Z", round: 1, cars: [], steps: [
+		{ id: 1, kind: "land" as const, name: "land", status: "completed" as const, round: 1, outcome: "failed" as const }, { id: 2, kind: "land" as const, name: "land", status: "completed" as const, round: 1, outcome: "passed" as const }] } };
+	assert.equal(factsOf(read, { now: Date.parse("2026-12-11T09:01:00Z"), alive: () => true }).ended, "landed");
 });

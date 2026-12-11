@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type Board, writeBoard } from "../src/train/board.ts";
 import { writeStack } from "../src/train/stack.ts";
+import { writeDeparture } from "../src/train/departure.ts";
 import type { StackFile } from "../src/train/stackfile.ts";
 import { validateStep } from "../src/train/spec.ts";
 import { CODE, type Json, result, SHA_A, SHA_B, sb, slip } from "./train-fixtures.ts";
@@ -14,6 +15,8 @@ import { cleanup, git, handoffOf, MANIFEST_HEADER, type Rig, rig } from "./train
 
 afterEach(cleanup);
 const N = "2026-11-06-a";
+/** A rig whose train departed with these apps.json settings (`overlap` is read from the departure snapshot only, RV-F005). */
+const departed = (apps: string) => { const r = rig({ apps }); writeDeparture(r.stateDir, { project: "acme", code: CODE }, r.cwd, "web"); return r; };
 const APPS = (overlap?: number) => JSON.stringify({ apps: [{ name: "web", dir: ".", integration: { base: "develop", stages: ["merge"], ...(overlap === undefined ? {} : { overlap }) } }, { name: "api", dir: ".", integration: { base: "develop", stages: ["merge"] } }] });
 
 /** A train `code` of app `app` with a board written now and, unless `stack` is false, a current stack.json. */
@@ -42,7 +45,7 @@ test("spec.stack only on an assemble, with a base code, its round and a 40-hex h
 });
 
 test("a stacked assemble is refused with overlap 0, a base of another app, a later code, a base not ready or merged, a base with no or a stale stack.json", async () => {
-	const off = rig({ apps: APPS() });
+	const off = departed(APPS());
 	train(off, N);
 	await refusedWith(start(off, stacked()), /departed with integration\.overlap 0, not 1/);
 	const cases: [string, (r: Rig) => void, Json, RegExp][] = [
@@ -56,22 +59,28 @@ test("a stacked assemble is refused with overlap 0, a base of another app, a lat
 		["no board", () => {}, {}, /has no board in project acme/],
 	];
 	for (const [what, setup, on, pattern] of cases) {
-		const r = rig({ apps: APPS(1) });
+		const r = departed(APPS(1));
 		setup(r);
 		await refusedWith(start(r, stacked(SHA_A, on)), pattern).catch((error: Error) => assert.fail(`${what}: ${error.message}`));
 	}
 });
 
+test("RV-F005: overlap comes from the departure snapshot only: a train with none is overlap 0 whatever apps.json says now", async () => {
+	const r = rig({ apps: APPS(1) });
+	train(r, N);
+	await refusedWith(start(r, stacked()), /departed with integration\.overlap 0, not 1/);
+});
+
 test("a second stacked train, or an unknown train of the app, refuses a stacked assemble; a train of another app does not", async () => {
-	const second = rig({ apps: APPS(1) });
+	const second = departed(APPS(1));
 	train(second, N);
 	train(second, "2026-11-06-b", { stack: { head: "c".repeat(40), stack: { on: N, round: 1, head: SHA_B, state: "stacked" } } });
 	await refusedWith(start(second, stacked()), /train 2026-11-06-b of app web is stacked already/);
-	const unknown = rig({ apps: APPS(1) });
+	const unknown = departed(APPS(1));
 	train(unknown, N);
 	train(unknown, "2026-11-06-c", { stack: false });
 	await refusedWith(start(unknown, stacked()), /train 2026-11-06-c of app web has no current stack\.json/);
-	const other = rig({ apps: APPS(1) });
+	const other = departed(APPS(1));
 	train(other, N);
 	train(other, "2026-11-06-c", { app: "api", stack: false });
 	const reply = await start(other, stacked());
@@ -94,7 +103,7 @@ function repo(r: Rig) {
 
 test("a stacked assemble passes with contains holding B, and is refused when a kept car head is an ancestor of B", async () => {
 	for (const which of ["car", "inBase"] as const) {
-		const r = rig({ apps: APPS(1) }), g = repo(r), car = which === "car" ? g.car : g.inBase;
+		const r = departed(APPS(1)), g = repo(r), car = which === "car" ? g.car : g.inBase;
 		r.entries.push({ type: "custom_message", customType: "straw-tower", content: handoffOf(`${MANIFEST_HEADER}\n${slip({ head: car, accept: "none" })}\n`), timestamp: r.iso() });
 		train(r, N, { stack: { head: g.base } });
 		const step = sb({ kind: "assemble", name: "round 1" }, { check: { type: "git", cwd: g.dir, contains: [g.base, car] }, on: { head: g.head }, stack: { on: N, round: 1, head: g.base } });
@@ -104,7 +113,7 @@ test("a stacked assemble passes with contains holding B, and is refused when a k
 		if (which === "car") assert.equal(done.ok, true, done.reason ?? "");
 		else assert.match(done.reason ?? "", new RegExp(`car T-15 \\(${car.slice(0, 12)}\\) is already in ${N}'s head`));
 	}
-	const r = rig({ apps: APPS(1) }), g = repo(r);
+	const r = departed(APPS(1)), g = repo(r);
 	train(r, N, { stack: { head: g.base } });
 	assert.equal((await start(r, sb({ kind: "assemble", name: "round 1" }, { check: { type: "git", cwd: g.dir, contains: [g.car] }, on: { head: g.head }, stack: { on: N, round: 1, head: g.base } }))).ok, true);
 	await refusedWith(r.complete(r.list.nextId - 1, result({ head: g.head })), /contains holds 2026-11-06-a's head/);

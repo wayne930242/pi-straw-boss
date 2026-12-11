@@ -187,3 +187,19 @@ test("in the guard: a server that does not answer refuses the re-cut, and so doe
 	const moved = await other.r.complete(other.recut, result({ head: other.g.r, onto: other.g.d, tree: "same" }));
 	assert.match(moved.reason ?? "", /checked base main, but this train departed with integration\.base develop/);
 });
+
+test("RV-F003: after a restart (no record of N, only its ledger row) the server takes the app from the asking train's own record, and refuses when apps have remotes of their own and it cannot tell", async () => {
+	const w = carWorld(); worlds.push(w);
+	const r = carRepo(w);
+	const asker = (app?: string) => w.book.noteTrain({ project: "acme", code: CODE, session: "sess-train-1", pane: "wA:p2", integrator: "sess-integ-1", ...(app ? { app } : {}), base: "develop", heads: [r.pushed], url: r.url });
+	// A taken-back asking train whose manifest named no app.
+	asker();
+	w.opens.set(`acme/${N}`, { main: "sess-train-n", sender: "sess-integ-1", kept: { base: "develop", heads: [r.pushed], url: "https://elsewhere.test/x.git", appUrls: { web: r.url } } });
+	await assert.rejects(w.train.onBase(N, r.pushed), /cannot tell which app asks/);
+	w.opens.set(`acme/${N}`, { main: "sess-train-n", sender: "sess-integ-1", kept: { base: "develop", heads: [r.pushed], url: r.url } });
+	assert.deepEqual(await w.train.onBase(N, r.pushed), { on: true, base: "develop" }, "no app of its own: the project's remote");
+	w.opens.set(`acme/${N}`, { main: "sess-train-n", sender: "sess-integ-1", kept: { base: "develop", heads: [r.pushed], url: "https://elsewhere.test/x.git", appUrls: { web: r.url } } });
+	(w.book as unknown as { landing: { trains: Map<string, unknown> } }).landing.trains.clear();
+	asker("web");
+	assert.deepEqual(await w.train.onBase(N, r.pushed), { on: true, base: "develop" }, "app web from the asking train's record: its own remote is checked, not the project's");
+});

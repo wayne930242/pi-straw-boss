@@ -44,8 +44,9 @@ export function holding(train: TrainFacts): Holding {
 	};
 	const lanes = held("lane"), app = train.app;
 	// A stacked or broken round holds its app's lane until its re-cut passes or a new round starts, whatever its steps declare; so does an unknown `stack.json` of a train that departed with `overlap: 1` (§1).
-	const state = train.stack?.stack?.state;
-	if (app !== undefined && (state === "stacked" || state === "broken" || (train.stackUnknown && train.overlap === 1)) && !clears.some((c) => c.lane === app) && !lanes.includes(app)) lanes.push(app);
+	// A clear releases it while stale: the round's own `cleared` mark when the train's stack.json is current (RV-F010: a clear of an older round no longer counts), the board's clear when it is unknown.
+	const part = train.stack?.stack, state = part?.state, released = train.state === "stale" && (part ? part.cleared === true : clears.some((c) => c.lane === app));
+	if (app !== undefined && (state === "stacked" || state === "broken" || (train.stackUnknown && train.overlap === 1)) && !released && !lanes.includes(app)) lanes.push(app);
 	return { lanes: lanes.sort(), targets: held("target").sort(), all: false };
 }
 
@@ -70,7 +71,7 @@ export type Wait =
 	| { lane: { app: string; holder: string; why?: "stale" | "unreadable" } }
 	| { target: { target: string; holder: string; why?: "stale" | "unreadable" } }
 	/** A re-cut waits for its base train to merge B (stacked trains §2); `broken` ends the wait at once with the broken refusal. Never written into board.json. */
-	| { base: { train: string; round: number; head: string; broken?: string } };
+	| { base: { train: string; round: number; head: string; broken?: string; /** The train's own stack.json is not current, so which base it waits on is unknown (RV-F008). */ unknown?: true } };
 
 export interface WaitContext {
 	trains: readonly TrainFacts[];
@@ -105,7 +106,7 @@ export function stepWaits(train: TrainFacts, step: FactStep, ctx: WaitContext): 
 /** The wait of a re-cut on its base train, from the train's own `stack.json` (N, r and B; the frozen re-cut names none of them): broken when its round is, or the base breaks it; none once the base merged B. */
 function baseWait(train: TrainFacts, trains: readonly TrainFacts[]): Wait | undefined {
 	const part = train.stack?.stack;
-	if (!part) return undefined;
+	if (!part) return train.stack ? undefined : { base: { train: "unknown", round: 0, head: "", unknown: true } };
 	const at = { train: part.on, round: part.round, head: part.head };
 	if (part.state === "broken") return { base: { ...at, broken: part.why ?? "the round is broken" } };
 	const found = trains.find((t) => t.project === train.project && t.code === part.on), base = found && { ...(found.stack ? { stack: found.stack } : {}), ...(found.ended ? { ended: found.ended } : {}) };
@@ -130,6 +131,7 @@ export function waitMessage(waits: readonly Wait[]): string {
 		if ("load" in w) return `load <=${w.load.max} (now ${w.load.now})`;
 		if ("lock" in w) return `lock ${w.lock.name}${w.lock.holder ? ` (held by ${w.lock.holder.train} #${w.lock.holder.step})` : ""}`;
 		if ("lane" in w) return `lane ${w.lane.app} (${held(w.lane.holder, w.lane.why)})`;
+		if ("base" in w && w.base.unknown) return "base unknown (this train's stack.json is not current)";
 		if ("base" in w) return `base ${shortOf(w.base.train)} ${w.base.broken ? `broken: ${w.base.broken}` : "merging"} (${w.base.head.slice(0, 12)})`;
 		return `target ${w.target.target} (${held(w.target.holder, w.target.why)})`;
 	});

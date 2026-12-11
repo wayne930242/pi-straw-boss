@@ -98,7 +98,7 @@ export function phaseRefusals(id: number, kind: string, rows: readonly StackRow[
 	if (!AFTER_GATES.includes(kind)) return [];
 	const r = roundFacts(stepFacts(rows));
 	if (!r.stack) return [];
-	if (o.broken) return [o.broken];
+	if (o.broken && !r.merged) return [o.broken];
 	if (!r.recutPassed) return [`sb: step #${id} (${kind}) waits for this stacked round's re-cut${r.recut ? ` #${r.recut.id}` : ""} to pass: a stacked train merges nothing before the base train's merge is on the base (create the re-cut, an assemble with spec.recut, and pass it first)`];
 	if (kind !== "merge" || !o.starting) return [];
 	const out = gatesNotStanding(r).map((g) => `sb: step #${id} (merge): ${g.kind} ${g.name} does not stand (${g.why}): ${g.kind === "review" ? "run a delta review on" : "run it again on"} the re-cut head ${r.head!.slice(0, 12)}`);

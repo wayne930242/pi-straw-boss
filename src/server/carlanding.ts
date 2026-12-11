@@ -169,12 +169,15 @@ export class CarLanding {
 	 * Whether `head` is on the base of train `code` on the remote (stacked trains §3 check 1), answered with the base checked: that train's open record (its base, and its remote or its app's), else its open's `kept` row in the opener
 	 * ledger, else a refusal. The mirror check of `landed` (`withBase`), off the main thread; no failure limit, so a retry while the head is not on the base yet never touches `landed`'s.
 	 */
-	async onBase(project: string, code: string, head: string): Promise<{ on: boolean; base: string }> {
+	async onBase(project: string, code: string, head: string, asker?: string): Promise<{ on: boolean; base: string }> {
 		const record = this.trainOf(project, code), open = record ? undefined : this.d.openOf?.(project, code), kept = open?.kept;
-		const base = record ? record.base : kept?.base, app = record ? record.app : undefined;
+		// The app is the server's own word (RV-F003): the asking train's open record, else the base train's; never the request's.
+		const base = record ? record.base : kept?.base, app = (asker ? this.trainOf(project, asker)?.app : undefined) ?? record?.app;
 		if (!record && !kept) throw refusal(`sb: this server holds no open of train ${code} and no tower's opener ledger keeps what it went on, so its base cannot be checked`);
 		if (!base || !BASE_RE.test(base) || base.includes("..")) throw refusal(`sb: the open of train ${code} names no usable base`);
 		const urls = record ? record.appUrls : kept?.appUrls, own = app && urls && Object.hasOwn(urls, app) ? urls[app] : undefined;
+		if (!app && urls && Object.keys(urls).length) throw refusal(`sb: the open of train ${code} names apps with remotes of their own, and this server cannot tell which app asks (it holds no open record of the asking train, as after a restart), so its base cannot be checked; reopen the train for the server to note it again`);
+		if (app && urls && Object.hasOwn(urls, app) && !own) throw refusal(`sb: app ${app.slice(0, 64)} is a repository of its own with no safe remote read at the open of train ${code}, so its base cannot be checked`);
 		const url = own ?? (record ? record.url : kept?.url);
 		if (!url) throw refusal(`sb: the open of train ${code} keeps no remote it was read from, so its base cannot be checked`);
 		return withBase(this.d, { project, url, base, key: code, state: "landed", remote: remoteWord(own ? app : undefined) }, async (git, tip) => {

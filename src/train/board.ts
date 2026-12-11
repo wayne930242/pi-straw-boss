@@ -546,7 +546,7 @@ export function factsOf(read: BoardRead, life: { now: number; alive: (writer: Wr
 	const { board } = read, state: TrainState = boardState(board, { now: life.now, alive: life.alive(board.writer), ...(read.end ? { end: read.end } : {}) });
 	// Stacked trains (§2): the `stack.json` counts only while current; the `overlap` the train departed with; how it ended (`landed`, or `none`: a `none` end or a failed `land`).
 	const stack = isCurrent(read.stack, board) ? read.stack : undefined, overlap = life.opened?.(board.project, board.code)?.overlap, end = endOf(board, read.end);
-	const land = board.steps.find((s) => s.kind === "land" && s.status === "completed" && s.outcome !== "void"), ended = end ? end.outcome : land ? (land.outcome === "passed" ? "landed" : "none") : undefined;
+	const land = board.steps.filter((s) => s.kind === "land" && s.status === "completed" && s.outcome !== "void").sort((a, b) => b.id - a.id)[0], ended = end ? end.outcome : land ? (land.outcome === "passed" ? "landed" : "none") : undefined;
 	const steps: FactStep[] = board.steps.map((s) => ({ id: s.id, kind: s.kind, status: s.status, round: s.round, ...(s.holds ? { holds: s.holds } : {}), ...(s.load ? { load: s.load } : {}), ...(s.lock ? { lock: s.lock } : {}), ...(s.outcome ? { outcome: s.outcome } : {}), ...(stack?.stack?.recut === s.id ? { recut: true as const } : {}) }));
 	return { project: board.project, code: board.code, state, steps, ...(board.clears ? { clears: board.clears } : {}), app: board.app, ...(stack ? { stack } : { stackUnknown: true as const }), ...(overlap !== undefined ? { overlap } : {}), ...(ended ? { ended } : {}) };
 }

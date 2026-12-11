@@ -19,7 +19,7 @@ import { type CarView, currentLife, coordinatorWord, forwardsFor, forwardsOf, no
 import { fieldsOf } from "./headerfields.ts";
 import { type Effect, isObject, type Json, shortCode, STEP_REQUIRED, todoEffects, validateStep } from "./train/spec.ts";
 import { heldInMove } from "./train/moves.ts";
-import { readStack, stackOf, stackPassRefusals, stackStartRefusals, writeStack } from "./train/stack.ts";
+import { readStack, roundFacts, stackOf, stackPassRefusals, stackStartRefusals, stepFacts, writeStack } from "./train/stack.ts";
 import { baseBreak, isCurrent } from "./train/stackfile.ts";
 import { AFTER_GATES, type OnBase, phaseRefusals, recutRefusals } from "./train/recut.ts";
 import { type FactStep, stepWaits, type TrainFacts, type Wait, waitMessage } from "./train/waits.ts";
@@ -445,7 +445,8 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		if (asked.kind === "assemble" && isObject(spec.stack) && ((effect.status === "in_progress" && before?.status !== "in_progress") || passing)) {
 			const read = others(me.project), on = spec.stack as { on: string; round: number; head: string };
 			if ("error" in read) return [`sb: step #${effect.id} cannot stack: ${read.error}`];
-			const config = configOf(ctx, String(app), me), refused = stackStartRefusals({ ...me, app: String(app) }, config.ok ? config.overlap : undefined, on, read.trains);
+			// `overlap` from the train's own departure snapshot only (RV-F005): none is 0.
+			const departed = departedIntegration(env.stateDir, me.project, me.code, String(app)), refused = stackStartRefusals({ ...me, app: String(app) }, departed?.ok ? departed.overlap : 0, on, read.trains);
 			if (refused.length) return refused;
 			if (passing) {
 				const kept = (info?.cars ?? []).flatMap((c) => (c.head && !(Array.isArray(spec.removed) && (spec.removed as Json[]).some((r) => r.ticket === c.ticket)) ? [{ ticket: c.ticket, head: c.head }] : []));
@@ -461,7 +462,9 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		// The phase after the gates of a stacked round (stacked trains §3, §5): nothing merges before the re-cut passed, and a merge starts on R with every gate standing.
 		const starting = effect.status === "in_progress" && before?.status !== "in_progress";
 		if (AFTER_GATES.includes(String(asked.kind)) && (starting || passing)) {
-			const rows = [...shadow.values()].filter((r) => r.id !== effect.id), part = rows.some((r) => isObject(sbOf(r)?.spec) && isObject((sbOf(r)!.spec as Json).stack)) ? readStack(env.stateDir, me.project, me.code)?.stack : undefined;
+			// The round's base comes from its own `spec.stack` when the train's stack.json does not read (RV-F004), and the base is read either way: a red base refuses (fail closed).
+			const rows = [...shadow.values()].filter((r) => r.id !== effect.id), declared = roundFacts(stepFacts(rows)).stack;
+			const part = declared ? ((own) => (own && own.on === declared.on && own.round === declared.round && own.head === declared.head ? own : { ...declared, state: "stacked" as const }))(readStack(env.stateDir, me.project, me.code)?.stack) : undefined;
 			const read = part ? others(me.project) : undefined, base = read && !("error" in read) ? read.trains.find((t) => t.code === part!.on) : undefined;
 			const broken = part ? brokenWord(part, base, round) : undefined, on = isObject(spec.on) && typeof spec.on.head === "string" ? spec.on.head : undefined;
 			const refused = phaseRefusals(effect.id, String(asked.kind), rows, { starting, ...(on ? { on } : {}), ...(broken ? { broken } : {}) });

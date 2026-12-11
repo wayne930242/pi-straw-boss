@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type Board, writeBoard } from "../src/train/board.ts";
 import { phaseRefusals } from "../src/train/recut.ts";
+import { writeDeparture } from "../src/train/departure.ts";
 import { stackOf, type StackRow, writeStack } from "../src/train/stack.ts";
 import type { StackFile } from "../src/train/stackfile.ts";
-import { type Json, result, sb } from "./train-fixtures.ts";
+import { CODE, type Json, result, sb } from "./train-fixtures.ts";
 import { cleanup, git, type Rig, rig } from "./train-guard-rig.ts";
 
 // docs/specs/2026-12-11-stacked-trains.md §3, §4 and §5, slice S5: in a round that began stacked no merge, ci, deploy, deploy-verify or land starts or passes before the re-cut passed; a merge starts on R with every gate
@@ -66,6 +67,7 @@ test("a new round on the base merges as any train", () => {
 const APPS = JSON.stringify({ apps: [{ name: "web", dir: ".", integration: { base: "develop", stages: ["merge"], overlap: 1 } }] });
 async function stackedRig(): Promise<{ r: Rig; head: string }> {
 	const r = rig({ apps: APPS }), dir = join(r.cwd, "repo");
+	writeDeparture(r.stateDir, { project: "acme", code: CODE }, r.cwd, "web");
 	mkdirSync(dir);
 	git(dir, "init", "-q", "-b", "develop");
 	writeFileSync(join(dir, "a"), "a"); git(dir, "add", "a"); git(dir, "commit", "-q", "-m", "b");
@@ -92,4 +94,22 @@ test("in the guard: a merge before the re-cut is refused (the out-of-order case)
 	assert.equal((await r.create(land)).ok, true);
 	const jumped = await r.update(r.list.nextId - 1, "completed", { sb: { ...land, result: result({ head }) } });
 	assert.match(jumped.reason ?? "", /\(land\) waits for this stacked round's re-cut/);
+});
+
+test("RV-F001: once the round's merge passed, a base turning red no longer refuses ci, deploy, deploy-verify or land, and the round stays re-cut", () => {
+	const rows = [stacked(), row("full-check", "unit", { on: S, outcome: "passed", at: 10 }), recut("same"), row("merge", "merge", { on: R, outcome: "passed", at: 40 })];
+	const word = "sb: base train 2026-11-06-a is red; start round 2";
+	for (const kind of ["ci", "deploy", "deploy-verify", "land"]) assert.equal(words(kind, rows, { starting: true, broken: word }), "", kind);
+	assert.equal(words("merge", rows.slice(0, 3), { starting: true, on: R, broken: word }), word, "before the merge the red still refuses");
+	const red = () => ({ stack: { v: 1 as const, app: "web", updated: "x", round: 1, head: B, ready: true, merged: true, red: true, removedHeads: [], removedUnknown: false } });
+	const file = stackOf({ app: "web", updated: "2026-12-11T09:00:00.000Z", rows, manifestHeads: new Map(), base: red });
+	assert.equal(file.stack?.state, "recut");
+});
+
+test("RV-F004: with the train's own stack.json unreadable, the round's spec.stack names the base, and a red base still refuses", async () => {
+	const { r, head } = await stackedRig();
+	writeStack(r.stateDir, "acme", N, { v: 1, app: "web", updated: r.iso(), round: 1, head: (JSON.parse(readFileSync(join(r.stateDir, "trainboard", "acme", N, "stack.json"), "utf8")) as StackFile).head, ready: true, merged: true, red: true, removedHeads: [], removedUnknown: false });
+	assert.equal((await r.create(sb({ kind: "ci", name: "merge-gate" }, { on: { head } }))).ok, true);
+	writeFileSync(join(r.stateDir, "trainboard", "acme", CODE, "stack.json"), "garbage");
+	assert.match((await r.update(r.list.nextId - 1, "in_progress")).reason ?? "", /base train 2026-11-06-a is red/);
 });

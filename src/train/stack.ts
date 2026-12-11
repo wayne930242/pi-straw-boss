@@ -33,7 +33,7 @@ const byName = (steps: readonly StepFact[], kinds: readonly string[]) => {
 };
 
 /** The round's facts the stacking rules share: its number, steps, stacked assemble's `spec.stack`, re-cut step, and the head (R once the re-cut passed). */
-export interface RoundFacts { round: number; steps: StepFact[]; stack?: { on: string; round: number; head: string }; recut?: StepFact; recutPassed: boolean; stacked?: string; head?: string; tree?: "same" | "differs"; onto?: string }
+export interface RoundFacts { round: number; steps: StepFact[]; stack?: { on: string; round: number; head: string }; recut?: StepFact; recutPassed: boolean; /** The round's merge, or any step after the gates, passed (RV-F001): from then on a base turning red no longer undoes the round. */ merged: boolean; stacked?: string; head?: string; tree?: "same" | "differs"; onto?: string }
 export function roundFacts(steps: readonly StepFact[]): RoundFacts {
 	const round = steps.reduce((top, s) => Math.max(top, s.round), 1), cur = steps.filter((s) => s.round === round);
 	const assembles = cur.filter((s) => s.kind === "assemble").sort((a, b) => a.id - b.id), first = assembles[0];
@@ -44,7 +44,8 @@ export function roundFacts(steps: readonly StepFact[]): RoundFacts {
 	const tree = recutPassed && (recut!.result?.tree === "same" || recut!.result?.tree === "differs") ? (recut!.result!.tree as "same" | "differs") : undefined;
 	const onto = recutPassed && typeof recut!.result?.onto === "string" ? (recut!.result!.onto as string) : undefined;
 	const head = recutPassed ? recut!.head : stacked;
-	return { round, steps: cur, ...(stack ? { stack } : {}), ...(recut ? { recut } : {}), recutPassed, ...(stacked ? { stacked } : {}), ...(head ? { head } : {}), ...(tree ? { tree } : {}), ...(onto ? { onto } : {}) };
+	const merged = recutPassed && cur.some((s) => ["merge", "ci", "deploy", "deploy-verify", "land"].includes(s.kind) && s.outcome === "passed");
+	return { round, steps: cur, ...(stack ? { stack } : {}), ...(recut ? { recut } : {}), recutPassed, merged, ...(stacked ? { stacked } : {}), ...(head ? { head } : {}), ...(tree ? { tree } : {}), ...(onto ? { onto } : {}) };
 }
 
 /** The heads a gate may stand on in this round (§3): the head, and the stacked head S too when the re-cut's tree is `same`. */
@@ -113,13 +114,16 @@ export function stackOf(i: StackInput): StackFile {
 }
 
 function partOf(r: RoundFacts, i: StackInput): StackPart {
-	const s = r.stack!, prior = i.existing?.stack, same = prior && prior.on === s.on && prior.round === s.round && prior.head === s.head ? prior : undefined;
+	// The prior part counts only for the same round of this train (RV-F002): a new round stacked on the same base head starts clean.
+	const s = r.stack!, prior = i.existing?.round === r.round ? i.existing.stack : undefined, same = prior && prior.on === s.on && prior.round === s.round && prior.head === s.head ? prior : undefined;
 	const at = { on: s.on, round: s.round, head: s.head, ...(r.recut ? { recut: r.recut.id } : {}), ...(same?.cleared ? { cleared: true } : {}) };
 	// Broken stays broken within the round (§4: the red is recorded when first read, so the base's end cannot erase it); a lane cleared while stale breaks it once the train writes again (§1).
+	const recut = { ...at, state: "recut" as const, ...(r.tree ? { tree: r.tree } : {}), ...(r.onto ? { onto: r.onto } : {}) };
+	if (r.merged) return recut;
 	if (same?.state === "broken") return { ...at, state: "broken", why: same.why ?? "the round is broken" };
 	const broke = baseBreak(i.base?.(s.on), s), why = same?.cleared ? "its lane was cleared while it was stale" : broke && `base train ${s.on} ${broke}`;
 	if (why) return { ...at, state: "broken", why: why.slice(0, 300) };
-	return r.recutPassed ? { ...at, state: "recut", ...(r.tree ? { tree: r.tree } : {}), ...(r.onto ? { onto: r.onto } : {}) } : { ...at, state: "stacked" };
+	return r.recutPassed ? recut : { ...at, state: "stacked" };
 }
 
 /** `<state>/trainboard/<project>/<code>/stack.json`. */

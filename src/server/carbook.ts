@@ -252,7 +252,7 @@ export class CarBook {
 		const { setter, train } = await this.registration.who(req.secret);
 		if (setter.role !== "train" || !train) throw refusal("sb: only a train asks cars-onbase");
 		if (!isCode(req.code) || !SHA_RE.test(String(req.head))) throw refusal("sb: cars-onbase needs a train code and a 40-hex head");
-		return this.landing.onBase(train.project, req.code, String(req.head));
+		return this.landing.onBase(train.project, req.code, String(req.head), train.code);
 	}
 
 	// ---- reading
