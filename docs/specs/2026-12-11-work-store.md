@@ -1,0 +1,362 @@
+# The local work store: one record per piece of work, shared by sb's pool and ttt (2026-12-11)
+
+Status: proposed 2026-12-11 on sb `origin/main` 1cb49de2 and ttt `origin/main` 99281f1 (3.25.0); review rounds 1 and 2 (RV-F001 to RV-F027) applied. Nothing is built. It changes where the [shared pool](2026-12-11-shared-pool.md) keeps its items and how its `promote` works (§10); every other part of that spec stays.
+
+## Boss words (binding)
+
+> 12/11: 「請思考一輪，幫我得出這個狀態控制、記錄位置最佳解，local 可以的話確保 single truth，remote 用來作為交接以及團隊記帳」
+
+> 12/11: 「board 和 ttt 資料共用的話我會很高興，只是資料要如何乾淨、api 不會太繁重，會是你需要做的設計」
+
+Form decisions (12/11): **Q1** a new small package that both sb and ttt depend on, not code inside ttt. **Q2** the data lives in ttt's personal config folder, keyed by the main checkout. All worktrees share it, it sits outside the checkout, and submodule worktrees map to the superproject. **Q3** ttt ships the local-board change as a new major version with a migration command, and old ids stay as aliases. **Q4** a person may claim a local record with ttt (the holder is a user, with no session), and sb then stops offering it. B1, B2 (widened to device-held records) and the pull rule (§12) were decided on 12/11 as well.
+
+Standing rules kept: pi-todo-ledger is the only writer of todos; sb never calls a tracker; nothing in an sb server hot path spawns a process or sleeps ([load gate](2026-12-05-load-gate.md)); allies see a main only as `<name> (done/total)`.
+
+## 1. Layers
+
+| Layer | Owner | Holds |
+|---|---|---|
+| **Work store** (the one local truth) | `@weihung1017/work-store` | One record per piece of work: what it is, its state, its holder, what it waits on and until when, its links, and the remote ticket it is bound to with a cache of that ticket's fields |
+| sb sidecar | sb | Facts about this computer's processes: claim number, pid, lease, dead-since and reminders; pushes; declines and offers; priority proof; standing-run counters; claim files |
+| Todo ledger | pi-todo-ledger | How a claimed piece of work is done: steps, checks and evidence |
+| Remote | Linear, GitHub, GitLab, Trello through ttt | Handoffs, the team's view, assignment and closing |
+
+ttt writes the remote only at handoff points (claim, handoff, close, create), and brings back closes, cancels and reopenings into the record. sb never reads ttt's files and ttt never reads sb's sidecar: they meet only in the store.
+
+## 2. Package
+
+- **Name and repo:** `@weihung1017/work-store`, at `github.com/wayne930242/work-store`, MIT.
+- **Runtime:** TypeScript compiled to ESM `dist/` with `.d.ts`, zero runtime dependencies (only `node:` built-ins), `engines.node >=18`. The floor is the lower of ttt (`>=18.0.0`) and sb (`>=22.19.0`), so nothing above Node 18's API surface is used. Files are JSON, not TOON, because ttt's TOON codec is a dependency.
+- **package.json:** `files: ["dist", "README.md", "LICENSE"]`, `prepack: npm run build` (a publish from a laptop builds first), `exports` for `.` and `./rules`, each with `types` and `import`.
+- **Entry points:** `.` holds everything (the store, locks, location), and `./rules` holds the pure part (types, validation, ownership, blocks, ops, the time-block machine, id grammar) with no `node:` import, so sb's pure modules (`tests/pure-imports.test.ts`) can import it.
+- **Sync and async:** the sync API is the implementation. Every call is a few small local file operations, so async in ttt is a call style, not a need. `openStoreAsync` wraps the same calls in Promises and differs in one place only: a busy lock is waited for with timers. Both take an explicit store folder and never read `process.cwd()`. Location helpers take `env`, `home` and `platform` as parameters, with process values as defaults.
+- **Files on disk:** folders mode 0700, files mode 0600 (as sb's pool and ttt's personal folder).
+- **Tests:** `node:test`, compiled with `tsc -p tsconfig.test.json` into `build/`, so the same suite runs on Node 18, 22 and 24 (CI matrix; the local anchor runs the installed Node). TypeScript 5.9 as a dev dependency.
+
+```ts
+// "." (with node:fs)
+export function configHome(platform?: NodeJS.Platform, env?: NodeJS.ProcessEnv, home?: string): string; // ttt's configHome, verbatim
+export function projectRoot(folder: string): { root: string; git: boolean };   // §3, no process spawned
+export function storeKey(root: string): string;                                // sha256(root) as 64 hex
+export function storeDirFor(folder: string, o?: { env?: NodeJS.ProcessEnv; home?: string; platform?: NodeJS.Platform }): { root: string; key: string; dir: string };
+export function procStart(pid: number): { kind: "ps-lstart-utc"; value: string } | undefined; // §5, the one start-time reading
+export function openStore(dir: string, o?: { waitMs?: number; host?: string }): Store;
+export function openStoreAsync(dir: string, o?: { waitMs?: number; host?: string }): AsyncStore; // same methods, Promise results
+interface Store {
+  info(): StoreInfo | undefined;                                  // store.json plus counter.json's prefix
+  init(o: { root: string; prefix?: string; next?: number; remoteKeys?: string[] }): StoreInfo; // merges into an existing store (§8)
+  setPrefix(prefix: string): StoreInfo;                           // under the store and counter locks
+  setRemoteKeys(keys: string[]): StoreInfo;                       // ttt only
+  setBinding(b: { source: Source; targets: string[] } | undefined): StoreInfo; // ttt only: the workspace's remote and its teams or repos
+  list(o?: { archived?: boolean }): { records: WorkRecord[]; bad: Bad[] };
+  tombs(): ReadonlyMap<string, Tomb>;                             // swept records' final states (§5), cached by tombs.json's mtime
+  get(ref: string, o?: { archived?: boolean }): WorkRecord | undefined; // uid, alias, old alias
+  create(writer: Writer, input: NewRecord): WorkRecord;
+  transact(uid: string, writer: Writer, fn: (r: WorkRecord) => WorkRecord | undefined): WorkRecord | undefined;
+  sweep(now: number): { archived: string[]; removed: string[] };
+}
+// "./rules" (pure)
+export type { WorkRecord, Holder, Writer, LinkState, Block, LifeState, TimeEvent, Tomb };
+export function validate(raw: unknown): WorkRecord | { bad: string };
+export function allowed(writer: Writer, before: WorkRecord, after: WorkRecord): ReadonlySet<FieldPath>;
+export function blocks(r: WorkRecord, ctx: RuleCtx): Block[];
+export function claimable(r: WorkRecord, ctx: RuleCtx): boolean;
+export function linkStateFrom(records: readonly WorkRecord[], tombs: ReadonlyMap<string, Tomb>): (token: string) => LinkState | undefined;
+// Ops: each computes the next record, checks step(phase(before), event) and refuses an unlisted transition.
+export function claimOp(r: WorkRecord, holder: Holder, ctx: RuleCtx, o?: { approvedBy?: string }): WorkRecord | Refusal;
+export function releaseOp(r: WorkRecord, o: { now: number; why: string; outcome: "returned" | "done" | "dropped"; waits?: string[]; until?: string | null }): WorkRecord | Refusal;
+export function untilOp(r: WorkRecord, until: string | null, now: number): WorkRecord | Refusal;
+export function bindOp(r: WorkRecord, remote: Remote, info: StoreInfo, now: number): WorkRecord | Refusal;
+export function shelveOp(r: WorkRecord, to: "backlog" | "open", now: number): WorkRecord | Refusal;
+export function reopenOp(r: WorkRecord, now: number): WorkRecord | Refusal;
+export function phase(r: WorkRecord, now: number): LifeState;
+export const TIME_BLOCK: readonly Transition[]; export function step(s: LifeState, e: TimeEvent, f: TimeFacts): LifeState | Refusal;
+export function parseLink(token: string): Link | undefined;
+export function resolveBare(input: string, info: StoreInfo, aliases: ReadonlyMap<string, string>): BareRef; // alias → uid index from list()
+export function refuseCrossSource(r: WorkRecord, info: StoreInfo, op: "close" | "handoff" | "bind"): Refusal | undefined;
+```
+
+## 3. Where the store lives
+
+```
+<configHome>/projects/<key>/work/
+  store.json            { v, root, key, remoteKeys, binding?: { source, targets }, ext }
+  counter.json          { prefix, next }        the alias prefix and counter, read together
+  records/<uid>.json    live records
+  archive/<uid>.json    ended local-only records past 7 days
+  tombs.json            { <uid>: { state, ended, swept, remote? } } of swept records, pruned (§5)
+  locks/<uid>.lock/     one per record (and <uid>.lock.break/ while one is taken over);  locks/_counter.lock/, locks/_store.lock/
+```
+
+`configHome` is ttt's own function (`personal-paths.ts`): `TTT_CONFIG_HOME`, else `%APPDATA%\ttt` on Windows, else `$XDG_CONFIG_HOME/ttt`, else `~/.config/ttt`. `key = sha256(root)` as 64 hex digits, so the folder sits beside ttt's `config.toon` and `local.toon` for the same project. `storeDirFor` refuses a store folder inside `root` with ttt's message ("must be outside the checkout") **only when `root` is a git checkout** (`git: true`), as ttt does (`personal-paths.ts:104`). A non-git folder such as `$HOME` contains the config home and is allowed, the same as sb's pool keys a folder outside git by its own path.
+
+**`projectRoot(folder)`, with no process spawned:**
+
+1. `p = realpathSync.native(folder)`. A missing tail is resolved from its nearest existing parent, as sb's `physical` does. `.native` gives the case the disk has on APFS.
+2. Walk up from `p` to the nearest `.git`. None found: `root = p`, `git: false`.
+3. `.git` is a folder: `common = <dir>/.git`.
+4. `.git` is a file `gitdir: <g>`: resolve `g`. If `g` is `…/worktrees/<name>`, it counts only when `<g>/gitdir` points back at this `.git`, which is the registration that `git worktree list` reads. Then `common = resolve(g, read(<g>/commondir))`. If `g` is `…/modules/…`, the folder is a submodule checkout: `common = g`. Any other pointer, including one straight at a full git folder (a `--separate-git-dir` main checkout, or a pointer at another repository's git folder): `root = <dir>`. This keeps ttt's refusal to share a store "merely because a checkout points at another .git" (`personal-paths.ts:28`).
+5. `root` = the parent of the **first** path segment named `.git` in `common`. A main checkout `X/.git` gives `X`; a linked worktree gives its main checkout. A submodule `S/.git/modules/apps/v3`, any worktree of it (`S/.git/modules/apps/v3/worktrees/w`), and nested modules all give the superproject `S` (Q2). If `common` has no `.git` segment (the registered worktrees of a bare repository or of a `--separate-git-dir` repository), `root = common` itself, the git folder, so those worktrees share one store; the back-pointer check of step 4 proved each is registered. A `--separate-git-dir` main checkout keys by itself (step 4), the one exception to Q2's "all worktrees share it". Neither layout exists on this computer, and ttt keys them by each checkout today; nothing is migrated for them.
+
+**Agreement with today's keys** (checked on this computer, read only; the reviewer recomputed them): sb's pool key `sha256(project).slice(0, 16)` (`src/pool/store.ts` `poolKey`) is the first 16 digits of ttt's personal folder hash for the same main checkout. `f4af8db147af5b70` is moldplan-center, `c750b55c5cf6ad5f` is weihung-agent-root and `13a11bfff630589b` is skald, and `~/.config/ttt/projects/c750b55c5cf6ad5fd574…` exists. Both tools hash the main checkout path with sha256. They differ in three places, and both adopt `projectRoot`/`storeKey` to close them:
+
+| Case | sb today | ttt today | Store |
+|---|---|---|---|
+| Submodule checkout and its worktrees | the submodule's own path (`repositoryOf`) | the folder holding the nearest `.ttt` (the MP superproject by the upward walk; a worktree outside it: itself) | the superproject |
+| Path case on APFS | `realpathSync.native` | `realpathSync` (keeps the typed case) | `.native` |
+| Is a linked worktree registered? | back-pointer check (`checkoutOf`) | spawns `git worktree list` | back-pointer check, no spawn |
+
+sb's sidecar folder becomes `<state dir>/pool/<key.slice(0,16)>/`. For moldplan-center, weihung-agent-root and skald that is today's folder name.
+
+## 4. Record schema v1
+
+```json
+{
+  "v": 1, "uid": "p_k3f9qa2bcd", "alias": "L-12", "aliases": [],
+  "created": "2026-12-11T04:10:00.000Z", "updated": "2026-12-11T04:31:12.000Z",
+  "by": { "session": "01a253b4-…", "name": "api" },
+  "local": {
+    "state": "claimed", "title": "Port the parser", "body": "…", "check": "npm run test:one -- tests/parser.test.ts",
+    "points": 2, "priority": "normal", "cwd": "/Users/weihung/projects/moldplan-center/apps/rest-api-v3",
+    "holder": { "kind": "session", "session": "01a253b4-…", "name": "api", "todo": true },
+    "waits": ["car:817d7ebf1", "item:p_x7m2…"], "reached": { "car:817d7ebf1": { "state": "landed", "at": "…" } },
+    "until": "2026-12-11T09:00:00.000Z", "for": { "session": "…", "until": "…" },
+    "every": 7200000, "due": "…", "cars": ["817d7ebf1"], "trains": ["2026-12-09-a"],
+    "notes": [{ "at": "…", "by": { "user": "weihung" }, "text": "…" }],
+    "log": [{ "at": "…", "what": "claimed", "by": "session:01a253b4" }], "ended": "…"
+  },
+  "remote": { "source": "linear", "target": "MP", "id": "MP-6804", "url": "…", "created": "…", "bound": "…",
+              "cache": { "title": "…", "status": "In Progress", "type": "started", "priority": 2, "assignee": "weihung", "read": "…" } },
+  "ext": { "sb": { "task": { "graph": "…", "metadata": { "boundBranch": "…" } } }, "ttt": { "status": "In Review", "labels": [] } }
+}
+```
+
+| Field | Type, rule |
+|---|---|
+| `uid` | `p_` + 10 base32 (`[a-z2-7]`), random, never reused. This is sb's item id form, so `item:p_…` links, `metadata.pool.item` and pushes need no rewrite |
+| `alias` | `<PREFIX>-<n>`, where `PREFIX` matches `[A-Z][A-Z0-9]{0,9}` and both come from `counter.json` (default prefix `L`), read under the counter lock, so a `setPrefix` cannot race a `create`. `n` only grows. Unique in the store. **`PREFIX` may not equal any of `store.json.remoteKeys`** (case-insensitive): `init`, `setPrefix` and `setRemoteKeys` refuse it |
+| `aliases` | Former ids (`GAM-1` after a re-prefix, a migrated id that collided, or a board key equal to the remote key) |
+| times | ISO 8601 UTC strings. Pure functions take `now` in ms |
+| `local.state` | `backlog` (never claimable), `open`, `claimed`, `done`, `dropped` |
+| `local.holder` | Present exactly when `claimed`. One of `{kind:"session", session, name?, todo?}` (`todo: true` once sb sees the claim imported; the only record of that fact), `{kind:"user", user, name?}` (a ttt user id, Q4), or `{kind:"device", device, label}` (pushed to, or pulled by, a teammate's device: sb's `sending`/`sent` and the pull rule of §12) |
+| `local.waits` | Link tokens (`car: train: ticket: release: todo: item:`, the grammar in the shared-pool spec's Links) |
+| `local.reached` | Last known state per link (`open`, `landed`, `dropped`, `returned`), written by sb's resolver |
+| `local.for` | `{session, until}` (sb's directed post) or `{user}` (a ttt assignee who has not started; no end) |
+| `local.every`/`due` | A standing record: cadence in ms (5 min to 7 days) and next due |
+| `local.priority` | `urgent`/`high`/`normal`/`low`. A hint: **never** proof of urgency (only `remote.cache.priority` or sb's sidecar proof counts) |
+| `local.notes` | Comments and handoff lines; ttt's local comments migrate here |
+| `local.log` | Transitions, the newest 20 kept |
+| `local.ended` | When it became `done` or `dropped`; the sweep's clock |
+| `remote` | Optional. `source` is one of `linear`, `github`, `gitlab`, `trello`. `target` is the Linear team key, GitHub `owner/repo`, GitLab `host/path` or Trello board id. `id` is ttt's display id. `created` is the remote creation time (D6 ranking). `cache` holds remote-owned fields as last read |
+| `ext.<ns>` | One namespace per writer family (`sb`, `ttt`, …). Kept unchanged by every other writer |
+
+**Clean data.** `ext.sb.task` keeps the ledger task's other fields (`graph`, `metadata.boundBranch`, `evidence`, …). sb strips `subject`, `description`, `anchor`, `points`, `metadata.priority`, `metadata.cwd` and `metadata.ticket` from it on write, because they live in `local.title/body/check/points/priority/cwd` and `remote`, so the same fact is never stored twice. The validator checks the types of known fields and returns the object it was given: **unknown fields at any level pass through**, unlike ttt's `validateIssue`, which rebuilds from a whitelist. The store writes `JSON.stringify` output only, so a parse and re-serialize round trip keeps every byte of a field it did not change.
+
+**Ownership: one writer per field at a time.** `transact(uid, writer, fn)` hands `fn` a deep clone (`structuredClone`), so an in-place change cannot slip past the check, then compares before and after field by field. Any changed field outside `allowed(writer, before, after)` throws `OwnershipError` with the field names, and nothing is written. `allowed` is pure and reads only the two records (the op a change amounts to, such as a claim or a return, is read from `local.state`/`holder` before and after). Writers: `pool` (sb acting for a session or its server), `mirror` (sb copying the holder's todo), `watch` (sb's link resolver), `ttt` (a person through ttt), `sync` (ttt's remote sync, bind and handoff). `create` and `sweep` are the store's own.
+
+| Field | Writer allowed, by the record's state before the write |
+|---|---|
+| `v, uid, alias, aliases, created, by` | The store only (create, migrate, re-prefix). A change by `fn` throws. `updated` is set by the store after the check |
+| `local.title, body, check, points, priority, cwd` | open or backlog: `pool`, `ttt`. Held by a session or device: `pool`. Held by a user: `ttt`. Ended: nobody |
+| `local.state, holder, ended` (claim, return, finish) | Claim of an open record: `pool` (session or device holder), `ttt` (user holder). Return or finish: the holder's side (`pool` for session and device, `ttt` for user) |
+| `local.state, holder, ended` (drop) | `pool` on any record not ended (sb checks poster, tower or boss first). `ttt` on open, backlog, user-held, **session-held** and **device-held** records (B2, widened 12/11). sb's minute look sees `dropped` on a record whose sidecar still names a claim or a push: for a session claim it sends that holder `pool_dropped`, and for a push it sends the device the Straw Link `cancel` (the take-back cancel of `src/pool/away.ts`) and tells the poster; then it removes the sidecar claim (§6, Order). The holder hears within a minute |
+| `local.state` (shelve, reopen) | `ttt`: open ↔ backlog (a time-blocked open record too); done or dropped → open on a local-only record (reopen; `reopenOp` keeps a future `until`, landing on `*-blocked`, and removes the record's tomb so waiters stop counting it ended). `sync`: done or dropped when the bound remote closes or cancels (holder cleared), and open when it reopens |
+| `local.waits, until` | open or backlog: `pool`, `ttt`. **Session-held: `mirror` only, from the claim on.** The claim file in `moves/` carries the waits as they were at the claim; `pool wait` on a session-held record answers with the `todo update` call after the import and is refused before it ("import the claim first"). The one exception is a return: `pool` may write them in the same write that clears the holder, carrying the holder's latest copy (`releaseOp`'s `waits`/`until`). User-held: `ttt`. Device-held: `pool` |
+| `local.reached` | `watch` |
+| `local.for` | `{session, until}`: `pool`. `{user}` (assign, unassign) on open or backlog records: `ttt` |
+| `local.every, due, cars, trains`, `holder.todo` | `pool` |
+| `local.notes` | Any writer, appending only |
+| `local.log` | Any writer, appending; the store trims from the head to 20, and the check accepts a trimmed head |
+| `remote` | `sync`. `bindOp` refuses a record that is already bound, and unbinding is refused |
+| `ext.sb` | `pool`, `mirror`, `watch`. **`ext.ttt`**: `ttt`, `sync`. Any other namespace: never by these writers |
+
+## 5. Locks and writes
+
+- **One lock per record**, `locks/<uid>.lock/`. As sb's `withItemLock` does it, a folder `…lock.<token>.new` holding `owner` = `{pid, token, host, start?: {kind, value}}` is renamed into place, so a lock appears whole or not at all. **One counter lock**, `locks/_counter.lock/`, is held only while `counter.json` is read and bumped (or re-prefixed). **One store lock**, `locks/_store.lock/`, guards `store.json` and migration. Order: store, then record, then counter, never the reverse. `create` takes only the counter lock, then writes the new record with `link` (refused when the uid exists); a crash after the bump leaves a gap in the aliases, never a duplicate.
+- **One start-time reading for every writer (`procStart`).** On macOS and Linux it runs `ps -o lstart= -p <pid>` with `LC_ALL=C TZ=UTC` and returns `{kind: "ps-lstart-utc", value}`, the format sb's `startOf` already writes (`src/startof.ts:44,53,93`). On Windows it returns nothing. Neither sb nor ttt passes its own: the store has no injection point. The process's **own** start is read once per process and cached, so an acquire spawns nothing after the first; another pid is read only on contention, never in `projectRoot` and never in a lock that is free. **With `waitMs: 0` (the sb server's look) another pid's start is never read:** a held lock whose pid lives is simply busy, the look skips that record and retries next minute, so the look spawns nothing beyond its own one reading.
+- **Takeover only from a dead owner:** same `host`, and the pid is gone (`kill 0` other than EPERM), or both the owner's `start` and the current reading exist **with the same `kind`** and their values differ. A missing or different kind never counts: only a gone pid does. Never by age. A lock from another host, or with an unreadable `owner`, is never taken over: the call is refused with the lock's path.
+- **One taker at a time.** A taker first makes `<uid>.lock.break/` (by the same rename, with its own `owner`), re-reads the lock's owner under it, and only then renames the dead lock aside and releases the break. A second taker that saw the same dead owner finds the break held, or re-reads a live owner after it, so it cannot move the first taker's new lock (the race in today's `withItemLock`, `store.ts:49–50`). A break folder is itself taken over only from a dead owner, and by the same check-after-move: the taker renames the dead break aside, reads the moved folder's `owner` token, and if it is not the dead owner's token it puts the folder back and retries. A lost break would need two crashes in a row inside a takeover.
+- **Waiting:** the sync API retries with **no sleep** until `waitMs` (default 0; sb passes 2000 where it does today and 0 in the server look), then throws `StoreBusy`. The async API sleeps 50 ms between tries, up to `waitMs` (default 10 000, ttt's current wait).
+- **Atomic writes:** write `<file>.<pid>.<rand>.tmp`, then `rename` (update) or `link` (create), then remove the temp file. Readers skip `*.tmp`. Release removes the lock only while `owner.token` is still this call's.
+
+**Tolerant reader.** `list()` never throws for one record. A file that fails JSON, fails `validate`, has a `uid` other than its file name, or has `v > 1` goes into `bad: [{file, reason}]`, and the rest come back. `transact` on such a file throws and never writes over it, so a newer writer's record survives an older reader. A missing store folder is an empty list. An I/O error on the folder itself (EACCES) throws.
+
+**Sweep.** The sweep first reads the records without a lock and picks the `done`/`dropped` ones with `local.ended` 7 days old. Under the store lock it adds their tombs to the single `tombs.json` (`{state, ended, swept, remote?: {source, target, id}}` per uid), then, under each picked record's lock (re-checked there, skipped when busy at `waitMs: 0`), moves it to `archive/` when it has no `remote`, or removes it when it has one, since the remote holds its history. In the same pass it prunes a tomb once no live record waits on its `item:<uid>` or on its `ticket:<id>`, or once it was swept 90 days ago. `linkStateFrom` reads the tombs, so an `item:` or `ticket:` wait reached before the sweep stays reached after it. `tombs()` reads `tombs.json` once and keeps it until its mtime changes, so a minute look costs one `stat`. sb's server calls `sweep` once an hour; ttt may call it at the start of a command. `get(alias, {archived:true})` finds archived records. The archive is not pruned in v1.
+
+## 6. State rules (pure, in `./rules`)
+
+`RuleCtx = { now, who?: { session?, user?, device? }, link(token) => LinkState | undefined }`. `linkStateFrom(records, tombs)` resolves `item:` links from the records and tombs (`done` → `landed`, `dropped` → `dropped`, else `open`), `ticket:` links from a record or tomb bound to that id (ended `done` → `landed`) and else from `local.reached`, and the other kinds from `local.reached`, with unknown counting as `open`. sb never passes `who.user` (B1): an agent is not a person.
+
+`blocks(r, ctx)` returns every reason, in this order:
+
+| Block | When |
+|---|---|
+| `after` | An `item:` wait is not `landed` (sb's `after` and ttt's `blocked_by` both become these) |
+| `link` | Any other wait is not `landed` |
+| `time` | `until > now` (a past `until` blocks nothing) |
+| `directed` | `for.session` and `now < for.until`, unless `who.session` is that session or `approvedBy` is given (a device or user `who` is otherwise blocked). Or `for.user`, unless `who.user` is that user: every session and device is blocked, **and `approvedBy` never lifts it** (B1) |
+| `due` | `every` set and `due > now` |
+
+`claimable(r, ctx)` = `state === "open"` and no blocks. A user-held, device-held or session-held record is not open, so neither sb's offer nor `ttt claim next` can take it (Q4), and a backlog record is never claimable (B1).
+
+**Ops.** `claimOp`, `releaseOp`, `untilOp`, `bindOp`, `shelveOp` and `reopenOp` each compute the next record, then call `step(phase(before), event, facts)` and refuse when the transition is not in `TIME_BLOCK` or does not land on `phase(after)`. An op may also refuse a transition `step` allows, for a named reason that is not the phase: the blocks (`claimOp`), no binding or a cross-source binding (`bindOp`), an already bound record, or the wrong holder side. `claimOp` refuses with the blocks' text; `approvedBy` (the poster's approval of a pull, §12) lifts only the `for.session` part of `directed`. Callers write through `transact`, so a record changes state only by a listed transition. sb's `todo-*` moves call `step` directly.
+
+**The time-block lifecycle.** States (`LifeState`): `todo-blocked`, `todo-ready` (a session's todo, outside the store); `backlog`, `pool-blocked`, `pool-open`, `ttt-blocked`, `ttt-open`, `claimed`, `ended` (records). `phase(r, now)`: `done`/`dropped` → `ended`; `backlog` → `backlog`; a holder → `claimed` (whatever `until` says: the todo carries the block); else no `remote` → `pool-*` and a bound `remote` → `ttt-*`, `*-blocked` while `until > now` and `*-open` otherwise. Link blocks do not change the phase; they make an `*-open` record unclaimable.
+
+`TIME_BLOCK`, every row (rows 1–8 are the shared-pool spec's, rows 2 and 3 with 2b added for projects without a binding; the rest are the transitions the store's own operations make):
+
+| # | From | Event | To | Facts |
+|---|---|---|---|---|
+| 1 | todo-blocked | arrive | todo-ready | the time arrives; told once |
+| 2 | todo-blocked | move | pool-blocked | `until` less than 24 h away. sb offers the move past 30 min (shared-pool Q1); a move by hand under 30 min is allowed, as today |
+| 2b | todo-blocked | move | pool-blocked | any future `until` when `store.json` has no binding (a project without ttt, shared-pool D10) |
+| 3 | todo-blocked | move | ttt-blocked | `until` 24 h or more away and a binding set: moved and bound in one step |
+| 4 | pool-blocked | bind | ttt-blocked | the block outlasts 24 h, or any promotion |
+| 5 | pool-blocked | arrive | pool-open | the poster is told once |
+| 6 | ttt-blocked | arrive | ttt-open | |
+| 7 | pool-open | claim | claimed | |
+| 8 | ttt-open | claim | claimed | |
+| 9 | todo-ready | move | pool-open | a plain `todo move` to the pool |
+| 10 | claimed | return | pool-open, ttt-open, pool-blocked or ttt-blocked | by `remote` and by the carried `until` |
+| 11 | pool-open | park | pool-blocked | `untilOp` with a future time (`pool wait {until}`, a ttt edit) |
+| 12 | ttt-open | park | ttt-blocked | the same |
+| 13 | pool-blocked, ttt-blocked | unpark | pool-open, ttt-open | `untilOp` clears `until` or sets a past time |
+| 14 | pool-open | bind | ttt-open | promotion by a D7 rule |
+| 15 | claimed, backlog | bind | the same state | promotion while held, or of a backlog record |
+| 16 | pool-open, ttt-open, pool-blocked, ttt-blocked | shelve | backlog | ttt only |
+| 17 | backlog | unshelve | pool-open, ttt-open (or `*-blocked` with a future `until`) | ttt only |
+| 18 | backlog, pool-*, ttt-*, claimed | end | ended | done or dropped |
+| 19 | ended | reopen | pool-open, ttt-open (or `*-blocked` with a future `until`) | ttt on local-only records; `sync` when the bound remote reopens; the tomb, if any, is removed |
+| 20 | claimed | park, unpark | claimed | `untilOp` on a held record by its holder's side (`mirror` for a session, `ttt` for a user, `pool` for a device); the todo or holder carries the block |
+
+**The exhaustive test** builds real records over `local.state` × holder kind × `holder.todo` × `remote` (none, bound) × `until` offset (none, past, +10 min, +45 min, +23 h, +25 h) × waits (none, one open link) × binding (none, set). It applies every op (`claimOp` as session, user and device; `releaseOp` with each outcome and each carried `until`; `untilOp` set and clear; `bindOp`; `shelveOp` both ways; `reopenOp`) and moves the clock past `until`. After each op it asserts: if `step(phase(before), event, facts)` refuses, the op refuses; if `step` allows, the op either lands on `step`'s answer or refuses with one of the named non-phase reasons above. For the clock it asserts `arrive` only from `*-blocked` (landing on `step`'s `*-open`), and that every other phase is unchanged when the clock moves. The `todo-*` rows are walked through `step` with their facts, including "no binding, `until` +25 h" (row 2b, not row 3) and "`until` +10 min, moved by hand" (row 2). Four properties hold on every record reached:
+
+1. Nothing is both claimable and blocked: `claimable(r)` implies `blocks(r)` is empty and the phase is `pool-open` or `ttt-open`; a `*-blocked` record is never claimable.
+2. Nothing is claimed twice: `claimOp` on any `claimed` record is refused.
+3. Every block ends at its time unless the work ended: a `*-blocked` record with no other block becomes claimable once the clock passes `until`.
+4. Each piece of work is in exactly one place: `location(phase)` is `todo` for `todo-*` and `claimed` (a held record counts as the holder's todo), `pool` for `pool-*` and an unbound backlog record, `ttt` for `ttt-*` and a bound backlog record, and none for `ended`. Every op changes the location only through a listed row.
+
+**What stays in sb's sidecar**, `<state dir>/pool/<key16>/side/<uid>.json`, with the claim files (`moves/`) and move marks (`ingested/`) where they are today:
+
+| Sidecar field | Why it is not in the store |
+|---|---|
+| `claim {n, uid, pid, lease, deadSince, reminded, opening}`, `claims` | Process and session liveness on this computer; only sb can judge them, and `n` fences stale todo copies. `imported` is gone: `holder.todo` is that fact |
+| `away`, `from` (pushes and pulls) | Straw Link state; the record shows `holder.kind = "device"` only while the item is held there (`sending`/`sent`, or a pull). A pushed-in item gets its record only once its home confirms it |
+| `declines`, `unplaceable`, offers (`_sent.json`) | Offer rounds to sb's mains |
+| `priorityProof` | It must not be writable by a person or by a ttt record (`ttt create -p 1` is not proof) |
+| `runs`, `returns`, `held` | Standing-run counters of sb's runner |
+
+**Order between the record and the sidecar.** sb writes the sidecar inside `transact`'s callback, under the record's lock, before the store writes the record. The minute look runs its two repairs through `transact` with `waitMs: 0`, so it never sees the gap between the two writes of a claim in flight (that record is busy and skipped until next minute). Under the lock it tells the cases apart by the record's state. A sidecar claim or push on a `dropped` record is a drop by someone else (B2): the look sends `pool_dropped` to the session holder, or the Straw Link `cancel` to the device and a notice to the poster, and only then removes the sidecar entry. A sidecar claim on an `open` record is a crash leftover (the sidecar was written and the record was not): it is removed. A session-held record with no sidecar claim (a hand-edited or partly restored folder) counts as an expired lease, and the look returns it with the existing lease notice.
+
+## 7. Ids
+
+- **Link tokens stay** `item:<uid>` and `ticket:<id>`. A record stores its ticket as `remote {source, target, id}`. `ticket:<id>` matches a record or tomb whose `remote.id` is `<id>`, whose source is `binding.source` and whose target is one of `binding.targets` (a ttt workspace may carry several teams, QA teams included: `project-settings.ts:89–97`). Until phase 4 binds them, sb also matches `ext.sb.ticket` (§8).
+- **Bare ids** (`resolveBare`, which takes the alias index that `list()` yields): `item:`/`ticket:` are explicit. With `remoteKeys` set, `<KEY>-n` for a key in `remoteKeys` is remote and a bare number is `<first remote key>-n`. Without a remote, a bare number is `<PREFIX>-n`. `<PREFIX>-n` and anything in `aliases` is local. An old alias whose prefix collides with a remote key is reachable only as `local:<alias>` (ttt CLI only).
+- **Cross-source refusals** (`refuseCrossSource`, pure, built and tested in phase 1 with `setBinding`): closing, handing off or binding a record whose `remote.source` differs from `binding.source` or whose `remote.target` is not in `binding.targets`, or binding with no binding set, is refused; `bindOp` also refuses a record that is already bound. sb's `ticketField` charset (`[A-Za-z0-9_#./-]`) is unchanged; `<source>:<id>` is rendered only where one token is needed.
+- **ttt's machine output** gains `link` (`item:p_…` or `ticket:MP-1`), because `ref` is taken by `TicketRef` (`adapters/types.ts:116`). The envelope stays `v: 1` (an added field).
+
+## 8. Migration
+
+**sb's pool (phase 2).** Live today (read-only count, `~/.pi/agent/straw-boss/pool`): 49 items, of which 48 are in moldplan-center and 1 in weihung-agent-root. 13 are open, 25 claimed, 5 done and 6 dropped. 33 carry `for`, 3 `away`, 11 a ticket (none with `ticketSource`), 13 `last` and 1 `after`; none is standing, none is `sending`/`sent`, and none is unreadable. **All 3 items with `away` are `dropped`** (with `away.remote.state: "open"`). sb's server migrates once at start, per pool, under the store lock and each old item's lock:
+
+| Item | Record |
+|---|---|
+| `id` | `uid` (unchanged); a new alias is minted |
+| `task.subject/description/anchor/points/metadata.priority/metadata.cwd` | `local.title/body/check/points/priority/cwd`; the rest of `task` goes to `ext.sb.task` |
+| `task.metadata.ticket` with `ticketSource` | `remote {source, target: the id's key, id}`. Without a source (all 11 today): `ext.sb.ticket`, which ttt binds on its first sync in phase 4. Until then sb's `Item` view rebuilds `task.metadata.ticket` from `remote.id ?? ext.sb.ticket`, and `ticket:` matching reads both |
+| `state` `open`, `claimed`, `done`, `dropped` | the same state, whatever else the item carries |
+| `state` `sending`/`sent` | `claimed`, `holder {kind:"device", device, label}` from `away`. These are the only items that get a device holder |
+| `claim.by` of a claimed item | `holder {kind:"session"}`, with `todo: true` when `claim.imported` is set; a `script:` holder becomes `{kind:"session", session: "script:<label>"}` |
+| `done`/`dropped` | `local.ended = last.at ?? history.at(-1).at` |
+| `last` | `ext.sb.last` (keeps `sha` and `by`) |
+| `for`, `every`/`due`, `after`, `posted` | `local.for`, `local.every`/`due`, `waits: item:…`, `by` and `created` |
+| `history` | `local.log` |
+| `claim` details, `claims`, `away`/`from` (on every item that has them, the 3 dropped ones included), `declines`, `unplaceable`, `priorityProof`, `runs`/`returns`/`held` | the sidecar |
+
+Then sb renames `items/` to `items.migrated/`, which a later release removes, and **writes a regular file named `items`** that names the migration and the sb version that did it. A session still running the old code calls `mkdirSync(items, {recursive: true})` in `postItem`, `putItem` and `withItemLock` (`store.ts:32,40`), which now throws (EEXIST or ENOTDIR), so its `pool` call fails loudly with an error rather than writing to a folder nobody reads; its next `/reload` loads the new code. It also writes `migrated.json` with the count. A second run finds the marker and does nothing, and a uid that already exists is skipped. sb keeps `Item` as its in-memory view (record plus sidecar), so the modules that import `pool/store.ts` (poolwatch, poolbox, capops, jobrun, ownersources and others) stay unchanged.
+
+**ttt's local boards (phase 3, ttt 4.0.0, Q3).** `ttt migrate --to-store` runs under the old board lock and the store lock. **New store:** `init` with `prefix` = the board's key (if that key equals the workspace's remote key, the prefix becomes `L` and the old ids go to `aliases`) and `next` = `next_number`. **Existing store** (sb's pool made it first): `init` merges: the prefix stays, `next = max(next, next_number)`, and each board id becomes the record's `aliases` entry under a newly minted alias; an id that collides with an existing alias also goes to `aliases` only. Each issue becomes a record:
+
+| Issue | Record |
+|---|---|
+| `identifier` | `alias` (new store) or `aliases` (existing store) |
+| state type backlog / unstarted / started / completed / canceled | `backlog` / `open` / `claimed` / `done` / `dropped`; the status name in `ext.ttt.status` |
+| `assignee` of an unstarted issue | `for {user}` |
+| `assignee` of a started issue | `holder {kind:"user", user}`; a started issue with no assignee gets `holder {kind:"user", user: creator}`, or the workspace's configured user when `creator` is missing (it is optional in ttt's types) |
+| `assignee` of a completed or canceled issue | `ext.ttt.assignee` |
+| `completed_at` / `canceled_at` | `local.ended` |
+| `created_at`, `updated_at`, `creator` | `created`, `updated`, `by.user` |
+| `blocked_by` (`blocks` is its other side) | `waits: item:<uid>` |
+| priority 1 / 2 / 3 / 4 / 0 | `urgent` / `high` / `normal` / `low` / `normal` |
+| `estimate` | `points` |
+| `comments` | `local.notes` (each keeps its `id`, author and time) |
+| `related`, `parent`, `labels`, `cycle`, `started_at`, anything else | `ext.ttt` |
+
+Board statuses and labels go to `store.json.ext.ttt`. `.ttt/local` is renamed `.ttt/local.migrated`. **Status display:** ttt shows `ext.ttt.status` only while that status's board type matches `local.state`; otherwise it shows the board's default status for the state, so an sb claim or return of a ttt-made record (B1) never leaves a stale "Todo" or "In Review" beside it. The known board is game-doc-template, with GAM-1 (Done, `completed_at` 2026-12-05T06:47Z, so it sweeps to the archive 7 days later, `ext.ttt.assignee: "weihung"`) and GAM-2 (Todo, assigned to weihung, so `for {user: "weihung"}`); its store is new, so its aliases stay `GAM-1` and `GAM-2` and the next one is `GAM-3`. ttt 4 refuses to run against an unmigrated `.ttt/local` and names the command.
+
+**`cycle.toon`** stays as it is until phase 5.
+
+## 9. Phases
+
+| # | Slice | Depends on | Files | Red tests, then anchor |
+|---|---|---|---|---|
+| 1 | **The package alone**: location, schema and validator, ownership, locks, store, tolerant reader, sweep and tombs, rules and ops, the time-block machine, ids and binding, CI and publish workflows | none | new repo `~/projects/work-store`: `src/{index,rules,location,lock,procstart,store,schema,owners,blocks,ops,timeblock,ids}.ts`, `test/*.test.ts`, `scripts/test-package.mjs`, `.github/workflows/{ci,publish}.yml`, `README.md` | See below. Anchor: `cd ~/projects/work-store && npm run typecheck && npm test && npm run test:package` (`test:package` packs the tarball, installs it in a temp folder and imports `.` and `./rules` from it) |
+| 2 | **sb on the store**: `pool/store.ts` over the package, the sidecar and its repair, the migration with the `items` file, the `Item` view's ticket, `rule.ts` `claimable` delegating to `blocks`, the B2 notice, `TTT_CONFIG_HOME` dropped in `tests/isolation.ts` | 1 published; before shared-pool S3 and S13, which build on it | `package.json` (exact pin), `src/pool/{store,side,migrate,rule}.ts`, `src/server/poolwatch.ts` (hourly sweep, sidecar repair, `pool_dropped` and the device `cancel` on a ttt drop), `src/pool/away.ts` and `src/link/pool.ts` (the take-back `cancel` sent for a dropped device-held record; the target, which today honors a cancel only before its confirm, `pool.ts:136`, also drops a confirmed item on it and tells its holder there with `pool_dropped`), `tests/isolation.ts`, docs and twins | `tests/poolstore-migrate.test.ts`: fixtures in the live shapes (a dropped item with `away` stays dropped with its `away` in the sidecar; a `sending` item becomes device-held; a done item with `last` gets `local.ended = last.at` and `ext.sb.last`; a done item without `last` takes the last history time; an unimported claim gets no `todo`; a ticket without a source goes to `ext.sb.ticket` and still matches `ticket:<id>`; `after` becomes `item:` waits; uids kept; a second run does nothing), and **the old `postItem` against a migrated pool throws**. `tests/poolwatch.test.ts`: a session-held record with no sidecar claim returns; a sidecar claim on an `open` record is removed; **a look run between a claim's sidecar write and its record write changes nothing** (the record is busy and skipped); **a ttt drop of a session-held record sends `pool_dropped` once, before the sidecar claim is removed**; a ttt drop of a device-held record sends the device `cancel` and tells the poster. `tests/link-pool.test.ts`: a `cancel` of a confirmed item drops it on the target and tells its holder. `tests/poolstore.test.ts` and `tests/poolrule.test.ts` green unchanged; a user-held record never offered or claimable; `ext.ttt` byte-equal after an sb claim and return; `tests/test-isolation.test.ts` (`TTT_CONFIG_HOME` unset). Anchor: `npm run test:one -- tests/poolstore-migrate.test.ts tests/poolstore.test.ts tests/poolrule.test.ts tests/poolwatch.test.ts tests/test-isolation.test.ts && npm run check:fast` |
+| 3 | **ttt 4.0.0 local board on the store**: store-backed `local/store.ts`; `projectKey` via `projectRoot` (no spawn); a local board beside any remote source; `setBinding`/`setRemoteKeys` from the workspace; `claim next` uses `claimable`; assign, shelve, reopen and cancel through the ops; the status display rule; `link` in machine output; `ttt migrate --to-store` | 1 | ttt `scripts/lib/local/{store,types}.ts`, `scripts/lib/adapters/local-adapter.ts`, `scripts/lib/personal-paths.ts`, `scripts/lib/project-settings.ts`, the migrate command, `docs/machine-interface*.md`, `bundled-skills/managing-linear-tasks/local.md` | bun tests: the GAM fixture migrates with the mapping table (aliases, next 3, notes, `for {user}`, GAM-1's `ended` and `ext.ttt.assignee`); a board migrating into an existing store (prefix L, next 50) keeps L, next 50, and puts its ids in `aliases`; `ttt show GAM-1` after; `claim next` skips future `until`, a `directed` record, a session-held record and a `backlog` record; after an sb claim of a "Todo" record, ttt shows the board's started status; prefix equal to the Linear key refused; unmigrated board refused with the command. Anchor: `bun test scripts/lib/local scripts/local-source.test.ts && npm run type` |
+| 4 | **Handoff points write the store**: `ttt claim/handoff/close/create` set `remote` (with `created`) and `local.state`; `ttt sync` binds or refreshes the records of the workspace's Todo tickets (assigned to the user or unassigned), binds `ext.sb.ticket` records, and ends or reopens records whose ticket closed or reopened; promotion becomes a bind; T1 and T3 become store reads, and T2, T4 and T5 remain | 2, 3 | ttt claim/done/sync/create commands; pi-team-work `src/actions/{start,handoff,close}.ts`; sb `src/pool/{tickets,rank,promote}.ts` (shared-pool S7–S9 on the store) | ttt: `close MP-1` sets the bound record `done` and `remote.cache.type completed`; a close of a record bound to another source is refused; sb: a todo waiting on `ticket:MP-1` is woken by the store change with no T1 event; a High ticket record outranks a normal item by the store alone; promote keeps the uid and its `item:` waiters. Anchors: each repo's own test file plus `npm run check:fast` (sb) and `npm run type` (ttt) |
+| 5 (later) | `cycle.toon` folded into `remote.cache` with ttt's field groups | 4 | ttt `cycle-cache.ts` | Designed when it is due |
+
+**Phase 1 red tests** (each fails before the code exists):
+
+- `location.test.ts`: a main checkout gives `sha256(realpath.native(root))`, and its first 16 digits equal sb's `poolKey` formula. A linked worktree gives the main checkout. A worktree whose `gitdir` file does not point back gives itself. A submodule checkout, a linked worktree of a submodule and a nested submodule give the superproject. A folder outside git gives itself with `git: false`. Two registered worktrees of a bare repository give the same root (the git folder). A `--separate-git-dir` main checkout, and a `.git` file pointing straight at another repository's git folder, each give the folder itself (ttt's refusal kept). A store folder inside a checkout is refused; `$HOME` (no `.git`, containing the config home) is allowed. The `TTT_CONFIG_HOME`/`XDG_CONFIG_HOME`/`APPDATA` table matches ttt's `configHome`. `location.ts` imports no `node:child_process`.
+- `lock.test.ts`: a held lock gives `StoreBusy` at `waitMs: 0` after one attempt. A dead owner's lock is taken over, and so is a live pid whose `ps-lstart-utc` reading differs. **An owner file written with a different `start.kind` (or none) is never taken over while its pid lives.** A live owner's lock is never taken over, even with an `owner` file an hour old. Another host's lock is never taken over. With a hook between a taker's owner read and its rename, a second taker that read the same dead owner does not move the first taker's new lock; the same holds for two takers of a dead `.break` folder (the moved folder's token is checked and put back). At `waitMs: 0`, a lock held by a live pid is busy without any start-time reading of that pid (the reader is counted). Release keeps a lock whose token changed. The own start is read once per process (the reader is counted). The async API acquires the lock once it is released.
+- `store.test.ts`: two child processes each create 50 records with `waitMs: 5000`, giving 100 unique aliases `L-1…L-100`. A deleted record's alias is not reused. A `create` racing a `setPrefix` gets one prefix or the other, never a mixed or reused alias. `init` on an existing store merges (`next = max`, the prefix kept). A leftover `.tmp` is ignored. `create` with an existing uid is refused. Files are 0600 and folders 0700.
+- `reader.test.ts`: one bad JSON file among three gives 2 records and 1 bad. `v: 2` is reported as newer, and `transact` refuses to write it. A uid that differs from its file name is bad.
+- `owners.test.ts`: each row of the ownership table both ways (allowed, and refused with the file unchanged), including `ttt` and `pool` setting `waits` on a session-held record (refused) and `mirror` doing the same (allowed); `pool` writing `waits` together with clearing the holder (allowed); `ttt` dropping a session-held record (allowed) and a device-held one (refused); `fn` changing `uid` or `created` in place (refused). A `log` trimmed from the head is accepted. Unknown fields in `local` and an `ext.foo` keep identical serialized text across a write by every writer.
+- `blocks.test.ts`: each block alone and combined. A `for {user}` blocks other users and every session and device. A `for {session}` blocks a device `who` unless `approvedBy` is given. **A `for {user}` blocks a device even with `approvedBy`.** A record held by a user, session or device is not claimable.
+- `timeblock.test.ts`: the exhaustive walk over real records and ops with the assertion form above, and its four properties. A pair not in `TIME_BLOCK` is refused by `step`, and the op that would make it is refused. `untilOp` on a held record keeps it `claimed` (row 20); a time-blocked record shelves (row 16); a reopen with a future `until` lands on `*-blocked` (row 19).
+- `ids.test.ts`: a prefix equal to a remote key is refused by `init`, `setPrefix` and `setRemoteKeys`. Bare `3` resolves both ways. `local:MP-1` resolves through the alias index. `refuseCrossSource` refuses a close of a record bound to `github` under a `linear` binding, a record bound to a team not in `binding.targets`, and a bind with no binding, and allows a record bound to the binding's second target (a QA team); `bindOp` refuses an already bound record.
+- `sweep.test.ts`: a local-only record ended 7 days + 1 ms ago is archived. A remote-bound one is removed. One at 7 days − 1 ms stays. An archived alias still resolves. **A record waiting on `item:<uid>` of a swept record, archived or removed, stays unblocked** (the tomb). A tomb nobody waits on is pruned, and so is one swept 90 days ago. A reopened archived record loses its tomb, and its waiters count it open again. `tombs()` re-reads `tombs.json` only after its mtime changes.
+- `pure.test.ts`: the `./rules` entry, followed through its imports in `dist/`, reaches no `node:` module.
+
+## 10. Changes to the shared-pool spec (applied by phase 2 and 4, not now)
+
+- §1, "An item": storage moves from `<state dir>/pool/<key>/items/` to the store plus the sidecar; the item fields an agent sees are unchanged.
+- §1, the time-block lifecycle: its table is `TIME_BLOCK` rows 1–8; row 2 also allows a hand move under 30 min, and rows 2b and 9–20 are added (2b: a project without ttt moves any time-blocked todo to the pool, so `boss_wrap` can pass). The walk runs over records (§6).
+- §5, "Promotion": `promote` binds `remote` on the same record. There is no `promoted` end state: the uid and its `item:` waiters stay, and `ticket:<id>` reaches them as well. The ttt-* rows of the time-block table are records with `remote` bound.
+- §5, the seam: T1 (`teamwork:started/handoff/closed`) and T3 (candidates) become store reads; T2, T4 and T5 remain.
+- §6, "Ranking": a ticket's tier comes from `remote.cache.priority`, which is the proof; `local.priority` is never proof.
+- §8, D1: the pull rule of §12 decides how a `dispatch` peer's claim is accepted.
+
+## 11. First publish
+
+npm trusted publishing needs the package to exist. The phase 1 worker creates the repository and its environment:
+
+```bash
+cd ~/projects/work-store && gh repo create wayne930242/work-store --public --description "Local work store shared by sb's pool and ttt" --source . --remote origin --push
+gh api -X PUT repos/wayne930242/work-store/environments/npm-publish
+```
+
+Then the one-time steps for the boss (his npm account signs in with a security key in his browser), with `package.json` at `0.1.0`; `prepack` builds `dist/` first:
+
+```bash
+cd ~/projects/work-store && npm whoami && npm publish --access public --auth-type=web
+npx -y npm@latest trust github @weihung1017/work-store --repo wayne930242/work-store --file publish.yml --allow-publish --allow-stage-publish --yes
+```
+
+The first publish may leave a harmless `0.0.0-stage` placeholder. Later releases follow maestro's `.github/workflows/publish.yml`: a `v*` tag runs a build job (typecheck, the Node 18/22/24 test matrix, `npm pack`, `test:package` on the packed tarball, SHA256SUMS), then a publish job in environment `npm-publish` with `id-token: write`, which checks that the tag matches the version and that npm is 11.5.1 or newer, then runs `npm publish <tgz> --access public` with no token stored. sb and ttt pin exact versions, and ttt's existing `NPM_PUBLISH_KEY` release script is unaffected.
+
+## 12. Decided by the boss (12/11)
+
+| # | Decision | How the spec applies it |
+|---|---|---|
+| B1 | Unassigned, non-backlog records that a person created through ttt are offered to agents and may be claimed by them; records assigned to a person (`for {user}`), and backlog records, never are. | `blocks` gives `directed` for `for {user}` against every session and device, and `claimable` requires `open`; sb never passes `who.user`. GAM-2 (assigned to weihung) is never offered. |
+| B2 | A person may cancel, through ttt, a record an agent session holds; sb tells the holder. Widened 12/11: a person may also drop through ttt a record held by another device; sb sends that device the Straw Link cancel and tells the poster. | The ownership row for drop lets `ttt` drop a session-held or device-held record. sb's minute look, under the record lock (§6, Order), sends `pool_dropped` to the session holder named by the sidecar claim, or the take-back `cancel` of `src/pool/away.ts` to the device with a notice to the poster, once, then removes the sidecar entry. The holder hears within a minute. |
+| Pull | A `dispatch` peer's `pool claim {item, device}` on an item directed at nobody that passes every home check is accepted automatically, and the poster is told afterwards. A directed item needs the poster's approval. | The home runs `claimOp(r, {kind:"device", device, label}, {now, who: {device}, link})` inside `transact` as `pool`, after its own checks (trust `dispatch`, `mayClaim`'s device rules, the sidecar's push state). With no `for`, a pull that passes `claimOp` (its time, link, `after` and `due` blocks still apply) is written at once, and the poster's notice follows: the boss's words were 「沒指定給誰的就自動同意」. With `for {session}`, `directed` refuses until the poster approves (the option he chose over this one said directed items still need the poster's approval), and the home then calls `claimOp` with `approvedBy: <poster session>`, which lifts only the `for.session` block. A `for {user}` record is never pulled, approval or not (B1). |
+
+## Risks
+
+- **Two config homes.** If `TTT_CONFIG_HOME` is set in a person's shell but not in the environment that starts the sb server, the two find different stores. `sb_doctor` and `ttt config paths` both print the store folder, and the README says to set it in the login environment.
+- **A changed ttt key.** `realpathSync.native` can change the hash for a path a person typed in a different case, and submodule worktrees move to the superproject's folder. ttt 4 looks for the old personal folder when the new one is absent and moves `config.toon`/`local.toon` under the store lock once.
+- **Version spread.** sb and ttt pin different releases of the package. Schema v1 only grows by optional fields, and unknown fields pass through. A `v: 2` record is reported, never written, by an older reader.
+- **Windows locks.** `procStart` returns nothing there, so a lock is taken over only when its pid is gone; a reused pid holds a dead owner's lock until a person removes it (the refusal names the path).
