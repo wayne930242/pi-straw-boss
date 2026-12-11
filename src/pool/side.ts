@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { StoreBusy } from "@weihung1017/work-store";
 import type { Holder, Local, NewRecord, WorkRecord } from "@weihung1017/work-store/rules";
@@ -33,25 +33,51 @@ export function writeSide(pool: string, id: string, s: Side | undefined): void {
 	const temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
 	try { writeFileSync(temp, `${JSON.stringify(s)}\n`, { mode: 0o600 }); renameSync(temp, file); } catch (error) { rmSync(temp, { force: true }); throw error; }
 }
+type Owner = { pid: number; token: string };
+const ownerOf = (lock: string): Owner | undefined => { try { const o = JSON.parse(readFileSync(join(lock, "owner"), "utf8")); return Number.isSafeInteger(o?.pid) && o.pid > 0 && typeof o.token === "string" ? o : undefined; } catch { return undefined; } };
+/** `path` made whole with this call's owner in one rename; false when another folder is there. */
+function make(path: string, token: string): boolean {
+	const made = `${path}.${token}.new`;
+	mkdirSync(made, { mode: 0o700 });
+	try { writeFileSync(join(made, "owner"), JSON.stringify({ pid: process.pid, token }), { mode: 0o600 }); renameSync(made, path); return true; } catch { rmSync(made, { recursive: true, force: true }); return false; }
+}
+/** A folder removed by moving it aside first, so a reader never sees half of it. */
+const drop = (path: string, token: string) => { try { renameSync(path, `${path}.${token}.gone`); } catch { return; } rmSync(`${path}.${token}.gone`, { recursive: true, force: true }); };
+const exited = (pid: number) => pid !== process.pid && (() => { try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code !== "EPERM"; } })();
+/** `<lock>.break`, which one taker at a time holds to break a dead owner's lock; itself taken over from an exited owner only by moving it aside and checking it moved the owner it read (as the package's §5). */
+function takeBreak(brk: string, token: string): boolean {
+	for (let tries = 0; tries < 3; tries++) {
+		if (make(brk, token)) return true;
+		const held = ownerOf(brk);
+		if (!held) { if (existsSync(brk)) return false; continue; }
+		if (!exited(held.pid)) return false;
+		const aside = `${brk}.${token}.gone`;
+		try { renameSync(brk, aside); } catch { continue; }
+		if (ownerOf(aside)?.token === held.token) { rmSync(aside, { recursive: true, force: true }); continue; }
+		try { renameSync(aside, brk); } catch { /* a third taker made a new break meanwhile */ }
+		return false;
+	}
+	return false;
+}
 /**
  * sb's lock on a uid that has no record (`<dir>/<id>.lock`): a pushed item waiting for its home's confirm lives in the sidecar alone, and its record is created under this lock, so two writers never both create
- * it. Made whole in one rename, taken over only from an owner whose pid is gone (an older sb's `items/<id>.lock` has the same shape); a live one is waited for up to `waitMs`, then busy. Reads no pid's start.
+ * it. Made whole in one rename (an older sb's `items/<id>.lock` has the same shape). An owner whose pid exited is broken under `<lock>.break`, and only while the lock still has the owner read (RV2-F003); a live
+ * one is retried with no sleep, as the store's record lock is, up to `waitMs`, then busy. Its holders write one file, so a wait is short. Reads no pid's start.
  */
 export function sideLock<T>(dir: string, id: string, fn: () => T, waitMs = 0): T {
-	const lock = join(dir, `${id}.lock`), token = randomUUID(), made = `${lock}.${token}.new`, until = Date.now() + waitMs;
+	const lock = join(dir, `${id}.lock`), brk = `${lock}.break`, token = randomUUID(), until = Date.now() + waitMs;
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	for (let tries = 0; ; tries++) {
-		mkdirSync(made, { mode: 0o700 });
-		writeFileSync(join(made, "owner"), JSON.stringify({ pid: process.pid, token }), { mode: 0o600 });
-		try { renameSync(made, lock); break; } catch { rmSync(made, { recursive: true, force: true }); }
-		let pid = 0;
-		try { pid = Number(JSON.parse(readFileSync(join(lock, "owner"), "utf8")).pid); } catch { /* unreadable: busy */ }
-		const gone = pid > 0 && pid !== process.pid && (() => { try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code !== "EPERM"; } })();
-		if (gone && tries < 3) { try { renameSync(lock, `${lock}.${token}.gone`); rmSync(`${lock}.${token}.gone`, { recursive: true, force: true }); } catch { /* another taker moved it */ } continue; }
-		if (Date.now() >= until) throw new StoreBusy(lock, `by process ${pid || "unknown"}`);
-		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+	for (;;) {
+		if (make(lock, token)) break;
+		const held = ownerOf(lock);
+		if (!held && !existsSync(lock)) continue;
+		if (held && exited(held.pid) && takeBreak(brk, token)) {
+			try { if (ownerOf(lock)?.token === held.token && ownerOf(brk)?.token === token) drop(lock, token); } finally { if (ownerOf(brk)?.token === token) drop(brk, token); }
+			continue;
+		}
+		if (Date.now() >= until) throw new StoreBusy(lock, `by process ${held?.pid ?? "unknown"}`);
 	}
-	try { return fn(); } finally { try { if (JSON.parse(readFileSync(join(lock, "owner"), "utf8")).token === token) rmSync(lock, { recursive: true, force: true }); } catch { /* gone */ } }
+	try { return fn(); } finally { if (ownerOf(lock)?.token === token) drop(lock, token); }
 }
 /** The sidecar's own fields of `was`, which no `Item` carries, kept under the facts of `next`. */
 export const keepSide = (was: Side | undefined, next: Side): Side => ({ ...Object.fromEntries(SIDE_ONLY.flatMap((k) => (was?.[k] !== undefined ? [[k, was[k]]] : []))), ...next });

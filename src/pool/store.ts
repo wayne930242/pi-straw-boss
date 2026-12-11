@@ -34,7 +34,7 @@ function put(file: string, value: unknown): void {
 	const temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
 	try { writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 }); renameSync(temp, file); } catch (error) { rmSync(temp, { force: true }); throw error; }
 }
-/** How long a held record lock is retried, with no sleep; the server's look sets 0 and skips a busy item until the next minute (review R2-F004). */
+/** How long a held lock (the store's record lock, sb's `sideLock`) is retried, spinning with no sleep: a pi session or the CLI waits up to 2 s on a live holder, which writes for milliseconds; the server's look sets 0 and skips a busy item until the next minute (review R2-F004, RV2-F004). */
 export const lockWait = { ms: LOCK_WAIT_MS };
 interface Pool { store: Store; project: string; folder: string }
 const stores = new Map<string, Store>(), dirs = new Map<string, string>();
@@ -58,8 +58,12 @@ function poolAt(stateDir: string, key: string): Pool | undefined {
 }
 /** sb's lock on an id with no record yet (side.ts `sideLock`), under the pool's `side/`. */
 const noRecordLock = <T,>(p: Pool, id: string, fn: () => T) => sideLock(join(p.folder, "side"), id, fn, lockWait.ms);
-/** A busy record says so in the pool's words; other errors pass. */
-const busy = (id: string, error: unknown) => (error instanceof StoreBusy ? new Error(`pool item ${id} stays locked (${error.message})`) : error);
+/** A busy item, in the pool's words for an agent; the lock's path, host and pid (`detail`) are for the server's log only (RV2-F006). */
+export class PoolBusy extends Error {
+	readonly detail: string;
+	constructor(id: string, detail: string) { super(`pool item ${id} stays locked by another sb or ttt process; try again`); this.name = "PoolBusy"; this.detail = detail; }
+}
+const busy = (id: string, error: unknown) => (error instanceof StoreBusy ? new PoolBusy(id, error.message) : error);
 
 /** The transition a write makes, checked against the time-block table (§6); a change of no state passes. */
 function checkStep(before: WorkRecord, after: WorkRecord, now: number): void {

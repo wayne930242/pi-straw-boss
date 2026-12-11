@@ -163,3 +163,45 @@ test("RV-F004: the pool takes no store-internal lock: the record lock comes with
 	const dir = fileURLToPath(new URL("../src/pool/", import.meta.url));
 	for (const f of readdirSync(dir).filter((n) => n.endsWith(".ts"))) assert.doesNotMatch(readFileSync(join(dir, f), "utf8"), /\bwithLock\b/, `src/pool/${f}`);
 });
+
+test("RV2-F003: a dead sideLock is broken by one taker at a time: a live taker's break folder holds the others off", async () => {
+	const { sideLock } = await import("../src/pool/side.ts");
+	const { mkdirSync, writeFileSync } = await import("node:fs");
+	const dir = mkdtempSync(join(tmpdir(), "sb-sidelock-")), id = "p_aaaaaaaaaa", lock = join(dir, `${id}.lock`), dead = 2 ** 22 + 12345;
+	mkdirSync(lock, { recursive: true });
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: dead, token: "dead" }));
+	mkdirSync(`${lock}.break`);
+	writeFileSync(join(`${lock}.break`, "owner"), JSON.stringify({ pid: process.pid, token: "live-taker" }));
+	assert.throws(() => sideLock(dir, id, () => 1), /held/);
+	assert.equal(JSON.parse(readFileSync(join(lock, "owner"), "utf8")).token, "dead", "the dead lock is the live taker's to break");
+	writeFileSync(join(`${lock}.break`, "owner"), JSON.stringify({ pid: dead, token: "dead-taker" }));
+	assert.equal(sideLock(dir, id, () => 7), 7, "a dead taker's break is taken over too");
+	assert.deepEqual([existsSync(lock), existsSync(`${lock}.break`)], [false, false]);
+});
+
+test("RV2-F005: handItem writes nothing for a claim that changed: returned and claimed again, or already the heir's", async () => {
+	const { handItem } = await import("../src/pool/store.ts");
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-hand2-")), r = repos(), key = poolKey(r.sb).key, now = Date.now();
+	const it = postItem(dir, { project: r.sb, task: { subject: "w" }, by: "boss", now });
+	const one = claimItem(dir, key, it.id, { by: "m-a", now });
+	assert.ok(!("refusal" in one));
+	returnItem(dir, key, it.id, { n: one.n, now: now + 1, why: "back" });
+	const two = claimItem(dir, key, it.id, { by: "m-b", now: now + 2 });
+	assert.ok(!("refusal" in two));
+	const store = () => openStore(storeDirFor(r.sb).dir), before = store().get(it.id)!.updated;
+	assert.equal(handItem(dir, key, it.id, one.n, "m-heir", now + 3), undefined, "claim 1 is gone");
+	assert.equal(handItem(dir, key, it.id, two.n, "m-b", now + 3), undefined, "m-b holds it already");
+	assert.deepEqual([store().get(it.id)!.updated, store().get(it.id)!.local.holder], [before, { kind: "session", session: "m-b" }]);
+	assert.equal(readItem(dir, key, it.id)!.claim?.by, "m-b");
+});
+
+test("RV2-F006: a busy item's text names the item only; the lock's path, host and pid stay out of it", async () => {
+	const { mkdirSync, writeFileSync } = await import("node:fs");
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-busy-")), r = repos(), key = poolKey(r.sb).key, it = postItem(dir, { project: r.sb, task: { subject: "w" }, by: "boss", now: Date.now() });
+	const lock = join(storeDirFor(r.sb).dir, "locks", `${it.id}.lock`);
+	mkdirSync(lock, { recursive: true });
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "other", host: hostname() }));
+	const { lockWait } = await import("../src/pool/store.ts"), was = lockWait.ms;
+	lockWait.ms = 0;
+	try { assert.throws(() => updateItem(dir, key, it.id, undefined, (x) => ({ ...x, runs: 1 })), (e: Error) => e.message === `pool item ${it.id} stays locked by another sb or ttt process; try again`); } finally { lockWait.ms = was; }
+});

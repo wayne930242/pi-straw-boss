@@ -500,6 +500,19 @@ test("RV-F005: a record held by a session of another sb state folder is left alo
 	assert.deepEqual(storeOf(w).get(it.id)!.local.holder, { kind: "session", session: "h-here" });
 });
 
+test("RV2-F005: a claim of another sb state folder is never returned by the lease, even with its sidecar claim here and its holder dead past 30 minutes", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.now() });
+	claimItem(w.dir, w.key, it.id, { by: "h-elsewhere", now: w.now() });
+	storeOf(w).transact(it.id, "pool", (r) => ({ ...r, ext: { ...r.ext, sb: { ...r.ext!.sb, home: "0123456789abcdef" } } }));
+	for (let i = 0; i < 4; i++) { await watch.tick(w.facts, w.caps); w.step(31 * MIN); }
+	await watch.tick(w.facts, w.caps);
+	assert.deepEqual(storeOf(w).get(it.id)!.local.holder, { kind: "session", session: "h-elsewhere" });
+	assert.equal(storeOf(w).get(it.id)!.local.state, "claimed");
+	assert.equal(sideOf(w, it.id)?.claim?.by, "h-elsewhere", "its sidecar claim is not repaired away either");
+	assert.ok(readItem(w.dir, w.key, it.id)!.foreign);
+});
+
 test("RV-F008: a pool whose migration is busy is logged once, not every minute", async () => {
 	const w = world(), logs: string[] = [];
 	w.deps.log = (event) => void logs.push(event);
