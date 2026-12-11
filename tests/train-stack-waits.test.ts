@@ -8,6 +8,7 @@ import { departedApp, writeDeparture } from "../src/train/departure.ts";
 import { stackOf, stackPath, writeStack } from "../src/train/stack.ts";
 import type { StackFile } from "../src/train/stackfile.ts";
 import { holders, holding, stepWaits, type TrainFacts, waitingTrains, waitMessage } from "../src/train/waits.ts";
+import { waitWords } from "../src/carline.ts";
 import { result, SHA_A, SHA_B, SHA_C, sb } from "./train-fixtures.ts";
 
 // docs/specs/2026-12-11-stacked-trains.md §1, §2 and §4, slice S2: a stacked or broken round, and an unknown train that departed with `overlap: 1`, hold the app's lane whatever their steps declare; `train clear --lane`
@@ -126,4 +127,10 @@ test("RV-F006: N's newest land counts: a failed land followed by a passed rerun 
 	const read = { project: "acme", code: N, file: "", ok: true as const, board: { v: 1 as const, project: "acme", app: "web", code: N, writer, updated: "2026-12-11T09:00:00.000Z", round: 1, cars: [], steps: [
 		{ id: 1, kind: "land" as const, name: "land", status: "completed" as const, round: 1, outcome: "failed" as const }, { id: 2, kind: "land" as const, name: "land", status: "completed" as const, round: 1, outcome: "passed" as const }] } };
 	assert.equal(factsOf(read, { now: Date.parse("2026-12-11T09:01:00Z"), alive: () => true }).ended, "landed");
+});
+
+test("RV2-F002: an unknown base wait keeps its unknown mark through the yard and reads as such in car rows, with no holder", () => {
+	const w = { base: { train: "unknown", round: 0, head: "", unknown: true as const } };
+	assert.equal(waitWords(w, "en"), "waits base (this train's stack.json is not current)");
+	assert.equal(waitWords(w, "zh-TW"), "等底車（這列車的 stack.json 不是最新）");
 });

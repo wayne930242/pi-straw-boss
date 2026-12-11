@@ -285,7 +285,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 	function line(next: GateState, message: string, extra: { tail?: string; exit?: number } = {}) {
 		if (next !== state) (state = next, since = new Date(clock.now()).toISOString());
 		const final = next === "passed" || next === "failed" || next === "stopped";
-		const holder = waits.map((w) => ("lock" in w ? w.lock.holder?.train : "lane" in w ? w.lane.holder : "target" in w ? w.target.holder : "base" in w ? w.base.train : undefined)).find(Boolean);
+		const holder = waits.map((w) => ("lock" in w ? w.lock.holder?.train : "lane" in w ? w.lane.holder : "target" in w ? w.target.holder : "base" in w && !w.base.unknown ? w.base.train : undefined)).find(Boolean);
 		// A gate file that cannot be written does not keep the line from the monitor; a line that is not the last then ends the gate (the caller ends what it started).
 		let failure: Error | undefined;
 		try {

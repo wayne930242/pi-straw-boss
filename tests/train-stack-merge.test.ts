@@ -113,3 +113,14 @@ test("RV-F004: with the train's own stack.json unreadable, the round's spec.stac
 	writeFileSync(join(r.stateDir, "trainboard", "acme", CODE, "stack.json"), "garbage");
 	assert.match((await r.update(r.list.nextId - 1, "in_progress")).reason ?? "", /base train 2026-11-06-a is red/);
 });
+
+test("RV2-F001: a base turning red while the merge runs does not refuse that merge's pass, and the round stays re-cut; a pass straight from pending still is refused", () => {
+	const gated = [stacked(), row("full-check", "unit", { on: S, outcome: "passed", at: 10 }), recut("same")];
+	const word = "sb: base train 2026-11-06-a is red; start round 2";
+	assert.equal(words("merge", gated, { starting: false, started: true, on: R, broken: word }), "", "a running merge passes");
+	assert.equal(words("merge", gated, { starting: false, started: false, on: R, broken: word }), word, "a jump from pending is refused");
+	assert.equal(words("merge", gated, { starting: true, on: R, broken: word }), word, "a start is refused");
+	const red = () => ({ stack: { v: 1 as const, app: "web", updated: "x", round: 1, head: B, ready: true, merged: false, red: true, removedHeads: [], removedUnknown: false } });
+	const running = [...gated, row("merge", "merge", { on: R, status: "in_progress" })];
+	assert.equal(stackOf({ app: "web", updated: "2026-12-11T09:00:00.000Z", rows: running, manifestHeads: new Map(), base: red }).stack?.state, "recut");
+});

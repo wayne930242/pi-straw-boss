@@ -1184,6 +1184,7 @@
 	"yard_stack_kept": "重切：沿用檢查",
 	"yard_stack_rerun": "重切：重跑檢查",
 	"yard_stack_broken": "底車失效：開新一輪",
+	"yard_wait_base_unknown": "等底車：這列車的 stack.json 不是最新",
 	"yard_wait_base": "等底車 {holder} 合併",
 	"yard_wait_base_broken": "底車 {holder} 失效：{why}",
 	"yard_wait_lane": "等 {holder} 合併道（{app}）",

@@ -467,7 +467,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			const part = declared ? ((own) => (own && own.on === declared.on && own.round === declared.round && own.head === declared.head ? own : { ...declared, state: "stacked" as const }))(readStack(env.stateDir, me.project, me.code)?.stack) : undefined;
 			const read = part ? others(me.project) : undefined, base = read && !("error" in read) ? read.trains.find((t) => t.code === part!.on) : undefined;
 			const broken = part ? brokenWord(part, base, round) : undefined, on = isObject(spec.on) && typeof spec.on.head === "string" ? spec.on.head : undefined;
-			const refused = phaseRefusals(effect.id, String(asked.kind), rows, { starting, ...(on ? { on } : {}), ...(broken ? { broken } : {}) });
+			const refused = phaseRefusals(effect.id, String(asked.kind), rows, { starting, started: before?.status === "in_progress", ...(on ? { on } : {}), ...(broken ? { broken } : {}) });
 			if (refused.length) return refused;
 		}
 		// A round opens with its assemble, and its other steps wait until that assemble has passed: an assemble that exists but cannot pass yet (a removed car's notice is still pending) holds the round (SB4-F003). A void completion is always allowed, and an assemble that is itself void (skipped) does not hold its round.

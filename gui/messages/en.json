@@ -1383,6 +1383,7 @@
 	"yard_stack_kept": "re-cut: gates kept",
 	"yard_stack_rerun": "re-cut: gates rerun",
 	"yard_stack_broken": "base broken: new round",
+	"yard_wait_base_unknown": "waiting for its base: this train's stack.json is not current",
 	"yard_wait_base": "waiting for base {holder} to merge",
 	"yard_wait_base_broken": "base {holder} broken: {why}",
 	"yard_wait_lane": "waiting for {holder}'s merge lane ({app})",

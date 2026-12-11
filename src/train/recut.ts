@@ -94,11 +94,11 @@ export const AFTER_GATES = ["merge", "ci", "deploy", "deploy-verify", "land"];
  * Why step `id` of kind `kind` may not start or pass now in a round that began stacked (§3, §5); empty when it may, and for a round that did not begin stacked (sb checks no gate heads of unstacked trains). `broken` is the
  * round's broken word (§4), `on` the step's `on.head`. At a merge's start every `full-check` and `review` name must stand (on R, or on S with a `same` tree) and its `on.head` must be R.
  */
-export function phaseRefusals(id: number, kind: string, rows: readonly StackRow[], o: { starting: boolean; on?: string; broken?: string }): string[] {
+export function phaseRefusals(id: number, kind: string, rows: readonly StackRow[], o: { starting: boolean; /** The step was in progress before this pass (RV2-F001): a base turning red under a running step does not refuse its pass. */ started?: boolean; on?: string; broken?: string }): string[] {
 	if (!AFTER_GATES.includes(kind)) return [];
 	const r = roundFacts(stepFacts(rows));
 	if (!r.stack) return [];
-	if (o.broken && !r.merged) return [o.broken];
+	if (o.broken && !r.merged && (o.starting || !o.started)) return [o.broken];
 	if (!r.recutPassed) return [`sb: step #${id} (${kind}) waits for this stacked round's re-cut${r.recut ? ` #${r.recut.id}` : ""} to pass: a stacked train merges nothing before the base train's merge is on the base (create the re-cut, an assemble with spec.recut, and pass it first)`];
 	if (kind !== "merge" || !o.starting) return [];
 	const out = gatesNotStanding(r).map((g) => `sb: step #${id} (merge): ${g.kind} ${g.name} does not stand (${g.why}): ${g.kind === "review" ? "run a delta review on" : "run it again on"} the re-cut head ${r.head!.slice(0, 12)}`);
