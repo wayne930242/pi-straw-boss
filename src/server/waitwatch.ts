@@ -1,3 +1,4 @@
+import { settleReleases } from '../pool/releases.ts';
 import { createHash } from 'node:crypto';
 import type { MainCap } from '../capacity.ts';
 import { CLOSEOUT_MS } from '../closeoutrule.ts';
@@ -25,6 +26,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 	const look = async () => {
 		const snapshot = caps, waiters = snapshot.flatMap(c => (c.waits ?? []).map(w => ({ session: c.session, ...w })));
 		const now = d.now(), cutoff = now - WEEK, expired = minute && snapshot.length ? Object.entries(sent.marks).flatMap(([k, at]) => k.startsWith('wake:') && at <= cutoff ? [k] : []) : [];
+		if (minute) await settleReleases(d.stateDir, now);
 		minute = false;
 		const resolve = waitResolver(d.stateDir, snapshot, items, waiters.length ? d.waitCars?.() ?? [] : []), states = new Map(await Promise.all([...new Set(waiters.flatMap(w => w.links))].map(async l => [l, await resolve(l)] as const)));
 		for (const w of waiters) if (w.inferred) w.links = w.links.filter(l => !states.get(l)?.unknown);

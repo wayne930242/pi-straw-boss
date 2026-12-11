@@ -1,3 +1,4 @@
+import { done } from './done.ts';
 import { resolve } from "node:path";
 import { Type } from "typebox";
 import { ledgerList } from "../forkimport.ts";
@@ -20,7 +21,7 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 export const POOL_DESCRIPTION = "The project's work pool. post: hand off work, fresh (task) or todos you moved with todo {action:\"move\",ids,to:\"pool\"} (move: its movePath); every makes it standing (5m to 7d); for directs it to one main; device pushes it to a teammate's device by label (auto: here first, then a box with room after 5 min), worker opens a worker main there on that branch. claim: take an item (the oldest you may, or item), then import the file it names; decline (why) an offer not yours. return gives it back with your progress; drop ends it (poster or tower); unplaceable (a tower, why): no main here can take it. list shows the items.";
 export const poolParameters = () => Type.Object({
-	action: Type.Union([Type.Literal("post"), Type.Literal("claim"), Type.Literal("decline"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
+	action: Type.Union([Type.Literal("post"), Type.Literal("claim"), Type.Literal("done"), Type.Literal("decline"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
 	task: Type.Optional(Type.Object({ subject: Type.String(), description: Type.Optional(Type.String()), activeForm: Type.Optional(Type.String()), anchor: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())) })),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
 	after: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
@@ -132,6 +133,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			return { text: claimedText(got.item, got.n, got.file), details: { item: it.id, claim: got.n, path: got.file } };
 		}
 		if (!id) throw new Error(`${String(p.action)} needs item`);
+		if (p.action === 'done') return done(kit, key, id, who() === 'main', mine);
 		const it = readItem(guiDir, key, id);
 		if (!it) throw new Error(`No pool item ${id} in the pool of ${project}`);
 		if (p.action === "decline") {

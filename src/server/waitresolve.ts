@@ -1,3 +1,4 @@
+import { releaseReached } from '../pool/releases.ts';
 import { constants } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -57,7 +58,8 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 				if (matches.length > 1) return ambiguous('more than one session has this prefix; use todo:<uid>');
 				return matches[0]?.closed?.some(t => t.id === Number(id)) ? LANDED : OPEN;
 			}
-			default: return OPEN; // ticket and release have no local proof in S1
+			case 'release': return await releaseReached(stateDir,link) ? LANDED : OPEN;
+			default: return OPEN; // ticket closure is supplied by the tracker seam
 		}
 	};
 }
