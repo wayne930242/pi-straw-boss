@@ -15,6 +15,7 @@ import { holdsFor, lineageHead } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
 import { claimable, claimedText, HISTORY, type Item, mayClaim, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
 import { claimItem, markUnplaceable, poolEnabled, poolKey, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
+import {untilInput} from './timeblock.ts';
 import { branchProblem } from "../workerslip.ts";
 
 // The `pool` tool (docs/specs/2026-12-02-todo-pool.md §3, §4): post fresh work or a move to `pool`, claim (the claim file to import), return, drop, list. A main posts to its own project's pool; a tower to any
@@ -22,12 +23,12 @@ import { branchProblem } from "../workerslip.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "Shared work pool. post: what with check, points, ticket or a todo move. claim: take work, then import its file. wait: item or #todo. done: item without a todo or release link. return: give back work or decline an offer. list: open items; all adds claimed.";
+export const POOL_DESCRIPTION = "post: what, check, points, ticket or todo move. claim: take work and import its file. wait: item or #todo; until: ISO or 2h. done: item or release link. return: give back work or decline. list: open items; all adds claimed.";
 export const poolParameters = () => Type.Object({
 	action: Type.Union([Type.Literal("post"), Type.Literal("wait"), Type.Literal("claim"), Type.Literal("done"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
-	waitsOn: Type.Optional(Type.Array(Type.String())), after: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
+	until: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())), after: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
 	device: Type.Optional(Type.String()), worker: Type.Optional(Type.Object({ branch: Type.String(), base: Type.Optional(Type.String()), model: Type.Optional(Type.String()) })),
 });
 
@@ -112,7 +113,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				if (p.ticket !== undefined && (typeof p.ticket!=='string' || ticketField(p.ticket).ticket!==p.ticket)) throw new Error('invalid ticket');
 				p = {...p,task:{subject:p.what,anchor:p.check,points:p.points,metadata:{...(p.ticket ? {ticket:p.ticket} : {})}}};
 			}
-			const after = itemAfter(p), device = deviceOf(p), by = `session:${me()}`, o = { project, by, name: name(), now, ...(device ? { device } : {}), ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(after && { after }) };
+			const after = itemAfter(p), device = deviceOf(p), by = `session:${me()}`, o = { project, by, name: name(), now, until:untilInput(p.until,now), ...(device ? { device } : {}), ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(after && { after }) };
 			const unknown = (o.after ?? []).filter((a) => !readItem(guiDir, at, a));
 			if (unknown.length) throw new Error(`after names no item of the pool of ${project}: ${unknown.join(", ")}`);
 			if ((p.task === undefined) === (p.move === undefined)) throw new Error("post takes what (fresh work) or move (a movePath from todo move to \"pool\"), one of them");
@@ -120,7 +121,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (typeof p.move === "string") pending.delete(resolve(cwd, p.move));
 			const away: string[] = [];
 			// A push the server refuses: fresh work is taken back (nothing was posted); a move's items stay in this pool, since the move already tombstoned them in the list.
-			if (device && device.to !== "auto") for (const i of items) away.push(await d.push!(i.id).catch((error: Error) => { if (p.task !== undefined) throw (removeItem(guiDir, at, i.id), new Error(`Nothing was posted: ${error.message}`)); return `${i.id} stays in this pool: ${error.message}`; }));
+			if (device && device.to !== "auto") for (const i of items.filter(it=>claimable(it,[...readItems(guiDir,at)],now,it.for?.session))) away.push(await d.push!(i.id).catch((error: Error) => { if (p.task !== undefined) throw (removeItem(guiDir, at, i.id), new Error(`Nothing was posted: ${error.message}`)); return `${i.id} stays in this pool: ${error.message}`; }));
 			const auto = device?.to === "auto" ? " If no main here claims it in 5 minutes, the sb server pushes it to a teammate box with room." : "";
 			// An item with no target of its own is offered to no main: the project's tower decides who takes it (§4).
 			const loose = o.for || (device && device.to !== "auto") ? [] : items.filter((i) => !taskTargets(i.task as Json, i.project).length).map((i) => i.id);
@@ -130,7 +131,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (d.remote()) throw new Error("a teammate's turn takes no pool action here: this computer's pool is its own"); // review F017
 		if (!who() && p.action !== 'wait') throw new Error('this agent may only post or wait; only a tab main claims');
 		const { key, project } = projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined), items = readItems(guiDir, key);
-		if (p.action === 'wait') return poolWait(guiDir,key,me(),ledger(),p);
+		if (p.action === 'wait') return poolWait(guiDir,key,me(),ledger(),p,now);
 		if (p.action === 'list') { const {items:rows} = poolList(guiDir,now,p.all===true); return {text:rows.map(r=>JSON.stringify(r)).join('\n') || 'No open pool items.',details:{items:rows}}; }
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
 		if (p.action === "claim") {

@@ -1,6 +1,7 @@
 // The work pool's rules (docs/specs/2026-12-02-todo-pool.md §2, §4, §6): an item's shape, which item may be claimed and by whom, which main is idle and so offered work, and what the state of a claim's
 // holder makes of the claim. Pure: no IO, so the session, the server and the CLI share it (tests/pure-imports.test.ts).
 
+import {timeBlocked} from './timeblock.ts';
 const MIN = 60_000, HOUR = 60 * MIN;
 /** A claim not imported is reminded after 10 minutes and returned after 30 (§4, the lease). */
 export const CLAIM_REMIND_MS = 10 * MIN, CLAIM_IMPORT_MS = 30 * MIN;
@@ -39,7 +40,7 @@ export interface Item {
 	/** Written by the pool at post, never taken from a task. No mark on an older item means its claimant needs independent proof. */
 	priorityProof?: "ledger" | "boss-turn" | "ticket";
 	posted: { by: string; name?: string; at: number };
-	for?: { session: string; until: number }; after?: string[];
+	for?: { session: string; until: number }; after?: string[]; until?:number;
 	every?: number; due?: number; state: ItemState; claim?: Claim; /** Claims taken over the item's life: the next is `claims + 1`. */ claims?: number;
 	runs: number; last?: { at: number; outcome: "done" | "returned" | "dropped"; by?: string; sha?: string };
 	/** Returns in a row of a standing item (three hold it), and when it was held and its poster and tower told (§6). */ returns?: number; held?: { at: number; told?: number };
@@ -60,7 +61,7 @@ export const isJobClaim = (by: string) => /^script:job-[0-9a-f]{8}$/.test(by);
  * left out, a directed item counts as claimable only past its `until`.
  */
 export function claimable(it: Item, pool: readonly Item[], now: number, who?: string): boolean {
-	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return false; // a pushed item is offered only after its home confirmed it (Phase C)
+	if (timeBlocked(it.until,now) || it.state !== "open" || (it.from && it.from.confirmed === undefined)) return false; // a pushed item is offered only after its home confirmed it (Phase C)
 	const byId = new Map(pool.map((x) => [x.id, x]));
 	if ((it.after ?? []).some((id) => byId.get(id)?.state !== "done")) return false;
 	if (it.kind === "standing" && (it.due ?? 0) > now) return false;

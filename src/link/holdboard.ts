@@ -140,7 +140,7 @@ export class HolderBoard {
 		// The hash leaves out the reading's time and the load, which move at every reading: a board goes when its entries, its counts, its holds or its pool items change, and every 10 minutes while it carries capacity or a hold.
 		const recipients=[...state.members.keys()].filter(id=>id!==device); const enabled=(id:string)=>this.sender.capsOf(run,id).includes(POOL_LIST);
 		const listed=recipients.some(enabled) ? await this.c.o.pool?.listing?.(run.team) : undefined;
-		const reports=recipients.map(id=>listed && enabled(id) ? poolHeadlines(listed,this.c.o.config().trust.get(id)??'none') : undefined);
+		const reports=recipients.map(id=>listed && enabled(id) ? poolHeadlines(listed,this.c.o.config().trust.get(id)??'none',now) : undefined);
 		const hash = createHash("sha256").update(JSON.stringify([recipients,reports,wanted, capacity && { ...capacity, at: 0, load1: 0 }, holds ?? null, pool ?? null])).digest("hex");
 		const changed = hash !== sent.hash || state.epoch !== sent.epoch;
 		if (!(changed ? now - sent.at >= (this.c.o.boardMinMs ?? BOARD_MIN_MS) : now - sent.at >= (capacity || holds ? CAP_REFRESH_MS : BOARD_REFRESH_MS))) return;
@@ -150,7 +150,7 @@ export class HolderBoard {
 		const base={ entries:wanted,...(capacity && {capacity}),...(holds && {holds}),...(pool && {pool}) };
 		try {
 			const targets=reports.some(Boolean)?recipients.map(id=>[id]):[[]];
-			for(const to of targets){ const id=to[0], report=id && listed && enabled(id) && this.c.o.config().teams.get(run.team)?.project===policy.project ? poolHeadlines(listed,this.c.o.config().trust.get(id)??'none') : undefined;
+			for(const to of targets){ const id=to[0], report=id && listed && enabled(id) && this.c.o.config().teams.get(run.team)?.project===policy.project ? poolHeadlines(listed,this.c.o.config().trust.get(id)??'none',now) : undefined;
 				await run.client.postEnvelope(run.teamId,buildEnvelope({team:run.teamId,epoch:state.epoch,teamKey:key,head:state.head,from:this.device!.keys,seq:0,ts,kind:'board',to,plaintext:encodePlaintext('board',{...base,...(report && {poolList:report})})})); }
 		} catch (error) {
 			if (error instanceof RelayError && error.code === "unknown-kind") {

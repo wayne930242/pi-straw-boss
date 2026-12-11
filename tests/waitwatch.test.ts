@@ -23,6 +23,12 @@ function rig() {
 	const cap = { v: 1 as const, session: waiter, open: 1, updated: deps.now(), ready: [], doing: [], waits: [{ id: 38, uid: 't_abcdefghij', links: ['car:817d7ebf1', 'car:a2e6a6c1e'] }] };
 	return { dir, live, told, end, deps, cap };
 }
+test('a deadline wakes a timed todo and item once; landed links cannot clear a future deadline',async()=>{
+ const w=rig(); let now=w.deps.now();w.deps.now=()=>now;const until=now+50;const it=postItem(w.dir,{project:w.dir,by:`session:${waiter}`,task:{subject:'timed'},now,until});
+ const cap={...w.cap,waits:[{id:2,links:[],until},{id:3,links:['car:817d7ebf1'],until}]};w.end(0,'landed');
+ const tick=()=>createPoolWatch(w.deps).tick([],[cap],undefined,[it]);await tick();assert.ok(!w.told.some(m=>/clear waitsOn|time reached/.test(m.text)));
+ now=until;await tick();await tick();assert.equal(w.told.filter(m=>/time reached/.test(m.text)).length,3);
+});
 test('only known candidates count in the denominator of a prose wait', async () => {
 	const w = rig(); w.end(0, 'landed');
 	await createPoolWatch(w.deps).tick([], [{ ...w.cap, waits: [{ id: 38, inferred: true, links: ['car:817d7ebf1', 'car:cafeface', 'train:2026-12-09-a'] }] }]);

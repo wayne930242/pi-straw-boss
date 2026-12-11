@@ -108,7 +108,7 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 /** The home pushes an open item to a teammate: `sending` first, then the message; a message that cannot go takes it back at once with the reason. */
 export async function pushItem(o: { stateDir: string; key: string; id: string; target: { team: string; device: string; label: string }; now: number; ask?: string; allow?:(it:Item)=>boolean; send(team: string, device: string, m: PoolWire): Promise<void> }): Promise<Item> {
 	const pushId = randomBytes(16).toString("hex");
-	const next = updateItem(o.stateDir, o.key, o.id, undefined, (it) => (it.state === "open" && !it.claim && (!o.allow || o.allow(it)) ? pushed(it, { ...o.target, pushId, now: o.now, ...(o.ask ? { ask: o.ask } : {}) }) : undefined));
+	const next = updateItem(o.stateDir, o.key, o.id, undefined, (it) => (claimable(it,readItems(o.stateDir,o.key),o.now,it.for?.session) && !it.claim && (!o.allow || o.allow(it)) ? pushed(it, { ...o.target, pushId, now: o.now, ...(o.ask ? { ask: o.ask } : {}) }) : undefined));
 	if (!next) throw new Error(`Pool item ${o.id} is not open here, so it was not pushed`);
 	try {
 		await o.send(o.target.team, o.target.device, { op: "push", pushId, item: o.id, push: pushBody(next, o.ask), ...(o.allow && {approvedPull:true}) });

@@ -1,3 +1,4 @@
+import {timeBlocked} from '../pool/timeblock.ts';
 import type { Item } from '../pool/rule.ts';
 import { tierOf, isTier, type Tier } from '../priority.ts';
 import { restrictNotice } from './text.ts';
@@ -5,8 +6,8 @@ import { CanonError } from './canon.ts';
 export interface PoolHeadline {id:string;what:string;points:number;priority:Tier;waits:string[]}
 export interface PoolReport {count:number;items?:PoolHeadline[]}
 export const POOL_LIST='pool.list';
-export function poolHeadlines(items: readonly Item[], trust:string):PoolReport {
- const open=items.filter(i=>i.state==='open'); return trust!=='dispatch' ? {count:open.length} : {count:open.length,items:open.slice(0,12).map(i=>({id:i.id,what:restrictNotice(i.task.subject,120),points:i.task.points??1,priority:tierOf(i.task.metadata?.priority),waits:i.after?.length?['item']:[]}))};
+export function poolHeadlines(items: readonly Item[], trust:string,now=Date.now()):PoolReport {
+ const open=items.filter(i=>i.state==='open'); return trust!=='dispatch' ? {count:open.length} : {count:open.length,items:open.slice(0,12).map(i=>({id:i.id,what:restrictNotice(i.task.subject,120),points:i.task.points??1,priority:tierOf(i.task.metadata?.priority),waits:[...(i.after?.length?['item']:[]),...(timeBlocked(i.until,now)?['time']:[])]}))};
 }
 export function readPoolReport(raw:string):PoolReport {
  if(Buffer.byteLength(raw)>16_384) throw new CanonError('pool report too large'); const p=JSON.parse(raw);
