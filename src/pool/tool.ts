@@ -2,6 +2,7 @@ import { poolList } from './list.ts';
 import { ticketField } from '../boardticket.ts';
 import { itemAfter, poolWait, postWhat } from './waittool.ts';
 import { done } from './done.ts';
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { Type } from "typebox";
 import { ledgerList } from "../forkimport.ts";
@@ -11,10 +12,11 @@ import type { Kit } from "../state.ts";
 import type { TurnProof } from "../todoledger.ts";
 import { type Topic, taskTargets, topicCovers } from "../topic.ts";
 import { claimReservation, deviceRoom } from "../workercap.ts";
-import { holdsFor, lineageHead } from "./lineage.ts";
+import { holdsFor, lineageHead, lineageOf } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
+import { declinedAnswer, newDispatch, withOffer } from "./dispatch.ts";
 import { claimable, claimedText, HISTORY, type Item, mayClaim, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
-import { claimItem, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
+import { claimItem, findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
 import {untilInput,timeBlocked} from './timeblock.ts';
 import { branchProblem } from "../workerslip.ts";
 
@@ -36,6 +38,13 @@ export const poolParameters = () => Type.Object({
 export const POOL_UNPLACEABLE_DESCRIPTION = "A pool_waits item no main of your workspace can take, and none you can open for it: mark it with why (what you tried); the head tower is told once.";
 export const poolUnplaceableParameters = () => Type.Object({ item: Type.String({ description: "The pool item id from the pool_waits notice." }), why: Type.String({ description: "One line: what you tried and why no main here can take it." }) });
 
+/** The offered (or holding) session of `session`'s lineage on a dispatched item: its `for`, its claim, or an offer of this round (a late accept, RV-F022); `offered` asks for the offer's session alone. */
+function dispatchMine(it: Item, session: string, lineage: (s: string) => readonly string[], offered = false): string | undefined {
+	const d = it.dispatch!, ours = (s: string) => s === session || lineage(s).includes(session);
+	const offer = d.offers.filter((o) => o.round === d.round && o.outcome !== "failed").map((o) => o.to).find(ours);
+	if (offered) return offer;
+	return [it.for?.session, it.claim?.by, offer].find((s): s is string => s !== undefined && ours(s));
+}
 export interface PoolDeps {
 	pull?(item:string,device:string,approve:boolean):Promise<string>;
 	priorityProof?: TurnProof;
@@ -52,6 +61,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	let registered = false;
 	const who = () => (s.isTower || role() === "tower" ? "tower" : role() === "main" && !s.isTrain ? "main" : undefined);
 	const mine = (holder: string) => holdsFor(guiDir, holder, me());
+	const lineage = (session: string) => lineageOf(guiDir, session);
 	const name = () => pi.getSessionName() || s.ownName || me().slice(0, 8);
 	/** A poster's refusal, or none (§3, "Who may post"). */
 	const refusePoster = () => {
@@ -113,6 +123,14 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				if (p.ticket !== undefined && (typeof p.ticket!=='string' || ticketField(p.ticket).ticket!==p.ticket)) throw new Error('invalid ticket');
 				p = {...p,task:{subject,anchor:p.check,points:p.points,metadata:{...(p.ticket ? {ticket:p.ticket} : {})}}};
 			}
+			// A pi tower's directed post is a dispatched item (docs/specs/2026-12-11-tower-dispatch.md §4, the resident tower): the tower is its requester and places it; the server's look sends the offer.
+			if (who() === "tower" && typeof p.for === "string" && p.task !== undefined && p.every === undefined && p.device === undefined) {
+				const to = await forOf(p.for), task = p.task as Json, body = [String(task.subject), typeof task.anchor === "string" ? `check: ${task.anchor}` : ""].filter(Boolean).join("\n");
+				const made = newDispatch({ event: `post:${me()}:${now}:${String(task.subject)}`, requester: { id: me(), name: name(), tower: true, workspace: s.at.workspaceId }, tower: me(), body, cwd: resolve(cwd, typeof (task.metadata as Json | undefined)?.cwd === "string" ? String((task.metadata as Json).cwd) : project), project, now, uid: newUid() });
+				const it = withOffer(made, { to: to!, at: now, by: "run", dlv: createHash("sha256").update(`${made.dispatch.event}\ndispatch\n${to}`).digest("hex").slice(0, 16), tower: me() });
+				postItemOnce(guiDir, { ...it, dispatch: { ...it.dispatch, offers: it.dispatch.offers.map((o) => ({ ...o, queued: true as const })) } });
+				return { text: `Posted ${it.id} «${it.task.subject}» as a dispatched item offered to ${to!.slice(0, 8)}: the sb server sends the offer; a decline or 15 minutes returns it to you.`, details: { items: [it.id] } };
+			}
 			const after = itemAfter(p), device = deviceOf(p), by = `session:${me()}`, o = { project, by, name: name(), now, until:untilInput(p.until,now), ...(device ? { device } : {}), ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(after && { after }) };
 			const unknown = (o.after ?? []).filter((a) => !readItem(guiDir, at, a));
 			if (unknown.length) throw new Error(`after names no item of the pool of ${project}: ${unknown.join(", ")}`);
@@ -135,12 +153,15 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		}
 		if (d.remote()) throw new Error("a teammate's turn takes no pool action here: this computer's pool is its own"); // review F017
 		if (!who() && p.action !== 'wait') throw new Error('this agent may only post or wait; only a tab main claims');
-		const { key, project } = projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined), items = readItems(guiDir, key);
+		// A dispatched item named explicitly is found across pools when it is the caller's lineage's offer or claim (docs/specs/2026-12-11-tower-dispatch.md §5, RV-F001, RV-F022), or its requester's to withdraw (A2).
+		const named = typeof p.item === "string" && ["claim", "return", "drop"].includes(String(p.action)) ? findItem(guiDir, p.item) : undefined;
+		const across = named && named.item.dispatch && (dispatchMine(named.item, me(), lineage) || (p.action === "drop" && (named.item.dispatch.requester.id === me() || lineage(named.item.dispatch.requester.id).includes(me())))) ? named : undefined;
+		const { key, project } = across ? { key: across.key, project: across.item.project } : projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined), items = readItems(guiDir, key);
 		if (p.action === 'wait') return poolWait(guiDir,key,me(),ledger(),p,now);
 		if (p.action === 'list') { const {items:rows} = poolList(guiDir,now,p.all===true,Infinity,{ id: me(), tower: who() === 'tower' }); return {text:rows.map(r=>JSON.stringify(r)).join('\n') || 'No open pool items.',details:{items:rows}}; }
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
 		if (p.action === "claim") {
-			const m = self(cwd), as = (x: Item) => (x.for && lineageHead(guiDir, x.for.session) === me() ? x.for.session : me()); // a directed item follows its main's lineage
+			const m = self(cwd), as = (x: Item) => (x.dispatch ? (dispatchMine(x, me(), lineage, true) ?? me()) : x.for && lineageHead(guiDir, x.for.session) === me() ? x.for.session : me()); // a directed item, and a dispatched item's offer, follow its main's lineage
 			const links = poolLinks(guiDir, key), it = id ? items.find((x) => x.id === id) : [...items].filter((x) => claimable(x, items, now, as(x), links) && !mayClaim(m, x)).sort((a, b) => Number(as(b) !== me()) - Number(as(a) !== me()) || Number(b.for?.session === me()) - Number(a.for?.session === me()) || a.posted.at - b.posted.at)[0];
 			if (!it) throw new Error(id ? `No pool item ${id} in the pool of ${project}` : `Nothing in the pool of ${project} is yours to claim now`);
 			const refusal = mayClaim(m, it);
@@ -162,7 +183,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (who() !== "main") throw new Error("only a tab's main declines a pool offer");
 			if (it.state !== "open") throw new Error(`Pool item ${id} is ${it.state}: there is nothing to decline`);
 			updateItem(guiDir, key, id, undefined, (x) => (x.state !== "open" || (x.declines ?? []).some((d) => d.by === me() && d.round === offerRound(x)) ? undefined : { ...x, declines: [...(x.declines ?? []), { by: me(), at: now, round: offerRound(x), ...(why ? { why } : {}) }].slice(-HISTORY), history: withHistory(x, { at: now, what: "declined", by: me(), ...(why ? { why } : {}) }) }));
-			return { text: `Declined ${id}; sb offers it to the next main whose topic covers it, or to the tower.`, details: { item: id } };
+			return { text: it.dispatch ? declinedAnswer(id) : `Declined ${id}; sb offers it to the next main whose topic covers it, or to the tower.`, details: { item: id } };
 		}
 		if (p.action === "unplaceable") {
 			if (who() !== "tower") throw new Error(`Only a tower of the project marks pool item ${id} unplaceable; a main declines it (pool {action: "return"})`);

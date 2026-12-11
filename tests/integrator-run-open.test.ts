@@ -143,12 +143,13 @@ test("a local run: the integrator opens beside two opened mains, one of them the
 	}
 	towerClient().incoming(COORD1, { id: "m1", content: { text: callTower(COORD1, slipA) } } as never);
 	const run = await claimed(s, 1);
-	const full = await run.tool("boss_open_main", { request: "more work", sender: "api-main" });
+	// An open with no item keeps the sender's one (a standing main here: a plain open posts a dispatched item, which does not count, docs/specs/2026-12-11-tower-dispatch.md M7).
+	const full = await run.tool("boss_open_main", { request: "more work", sender: "api-main", duty: "standing" });
 	assert.match(String(full.error), /already has an opened main running/);
 	const opened = await run.tool("boss_open_main", { ...DOOR, request: slipA, sender: "main-1" });
 	assert.equal(opened.ok, true, JSON.stringify(opened));
 	assert.equal(tabs().length, 1);
-	assert.match(String((await run.tool("boss_open_main", { request: "more work", sender: "docs-main" })).error), /already has an opened main running/, "the sender's one main is not widened");
+	assert.match(String((await run.tool("boss_open_main", { request: "more work", sender: "docs-main", duty: "standing" })).error), /already has an opened main running/, "the sender's one main is not widened");
 	assert.equal(tabs().length, 1);
 });
 

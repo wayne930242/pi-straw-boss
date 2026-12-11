@@ -19,6 +19,7 @@ import { gatherDead, noteMissed, sessionsDir } from "../revive.ts";
 import type { LinkWaits } from "./linkwaits.ts";
 import { kindOfPane } from "./unitstop.ts";
 import { addExpect } from "./towerrunstore.ts";
+import { towerId } from "./record.ts";
 import { runTool } from "./runtools.ts";
 import { LEDGER_KEY } from "./ledgersweep.ts";
 import { runEvents } from "./runevents.ts";
@@ -56,6 +57,10 @@ export function createTowerRunTool(core: TowersCore) {
 			allow: (q: { toolCallId: string; tool: string; args: unknown }) => (!core.o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(core.o.allows.takeRun({ run: who.id, ...q })) : core.o.allows.take({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),
 			allowRequest: (q: { toolCallId: string; lines: string[] }) => (!core.o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(core.o.allows.takeRunRequest({ run: who.id, ...q })) : core.o.allows.takeRequest({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),
 			asks: core.o.asks ?? { open: () => { throw new Error("this server keeps no asks"); } },
+			// Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §4): the run's work events, another tower's expect (a hand-over's requester), the checkout, a workspace's tower identity, and the requester's noWake line.
+			workEvent: ev.workEvent, expectFor: (tower: string, main: string) => { const o = [...services.values()].find((x) => x.record.id === tower); if (o) try { addExpect(slot, o.record.workspace, { to: main, name: main.slice(0, 8), at: now(), first: "dispatched work" }, now()); } catch (cause) { error("expects", (cause as Error).message); } },
+			checkout: async () => (await workspaces(run)).find((w) => w.workspace_id === ws)?.worktree?.checkout_path ?? l.record.cwd, towerIdOf: (workspace: string) => towerId(slot, workspace),
+			note: (to: string, text: string) => l.reach!.post(to, text, "tower_reply", "session", false, undefined, undefined, {}, false, false, true),
 			forwardEvent: ev.forwardEvent, waitEvents: ev.waitEvents, allyMessages: () => core.hub.runs.allyMessages(request.token), askedIn: (ask: string) => core.hub.runs.askedIn(request.token, ask), ...(core.o.waits ? { waits: core.o.waits } : {}),
 			took: ev.took, copiesOf: ev.copiesOf, headEvents: ev.headEvents, deliveryOf: (ids: readonly string[], send: string) => core.hub.runs.deliveryOf(who.id, ids, send),
 			// A reply that settles a blocked call_tower this run took, while auto mode is on, is listed for the return list with the basis it names (autotower.ts `basisOf`) or `none`.

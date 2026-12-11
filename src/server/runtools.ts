@@ -4,6 +4,10 @@ import { type Control, refuseStanding } from "../closemain.ts";
 import { deadList } from "../deadpane.ts";
 import { INTEGRATOR } from "../integrator.ts";
 import { type Opened, type OpenRequest, type PeerSender, type Revived, type ReviveRequest } from "../opener.ts";
+import { DispatchHandOver } from "../openlimits.ts";
+import type { Dispatched } from "../pool/dispatch.ts";
+import { dispatchForOpen, forwardWork, handOver, type RunSide } from "./dispatch.ts";
+import { homedir } from "node:os";
 import { type DeadRow, ReviveRefused, revivedText, rowLine } from "../revive.ts";
 import { bodyOf } from "../header.ts";
 import { headsIn, slipsInText } from "../train/cars.ts";
@@ -20,11 +24,11 @@ import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import { topicsDir, type TopicInput } from "../topic.ts";
 import { towerTopic, type TowerTopicArgs } from "../topictower.ts";
-import { findItem, markUnplaceable, poolKey } from "../pool/store.ts";
+import { findItem, markUnplaceable, poolEnabled, poolKey } from "../pool/store.ts";
 import { ASK_KEEP_MS, type AskEntry } from "./asks.ts";
 import { waitOwner, waitWhat } from "../link/kinds.ts";
 import type { LinkWaits } from "./linkwaits.ts";
-import { markDelivered, markHandled, type Took, type WaitEvent } from "./runevents.ts";
+import { markDelivered, markHandled, type Took, type WaitEvent, type WorkEvent } from "./runevents.ts";
 import { sendStanding } from "./standingsend.ts";
 import { deliveryId } from "./towerseen.ts";
 import { askOpener, deliverSlip, handedText, namedFor, sendOf, type SlipDoor, type SlipEvent } from "./towerdirect.ts";
@@ -100,6 +104,8 @@ export interface ToolHost {
 	requester(): Promise<{ id: string; name: string } | undefined>;
 	/** Whether an ask of the head tower to this tower's workspace is open (headasks.ts): a tower answers with `tower_send {head: true, inReplyTo}` only to one. */
 	headAsked?(id: string): boolean;
+	/** Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §4): a work event this run took (runevents.ts `workEvent`), another tower of this slot's expect, the workspace's checkout, a workspace's tower identity, and a noWake line. */
+	workEvent?(id: string): WorkEvent | undefined; expectFor?(tower: string, main: string): void; checkout?(): Promise<string | undefined>; towerIdOf?(workspace: string): string; note?(session: string, text: string): Promise<unknown>;
 	/** The `call_tower` event (why=shared or route) this run took, by its id: the code stamps its sender into a forwarded car slip or route (docs/specs/2026-11-07-train-workers.md §5.5). Undefined when the run took no such event. */
 	forwardEvent?(id: string): { id: string; from: string; text: string; /** When the event came in. */ at?: number; /** The key a direct try made its delivery id from (RV-F003). */ dlv?: string; /** A route call's (docs/specs/2026-12-02-tower-direct.md §4). */ route?: true } | undefined;
 	/**
@@ -219,7 +225,7 @@ async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: str
 	const id = opt(args, "forward");
 	if (id === undefined) return undefined;
 	const event = host.forwardEvent?.(id);
-	if (!event) throw new Error(`forward ${id.slice(0, 40)} is no call_tower event (why=shared or route) that this run took: use the ID from [event id: <id>] on the first line of the slip's or route's event. An event is held only while the run that took it lives and for 24 h: ask its sender to send it to the tower again and forward the new event's id`);
+	if (!event) throw new Error(`forward ${id.slice(0, 40)} is no car slip or work event that this run took (a call_tower why=shared or route, the boss's message, a head relay, a tower's send, a pool notice): use the ID from [event id: <id>] on the first line of its event. An event is held only while the run that took it lives and for 24 h: ask its sender to send it to the tower again and forward the new event's id`);
 	const net = await host.reach.read(), peers = (session: string) => deviceToken(net, session) !== undefined || (host.openedAnywhere ?? host.openedFor)?.(session) !== undefined;
 	// A route's work (docs/specs/2026-12-02-tower-direct.md §4) goes to the one main that takes it, as its sender wrote it and stamped with that sender, who gets the result; the key of a direct hand-off sb tried first keeps it one
 	// delivery at that main. A main opened for a teammate's device neither hands this computer work this way nor takes it.
@@ -623,6 +629,9 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			if (slipId !== undefined && (!answered || answered.from !== target.id || !slipsInText(bodyOf(answered.text)).length)) throw new Error(`slip ${slipId.slice(0, 40)} is no car slip that ${shown} sent this run: give the [event id: …] of a call_tower (why=shared) with a car slip that ${shown} sent`);
 			// The head's gate takes a `tower_send` that names its ask, never a `tower_reply`: say so here, before anything is sent, instead of leaving the run to read a refused receipt (or none) as an answer given.
 			if (!ally && target.id === headIdOf(net.all)) throw new Error("Not delivered: the head tower takes no tower_reply. Answer it with tower_send {head: true, inReplyTo: \"H<n>\", message} (H<n> is the ask id in the header of its message).");
+			// Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §4): a work event is offered as a pool item; a car slip keeps its door, and with the pool off a route goes as text, as before (M10).
+			const work = !ally && args.forward !== undefined ? workOf(host, str(args, "forward", 200)) : undefined;
+			if (work) return forwardWork(sideOf(host), work, target);
 			// The server stamps `origin=remote:<device id>` on what an ally run sends to a local session, so the receiver knows a peer's text started it.
 			const stamped = await forwardOf(host, args, target.id), sent = stamped?.body ?? message;
 			// What the reply settles, known before it goes: the event it names, else its turn's (a waits-on call only for its raiser); it goes under that event's delivery id (docs/specs/2026-11-29-tower-delivery.md, (b), (d)).
@@ -641,6 +650,11 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 		case "boss_open_main": {
 			if (args.role === INTEGRATOR) return openIntegrator(host, args, extra, ally);
 			if (ally && args.fork !== undefined) throw new Error("A fork opens a main for a main of this computer: an ally run does not open one");
+			// Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §4): `forward` and a dispatched `pool` item open a main that claims the item, and a plain open posts one, so the new main starts from a todo; a repository
+			// another workspace holds hands the item to that workspace's tower (M11). Ally opens, standing mains, roles, forks and adopts keep the text path (RV-F018), and so does every open while the pool is off.
+			if (!ally && args.forward !== undefined && (args.role !== undefined || args.fork !== undefined || args.adopt !== undefined || args.pool !== undefined || args.duty === "standing")) throw new Error("forward opens a coordinator main for a work event: no role, fork, adopt, pool or standing duty");
+			const dispatched = !ally && host.stateDir && poolEnabled(host.stateDir) && args.role === undefined && args.fork === undefined && args.adopt === undefined && args.duty !== "standing" ? await dispatchForOpen(sideOf(host), { ...(args.forward !== undefined ? { ev: workOf(host, str(args, "forward", 200)) ?? (() => { throw new Error(`forward ${String(args.forward).slice(0, 40)} is no work event this run took: use the ID from [event id: <id>] on a route call, the boss's message, a relay, a tower's send or a pool notice`); })() } : {}), ...(args.pool !== undefined ? { pool: str(args, "pool", 32) } : {}), ...(typeof args.request === "string" ? { request: args.request } : {}), ...(typeof args.sender === "string" ? { sender: args.sender } : {}), ...(typeof args.topic === "object" && args.topic !== null ? { repos: ((args.topic as { repos?: unknown[] }).repos ?? []).map((r) => (typeof r === "string" ? r.replace(/^~(?=\/|$)/, homedir()) : r)) } : {}) }) : undefined;
+			if (dispatched) return openDispatched(host, args, extra, dispatched);
 			const sender = str(args, "sender", 300), peer = ally ? peerSender(host.who, sender) : undefined;
 			const train = !ally && args.role === TRAIN ? await trainOpenOf(host, args) : undefined, request = train?.request ?? str(args, "request");
 			const opened = await host.open({ request, sender: peer?.id ?? train?.sender ?? sender, ...(train ? { senderId: true as const } : {}), ...(!ally && args.fork !== undefined ? { fork: str(args, "fork", 128) } : {}), ...(!ally && args.adopt !== undefined ? { adopt: str(args, "adopt", 128) } : {}), ...(!ally && args.pool !== undefined ? { pool: str(args, "pool", 32) } : {}), ...(peer ? { peer } : {}), ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "role") ? { role: opt(args, "role")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(!ally && typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
@@ -710,6 +724,23 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			await host.server.restart(reason, `tower run of ${host.label}`);
 			return { text: "The sb server is restarting; pages reconnect on the same URL, and this run keeps its claim through the restart.", details: { restarting: true } };
 		}
+	}
+}
+
+/** The work event a forward names (runevents.ts `workEvent`), while the pool is on (M10). */
+const workOf = (host: ToolHost, id: string) => (host.stateDir && poolEnabled(host.stateDir) ? host.workEvent?.(id) : undefined);
+/** What the dispatch calls read of a run's host (dispatch.ts `RunSide`). */
+const sideOf = (host: ToolHost): RunSide => ({ stateDir: host.stateDir!, identity: host.identity, label: host.label, workspace: host.who.workspace, now: host.now, reach: host.reach as unknown as RunSide["reach"], peer: (id) => (host.openedAnywhere ?? host.openedFor)?.(id) !== undefined, expect: host.expect, ...(host.expectFor ? { expectFor: host.expectFor } : {}), ...(host.checkout ? { checkout: host.checkout } : {}), ...(host.towerIdOf ? { towerIdOf: host.towerIdOf } : {}), ...(host.note ? { note: host.note } : {}) });
+/** The open of a dispatched item (§4): the opener claims it for the reserved id; a repository another workspace holds hands it over instead (M11), with no tab opened. */
+async function openDispatched(host: ToolHost, args: Record<string, unknown>, extra: CallExtra, it: Dispatched): Promise<ToolResult> {
+	const r = it.dispatch.requester, sender = r.tower ? host.identity : r.id;
+	try {
+		const opened = await host.open({ request: it.task.description ?? it.task.subject, sender, ...(r.tower ? { senderId: true as const } : {}), pool: it.id, ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
+		return { text: `Opened tab ${opened.tab} with a main agent (session ${opened.main}), which claims pool item ${it.id} «${it.task.subject}» as its first todo. sb tells ${r.tower ? "nobody (relay the result when it reports)" : clean(r.name ?? r.id, 40)} who took it; it reports to ${opened.sender === host.identity ? "you" : opened.sender} and to you.`, details: { ...opened, item: it.id }, settles: turnAct(host, extra) };
+	} catch (error) {
+		if (!(error instanceof DispatchHandOver)) throw error;
+		const moved = handOver(sideOf(host), it, error.workspace);
+		return { text: `Nothing opened here: pool item ${it.id} «${it.task.subject}» is of a repository workspace ${error.workspace} holds and this one does not, so it went to that workspace's tower (${moved.dispatch.tower}), which offers it once or opens a main for it.`, details: { item: it.id, handed: moved.dispatch.tower }, settles: turnAct(host, extra) };
 	}
 }
 

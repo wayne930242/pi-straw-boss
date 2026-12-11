@@ -1,3 +1,5 @@
+import { hintOffers } from "./dispatch.ts";
+import { poolEnabled } from "../pool/store.ts";
 import type { Live } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
 import { dropReason } from "./intercom.ts";
@@ -98,6 +100,8 @@ export function createTowerIdentity(core: TowersCore) {
 				const seen = (l.seen ??= openSeen(slot, l.record.workspace, now)), checked = seen.check(from.id, message.id, message.content.text), verdict = checked === "reused" ? (log.line("tower-dlv-reused", { workspace: l.record.workspace, from: from.id, why: "a delivery id it has, with other text: queued as new" }), "new" as const) : checked;
 				if (verdict === "conflict") return log.line("tower-dropped", { workspace: l.record.workspace, from: from.id, why: "the same message id with other content" });
 				const ws = l.record.workspace, route = verdict === "new" ? routeOf(slot, ws, from.id, now()) : undefined, local = route && readExpects(slot, ws, now()).find((e) => e.to === from.id);
+				// A main that answers a dispatch offer in text is told once what takes it (docs/specs/2026-12-11-tower-dispatch.md §5, RV-F009); its message is handled as usual.
+				if (verdict === "new" && l.reach && poolEnabled(slot.stateDir)) void hintOffers(slot.stateDir, from.id, now(), (text) => l.reach!.post(from.id, text, "tower_reply", "session", false, undefined, undefined, {}, false, false, true)).catch((cause: Error) => error("dispatch-hint", cause.message));
 				if (route?.kind === "opened" && raisedWait(message.content.text)) {
 					// A wait a main an ally run opened raises (allywait.ts): the code forwards it to the opener as a local run's `waitsOn` would, or refuses it, and no run, ally or local, takes it (box-mac-waits §14).
 					// Before the local-expect precedence below: a newer local ask of that main must not bring its waits-on call into a local run, where `tower_send waitsOn.event` has no opener check (WR3-F003).

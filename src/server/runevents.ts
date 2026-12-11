@@ -58,6 +58,26 @@ export function returnFlags(events: readonly Pick<QueuedEvent, "flag">[]): strin
 	];
 }
 
+/**
+ * A work event a run may hand on as a dispatched item (docs/specs/2026-12-11-tower-dispatch.md §4): a route call (from a main or a tower), the boss's own message, a head relay, another tower's `tower_send`, and
+ * the pool notices `pool_waits`, `dispatch_handed` and `dispatch_returned` (their item). Car slips keep the integrator's door, and waits-on calls, milestones, shared heads-ups and other notices are no work events.
+ */
+export interface WorkEvent { id: string; kind: "route" | "boss" | "relay" | "tower" | "waits" | "handed" | "returned"; from: { id: string; name?: string }; body: string; route?: string; dlv?: string; item?: string; ask?: string }
+const NOTICE = /^(pool_waits|dispatch_handed|dispatch_returned): (p_[a-z2-7]{10}) /;
+export function workEventOf(e: QueuedEvent, head: string): WorkEvent | undefined {
+	if (e.kind === "boss") return { id: e.id, kind: "boss", from: { id: "boss", name: "the boss" }, body: e.text };
+	if (e.kind === "notice") {
+		const m = NOTICE.exec(e.text);
+		return m ? { id: e.id, kind: m[1] === "pool_waits" ? "waits" : m[1] === "dispatch_handed" ? "handed" : "returned", from: { id: "sb", name: "sb" }, body: e.text, item: m[2]! } : undefined;
+	}
+	const f = fieldsOf(e.text);
+	if (e.kind !== "intercom" || !e.from || !f) return undefined;
+	if (f.kind === "call_tower" && f.why === "route" && f.route) return { id: e.id, kind: "route", from: e.from, body: bodyOf(e.text), route: f.route, ...(e.dlv ? { dlv: e.dlv } : {}) };
+	if (e.from.id === head && f.relay?.startsWith("boss:") && f.ask) return { id: e.id, kind: "relay", from: e.from, body: bodyOf(e.text), ask: f.ask };
+	if (f.kind === "tower_send" && f.role === "tower" && !f["waits-on"] && !f.fwd) return { id: e.id, kind: "tower", from: e.from, body: bodyOf(e.text) };
+	return undefined;
+}
+
 export function runEvents(d: RunEventsDeps) {
 	const taken = () => readQueue(d.slot, d.ws).filter((e) => e.taken?.run === d.who.id && e.kind === "intercom" && e.from);
 	/**
@@ -96,6 +116,8 @@ export function runEvents(d: RunEventsDeps) {
 			const event = taken().find((e) => e.id === id), fields = event && fieldsOf(event.text);
 			return event && fields?.kind === "call_tower" && (fields.why === "shared" || fields.why === "route") ? { id: event.id, from: event.from!.id, text: event.text, at: Date.parse(event.at), ...(event.dlv ? { dlv: event.dlv } : {}), ...(fields.why === "route" ? { route: true as const } : {}) } : undefined;
 		},
+		/** A work event this run took (boss events and pool notices included, RV-F006), by its id: `tower_reply {forward}` and `boss_open_main {forward}` dispatch it. */
+		workEvent: (id: string): WorkEvent | undefined => ((e) => (e ? workEventOf(e, headId(d.slot)) : undefined))(readQueue(d.slot, d.ws).find((e) => e.id === id && e.taken?.run === d.who.id)),
 		/** The waits-on calls this run took: `tower_send` names one by id and takes device, owner, what, and the raiser from it. */
 		waitEvents: (): WaitEvent[] => taken().map(waitOf).filter((e) => e !== undefined),
 		replied,

@@ -20,12 +20,12 @@ import { waitPastTrust } from "./trust/wait.ts";
 import { reviveMain } from "./reviver.ts";
 import { type WorkerOpen, workerHandoff } from "./workerhandoff.ts";
 import type { WorkerSpec } from "./workerslip.ts";
-import { readTopic, topicsDir, type TopicInput } from "./topic.ts";
+import { readTopic, repoAt, topicsDir, type TopicInput } from "./topic.ts";
 import { adoptPlan, adoptText, takeForAdopt } from "./closeout.ts";
 import { openedTopic, topicHandoff, topicProblem, withTopic } from "./topictower.ts";
 import { advanceFork, forkPanes, forkPlan, forksDir, handoffPath, readFork } from "./fork.ts";
 import { forkHeld, forkOpenHandoff } from "./forktext.ts";
-import { type PoolOpen, poolOpenFailed, poolOpenPlan, poolRequest } from "./pool/open.ts";
+import { type PoolOpen, poolOpenFailed, poolOpenPlan, poolRequest, releaseOpening } from "./pool/open.ts";
 import { findItem, poolEnabled, poolKey } from "./pool/store.ts";
 export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest, successorPrompt } from "./reviver.ts";
 
@@ -33,8 +33,8 @@ export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest
 // It is narrow on purpose: one new tab in the tower's own workspace, started without focus, in which Straw Boss starts pi. It types into no pane
 // that already exists, and `STRAW_BOSS_ROLE=main` makes that pi promote itself once it has joined (index.ts).
 
-import { MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
-export { MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
+import { DispatchHandOver, MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
+export { DispatchHandOver, MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
 /** `role: "worker"` (docs/specs/2026-11-26-ally-workers.md): a main of kind worker in a worktree of its own, opened for a teammate's device. */
 export const WORKER = "worker";
 /** The wait before the second look for a project's integrator where its ledger says one ran and none is seen. */
@@ -193,6 +193,7 @@ export function opener(env: OpenerEnv) {
 		const adopted = adopt === undefined ? undefined : adoptPlan(env.stateDir, adopt, asked, env.workspaceId, await panes(run), await env.sessions(), await workspaces(run).then((all) => ({ label: all.find((w) => w.workspace_id === env.workspaceId)?.label, existing: new Set(all.map((w) => w.workspace_id)) })));
 		if (adopted) sender = { id: adopted.record.main.session, name: adopted.record.main.name }; // the closed main: no live session, and the one the adopter's work is for
 		else if (peer) sender = { id: asked, name: peer.label };
+		else if (pool !== undefined && asked === env.tower().id) sender = env.tower(); // a dispatched item whose requester is the forwarding tower (the boss's message, a relay: docs/specs/2026-12-11-tower-dispatch.md §4)
 		else {
 			// A sender the caller verified by session id (a train of a tower run of the sb server: server/runtools.ts `trainOpenOf`) is that session or none: a session whose name reads as the id does not stand in for it.
 			const matches = (await env.sessions()).filter((s) => s.id === asked || (!senderId && s.name === asked));
@@ -213,9 +214,14 @@ export function opener(env: OpenerEnv) {
 		if (pool !== undefined && (role !== undefined || peer || fork !== undefined || adopt !== undefined)) throw new OpenLimitError("A pool item opens a coordinator main of this computer: no role, no teammate's device, no fork or adopt");
 		const poolAt = pool === undefined ? undefined : findItem(env.stateDir ?? "", pool);
 		if (pool !== undefined && !poolAt) throw new OpenLimitError(`Nothing opened: no pool item ${pool}`);
-		// A tower opens for items of its own workspace's projects only (spec §4: a tower of the project; review F009).
-		if (poolAt && !(await panes(run, workspace.workspace_id).catch(() => [] as Pane[])).some((p) => p.cwd && poolKey(p.cwd).key === poolAt.key)) throw new OpenLimitError(`Nothing opened: pool item ${pool} is of ${poolAt.item.project}, which no pane of this workspace is in; that workspace's tower opens it`);
-		const dir = poolAt?.item.project ?? adopted?.record.main.cwd ?? plan?.fork.source.cwd ?? worker?.dir ?? workspace.worktree?.checkout_path ?? env.cwd;
+		// A tower opens for items of its own workspace's projects only (spec §4: a tower of the project; review F009). A dispatched item instead goes to the workspace that holds its repository, or opens here when none does
+		// (docs/specs/2026-12-11-tower-dispatch.md M11, RV-F010): a run is never left with a refusal where 0.162 opened a main.
+		const hereHas = poolAt ? (await panes(run, workspace.workspace_id).catch(() => [] as Pane[])).some((p) => p.cwd && poolKey(p.cwd).key === poolAt.key) : false, dispatched = poolAt?.item.dispatch;
+		if (poolAt && !hereHas && !dispatched) throw new OpenLimitError(`Nothing opened: pool item ${pool} is of ${poolAt.item.project}, which no pane of this workspace is in; that workspace's tower opens it`);
+		const holder = dispatched && !hereHas ? (await panes(run).catch(() => [] as Pane[])).find((p) => p.workspace_id !== workspace.workspace_id && p.cwd && poolKey(p.cwd).key === poolAt!.key)?.workspace_id : undefined;
+		// Where a dispatched item opens (RV-F002): the checkout that holds its target when it is of the item's project, else the workspace's checkout when the workspace holds the project, else the project's main checkout.
+		const target = dispatched && typeof poolAt!.item.task.metadata?.cwd === "string" ? repoAt(poolAt!.item.task.metadata.cwd) : undefined;
+		const dir = (dispatched ? (target && target.repo === poolAt!.item.project ? target.root : hereHas ? (workspace.worktree?.checkout_path ?? env.cwd) : poolAt!.item.project) : undefined) ?? poolAt?.item.project ?? adopted?.record.main.cwd ?? plan?.fork.source.cwd ?? worker?.dir ?? workspace.worktree?.checkout_path ?? env.cwd;
 		if (plan && label === undefined && !isRoleLabel(String(plan.topic.name).trim())) label = String(plan.topic.name); // a fork's tab is named for its topic
 		// A fork's main is opened once its topic is on disk and its handoff delivered (fork-review-F001); a failure of either leaves the fork to ask for again. One that joined before both (an open that stopped) is finished in its own pane.
 		const finishFork = async (main: Pick<Session, "id" | "name">, tab: string, pane: string) => {
@@ -315,11 +321,14 @@ export function opener(env: OpenerEnv) {
 		// A fork always opens (2026-12-04): its source splits its own work on the boss's request, so no limit of mains refuses it, and its main, whose session id its record names, takes no place of its source's after.
 		const capped = !train && !integ && !worker && !plan, forked = capped ? forkPanes(env.stateDir, await env.sessions()) : new Set<string>();
 		// A workspace has no limit of opened mains (2026-12-04, the boss: 「用意是防止協調台不停地自動開新主代理 不需要這個防護，這件事情完全沒發生過」); a sender gets one at a time.
-		const workers = env.workerPanes?.() ?? new Set<string>(), ofSender = capped ? here.filter((p) => !workers.has(p.pane_id) && !forked.has(p.pane_id) && p.tokens?.sb_opened_by === sender.id && p.tokens.sb_role !== TRAIN && !(p.tokens.sb_role === undefined && p.tokens.sb_train)).length : 0;
+		// An open backed by a dispatched item does not count toward the sender's one (docs/specs/2026-12-11-tower-dispatch.md M7); every other open keeps the rule.
+		const workers = env.workerPanes?.() ?? new Set<string>(), ofSender = capped && !dispatched ? here.filter((p) => !workers.has(p.pane_id) && !forked.has(p.pane_id) && p.tokens?.sb_opened_by === sender.id && p.tokens.sb_role !== TRAIN && !(p.tokens.sb_role === undefined && p.tokens.sb_train)).length : 0;
 		if (ofSender) throw new OpenLimitError(`Sender ${sender.name ?? sender.id} already has ${ofSender === 1 ? "an opened main" : `${ofSender} opened mains`} running in workspace ${workspace.label}; a sender gets one at a time. Wait for it to finish, or send the request to it.`);
 		await assertSettingsSafe([dir]); // before the tab exists: pi reads the folder's .pi/settings.json before any extension can stop it (trust/settings.ts)
 		if (localRun && !role && !pool && !fork && !adopt && env.pendingRouteEvent?.(localRun, sender.id)) throw new OpenLimitError("Read the pending event first: a message from this route's sender comes at your next idle moment. Then open the main with the full request.");
 		const pooledAt = pool === undefined ? (worker ? poolClaim : undefined) : ((p) => { if ("refusal" in p) throw new OpenLimitError(`Nothing opened: ${p.refusal}`); return p; })(poolOpenPlan(env.stateDir, pool, Date.now())), unpool = () => { try { if (pooledAt) poolOpenFailed(env.stateDir!, pooledAt, Date.now()); } catch { /* busy: its opening deadline returns it (review R2-F004) */ } }; // claimed for the reserved id last, right before the tab
+		// The claim found the repository held by another workspace (M11): released with no new round, and the caller hands the item to that workspace's tower.
+		if (pooledAt && holder) throw (releaseOpening(env.stateDir!, pooledAt, Date.now(), "handed over", (x) => x), new DispatchHandOver(holder, pooledAt.item.id));
 		const untake = adopted ? takeForAdopt(adopted) : undefined; // `taken` before its pi starts: a reopen after it is refused
 		const departed = train && env.stateDir ? keepDeparture(env.stateDir, train, dir, appFromRequest(request)) : undefined; // the settings the train departs with (train/departure.ts, B.5), dropped again when the open fails
 		const { tabId, paneId } = await createTab(run, workspace.workspace_id, dir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label).catch((error) => (untake?.(), unpool(), dropDeparture(departed), Promise.reject(error)));
@@ -364,7 +373,8 @@ export function opener(env: OpenerEnv) {
 	};
 	const openOne = (input: OpenRequest): Promise<Opened> => {
 		// An integrator's open is answered from the live net each time and kept in no ledger: the project's integrator closes when idle, and the next slip, even the same one sent again, opens it anew. So is a fork's: its record and the live session with its id answer it. Opens stay serialised.
-		if (input.role === INTEGRATOR || input.role === WORKER || input.fork !== undefined || input.adopt !== undefined) {
+		// A dispatched item's open is kept in no ledger either: its own state allows one open a round, and a failed one may be tried again (docs/specs/2026-12-11-tower-dispatch.md §3).
+		if (input.role === INTEGRATOR || input.role === WORKER || input.fork !== undefined || input.adopt !== undefined || (input.pool !== undefined && findItem(env.stateDir ?? "", input.pool)?.item.dispatch)) {
 			const pending = queue.then(() => open(input), () => open(input));
 			queue = pending.catch(() => {});
 			return pending;

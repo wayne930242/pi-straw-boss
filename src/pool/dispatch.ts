@@ -12,7 +12,7 @@ export const OFFER_MS = FOR_MS;
 /** At most three rounds (M8): a give-back that would make round 4 holds the item for the boss. */
 export const MAX_ROUND = 3;
 export type OfferOutcome = "accepted" | "declined" | "timeout" | "closed" | "failed";
-export interface Offer { to: string; at: number; round: number; by: "sb" | "run"; dlv: string; outcome?: OfferOutcome; why?: string; /** The tower identity that made it (a hand-over's receiver gets one of its own, M11). */ tower?: string }
+export interface Offer { to: string; at: number; round: number; by: "sb" | "run"; dlv: string; outcome?: OfferOutcome; why?: string; /** The tower identity that made it (a hand-over's receiver gets one of its own, M11). */ tower?: string; /** A pi tower's `pool post {for}`: the server's look sends it, and its 15 minutes start then. */ queued?: true; /** The intake told its main once that a text reply does not take it (RV-F009). */ hinted?: number }
 export interface Requester { id: string; name?: string; tower?: true; /** A tower requester's workspace, named in the result line (RV-F018). */ workspace?: string }
 export interface Dispatch {
 	v: 1;

@@ -106,7 +106,7 @@ test("forward names an event the run took with why=shared: another id, an event 
 	for (const forward of ["0123456789abcdef", ids[0]!, "not-an-id"]) {
 		const got = await tool(s, token, "tower_reply", { to: "integ acme", message: slip, forward });
 		assert.equal(got.ok, false, forward);
-		assert.match(String(got.error), /is no call_tower event \(why=shared or route\) that this run took/, forward);
+		assert.match(String(got.error), /is no car slip or work event that this run took/, forward);
 	}
 	assert.equal(world.client("sb-tower-wa")!.sent.length, before, "nothing was sent");
 	assert.equal(noted.length, 0);

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { claimedText, type Item } from "./rule.ts";
-import { type ClaimInput, claimItem, findItem, returnItem } from "./store.ts";
+import { type Dispatched, isDispatched, withOpened, withOpenFailed } from "./dispatch.ts";
+import { claimedText, type Item, withHistory } from "./rule.ts";
+import { type ClaimInput, claimItem, findItem, returnItem, updateItem } from "./store.ts";
 
 // Opening a main for a pool item (docs/specs/2026-12-02-todo-pool.md §4, "When nobody claims"): the opener reserves the new main's session id, claims the item for that id under the item's lock, and the main's
 // first message names the claim file to import. A failed open returns the item (`open failed`).
@@ -14,9 +15,20 @@ export function poolOpenPlan(stateDir: string | undefined, itemId: string, now: 
 	const found = findItem(stateDir, itemId);
 	if (!found) return { refusal: `no pool item ${itemId}` };
 	const id = randomUUID(), got = claimItem(stateDir, found.key, itemId, { ...(checkReceived ? { checkReceived } : {}), by: id, now, opening: now + OPENING_MS }); // no `who`: a directed item is its main's to claim, not a new one's (review F009)
-	return "refusal" in got ? { refusal: got.refusal } : { key: found.key, item: got.item, id, n: got.n, file: got.file };
+	if ("refusal" in got) return { refusal: got.refusal };
+	// A dispatched item records the open of its round (docs/specs/2026-12-11-tower-dispatch.md §3, opening).
+	const item = isDispatched(got.item) ? (updateItem(stateDir, found.key, itemId, got.n, (x) => withOpened(x as Dispatched, id, now)) ?? got.item) : got.item;
+	return { key: found.key, item, id, n: got.n, file: got.file };
+}
+/** The opener's claim given up without a give-back (a dispatched item's failed open or its hand-over, §3): open again in the same round, its claim gone. `then` changes the dispatch after. */
+export function releaseOpening(stateDir: string, p: PoolOpen, now: number, why: string, then: (it: Dispatched) => Dispatched): Item | undefined {
+	return updateItem(stateDir, p.key, p.item.id, p.n, (x) => {
+		if (!isDispatched(x)) return undefined;
+		const { claim: _c, ...rest } = x;
+		return then({ ...rest, state: "open", history: withHistory(x, { at: now, what: "released", n: p.n, by: p.id, why }) } as Dispatched);
+	});
 }
 /** The request with the claim's import as its first step. */
 export const poolRequest = (request: string, p: PoolOpen) => `${request}\n\nsb opened you for pool item ${p.item.id}. ${claimedText(p.item, p.n, p.file)}`;
 /** The open failed: the item goes back to the pool. */
-export const poolOpenFailed = (stateDir: string, p: PoolOpen, now: number) => void returnItem(stateDir, p.key, p.item.id, { n: p.n, now, why: "open failed" });
+export const poolOpenFailed = (stateDir: string, p: PoolOpen, now: number) => void (isDispatched(p.item) ? releaseOpening(stateDir, p, now, "open failed", (x) => withOpenFailed(x, now)) : returnItem(stateDir, p.key, p.item.id, { n: p.n, now, why: "open failed" })); // a dispatched item's failed open is no new round (§3)

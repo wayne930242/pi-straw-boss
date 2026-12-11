@@ -1,11 +1,18 @@
+import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
+import { clean } from "../board.ts";
 import { closeoutOf } from "../closeout.ts";
+import type { Pane, Session } from "../herdr.ts";
+import { netMembers } from "../reach.ts";
+import type { WorkEvent } from "./runevents.ts";
+import { routeMatch, towerSender } from "./topicroute.ts";
 import { lineageHead, lineageOf } from "../pool/lineage.ts";
-import { type Dispatched, isDispatched, mayOffer, OFFER_MS, offeredLine, offerNotice, pendingOffer, returnedNotice, takenLine, handedNotice, withOffer, withOutcome } from "../pool/dispatch.ts";
-import { WAITS_EVERY_MS, withHistory } from "../pool/rule.ts";
-import { poolKey, postItemOnce, readItems, readPools, updateItem } from "../pool/store.ts";
+import { clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, returnedNotice, takenLine, handedNotice, textReplyLine, withOffer, withOutcome } from "../pool/dispatch.ts";
+import { type Item, WAITS_EVERY_MS, withHistory } from "../pool/rule.ts";
+import { findItem, newUid, poolKey, postItemOnce, readItem, readItems, readPools, updateItem } from "../pool/store.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
-import type { Topic } from "../topic.ts";
+import { readTopic, type Topic, topicCovers, topicsDir, targetName } from "../topic.ts";
 import { DELIVERY_UNKNOWN } from "./confirmsend.ts";
 import { cutText } from "./logbook.ts";
 import { deliveryId } from "./towerseen.ts";
@@ -68,6 +75,7 @@ export interface LookHost {
 	stateDir: string; now(): number;
 	live(): ReadonlySet<string>;
 	note(session: string, text: string): Promise<boolean>;
+	/** A message that wakes its session (a queued offer). */ tell?(session: string, text: string): Promise<boolean>;
 	tellTower(workspace: string | undefined, text: string, key: string): Promise<boolean>;
 	towerWorkspace?(identity: string): string | undefined;
 	nameOf?(session: string): string | undefined;
@@ -98,6 +106,11 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 		const d = it.dispatch, p = pendingOffer(d);
 		if (d.withdrawn) return;
 		// An offer's outcome: accepted by its lineage's claim, declined (pool return on the open item), closed by the holder facts, or 15 minutes with no answer.
+		if (p?.queued) { // a pi tower's directed post (§4, the resident tower): the offer goes now, under the server's own name, and its 15 minutes start
+			const sent = await (h.tell ?? h.note)(p.to, offerNotice(it, readTopic(topicsDir(h.stateDir), p.to), now + OFFER_MS, typeof it.task.metadata?.cwd === "string" ? targetName(it.task.metadata.cwd) : it.project)).catch(() => false);
+			if (sent) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...x, for: { session: p.to, until: now + OFFER_MS }, dispatch: { ...x.dispatch, offers: x.dispatch.offers.map((o) => (o.dlv === p.dlv && o.round === p.round ? (({ queued: _q, ...r }) => ({ ...r, at: now }))(o) : o)) } } : undefined));
+			return;
+		}
 		if (p) {
 			const mine = (s: string) => s === p.to || lineage(p.to).includes(s);
 			let outcome: "accepted" | "declined" | "closed" | "timeout" | undefined, why: string | undefined;
@@ -141,5 +154,133 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 		const ok = await h.tellTower(towerOf(it), returnedNotice(it), `dispatch:${it.id}#${d.round}:${outcome}:${at}${outcome === "again" ? `:${now}` : ""}`).catch(() => false);
 		if (ok) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.returned ? { ...x, dispatch: { ...x.dispatch, returned: { ...x.dispatch.returned, told: now } } } : undefined));
 		if (outcome === "held" || outcome === "returned") book(it, outcome, it.claim?.by ?? d.offers.at(-1)?.to ?? d.tower);
+	}
+}
+
+// --- the tower side (§4): tower_reply {forward} offers, boss_open_main {forward}/{pool}/plain opens -----------------------------------------------------------------------------
+
+/** What a run's dispatch calls read (runtools.ts passes its host). */
+export interface RunSide {
+	stateDir: string; identity: string; label: string; workspace: string; now(): number;
+	reach: { read(): Promise<{ sessions: Session[]; ps: Pane[] }>; post(to: string, message: string, kind: "dispatch", scope: string, reply: boolean, origin?: string, why?: undefined, extra?: { item: string; dlv: string }, confirm?: boolean): Promise<{ status: string; code?: string; detail?: string }> };
+	/** A session opened for a teammate's device (either witness). */
+	peer(id: string): boolean;
+	/** This tower expects a main's reply (its own workspace's expects). */
+	expect(to: string, name: string, text: string): void;
+	/** Another tower of this slot expects it (a hand-over's requester tower, RV-F020). */
+	expectFor?(tower: string, main: string): void;
+	/** The workspace's checkout. */
+	checkout?(): Promise<string | undefined>;
+	/** The tower identity of a workspace of this slot. */
+	towerIdOf?(workspace: string): string;
+	book?: OfferHost["book"];
+	/** A code-written noWake line to a session (the requester's first line). */
+	note?(session: string, text: string): Promise<unknown>;
+	log?(event: string, facts: Record<string, string | number | boolean>): void;
+}
+/** Kinds of main that take dispatched work: a coordinator or standing main (§4 step 1, RV-F017). */
+const TAKES = new Set<string | undefined | null>([undefined, null, "coordinator", "standing"]);
+const towerRequester = (h: RunSide): Requester => ({ id: h.identity, name: `tower of ${h.label}`, tower: true, workspace: h.label });
+/** The requester of a work event (§3): its sender when that is a session, else the forwarding tower. */
+export function requesterOf(h: RunSide, ev: WorkEvent): Requester {
+	return ev.kind === "route" && !towerSender(ev.from.id) ? { id: ev.from.id, ...(ev.from.name ? { name: ev.from.name } : {}) } : towerRequester(h);
+}
+/**
+ * Why a pool_waits item stays as it is and is not converted (coordinator, 2026-12-11): a person's directed item is never offered to agents (boss B1), and an item bound to a ticket or a teammate's device stays
+ * that binding's; the work store refuses offered reach on such records. The run falls back to today's text forward.
+ */
+export function unconvertible(it: Item): string | undefined {
+	if (it.for) return `it is directed at ${it.for.session.slice(0, 8)}`;
+	if (it.forUser !== undefined) return `it is assigned to ${it.forUser.slice(0, 40)}`;
+	if (typeof it.task.metadata?.ticket === "string") return `it is bound to ticket ${it.task.metadata.ticket}`;
+	if (it.device || it.from || it.away) return "it is bound to a teammate's device";
+	return undefined;
+}
+/** The item a work event makes (posted lazily by the offer or the open), or the one a pool notice names (a pool_waits item converted, RV-F007). */
+export function itemOfEvent(h: RunSide, ev: WorkEvent, cwd: string): Dispatched {
+	if (ev.item) {
+		const found = findItem(h.stateDir, ev.item);
+		if (!found) throw new Error(`No pool item ${ev.item} on this computer any more`);
+		if (isDispatched(found.item)) return found.item;
+		if (ev.kind !== "waits") throw new Error(`pool item ${ev.item} is no dispatched item`);
+		const stays = unconvertible(found.item);
+		if (stays) throw new Error(`pool item ${ev.item} stays as it is and is not dispatched: ${stays}. Hand it on as before: a tower_reply to the main that should take it, without forward, naming pool {"action":"claim","item":"${ev.item}"}.`);
+		const by = found.item.posted.by, requester: Requester = by.startsWith("session:") ? { id: by.slice(8), ...(found.item.posted.name ? { name: found.item.posted.name } : {}) } : towerRequester(h);
+		const made = convert(found.item, { tower: h.identity, requester, now: h.now() });
+		const wrote = updateItem(h.stateDir, found.key, ev.item, undefined, (x) => (x.dispatch ? undefined : made));
+		return (wrote ?? readItem(h.stateDir, found.key, ev.item)) as Dispatched;
+	}
+	const boss: Dispatch["boss"] = ev.kind === "boss" ? { own: true } : ev.kind === "relay" && ev.ask ? { relayed: ev.ask } : undefined;
+	// A route the direct path tried first keeps that try's key (its derived id), so the direct try, the run's forward and a retry name one item (§3, `id`).
+	return newDispatch({ event: ev.dlv ?? ev.id, requester: requesterOf(h, ev), tower: h.identity, ...(ev.route ? { route: ev.route } : {}), ...(boss ? { boss } : {}), body: ev.body, cwd, project: poolKey(cwd).project, now: h.now(), uid: newUid() });
+}
+/** Where a work event's work is (§3, `metadata.cwd`): the route's path as its sender gave it; else the offered main's topic entry or folder, the topic the run records, or the workspace's checkout. */
+async function cwdOf(h: RunSide, ev: WorkEvent, net: { sessions: Session[]; ps: Pane[] }, o: { main?: string; repos?: readonly unknown[] }): Promise<string> {
+	if (ev.route) {
+		const at = routeMatch({ stateDir: h.stateDir, net, workspace: h.workspace, from: ev.from, route: ev.route }).at;
+		if (at) return at;
+	}
+	const own = o.main ? readTopic(topicsDir(h.stateDir), o.main)?.repos.find((r) => isAbsolute(r)) : undefined;
+	const given = (o.repos ?? []).find((r): r is string => typeof r === "string" && isAbsolute(r));
+	const folder = o.main ? ((s) => s?.cwd || net.ps.find((p) => p.pane_id === s?.herdrLocation?.paneId)?.cwd)(net.sessions.find((s) => s.id === o.main)) : undefined;
+	return own ?? given ?? folder ?? (await h.checkout?.().catch(() => undefined)) ?? h.stateDir;
+}
+
+/** `tower_reply {to, forward}` on a work event (§4): the refusals of step 1, the offer (step 2), the requester's line (step 3) and the run's answer (step 4). */
+export async function forwardWork(h: RunSide, ev: WorkEvent, target: Session): Promise<{ text: string; details: Record<string, unknown>; settles: string[] }> {
+	const net = await h.reach.read(), name = clean(target.name ?? target.id, 40);
+	if (h.peer(target.id) || (ev.from.id !== "boss" && ev.from.id !== "sb" && h.peer(ev.from.id))) throw new Error(`${h.peer(target.id) ? `Session ${name}` : `${clean(ev.from.id, 40)}, the sender,`} was opened for a teammate's device, so no dispatched work goes to it or from it.`);
+	const m = netMembers(net.sessions, net.ps).find((x) => x.s.id === target.id);
+	if (!m || m.role !== "main" || !TAKES.has(m.duty)) throw new Error(`${name} is ${m ? (m.role === "member" ? "a chatter" : m.role === "main" ? `a main of kind ${m.duty}` : `a ${m.role}`) : "no main of this computer"}: only a coordinator or standing main takes dispatched work: open a main with boss_open_main {forward: "${ev.id}"}`);
+	const cwd = await cwdOf(h, ev, net, { main: target.id }), made = itemOfEvent(h, ev, cwd);
+	const at = typeof made.task.metadata?.cwd === "string" ? made.task.metadata.cwd : cwd, topic = readTopic(topicsDir(h.stateDir), target.id);
+	if (topic && !topicCovers(topic, at)) throw new Error(`${name}'s topic does not cover ${targetName(at)}: open a main, or widen its topic only if it asks`);
+	const host: OfferHost = { stateDir: h.stateDir, now: h.now, identity: h.identity, post: (to, text, extra) => h.reach.post(to, text, "dispatch", "session", false, undefined, undefined, extra, true), note: (session, text) => h.note?.(session, text) ?? Promise.resolve(), log: h.log ?? (() => {}), ...(h.book ? { book: h.book } : {}), expect: (tower, main) => (tower === h.identity ? h.expect(main, name, `dispatched work ${made.id}`) : h.expectFor?.(tower, main)) };
+	const done = await offerDispatch(host, made, { id: target.id, name }, { by: "run", ...(topic ? { topic } : {}), place: targetName(at), ...(ev.route ? { route: ev.route } : {}) });
+	if (done.status === "failed") throw new Error(`${name} did not take the offer of ${done.item.id} (${done.detail}); it does not count: offer it again, or open a main for it.`);
+	const r = done.item.dispatch.requester;
+	return { text: `Offered ${done.item.id} «${done.item.task.subject}» to ${name} (session ${target.id}) until ${clock(done.until)}. ${r.tower ? "Relay the outcome when the main reports" : `sb tells ${clean(r.name ?? r.id, 40)} where it went and who takes it`}; a decline or no answer comes back to you as dispatch_returned.`, details: { item: done.item.id, to: target.id, until: done.until }, settles: [ev.id] };
+}
+
+/**
+ * The item a `boss_open_main` dispatches (§4): `forward` makes it from a work event, `pool` names a dispatched item (refused while offered, after this round's open, held, or withdrawn), and a plain open posts it
+ * from `request` and `sender` (the tower's own words). The opener then claims it for the reserved id (pool/open.ts); a repository another workspace holds hands it to that workspace's tower (M11).
+ */
+export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: string; request?: string; sender?: string; repos?: readonly unknown[] }): Promise<Dispatched | undefined> {
+	if (o.pool !== undefined) {
+		const found = findItem(h.stateDir, o.pool);
+		if (!found || !isDispatched(found.item)) return undefined;
+		const refusal = mayOpen(found.item, h.identity);
+		if (refusal) throw new Error(`Nothing opened: ${refusal}`);
+		return found.item;
+	}
+	const net = await h.reach.read();
+	if (o.ev) {
+		const made = itemOfEvent(h, o.ev, await cwdOf(h, o.ev, net, { ...(o.repos ? { repos: o.repos } : {}) }));
+		const stand = postItemOnce(h.stateDir, made).item as Dispatched, refusal = mayOpen(stand, h.identity);
+		if (refusal) throw new Error(`Nothing opened: ${refusal}`);
+		return stand;
+	}
+	const cwd = await cwdOf(h, { id: "", kind: "tower", from: { id: h.identity }, body: "" }, net, { ...(o.repos ? { repos: o.repos } : {}) });
+	const sender = net.sessions.find((s) => s.id === o.sender || s.name === o.sender);
+	const requester: Requester = sender && !towerSender(sender.id) ? { id: sender.id, ...(sender.name ? { name: sender.name } : {}) } : towerRequester(h);
+	const event = `open:${createHash("sha256").update(`${requester.id}\n${o.request ?? ""}`).digest("hex").slice(0, 16)}`;
+	return postItemOnce(h.stateDir, newDispatch({ event, requester, tower: h.identity, body: o.request ?? "", cwd, project: poolKey(cwd).project, now: h.now(), uid: newUid() })).item as Dispatched;
+}
+/** The hand-over to the workspace that holds the item's repository (M11): `dispatch.tower` and `handed` set; the minute look sends that tower `dispatch_handed`. */
+export function handOver(h: RunSide, it: Dispatched, workspace: string): Dispatched {
+	const to = h.towerIdOf?.(workspace) ?? workspace, key = poolKey(it.project).key;
+	const next = updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...withHanded(x, to, h.now()), history: withHistory(x, { at: h.now(), what: "handed", by: to }) } : undefined)) as Dispatched | undefined;
+	if (!next) throw new Error(`pool item ${it.id} is busy; try again`);
+	h.log?.("dispatch", { item: it.id, outcome: "handed", to });
+	return next;
+}
+/** The intake's line to a main that writes to the tower while it holds an open offer (RV-F009): once per offer, noWake. */
+export async function hintOffers(stateDir: string, from: string, now: number, send: (text: string) => Promise<unknown>): Promise<void> {
+	for (const { key } of readPools(stateDir)) for (const it of readItems(stateDir, key)) {
+		const p = isDispatched(it) ? pendingOffer(it.dispatch) : undefined;
+		if (!p || p.to !== from || p.hinted !== undefined || p.queued) continue;
+		const marked = updateItem(stateDir, key, it.id, undefined, (x) => (isDispatched(x) && pendingOffer(x.dispatch)?.dlv === p.dlv && pendingOffer(x.dispatch)?.hinted === undefined ? { ...x, dispatch: { ...x.dispatch, offers: x.dispatch.offers.map((o) => (o.dlv === p.dlv && o.round === p.round ? { ...o, hinted: now } : o)) } } : undefined));
+		if (marked) await send(textReplyLine(it.id)).catch(() => undefined);
 	}
 }

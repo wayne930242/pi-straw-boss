@@ -13,6 +13,7 @@ import { readRun } from "../src/server/towerrunstore.ts";
 import { topicsDir, writeTopic } from "../src/topic.ts";
 import { type Running, until } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
+import { repos } from "./topic-fixture.ts";
 
 // Tower direct, the route (docs/specs/2026-12-02-tower-direct.md §4, Phase 2): a `call_tower` why=route whose route exactly one live main's topic covers goes to that main by code, under the tower identity, stamped with its
 // sender (`fwd-from`), which the main owes the result; zero or several covering mains, a net that cannot be read, or a hand-off that fails wake the tower with the full text and sb's note on one event.
@@ -71,9 +72,10 @@ const takeRun = async (s: Running) => {
 	return { token: got.token, brief: String(got.brief), event, tool: (tool: string, args: Record<string, unknown>) => ask(s, { cmd: "run-tool", token: got.token, tool, args }) };
 };
 
-test("a run forwards a route event with tower_reply forward: the sender's text as it came, stamped with its sender, reply expected, under the delivery key of the event; tower_send forwards no route", async () => {
+test("a run forwards a route event with tower_reply forward: a pool item offered to that main (kind=dispatch, the sender's words as they came) and no text forward; tower_send forwards no route (tower dispatch D4)", async () => {
 	const s = await setup();
 	const { sb } = cast();
+	(world.sessions.find((x) => x.id === "main-ttt") as { cwd?: string }).cwd = repos().ttt;
 	tower().incoming(sb, route(sb, "r1", "ttt", WORK));
 	const run = await takeRun(s);
 	assert.match(run.event.text, /Mains of this workspace whose topic covers it: ttt main .*ttt main 2/);
@@ -81,10 +83,8 @@ test("a run forwards a route event with tower_reply forward: the sender's text a
 	const done = await run.tool("tower_reply", { to: "main-ttt", message: "ignored", forward: run.event.id });
 	assert.equal(done.ok, true, JSON.stringify(done));
 	const got = sentTo("main-ttt").at(-1)!, f = fieldsOf(got.text)!;
-	assert.deepEqual([f.kind, f.role, f.fwd, f["fwd-from"], f.reply], ["tower_reply", "tower", run.event.id, "main-sb", "expected"]);
-	assert.equal(bodyOf(got.text), HANDED);
-	const key = readQueue(world.slot, "wA").find((e) => e.id === run.event.id)?.dlv ?? run.event.id;
-	assert.equal(f.dlv, deliveryId(key, sendOf("tower_reply", "main-ttt", HANDED, { reply: true })));
+	assert.deepEqual([f.kind, f.role, f.fwd, f["fwd-from"], f.reply], ["dispatch", "tower", undefined, undefined, "none"]);
+	assert.ok(bodyOf(got.text).endsWith(`\n\n${WORK}`));
 	const { readExpects } = await import("../src/server/towerrunstore.ts");
 	assert.deepEqual(readExpects(world.slot, "wA", Date.now()).map((e) => e.to), [], "the result goes to the sender, so the tower waits for no answer");
 });
@@ -185,10 +185,10 @@ test("a hand-off whose outcome is unknown falls back to the tower with the event
 	assert.match(logLines("tower-direct")[0]!, /outcome=fallback why=delivery_unknown/);
 	lose = false;
 	const run = await takeRun(s);
-	assert.equal((await run.tool("tower_reply", { to: "main-ttt", message: "x", forward: run.event.id })).ok, true);
-	const [direct, forwarded] = sentTo("main-ttt").map((m) => m.text);
-	assert.equal(fieldsOf(forwarded!)?.dlv, fieldsOf(direct!)?.dlv, "the same delivery id");
-	assert.equal(bodyOf(forwarded!), bodyOf(direct!), "and the same text, so the main's dedupe keeps one copy");
+	(world.sessions.find((x) => x.id === "main-ttt") as { cwd?: string }).cwd = repos().ttt;
+	const done = await run.tool("tower_reply", { to: "main-ttt", message: "x", forward: run.event.id });
+	assert.equal(done.ok, true, JSON.stringify(done));
+	assert.equal(fieldsOf(sentTo("main-ttt").at(-1)!.text)?.kind, "dispatch", "the run's forward offers it as a pool item (tower dispatch D4)");
 });
 
 test("receipt last: the sender's call is receipted only once its hand-off is done, so a server that stops meanwhile gets the retry", async () => {
@@ -313,6 +313,10 @@ test("towerroute-F002: a route call from a tower identity stays on today's path:
 	const run = await takeRun(s);
 	assert.match(run.event.text, /Hand the work to one with tower_reply \(to: its session id; the request verbatim, with the boss's words\)/);
 	assert.doesNotMatch(run.event.text, /forward:/);
-	assert.match(String((await run.tool("tower_reply", { to: "main-ttt", message: "x", forward: run.event.id })).error), /a route call from a tower/);
-	assert.equal(sentTo("main-ttt").length, 0);
+	// Tower dispatch D4: the run's forward now offers it as a pool item, with the forwarding tower as its requester (the refusal of a tower's route went, RV-F011).
+	(world.sessions.find((x) => x.id === "main-ttt") as { cwd?: string }).cwd = repos().ttt;
+	const done = await run.tool("tower_reply", { to: "main-ttt", message: "x", forward: run.event.id });
+	assert.equal(done.ok, true, JSON.stringify(done));
+	assert.equal(fieldsOf(sentTo("main-ttt").at(-1)!.text)!.kind, "dispatch");
+	assert.match(String(done.text), /Relay the outcome when the main reports/);
 });

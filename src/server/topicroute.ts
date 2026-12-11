@@ -81,7 +81,7 @@ export function routeMatch(i: RouteInput) {
 		const hit = matching(topics.get(m.s.id)!.repos, i.route, path, foldersOf(cwd(m.s.id), disk), disk);
 		return hit.length ? [{ ...m, narrow: hit.every((e) => entryNarrow(e, disk)) }] : [];
 	});
-	return { topics, own, ownCovers: own !== undefined && covered(own.repos, i.route, path, from, disk), covering, ...(path ? { path: stablePath(path, disk) } : {}) };
+	return { topics, own, ownCovers: own !== undefined && covered(own.repos, i.route, path, from, disk), covering, ...(path ? { path: stablePath(path, disk), at: path } : {}) };
 }
 export type RouteMatch = ReturnType<typeof routeMatch>;
 
