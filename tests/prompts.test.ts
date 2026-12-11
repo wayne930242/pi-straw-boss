@@ -290,11 +290,19 @@ const D13_WORD = acceptanceWord({ car: "<ticket>", what: "<what>", where: "<wher
 // train.md: ~450 words on (it is the train's system prompt, whole inside the integration markers), nothing off (the role is refused at the open); integrator.md 340 to 412.
 // 0.80.17 (sb friction A7, A8): train.md 543 to 625, measured: `load` is the skill's, never a manifest note's; git answers before a merge or land fails on a tool error; a train that merges nothing ends with a failed land. Review F005: 625 to 632 (the tower or integrator runs `train end` once the session is gone).
 // Held trains (todo #255, 2026-12-04): train.md 675 to 695, measured: the `hold` kind, and that a hold step in progress alone frees a maxTrains place.
+// Stacked trains (docs/specs/2026-12-11-stacked-trains.md S8): train.md 695 to 760, measured: the overlap line's stacked variant (`spec.stack`, the re-cut as a run step, no pre-dev push before it, a broken round starts a new one).
 test("train workers: train.md and integrator.md stay within their budgets, on and off", () => {
 	const train = read("train.md");
-	assert.ok(words(strip(train, false)) > 300 && words(strip(train, false)) <= 695, `train.md has ${words(strip(train, false))} words on`);
+	assert.ok(words(strip(train, false)) > 300 && words(strip(train, false)) <= 760, `train.md has ${words(strip(train, false))} words on`);
 	assert.equal(words(strip(train, true)), 0, "train.md is empty with the train off");
 	assert.ok(words(read("integrator.md")) > 300 && words(read("integrator.md")) <= 694, `integrator.md has ${words(read("integrator.md"))} words`);
+});
+
+test("stacked trains: train.md says when to stack, the re-cut as a run step, no pre-dev push before it, and that a broken round starts a new one", () => {
+	const train = strip(read("train.md"), false);
+	for (const term of ["`overlap: 1`", "`spec.stack`", "`spec.recut.from`", "a `run` check that fetches the base and merges its tip `--no-ff`", "push nothing to `pre-dev/<code>` before the re-cut", "`result.head`, `onto`, `tree`", "gates stand on `same`", "A broken round", "starts a new round"]) assert.ok(train.includes(term), `train.md names ${term}`);
+	const cfg = read("apps-config.md");
+	for (const term of ["`integration.overlap`", "`integration.recutIgnore`", "authority keys", "squashes or rebases"]) assert.ok(cfg.includes(term), `apps-config.md names ${term}`);
 });
 
 test("train workers: train.md ends with its own block of the seven seams in the order of seams.md, and main.md keeps six", () => {
