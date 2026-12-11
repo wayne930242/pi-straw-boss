@@ -170,7 +170,7 @@ sb's sidecar folder becomes `<state dir>/pool/<key.slice(0,16)>/`. For moldplan-
 | `local.log` | Any writer, appending; the store trims from the head to 20, and the check accepts a trimmed head |
 | `remote` | `sync`. `bindOp` refuses a record that is already bound, and unbinding is refused |
 | `ext.sb` | `pool`, `mirror`, `watch`. **`ext.ttt`**: `ttt`, `sync`. Any other namespace: never by these writers |
-| `local.reach` (0.2.1) | `pool`, at create or on an open record; removed by nobody. **On a record that carries it, every `ttt` and `sync` write is refused**: the rows above do not apply to them, B2's drop included, so a person cannot see, claim, assign, drop or bind it through ttt. A claim of it is allowed to `pool` only |
+| `local.reach` (0.2.1) | `pool`, at create or on an open record; removed by nobody. **On a record that carries it, every `ttt` and `sync` write is refused**: the rows above do not apply to them, B2's drop included (the boss, 12/11: 「ttt 不能取消」), so a person cannot see, claim, assign, drop or bind it through ttt. A claim of it is allowed to `pool` only |
 
 ## 5. Locks and writes
 

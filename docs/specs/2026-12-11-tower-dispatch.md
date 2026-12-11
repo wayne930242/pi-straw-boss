@@ -1,6 +1,6 @@
 # Tower dispatch: every handed work is a pool item a main accepts or declines (2026-12-11)
 
-Status: proposed 2026-12-11 on sb 0.162.0 (`origin/main` 38248d30). Nothing is built. Review rounds 1 and 2 (RV-F001 to RV-F025) are folded in, and so are the boss's decisions A1 and A2 (§11). The design reuses the work pool ([todo pool](2026-12-02-todo-pool.md), [shared pool](2026-12-11-shared-pool.md)), topics ([topic mains](2026-11-30-topic-mains.md)) and the intake's direct path ([tower direct](2026-12-02-tower-direct.md) §4). Its homes in the coming [work store](2026-12-11-work-store.md) are in §8.
+Status: proposed 2026-12-11 on sb 0.162.0 (`origin/main` 38248d30). Nothing is built. Review rounds 1 and 2 (RV-F001 to RV-F025) are folded in, and so are the boss's decisions A1, A2 and A3 (§11). The design reuses the work pool ([todo pool](2026-12-02-todo-pool.md), [shared pool](2026-12-11-shared-pool.md)), topics ([topic mains](2026-11-30-topic-mains.md)) and the intake's direct path ([tower direct](2026-12-02-tower-direct.md) §4). Its homes in the coming [work store](2026-12-11-work-store.md) are in §8.
 
 ## Boss words (binding)
 
@@ -8,7 +8,7 @@ Status: proposed 2026-12-11 on sb 0.162.0 (`origin/main` 38248d30). Nothing is b
 
 > 12/11: 「然後記得 tower 發工作要有 api，如果 main agent reply，就把 todo 直接帶上」
 
-> 12/11, A1: 「維持現在的範圍」 · A2: 「允許撤回」 (§11)
+> 12/11, A1: 「維持現在的範圍」 · A2: 「允許撤回」 (§11) · A3: 「ttt 不能取消」 (a dispatched item cannot be cancelled through ttt; the requester withdraws it (A2), or the boss acts from the GUI or through the tower)
 
 Standing rules this design keeps:
 - The tower opens a main without asking the boss (`boss_open_main`).
@@ -274,7 +274,7 @@ dispatch_returned: p_k3f9qa2bcd «Port the parser…» for «api» (01a2f3c4): w
   | `dispatch.offers, opened, returned, handed, withdrawn, noted` | the item | the sidecar `side/<uid>.json` (offers and declines are sidecar facts, work store §1) |
   | `for`, `claim`, state | the item | `local.for`, `local.holder`, `local.state` as for any record |
 
-  The dispatch fields never reach ttt (A1). The work store carries this as a generic field, `local.reach: "offered"`, added in work-store 0.2.1 ([work store](2026-12-11-work-store.md) §4, §6, §9 row 1b; RV-F021). A record carrying it is not returned by `list()` unless the caller asks with `reach: true` (sb does; ttt never does). Only the `pool` writer may claim it, and `blocks` gives `reach` to every claimant except a session that sb names from its sidecar offer or opener claim (`ctx.offered`). A device pull is refused, `approvedBy` included. `ttt` and `sync` may not write it, B2's drop included, and `bindOp` refuses it, so it is never promoted. sb consumes it in work-store phase 2 (or in D2, whichever lands later): it writes `local.reach` at post and passes `reach: true` and `ctx.offered`. ttt consumes it in phase 3: ttt 4.0.0, the first ttt on the store, pins work-store 0.2.1 or later, so no ttt that reads the store lacks the filter. In today's pool, before the store, D2's `mayRead` is the whole rule.
+  The dispatch fields never reach ttt (A1). The work store carries this as a generic field, `local.reach: "offered"`, added in work-store 0.2.1 ([work store](2026-12-11-work-store.md) §4, §6, §9 row 1b; RV-F021). A record carrying it is not returned by `list()` unless the caller asks with `reach: true` (sb does; ttt never does). Only the `pool` writer may claim it, and `blocks` gives `reach` to every claimant except a session that sb names from its sidecar offer or opener claim (`ctx.offered`). A device pull is refused, `approvedBy` included. `ttt` and `sync` may not write it, B2's drop included (A3, 12/11: 「ttt 不能取消」), and `bindOp` refuses it, so it is never promoted. sb consumes it in work-store phase 2 (or in D2, whichever lands later): it writes `local.reach` at post and passes `reach: true` and `ctx.offered`. ttt consumes it in phase 3: ttt 4.0.0, the first ttt on the store, pins work-store 0.2.1 or later, so no ttt that reads the store lacks the filter. In today's pool, before the store, D2's `mayRead` is the whole rule.
 
 ## 9. Prompts, tool texts and docs (exact sentences)
 
