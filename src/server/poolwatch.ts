@@ -35,7 +35,7 @@ export interface PoolWatchDeps extends WaitDeps {
 	/** pi-todo-ledger's move folder, swept at the first look. */ ledgerMoves?: string;
 	budget?(): number | undefined; checkReceived?: ReceivedCheck;
 	/** Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §7): a noWake line to a requester (default `tell`), a tower identity's workspace, a session's name, the requester tower's expect, and the logbook. */
-	note?(session: string, text: string): Promise<boolean>; towerWorkspace?(identity: string): string | undefined; nameOf?(session: string): string | undefined; expect?(requesterTower: string, main: string): void; book?: LookHost["book"];
+	note?(session: string, text: string): Promise<boolean>; offer?(session: string, text: string, item: string): Promise<boolean>; towerWorkspace?(identity: string): string | undefined; nameOf?(session: string): string | undefined; expect?(requesterTower: string, main: string): void; book?: LookHost["book"];
 	/** Phase C (§7): the push of `auto` items nobody here took in 5 minutes to a teammate box with room (place.ts `autoLook`). */ auto?(): Promise<number>;
 	/** The take-back `cancel` of a push to its device (B2); false when no link holder runs here. */ cancelPush?(away: Away, item: string): Promise<boolean>;
 }
@@ -108,7 +108,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			return;
 		}
 		const why = facts.kind === "live" ? "not imported in 30 min" : facts.kind === "script" ? "its script ended or its lease ran out" : facts.kind === "dead" ? "its holder died and was not revived in 30 min" : facts.kind === "closedout" ? "its holder was closed for good and nobody took its work" : "its holder closed";
-		if (!returnItem(d.stateDir, key, it.id, { n, now, why: file && !copy && facts.kind !== "live" && facts.kind !== "script" ? `${why} (copy unreadable)` : why, ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}), ...(facts.kind === "live" ? { unlessImported: true as const } : {}) })) return;
+		if (!returnItem(d.stateDir, key, it.id, { n, now, why: file && !copy && facts.kind !== "live" && facts.kind !== "script" ? `${why} (copy unreadable)` : why, ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}), ...(facts.kind === "live" ? { unlessImported: true as const } : {}), ...(it.dispatch && facts.kind === "closed" && it.claim!.opening !== undefined ? { release: true as const } : {}) })) return;
 		d.log("pool-returned", { item: it.id, why });
 	}
 	/** A record dropped while a session held it or a device had it (B2): the notice once, marked first under the record's lock, then the sidecar claim and push go; a push only once its cancel went. */
@@ -148,7 +148,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			// A held box offers only its holder's items (§4, Phase C); the others wait for the hold to end.
 			const capsBy = new Map(caps.map((c) => [c.session, c])), hold = heldHere(d.stateDir, now), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, false)), red = dev?.unattended === false && dev.pressure === "red"; // an attended device at full load (docs/specs/2026-12-05-load-gate.md §2.1)
 			// Dispatched items (M9): their offers, timeouts and returns are the tower's, decided here from the item files and the holder facts, never by the generic offer below.
-			await dispatchLook({ stateDir: d.stateDir, now: d.now, live: d.live, note: d.note ?? d.tell, tell: d.tell, tellTower: d.tellTower, log: d.log, ...(d.towerWorkspace ? { towerWorkspace: d.towerWorkspace } : {}), ...(d.nameOf ? { nameOf: d.nameOf } : {}), ...(d.expect ? { expect: d.expect } : {}), ...(d.book ? { book: d.book } : {}) }).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
+			await dispatchLook({ stateDir: d.stateDir, now: d.now, live: d.live, note: d.note ?? d.tell, tell: d.tell, tellTower: d.tellTower, log: d.log, ...(d.offer ? { offer: d.offer } : {}), ...(d.towerWorkspace ? { towerWorkspace: d.towerWorkspace } : {}), ...(d.nameOf ? { nameOf: d.nameOf } : {}), ...(d.expect ? { expect: d.expect } : {}), ...(d.book ? { book: d.book } : {}) }).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			const offered = new Set<string>(), rounds = new Set<string>();
 			for (const { key } of readPools(d.stateDir)) {
 				for (const it of readItems(d.stateDir, key)) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));

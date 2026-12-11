@@ -171,7 +171,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if ("refusal" in got) throw new Error(`Not claimed: ${got.refusal}`);
 			// On an unattended device with a budget the claim holds its points under its task's uid, which the launch takes over; no room gives it back.
 			const room = claimReservation(deviceRoom(guiDir, me, d.attended), it.task.points ?? 1, got.item.claim!.uid!);
-			if (room) throw (returnItem(guiDir, key, it.id, { n: got.n, now, why: "no room on the device", uncounted: true }), new Error(`Not claimed: ${room}`));
+			if (room) throw (returnItem(guiDir, key, it.id, { n: got.n, now, why: "no room on the device", uncounted: true, release: true }), new Error(`Not claimed: ${room}`));
 			return { text: claimedText(got.item, got.n, got.file), details: { item: it.id, claim: got.n, path: got.file } };
 		}
 		if (!id) throw new Error(`${String(p.action)} needs item`);

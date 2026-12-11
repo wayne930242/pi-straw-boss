@@ -5,7 +5,7 @@ import { openStore, OwnershipError, projectRoot, StepRefused, StoreBusy, storeDi
 import { allowed, changedFields, handOp, isRefusal, type LinkState, phase, step, type TimeEvent } from "@weihung1017/work-store/rules";
 import { receivedRefusal, type ReceivedCheck, refuseClaim } from "./target.ts";
 import { itemOf, keepSide, readSide, type Side, sideLock, splitItem, writeSide } from "./side.ts";
-import { type Dispatched, withGiveBack } from "./dispatch.ts";
+import { type Dispatched, withGiveBack, withRelease } from "./dispatch.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
 import { timeBlocked } from "./timeblock.ts";
 
@@ -248,11 +248,11 @@ export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
 	return { ...(rest as PoolTask), uid: it.task.uid ?? (rest.uid as string | undefined), ...(metadata ? { metadata } : {}) } as PoolTask;
 }
 /** A claim given back (`pool return`, the lease, a delete of the holder's copy): open again with the latest copy; a standing item due as `nextDue` says. `drop` drops it instead. */
-export function returnItem(stateDir: string, key: string, id: string, o: { n: number; now: number; why: string; copy?: Record<string, unknown>; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true }): Item | undefined {
+export function returnItem(stateDir: string, key: string, id: string, o: { n: number; now: number; why: string; copy?: Record<string, unknown>; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (it) => {
 		if (o.unlessImported && it.claim?.imported !== undefined) return undefined;
 		if (it.dispatch && !o.drop) { // a give-back of a dispatched item (M8): round + 1, or held for the boss after round 3; the holder's copy kept apart (RV-F004)
-			const { claim: _c, priorityProof: _p, ...r } = withGiveBack(it as Dispatched, o.now, o.why.slice(0, 200), typeof o.copy?.description === "string" ? o.copy.description : undefined);
+			const { claim: _c, priorityProof: _p, ...r } = o.release ? withRelease(it as Dispatched, o.now, o.why.slice(0, 200)) : withGiveBack(it as Dispatched, o.now, o.why.slice(0, 200), typeof o.copy?.description === "string" ? o.copy.description : undefined);
 			return { ...r, state: "open", last: { at: o.now, outcome: "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
 		}
 		const { claim: _c, priorityProof, ...rest } = it, task = backTask(it, o.copy), due = o.due ?? (it.kind === "standing" && !o.drop && !o.uncounted ? nextDue(it, o.now, "returned") : undefined); // every return path counts a standing item's returns (review F014)

@@ -35,7 +35,7 @@ export interface Dispatch {
 	/** `giveBack`: a holder gave it back and this round starts fresh (TD-F002); a decline, timeout or failed open leaves it out. */ returned?: { at: number; round: number; why: string; told?: number; giveBack?: true };
 	handed?: { to: string; from: string; at: number; round: number; told?: number };
 	/** `told`: when the pending offer's main heard the void line and the logbook got it (D7). */ withdrawn?: { by: string; at: number; told?: number };
-	noted?: { offered?: number; outcome?: number };
+	/** `void`: when a pending offer's main heard that a tower or the boss dropped the item (TD-F012). */ noted?: { offered?: number; outcome?: number; void?: number };
 }
 export type Dispatched = Item & { dispatch: Dispatch };
 export const isDispatched = (it: Item): it is Dispatched => it.dispatch !== undefined;
@@ -169,6 +169,8 @@ export function withGiveBack(it: Dispatched, now: number, why: string, holderCop
 	const cwd = typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project;
 	return { ...it, task: { ...it.task, ...dispatchTask(next, cwd, it.task), subject: it.task.subject, anchor: it.task.anchor }, dispatch: next };
 }
+/** Back to the pool with no holder's give-back (TD-F007): an opener that never joined is a failed open; a pending offer is declined; else returned in the same round. */
+export const withRelease = (it: Dispatched, now: number, why: string): Dispatched => (it.claim?.opening !== undefined ? withOpenFailed(it, now) : pendingOffer(it.dispatch) ? withOutcome(it, "declined", now, why) : { ...it, dispatch: { ...it.dispatch, returned: { at: now, round: it.dispatch.round, why } } });
 /** Withdrawn by its requester (A2). */
 export const withWithdrawn = (it: Dispatched, by: string, now: number): Dispatched => ((x) => ({ ...x, state: "dropped" as const, dispatch: { ...it.dispatch, withdrawn: { by, at: now } }, history: [...it.history, { at: now, what: "withdrawn", by }].slice(-20) }))((({ for: _f, ...r }) => r)(it));
 
@@ -281,4 +283,4 @@ export const declinedAnswer = (id: string) => `Declined ${id}; it goes back to t
 /** The intake's line to a main that answers an offer in text (RV-F009). */
 export const textReplyLine = (id: string) => `sb: you hold an open offer, ${id}; only pool ${JSON.stringify({ action: "claim", item: id })} takes it, and pool {"action":"return",…} declines it.`;
 /** To a main whose pending offer was withdrawn (A2). */
-export const voidLine = (it: Item) => `sb: the offer of pool item ${it.id} «${it.task.subject}» is void: its requester withdrew it. Do not claim it.`;
+export const voidLine = (it: Item, why = "its requester withdrew it") => `sb: the offer of pool item ${it.id} «${it.task.subject}» is void: ${why}. Do not claim it.`;

@@ -76,6 +76,7 @@ export interface LookHost {
 	live(): ReadonlySet<string>;
 	note(session: string, text: string): Promise<boolean>;
 	/** A message that wakes its session (a queued offer). */ tell?(session: string, text: string): Promise<boolean>;
+	/** A queued offer under the server's name, `kind=dispatch item=<id>` (TD-F004). */ offer?(session: string, text: string, item: string): Promise<boolean>;
 	tellTower(workspace: string | undefined, text: string, key: string): Promise<boolean>;
 	towerWorkspace?(identity: string): string | undefined;
 	nameOf?(session: string): string | undefined;
@@ -98,12 +99,19 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 	const now = h.now(), lineage = lineageFn(h.stateDir), name = (s: string) => h.nameOf?.(s) ?? s.slice(0, 8);
 	const book = (it: Dispatched, outcome: string, to: string) => { try { h.book?.({ kind: "dispatch", tower: it.dispatch.tower, from: { id: it.dispatch.requester.id, name: it.dispatch.requester.name ?? it.dispatch.requester.id }, to: { id: to, name: name(to) }, route: it.dispatch.route ?? "", text: `${outcome} ${it.id} «${it.task.subject}»` }); } catch { /* the logbook is best effort */ } };
 	const towerOf = (it: Dispatched) => h.towerWorkspace?.(it.dispatch.tower);
+	/** To the placing tower: its service, or with none (the resident pi tower, TD-F004) its own session. */
+	const toTower = async (it: Dispatched, text: string, key: string) => (await h.tellTower(towerOf(it), text, key).catch(() => false)) || (towerOf(it) === undefined && (await (h.tell ?? h.note)(it.dispatch.tower, text).catch(() => false)));
 	for (const { key } of readPools(h.stateDir)) for (const raw of readItems(h.stateDir, key)) {
 		if (!isDispatched(raw)) continue;
 		try { await lookOne(raw, key); } catch (e) { h.log("dispatch-error", { item: raw.id, text: cutText((e as Error).message, 200) }); }
 	}
 	async function lookOne(it: Dispatched, key: string): Promise<void> {
 		const d = it.dispatch, p = pendingOffer(d);
+		if (it.state === "dropped" && !d.withdrawn) { // dropped by a tower or the boss (TD-F012): a pending offer's main hears once that the offer is void
+			if (!p || d.noted?.void !== undefined || !(await h.note(p.to, voidLine(it, "a tower or the boss dropped it")).catch(() => false))) return;
+			updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...x, dispatch: { ...x.dispatch, noted: { ...x.dispatch.noted, void: now } } } : undefined));
+			return void h.log("dispatch", { item: it.id, outcome: "dropped", to: p.to });
+		}
 		if (d.withdrawn) { // withdrawn by its requester (the boss, A2: 「允許撤回」): a pending offer's main hears one void line, and the logbook records it once
 			if (d.withdrawn.told !== undefined) return;
 			if (p && !(await h.note(p.to, voidLine(it)).catch(() => false))) return;
@@ -112,8 +120,9 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 			return void book(it, "withdrawn", p?.to ?? d.withdrawn.by);
 		}
 		// An offer's outcome: accepted by its lineage's claim, declined (pool return on the open item), closed by the holder facts, or 15 minutes with no answer.
-		if (p?.queued) { // a pi tower's directed post (§4, the resident tower): the offer goes now, under the server's own name, and its 15 minutes start
-			const sent = await (h.tell ?? h.note)(p.to, offerNotice(it, readTopic(topicsDir(h.stateDir), p.to), now + OFFER_MS, typeof it.task.metadata?.cwd === "string" ? targetName(it.task.metadata.cwd) : it.project)).catch(() => false);
+		if (p?.queued && now - p.at < OFFER_MS && !closedLineage(h, p.to)) { // a pi tower's directed post (§4, the resident tower): the offer goes now, as kind=dispatch under the server's name, unless 15 min passed since the post or its main closed (TD-F004)
+			const send = (to: string, text: string) => (h.offer ? h.offer(to, text, it.id) : (h.tell ?? h.note)(to, text));
+			const sent = await send(p.to, offerNotice(it, readTopic(topicsDir(h.stateDir), p.to), now + OFFER_MS, typeof it.task.metadata?.cwd === "string" ? targetName(it.task.metadata.cwd) : it.project)).catch(() => false);
 			if (sent) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...x, for: { session: p.to, until: now + OFFER_MS }, dispatch: { ...x.dispatch, offers: x.dispatch.offers.map((o) => (o.dlv === p.dlv && o.round === p.round ? (({ queued: _q, ...r }) => ({ ...r, at: now }))(o) : o)) } } : undefined));
 			return;
 		}
@@ -135,14 +144,20 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 			if (outcome === "accepted") return void (await taken(next, key, it.claim!.by));
 			return void (await returned(next, key, outcome));
 		}
-		// An opened main's claim: the requester hears once, when the opened main runs.
+		// A late accept (TD-F006): a lineage offered it this round claims after its decline or timeout; taken as an accept.
+		if (it.state === "claimed" && it.claim && it.claim.opening === undefined && d.noted?.outcome === undefined && d.offers.some((o) => o.round === d.round && o.outcome !== undefined && o.outcome !== "failed" && o.outcome !== "accepted" && (o.to === it.claim!.by || lineage(o.to).includes(it.claim!.by)))) {
+			h.log("dispatch", { item: it.id, outcome: "accepted", to: it.claim.by });
+			book(it, "accepted", it.claim.by);
+			return void (await taken(it, key, it.claim.by));
+		}
+				// An opened main's claim: the requester hears once, when the opened main runs.
 		if (it.state === "claimed" && it.claim && d.opened?.main === it.claim.by && d.noted?.outcome === undefined && h.live().has(it.claim.by)) {
 			book(it, "opened", it.claim.by);
 			return void (await taken(it, key, it.claim.by));
 		}
 		if (it.state !== "open") return;
 		if (d.handed && d.handed.round === d.round && d.handed.told === undefined) {
-			const ok = await h.tellTower(towerOf(it), handedNotice(it, d.handed.from), `dispatch:${it.id}#${d.round}:handed`).catch(() => false);
+			const ok = await toTower(it, handedNotice(it, d.handed.from), `dispatch:${it.id}#${d.round}:handed`);
 			if (ok) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.handed ? { ...x, dispatch: { ...x.dispatch, handed: { ...x.dispatch.handed, told: now } } } : undefined));
 			return;
 		}
@@ -157,7 +172,7 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 	}
 	async function returned(it: Dispatched, key: string, outcome: string): Promise<void> {
 		const d = it.dispatch, at = d.returned?.at ?? now;
-		const ok = await h.tellTower(towerOf(it), returnedNotice(it), `dispatch:${it.id}#${d.round}:${outcome}:${at}${outcome === "again" ? `:${now}` : ""}`).catch(() => false);
+		const ok = await toTower(it, returnedNotice(it), `dispatch:${it.id}#${d.round}:${outcome}:${at}${outcome === "again" ? `:${now}` : ""}`);
 		if (ok) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.returned ? { ...x, dispatch: { ...x.dispatch, returned: { ...x.dispatch.returned, told: now } } } : undefined));
 		if (outcome === "held" || outcome === "returned") book(it, outcome, it.claim?.by ?? d.offers.at(-1)?.to ?? d.tower);
 	}
