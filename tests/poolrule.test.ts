@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CLAIM_IMPORT_MS, CLAIM_REMIND_MS, claimable, DEAD_HOLD_MS, idleFor, type Item, leaseVerdict, mayClaim, nextDue, offerKey, offerText, pickOffer, type PoolMain, unplaceableText, waitsText, waitsWhy } from "../src/pool/rule.ts";
+/** No link reached: the store's links of an empty pool. */
+const none = () => undefined;
 
 // The pool's rules (docs/specs/2026-12-02-todo-pool.md §4, §6): which item may be claimed, by whom, which main is idle and offered, and what a claim's holder's state makes of the claim.
 
@@ -10,17 +12,17 @@ const main = (o: Partial<PoolMain> = {}): PoolMain => ({ session: "m1", name: "d
 
 test("after and for gate claimability; a standing item waits for its due", () => {
 	const dep = item({ id: "p_dep0000000", state: "open" }), it = item({ after: ["p_dep0000000"] });
-	assert.equal(claimable(it, [dep, it], NOW), false, "its after is not done");
-	assert.equal(claimable(it, [{ ...dep, state: "done" }, it], NOW), true);
+	assert.equal(claimable(it, [dep, it], NOW, undefined, none), false, "its after is not done");
+	assert.equal(claimable(it, [{ ...dep, state: "done" }, it], NOW, undefined, none), true);
 	const directed = item({ for: { session: "m2", until: NOW + 5 * MIN } });
-	assert.equal(claimable(directed, [directed], NOW, "m1"), false, "directed at another main until its until");
-	assert.equal(claimable(directed, [directed], NOW, "m2"), true);
-	assert.equal(claimable(directed, [directed], NOW + 6 * MIN, "m1"), true, "anyone after until");
+	assert.equal(claimable(directed, [directed], NOW, "m1", none), false, "directed at another main until its until");
+	assert.equal(claimable(directed, [directed], NOW, "m2", none), true);
+	assert.equal(claimable(directed, [directed], NOW + 6 * MIN, "m1", none), true, "anyone after until");
 	const standing = item({ kind: "standing", every: 86_400_000, due: NOW + MIN });
-	assert.equal(claimable(standing, [standing], NOW), false, "not before its due");
-	assert.equal(claimable(standing, [standing], NOW + MIN), true);
-	assert.equal(claimable(item({ state: "claimed" }), [], NOW), false);
-	assert.equal(claimable(item({ state: "dropped" }), [], NOW), false);
+	assert.equal(claimable(standing, [standing], NOW, undefined, none), false, "not before its due");
+	assert.equal(claimable(standing, [standing], NOW + MIN, undefined, none), true);
+	assert.equal(claimable(item({ state: "claimed" }), [], NOW, undefined, none), false);
+	assert.equal(claimable(item({ state: "dropped" }), [], NOW, undefined, none), false);
 });
 
 test("a standing item's next due: done plus every; a return now; the third return in a row holds it two hours", () => {
@@ -54,24 +56,24 @@ test("who may claim: a coordinator; a standing main only standing items or items
 test("the offer: one idle main per item, longest idle first, among those whose topic covers its own targets; directed items to their main; one offer per main per look", () => {
 	const a = item({ id: "p_aaaaaaaaaa", posted: { by: "x", at: NOW - 30 * MIN } }), b = item({ id: "p_bbbbbbbbbb", posted: { by: "x", at: NOW - 10 * MIN } });
 	const m1 = main({ session: "m1", idleSince: NOW - 5 * MIN }), m2 = main({ session: "m2", idleSince: NOW - 50 * MIN }), m3 = main({ session: "m3", offers: () => false, idleSince: NOW - 90 * MIN }), busy = main({ session: "m4", paneStatus: "working", idleSince: NOW - 99 * MIN });
-	const offers = pickOffer([a, b], [m1, m2, m3, busy], NOW, {});
+	const offers = pickOffer([a, b], [m1, m2, m3, busy], NOW, {}, none);
 	assert.deepEqual(offers.map((o) => [o.item.id, o.main.session]), [["p_aaaaaaaaaa", "m2"], ["p_bbbbbbbbbb", "m1"]], "oldest item first, longest idle covering main; one per main");
 	const directed = item({ id: "p_cccccccccc", for: { session: "m1", until: NOW + MIN } });
-	assert.deepEqual(pickOffer([directed], [m1, m2], NOW, {}).map((o) => o.main.session), ["m1"]);
-	assert.deepEqual(pickOffer([a], [main({ kind: "integrator" })], NOW, {}), [], "an integrator is never offered");
+	assert.deepEqual(pickOffer([directed], [m1, m2], NOW, {}, none).map((o) => o.main.session), ["m1"]);
+	assert.deepEqual(pickOffer([a], [main({ kind: "integrator" })], NOW, {}, none), [], "an integrator is never offered");
 });
 
 test("offers skip the poster, including after expiry and after return; explicit claims stay possible", () => {
 	const poster = main({ session: "s0", idleSince: 0 }), other = main();
 	for (const it of [item(), item({ for: { session: "m2", until: NOW - MIN } }), item({ claims: 1, last: { at: NOW, outcome: "returned" } })]) {
-		assert.deepEqual(pickOffer([it], [poster, other], NOW, {}).map(o => o.main.session), [other.session]);
-		assert.ok(claimable(it, [it], NOW, poster.session) && !mayClaim(poster, it));
+		assert.deepEqual(pickOffer([it], [poster, other], NOW, {}, none).map(o => o.main.session), [other.session]);
+		assert.ok(claimable(it, [it], NOW, poster.session, none) && !mayClaim(poster, it));
 	}
 });
 
 test("an item with no target of its own is offered to no main, and goes to the tower at once", () => {
 	const it = item(), mains = [main({ session: "m1", offers: () => false }), main({ session: "m2", offers: undefined })];
-	assert.deepEqual(pickOffer([it], mains, NOW, {}), [], "a main whose topic covers the project is not offered an untargeted item");
+	assert.deepEqual(pickOffer([it], mains, NOW, {}, none), [], "a main whose topic covers the project is not offered an untargeted item");
 	assert.equal(waitsWhy({ ...it, posted: { ...it.posted, at: NOW } }, NOW, {}, { offered: false, targeted: false }), "untargeted", "at once, not after 15 min");
 	assert.match(waitsText(it, "app", NOW, "untargeted"), /no target/);
 	assert.equal(waitsWhy({ ...it, posted: { ...it.posted, at: NOW - 15 * MIN } }, NOW, {}, { offered: false, targeted: true }), "waited", "a targeted item nobody idle covers waits its 15 min");
@@ -81,38 +83,38 @@ test("an item with no target of its own is offered to no main, and goes to the t
 test("a targeted item goes only to a main whose topic covers its targets", () => {
 	const it = item({ task: { subject: "fe2", metadata: { cwd: "/r/app/apps/fe2" } } });
 	const near = main({ session: "near", idleSince: NOW - MIN, offers: (x) => (x.task.metadata as { cwd?: string } | undefined)?.cwd?.startsWith("/r/app/apps/fe2") === true }), far = main({ session: "far", idleSince: NOW - 99 * MIN, offers: () => false });
-	assert.deepEqual(pickOffer([it], [far, near], NOW, {}).map((o) => o.main.session), ["near"]);
-	assert.deepEqual(pickOffer([it], [far], NOW, {}), []);
+	assert.deepEqual(pickOffer([it], [far, near], NOW, {}, none).map((o) => o.main.session), ["near"]);
+	assert.deepEqual(pickOffer([it], [far], NOW, {}, none), []);
 });
 
 test("no repeat offer to the same main: the item waits 30 min for it, then goes to the next covering main, then the tower", () => {
 	const it = item(), m1 = main({ session: "m1", idleSince: NOW - 90 * MIN }), m2 = main({ session: "m2", idleSince: NOW - 5 * MIN });
 	const sent = { [offerKey(it, "m1")]: NOW - 10 * MIN };
-	assert.deepEqual(pickOffer([it], [m1, m2], NOW, sent), [], "m1's offer still waits");
+	assert.deepEqual(pickOffer([it], [m1, m2], NOW, sent, none), [], "m1's offer still waits");
 	assert.equal(waitsWhy(it, NOW, sent, { offered: false, targeted: true }), undefined, "no tower while an offer waits");
 	const later = { [offerKey(it, "m1")]: NOW - 31 * MIN };
-	assert.deepEqual(pickOffer([it], [m1, m2], NOW, later).map((o) => o.main.session), ["m2"], "m1 is not offered it again");
+	assert.deepEqual(pickOffer([it], [m1, m2], NOW, later, none).map((o) => o.main.session), ["m2"], "m1 is not offered it again");
 	const both = { ...later, [offerKey(it, "m2")]: NOW - 31 * MIN };
-	assert.deepEqual(pickOffer([it], [m1, m2], NOW, both), [], "none is left");
+	assert.deepEqual(pickOffer([it], [m1, m2], NOW, both, none), [], "none is left");
 	assert.equal(waitsWhy(it, NOW, both, { offered: false, targeted: true }), "unclaimed");
 	const next = { ...it, claims: 1 };
-	assert.deepEqual(pickOffer([next], [m1], NOW, both).map((o) => o.main.session), ["m1"], "a claim starts a new round: a returned item is offered afresh");
+	assert.deepEqual(pickOffer([next], [m1], NOW, both, none).map((o) => o.main.session), ["m1"], "a claim starts a new round: a returned item is offered afresh");
 });
 
 test("a decline moves the item on at once: to the next covering main, or the tower", () => {
 	const it = item({ declines: [{ by: "m1", at: NOW - MIN, round: 0, why: "not my scope" }] }), m1 = main({ session: "m1", idleSince: NOW - 90 * MIN }), m2 = main({ session: "m2", idleSince: NOW - 5 * MIN });
 	const sent = { [offerKey(it, "m1")]: NOW - 2 * MIN };
-	assert.deepEqual(pickOffer([it], [m1, m2], NOW, sent).map((o) => o.main.session), ["m2"], "not after 30 min: now");
+	assert.deepEqual(pickOffer([it], [m1, m2], NOW, sent, none).map((o) => o.main.session), ["m2"], "not after 30 min: now");
 	assert.equal(waitsWhy(it, NOW, sent, { offered: false, targeted: true }), "unclaimed", "nobody else: the tower");
 	assert.match(waitsText(it, "app", NOW, "unclaimed"), /not my scope/);
 });
 
 test("an item for a main is offered to that main only, target or none", () => {
 	const it = item({ for: { session: "m1", until: NOW + 10 * MIN } }), m1 = main({ session: "m1", offers: () => false }), m2 = main({ session: "m2", idleSince: NOW - 99 * MIN });
-	assert.deepEqual(pickOffer([it], [m2, m1], NOW, {}).map((o) => o.main.session), ["m1"]);
-	assert.deepEqual(pickOffer([it], [m2], NOW, {}), []);
+	assert.deepEqual(pickOffer([it], [m2, m1], NOW, {}, none).map((o) => o.main.session), ["m1"]);
+	assert.deepEqual(pickOffer([it], [m2], NOW, {}, none), []);
 	assert.equal(waitsWhy({ ...it, posted: { ...it.posted, at: NOW } }, NOW, {}, { offered: false, targeted: false }), undefined, "no tower at once while it is its main's");
-	assert.deepEqual(pickOffer([it], [m1], NOW, { [offerKey(it, "m1")]: NOW - 40 * MIN }), [], "and once");
+	assert.deepEqual(pickOffer([it], [m1], NOW, { [offerKey(it, "m1")]: NOW - 40 * MIN }, none), [], "and once");
 });
 
 test("the lease: every row of §4's table", () => {

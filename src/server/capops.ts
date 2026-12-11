@@ -16,7 +16,7 @@ import { startLoadSampler } from "./loadsampler.ts";
 import { stallTarget } from "./stallops.ts";
 import { createPoolWatch } from "./poolwatch.ts";
 import { createRedNotice, type KnownSession, type RedNoticeDeps } from "./rednotice.ts";
-import { devicePool } from "../pool/store.ts";
+import { devicePool, poolLinks } from "../pool/store.ts";
 import { autoLook, type PlaceDeps, syncRemote } from "../pool/place.ts";
 import { inTestRun } from "./testguard.ts";
 import { readTowerRuns } from "./towerruns.ts";
@@ -135,7 +135,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			o.activity?.(facts);
 			return facts;
 		},
-		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: (facts, caps, dev, items) => pool.tick(facts, caps, dev, items), poolItems: () => devicePool(o.stateDir),
+		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: (facts, caps, dev, items) => pool.tick(facts, caps, dev, items), poolItems: () => ((items) => items && { items, link: poolLinks(o.stateDir) })(devicePool(o.stateDir)),
 		grant: (session, text, kind) => o.tellSession(session, text, kind === "grant" ? "capacity_grant" : undefined).then((r) => r === "delivered" || r === "queued", () => false), // the launch queue's notices (capqueue.ts)
 		alive: () => (cwds.size ? new Set(cwds.keys()) : undefined), // every session of the reading, a main of another Herdr slot's too
 		...o.over,

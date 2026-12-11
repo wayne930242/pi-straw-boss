@@ -5,7 +5,7 @@ import { createQueueWatch, queueDir, queueSummary } from "../capqueue.ts";
 import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, type Pressure, joinCaps, LOAD_SHARE, type MainCap, type MainFacts, type MainRow, pauseText, purgeCaps, readCaps, type SnoozeEnds, readDevice, readSent, roomFor, SILENT_MS, STALE_DEFAULTS, type StaleMs, THROTTLE_MS, UNDER_HOLD_MS, underFor, writeDevice, writeSent } from "../capacity.ts";
 import { endOf, type HeldBy, holderName, holdOf, readHold, readIgnored, shortOf, writeHold } from "../hold.ts";
 import type { EndedHold, Hold } from "../link/holds.ts";
-import type { Item } from "../pool/rule.ts";
+import type { Item, Links } from "../pool/rule.ts";
 import { freshPressure } from "./loadstate.ts";
 import { addSlept, asleepStep, awakeBetween, LATE_MS, readSlept, type Slept, SLEPT_MIN_MS, writeSlept } from "./awake.ts";
 import type { LoadSample } from "./loadsampler.ts";
@@ -82,7 +82,7 @@ export interface CapDeps {
 	/** The work pool's look (poolwatch.ts, docs/specs/2026-12-02-todo-pool.md §4) over the same facts, after the device row is written. */
 	pool?(facts: MainFacts[], caps: MainCap[], dev: DeviceCap, items?: Item[]): Promise<void>;
 	/** Every pool item of the device, ready work and claimed points of the row (§7). */
-	poolItems?(): Item[] | undefined;
+	poolItems?(): { items: Item[]; link: Links } | undefined;
 	/** Tells a main of the launch queue (capqueue.ts, docs/specs/2026-12-05-load-gate.md §2.3): its grant (`kind=capacity_grant`), or why its ticket went; true when it took it. */
 	grant?(session: string, text: string, kind: "grant" | "drop"): Promise<boolean>;
 	/** Every session the broker listed at this look's reading, of any Herdr slot: a queued launch's main is gone only when it is not among them; none: the live mains and trains. */
@@ -217,7 +217,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			if (dev.unattended) for (const r of dev.mains) ((why) => why !== holds.get(r.session) && (why ? (holds.set(r.session, why), d.log("capacity-not-stale", { main: r.name, session: r.session, why, open: r.open })) : holds.delete(r.session)))(r.open > 0 && !r.stale ? r.hold : undefined);
 			for (const k of holds.keys()) if (!dev.mains.some((r) => r.session === k)) holds.delete(k);
 			for (const n of q.notices) { if (n.kind === "grant" && !queue.active(n.id)) continue; const ok = Boolean(await d.grant?.(n.session, n.text, n.kind).catch(() => false)); if (ok && n.kind === "grant") woken.add(n.session); if (!ok) d.log("admit-untold", { kind: n.kind, session: n.session }); if (n.kind === "grant") try { queue.told(n.id, ok); } catch { /* sent again next look, or counted unused */ } }
-			await d.pool?.(facts, caps, dev, items).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
+			await d.pool?.(facts, caps, dev, items?.items).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			// A main whose Herdr pane is working is not asked (boss 2026-11-26): its own copy of `under` is not sent, and `under-30m` tells its tower and the standing main to ask it nothing.
 			const bySession = new Map(facts.map(m => [m.session, m]));
 			const standing = (subject?: string) => dev.mains.find((r) => r.standing && r.session !== subject)?.session;

@@ -9,7 +9,7 @@ import { todoDeadlines } from "./todoledger.ts";
 import type { Todo } from "./items.ts";
 import { type PoolFacts, poolCap } from "./pool/cap.ts";
 import { readWaitIndex, type WaitIndex } from './pool/waitindex.ts';
-import type { Item } from "./pool/rule.ts";
+import type { Item, Links } from "./pool/rule.ts";
 import { readSnoozes, type Snooze, snoozeEnd, snoozeId, type WatchFact } from "./snooze.ts";
 import { adjustWho, budgetNow, type CapAdjust } from "./capadjust.ts";
 import { type MemorySignal, PRESSURE, type PressureReading } from "./pressurefigures.ts";
@@ -257,7 +257,7 @@ export function staleFacts(m: StaleMain, c: Pick<MainCap, "open" | "pause" | "de
 
 /** The device row: count running owners' todo points, 1 for each unmatched worker or train, nothing for the main itself. Ready: pending with blockers done and no running owner.
  * Waking the main requires a ready job matched by id to a due open todo. Unknown or unlisted jobs are not evidence, whatever the aggregate ready count. */
-export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: number | undefined; adjust?: Omit<CapAdjust, "v"> | undefined; load1: number; cores: number; pressure?: Pressure | undefined; unattended: boolean; now: number; stale?: StaleMs; ends?: SnoozeEnds; /** Every pool item of the device: claimable ones are ready work, claimed points in use until a worker runs them. */ pool?: Item[] }): DeviceCap {
+export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: number | undefined; adjust?: Omit<CapAdjust, "v"> | undefined; load1: number; cores: number; pressure?: Pressure | undefined; unattended: boolean; now: number; stale?: StaleMs; ends?: SnoozeEnds; /** Every pool item of the device: claimable ones are ready work, claimed points in use until a worker runs them; `link`, the store's links of every pool. */ pool?: { items: Item[]; link: Links } }): DeviceCap {
 	const caps = new Map(o.caps.map((c) => [c.session, c])), trains = o.mains.filter((m) => m.role === "train").map((m) => nameKey(m.name)), named = new Set<string>();
 	const mains = o.mains.filter((m) => m.role === "main").map((m): MainRow => {
 		const c = caps.get(m.session), own = new Set(m.workers.map(nameKey)), runs = (owner?: string) => owner !== undefined && (own.has(nameKey(owner)) || trains.includes(nameKey(owner)));
@@ -282,7 +282,7 @@ export function joinCaps(o: { mains: MainFacts[]; caps: MainCap[]; budget?: numb
 			...(sf.todos ? { todos: sf.todos.slice(0, SHOWN), unanswered: sf.unanswered ?? sf.todos.length } : {}), ...(sf.stale ? { basis: sf.basis ?? 0, todosKey: todosKey(c) } : {}), ...(sf.moved !== undefined ? { moved: sf.moved } : {}), ...(sf.woke ? { woke: sf.woke } : {}), ...(sf.snoozes.length ? { snoozes: sf.snoozes } : {}),
 		};
 	});
-	const pool = o.pool && poolCap(o.pool, new Set(o.caps.flatMap((c) => c.doing.flatMap((j) => (j.uid ? [j.uid] : [])))), o.now), loose = trains.filter((t) => !named.has(t)).length * DEFAULT_POINTS + (pool?.facts.claimedPoints ?? 0);
+	const pool = o.pool && poolCap(o.pool.items, new Set(o.caps.flatMap((c) => c.doing.flatMap((j) => (j.uid ? [j.uid] : [])))), o.now, o.pool.link), loose = trains.filter((t) => !named.has(t)).length * DEFAULT_POINTS + (pool?.facts.claimedPoints ?? 0);
 	const smallest = [...mains.flatMap((r) => (r.minReady !== undefined ? [r.minReady] : [])), ...(pool?.minReady !== undefined ? [pool.minReady] : [])];
 	return {
 		v: 1, at: o.now, points: round(mains.reduce((n, r) => n + r.points, 0) + loose), ...(o.budget !== undefined ? { budget: o.budget } : {}), ...(o.adjust && o.budget !== undefined ? { adjust: o.adjust } : {}), load1: round(o.load1), cores: o.cores, ...(o.pressure ? { pressure: o.pressure } : {}),

@@ -17,6 +17,8 @@ import { FakeRelay } from "./link/fake-relay.ts";
 import { until } from "./link/fakes.ts";
 import { clientFor, netOf, TEAM_HEX, writeDevice, writeTeam } from "./link/holder-world.ts";
 import { DEVICES, det, LABELS, TEAM, teamKey, view } from "./link/scenario.ts";
+/** No link reached: the store's links of an empty pool. */
+const none = () => undefined;
 
 // Phase C of the work pool, C1 (docs/specs/2026-12-02-todo-pool.md §8, Phase C): the link messages that move an item from its home to a teammate's device. The home pushes it and marks it `sending`; the
 // target stores it and acks; the home writes `sent` and confirms; only then may the target offer it. Without an ack in 10 minutes the home takes it back, and a late ack gets a cancel; a `sent` item never
@@ -86,8 +88,8 @@ test("push, ack and confirm: the home goes sending then sent; the target offers 
 	assert.deepEqual([home.away?.device, home.away?.pushId, home.away?.at], [dave.id, PUSH, NOW]);
 	const there = receivedItem({ repo: "app", task: item().task, posted: { name: "api work", at: NOW } }, { item: "p_aaaaaaaaaa", pushId: PUSH, team: TEAM_HEX, device: alice.id, label: "alice-mac", project: "/box/app", now: NOW });
 	assert.deepEqual([there.state, there.project, there.from?.device, there.from?.confirmed], ["open", "/box/app", alice.id, undefined]);
-	assert.equal(claimable(there, [there], NOW), false, "no offer before the confirm");
-	assert.deepEqual(pickOffer([there], [main()], NOW, {}), []);
+	assert.equal(claimable(there, [there], NOW, undefined, none), false, "no offer before the confirm");
+	assert.deepEqual(pickOffer([there], [main()], NOW, {}, none), []);
 	const acked = homeTake(home, { op: "ack", pushId: PUSH, item: home.id }, dave.id, NOW + MIN);
 	assert.equal(acked.item?.state, "sent");
 	assert.deepEqual(acked.reply, { op: "confirm", pushId: PUSH, item: home.id });
@@ -96,8 +98,8 @@ test("push, ack and confirm: the home goes sending then sent; the target offers 
 	assert.equal(confirmed.confirmed, true);
 	assert.equal(confirmed.item?.from?.confirmed, NOW + MIN);
 	assert.equal(targetTake(there, { op: "confirm", pushId: PUSH, item: there.id }, eve.id, NOW + MIN).item, undefined, "a confirm from another device changes nothing");
-	assert.equal(claimable(confirmed.item!, [confirmed.item!], NOW + MIN), true);
-	assert.deepEqual(pickOffer([confirmed.item!], [main()], NOW + MIN, {}).map((o) => o.item.id), [there.id]);
+	assert.equal(claimable(confirmed.item!, [confirmed.item!], NOW + MIN, undefined, none), true);
+	assert.deepEqual(pickOffer([confirmed.item!], [main()], NOW + MIN, {}, none).map((o) => o.item.id), [there.id]);
 });
 
 test("the home takes the item back after 10 minutes without an ack; a late ack gets a cancel, and the cancel drops the target's copy", () => {

@@ -1,4 +1,4 @@
-import { claimable, isScript, type Item } from "./rule.ts";
+import { claimable, isScript, type Item, type Links } from "./rule.ts";
 
 // The pool in the device's capacity (docs/specs/2026-12-02-todo-pool.md §7): claimable items are ready work, and a claimed item's points are in use from the claim until its holder's capacity file shows a worker on
 // that task (`doing` lists the claim's uid) or the item ends, so idle mains do not claim more than the room. A script's claim is a unit of its own. Pure.
@@ -7,8 +7,9 @@ export interface PoolFacts { open: number; claimable: number; claimed: number; c
 export interface PoolCap { /** The claims counted in use, by uid, holder and points (the launch of one takes its points over, review F002). */ claims: { uid: string; by: string; points: number }[]; facts: PoolFacts; minReady?: number; /** Claimed points by holder session (a script's under its `script:<label>`). */ held: Map<string, number>; units: { name: string; points: number }[] }
 const pts = (it: Item) => it.task.points ?? 1;
 /** `items`: every pool's items on this device; `running`: the uids each main's capacity file lists as doing. */
-export function poolCap(items: readonly Item[], running: ReadonlySet<string>, now: number): PoolCap {
-	const free = items.filter((it) => claimable(it, items, now, it.for?.session)), claimed = items.filter((it) => it.state === "claimed" && it.claim);
+/** `link`: every pool's links (store.ts `poolLinks` with no key). */
+export function poolCap(items: readonly Item[], running: ReadonlySet<string>, now: number, link: Links): PoolCap {
+	const free = items.filter((it) => claimable(it, items, now, it.for?.session, link)), claimed = items.filter((it) => it.state === "claimed" && it.claim);
 	const held = new Map<string, number>(), units: PoolCap["units"] = [], counted: PoolCap["claims"] = [];
 	let claimedPoints = 0;
 	for (const it of claimed) {

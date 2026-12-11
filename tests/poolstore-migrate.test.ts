@@ -12,6 +12,8 @@ import { readSide } from "../src/pool/side.ts";
 import { claimable } from "../src/pool/rule.ts";
 import { claimItem, finishItem, poolDir, poolKey, postItem, purgeItems, readItem, readItems, returnItem } from "../src/pool/store.ts";
 import { waitResolver } from "../src/server/waitresolve.ts";
+/** No link reached: the store's links of an empty pool. */
+const none = () => undefined;
 
 // The move of sb's pool into the work store (docs/specs/2026-12-11-work-store.md §8, §9 row 2): the live item shapes become records and sidecars with their uids, `items/` gives way to a regular file an older sb
 // trips on, a second run does nothing; and the pool on the store keeps what ttt writes (a person's claim, `ext.ttt`) as it found it.
@@ -73,7 +75,7 @@ test("the live shapes become records and sidecars with their uids, and the pool 
 	assert.deepEqual([it.posted, it.away, it.history.length], [{ by: "session:01a22c64-poster", name: "poster", at: NOW - 60 * MIN }, undefined, 2]);
 	const held = readItem(w.state, w.key, P5)!;
 	assert.deepEqual([held.state, held.claim?.by, held.claim?.imported, held.for?.until], ["claimed", "01a245c4-holder", undefined, NOW + 15 * MIN]);
-	assert.equal(claimable(readItem(w.state, w.key, P6)!, readItems(w.state, w.key), NOW), true, "its after item is done");
+	assert.equal(claimable(readItem(w.state, w.key, P6)!, readItems(w.state, w.key), NOW, undefined, none), true, "its after item is done");
 });
 
 test("the migration keeps each item's last change time as its record's updated (NewRecord.updated)", () => {
@@ -110,6 +112,19 @@ test("RV-F002: an after target swept at 7 days + 1 ms keeps its waiter claimable
 	assert.equal(readItem(state, key, a.id), undefined, "swept");
 	assert.ok(!("refusal" in claimItem(state, key, b.id, { by: "m2", now: Date.now() })), "the waiter is claimable");
 	assert.deepEqual(await waitResolver(state, [], readItems(state, key), [])(`item:${a.id}`), { state: "landed" });
+});
+
+test("RV2-F002: the capacity count reaches a waiter whose after target was swept, through the store's links", async () => {
+	const { poolCap } = await import("../src/pool/cap.ts");
+	const { poolLinks } = await import("../src/pool/store.ts");
+	const r = repos(), state = mkdtempSync(join(tmpdir(), "sb-tomb2-")), { key, project } = poolKey(r.sb), t0 = Date.now() - 8 * 86_400_000;
+	const a = postItem(state, { project, task: { subject: "first" }, by: "boss", now: t0 });
+	const got = claimItem(state, key, a.id, { by: "m", now: t0 });
+	assert.ok(!("refusal" in got));
+	finishItem(state, key, a.id, { n: got.n, now: t0 });
+	postItem(state, { project, task: { subject: "second" }, by: "boss", now: t0, after: [a.id] });
+	purgeItems(state, t0 + 7 * 86_400_000 + 1);
+	assert.equal(poolCap(readItems(state, key), new Set(), Date.now(), poolLinks(state, key)).facts.claimable, 1);
 });
 
 test("RV-F008: an item that cannot move goes to items.failed/, and the marker stands anyway", () => {
@@ -168,8 +183,8 @@ test("a record a person holds or is assigned is never claimable by sb (B1, Q4)",
 	const assigned = tttRecord(project, { state: "open", title: "for weihung", for: { user: "weihung" } });
 	const items = readItems(state, key), h = items.find((i) => i.id === held.uid)!, a = items.find((i) => i.id === assigned.uid)!;
 	assert.deepEqual([h.state, h.claim, h.holder], ["claimed", undefined, { kind: "user", user: "weihung" }]);
-	assert.equal(claimable(h, items, NOW), false);
-	assert.equal(claimable(a, items, NOW, "any-session"), false);
+	assert.equal(claimable(h, items, NOW, undefined, none), false);
+	assert.equal(claimable(a, items, NOW, "any-session", none), false);
 	assert.match(String((claimItem(state, key, held.uid, { by: "main-1", now: NOW }) as { refusal: string }).refusal), /claimed by user weihung/);
 	assert.match(String((claimItem(state, key, assigned.uid, { by: "main-1", now: NOW }) as { refusal: string }).refusal), /assigned to weihung/);
 });

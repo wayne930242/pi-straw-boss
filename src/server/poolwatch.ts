@@ -164,7 +164,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				const items = readItems(d.stateDir, key), links = poolLinks(d.stateDir, key), open = items.filter((it) => claimable(it, items, now, it.for?.session, links) && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts)
 				for (const it of items) if (it.state === "open") rounds.add(`${it.id}#${offerRound(it)}:`);
 				const offeredNow = new Set<string>();
-				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, items, red, posterLineages(d.stateDir, open))) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item, main.session)] = now, offered.add(main.session), offeredNow.add(item.id)); // one offer per main per look, over every pool; at an attended device's red only urgent items (docs/specs/2026-12-05-load-gate.md §2.1)
+				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, links, items, red, posterLineages(d.stateDir, open))) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item, main.session)] = now, offered.add(main.session), offeredNow.add(item.id)); // one offer per main per look, over every pool; at an attended device's red only urgent items (docs/specs/2026-12-05-load-gate.md §2.1)
 				// No target, or no covering main took it: one notice to the project's tower, once per 2 hours. An item held back for an attended device's red is neither (review RV-F002).
 				for (const it of open) {
 					if (red && !urgentProven(it)) continue;

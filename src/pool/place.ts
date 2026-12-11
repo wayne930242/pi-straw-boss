@@ -1,8 +1,8 @@
 import { inside } from "../link/routing.ts";
 import { POOL_CAP, type PoolTarget, type PoolWire, type WirePoolItem, wireTask } from "../link/pool.ts";
 import { pushItem } from "./away.ts";
-import {claimable, type Item} from "./rule.ts";
-import { readItems, readPools, updateItem } from "./store.ts";
+import {claimable, type Item, type Links} from "./rule.ts";
+import { poolLinks, readItems, readPools, updateItem } from "./store.ts";
 import { checkTask } from "./task.ts";
 
 // Posting to a teammate's device (docs/specs/2026-12-02-todo-pool.md §3 "Who may post, and where", §7 `device: "auto"`), under today's trust rules unchanged: the target's policy must trust this computer at
@@ -35,7 +35,7 @@ export function pickAuto(it: Item, targets: readonly PoolTarget[], self: string,
 	return targets.find((t) => !t.attended && t.poolOk && (!t.heldBy || t.heldBy === self) && !refused.has(t.label) && roomFor(t, it.task.points ?? 1, now));
 }
 /** An `auto` item nobody here took in 5 minutes since it was posted or came back. */
-const autoDue = (it: Item, pool:Item[], now: number) => it.device?.to === "auto" && claimable(it,pool,now) && it.kind === "once" && !it.claim && !it.from && now - Math.max(it.posted.at,it.until??0, ...it.history.filter((h) => h.what === "returned").map((h) => h.at)) >= AUTO_AFTER_MS;
+const autoDue = (it: Item, pool:Item[], now: number, link: Links) => it.device?.to === "auto" && claimable(it,pool,now,undefined,link) && it.kind === "once" && !it.claim && !it.from && now - Math.max(it.posted.at,it.until??0, ...it.history.filter((h) => h.what === "returned").map((h) => h.at)) >= AUTO_AFTER_MS;
 
 export interface PlaceDeps {
 	stateDir: string; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
@@ -69,8 +69,8 @@ export async function autoLook(d: PlaceDeps): Promise<number> {
 	const now = d.now(), self = d.self();
 	if (!self || !d.attended()) return 0;
 	let n = 0;
-	for (const { key } of readPools(d.stateDir)) {const pool=readItems(d.stateDir,key); for (const it of pool) {
-		if (!autoDue(it, pool,now)) continue;
+	for (const { key } of readPools(d.stateDir)) {const pool=readItems(d.stateDir,key), links=poolLinks(d.stateDir,key); for (const it of pool) {
+		if (!autoDue(it, pool,now,links)) continue;
 		const to = pickAuto(it, d.targets(), self, now);
 		if (!to) continue;
 		try { await placeItem(d, key, it.id, to); n++; d.log("pool-auto", { item: it.id, to: to.short }); } catch (error) { d.log("pool-auto-failed", { item: it.id, text: (error as Error).message.slice(0, 200) }); }

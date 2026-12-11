@@ -10,6 +10,8 @@ import type { Tier } from "../src/priority.ts";
 import { type Item, pickOffer, type PoolMain } from "../src/pool/rule.ts";
 import { createCapWatch } from "../src/server/capwatch.ts";
 import { fakeClock } from "./fake-clock.ts";
+/** No link reached: the store's links of an empty pool. */
+const none = () => undefined;
 
 // The launch queue of the attended device's red gate (docs/specs/2026-12-05-load-gate.md §2.3, §2.4): a ticket per queued worker launch, granted by the sb server at each capacity look in
 // `orderKey` order (none at red, one a minute at amber, up to three at green), a blocked ticket skipped, an unused grant returned with its queue time and dropped after two, a ticket gone with its
@@ -228,7 +230,7 @@ test("no pool offer to an attended main at red but a verified urgent item", () =
 	const item = (id: string, o: Partial<Item> = {}): Item => ({ v: 1, id, project: "/r/web", kind: "once", task: { subject: id, points: 1 }, posted: { by: "s0", at: NOW - 20 * MIN }, state: "open", runs: 0, history: [], ...o });
 	const main = (session: string): PoolMain => ({ session, name: session, kind: "coordinator", tabMain: true, paneStatus: "idle", brokerIdle: true, doing: 0, ready: 0, runs: 0, covers: () => true, fits: () => true, offers: () => true, idleSince: NOW - 30 * MIN });
 	const plain = item("p_aaaaaaaaaa"), claimedUrgent = item("p_bbbbbbbbbb", { task: { subject: "hotfix", metadata: { priority: "urgent" } }, priorityProof: "ticket" }), unproven = item("p_cccccccccc", { task: { subject: "says urgent", metadata: { priority: "urgent" } } });
-	const offered = (red: boolean) => pickOffer([plain, claimedUrgent, unproven], [main("m1"), main("m2"), main("m3")], NOW, {}, undefined, red).map((o) => o.item.id).sort();
+	const offered = (red: boolean) => pickOffer([plain, claimedUrgent, unproven], [main("m1"), main("m2"), main("m3")], NOW, {}, none, undefined, red).map((o) => o.item.id).sort();
 	assert.deepEqual(offered(false), ["p_aaaaaaaaaa", "p_bbbbbbbbbb", "p_cccccccccc"]);
 	assert.deepEqual(offered(true), ["p_bbbbbbbbbb"], "at red only the item whose urgent tier the pool verified at post");
 });

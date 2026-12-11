@@ -64,12 +64,14 @@ export const isJobClaim = (by: string) => /^script:job-[0-9a-f]{8}$/.test(by);
 /**
  * Whether `it` may be claimed now: open, a pushed item once its home confirmed it, and no block of the work store's rules (docs/specs/2026-12-11-work-store.md §6): every `after` item done, every other wait landed,
  * no future `until`, a standing item due, and a directed item only by its main (`who`) until `until`; an item assigned to a person never. `who` is the claimant's lineage head, which the caller resolves; left out, a
- * directed item counts as claimable only past its `until`. `link`: the store's links (`poolLinks`), so an `item:` swept away stays reached by its tomb (RV-F002).
+ * directed item counts as claimable only past its `until`. `link`: the store's links (`poolLinks`), required, so an `item:` swept away stays reached by its tomb (RV-F002, RV2-F002).
  */
-export function claimable(it: Item, pool: readonly Item[], now: number, who?: string, link?: (token: string) => LinkState | undefined): boolean {
+/** How the store answers a link (store.ts `poolLinks`). */
+export type Links = (token: string) => LinkState | undefined;
+export function claimable(it: Item, pool: readonly Item[], now: number, who: string | undefined, link: Links): boolean {
 	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return false; // a pushed item is offered only after its home confirmed it (Phase C)
 	const states = new Map(pool.map((x) => [x.id, x.state]));
-	return blocks(blockRecord(it), { now, ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") && states.has(t.slice(5)) ? itemLink(states.get(t.slice(5))) : link?.(t)) }).length === 0;
+	return blocks(blockRecord(it), { now, ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") && states.has(t.slice(5)) ? itemLink(states.get(t.slice(5))) : link(t)) }).length === 0;
 }
 /** An item's state as an `item:` link: done is landed, dropped dropped, unknown none (the rules count it open). */
 const itemLink = (s: ItemState | undefined): LinkState | undefined => (s === undefined ? undefined : s === "done" ? "landed" : s === "dropped" ? "dropped" : "open");
@@ -137,14 +139,14 @@ const directed = (it: Item, now: number) => Boolean(it.for && now < it.for.until
  * topic covers the item's own targets (`offers`), so an item with no target is offered to nobody. Each main is offered an item once per round: an item waits 30 minutes for the main offered it, then goes to the next,
  * and a decline moves it on at once. One offer per main per look. `red`: an attended device at full load is offered only an `urgentProven` item.
  */
-export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], now: number, sent: Readonly<Record<string, number>>, pool: readonly Item[] = items, red = false, posters?: ReadonlyMap<string, readonly string[]>): { item: Item; main: PoolMain }[] {
+export function pickOffer(items: readonly Item[], mains: readonly PoolMain[], now: number, sent: Readonly<Record<string, number>>, link: Links, pool: readonly Item[] = items, red = false, posters?: ReadonlyMap<string, readonly string[]>): { item: Item; main: PoolMain }[] {
 	const out: { item: Item; main: PoolMain }[] = [], taken = new Set<string>();
 	const idle = mains.filter(idleFor).sort((a, b) => (a.idleSince ?? now) - (b.idleSince ?? now));
 	const order = items.filter((it) => !red || urgentProven(it)).sort((a, b) => Number(directed(b, now)) - Number(directed(a, now)) || a.posted.at - b.posted.at);
 	for (const it of order) {
 		if (pending(it, sent, now)) continue;
 		const asked = new Set(offeredTo(it, sent).map((o) => o.session)), no = declinedBy(it);
-		const m = idle.find((x) => it.posted.by !== `session:${x.session}` && !posters?.get(it.posted.by)?.includes(x.session) && !taken.has(x.session) && !asked.has(x.session) && !no.has(x.session) && claimable(it, pool, now, x.session) && !mayClaim(x, it) && (directed(it, now) || x.offers?.(it) === true));
+		const m = idle.find((x) => it.posted.by !== `session:${x.session}` && !posters?.get(it.posted.by)?.includes(x.session) && !taken.has(x.session) && !asked.has(x.session) && !no.has(x.session) && claimable(it, pool, now, x.session, link) && !mayClaim(x, it) && (directed(it, now) || x.offers?.(it) === true));
 		if (m) (taken.add(m.session), out.push({ item: it, main: m }));
 	}
 	return out;
