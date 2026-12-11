@@ -28,6 +28,13 @@ async function mainAt(id: string, cwd: string, pane = `w${id}:p1`): Promise<{ m:
 	return { m, ledger, moves };
 }
 
+test('blocked named-device work: fresh posts refuse, moves stay here with an explanation',async()=>{
+ const r=repos(),{m}=await mainAt('poster',r.sb),key=poolKey(r.sb).key;
+ assert.match(text(await m.call('pool',{action:'post',device:'box',what:'timed',until:'2h'})),/blocked.*without device/);assert.equal(readItems(world.stateDir,key).length,0);
+ await m.call('todo',{action:'create',subject:'move me'});const moved=await m.call('todo',{action:'move',ids:[1],to:'pool'}), move=(moved.result.details as {movePath:string}).movePath;
+ assert.match(text(await m.call('pool',{action:'post',device:'box',move,until:'2h'})),/p_[a-z2-7]+ stays here: blocked until/);assert.equal(readItems(world.stateDir,key).length,1);
+});
+test('pool describes remote pulls and approvals',async()=>{const r=repos(),{m}=await mainAt('poster',r.sb);const desc=m.tools.get('pool')!.description;assert.match(desc,/claim.*item.*device.*pull/i);assert.match(desc,/post.*item.*device.*approv/i);});
 test("a main posts fresh work to its own project; a started binding is refused; members and children can post", async () => {
 	const r = repos(), { m } = await mainAt("m1", r.wt);
 	const ok = await m.call("pool", { action: "post", what: "Port the parser", points: 2 });
@@ -167,6 +174,9 @@ test("a workspace tower posts only to the projects of its own workspace's panes"
 	await tower.start();
 	for (const p of world.herdr.panes) if (p.pane_id === "wT:p1") p.cwd = r.wt;
 	assert.ok(tower.tools.has("pool"), "a pi tower has the pool tool");
+	const req={item:'p_abcdefghij', device:'ci-box'};
+	assert.match(text(await tower.call('pool',{action:'post',...req})),/Straw Link is not set up/, 'a local tower approval reaches the link holder');
+	assert.match(text(await tower.call('pool',{action:'claim',...req})),/main/, 'a tower still cannot request work');
 	const ok = await tower.call("pool", { action: "post", project: r.sb, what: "in its workspace" });
 	assert.equal(ok.isError, false, text(ok));
 	const out = await tower.call("pool", { action: "post", project: r.ttt, what: "elsewhere" });

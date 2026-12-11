@@ -63,7 +63,7 @@ export function postMove(stateDir: string, file: string, o: PostOpts & { from?: 
 	const ids = new Map<number, string>(), out: Item[] = [];
 	for (const t of [...m.tasks].sort((a, b) => Number(a.id) - Number(b.id))) {
 		const after = (Array.isArray(t.blockedBy) ? t.blockedBy : []).flatMap((d) => (ids.has(d as number) ? [ids.get(d as number)!] : []));
-		const it = postItem(stateDir, { ...common(o), ...(isObject(t.metadata) && t.metadata.priority === "urgent" ? { priorityProof: "ledger" } : {}), task: aimed(withoutProof(poolTaskOf(t)), o), ...(after.length ? { after } : {}) });
+		const it = postItem(stateDir, { ...common(o), ...(isObject(t.metadata) && t.metadata.priority === "urgent" ? { priorityProof: "ledger" } : {}), task: aimed(withoutProof(poolTaskOf(t)), o), ...((after.length || o.after?.length) ? { after:[...new Set([...after,...(o.after??[])])] } : {}) });
 		ids.set(Number(t.id), it.id);
 		out.push(it);
 	}

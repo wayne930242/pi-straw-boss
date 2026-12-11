@@ -1,7 +1,7 @@
 import { inside } from "../link/routing.ts";
 import { POOL_CAP, type PoolTarget, type PoolWire, type WirePoolItem, wireTask } from "../link/pool.ts";
 import { pushItem } from "./away.ts";
-import type { Item } from "./rule.ts";
+import {claimable, type Item} from "./rule.ts";
 import { readItems, readPools, updateItem } from "./store.ts";
 import { checkTask } from "./task.ts";
 
@@ -35,7 +35,7 @@ export function pickAuto(it: Item, targets: readonly PoolTarget[], self: string,
 	return targets.find((t) => !t.attended && t.poolOk && (!t.heldBy || t.heldBy === self) && !refused.has(t.label) && roomFor(t, it.task.points ?? 1, now));
 }
 /** An `auto` item nobody here took in 5 minutes since it was posted or came back. */
-const autoDue = (it: Item, now: number) => it.device?.to === "auto" && it.state === "open" && it.kind === "once" && !it.claim && !it.from && now - Math.max(it.posted.at, ...it.history.filter((h) => h.what === "returned").map((h) => h.at)) >= AUTO_AFTER_MS;
+const autoDue = (it: Item, pool:Item[], now: number) => it.device?.to === "auto" && claimable(it,pool,now) && it.kind === "once" && !it.claim && !it.from && now - Math.max(it.posted.at,it.until??0, ...it.history.filter((h) => h.what === "returned").map((h) => h.at)) >= AUTO_AFTER_MS;
 
 export interface PlaceDeps {
 	stateDir: string; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
@@ -69,12 +69,12 @@ export async function autoLook(d: PlaceDeps): Promise<number> {
 	const now = d.now(), self = d.self();
 	if (!self || !d.attended()) return 0;
 	let n = 0;
-	for (const { key } of readPools(d.stateDir)) for (const it of readItems(d.stateDir, key)) {
-		if (!autoDue(it, now)) continue;
+	for (const { key } of readPools(d.stateDir)) {const pool=readItems(d.stateDir,key); for (const it of pool) {
+		if (!autoDue(it, pool,now)) continue;
 		const to = pickAuto(it, d.targets(), self, now);
 		if (!to) continue;
 		try { await placeItem(d, key, it.id, to); n++; d.log("pool-auto", { item: it.id, to: to.short }); } catch (error) { d.log("pool-auto-failed", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
-	}
+	}}
 	return n;
 }
 /** What a box's board says of the items this computer sent it (`sent → box 2 · claimed · worker feat/parser`): kept on the item for the views, written only when it changed. */

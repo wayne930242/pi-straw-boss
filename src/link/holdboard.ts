@@ -124,7 +124,7 @@ export class HolderBoard {
 		if (!policy) return;
 		const sent = run.boardSent, now = this.c.now(), device = this.device!.keys.id;
 		// With `presence` a team gets no board; one that had a board and was then set to `presence` gets one empty board, so its allies' copy clears.
-		if (policy.share !== 'status' && sent.wasEmpty && !this.c.o.pool?.listing) return;
+		if (policy.share !== 'status' && sent.wasEmpty) return;
 		const { state } = this.c.loadTeam(run.team), key = state.keys.get(state.epoch);
 		if (!key) return;
 		// Older decoders require exactly two fields per item. Keep the whole checklist readable for a mixed team.
@@ -139,7 +139,7 @@ export class HolderBoard {
 		const pool = ((rows) => (rows?.length ? rows : undefined))(takes ? this.c.o.pool?.board?.(run.team, (session) => ((x) => (x ? allyLabel(x.name) : undefined))(net.sessions.find((x) => x.id === session))) : undefined);
 		// The hash leaves out the reading's time and the load, which move at every reading: a board goes when its entries, its counts, its holds or its pool items change, and every 10 minutes while it carries capacity or a hold.
 		const recipients=[...state.members.keys()].filter(id=>id!==device); const enabled=(id:string)=>this.sender.capsOf(run,id).includes(POOL_LIST);
-		const listed=recipients.some(enabled) ? await this.c.o.pool?.listing?.(run.team) : undefined;
+		const listed=policy.share==='status' && recipients.some(enabled) ? await this.c.o.pool?.listing?.(run.team) : undefined;
 		const reports=recipients.map(id=>listed && enabled(id) ? poolHeadlines(listed,this.c.o.config().trust.get(id)??'none',now) : undefined);
 		const hash = createHash("sha256").update(JSON.stringify([recipients,reports,wanted, capacity && { ...capacity, at: 0, load1: 0 }, holds ?? null, pool ?? null])).digest("hex");
 		const changed = hash !== sent.hash || state.epoch !== sent.epoch;
@@ -150,7 +150,7 @@ export class HolderBoard {
 		const base={ entries:wanted,...(capacity && {capacity}),...(holds && {holds}),...(pool && {pool}) };
 		try {
 			const targets=reports.some(Boolean)?recipients.map(id=>[id]):[[]];
-			for(const to of targets){ const id=to[0], report=id && listed && enabled(id) && this.c.o.config().teams.get(run.team)?.project===policy.project ? poolHeadlines(listed,this.c.o.config().trust.get(id)??'none',now) : undefined;
+			for(const to of targets){ const id=to[0], report=id && listed && enabled(id) && this.c.o.config().teams.get(run.team)?.share==='status' && this.c.o.config().teams.get(run.team)?.project===policy.project ? poolHeadlines(listed,this.c.o.config().trust.get(id)??'none',now) : undefined;
 				await run.client.postEnvelope(run.teamId,buildEnvelope({team:run.teamId,epoch:state.epoch,teamKey:key,head:state.head,from:this.device!.keys,seq:0,ts,kind:'board',to,plaintext:encodePlaintext('board',{...base,...(report && {poolList:report})})})); }
 		} catch (error) {
 			if (error instanceof RelayError && error.code === "unknown-kind") {
@@ -161,7 +161,7 @@ export class HolderBoard {
 			}
 			throw error;
 		}
-		Object.assign(sent, { hash, ts, epoch: state.epoch, wasEmpty: wanted.length === 0 });
+		Object.assign(sent, { hash, ts, epoch: state.epoch, wasEmpty: wanted.length === 0 && !reports.some(Boolean) });
 	}
 
 	/**

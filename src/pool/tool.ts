@@ -1,6 +1,6 @@
 import { poolList } from './list.ts';
 import { ticketField } from '../boardticket.ts';
-import { itemAfter, poolWait } from './waittool.ts';
+import { itemAfter, poolWait, postWhat } from './waittool.ts';
 import { done } from './done.ts';
 import { resolve } from "node:path";
 import { Type } from "typebox";
@@ -15,7 +15,7 @@ import { holdsFor, lineageHead } from "./lineage.ts";
 import { postMove, postTask } from "./post.ts";
 import { claimable, claimedText, HISTORY, type Item, mayClaim, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
 import { claimItem, markUnplaceable, poolEnabled, poolKey, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
-import {untilInput} from './timeblock.ts';
+import {untilInput,timeBlocked} from './timeblock.ts';
 import { branchProblem } from "../workerslip.ts";
 
 // The `pool` tool (docs/specs/2026-12-02-todo-pool.md §3, §4): post fresh work or a move to `pool`, claim (the claim file to import), return, drop, list. A main posts to its own project's pool; a tower to any
@@ -23,7 +23,7 @@ import { branchProblem } from "../workerslip.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "post: what, check, points, ticket or todo move. claim: take work and import its file. wait: item or #todo; until: ISO or 2h. done: item or release link. return: give back work or decline. list: open items; all adds claimed.";
+export const POOL_DESCRIPTION = "post what or move; claim then import. claim {item,device}: pull; post {item,device}: approve. wait: item/#todo, until ISO/2h. done: item/release. return: release/decline. list: open; all adds claimed.";
 export const poolParameters = () => Type.Object({
 	action: Type.Union([Type.Literal("post"), Type.Literal("wait"), Type.Literal("claim"), Type.Literal("done"), Type.Literal("return"), Type.Literal("drop"), Type.Literal("unplaceable"), Type.Literal("list")]),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
@@ -99,7 +99,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	async function body(p: Json, cwd: string): Promise<{ text: string; details?: unknown }> {
 		const now = cfg.now();
 		if ((p.action==='claim' && p.device!==undefined) || (p.action==='post' && p.item!==undefined)) {
-			if(d.remote()||who()!=='main'||!d.pull||typeof p.item!=='string'||typeof p.device!=='string'||Object.keys(p).some(k=>!['action','device','item'].includes(k)))throw new Error('a local tab main uses only item and device to request or approve a pull');
+			if(d.remote()||!(who()==='main' || p.action==='post' && who()==='tower')||!d.pull||typeof p.item!=='string'||typeof p.device!=='string'||Object.keys(p).some(k=>!['action','device','item'].includes(k)))throw new Error('use only item and device: a local main requests a pull; the posting main or tower approves');
 			return {text:await d.pull(p.item,p.device,p.action==='post'),details:{item:p.item,requested:p.action==='claim'}};
 		}
 		if (p.action === "post") {
@@ -109,19 +109,24 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			await towerMay(at, project);
 			if (p.task !== undefined) throw new Error('post takes what, check, points and ticket instead of task');
 			if (p.what !== undefined) {
-				if (typeof p.what !== 'string' || !p.what.trim() || /[\r\n]/.test(p.what) || p.what.length>120) throw new Error('what is one line of at most 120 characters');
+				const subject=postWhat(p.what);
 				if (p.ticket !== undefined && (typeof p.ticket!=='string' || ticketField(p.ticket).ticket!==p.ticket)) throw new Error('invalid ticket');
-				p = {...p,task:{subject:p.what,anchor:p.check,points:p.points,metadata:{...(p.ticket ? {ticket:p.ticket} : {})}}};
+				p = {...p,task:{subject,anchor:p.check,points:p.points,metadata:{...(p.ticket ? {ticket:p.ticket} : {})}}};
 			}
 			const after = itemAfter(p), device = deviceOf(p), by = `session:${me()}`, o = { project, by, name: name(), now, until:untilInput(p.until,now), ...(device ? { device } : {}), ...(typeof p.every === "string" ? { every: p.every } : {}), ...(await forOf(p.for as string | undefined).then((f) => (f ? { for: f } : {}))), ...(after && { after }) };
 			const unknown = (o.after ?? []).filter((a) => !readItem(guiDir, at, a));
 			if (unknown.length) throw new Error(`after names no item of the pool of ${project}: ${unknown.join(", ")}`);
 			if ((p.task === undefined) === (p.move === undefined)) throw new Error("post takes what (fresh work) or move (a movePath from todo move to \"pool\"), one of them");
+			const named=device && device.to!=='auto';
+			if(named && p.task!==undefined && (timeBlocked(o.until,now) || after?.some(id=>readItem(guiDir,at,id)?.state!=='done')))throw new Error('blocked: post without device, or post when due');
 			const items = p.task !== undefined ? [postTask(guiDir, p.task, o, d.priorityProof)] : postMove(guiDir, resolve(cwd, p.move as string), { ...o, from: me(), ledger });
 			if (typeof p.move === "string") pending.delete(resolve(cwd, p.move));
 			const away: string[] = [];
 			// A push the server refuses: fresh work is taken back (nothing was posted); a move's items stay in this pool, since the move already tombstoned them in the list.
-			if (device && device.to !== "auto") for (const i of items.filter(it=>claimable(it,[...readItems(guiDir,at)],now,it.for?.session))) away.push(await d.push!(i.id).catch((error: Error) => { if (p.task !== undefined) throw (removeItem(guiDir, at, i.id), new Error(`Nothing was posted: ${error.message}`)); return `${i.id} stays in this pool: ${error.message}`; }));
+			if(named) for(const i of items){
+				if(!claimable(i,readItems(guiDir,at),now,i.for?.session)){updateItem(guiDir,at,i.id,undefined,x=>({...x,device:undefined}));away.push(`${i.id} stays here: blocked until ${timeBlocked(i.until,now)?new Date(i.until!).toISOString():'its dependencies finish'}.`);continue;}
+				away.push(await d.push!(i.id).catch((error: Error) => { if (p.task !== undefined) throw (removeItem(guiDir, at, i.id), new Error(`Nothing was posted: ${error.message}`)); return `${i.id} stays in this pool: ${error.message}`; }));
+			}
 			const auto = device?.to === "auto" ? " If no main here claims it in 5 minutes, the sb server pushes it to a teammate box with room." : "";
 			// An item with no target of its own is offered to no main: the project's tower decides who takes it (§4).
 			const loose = o.for || (device && device.to !== "auto") ? [] : items.filter((i) => !taskTargets(i.task as Json, i.project).length).map((i) => i.id);

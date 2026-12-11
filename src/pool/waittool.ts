@@ -8,6 +8,7 @@ import { holdsFor } from './lineage.ts';
 import { isItemId, poolEnabled, poolKey, readItems, updateItem } from './store.ts';
 
 type Params = Record<string, unknown>;
+export const postWhat=(v:unknown):string=>{if(typeof v!=='string'||!v.trim()||/[\r\n]/.test(v)||Array.from(v).length>120)throw new Error('what is one line of at most 120 characters');return v;};
 export function itemAfter(p: Params): string[] | undefined {
 	if (p.after !== undefined && p.waitsOn !== undefined) throw new Error('give after or waitsOn, not both');
 	const ls = p.after ?? p.waitsOn; if (ls === undefined) return;
@@ -34,13 +35,13 @@ export function poolWait(dir: string, key: string, session: string, tasks: reado
 }
 export function registerChildPool(kit: Kit) {
 	const {pi,guiDir,cfg} = kit;
-	pi.registerTool({ name:'pool',label:'pool',description:'Post short work or set a wait on your item or #todo. Only a tab main claims.', parameters:Type.Object({action:Type.Union([Type.Literal('post'),Type.Literal('wait')]),until:Type.Optional(Type.String()),what:Type.Optional(Type.String()),item:Type.Optional(Type.String()),waitsOn:Type.Optional(Type.Array(Type.String())),after:Type.Optional(Type.Array(Type.String()))}),
+	pi.registerTool({ name:'pool',label:'pool',description:'Post short work or set a wait on your item or #todo. Only a tab main claims.', parameters:Type.Object({action:Type.Union([Type.Literal('post'),Type.Literal('wait')]),until:Type.Optional(Type.String()),what:Type.Optional(Type.String({maxLength:120})),item:Type.Optional(Type.String()),waitsOn:Type.Optional(Type.Array(Type.String())),after:Type.Optional(Type.Array(Type.String()))}),
 		execute:async (_id,p,_signal,_progress,ctx) => {
 			if (!poolEnabled(guiDir) || cfg.env.STRAW_BOSS_RUN_NONCE) throw new Error('pool unavailable in this session');
 			const session = ctx.sessionManager.getSessionId(), {key,project} = poolKey(ctx.cwd);
 			if (!session) throw new Error('missing session id');
 			if (p.action !== 'post' && p.action !== 'wait') throw new Error('only a tab main claims pool items');
-			const result = p.action === 'post' ? (() => { const after = itemAfter(p); if (after?.some(id=>!readItems(guiDir,key).some(i=>i.id===id))) throw new Error('after names no local item'); const it = postTask(guiDir,{subject:p.what},{project,by:`session:${session}`,name:pi.getSessionName(),now:cfg.now(),until:untilInput(p.until,cfg.now()),after,aim:ctx.cwd}); return {text:`Posted ${it.id}.`,details:{items:[it.id]}}; })() : poolWait(guiDir,key,session,ledgerList(ctx.sessionManager.getBranch())?.tasks ?? [],p,cfg.now());
+			const result = p.action === 'post' ? (() => { const after = itemAfter(p); if (after?.some(id=>!readItems(guiDir,key).some(i=>i.id===id))) throw new Error('after names no local item'); const it = postTask(guiDir,{subject:postWhat(p.what)},{project,by:`session:${session}`,name:pi.getSessionName(),now:cfg.now(),until:untilInput(p.until,cfg.now()),after,aim:ctx.cwd}); return {text:`Posted ${it.id}.`,details:{items:[it.id]}}; })() : poolWait(guiDir,key,session,ledgerList(ctx.sessionManager.getBranch())?.tasks ?? [],p,cfg.now());
 			return {content:[{type:'text',text:result.text}],details:result.details};
 		} });
 }

@@ -34,6 +34,7 @@ export function mapProject(bound: string | undefined, repo: string): { project: 
 	return inside(project, physical(bound)) ? { project } : { refusal: `the project ${repo} there is outside the folder its team binds (${basename(physical(bound))})` };
 }
 
+import {lineageHead} from './lineage.ts';
 import {peerItems} from './peerlist.ts';
 import {claimable, offerRound, withHistory as addHistory} from './rule.ts';
 export function createPoolLink(d: PoolLinkDeps): PoolSink {
@@ -78,7 +79,7 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 					return next?[{op:'push',pushId,item:next.id,push:pushBody(next),approvedPull:true}]:reply(msg,'refuse','item is not available for transfer');
 				}
 				const noted=updateItem(d.stateDir,found.key,msg.item,undefined,it=>{ if(!it.posted.by.startsWith('session:')||it.from||it.device||it.kind!=='once'||!claimable(it,readItems(d.stateDir,found.key),now,it.for?.session)||it.history.some(h=>h.what==='pull'&&h.by===m.from&&h.why===m.team&&h.n===offerRound(it)))return; return {...it,history:addHistory(it,{what:'pull',by:m.from,why:m.team,n:offerRound(it),at:now})}; });
-				if(noted)d.tell(noted.posted.by.slice(8),`Pool pull requested, not claimed. Approve with pool ${JSON.stringify({action:'post',item:msg.item,device:m.from})}.`); return [];
+				if(noted)d.tell(lineageHead(d.stateDir,noted.posted.by.slice(8)),`Pool pull requested, not claimed. Approve with pool ${JSON.stringify({action:'post',item:msg.item,device:m.from})}.`); return [];
 			}
 			if (msg.op === "ack" || msg.op === "refuse" || msg.op === "done") {
 				// The home's side: the ack of a push still out writes `sent`; one of a push no longer out (taken back, or another push since) is cancelled. A done tells the poster, once.

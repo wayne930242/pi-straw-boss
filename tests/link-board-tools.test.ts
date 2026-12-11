@@ -97,7 +97,7 @@ test("a computer without a team has no remote key in board_read; a main reads th
 	computers.push(c);
 	await c.tower.start();
 	const result = await read(c.tower);
-	assert.deepEqual(Object.keys(result).sort(), ["local", "note", "counts"].concat(Object.hasOwn(result, "remote") ? ["remote"] : []).sort());
+	assert.deepEqual(Object.keys(result).sort(), ["local", "note", "counts", "pool", "waits"].concat(Object.hasOwn(result, "remote") ? ["remote"] : []).sort());
 	const main = c.world.agent({ id: "m", name: "m", pane: "wA:p1", tab: "wA:t1", deps: c.deps });
 	await main.start();
 	await main.promote();

@@ -19,8 +19,11 @@ export async function settleReleases(dir: string, now: number) {
 	const base = root(dir), pending = join(base, 'pending');
 	for (const id of await readdir(pending).catch(() => [])) {
 		if (!/^[a-f0-9-]{36}$/.test(id)) continue;
-		const file = join(pending, id), r: Receipt = JSON.parse(await readFile(file, 'utf8'));
-		if (!valid(r.link)) continue;
+		const file = join(pending,id); let r: Receipt;
+		try { r=JSON.parse(await readFile(file,'utf8')); if(!r || typeof r.link!=='string' || !valid(r.link) || !Number.isFinite(r.at) || typeof r.workspace!=='string' || typeof r.from?.id!=='string' || typeof r.from.name!=='string') throw new Error('invalid release receipt'); }
+		catch { // Preserve the unreadable receipt, but never let it hold other releases or unrelated wakes.
+			await rename(file,file+'.bad').catch(()=>{}); continue;
+		}
 		const [target, version] = parts(r.link), store = join(base, hash(target));
 		addEntry(r.slot && /^[0-9a-f]{16}$/.test(r.slot) ? join(dir,'servers',r.slot) : dir, { at: r.at, kind: 'milestone', workspace: r.workspace, label: r.workspace, from: r.from, text: r.link, msg: `release:${id}` }, now);
 		await mkdir(store, { recursive: true, mode: 0o700 }); await writeFile(join(store, version), '', { mode: 0o600 }); await unlink(file);
