@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import type { DeviceCap, MainCap, MainFacts } from "../capacity.ts";
 import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
@@ -8,6 +8,8 @@ import { sweepMoves } from "../pool/post.ts";
 import { claimable, droppedText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
 import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
+import { migratePools } from "../pool/migrate.ts";
+import { VERSION } from "./version.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
@@ -20,7 +22,8 @@ import { revertDue, reverted } from "../link/pool.ts";
 // marked unplaceable goes to the head tower once. The first look also posts the moves to `pool` no session posted (§3).
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-const MIN = 60_000;
+const MIN = 60_000, HOUR = 60 * MIN;
+const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 export interface PoolWatchDeps extends WaitDeps {
 	stateDir: string; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** One message from the server to a live session. */ tell(session: string, text: string): Promise<boolean>;
@@ -54,7 +57,7 @@ const pidAlive = (pid: number | undefined) => { if (!pid) return false; try { pr
 export function createPoolWatch(d: PoolWatchDeps) {
 	lockWait.ms = 0; // the server's event loop never spins on a busy item: the look skips it until the next minute (review R2-F004)
 	const journal = poolSent(d.stateDir), sent = journal.marks, waits = createWaitWatch(d, journal);
-	let swept = false;
+	let swept = false, migrated = false, purged = -Infinity;
 	const topicOf = (session: string): Topic | undefined => readTopic(topicsDir(d.stateDir), session);
 	/** The item's own targets: its task's `metadata.cwd` and anchor paths; a teammate's push names its project, so that is its target. */
 	const ownTargets = (it: Item) => ((t) => (t.length || !it.from ? t : [it.project]))(taskTargets(it.task as Json, it.project));
@@ -124,7 +127,9 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				const n = sweepMoves(d.stateDir, d.ledgerMoves, now, (from) => ((t) => (t || mainIds.has(from) ? (t?.repos.find((r) => isAbsolute(r)) ?? d.cwdOf?.(from)) : undefined))(topicOf(from)));
 				if (n) d.log("pool-swept", { items: n });
 			}
-			purgeItems(d.stateDir, now);
+			// The pools move into the work store once (docs/specs/2026-12-11-work-store.md §8); a pool busy now is moved at a later look.
+			if (!migrated) try { const done = migratePools(d.stateDir, VERSION, { now }); migrated = readPools(d.stateDir).every((p) => !isDir(join(d.stateDir, "pool", p.key, "items"))); for (const m of done) d.log("pool-migrated", { key: m.key, moved: m.moved, skipped: m.skipped, failed: m.failed.length }); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }
+			if (now - purged >= HOUR) (purged = now, purgeItems(d.stateDir, now)); // the store's sweep, once an hour (§5)
 			// A held box offers only its holder's items (§4, Phase C); the others wait for the hold to end.
 			const capsBy = new Map(caps.map((c) => [c.session, c])), hold = heldHere(d.stateDir, now), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, false)), red = dev?.unattended === false && dev.pressure === "red"; // an attended device at full load (docs/specs/2026-12-05-load-gate.md §2.1)
 			const offered = new Set<string>(), rounds = new Set<string>();
