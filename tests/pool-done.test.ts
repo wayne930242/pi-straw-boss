@@ -27,3 +27,10 @@ test('only the poster or holder can finish an unimported item; imported work end
 	assert.equal((await done(theirs.id)).isError, true); claimItem(w.stateDir, key, theirs.id, { by: 'main-a', now: Date.now() });
 	updateItem(w.stateDir, key, theirs.id, 1, x => ({ ...x, claim: { ...x.claim!, imported: Date.now() } })); assert.equal((await done(theirs.id)).isError, true); assert.equal(readItem(w.stateDir,key,theirs.id)?.state,'claimed');
 });
+test('RV-F006: pool done on an unheld open item ends it done in one write, with no claim on the way (row 18)', async t => {
+	const w = new World(); t.after(() => w.stopAll()); const m = w.agent({ id: 'main-a', pane: 'wA:p1', tab: 'wA:t1' }); m.cwd = w.stateDir; await m.start(); await m.promote();
+	const own = postItem(w.stateDir, { project: w.stateDir, now: Date.now(), by: 'session:main-a', task: { subject: 'render' }, until: Date.now() + 3600_000 }), key = poolKey(w.stateDir).key;
+	assert.equal((await m.call('pool', { action: 'done', item: own.id })).isError, false);
+	const it = readItem(w.stateDir, key, own.id)!;
+	assert.deepEqual([it.state, it.claims, it.claim, it.history.map(h => h.what)], ['done', undefined, undefined, ['posted', 'done']]);
+});
