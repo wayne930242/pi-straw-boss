@@ -247,6 +247,14 @@ export class CarBook {
 	check(secret: unknown): boolean { return this.registration.check(secret); }
 	sessionOf(secret: unknown) { return this.registration.sessionOf(secret); }
 
+	/** `cars-onbase` (stacked trains §3 check 1): a registered train asks whether `head` is on the base of train `code` of its own project; nothing else of the request is read. */
+	async onBase(req: { secret: unknown; code: unknown; head: unknown }): Promise<{ on: boolean; base: string }> {
+		const { setter, train } = await this.registration.who(req.secret);
+		if (setter.role !== "train" || !train) throw refusal("sb: only a train asks cars-onbase");
+		if (!isCode(req.code) || !SHA_RE.test(String(req.head))) throw refusal("sb: cars-onbase needs a train code and a 40-hex head");
+		return this.landing.onBase(train.project, req.code, String(req.head));
+	}
+
 	// ---- reading
 
 	candidates(project:string):Candidate[] {

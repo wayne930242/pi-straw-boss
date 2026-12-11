@@ -13,14 +13,15 @@ import { type Fetched, slipNeeds, type VersionSource } from "./train/needscheck.
 import { checkContract, type Contract, type SkillCommand } from "./train/contract.ts";
 import { loadRefusals, receiptRisk } from './train/risk.ts';
 import { type AppIntegration, carRepos, readAppIntegration } from "./train/appsconfig.ts";
-import { departedApp, departedIntegration } from "./train/departure.ts";
+import { departedApp, departedBase, departedIntegration } from "./train/departure.ts";
 import { type BoardRead, type BoardStep, boardPath, capBoard, type CarRow, factsOf, readBoard, readTrainboards, validDeparts, validateTrainTodo, type Writer, writeBoard, writeYard } from "./train/board.ts";
 import { type CarView, currentLife, coordinatorWord, forwardsFor, forwardsOf, noticeSatisfied, receivedTold, type TerminalState } from "./train/cars.ts";
 import { fieldsOf } from "./headerfields.ts";
 import { type Effect, isObject, type Json, shortCode, STEP_REQUIRED, todoEffects, validateStep } from "./train/spec.ts";
 import { heldInMove } from "./train/moves.ts";
 import { readStack, stackOf, stackPassRefusals, stackStartRefusals, writeStack } from "./train/stack.ts";
-import { isCurrent } from "./train/stackfile.ts";
+import { baseBreak, isCurrent } from "./train/stackfile.ts";
+import { type OnBase, recutRefusals } from "./train/recut.ts";
 import { type FactStep, stepWaits, type TrainFacts, type Wait, waitMessage } from "./train/waits.ts";
 import { type Acceptor, buildBoard, buildYard, freezeStep, type Row } from "./trainboard.ts";
 import type { MainDuty } from "./mainduty.ts";
@@ -219,7 +220,7 @@ export interface GuardEnv {
 	versions?(source: VersionSource): Promise<Fetched>;
 }
 /** The sb server's answer about the cars of a project, over its socket. */
-export interface CarSource { read(project: string): Promise<CarView[]> }
+export interface CarSource { read(project: string): Promise<CarView[]>; /** `cars-onbase` (stacked trains §3 check 1): whether `head` is on the base of train `code` of this train's project on the remote, and the base the server checked; the server resolves both from the train's open. */ onBase?(code: string, head: string): Promise<{ on: boolean; base: string }> }
 type Block = { block: true; reason: string } | undefined;
 const GIT_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_EXEC_PATH"];
 const realGit = (cwd: string, args: string[], extra: Record<string, string> = {}): string => {
@@ -380,8 +381,18 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 				if (life) bookHeads.set(ticket, life.file.car.head);
 			}
 		}
+		// A re-cut's pass rests on the server's word that the base tip is on the base (stacked trains §3 check 1): asked before the checks, with the long timeout a landed set uses.
+		const bases = new Map<number, OnBase>();
 		for (const effect of effects) {
-			const out = step(effect, shadow, me, info, ctx, views);
+			const sb = effect.metadata?.sb;
+			if (effect.status !== "completed" || !isObject(sb) || !isObject(sb.spec) || !isObject(sb.spec.recut) || !isObject(sb.result) || sb.result.outcome !== "passed" || typeof sb.result.onto !== "string") continue;
+			const on = readStack(env.stateDir, me.project, me.code)?.stack?.on;
+			if (!on) { bases.set(effect.id, { refusal: "sb: this train's stack.json names no base train, so the base tip cannot be checked" }); continue; }
+			if (!env.cars?.onBase) { bases.set(effect.id, { refusal: "sb: this guard has no link to the sb server, so it cannot check that the base tip is on the base" }); continue; }
+			try { bases.set(effect.id, await env.cars.onBase(on, sb.result.onto)); } catch (error) { bases.set(effect.id, { refusal: `sb: the sb server did not answer whether ${sb.result.onto.slice(0, 12)} is on the base of ${on} (${(error as Error).message}); try again` }); }
+		}
+		for (const effect of effects) {
+			const out = step(effect, shadow, me, info, ctx, views, bases.get(effect.id));
 			if (out.length) return batch ? out.map((r) => r.replace(/^sb: /, `sb: tasks[${effect.item}]: `)) : out;
 			if (effect.status === "deleted") shadow.delete(effect.id);
 			else shadow.set(effect.id, { id: effect.id, status: effect.status, ...(effect.metadata ? { metadata: effect.metadata } : {}) });
@@ -392,7 +403,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	}
 
 	/** The refusals of one todo a call creates or changes, against the list as the call's earlier todos left it. */
-	function step(effect: Effect, shadow: Map<number, Row>, me: TrainId, info: Manifest | undefined, ctx: Ctx, views: CarView[] | undefined): string[] {
+	function step(effect: Effect, shadow: Map<number, Row>, me: TrainId, info: Manifest | undefined, ctx: Ctx, views: CarView[] | undefined, onBase?: OnBase): string[] {
 		const before = shadow.get(effect.id);
 		if (effect.status === "deleted") return before && isStep(before) && before.status !== "pending" ? [startedWord(effect.id, before.status)] : [];
 		const sb = effect.metadata?.sb;
@@ -443,6 +454,10 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 				if (more.length) return more.map((r) => r.replace(/^sb: /, `sb: step #${effect.id}: `));
 			}
 		}
+		if (asked.kind === "assemble" && isObject(spec.recut) && ((effect.status === "in_progress" && before?.status !== "in_progress") || passing)) {
+			const refused = recutGate(effect.id, spec, passing ? (result as Json) : undefined, shadow, me, String(app), info, ctx, onBase);
+			if (refused.length) return refused;
+		}
 		// A round opens with its assemble, and its other steps wait until that assemble has passed: an assemble that exists but cannot pass yet (a removed car's notice is still pending) holds the round (SB4-F003). A void completion is always allowed, and an assemble that is itself void (skipped) does not hold its round.
 		if (asked.kind !== "assemble" && (effect.status === "in_progress" || (effect.status === "completed" && isObject(result) && result.outcome !== "void"))) {
 			const assembles = [...shadow.values()].flatMap((r) => { const s = sbOf(r); return r.id !== effect.id && s?.kind === "assemble" && s.round === round ? [{ id: r.id, passed: r.status === "completed" && isObject(s.result) && (s.result.outcome === "passed" || s.result.outcome === "void") }] : []; });
@@ -450,6 +465,29 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		}
 		if (effect.status === "completed" && isObject(result) && result.outcome === "passed") return passRefusals(effect.id, asked, ctx, views);
 		return [];
+	}
+
+	/** A re-cut's start and pass (stacked trains §3, §4): refused while the round is broken; at its pass, §3's checks 1 to 4 in the re-cut's folder. */
+	function recutGate(id: number, spec: Json, result: Json | undefined, shadow: Map<number, Row>, me: TrainId, app: string, info: Manifest | undefined, ctx: Ctx, onBase: OnBase | undefined): string[] {
+		const own = readStack(env.stateDir, me.project, me.code), part = own?.stack, read = others(me.project);
+		if (!part) return [`sb: step #${id} is a re-cut, but this train's stack.json names no stacked round; a re-cut follows a stacked assemble`];
+		if ("error" in read) return [`sb: step #${id} cannot check its base: ${read.error}`];
+		const base = read.trains.find((t) => t.code === part.on), broken = brokenWord(part, base, Number((sbOf(shadow.get(id)) ?? {}).round ?? 1));
+		if (broken) return [broken];
+		if (!result) return [];
+		const rows = [...shadow.values()].flatMap((r) => { const s = sbOf(r); return s ? [s] : []; });
+		const removed = new Set(rows.flatMap(removedTickets)), left = new Set(info?.leftOut.map((l) => l.ticket));
+		const cars = (info?.cars ?? []).flatMap((c) => (c.head && !removed.has(c.ticket) && !left.has(c.ticket) ? [{ ticket: c.ticket, head: c.head }] : []));
+		const config = configOf(ctx, app, me), departed = departedBase(env.stateDir, me.project, me.code, app);
+		return recutRefusals({
+			git, cwd: expand(String((spec.check as Json).cwd), ctx), s: String((spec.recut as Json).from), b: part.head, d: String(result.onto), r: String(result.head), tree: result.tree, on: part.on, base: base?.stack, cars,
+			onBase: onBase ?? { refusal: "sb: the base tip was not checked with the sb server" }, departedBase: departed && "base" in departed && typeof departed.base === "string" ? departed.base : undefined, ignore: config.ok ? config.recutIgnore ?? [] : [],
+		}).map((r) => r.replace(/^sb: /, `sb: step #${id}: `));
+	}
+	/** The broken refusal of a stacked round (§4), or undefined while it stands. */
+	function brokenWord(part: NonNullable<ReturnType<typeof readStack>>["stack"] & {}, base: TrainFacts | undefined, round: number): string | undefined {
+		const why = part.state === "broken" ? part.why ?? `base train ${part.on} broke the round` : ((b) => b && `base train ${part.on} ${b}`)(baseBreak(base && { ...(base.stack ? { stack: base.stack } : {}), ...(base.ended ? { ended: base.ended } : {}) }, part));
+		return why && `sb: ${why}; start round ${round + 1}: complete this round's open steps void (superseded), then assemble on the base, or stack on ${part.on}'s new head once it is ready to merge`;
 	}
 
 	// ---- the integrator's `train` todo (§7.4)

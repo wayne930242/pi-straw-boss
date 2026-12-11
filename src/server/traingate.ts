@@ -285,7 +285,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 	function line(next: GateState, message: string, extra: { tail?: string; exit?: number } = {}) {
 		if (next !== state) (state = next, since = new Date(clock.now()).toISOString());
 		const final = next === "passed" || next === "failed" || next === "stopped";
-		const holder = waits.map((w) => ("lock" in w ? w.lock.holder?.train : "lane" in w ? w.lane.holder : "target" in w ? w.target.holder : undefined)).find(Boolean);
+		const holder = waits.map((w) => ("lock" in w ? w.lock.holder?.train : "lane" in w ? w.lane.holder : "target" in w ? w.target.holder : "base" in w ? w.base.train : undefined)).find(Boolean);
 		// A gate file that cannot be written does not keep the line from the monitor; a line that is not the last then ends the gate (the caller ends what it started).
 		let failure: Error | undefined;
 		try {
@@ -404,7 +404,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 			// The same for a folder that could not be listed: what is in it is unknown.
 			if (boards.unlisted.length) return refuse(`what trains of project ${project} hold cannot be known: ${boards.unlisted.join("; ")}`, sb, id);
 			const trains = boards.trains.map((b) => factsOf(b, { now: clock.now(), alive: d.alive, opened }));
-			const step: FactStep = { id, kind: String(sb.kind), status: "in_progress", round: Number(sb.round), ...(holds ? { holds } : {}), ...(load ? { load } : {}), ...(lockName ? { lock: lockName } : {}) };
+			const step: FactStep = { id, kind: String(sb.kind), status: "in_progress", round: Number(sb.round), ...(holds ? { holds } : {}), ...(load ? { load } : {}), ...(lockName ? { lock: lockName } : {}), ...(isObject(spec.recut) ? { recut: true as const } : {}) };
 			const own: TrainFacts = trains.find((t) => t.code === code) ?? { project, code, state: "live", steps: [step] };
 			const locks = lockName ? (() => { const h = holderOf(dir, lockName, { startOf: d.startOf }); return h ? { [lockName]: { train: h.train, step: h.step } } : {}; })() : {};
 			waits = stepWaits(own, step, { trains: [own, ...trains.filter((t) => t.code !== code)], ...(l ? { load: { now: r1(l.now), cores: l.cores } } : {}), locks });
@@ -420,6 +420,9 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 				else waits = [{ lock: { name: lockName, ...(taken.holder ? { holder: { train: taken.holder.train, step: taken.holder.step } } : {}) } }];
 			}
 			if (waits.length === 0) break;
+			// A re-cut whose base broke ends at once (stacked trains §4): the train starts a new round, it does not wait through the base's.
+			const broken = waits.find((w): w is Extract<Wait, { base: unknown }> => "base" in w && w.base.broken !== undefined);
+			if (broken) return refuse(`base train ${broken.base.train} ${broken.base.broken!.replace(/^base train \S+ /, "")}; start round ${Number(sb.round) + 1}: complete this round's open steps void (superseded), then assemble on the base, or stack on ${broken.base.train}'s new head once it is ready to merge`, sb, id);
 			line("waiting", waitMessage(waits));
 			if (!(await pause(d.beatMs, () => {}))) return finish("stopped", `stopped by ${signalled} while waiting`);
 		}

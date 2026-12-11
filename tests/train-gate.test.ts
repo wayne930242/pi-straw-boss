@@ -17,7 +17,8 @@ import { holders } from "../src/train/waits.ts";
 import { factsOf } from "../src/train/board.ts";
 import { departedApp, departureFile } from "../src/train/departure.ts";
 import type { Pane } from "../src/herdrmodel.ts";
-import { CODE, evidence, SHA_A, sb, slip } from "./train-fixtures.ts";
+import { CODE, evidence, SHA_A, SHA_B, SHA_C, sb, slip } from "./train-fixtures.ts";
+import { writeStack } from "../src/train/stack.ts";
 import { stallWatch } from "./server-world.ts";
 import { TickClock, turn, until } from "./tick-clock.ts";
 
@@ -696,6 +697,35 @@ const board = (code: string, over: Partial<Board> = {}): Board => ({
 	cars: [{ tickets: ["T-15"], branch: "fix/t-15", head: SHA_A, coordinator: "sess-coord-1", departs: "next", accept: "none" }],
 	steps: [{ id: 1, kind: "merge", name: "merge", status: "in_progress", round: 1, holds: { lane: "web" } }, { id: 2, kind: "deploy", name: "deploy", status: "pending", round: 1, holds: { target: "target-a" } }],
 	...over,
+});
+
+/** Stacked trains §2: this train's board and stack.json stacked on `on` at head B (SHA_B), step 1 its re-cut; and the base train's board and stack.json. */
+function stackedPair(w: World, base: Partial<{ merged: boolean; round: number; head: string }> = {}) {
+	const updated = "2026-11-07T07:59:00.000Z", on = "2026-11-05-a", file = (code: string, over: Record<string, unknown>) => writeStack(w.stateDir, PROJECT, code, { v: 1, app: "web", updated, round: 1, head: SHA_B, ready: true, merged: false, red: false, removedHeads: [], removedUnknown: false, ...over });
+	writeBoard(w.stateDir, board(on, { steps: [] }));
+	file(on, { ...base });
+	writeBoard(w.stateDir, board(CODE, { steps: [{ id: 1, kind: "assemble", name: "re-cut", status: "in_progress", round: 1 }] }));
+	file(CODE, { head: SHA_A, stack: { on, round: 1, head: SHA_B, recut: 1, state: "stacked" } });
+	return (over: Record<string, unknown>) => (writeBoard(w.stateDir, board(on, { steps: [], round: Number(over.round ?? 1) })), file(on, over));
+}
+
+test("a re-cut waits on its base train merging B (waiting: base ...), starts when the base's merge passed, and ends broken when the base starts a new round", async () => {
+	const w = world(), base = stackedPair(w);
+	const g = start(w, step(w, 1, { run: "true" }, { recut: { from: SHA_A } }, { kind: "assemble", name: "re-cut" }), { alive: () => true });
+	await until(() => g.lines.length === 1, "the base wait");
+	assert.equal(last(g).progress.message, "waiting: base 1105a merging (bbbbbbbbbbbb)");
+	assert.deepEqual(last(g).sb.waits, [{ base: { train: "2026-11-05-a", round: 1, head: SHA_B } }]);
+	assert.equal(readGate(join(codeDir(w), "gate-1.json"))?.holder, "2026-11-05-a");
+	base({ merged: true });
+	await w.clock.advance(30_000);
+	assert.equal(await g.done, 0);
+	const w2 = world(), base2 = stackedPair(w2);
+	const g2 = start(w2, step(w2, 1, { run: "true" }, { recut: { from: SHA_A } }, { kind: "assemble", name: "re-cut" }), { alive: () => true });
+	await until(() => g2.lines.length === 1, "the base wait");
+	base2({ round: 2, head: SHA_C });
+	await w2.clock.advance(30_000);
+	assert.equal(await g2.done, 3);
+	assert.match(last(g2).progress.message, /^refused: base train 2026-11-05-a moved to cccccccccccc in round 2; start round 2: complete this round's open steps void/);
 });
 
 test("a step that declares a lane waits for an earlier train that holds it, and runs when that train has completed its steps", async () => {

@@ -151,14 +151,14 @@ const KIND_LIST = KINDS.join(", ");
 export const STEP_REQUIRED = `sb: every todo of a train is a step: add metadata.sb (kinds: ${KIND_LIST})`;
 const NAME_HELP = "a path-safe name (letters, digits, ., _, -; 1 to 64 characters)";
 const FIELDS = ["v", "project", "app", "train", "round", "kind", "name", "spec", "result"];
-const SPEC_FIELDS = ["check", "on", "load", "lock", "holds", "cars", "removed", "stack"];
+const SPEC_FIELDS = ["check", "on", "load", "lock", "holds", "cars", "removed", "stack", "recut"];
 const CHECK_FIELDS: Record<CheckType, string[]> = {
 	run: ["type", "cwd", "run", "log", "verify", "expect", "poll"],
 	git: ["type", "cwd", "contains", "ref"],
 	report: ["type", "path", "expect"],
 	notice: ["type", "cars", "state"],
 };
-const RESULT_FIELDS = ["outcome", "why", "evidence", "at", "head", "verdict"];
+const RESULT_FIELDS = ["outcome", "why", "evidence", "at", "head", "verdict", "onto", "tree"];
 
 export interface Here { project: string; app: string; train: string; round: number }
 export interface StepOptions {
@@ -283,6 +283,22 @@ function stackSpecRefusals(spec: Json, kind: unknown): string[] {
 	return out;
 }
 
+/**
+ * A re-cut's `spec.recut` (stacked trains §2): `from` is the stacked head S, which its run check is on (`on.head`); the base tip D and the merged head R exist only after the base merged, so they go in the result. An assemble only;
+ * `removed`, `lock` and `load` are refused (a re-cut drops no car and is git work, so it never holds a lock while it waits on its base), and so is a git check, whose pass needs `on.head` to be R.
+ */
+function recutSpecRefusals(spec: Json, kind: unknown): string[] {
+	const at = "metadata.sb.spec.recut", recut = spec.recut, out: string[] = [];
+	if (kind !== "assemble") out.push("sb: only an assemble step takes recut");
+	for (const key of ["removed", "lock", "load"]) if (present(spec[key])) out.push(`sb: a re-cut takes no ${key}`);
+	if (isObject(spec.check) && spec.check.type !== "run") out.push("sb: a re-cut runs a run check (the fetch and merge of the base tip), not a " + String(spec.check.type) + " check");
+	if (!isObject(recut)) return [...out, `sb: ${at} must be an object`];
+	out.push(...unknownKeys(recut, ["from"], at));
+	if (!SHA_RE.test(String(recut.from))) out.push(`sb: ${at}.from must be 40 hex, the stacked head`);
+	else if (!isObject(spec.on) || spec.on.head !== recut.from) out.push(`sb: a re-cut's on.head must be its recut.from, the stacked head`);
+	return out;
+}
+
 function resultRefusals(sb: Json, result: unknown, check: Json | undefined): string[] {
 	const at = "metadata.sb.result";
 	if (!isObject(result)) return [`sb: ${at} must be an object`];
@@ -295,6 +311,9 @@ function resultRefusals(sb: Json, result: unknown, check: Json | undefined): str
 	if (!isoTime(result.at)) out.push(`sb: ${at}.at must be an ISO time with its zone`);
 	if (present(result.head) && !SHA_RE.test(String(result.head))) out.push(`sb: ${at}.head must be 40 hex`);
 	if (present(result.verdict) && !isText(result.verdict, 200)) out.push(`sb: ${at}.verdict must be a non-empty string`);
+	if (present(result.onto) && !SHA_RE.test(String(result.onto))) out.push(`sb: ${at}.onto must be 40 hex`);
+	if (present(result.tree) && result.tree !== "same" && result.tree !== "differs") out.push(`sb: ${at}.tree must be same or differs`);
+	if (outcome === "passed" && isObject(sb.spec) && isObject(sb.spec.recut) && !(SHA_RE.test(String(result.head)) && SHA_RE.test(String(result.onto)) && present(result.tree))) out.push("sb: a re-cut passes with result.head (R), result.onto (the base tip merged in) and result.tree (same or differs)");
 	if (outcome === "passed" && check) {
 		const spec = isObject(sb.spec) ? sb.spec : {}, on = isObject(spec.on) ? spec.on : {};
 		if (check.type === "git") {
@@ -344,6 +363,7 @@ export function validateStep(value: unknown, opts: StepOptions = {}): string[] {
 		if (present(spec.holds)) out.push(...holdsRefusals(spec.holds));
 		if (present(spec.cars) || present(spec.removed)) out.push(...carsRefusals(spec, value.kind));
 		if (present(spec.stack)) out.push(...stackSpecRefusals(spec, value.kind));
+		if (present(spec.recut)) out.push(...recutSpecRefusals(spec, value.kind));
 	}
 	if (opts.status !== undefined) {
 		if (opts.status === "completed" && !present(value.result)) out.push("sb: completed needs a result in metadata.sb.result");

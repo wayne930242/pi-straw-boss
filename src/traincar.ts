@@ -124,6 +124,16 @@ export function createCarClient(d: CarClientDeps) {
 			drop(secret);
 			return this.register();
 		},
+		/** `cars-onbase` (stacked trains §3): whether `head` is on the base of train `code` on the remote, as the server checks it from that train's open; the mirror fetch can take minutes, so it waits as a landed set does. */
+		async onBase(code: string, head: string): Promise<{ on: boolean; base: string }> {
+			for (let attempt = 0; ; attempt++) {
+				const secret = await ensure();
+				const reply = await d.call({ cmd: "cars-onbase", secret, code, head }, CARS_SET_WAIT_MS);
+				if (reply?.ok && typeof reply.on === "boolean" && typeof reply.base === "string") return { on: reply.on, base: reply.base };
+				if (attempt === 0 && reply && /not from a registered session/.test(String(reply.error))) { drop(secret); continue; }
+				throw failure(reply, "the base check");
+			}
+		},
 		/** The cars of a project the server shows this session (the guard's source): a train's own, the integrator's own. */
 		async read(project: string): Promise<CarView[]> { return (await readCars({ project })).cars as CarView[]; },
 		/** The lines of the resend list of the slips the server held before its restart that name this session (todo #189): `cars-read` with no project. */

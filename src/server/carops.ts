@@ -60,6 +60,9 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 			return cars.book.register({ session: request.session, pid: request.pid, started: request.started, pane: request.pane }).then((r) => ({ ok: true, ...r }), reply);
 		case "cars-check":
 			return Promise.resolve(cars.book.check(request.secret) ? { ok: true } : { ok: false, error: "sb: this request is not from a registered session" });
+		// Stacked trains §3: the base train's code and a head, with the secret; the server resolves that train's base and remote from its open, never from the caller.
+		case "cars-onbase":
+			return cars.book.onBase({ secret: request.secret, code: request.code, head: request.head }).then((r) => ({ ok: true, ...r }), reply);
 		case "cars-set":
 			return cars.book.set({ secret: request.secret, state: request.state as never, car: request.car as never, fields: request.fields as never }).then((r) => ({ ok: true, ...r }), reply);
 		// A read for display only: it grants nothing, and says what the page already shows anyone with the GUI, so it takes the session's id without its secret.

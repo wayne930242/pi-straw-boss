@@ -166,6 +166,22 @@ export class CarLanding {
 		await this.landed(project, { project, code, session: open.main, pane: open.pane ?? "", integrator: open.sender, ...(kept.base ? { base: kept.base } : {}), heads: kept.heads, ...(kept.url ? { url: kept.url } : {}), ...(kept.appUrls ? { appUrls: kept.appUrls } : {}), ...(kept.apps ? { apps: kept.apps } : {}), at: iso(this.d.now()) }, head, commit, label, app);
 	}
 	/**
+	 * Whether `head` is on the base of train `code` on the remote (stacked trains §3 check 1), answered with the base checked: that train's open record (its base, and its remote or its app's), else its open's `kept` row in the opener
+	 * ledger, else a refusal. The mirror check of `landed` (`withBase`), off the main thread; no failure limit, so a retry while the head is not on the base yet never touches `landed`'s.
+	 */
+	async onBase(project: string, code: string, head: string): Promise<{ on: boolean; base: string }> {
+		const record = this.trainOf(project, code), open = record ? undefined : this.d.openOf?.(project, code), kept = open?.kept;
+		const base = record ? record.base : kept?.base, app = record ? record.app : undefined;
+		if (!record && !kept) throw refusal(`sb: this server holds no open of train ${code} and no tower's opener ledger keeps what it went on, so its base cannot be checked`);
+		if (!base || !BASE_RE.test(base) || base.includes("..")) throw refusal(`sb: the open of train ${code} names no usable base`);
+		const urls = record ? record.appUrls : kept?.appUrls, own = app && urls && Object.hasOwn(urls, app) ? urls[app] : undefined;
+		const url = own ?? (record ? record.url : kept?.url);
+		if (!url) throw refusal(`sb: the open of train ${code} keeps no remote it was read from, so its base cannot be checked`);
+		return withBase(this.d, { project, url, base, key: code, state: "landed", remote: remoteWord(own ? app : undefined) }, async (git, tip) => {
+			try { await git("merge-base", "--is-ancestor", head, tip); return { on: true, base }; } catch { return { on: false, base }; }
+		});
+	}
+	/**
 	 * The integrator ends a car it received (boss W45): only once the train it was received for is gone, since a live train sets its cars' fates itself (`trainLive`); with no
 	 * record of the open (never opened here, or this server started again since) `dropped` and `returned` are let through, and `landed` is refused, since the base and remote its commit is checked against were read at that open. `landed` is the
 	 * same git check a train's is. A car already ended is not ended again.
