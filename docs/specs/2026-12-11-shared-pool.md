@@ -79,7 +79,7 @@ States: todo-blocked, todo-ready (in a session's list); pool-blocked, pool-open,
 | pool-open, ttt-open | claimed | a claim, once (existing rules) |
 | claimed | pool-open | a return (existing rules) |
 
-This table is rows 1–8 of the work store's `TIME_BLOCK` (work-store spec §6), which adds the store's own transitions (rows 2b and 9–21) and walks every record through them.
+This table is rows 1–8 of the work store's `TIME_BLOCK` (work-store spec §6), which adds the store's own transitions (rows 2b and 9–22) and walks every record through them.
 
 Rules: a blocked item is not claimable, offered, ranked, pushed or nudged. On arrival the aged queue time and the 24-hour promotion clock start then, not at post. The poster's own lineage may reclaim a time-parked item (the "never offered back to its poster's lineage" rule does not apply). The wrap guard (「有未接的工作池項目就問我」) skips time-blocked items and the wrap summary lists each with its time (Q3). When a todo's `until` is more than 30 minutes away, sb appends the ready move call to the todo tool's result, and `boss_wrap` refuses while such a todo is still in the list (Q4); the ledger is not asked to refuse. The transitions live in one table in code; an exhaustive test walks every state and time and proves: nothing is both claimable and blocked; nothing is claimed twice; every block ends at its time unless the item ended; each piece of work lives in exactly one of todo, pool or ttt.
 
