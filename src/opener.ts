@@ -20,7 +20,7 @@ import { waitPastTrust } from "./trust/wait.ts";
 import { reviveMain } from "./reviver.ts";
 import { type WorkerOpen, workerHandoff } from "./workerhandoff.ts";
 import type { WorkerSpec } from "./workerslip.ts";
-import { readTopic, repoAt, topicsDir, type TopicInput } from "./topic.ts";
+import { readTopic, repoAt, topicCovers, topicsDir, type TopicInput } from "./topic.ts";
 import { adoptPlan, adoptText, takeForAdopt } from "./closeout.ts";
 import { openedTopic, topicHandoff, topicProblem, withTopic } from "./topictower.ts";
 import { advanceFork, forkPanes, forkPlan, forksDir, handoffPath, readFork } from "./fork.ts";
@@ -218,7 +218,10 @@ export function opener(env: OpenerEnv) {
 		// (docs/specs/2026-12-11-tower-dispatch.md M11, RV-F010): a run is never left with a refusal where 0.162 opened a main.
 		const hereHas = poolAt ? (await panes(run, workspace.workspace_id).catch(() => [] as Pane[])).some((p) => p.cwd && poolKey(p.cwd).key === poolAt.key) : false, dispatched = poolAt?.item.dispatch;
 		if (poolAt && !hereHas && !dispatched) throw new OpenLimitError(`Nothing opened: pool item ${pool} is of ${poolAt.item.project}, which no pane of this workspace is in; that workspace's tower opens it`);
-		const holder = dispatched && !hereHas ? (await panes(run).catch(() => [] as Pane[])).find((p) => p.workspace_id !== workspace.workspace_id && p.cwd && poolKey(p.cwd).key === poolAt!.key)?.workspace_id : undefined;
+		// M11 (TD-F013): of the workspaces holding the repository, the first in Herdr's order with a main whose topic covers the item's target, else the first.
+		const holders = dispatched && !hereHas ? [...new Set((await panes(run).catch(() => [] as Pane[])).filter((p) => p.workspace_id !== workspace.workspace_id && p.cwd && poolKey(p.cwd).key === poolAt!.key).flatMap((p) => (p.workspace_id ? [p.workspace_id] : [])))] : [];
+		const tcwd = poolAt?.item.task.metadata?.cwd, covers = holders.length > 1 && typeof tcwd === "string" && env.stateDir ? new Set((await env.sessions().catch(() => [] as Session[])).flatMap((x) => ((t) => (t && topicCovers(t, tcwd) && x.herdrLocation?.workspace?.id ? [x.herdrLocation.workspace.id] : []))(readTopic(topicsDir(env.stateDir!), x.id)))) : new Set<string>();
+		const holder = holders.find((w) => covers.has(w)) ?? holders[0];
 		// Where a dispatched item opens (RV-F002): the checkout that holds its target when it is of the item's project, else the workspace's checkout when the workspace holds the project, else the project's main checkout.
 		const target = dispatched && typeof poolAt!.item.task.metadata?.cwd === "string" ? repoAt(poolAt!.item.task.metadata.cwd) : undefined;
 		const dir = (dispatched ? (target && target.repo === poolAt!.item.project ? target.root : hereHas ? (workspace.worktree?.checkout_path ?? env.cwd) : poolAt!.item.project) : undefined) ?? poolAt?.item.project ?? adopted?.record.main.cwd ?? plan?.fork.source.cwd ?? worker?.dir ?? workspace.worktree?.checkout_path ?? env.cwd;

@@ -234,3 +234,17 @@ test("TD-F003, TD-F010: a dispatched open is refused before any tab when its top
 	assert.match(String(standing.error), /a standing main never takes a dispatched pool item/);
 	assert.equal(world.herdr.tabs.length, tabs + 1);
 });
+
+test("TD-F013: the hand-over goes to the first workspace whose main's topic covers the target, not the first that holds the repository", async () => {
+	const s = await setup();
+	const api = main("api", "p1", r.sb);
+	main("far-b", "p1", r.ttt, { ws: "wB" });
+	const c = main("far-c", "p1", r.ttt, { ws: "wC" });
+	topic(c.id, [join(r.ttt, "apps", "fe2")]);
+	tower().incoming(api, routeCall(api, "r3", join(r.ttt, "apps", "fe2"), "work in ttt"));
+	await until(() => tower().receipts.some((x) => x.messageId === "r3"), "the receipt");
+	const run = await takeRun(s), ev = run.events.find((e) => e.text.includes("work in ttt"))!;
+	const handed = await run.tool("boss_open_main", { forward: ev.id, sender: api.id, topic: { name: "ttt", scope: "ttt", repos: [r.ttt] } });
+	assert.equal(handed.ok, true, JSON.stringify(handed));
+	assert.match(String(handed.text), /went to that workspace's tower \(sb-tower-wc\)/);
+});

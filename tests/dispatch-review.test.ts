@@ -103,3 +103,14 @@ test("TD-F008, TD-F009: the owner lookup leaves a dispatched item out, and no de
 	assert.deepEqual(sent, [], "a dispatched item never goes to a device (work store §8)");
 	assert.equal(readItem(dir, key, it.id)?.state, "open");
 });
+
+import { writeFileSync } from "node:fs";
+import { routeNotice } from "../src/server/topicroute.ts";
+test("TD-F011: with pool.enabled false the route notice keeps 0.162's sentences, so its call works", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-td-f011-")), r = repos(), input = { stateDir: dir, net: { sessions: [], ps: [] }, workspace: "wA", from: { id: "01api", name: "api" }, route: r.sb };
+	assert.match(routeNotice(input), /boss_open_main \{forward: "<event id>"/);
+	writeFileSync(join(dir, "config.json"), JSON.stringify({ pool: { enabled: false } }));
+	const off = routeNotice(input);
+	assert.doesNotMatch(off, /forward: "<event id>"/);
+	assert.match(off, /open one with boss_open_main \(the request verbatim, sender 01api, topic/);
+});
