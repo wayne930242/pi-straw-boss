@@ -13,6 +13,7 @@ export function repos() {
 	mkdirSync(admin, { recursive: true });
 	writeFileSync(join(wt, ".git"), `gitdir: ${admin}\n`);
 	writeFileSync(join(admin, "gitdir"), `${join(wt, ".git")}\n`);
+	writeFileSync(join(admin, "commondir"), "../..\n");
 	const plain = join(root, "notes");
 	mkdirSync(plain);
 	return { root, sb, ttt, wt, plain };

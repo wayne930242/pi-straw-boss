@@ -59,6 +59,8 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 				return matches[0]?.closed?.some(t => t.id === Number(id)) ? LANDED : OPEN;
 			}
 			case 'release': return await releaseReached(stateDir,link) ? LANDED : OPEN;
+			// A pool item bound to the ticket (its record's remote, or the ticket it kept until ttt binds it: docs/specs/2026-12-11-work-store.md §7) that ended; otherwise the tracker seam's.
+			case 'ticket': { const it = items.find(t => t.task.metadata?.ticket === ref && (t.state === 'done' || t.state === 'dropped')); return it?.state === 'done' ? LANDED : it ? { state: 'dropped' } : OPEN; }
 			default: return OPEN; // ticket closure is supplied by the tracker seam
 		}
 	};

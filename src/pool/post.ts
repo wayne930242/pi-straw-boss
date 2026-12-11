@@ -2,7 +2,9 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { everyOf, FOR_MS, type Item, type PoolTask } from "./rule.ts";
 import { checkTask, withoutProof } from "./task.ts";
-import { isItemId, poolDir, poolKey, postItem } from "./store.ts";
+import { isItemId, poolDir, poolKey, postItem, storeBound } from "./store.ts";
+import { isRefusal, step } from "@weihung1017/work-store/rules";
+import { timeBlocked } from "./timeblock.ts";
 import { taskTargets } from "../topic.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
@@ -50,6 +52,9 @@ export function postMove(stateDir: string, file: string, o: PostOpts & { from?: 
 	if (o.from !== undefined && m.from !== o.from) throw new Error("that move is another session's: post your own moves");
 	const { key } = poolKey(o.project), mark = markOf(stateDir, key, m.moveId);
 	try { readFileSync(mark); return []; } catch { /* not posted yet */ }
+	// A time-blocked move by hand (an agent's or person's `pool post`): row 2 of the time-block table allows one under 30 minutes only with `byHand` (docs/specs/2026-12-11-work-store.md §6).
+	const to = timeBlocked(o.until, o.now) ? step("todo-blocked", "move", { now: o.now, until: o.until!, binding: storeBound(o.project), byHand: true }) : "pool-blocked";
+	if (to !== "pool-blocked") throw new Error(isRefusal(to) ? `sb: ${to.reason}` : "sb: a block 24 hours or more away moves to ttt in a project bound to it, not to the pool");
 	// The move file is an input, not evidence. Check the entire batch before writing its first item. An offline sweep finds the same tombstones through sb's role record.
 	const urgent = m.tasks.filter(t => isObject(t.metadata) && t.metadata.priority === "urgent");
 	if (urgent.length) {

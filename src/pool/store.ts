@@ -1,31 +1,32 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { type ReceivedCheck, refuseClaim } from "./target.ts";
-import { physical } from "../procs/worktree.ts";
-import { startOf } from "../startof.ts";
-import { repoAt } from "../topic.ts";
-import { claimable, type Claim, type Evidence, type Item, ITEM_STATES, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
+import { openStore, OwnershipError, projectRoot, StoreBusy, storeDirFor, storeKey, type Store, type WorkRecord } from "@weihung1017/work-store";
+import { allowed, changedFields, isRefusal, phase, step, type TimeEvent } from "@weihung1017/work-store/rules";
+import { receivedRefusal, type ReceivedCheck, refuseClaim } from "./target.ts";
+import { itemOf, keepSide, readSide, type Side, splitItem, writeSide } from "./side.ts";
+import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
+import { timeBlocked } from "./timeblock.ts";
 
-// The pool's store (docs/specs/2026-12-02-todo-pool.md §2): one folder per project under `<state dir>/pool/<key>/`, an item per file under `items/`, written by rename under the item's lock (`<id>.lock`, created
-// `wx`, broken after 30 s), and the claim files under `moves/`: `todo/move-v1` files the claimant imports with `todo {action: "import", path, append: true}`. No pi imports: the server and the CLI write here too.
-const LOCK_WAIT_MS = 2000, PURGE_MS = 7 * 24 * 3600_000;
+// The pool's store (docs/specs/2026-12-02-todo-pool.md §2; docs/specs/2026-12-11-work-store.md §5, §6): each item is a record of the work store shared with ttt, keyed by the project's main checkout, and a
+// sidecar of this computer's process facts under `<state dir>/pool/<key>/side/`, written inside the record's `transact`, under its lock, before the record. The claim files stay under `moves/`: `todo/move-v1`
+// files the claimant imports with `todo {action: "import", path, append: true}`. No pi imports: the server and the CLI write here too.
+const LOCK_WAIT_MS = 2000;
 const B32 = "abcdefghijklmnopqrstuvwxyz234567";
 const mint = (prefix: string) => `${prefix}${[...randomBytes(10)].map((b) => B32[b % 32]).join("")}`;
 export const newItemId = () => mint("p_"), newUid = () => mint("t_");
 const ITEM_ID = /^p_[a-z2-7]{10}$/, KEY = /^[0-9a-f]{16}$/;
 export const isItemId = (id: unknown): id is string => typeof id === "string" && ITEM_ID.test(id);
+const needId = (id: string) => { if (!isItemId(id)) throw new Error(`not a pool item id: ${String(id).slice(0, 20)}`); };
 
-/** The project of a folder (its repository's main checkout, else its own real path) and its pool key, the first 16 hex of the path's sha256. */
+/** The project of a folder (its main checkout, a submodule's superproject, else its own real path; found from files alone) and its pool key, the first 16 hex of the store key (§3). */
 export function poolKey(folder: string): { project: string; key: string } {
-	const project = repoAt(folder)?.repo ?? physical(folder);
-	return { project, key: createHash("sha256").update(project).digest("hex").slice(0, 16) };
+	const project = projectRoot(folder).root;
+	return { project, key: storeKey(project).slice(0, 16) };
 }
 export const poolsDir = (stateDir: string) => join(stateDir, "pool");
 export const poolDir = (stateDir: string, key: string) => { if (!KEY.test(key)) throw new Error(`not a pool key: ${key.slice(0, 20)}`); return join(poolsDir(stateDir), key); };
-const itemsDir = (stateDir: string, key: string) => join(poolDir(stateDir, key), "items");
 export const movesDir = (stateDir: string, key: string) => join(poolDir(stateDir, key), "moves");
-const itemFile = (stateDir: string, key: string, id: string) => { if (!isItemId(id)) throw new Error(`not a pool item id: ${String(id).slice(0, 20)}`); return join(itemsDir(stateDir, key), `${id}.json`); };
 export const claimFile = (stateDir: string, key: string, id: string, n: number) => join(movesDir(stateDir, key), `${id}-${n}.json`);
 
 function put(file: string, value: unknown): void {
@@ -33,48 +34,108 @@ function put(file: string, value: unknown): void {
 	const temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
 	try { writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 }); renameSync(temp, file); } catch (error) { rmSync(temp, { force: true }); throw error; }
 }
-/** `fn` under the item's lock (review F012), as `withTopicLock` (topic.ts) takes one: a folder made whole with its owner in one rename, taken over only from an owner that exited, never for its age, and
- * released only while it is still this call's. A held lock is retried for LOCK_WAIT_MS with no sleep (the server's and pi's main thread is never parked); past it the call is refused: try again. */
-export function withItemLock<T>(stateDir: string, key: string, id: string, fn: () => T): T {
-	const lock = `${itemFile(stateDir, key, id).slice(0, -".json".length)}.lock`, token = randomUUID(), until = Date.now() + lockWait.ms, started = startOf(process.pid);
-	mkdirSync(itemsDir(stateDir, key), { recursive: true, mode: 0o700 });
-	for (;;) {
-		const made = `${lock}.${token}.new`;
-		mkdirSync(made, { mode: 0o700 });
-		writeFileSync(join(made, "owner"), JSON.stringify({ pid: process.pid, token, ...(started ? { started } : {}) }), { mode: 0o600 });
-		try { renameSync(made, lock); break; } catch (error) {
-			rmSync(made, { recursive: true, force: true });
-			if (!["EEXIST", "ENOTEMPTY", "EISDIR", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-		}
-		const held = lockOwner(lock);
-		if (held && (!alive(held.pid) || reused(held))) { const gone = `${lock}.${token}.gone`; try { renameSync(lock, gone); rmSync(gone, { recursive: true, force: true }); } catch { /* another taker moved it first */ } continue; }
-		if (Date.now() >= until) throw new Error(`pool item ${id} stays locked by process ${held?.pid ?? "unknown"}; try again`);
-	}
-	try { return fn(); } finally { if (lockOwner(lock)?.token === token) rmSync(lock, { recursive: true, force: true }); }
-}
-/** An owner whose pid now runs another process (a reboot reused it): its start time differs from the recorded one (review R2-F004). */
-const reused = (o: { pid: number; started?: string }) => o.started !== undefined && ((now) => now !== undefined && now !== o.started)(startOf(o.pid));
-/** How long a held lock is retried, with no sleep; the server's look sets 0 and skips a busy item until the next minute (review R2-F004). */
+/** How long a held record lock is retried, with no sleep; the server's look sets 0 and skips a busy item until the next minute (review R2-F004). */
 export const lockWait = { ms: LOCK_WAIT_MS };
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
-const lockOwner = (lock: string): { pid: number; token: string; started?: string } | undefined => {
-	try { const o = JSON.parse(readFileSync(join(lock, "owner"), "utf8")) as { pid: number; token: string; started?: string }; return Number.isSafeInteger(o.pid) && o.pid > 0 && typeof o.token === "string" ? o : undefined; } catch { return undefined; }
-};
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-/** One item as written, or none when it fails the shape check. */
-export function readItem(stateDir: string, key: string, id: string): Item | undefined {
-	try {
-		const v = JSON.parse(readFileSync(itemFile(stateDir, key, id), "utf8")) as Item;
-		return v?.v === 1 && v.id === id && isObject(v.task) && typeof v.task.subject === "string" && ITEM_STATES.includes(v.state) && Array.isArray(v.history) ? v : undefined;
-	} catch { return undefined; }
+interface Pool { store: Store; project: string; folder: string; lock<T>(id: string, fn: () => T): T }
+const stores = new Map<string, Store>(), dirs = new Map<string, string>();
+/** The store of a project, opened once per folder and wait (its tombs are cached by mtime). */
+function storeOf(project: string): Pool["store"] {
+	const dir = dirs.get(project) ?? ((d) => (dirs.set(project, d), d))(storeDirFor(project).dir), at = `${dir}\0${lockWait.ms}`;
+	return stores.get(at) ?? ((s) => (stores.set(at, s), s))(openStore(dir, { waitMs: lockWait.ms }));
 }
-export const writeItem = (stateDir: string, key: string, it: Item) => put(itemFile(stateDir, key, it.id), it);
-/** Every item of one pool. */
+/** Whether the project's store is bound to a remote (store.json's binding, which ttt sets). */
+export const storeBound = (project: string) => Boolean(storeOf(poolKey(project).project).info()?.binding);
+/** The pool of `key` in the state folder, or none before anything was posted to it. */
+function poolAt(stateDir: string, key: string): Pool | undefined {
+	const folder = poolDir(stateDir, key);
+	let project: unknown;
+	try { project = JSON.parse(readFileSync(join(folder, "project.json"), "utf8"))?.project; } catch { return undefined; }
+	if (typeof project !== "string") return undefined;
+	const store = storeOf(project), withLock = (store as unknown as { withLock?: <T>(name: string, fn: () => T) => T }).withLock;
+	if (typeof withLock !== "function") throw new Error("this work-store release has no record lock sb can take");
+	return { store, project, folder, lock: <T,>(id: string, fn: () => T) => withLock.call(store, id, fn) as T };
+}
+/** A busy record says so in the pool's words; other errors pass. */
+const busy = (id: string, error: unknown) => (error instanceof StoreBusy ? new Error(`pool item ${id} stays locked (${error.message})`) : error);
+/** `fn` under the item's record lock (review F012): taken over only from an owner that exited, never for its age, released only while it is still this call's (§5). Past `lockWait` the call is refused: try again. */
+export function withItemLock<T>(stateDir: string, key: string, id: string, fn: () => T): T {
+	needId(id);
+	const p = poolAt(stateDir, key);
+	if (!p) throw new Error(`no pool ${key} here`);
+	try { return p.lock(id, fn); } catch (error) { throw busy(id, error); }
+}
+
+/** The transition a write makes, checked against the time-block table (§6); a change of no state passes. */
+function checkStep(before: WorkRecord, after: WorkRecord, now: number): void {
+	const a = before.local.state, b = after.local.state;
+	const event: TimeEvent | undefined = a === b ? undefined : b === "done" || b === "dropped" ? "end" : b === "claimed" ? "claim" : a === "claimed" ? "return" : undefined;
+	if (!event) return;
+	const to = step(phase(before, now), event, { now, until: after.local.until === undefined ? null : Date.parse(after.local.until), bound: Boolean(after.remote) });
+	if (isRefusal(to)) throw new Error(`pool item ${before.uid}: ${to.reason}`);
+	if (phase(after, now) !== to) throw new Error(`pool item ${before.uid}: ${event} lands on ${phase(after, now)}, not ${to}`);
+}
+/**
+ * The one write of an item: `change` sees what the pool holds under `id` and returns the item to write, or none. A record is changed by `transact` as the `pool` writer; the sidecar is written inside it, after the
+ * ownership and transition checks and before the record (§6, Order). With no record, a pushed item its home has not confirmed stays in the sidecar, and anything else is created. `patch` sets sidecar-only facts.
+ */
+function mutate(stateDir: string, key: string, id: string, change: (was: Item | undefined) => Item | undefined, patch: Partial<Side> = {}): Item | undefined {
+	needId(id);
+	const p = poolAt(stateDir, key);
+	if (!p) return change(undefined) && undefined;
+	try {
+		for (;;) {
+			let out: Item | undefined, seen = false;
+			if (p.store.get(id)) {
+				p.store.transact(id, "pool", (r) => {
+					seen = true;
+					const side = readSide(p.folder, id), next = change(itemOf(r, side, p.project));
+					if (!next) return undefined;
+					const { record, side: s } = splitItem(next, r), after = record as WorkRecord, fields = changedFields(r, after), may = allowed("pool", r, after), refused = fields.filter((f) => !may.has(f));
+					if (refused.length) throw new OwnershipError("pool", refused);
+					checkStep(r, after, next.history.at(-1)?.at ?? Date.now());
+					const { pending: _p, ...kept } = keepSide(side, s);
+					writeSide(p.folder, id, { ...kept, ...patch });
+					out = next;
+					return fields.length ? after : undefined;
+				});
+				if (seen) return out;
+			}
+			const made = p.lock(id, () => {
+				if (p.store.get(id)) return "again" as const;
+				const side = readSide(p.folder, id), next = change(side && !side.removed ? side.pending : undefined);
+				if (!next) return undefined;
+				if (next.from && next.from.confirmed === undefined) return (writeSide(p.folder, id, { ...(side ?? { v: 1 }), pending: next, ...patch }), next);
+				const { record, side: s } = splitItem(next), { pending: _p, removed: _r, ...was } = side ?? { v: 1 as const };
+				writeSide(p.folder, id, { ...keepSide(was as Side, s), ...patch });
+				if (!p.store.info()) p.store.init({ root: p.project });
+				p.store.create("pool", record);
+				return next;
+			});
+			if (made !== "again") return made;
+		}
+	} catch (error) { throw busy(id, error); }
+}
+
+/** One item as the pool holds it: its record and sidecar, or a pushed item still waiting for its home's confirm; none when it fails the record's check. */
+export function readItem(stateDir: string, key: string, id: string): Item | undefined {
+	if (!isItemId(id)) return undefined;
+	const p = poolAt(stateDir, key);
+	if (!p) return undefined;
+	const r = p.store.get(id), side = readSide(p.folder, id);
+	return r ? itemOf(r, side, p.project) : side && !side.removed ? side.pending : undefined;
+}
+/** An item written as it is (a received item refused at its claim). */
+export const writeItem = (stateDir: string, key: string, it: Item) => void mutate(stateDir, key, it.id, () => it);
+/** Every item of one pool: its records, and the pushed items here not yet confirmed. */
 export function readItems(stateDir: string, key: string): Item[] {
+	const p = poolAt(stateDir, key);
+	if (!p) return [];
+	const { records } = p.store.list(), seen = new Set(records.map((r) => r.uid));
+	const out = records.flatMap((r) => ((it) => (it ? [it] : []))(itemOf(r, readSide(p.folder, r.uid), p.project)));
 	let names: string[] = [];
-	try { names = readdirSync(itemsDir(stateDir, key)).filter((n) => n.endsWith(".json")); } catch { /* none yet */ }
-	return names.flatMap((n) => ((it) => (it ? [it] : []))(readItem(stateDir, key, n.slice(0, -5))));
+	try { names = readdirSync(join(p.folder, "side")).filter((n) => n.endsWith(".json")); } catch { /* none yet */ }
+	for (const n of names) if (!seen.has(n.slice(0, -5))) { const s = readSide(p.folder, n.slice(0, -5)); if (s?.pending && !s.removed) out.push(s.pending); }
+	return out;
 }
 /** Every pool of the state folder: its key and project. */
 export function readPools(stateDir: string): { key: string; project: string }[] {
@@ -82,23 +143,30 @@ export function readPools(stateDir: string): { key: string; project: string }[] 
 	try { names = readdirSync(poolsDir(stateDir)).filter((n) => KEY.test(n)); } catch { /* none yet */ }
 	return names.flatMap((key) => { try { const p = JSON.parse(readFileSync(join(poolDir(stateDir, key), "project.json"), "utf8")); return typeof p?.project === "string" ? [{ key, project: p.project as string }] : []; } catch { return []; } });
 }
+/** The marker an older sb trips on: a regular file where it made its `items/` folder, so its write fails loudly instead of landing where nobody reads (§8). */
+export const ITEMS_MARKER = "items";
+export const markerText = (what: string) => `${JSON.stringify({ v: 1, store: "@weihung1017/work-store", note: `This pool's items live in the work store (${what}); an older sb that writes here fails until its /reload.` })}\n`;
+/** A pool's folder, its project named, and the marker in place of `items/` (an `items/` still there waits for the server's migration). */
+function openPool(stateDir: string, project: string): string {
+	const { project: at, key } = poolKey(project);
+	put(join(poolDir(stateDir, key), "project.json"), { project: at, key });
+	const items = join(poolDir(stateDir, key), ITEMS_MARKER);
+	if (!existsSync(items)) try { writeFileSync(items, markerText("a pool made by this sb"), { mode: 0o600, flag: "wx" }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; } // another post made it first
+	return key;
+}
 
-import {timeBlocked} from './timeblock.ts';
 export interface PostInput { until?:number; priorityProof?: Item["priorityProof"]; project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
 /** A new item, open, with a uid minted when its task has none; a standing one is due at once. */
 export function postItem(stateDir: string, o: PostInput): Item {
-	const { project, key } = poolKey(o.project), id = newItemId();
-	put(join(poolDir(stateDir, key), "project.json"), { project, key });
+	const key = openPool(stateDir, o.project), project = poolKey(o.project).project, id = newItemId();
 	const kind = o.every !== undefined ? "standing" : (o.kind ?? "once");
 	const it: Item = { v: 1, id, project, kind, ...(timeBlocked(o.until,o.now) && {until:o.until}), ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...o.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(o.after?.length ? { after: o.after } : {}), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
-	withItemLock(stateDir, key, id, () => writeItem(stateDir, key, it));
+	mutate(stateDir, key, id, () => it);
 	return it;
 }
 /** An item written as it is into its project's pool (one a teammate pushed here, Phase C); `fn` sees what the pool holds under that id first and returns the item to write, or none. */
 export function putItem(stateDir: string, project: string, id: string, fn: (was: Item | undefined) => Item | undefined): Item | undefined {
-	const { project: at, key } = poolKey(project);
-	put(join(poolDir(stateDir, key), "project.json"), { project: at, key });
-	return withItemLock(stateDir, key, id, () => { const next = fn(readItem(stateDir, key, id)); if (next) writeItem(stateDir, key, next); return next; });
+	return mutate(stateDir, openPool(stateDir, project), id, fn);
 }
 /** A priority mark belongs to one pool item. Bind it to the current recipient, claim number and claim uid (which may differ from the posted uid). */
 export function claimSource(state: string, file: string, recipient: string): PoolTask[] {
@@ -110,37 +178,34 @@ export function claimSource(state: string, file: string, recipient: string): Poo
 	if (it?.state !== "claimed" || !claim?.uid || claim.by !== recipient || claim.n !== n || !(it.priorityProof === "boss-turn" || it.priorityProof === "ticket" || it.priorityProof === "ledger")) return [];
 	return [{ ...it.task, uid: claim.uid }];
 }
+const holderName = (it: Item) => it.claim?.by ?? (it.holder ? (it.holder.kind === "session" ? it.holder.session : it.holder.kind === "user" ? `user ${it.holder.user}` : `device ${it.holder.label}`) : "another");
 export interface ClaimInput { checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
-/** The claim (§4, "The call"): under the item's lock it must be claimable; the claim file is written first, then the item `claimed`. */
+/** The claim (§4, "The call"): under the item's lock it must be claimable; the claim file is written first, then the sidecar, then the record `claimed`. */
 export function claimItem(stateDir: string, key: string, id: string, o: ClaimInput): { item: Item; file: string; n: number } | { refusal: string } {
-	return withItemLock(stateDir, key, id, () => {
-		const it = readItem(stateDir, key, id);
-		if (!it) return { refusal: `no pool item ${id}` };
-		if (it.state === "claimed") return { refusal: `pool item ${id} is claimed by ${it.claim?.by ?? "another"} (claim ${it.claim?.n ?? "?"})` };
-		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by)) return { refusal: `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : timeBlocked(it.until,o.now) ? `blocked until ${new Date(it.until!).toISOString()}` : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its after items are not done"})` };
-		const refusal = refuseClaim(stateDir, it, o.now, o.checkReceived, next => writeItem(stateDir, key, next));
-		if (refusal) return { refusal };
-		const n = (it.claims ?? it.claim?.n ?? 0) + 1, uid = it.kind === "standing" || (it.task.uid && o.uids?.has(it.task.uid)) || !it.task.uid ? newUid() : it.task.uid;
-		const file = claimFile(stateDir, key, id, n), task = { ...it.task, uid, id: 1, status: "pending", metadata: { ...(it.task.metadata ?? {}), pool: { key, item: id, claim: n } } };
-		put(file, { kind: "todo/move-v1", moveId: randomUUID(), from: `pool:${key}`, to: o.by, tasks: [task] });
+	let refusal = `no pool item ${id}`, file = "", n = 0;
+	const next = mutate(stateDir, key, id, (it) => {
+		if (!it) return undefined;
+		if (it.state === "claimed") return void (refusal = `pool item ${id} is claimed by ${holderName(it)} (claim ${it.claim?.n ?? "?"})`);
+		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by)) return void (refusal = `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : timeBlocked(it.until,o.now) ? `blocked until ${new Date(it.until!).toISOString()}` : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.forUser !== undefined ? `assigned to ${it.forUser}` : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its waits are not done"})`);
+		let rejected: Item | undefined;
+		const why = refuseClaim(stateDir, it, o.now, o.checkReceived ?? receivedRefusal, (x) => (rejected = x));
+		if (why) return ((refusal = why), rejected);
+		n = (it.claims ?? it.claim?.n ?? 0) + 1;
+		const uid = it.kind === "standing" || (it.task.uid && o.uids?.has(it.task.uid)) || !it.task.uid ? newUid() : it.task.uid;
+		file = claimFile(stateDir, key, id, n);
+		put(file, { kind: "todo/move-v1", moveId: randomUUID(), from: `pool:${key}`, to: o.by, tasks: [{ ...it.task, uid, id: 1, status: "pending", metadata: { ...(it.task.metadata ?? {}), pool: { key, item: id, claim: n } } }] });
 		const claim: Claim = { n, by: o.by, at: o.now, uid, ...(o.pid !== undefined ? { pid: o.pid } : {}), ...(o.lease !== undefined ? { lease: o.lease } : {}), ...(o.opening !== undefined ? { opening: o.opening } : {}) };
-		const next: Item = { ...it, state: "claimed", claim, claims: n, history: withHistory(it, { at: o.now, what: "claimed", n, by: o.by }) };
-		writeItem(stateDir, key, next);
-		return { item: next, file, n };
+		return { ...it, state: "claimed", claim, claims: n, history: withHistory(it, { at: o.now, what: "claimed", n, by: o.by }) };
 	});
+	return next?.state === "claimed" && file ? { item: next, file, n } : { refusal };
 }
 
 /** Changes the item under its lock when its claim is still `n` (or `n` is left out); the change returns the item to write, or none. */
-export function updateItem(stateDir: string, key: string, id: string, n: number | undefined, change: (it: Item) => Item | undefined): Item | undefined {
-	return withItemLock(stateDir, key, id, () => {
-		const it = readItem(stateDir, key, id);
-		if (!it || (n !== undefined && (it.state !== "claimed" || it.claim?.n !== n))) return undefined;
-		const next = change(it);
-		if (next) writeItem(stateDir, key, next);
-		return next;
-	});
+export function updateItem(stateDir: string, key: string, id: string, n: number | undefined, change: (it: Item) => Item | undefined, patch?: Partial<Side>): Item | undefined {
+	return mutate(stateDir, key, id, (it) => (!it || (n !== undefined && (it.state !== "claimed" || it.claim?.n !== n)) ? undefined : change(it)), patch);
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** The task as it goes back to the pool: the holder's latest copy (`copy`), status pending and owner cleared, its runs, binding and evidence kept; `metadata.pool` dropped. */
 export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
 	if (!copy) return it.task;
@@ -156,17 +221,30 @@ export function returnItem(stateDir: string, key: string, id: string, o: { n: nu
 		return { ...rest, ...(priorityProof && task.metadata?.priority === "urgent" && task.metadata.ticket === it.task.metadata?.ticket ? { priorityProof } : {}), task, state: o.drop ? "dropped" : "open", ...(due ? { due: due.due, returns: due.returns, ...(due.held ? { held: { at: o.now } } : {}) } : {}), last: { at: o.now, outcome: o.drop ? "dropped" : "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: o.drop ? "dropped" : "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
 	});
 }
-/** An item and its claim files gone at once: a `pool run` the device had no room for (review F002). */
+/** A session-held record whose sidecar claim is gone (a hand-edited or partly restored folder): an expired lease, so it goes back to the pool (§6, Order). */
+export const returnUnheld = (stateDir: string, key: string, id: string, now: number, why: string) => updateItem(stateDir, key, id, undefined, (it) => {
+	if (it.state !== "claimed" || it.claim || it.holder?.kind !== "session") return undefined;
+	const { holder: _h, ...rest } = it, by = it.holder.session;
+	return { ...rest, state: "open", last: { at: now, outcome: "returned", by }, history: withHistory(it, { at: now, what: "returned", by, why }) };
+});
+const dropMoves = (stateDir: string, key: string, id: string) => { try { for (const f of readdirSync(movesDir(stateDir, key))) if (f.startsWith(`${id}-`)) rmSync(join(movesDir(stateDir, key), f), { force: true }); } catch { /* no moves */ } };
+/** An item and its claim files gone at once: a `pool run` the device had no room for (review F002). The store keeps no delete, so its record is dropped and leaves sb's view. */
 export function removeItem(stateDir: string, key: string, id: string): void {
-	withItemLock(stateDir, key, id, () => rmSync(itemFile(stateDir, key, id), { force: true }));
-	try { for (const f of readdirSync(movesDir(stateDir, key))) if (f.startsWith(`${id}-`)) rmSync(join(movesDir(stateDir, key), f), { force: true }); } catch { /* no moves */ }
+	const p = poolAt(stateDir, key);
+	if (p && !p.store.get(id)) p.lock(id, () => p.store.get(id) || writeSide(p.folder, id, undefined));
+	else updateItem(stateDir, key, id, undefined, (it) => (({ claim: _c, ...rest }) => (it.state === "done" || it.state === "dropped" ? rest : { ...rest, state: "dropped" as const, history: withHistory(it, { at: Date.now(), what: "removed" }) }))(it), { removed: true });
+	dropMoves(stateDir, key, id);
 }
-/** Every pool's `done` and `dropped` items past 7 days go, with their claim files. */
+const PURGE_MS = 7 * 24 * 3600_000;
+/** The sweep (§5): every pool's `done` and `dropped` records past 7 days leave the store's live folder, each with its sidecar and claim files; so do pushed items that ended here before their confirm. */
 export function purgeItems(stateDir: string, now: number): void {
-	for (const { key } of readPools(stateDir)) for (const it of readItems(stateDir, key)) {
-		if ((it.state !== "done" && it.state !== "dropped") || now - (it.last?.at ?? it.history.at(-1)?.at ?? 0) < PURGE_MS) continue;
-		rmSync(itemFile(stateDir, key, it.id), { force: true });
-		try { for (const f of readdirSync(movesDir(stateDir, key))) if (f.startsWith(`${it.id}-`)) rmSync(join(movesDir(stateDir, key), f), { force: true }); } catch { /* no moves */ }
+	for (const { key } of readPools(stateDir)) {
+		const p = poolAt(stateDir, key);
+		if (!p) continue;
+		let gone: string[] = [];
+		try { const s = p.store.sweep(now); gone = [...s.archived, ...s.removed]; } catch (error) { if (!(error instanceof StoreBusy)) throw error; }
+		for (const it of readItems(stateDir, key)) if (it.from?.confirmed === undefined && it.from && (it.state === "done" || it.state === "dropped") && now - (it.history.at(-1)?.at ?? 0) >= PURGE_MS) gone.push(it.id);
+		for (const id of gone) (writeSide(p.folder, id, undefined), dropMoves(stateDir, key, id));
 	}
 }
 /** The claim's task completed (§4, "Done"): `done`, or for a standing item open again at its next due; `last` names who and the newest passing sha. Nothing when the claim is no longer `n`. */

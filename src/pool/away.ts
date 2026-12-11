@@ -55,7 +55,8 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 			if (!was) return fresh();
 			if (was.from?.device === m.from && was.from.pushId === msg.pushId) return undefined; // the same push again: acked again
 			// An earlier push of it that was taken back, or ran to its end here: the new push replaces it.
-			if (was.from?.device === m.from && (was.state === "dropped" || was.state === "done" || was.from.confirmed === undefined)) return fresh();
+			// The work store keeps an ended record ended (docs/specs/2026-12-11-work-store.md §4), so only a copy never confirmed here is replaced.
+			if (was.from?.device === m.from && was.from.confirmed === undefined) return fresh();
 			out = reply(msg, "refuse", `this computer holds a pool item ${msg.item} already`);
 			return undefined;
 		});

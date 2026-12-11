@@ -1,7 +1,7 @@
 // The work pool's rules (docs/specs/2026-12-02-todo-pool.md §2, §4, §6): an item's shape, which item may be claimed and by whom, which main is idle and so offered work, and what the state of a claim's
 // holder makes of the claim. Pure: no IO, so the session, the server and the CLI share it (tests/pure-imports.test.ts).
 
-import {timeBlocked} from './timeblock.ts';
+import { blocks, type Holder, type LinkState, type WorkRecord } from "@weihung1017/work-store/rules";
 const MIN = 60_000, HOUR = 60 * MIN;
 /** A claim not imported is reminded after 10 minutes and returned after 30 (§4, the lease). */
 export const CLAIM_REMIND_MS = 10 * MIN, CLAIM_IMPORT_MS = 30 * MIN;
@@ -47,6 +47,10 @@ export interface Item {
 	history: { at: number; what: string; n?: number; by?: string; why?: string }[];
 	/** Where the post sends it (Phase C): a teammate's device id or `auto`, and a worker for it there. */ device?: { to: string; worker?: PoolWorker };
 	away?: Away; from?: From;
+	/** A record assigned to a person through ttt (`for {user}`): never offered or claimable (B1). */ forUser?: string;
+	/** Waits other than `item:` that have not landed (a ttt-made record's links): each blocks the claim. */ links?: string[];
+	/** When the holder or the poster of an item dropped by someone else was told (B2, docs/specs/2026-12-11-work-store.md §6, Order): the sidecar claim or push goes after the notice. */ dropTold?: number;
+	/** The holder of a claimed record sb does not act for: a person, a device with no push from here, or a session claim its sidecar lost (docs/specs/2026-12-11-work-store.md §6). */ holder?: Holder;
 	/** Mains that declined it (`pool decline`), each in the offer round it was offered in: a claim starts a new round. */ declines?: { by: string; at: number; round: number; why?: string }[];
 	/** A tower of the project could not place it (`pool unplaceable`): the head tower is told once (`told`), and the project's tower hears no more `pool_waits` of it this round. */ unplaceable?: { at: number; by: string; why: string; round: number; told?: number };
 }
@@ -57,17 +61,22 @@ export const isScript = (by: string) => by.startsWith("script:");
 export const isJobClaim = (by: string) => /^script:job-[0-9a-f]{8}$/.test(by);
 
 /**
- * Whether `it` may be claimed now: open, every `after` item done, a standing item due, and a directed item only by its main (`who`) until `until`. `who` is the claimant's lineage head, which the caller resolves;
- * left out, a directed item counts as claimable only past its `until`.
+ * Whether `it` may be claimed now: open, a pushed item once its home confirmed it, and no block of the work store's rules (docs/specs/2026-12-11-work-store.md §6): every `after` item done, every other wait landed,
+ * no future `until`, a standing item due, and a directed item only by its main (`who`) until `until`; an item assigned to a person never. `who` is the claimant's lineage head, which the caller resolves; left out, a
+ * directed item counts as claimable only past its `until`.
  */
 export function claimable(it: Item, pool: readonly Item[], now: number, who?: string): boolean {
-	if (timeBlocked(it.until,now) || it.state !== "open" || (it.from && it.from.confirmed === undefined)) return false; // a pushed item is offered only after its home confirmed it (Phase C)
-	const byId = new Map(pool.map((x) => [x.id, x]));
-	if ((it.after ?? []).some((id) => byId.get(id)?.state !== "done")) return false;
-	if (it.kind === "standing" && (it.due ?? 0) > now) return false;
-	if (it.for && now < it.for.until && it.for.session !== who) return false;
-	return true;
+	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return false; // a pushed item is offered only after its home confirmed it (Phase C)
+	const states = new Map(pool.map((x) => [x.id, x.state]));
+	return blocks(blockRecord(it), { now, ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") ? itemLink(states.get(t.slice(5))) : undefined) }).length === 0;
 }
+/** An item's state as an `item:` link: done is landed, dropped dropped, unknown none (the rules count it open). */
+const itemLink = (s: ItemState | undefined): LinkState | undefined => (s === undefined ? undefined : s === "done" ? "landed" : s === "dropped" ? "dropped" : "open");
+const iso = (ms: number) => new Date(ms).toISOString();
+/** The part of a record the blocks read, from the item. */
+const blockRecord = (it: Item): WorkRecord => ({ v: 1, uid: it.id, alias: "L-1", aliases: [], created: iso(it.posted.at), updated: iso(it.posted.at), local: { state: "open", title: it.task.subject,
+	waits: [...(it.after ?? []).map((id) => `item:${id}`), ...(it.links ?? [])], ...(it.until !== undefined ? { until: iso(it.until) } : {}), ...(it.every !== undefined ? { every: it.every, due: iso(it.due ?? 0) } : {}),
+	...(it.forUser !== undefined ? { for: { user: it.forUser } } : it.for ? { for: { session: it.for.session, until: iso(it.for.until) } } : {}) } });
 
 /** A standing item's next `due` after a run's end: done plus `every`; a return at once, the third in a row held two hours (§6). A once item's `due` is unused. */
 export function nextDue(it: Pick<Item, "every" | "returns">, at: number, outcome: "done" | "returned"): { due: number; returns: number; held?: true } {

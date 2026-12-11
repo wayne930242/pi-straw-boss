@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
+import { storeDirFor } from "@weihung1017/work-store";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -110,15 +111,15 @@ test("F012: an item lock is taken over only from an exited owner, never for its 
 	const { withItemLock } = await import("../src/pool/store.ts");
 	const { mkdirSync, writeFileSync, utimesSync } = await import("node:fs");
 	const dir = mkdtempSync(join(tmpdir(), "sb-pool-f12-")), r = repos(), key = poolKey(r.sb).key, it = postItem(dir, { project: r.sb, task: { subject: "w" }, by: "boss", now: Date.now() });
-	const lock = join(dir, "pool", key, "items", `${it.id}.lock`), old = new Date(Date.now() - 3600_000);
+	const lock = join(storeDirFor(r.sb).dir, "locks", `${it.id}.lock`), old = new Date(Date.now() - 3600_000); // the work store's record lock (docs/specs/2026-12-11-work-store.md §5)
 	// A live owner (this process, another call's token), an hour old: not broken.
 	mkdirSync(lock, { recursive: true });
-	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "other" }));
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "other", host: hostname() }));
 	utimesSync(lock, old, old);
 	assert.throws(() => withItemLock(dir, key, it.id, () => 1), /locked/);
 	assert.ok(existsSync(join(lock, "owner")), "the live owner's lock stays");
 	// An exited owner: taken over at once.
-	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: 2 ** 22 + 12345, token: "dead" }));
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: 2 ** 22 + 12345, token: "dead", host: hostname() }));
 	assert.equal(withItemLock(dir, key, it.id, () => 7), 7);
 	assert.equal(existsSync(lock), false);
 });
@@ -139,8 +140,8 @@ test("R2-F004: a lock whose owner pid was reused (its start time differs) is tak
 	const { mkdirSync, writeFileSync } = await import("node:fs");
 	await startedLater(process.pid);
 	const dir = mkdtempSync(join(tmpdir(), "sb-pool-r2f4-")), r = repos(), key = poolKey(r.sb).key, it = postItem(dir, { project: r.sb, task: { subject: "w" }, by: "boss", now: Date.now() });
-	const lock = join(dir, "pool", key, "items", `${it.id}.lock`);
+	const lock = join(storeDirFor(r.sb).dir, "locks", `${it.id}.lock`);
 	mkdirSync(lock, { recursive: true });
-	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "before-reboot", started: "1999-01-01T00:00:00Z" }));
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "before-reboot", host: hostname(), start: { kind: "ps-lstart-utc", value: "Fri Jan  1 00:00:00 1999" } }));
 	assert.equal(withItemLock(dir, key, it.id, () => 5), 5);
 });

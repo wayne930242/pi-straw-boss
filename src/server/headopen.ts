@@ -31,10 +31,10 @@ export async function workspaceOpen(d: WorkspaceOpenDeps, args: Record<string, u
 	if (found && found.item.state !== "open") throw new Error(`Pool item ${id} is ${found.item.state}, not waiting for a main`);
 	if (found && poolKey(project).key !== found.key) throw new Error(`Pool item ${id} is in ${found.item.project}: open that project's folder for it`);
 	// One open per item and round (R-F003): its `workspace-opened` line is written under the item's lock before the open, and taken back when the open fails.
-	const mark = (it: { history: { what: string; n?: number }[]; claims?: number }) => it.history.some((h) => h.what === "workspace-opened" && h.n === offerRound(it));
+	const mark = (it: { history: { what: string; n?: number }[]; claims?: number }) => it.history.filter((h) => (h.what === "workspace-opened" || h.what === "workspace-open-failed") && h.n === offerRound(it)).at(-1)?.what === "workspace-opened";
 	if (found && !updateItem(d.stateDir, found.key, found.item.id, undefined, (x) => (mark(x) ? undefined : { ...x, history: withHistory(x, { at: d.now(), what: "workspace-opened", n: offerRound(x), by: "head", why }) }))) throw new Error(`The head tower opened a workspace for pool item ${id} already in this round: tell that workspace's tower with tower_send`);
 	const opened = (await openTowerFor({ run: d.run, ensure: d.ensure, now: d.now, home: d.home, agentDir: d.agentDir }, project, undefined, "new").catch((cause: Error) => {
-		if (found) try { updateItem(d.stateDir, found.key, found.item.id, undefined, (x) => ({ ...x, history: x.history.filter((h) => !(h.what === "workspace-opened" && h.n === offerRound(x))) })); } catch { /* the line stays: the head names the item again after the boss looks */ }
+		if (found) try { updateItem(d.stateDir, found.key, found.item.id, undefined, (x) => ({ ...x, history: withHistory(x, { at: d.now(), what: "workspace-open-failed", n: offerRound(x), by: "head" }) })); } catch { /* the line stays: the head names the item again after the boss looks */ } // the item's log only grows (docs/specs/2026-12-11-work-store.md §4)
 		throw cause;
 	}))!;
 	const it = found?.item, told = it ? d.notice(opened.workspace, `sb: the head tower opened this workspace for pool item ${it.id} «${it.task.subject}» in ${it.project} (${why}). Place it: have a main claim it (pool ${JSON.stringify({ action: "claim", item: it.id })}), or open one: boss_open_main ${JSON.stringify({ pool: it.id, request: `Take pool item ${it.id}.` })}.`, `workspace_open:${it.id}:${offerRound(it)}`) : false;

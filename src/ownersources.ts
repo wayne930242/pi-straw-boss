@@ -8,7 +8,7 @@ import type { CloseoutRecord } from "./closeoutrule.ts";
 import { OWED_MS, owedDir } from "./owed.ts";
 import { type Hit, type Live, type OwnerAnswer, ownersOf, type Relation, sameTicket, tokenIn } from "./owner.ts";
 import { lineageOf } from "./pool/lineage.ts";
-import { poolsDir } from "./pool/store.ts";
+import { readItems, readPools } from "./pool/store.ts";
 import { roleFiles } from "./roles.ts";
 import { readTickets } from "./ticketindex.ts";
 import { trainboardDir } from "./train/board.ts";
@@ -77,18 +77,16 @@ async function closeouts(dir: string, key: string): Promise<Hit[]> {
 	}))).flat();
 }
 const POOL: Record<string, Relation> = { open: "open", claimed: "claimed", sending: "sent", sent: "sent", done: "done", dropped: "dropped" };
-/** The work pool's items whose task carries the ticket (or names it in its subject): open, claimed and by whom, sent to a device and what it said, or ended. */
-async function pool(dir: string, key: string): Promise<Hit[]> {
-	const keys = await list(dir, (n) => /^[0-9a-f]{16}$/.test(n));
-	return (await Promise.all(keys.map(async (k) => (await Promise.all((await list(join(dir, k, "items"))).map(async (n) => {
-		const it = await json(join(dir, k, "items", n)), task = (it?.task ?? {}) as { subject?: unknown; metadata?: { ticket?: unknown } }, relation = POOL[String(it?.state)];
-		const match = sameTicket(task.metadata?.ticket, key) ? "ticket" : tokenIn(task.subject, key) ? "subject" : undefined;
-		if (!it || !relation || !match) return [];
-		const claim = it.claim as { by?: unknown; at?: unknown } | undefined, away = it.away as { label?: unknown; at?: unknown; remote?: { state?: unknown; holder?: unknown } } | undefined, from = it.from as { label?: unknown } | undefined;
-		const holder = relation === "claimed" && typeof claim?.by === "string" && !claim.by.startsWith("script:") ? claim.by : undefined, when = relation === "claimed" ? num(claim?.at) : relation === "sent" ? num(away?.at) : num((it.posted as { at?: unknown } | undefined)?.at);
-		return [{ kind: "pool", relation, match, ...(holder ? { session: holder } : {}), ...(relation === "sent" && away ? { device: clean(away.label, 40) } : {}), item: String(it.id), ...(when !== undefined ? { at: when } : {}),
-			evidence: [{ source: "pool", state: String(it.state), ...(typeof claim?.by === "string" && !holder ? { by: clean(claim.by, 40) } : {}), ...(away?.remote ? { remote: clean(away.remote.state, 20), ...(away.remote.holder ? { holder: clean(away.remote.holder, 40) } : {}) } : {}), ...(from ? { from: clean(from.label, 40) } : {}) }] } satisfies Hit];
-	}))).flat()))).flat();
+/** The work pool's items whose task carries the ticket (or names it in its subject): open, claimed and by whom, sent to a device and what it said, or ended. Read through the pool's store (the work store's records and sb's sidecars). */
+async function pool(stateDir: string, key: string): Promise<Hit[]> {
+	return readPools(stateDir).flatMap((p) => readItems(stateDir, p.key)).flatMap((it): Hit[] => {
+		const relation = POOL[it.state], match = sameTicket(it.task.metadata?.ticket, key) ? "ticket" : tokenIn(it.task.subject, key) ? "subject" : undefined;
+		if (!relation || !match) return [];
+		const { claim, away, from } = it;
+		const holder = relation === "claimed" && claim && !claim.by.startsWith("script:") ? claim.by : undefined, when = relation === "claimed" ? claim?.at : relation === "sent" ? away?.at : it.posted.at;
+		return [{ kind: "pool", relation, match, ...(holder ? { session: holder } : {}), ...(relation === "sent" && away ? { device: clean(away.label, 40) } : {}), item: it.id, ...(when !== undefined ? { at: when } : {}),
+			evidence: [{ source: "pool", state: it.state, ...(claim && !holder ? { by: clean(claim.by, 40) } : {}), ...(away?.remote ? { remote: clean(away.remote.state, 20), ...(away.remote.holder ? { holder: clean(away.remote.holder, 40) } : {}) } : {}), ...(from ? { from: clean(from.label, 40) } : {}) }] } satisfies Hit];
+	});
 }
 /** The train boards: the cars a train rides (or dropped), and the integrator's forming trains; the 64 newest boards in departure order, the cut named (review R-F001: boards are kept 30 days). */
 async function trainboard(dir: string, key: string, cut: (source: Source) => void): Promise<Hit[]> {
@@ -149,7 +147,7 @@ export function carHits(c: CarRead, key: string): Hit[] {
 /** The answer for one query: every source started at once, each cut off at the deadline (`partial`), the hits joined by the core. */
 export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerDeps): Promise<OwnerAnswer> {
 	const s = d.stateDir, cuts = new Set<Source>(), cut = (source: Source) => void cuts.add(source), read: Record<Source, (key: string) => Promise<Hit[]>> = {
-		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => pool(poolsDir(s), k),
+		capacity: (k) => capacity(join(s, "capacity"), k, cut), owed: (k) => owed(owedDir(s), k, d.now), closeouts: (k) => closeouts(closeoutsDir(s), k), pool: (k) => pool(s, k),
 		trainboard: (k) => trainboard(trainboardDir(s), k, cut), jobs: (k) => jobs(join(s, "jobs", "run"), k), cars: async (k) => (d.cars ? carHits(d.cars, k) : []), ...d.sources,
 	};
 	const files = lineageFiles(s).catch(() => ({ records: [], closeouts: [], heirs: new Map<string, string>() })), late = (d.sleep ?? ((ms) => new Promise<void>((r) => void setTimeout(r, ms).unref())))(DEADLINE_MS).then(() => undefined);

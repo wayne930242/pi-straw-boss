@@ -326,11 +326,13 @@ test("F018: with the pool off, boss_open_main pool opens nothing", async () => {
 test("R2-F004: a failed pool open whose return cannot be written keeps its own error and still closes the pane", async () => {
 	const { postItem, poolKey } = await import("../src/pool/store.ts");
 	const { lockWait } = await import("../src/pool/store.ts");
+	const { storeDirFor } = await import("@weihung1017/work-store");
+	const { hostname } = await import("node:os");
 	const folder = realpathSync(mkdtempSync(join(tmpdir(), "psb-pool-"))), it = postItem(world.stateDir, { project: folder, task: { subject: "w" }, by: "boss", now: Date.now() });
 	world.herdr.onAgentStart = () => {
-		const lock = join(world.stateDir, "pool", poolKey(folder).key, "items", `${it.id}.lock`);
+		const lock = join(storeDirFor(poolKey(folder).project).dir, "locks", `${it.id}.lock`); // the work store's record lock (docs/specs/2026-12-11-work-store.md §5)
 		mkdirSync(lock, { recursive: true });
-		writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "busy" }));
+		writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "busy", host: hostname() }));
 	};
 	const { tower } = await net();
 	inWorkspace(folder);
