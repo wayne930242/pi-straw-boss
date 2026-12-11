@@ -135,7 +135,7 @@ Properties the test proves:
 - A `call_tower` `why: route`, from a main, or from a tower (the refusal at `runtools.ts:228` goes).
 - The boss's own message (a `kind: "boss"` event, `runs.ts:199`). Its requester is the forwarding tower (`tower: true`).
 - A head relay (`head=yes relay=boss:<id>`), and another tower's `tower_send`. The requester is the forwarding tower.
-- A `pool_waits` notice. Forwarding one converts its item (RV-F007): sb adds `dispatch` to the existing item, with its poster as requester, `posted.by` unchanged and `event: "item:<id>"`. From then on the item follows this spec and leaves `pool_waits` (M9).
+- A `pool_waits` notice. Forwarding one converts its item (RV-F007): sb adds `dispatch` to the existing item, with its poster as requester, `posted.by` unchanged and `event: "item:<id>"`. From then on the item follows this spec and leaves `pool_waits` (M9). An item directed `for {user}` or carrying a ticket binding is not converted: the forward is refused with a text and the tower falls back to today's text forward, leaving the item as it is. A person's directed item is never offered to agents (boss B1), a bound item stays a ttt ticket, and the work store refuses `local.reach` on both (work-store 0.2.1, RV-R001).
 - A `dispatch_handed` notice, by the tower it was handed to (M11): one offer for that tower in the round, to a main not yet in `offers` (RV-F020).
 - A `dispatch_returned` notice, only after a holder's give-back started a new round. In the round of a decline or timeout it is refused: "offered once this round: open a main with the boss_open_main call in the notice" (RV-F015).
 
