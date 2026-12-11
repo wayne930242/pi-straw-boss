@@ -11,7 +11,7 @@ import { inside } from "../link/routing.ts";
 import type { Locale } from "../locale.ts";
 import { toolWord } from "./toolwords.ts";
 import { dirname, join } from "node:path";
-import { holdsTopic, readTopics, type Topic, topicLine, topicsDir } from "../topic.ts";
+import { holdsTopic, readTopics, type Topic, topicScoped, topicsDir } from "../topic.ts";
 import type { TopicWrite } from "../topichistory.ts";
 import { owedDir, readOwed } from "../owed.ts";
 import { capDir } from "../capacity.ts";
@@ -26,7 +26,7 @@ const CAPS = { talk: 1400, who: 300, mains: 24, mainRow: 200, obligations: 10, d
 export const RUN_CAP_MINUTES = 20;
 
 /** The session a tab is led by, as the brief shows it. */
-export interface LeadRow { name: string; id: string; state: string; openedBy?: string; now?: string; open?: number; stale?: true; /** The main's kind (`sb_duty`), when it publishes one. */ kind?: string; /** Its topic in one line (topic.ts `topicLine`), a local brief only. */ topic?: string; /** How many replies it owes (owed.ts), a local brief only. */ owes?: number }
+export interface LeadRow { name: string; id: string; state: string; openedBy?: string; now?: string; open?: number; stale?: true; /** The main's kind (`sb_duty`), when it publishes one. */ kind?: string; /** Its topic in one line (topic.ts `topicScoped`), a local brief only. */ topic?: string; /** How many replies it owes (owed.ts), a local brief only. */ owes?: number }
 /** `train`: the tab's train, which is no main (a tab has one or the other, never both; docs/specs/2026-11-07-train-workers.md §3.3). */
 export interface MainRow { tab: string; main?: LeadRow; train?: LeadRow; members: number }
 /** The word and the row a tab is shown by: its main, or its train. */
@@ -189,7 +189,7 @@ export async function gatherMains(d: GatherDeps): Promise<{ rows: MainRow[]; ope
 		// An ally run sees what the sender's tower would be sent: an auto-filled entry as the main's name and done count only.
 		const entry = row && d.within && row.now !== undefined ? { ...row, ...forAllies({ now: row.now, items: row.items, src: row.src ?? "set", count: row.count, who: row.who }) } : row;
 		const pane = lead && paneOf(lead.s);
-		const shown = lead && { name: label(nameOf(lead.s)), id: lead.s.id, state: sessionMark(lead.s, pane), ...(lead.duty ? { kind: lead.duty } : {}), ...(pane?.tokens?.sb_opened_by ? { openedBy: label(pane.tokens.sb_opened_by) } : {}), ...(main && holdsTopic(main) && topics.has(lead.s.id) ? { topic: topicLine(topics.get(lead.s.id)!) } : {}), ...(main && owed.get(lead.s.id)?.length ? { owes: owed.get(lead.s.id)!.length } : {}), ...(entry?.now ? { now: entry.now } : {}), ...(entry ? { open: entry.items.filter((x) => !x.done).length } : {}), ...(entry?.stale ? { stale: true as const } : {}) };
+		const shown = lead && { name: label(nameOf(lead.s)), id: lead.s.id, state: sessionMark(lead.s, pane), ...(lead.duty ? { kind: lead.duty } : {}), ...(pane?.tokens?.sb_opened_by ? { openedBy: label(pane.tokens.sb_opened_by) } : {}), ...(main && holdsTopic(main) && topics.has(lead.s.id) ? { topic: topicScoped(topics.get(lead.s.id)!) } : {}), ...(main && owed.get(lead.s.id)?.length ? { owes: owed.get(lead.s.id)!.length } : {}), ...(entry?.now ? { now: entry.now } : {}), ...(entry ? { open: entry.items.filter((x) => !x.done).length } : {}), ...(entry?.stale ? { stale: true as const } : {}) };
 		return {
 			tab: label(group[0]!.tab.label),
 			...(main ? { main: shown } : train ? { train: shown } : {}),

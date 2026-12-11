@@ -258,3 +258,8 @@ export function topicView(t: Topic, disk: Disk = realDisk): { name: string; scop
 }
 /** One line: `«name» (repos a, b)`, with `[provisional]` when it is. */
 export const topicLine = (t: Topic, disk: Disk = realDisk) => `«${t.name}» (${topicView(t, disk).repos.join(", ")})${t.by !== "tower" ? ` [provisional: ${t.by}]` : ""}`;
+const cut80 = (s: string) => (Array.from(s).length > 80 ? `${Array.from(s).slice(0, 79).join("")}…` : s);
+/** The topic with its scope, as a tower run reads it to judge fit (docs/specs/2026-12-11-tower-dispatch.md C4): `«name»: <scope, 80 characters> (repos)`. */
+export const topicScoped = (t: Topic, disk: Disk = realDisk) => `«${t.name}»: ${cut80(t.scope)} (${topicView(t, disk).repos.join(", ")})${t.by !== "tower" ? ` [provisional: ${t.by}]` : ""}`;
+/** Whether a topic entry is narrower than a repository root: a path below a checkout's top, or a name with an app folder. A root, a bare name, or a folder in no checkout is not (M6). */
+export const entryNarrow = (entry: string, disk: Disk = realDisk) => (isAbsolute(entry) ? !!repoAt(entry, disk)?.rel : entry.includes("/"));

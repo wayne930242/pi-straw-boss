@@ -67,7 +67,7 @@ test("with towerRuns.direct false, a route call wakes a run at once, with the co
 	const texts = await runEvents(s);
 	assert.equal(texts.length, 1, JSON.stringify(texts));
 	assert.match(texts[0]!, /^sb route: sb main \(main-sb\) hands off work in ttt, outside its topic «sb tower and releases» \(pi-straw-boss\)\./);
-	assert.match(texts[0]!, /Mains of this workspace whose topic covers it: ttt main \(session main-ttt\), topic «ttt fixes» \(ttt, pi-team-work\)\. Hand the work to one with tower_reply/);
+	assert.match(texts[0]!, /Mains of this workspace whose topic covers it: ttt main \(session main-ttt\), topic «ttt fixes»: ttt fixes work \(ttt, pi-team-work\) \[whole repo\]\. Hand the work to one with tower_reply/);
 	assert.ok(texts[0]!.endsWith(route(sb, "r1", "ttt", "fix ttt's claim race; the boss: 「ttt 交給 ttt main」").content.text), "the stamped call itself follows in the same delivery");
 	assert.ok(tower().receipts.some((r) => r.messageId === "r1" && r.status === "queued"));
 });
@@ -85,8 +85,8 @@ test("a route no main's topic covers: the notice says to open one with boss_open
 	assert.match(notice!, /No live main's topic covers it: open one with boss_open_main \(the request verbatim, sender main-sb, topic \{name, scope, repos: \["\/w\/anchorloop"\]\}\)/);
 	assert.match(notice!, /Widen sb main \(main-sb\)'s own topic with tower_topic instead only when it asks for that/);
 	// The run's own brief shows each main's topic, a provisional one flagged.
-	assert.match(events.brief, /main sb main \(main-sb\) [a-z]+; topic «sb» \(pi-straw-boss\)/);
-	assert.match(events.brief, /main evals \(main-ev\) [a-z]+; topic «evals» \(pi-evals\) \[provisional: derived\]; owes 1 reply/);
+	assert.match(events.brief, /main sb main \(main-sb\) [a-z]+; topic «sb»: sb work \(pi-straw-boss\)/);
+	assert.match(events.brief, /main evals \(main-ev\) [a-z]+; topic «evals»: evals work \(pi-evals\) \[provisional: derived\]; owes 1 reply/);
 });
 
 test("the header carries route only with why route, and refuses a route that is no path or name", () => {

@@ -6,7 +6,7 @@ import { join, relative } from "node:path";
 import { afterEach, test } from "node:test";
 import { World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
-import { covers, entryName, targetName, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, revOf, topicCovers, TopicConflict, topicsDir, withTopicLock, writeTopic, type Topic } from "../src/topic.ts";
+import { covers, entryName, targetName, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, revOf, topicCovers, topicScoped, TopicConflict, topicsDir, withTopicLock, writeTopic, type Topic } from "../src/topic.ts";
 import { realDisk } from "../src/procs/worktree.ts";
 import { routeCovered, routeMatch, routeNotice } from "../src/server/topicroute.ts";
 
@@ -481,6 +481,16 @@ test("a relative route resolves against its sender's folder and a bare topic ent
 	assert.ok(routeNotice({ stateDir, net, workspace: "wS", from: { id: "skald-x" }, route: "apps/fe2" }).includes(`repos: [${JSON.stringify(join(skald, "apps", "fe2"))}]`), "a main opened for it gets the path, not a bare name another repository could match");
 	assert.deepEqual(match("skald-x", join(mp, "apps", "fe2")).covering.map((c) => c.s.id), ["mp-main"], "MP Center's bare apps covers its own apps folder by path");
 	assert.deepEqual(match("skald-x", "moldplan-center/apps/fe2").covering.map((c) => c.s.id), ["mp-main"], "and by its repository's name");
+	// D1 (docs/specs/2026-12-11-tower-dispatch.md): whether the matching entry is narrower than a repository root.
+	assert.deepEqual(match("skald-x", "apps/web/modules/notebooks").covering.map((c) => [c.s.id, c.narrow]), [["skald-web", true]], "an app entry is narrow");
+	topic("skald-root", [skald]);
+	const rootNet = { sessions: [...net.sessions, at("skald-root", "p4", skald)] as never[], ps: ["p1", "p2", "p3", "p4"].map((p) => ({ pane_id: p, tokens: { sb_role: "main" } })) as never[] };
+	const rm = routeMatch({ stateDir, net: rootNet, workspace: "wS", from: { id: "skald-x" }, route: "apps/web/modules/notebooks" });
+	assert.equal(rm.covering.find((c) => c.s.id === "skald-root")?.narrow, false, "a repository root is not");
+	assert.ok(routeNotice({ stateDir, net: rootNet, workspace: "wS", from: { id: "skald-x" }, route: "apps/web/modules/notebooks" }).includes("«skald-root»: x ("), "the notice shows the scope");
+	topic("skald-name", ["skald"]);
+	const nameNet = { sessions: [at("skald-name", "p1", mp), at("skald-x", "p3", skald)] as never[], ps: ["p1", "p3"].map((p) => ({ pane_id: p, tokens: { sb_role: "main" } })) as never[] };
+	assert.equal(routeMatch({ stateDir, net: nameNet, workspace: "wS", from: { id: "skald-x" }, route: "skald/apps/web" }).covering.find((c) => c.s.id === "skald-name")?.narrow, false, "a bare repository name is not");
 	assert.ok(!routeCovered({ repos: ["apps"] }, join(skald, "apps", "web")), "a bare entry with no main's folder is a repository name only");
 	assert.ok(routeCovered({ repos: ["apps"] }, "apps/web", {}) && !routeCovered({ repos: ["apps"] }, "apps/web", { from: skald, own: mp }), "a name route stays a name without folders; with them, a path");
 });
@@ -520,4 +530,10 @@ test("a route that is no path of its sender's still meets a bare entry by name, 
 	routeMatch({ stateDir, net: many, workspace: "wS", from: { id: "skald-s" }, route: "apps/web/x", disk });
 	assert.equal(probes.get(join(skald, "apps")), 1, "the route's first folder in its sender's folder: once");
 	assert.equal(probes.get(join(mp, ".git")), 3, "each main's checkout: once per main, not once per entry");
+});
+
+test("topicScoped shows the scope, cut to 80 characters, between the name and the repos (tower dispatch D1)", () => {
+	const t = { v: 1 as const, session: "s1", name: "web", scope: "x".repeat(100), repos: ["skald/apps/web"], by: "tower" as const, at: 1 };
+	assert.equal(topicScoped(t), `«web»: ${"x".repeat(79)}… (skald/apps/web)`);
+	assert.equal(topicScoped({ ...t, scope: "Skald web app", by: "derived" }), "«web»: Skald web app (skald/apps/web) [provisional: derived]");
 });
