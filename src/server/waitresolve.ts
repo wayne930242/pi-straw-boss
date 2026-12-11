@@ -4,6 +4,8 @@ import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MainCap } from '../capacity.ts';
 import type { Item } from '../pool/rule.ts';
+import { poolLinks } from '../pool/store.ts';
+import type { LinkState } from '@weihung1017/work-store/rules';
 import { endOf as trainEnd, MAX_BOARD_BYTES, MAX_END_BYTES, trainboardDir, validateBoard, validateEnd, type Board, type BoardEnd } from '../train/board.ts';
 import { endOf, type CarFile } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
@@ -39,6 +41,8 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 		if (found.size > 1) return ambiguous('more than one project uses this train code; use car:<sha> for the car you need');
 		return !found.size ? { state: 'open', unknown: true } : [...found.values()][0] ? LANDED : OPEN;
 	};
+	let store: ((token: string) => LinkState | undefined) | undefined;
+	const fromStore = (link: string): Fact => { const s = (store ??= poolLinks(stateDir))(link); return s === 'landed' ? LANDED : s === 'dropped' ? { state: 'dropped' } : OPEN; };
 	return async (link: string): Promise<Fact> => {
 		const i = link.indexOf(':'), ref = link.slice(i + 1);
 		switch (link.slice(0, i)) {
@@ -51,7 +55,7 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 				return { state: e.state, detail: ` (${clean(c.app)}, ${clean(c.car.tickets.join(', '))}): ${e.state}${e.state === 'landed' ? ` in ${clean(e.version)} at ${clean(e.commit).slice(0, 12)}` : `: ${clean(e.reason)}`}` };
 			}
 			case 'train': return train(ref);
-			case 'item': { const it = items.find(t => t.id === ref); return it?.state === 'done' ? LANDED : it?.state === 'dropped' ? { state: 'dropped' } : OPEN; }
+			case 'item': { const it = items.find(t => t.id === ref); return it?.state === 'done' ? LANDED : it?.state === 'dropped' ? { state: 'dropped' } : it ? OPEN : fromStore(link); } // a swept item by its tomb (RV-F002)
 			case 'todo': {
 				if (ref.startsWith('t_')) return caps.some(c => c.closed?.some(t => t.uid === ref)) ? LANDED : OPEN;
 				const [s, id] = ref.split('#'), matches = caps.filter(c => c.session.slice(0, 8) === s);
@@ -59,8 +63,8 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 				return matches[0]?.closed?.some(t => t.id === Number(id)) ? LANDED : OPEN;
 			}
 			case 'release': return await releaseReached(stateDir,link) ? LANDED : OPEN;
-			// A pool item bound to the ticket (its record's remote, or the ticket it kept until ttt binds it: docs/specs/2026-12-11-work-store.md §7) that ended; otherwise the tracker seam's.
-			case 'ticket': { const it = items.find(t => t.task.metadata?.ticket === ref && (t.state === 'done' || t.state === 'dropped')); return it?.state === 'done' ? LANDED : it ? { state: 'dropped' } : OPEN; }
+			// Only a record bound to the ticket (its `remote`, phase 4) or its tomb reaches it; an item that merely carries the ticket does not (RV-F010). Otherwise the tracker seam's.
+			case 'ticket': return fromStore(link);
 			default: return OPEN; // ticket closure is supplied by the tracker seam
 		}
 	};

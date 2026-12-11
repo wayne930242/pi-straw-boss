@@ -12,7 +12,7 @@ import type { MainCap, MainFacts } from "../src/capacity.ts";
 import { writeHeir } from "../src/carry.ts";
 import { closeoutPath } from "../src/closeout.ts";
 import { recordPath } from "../src/roles.ts";
-import { claimItem, finishItem, poolDir, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
+import { claimItem, finishItem, homeOf, poolDir, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
 import { staleText } from "../src/pool/rule.ts";
 import { topicsDir } from "../src/topic.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
@@ -454,4 +454,63 @@ test("a record a person holds or is assigned through ttt is never offered (B1, Q
 	assert.ok(!w.told.some((t) => t.text.includes(held.uid) || t.text.includes(assigned.uid)), JSON.stringify(w.told));
 	assert.equal(w.told.filter((t) => t.to === "idle-b1").length, 1, "the main is offered the item sb may give");
 	assert.equal(readItem(w.dir, w.key, held.uid)!.state, "claimed", "the look leaves a person's claim alone");
+});
+
+// Review round 1 of the pool on the store (RV-F001, RV-F005, RV-F008).
+const WAYDOSOFT = { team: "91347f343c0c58fcc29b39a5eb91cc9b", device: "n2knna6dkfud5sura2vst4gsee", label: "waydosoft", pushId: "d82c9fbe651b0c7302ab6a9774628891" };
+test("RV-F001: an item dropped while pushed, moved from an old pool, sends no cancel and no notice at the first look", async () => {
+	const w = world(), cancels: string[] = [];
+	w.deps.cancelPush = async (_a, item) => (cancels.push(item), true);
+	const watch = createPoolWatch(w.deps), dir = poolDir(w.dir, w.key), id = "p_7bnewhyw7i", project = poolKey(w.r.sb).project;
+	w.main("poster-old", { paneStatus: "working" });
+	mkdirSync(join(dir, "items"), { recursive: true });
+	writeFileSync(join(dir, "project.json"), JSON.stringify({ project, key: w.key }));
+	writeFileSync(join(dir, "items", `${id}.json`), JSON.stringify({ v: 1, id, project, kind: "once", task: { uid: "t_6htdqlt6qx", subject: "Review rest-api-v3", metadata: { ticket: "MP-6550" } }, posted: { by: "session:poster-old", at: w.now() - 60 * MIN }, device: { to: "waydosoft" }, state: "dropped", runs: 0,
+		history: [{ at: w.now() - 59 * MIN, what: "sent", by: "waydosoft" }, { at: w.now() - 5 * MIN, what: "dropped", by: "someone-else", why: "box 1 never acked overnight" }], away: { ...WAYDOSOFT, at: w.now() - 60 * MIN, acked: w.now() - 59 * MIN, remote: { state: "open", at: w.now() - 10 * MIN } } }));
+	await watch.tick(w.facts, w.caps);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, id)?.state, "dropped", "it moved and stayed dropped");
+	assert.deepEqual(cancels, [], "no cancel to the device");
+	assert.ok(!w.told.some((t) => t.text.includes(id)), JSON.stringify(w.told));
+});
+
+test("RV-F001: a poster's own drop of a pushed item cancels the device and tells the poster nothing", async () => {
+	const w = world(), cancels: string[] = [];
+	w.deps.cancelPush = async (_a, item) => (cancels.push(item), true);
+	const watch = createPoolWatch(w.deps);
+	w.main("poster-self", { paneStatus: "working" });
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "for the box" }, by: "session:poster-self", now: w.now() });
+	await pushItem({ stateDir: w.dir, key: w.key, id: it.id, target: { team: "t1", device: "dev-box", label: "box" }, now: w.now(), send: async () => {} });
+	updateItem(w.dir, w.key, it.id, undefined, (x) => ({ ...x, state: "dropped", history: [...x.history, { at: w.now(), what: "dropped", by: "poster-self" }] }));
+	await watch.tick(w.facts, w.caps);
+	assert.deepEqual(cancels, [it.id]);
+	assert.ok(!w.told.some((t) => t.to === "poster-self" && t.text.includes(it.id)), JSON.stringify(w.told));
+});
+
+test("RV-F005: a record held by a session of another sb state folder is left alone, like a person's claim", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.now() });
+	claimItem(w.dir, w.key, it.id, { by: "h-here", now: w.now() });
+	assert.equal(storeOf(w).get(it.id)!.ext?.sb?.home, homeOf(w.dir), "sb stamps what it claims");
+	storeOf(w).transact(it.id, "pool", (r) => ({ ...r, ext: { ...r.ext, sb: { ...r.ext!.sb, home: "0123456789abcdef" } } }));
+	rmSync(sideFile(poolDir(w.dir, w.key), it.id));
+	await watch.tick(w.facts, w.caps);
+	const seen = readItem(w.dir, w.key, it.id)!;
+	assert.deepEqual([seen.state, seen.claim, seen.holder?.kind], ["claimed", undefined, "session"]);
+	assert.deepEqual(storeOf(w).get(it.id)!.local.holder, { kind: "session", session: "h-here" });
+});
+
+test("RV-F008: a pool whose migration is busy is logged once, not every minute", async () => {
+	const w = world(), logs: string[] = [];
+	w.deps.log = (event) => void logs.push(event);
+	const watch = createPoolWatch(w.deps), dir = poolDir(w.dir, w.key), project = poolKey(w.r.sb).project;
+	mkdirSync(join(dir, "items"), { recursive: true });
+	writeFileSync(join(dir, "project.json"), JSON.stringify({ project, key: w.key }));
+	const lock = join(storeDirFor(w.r.sb).dir, "locks", "_store.lock");
+	mkdirSync(lock, { recursive: true });
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "busy", host: hostname() }));
+	await watch.tick(w.facts, w.caps);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(logs.filter((e) => e === "pool-migrate-busy").length, 1, logs.join(","));
+	rmSync(lock, { recursive: true });
 });

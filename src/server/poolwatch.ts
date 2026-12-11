@@ -7,7 +7,7 @@ import { lineageHead, posterLineages } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
 import { type Away, claimable, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
-import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
+import { claimFile, finishItem, lockWait, poolEnabled, poolKey, poolLinks, purgeItems, readItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
 import { migratePools } from "../pool/migrate.ts";
 import { VERSION } from "./version.ts";
 import { readRecords } from "../roles.ts";
@@ -59,6 +59,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	lockWait.ms = 0; // the server's event loop never spins on a busy item: the look skips it until the next minute (review R2-F004)
 	const journal = poolSent(d.stateDir), sent = journal.marks, waits = createWaitWatch(d, journal);
 	let swept = false, migrated = false, purged = -Infinity;
+	const busyLogged = new Set<string>();
 	const topicOf = (session: string): Topic | undefined => readTopic(topicsDir(d.stateDir), session);
 	/** The item's own targets: its task's `metadata.cwd` and anchor paths; a teammate's push names its project, so that is its target. */
 	const ownTargets = (it: Item) => ((t) => (t.length || !it.from ? t : [it.project]))(taskTargets(it.task as Json, it.project));
@@ -112,7 +113,8 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		const fresh = it.dropTold === undefined;
 		if (fresh && !updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state === "dropped" && (x.claim || x.away) && x.dropTold === undefined ? { ...x, dropTold: now } : undefined))) return;
 		if (fresh && it.claim && !isScript(it.claim.by)) { const head = lineageHead(d.stateDir, it.claim.by); if (d.live().has(head)) await d.tell(head, droppedText(it, it.project)).catch(() => false); }
-		if (fresh && it.away && it.posted.by.startsWith("session:")) await d.tell(lineageHead(d.stateDir, it.posted.by.slice(8)), takenBackText(it, it.project)).catch(() => false);
+		const poster = it.posted.by.startsWith("session:") ? it.posted.by.slice(8) : undefined, byPoster = poster !== undefined && it.history.at(-1)?.by === poster; // a poster's own drop needs no notice to it (RV-F001)
+		if (fresh && it.away && poster && !byPoster) await d.tell(lineageHead(d.stateDir, poster), takenBackText(it, it.project)).catch(() => false);
 		const cancelled = !it.away || (await d.cancelPush?.(it.away, it.id).catch(() => false)) === true;
 		updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state !== "dropped" ? undefined : (({ claim: _c, away, dropTold, ...rest }) => ({ ...rest, ...(away && !cancelled ? { away, dropTold } : {}) }))(x)));
 	}
@@ -138,7 +140,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				if (n) d.log("pool-swept", { items: n });
 			}
 			// The pools move into the work store once (docs/specs/2026-12-11-work-store.md §8); a pool busy now is moved at a later look.
-			if (!migrated) try { const done = migratePools(d.stateDir, VERSION, { now }); migrated = readPools(d.stateDir).every((p) => !isDir(join(d.stateDir, "pool", p.key, "items"))); for (const m of done) d.log("pool-migrated", { key: m.key, moved: m.moved, skipped: m.skipped, failed: m.failed.length }); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }
+			if (!migrated) try { const done = migratePools(d.stateDir, VERSION, { now }); migrated = readPools(d.stateDir).every((p) => !isDir(join(d.stateDir, "pool", p.key, "items"))); for (const m of done) if (!m.busy) d.log("pool-migrated", { key: m.key, moved: m.moved, skipped: m.skipped, failed: m.failed.length }); else if (!busyLogged.has(m.key)) (busyLogged.add(m.key), d.log("pool-migrate-busy", { key: m.key, text: m.busy })); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }
 			if (now - purged >= HOUR) (purged = now, purgeItems(d.stateDir, now)); // the store's sweep, once an hour (§5)
 			// A held box offers only its holder's items (§4, Phase C); the others wait for the hold to end.
 			const capsBy = new Map(caps.map((c) => [c.session, c])), hold = heldHere(d.stateDir, now), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, false)), red = dev?.unattended === false && dev.pressure === "red"; // an attended device at full load (docs/specs/2026-12-05-load-gate.md §2.1)
@@ -149,7 +151,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				// The record and its sidecar agree (§6, Order), each repair under the record's lock with no wait: a busy record, a claim in flight among them, is left for the next look.
 				for (const it of readItems(d.stateDir, key)) try {
 					if (it.state === "open" && it.claim) updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state === "open" && x.claim ? (({ claim: _c, ...rest }) => rest)(x) : undefined)); // a crash between the sidecar and the record
-					if (it.state === "claimed" && !it.claim && it.holder?.kind === "session" && returnUnheld(d.stateDir, key, it.id, now, "its claim record is missing")) d.log("pool-returned", { item: it.id, why: "its claim record is missing" });
+					if (it.state === "claimed" && !it.claim && !it.foreign && it.holder?.kind === "session" && returnUnheld(d.stateDir, key, it.id, now, "its claim record is missing")) d.log("pool-returned", { item: it.id, why: "its claim record is missing" });
 				} catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				// A dropped item's holder is told once, then the item keeps no claim (review F015); a push is taken back from its device and the poster told (B2).
 				for (const it of readItems(d.stateDir, key)) if (it.state === "dropped" && (it.claim || it.away)) await dropped(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
@@ -159,7 +161,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 					const toPoster = poster ? await d.tell(poster, text).catch(() => false) : false, told = (await d.tellTower(near?.workspace ?? facts.find((f) => f.session === poster)?.workspace, text, `pool_held:${it.id}:${it.held.at}`).catch(() => false)) || toPoster;
 					if (told) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.held ? { ...x, held: { ...x.held, told: now } } : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				}
-				const items = readItems(d.stateDir, key), open = items.filter((it) => claimable(it, items, now, it.for?.session) && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts)
+				const items = readItems(d.stateDir, key), links = poolLinks(d.stateDir, key), open = items.filter((it) => claimable(it, items, now, it.for?.session, links) && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts)
 				for (const it of items) if (it.state === "open") rounds.add(`${it.id}#${offerRound(it)}:`);
 				const offeredNow = new Set<string>();
 				for (const { item, main } of pickOffer(open, mains.filter((x) => !offered.has(x.session)), now, sent, items, red, posterLineages(d.stateDir, open))) if (await d.tell(main.session, offerText(item, item.project, now)).catch(() => false)) (sent[offerKey(item, main.session)] = now, offered.add(main.session), offeredNow.add(item.id)); // one offer per main per look, over every pool; at an attended device's red only urgent items (docs/specs/2026-12-05-load-gate.md §2.1)

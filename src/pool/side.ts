@@ -18,8 +18,9 @@ export interface Side {
 	/** A pushed item its home has not confirmed: kept here whole, since it gets its record only at the confirm (§6). */ pending?: Item;
 	/** Taken back at once (`removeItem`): dropped in the store, gone from sb's view. */ removed?: true;
 	/** When the holder of a record dropped by someone else was told (B2): the sidecar claim goes after the notice, and a busy record is not told twice. */ dropTold?: number;
+	/** The push of an item that was dropped before the move into the store (RV-F001): kept as it was, and never taken back. */ awayEnded?: Item["away"];
 }
-const SIDE_ONLY = ["removed", "pending"] as const;
+const SIDE_ONLY = ["removed", "pending", "awayEnded"] as const;
 export const sideFile = (pool: string, id: string) => join(pool, "side", `${id}.json`);
 export function readSide(pool: string, id: string): Side | undefined {
 	try { const s = JSON.parse(readFileSync(sideFile(pool, id), "utf8")) as Side; return s?.v === 1 ? s : undefined; } catch { return undefined; }
@@ -47,8 +48,8 @@ function postedOf(r: WorkRecord): Item["posted"] {
 	return { by, ...(typeof b.name === "string" ? { name: b.name } : {}), at: Date.parse(r.created) };
 }
 /** The `Item` of a record and its sidecar, or none for a backlog record (never sb's) or one sb took back. A claimed record whose holder sb cannot act for (a person, a device with no push from here, a session
- * claim the sidecar lost) is `claimed` with `holder` and no `claim`. */
-export function itemOf(r: WorkRecord, s: Side | undefined, project: string): Item | undefined {
+ * claim the sidecar lost, or a session of another sb state folder: its `ext.sb.home` is not `home`, RV-F005) is `claimed` with `holder` and no `claim`. */
+export function itemOf(r: WorkRecord, s: Side | undefined, project: string, home?: string): Item | undefined {
 	const l = r.local, side = s ?? { v: 1 };
 	if (l.state === "backlog" || side.removed) return undefined;
 	const sb = r.ext?.sb ?? {}, xt = isObject(sb.task) ? sb.task : {}, ticket = r.remote?.id ?? (typeof sb.ticket === "string" ? sb.ticket : undefined);
@@ -60,14 +61,15 @@ export function itemOf(r: WorkRecord, s: Side | undefined, project: string): Ite
 	let state: ItemState = l.state as ItemState, claim: Claim | undefined = side.claim ? { ...side.claim, ...(h?.kind === "session" && h.todo ? { imported: side.claim.at } : {}) } : undefined, holder: Holder | undefined;
 	if (l.state === "claimed") {
 		if (h?.kind === "device" && side.away) state = side.away.acked !== undefined ? "sent" : "sending";
-		else if (h?.kind !== "session" || !side.claim) (holder = h, claim = undefined);
+		else if (h?.kind !== "session" || !side.claim || (home !== undefined && sb.home !== home)) (holder = h, claim = undefined);
 	}
+	const foreign = l.state === "claimed" && home !== undefined && sb.home !== home && !(h?.kind === "device" && side.away);
 	const fo = l.for as { session?: string; until?: string; user?: string } | undefined, after = itemWaits(r).map((w) => w.slice(5)), links = (l.waits ?? []).filter((w) => !w.startsWith("item:") && l.reached?.[w]?.state !== "landed");
 	return {
 		v: 1, id: r.uid, project, kind: l.every !== undefined ? "standing" : "once", task, ...(side.priorityProof ? { priorityProof: side.priorityProof } : {}), posted: postedOf(r),
 		...(fo?.session !== undefined ? { for: { session: fo.session, until: Date.parse(fo.until ?? "") } } : {}), ...(fo?.user !== undefined ? { forUser: fo.user } : {}),
 		...(after.length ? { after } : {}), ...(links.length ? { links } : {}), ...(l.until !== undefined ? { until: Date.parse(l.until) } : {}), ...(l.every !== undefined ? { every: l.every } : {}), ...(l.due !== undefined ? { due: Date.parse(l.due) } : {}),
-		state, ...(claim ? { claim } : {}), ...(holder ? { holder } : {}), ...(side.claims !== undefined ? { claims: side.claims } : {}), runs: side.runs ?? 0, ...(isObject(sb.last) ? { last: sb.last as Item["last"] } : {}),
+		state, ...(claim ? { claim } : {}), ...(holder ? { holder } : {}), ...(foreign ? { foreign: true as const } : {}), ...(side.claims !== undefined ? { claims: side.claims } : {}), runs: side.runs ?? 0, ...(isObject(sb.last) ? { last: sb.last as Item["last"] } : {}),
 		...(side.returns !== undefined ? { returns: side.returns } : {}), ...(side.held ? { held: side.held } : {}), history: (l.log ?? []).map((e) => ({ ...e, at: Date.parse(e.at) })),
 		...(side.device ? { device: side.device } : {}), ...(side.away ? { away: side.away } : {}), ...(side.from ? { from: side.from } : {}), ...(side.declines ? { declines: side.declines } : {}), ...(side.unplaceable ? { unplaceable: side.unplaceable } : {}), ...(side.dropTold !== undefined ? { dropTold: side.dropTold } : {}),
 	};
@@ -87,8 +89,9 @@ function splitTask(t: PoolTask) {
 const ended = (s: string) => s === "done" || s === "dropped";
 const sessionHolder = (base: Holder, imported: boolean): Holder => { const { todo: _t, ...h } = base as Json; return (imported ? { ...h, todo: true } : h) as Holder; };
 
-/** An `Item` taken apart against the record it replaces (none for a new one): the record (its unknown fields, `reached`, `notes`, `cars`, `trains`, `remote` and other `ext` namespaces kept) and the sidecar. */
-export function splitItem(it: Item, was?: WorkRecord): { record: NewRecord & { local: Local }; side: Side } {
+/** An `Item` taken apart against the record it replaces (none for a new one): the record (its unknown fields, `reached`, `notes`, `cars`, `trains`, `remote` and other `ext` namespaces kept) and the sidecar.
+ * `home` stamps `ext.sb.home` on a record sb makes or claims (RV-F005). */
+export function splitItem(it: Item, was?: WorkRecord, home?: string): { record: NewRecord & { local: Local }; side: Side } {
 	const l0 = was?.local, t = splitTask(it.task), state = it.state === "sending" || it.state === "sent" ? "claimed" : it.state;
 	const local = { ...(l0 ?? {}), state, title: t.title } as Local;
 	for (const k of ["body", "check", "points", "priority", "cwd"] as const) put(local, k, t[k]);
@@ -111,7 +114,7 @@ export function splitItem(it: Item, was?: WorkRecord): { record: NewRecord & { l
 	put(local, "log", it.history.map((h) => logs.get(JSON.stringify(h)) ?? { ...h, at: iso(h.at) }));
 	put(local, "ended", ended(state) ? (l0 && ended(l0.state) && l0.state === state && l0.ended ? l0.ended : iso((it.last?.outcome === state ? it.last.at : undefined) ?? it.history.at(-1)?.at ?? Date.now())) : undefined);
 	const { task: _t, ticket: _k, last: _l, ...sb0 } = was?.ext?.sb ?? {};
-	const sb = { ...sb0, task: t.rest, ...(t.ticket !== undefined && t.ticket !== was?.remote?.id ? { ticket: t.ticket } : {}), ...(it.last ? { last: it.last } : {}) };
+	const sb = { ...sb0, ...(home !== undefined && (!was || (state === "claimed" && l0?.state !== "claimed")) ? { home } : {}), task: t.rest, ...(t.ticket !== undefined && t.ticket !== was?.remote?.id ? { ticket: t.ticket } : {}), ...(it.last ? { last: it.last } : {}) };
 	const posted = it.posted.by.startsWith("session:") ? { session: it.posted.by.slice(8) } : { sb: it.posted.by };
 	const record = { ...(was ?? { uid: it.id, created: iso(it.posted.at), by: { ...posted, ...(it.posted.name ? { name: it.posted.name } : {}) } }), local, ext: { ...(was?.ext ?? {}), sb } };
 	const { imported: _i, ...claim } = it.claim ?? ({} as Claim);

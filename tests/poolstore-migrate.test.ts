@@ -10,7 +10,7 @@ import { postItem as oldPostItem } from "./fixtures/pool-store-0.161.ts";
 import { migratePools } from "../src/pool/migrate.ts";
 import { readSide } from "../src/pool/side.ts";
 import { claimable } from "../src/pool/rule.ts";
-import { claimItem, poolDir, poolKey, postItem, readItem, readItems, returnItem } from "../src/pool/store.ts";
+import { claimItem, finishItem, poolDir, poolKey, postItem, purgeItems, readItem, readItems, returnItem } from "../src/pool/store.ts";
 import { waitResolver } from "../src/server/waitresolve.ts";
 
 // The move of sb's pool into the work store (docs/specs/2026-12-11-work-store.md §8, §9 row 2): the live item shapes become records and sidecars with their uids, `items/` gives way to a regular file an older sb
@@ -45,7 +45,7 @@ test("the live shapes become records and sidecars with their uids, and the pool 
 	assert.deepEqual(out[0]!.after, { dropped: 1, claimed: 2, done: 2, open: 1 });
 	// A dropped item with `away` stays dropped, its push in the sidecar; a `sending` one is held by the device.
 	assert.equal(w.record(P1).local.state, "dropped");
-	assert.deepEqual(readSide(w.dir, P1)?.away, away);
+	assert.deepEqual(readSide(w.dir, P1)?.awayEnded, away);
 	assert.deepEqual(readSide(w.dir, P1)?.device, { to: "waydosoft" });
 	assert.deepEqual(w.record(P2).local.holder, { kind: "device", device: away.device, label: "waydosoft" });
 	assert.equal(readItem(w.state, w.key, P2)?.state, "sending");
@@ -70,18 +70,54 @@ test("the live shapes become records and sidecars with their uids, and the pool 
 	assert.equal(new Set([P1, P2, P3, P4, P5, P6].map((id) => w.record(id).alias)).size, 6);
 	const it = readItem(w.state, w.key, P1)!;
 	assert.deepEqual(it.task, { uid: "t_aaaaaaaaaa", subject: "review", metadata: { repo: "rest-api-v3", ticket: "MP-6550" } });
-	assert.deepEqual([it.posted, it.away, it.history.length], [{ by: "session:01a22c64-poster", name: "poster", at: NOW - 60 * MIN }, away, 2]);
+	assert.deepEqual([it.posted, it.away, it.history.length], [{ by: "session:01a22c64-poster", name: "poster", at: NOW - 60 * MIN }, undefined, 2]);
 	const held = readItem(w.state, w.key, P5)!;
 	assert.deepEqual([held.state, held.claim?.by, held.claim?.imported, held.for?.until], ["claimed", "01a245c4-holder", undefined, NOW + 15 * MIN]);
 	assert.equal(claimable(readItem(w.state, w.key, P6)!, readItems(w.state, w.key), NOW), true, "its after item is done");
 });
 
-test("the ticket kept without a source still answers ticket:<id>", async () => {
+test("RV-F010: a ticket: wait is reached only by a record bound to that ticket, never by items that only carry it", async () => {
 	const w = livePool();
 	migratePools(w.state, "0.162.0-test", { now: NOW });
+	const project = w.project, s = openStore(storeDirFor(project).dir);
+	s.create("sync", { local: { state: "done", title: "bound", ended: new Date(NOW).toISOString() }, remote: { source: "linear", target: "MP", id: "MP-9" } });
+	const d = postItem(w.state, { project, task: { subject: "tagged done", metadata: { ticket: "MP-77" } }, by: "boss", now: NOW });
+	const got = claimItem(w.state, w.key, d.id, { by: "m", now: NOW });
+	assert.ok(!("refusal" in got));
+	finishItem(w.state, w.key, d.id, { n: got.n, now: NOW });
 	const resolve = waitResolver(w.state, [], readItems(w.state, w.key), []);
-	assert.deepEqual(await resolve("ticket:MP-6550"), { state: "dropped" });
-	assert.deepEqual(await resolve("ticket:MP-1"), { state: "open" });
+	assert.deepEqual(await resolve("ticket:MP-6550"), { state: "open" }, "a dropped item tagged with it");
+	assert.deepEqual(await resolve("ticket:MP-77"), { state: "open" }, "a done item tagged with it");
+	assert.deepEqual(await resolve("ticket:MP-9"), { state: "landed" }, "a record bound to it");
+});
+
+test("RV-F002: an after target swept at 7 days + 1 ms keeps its waiter claimable and its item: wait landed", async () => {
+	const r = repos(), state = mkdtempSync(join(tmpdir(), "sb-tomb-")), { key, project } = poolKey(r.sb), t0 = Date.now() - 8 * 86_400_000;
+	const a = postItem(state, { project, task: { subject: "first" }, by: "boss", now: t0 });
+	const got = claimItem(state, key, a.id, { by: "m", now: t0 });
+	assert.ok(!("refusal" in got));
+	finishItem(state, key, a.id, { n: got.n, now: t0 });
+	const b = postItem(state, { project, task: { subject: "second" }, by: "boss", now: t0, after: [a.id] });
+	purgeItems(state, t0 + 7 * 86_400_000 + 1);
+	assert.equal(readItem(state, key, a.id), undefined, "swept");
+	assert.ok(!("refusal" in claimItem(state, key, b.id, { by: "m2", now: Date.now() })), "the waiter is claimable");
+	assert.deepEqual(await waitResolver(state, [], readItems(state, key), [])(`item:${a.id}`), { state: "landed" });
+});
+
+test("RV-F008: an item that cannot move goes to items.failed/, and the marker stands anyway", () => {
+	const w = livePool(), bad = "p_zzzzzzzzzz";
+	writeFileSync(join(w.dir, "items", `${bad}.json`), "not JSON");
+	const [m] = migratePools(w.state, "0.162.0-test", { now: NOW });
+	assert.deepEqual([m!.moved, m!.failed.map((f) => f.id)], [6, [bad]]);
+	assert.ok(statSync(join(w.dir, "items")).isFile());
+	assert.ok(existsSync(join(w.dir, "items.failed", `${bad}.json`)));
+});
+
+test("RV-F001: a dropped item with away moves with its push ended: nothing for the look to take back", () => {
+	const w = livePool();
+	migratePools(w.state, "0.162.0-test", { now: NOW });
+	const side = readSide(w.dir, P1)!;
+	assert.deepEqual([side.away, side.awayEnded, typeof side.dropTold], [undefined, away, "number"]);
 });
 
 test("items/ becomes items.migrated/ beside a regular file items; a second run does nothing; the old postItem against it throws", () => {

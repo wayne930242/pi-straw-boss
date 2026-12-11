@@ -50,6 +50,7 @@ export interface Item {
 	/** A record assigned to a person through ttt (`for {user}`): never offered or claimable (B1). */ forUser?: string;
 	/** Waits other than `item:` that have not landed (a ttt-made record's links): each blocks the claim. */ links?: string[];
 	/** When the holder or the poster of an item dropped by someone else was told (B2, docs/specs/2026-12-11-work-store.md §6, Order): the sidecar claim or push goes after the notice. */ dropTold?: number;
+	/** Claimed through another sb state folder (its record's `ext.sb.home` is not this one's, RV-F005): left alone like a person's claim. */ foreign?: true;
 	/** The holder of a claimed record sb does not act for: a person, a device with no push from here, or a session claim its sidecar lost (docs/specs/2026-12-11-work-store.md §6). */ holder?: Holder;
 	/** Mains that declined it (`pool decline`), each in the offer round it was offered in: a claim starts a new round. */ declines?: { by: string; at: number; round: number; why?: string }[];
 	/** A tower of the project could not place it (`pool unplaceable`): the head tower is told once (`told`), and the project's tower hears no more `pool_waits` of it this round. */ unplaceable?: { at: number; by: string; why: string; round: number; told?: number };
@@ -63,12 +64,12 @@ export const isJobClaim = (by: string) => /^script:job-[0-9a-f]{8}$/.test(by);
 /**
  * Whether `it` may be claimed now: open, a pushed item once its home confirmed it, and no block of the work store's rules (docs/specs/2026-12-11-work-store.md §6): every `after` item done, every other wait landed,
  * no future `until`, a standing item due, and a directed item only by its main (`who`) until `until`; an item assigned to a person never. `who` is the claimant's lineage head, which the caller resolves; left out, a
- * directed item counts as claimable only past its `until`.
+ * directed item counts as claimable only past its `until`. `link`: the store's links (`poolLinks`), so an `item:` swept away stays reached by its tomb (RV-F002).
  */
-export function claimable(it: Item, pool: readonly Item[], now: number, who?: string): boolean {
+export function claimable(it: Item, pool: readonly Item[], now: number, who?: string, link?: (token: string) => LinkState | undefined): boolean {
 	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return false; // a pushed item is offered only after its home confirmed it (Phase C)
 	const states = new Map(pool.map((x) => [x.id, x.state]));
-	return blocks(blockRecord(it), { now, ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") ? itemLink(states.get(t.slice(5))) : undefined) }).length === 0;
+	return blocks(blockRecord(it), { now, ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") && states.has(t.slice(5)) ? itemLink(states.get(t.slice(5))) : link?.(t)) }).length === 0;
 }
 /** An item's state as an `item:` link: done is landed, dropped dropped, unknown none (the rules count it open). */
 const itemLink = (s: ItemState | undefined): LinkState | undefined => (s === undefined ? undefined : s === "done" ? "landed" : s === "dropped" ? "dropped" : "open");

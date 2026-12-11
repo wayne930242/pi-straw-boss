@@ -1,8 +1,8 @@
-import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { openStore, OwnershipError, projectRoot, StoreBusy, storeDirFor, storeKey, type Store, type WorkRecord } from "@weihung1017/work-store";
-import { allowed, changedFields, isRefusal, phase, step, type TimeEvent } from "@weihung1017/work-store/rules";
+import { allowed, changedFields, isRefusal, type LinkState, linkStateFrom, phase, step, type TimeEvent } from "@weihung1017/work-store/rules";
 import { receivedRefusal, type ReceivedCheck, refuseClaim } from "./target.ts";
 import { itemOf, keepSide, readSide, type Side, splitItem, writeSide } from "./side.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
@@ -43,6 +43,9 @@ function storeOf(project: string): Pool["store"] {
 	const dir = dirs.get(project) ?? ((d) => (dirs.set(project, d), d))(storeDirFor(project).dir), at = `${dir}\0${lockWait.ms}`;
 	return stores.get(at) ?? ((s) => (stores.set(at, s), s))(openStore(dir, { waitMs: lockWait.ms }));
 }
+/** This sb state folder's stamp on the records it makes or claims (`ext.sb.home`, RV-F005): a second state folder of the same account leaves the first one's claims alone. */
+const homes = new Map<string, string>(), real = (p: string) => { try { return realpathSync.native(p); } catch { return resolve(p); } };
+export const homeOf = (stateDir: string) => homes.get(stateDir) ?? ((h) => (homes.set(stateDir, h), h))(createHash("sha256").update(real(stateDir)).digest("hex").slice(0, 16));
 /** Whether the project's store is bound to a remote (store.json's binding, which ttt sets). */
 export const storeBound = (project: string) => Boolean(storeOf(poolKey(project).project).info()?.binding);
 /** The pool of `key` in the state folder, or none before anything was posted to it. */
@@ -88,9 +91,9 @@ function mutate(stateDir: string, key: string, id: string, change: (was: Item | 
 			if (p.store.get(id)) {
 				p.store.transact(id, "pool", (r) => {
 					seen = true;
-					const side = readSide(p.folder, id), next = change(itemOf(r, side, p.project));
+					const side = readSide(p.folder, id), next = change(itemOf(r, side, p.project, homeOf(stateDir)));
 					if (!next) return undefined;
-					const { record, side: s } = splitItem(next, r), after = record as WorkRecord, fields = changedFields(r, after), may = allowed("pool", r, after), refused = fields.filter((f) => !may.has(f));
+					const { record, side: s } = splitItem(next, r, homeOf(stateDir)), after = record as WorkRecord, fields = changedFields(r, after), may = allowed("pool", r, after), refused = fields.filter((f) => !may.has(f));
 					if (refused.length) throw new OwnershipError("pool", refused);
 					checkStep(r, after, next.history.at(-1)?.at ?? Date.now());
 					const { pending: _p, ...kept } = keepSide(side, s);
@@ -102,10 +105,11 @@ function mutate(stateDir: string, key: string, id: string, change: (was: Item | 
 			}
 			const made = p.lock(id, () => {
 				if (p.store.get(id)) return "again" as const;
+				if (p.store.get(id, { archived: true })) throw new Error(`pool item ${id} ended here before and its record is archived; it is not taken again`);
 				const side = readSide(p.folder, id), next = change(side && !side.removed ? side.pending : undefined);
 				if (!next) return undefined;
 				if (next.from && next.from.confirmed === undefined) return (writeSide(p.folder, id, { ...(side ?? { v: 1 }), pending: next, ...patch }), next);
-				const { record, side: s } = splitItem(next), { pending: _p, removed: _r, ...was } = side ?? { v: 1 as const };
+				const { record, side: s } = splitItem(next, undefined, homeOf(stateDir)), { pending: _p, removed: _r, ...was } = side ?? { v: 1 as const };
 				writeSide(p.folder, id, { ...keepSide(was as Side, s), ...patch });
 				if (!p.store.info()) p.store.init({ root: p.project });
 				p.store.create("pool", record);
@@ -122,7 +126,7 @@ export function readItem(stateDir: string, key: string, id: string): Item | unde
 	const p = poolAt(stateDir, key);
 	if (!p) return undefined;
 	const r = p.store.get(id), side = readSide(p.folder, id);
-	return r ? itemOf(r, side, p.project) : side && !side.removed ? side.pending : undefined;
+	return r ? itemOf(r, side, p.project, homeOf(stateDir)) : side && !side.removed ? side.pending : undefined;
 }
 /** An item written as it is (a received item refused at its claim). */
 export const writeItem = (stateDir: string, key: string, it: Item) => void mutate(stateDir, key, it.id, () => it);
@@ -131,12 +135,19 @@ export function readItems(stateDir: string, key: string): Item[] {
 	const p = poolAt(stateDir, key);
 	if (!p) return [];
 	const { records } = p.store.list(), seen = new Set(records.map((r) => r.uid));
-	const out = records.flatMap((r) => ((it) => (it ? [it] : []))(itemOf(r, readSide(p.folder, r.uid), p.project)));
+	const out = records.flatMap((r) => ((it) => (it ? [it] : []))(itemOf(r, readSide(p.folder, r.uid), p.project, homeOf(stateDir))));
 	let names: string[] = [];
 	try { names = readdirSync(join(p.folder, "side")).filter((n) => n.endsWith(".json")); } catch { /* none yet */ }
 	for (const n of names) if (!seen.has(n.slice(0, -5))) { const s = readSide(p.folder, n.slice(0, -5)); if (s?.pending && !s.removed) out.push(s.pending); }
 	return out;
 }
+/** How the store answers a link (`item:`, `ticket:`): its records, the tombs of the swept ones, and `ticket:` only from a record bound to it (§5, §7; RV-F002, RV-F010). One pool's, or every pool's. */
+export function poolLinks(stateDir: string, key?: string): (token: string) => LinkState | undefined {
+	const each = (key ? [key] : readPools(stateDir).map((x) => x.key)).flatMap((k) => ((p) => (p ? [linkStateFrom(p.store.list().records, p.store.tombs(), p.store.info()?.binding)] : []))(poolAt(stateDir, k)));
+	return (token) => { for (const f of each) { const got = f(token); if (got !== undefined) return got; } return undefined; };
+}
+/** Whether item `id` ended in the project's pool here and was swept to the archive (RV-F009). */
+export const archivedHere = (project: string, id: string) => isItemId(id) && !storeOf(poolKey(project).project).get(id) && Boolean(storeOf(poolKey(project).project).get(id, { archived: true }));
 /** Every pool of the state folder: its key and project. */
 export function readPools(stateDir: string): { key: string; project: string }[] {
 	let names: string[] = [];
@@ -186,7 +197,7 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 	const next = mutate(stateDir, key, id, (it) => {
 		if (!it) return undefined;
 		if (it.state === "claimed") return void (refusal = `pool item ${id} is claimed by ${holderName(it)} (claim ${it.claim?.n ?? "?"})`);
-		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by)) return void (refusal = `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : timeBlocked(it.until,o.now) ? `blocked until ${new Date(it.until!).toISOString()}` : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.forUser !== undefined ? `assigned to ${it.forUser}` : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its waits are not done"})`);
+		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by, poolLinks(stateDir, key))) return void (refusal = `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : timeBlocked(it.until,o.now) ? `blocked until ${new Date(it.until!).toISOString()}` : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.forUser !== undefined ? `assigned to ${it.forUser}` : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its waits are not done"})`);
 		let rejected: Item | undefined;
 		const why = refuseClaim(stateDir, it, o.now, o.checkReceived ?? receivedRefusal, (x) => (rejected = x));
 		if (why) return ((refusal = why), rejected);
@@ -223,7 +234,7 @@ export function returnItem(stateDir: string, key: string, id: string, o: { n: nu
 }
 /** A session-held record whose sidecar claim is gone (a hand-edited or partly restored folder): an expired lease, so it goes back to the pool (§6, Order). */
 export const returnUnheld = (stateDir: string, key: string, id: string, now: number, why: string) => updateItem(stateDir, key, id, undefined, (it) => {
-	if (it.state !== "claimed" || it.claim || it.holder?.kind !== "session") return undefined;
+	if (it.state !== "claimed" || it.claim || it.foreign || it.holder?.kind !== "session") return undefined;
 	const { holder: _h, ...rest } = it, by = it.holder.session;
 	return { ...rest, state: "open", last: { at: now, outcome: "returned", by }, history: withHistory(it, { at: now, what: "returned", by, why }) };
 });
