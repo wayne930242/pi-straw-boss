@@ -143,6 +143,7 @@ function noticeLookup(stateDir: string, project: string, budget: ReadBudget, cle
 function cleanWait(wait: Wait, clean: (value: string, max: number) => string): Wait {
 	if ("load" in wait) return { load: { max: wait.load.max, now: wait.load.now } };
 	if ("lock" in wait) return { lock: { name: clean(wait.lock.name, 32), ...(wait.lock.holder ? { holder: { train: clean(wait.lock.holder.train, 32), step: wait.lock.holder.step } } : {}) } };
+	if ("base" in wait) return { base: { train: clean(wait.base.train, 32), round: wait.base.round, head: clean(wait.base.head, 40), ...(wait.base.broken ? { broken: clean(wait.base.broken, 300) } : {}) } };
 	if ("lane" in wait) return { lane: { app: clean(wait.lane.app, 64), holder: clean(wait.lane.holder, 32), ...(wait.lane.why ? { why: wait.lane.why } : {}) } };
 	return { target: { target: clean(wait.target.target, 128), holder: clean(wait.target.holder, 32), ...(wait.target.why ? { why: wait.target.why } : {}) } };
 }

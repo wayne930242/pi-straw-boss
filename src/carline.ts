@@ -48,6 +48,7 @@ export function waitWords(w: Wait, lang: Locale): string {
 	const t = W[lang];
 	if ("load" in w) return t.load(w.load.max, w.load.now);
 	if ("lock" in w) return w.lock.holder ? t.lockHeld(w.lock.name, short(w.lock.holder.train)!) : t.lock(w.lock.name);
+	if ("base" in w) return t.holder(short(w.base.train)!);
 	// A lane or a target: the train that holds it, by its short code (`waits 1127j`); which lane or target is the yard's to say.
 	const [base, why] = "lane" in w ? [t.holder(short(w.lane.holder)!), w.lane.why] : [t.holder(short(w.target.holder)!), w.target.why];
 	return why === "stale" ? t.holderStale(base) : why === "unreadable" ? t.holderUnread(base) : base;

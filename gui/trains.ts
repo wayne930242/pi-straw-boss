@@ -55,6 +55,7 @@ const glue = (name: string) => name.replace(/-/g, "-\u2060");
 export function waitWords(w: Wait): string {
 	if ("load" in w) return m.yard_wait_load({ max: w.load.max, now: w.load.now });
 	if ("lock" in w) return w.lock.holder ? m.yard_wait_lock_held({ name: w.lock.name, holder: short(w.lock.holder.train) }) : m.yard_wait_lock({ name: w.lock.name });
+	if ("base" in w) return w.base.broken ? m.yard_wait_base_broken({ holder: short(w.base.train), why: w.base.broken }) : m.yard_wait_base({ holder: short(w.base.train) });
 	const [base, why] = "lane" in w ? [m.yard_wait_lane({ holder: short(w.lane.holder), app: glue(w.lane.app) }), w.lane.why] : [m.yard_wait_target({ holder: short(w.target.holder), target: glue(w.target.target) }), w.target.why];
 	return why === "stale" ? m.yard_wait_stale({ wait: base }) : why === "unreadable" ? m.yard_wait_unreadable({ wait: base }) : base;
 }
@@ -249,7 +250,7 @@ export function zenTrains(net: Partial<Pick<Net, "yards">> | undefined): { count
 /** A car on its coordinator's unit card (docs/specs/2026-11-28-car-rows.md): its tickets, the ladder or the phase (the stage is the train's English id, boss 2026-11-28), the time in it, what it waits on, and where its train is in the yard. */
 export interface CarCardView { id: string; tickets: string; tone: "ok" | "wait" | "warn" | "bad"; mark: string; line: string; time: string; wait?: string; project: string; short?: string }
 const span = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s / 60) % 60).padStart(2, "0")}m`; };
-const cardWait = (w: Wait) => ("load" in w ? m.car_load({ max: w.load.max, now: w.load.now }) : "lock" in w ? (w.lock.holder ? m.car_waits({ holder: short(w.lock.holder.train) }) : m.car_lock({ name: w.lock.name })) : m.car_waits({ holder: short("lane" in w ? w.lane.holder : w.target.holder) }));
+const cardWait = (w: Wait) => ("load" in w ? m.car_load({ max: w.load.max, now: w.load.now }) : "lock" in w ? (w.lock.holder ? m.car_waits({ holder: short(w.lock.holder.train) }) : m.car_lock({ name: w.lock.name })) : m.car_waits({ holder: short("lane" in w ? w.lane.holder : "base" in w ? w.base.train : w.target.holder) }));
 export function carCard(f: CarFact, now: number): CarCardView {
 	const code = f.train ? short(f.train) : undefined, base = { id: f.id, tickets: list(f.tickets), project: f.project, time: span(now - f.since), ...(code ? { short: code } : {}) };
 	const st = f.stage, cells = st?.at && st.of ? ((done) => `${"▰".repeat(done)}${"▱".repeat(st.of! - done)} `)(st.between ? st.at : st.at - 1) : "";

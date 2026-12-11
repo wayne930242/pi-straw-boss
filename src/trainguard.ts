@@ -19,6 +19,8 @@ import { type CarView, currentLife, coordinatorWord, forwardsFor, forwardsOf, no
 import { fieldsOf } from "./headerfields.ts";
 import { type Effect, isObject, type Json, shortCode, STEP_REQUIRED, todoEffects, validateStep } from "./train/spec.ts";
 import { heldInMove } from "./train/moves.ts";
+import { readStack, stackOf, writeStack } from "./train/stack.ts";
+import { isCurrent } from "./train/stackfile.ts";
 import { type FactStep, stepWaits, type TrainFacts, type Wait, waitMessage } from "./train/waits.ts";
 import { type Acceptor, buildBoard, buildYard, freezeStep, type Row } from "./trainboard.ts";
 import type { MainDuty } from "./mainduty.ts";
@@ -258,6 +260,8 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	const starts = new Map<number, number>(); // the time this guard saw each step go in_progress
 	let manifest: Manifest | undefined;
 	const toldBoard = new Set<string>();
+	/** The heads of removed joined cars, by ticket, as the car book showed them during a todo call (their `dropped` or `returned` life): what `stack.json`'s `removedHeads` falls back on (stacked trains §2). */
+	const bookHeads = new Map<string, string>();
 	const created = new Date(env.now()).toISOString();
 
 	const expand = (path: string, ctx: Ctx) => evidencePath(path, ctx.cwd ?? process.cwd(), env.home);
@@ -371,6 +375,10 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			const got = await fetchViews(me.project);
 			if (typeof got === "string") return [got];
 			views = got;
+			for (const effect of effects) for (const ticket of isObject(effect.metadata?.sb) ? removedTickets(effect.metadata!.sb as Json) : []) {
+				const life = got.filter((v) => !v.unconfirmed && v.file.car.tickets.includes(ticket) && v.file.states.some((x) => x.state === "dropped" || x.state === "returned")).at(-1);
+				if (life) bookHeads.set(ticket, life.file.car.head);
+			}
 		}
 		for (const effect of effects) {
 			const out = step(effect, shadow, me, info, ctx, views);
@@ -555,13 +563,26 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 					return w.filter((x) => !("lock" in x));
 				};
 				const heads = new Map((info?.cars ?? []).flatMap((c) => (c.head ? [[c.ticket, c.head] as const] : []))), board = buildBoard({ project: me.project, code: me.code, app, rows, cars, heads, writer: writer(), now: env.now(), ...(existing.ok && existing.board.clears ? { clears: existing.board.clears } : {}), waits: (s) => waits(s) });
-				writeBoard(env.stateDir, capBoard(board));
+				const written = capBoard(board);
+				writeBoard(env.stateDir, written);
+				publishStack(me, app, rows, written.updated, heads, existing.ok ? existing.board : undefined, "error" in read ? [] : read.trains);
 			} else if (env.isMain() && env.duty() === "integrator") {
 				const project = rows.map(sbOf).find((s) => s?.kind === "train")?.project;
 				if (typeof project === "string") writeYard(env.stateDir, buildYard({ project, rows, writer: writer(), now: env.now(), acceptance: acceptorOf(ctx), sizing: app => { const cfg=readAppIntegration(appsDir(ctx),app); return cfg.ok ? cfg.sizing : undefined; } }));
 			}
 		} catch (error) {
 			const text = `Straw Boss: the trainboard could not be written (${(error as Error).message}); the train goes on, and other trains cannot see it`;
+			if (!toldBoard.has(text)) (toldBoard.add(text), env.tell(text, "warning"));
+		}
+	}
+
+	/** The train's `stack.json` at the same publish as its board, with the board's `updated` (stacked trains §2); a separate write, whose failure is told once and fails nothing. */
+	function publishStack(me: TrainId, app: string, rows: Row[], updated: string, heads: ReadonlyMap<string, string>, before: { updated: string; round: number } | undefined, trains: readonly TrainFacts[]) {
+		try {
+			const prior = readStack(env.stateDir, me.project, me.code), existing = before && isCurrent(prior, before) ? prior : undefined;
+			writeStack(env.stateDir, me.project, me.code, stackOf({ app, updated, rows, manifestHeads: heads, bookHeads, ...(existing ? { existing } : {}), base: (code) => trains.find((t) => t.code === code) }));
+		} catch (error) {
+			const text = `Straw Boss: the train's stack.json could not be written (${(error as Error).message}); no train can stack on it`;
 			if (!toldBoard.has(text)) (toldBoard.add(text), env.tell(text, "warning"));
 		}
 	}

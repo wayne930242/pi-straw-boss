@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { rowRefusal, type Risk, type Departs } from './risk.ts';
 import { FOLDER_CODE_RE, compareCodes, MAX_CAR_TICKETS, MAX_TICKET_CHARS, isCode, isObject, isoTime, jsonBytes, KINDS, MAX_SB_BYTES, type Holds, type Kind, type LoadSpec, isName, SHA_RE, kb } from "./spec.ts";
 import type { Clear, FactStep, StepStatus, TrainFacts, TrainState, Unwritten, Wait } from "./waits.ts";
+import { isCurrent, MAX_STACK_BYTES, STACK_FILE, type StackFile, validateStack } from "./stackfile.ts";
 
 // The trainboard (docs/specs/2026-11-07-train-workers.md §10, §11.1): Straw Boss's derived state, one file per writer. A train's extension writes `<state>/trainboard/<project>/<code>/board.json` from its todo list, the integrator's
 // `<state>/trainboard/<project>/yard.json` from its `train` todos, both atomically and privately. The server reads them back with the writer's own validator and bounds (at most 64 trains, 64 KB a file); a file that fails is
@@ -455,6 +456,18 @@ export function readEnd(boardFile: string): { end?: BoardEnd; problem?: string }
 	return refusals.length ? { problem: `end.json: ${reasonOf(refusals)}` } : { end: read.value as BoardEnd };
 }
 
+/** The `stack.json` beside a board file: none when it is not there, `problem` when it is there and does not read or validate (the train is then unknown, §1). */
+export function readStackFile(boardFile: string): { stack?: StackFile; problem?: string } {
+	const file = join(dirname(boardFile), STACK_FILE);
+	try {
+		if (!lstatSync(file, { throwIfNoEntry: false })) return {};
+	} catch { /* the read says why */ }
+	const read = readJsonFile(file, MAX_STACK_BYTES);
+	if (!read.ok) return { problem: `${STACK_FILE}: ${read.reason}` };
+	const refusals = validateStack(read.value);
+	return refusals.length ? { problem: `${STACK_FILE}: ${reasonOf(refusals)}` } : { stack: read.value as StackFile };
+}
+
 export const readYard = (file: string): FileRead<{ yard: Yard }> => safely(() => {
 	const read = readFile(file);
 	if (!read.ok) return read;
@@ -469,7 +482,7 @@ export const readYard = (file: string): FileRead<{ yard: Yard }> => safely(() =>
  * A board read with its `end.json` (`end`), when one reads; `endProblem` when one is there and does not. A read that failed with `unwritten` found the train's folder without a `board.json`: the train opened and has not
  * written its board yet, as opposed to a board that is there and does not read.
  */
-export type BoardRead = { project: string; code: string; file: string } & (Extract<FileRead<{ board: Board; end?: BoardEnd; endProblem?: string }>, { ok: true }> | { ok: false; reason: string; unwritten?: true; clears?: Clear[] });
+export type BoardRead = { project: string; code: string; file: string } & (Extract<FileRead<{ board: Board; end?: BoardEnd; endProblem?: string; /** Its `stack.json` (stacked trains §2), whether current or not; `stackProblem` when one is there and does not read. */ stack?: StackFile; stackProblem?: string }>, { ok: true }> | { ok: false; reason: string; unwritten?: true; clears?: Clear[] });
 
 /** The folders in a folder; one that is not there has none, and one that cannot be listed for another reason is told in `failed`. */
 const dirs = (path: string, failed: string[]) => {
@@ -495,8 +508,8 @@ export function readTrainboards(stateDir: string, opts: { project?: string; max?
 	const kept = [...found].sort((a, b) => compareCodes(a.code, b.code) || (a.project < b.project ? -1 : a.project > b.project ? 1 : 0)).slice(Math.max(0, found.length - max));
 	const trains = kept.sort((a, b) => (a.project < b.project ? -1 : a.project > b.project ? 1 : compareCodes(a.code, b.code))).map(({ project, code }): BoardRead => {
 		const file = join(root, project, code, "board.json");
-		const read = readBoard(file), ended = read.ok ? readEnd(file) : {};
-		return { project, code, file, ...(read.ok ? { ...read, ...ended.end ? { end: ended.end } : {}, ...ended.problem ? { endProblem: ended.problem } : {} } : read.reason === "cannot read: ENOENT" ? { ok: false, reason: "no board.json", unwritten: true, ...((c) => (c.length ? { clears: c } : {}))(readUnwrittenClears(file).clears) } : { ok: false, reason: read.reason }) } as BoardRead;
+		const read = readBoard(file), ended = read.ok ? readEnd(file) : {}, stack = read.ok ? readStackFile(file) : {};
+		return { project, code, file, ...(read.ok ? { ...read, ...ended.end ? { end: ended.end } : {}, ...ended.problem ? { endProblem: ended.problem } : {}, ...stack.stack ? { stack: stack.stack } : {}, ...stack.problem ? { stackProblem: stack.problem } : {} } : read.reason === "cannot read: ENOENT" ? { ok: false, reason: "no board.json", unwritten: true, ...((c) => (c.length ? { clears: c } : {}))(readUnwrittenClears(file).clears) } : { ok: false, reason: read.reason }) } as BoardRead;
 	});
 	return { trains, truncated: found.length > max, unlisted };
 }
@@ -531,6 +544,9 @@ export function factsOf(read: BoardRead, life: { now: number; alive: (writer: Wr
 		return { project: read.project, code: read.code, state: "unreadable", steps: [], ...(unwritten ? { unwritten, ...(read.clears ? { clears: read.clears } : {}) } : {}) };
 	}
 	const { board } = read, state: TrainState = boardState(board, { now: life.now, alive: life.alive(board.writer), ...(read.end ? { end: read.end } : {}) });
-	const steps: FactStep[] = board.steps.map((s) => ({ id: s.id, kind: s.kind, status: s.status, round: s.round, ...(s.holds ? { holds: s.holds } : {}), ...(s.load ? { load: s.load } : {}), ...(s.lock ? { lock: s.lock } : {}) }));
-	return { project: board.project, code: board.code, state, steps, ...(board.clears ? { clears: board.clears } : {}) };
+	// Stacked trains (§2): the `stack.json` counts only while current; the `overlap` the train departed with; how it ended (`landed`, or `none`: a `none` end or a failed `land`).
+	const stack = isCurrent(read.stack, board) ? read.stack : undefined, overlap = life.opened?.(board.project, board.code)?.overlap, end = endOf(board, read.end);
+	const land = board.steps.find((s) => s.kind === "land" && s.status === "completed" && s.outcome !== "void"), ended = end ? end.outcome : land ? (land.outcome === "passed" ? "landed" : "none") : undefined;
+	const steps: FactStep[] = board.steps.map((s) => ({ id: s.id, kind: s.kind, status: s.status, round: s.round, ...(s.holds ? { holds: s.holds } : {}), ...(s.load ? { load: s.load } : {}), ...(s.lock ? { lock: s.lock } : {}), ...(s.outcome ? { outcome: s.outcome } : {}), ...(stack?.stack?.recut === s.id ? { recut: true as const } : {}) }));
+	return { project: board.project, code: board.code, state, steps, ...(board.clears ? { clears: board.clears } : {}), app: board.app, ...(stack ? { stack } : { stackUnknown: true as const }), ...(overlap !== undefined ? { overlap } : {}), ...(ended ? { ended } : {}) };
 }

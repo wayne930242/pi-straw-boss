@@ -81,7 +81,8 @@ function removedOf(rows: readonly Row[], round: number, heads?: ReadonlyMap<stri
 /** A train's board from its todo list: steps, the current round, its cars, the cars the round left out, and the waits of the steps in progress. The writer's `clears` are kept. */
 export function buildBoard(i: BoardInput): Board {
 	const steps = i.rows.flatMap((row) => stepOf(row) ?? []).slice(-MAX_STEPS).map((s) => {
-		const waits = s.status === "in_progress" ? i.waits?.(s) ?? [] : [];
+		// A base wait (stacked trains §2) is never written: an older reader would refuse the board, as it would a lock wait.
+		const waits = s.status === "in_progress" ? (i.waits?.(s) ?? []).filter((w) => !("base" in w)) : [];
 		return waits.length ? { ...s, waits: waits.slice(0, 8) } : s;
 	});
 	const round = steps.reduce((top, s) => Math.max(top, s.round), 1);

@@ -1180,6 +1180,8 @@
 	"yard_wait_load": "等負載 ≤{max}（現在 {now}）",
 	"yard_wait_lock": "等鎖 {name}",
 	"yard_wait_lock_held": "等鎖 {name}（train {holder} 持有）",
+	"yard_wait_base": "等底車 {holder} 合併",
+	"yard_wait_base_broken": "底車 {holder} 失效：{why}",
 	"yard_wait_lane": "等 {holder} 合併道（{app}）",
 	"yard_wait_target": "等 {holder} 部署目標（{target}）",
 	"yard_wait_stale": "{wait}（它已停滯）",

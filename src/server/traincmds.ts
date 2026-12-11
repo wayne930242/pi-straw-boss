@@ -8,11 +8,12 @@ import { departedApp, departureFile } from "../train/departure.ts";
 import { evidencePath } from "../train/evidencepath.ts";
 import { type Fetched, slipNeeds, type VersionSource } from "../train/needscheck.ts";
 import { appsPlaces, carRepos, enclosingAppsDir, openRefusal, projectAppsDir, readAppIntegration } from "../train/appsconfig.ts";
-import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, MAX_CLEARS, readBoard, readTrainboards, readUnwrittenClears, STALE_MS, UNWRITTEN_CLEARS, type Writer, writeBoard, writeUnwrittenClears } from "../train/board.ts";
+import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, MAX_CLEARS, readBoard, readStackFile, readTrainboards, readUnwrittenClears, STALE_MS, UNWRITTEN_CLEARS, type Writer, writeBoard, writeUnwrittenClears } from "../train/board.ts";
 import { isName, isObject, SHA_RE, validateStep } from "../train/spec.ts";
 import { endOf as carEnd, noticeStatus, stateLine, type Attempt } from "../train/cars.ts";
 import { carsFolderOk, listCars, MAX_CAR_FILES } from "../trainboard.ts";
-import { holding, loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait } from "../train/waits.ts";
+import { holding, loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait, waitMessage } from "../train/waits.ts";
+import { writeStack } from "../train/stack.ts";
 import { gateDeps, type GateDeps, type GateFile, readGate, runGate, writerAlive } from "./traingate.ts";
 import { plain } from "./operatesanitize.ts";
 import { heldLocks, holderAlive, lockDirOf } from "./trainlock.ts";
@@ -247,7 +248,7 @@ export function trainStatus(io: Pick<TrainIo, "stateDir" | "now" | "alive" | "lo
 }
 
 const waitText = (w: Wait) => ("load" in w ? `load <=${w.load.max} (now ${w.load.now})` : "lock" in w ? `lock ${w.lock.name}${w.lock.holder ? ` held by ${w.lock.holder.train} #${w.lock.holder.step}` : ""}`
-	: "lane" in w ? `lane ${w.lane.app} held by ${w.lane.holder}${w.lane.why ? ` (${w.lane.why})` : ""}` : `target ${w.target.target} held by ${w.target.holder}${w.target.why ? ` (${w.target.why})` : ""}`);
+	: "base" in w ? waitMessage([w]).replace(/^waiting: /, "") : "lane" in w ? `lane ${w.lane.app} held by ${w.lane.holder}${w.lane.why ? ` (${w.lane.why})` : ""}` : `target ${w.target.target} held by ${w.target.holder}${w.target.why ? ` (${w.target.why})` : ""}`);
 
 function render(s: Status): string {
 	const lines = [s.load ? `load ${Math.round(s.load.now * 10) / 10} on ${s.load.cores} cores` : "load unknown", s.locks.length ? `locks: ${s.locks.map((l) => `${l.name} (${l.train} #${l.step}, pid ${l.pid})`).join(", ")}` : "locks: none"];
@@ -365,7 +366,7 @@ async function clear(flags: Record<string, string | true>, io: TrainIo): Promise
 	const state = boardState(board, { now, alive, ...(ended ? { end: ended } : {}) });
 	if (state === "ended") return refuse(`train ${board.code} has ended; it holds nothing`);
 	if (state === "live") return refuse(alive ? `train ${board.code}'s session is live (pid ${board.writer.pid}); only a train whose session is gone can be cleared` : `train ${board.code}'s session is gone, but its board was updated less than 10 minutes ago; it is stale after that, and a clear is honored only for a stale train`);
-	const facts = factsOf({ project: board.project, code: board.code, file, ...read }, { now, alive: () => alive }), held = holding(facts);
+	const stacked = readStackFile(file), facts = factsOf({ project: board.project, code: board.code, file, ...read, ...(stacked.stack ? { stack: stacked.stack } : {}) }, { now, alive: () => alive, opened: departedApp(io.stateDir) }), held = holding(facts);
 	const key = lane !== undefined ? "lane" : "target", name = String(lane ?? target);
 	if (!(key === "lane" ? held.lanes : held.targets).includes(name)) return refuse(`train ${board.code} does not hold ${key} ${name}${board.clears?.some((c) => c[key] === name) ? " (already cleared)" : ""}`);
 	if ((board.clears?.length ?? 0) >= MAX_CLEARS) return refuse(`train ${board.code} has ${MAX_CLEARS} clears already`);
@@ -373,6 +374,9 @@ async function clear(flags: Record<string, string | true>, io: TrainIo): Promise
 	const next: Board = { ...board, clears: [...(board.clears ?? []), { [key]: name, reason: why, by: `cli train clear (${io.user ?? userInfo().username})`, at: new Date(now).toISOString() }] };
 	try {
 		writeBoard(io.stateDir, next);
+		// A stacked round's derived lane (stacked trains §1): the clear is recorded in its stack.json too, `updated` kept, so the train reads broken if it comes back.
+		const part = facts.stack?.stack;
+		if (key === "lane" && name === board.app && part) writeStack(io.stateDir, board.project, board.code, { ...facts.stack!, stack: { ...part, cleared: true } });
 	} catch (error) {
 		return refuse(`the clear was not written: ${(error as Error).message}`);
 	}

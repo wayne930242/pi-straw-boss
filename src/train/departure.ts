@@ -53,7 +53,7 @@ export function departedApp(stateDir: string): (project: string, code: string) =
 		if (read === undefined || "refusal" in read || read.project !== project || read.code !== code || !isName(read.app)) return undefined;
 		const integration = read.apps[read.app] ?? {}, targets = integration.targets ?? {};
 		if (!isObject(integration) || !isObject(targets)) return undefined;
-		return { app: read.app, targets: Object.keys(targets).filter(isName).sort() };
+		return { app: read.app, targets: Object.keys(targets).filter(isName).sort(), ...(integration.overlap === 1 || integration.overlap === 0 ? { overlap: integration.overlap } : {}) };
 	};
 }
 
