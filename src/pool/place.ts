@@ -56,13 +56,13 @@ export function targetOf(targets: readonly PoolTarget[], query: string, project:
 	return hit.length === 1 ? hit[0]! : { refusal: hit.length ? `${JSON.stringify(q)} names several teammates: give its id` : `no teammate is named ${JSON.stringify(q)}` };
 }
 /** The home pushes item `id` to `target`: refused here for what this computer can see, and judged again there. */
-export async function placeItem(d: PlaceDeps, key: string, id: string, target: PoolTarget, ask?: string): Promise<Item> {
+export async function placeItem(d: PlaceDeps, key: string, id: string, target: PoolTarget, ask?: string, allow?: (it:Item)=>boolean): Promise<Item> {
 	const it = readItems(d.stateDir, key).find((x) => x.id === id), self = d.self();
 	if (!it) throw new Error(`No pool item ${id} here`);
 	if (!self) throw new Error("This computer's link holder is not running, so nothing was pushed");
 	const no = homeRefusal({ attended: d.attended(), self, target, item: it, teamProject: d.teamProject(target.team) });
 	if (no) throw new Error(`Not pushed to ${target.label}: ${no}`);
-	return pushItem({ stateDir: d.stateDir, key, id, target: { team: target.team, device: target.device, label: target.label }, now: d.now(), send: (team, device, m) => d.send(team, device, m), ...(ask ? { ask } : {}) });
+	return pushItem({ stateDir: d.stateDir, key, id, target: { team: target.team, device: target.device, label: target.label }, allow, now: d.now(), send: (team, device, m) => d.send(team, device, m), ...(ask ? { ask } : {}) });
 }
 /** The server's look (§7): each `auto` item nobody here took in 5 minutes goes to the first box with room. Returns how many went. */
 export async function autoLook(d: PlaceDeps): Promise<number> {

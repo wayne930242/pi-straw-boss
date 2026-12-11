@@ -33,6 +33,8 @@ export function mapProject(bound: string | undefined, repo: string): { project: 
 	return inside(project, physical(bound)) ? { project } : { refusal: `the project ${repo} there is outside the folder its team binds (${basename(physical(bound))})` };
 }
 
+import {peerItems} from './peerlist.ts';
+import {claimable, offerRound, withHistory as addHistory} from './rule.ts';
 export function createPoolLink(d: PoolLinkDeps): PoolSink {
 	const reply = (m: PoolWire, op: "ack" | "refuse", why?: string): PoolWire[] => [op === "ack" ? { op, pushId: m.pushId, item: m.item } : { op, pushId: m.pushId, item: m.item, why: why ?? "refused" }];
 	function push(m: PoolIn & { message: Extract<PoolWire, { op: "push" }> }): PoolWire[] {
@@ -59,10 +61,16 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 		return out;
 	}
 	return {
+		listing:team=>peerItems(d.stateDir,d.project(team)),
 		take(m: PoolIn): PoolWire[] {
 			const msg = m.message, now = d.now();
 			if (msg.op === "push") return push(m as PoolIn & { message: typeof msg });
 			const found = findItem(d.stateDir, msg.item);
+			if(msg.op==='pull') {
+				const bound=d.project(m.team); if(m.level!=='dispatch'||!bound||!found||!d.tell||!poolEnabled(d.stateDir)||!inside(found.item.project,physical(bound)))return [];
+				const noted=updateItem(d.stateDir,found.key,msg.item,undefined,it=>{ if(!it.posted.by.startsWith('session:')||it.from||it.device||it.kind!=='once'||!claimable(it,readItems(d.stateDir,found.key),now,it.for?.session)||it.history.some(h=>h.what==='pull'&&h.by===m.from&&h.why===m.team&&h.n===offerRound(it)))return; return {...it,history:addHistory(it,{what:'pull',by:m.from,why:m.team,n:offerRound(it),at:now})}; });
+				if(noted)d.tell(noted.posted.by.slice(8),`Pool pull requested, not claimed. Approve with pool ${JSON.stringify({action:'post',item:msg.item,device:m.from})}.`); return [];
+			}
 			if (msg.op === "ack" || msg.op === "refuse" || msg.op === "done") {
 				// The home's side: the ack of a push still out writes `sent`; one of a push no longer out (taken back, or another push since) is cancelled. A done tells the poster, once.
 				if (!found) return msg.op === "ack" ? [{ op: "cancel", pushId: msg.pushId, item: msg.item }] : [];
@@ -88,12 +96,12 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 }
 
 /** The home pushes an open item to a teammate: `sending` first, then the message; a message that cannot go takes it back at once with the reason. */
-export async function pushItem(o: { stateDir: string; key: string; id: string; target: { team: string; device: string; label: string }; now: number; ask?: string; send(team: string, device: string, m: PoolWire): Promise<void> }): Promise<Item> {
+export async function pushItem(o: { stateDir: string; key: string; id: string; target: { team: string; device: string; label: string }; now: number; ask?: string; allow?:(it:Item)=>boolean; send(team: string, device: string, m: PoolWire): Promise<void> }): Promise<Item> {
 	const pushId = randomBytes(16).toString("hex");
-	const next = updateItem(o.stateDir, o.key, o.id, undefined, (it) => (it.state === "open" && !it.claim ? pushed(it, { ...o.target, pushId, now: o.now, ...(o.ask ? { ask: o.ask } : {}) }) : undefined));
+	const next = updateItem(o.stateDir, o.key, o.id, undefined, (it) => (it.state === "open" && !it.claim && (!o.allow || o.allow(it)) ? pushed(it, { ...o.target, pushId, now: o.now, ...(o.ask ? { ask: o.ask } : {}) }) : undefined));
 	if (!next) throw new Error(`Pool item ${o.id} is not open here, so it was not pushed`);
 	try {
-		await o.send(o.target.team, o.target.device, { op: "push", pushId, item: o.id, push: pushBody(next, o.ask) });
+		await o.send(o.target.team, o.target.device, { op: "push", pushId, item: o.id, push: pushBody(next, o.ask), ...(o.allow && {approvedPull:true}) });
 	} catch (error) {
 		updateItem(o.stateDir, o.key, o.id, undefined, (it) => (it.state === "sending" && it.away?.pushId === pushId ? reverted(it, o.now, `not sent: ${(error as Error).message.slice(0, 160)}`) : undefined));
 		throw error;

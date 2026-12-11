@@ -200,10 +200,12 @@ export class HolderDialogs {
 		const { state } = this.c.loadTeam(team), self = this.device.keys.id;
 		if (!state.members.has(device) || device === self) throw new Error("That device is not a teammate");
 		const lacking = [...state.members].filter(([id]) => id !== self && !this.sender.capsOf(run, id).includes(POOL_CAP)).map(([id, m]) => `${m.label ?? shortId(id)} (${shortId(id)})`);
-		if (lacking.length) throw new Error(`Not every device of the team takes pool items: ${lacking.join(", ")} list${lacking.length === 1 ? "s" : ""} no ${POOL_CAP} in fresh caps (an older pi-straw-boss, or not heard from for 2 hours)`);
+		if(message.op==='pull' && !this.sender.capsOf(run,device).includes('pool.list'))throw new Error('peer does not support pool.list');
+		if (message.op!=='pull' && lacking.length) throw new Error(`Not every device of the team takes pool items: ${lacking.join(", ")} list${lacking.length === 1 ? "s" : ""} no ${POOL_CAP} in fresh caps (an older pi-straw-boss, or not heard from for 2 hours)`);
 		await run.outbox.submit((seq) => {
 			const { state: now } = this.c.loadTeam(team), key = now.keys.get(now.epoch);
-			if (!key) throw new Error(`This device holds no key for epoch ${now.epoch}`);
+			if (!now.members.has(device) || !key) throw new Error('device is no longer a member of this epoch');
+			if (message.op==='push' && message.approvedPull && this.c.o.config().trust.get(device)!=='dispatch')throw new Error('dispatch trust revoked before sending');
 			return buildEnvelope({ team: run.teamId, epoch: now.epoch, teamKey: key, head: now.head, from: this.device!.keys, seq, ts: this.c.now(), kind: "tower", to: [device], plaintext: encodePlaintext("tower", { fromWorkspace: "", toWorkspace: "", replyExpected: false, text: "", pool: message }) });
 		});
 	}

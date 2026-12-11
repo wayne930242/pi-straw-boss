@@ -15,6 +15,7 @@ import { sendStanding } from "./standingsend.ts";
 import { standingReach } from "./waitreach.ts";
 import { listServices } from "./towerstore.ts";
 import { nameOf } from "../reach.ts";
+import {pullOp} from './poolpull.ts';
 import { placeOf, pushOp } from "./poolwire.ts";
 import { createCapAdjust } from "./capadjustops.ts";
 import { createDigest } from "../digest.ts";
@@ -201,10 +202,11 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						const held = kind === "notice" ? router.ofDevice(target.id).filter((w) => w.dir === "in" && w.wait && (w.kind === "wait" || w.kind === "question") && (w.claimedBy ? w.claimedBy.id === from : !!w.toldTo?.some((m) => m.id === from))).map((w) => `L${w.n}`) : [];
 						return { ok: true, ...sent, ...(held.length ? { text: `${sent.text} You hold ${held.join(", ")} from ${restrictLabel(target.label)}: a note on one goes in its thread (linkWait state note), to the main there that waits on it, not to its standing main; done or declined closes it.` } : {}) };
 					}
-					case "pool-push": {
+					case 'pool-pull': case "pool-push": {
 						// A main's `pool post` with `device` (docs/specs/2026-12-02-todo-pool.md §3, Phase C): its own item, pushed by code (poolwire.ts).
 						const n = await net(), me = n.sessions.find((s) => s.id === from), pane = me && n.ps.find((p) => p.pane_id === me.herdrLocation?.paneId), ws = pane?.workspace_id, identity = ws ? o.towers()?.identityOf(ws) : undefined;
 						if (!me || pane?.tokens?.sb_role !== "main") return { ok: false, error: "Only a main of this computer pushes pool work to a teammate's device" };
+						if(body.op==='pool-pull')return await pullOp(o.link()?.holder,placeOf({stateDir:o.slot.stateDir,now:o.now,log:o.log,holder:()=>o.link()?.holder,attended:()=>o.link()?.policyMode()==='attended'}),{from,device:String(body.device??''),item:String(body.item??''),approve:body.approve===true});
 						return await pushOp(placeOf({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended" }), { from, name: nameOf(me) || from, item: String(body.item ?? ""), ...(ws ? { ws } : {}), ...(identity ? { identity } : {}), ...(o.asks?.open ? { asks: { open: o.asks.open.bind(o.asks) } } : {}) });
 					}
 					case "cap-adjust": {

@@ -1063,6 +1063,6 @@ test("caps list hello first without retired worker features; a decoder that keep
 	assert.ok(list.includes("pool.v1"));
 	const decoded = decodePlaintext("caps", encodePlaintext("caps", { features: list })) as { features: string[] };
 	assert.deepEqual(decoded.features, list, "a new decoder reads them all");
-	const old = decoded.features.slice(0, 16), known = CAPS_FEATURES.filter((f) => f !== "board.ticket" && f !== "pool.v1" && f !== "tower.carded" && f !== "tower.held" && f !== "unit-status.active" && f !== "cap.adjust" && f !== "job.v1" && f !== "serves:evidence"); // tower.carded, unit-status.active, cap.adjust, job.v1 and serves:evidence are newer than every decoder that keeps 16; pool.v1 (the work pool's phase C) is listed only by a holder with a pool sink, cap.adjust only by one with a capacity sink, job.v1 only by one with a job sink
+	const old = decoded.features.slice(0, 16), known = CAPS_FEATURES.filter((f) => f !== 'pool.list' && f !== "board.ticket" && f !== "pool.v1" && f !== "tower.carded" && f !== "tower.held" && f !== "unit-status.active" && f !== "cap.adjust" && f !== "job.v1" && f !== "serves:evidence"); // tower.carded, unit-status.active, cap.adjust, job.v1 and serves:evidence are newer than every decoder that keeps 16; pool.v1 (the work pool's phase C) is listed only by a holder with a pool sink, cap.adjust only by one with a capacity sink, job.v1 only by one with a job sink
 	assert.ok(old.includes("hello") && known.every((f) => old.includes(f)), "the 16 an older decoder keeps hold hello and all 14 features it knows");
 });

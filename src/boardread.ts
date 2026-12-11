@@ -76,7 +76,7 @@ export async function readBoard(o: BoardReadInput): Promise<BoardData> {
 	}
 	if (o.scope !== "local" || o.device !== undefined) {
 		const boards = several ? [] : await o.link.boards({ ...(scope ? { teams: scope.teams } : {}), ...(o.device !== undefined ? { device: o.device } : {}) });
-		if (boards) out.remote = boards.map(({ teamId: _teamId, ...row }) => {
+		if (boards) out.remote = boards.map(({ teamId: _teamId, poolList, ...rest }) => { const row = scope || !poolList ? rest : {...rest,poolList};
 			// The ally may publish tickets under status even when this reader's team receives only presence.
 			if (scope && scope.shareTickets !== true) return { ...row, entries: row.entries.map((e) => ({ ...e, items: withoutTickets(e.items) })) };
 			return row;

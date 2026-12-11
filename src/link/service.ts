@@ -107,7 +107,7 @@ export function operateSink(attended: boolean, o: Pick<ServiceOptions, "operate"
 
 const NOTICES = 10;
 /** The holder ops the wait router answers (src/server/linkwaitsops.ts). */
-const WAIT_OPS = ["device-resolve", "wait-act", "wait-cancel", "wait-cancel-one", "waits-read", "standing-send", "pool-push", "cap-adjust", "link-job"];
+const WAIT_OPS = ["device-resolve", "wait-act", "wait-cancel", "wait-cancel-one", "waits-read", "standing-send", "pool-push", "pool-pull", "cap-adjust", "link-job"];
 /** A wait a send carries, checked as the wire's encoder will check it again. */
 const waitOf = (v: unknown): WaitWire | undefined => {
 	const w = v as Partial<WaitWire> | null;

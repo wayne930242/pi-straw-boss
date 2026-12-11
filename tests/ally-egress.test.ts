@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { encodePlaintext, decodePlaintext } from '../src/link/kinds.ts';
+import * as poolWire from '../src/link/pool.ts';
 import { pushBody } from '../src/link/pool.ts';
 import { postItem } from '../src/pool/store.ts';
 import { deriveBoard } from "../src/boardauto.ts";
@@ -60,6 +62,15 @@ afterEach(async () => {
 	rmSync(root, { recursive: true, force: true });
 });
 
+test('a lower-trust peer’s encoded board carries only the count; dispatch sees headline fields but never the ticket or wait value', () => {
+	const item=postItem(root,{project:root,by:'session:a',now:1,task:{subject:'Port parser',description:'SECRET DESC',metadata:{ticket:INDEXED}},after:['p_abcdefghij']});
+	const list=poolWire.poolHeadlines; assert.equal(typeof list,'function');
+	for(const level of ['none','notify','dispatch']) {
+		const bytes=encodePlaintext('board',{entries:[],poolList:list([item],level)}), decoded=decodePlaintext('board',bytes)!;
+		assert.equal(bytes.includes(Buffer.from('Port parser')),level==='dispatch'); for(const secret of [INDEXED,'SECRET DESC','p_abcdefghij']) assert.equal(bytes.includes(Buffer.from(secret)),false);
+		assert.equal(bytes.includes(Buffer.from(item.id)),level==='dispatch'); assert.equal(decoded.poolList!.count,1); if(level!=='dispatch') assert.deepEqual(decoded.poolList,{count:1});
+	}
+});
 test('a pool task carrying a local board wait is not pushed or silently unblocked', () => {
 	const it = postItem(root, { project: root, now: 1, by: 'boss', task: { subject: 'UAT', metadata: { waitsOn: WAIT } } });
 	assert.throws(() => pushBody(it), /local board links/);

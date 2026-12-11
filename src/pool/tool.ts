@@ -36,6 +36,7 @@ export const POOL_UNPLACEABLE_DESCRIPTION = "A pool_waits item no main of your w
 export const poolUnplaceableParameters = () => Type.Object({ item: Type.String({ description: "The pool item id from the pool_waits notice." }), why: Type.String({ description: "One line: what you tried and why no main here can take it." }) });
 
 export interface PoolDeps {
+	pull?(item:string,device:string,approve:boolean):Promise<string>;
 	priorityProof?: TurnProof;
 	/** This main's kind (mainduty.ts), none for a tower. */ duty(): string | undefined;
 	/** A teammate's turn runs here. */ remote(): boolean;
@@ -96,6 +97,10 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	};
 	async function body(p: Json, cwd: string): Promise<{ text: string; details?: unknown }> {
 		const now = cfg.now();
+		if ((p.action==='claim' && p.device!==undefined) || (p.action==='post' && p.item!==undefined)) {
+			if(d.remote()||who()!=='main'||!d.pull||typeof p.item!=='string'||typeof p.device!=='string'||Object.keys(p).some(k=>!['action','device','item'].includes(k)))throw new Error('a local tab main uses only item and device to request or approve a pull');
+			return {text:await d.pull(p.item,p.device,p.action==='post'),details:{item:p.item,requested:p.action==='claim'}};
+		}
 		if (p.action === "post") {
 			const refusal = refusePoster();
 			if (refusal) throw new Error(`Nothing was posted: ${refusal}`);

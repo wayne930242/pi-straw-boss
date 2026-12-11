@@ -8,18 +8,19 @@ import { checkTask } from "../pool/task.ts";
 // and confirms, and only then may the target offer it. The home takes back a push not acked in 10 minutes and cancels an ack that comes later; it never takes back a `sent` item. A message rides the queued
 // `tower` kind as its seventh field (kinds.ts), so straw-relay needs no new kind, and goes only while every teammate lists `pool.v1` in its caps. Pure: the codec and the transitions, no IO.
 
+export {poolHeadlines} from './poolheadlines.ts';
 export const POOL_CAP = "pool.v1";
 /** A push the target has not acked this long goes back to its home's pool. */
 export const PUSH_ACK_MS = 10 * 60_000;
 /** The largest JSON body of a pool message; a task larger than this is not pushed. */
 export const POOL_BODY = 64 * 1024;
-const OPS = ["push", "ack", "confirm", "cancel", "refuse", "done"] as const;
+const OPS = ["push", "ack", "confirm", "cancel", "refuse", "done", "pull"] as const;
 export type PoolOp = (typeof OPS)[number];
 /** What a push carries: the task without what is this computer's own (its sessions' runs, a branch binding by path, the pool mark, the owner), its repository's folder name, and the worker the target opens. */
 export interface PushBody { repo: string; task: PoolTask; posted: { name?: string; at: number }; worker?: PoolWorker; ask?: string }
 export type PoolWire = { pushId: string; item: string } & (
-	| { op: "push"; push: PushBody }
-	| { op: "ack" | "confirm" | "cancel" }
+	| { op: "push"; push: PushBody; approvedPull?:true }
+	| { op: "ack" | "confirm" | "cancel" | "pull" }
 	| { op: "refuse"; why: string }
 	| { op: "done"; sha?: string; evidence: Evidence[] });
 
@@ -72,7 +73,7 @@ export function decodePool(b: Uint8Array): PoolWire {
 	if (!ITEM.test(item)) throw new CanonError("an item id is p_ and ten base32 characters");
 	if (Buffer.byteLength(body) > POOL_BODY) throw new CanonError("a pool message is too large");
 	const head = { pushId, item };
-	if (op === "ack" || op === "confirm" || op === "cancel") return { ...head, op };
+	if (op === 'pull' || op === "ack" || op === "confirm" || op === "cancel") return { ...head, op };
 	let v: unknown;
 	try { v = JSON.parse(body); } catch { throw new CanonError("a pool message's body is JSON"); }
 	if (op === "push") return { ...head, op, push: pushBodyOf(v) };

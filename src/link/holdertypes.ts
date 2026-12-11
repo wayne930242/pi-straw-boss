@@ -117,7 +117,7 @@ export interface HolderOptions {
 /** A pool message the holder took: its team, its sender with the roster's attended flag and the level this device gives it, and the message. */
 export interface PoolIn { team: string; from: string; fromLabel: string; fromAttended: boolean; level: string; message: PoolWire }
 /** `board`: the items received from the devices of `team`, for this device's board (`names` gives a holding session's name). */
-export interface PoolSink { take(m: PoolIn): PoolWire[]; board?(team: string, names: (session: string) => string | undefined): WirePoolItem[] }
+export interface PoolSink { listing?(team:string):Promise<import('../pool/rule.ts').Item[]>; take(m: PoolIn): PoolWire[]; board?(team: string, names: (session: string) => string | undefined): WirePoolItem[] }
 
 /** An `operate` message the holder took (docs/specs/2026-11-07-link-operate.md §5.1): checked, decrypted and in the right direction for its sender. `dropped` is the relay's resync hint. */
 export interface OperateIn { team: string; from: string; fromAttended: boolean; message: OperateMessage; ts: number; dropped: number }
@@ -232,7 +232,7 @@ export interface AllyBoardEntry { id: string; workspace: string; tab: string; ma
 /** An ally's capacity row as a tower reads it (docs/specs/2026-11-24-capacity.md): points and load in plain numbers, the paused mains by their entry ids with when they resume. */
 export interface AllyCapacity { points: number; budget?: number; load1: number; cores: number; ready: number; minReady?: number; open: number; paused: { id: string; until?: string }[] }
 /** `holds` and `heldBy` (docs/specs/2026-11-26-device-hold.md): the boxes its board says it holds, and the teammate whose hold its board says it honours. */
-export interface AllyBoard { origin: "remote"; team: string; teamId: string; device: { id: string; short: string; label: string }; online: boolean; boardSecondsAgo: number; entries: AllyBoardEntry[]; capacity?: AllyCapacity; holds?: { device: string; short: string; label: string; sinceSecondsAgo: number }[]; heldBy?: { device: string; short: string; label: string; sinceSecondsAgo: number } }
+export interface AllyBoard { poolList?:import('./poolheadlines.ts').PoolReport|'unknown'; origin: "remote"; team: string; teamId: string; device: { id: string; short: string; label: string }; online: boolean; boardSecondsAgo: number; entries: AllyBoardEntry[]; capacity?: AllyCapacity; holds?: { device: string; short: string; label: string; sinceSecondsAgo: number }[]; heldBy?: { device: string; short: string; label: string; sinceSecondsAgo: number } }
 /** A board from a device that has been offline longer than this, or is older than 7 days, is not shown (spec, Holding allies' boards). */
 export const BOARD_OFFLINE_MS = 2 * 3600_000, BOARD_MAX_AGE_MS = 7 * 24 * 3600_000;
 /** The board is sent at most this often per team, and once an hour unchanged; a relay without the kind is left alone for an hour. */
@@ -242,7 +242,7 @@ export const CAP_REFRESH_MS = 10 * 60_000;
 /** A hold whose main is missing from pi-intercom's list this long is gone (a /reload or a reconnect is shorter). */
 export const HOLD_GONE_MS = 2 * 60_000, HOLD_CAPS_WAIT_MS = 90_000;
 /** What this build takes (docs/specs/2026-10-26-sb-backend.md, Replies for a main). A `caps` older than 2 hours counts as none. */
-export const CAPS_FEATURES = ["tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "board.holds", "board.ticket", "pool.v1", "tower.carded", "unit-status.active", "cap.adjust", "job.v1", "serves:evidence", "tower.held"] as const;
+export const CAPS_FEATURES = ["tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "board.holds", "board.ticket", "pool.v1", "tower.carded", "unit-status.active", "cap.adjust", "job.v1", "serves:evidence", "tower.held", "pool.list"] as const;
 export const CAPS_STALE_MS = 2 * 3600_000;
 /** A live frame is worth nothing late: its post gives up after this, so a stalled relay does not hold the serial chain of sends (spec §11.1, task 5). */
 export const LIVE_POST_MS = 5000;
@@ -252,7 +252,7 @@ export const LIVE_FRESH_MS = 60_000;
 export const HELLO = "hello";
 /** The features a `caps` lists: `hello` first, so a decoder that keeps only the first 16 (before 0.99.0) still sees it and every feature it knows; the rest by what this holder runs. */
 export const capsList = (o: { hello: boolean; unitStop: boolean; operate: boolean; waits: boolean; pool?: boolean; capAdjust?: boolean; jobs?: boolean; evidence?: boolean }): string[] =>
-	(o.hello ? [HELLO] : []).concat((CAPS_FEATURES as readonly string[]).filter((f) => (f !== "unit-stop" || o.unitStop) && (f !== "operate/1" || o.operate) && ((f !== "tower.wait" && f !== "tower.standing" && f !== "tower.approval" && f !== "tower.note" && f !== "tower.carded" && f !== "tower.held") || o.waits) && (f !== POOL_CAP || o.pool === true) && (f !== ADJUST_CAP || o.capAdjust === true) && (f !== JOB_CAP || o.jobs === true) && (f !== SERVES_EVIDENCE || (o.jobs === true && o.evidence === true))));
+	(o.hello ? [HELLO] : []).concat((CAPS_FEATURES as readonly string[]).filter((f) => (f !== "unit-stop" || o.unitStop) && (f !== "operate/1" || o.operate) && ((f !== "tower.wait" && f !== "tower.standing" && f !== "tower.approval" && f !== "tower.note" && f !== "tower.carded" && f !== "tower.held") || o.waits) && ((f !== POOL_CAP && f !== 'pool.list') || o.pool === true) && (f !== ADJUST_CAP || o.capAdjust === true) && (f !== JOB_CAP || o.jobs === true) && (f !== SERVES_EVIDENCE || (o.jobs === true && o.evidence === true))));
 export const CAPS_REFRESH_MS = 3600_000, CAPS_MIN_MS = 15_000, CAPS_OFF_MS = 3600_000, REPLY_OFF_MS = 3600_000, FALLBACK_LOG_MS = 3600_000;
 
 /** The default wait for the relay in `send`; the tower waits for the holder's answer longer than this plus the lock wait (runtime.ts `ASK_MS`), or it would give up on a message that was sent. */
