@@ -195,3 +195,22 @@ test("a holder with a pool sink lists pool.v1; the push goes only while every te
 	assert.deepEqual([got.state, got.project, got.task.subject, got.from?.device], ["open", poolKey(join(d.project, "app")).project, "Port the parser", alice.id]);
 	assert.equal(readItem(e2.stateDir, poolKey(join(e2.project, "app")).key, posted.id), undefined, "the push went to dave alone");
 });
+
+test("a cancel of a confirmed item drops it on the target and tells its holder there (B2 of docs/specs/2026-12-11-work-store.md)", async () => {
+	const { claimItem } = await import("../src/pool/store.ts");
+	const dir = mkdtempSync(join(tmpdir(), "psb-linkpool-cancel-")), state = join(dir, "state"), bound = join(dir, "projects"), told: { to: string; text: string }[] = [];
+	mkdirSync(join(bound, "app"), { recursive: true });
+	const sink = createPoolLink({ stateDir: state, now: () => NOW, log: () => {}, project: () => bound, tell: (to, text) => void told.push({ to, text }) });
+	const from = { team: TEAM_HEX, from: alice.id, fromLabel: "alice-mac", fromAttended: true, level: "dispatch" };
+	assert.equal(sink.take({ ...from, message: { op: "push", pushId: PUSH, item: "p_cccccccccc", push: { repo: "app", task: { subject: "Port the parser" }, posted: { at: NOW } } } })[0]?.op, "ack");
+	sink.take({ ...from, message: { op: "confirm", pushId: PUSH, item: "p_cccccccccc" } });
+	const key = poolKey(join(bound, "app")).key;
+	assert.ok(!("refusal" in claimItem(state, key, "p_cccccccccc", { by: "main-there", now: NOW, checkReceived: () => undefined })));
+	sink.take({ ...from, message: { op: "cancel", pushId: PUSH, item: "p_cccccccccc" } });
+	const it = readItem(state, key, "p_cccccccccc")!;
+	assert.deepEqual([it.state, it.claim, it.history.at(-1)?.why], ["dropped", undefined, "its home took it back"]);
+	assert.equal(told.length, 1);
+	assert.equal(told[0]!.to, "main-there");
+	assert.match(told[0]!.text, /^pool_dropped: pool item p_cccccccccc/);
+	rmSync(dir, { recursive: true, force: true });
+});

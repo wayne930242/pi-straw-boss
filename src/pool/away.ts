@@ -36,7 +36,7 @@ export function mapProject(bound: string | undefined, repo: string): { project: 
 
 import {lineageHead} from './lineage.ts';
 import {peerItems} from './peerlist.ts';
-import {claimable, offerRound, withHistory as addHistory} from './rule.ts';
+import {claimable, droppedText, offerRound, withHistory as addHistory} from './rule.ts';
 export function createPoolLink(d: PoolLinkDeps): PoolSink {
 	const reply = (m: PoolWire, op: "ack" | "refuse", why?: string): PoolWire[] => [op === "ack" ? { op, pushId: m.pushId, item: m.item } : { op, pushId: m.pushId, item: m.item, why: why ?? "refused" }];
 	function push(m: PoolIn & { message: Extract<PoolWire, { op: "push" }> }): PoolWire[] {
@@ -97,6 +97,8 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 				let confirmed = false;
 				const next = updateItem(d.stateDir, found.key, msg.item, undefined, (it) => { const r = targetTake(it, msg, m.from, now); confirmed = r.confirmed === true; return r.item; });
 				if (next && confirmed) d.confirmed?.(next);
+				// Taken back while a main here held it: that main is told now, then the claim goes (the server's look tells it when this computer has no session line).
+				if (next?.state === "dropped" && next.claim && d.tell) { d.tell(lineageHead(d.stateDir, next.claim.by), droppedText(next, next.project)); updateItem(d.stateDir, found.key, msg.item, undefined, (it) => (it.state === "dropped" ? (({ claim: _c, ...rest }) => rest)(it) : undefined)); }
 				return [];
 			}
 			return [];

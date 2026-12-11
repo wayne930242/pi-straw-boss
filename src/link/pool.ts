@@ -130,10 +130,10 @@ export function receivedItem(p: PushBody, o: { item: string; pushId: string; tea
 		from: { team: o.team, device: o.device, label: o.label, pushId: o.pushId, at: o.now, ...(p.worker ? { worker: p.worker } : {}), ...(p.ask ? { ask: p.ask } : {}) }, history: [{ at: o.now, what: "received", by: o.label }] };
 }
 const pushedHere = (it: Item | undefined, m: { pushId: string }, from: string) => it?.from !== undefined && it.from.pushId === m.pushId && it.from.device === from;
-/** A message at the target from `from`: a confirm lets the item be offered; a cancel drops a copy not yet confirmed. */
+/** A message at the target from `from`: a confirm lets the item be offered; a cancel drops the copy, before its confirm or after it (its home dropped it, B2 of docs/specs/2026-12-11-work-store.md), keeping the claim so its holder is told. */
 export function targetTake(it: Item | undefined, m: PoolWire, from: string, now: number): { item?: Item; confirmed?: true } {
 	if (!pushedHere(it, m, from)) return {};
 	if (m.op === "confirm" && it!.from!.confirmed === undefined) return { item: { ...it!, from: { ...it!.from!, confirmed: now }, history: withHistory(it!, { at: now, what: "confirmed", by: it!.from!.label }) }, confirmed: true };
-	if (m.op === "cancel" && it!.from!.confirmed === undefined && it!.state === "open") return { item: { ...it!, state: "dropped", history: withHistory(it!, { at: now, what: "dropped", by: it!.from!.label, why: "its home took it back" }) } };
+	if (m.op === "cancel" && (it!.state === "open" || (it!.from!.confirmed !== undefined && it!.state === "claimed"))) return { item: { ...it!, state: "dropped", history: withHistory(it!, { at: now, what: "dropped", by: it!.from!.label, why: "its home took it back" }) } };
 	return {};
 }
