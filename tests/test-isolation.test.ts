@@ -52,6 +52,15 @@ test("installIsolation makes the root, points the environment into it, and scrub
 	assert.deepEqual(installIsolation(env), { root: made.root, owner: false });
 });
 
+test("a TTT_CONFIG_HOME of the starting shell is dropped, so the work store (ttt's config home) is the root's, never the account's", () => {
+	const env: NodeJS.ProcessEnv = { HOME: "/Users/someone", PATH: "/usr/bin", TTT_CONFIG_HOME: "/Users/someone/.config/ttt" };
+	const made = installIsolation(env);
+	cleanup.push(() => rmSync(made.root, { recursive: true, force: true }));
+	assert.equal(env.TTT_CONFIG_HOME, undefined);
+	assert.ok(inside(env.XDG_CONFIG_HOME!, made.root), "ttt's config home falls back to the root's XDG_CONFIG_HOME");
+	assert.equal(process.env.TTT_CONFIG_HOME, undefined, "this test process has none either");
+});
+
 test("the guard refuses a server whose folders are outside the run's root, one that would use the account's home, and a run that has no root; a real spawn needs SB_TEST_REAL_SERVER=1", () => {
 	const proc = { [TEST_ROOT]: root }, real = { ...proc, SB_TEST_REAL_SERVER: "1" };
 	const inRoot = join(root, "h", ".pi", "agent"), spec = { cwd: join(inRoot, "straw-boss"), env: { PI_CODING_AGENT_DIR: inRoot } };
