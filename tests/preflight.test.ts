@@ -12,12 +12,12 @@ const snapshot = (tasks: Task[]) => ({ v: 1, nextId: Math.max(0, ...tasks.map((t
 const entry = (tasks: Task[]) => ({ type: "custom", customType: "todo/v1", data: snapshot(tasks) });
 const local = (id: number) => `0a1b2c3d#${id}`;
 
-test("the planning example binds a top-level anchor and points", () => {
+test("the planning example binds a structured check and points", () => {
 	const plan = readFileSync(new URL("../prompts/planning.md", import.meta.url), "utf8");
 	const example = plan.match(/```json\n(.+?)\n```/s);
 	assert.ok(example, "planning.md has a runnable todo example");
 	const task = JSON.parse(example[1]!);
-	assert.equal(typeof task.anchor, "string");
+	assert.deepEqual(task.check, { commands: ["npm test"] });
 	assert.equal(typeof task.points, "number");
 	assert.deepEqual(preflightOf(snapshot([{ ...task, id: 1 }]), local(1), SESSION), { warnings: [] });
 });
@@ -42,7 +42,7 @@ test("a todo with a runnable anchor and done blockers passes with nothing to say
 test("a missing or vague anchor warns and names the fix; the launch is not refused", () => {
 	const missing = preflightOf(snapshot([{ id: 4, uid: "t_aaaaaaaaaa" }]), "t_aaaaaaaaaa", SESSION)!;
 	assert.equal(missing.refusal, undefined);
-	assert.match(missing.warnings.join("\n"), /todo #4 has no anchor.*todo update.*anchor/);
+	assert.match(missing.warnings.join("\n"), /todo #4 has no anchor.*todo update check/);
 	const vague = preflightOf(snapshot([{ id: 4, anchor: "tests pass" }]), local(4), SESSION)!;
 	assert.match(vague.warnings.join("\n"), /todo #4's anchor "tests pass" names no runnable check/);
 });

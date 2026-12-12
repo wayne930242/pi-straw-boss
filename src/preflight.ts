@@ -94,8 +94,8 @@ export function preflightOf(snapshot: unknown, item: string, session: string): P
 	if ((snapshot as { v?: unknown }).v === 1 && !checked) {
 		const anchor = task.anchor ?? task.metadata?.anchor;
 		const problem = anchorProblem(anchor);
-		if (problem === "missing") warnings.push(`sb preflight: todo #${id} has no anchor. Set the check that shows it done with todo update anchor (a command, or what is seen), so the result can be judged against it.`);
-		else if (problem === "vague") warnings.push(`sb preflight: todo #${id}'s anchor ${quote(String(anchor).trim())} names no runnable check. Replace it with todo update anchor: a command to run, or what is seen when it is done.`);
+		if (problem === "missing") warnings.push(`sb preflight: todo #${id} has no anchor. Set the check that shows it done with todo update check (commands or verdicts), so the result can be judged against it.`);
+		else if (problem === "vague") warnings.push(`sb preflight: todo #${id}'s anchor ${quote(String(anchor).trim())} names no runnable check. Replace it with todo update check: commands to run or verdicts to record.`);
 	}
 	const blockers = idsOf(task.blockedBy), deleted = blockers.filter((b) => x.byId.get(b)?.status === "deleted"), unknown = blockers.filter((b) => !x.byId.has(b));
 	if (deleted.length || unknown.length) {

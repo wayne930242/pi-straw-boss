@@ -90,7 +90,7 @@ test("off: no assembled prompt names the integrator, a car slip, or the train; t
 	// The plain rules; the answer to a slip that arrives anyway comes with the slip since 0.92.0 (src/carslip.ts, docs/specs/2026-11-26-just-in-time-prompts.md).
 	const main = set.read("main");
 	assert.match(main, /Integration is off: ignore apps.json integration, stages, targets, deploy/);
-	assert.match(main, /Shared merges and deploys require boss authorization/);
+	assert.match(readFileSync(join(set.dir!, "planning.md"), "utf8"), /shared merges and deploys need the boss's words quoted/);
 	assert.doesNotMatch(main, /`car:` block/);
 	for (const name of ["tower", "tower-run"]) assert.match(set.read(name), /`car:` block[^.]*integration is off on this computer/, name);
 	// The role prompts read the same files by {{dir}}: that is the folder without the train.

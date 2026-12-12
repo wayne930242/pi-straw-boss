@@ -66,7 +66,7 @@ test("uninstalled: handover and fork omit ticket reminders", async (t) => {
 for (const installed of [false, true]) test(`integrator close instruction: registered=${installed}`, async (t) => {
 	const { m } = await source(t, installed);
 	await m.tool("boss_duty", { duty: "integrator", reason: "manage trains" });
-	const prompt = String(m.sent.at(-1)?.content).split("After a train lands");
+	const prompt = String(m.sent.at(-1)?.content).split("Handoff route: after landing, the work order's writer");
 	assert.equal(prompt.length, installed ? 2 : 1);
 	if (installed) assert.match(prompt[1], /team_work close` once per work order[^\n]*one merged ticket[^\n]*`mergedSha`/);
 	else assert.doesNotMatch(prompt[0], /team_work close/);

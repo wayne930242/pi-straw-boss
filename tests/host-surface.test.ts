@@ -72,7 +72,10 @@ test("the registered launch rules point to the authenticated catalog returned by
 	const guidelines = w.tool("subagent").promptGuidelines!.join("\n");
 	assert.doesNotMatch(guidelines, /Authenticated subagent models/);
 	assert.match(guidelines, /subagents_list/);
-	assert.match(guidelines, /Keep dependent writes sequential/);
+	assert.match(guidelines, /Run coordinating; brief by agent-terse/);
+	assert.match(guidelines, /Accept each result by coordinating section 5/);
+	assert.doesNotMatch(guidelines, /authoring family|For non-review work/);
+	assert.doesNotMatch(JSON.stringify(w.tool("subagent").parameters), /different authenticated model family/);
 	const result = await w.tool("subagents_list").execute("list", {}, undefined, undefined, w.ctx) as { content: { text: string }[]; details: { agents: unknown[] } };
 	assert.ok(Array.isArray(result.details.agents));
 	assert.match(result.content.map((part) => part.text).join("\n"), /Authenticated subagent models[\s\S]*none discovered/);
@@ -89,7 +92,7 @@ test("subagents_list returns the session's scoped model catalog, not the previou
 	}
 });
 
-for (const [param, value, hint] of [["worktree", { branch: "x" }, /git worktree add/], ["persistent", true, /subagent_resume/], ["notify", true, /no notices/], ["accept", { run: "true" }, /verify the result yourself/]] as const) {
+for (const [param, value, hint] of [["worktree", { branch: "x" }, /git worktree add/], ["persistent", true, /fresh child with the original brief/], ["notify", true, /no notices/], ["accept", { run: "true" }, /verify the result yourself/]] as const) {
 	test(`a subagent call with \`${param}\` is refused with what to do instead, before Maestro sees it`, async () => {
 		const w = await loaded();
 		await assert.rejects(Promise.resolve().then(() => w.tool("subagent").execute("c1", { name: "x", task: "t", [param]: value }, undefined, undefined, w.ctx)), (error: Error) => {

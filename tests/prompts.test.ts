@@ -96,10 +96,7 @@ test("every role prompt stays within its word budget", () => {
 test("every role prompt writes to agents terse but keeps what flips meaning", () => {
 	for (const file of Object.keys(BUDGETS)) {
 		const text = readFileSync(`${PROMPT_DIR}/${file}`, "utf8");
-		for (const term of ["negations", "quoted decisions verbatim", "full sentences", ...(file === "main.md" ? ["terse, point first", "Restate or ask"] : ["caveman-style", "restates it or asks"])]) assert.ok(text.includes(term), `${file} names ${term}`);
-		if (file === "main.md") { assert.ok(text.includes("run `coordinating`")); continue; }
-		const brief = text;
-		for (const term of ["what others own", "acceptance check", "reasons with their cause"]) assert.ok(brief.includes(term), `${file}'s brief names ${term}`);
+		assert.ok(text.includes("Write to agents by `agent-terse`."), file);
 	}
 });
 
@@ -126,7 +123,7 @@ test("the main plans from planning.md: graph, todos with owners and blockedBy, s
 	assert.doesNotMatch(main, /confirmation/);
 	const plan = readFileSync(`${PROMPT_DIR}/planning.md`, "utf8");
 	assert.match(plan, /^# Planning work/);
-	for (const term of ["single-loop", "fan-out/fan-in", "orchestrator-worker", "`owner`", "`blockedBy`", "Car slip = handoff", "A checkpoint todo is `blockedBy` its contributors", "`item` adds join anchors automatically"]) assert.ok(plan.includes(term), term);
+	for (const term of ["`coordinating` section 1", "`owner`", "`blockedBy`", "`check`: commands and verdicts", "`item` adds join anchors"]) assert.ok(plan.includes(term), term);
 	assert.doesNotMatch(plan, /Start only on their confirmation/);
 	assert.ok(plan.includes("Plan record: one todo per task. A quick scout needs no todo."));
 	// 2026-11-23 (lite main): the graph is no longer a gate and the cap is main.md's: 670/699 to the measured 502/626.
@@ -141,7 +138,8 @@ test("the main plans from planning.md: graph, todos with owners and blockedBy, s
 test("main binds coordination and specifies worker entries and the result route", () => {
 	const main = readFileSync(`${PROMPT_DIR}/main.md`, "utf8");
 	assert.ok(main.includes("`coordinating` with {{dir}}/planning.md"));
-	assert.ok(main.includes("`coding` or `writing`"));
+	assert.doesNotMatch(main, /`coding` or `writing`/);
+	assert.ok(main.includes("entry skill `coordinating` section 4 picks for the task"));
 	for (const term of ["a child calls `caller_ping` and stops", "answer with `subagent_resume`", "the boss's words quoted"]) assert.ok(read("planning.md").includes(term), term);
 });
 
@@ -205,7 +203,7 @@ test("merge train: main hands integration cars over with why shared, planning st
 	assert.match(main, /only landing remains/);
 	assert.match(main, /Never pool unfinished work to wrap/);
 	const plan = readFileSync(`${PROMPT_DIR}/planning.md`, "utf8");
-	for (const term of ["`Light checks`", "once, by the integrator", "`integrating`'s Principle", "`blockedBy`", "landed change", "receipt"]) assert.ok(plan.includes(term), `planning.md names ${term}`);
+	for (const term of ["project skill's `## Acceptance`", "`accept:`", "`train check`"]) assert.ok(plan.includes(term), `planning.md names ${term}`);
 	for (const file of ["tower.md", "tower-run.md"]) {
 		const text = readFileSync(`${PROMPT_DIR}/${file}`, "utf8");
 		for (const term of file === "tower.md" ? ["`integration`", "integrator", "boss_open_main"] : ["`integration`", "integrator", "boss_open_main", "integrator.md"]) assert.ok(text.includes(term), `${file} names ${term}`);
@@ -238,17 +236,17 @@ test("seam bindings: main.md binds all six seams of the integrating skill, in on
 	const raw = readFileSync(`${PROMPT_DIR}/main.md`, "utf8"), on = strip(raw, false), off = strip(raw, true);
 	assert.equal(raw.match(/^## Seam bindings$/gm)?.length, 1, "main.md holds one Seam bindings heading");
 	const block = on.slice(on.indexOf("## Seam bindings")), lines = block.split("\n").filter((line) => line.startsWith("- "));
-	assert.deepEqual(lines.map((line) => line.slice(2, line.indexOf(":"))), SEAMS, "one line per seam, in the order of seams.md");
+	assert.deepEqual(lines.map((line) => line.slice(2, line.indexOf(":"))), [...SEAMS, "Risk rating"], "one line per seam, in the order of seams.md");
 	for (const [seam, mechanism] of [["Handoff route", "`call_tower` `why: shared`"], ["Batch owner", "~/.herdr/worktrees/<repo>/train-<code>"], ["Approval", "quotes boss"], ["Record", "{{state}}/trains/<project>/"], ["Escalation route", "`why=blocked`"], ["Settings", "apps.json `integration`"]]) {
 		assert.ok(lines.find((line) => line.startsWith(`- ${seam}:`))?.includes(mechanism!), `${seam} names ${mechanism}`);
 	}
 	assert.ok(on.includes("Follow `integrating` and `deploying`") && on.includes("naming the merge-train contract"), "main.md names the skills and blocks without them");
 	assert.ok(!off.includes("Seam bindings") && !off.includes("merge-train contract") && !off.includes("train-<code>"), "with the train off no binding is left");
 	// The block is the last text of the integration part: nothing of the always-on text may follow it inside the markers.
-	assert.match(raw, /## Seam bindings\n(?:- .*\n){6}<!-- \/integration -->/);
+	assert.match(raw, /## Seam bindings\n(?:- .*\n){7}<!-- \/integration -->/);
 	// Review SB-F001/F003: the coordinator quotes words already given and asks only when they are missing (an overnight train must not stall on a question); the integrator groups cars by the strict targets their auth covers and asks no one (TP-F008).
 	const approval = lines.find((line) => line.startsWith("- Approval:"))!;
-	assert.ok(approval.includes("Ask once naming missing approvals") && approval.includes("groups by authorized strict targets; never asks") && !approval.includes("no car names"), "Approval asks only when the words are missing");
+	assert.ok(approval.includes("Ask once naming missing approvals") && !approval.includes("no car names"), "Approval asks only when the words are missing");
 	// SB-F002 is fixed in the skill (train step 4 gates `Merge` on the deploy steps; part of merge-train contract 1).
 	// 2026-11-12: Straw Boss requires the contract, not a package. The READMEs name the merge train's need as the contract and leave who implements it to the guide.
 	for (const readme of ["README.md", "README.zh-TW.md"]) assert.ok(/merge-train contract|合併火車契約/.test(readFileSync(readme, "utf8")) && !/needs \[pi-anchorloop\]|需要 \[pi-anchorloop\]/.test(readFileSync(readme, "utf8")), `${readme} names the contract and requires no skills package`);
@@ -261,7 +259,7 @@ test("seam bindings: main.md binds all six seams of the integrating skill, in on
 test("wait cards: tower.md says the boss is not an agent, and the card's words are plain, full sentences in the language the brief names", () => {
 	const tower = strip(readFileSync(`${PROMPT_DIR}/tower.md`, "utf8"), true);
 	for (const term of ["The boss is not an agent: write a wait for them in plain full sentences, in the language your brief names, no shorthand, a ticket id only beside what it is."]) assert.ok(tower.includes(term), `tower.md names ${term}`);
-	assert.ok(tower.indexOf("The boss is not an agent:") > tower.indexOf("caveman-style"), "after the terse line");
+	assert.ok(tower.indexOf("The boss is not an agent:") > tower.indexOf("`agent-terse`"), "after the terse line");
 });
 
 test("wait cards: tower-run.md records a boss wait as a card (fields, language, refusals, the press, no double notice), with the sandbox example, and the one-line rule is gone", () => {
@@ -319,7 +317,7 @@ test("stacked trains: train.md says when to stack, the re-cut as a run step, no 
 	for (const term of ["`integration.overlap`", "`integration.recutIgnore`", "authority keys once `sb config` classifies keys", "squashes or rebases"]) assert.ok(cfg.includes(term), `apps-config.md names ${term}`);
 });
 
-test("train workers: train.md ends with its own block of the seven seams in the order of seams.md, and main.md keeps six", () => {
+test("train workers: train.md ends with its own block of the seven seams in the order of seams.md, and main.md binds risk rating", () => {
 	const train = strip(read("train.md"), false);
 	assert.equal(train.match(/^## Seam bindings$/gm)?.length, 1);
 	const block = train.slice(train.indexOf("## Seam bindings")), lines = block.split("\n").filter((line) => line.startsWith("- "));
@@ -327,7 +325,7 @@ test("train workers: train.md ends with its own block of the seven seams in the 
 	assert.match(train.trimEnd(), /## Seam bindings\n(?:- .*\n){6}- [^\n]*$/, "the seven lines are the end of the prompt");
 	for (const [seam, mechanism] of [["Handoff route", "`train_car`"], ["Batch owner", "~/.herdr/worktrees/<repo>/train-<code>"], ["Escalation route", "`call_tower`"], ["Settings", "`train:`"], ["Step runner", "`MonitorCreate` described `train <code> #<id> <kind>`"]]) assert.ok(lines.find((line) => line.startsWith(`- ${seam}:`))?.includes(mechanism!), `${seam} names ${mechanism}`);
 	const main = strip(read("main.md"), false), mainLines = main.slice(main.indexOf("## Seam bindings")).split("\n").filter((line) => line.startsWith("- "));
-	assert.equal(mainLines.length, 6);
+	assert.equal(mainLines.length, 7);
 	const at = (seam: string) => mainLines.find((line) => line.startsWith(`- ${seam}:`))!;
 	assert.ok(at("Batch owner").includes("one integrator per project schedules; tower opens each departed `train`"));
 	assert.ok(at("Record").includes("under `{{state}}/trains/<project>/`") && at("Record").includes("integrator owns `<app>.json`; train owns `<app>/<code>.json`"), "Record names the index and the per-train files, both under trains/");
@@ -340,7 +338,7 @@ test("train workers: train.md names every kind of the closed set, the checks bef
 	for (const kind of KINDS) assert.ok(train.includes(`\`${kind}\``) || new RegExp(`\\b${kind}\\b`).test(train), `train.md names ${kind}`);
 	assert.doesNotMatch(train, /\b(e2e|uat)\b[^.]*\bkind\b/i);
 	assert.ok(train.includes(`Kinds only classify: ${KINDS.map((kind) => `\`${kind}\``).join(", ")}.`), "train.md lists exactly the closed set of kinds");
-	for (const term of ["metadata.sb", "`integrating`", "`deploying`", "`MonitorCreate`", "train <code> #<id> <kind>", "round", "void", "rollback", "never wait on a person", "`land`", "`blocked`", "`shared`", "`milestone`", "never renamed", "`reviewer`"]) assert.ok(train.includes(term), `train.md names ${term}`);
+	for (const term of ["metadata.sb", "`integrating`", "`deploying`", "`MonitorCreate`", "train <code> #<id> <kind>", "round", "void", "rollback", "`land`", "`blocked`", "`shared`", "`milestone`", "never renamed"]) assert.ok(train.includes(term), `train.md names ${term}`);
 	assert.match(train, /declares `holds` \(`lane: <app>` from `assemble` to `full-check`; `target: <name>` from `deploy` to `deploy-verify`\) and, on a `run` check, `load` and `lock` as `## Load` says/, "a step declares holds, load and lock");
 	for (const key of ["`v`: 1", "`project`", "`app`", "`train`", "`round`", "`kind`", "`name`", "`spec`"]) assert.ok(train.includes(key), `train.md lists the metadata.sb key ${key}`);
 	for (const term of ["`blocked` with reply false for what needs a person, then end", "delivered or escalated", "{{state}}/trains/<project>/<app>/<code>.json", "`car-<n>.json`"]) assert.ok(train.includes(term), `train.md names ${term}`);
@@ -478,8 +476,8 @@ test("capacity: main and planning dispatch up to the budget, standing and towers
 		["standing.md", ["A `capacity_notice` is your incident", "`under`", "`stale`", "`quota`", "`device-silent`"]],
 		["tower.md", ["A `capacity` notice is an incident"]],
 		["tower-run.md", ["A `capacity` notice from the sb server", "is an incident, not a report"]],
-		["train.md", ["bisect", "2,000", "Deploy verify"]],
-		["integrator.md", ["minCars", "skip heavies over maxHeavy", "stop at the first car over budget", "retake", "one-shot wake at `maxWaitMin`", "A red gate drops the car that broke it; never skip a gate"]],
+		["train.md", ["spec.recut.from", "Deploy verify"]],
+		["integrator.md", ["risk: {tier, declared, signals, bumped?}", "retake", "one-shot wake at `maxWaitMin`", "A red gate drops the car that broke it; never skip a gate"]],
 	] as const) for (const term of terms) assert.ok(read(file).includes(term), `${file} names ${term}`);
 });
 

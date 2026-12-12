@@ -51,7 +51,7 @@ test("a todo call that sets, changes, or clears a plan's graph posts no steer, a
 test("the section carries the dispatch rules from the first run, with no graph and no plan-first wording", async () => {
 	for (const env of [{}, { STRAW_BOSS_INTEGRATION: "off" }] as Record<string, string>[]) {
 		const t = await section(await main(env));
-		for (const term of ["owning app", "worktree", "`blockedBy`", "todo", "capacity budget"]) assert.ok(t.includes(term), `${JSON.stringify(env)}: names ${term}`);
+		for (const term of ["planning.md (bindings)", "apps-config.md (owners)", "entry skill `coordinating` section 4 picks for the task"]) assert.ok(t.includes(term), `${JSON.stringify(env)}: names ${term}`);
 		assert.doesNotMatch(t, /plan first|metadata\.graph|## Graph:/);
 		await world!.stopAll();
 	}

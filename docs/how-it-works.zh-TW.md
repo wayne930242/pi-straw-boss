@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 6452d0408631 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 1e4fbec414cc -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -47,6 +47,7 @@ flowchart TD
 |---|---|---|---|
 | `worker`（工作者） | `worker` | 做一件任務：修改、執行、建置 | 沒有數量上限；在無人值守的裝置上，受它產能預算的點數限制 |
 | `worker`（工作者） | `isolated` | 隔離者：不載入技能或使用者全域 AGENTS.md，保留專案指示 | 沒有數量上限；在無人值守的裝置上，受它產能預算的點數限制 |
+| `worker`（工作者） | `designer` | 交設計稿，由本人確認後才實作 | 與 `worker` 相同 |
 | `worker`（工作者） | `writer` | 撰寫或修改文章，不跑測試、建置、安裝或伺服器 | 紅燈且記憶體吃緊時才排隊；在無人值守裝置上算 0.25 點 |
 | `scout`（偵察） | `scout` | 調查並回報 | 一律不擋 |
 | `planner`（規劃） | `planner` | 寫計畫或設計 | 一律不擋 |
@@ -2903,7 +2904,7 @@ pi 不等待就發出這兩個事件，並逐一走過各擴充套件，所以�
 
 ## 角色包
 
-sb 隨附它的智慧體所用的 pi-herdr-agents 角色：`roles/` 裡的 `worker`、`isolated`、`writer`、`reader`、`scout`、`planner`、`reviewer`、`media-tester`、`visual-tester`、`adversarial-reviewer`（0.83.0 讓 `watchdog` 退休：[盯守](#盯守)）。第五個擴充入口 `src/rolepack.ts` 在每個 pi（子智慧體也一樣）把這個資料夾登記到 pi-herdr-agents 的探索事件（`pi-herdr-subagents:roles:discover:v1`，API 版本 1），並在 `session_shutdown` 時撤掉。pi-herdr-roles 帶著同樣的名稱，兩者會衝突，pi-herdr-agents 會停用這些角色：請解除安裝它。全域（`~/.pi/agent/agents/`）或專案裡的同名角色，仍然優先於角色包。
+sb 隨附它的智慧體所用的 pi-herdr-agents 角色：`roles/` 裡的 `worker`、`isolated`、`designer`、`writer`、`reader`、`scout`、`planner`、`reviewer`、`media-tester`、`visual-tester`、`adversarial-reviewer`（0.83.0 讓 `watchdog` 退休：[盯守](#盯守)）。第五個擴充入口 `src/rolepack.ts` 在每個 pi（子智慧體也一樣）把這個資料夾登記到 pi-herdr-agents 的探索事件（`pi-herdr-subagents:roles:discover:v1`，API 版本 1），並在 `session_shutdown` 時撤掉。pi-herdr-roles 帶著同樣的名稱，兩者會衝突，pi-herdr-agents 會停用這些角色：請解除安裝它。全域（`~/.pi/agent/agents/`）或專案裡的同名角色，仍然優先於角色包。
 
 每個角色的 `tools:` 列會成為子智慧體的工具允許清單。`worker` 與 `adversarial-reviewer` 沒有這一列，可用所有工具。`/boss roles-check [folder]` 把列出的每個名稱，和它所在 session 的工具、以及只有子智慧體才有的名稱比對：pi-herdr-agents 的 `caller_ping` 與 `subagent_done`，以及 sb 的 `thread_post` 與 `thread_wait`（[審查串](#審查串)）。session 沒有的名稱算失敗，只有上層才有的名稱也算失敗：sb 自己的工具（`src/tools.ts` 的 `PARENT_ONLY`，全都在子智慧體之外登記）以及 pi-herdr-agents 的 `worktree_list` 與 `worktree_remove`。它預設讀 sb 自己的 `roles/`，不啟動任何程序；以 `--tools` 或 `--exclude-tools` 啟動、工具清單被縮小的 session 會拒絕執行。
 

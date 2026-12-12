@@ -31,11 +31,11 @@ const graphed = (id: number, graph = "fan-out/fan-in"): Task => ({ ...plain(id),
 
 test("the block is planning.md §1 and §2 condensed from the file: every graph name exactly, the todo fields, and its end line, within 1.2 KB", () => {
 	const block = planHint(PLANNING);
-	for (const g of GRAPHS) assert.ok(block.includes(`- ${g}:`), `names ${g}`);
-	for (const field of ["`subject`", "`owner`", "`description`", "`blockedBy`", "`anchor`", "`points`", "`metadata.checkpoint`", "- `graph`: exact section 1 name."]) assert.ok(block.includes(field), `names ${field}`);
+	for (const g of GRAPHS) assert.ok(!block.includes(`- ${g}:`), `does not restate ${g}`);
+	for (const field of ["`subject`", "`owner`", "`description`", "`blockedBy`", "`check`", "`points`", "`metadata.checkpoint`", "- `graph`: exact name from `coordinating` section 1."]) assert.ok(block.includes(field), `names ${field}`);
 	assert.ok(block.endsWith(PLAN_HINT_END));
 	assert.ok(Buffer.byteLength(block) <= 1200, `the block is ${Buffer.byteLength(block)} bytes`);
-	for (const line of block.split("\n").slice(1, -1)) assert.ok(PLANNING.includes(line.replace(/^(- )?(single-loop|fan-out\/fan-in|orchestrator-worker):/, "$1**$2**:").replace(/^(Name the graph|Write the plan as todos): /, "")) || /^(- `blockedBy`|- `anchor`)/.test(line), `from the file: ${line}`);
+	for (const line of block.split("\n").slice(1, -1)) assert.ok(PLANNING.includes(line.replace(/^(- )?(single-loop|fan-out\/fan-in|orchestrator-worker):/, "$1**$2**:").replace(/^(Name the graph|Write the plan as todos): /, "")) || /^(- `blockedBy`|- `check`)/.test(line), `from the file: ${line}`);
 });
 
 test("a planning.md that lost a section or a cut text is a file error, not a silent block", () => {

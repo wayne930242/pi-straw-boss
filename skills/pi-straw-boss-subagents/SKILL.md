@@ -39,7 +39,6 @@ A tab's main is held to its topic (`boss_topic`): a writing launch (any role but
 Name coordinated children `<task>-<role>[-n]`, for example `login-api`.
 
 State which checkpoints you keep in each brief. With `item`, sb appends the todo's check to the child's task and lists the checks you keep from todos directly blocked by it.
-Unless the child's own check requires a full suite, whole-project type-check or build, run those yourself on the joined changes.
 
 ## Where workers show
 
@@ -59,7 +58,7 @@ For an ended run or an expired delivery, use the `subagent_resume` arguments in 
 ## Cancel, resume, list
 
 - `subagent_cancel({ id | name })` ends a running child. Its intent is recorded first, so no fallback model starts; one `cancelled` result follows. `confirmed`: done; `requested`: the launch is still settling; `unconfirmed`: retry or report. With only the name of a queued launch and no running child of that name, it withdraws your own ticket, granted or not. Never close a pane or kill a process by hand to cancel.
-- `subagent_resume({ sessionPath, name?, message?, autoExit?, item? })` continues a finished, failed or cancelled child in a new pane: answer its `caller_ping`, or send follow-up work. It keeps the stored model and tools. Pass `item` to include the checks from your current ledger in this follow-up.
+- `subagent_resume({ sessionPath, name?, message?, autoExit?, item? })` continues a finished, failed or cancelled child in a new pane: resume only for state it alone holds (a `caller_ping` answer or rescue). It keeps the stored model and tools; `item` includes current ledger checks. Send follow-up work to a fresh child with the original brief.
 - `subagents_list` lists the roles you can launch and where each comes from.
 
 ## A worker ended without a result

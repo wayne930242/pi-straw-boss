@@ -83,13 +83,7 @@ finding contains:
 - **Impact**
 - **Smallest safe fix**
 
-Priority means impact, not certainty or provenance:
-
-- **P0**: an evidenced production blocker, data loss, auth bypass, or material
-  security exposure that requires immediate action.
-- **P1**: an evidenced high-impact defect likely to affect real use.
-- **P2**: a real, bounded defect or maintainability problem worth fixing.
-- **P3**: a low-impact actionable issue.
+Use `inspecting`'s severity scale.
 
 Label pre-existing or out-of-scope observations as dispositions, not as a fifth
 severity. Do not manufacture style findings, hypothetical edge cases, or

@@ -37,7 +37,7 @@ test("runRolesCheck refuses a session started with --tools or --exclude-tools, a
 	}
 	const own = runRolesCheck("", { argv: ["node", "pi"], tools: () => ["read", "grep", "find", "ls", "bash", "write", "edit", "mcp", "subagent", "ask_user_question", "show_doc"] }); // 0.80.4: no computer-use tools (basic df66439 retired the package), so a role that names one again fails here (rev-vt0804-F001)
 	assert.equal(own.ok, true, own.text);
-	assert.deepEqual(readRoles().map((r) => r.name).sort(), ["adversarial-reviewer", "isolated", "media-tester", "planner", "reader", "reviewer", "scout", "visual-tester", "worker", "writer"]);
+	assert.deepEqual(readRoles().map((r) => r.name).sort(), ["adversarial-reviewer", "designer", "isolated", "media-tester", "planner", "reader", "reviewer", "scout", "visual-tester", "worker", "writer"]);
 	const dir = mkdtempSync(join(tmpdir(), "roles-"));
 	writeFileSync(join(dir, "solo.md"), "---\nname: solo\ndescription: d\ntools: read, boss_rename\n---\nbody\n");
 	const other = runRolesCheck(dir, { argv: ["node", "pi"], tools: () => ["read", "boss_rename"] });

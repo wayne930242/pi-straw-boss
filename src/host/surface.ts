@@ -28,7 +28,7 @@ export const DROPPED_COMMANDS: readonly string[] = ["worktree", "subagents-init"
 /** The kept tools, and what to do instead of each parameter they no longer take. */
 export const DROPPED_PARAMS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
 	subagent: {
-		persistent: "a child runs one task and exits: give it the whole task, and continue it later with subagent_resume",
+		persistent: "a child runs one task and exits: send follow-up work to a fresh child with the original brief",
 		notify: "a child runs one task and exits, so it has no notices between tasks",
 		worktree: "create the worktree yourself (git worktree add) and pass its path as cwd",
 		accept: "put the check in the task and verify the result yourself",
@@ -37,15 +37,15 @@ export const DROPPED_PARAMS: Readonly<Record<string, Readonly<Record<string, str
 
 export const SUBAGENT_DESCRIPTION =
 	"Launch a Pi subagent in a Herdr split pane. It runs one task, exits when done, and its result arrives later as a new message. " +
-	"Use one child per bounded outcome; continue a finished or cancelled child with subagent_resume. " +
+	"Send follow-up work to a fresh child with the original brief. " +
 	"Do not poll or guess the result; end the turn or do other independent work.";
 export const RESUME_DESCRIPTION =
-	"Resume a saved subagent session in a new Herdr split pane: continue a cancelled, failed or finished run, or send follow-up work. " +
+	"Resume a saved subagent session in a new Herdr split pane: continue it for state only it holds, such as its question's answer or a rescue. " +
 	"The call returns at once and the result arrives later as a message. Do not poll for it.";
 
 const REWORDED: Record<string, string> = {
 	cwd: "Working directory of the child. Defaults to this session's.",
-	model: "Exact authenticated provider/model-id, a comma-separated fallback list, or task:<category> as the whole value. For ordinary review, prefer a different authenticated model family. Omitting uses the role's model, then the configured models.agents entry and models.default, then the parent model.",
+	model: "Exact authenticated provider/model-id, a comma-separated fallback list, or task:<category> as the whole value. Omitting uses the role's model, then the configured models.agents entry and models.default, then the parent model.",
 };
 
 interface Schema { properties?: Record<string, Record<string, unknown>>; required?: string[] }
@@ -144,7 +144,10 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 		if (launch && promptGuidelines?.length) {
 			// Maestro's buildSubagentRoutingGuidelines puts the catalog last. session_start re-registers this tool with the scoped catalog.
 			modelCatalog = promptGuidelines.at(-1);
-			promptGuidelines = promptGuidelines.slice(0, -1).map((rule) => rule.replace("task-category shortlists below", "task-category shortlists in subagents_list"));
+			promptGuidelines = promptGuidelines.slice(0, -1).map((rule) => rule.startsWith("Act as the coordinator.") ? "Run coordinating; brief by agent-terse." : rule
+				.replace("Review each result or worktree yourself (diff against the reported base, run the relevant tests).", "Accept each result by coordinating section 5.")
+				.replace("For non-review work, prefer the configured task-category shortlists below.", "Prefer the configured task-category shortlists in subagents_list.")
+				.replace(" Use exact IDs for reviews when the authoring family is known.", ""));
 			promptGuidelines.push("When choosing a model, call subagents_list for authenticated IDs and task-category shortlists.");
 		}
 		const execute: ToolDefinition["execute"] = async (id, params, signal, onUpdate, ctx) => {

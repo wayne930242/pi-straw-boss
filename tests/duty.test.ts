@@ -24,6 +24,7 @@ test("dutyOfAgent: the reviewer roles share a kind; unknown names, and names on 
 	assert.equal(dutyOfAgent("worker"), "worker");
 	assert.equal(dutyOfAgent("isolated"), "worker");
 	assert.equal(dutyOfAgent("writer"), "worker");
+	assert.equal(dutyOfAgent("designer"), "worker");
 	for (const name of ["reader", "reviewer", "media-tester", "visual-tester", "adversarial-reviewer"]) assert.equal(dutyOfAgent(name), "reviewer", name);
 	for (const name of ["constructor", "toString", "__proto__", "nope", "", undefined]) assert.equal(dutyOfAgent(name), undefined, String(name));
 });
