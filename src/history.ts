@@ -1,10 +1,10 @@
 import { constants, type FSWatcher, realpathSync, watch } from "node:fs";
 import { type FileHandle, lstat, open as openFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { FULL_LIMIT, type Item, type Json, parse, type Todo, toItem, todosOf } from "./items.ts";
-import { v1Of } from "./todoledger.ts";
+import { FULL_LIMIT, type Item, type Json, parse, type Todo, toItem } from "./items.ts";
+import { historyScan, type TodoHint, todoHint } from "./todo/history.ts";
 
-// The session reader: a pi session file in, pages of displayable items out, plus a live tail. Only an index stays in memory
+// The session reader: a pi session file in, pages of displayable items out, plus a live tail. Memory holds one todo list and an index
 // (type, id, parent, role, offset, length per entry); item content is read from the file by offset for the page being sent.
 //
 // Index: 1 MB chunks, yielding to the event loop between them. Per line only its first bytes (type, id, parentId, role come first
@@ -52,7 +52,7 @@ export interface Reader {
 	start(): void;
 	stop(): void;
 }
-interface Ent { type: string; role?: string; id: string; parent: string | null; off: number; len: number; todo?: "v1" | "entry" | "result" }
+interface Ent { type: string; role?: string; id: string; parent: string | null; off: number; len: number; todo?: TodoHint }
 
 export function openReader(file: string, pollMs = 1000): Reader {
 	let ents: Ent[] = [], byId = new Map<string, number>(), path: number[] = [], bad = 0, size = 0, ino = -1, headText = "", head: Json | undefined;
@@ -80,8 +80,7 @@ export function openReader(file: string, pollMs = 1000): Reader {
 			[type, id, parent] = [d.type, d.id, d.parentId === null ? "null" : `"${d.parentId}"`];
 		}
 		const role = type === "message" ? h.match(/"message":\{"role":"(\w+)"/)?.[1] : undefined;
-		// The todo snapshots (todo.ts): pi-todo-ledger's `todo/v1` entries; rpiv-todo's own entries (written for every change), else the details of its tool's results (older sessions).
-		const todo = type === "custom" && h.includes('"customType":"todo/v1"') ? "v1" : type === "custom" && h.includes('"customType":"rpiv-todo-state"') ? "entry" : role === "toolResult" && h.includes('"toolName":"todo"') ? "result" : undefined;
+		const todo = todoHint(type, role, h);
 		byId.set(id!, ents.push({ type: type!, role, id: id!, parent: parent === "null" ? null : parent!.slice(1, -1), off: start, len, ...(todo && { todo }) }) - 1);
 	}
 	/** Feeds file bytes starting at `at`; a line cut by the end of the data stays in `cur` until its newline arrives. */
@@ -130,18 +129,16 @@ export function openReader(file: string, pollMs = 1000): Reader {
 		}
 		return items;
 	}
-	async function todos(): Promise<Todo[] | null> { // as todo.ts reads a branch: the newest valid `todo/v1` entry, else rpiv-todo's newest entry, else its newest tool result
-		const on = path.filter((i) => ents[i]!.todo), last = on.findLast((i) => ents[i]!.todo === "entry") ?? on.findLast((i) => ents[i]!.todo === "result");
-		if (!on.length) return null;
-		const fh = await open(file), read = async (e: Ent) => parse((await grab(fh, e.off, Math.min(e.len, 1 << 20))).toString("utf8"));
+	const latest = historyScan<Ent>();
+	async function todos(): Promise<Todo[] | null> {
+		let fh: FileHandle | undefined;
 		try {
-			for (const i of on.filter((i) => ents[i]!.todo === "v1").reverse()) { const data = v1Of(await read(ents[i]!)); if (data !== undefined) return todosOf(data) ?? null; }
-			if (last === undefined) return null;
-			const e = ents[last]!, d = await read(e);
-			return todosOf(e.todo === "entry" ? d?.data : d?.message?.details) ?? null;
-		} finally {
-			await fh.close();
-		}
+			return await latest(path, ents, async e => {
+				if (e.len > (e.todo === "ledger" ? 64 << 20 : FULL_LIMIT)) return;
+				fh ??= await open(file);
+				return parse((await grab(fh, e.off, e.len)).toString("utf8"));
+			});
+		} finally { await fh?.close(); }
 	}
 	async function page(before?: string, limit = PAGE) {
 		const end = before === undefined ? path.length : path.findIndex((i) => ents[i]!.id === before);
@@ -212,7 +209,7 @@ export function openReader(file: string, pollMs = 1000): Reader {
 		header: () => head && { id: head.id, cwd: head.cwd },
 		unreadable: () => bad,
 		page: (before, limit) => serial(async () => (await look(), page(before, limit))),
-		todos: () => serial(todos),
+		todos: () => serial(async () => (await look(), todos())),
 		entry: (id) => serial(async () => {
 			await look();
 			const i = byId.get(id), e = i === undefined ? undefined : ents[i];
@@ -244,7 +241,7 @@ export function openReader(file: string, pollMs = 1000): Reader {
 	};
 }
 
-/** Readers for the files pages watch: one per file while watched, the last eight kept (index only, not watching) afterwards. */
+/** Readers for the files pages watch: one per file while watched, the last eight kept (not watching) afterwards. */
 export function readers(keep = 8, make = openReader) {
 	const all = new Map<string, { reader: Reader; users: number }>();
 	return {

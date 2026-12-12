@@ -3,10 +3,11 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import {untilOf} from './pool/timeblock.ts';
 export {untilOf};
 import { isTier } from "./priority.ts";
+import { fromJournal } from "./todo/journal.ts";
+export { isSnapshotV1, TODO_V1, v1Of } from "./todo/replay.ts";
 
 // pi-todo-ledger's public contract, version 1 (its CONTRACT.md and schema/todo-v1.schema.json; docs/specs/2026-11-24-todo-ledger.md): the names and shapes sb reads and registers through, with no import of that package.
-// A session's list is the newest valid `todo/v1` entry on its branch; the ledger asks registered guards before a change commits.
-export const TODO_V1 = "todo/v1";
+// todo/replay.ts reads checkpoints and deltas; the ledger asks registered guards before a change commits.
 export const READY_EVENT = "todo:ready", CHANGED_EVENT = "todo:changed", GUARD_EVENT = "todo:guard";
 
 /** One call that would change the list, as a guard's `check` receives it (`$defs/change`). */
@@ -80,24 +81,8 @@ export function registerPriority(pi: ExtensionAPI, d: { childSubmit?: (text: str
 
 /** The same source as a ledger `session` import: the newest valid snapshot on the last entry's parent chain, never a sibling branch. Only sb-owned references reach this reader. */
 export function sessionTasks(file: string, session: string): Json[] {
-	const entries = new Map<string, { parent: unknown; tasks?: Json[] }>();
-	let header: unknown, leaf: unknown;
-	try {
-		for (const line of readFileSync(file, "utf8").split("\n")) {
-			let e: unknown; try { e = JSON.parse(line); } catch { continue; }
-			if (!isObject(e) || typeof e.id !== "string") continue;
-			if (e.type === "session") { header ??= e.id; continue; }
-			const snapshot = v1Of(e) as { tasks: Json[] } | undefined;
-			entries.set(e.id, { parent: e.parentId, tasks: snapshot?.tasks }); leaf = e.id;
-		}
-	} catch { return []; }
-	if (header !== session) return [];
-	while (typeof leaf === "string") {
-		const e = entries.get(leaf); if (!e) break;
-		if (e.tasks) return e.tasks;
-		entries.delete(leaf); leaf = e.parent;
-	}
-	return [];
+	try { return fromJournal(readFileSync(file, "utf8"), s => s.tasks, session) ?? []; }
+	catch { return []; }
 }
 /** Capacity-only deadlines by todo id, over the whole ledger (r2-F001). Date-only means midnight UTC; reject dates Date.parse would roll into the following month. */
 export function todoDeadlines(snapshot: unknown): Map<number, number> {
@@ -110,22 +95,6 @@ export function todoDeadlines(snapshot: unknown): Map<number, number> {
 	}
 	return dates;
 }
-const STATUSES = new Set(["pending", "in_progress", "completed", "deleted"]);
-const id = (v: unknown) => Number.isInteger(v) && (v as number) >= 1;
-const opt = (v: unknown, ok: (v: unknown) => boolean) => v === undefined || ok(v);
-const str = (v: unknown) => typeof v === "string";
-const evidence = (e: unknown) => isObject(e) && typeof e.command === "string" && e.command.length > 0 && opt(e.sha, str) && (e.result === "pass" || e.result === "fail") && typeof e.at === "string";
-/** A task as `$defs/task` defines it; properties it does not name are allowed (later v1 releases may add optional ones). */
-const task = (t: unknown) => isObject(t) && id(t.id) && typeof t.subject === "string" && STATUSES.has(t.status as string)
-	&& opt(t.description, str) && opt(t.activeForm, str) && opt(t.owner, str) && opt(t.metadata, isObject)
-	&& opt(t.blockedBy, (b) => Array.isArray(b) && b.every(id))
-	&& opt(t.points, (p) => typeof p === "number" && Number.isFinite(p) && p >= 0 && p <= 10)
-	&& opt(t.anchor, (a) => typeof a === "string" && a.length > 0)
-	&& opt(t.evidence, (e) => Array.isArray(e) && e.every(evidence));
-/** Whether `data` is a `todo/v1` snapshot (the schema's root): `v` 1, every task valid, and `nextId` an integer of at least 1. */
-export const isSnapshotV1 = (data: unknown): boolean => isObject(data) && data.v === 1 && Array.isArray(data.tasks) && data.tasks.every(task) && id(data.nextId);
-/** pi-todo-ledger's snapshot entry on a branch: its data when it matches the schema, else nothing (an invalid entry is skipped for an older one). */
-export const v1Of = (entry: unknown): unknown => { const e = entry as { type?: unknown; customType?: unknown; data?: unknown } | null; return e?.type === "custom" && e.customType === TODO_V1 && isSnapshotV1(e.data) ? e.data : undefined; };
 
 /** A todo's run spend as the page shows it: tokens, cost in US dollars, wall time, the runs that ended, and up to 8 `provider/model` ids. */
 export interface TodoSpend { tokens: number; cost: number; ms: number; runs: number; models?: string[] }

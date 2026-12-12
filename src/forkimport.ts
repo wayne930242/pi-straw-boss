@@ -4,7 +4,8 @@ import { advanceFork, type Fork, FORK_ENTRY, forksDir, handoffPath, readFork } f
 import { forkMilestone, forkReminder } from "./forktext.ts";
 import type { Reach } from "./reach.ts";
 import type { Kit } from "./state.ts";
-import { type LedgerChange, v1Of } from "./todoledger.ts";
+import type { LedgerChange } from "./todoledger.ts";
+import { ledgerOfBranch } from "./todo/replay.ts";
 import { readTopic, topicsDir } from "./topic.ts";
 
 // A fork's new main (docs/specs/2026-11-30-boss-fork.md): the import seen (its record, the replies it takes, the tower's milestone), the reminder while it has not imported, and the marks a fork leaves on a branch,
@@ -15,13 +16,10 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const short = (id: string) => id.slice(0, 8);
 
-/** The branch's pi-todo-ledger list (its newest `todo/v1` snapshot), or none beside rpiv-todo or with no list. */
+/** Only the ledger carries move receipts; never infer them from a tool result. */
 export const ledgerList = (entries: readonly unknown[]): { tasks: Json[]; receivedMoves?: string[] } | undefined => {
-	for (let i = entries.length - 1; i >= 0; i--) {
-		const v1 = v1Of(entries[i]);
-		if (isObject(v1)) return { tasks: (v1.tasks as unknown[]).filter(isObject), ...(Array.isArray(v1.receivedMoves) ? { receivedMoves: v1.receivedMoves as string[] } : {}) };
-	}
-	return undefined;
+	const v1 = ledgerOfBranch(entries);
+	return v1 && { tasks: v1.tasks, ...(Array.isArray(v1.receivedMoves) ? { receivedMoves: v1.receivedMoves as string[] } : {}) };
 };
 /** A fork's mark on this branch (`straw-boss-fork`): `fork` on the source (the replies it handed away), `received` on the new main (those it took); written once per fork id, so a pickup after a stop adds none twice. */
 export function forkMark({ pi, s }: Pick<Kit, "pi" | "s">, f: Fork, key: "fork" | "received", data: () => Json): void {
@@ -79,7 +77,6 @@ export function registerForkImport(kit: Kit, d: { callTower: Reach["callTower"] 
 		if (event.toolName !== "todo" || event.isError || !isObject(input) || input.action !== "import" || input.append !== true || typeof input.path !== "string" || !me()) return;
 		const f = readFork(dir, me());
 		if (!f || f.step === "imported" || !f.movePath || resolve((ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd(), input.path) !== f.movePath) return;
-		const tasks = isObject(event.details) && Array.isArray(event.details.tasks) ? event.details.tasks : ledgerList(s.branch())?.tasks ?? [];
-		await imported(f, tasks);
+		await imported(f, ledgerList(ctx?.sessionManager?.getBranch() ?? s.branch())?.tasks ?? []);
 	});
 }

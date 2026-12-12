@@ -13,6 +13,7 @@ import { migratePools } from "../pool/migrate.ts";
 import { VERSION } from "./version.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
+import { fromJournal } from "../todo/journal.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
 import { poolSent } from './poolsent.ts';
 import { createWaitWatch, type WaitDeps } from './waitwatch.ts';
@@ -42,21 +43,12 @@ export interface PoolWatchDeps extends WaitDeps {
 	/** The take-back `cancel` of a push to its device (B2); false when no link holder runs here. */ cancelPush?(away: Away, item: string): Promise<boolean>;
 }
 
-/** The newest copy of claim `n` of item `id` in a session file: the task of the latest `todo/v1` entry that carries it (read back from the end). */
+/** The newest copy of claim `n` of item `id` on the current branch, including a copy kept only in an earlier list. */
 export function latestCopy(file: string | undefined, id: string, n: number): Json | undefined {
 	if (!file) return undefined;
 	let text: string;
 	try { text = readFileSync(file, "utf8"); } catch { return undefined; }
-	const lines = text.split("\n");
-	for (let i = lines.length - 1; i >= 0; i--) {
-		if (!lines[i]!.includes("todo/v1") || !lines[i]!.includes(id)) continue;
-		try {
-			const e = JSON.parse(lines[i]!), tasks = e?.customType === "todo/v1" && Array.isArray(e.data?.tasks) ? (e.data.tasks as unknown[]) : [];
-			const t = tasks.find((x) => isObject(x) && isObject(x.metadata) && isObject(x.metadata.pool) && x.metadata.pool.item === id && x.metadata.pool.claim === n);
-			if (isObject(t)) return t;
-		} catch { /* a torn line */ }
-	}
-	return undefined;
+	return fromJournal(text, s => s.tasks.find(x => isObject(x.metadata) && isObject(x.metadata.pool) && x.metadata.pool.item === id && x.metadata.pool.claim === n));
 }
 const pidAlive = (pid: number | undefined) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
 

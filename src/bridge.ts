@@ -14,7 +14,7 @@ import { dequeueKey } from "./dequeuebind.ts";
 import { joined, MAX_PULL, type Pull, pulled } from "./pull.ts";
 import { BACKGROUND_EVENT, type Background, trackBackground } from "./background.ts";
 import { type Monitor, trackMonitors } from "./monitors.ts";
-import { todoOfBranch, type TodoSum } from "./todo.ts";
+import { snapshotScan, todoOfBranch, type TodoSum } from "./todo.ts";
 import type { ParkReport } from "./park.ts";
 import type { ReloadSelf, SbFacts } from "./reloadself.ts";
 
@@ -332,8 +332,8 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		const i = queued.findIndex((q) => q.text === text); // another extension may have changed the text: then the oldest went
 		requeue(queued.filter((_, j) => j !== Math.max(0, i)));
 	});
-	const retodo = () => {
-		const next = todoOfBranch(branch());
+	const scanTodos = snapshotScan(), retodo = () => {
+		const next = todoOfBranch(branch(), scanTodos);
 		if (JSON.stringify(next) !== JSON.stringify(todo)) ((todo = next), push());
 	};
 	pi.on("turn_end", retodo);
@@ -353,7 +353,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		abort = () => { try { ctx.abort(); } catch { /* a replaced session's context throws: nothing is running there */ } };
 		file = () => ctx.sessionManager.getSessionFile();
 		branch = () => { try { return ctx.sessionManager.getBranch(); } catch { return []; } }; // a replaced session's context throws
-		todo = todoOfBranch(branch());
+		todo = todoOfBranch(branch(), scanTodos);
 		tell = (text) => ctx.hasUI && ctx.ui.notify(text, "warning");
 		editor = (nonce, flags) => probeEditor(ctx, nonce, flags, bindingReport);
 		ui = ctx;

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isCoordinatorDuty } from "./duty.ts";
 import { type Todo, todosOf } from "./items.ts";
-import { snapshotOfBranch } from "./todo.ts";
+import { snapshotScan } from "./todo.ts";
 
 // The planning rule at the moment it is missed (docs/specs/2026-11-26-plan-graph-jit.md; boss 2026-11-26 「sb 在派工當下送規則」): a coordinator or standing main whose `todo` create leaves it with open
 // todos and none names a graph gets planning.md §2 on that result, condensed from the file itself, so the wording has one source. Once, and once more only after its open todos named a graph
@@ -41,6 +41,7 @@ const openOf = (list: readonly Todo[]) => list.filter((t) => t.status !== "compl
 
 /** `kind`: this session's main kind now (none while it is no main or runs a tower run); `planning`: the folder of planning.md (its §1-§2 hold no integration blocks), or its text for a test, read at the moment the block is sent. */
 export function registerPlanHint(pi: ExtensionAPI, kind: () => string | undefined, planning: string | (() => string)): void {
+	const scan = snapshotScan();
 	let armed = true, insertArmed = true, checked = false;
 	const checkSkill = (ctx: { ui: { notify(message: string, type: "warning"): void } }) => {
 		if (checked || !isCoordinatorDuty(kind())) return;
@@ -54,8 +55,7 @@ export function registerPlanHint(pi: ExtensionAPI, kind: () => string | undefine
 	pi.on("tool_result", (event, ctx) => {
 		const k = kind();
 		if (event.toolName !== "todo" || event.isError || (k !== "coordinator" && k !== "standing")) return;
-		let snapshot = event.details, list = todosOf(snapshot);
-		if (!list && ctx) list = todosOf(snapshot = snapshotOfBranch(ctx.sessionManager.getBranch()));
+		const snapshot = ctx ? scan(ctx.sessionManager.getBranch()) : event.details, list = todosOf(snapshot);
 		if (!list) return;
 		const open = openOf(list), missing = open.length > 0 && !open.some((t) => t.graph);
 		if (!missing) armed = true;

@@ -3,7 +3,8 @@ import { join, resolve } from "node:path";
 import { clean } from "./board.ts";
 import { checkoutOf, physical } from "./procs/worktree.ts";
 import { advanceFork, type Fork, forksDir, forkTargets, readFork } from "./fork.ts";
-import { sessionTasks, v1Of } from "./todoledger.ts";
+import { sessionTasks } from "./todoledger.ts";
+import { ledgerOfBranch } from "./todo/replay.ts";
 import { readRecords } from "./roles.ts";
 import { idOfFile } from "./stragglerscan.ts";
 import { entryName, topicLine, type Topic } from "./topic.ts";
@@ -22,17 +23,13 @@ export const importCall = (f: Pick<Fork, "movePath">) => `todo {"action":"import
 export function rememberForkPriority(state: string, session: { getSessionId(): string; getBranch(): readonly unknown[] }, to: string): void {
 	const dir = forksDir(state), f = readFork(dir, to), from = session.getSessionId();
 	if (!f || (f.origin ?? f.source.id) !== from || f.step === "imported") return;
-	const branch = session.getBranch();
-	for (let i = branch.length - 1; i >= 0; i--) {
-		const snap = v1Of(branch[i]) as { tasks: Json[] } | undefined;
-		if (!snap) continue;
-		const moved = snap.tasks.filter(t => t.status === "deleted" && isObject(t.moved) && t.moved.from === from && t.moved.to === to && isObject(t.metadata) && t.metadata.priority === "urgent");
-		if (moved.length) advanceFork(dir, to, f.step, { tasks: f.tasks.map(s => {
-			const t = moved.find(t => t.id === s.id && s.uid && t.uid === s.uid);
-			return t ? { ...s, metadata: { priority: "urgent", ticket: (t.metadata as Json).ticket } } : s;
-		}) });
-		return;
-	}
+	const snap = ledgerOfBranch(session.getBranch());
+	if (!snap) return;
+	const moved = snap.tasks.filter(t => t.status === "deleted" && isObject(t.moved) && t.moved.from === from && t.moved.to === to && isObject(t.metadata) && t.metadata.priority === "urgent");
+	if (moved.length) advanceFork(dir, to, f.step, { tasks: f.tasks.map(s => {
+		const t = moved.find(t => t.id === s.id && s.uid && t.uid === s.uid);
+		return t ? { ...s, metadata: { priority: "urgent", ticket: (t.metadata as Json).ticket } } : s;
+	}) });
 }
 /** The original uid and priority of this session's fork, only for its issued move file. A pool claim is checked separately. */
 export function forkPrioritySource(state: string, file: string, to: string): unknown[] | undefined {

@@ -1,6 +1,5 @@
-import { newestOf } from "../branchscan.ts";
 import { itemKey } from "../peertargets.ts";
-import { v1Of } from "../todoledger.ts";
+import { ledgerScan } from "../todo/replay.ts";
 
 interface Row { id: number; uid?: string; subject: string; status: string; anchor?: string; metadata?: { anchor?: unknown }; blockedBy?: number[] }
 interface Branch { getBranch(): readonly unknown[]; getSessionId(): string }
@@ -39,12 +38,12 @@ function render(item: Row, joins: Row[], withOwn = true): string | undefined {
 
 /** Each call reads the launcher's current ledger branch; never look in a child's old session or match another session's local todo number. */
 export function createBriefChecks() {
-	const latest = newestOf(v1Of);
+	const latest = ledgerScan();
 	const find = (item: string, branch: Branch): { row: Row; tasks: Row[] } | undefined => {
 		const key = itemKey(item);
 		if (!key) return undefined;
 		if ("session" in key && key.session.toLowerCase() !== branch.getSessionId().slice(0, 8).toLowerCase()) return undefined;
-		const ledger = latest(branch.getBranch()) as { tasks: Row[] } | undefined; // v1Of checked every row
+		const ledger = latest(branch.getBranch()) as { tasks: Row[] } | undefined;
 		const row = ledger?.tasks.find(t => "uid" in key ? t.uid === key.uid : t.id === key.id);
 		return ledger && row && row.status !== "deleted" ? { row, tasks: ledger.tasks } : undefined;
 	};

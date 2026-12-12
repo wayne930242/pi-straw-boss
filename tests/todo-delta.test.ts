@@ -60,6 +60,9 @@ test("a bad delta contributes nothing, cannot be a base, and leaves the last val
 		assert.deepEqual(scan(branch), { v: 1, nextId: 3, sessionId, tasks: [now, other] });
 	}
 	assert.equal(ledgerList([b]), undefined);
+	assert.equal(snapshotOfBranch([start, { ...b, id: undefined }]), start.data);
+	const ambiguous = full("a", null, [old, old]);
+	assert.equal(snapshotOfBranch([ambiguous, b]), ambiguous.data);
 	assert.deepEqual(snapshotOfBranch([result("r", "a"), b]), display, "orphan delta: keep legacy rpiv fallback");
 });
 
@@ -138,6 +141,8 @@ test("history reads the active branch initially, then emits delta-only updates a
 	await reader.page();
 	assert.equal(changes.at(-1)?.reset, true);
 	assert.equal(changes.at(-1)?.todos?.[0]?.subject, "fork");
+	appendFileSync(path, lines([full("large", "switch", [{ ...other, description: "x".repeat(1 << 20) }], { nextId: 3 }), delta("after", "large", "large", [task(2, "after")], { nextId: 3 })]));
+	assert.equal((await reader.todos())?.[0]?.subject, "after", "a checkpoint larger than a chat preview still supplies its base");
 });
 
 test("the source's moved tombstone is read from a delta, and the recipient uses its ledger rather than the display result", async () => {
