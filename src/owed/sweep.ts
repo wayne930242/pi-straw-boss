@@ -7,22 +7,18 @@ import type { OwnerRecord } from "../server/procs.ts";
 import type { Owed } from "../owed.ts";
 import { dropped, type Dropped } from "./closure.ts";
 
-/** Signal zero only; a reused pid keeps the ask for the broker check. An inaccessible pid is not an exit. */
-function exited(pid: number): boolean {
-	try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === "ESRCH"; }
-}
-
 /** Once at the reminder boundary, not on tool calls. pi-intercom writes a scoped record before delivering a native ask, unlinks it on close/cancel, and gives it its actual expiry.
  * No directory (older intercom), unreadable or malformed state: unknown, not closed. Ordinary sb requests never have broker ask records. */
 export async function sweepOwed(items: readonly Owed[], me: string, env: NodeJS.ProcessEnv, stateDir: string, now: number): Promise<Dropped[]> {
 	const drops: Dropped[] = [], pending: Owed[] = [];
-	let owners: OwnerRecord[] = [];
+	// Mains can resume in a new process and receive queued replies. Only a subagent's explicit bye ends that asker.
+	let finished: OwnerRecord[] = [];
 	if (items.some(o => o.senderPid)) try {
 		const registry = JSON.parse(await readFile(join(slotOf(stateDir, env).dir, "procs", "owners.json"), "utf8"));
-		if (registry?.v === 1 && Array.isArray(registry.owners)) owners = registry.owners.filter((r: OwnerRecord) => Number.isFinite(r?.helloAt) && Number.isFinite(r.ended?.at));
-	} catch { /* unknown: the independent pid and broker evidence still count */ }
+		if (registry?.v === 1 && Array.isArray(registry.owners)) finished = registry.owners.filter((r: OwnerRecord) => typeof r?.subagentId === "string" && r.subagentId.length > 0 && r.ended?.reason === "bye" && Number.isFinite(r.helloAt) && Number.isFinite(r.ended.at));
+	} catch { /* unknown: native asks still get the independent broker check */ }
 	for (const o of items) {
-		if (o.senderPid && (exited(o.senderPid) || owners.some(r => r.pid === o.senderPid && r.helloAt <= o.at && r.ended!.at >= o.at))) drops.push(dropped(o, "asker ended"));
+		if (o.senderPid && finished.some(r => r.pid === o.senderPid && r.helloAt <= o.at && r.ended!.at >= o.at)) drops.push(dropped(o, "asker ended"));
 		else if (o.native) pending.push(o);
 	}
 	if (!pending.length) return drops;

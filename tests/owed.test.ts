@@ -130,34 +130,44 @@ test("a main is reminded at its next turn, once per turn, sees it on the board, 
 	assert.deepEqual(await turn(member), [], "a member is not a main: no owed replies");
 });
 
-test("a replayed ask after delivery stops nagging when intercom says its exact id is not pending", () => {
-	const id = "3e0df8f2", ask = incoming(id, asker, "hold?", { expectsReply: true });
+test("a reloaded reply tracker missing an ask does not clear it until the broker record is gone", async () => {
+	const main = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", env: { PI_CODING_AGENT_DIR: world.stateDir } });
+	await main.start(); await main.promote();
+	const id = "3e0df8f2", now = Date.now(), ask = incoming(id, asker, "hold?", { expectsReply: true, at: now });
 	const call = { type: "message", message: { role: "assistant", content: [{ ...sendCall("c", asker.id), arguments: { action: "reply", replyTo: id, message: "done" } }] } };
 	const refused = (named: string) => ({ type: "message", message: { ...result("intercom", { error: true }).message, content: [{ type: "text", text: `Failed to reply: No pending ask with message ID "${named}". Run \`pending\` to see waiting asks, or use \`send\` for a new message.` }] } });
-	const entries = [sent(asker.name, id), ask, sbAsk(asker), call];
-	assert.deepEqual(remaining([...entries, refused("different")]), [id, `sb-${asker.id}`]);
-	assert.deepEqual(remaining([...entries, refused(id)]), [`sb-${asker.id}`]);
+	const dir = join(world.stateDir, "intercom", "pending-asks"), record = join(dir, `${id}.json`);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(record, JSON.stringify({ messageId: id, asker: { sessionId: asker.id }, target: { sessionId: "main-1" }, expiresAt: now + 600_000 }));
+	main.transcript.push(ask, call, refused(id));
+	assert.match((await turn(main))[0]?.content ?? "", /message 3e0df8f2\)/, "the broker still has the ask");
+	unlinkSync(record);
+	assert.deepEqual(await turn(main), []);
+	const board = JSON.parse(readFileSync(join(owedDir(world.stateDir), "main-1.json"), "utf8"));
+	assert.deepEqual(board.dropped.map((r: { id: string; reason: string }) => [r.id, r.reason]), [[id, "not pending"]]);
 });
 
-test("an ended sb process owner clears its ask without a broker reading, not one from a later use of its pid", async () => {
+test("a subagent owner's bye clears its ask without a broker reading, not one from a later use of its pid", async () => {
 	const main = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1" });
 	await main.start(); await main.promote();
 	const from = { ...asker, pid: process.pid, trustedLocal: true }, end = Date.now() - 1000;
 	main.transcript.push(incoming("old", from, "old?", { expectsReply: true, at: end - 100 }), incoming("new", from, "new?", { expectsReply: true, at: end + 100 }), assistant());
 	const dir = join(world.stateDir, "procs"); mkdirSync(dir, { recursive: true });
-	writeFileSync(join(dir, "owners.json"), JSON.stringify({ v: 1, owners: [{ pid: process.pid, helloAt: end - 1000, ended: { at: end, reason: "bye" } }] }));
+	writeFileSync(join(dir, "owners.json"), JSON.stringify({ v: 1, owners: [{ pid: process.pid, subagentId: "run-1", helloAt: end - 1000, ended: { at: end, reason: "bye" } }] }));
 	assert.match((await turn(main))[0]!.content, /owe a reply[^]*message new\)/);
 });
 
-test("the next reminder drops a local ask whose sender process exited, not a live sender's", async () => {
+test("an sb request remains owed after a main's pid exits or when a subagent did not say bye", async () => {
 	const main = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1" });
 	await main.start(); await main.promote();
-	const exited = spawnSync(process.execPath, ["-e", ""]); assert.equal(exited.status, 0);
-	const ask = (id: string, pid: number) => incoming(id, { ...asker, pid, trustedLocal: true } as typeof asker, id, { expectsReply: true, at: Date.now() });
-	main.transcript.push(ask("keep", process.pid), ask("drop", exited.pid), assistant());
-	assert.match((await turn(main))[0]!.content, /owe a reply[^]*message keep\)/);
-	const board = JSON.parse(readFileSync(join(owedDir(world.stateDir), "main-1.json"), "utf8"));
-	assert.deepEqual(board.dropped.map((r: { id: string; reason: string }) => [r.id, r.reason]), [["drop", "asker ended"]]);
+	const child = spawnSync(process.execPath, ["-e", ""]); assert.equal(child.status, 0);
+	const peer = { ...asker, pid: child.pid, trustedLocal: true }, now = Date.now();
+	main.transcript.push(incoming("peer", peer, sbAsk(asker).details.message.content.text, { at: now }), assistant());
+	const dir = join(world.stateDir, "procs"); mkdirSync(dir, { recursive: true });
+	for (const facts of [undefined, { ended: { at: now, reason: "bye" } }, { subagentId: "run-1", ended: { at: now, reason: "pid gone" } }]) {
+		if (facts) writeFileSync(join(dir, "owners.json"), JSON.stringify({ v: 1, owners: [{ pid: child.pid, helloAt: now - 100, ...facts }] }));
+		assert.match((await turn(main))[0]?.content ?? "", /message peer\): answer with intercom send/);
+	}
 });
 
 test("the next reminder reconciles old board rows with scoped pending records and records each drop", async () => {

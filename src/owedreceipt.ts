@@ -46,7 +46,7 @@ export function applyReceipt(e: Json, open: Map<string, Owed & { seq: number }>,
 	if (id) sends.delete(id);
 	const d = isObject(m.details) ? m.details : {};
 	if (call && (call.reply || call.replyTo)) {
-		const drop = closedReply(m, d, call, open);
+		const drop = closedReply(d, call, open);
 		if (drop) return drop;
 	}
 	if (m.isError === true || d.error === true || d.delivered === false) return;
