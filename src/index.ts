@@ -61,7 +61,7 @@ import { createRotate } from "./rotate.ts";
 import { registerDoctor } from "./doctorlive.ts";
 import { createTopics } from "./topicmain.ts";
 import { registerTopicGate } from "./topicgate.ts";
-import { registerOwed } from "./owed.ts";
+import { registerOwed } from "./owed/main.ts";
 import { createForks, registerForkGuard } from "./forkmain.ts";
 import { registerForkImport } from "./forkimport.ts";
 import { handedTasks, registerCarry } from "./carry.ts";
