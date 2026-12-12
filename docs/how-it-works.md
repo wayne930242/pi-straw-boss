@@ -47,6 +47,7 @@ Each solid arrow is a tool from [Tools](#tools). The dotted ones are not tools: 
 |---|---|---|---|
 | `worker` | `worker` | does a task: edits, runs, builds | no count cap; on an unattended device, within its capacity budget's points |
 | `worker` | `isolated` | Works without skills or user-wide AGENTS.md; keeps project instructions | no count cap; on an unattended device, within its capacity budget's points |
+| `worker` | `designer` | draws frames for the person to approve before implementation | same as `worker` |
 | `worker` | `writer` | writes or revises prose; no tests, builds, installs or servers | queues only at memory-driven red; costs 0.25 points on an unattended device |
 | `scout` | `scout` | investigates and reports | never held |
 | `planner` | `planner` | writes a plan or a design | never held |
@@ -2903,7 +2904,7 @@ Because pi reports only the outermost dialog, a confirm opened while a `custom` 
 
 ## The role pack
 
-sb ships the pi-herdr-agents roles its agents run as: `worker`, `isolated`, `writer`, `reader`, `scout`, `planner`, `reviewer`, `media-tester`, `visual-tester`, and `adversarial-reviewer`, in `roles/` (0.83.0 retired `watchdog`: [Watches](#watches)). A fifth extension entry, `src/rolepack.ts`, registers that folder on pi-herdr-agents' discovery event (`pi-herdr-subagents:roles:discover:v1`, API version 1) in every pi, subagents included, and drops it at `session_shutdown`. pi-herdr-roles carries the same names, so the two would collide and pi-herdr-agents would disable those roles: uninstall it. A global (`~/.pi/agent/agents/`) or project role of the same name still wins over the pack.
+sb ships the pi-herdr-agents roles its agents run as: `worker`, `isolated`, `designer`, `writer`, `reader`, `scout`, `planner`, `reviewer`, `media-tester`, `visual-tester`, and `adversarial-reviewer`, in `roles/` (0.83.0 retired `watchdog`: [Watches](#watches)). A fifth extension entry, `src/rolepack.ts`, registers that folder on pi-herdr-agents' discovery event (`pi-herdr-subagents:roles:discover:v1`, API version 1) in every pi, subagents included, and drops it at `session_shutdown`. pi-herdr-roles carries the same names, so the two would collide and pi-herdr-agents would disable those roles: uninstall it. A global (`~/.pi/agent/agents/`) or project role of the same name still wins over the pack.
 
 Each role's `tools:` line becomes the child's tool allowlist. `worker` and `adversarial-reviewer` have none and run with every tool. `/boss roles-check [folder]` compares every listed name with the tools of the session it runs in, plus the names only a child has: pi-herdr-agents' `caller_ping` and `subagent_done`, and sb's `thread_post` and `thread_wait` ([Review threads](#review-threads)). A name the session lacks fails, and so does a name only a parent has: sb's own tools (`PARENT_ONLY` in `src/tools.ts`, all registered outside a child) and pi-herdr-agents' `worktree_list` and `worktree_remove`. It reads sb's own `roles/` by default, starts no process, and refuses in a session started with `--tools` or `--exclude-tools`, whose tool list is narrowed.
 
