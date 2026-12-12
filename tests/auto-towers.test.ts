@@ -163,6 +163,12 @@ test("a secret card's start button is refused while auto mode is on, and a plain
 	assert.match(String(refused.body.reason), /end auto mode first \(\/boss auto off\)/);
 	assert.equal(loadMemory(slot, "wS").memory.entries[0]!.press, undefined, "nothing was recorded");
 	assert.equal((await pressRequest(deps(false), "wS", { op: "press", id: "W1", act: "secret" })).status, 200);
+	const late = () => now + 23 * 3_600_000, sent: string[] = [];
+	const watcher = createAutoWatch({ auto: createAutoMode({ dir: slot.dir, now: late, log() {} }), now: late, log() {}, head: () => ({ workspace: "wHead" }), asks: () => [],
+		facts: async () => assert.fail("not on"), waits: { slot, keys: () => ["wS"] }, wake: (_, text) => (sent.push(text), true) });
+	await watcher.tick(); await watcher.tick();
+	assert.equal(sent.length, 1, "starting secret entry still leaves the card waiting for an answer");
+	assert.doesNotMatch(sent[0]!, /deploy token/);
 });
 
 test("A1: the return list covers the towers and the head: the parked waits per tower stay open for the boss as one list, the cancels and refusals by session, the head's one event, and boss_status shows the summary", async () => {
@@ -212,7 +218,11 @@ test("lapsed cards are not returned as open on either tier; unpark without erasi
 	for (const t of targets) updateMemory(world.slot, t.workspace, now, m => {
 		for (const dueMin of [5, undefined, 2880]) Object.assign(addWait(m, now, "r", { for: "boss", text: "do it", dueMin }), { parked: true });
 	});
-	assert.deepEqual(showParked(world.slot, now + 86_400_000, targets), []);
+	const rows = showParked(world.slot, now + 86_400_000, targets);
+	assert.deepEqual(rows, []);
+	const by = { via: "gui" as const, name: "the page" };
+	const report = buildReport({ since: new Date(now).toISOString(), notes: [], foreign: [], decided: [] }, by, by, new Date(now + 86_400_000).toISOString(), rows);
+	for (const text of [reportText(report), endEvent(report)]) assert.match(text, /no parked wait still needs/i);
 	for (const t of targets) assert.deepEqual(loadMemory(world.slot, t.workspace).memory.entries.map(e => [e.state, e.parked, e.listed]), Array(3).fill(["open", undefined, undefined]));
 });
 
@@ -271,10 +281,12 @@ test("the server queues a single lapse reminder with the head, not with the rais
 test("a short due gets one reminder before lapse, not an immediate duplicate alert", async () => {
 	const clock = fakeClock(), now = clock.now, auto = createAutoMode({ dir: world.slot.stateDir, now, log() {} });
 	let sent = 0;
+	const next = new Map<string, number>();
 	const watcher = createAutoWatch({ auto, now, log() {}, head: () => ({ workspace: "wHead" }), asks: () => [],
-		facts: async () => assert.fail("not on"), waits: { slot: world.slot, keys: () => ["wA"] }, wake: () => (++sent, true) });
+		facts: async () => assert.fail("not on"), waits: { slot: world.slot, keys: () => ["wA"], next }, wake: () => (++sent, true) });
 	updateMemory(world.slot, "wA", now(), m => addWait(m, now(), "r", { text: "private", for: "boss", dueMin: 5 }));
 	await watcher.tick(); assert.equal(sent, 0);
+	assert.equal(next.get("wA"), now() + 150_000, "no more probes until this wait is halfway through");
 	clock.advance(4 * 60_000); await watcher.tick(); assert.equal(sent, 1);
 	clock.advance(60_000); await watcher.tick(); assert.equal(sent, 1);
 });
@@ -288,7 +300,7 @@ test("the report text and the head event are built from one period: pure", () =>
 	assert.match(text, /Asks of the boxes you control, left waiting:\n- box-1: Allow edit\?/);
 	assert.match(text, /1 foreign or unreadable write to the state file were put back/);
 	assert.match(endEvent(r), /^Auto mode ended at \d\d:\d\d \(head: head tower\): 1 parked waits on 1 towers wait for the boss, open, as one list \(the page's return panel, \/boss wait\); 1 cancels or refusals\./);
-	assert.match(endEvent({ ...r, parked: [] }), /^Auto mode ended at \d\d:\d\d \(head: head tower\): no wait was parked; 1 cancels or refusals\.$/);
+	assert.match(endEvent({ ...r, parked: [] }), /^Auto mode ended at \d\d:\d\d \(head: head tower\): no parked wait still needs the boss; 1 cancels or refusals\.$/);
 	assert.ok(header({ from: { name: "t", id: "sb-tower-wa", role: "tower" }, kind: "wait_parked", scope: "session", to: [{ name: "m", id: "m", role: "main" }], reply: false, wait: "W4" }).includes("kind=wait_parked"));
 });
 

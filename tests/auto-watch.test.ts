@@ -149,6 +149,18 @@ test("a Mac's sleeping CPU clock, not a stalled timer, records the gap; dark wak
 	assert.equal(resumed.auto.report()!.sleptMs, undefined, "a new period has its own sleep count");
 });
 
+test("slow CPU ticks across four hours of awake server downtime are not a sleep gap", () => {
+	let ticks = 1_000_000;
+	const restart = () => {
+		const auto = createAutoMode({ dir, now: clock.now, sleepTicks: () => ticks, log() {} });
+		auto.start(); return auto;
+	};
+	restart().switchOn(pi);
+	clock.advance(240 * MIN); ticks += 240 * MIN * 0.995;
+	const awake = restart(); awake.switchOff(pi);
+	assert.equal(awake.report()?.sleptMs, undefined, "a 0.5% drift looks like 72 seconds of sleep");
+});
+
 test("sleep before even the first reading is reported; a missing CPU clock or reboot is not sleep", () => {
 	for (const end of [100, undefined, 0]) {
 		let ticks: number | undefined = 100;

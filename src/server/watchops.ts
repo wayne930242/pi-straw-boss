@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { onAttentionChange } from "../attention/change.ts";
 import { boardSeam } from "../boardview.ts";
 import { type HerdrRun, type HerdrWorld, panes, type Session } from "../herdr.ts";
 import { netSource } from "../net.ts";
@@ -73,10 +74,13 @@ export function startAutoWatch(o: StartWatch): (() => void) | undefined {
 		board: boardSeam({ dir: join(o.slot.stateDir, "board"), now: o.now }), trainyard: trainyardSeam({ env: o.env, stateDir: o.slot.stateDir, now: o.now, ...(o.book ? { book: o.book } : {}) }),
 	});
 	let stopped = false;
+	const waits = { slot: o.slot, keys: () => o.towers()?.waitWorkspaces().keys ?? [], next: new Map<string, number>() };
+	// Replace, not clear: an in-flight read of the old memory can only fill the old schedule.
+	const offMemory = onAttentionChange(o.slot.dir, () => { waits.next = new Map(); });
 	const watch: AutoWatch = createAutoWatch({
 		stopped: () => stopped,
 		now: o.now, log: o.log, auto: o.auto,
-		waits: { slot: o.slot, keys: () => o.towers()?.waitWorkspaces().keys ?? [] },
+		waits,
 		// The head tower is woken where the server stands in for it; a service that is held starts no run, so its notices would only pile up.
 		head: () => ((row) => (row ? { workspace: row.workspace, ...(row.service?.state === "held" ? { held: true } : {}) } : undefined))(o.towers()?.head.status()),
 		// The panes are read beside the net: a main whose Herdr pane is working is no idle main (boss 2026-11-26).
@@ -88,5 +92,5 @@ export function startAutoWatch(o: StartWatch): (() => void) | undefined {
 		...over,
 	});
 	const timer = setInterval(() => void watch.tick(), tickMs ?? WATCH_TICK_MS);
-	return () => ((stopped = true), clearInterval(timer), offSwitch());
+	return () => ((stopped = true), clearInterval(timer), offMemory(), offSwitch());
 }

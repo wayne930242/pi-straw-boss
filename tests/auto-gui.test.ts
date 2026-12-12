@@ -415,7 +415,7 @@ test("the server says whether it can switch: the primary's attended panel does, 
 	assert.ok(!("autoable" in (await netSource({ run: herdr, sessions: async () => [], sessionDir: "/s" }).read())), "no panel (a secondary slot): none");
 });
 
-test("nothing parked says so; check() reads the report once, opens it when this device has not seen it, and not again after it was closed or while auto mode is on", async () => {
+test("no parked wait outstanding says so; check() reads the report once, opens it when this device has not seen it, and not again after it was closed or while auto mode is on", async () => {
 	const posts: string[] = [];
 	let report: unknown = REPORT;
 	const post = async (path: string) => (posts.push(path), { ok: true, status: 200, body: { report } });
@@ -433,6 +433,8 @@ test("nothing parked says so; check() reads the report once, opens it when this 
 	const empty = panelWith(towerNet([]), { post: post as never });
 	await empty.back.check();
 	assert.equal(empty.host.querySelector(".auto-back-none")!.textContent, m.back_none());
+	assert.match(m.back_none({}, { locale: "en" }), /no parked wait still needs/i);
+	assert.match(m.back_none({}, { locale: "zh-TW" }), /還需要你回答/);
 	report = null;
 	const none = panelWith(towerNet([]), { post: post as never });
 	await none.back.check();

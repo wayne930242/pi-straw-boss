@@ -130,7 +130,7 @@ export const summaryOf = (r: Report) => ({ parked: r.parked.length, towers: new 
  */
 export const endEvent = (r: Report): string => {
 	const s = summaryOf(r);
-	return `Auto mode ended at ${hhmm(r.until)} (${r.off}): ${s.parked ? `${s.parked} parked waits on ${s.towers} towers wait for the boss, open, as one list (the page's return panel, /boss wait)` : "no wait was parked"}; ${s.cancels} cancels or refusals.${sleepLine(r)}${s.parked ? " Tell him once that they wait there, not card by card; boss_wait_ask with no id shows them to him one after another at your pane." : ""}`;
+	return `Auto mode ended at ${hhmm(r.until)} (${r.off}): ${s.parked ? `${s.parked} parked waits on ${s.towers} towers wait for the boss, open, as one list (the page's return panel, /boss wait)` : "no parked wait still needs the boss"}; ${s.cancels} cancels or refusals.${sleepLine(r)}${s.parked ? " Tell him once that they wait there, not card by card; boss_wait_ask with no id shows them to him one after another at your pane." : ""}`;
 };
 /** Where a row of a list written under AR-D3 went, as the printed list says it. */
 const wentTo = (p: ParkedRow) => (p.returned === "tower" ? " → back to the tower" : p.returned === "gone" ? ` → closed: ${p.from ?? "the raiser"} is gone` : p.returned ? ` → back to ${p.from ?? "the raiser"}` : "");
@@ -140,7 +140,7 @@ export function reportText(r: Report): string {
 	const out = [`Auto mode ended at ${hhmm(r.until)} (${r.off}); it ran from ${hhmm(r.since)} (${r.on}).${sleepLine(r)}`];
 	// A1 (boss 2026-12-06): the parked cards are the boss's to answer now, together; an answer anywhere resolves the card everywhere.
 	if (r.parked.length) out.push(`Parked waits (${r.parked.length}) wait for your answer, open as they were: answer them together on the page's return panel or with /boss wait; each answer resolves its card everywhere:`, ...r.parked.map((p) => `- ${p.id} (${p.tower}, ${p.type}${p.from ? `, from ${p.from}` : ""}): ${p.text}${wentTo(p)}`));
-	else out.push("No wait was parked.");
+	else out.push("No parked wait still needs your answer.");
 	const bySession = Object.groupBy(r.lines, (l) => l.session || "(unknown)");
 	if (r.lines.length) out.push(`Cancelled or refused (${s.cancels}):`, ...Object.entries(bySession).map(([session, lines]) => `- ${session}: ${lines!.map((l) => `${l.tool} ${l.kind}${l.count > 1 ? ` ×${l.count}` : ""}${l.gist ? ` "${l.gist}"` : ""} (from ${hhmm(l.first)})`).join("; ")}`));
 	if (r.decided.length) out.push(`A tower answered a blocked call itself (${r.decided.length}):`, ...r.decided.map((d) => `- ${hhmm(d.at)} to ${d.to}, basis ${d.basis}: ${d.gist}`));
