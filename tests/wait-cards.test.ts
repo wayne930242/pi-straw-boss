@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Slot } from "../src/server/record.ts";
-import { addCardWait, addWait, emptyMemory, loadMemory, type Memory, memorySection, memorySummary, memoryTool, updateMemory } from "../src/server/towermemory.ts";
+import { addCardWait, addWait, answerBossWait, emptyMemory, loadMemory, type Memory, memorySection, memorySummary, memoryTool, resolveWait, updateMemory } from "../src/server/towermemory.ts";
 import { buildNet, type MemorySummary, type TowerView } from "../src/net.ts";
 import { CARD_TEXTS, cardTexts, cutCards } from "../src/waitbudget.ts";
 import { checkCard, CARD, type Raiser } from "../src/server/waitcard.ts";
@@ -189,7 +189,31 @@ test("restates drops the old wait (legacy or card) in the same write and carries
 	assert.equal(live(slot).length, 1);
 });
 
-test("repeated new ids, even past lapse, can shorten but never reset the original clock (seed 731)", async () => {
+for (const answered of [false, true]) test(`restating a ${answered ? "previously answered" : "still open"} card past its deadline ${answered ? "starts a new" : "keeps the old"} clock and notification history`, async () => {
+	const minute = 60_000, now = NOW + 25 * 60 * minute, env = { now: () => now };
+	for (const due of [undefined, 20, 2880]) {
+		const slot = slotIn();
+		await tool(slot, { ...FONSTAR_EN, due: 30 });
+		updateMemory(slot, "wA", NOW + 20 * minute, m => {
+			Object.assign(m.entries[0]!, { listed: true, reminded: true });
+			if (answered) answerBossWait(m, "W1", NOW + 20 * minute);
+		});
+		const next = { ...FONSTAR_EN, restates: "W1", from: undefined, due };
+		assert.match(await refusal(slot, { ...next, from: OTHER }, env), /sent you nothing in this run/);
+		const result = await tool(slot, next, env);
+		const m = loadMemory(slot, "wA").memory, [w] = m.entries;
+		assert.deepEqual(m.entries.map(e => [e.id, e.card?.from?.id, e.state]), [["W2", SENDER, "open"]]);
+		assert.deepEqual([w!.at, w!.listed, w!.reminded], answered ? [new Date(now).toISOString(), undefined, undefined] : [new Date(NOW).toISOString(), true, true]);
+		assert.equal(/lapsed/.test(result.text), !answered);
+		const end = answered ? now + Math.min(1440, due ?? 1440) * minute : NOW + 30 * minute;
+		assert.equal(memorySummary(m, end - 1).waits, 1);
+		assert.equal(memorySummary(m, end).waits, 0);
+		updateMemory(slot, "wA", now, mem => resolveWait(mem, "W2", "settled", now));
+		assert.match(await refusal(slot, { ...next, restates: "W2" }, env), /No such wait W2 to restate/);
+	}
+});
+
+test("repeated new ids for an open wait, even past lapse, can shorten but never reset the original clock (seed 731)", async () => {
 	let seed = 731;
 	const next = (max: number) => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % max;
 	for (const due of [undefined, 30, 2880]) {

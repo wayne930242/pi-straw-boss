@@ -44,7 +44,7 @@ While auto mode is on, the sb server reads every workspace every 15 minutes and 
 
 ## When you are back
 
-The head tower and workspace towers show a card until its deadline or 24 hours after it was first raised, whichever comes first. Rewriting the card under a new ID cannot extend that time. When auto mode ends, the return list shows only cards that still need your answer and have not lapsed. A lapsed card stays in the tower’s memory. Nobody answers it for you.
+The head tower and workspace towers show a card until its deadline or 24 hours after it was first raised, whichever comes first. Until you answer, rewriting the card under a new ID cannot extend that time or reset its reminder. After you answer, a follow-up gets its own 24 hours or shorter deadline, a new notification and a reminder. When auto mode ends, the return list shows only cards that still need your answer and have not lapsed. A lapsed card stays in the tower’s memory. Nobody answers it for you.
 
 The list replaces individual alerts. While auto mode is off, the server asks the head tower once to remind you to check `/boss wait` in the last hour before a card lapses, never before halfway through a short wait. The reminder needs an open head tower. If the Mac slept, the list shows about how long it slept and explains that the watch did not run then.
 

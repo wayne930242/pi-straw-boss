@@ -58,7 +58,7 @@ export interface Entry {
 	parkedTold?: true;
 	/** The return list took the place of this wait's alert. The pre-lapse reminder is separate. */
 	listed?: true;
-	/** The head took the one reminder for this decision, including any restatements. */
+	/** The head took the one reminder for this decision, including restatements before an answer. */
 	reminded?: true;
 	/** A parked card that auto mode's end gave back and closed (docs/specs/2026-11-21-auto-return.md, AR-D3, AR-D4): to its raiser, to the tower's own event, or closed because nobody could take it (`gone`). */
 	returned?: "raiser" | "tower" | "gone";
@@ -249,9 +249,11 @@ export function addCardWait(m: Memory, now: number, run: string, checked: Extrac
 	if (m.entries.filter((e) => e.kind === "wait" && e.state === "open").length >= MEM.wait) throw new Refused(`${MEM.wait} open waits are kept already: resolve or drop one`);
 	const from = typeof checked.from === "object" && "carried" in checked.from ? checked.from.carried : raiser;
 	const card: Card = { ...checked.card, ...(from ? { from } : {}) };
-	const due = Math.min(old?.due ? Date.parse(old.due) : Infinity, checked.dueMin === undefined ? Infinity : now + checked.dueMin * 60_000);
-	const entry: Entry = { id: idFor(m, "wait"), kind: "wait", text: card.do, by: "run", via: "run", at: old?.at ?? iso(now), run, for: "boss", state: "open", card,
-		...(Number.isFinite(due) ? { due: iso(due) } : {}), ...(old?.listed || old?.reminded ? { listed: true } : {}), ...(old?.reminded ? { reminded: true } : {}),
+	// After the boss answers, a follow-up is a new decision even when it carries the same raiser.
+	const pending = old?.state === "open" ? old : undefined;
+	const due = Math.min(pending?.due ? Date.parse(pending.due) : Infinity, checked.dueMin === undefined ? Infinity : now + checked.dueMin * 60_000);
+	const entry: Entry = { id: idFor(m, "wait"), kind: "wait", text: card.do, by: "run", via: "run", at: pending?.at ?? iso(now), run, for: "boss", state: "open", card,
+		...(Number.isFinite(due) ? { due: iso(due) } : {}), ...(pending?.listed || pending?.reminded ? { listed: true } : {}), ...(pending?.reminded ? { reminded: true } : {}),
 		...(parked ? { parked: true, ...(from && !from.gone ? { parkedTold: true } : {}) } : {}) };
 	m.entries.push(entry);
 	return entry;

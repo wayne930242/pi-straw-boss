@@ -11,7 +11,7 @@ import { createAutoWatch } from "../src/server/autowatch.ts";
 import { fakeClock } from "./fake-clock.ts";
 import type { Slot } from "../src/server/record.ts";
 import { buildBrief } from "../src/server/towerbrief.ts";
-import { addCardWait, addText, addWait, loadMemory, updateMemory } from "../src/server/towermemory.ts";
+import { addCardWait, addText, addWait, answerBossWait, loadMemory, updateMemory } from "../src/server/towermemory.ts";
 import { HEAD_KEY, readQueue } from "../src/server/towerstore.ts";
 import { pressRequest } from "../src/server/waitpress.ts";
 import { checkCard } from "../src/server/waitcard.ts";
@@ -262,7 +262,16 @@ test("one reminder per open decision in its final hour, including listed waits; 
 	assert.equal(memory().entries.at(-1)!.listed, true, "a restatement does not also raise a fresh alert");
 	clock.advance(30_000); await watch(false).tick();
 	assert.equal(sent.length, 2, "neither restart nor a new id resets the reminder");
+	const id = memory().entries.at(-1)!.id;
+	updateMemory(world.slot, "wA", now(), m => answerBossWait(m, id, now()));
 	clock.advance(hour); await watch(false).tick(); assert.equal(sent.length, 2);
+	const followUp = checkCard(card({ restates: id, from: "self", due: 10 }), { senders: new Set(), lang: "en", restates: () => ({}) });
+	assert.ok(followUp.ok);
+	const { value } = updateMemory(world.slot, "wA", now(), m => addCardWait(m, now(), "r3", followUp, undefined));
+	await watch(false).tick(); assert.equal(sent.length, 2);
+	clock.advance(5 * 60_000); await watch(false).tick(); await watch(false).tick();
+	assert.equal(sent.length, 3, "the answered card's follow-up has its own single reminder");
+	assert.ok(sent[2]!.text.includes(value.id));
 });
 
 test("the server queues a single lapse reminder with the head, not with the raiser or an ally", async () => {
