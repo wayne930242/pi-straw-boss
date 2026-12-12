@@ -1,6 +1,6 @@
 import type { HerdrRun, Sleep } from "../herdr.ts";
 import { rememberStart } from "../startof.ts";
-import { chain, isWrapper, leafOf, type Proc, type Procs } from "./lineage.ts";
+import { chain, isWrapper, leafOf, type Procs } from "./lineage.ts";
 import type { Log } from "./log.ts";
 import { isShell, programProcs } from "./standing.ts";
 import type { RunRecord } from "./towerrunstore.ts";
@@ -9,15 +9,13 @@ import type { RunRecord } from "./towerrunstore.ts";
 
 /** A wrapper Herdr lists whose child is not in the process table yet is looked at again, this many times, this far apart. */
 const WRAPPER_TRIES = 3, WRAPPER_WAIT_MS = 400;
-/** How long a process table read for `pane-role` answers the requests that follow it. */
-const ROLE_TABLE_MS = 500;
 
 /** What `reap` reads and marks of a run. */
 export interface ProcRun { rec: Pick<RunRecord, "id" | "pane" | "pid" | "started" | "via">; unstarted?: true; forced?: boolean }
-export interface RunProcsDeps { run: HerdrRun; procs: Procs; sleep: Sleep; now: () => number; alive: (pid: number) => boolean; startOf: (pid: number) => string | undefined; startedLater: (pid: number) => Promise<string | undefined>; /** Whether a start time the table gives is remembered for `startOf` (not when a test supplies its own). */ remember: boolean; kill: (pid: number, signal: NodeJS.Signals) => void; log: Log }
+export interface RunProcsDeps { run: HerdrRun; procs: Procs; sleep: Sleep; alive: (pid: number) => boolean; startOf: (pid: number) => string | undefined; startedLater: (pid: number) => Promise<string | undefined>; /** Whether a start time the table gives is remembered for `startOf` (not when a test supplies its own). */ remember: boolean; kill: (pid: number, signal: NodeJS.Signals) => void; log: Log }
 
 export function createRunProcs(d: RunProcsDeps) {
-	const { procs, now, alive, startOf, startedLater, kill, log } = d;
+	const { procs, alive, startOf, startedLater, kill, log } = d;
 	/** What Herdr lists in the pane's foreground. On Windows that is one process: the wrapper (`cmd.exe /c pi.cmd`) when pi was started through one. */
 	const paneInfo = async (pane: string): Promise<{ shell_pid?: unknown; foreground_process_group_id?: unknown; foreground_processes?: { pid?: number; argv0?: string; name?: string; cmdline?: string }[] } | undefined> => {
 		try {
@@ -43,7 +41,6 @@ export function createRunProcs(d: RunProcsDeps) {
 		const prompt = table.some((p) => p.prompt && chain(table, p.pid, shell) !== undefined);
 		return { programs: programProcs({ foreground_processes: found }), shells: found.filter(isShell), prompt };
 	};
-	const pidsOf = async (pane: string): Promise<number[] | undefined> => (await foreground(pane))?.flatMap((p) => (typeof p.pid === "number" ? [p.pid] : []));
 	/**
 	 * The process Herdr lists for the run: the one whose command line holds the run id, else the one that is pi by its program (`argv0` on macOS), else a pi by its name, else the one named node. It may be a wrapper that started pi (`resolve`).
 	 * On Linux Herdr lists pi by `name` alone (the kernel's `comm`: pi's process title) with no `argv0`, and pi's title has overwritten its argv, so the command line is just "pi" and the run id is not in it. A pi found by that name
@@ -80,23 +77,6 @@ export function createRunProcs(d: RunProcsDeps) {
 			return { pid: hit.pid, started: hit.started ?? (await startedLater(hit.pid)), ...(hit.via.length ? { via: hit.via } : {}) };
 		}
 		return { pid: listed, started: await startedLater(listed) };
-	};
-	/**
-	 * The listed process that `pid` runs below (a wrapper pi was started through), if any, and the start time the table gives `pid`; "0" is no run id, so no process is taken for the run's. A request that finds the
-	 * table read in flight shares it, and one that comes within `ROLE_TABLE_MS` of a read uses its answer, so a burst of unlisted pi processes costs one read, not one each.
-	 */
-	let roleRead: Promise<Proc[] | undefined> | undefined, roleTable: { at: number; table: Proc[] | undefined } | undefined;
-	const roleProcs = (): Promise<Proc[] | undefined> => {
-		if (roleTable && now() - roleTable.at < ROLE_TABLE_MS) return Promise.resolve(roleTable.table);
-		roleRead ??= procs("0").catch(() => undefined).then((table) => ((roleTable = { at: now(), table }), table)).finally(() => { roleRead = undefined; });
-		return roleRead;
-	};
-	const wrapperOf = async (listed: number[], pid: number): Promise<{ wrapper: number; started?: string } | undefined> => {
-		if (!listed.length) return undefined;
-		const table = await roleProcs();
-		const wrapper = table && listed.find((l) => l !== pid && chain(table, pid, l));
-		const started = table?.find((p) => p.pid === pid)?.started;
-		return wrapper === undefined ? undefined : { wrapper, ...(started ? { started } : {}) };
 	};
 	/**
 	 * Ends the processes of a run's pi: pi's own first, then the ones between it and the one Herdr lists (a wrapper does not take its child with it). Each PID is verified at this moment, from Herdr's list and a
@@ -141,5 +121,5 @@ export function createRunProcs(d: RunProcsDeps) {
 		}
 		return pids;
 	};
-	return { paneInfo, foreground, belowShell, scanBelow, pidsOf, procOf, piByName, resolve, wrapperOf, reap };
+	return { paneInfo, foreground, belowShell, scanBelow, procOf, piByName, resolve, reap };
 }

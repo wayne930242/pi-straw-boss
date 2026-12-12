@@ -24,7 +24,7 @@ const BRIEF = "You are a run of the tower of workspace Alpha (wA); head tower: A
 
 type Digest = { id: string; type: string; do: string; from?: string; parked?: true }[];
 /** The server a run talks to: scripted, every request kept. */
-function fakeServer(over: { kind?: "local" | "head"; hand?: boolean; workspace?: string; cards?: number; headRow?: boolean } = {}) {
+function fakeServer(over: { kind?: "local" | "head"; workspace?: string; cards?: number; headRow?: boolean } = {}) {
 	const requests: Request[] = [];
 	let digest: Digest = [];
 	const waits = [{ ...(over.headRow ? { workspace: HEAD_KEY, head: true } : { workspace: over.workspace ?? "wA" }), label: "Alpha", own: true, waits: Array.from({ length: over.cards ?? 1 }, (_, i) => ({ id: `W${i + 1}`, text: CARD.do, at: new Date(Date.now() - 5 * 60_000).toISOString(), state: "open", card: i ? { ...CARD, do: `Card ${i + 1}.` } : CARD })) }];
@@ -33,7 +33,7 @@ function fakeServer(over: { kind?: "local" | "head"; hand?: boolean; workspace?:
 		ask: async (request: Request): Promise<Answer> => {
 			requests.push(request);
 			switch (request.cmd) {
-				case "claim": return { ok: true, token: "TOKEN", kind: over.kind ?? "local", ...(over.hand ? { hand: true } : {}), run: "RUN", workspace: over.workspace ?? "wA", identity: "sb-tower-wa", label: "Alpha", brief: BRIEF };
+				case "claim": return { ok: true, token: "TOKEN", kind: over.kind ?? "local", run: "RUN", workspace: over.workspace ?? "wA", identity: "sb-tower-wa", label: "Alpha", brief: BRIEF };
 				case "run-poll": return { ok: true, waits: digest, auto: false };
 				case "boss-waits": return { ok: true, auto: { on: false }, towers: waits };
 				case "tower-memory": return { ok: true, status: 200, body: { id: "W1", press: { act: "done", at: "x", main: { status: "delivered", at: "x" } } } };
@@ -67,8 +67,8 @@ const pick = async (agent: Awaited<ReturnType<typeof runAgent>>, n: number, choi
 	d.settle(found);
 };
 
-test("a local, a head, and a hand run press a card from their own pane through token-less requests: the run's token is never sent with the list, the press, the here mark, or an event", async () => {
-	for (const over of [{ kind: "local" as const }, { kind: "head" as const, workspace: "wH" }, { kind: "local" as const, hand: true }]) {
+test("local and head runs press a card from their own pane through token-less requests: the run's token is never sent with the list, the press, the here mark, or an event", async () => {
+	for (const over of [{ kind: "local" as const }, { kind: "head" as const, workspace: "wH" }]) {
 		world = new World();
 		const srv = fakeServer(over), agent = await runAgent(srv);
 		const done = agent.command("wait");

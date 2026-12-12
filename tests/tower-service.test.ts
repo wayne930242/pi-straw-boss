@@ -159,36 +159,14 @@ test("a resident tower of this build hands its pane to the server at its start a
 	assert.equal(world.herdr.workspace("wA").tokens.tower, undefined, "it published no token of its own");
 	assert.ok(tower.notices.some((n) => /sb server stands in for this workspace's tower/.test(n.text)));
 });
-
-for (const how of ["undecided", "plain"] as const) {
-	test(`B6 VM review RV7-F002: a /quit of a pi in a standing pane that never became a normal session (${how === "undecided" ? "the pane-role answer is still awaited" : "no answer came"}) leaves the server's pane open`, async () => {
-		// STRAW_BOSS_ROLE=tower stays in a migrated standing pane's tab: the boss typed pi there, and the pane is the server's.
-		let fail!: (cause: Error) => void;
-		const hang = new Promise<never>((_resolve, reject) => (fail = reject));
-		const pi = world.tower("tower-wA", "wA:t7", "wA:p7", false, { runSide: { ask: () => hang, exitWaitMs: 1 } });
-		await pi.start();
-		console.error("DBG", JSON.stringify(pi.notices), pi.stopped);
-		await until(() => pi.notices.some((n) => /has not said yet whether this pane is the tower's/.test(n.text)), "the ask to pass its bound");
-		if (how === "plain") fail(new Error("no server"));
-		if (how === "plain") await until(() => pi.notices.some((n) => /did not answer, so this session stays a plain session/.test(n.text)), "the ask to end without an answer");
-		await pi.stop("quit");
-		await world.quiet();
-		assert.deepEqual(world.herdr.commands("pane", "close"), [], "the standing pane is left as it was found");
-	});
-}
-
-test("B6 VM review RV7-F005: a resident whose pane-role answer is late starts its tower session only when the answer is none: nothing is published before it, and the tower role is taken after it", async () => {
-	let answer!: (reply: { ok: boolean; role: string }) => void;
-	const gate = new Promise<{ ok: boolean; role: string }>((resolve) => (answer = resolve));
-	sw.crashWith = 1; // no server can be started: the resident stays resident after its hand-over fails
-	const pi = world.tower("tower-wA", "wA:t7", "wA:p7", false, { server: server(), runSide: { ask: () => gate } });
+test("an inherited tower environment in a server-owned pane never publishes a resident identity", async () => {
+	const pi = world.tower("tower-wA", "wA:t7", "wA:p7", false, { runSide: { ask: async () => ({ ok: true, role: "none", standing: true }) } });
 	await pi.start();
-	await until(() => pi.notices.some((n) => /has not said yet whether this pane is the tower's/.test(n.text)), "the ask to pass its bound");
 	await world.quiet();
-	assert.equal(world.herdr.workspace("wA").tokens.tower, undefined, "undecided: the session start has not run, so no tower role is published");
-	answer({ ok: true, role: "none" });
-	await until(() => world.herdr.workspace("wA").tokens.tower === "tower-wA", "the session start to run after the late none");
 	assert.equal(pi.stopped, false);
+	assert.equal(world.herdr.workspace("wA").tokens.tower, undefined);
+	await pi.stop("quit");
+	assert.deepEqual(world.herdr.commands("pane", "close"), []);
 });
 
 test("a resident tower the server cannot take stays resident, and says why", async () => {

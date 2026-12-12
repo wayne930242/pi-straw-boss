@@ -55,7 +55,7 @@ const rules: [NoReason, Partial<TypeFacts>, boolean?][] = [
 	["launch-wait", { launchWait: () => true }],
 	["stand-in", { agent: "stand-in" }],
 	["no-command", { command: () => false }],
-	["hand", { settle: () => ({ hand: true, giveUp: false }) }],
+	["resident-handover", { settle: () => ({ hand: true, giveUp: false }) }],
 	["gave-up", { settle: () => ({ hand: false, giveUp: true }) }],
 	["typed", { typedHere: () => true }, true],
 	["held", { held: true }, true],
@@ -99,7 +99,7 @@ test("typeGate: the rules are asked in order, and a fact is read only when every
 		[{ ...all, attached: true, seated: () => true, busy: false, run: false, agent: "stand-in", prompt: () => false, parked: () => false, runSoon: () => false }, "launch-wait"],
 		[{ ...all, attached: true, seated: () => true, busy: false, run: false, agent: "stand-in", prompt: () => false, parked: () => false, runSoon: () => false, launchWait: () => false }, "stand-in"],
 		[{ ...all, attached: true, seated: () => true, busy: false, run: false, agent: "none", prompt: () => false, parked: () => false, runSoon: () => false, launchWait: () => false }, "no-command"],
-		[{ ...all, attached: true, seated: () => true, busy: false, run: false, agent: "none", prompt: () => false, parked: () => false, runSoon: () => false, launchWait: () => false, command: () => true }, "hand"],
+		[{ ...all, attached: true, seated: () => true, busy: false, run: false, agent: "none", prompt: () => false, parked: () => false, runSoon: () => false, launchWait: () => false, command: () => true }, "resident-handover"],
 		[{ ...all, attached: true, seated: () => true, busy: false, run: false, agent: "none", prompt: () => false, parked: () => false, runSoon: () => false, launchWait: () => false, command: () => true, settle: () => ({ hand: false, giveUp: true }) }, "gave-up"],
 	];
 	for (const [over, reason] of expected) assert.deepEqual(await typeGate(facts(over).f), { type: false, reason }, reason);

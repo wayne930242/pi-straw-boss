@@ -335,9 +335,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		checked = answer();
 	};
 	pi.on("session_start", async (event, ctx) => {
-		// The run mode's own handler ran before this one (registered first, and pi awaits them in turn): a run or a pane it quits has no net to join. A pi still waiting for the server's pane-role answer
-		// (a resident tower's, runmode.ts) neither runs nor starts yet: its start comes with a `none` answer, and never with a hand run, a quit, or no answer.
-		if (runMode.deciding) return void runMode.afterNormal(() => void begin(event, ctx).catch((error: Error) => tell(`Straw Boss: ${error.message}`, "error")));
+		// pi awaits runmode's session_start before this handler.
 		if (runMode.mode !== "normal") return;
 		await begin(event, ctx);
 	});

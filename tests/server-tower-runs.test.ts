@@ -596,54 +596,11 @@ test("a Herdr restart ends the live run (herdr-restart), its events return flagg
 	assert.equal(readRun(world.slot, "wA", id)?.outcome, "herdr-restart");
 });
 
-test("pane-role: a pane the server does not list is none; a standing pane that holds a live run is quit; one pi by hand becomes a run the boss is in, which ends when they leave", async () => {
-	const { s, ensured } = await setup();
-	assert.equal((await ask(s, { cmd: "pane-role", pane: "wA:p1", pid: 1 })).role, "none");
-	assert.equal((await ask(s, { cmd: "pane-role", pane: ensured.pane, pid: 5555 })).role, "quit", "a PID Herdr does not list in the pane is not taken (B5R-F007)");
-	world.herdr.pane(String(ensured.pane)).processes = [{ argv0: "pi", name: "node", pid: 5555 }];
-	world.live.add(5555); // alive before the answer: the watcher ends a run whose PID is gone
-	const hand = await ask(s, { cmd: "pane-role", pane: ensured.pane, pid: 5555, started: "T-5555" });
-	assert.equal(hand.role, "hand");
-	const token = String((hand.claim as { token: string }).token);
-	assert.match(String((hand.claim as { brief: string }).brief), /tower of workspace Alpha/);
-	assert.equal((await ask(s, { cmd: "pane-role", pane: ensured.pane, pid: 5556 })).role, "quit", "the pane is taken");
-	// The boss started it: tower_done does not end it; their quit does.
-	assert.equal((await ask(s, { cmd: "run-done", token, note: "by hand" })).stay, true);
-	assert.equal((await ask(s, { cmd: "run-done", token, note: "by hand", left: true })).ok, true);
-	world.live.delete(5555);
-	await until(() => listRuns(world.slot, "wA").some((r) => r.hand && r.outcome === "done"), "done");
-});
-
-test("RV8-F004: a hand run whose pi is gone before its first poll (it quit while the pane-role answer was late, and nothing released the claim) is released, not counted as a crash; one that polled and then vanished is still a crash", async () => {
-	const { s, ensured } = await setup();
-	const crashes = async () => ((await ask(s, { cmd: "status" })).towers as { service: { crashes?: number } }[])[0]!.service.crashes ?? 0;
-	const handRun = async (pid: number) => {
-		world.herdr.pane(String(ensured.pane)).processes = [{ argv0: "pi", name: "node", pid }];
-		world.live.add(pid);
-		const hand = await ask(s, { cmd: "pane-role", pane: ensured.pane, pid, started: `T-${pid}` });
-		assert.equal(hand.role, "hand");
-		return String((hand.claim as { token: string }).token);
-	};
-	await handRun(5555);
-	world.live.delete(5555); // never polled
-	await until(() => listRuns(world.slot, "wA").some((r) => r.hand && r.outcome !== undefined), "the orphan hand run to end");
-	assert.equal(listRuns(world.slot, "wA").find((r) => r.hand)!.outcome, "quit");
-	assert.equal(await crashes(), 0, "an orphan claim is no crash");
-	const token = await handRun(5557);
-	assert.equal((await poll(s, token)).ok, true);
-	world.live.delete(5557);
-	await until(() => listRuns(world.slot, "wA").filter((r) => r.hand).length === 2 && listRuns(world.slot, "wA").every((r) => r.outcome !== undefined), "the second hand run to end");
-	assert.equal(listRuns(world.slot, "wA").filter((r) => r.outcome === "crashed").length, 1, "a pi that polled and vanished crashed");
-	assert.equal(await crashes(), 1);
-});
-
-test("RV10-F004 (M7): a hand run restored after a server restart was seen alive before it: a pi that vanishes then crashed, it is no orphan claim that is released as quit", async () => {
+test("a legacy hand record still loads after a server restart", async () => {
 	const { s, ensured } = await setup();
 	world.herdr.pane(String(ensured.pane)).processes = [{ argv0: "pi", name: "node", pid: 5555 }];
 	world.live.add(5555);
-	const hand = await ask(s, { cmd: "pane-role", pane: ensured.pane, pid: 5555, started: "T-5555" });
-	assert.equal(hand.role, "hand");
-	assert.equal((await poll(s, String((hand.claim as { token: string }).token))).ok, true);
+	writeRun(world.slot, { id: "deadbeefdeadbeef", workspace: "wA", kind: "local", pane: String(ensured.pane), agent: "hand", hand: true, claimed: true, pid: 5555, started: "T-5555", startedAt: new Date().toISOString(), events: [] });
 	await s.handle.shutdown(0);
 	await s.handle.done;
 	assert.equal(listRuns(world.slot, "wA").find((r) => r.hand)?.outcome, undefined, "still live in the records");

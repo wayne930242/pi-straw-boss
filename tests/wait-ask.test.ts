@@ -403,7 +403,7 @@ function fakeServer(over: { kind?: "local" | "head"; hand?: boolean } = {}) {
 		ask: async (request: Request): Promise<Answer> => {
 			requests.push(request);
 			switch (request.cmd) {
-				case "claim": return { ok: true, token: "TOKEN", kind: over.kind ?? "local", ...(over.hand ? { hand: true } : {}), run: "RUN", workspace: "wA", identity: "sb-tower-wa", label: "Alpha", brief: "You are a run of the tower of workspace Alpha (wA); head tower: Alpha." };
+				case "claim": return { ok: true, token: "TOKEN", kind: over.kind ?? "local", run: "RUN", workspace: "wA", identity: "sb-tower-wa", label: "Alpha", brief: "You are a run of the tower of workspace Alpha (wA); head tower: Alpha." };
 				case "run-poll": {
 					const next = request.idle === true ? queue.find((e) => !taken.includes(e.id)) : undefined;
 					return { ok: true, waits: [], auto: false, ...(next ? { event: next } : {}) };
@@ -509,7 +509,7 @@ test("a local run draws it only while the boss's last words in the run came from
 	assert.equal(agent.dialogs.every((d) => d.opts && Object.getOwnPropertySymbols(d.opts).includes(NO_RELAY)), true);
 });
 
-test("the head's run has it with every tower's cards in scope; a hand run draws it only in a turn the boss started; an ally run has no such tool", async () => {
+test("the head's run has it with every tower's cards in scope; an ally run has no such tool", async () => {
 	const srv = fakeServer({ kind: "head" }), head = await runAgent(srv);
 	assert.ok(head.tools.has(WAIT_ASK));
 	await head.fire("input", { source: "interactive", text: "what waits for me?" });
@@ -517,15 +517,6 @@ test("the head's run has it with every tower's cards in scope; a hand run draws 
 	assert.equal("workspace" in srv.requests.find((r) => r.cmd === "boss-waits")!, false, "every tower's list");
 	await head.stop("reload");
 	world = new World();
-	const hsrv = fakeServer({ hand: true }), hand = await runAgent(hsrv);
-	await hand.fire("input", { source: "interactive", text: "show me the cards" });
-	await hand.fire("agent_start");
-	assert.match(await askInRun(hand), /^W1: /, "in the turn the boss started");
-	await hand.fire("agent_settled");
-	await deliver(hand, hsrv, { id: "e1", kind: "intercom", text: "a main reports" });
-	await hand.fire("agent_start");
-	await assert.rejects(askInRun(hand), /only in a turn the boss started/);
-	await hand.fire("agent_settled");
 	// an ally run: a real pi session, its tools as the run registers them
 	const root = scratchRoot(), sessions: AgentSession[] = [];
 	try {

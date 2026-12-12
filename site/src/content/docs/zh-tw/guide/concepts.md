@@ -136,6 +136,7 @@ Straw Boss 隨附下列角色；各角色負責什麼，以它自己的定義為
 
 塔台是 [sb server](#sb-server) 的一項服務，不是一個長期活著的 pi。
 server 每有事件，就在塔台的 pane 裡喚醒它跑一次 **run**：一個 pi session 做完事，再留下一份給下一次 run 的**交接筆記**。
+只有 sb server 啟動並帶有 `--sb-run` 的 pi 能認領塔台或總塔台執行。在常駐窗格手動開啟的 pi，以及繼承該窗格的網頁聊天 session，都保留原有工具，不會收到塔台簡報或閒置提醒。要聯絡塔台，請用 GUI 訊息框、`/boss tower` 或 `/boss head`。
 塔台閒下來、又沒有卡片在等你時，它的 pane 就會關掉；下一個事件、你的訊息或新的卡片會再把它打開（[pane 何時關閉](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/#pane-何時關閉)）。
 
 ```mermaid

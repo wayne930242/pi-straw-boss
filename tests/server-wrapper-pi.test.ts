@@ -4,7 +4,7 @@ import { TowerWorld } from "./tower-world.ts";
 import { type Running, sleep, until } from "./server-world.ts";
 import { callControl } from "../src/server/socket.ts";
 import { below, leafOf, parseCim, parsePs, type Proc } from "../src/server/lineage.ts";
-import { readRun } from "../src/server/towerrunstore.ts";
+import { listRuns, readRun } from "../src/server/towerrunstore.ts";
 
 // A pi started through a wrapper (VM pass B6: `cmd.exe /c pi.cmd` on Windows, where Herdr lists only the wrapper; `sh -c` or a Volta shim elsewhere). The server establishes from its own process table that the
 // claimant is the wrapper's child (the process below the listed one that carries the run id and started after it), never from a PID or parent the pi reports, and ends both when it ends the run.
@@ -175,17 +175,14 @@ test("a start Herdr gave up on (agent start timed out) does not leave pi running
 	assert.deepEqual(world.kills, [[pi, "SIGTERM"], [pi + 500, "SIGTERM"]]);
 });
 
-test("a pi the boss started by hand through a wrapper is matched to the pane by the process table; one that is below nothing listed is turned away", async () => {
+test("an unflagged pi in a standing pane gets no claim, including a descendant of its listed process", async () => {
 	const s = await setup();
 	const pane = world.herdr.panes.find((p) => p.tokens.sb_role === "tower")!;
 	pane.processes = [{ name: "cmd.exe", argv0: "cmd.exe", pid: 5100, cmdline: "cmd.exe /c pi.cmd" }];
 	world.procTable = [proc(5100, 100, "cmd.exe", false, WRAPPER_AT), proc(5101, 5100, "node.exe", false, PI_AT), proc(6000, 1, "node.exe", false, PI_AT)];
 	const role = (pid: number) => ask(s, { cmd: "pane-role", pane: pane.pane_id, pid, started: PI_AT });
-	const stranger = await role(6000);
-	assert.equal(stranger.role, "quit");
-	assert.match(String(stranger.reason), /could not match/);
-	const hand = await role(5101);
-	assert.equal(hand.role, "hand", JSON.stringify(hand));
+	for (const pid of [5101, 5100, 6000]) assert.deepEqual(await role(pid), { ok: true, role: "none" });
+	assert.equal(listRuns(world.slot, "wA").length, 0);
 });
 
 // --- the kill paths (review WC-F001, F002) ---------------------------------------------------------------------------------------------------------------------
@@ -279,22 +276,4 @@ test("WC-F005: the kill of a stuck pi waits for the process table beside the wat
 	release();
 	await until(() => ofA().length >= 2, "A's pi and wrapper to be signalled");
 	assert.deepEqual(ofA(), [[ra.pi, "SIGTERM"], [ra.wrapper, "SIGTERM"]]);
-});
-
-// --- pane-role (review WC-F004, F005) ---------------------------------------------------------------------------------------------------------------------------
-
-test("WC-F004/F005: a hand pi below a listed wrapper is recorded with the table's start time, not the one it reports; unlisted pi processes that ask together share one table read", async () => {
-	const s = await setup();
-	const pane = world.herdr.panes.find((p) => p.tokens.sb_role === "tower")!;
-	pane.processes = [{ name: "cmd.exe", argv0: "cmd.exe", pid: 5100, cmdline: "cmd.exe /c pi.cmd" }];
-	world.procTable = [proc(5100, 100, "cmd.exe", false, WRAPPER_AT), proc(5101, 5100, "node.exe", false, PI_AT), proc(6000, 1, "node.exe", false, PI_AT)];
-	const before = world.procReads;
-	const role = (pid: number, started: string) => ask(s, { cmd: "pane-role", pane: pane.pane_id, pid, started });
-	const [stranger, hand] = await Promise.all([role(6000, PI_AT), role(5101, "2026-10-28T08:00:00.000Z")]);
-	assert.equal(stranger.role, "quit");
-	assert.equal(hand.role, "hand", JSON.stringify(hand));
-	assert.equal(world.procReads - before, 1, "one read for both");
-	const run = (hand.claim as { run: string }).run;
-	assert.equal(readRun(world.slot, "wA", run)?.started, PI_AT, "the table's start time");
-	assert.deepEqual(readRun(world.slot, "wA", run)?.via, [5100]);
 });

@@ -187,9 +187,7 @@ test("a run still has every tower tool, with the allowlist given to pi and witho
 	}
 });
 
-test("a hand run's boss turn has every tool the boss chose; an ally run is not held to the list: it keeps the gate of its sender", async () => {
-	const hand = await run([["bash", {}]], { tools: WIDE }, server({ hand: true }));
-	assert.match(hand.out[0]!, /RAN/);
+test("an ally run is not held to the list: it keeps the gate of its sender", async () => {
 	sessions.splice(0).forEach((s) => s.dispose());
 	const ally = await run([["bash", {}]], { tools: WIDE }, server({ kind: "ally", level: "reply", peer: { device: "dev1", label: "Dev", short: "d1", team: "t1", teamName: "T" } }));
 	assert.doesNotMatch(ally.out[0]!, NOT_IN_RUN, "an ally run is judged by its sender's gate (here it is put to the boss, who does not answer), not by the list");
@@ -273,30 +271,6 @@ test("the Windows forms of a path resolve as pi resolves them on win32: /c/..., 
 	assert.equal(w("file:///C:/Users/u/.pi/x"), "C:\\Users\\u\\.pi\\x");
 	assert.equal(w("rel\\x"), win32.resolve("C:\\proj", "rel\\x"));
 	assert.equal(w("//srv/share"), "\\\\srv\\share\\");
-});
-
-test("a hand run's event turn is held to the local run's list and the path denial, the boss's own turn is not, and a steer typed in an event turn does not make it theirs", async () => {
-	const state = plant();
-	const hand = await run([["read", { path: join(state, "server.json") }], ["bash", {}], ["read", { path: join(root, "project", "notes.txt") }]], { tools: WIDE }, server({ hand: true }), "extension");
-	assert.match(hand.out[0]!, /sb server's state or a secret/, "an event's turn: the path is refused");
-	assert.match(hand.out[1]!, NOT_IN_RUN, "an event's turn: no shell");
-	assert.match(hand.out[1]!, /boss's own turn/);
-	assert.match(hand.out[2]!, /PROJECT-LINE/, "a project file is still read");
-	sessions.splice(0).forEach((s) => s.dispose());
-	const boss = await run([["read", { path: join(state, "server.json") }], ["bash", {}]], { tools: WIDE }, server({ hand: true }));
-	assert.match(boss.out[0]!, new RegExp(SECRET), "the boss's own turn is not held");
-	assert.match(boss.out[1]!, /RAN/, "the boss's own turn keeps the shell");
-	sessions.splice(0).forEach((s) => s.dispose());
-	// The boss types while the model is in a turn an event started: pi runs the input handler first, and the turn stays the event's.
-	const r = await rig(server({ hand: true }));
-	let steered = false;
-	r.faux.setResponses([(() => {
-		if (!steered) { steered = true; void r.session.prompt("steer", { source: "interactive", streamingBehavior: "steer" }); }
-		return call("bash", {});
-	}) as never, fauxAssistantMessage("finished"), fauxAssistantMessage("finished")]);
-	await r.session.prompt("go", { source: "extension" });
-	await until(() => results(r.session).length >= 1, "a result");
-	assert.match(results(r.session)[0]!, NOT_IN_RUN, "the steer did not lift the hold");
 });
 
 test("an ally run is held to the path denial at dispatch and at reply, its sender's gate besides, and at dispatch it keeps its shell", async () => {

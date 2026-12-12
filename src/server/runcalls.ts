@@ -2,19 +2,19 @@ import { type Active, type ClaimRequest, type Peer, type ClaimReply } from "./ru
 import { iso, phrase } from "./phrase.ts";
 import { randomBytes } from "node:crypto";
 import { noteEvent } from "./headasks.ts";
-import { addNote, listRuns, type RunRecord, writeRun } from "./towerrunstore.ts";
+import { addNote, listRuns, writeRun } from "./towerrunstore.ts";
 import { dropParked, readQueue, updateEvent } from "./towerstore.ts";
 import { DIALOG_MS } from "./runkids.ts";
 import { BOOK_KEY } from "./logbook.ts";
 import { type RunCore } from "./runcore.ts";
 
 export function createRunCalls(c: RunCore) {
-	const { itemsOf, threadOf, waitingOf, now, slot, byToken, releaseRecovery, log, headRun, byRun, services, restored, pidsOf, wrapperOf, newId, error, of, unknown, allyEvents, ledger, standingOf, liveById, heldRuns, t } = c;
+	const { itemsOf, threadOf, waitingOf, now, slot, byToken, releaseRecovery, log, headRun, byRun, services, restored, error, of, unknown, allyEvents, ledger, standingOf, liveById, heldRuns, t } = c;
 
 	// --- claims -----------------------------------------------------------------------------------------------------------------------------------------------------
 
 	/** Issues the run's token and its brief. */
-	const issue = async (a: Active, req: Record<string, unknown>, hand?: true): Promise<ClaimReply> => {
+	const issue = async (a: Active, req: Record<string, unknown>): Promise<ClaimReply> => {
 		const svc = a.svc, ally = a.rec.kind === "ally";
 		// What the pi that claims can take is its own to say, at each claim: a run of an older build says nothing and gets the whole brief in one text.
 		a.split = req.liveBrief === true;
@@ -41,17 +41,15 @@ export function createRunCalls(c: RunCore) {
 			releaseRecovery(svc);
 			svc.notices = svc.notices.filter(n => n.id !== "start" && n.id !== "loop");
 		}
-		// A pi the boss started by hand is a run they are in; so is the run a boss event from the tower prompt wakes (they are at the pane).
-		if (!ally && (hand || a.rec.conversation || c.hub.bossWake(svc))) {
+		if (!ally && (a.rec.conversation || c.hub.bossWake(svc))) {
 			a.boss = now();
 			a.bossSince = a.boss;
-			if (hand) c.hub.markBossIn(a);
 		}
 		if (!ally) svc.bossAt = undefined;
-		log.line("run-claim", { workspace: a.rec.workspace, run: a.rec.id, ...(hand ? { hand: true } : {}) });
+		log.line("run-claim", { workspace: a.rec.workspace, run: a.rec.id });
 		const r = svc.ref.record();
 		const peer: Peer | undefined = ally && a.rec.device && a.rec.team ? { device: a.rec.device, label: a.rec.deviceLabel ?? a.rec.device.slice(0, 6), short: a.rec.deviceShort ?? a.rec.device.slice(0, 6), team: a.rec.team, teamName: a.rec.teamName ?? a.rec.team.slice(0, 6) } : undefined;
-		return { ok: true, token: a.token, kind: headRun(a) ? "head" : a.rec.kind, ...(a.rec.level ? { level: a.rec.level } : {}), ...(peer ? { peer } : {}), run: a.rec.id, workspace: a.rec.workspace, identity: r.id, label: r.label, brief: built.text, ...(built.live !== undefined ? { live: built.live } : {}), ...(hand ? { hand } : {}), ...(a.headless ? { headless: true as const } : {}) };
+		return { ok: true, token: a.token, kind: headRun(a) ? "head" : a.rec.kind, ...(a.rec.level ? { level: a.rec.level } : {}), ...(peer ? { peer } : {}), run: a.rec.id, workspace: a.rec.workspace, identity: r.id, label: r.label, brief: built.text, ...(built.live !== undefined ? { live: built.live } : {}), ...(a.headless ? { headless: true as const } : {}) };
 	};
 	const heldReply = (): ClaimReply => ({ ok: true, wait: true });
 
@@ -92,8 +90,8 @@ export function createRunCalls(c: RunCore) {
 		if (!a.svc.ref.live()) return heldReply();
 		return issue(a, req);
 	}
-	/** A pi without the flag in a pane the server lists as a standing pane (or an ally pane): quit, or take the pane as a run of the boss's own. */
-	async function paneRole(req: Record<string, unknown>): Promise<{ ok: true; role: "none" | "quit" | "wait" | "hand"; reason?: string; claim?: ClaimReply }> {
+	/** A pi without the flag in a pane the server lists as a standing pane (or an ally pane): quit or stay a normal session. */
+	async function paneRole(req: Record<string, unknown>): Promise<{ ok: true; role: "none" | "quit" | "wait"; standing?: true; reason?: string }> {
 		const pane = phrase(req.pane, 64), pid = req.pid;
 		// A pi is quit only when its own session file is the one an ally run recorded (Herdr resumed that session after a restart). The pane id proves nothing: after a restart it may be the boss's own pi, which is never answered `quit` and never sent keys.
 		const file = typeof req.file === "string" && req.file.length > 0 && req.file.length <= 4096 ? req.file : undefined;
@@ -107,24 +105,7 @@ export function createRunCalls(c: RunCore) {
 		if (svc.ref.renewing?.()) return { ok: true, role: "quit", reason: "the standing pane is being replaced; try again in the new one" };
 		if ((restored.get(pane) ?? 0) > now()) return { ok: true, role: "quit", reason: "Herdr restored this pane after a restart and resumed the old run's pi; the server starts its runs itself" };
 		if (svc.run && !svc.run.ended) return { ok: true, role: "quit", reason: "a run of the tower service holds this pane" };
-		// The boss started pi by hand in the standing pane: a local run with the brief and no events, under the run cap, and only for a PID Herdr lists in that pane (B5R-F007).
-		if (c.n.slots >= c.o.max()) return { ok: true, role: "quit", reason: "the server's run limit is reached; try again when a run has ended" };
-		const listed = await pidsOf(pane);
-		// Herdr may list the wrapper pi was started through (`cmd.exe /c pi.cmd`): the pi is then the one below a listed process in the process table the server reads, whatever parent it reports.
-		const via = listed?.includes(pid) ? undefined : await wrapperOf(listed ?? [], pid);
-		if (!listed?.includes(pid) && via === undefined) return { ok: true, role: "quit", reason: "the server could not match this pi to the pane" };
-		if (svc.run && !svc.run.ended) return { ok: true, role: "quit", reason: "a run of the tower service holds this pane" };
-		c.n.slots++;
-		const woken = now(), id = newId();
-		// The start time is the table's when a wrapper listed it, never the pi's own report (F004).
-		const started = via?.started ?? (typeof req.started === "string" ? req.started : undefined);
-		const rec: RunRecord = { id, workspace: svc.ref.workspace, kind: "local", pane, agent: "hand", pid, ...(started ? { started } : {}), startedAt: iso(woken), events: [], acted: [], hand: true, ...(via ? { via: [via.wrapper] } : {}) };
-		const a: Active = { rec, svc, commands: [], lastPoll: woken, started: woken, digestKeys: [], offered: new Map() };
-		svc.run = a;
-		byRun.set(id, a);
-		writeRun(slot, rec);
-		c.hub.ensureWatcher();
-		return { ok: true, role: "hand", claim: await issue(a, req, true) };
+		return { ok: true, role: "none", ...(req.residentEnv === true ? { standing: true as const } : {}) };
 	}
 	/** The newest brief for a live local run whose brief version moved since it had one, else undefined. A brief that cannot be built is tried again at the next change. */
 	const refreshed = async (a: Active): Promise<{ text: string; live?: string } | undefined> => {

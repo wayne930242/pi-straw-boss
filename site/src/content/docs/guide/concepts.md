@@ -136,6 +136,7 @@ The rules are in [Review threads](/pi-straw-boss/docs/reference/how-it-works/the
 
 A tower is a service of the [sb server](#the-sb-server), not a long-lived pi.
 The server wakes it for each event with a **run** in the tower's pane: a pi session that does the work and ends with a **handoff note** for the next run.
+Only a pi started by the sb server with `--sb-run` can claim a tower or head run. A pi opened in the standing pane, or a web chat that inherits the pane, keeps its usual tools and gets no tower brief or idle reminders. Use the GUI composer, `/boss tower`, or `/boss head` to contact a tower.
 Once the tower is idle and no card waits for you, its pane closes; the next event, your message, or a new card opens it again ([When the pane closes](/pi-straw-boss/docs/reference/how-it-works/the-sb-server/#when-the-pane-closes)).
 
 ```mermaid

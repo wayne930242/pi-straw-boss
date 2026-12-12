@@ -372,4 +372,4 @@ export type ClaimRequest = Record<string, unknown>
 /** The sender an ally run serves, as its claim names it: the run's remote-turn hooks pin the turn to it. */
 export interface Peer { device: string; label: string; short: string; team: string; teamName: string }
 /** `live`: the part of a brief the run is given as a message and not in its system section (a head run whose claim said `liveBrief`). */
-export type ClaimReply = { ok: true; wait: true } | { ok: false; error: string } | { ok: true; token: string; kind: "local" | "ally" | "head"; level?: string; peer?: Peer; run: string; workspace: string; identity: string; label: string; brief: string; live?: string; hand?: true; headless?: true };
+export type ClaimReply = { ok: true; wait: true } | { ok: false; error: string } | { ok: true; token: string; kind: "local" | "ally" | "head"; level?: string; peer?: Peer; run: string; workspace: string; identity: string; label: string; brief: string; live?: string; headless?: true };

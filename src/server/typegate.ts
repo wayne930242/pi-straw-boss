@@ -133,7 +133,7 @@ export type NoReason =
 	/** No command can be made (a path the shells could not take). */
 	| "no-command"
 	/** A resident tower's pi may still run in the pane. */
-	| "hand"
+	| "resident-handover"
 	/** Herdr refused the command a few times in a row. */
 	| "gave-up"
 	/** Windows, a held service: the start failed and nothing proves the pane is a bare shell (RV10-F002). */
@@ -211,7 +211,7 @@ export async function typeGate(f: TypeFacts): Promise<TypeVerdict> {
 	if (f.agent !== "none") return no("stand-in");
 	if (!f.command()) return no("no-command");
 	const settled = f.settle();
-	if (settled.hand) return no("hand");
+	if (settled.hand) return no("resident-handover");
 	if (settled.giveUp) return no("gave-up");
 	if (!f.groups && f.typedHere()) return no("typed");
 	if (!f.groups && f.held) return no("held");

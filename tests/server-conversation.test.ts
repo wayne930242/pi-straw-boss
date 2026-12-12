@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { mkdtempSync } from "node:fs";
@@ -512,18 +512,6 @@ test("linkIn: a sessions root reached through a link does not hide a link below 
 	assert.equal(resumable(pointer(join(base, "real", "sessions", "p", "other.jsonl")), env).ok, true, "a plain file under the linked root is fine");
 	assert.equal(resumable(pointer(join(base, "elsewhere.jsonl")), env).ok, false, "a file outside both spellings of the root is refused");
 });
-
-test("a hand-run (the boss typed in the tower pane's pi) is marked as one the boss is in (R5-F005; red on ac5afaa: bossIn unset)", async () => {
-	const s = await setup();
-	const ensured = await ask(s, { cmd: "ensure-tower", workspace: "wA" });
-	world.herdr.pane(String(ensured.pane)).processes = [{ argv0: "pi", name: "node", pid: 5555 }];
-	world.live.add(5555);
-	const hand = await ask(s, { cmd: "pane-role", pane: ensured.pane, pid: 5555, started: "T-5555" });
-	assert.equal(hand.role, "hand");
-	assert.equal(typeof listRunsOf("wA").find((r) => r.hand)?.bossIn, "string");
-	world.live.delete(5555);
-});
-const listRunsOf = (ws: string) => readdirSync(join(world.slot.dir, "tower", ws, "runs")).flatMap((f) => (f.endsWith(".json") ? [JSON.parse(readFileSync(join(world.slot.dir, "tower", ws, "runs", f), "utf8")) as { hand?: true; bossIn?: string }] : []));
 
 test("the boss typing into an event run's pi marks it and moves the comms (R5-F006 mutation M3b: markBossIn out of present())", async () => {
 	const s = await setup();

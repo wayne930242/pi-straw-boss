@@ -59,7 +59,7 @@ export function refusedPath(tool: string, input: Record<string, unknown>, s: Run
 	return undefined;
 }
 
-/** The check of a run's call: `full` (a local run that is not a hand run) holds it to the list as well, any other run (ally, hand) to the path denial only. A check that fails refuses. */
+/** The check of a run's call: `full` (a local run) holds it to the list as well, any other run (ally) to the path denial only. A check that fails refuses. */
 export function refusedForRun(full: boolean | "head", tool: string, input: Record<string, unknown>, s: RunScope): string | undefined {
 	if (full) return refusedInRun(tool, input, s, full === "head");
 	try {
@@ -72,7 +72,7 @@ export function refusedForRun(full: boolean | "head", tool: string, input: Recor
 /** Why a local run's call of `tool` may not go ahead (it is not on the list, or its path is refused), or undefined. A check that fails refuses: a throw out of a tool_call hook blocks the call in pi too, but without a reason. */
 function refusedInRun(tool: string, input: Record<string, unknown>, s: RunScope, head = false): string | undefined {
 	if (head && !toolAllowed(tool, HEAD_ALLOWED)) return `${tool} is not available to the head tower: it has the tower tools tower_list, board_read, tower_send, tower_memory, tower_done, boss_server, boss_auto, boss_wait_ask, and ledger_sweep (on its scheduled notice only), and read-only file access (read, grep, find, ls). It does no work and opens no tabs: forward the work to the tower that owns it with tower_send.`;
-	if (!head && !toolAllowed(tool)) return `${tool} is not available in a tower run: a run has the tower tools and read-only file access (read, grep, find, ls). Route work to the main that owns it, or open one with boss_open_main (the boss's own turn in a hand run has every tool).`;
+	if (!head && !toolAllowed(tool)) return `${tool} is not available in a tower run: a run has the tower tools and read-only file access (read, grep, find, ls). Route work to the main that owns it, or open one with boss_open_main.`;
 	try {
 		return refusedPath(tool, input, s);
 	} catch (error) {

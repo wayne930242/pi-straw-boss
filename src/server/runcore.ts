@@ -149,7 +149,7 @@ export function createRunCore(o: RunsOptions) {
 	};
 	/** A Herdr agent name is lowercase, up to 32 characters, and unique per run. */
 	const agentName = (s: Slot, workspace: string, id: string, prefix = "tower") => `${prefix}-${s.primary ? "" : `${s.slot8}-`}${workspace.toLowerCase().replace(/[^a-z0-9_-]/g, "")}-${id.slice(0, 8)}`.slice(0, 32).replace(/[-_]+$/, "");
-	const { paneInfo, foreground, scanBelow, pidsOf, procOf, piByName, resolve, wrapperOf, reap } = createRunProcs({ run: o.run, procs, sleep: o.sleep, now, alive, startOf, startedLater, remember: !o.startOf, kill, log });
+	const { paneInfo, foreground, scanBelow, procOf, piByName, resolve, reap } = createRunProcs({ run: o.run, procs, sleep: o.sleep, alive, startOf, startedLater, remember: !o.startOf, kill, log });
 	/** The delivery ledger of the link inbox's messages and its trust gate (allyledger.ts). */
 	const ledger = createAllyLedger({ slot, ...(o.ally ? { ally: o.ally } : {}), now, log, error: (code, text) => error(code, text) });
 	/** Whether an ally run's message would reach the next run at a lower trust than it was handed over under: its sender left the team, fell below that level, or the holder cannot tell. */
@@ -186,6 +186,6 @@ export function createRunCore(o: RunsOptions) {
 	/** The line an ally run reads for a message: the verified header (device, team, the ask it carries) and the peer's text. */
 	const allyText = (a: Active, i: AllyItem): string => a.svc.ref.allyLine(i);
 	const unknown = { ok: false as const, error: "unknown_token" };
-	return { o, n, hub, isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, win, scanBelow, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, alive, startOf, byToken, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, withoutTaken, lowered, liveById, standingOf, services, threadOf, releaseRecovery, restored, pidsOf, wrapperOf, of, unknown, allyEvents, append, confirmCalls, liftBackoff, liveRun };
+	return { o, n, hub, isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, win, scanBelow, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, alive, startOf, byToken, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, withoutTaken, lowered, liveById, standingOf, services, threadOf, releaseRecovery, restored, of, unknown, allyEvents, append, confirmCalls, liftBackoff, liveRun };
 }
 export type RunCore = ReturnType<typeof createRunCore>;

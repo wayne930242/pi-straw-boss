@@ -42,14 +42,11 @@ export interface RunSideDeps {
 	/** How often a run polls, how long its claim is held, how long the server may stay out of reach (no answer, or a refusal) before the run gives up, how long a trigger may take to start the turn, and how long a pi in a tower-glyph tab waits for a server. */
 	pollMs?: number;
 	claimWaitMs?: number;
-	towerAskMs?: number;
 	lostMs?: number;
 	startMs?: number;
 	glyphWaitMs?: number;
 	/** Reads a process's start time (a test counts the reads); `startOf` by default. */
 	startOf?: (pid: number) => string | undefined;
-	/** How long a quit waits for a pane-role answer still in flight, so that a hand claim it carries is released instead of left to the server's watcher. */
-	exitWaitMs?: number;
 	/** The load per core: the claim's wait and `lostMs` stretch with it, as the server's own waits do (load.ts). */ loadPerCore?: () => number;
 }
 export const MESSAGE = "straw-tower";
@@ -62,17 +59,10 @@ const BOSS_AT_PANE_MS = 10 * 60_000;
 export const RUN_PANE_ROLES = new Set(["tower", "ally", "head"]);
 /** A `/reload` makes a new instance of the extension in the same process: the claim stays with the process. */
 const KEPT = Symbol.for("pi-straw-boss.run");
-/** Set once this process really became a resident tower (the server said the pane is no run's, or no server was there to say): only such a process skips the pane-role ask at a /reload, /new, /resume, or /fork. */
-const RESIDENT = Symbol.for("pi-straw-boss.resident");
-/** The pane-role ask of an undecided pi that is still in flight (or ended without an answer): it belongs to the process, so a /reload, /new, /resume, or /fork carries it instead of asking again (the server answers a second ask of a pane it gave a hand claim with `quit`). */
-const PANE_ASK = Symbol.for("pi-straw-boss.pane-ask");
-interface PaneAsk { asked: Promise<Found | undefined>; /** The session start that acts on the answer: an earlier one has ended and leaves it alone. */ owner?: symbol; /** That session's handling of the answer, which a quit waits for. */ settled?: Promise<void>; /** The ask ended without an answer: the process stays a plain session. */ plain?: boolean }
-const globalMarks = globalThis as Record<symbol, unknown>;
 interface Peer { device: string; label: string; short: string; team: string; teamName: string }
 /** `brief` goes into the run's system section; `live` (a head run's: headbrief.ts `buildHeadSplit`) is the part that differs from run to run, given to the model as a message so the section stays the same bytes. */
-interface Claim { token: string; kind: "local" | "ally" | "head"; level?: string; peer?: Peer; run: string; workspace: string; identity: string; label: string; brief: string; live?: string; hand?: boolean; /** The server's child (runchild.ts): its approvals are the server's dialogs. */ headless?: boolean }
-/** A pi without the flag in a standing pane: the server says whether to quit, wait, or take the pane as a run of the boss's own. */
-type Found = { role: "none" | "quit" | "hand"; reason?: string; claim?: Claim };
+interface Claim { token: string; kind: "local" | "ally" | "head"; level?: string; peer?: Peer; run: string; workspace: string; identity: string; label: string; brief: string; live?: string; /** The server's child (runchild.ts): its approvals are the server's dialogs. */ headless?: boolean }
+type Found = { role: "none" | "quit"; reason?: string };
 interface Event { id: string; kind: string; text: string; from?: { id: string; name?: string }; flag?: string; door?: string; press?: boolean }
 type Command = { type: "steer"; text: string } | { type: "quit" } | { type: "confirmed"; dialogId: string; allow: boolean };
 
@@ -116,7 +106,7 @@ export function eventText(e: Pick<Event, "id" | "kind" | "text" | "flag" | "from
 export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunSideDeps = {}, link?: Link) {
 	const { pi, cfg, s, guiDir, tell } = kit;
 	const { env } = cfg;
-	const { pollMs = POLL_MS, claimWaitMs = CLAIM_WAIT_MS, lostMs = LOST_MS, startMs = TURN_START_MS, glyphWaitMs = GLYPH_WAIT_MS, towerAskMs = 2500, startOf = processStart, exitWaitMs = 2000, loadPerCore = systemLoadPerCore } = deps;
+	const { pollMs = POLL_MS, claimWaitMs = CLAIM_WAIT_MS, lostMs = LOST_MS, startMs = TURN_START_MS, glyphWaitMs = GLYPH_WAIT_MS, startOf = processStart, loadPerCore = systemLoadPerCore } = deps;
 	pi.registerFlag("sb-run", { description: "The id of the tower run this pi was started for (set by the sb server; do not pass it by hand)", type: "string" });
 
 	let mode: "unknown" | "run" | "normal" = "unknown", claim: Claim | undefined, ctx: ExtensionContext | undefined;
@@ -132,13 +122,11 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	// A quit the server ordered while the turn runs. pi would keep `ctx.shutdown()` itself and honour it at its next idle moment with no way to take it back, so the run holds the order instead: a server that restarted meanwhile (the run claims again) never ordered it, and the run goes on.
 	let quitOrdered = false;
 	// Pin the section at the first turn; `briefSent` tracks the newest brief sent as a message.
-	let registered = false, bossSign: number | undefined, bossTyped = false, bossTurn = false, signing: Promise<unknown> | undefined, briefSent: string | undefined, section: { text: string; fixed?: string } | undefined;
+	let registered = false, bossSign: number | undefined, bossTyped = false, signing: Promise<unknown> | undefined, briefSent: string | undefined, section: { text: string; fixed?: string } | undefined;
 	// Where the boss's last words in this run came from: this pane (typed in this pi, or written at the pane's own tower prompt: the server marks that event `door: "pane"`) or elsewhere (the GUI's composer, another pi). `boss_wait_ask`
 	// draws a card only while it is this pane (docs/specs/2026-11-16-wait-cards-flow.md, D4): a boss in the GUI has the card there, and a dialog in a terminal he does not see answers nothing. A press is his button, not his words, and moves nothing.
 	let bossDoor: "pane" | "away" | undefined, bossDoorAt = 0;
-	// The pane-role ask of a pi with STRAW_BOSS_ROLE=tower that did not come back within `towerAskMs` is still in flight: the session is undecided, neither a run nor a normal session (so it joins nothing, hands nothing
-	// over and quits nothing) until the answer comes. `epoch` counts session starts and shutdowns, so an answer for a session that is gone is released instead of acted on; `afterNormal` holds the session start that waits for a `none`.
-	let epoch = 0, deciding: (() => void)[] | undefined;
+	let epoch = 0;
 
 	// Every request goes through the session's look at the server (server-look.ts), which passes the record through the owner gate before it is trusted or a secret is sent to its socket (R13-F003):
 	// a run never reads the record itself. It starts nothing: a run of a server that is gone has nothing to run for.
@@ -209,60 +197,33 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		}
 		throw new Error(reason);
 	}
-	function residentTower(context: ExtensionContext): boolean {
-		try { return context.sessionManager.getBranch().some((e) => e.type === "custom" && e.customType === ENTRY && (e.data as { tower?: unknown } | undefined)?.tower === true); } catch { return false; }
-	}
 	/** Whether this session was an ally run's: the run wrote the marker into it, and it outlives the server's run records. */
 	function allyMarked(context: ExtensionContext): boolean {
 		try { return context.sessionManager.getBranch().some((e) => e.type === "custom" && e.customType === ALLY_ENTRY); } catch { return false; }
 	}
-	async function paneRole(context: ExtensionContext): Promise<Found | { role: "late"; ask: PaneAsk }> {
+	async function paneRole(context: ExtensionContext): Promise<Found> {
 		const pane = env.HERDR_PANE_ID, workspace = env.HERDR_WORKSPACE_ID;
 		// Without the flag file no sb server runs towers, so no pane is one (and a session asks Herdr nothing at its start for this).
 		if (!pane || !workspace || !towerRunsEnabled(guiDir)) return { role: "none" };
 		const file = (() => { try { return context.sessionManager.getSessionFile() || undefined; } catch { return undefined; } })();
 		// The server answers `quit` for it and for nothing else: an ally run's session is never the boss's, however old its run record is.
 		const ally = allyMarked(context);
-		// A resident tower (it carries STRAW_BOSS_ROLE=tower) is no pi the boss typed into a standing pane: it hands its pane over itself (tower.ts). A /reload right after the server registered its identity finds its pane marked
-		// `tower` already, and asking would make it a hand run that never hands over and never ends (B6 VM F4).
-		// Only a session that already wrote its tower entry, or a process that already became a resident, is one: the env alone stays in a migrated standing pane's tab, and a pi the boss types there is a hand run. A resident's
-		// /reload, /new, /resume, or /fork is its in-process switch (the server holds the pane for it while it lives) and the new branch has no entry yet (B6 VM review RV6B-F001); a pi that is undecided or plain
-		// is no resident, and its switch is no sign of one (RV7-F001).
-		if (env.STRAW_BOSS_ROLE === "tower" && (globalMarks[RESIDENT] === true || residentTower(context))) return { role: "none" };
-		// The env alone may be a fresh resident (it hands over itself) or a pi the boss typed in a migrated standing pane: the server knows which pane it holds. An error or an older server means resident. An answer
-		// that does not come within `towerAskMs` (a cold Windows server took 3.9 s) decides nothing: quitting or handing over on a guess ended a hand pi that was only waiting, so the ask stays in flight and the
-		// answer is acted on when it comes (`late`). The start time is read once, before the clock starts (the read is a sync PowerShell call of seconds there).
-		if (env.STRAW_BOSS_ROLE === "tower") {
-			// An ask still in flight (or ended without an answer) is this process's: the session that follows a switch takes it over.
-			const carried = globalMarks[PANE_ASK] as PaneAsk | undefined;
-			if (carried) return { role: "late", ask: carried };
-			const started = startOf(process.pid);
-			// An ask that fails is no answer: resident when it fails within the bound (no server), a plain session when it fails after it (`late` settles undefined).
-			const asked = ask({ cmd: "pane-role", pane, pid: process.pid, liveBrief: true, ...(started ? { started } : {}), ...(file ? { file } : {}), ...(ally ? { ally: true } : {}) }).then((answer): Found | undefined => {
-				// SAFETY: same `pane-role` answer shape as below (runs.ts, paneRole).
-				return answer?.ok && (answer.role === "hand" || answer.role === "quit") ? (answer as unknown as Found) : { role: "none" };
-			}, () => undefined);
-			const quick = await Promise.race([asked.then((found) => ({ found })), sleep(towerAskMs).then(() => undefined)]);
-			if (quick) return quick.found ?? { role: "none" };
-			tell("Straw Boss: the sb server has not said yet whether this pane is the tower's; this session does nothing and stays a plain session until it answers", "warning");
-			const pending: PaneAsk = { asked };
-			globalMarks[PANE_ASK] = pending;
-			return { role: "late", ask: pending };
-		}
 		const mine = (await panes(cfg.run, workspace).catch(() => [])).find((p) => p.pane_id === pane);
 		const marked = RUN_PANE_ROLES.has(mine?.tokens?.sb_role ?? "");
 		// Herdr drops the pane tokens at a restart until the server publishes them again, so a pi resumed first finds its pane unmarked: a pane in a tab with the tower label is asked about too (not a resident tower the session started itself, which carries STRAW_BOSS_ROLE=tower), and waits
 		// up to 30 s for a live server and for its takeover (docs/specs/2026-10-26-sb-backend.md, Local runs, step 2).
 		const glyph = !marked && mine !== undefined && (await tabs(cfg.run, workspace).catch(() => [])).some((t) => t.tab_id === mine.tab_id && t.label === TOWER_LABEL);
-		if (!marked && !glyph) return { role: "none" };
-		const end = cfg.now() + (glyph ? glyphWaitMs : deps.claimWaitMs ?? 10_000), started = startOf(process.pid);
+		const residentEnv = env.STRAW_BOSS_ROLE === "tower";
+		if (!marked && !glyph && !residentEnv && !ally) return { role: "none" };
+		const end = cfg.now() + (glyph ? glyphWaitMs : deps.claimWaitMs ?? 10_000);
 		for (;;) {
-			const answer = await ask({ cmd: "pane-role", pane, pid: process.pid, liveBrief: true, ...(started ? { started } : {}), ...(file ? { file } : {}), ...(ally ? { ally: true } : {}) }).catch(() => undefined);
+			const answer = await ask({ cmd: "pane-role", pane, pid: process.pid, ...(residentEnv ? { residentEnv } : {}), ...(file ? { file } : {}), ...(ally ? { ally: true } : {}) }).catch(() => undefined);
+			// An inherited tower environment is not a resident of an older build handing its pane over.
+			if (residentEnv && (marked || answer?.standing === true)) s.isTower = false;
 			// No server to ask: a marked pane's pi is what it was before; one in a tower tab keeps asking until its wait is over.
-			if (!answer?.ok && !glyph) return { role: "none" };
+			if (!answer?.ok && (!glyph || residentEnv)) return { role: "none" };
 			if (answer?.ok && answer.role !== "wait") {
-				// SAFETY: a `pane-role` answer carries the role, and a claim when the role is `hand` (runs.ts, paneRole).
-				return answer as unknown as Found;
+				return answer.role === "quit" ? { role: "quit", reason: typeof answer.reason === "string" ? answer.reason : undefined } : { role: "none" };
 			}
 			if (cfg.now() >= end) return { role: "none" };
 			await sleep(1000);
@@ -338,12 +299,12 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		if (claim!.kind === "ally") pi.registerTool({ name: "ally_escalate", label: "ally_escalate", description: ALLY_ESCALATE_DESCRIPTION, parameters: allyEscalateParameters(), execute: async (id, params) => ((done) => ({ content: [{ type: "text" as const, text: done.text }], details: done.details }))(await tool("ally_escalate", params, id)) });
 		if (claim!.kind === "head") (registerHeadSend(pi, tool), registerBossAuto(pi, tool), registerLedgerSweep(pi, tool), registerWorkspaceOpen(pi, tool));
 		// `boss_wait_ask` (waitask.ts): a local run shows its tower's cards, the head's run any tower's. Registered here and not proxied to `run-tool`, because it draws a dialog: its requests are a session's (the hello secret), never this
-		// run's token. An ally run has none: the boss is not its sender. A hand run's turn that an event started is no turn of his either.
+		// run's token. An ally run has none: the boss is not its sender.
 		if (claim!.kind !== "ally") registerWaitAsk(pi, {
 			lang: localeOf(env, guiDir), scope: () => (claim!.kind === "head" ? { kind: "all" } : { kind: "tower", workspace: claim!.workspace }), auto: { on: () => s.autoOn?.() === true }, ask: paneAsk, here: bossHere, now: cfg.now, every: cfg.face?.every ?? every, tell,
 			...(claim!.headless ? { shown: async (wait: { workspace: string; id: string } | undefined) => void (await call({ cmd: "run-wait-shown", ...(wait ? { wait } : {}) })) } : {}),
-			refusal: () => (claim?.hand && !bossTurn ? "In the boss's own pi (a hand run) boss_wait_ask works only in a turn the boss started; the card stays open for the GUI and /boss wait."
-				: bossDoor !== "pane" || cfg.now() - bossDoorAt >= BOSS_AT_PANE_MS ? "The boss is not at this pane: his last words in this run came from the GUI or another session, or he has not spoken at this pane for 10 minutes. The card stays open for the GUI and /boss wait; a dialog here would wait where he does not look." : undefined),
+			refusal: () => (
+				bossDoor !== "pane" || cfg.now() - bossDoorAt >= BOSS_AT_PANE_MS ? "The boss is not at this pane: his last words in this run came from the GUI or another session, or he has not spoken at this pane for 10 minutes. The card stays open for the GUI and /boss wait; a dialog here would wait where he does not look." : undefined),
 		});
 		// The memory of the tower (towermemory.ts) is a local run's, and the head's: the server refuses the tool to an ally run by its kind as well.
 		if (claim!.kind !== "ally") pi.registerTool({ name: "tower_memory", label: "tower_memory", description: MEMORY_DESCRIPTION, parameters: memoryParameters(), execute: async (id, params) => ({ content: [{ type: "text", text: (await tool("tower_memory", params, id)).text }], details: undefined }) });
@@ -462,8 +423,8 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	function unreachable(why: string) {
 		outOfReach ??= cfg.now();
 		if (cfg.now() - outOfReach <= underLoad(lostMs, loadPerCore())) return;
-		// A turn the boss is in (a hand run, or their words in the run) is not cut: it waits for idle as before. pi keeps a shutdown until its next idle moment, and a model call can last many minutes: an orphaned run in the middle of a turn aborts it first (B6 VM F9).
-		if (!ending && !(claim?.hand || bossTyped)) try { if (ctx && !ctx.isIdle()) ctx.abort(); } catch { /* the session is already gone */ }
+		// A turn the boss is in (they typed into the run) is not cut: it waits for idle as before. pi keeps a shutdown until its next idle moment, and a model call can last many minutes: an orphaned run in the middle of a turn aborts it first (B6 VM F9).
+		if (!ending && !bossTyped) try { if (ctx && !ctx.isIdle()) ctx.abort(); } catch { /* the session is already gone */ }
 		end(`the sb server has been out of reach for ${Math.round(lostMs / 1000)} s; this run ends: ${why}`);
 	}
 	async function reclaim() {
@@ -501,8 +462,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		// Their words protect the turn from the abort whether or not the server heard them (it may be the very thing that is away): the flag is not undone by a failed request, the rate-limit mark is.
 		bossTyped = true;
 		(bossDoor = "pane"), (bossDoorAt = cfg.now());
-		// The turn their words start is theirs: a hand run holds no guard in it (below). A steer typed in the middle of a turn an event started (pi runs this handler before it queues the words) does not make that turn theirs.
-		if (idle()) (bossTurn = true, (startedTyped = { text: event.text, seq: ++typedSeq }));
+		if (idle()) ((startedTyped = { text: event.text, seq: ++typedSeq }));
 		if (bossSign !== undefined && cfg.now() - bossSign < BOSS_SIGN_MS) return;
 		bossSign = cfg.now();
 		// Not waited for: pi takes the boss's words only after this handler, and a round trip here would let the run's own event start a turn first and the words be refused as "already processing". The request goes out now;
@@ -517,7 +477,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		}).catch(() => { if (mine === epoch && sign === bossSign) bossSign = undefined; });
 	});
 	pi.on("agent_start", () => void ((inTurn = true), (triggered = undefined), (turnStarter = startedBy), (startedBy = undefined), (turnTyped = startedTyped), (startedTyped = undefined)));
-	pi.on("agent_settled", () => void ((inTurn = false), (bossTurn = false), (turnStarter = undefined), (turnTyped = undefined), flushQuit()));
+	pi.on("agent_settled", () => void ((inTurn = false), (turnStarter = undefined), (turnTyped = undefined), flushQuit()));
 	pi.on("message_end", (event) => void (mode === "run" && event.message.role === "assistant" && ((modelFailed = event.message.stopReason === "error"), (batch = event.message.content.flatMap((c) => (c.type === "toolCall" ? [c.id] : []))))));
 	pi.on("tool_call", (event, context) => {
 		if (mode !== "run") return;
@@ -526,10 +486,8 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		if (event.toolName === "subagent" || event.toolName === "subagent_resume" || event.toolName === "subagent_steer") return { block: true, reason: NO_SUBAGENTS };
 		if (event.toolName === "tower_done" && batch.some((id) => id !== event.toolCallId)) return { block: true, reason: ALONE };
 		// A local run is started with `--tools` naming what it may call (runallow.ts), so a tool off the list is not registered at all; this refuses it again for the case an extension turned it back on, and refuses a path of the state folder or a secret folder.
-		// An ally run is held to the path denial alone (not the list) at every trust level. A hand run (the boss's own pi in the standing pane, with the tools the boss chose) is held to the local run's list and the path denial in a turn
-		// the boss did not start: an event of a peer or the board reaches it while the boss is silent. The boss's own turns are not held. An ally run's bash can still name a guarded path in a command (docs/how-it-works.md, Not covered).
+		// An ally run is held to the path denial at every trust level.
 		if (!claim) return;
-		if (claim.hand && bossTurn) return;
 		const home = cfg.link?.home ?? homedir();
 		const why = refusedForRun(claim.kind === "head" ? "head" : claim.kind === "local", event.toolName, event.input as Record<string, unknown>, { cwd: context.cwd, home, agentDir: env.PI_CODING_AGENT_DIR ?? join(home, ".pi", "agent"), stateDir: guiDir });
 		if (why) return { block: true, reason: why };
@@ -577,62 +535,22 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		timer.unref();
 		void tick();
 	};
-	/** The pane-role answer that came after the bound: acted on if the session that adopted the ask is still the one, else a claim it carries is released. */
-	const decideLate = async (context: ExtensionContext, mine: number, pending: PaneAsk, owner: symbol, found: Found | undefined) => {
-		// A later session start took the ask over (a /reload, /new, /resume, /fork meanwhile): the answer is its to act on.
-		if (pending.owner !== owner) return;
-		// An answer ends the ask; no answer leaves it in place as the mark of a plain session.
-		if (!found) pending.plain = true;
-		else if (globalMarks[PANE_ASK] === pending) globalMarks[PANE_ASK] = undefined;
-		// The answer says what the process is whether or not the session that asked is still here.
-		if (found?.role === "none") globalMarks[RESIDENT] = true;
-		const waiting = deciding;
-		if (mine !== epoch || mode !== "unknown") {
-			if (found?.role === "hand" && found.claim) await ask({ cmd: "run-release", token: found.claim.token, reason: "the session ended before the server answered" }).catch(() => {});
-			return;
-		}
-		deciding = undefined;
-		if (!found) return void tell("Straw Boss: the sb server did not answer, so this session stays a plain session", "warning");
-		if (found.role === "none") {
-			mode = "normal";
-			return void waiting?.forEach((start) => start());
-		}
-		if (found.role === "quit") return quitPane(context, found.reason);
-		claim = found.claim;
-		await enterRun(context);
-	};
-	/** An undecided session waits for the ask it carries: the process's own, which an earlier session of it may have begun. */
-	const adopt = (context: ExtensionContext, pending: PaneAsk) => {
-		// Plain after an ask that ended without an answer: nothing joins, and nothing is asked again.
-		if (pending.plain) return;
-		deciding = [];
-		const mine = epoch, owner = (pending.owner = Symbol("session"));
-		pending.settled = pending.asked.then((late) => decideLate(context, mine, pending, owner, late)).catch((cause: Error) => tell(`Straw Boss: ${cause.message}`, "error"));
-	};
 	pi.on("session_start", async (event, context) => {
 		ctx = context;
 		s.ui = context.ui; // the notices of a run (a refused claim, a lost server) reach the terminal
 		epoch++;
-		deciding = undefined;
 		if (mode === "run") return; // a /reload of a run: the claim is kept
 		const record = (globalThis as Record<symbol, { claim?: Claim; briefSent?: string } | undefined>)[KEPT], kept = record?.claim;
 		const flag = pi.getFlag("sb-run"), claimAt = cfg.now();
 		section = undefined;
 		briefSent = event.reason === "reload" ? record?.briefSent : undefined; // /reload keeps the brief already given
 		try {
-			// A hand run (no flag: the boss started pi in the standing pane) keeps its claim across /reload, /new, /resume and /fork: it is the same process in the same pane, and asking again would be told the pane is taken.
 			if (kept && typeof flag === "string" && kept.run === flag && event.reason === "reload") claim = kept;
-			else if (kept?.hand && !flag && event.reason !== "startup") claim = kept;
 			else if (typeof flag === "string" && flag) claim = await claimRun(flag);
 			else {
 				const found = await paneRole(context);
-				if (found.role === "late") return void adopt(context, found.ask);
-				if (found.role === "none") {
-					if (env.STRAW_BOSS_ROLE === "tower") globalMarks[RESIDENT] = true;
-					return void (mode = "normal");
-				}
-				if (found.role === "quit") return quitPane(context, found.reason);
-				claim = found.claim;
+				if (found.role === "none") return void (mode = "normal");
+				return quitPane(context, found.reason);
 			}
 		} catch (error) {
 			mode = "run";
@@ -648,15 +566,11 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		epoch++;
 		if (bossTyped) ctx?.ui.setStatus("tower-autoclose", undefined);
 		bossSign = undefined;
-		deciding = undefined;
 		clearInterval(timer);
 		timer = undefined;
-		// A quit while the pane-role ask is in flight: the answer may still carry a hand claim, which is released when it comes (the process is gone after this, and nobody else would release it).
-		const pending = globalMarks[PANE_ASK] as PaneAsk | undefined;
-		if (event.reason === "quit" && mode === "unknown" && pending?.settled) await Promise.race([pending.settled, sleep(exitWaitMs)]);
 		if (mode !== "run" || !claim || ending) return;
 		// /new, /resume, and /fork end the claim; a /reload keeps it, and a quit after tower_done or by the server's command is the server's own.
-		if (event.reason === "reload" || (claim.hand && event.reason !== "quit")) return void (mode = "unknown");
+		if (event.reason === "reload") return void (mode = "unknown");
 		if (!closing && event.reason !== "quit") await ask({ cmd: "run-release", token: claim.token, reason: event.reason }).catch(() => {});
 		// A quit that tower_done did not come before is the boss's /quit or the server's own order; the server knows which (a run it is ending ignores this) and ends a run the boss was in as done, not crashed.
 		if (!closing && event.reason === "quit" && claim.kind !== "ally") await ask({ cmd: "run-done", token: claim.token, left: true }).catch(() => {});
@@ -671,10 +585,6 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 		active: () => mode === "run",
 		/** `/boss wait` in this run's pane (boss.ts routes the typed command here); an ally run refuses it. */
 		waits,
-		/** Whether the pane-role answer is still awaited: the session start (session.ts) waits for it (`afterNormal`). */
-		get deciding() { return deciding !== undefined; },
-		/** Runs `start` once the late answer makes this a normal session; never when it becomes a run or stays plain. */
-		afterNormal: (start: () => void) => void deciding?.push(start),
 	};
 }
 export type RunMode = ReturnType<typeof createRunMode>;
