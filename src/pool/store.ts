@@ -8,6 +8,7 @@ import { itemOf, keepSide, readSide, type Side, sideLock, splitItem, writeSide }
 import { type Dispatched, withGiveBack, withRelease } from "./dispatch.ts";
 import { claimable, type Claim, type Evidence, type Item, nextDue, offerRound, type PoolTask, withHistory } from "./rule.ts";
 import { timeBlocked } from "./timeblock.ts";
+import { boundRefusal } from "./bound.ts";
 
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2; docs/specs/2026-12-11-work-store.md §5, §6): each item is a record of the work store shared with ttt, keyed by the project's main checkout, and a
 // sidecar of this computer's process facts under `<state dir>/pool/<key>/side/`, written inside the record's `transact`, under its lock, before the record. The claim files stay under `moves/`: `todo/move-v1`
@@ -203,6 +204,7 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 	const next = mutate(stateDir, key, id, (it) => {
 		if (!it) return undefined;
 		if (it.state === "claimed") return void (refusal = `pool item ${id} is claimed by ${holderName(it)} (claim ${it.claim?.n ?? "?"})`);
+		if (it.source) return void (refusal = boundRefusal({ ...it, source: it.source })); // a ticket is claimed at its source first, through pi-team-work (docs/specs/2026-12-11-work-store.md §13.2)
 		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by, poolLinks(stateDir, key), o.opening !== undefined)) return void (refusal = `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : it.dispatch ? (it.dispatch.withdrawn ? "withdrawn by its requester" : it.dispatch.held ? "held for the boss" : "a tower's dispatched item: only the main it was offered to, or a main the tower opens, claims it") : timeBlocked(it.until,o.now) ? `blocked until ${new Date(it.until!).toISOString()}` : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.forUser !== undefined ? `assigned to ${it.forUser}` : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its waits are not done"})`);
 		let rejected: Item | undefined;
 		const why = refuseClaim(stateDir, it, o.now, o.checkReceived ?? receivedRefusal, (x) => (rejected = x));

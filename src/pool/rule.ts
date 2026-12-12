@@ -36,8 +36,11 @@ export interface PoolWorker { branch: string; base?: string; model?: string }
 export interface Away { autoPull?:true; team: string; device: string; label: string; pushId: string; at: number; acked?: number; ask?: string; remote?: { state: string; holder?: string; sha?: string; at: number } }
 /** On the target: the device that pushed the item here and the push; offered only once `confirmed`; `reported` once its done went home. */
 export interface From { team: string; device: string; label: string; pushId: string; at: number; confirmed?: number; reported?: number; worker?: PoolWorker; ask?: string }
+/** A ticket record's facts at its source (docs/specs/2026-12-11-work-store.md §13.2): its id and what ttt's last read cached (`remote.cache`), and when the ticket was made (`remote.created`). */
+export interface ItemSource { id: string; type?: string; mine?: boolean; assignee?: string; priority?: number; created?: number }
 export interface Item {
 	v: 1; id: string; project: string; kind: "once" | "standing"; task: PoolTask;
+	/** A record bound to a remote ticket (`remote`, which only ttt's sync writes): taken through pi-team-work, never offered, raised or claimed as a pool item (pool/bound.ts). */ source?: ItemSource;
 	/** Written by the pool at post, never taken from a task. No mark on an older item means its claimant needs independent proof. */
 	priorityProof?: "ledger" | "boss-turn" | "ticket";
 	posted: { by: string; name?: string; at: number };

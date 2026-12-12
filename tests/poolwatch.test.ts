@@ -456,6 +456,26 @@ test("a record a person holds or is assigned through ttt is never offered (B1, Q
 	assert.equal(readItem(w.dir, w.key, held.uid)!.state, "claimed", "the look leaves a person's claim alone");
 });
 
+/** A record `ttt sync` made for a ticket, in a store ttt bound to Linear (docs/specs/2026-12-11-work-store.md §13.1). */
+const syncTicket = (w: ReturnType<typeof world>, id: string, local: Record<string, unknown> = {}, cache: Record<string, unknown> = { type: "unstarted" }) => {
+	const s = storeOf(w);
+	if (!s.info()?.binding) s.setBinding({ source: "linear", targets: ["MP"] });
+	return s.create("sync", { local: { state: "open", title: `ticket ${id}`, ...local } as WorkRecord["local"], remote: { source: "linear", target: "MP", id, created: "2026-12-01T00:00:00Z", cache } });
+};
+
+test("P1: a free ticket record is neither offered to an idle main nor raised to a tower (Q2); the plain item still is", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	w.main("idle-q2a"); w.main("idle-q2b");
+	const plain = postItem(w.dir, { project: w.r.sb, task: w.at("plain"), by: "boss", now: w.now() });
+	const targeted = syncTicket(w, "MP-1", { cwd: w.r.sb }), loose = syncTicket(w, "MP-2");
+	w.step(20 * MIN);
+	await watch.tick(w.facts, w.caps);
+	w.step(20 * MIN);
+	await watch.tick(w.facts, w.caps);
+	assert.deepEqual(w.told.map((t) => t.text.includes(plain.id)), [true], JSON.stringify(w.told));
+	assert.ok(!w.towers.some((t) => t.text.includes(targeted.uid) || t.text.includes(loose.uid)), JSON.stringify(w.towers));
+});
+
 // Review round 1 of the pool on the store (RV-F001, RV-F005, RV-F008).
 const WAYDOSOFT = { team: "91347f343c0c58fcc29b39a5eb91cc9b", device: "n2knna6dkfud5sura2vst4gsee", label: "waydosoft", pushId: "d82c9fbe651b0c7302ab6a9774628891" };
 test("RV-F001: an item dropped while pushed, moved from an old pool, sends no cancel and no notice at the first look", async () => {

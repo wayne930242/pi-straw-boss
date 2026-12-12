@@ -75,12 +75,12 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 				if(!found.item.for){
 					const pushId=randomBytes(16).toString('hex');
 					const next=updateItem(d.stateDir,found.key,msg.item,undefined,it=>{
-						if(it.dispatch||it.for||it.from||it.device||it.kind!=='once'||!claimable(it,readItems(d.stateDir,found.key),now,undefined,poolLinks(d.stateDir,found.key))||!d.pullRefusal||d.pullRefusal(m,it))return;
+						if(it.dispatch||it.source||it.for||it.from||it.device||it.kind!=='once'||!claimable(it,readItems(d.stateDir,found.key),now,undefined,poolLinks(d.stateDir,found.key))||!d.pullRefusal||d.pullRefusal(m,it))return;
 						const out=pushed(it,{team:m.team,device:m.from,label:m.fromLabel,pushId,now}); return {...out,away:{...out.away!,autoPull:true}};
 					});
 					return next?[{op:'push',pushId,item:next.id,push:pushBody(next),approvedPull:true}]:reply(msg,'refuse','item is not available for transfer');
 				}
-				const noted=updateItem(d.stateDir,found.key,msg.item,undefined,it=>{ if(it.dispatch||!it.posted.by.startsWith('session:')||it.from||it.device||it.kind!=='once'||!claimable(it,readItems(d.stateDir,found.key),now,it.for?.session,poolLinks(d.stateDir,found.key))||it.history.some(h=>h.what==='pull'&&h.by===m.from&&h.why===m.team&&h.n===offerRound(it)))return; return {...it,history:addHistory(it,{what:'pull',by:m.from,why:m.team,n:offerRound(it),at:now})}; });
+				const noted=updateItem(d.stateDir,found.key,msg.item,undefined,it=>{ if(it.dispatch||it.source||!it.posted.by.startsWith('session:')||it.from||it.device||it.kind!=='once'||!claimable(it,readItems(d.stateDir,found.key),now,it.for?.session,poolLinks(d.stateDir,found.key))||it.history.some(h=>h.what==='pull'&&h.by===m.from&&h.why===m.team&&h.n===offerRound(it)))return; return {...it,history:addHistory(it,{what:'pull',by:m.from,why:m.team,n:offerRound(it),at:now})}; });
 				if(noted)d.tell(lineageHead(d.stateDir,noted.posted.by.slice(8)),`Pool pull requested, not claimed. Approve with pool ${JSON.stringify({action:'post',item:msg.item,device:m.from})}.`); return [];
 			}
 			if (msg.op === "ack" || msg.op === "refuse" || msg.op === "done") {

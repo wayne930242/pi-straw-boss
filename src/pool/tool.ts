@@ -19,6 +19,7 @@ import { claimable, claimedText, HISTORY, type Item, mayClaim, nextDue, offerRou
 import { claimItem, findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
 import {untilInput,timeBlocked} from './timeblock.ts';
 import { branchProblem } from "../workerslip.ts";
+import { boundRefusal } from "./bound.ts";
 
 // The `pool` tool (docs/specs/2026-12-02-todo-pool.md §3, §4): post fresh work or a move to `pool`, claim (the claim file to import), return, drop, list. A main posts to its own project's pool; a tower to any
 // project by path. A move to `pool` that no `pool post` took is posted with the defaults at the end of the session's turn.
@@ -162,8 +163,9 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
 		if (p.action === "claim") {
 			const m = self(cwd), as = (x: Item) => (x.dispatch ? (dispatchMine(x, me(), lineage, true) ?? me()) : x.for && lineageHead(guiDir, x.for.session) === me() ? x.for.session : me()); // a directed item, and a dispatched item's offer, follow its main's lineage
-			const links = poolLinks(guiDir, key), it = id ? items.find((x) => x.id === id) : [...items].filter((x) => claimable(x, items, now, as(x), links) && !mayClaim(m, x)).sort((a, b) => Number(as(b) !== me()) - Number(as(a) !== me()) || Number(b.for?.session === me()) - Number(a.for?.session === me()) || a.posted.at - b.posted.at)[0];
+			const links = poolLinks(guiDir, key), it = id ? items.find((x) => x.id === id) : [...items].filter((x) => !x.source && claimable(x, items, now, as(x), links) && !mayClaim(m, x)).sort((a, b) => Number(as(b) !== me()) - Number(as(a) !== me()) || Number(b.for?.session === me()) - Number(a.for?.session === me()) || a.posted.at - b.posted.at)[0];
 			if (!it) throw new Error(id ? `No pool item ${id} in the pool of ${project}` : `Nothing in the pool of ${project} is yours to claim now`);
+			if (it.source) throw new Error(`Not claimed: ${boundRefusal({ ...it, source: it.source })}`); // a ticket record only through pi-team-work's T4, which this pool has not yet (docs/specs/2026-12-11-work-store.md §13.2)
 			const refusal = mayClaim(m, it);
 			if (refusal) throw new Error(`Not claimed: ${refusal}`);
 			const uids = new Set((ledgerList(s.branch())?.tasks ?? []).flatMap((t) => (typeof t.uid === "string" ? [t.uid] : [])));

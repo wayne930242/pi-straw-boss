@@ -167,7 +167,7 @@ test("no page module reaches a node: builtin through its value imports", () => {
 
 const rules = [
 	"boardauto", "boardplan", "straggler", "closeoutrule", "boardtext", "carline", "herdrmodel", "openlimits", "planowner", "towerroute", "waitbudget", "workerslip",
-	"link/crypto", "link/pool", "pool/rule", "pool/dispatch", "pool/task", "pool/cap", "link/device", "link/holdertypes", "link/holdview", "link/operate", "procs/guard", "procs/killset", "procs/paths", "procs/proc",
+	"link/crypto", "link/pool", "pool/rule", "pool/dispatch", "pool/task", "pool/cap", "pool/bound", "link/device", "link/holdertypes", "link/holdview", "link/operate", "procs/guard", "procs/killset", "procs/paths", "procs/proc",
 	"server/askmirror", "server/headgate", "server/operatescope", "server/phrase", "server/runtypes", "server/towertypes", "server/typegate", "server/waitcard",
 	"train/accept", "train/carfacts", "train/cars", "train/risk", "train/spec", "train/waits",
 ];

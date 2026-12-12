@@ -5,6 +5,7 @@ import { StoreBusy } from "@weihung1017/work-store";
 import type { Holder, Local, NewRecord, WorkRecord } from "@weihung1017/work-store/rules";
 import type { Claim, Item, ItemState, PoolTask } from "./rule.ts";
 import { type Dispatch, describe } from "./dispatch.ts";
+import { sourceOf } from "./bound.ts";
 
 // The pool item as sb reads it: a record of the work store (docs/specs/2026-12-11-work-store.md §4) and this computer's sidecar (§6, "What stays in sb's sidecar"), `<pool>/side/<uid>.json`. `itemOf` builds the
 // `Item` view the pool's modules read, and `splitItem` takes an `Item` they wrote apart again: what the record holds goes to the record, the rest of sb's process facts to the sidecar. The same fact is never kept
@@ -120,7 +121,7 @@ export function itemOf(r: WorkRecord, s: Side | undefined, project: string, home
 	const foreign = l.state === "claimed" && home !== undefined && sb.home !== home && !(h?.kind === "device" && side.away);
 	const fo = l.for as { session?: string; until?: string; user?: string } | undefined, after = itemWaits(r).map((w) => w.slice(5)), links = (l.waits ?? []).filter((w) => !w.startsWith("item:") && l.reached?.[w]?.state !== "landed");
 	return {
-		v: 1, id: r.uid, project, kind: l.every !== undefined ? "standing" : "once", task, ...(side.priorityProof ? { priorityProof: side.priorityProof } : {}), posted: postedOf(r),
+		v: 1, id: r.uid, project, kind: l.every !== undefined ? "standing" : "once", task, ...(r.remote ? { source: sourceOf(r.remote) } : {}), ...(side.priorityProof ? { priorityProof: side.priorityProof } : {}), posted: postedOf(r),
 		...(fo?.session !== undefined ? { for: { session: fo.session, until: Date.parse(fo.until ?? "") } } : {}), ...(fo?.user !== undefined ? { forUser: fo.user } : {}),
 		...(after.length ? { after } : {}), ...(links.length ? { links } : {}), ...(l.until !== undefined ? { until: Date.parse(l.until) } : {}), ...(l.every !== undefined ? { every: l.every } : {}), ...(l.due !== undefined ? { due: Date.parse(l.due) } : {}),
 		state, ...(claim ? { claim } : {}), ...(holder ? { holder } : {}), ...(foreign ? { foreign: true as const } : {}), ...(side.claims !== undefined ? { claims: side.claims } : {}), runs: side.runs ?? 0, ...(isObject(sb.last) ? { last: sb.last as Item["last"] } : {}),
