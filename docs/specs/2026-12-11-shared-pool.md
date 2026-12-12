@@ -291,6 +291,8 @@ All are `pi.events` channels in the session, `v: 1`, emitted by pi-team-work onl
 | T4 | `teamwork:start` (reply slot) | `{ v, sessionId, cwd, ticket, out }`; `out` = Promise of `{ ok: true, seed }` (the todo seed `start` returns today) or `{ ok: false, refusal }` | S8 |
 | T5 | `teamwork:create` (reply slot) | `{ v, cwd, title, description, priority, out }`; `out` = Promise of `{ ticket }` or `{ refusal }` | S9 |
 
+**On the work store (12/12):** [work-store §13.4](2026-12-11-work-store.md#134-the-seam-on-the-store) replaces this table's T1 and T3 with store reads, adds `cwd` to T2 (whose answer writes the ticket claim file), and makes T5 `{v, cwd, item, priority, out}`, which runs `ttt create --item <uid>`. T4 is unchanged.
+
 The team-work skill's line "The todo panel and the sb board never close tickets" stays true (a pool item never closes a ticket); it gains one line that a ticket's close reaches the pool's waiters.
 
 ## 6. One claim across the pool and ttt
@@ -305,6 +307,9 @@ A claim ranks every candidate it may take, best first:
 
 ### Filtering
 
+On the work store, a ticket is a bound record, and "ttt shows it In Progress or later" is read from `remote.cache` (`sourceFree`, [work-store §13.2](2026-12-11-work-store.md#132-amendment-a-work-taken-at-the-source); its scope is the boss's Q1 there).
+
+
 - `pool list` and `board_read` leave out claimed items by default; `all: true` shows them.
 - A ttt candidate is left out when ttt shows it In Progress or later, when a claim record here holds it, or when any open todo of a main on this computer carries its ticket (the ticket index the owner op reads).
 - A pool item bound to a ticket that a claim record holds is left out too.
@@ -314,7 +319,7 @@ A claim ranks every candidate it may take, best first:
 | Source | Lock | Two agents race |
 |---|---|---|
 | A pool item | Its `<id>.lock`, created `wx` (`claimItem`, today) | One wins; the other's claim moves to its next candidate. Unchanged. |
-| A ticket, on one computer | A **claim record** `<state dir>/pool/_tickets/<FOLDED-ID>.json`, created `wx`, holding `{ ticket, session, item, at }`, removed by a release, a close, or a return | The second `wx` fails: the claim moves on, and a direct `team_work start` is refused through T2 naming the holder. |
+| A ticket, on one computer | A **claim record** `<state dir>/pool/_tickets/<FOLDED-ID>.json` (on the store: `<state dir>/pool/<key16>/tickets/<FOLDED-ID>.json`, written by sb's T2 answer, work-store §13.4), created `wx`, holding `{ ticket, session, item, at }`, removed by a release, a close, or a return | The second `wx` fails: the claim moves on, and a direct `team_work start` is refused through T2 naming the holder. |
 | A ticket, across users | `ttt claim` at the source: In Progress and assigned to another user is refused (exit 8) | The loser's record is removed and its claim moves on. |
 | A ticket, across this user's devices | ttt cannot tell them apart (a second claim by the same user is a re-claim). Before T4, the claimant asks its `dispatch`-trusted devices with the owner point query (Q1=d, 5 s): a hit refuses. | The window left is the seconds between two point queries; the owner op's `conflict` flag shows it if it happens. |
 
@@ -368,7 +373,7 @@ Each slice is red-test-first, ships its docs (`docs/how-it-works.md` and its zh-
 | S12 | Subagents post and wait. | D2 | `src/pool/tool.ts`, `src/tools.ts` (`PARENT_ONLY`) | `tests/pool-child.test.ts`: a child posts; its claim is refused. |
 | S13 | **The time-block lifecycle** (§1, after Time blocks): the transition table, move-out on a far `until`, promotion of long blocks, re-entry on arrival, the wrap-guard exemption, the todo-result move call. | S1c, S9 (for the ttt rows), T3 | `src/pool/timeblock.ts`, `src/pool/rule.ts`, `src/pool/tool.ts`, `src/server/waitwatch.ts`, `src/wrapup.ts` | `tests/time-block-machine.test.ts`: the exhaustive walk and its four properties; a 45-minute todo block gets the move call; wrap refuses until it moves; a 10-hour parked item reopens at its time and its poster may reclaim it. |
 
-S1 is the fastest real value: it needs no ledger release, no pi-team-work release and no decision, and it closes the 12/10 case with the todos and car book that exist today. S1, S2, S4 and S6 can run in parallel worktrees after S1's `links.ts` lands (S2, S4 and S6 touch different files); S3 and S5 both edit `pool/tool.ts` and run in order; S7, S8 and S9 run in order after their pi-team-work releases.
+S1 is the fastest real value: it needs no ledger release, no pi-team-work release and no decision, and it closes the 12/10 case with the todos and car book that exist today. S1, S2, S4 and S6 can run in parallel worktrees after S1's `links.ts` lands (S2, S4 and S6 touch different files); S3 and S5 both edit `pool/tool.ts` and run in order; S7, S8 and S9 run in order after their pi-team-work releases. On the work store they are built as slices P1–P7 of [work-store §13.6](2026-12-11-work-store.md#136-slices), which replace their rows above.
 
 ## Risks
 
