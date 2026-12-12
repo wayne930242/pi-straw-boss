@@ -94,6 +94,24 @@ test("Teams preserves role, attendance and self controls, two presses for remova
 	assert.ok(!root.textContent.includes("Rotate key"));
 });
 
+test("Teams sends the word set index for an attended request and the approval bit for an unattended one", async (t) => {
+	const view = snapshot();
+	const common = { team: "team-id", teamName: "Lab", expires: 110_000 };
+	view.joinRequests = [
+		{ ...common, id: "a", label: "Laptop", short: "laptop", unattended: false, sets: [["one"], ["two"]] },
+		{ ...common, id: "b", label: "Worker", short: "worker", unattended: true, sets: [] },
+	];
+	const { root, calls } = await open(t, view);
+	const [laptop, worker] = root.querySelectorAll(".link-request");
+	assert.deepEqual(laptop!.querySelectorAll("button").map((b) => b.textContent), ["one", "two", "None of these: refuse"]);
+	assert.deepEqual(worker!.querySelectorAll("button").map((b) => b.textContent), ["Approve", "Refuse"]);
+	button(laptop!, "two").click();
+	await settle();
+	button(worker!, "Approve").click();
+	await settle();
+	assert.deepEqual(calls.filter(([name]) => name === "link/decide"), [["link/decide", { id: "a", pick: 1 }], ["link/decide", { id: "b", approve: true }]]);
+});
+
 test("Teams applies a prefill once, keeps edits, updates join progress independently and posts the two join steps in order", async (t) => {
 	const view = snapshot();
 	view.prefill = { kind: "join", session: "s", reason: "join Lab", text: "sample", label: "box", share: "presence" };
