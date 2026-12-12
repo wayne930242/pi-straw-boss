@@ -168,6 +168,8 @@ const ownerOf = (lock: string): LockOwner | undefined => {
  */
 export function withTopicLock<T>(file: string, fn: () => T): T {
 	const lock = `${file}.lock`, token = randomUUID(), owner = JSON.stringify({ pid: process.pid, token } satisfies LockOwner);
+	// Once removal unlinks `owner`, a waiting writer can rename over the empty folder. Move it off the shared path first.
+	const retire = (gone: string) => { renameSync(lock, gone); rmSync(gone, { recursive: true, force: true }); };
 	for (let i = 0; ; i++) {
 		const made = `${lock}.${token}.new`;
 		mkdirSync(made, { mode: 0o700 });
@@ -179,16 +181,14 @@ export function withTopicLock<T>(file: string, fn: () => T): T {
 		}
 		const held = ownerOf(lock);
 		if (held && !alive(held.pid)) {
-			// Its owner exited: move it aside under a name of its own (one taker wins the rename), then remove it.
-			const gone = `${lock}.${token}.gone`;
-			try { renameSync(lock, gone); rmSync(gone, { recursive: true, force: true }); } catch { /* another taker moved it first */ }
+			try { retire(`${lock}.${token}.gone`); } catch { /* another taker moved it first */ }
 			continue;
 		}
 		if (i >= 300) throw new Error(`The topic file ${basename(file)} stays locked by process ${held?.pid ?? "unknown"}; try again`);
 		pause(10);
 	}
 	try { return fn(); } finally {
-		if (ownerOf(lock)?.token === token) rmSync(lock, { recursive: true, force: true });
+		if (ownerOf(lock)?.token === token) retire(`${lock}.${token}.old`);
 	}
 }
 const locked = withTopicLock;
