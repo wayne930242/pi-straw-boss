@@ -66,16 +66,41 @@ test("a bad delta contributes nothing, cannot be a base, and leaves the last val
 	assert.deepEqual(snapshotOfBranch([result("r", "a"), b]), display, "orphan delta: keep legacy rpiv fallback");
 });
 
-test("31 deltas between checkpoints; every prefix and rewind agrees with writing the entire list", () => {
+test("an invalid allocator or delta field never advances the base, even when its other rows are valid", () => {
+	const bad = [
+		{ changes: [task(5, "collision")], nextId: 3 }, { changes: [], nextId: 1 }, { receivedMoves: ["not a move id"] },
+		...[{ uid: "bad" }, { origin: { session: "" } }, { moved: {} }, { graph: "fan-out" }, { check: { commands: [""] } },
+			{ evidence: [{ command: "test", result: "pass", at: "now", ref: "two words" }] }].map(extra => ({ changes: [{ ...now, ...extra }] })),
+	];
+	for (const fields of bad) {
+		const branch = [start, delta("bad", "a", "a", [now], fields)];
+		assert.equal(snapshotOfBranch(branch), start.data, JSON.stringify(fields));
+		branch.push(delta("good", "bad", "a", [other], { nextId: 3 }));
+		assert.deepEqual(ledgerList(branch)?.tasks, [old, other]);
+	}
+});
+
+test("partial tool rows never count as a legacy list, even without a checkpoint", async t => {
+	const partial = message("p", "r", { role: "toolResult", toolName: "todo", details: { partial: true, tasks: [now], nextId: 2 } });
+	const branch = [result("r", "a"), partial], path = join(dir, "partial.jsonl");
+	writeFileSync(path, lines([header(sessionId), ...branch]));
+	const reader = openReader(path);
+	t.after(() => reader.stop());
+	assert.equal((await reader.todos())?.[0]?.subject, "display");
+	assert.equal(snapshotOfBranch([partial]), undefined);
+	assert.equal(snapshotScan()(branch), display);
+});
+
+test("the writer checkpoints every 31 deltas, but readers must not silently truncate a longer valid chain", () => {
 	const scan = snapshotScan(), branch = [start];
 	let prev = "a";
 	const tasks: ReturnType<typeof task>[] = [old];
 	for (let i = 1; i <= 65; i++) {
 		const id = `d${i}`, n = 1 + (i * 17 % (tasks.length + 1));
 		const next = task(n, `進度 ${i}\n\"`, i % 2 ? "completed" : "pending");
-		if (i === 33) branch.push(full(id, prev, tasks));
+		if (i === 32) branch.push(full(id, prev, [...tasks]));
 		else {
-			if (i !== 32 && i !== 65) tasks[n - 1] = next;
+			tasks[n - 1] = next;
 			branch.push(delta(id, prev, prev, [next], { nextId: tasks.length + 1 }));
 		}
 		prev = id;
