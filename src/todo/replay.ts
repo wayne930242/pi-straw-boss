@@ -1,7 +1,8 @@
+import { deltaFields, moveId } from "./fields.ts";
+
 // The pi-todo-ledger journal. Callers supply one branch, newest first; a checkpoint ends the search.
 // A delta names the preceding valid ledger entry, not necessarily its immediate pi parent.
 export const TODO_V1 = "todo/v1", TODO_DELTA = "todo/delta-v1";
-const MAX_DELTAS = 31;
 type Json = Record<string, unknown>;
 interface Task extends Json { id: number; subject: string; status: string }
 export interface Snapshot extends Json { v: 1; tasks: Task[]; nextId: number }
@@ -24,22 +25,22 @@ export const isSnapshotV1 = (data: unknown): data is Snapshot => isObject(data) 
 /** Only a checkpoint stands on its own. Use ledgerOfBranch or ledgerScan for a list. */
 export const v1Of = (entry: unknown): Snapshot | undefined => isObject(entry) && entry.type === "custom" && entry.customType === TODO_V1 && isSnapshotV1(entry.data) ? entry.data : undefined;
 
-export interface LedgerState { snapshot: Snapshot; id?: string; depth: number }
+export interface LedgerState { snapshot: Snapshot; id?: string; reconstructed?: true }
 function apply(previous: LedgerState, entry: Json): LedgerState | undefined {
 	if (!name(previous.id) || !name(entry.id) || entry.id === previous.id || !isObject(entry.data)) return;
-	const { base, changes, ...fields } = entry.data;
-	if (base !== previous.id || fields.v !== 1 || !id(fields.nextId) || !name(fields.sessionId) || !Array.isArray(changes)) return;
-	if (!opt(fields.receivedMoves, v => Array.isArray(v) && v.every(name) && new Set(v).size === v.length)
-		|| !opt(fields.parent, v => isObject(v) && name(v.session) && name(v.item))) return;
+	const { base, changes, v, nextId, sessionId, receivedMoves, parent } = entry.data;
+	if (base !== previous.id || v !== 1 || !id(nextId) || !name(sessionId) || !Array.isArray(changes)) return;
+	if (!opt(receivedMoves, x => Array.isArray(x) && x.every(moveId) && new Set(x).size === x.length)
+		|| !opt(parent, x => isObject(x) && name(x.session) && name(x.item))) return;
 
-	// The unchanged rows are already validated. Keep their order and references, but never edit a previous snapshot.
+	// A checkpoint may predate optional fields. Validate those once on its first delta, then only on changed rows.
 	const changed = new Map<number, Task>();
 	for (const row of changes) {
-		if (!task(row) || changed.has(row.id)) return;
+		if (!task(row) || changed.has(row.id) || (previous.reconstructed && !deltaFields(row))) return;
 		changed.set(row.id, row);
 	}
 	const before = previous.snapshot.tasks;
-	if (!previous.depth && new Set(before.map(row => row.id)).size !== before.length) return; // ambiguous checkpoint
+	if (!previous.reconstructed && new Set(before.map(row => row.id)).size !== before.length) return; // ambiguous checkpoint
 	const tasks = before.map(row => {
 		const replacement = changed.get(row.id);
 		if (!replacement) return row;
@@ -47,7 +48,9 @@ function apply(previous: LedgerState, entry: Json): LedgerState | undefined {
 		return replacement;
 	});
 	for (const row of changed.values()) tasks.push(row);
-	return { id: entry.id, depth: previous.depth + 1, snapshot: { ...fields, v: 1, nextId: fields.nextId, tasks } };
+	if (tasks.some(row => row.id >= nextId || (!previous.reconstructed && !deltaFields(row)))) return;
+	const snapshot: Snapshot = { v, nextId, sessionId, tasks, ...(parent !== undefined && { parent }), ...(receivedMoves !== undefined && { receivedMoves }) };
+	return { id: entry.id, reconstructed: true, snapshot };
 }
 
 /** Read backwards to a valid checkpoint (or a cached prefix), then apply the intervening deltas forwards.
@@ -60,7 +63,7 @@ export class LedgerTail {
 		if (entry.customType === TODO_DELTA) this.pending.push(entry);
 		else {
 			const snapshot = v1Of(entry);
-			if (snapshot) this.checkpoint = { snapshot, depth: 0, id: name(entry.id) ? entry.id : undefined };
+			if (snapshot) this.checkpoint = { snapshot, id: name(entry.id) ? entry.id : undefined };
 		}
 		return !!this.checkpoint;
 	}
@@ -68,7 +71,8 @@ export class LedgerTail {
 		let state = this.checkpoint ?? prefix;
 		if (!state) return;
 		visit?.(state.snapshot);
-		for (let i = this.pending.length - 1; i >= 0 && state.depth < MAX_DELTAS; i--) {
+		// The writer checkpoints after 31 deltas; that cadence is not a reader-side validity rule.
+		for (let i = this.pending.length - 1; i >= 0; i--) {
 			const next = apply(state, this.pending[i]!);
 			if (next) { state = next; visit?.(next.snapshot); }
 		}

@@ -14,9 +14,15 @@ export interface StepLine { id: number; kind: string; status: Todo["status"]; na
 export const TODO_TEXT = 120, RUNS_MAX = 64;
 
 type BranchEntry = { type?: string; customType?: string; data?: unknown; message?: { role?: string; toolName?: string; details?: unknown } };
-/** rpiv-todo's state entry, and the details of a `todo` tool result, when they hold a todo list. */
+/** Partial ledger results contain display rows, never a replayable list, even on a branch with no checkpoint. */
+export const legacyDetails = (details: unknown) => (details as { partial?: unknown } | undefined)?.partial === true ? undefined : details;
 const stateOf = (entry: unknown): unknown => { const e = entry as BranchEntry; return e?.type === "custom" && e.customType === "rpiv-todo-state" && todosOf(e.data) ? e.data : undefined; };
-const resultOf = (entry: unknown): unknown => { const e = entry as BranchEntry; return e?.type === "message" && e.message?.role === "toolResult" && e.message.toolName === "todo" && todosOf(e.message.details) ? e.message.details : undefined; };
+const resultOf = (entry: unknown): unknown => {
+	const e = entry as BranchEntry;
+	if (e?.type !== "message" || e.message?.role !== "toolResult" || e.message.toolName !== "todo") return;
+	const details = legacyDetails(e.message.details);
+	return todosOf(details) ? details : undefined;
+};
 /** A branch's raw snapshot, tombstones included. Only without a valid ledger do we read rpiv-todo: state entries before legacy tool results. */
 export function snapshotOfBranch(entries: readonly unknown[]): unknown {
 	return ledgerOfBranch(entries) ?? newestOf(stateOf)(entries) ?? newestOf(resultOf)(entries);

@@ -5,7 +5,7 @@ import { type Graph, graphOf, isGraph } from "./duty.ts";
 import { cleanLabel } from "./eventmarks.ts";
 import { MAX_SB_BYTES, tooDeep } from "./train/spec.ts";
 import { spendOf, type TodoSpend, untilOf } from "./todoledger.ts";
-
+import { UID } from "./todo/fields.ts";
 // Session entries as displayable items: what the chat shows for each kind of entry, with previews capped so a page stays small.
 // `full` lifts the caps for the one-entry fetch (thinking text, whole tool result, images).
 
@@ -20,7 +20,7 @@ export interface StepInfo {
 	kind: string; name?: string; project?: string; app?: string; train?: string; round?: number; check?: string;
 	holds?: { lane?: string; target?: string }; load?: { max?: number; perCore?: number; weight?: number }; lock?: string; outcome?: "passed" | "failed" | "void"; why?: "superseded" | "skipped";
 }
-/** The ledger's todo uid. */ export const UID = /^t_[a-z2-7]{10}$/;
+export { UID };
 const STATUSES = new Set(["pending", "in_progress", "completed"]), AGENT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const obj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const cut = (v: unknown, n: number) => (typeof v === "string" && v ? v.slice(0, n) : undefined);

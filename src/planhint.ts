@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isCoordinatorDuty } from "./duty.ts";
 import { type Todo, todosOf } from "./items.ts";
-import { snapshotScan } from "./todo.ts";
+import { legacyDetails, snapshotScan } from "./todo.ts";
 
 // The planning rule at the moment it is missed (docs/specs/2026-11-26-plan-graph-jit.md; boss 2026-11-26 「sb 在派工當下送規則」): a coordinator or standing main whose `todo` create leaves it with open
 // todos and none names a graph gets planning.md §2 on that result, condensed from the file itself, so the wording has one source. Once, and once more only after its open todos named a graph
@@ -55,7 +55,7 @@ export function registerPlanHint(pi: ExtensionAPI, kind: () => string | undefine
 	pi.on("tool_result", (event, ctx) => {
 		const k = kind();
 		if (event.toolName !== "todo" || event.isError || (k !== "coordinator" && k !== "standing")) return;
-		const snapshot = ctx ? scan(ctx.sessionManager.getBranch()) : event.details, list = todosOf(snapshot);
+		const snapshot = ctx ? scan(ctx.sessionManager.getBranch()) : legacyDetails(event.details), list = todosOf(snapshot);
 		if (!list) return;
 		const open = openOf(list), missing = open.length > 0 && !open.some((t) => t.graph);
 		if (!missing) armed = true;

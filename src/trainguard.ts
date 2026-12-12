@@ -6,7 +6,7 @@ import { execFileSyncExe } from "./exe.mjs";
 import { startMs, writerAlive } from "./server/traingate.ts";
 import { serverCli } from "./server/version.ts";
 import { startOf } from "./startof.ts";
-import { snapshotScan } from "./todo.ts";
+import { legacyDetails, snapshotScan } from "./todo.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import { type Acceptance, acceptanceOf, checkAcceptRef, checkCar, checkEvidence, type EvidenceOptions, manifestBlocks, parseSlip, slipBlocks } from "./train/accept.ts";
 import { type Fetched, slipNeeds, type VersionSource } from "./train/needscheck.ts";
@@ -791,7 +791,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	pi.on("tool_result", (event, ctx) => {
 		if (event.toolName === "MonitorCreate" && event.isError === true && typeof event.toolCallId === "string") book.failedToStart(event.toolCallId);
 		if (event.toolName !== "todo" || event.isError === true || (!env.train() && !env.isMain())) return;
-		publish(rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch()) ?? (!ledger ? event.details : undefined)).rows, ctx);
+		publish(rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch()) ?? (!ledger ? legacyDetails(event.details) : undefined)).rows, ctx);
 	});
 	pi.on("turn_end", (_event, ctx) => {
 		if (!env.train() && !env.isMain()) return;

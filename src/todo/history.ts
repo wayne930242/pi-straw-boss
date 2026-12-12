@@ -1,4 +1,5 @@
 import { type Json, type Todo, todosOf } from "../items.ts";
+import { legacyDetails } from "../todo.ts";
 import { type LedgerState, LedgerTail, TODO_DELTA, TODO_V1 } from "./replay.ts";
 
 export type TodoHint = "ledger" | "entry" | "result";
@@ -32,7 +33,7 @@ export function historyScan<E extends { todo?: TodoHint }>() {
 		if (!next) for (const kind of ["entry", "result"] as const) {
 			for (const e of fallback) {
 				if (e.todo !== kind) continue;
-				const d = await read(e), tasks = todosOf(kind === "entry" ? d?.data : d?.message?.details);
+				const d = await read(e), tasks = todosOf(kind === "entry" ? d?.data : legacyDetails(d?.message?.details));
 				if (tasks) { prior = { kind, tasks }; break; }
 			}
 			if (prior?.kind === kind) break;
