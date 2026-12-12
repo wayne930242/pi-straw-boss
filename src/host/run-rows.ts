@@ -30,6 +30,7 @@ export class RunRows {
 				return {
 					id: r.id,
 					name: r.name,
+					...(r.harness && { harness: r.harness }),
 					...(r.agent && { agent: r.agent }),
 					...(r.runtimePlan && {
 						model: r.runtimePlan.modelId,

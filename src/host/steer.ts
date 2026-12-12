@@ -5,7 +5,7 @@ import { RUNTIME_KEY, readGlobalSlot, type SubagentRuntime } from "@weihung1017/
 import { RUN_END_EVENT, type RunEnd, runEndOf } from "./run-end.ts";
 import { steerSender } from "./steer-bus.ts";
 import { agyPeerNames } from "./agy-peers.ts";
-import { isAgy, sendToAgy } from "./agy-send.ts";
+import { codexRefusal, isPaneChild, sendToAgy } from "./agy-send.ts";
 
 interface Launch { id: string; name: string; file: string; scripts: string }
 /** A replacement pi can retain Maestro's process-wide running map, and a fork can copy another session's tool results. Require the launch acknowledgement
@@ -50,9 +50,9 @@ export function registerSteer(pi: ExtensionAPI): void {
 		if (event.toolName !== "intercom") return;
 		const { action, to } = event.input;
 		if ((action !== "send" && action !== "ask") || typeof to !== "string") return;
-		const { owned, live } = children(ctx), agy = owned.filter(r => isAgy(live(r)));
-		const hit = agy.find(r => r.id === to) ?? agy.find(r => r.name.toLowerCase() === to.toLowerCase() && nameFree(to));
-		if (hit) return { block: true, reason: `${hit.name} is an agy child; intercom cannot reach it — use subagent_steer (it types into its pane through Herdr)` };
+		const { owned, live } = children(ctx), panes = owned.filter(r => isPaneChild(live(r)));
+		const hit = panes.find(r => r.id === to) ?? panes.find(r => r.name.toLowerCase() === to.toLowerCase() && nameFree(to));
+		if (hit) return { block: true, reason: live(hit)?.harness === "codex" ? codexRefusal : `${hit.name} is an agy child; intercom cannot reach it — use subagent_steer (it types into its pane through Herdr)` };
 	});
 	pi.registerTool({ name: "subagent_steer", label: "Steer a running child", description: "Give a running child that you launched or resumed a correction, by exact name or run id. A busy child takes it at the next step; an idle child starts a turn. Do not resend an unconfirmed steer blindly.",
 		parameters: Type.Object({ name: Type.Optional(Type.String()), id: Type.Optional(Type.String()), message: Type.String({ minLength: 1 }) }),
@@ -71,7 +71,8 @@ export function registerSteer(pi: ExtensionAPI): void {
 			};
 			if (!row) return ended();
 			// An agy child has no pi-intercom: Maestro types the steer into its Herdr pane, or says why it did not (agy at its own prompt, pane state unread).
-			if (isAgy(row)) { const sent = await sendToAgy(readGlobalSlot<SubagentRuntime>(RUNTIME_KEY), row, message);
+			if (row.harness === "codex") return answer("refused", codexRefusal);
+			if (row.harness === "agy") { const sent = await sendToAgy(readGlobalSlot<SubagentRuntime>(RUNTIME_KEY), row, message);
 				return sent.ok ? answer("delivered", `Delivered to agy child ${JSON.stringify(target.name)} (${target.id}): typed into its Herdr pane.`) : answer("refused", `Not sent to agy child ${JSON.stringify(target.name)} (${target.id}): ${sent.error}`); }
 			const off = pi.events.on(RUN_END_EVENT, raw => {
 				const end = raw as RunEnd;

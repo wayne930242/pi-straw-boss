@@ -22,7 +22,7 @@ export interface TopicGateQuery { v: 1; agent?: string; cwd: string; home?: stri
 export const LEDGER_TOPIC_GUARD = "sb-topic";
 export const BASH_OVERRIDE = /#\s*sb-topic-override:\s*(.+)$/m;
 /** The roles that only read (and report): a launch of one passes wherever it reads. */
-const READ_ONLY = new Set(["reader", "scout", "reviewer", "adversarial-reviewer", "visual-tester"]);
+const READ_ONLY = new Set(["reader", "scout", "reviewer", "adversarial-reviewer", "media-tester", "visual-tester"]);
 export const readOnlyRole = (agent: string | undefined) => agent !== undefined && (READ_ONLY.has(agent) || /scout|research|review/i.test(agent));
 
 const expand = (p: string) => (p === "~" || p.startsWith("~/") ? homedir() + p.slice(1) : p);

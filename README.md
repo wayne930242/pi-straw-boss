@@ -47,7 +47,7 @@ It needs pi inside [Herdr](https://herdr.dev) 0.9.4 or newer, Herdr's pi integra
 The install brings subagent dispatch too (`subagent`, `subagent_cancel`, `subagent_resume`, `subagents_list`), hosted by sb on the Maestro engine, from any pi session; dispatch works without pi-intercom. With pi-intercom 0.19.0 or newer, the parent can also correct a running child with `subagent_steer`. Straw Boss replaces the retired pi-herdr-agents host. If it is still loaded, follow the startup warning's `pi remove` command and then `/reload` ([The subagent host](https://wayne930242.github.io/pi-straw-boss/docs/reference/how-it-works/the-subagent-host/)).
 The merge train also needs `integrating` and `deploying` skills that declare the [merge-train contract](https://wayne930242.github.io/pi-straw-boss/docs/guide/merge-train/#the-merge-train-contract).
 Windows support is experimental.
-sb ships the roles its agents run as (`worker`, `writer`, `reader`, `scout`, `planner`, `reviewer`, `visual-tester`, `adversarial-reviewer`); uninstall pi-herdr-roles, whose same-named roles would collide. Planners use `coordinating` and stop after the plan; scouts use `investigating`, reviewers use `inspecting`, and a worker gets `coding` or `writing` from its brief.
+sb ships the roles its agents run as (`worker`, `writer`, `reader`, `scout`, `planner`, `reviewer`, `media-tester`, `visual-tester`, `adversarial-reviewer`); uninstall pi-herdr-roles, whose same-named roles would collide. Planners use `coordinating` and stop after the plan; scouts use `investigating`, reviewers use `inspecting`, and a worker gets `coding` or `writing` from its brief.
 See [Install](https://wayne930242.github.io/pi-straw-boss/docs/guide/install/) for the optional packages it works with.
 
 ## Quick start

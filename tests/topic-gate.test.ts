@@ -61,7 +61,7 @@ test("a worker launched outside the topic is refused with the topic, the place, 
 
 test("read-only work passes: a scout, a reviewer or a research role anywhere, and a worker inside the topic (its worktree is the repository) or in a folder of no repository", async () => {
 	const { a, r } = await sbMain();
-	for (const agent of ["reader", "scout", "reviewer", "adversarial-reviewer", "visual-tester", "web-research"]) assert.equal(launch(a, { agent, cwd: r.ttt }), undefined, agent);
+	for (const agent of ["reader", "scout", "reviewer", "adversarial-reviewer", "media-tester", "visual-tester", "web-research"]) assert.equal(launch(a, { agent, cwd: r.ttt }), undefined, agent);
 	assert.equal(launch(a, { agent: "worker", cwd: join(r.wt, "src") }), undefined);
 	assert.equal(launch(a, { agent: "worker", cwd: r.sb }), undefined);
 	assert.equal(launch(a, { agent: "worker", cwd: r.plain }), undefined, "no repository: not judged");

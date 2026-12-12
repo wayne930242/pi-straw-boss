@@ -45,6 +45,12 @@ test("the payload is exactly pi-herdr-agents 2045e55's: version 1, one detached 
 	});
 });
 
+test("the public rows identify each external harness", async t => {
+	const w = await world(); t.after(() => __test__.runningSubagents.clear());
+	for (const harness of ["agy", "codex"]) __test__.runningSubagents.set(harness, run(harness, harness, { harness }) as never);
+	assert.deepEqual((w.probe() as { rows: { harness?: string }[] }).rows.map(r => r.harness), ["agy", "codex"]);
+});
+
 test("a worker launched with no todo is a normal row: in the box when nobody claims it, gone from it when a ledger claims it for its other-workers group", async (t) => {
 	t.mock.timers.enable({ apis: ["Date"], now: 61_000 });
 	const w = await world();

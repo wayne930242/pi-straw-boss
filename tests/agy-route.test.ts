@@ -35,11 +35,11 @@ async function world() {
 	let refusal: string | undefined;
 	runtime.session = { getControlTaskId: (id: string) => (runtime.runningSubagents.has(id) ? `control-${id}` : undefined), send: async (control: string, text: string) => { if (refusal) throw new Error(refusal); sends.push({ control, text }); } };
 	cleanup = async () => { runtime.runningSubagents.clear(); runtime.session = before; await f.emit("session_shutdown", { reason: "quit" }); rmSync(dir, { recursive: true, force: true }); };
-	const add = (name: string, { owner = "parent", agy = true } = {}) => {
+	const add = (name: string, { owner = "parent", agy = true, harness = "agy" } = {}) => {
 		const id = randomUUID(), art = join(dir, "artifacts", owner), sessionFile = join(dir, `now_${id}.jsonl`), activityFile = join(art, "subagent-activity", `${id}.json`), launchScriptFile = join(art, "subagent-scripts", `${name}-${id}.sh`);
 		mkdirSync(join(art, "subagent-activity"), { recursive: true }); writeFileSync(activityFile, JSON.stringify({ phase: "active" }));
 		entries.push({ type: "message", message: { role: "toolResult", toolName: "subagent", details: { id, name, launchScriptFile, sessionFile } } });
-		runtime.runningSubagents.set(id, { id, name, sessionFile, launchScriptFile, lifecycle: { process: { kind: "running" } }, ...(agy ? { harness: "agy" } : { activityFile }) });
+		runtime.runningSubagents.set(id, { id, name, sessionFile, launchScriptFile, lifecycle: { process: { kind: "running" } }, ...(agy ? { harness } : { activityFile }) });
 		return { id, name };
 	};
 	const call = (args: { id?: string; name?: string }, message = "Check the units.") => steer.execute("call", { ...args, message }, undefined, undefined, f.ctx) as Promise<{ details: { status: string }; content: { text: string }[] }>;
@@ -56,6 +56,14 @@ test("intercom guards only this session's live agy addresses and yields a shared
 	assert.equal(await w.guard(run.name), undefined); assert.deepEqual(await w.guard(run.id), blocked);
 	assert.equal(await w.guard(w.add("foreign", { owner: "another" }).id), undefined);
 	assert.equal(await w.guard(w.add("reader", { agy: false }).id), undefined); assert.deepEqual(w.sends, []);
+});
+
+test("codex refuses steer and intercom without sending", async () => {
+	const w = await world(), run = w.add("video", { harness: "codex" });
+	const r = await w.call({ id: run.id });
+	const reason = "a codex child takes no messages; cancel and resume it with the message";
+	assert.equal(r.details.status, "refused"); assert.equal(r.content[0]!.text, reason);
+	assert.deepEqual(await w.guard(run.id), { block: true, reason }); assert.deepEqual(w.sends, []);
 });
 
 test("a disconnected roster yields names but not an owned live run id", async () => {

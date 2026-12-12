@@ -228,7 +228,7 @@ test("on an attended device at red a normal worker gets a ticket whose block rea
 
 	assert.equal(a.admit("c3", worker("web-hotfix"), branch), undefined, "an urgent todo's launch passes (its tier was checked when the todo was written)");
 	assert.equal(a.admit("c4", worker("web-schema"), branch), undefined, "so does the launch of its prerequisite, which counts as urgent");
-	for (const agent of ["reader", "scout", "planner", "reviewer", "visual-tester"]) assert.equal(a.admit(`c-${agent}`, { agent, name: agent }), undefined, `${agent} is no worker`);
+	for (const agent of ["reader", "scout", "planner", "reviewer", "media-tester", "visual-tester"]) assert.equal(a.admit(`c-${agent}`, { agent, name: agent }), undefined, `${agent} is no worker`);
 	assert.equal(a.admit("c5", worker("web-test"), branch, "subagent_resume"), undefined, "a resume passes");
 	assert.equal(main("s-child", { delegated: true }).admit("c6", worker("child-step")), undefined, "a subagent's own launch passes: its parent waits on it");
 	assert.match(d.logs.at(-1)!, /^admit-delegated session=s-child name=child-step$/);

@@ -27,7 +27,7 @@ Save the report with its screenshots as an HTML page with `write`, open it with 
 
 ## Summary
 
-Overall impression. Ready to ship?
+Summarize what you observed. Do not decide acceptance or whether to ship.
 
 ## Findings
 

@@ -8,7 +8,7 @@ import rolePack, { ROLE_DISCOVERY_EVENT, ROLES_DIR } from "../src/rolepack.ts";
 
 // sb ships the role pack (docs/specs/2026-11-09-agent-kinds.md §9, D11; phase 2 step 5.1).
 const root = fileURLToPath(new URL("..", import.meta.url));
-const ROLES = ["adversarial-reviewer", "isolated", "planner", "reader", "reviewer", "scout", "visual-tester", "worker", "writer"]; // the watchdog was retired in 0.83.0 (boss_watch)
+const ROLES = ["adversarial-reviewer", "isolated", "media-tester", "planner", "reader", "reviewer", "scout", "visual-tester", "worker", "writer"]; // the watchdog was retired in 0.83.0 (boss_watch)
 const text = (name: string) => readFileSync(join(root, "roles", `${name}.md`), "utf8");
 
 /** A pi with an event bus and lifecycle handlers, as the role pack sees it. */
@@ -75,6 +75,8 @@ test("every role file has the shape pi-herdr-agents' catalog accepts", () => {
 const toolsOf = (role: string) => /^tools:\s*(.*)$/m.exec(text(role).split("\n---\n")[0]!)?.[1]?.split(",").map((t) => t.trim());
 
 test("each role carries the tools: line of §9's table (worker and adversarial-reviewer have none: every tool)", () => {
+	assert.match(text("media-tester"), /^model: codex\/gpt-6\.3-astra$/m);
+	assert.equal(toolsOf("media-tester"), undefined);
 	assert.equal(toolsOf("worker"), undefined);
 	assert.equal(toolsOf("isolated"), undefined);
 	assert.match(text("isolated").split("\n---\n")[0]!, /^isolated: true$/m);
@@ -109,7 +111,7 @@ test("each role names its brief fields and its way to the user (§9)", () => {
 
 // D7: concise role prompts. A sentence said twice in a file says nothing the first did not; each file stays at or under the length it had at the pack's first release (0.79.0; the watchdog's at its own, phase 3; RP3-F003's caller_ping line was dropped by RD3-F001: caller_ping ends a non-persistent child).
 // D, review threads (0.84.0, docs/specs/2026-11-23-lite-b2-d-e-f.md §2.5; measured): reviewer 132 to 136 and worker 38 to 42, each a `## Review thread` section of one paragraph.
-const PINNED: Record<string, number> = { "adversarial-reviewer": 154, planner: 89, reviewer: 137, scout: 80, "visual-tester": 54, worker: 42, isolated: 43, writer: 15, reader: 15 };
+const PINNED: Record<string, number> = { "adversarial-reviewer": 154, planner: 89, reviewer: 137, scout: 80, "media-tester": 10, "visual-tester": 54, worker: 42, isolated: 43, writer: 15, reader: 15 };
 test("the D7 role checks: no repeated sentence within a file, and each file at or under its pinned length", () => {
 	for (const role of ROLES) {
 		const lines = text(role).trimEnd().split("\n").length;

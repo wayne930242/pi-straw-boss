@@ -4,7 +4,7 @@ export const COORDINATOR_DUTIES = ["coordinator", "integrator", "standing"] as c
 export const WORKER_DUTIES = ["worker", "scout", "planner", "reviewer"] as const; // "train" stays the Role; `watchdog` was retired in 0.83.0 (boss_watch)
 export type Duty = (typeof COORDINATOR_DUTIES)[number] | (typeof WORKER_DUTIES)[number];
 export type CoordinatorDuty = (typeof COORDINATOR_DUTIES)[number];
-const AGENT_DUTY: Record<string, Duty> = { worker: "worker", isolated: "worker", writer: "worker", scout: "scout", planner: "planner", reviewer: "reviewer", reader: "reviewer", "visual-tester": "reviewer", "adversarial-reviewer": "reviewer" };
+const AGENT_DUTY: Record<string, Duty> = { worker: "worker", isolated: "worker", writer: "worker", scout: "scout", planner: "planner", reviewer: "reviewer", reader: "reviewer", "media-tester": "reviewer", "visual-tester": "reviewer", "adversarial-reviewer": "reviewer" };
 export const GRAPHS = ["single-loop", "fan-out/fan-in", "orchestrator-worker"] as const; // planning.md §1; a graph is not a duty (D10)
 export type Graph = (typeof GRAPHS)[number];
 export const isCoordinatorDuty = (v: unknown): v is CoordinatorDuty => typeof v === "string" && (COORDINATOR_DUTIES as readonly string[]).includes(v);

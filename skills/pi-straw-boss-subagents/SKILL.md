@@ -34,7 +34,7 @@ The simple mode has no persistent specialists (`subagent_send`, `subagent_stop`)
 | `topicOverride` | Only when the boss said to do work outside your topic here: his words, verbatim, from his message in this session. |
 | `systemPrompt`, `skills`, `tools`, `fork`, `interactive` | As their descriptions say. |
 
-A tab's main is held to its topic (`boss_topic`): a writing launch (any role but `reader`, `scout`, `reviewer`, `adversarial-reviewer`, `visual-tester`, or a research or review role; a bare launch writes) whose `cwd` is in a repository outside the topic is refused, and so are a `git worktree add` or a new branch there and a todo anchored there. The refusal gives the `call_tower` arguments (`why: "route"`, the repository as `route`) that hand the work to the tower, which routes it to that topic's main or opens one. Only the tower widens a topic. A tower, a train, an integrator, and a chatter are not held to one.
+A tab's main is held to its topic (`boss_topic`): a writing launch (any role but `reader`, `scout`, `reviewer`, `adversarial-reviewer`, `media-tester`, `visual-tester`, or a research or review role; a bare launch writes) whose `cwd` is in a repository outside the topic is refused, and so are a `git worktree add` or a new branch there and a todo anchored there. The refusal gives the `call_tower` arguments (`why: "route"`, the repository as `route`) that hand the work to the tower, which routes it to that topic's main or opens one. Only the tower widens a topic. A tower, a train, an integrator, and a chatter are not held to one.
 
 Name coordinated children `<task>-<role>[-n]`, for example `login-api`.
 
