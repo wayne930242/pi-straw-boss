@@ -4,20 +4,20 @@ import { clean, safeSession } from "./board.ts";
 import { fieldsOf, bodyOf } from "./header.ts";
 import { applyReceipt, isObject, str, type Sends } from "./owedreceipt.ts";
 import { handedNote } from "./moments.ts";
-import type { Kit } from "./state.ts";
+import { DROPPED_ENTRY, isDrop, type Dropped } from "./owed/closure.ts";
 
 // Owed replies (docs/specs/2026-11-30-topic-mains.md, Owed replies): an intercom ask that reached a main, or a message whose sb header says `reply=expected` (a tower's forward or handoff, any message marked reply), is
 // owed (a tower's hand-off stamped `fwd-from` to that session, docs/specs/2026-12-02-tower-direct.md §4) until the main answers it, its asker supersedes it, or 24 hours pass. sb reads them from the main's own branch (no store of its own), reminds the main once at the start of a turn of each one an earlier
-// turn ended without answering, and writes them to `<state>/owed/<session>.json` for the board and the tower's brief. pi-intercom tells no extension of an asker's cancel, so a cancelled ask lapses at 24 h.
+// turn ended without answering, and writes them to `<state>/owed/<session>.json` for the board and the tower's brief. A confirmed drop stays on the branch; the board file projects the open items and the reasons for recent drops.
 
 export const OWED_MS = 24 * 3600_000;
 export const OWED_MESSAGE = "straw-boss-owed";
 /** A fork's entry on a branch (fork.ts, docs/specs/2026-11-30-boss-fork.md): `owed` names the replies the source handed over, `owes` the ones the new main took, each answered by a send to its asker. */
 export const FORK_OWED_ENTRY = "straw-boss-fork";
-export interface Owed { id: string; from: { id: string; name?: string }; at: number; text: string; /** An sb message of a tower: a call_tower to that tower answers it. A native ask is never one, even from a tower: pi-intercom answers it by its id. */ tower: boolean; /** A native intercom ask (pi-intercom's `expectsReply`), which `intercom reply` answers; else an sb message marked reply=expected, which pi-intercom has no reply for. */ native: boolean; /** An earlier turn ended with it unanswered. */ waited: boolean }
+export interface Owed { senderPid?: number; id: string; from: { id: string; name?: string }; at: number; text: string; /** An sb message of a tower: a call_tower to that tower answers it. A native ask is never one, even from a tower: pi-intercom answers it by its id. */ tower: boolean; /** A native intercom ask (pi-intercom's `expectsReply`), which `intercom reply` answers; else an sb message marked reply=expected, which pi-intercom has no reply for. */ native: boolean; /** An earlier turn ended with it unanswered. */ waited: boolean }
 
 /** A scan of a branch, kept between turns (F012): the open items with the place each came at, the place of the last assistant message, how many entries it read, and the id of the last one. */
-export interface OwedScan { open: Map<string, Owed & { seq: number }>; last: number; count: number; tip?: string; sends: Sends; /** The replies handed to a fork: never owed here again, wherever on the branch their message stands. */ handed?: Set<string> }
+export interface OwedScan { drops: Map<string, Dropped>; open: Map<string, Owed & { seq: number }>; last: number; count: number; tip?: string; sends: Sends; /** The replies handed to a fork: never owed here again, wherever on the branch their message stands. */ handed?: Set<string> }
 const idOf = (e: unknown) => (isObject(e) && typeof e.id === "string" ? e.id : undefined);
 
 /**
@@ -28,6 +28,8 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 	const same = prior && prior.count <= entries.length && (prior.count === 0 || idOf(entries[prior.count - 1]) === prior.tip) && prior.tip !== undefined;
 	// A resumed scan drops what lapsed since (review F012): an item past OWED_MS is never copied or walked again.
 	const open = same ? new Map([...prior.open].filter(([, o]) => now - o.at <= OWED_MS).map(([k, o]) => [k, { ...o }])) : new Map<string, Owed & { seq: number }>();
+	const drops = new Map(same ? [...prior.drops].filter(([, d]) => now - d.at <= OWED_MS) : []);
+	const drop = (d: Dropped) => { drops.set(d.id, d); if (open.get(d.id)?.from.id === d.from) open.delete(d.id); };
 	let last = same ? prior.last : -1;
 	const handed = new Set(same ? prior.handed : []);
 	const sends = new Map(same ? prior.sends : []);
@@ -46,7 +48,8 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 			const at = [m.receiverReceivedAt, m.injectedAt, m.timestamp].find((t): t is number => typeof t === "number" && Number.isFinite(t)) ?? now;
 			if (now - at > OWED_MS) continue; // lapsed already: never held, never walked again
 			const body = bodyOf(text), note = forFrom ? `\n\n${handedNote(forFrom)}` : "";
-			open.set(m.id, { id: m.id, from: forFrom ? { id: forFrom } : from, at, text: clean(note && body.endsWith(note) ? body.slice(0, -note.length) : body, 120), tower: tower && !forFrom, native: m.expectsReply === true, waited: false, seq: i });
+			const pid = e.details.from.pid, senderPid = !forFrom && !tower && !m.crossMachine && e.details.from.trustedLocal === true && typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+			open.set(m.id, { id: m.id, ...(senderPid && { senderPid }), from: forFrom ? { id: forFrom } : from, at, text: clean(note && body.endsWith(note) ? body.slice(0, -note.length) : body, 120), tower: tower && !forFrom, native: m.expectsReply === true, waited: false, seq: i });
 			continue;
 		}
 		if (e.type === "custom" && e.customType === FORK_OWED_ENTRY && isObject(e.data)) {
@@ -55,10 +58,14 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 			continue;
 		}
 		if (e.type === "message" && isObject(e.message) && e.message.role === "assistant") last = i;
-		if (open.size) applyReceipt(e, open, sends, last); else sends.clear();
+		if (e.type === "custom" && e.customType === DROPPED_ENTRY && Array.isArray(e.data)) for (const d of e.data) if (isDrop(d) && now - d.at <= OWED_MS) drop(d);
+		if (!open.size) { sends.clear(); continue; }
+		const receipt = applyReceipt(e, open, sends, last);
+		if (receipt) drop(receipt);
 	}
 	for (const id of handed) open.delete(id);
-	return { open, last, sends, count: entries.length, ...(idOf(entries.at(-1)) ? { tip: idOf(entries.at(-1))! } : {}), ...(handed.size ? { handed } : {}) };
+	for (const d of drops.values()) if (open.get(d.id)?.from.id === d.from) open.delete(d.id);
+	return { open, drops, last, sends, count: entries.length, ...(idOf(entries.at(-1)) ? { tip: idOf(entries.at(-1))! } : {}), ...(handed.size ? { handed } : {}) };
 }
 /** The items of a scan, oldest first: those still within `OWED_MS`, each `waited` when an assistant message came after it. */
 export const owedList = (scan: OwedScan, now: number): Owed[] => [...scan.open.values()].filter((o) => now - o.at <= OWED_MS).map(({ seq, ...o }) => ({ ...o, waited: scan.last > seq }));
@@ -78,7 +85,7 @@ export function reminder(items: readonly Owed[], now: number): string | undefine
 }
 
 export const owedDir = (stateDir: string) => join(stateDir, "owed");
-export interface OwedFile { v: 1; session: string; items: { from: string; at: number; text: string }[] }
+export interface OwedFile { v: 1; session: string; dropped?: Dropped[]; items: { from: string; at: number; text: string }[] }
 /** The owed items of every session that wrote some, by session. */
 export function readOwed(dir: string, now: number): Map<string, OwedFile["items"]> {
 	let names: string[] = [];
@@ -92,39 +99,12 @@ export function readOwed(dir: string, now: number): Map<string, OwedFile["items"
 		} catch { return []; }
 	}));
 }
-function writeOwed(dir: string, session: string, items: readonly Owed[]): void {
+export function writeOwed(dir: string, session: string, items: readonly Owed[], drops: Dropped[]): void {
 	if (!safeSession(session)) return;
 	const file = join(dir, `${session}.json`);
-	if (!items.length) return void rmSync(file, { force: true });
+	if (!items.length && !drops.length) return void rmSync(file, { force: true });
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const temp = `${file}.${process.pid}.tmp`;
-	writeFileSync(temp, `${JSON.stringify({ v: 1, session, items: items.map((o) => ({ from: o.from.name ?? o.from.id, at: o.at, text: o.text })) } satisfies OwedFile)}\n`, { mode: 0o600 });
+	writeFileSync(temp, `${JSON.stringify({ v: 1, session, ...(drops.length && { dropped: drops }), items: items.map((o) => ({ from: o.from.name ?? o.from.id, at: o.at, text: o.text })) } satisfies OwedFile)}\n`, { mode: 0o600 });
 	renameSync(temp, file);
-}
-
-/** A main's owed replies: the reminder at `before_agent_start`, the file at each turn's end, and its removal at the end of the session. */
-export function registerOwed(kit: Kit, isMain: () => boolean): void {
-	const { pi, cfg, me, guiDir } = kit, dir = owedDir(guiDir);
-	let written = "", wrote: string | undefined, scan: OwedScan | undefined;
-	// Each turn reads only what the branch gained since the last read (F012); a branch that changed under it (a /tree move, a compaction's new leaf) is read again whole.
-	const items = (ctx: unknown) => {
-		const now = cfg.now();
-		try { return owedList((scan = scanOwed((ctx as { sessionManager: { getBranch(): readonly unknown[] } }).sessionManager.getBranch(), me(), now, scan)), now); } catch { return []; }
-	};
-	const publish = (list: readonly Owed[]) => {
-		const key = JSON.stringify(list.map((o) => o.id));
-		if (key === written || !me()) return;
-		try { writeOwed(dir, me(), list); written = key; wrote = me(); } catch { /* the next turn writes it */ }
-	};
-	pi.on("before_agent_start", (_event, ctx) => {
-		if (!isMain()) return undefined;
-		const list = items(ctx), text = reminder(list, cfg.now());
-		publish(list);
-		return text ? { message: { customType: OWED_MESSAGE, content: text, display: false } } : undefined;
-	});
-	pi.on("turn_end", (_event, ctx) => void (isMain() ? publish(items(ctx)) : wrote && publish([])));
-	pi.on("session_shutdown", (event) => {
-		if ((event as { reason?: string }).reason === "reload" || !wrote) return;
-		try { rmSync(join(dir, `${wrote}.json`), { force: true }); } catch { /* gone */ }
-	});
 }
