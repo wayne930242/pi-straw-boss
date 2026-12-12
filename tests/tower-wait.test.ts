@@ -31,7 +31,7 @@ test("the boss drops a wait by its id, with no rev: the server drops it from the
 	const done = memoryRequest(slot, "wA", NOW, { op: "drop", id: "W1" }, log);
 	assert.equal(done.status, 200);
 	assert.deepEqual((done.body.entries as { id: string }[]).map((e) => e.id), ["W2"], "W1 is gone from the memory file's view");
-	assert.deepEqual(memorySummary(readMemory(slot, "wA", NOW).memory).bossWaits, [], "the snapshot no longer carries it");
+	assert.deepEqual(memorySummary(readMemory(slot, "wA", NOW).memory, NOW).bossWaits, [], "the snapshot no longer carries it");
 	const read = req(slot, { op: "read" });
 	assert.deepEqual((read.body.entries as { id: string }[]).map((e) => e.id), ["W2"], "and from the next read");
 	assert.deepEqual(lines, [{ event: "tower-memory", fields: { workspace: "wA", op: "drop", by: "boss", id: "W1" } }]);

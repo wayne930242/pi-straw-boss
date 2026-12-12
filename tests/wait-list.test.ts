@@ -10,6 +10,7 @@ import { digestOf, waitRows } from "../src/server/waitlist.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
 import { type Running, until } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
+import { fakeClock } from "./fake-clock.ts";
 
 // The boss's wait cards as one read (docs/specs/2026-11-10-wait-cards-tui.md, §1; todo #144 task 1): `boss-waits` lists every tower's and the head's open cards, a run token is refused it, and the polls of a standing prompt and of a
 // local or head run carry the digest of the pane's own tower (an ally run's carries none).
@@ -156,17 +157,38 @@ test("a local and a head run's poll carries the digest of its own tower; an ally
 	assert.deepEqual((h.waits as { do: string }[]).map((w) => w.do), ["head card"]);
 });
 
-test("the reader leaves out what the head's page hides as lapsed, and reports a memory it cannot read without listing from it", async () => {
+test("the reader leaves out lapsed waits on both tiers, and reports a memory it cannot read without listing from it", async () => {
 	const slot = world.slot;
 	plant(HEAD_KEY, { id: "W1", card: card() as never, due: iso(NOW - 60_000) });
 	plant("wA", { id: "W1", card: card() as never, due: iso(NOW - 60_000) });
-	assert.equal(waitRows(slot, HEAD_KEY, NOW, true).rows.length, 0, "a lapsed head wait is hidden as the page hides it");
-	assert.equal(waitRows(slot, "wA", NOW, false).rows.length, 1, "a tower's own is as listed as its page");
+	assert.equal(waitRows(slot, HEAD_KEY, NOW).rows.length, 0, "a lapsed head wait is hidden as the page hides it");
+	assert.equal(waitRows(slot, "wA", NOW).rows.length, 0, "a workspace wait lapses at its due too");
 	mkdirSync(join(slot.dir, "tower", "wC"), { recursive: true });
 	writeFileSync(join(slot.dir, "tower", "wC", "memory.json"), "{ not json");
-	const broken = waitRows(slot, "wC", NOW, false);
+	const broken = waitRows(slot, "wC", NOW);
 	assert.deepEqual(broken.rows, []);
 	assert.match(String(broken.problem), /unreadable/);
+});
+
+test("24 hours from raising: both tiers stop listing and counting the boss's waits together, even with a later due", async () => {
+	const clock = world.towerClock = fakeClock(NOW);
+	const s = await setup("wA");
+	await world.expose!.head.ensure();
+	const end = NOW + 86_400_000;
+	for (const key of [HEAD_KEY, "wA"]) {
+		plant(key, { id: "W1", at: iso(NOW), card: card() as never });
+		plant(key, { id: "W2", at: iso(NOW), card: card() as never, due: iso(end + 60_000) });
+	}
+	const counts = async () => [
+		...(await listed(s)).towers.map(t => t.waits.length),
+		world.expose!.runs.view(world.expose!.head.status()!.workspace)!.memory!.waits,
+		world.expose!.runs.view("wA")!.memory!.waits,
+		world.expose!.waitDigest("wA")!.waits.length,
+	];
+	clock.advance(end - NOW - 1);
+	assert.deepEqual(await counts(), [2, 2, 2, 2, 2]);
+	clock.advance(1);
+	assert.deepEqual(await counts(), [0, 0, 0, 0, 0], `the boundary is inclusive at ${clock.now()}`);
 });
 
 test("the tower of the pane that asks (`own`, a workspace id; the head's own Herdr workspace names the head) is listed first and marked, the rest keep their order", async () => {

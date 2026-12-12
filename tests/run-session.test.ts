@@ -680,6 +680,16 @@ test("a quit that is not after tower_done tells the server the run was quit (run
 	assert.equal(srv.requests.filter((q) => q.cmd === "run-release").length, 0, "a quit is not a release");
 });
 
+test("repeated tower_done calls after acceptance do not submit another note or ask pi to exit twice", async () => {
+	const srv = server();
+	srv.push("e1", "Auto watch");
+	const r = await rig(srv);
+	r.faux.setResponses([call("tower_done", { note: "first" }), call("tower_done", { note: "duplicate" }), call("tower_done", { note: "third" }), fauxAssistantMessage("bye")]);
+	await until(() => results(r.session).length === 3, "the model repeated tower_done before pi left");
+	assert.deepEqual(srv.requests.filter(q => q.cmd === "run-done").map(q => q.note), ["first"]);
+	assert.equal(r.shutdowns.length, 1);
+});
+
 test("after tower_done ends the run, the quit that follows tells the server nothing more", async () => {
 	const srv = server();
 	srv.push("e1", "go");

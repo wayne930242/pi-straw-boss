@@ -1334,6 +1334,7 @@
 	"wc_secret_parked": "自動模式中不輸入密鑰：先結束自動模式，再開始這張卡",
 	"back_title": "你不在的時候",
 	"back_when": "自動模式從 {from} 到 {until}",
+	"back_sleep": "。Mac 睡眠約 {hours} 小時 {minutes} 分鐘，期間沒有巡查。",
 	"back_parked": "暫放給你的事（{n}）",
 	"back_none": "沒有暫放給你的事。",
 	"back_settled": "另有 {n} 件之後已經回覆，不再等了。",

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { secretShaped } from "./waitcard.ts";
+import { sampleSleep, type SleepClock, sleepOf } from "./autosleep.ts";
 import { type WatchReport, type WatchState, watchOf } from "./autowatch.ts";
 import { type BoxAsk, buildReport, endEvent, type ParkedRow, type Report, reportText } from "./autotower.ts";
 import { REPORT_FILE, AUTO_FILE, type AutoState, type By, isOwn, matchBoss, OWN_FILE, type Own, type Pending, readAuto, readOwn, seal } from "../autostate.ts";
@@ -20,6 +21,8 @@ export interface AutoDeps {
 	/** The state root: `auto.json` and `auto-own.json` live here, so every Herdr slot's sessions read the same file. */
 	dir: string;
 	now(): number;
+	/** Milliseconds of CPU ticks per core, including idle time. */
+	sleepTicks?(): number | undefined;
 	log(event: string, facts: Record<string, string | number | boolean | undefined>): void;
 	/** A pending id; a test fixes it. */
 	id?(): string;
@@ -44,7 +47,7 @@ const whoFacts = (by: By) => ({ via: by.via, name: by.name, session: by.requeste
 export const NOTE_KINDS = ["refused", "cancelled", "escaped", "trust", "still-waiting", "re-asked", "backstop"] as const;
 export interface Note { session: string; tool: string; kind: (typeof NOTE_KINDS)[number]; gist: string; at: string }
 /** What one period of auto mode collected, from the switch on to the switch off (§8). */
-export interface Period { since: string; notes: Note[]; foreign: { at: string; why: string }[]; decided: Decided[]; /** The head tower's watch (autowatch.ts): its count and last wake, so a restart goes on from them. */ watch?: WatchState }
+export interface Period { since: string; sleep?: SleepClock; notes: Note[]; foreign: { at: string; why: string }[]; decided: Decided[]; /** The head tower's watch (autowatch.ts): its count and last wake, so a restart goes on from them. */ watch?: WatchState }
 /** A `tower_reply` or `tower_send` a run made to a session whose `blocked` call it took, while auto mode was on (§6; AM2-F004). */
 export interface Decided { at: string; run: string; to: string; gist: string; basis: string }
 export const PERIOD_FILE = "auto-period.json", NOTES_MAX = 500;
@@ -73,13 +76,23 @@ export function createAutoMode(d: AutoDeps) {
 	const readPeriod = (): Period | undefined => {
 		try {
 			const j = JSON.parse(readFileSync(join(d.dir, PERIOD_FILE), "utf8")) as Partial<Period>;
-			return typeof j.since === "string" && Array.isArray(j.notes) ? { since: j.since, notes: j.notes.slice(-NOTES_MAX), foreign: Array.isArray(j.foreign) ? j.foreign : [], decided: Array.isArray(j.decided) ? j.decided : [], ...((w) => (w ? { watch: w } : {}))(watchOf(j.watch)) } : undefined;
+			return typeof j.since === "string" && Array.isArray(j.notes) ? { since: j.since, ...(sleepOf(j.sleep) ? { sleep: j.sleep } : {}), notes: j.notes.slice(-NOTES_MAX), foreign: Array.isArray(j.foreign) ? j.foreign : [], decided: Array.isArray(j.decided) ? j.decided : [], ...((w) => (w ? { watch: w } : {}))(watchOf(j.watch)) } : undefined;
 		} catch {
 			return undefined;
 		}
 	};
 	const readReport = (): Report | undefined => readReportFile(d.dir);
 	const savePeriod = () => { if (period) write(PERIOD_FILE, period); };
+	/** Keep the checkpoint with ordinary period writes and on a sleep, not on every timer tick. */
+	function sleeping(): boolean {
+		if (!period || !d.sleepTicks) return false;
+		const previous = period.sleep;
+		period.sleep = sampleSleep(previous, d.now(), d.sleepTicks);
+		if (period.sleep.sleptMs > (previous?.sleptMs ?? 0) && own.state.on) {
+			try { savePeriod(); } catch { d.log("watch-error", { text: "could not save the sleep checkpoint" }); }
+		}
+		return period.sleep.resumeAt !== undefined;
+	}
 	const write = (name: string, value: unknown) => {
 		const file = join(d.dir, name), tmp = `${file}.${process.pid}.tmp`;
 		mkdirSync(d.dir, { recursive: true });
@@ -156,8 +169,12 @@ export function createAutoMode(d: AutoDeps) {
 		...(own.pending && d.now() < own.pending.expires ? { pending: { ...own.pending } } : {}), foreign,
 	});
 
+	const refuse = (via: By["via"], why: "unattended" | "already-on" | "no-source" | "reused" | "no-match" | "stale" | "off" | "unknown-kind", error: string) => {
+		d.log("auto-refused", { via, why });
+		return { ok: false as const, error };
+	};
 	function stage(said: string, from: By): Outcome {
-		if (own.state.on) return { ok: false, error: "Auto mode is on already." };
+		if (own.state.on) return refuse(from.via, "already-on", "Auto mode is on already.");
 		const at = d.now(), pending: Pending = { id: d.id?.() ?? randomBytes(6).toString("hex"), said: phrase(said, 200), from: { ...from, name: phrase(from.name, 80) }, at, expires: at + PENDING_MS };
 		commit({ ...own, pending }, false);
 		d.log("auto-staged", { id: pending.id, ...whoFacts(from) });
@@ -167,6 +184,7 @@ export function createAutoMode(d: AutoDeps) {
 		if (own.state.on) return { ok: true, changed: false };
 		const change = move({ on: true, since: iso(), by }, { pending: undefined });
 		period = { since: change.to.since!, notes: [], foreign: [], decided: [] };
+		sleeping();
 		savePeriod();
 		d.log("auto-on", whoFacts(by));
 		tell(change);
@@ -182,6 +200,7 @@ export function createAutoMode(d: AutoDeps) {
 		// The return list of the period just ended (§8): written before anyone is told, so every door reads the same one.
 		let text: string | undefined;
 		try {
+			sleeping();
 			const p = period ?? { since: change.from.since ?? iso(), notes: [], foreign: [], decided: [] };
 			const until = iso();
 			// The watch's section is the watch's alone: one that cannot be built costs that section, never the list or the cards' return.
@@ -204,7 +223,7 @@ export function createAutoMode(d: AutoDeps) {
 	/** The confirm of a staged `on`. A stale, replaced, or cleared id is refused. */
 	function confirm(id: unknown, by: By): Outcome {
 		const p = own.pending;
-		if (!p || typeof id !== "string" || p.id !== id || d.now() >= p.expires) return { ok: false, error: STALE };
+		if (!p || typeof id !== "string" || p.id !== id || d.now() >= p.expires) return refuse(by.via, "stale", STALE);
 		return switchOn({ via: by.via, name: phrase(`${by.name} (asked by ${p.from.via})`, 80), said: p.said, ...(by.requester ? { requester: by.requester } : {}) });
 	}
 	/**
@@ -213,10 +232,10 @@ export function createAutoMode(d: AutoDeps) {
 	 */
 	function bossAuto(on: boolean, words: Words, requester: By["requester"]): Outcome {
 		const source = words.event && !words.event.press ? { key: `event:${words.event.id}`, text: words.event.text, set: "events" as const } : words.typed ? { key: `typed:${words.typed.run}:${words.typed.seq}`, text: words.typed.text, set: "typed" as const } : undefined;
-		if (!source) return { ok: false, error: NOT_THE_BOSS };
-		if (own.used[source.set].includes(source.key)) return { ok: false, error: `${NOT_THE_BOSS} (these words were used already)` };
+		if (!source) return refuse("head", "no-source", NOT_THE_BOSS);
+		if (own.used[source.set].includes(source.key)) return refuse("head", "reused", `${NOT_THE_BOSS} (these words were used already)`);
 		const said = matchBoss(source.text, on ? "on" : "off");
-		if (said === undefined) return { ok: false, error: NOT_THE_BOSS };
+		if (said === undefined) return refuse("head", "no-match", NOT_THE_BOSS);
 		const used = { ...own.used, [source.set]: [...own.used[source.set], source.key].slice(-USED_MAX) };
 		commit({ ...own, used }, false);
 		const by: By = { via: "head", name: "head tower", said, ...(requester ? { requester } : {}) };
@@ -227,9 +246,9 @@ export function createAutoMode(d: AutoDeps) {
 	const check = (rev: unknown, hash: unknown) => rev === own.rev && hash === own.hash;
 	/** A session's note of what auto mode did to it (`auto-note`): kept only while on, cut to the fields the list shows, at most 500 a period. */
 	function note(raw: Record<string, unknown>): Outcome {
-		if (!own.state.on || !period) return { ok: false, error: "auto mode is off" };
+		if (!own.state.on || !period) return refuse("pi", "off", "auto mode is off");
 		const kind = NOTE_KINDS.find((k) => k === raw.kind);
-		if (!kind) return { ok: false, error: "unknown kind" };
+		if (!kind) return refuse("pi", "unknown-kind", "unknown kind");
 		period.notes.push({ session: phrase(String(raw.session ?? ""), 80), tool: phrase(String(raw.tool ?? ""), 60), kind, gist: gistOf(raw.gist), at: typeof raw.at === "string" && Date.parse(raw.at) <= d.now() ? raw.at : iso() });
 		if (period.notes.length > NOTES_MAX) period.notes.splice(0, period.notes.length - NOTES_MAX);
 		savePeriod();
@@ -244,6 +263,6 @@ export function createAutoMode(d: AutoDeps) {
 	}
 	/** The watch's state of the period that runs; it is written with the period, and dropped when auto mode is off or the period's file is lost. */
 	const setWatch = (state: WatchState): void => { if (own.state.on && period) (period.watch = state, savePeriod()); };
-	return { watch: () => (own.state.on ? period?.watch : undefined), setWatch, note, decided, report: () => last, period: () => period, start, tick, view, state, stage, confirm, switchOn, switchOff, bossAuto, check, onSwitch: (l: (change: Change) => void) => (listeners.add(l), () => void listeners.delete(l)), foreignCount: () => foreign };
+	return { refuse, sleeping, watch: () => (own.state.on ? period?.watch : undefined), setWatch, note, decided, report: () => last, period: () => period, start, tick, view, state, stage, confirm, switchOn, switchOff, bossAuto, check, onSwitch: (l: (change: Change) => void) => (listeners.add(l), () => void listeners.delete(l)), foreignCount: () => foreign };
 }
 export type AutoMode = ReturnType<typeof createAutoMode>;

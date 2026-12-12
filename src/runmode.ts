@@ -326,6 +326,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 			}),
 			execute: async (_id, params, _signal, _update, context) => {
 				await signing;
+				if (closing) return { content: [{ type: "text", text: "The run is already ending." }], details: { closing: true } };
 				const answer = await call({ cmd: "run-done", note: params.note, ...(params.wakeAfter !== undefined ? { wakeAfter: params.wakeAfter } : {}) });
 				// The boss is in this run: the server does not end it, and the model is told why (docs/how-it-works.md, The boss in a run).
 				if (answer.stay === true) return { content: [{ type: "text", text: text(answer.text) || "The boss is in this session: stay and answer them; the run ends when they quit it." }], details: { stay: true } };

@@ -26,12 +26,12 @@ stateDiagram-v2
 
 - **Waits are refused.** In every session, a new `ask_user_question`, `question`, `robot_hand`, `secret_drop`, `link_request`, or browser login is refused with a note that says you are away, and a confirm opened inside a tool call is answered as Escape. Your own `/boss` commands still confirm.
 - **Open waits are cancelled.** The ones open when it turns on are cancelled, and the agent is told why.
-- **Towers park what needs you.** A wait card a tower records for you is parked: it raises no notification, sound, or Zen cue. The session that raised it is told once not to ask it again: you see the card when you are back, and your answer reaches it.
+- **Towers park what needs you.** A wait card a tower records for you is parked: it raises no notification, sound, or Zen cue. The server tells the session that raised it not to ask again. Parking a card does not extend its deadline.
 - **Agents keep working.** `call_tower`, monitors, loops, and subagents are not refused.
 
 ## The head tower keeps watch
 
-While auto mode is on, the sb server reads every workspace every 15 minutes and wakes the head tower when a reading holds something new. A calm reading wakes nobody and costs no head tower run; it is only counted. Nothing polls: the timer is the server's, it stops when auto mode ends, and it goes on after a server restart.
+While auto mode is on, the sb server reads every workspace every 15 minutes and wakes the head tower when a reading holds something new. A calm reading wakes nobody and costs no head tower run; it is only counted. The watch pauses while the Mac sleeps. Once the Mac stays awake for 30 seconds, the server takes one overdue reading rather than replaying each missed one. A server restart resumes the same watch.
 
 - **What the notice says.** The waits that were refused or parked, the mains that are idle with open work, a tower that takes no events, a train or a forward that has not moved for 30 minutes, a session the stall watch flagged, and the output since the last wake. Each finding is told once a night, and a main seen idle once is left alone until the next reading.
 - **Output, not activity.** Output is what the server can see: board lines written and cars landed. A workspace that shows none for 2 hours is flagged once, even when its panes say working, unless its mains are all done. The server sees no commit and no push.
@@ -44,7 +44,9 @@ While auto mode is on, the sb server reads every workspace every 15 minutes and 
 
 ## When you are back
 
-When auto mode ends, every parked card is shown to you again, open, as one list: nothing is closed, and nobody asks you the same question twice. The cards do not alert you one by one; the list is their notice. Answer them together, wherever you are, and each answer resolves its card everywhere and reaches whoever raised it. One list says what happened:
+The head tower and workspace towers show a card until its deadline or 24 hours after it was first raised, whichever comes first. Rewriting the card under a new ID cannot extend that time. When auto mode ends, the return list shows only cards that still need your answer and have not lapsed. A lapsed card stays in the tower’s memory. Nobody answers it for you.
+
+The list replaces individual alerts. While auto mode is off, the server asks the head tower once to remind you to check `/boss wait` in the last hour before a card lapses, never before halfway through a short wait. The reminder needs an open head tower. If the Mac slept, the list shows about how long it slept and explains that the watch did not run then.
 
 - **On the page**, a return panel opens on the next load: the parked cards first, each one you can press, then what was cancelled or refused, what a tower decided on its own, and what still waits.
 - **In pi**, `/boss auto off` prints the same list, and `/boss wait` walks the cards one after another (or `/boss memory done|choose|decline W<n>`). At the head tower's pane, the head tower shows them to you the same way.

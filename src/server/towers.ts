@@ -176,17 +176,17 @@ export function createTowers(o: TowersOptions): Towers {
 	const autoView = () => ((v) => ({ on: v?.on === true, ...(v?.since ? { since: v.since } : {}) }))(core.o.auto?.view());
 	const listed = (): Target[] => [...services.values()].filter((l) => !l.stopped && !isHeadL(l)).map((l) => ({ workspace: l.record.workspace, label: l.record.label }));
 	/** The cards that make a stand-in wait (standin.ts `standinState`): a tower's own, the head's own at the head; the other towers' are only named on the head's (`cardsElsewhere`, AR-D2). An unreadable memory counts none. */
-	const cardsFor = (l: Live): number => openCards(waitRows(slot, isHeadL(l) ? HEAD_KEY : l.record.workspace, now(), isHeadL(l)).rows);
-	const cardsElsewhere = (): number => listed().reduce((n, t) => n + openCards(waitRows(slot, t.workspace, now(), false).rows), 0);
+	const cardsFor = (l: Live): number => openCards(waitRows(slot, isHeadL(l) ? HEAD_KEY : l.record.workspace, now()).rows);
+	const cardsElsewhere = (): number => listed().reduce((n, t) => n + openCards(waitRows(slot, t.workspace, now()).rows), 0);
 	const api: Towers = {
 		waitWorkspaces: () => ({ keys: [HEAD_KEY, ...listed().map(t => t.workspace)], complete: core.n.loadedAll && now() >= core.n.recoverUntil }),
 		waitList: (only, own) => {
 			const h = headLive();
-			return waitList({ slot, now, locale: localeOf(core.o.env, slot.stateDir), auto: autoView }, listed(), h ? { at: h.record.workspace } : waitRows(slot, HEAD_KEY, now(), true).rows.length ? {} : undefined, only, own);
+			return waitList({ slot, now, locale: localeOf(core.o.env, slot.stateDir), auto: autoView }, listed(), h ? { at: h.record.workspace } : waitRows(slot, HEAD_KEY, now()).rows.length ? {} : undefined, only, own);
 		},
 		waitDigest: (workspace) => {
 			const l = services.get(workspace);
-			return l && !l.stopped ? digestOf(waitRows(slot, isHeadL(l) ? HEAD_KEY : workspace, now(), isHeadL(l)).rows, core.o.auto?.view().on === true) : undefined;
+			return l && !l.stopped ? digestOf(waitRows(slot, isHeadL(l) ? HEAD_KEY : workspace, now()).rows, core.o.auto?.view().on === true) : undefined;
 		},
 		parked: () => parkedRows(slot, now(), targets()),
 		showParked: () => showParked(slot, now(), targets()),

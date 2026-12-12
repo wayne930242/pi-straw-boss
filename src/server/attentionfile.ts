@@ -3,7 +3,8 @@ import { readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export type Attention = "active" | "clear" | "unknown";
-const SCOPE = "boss-waits,owner-dialogs,link-dialogs", FRESH_MS = 60_000;
+export const SOURCES = ["boss-waits", "owner-dialogs", "run-dialogs", "link-dialogs"] as const;
+const SCOPE = SOURCES.join(","), FRESH_MS = 60_000;
 const file = (dir: string) => join(dir, "attention.json");
 const snapshot = (state: Attention, at: number) => ({ v: 1 as const, state, computedAt: new Date(at).toISOString(), scope: SCOPE, freshForMs: FRESH_MS });
 

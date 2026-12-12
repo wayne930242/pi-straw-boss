@@ -234,6 +234,6 @@ test("F002: auto mode starting between the pick of a typed answer and its input:
 });
 
 test("A1: a parked wait is not asked again: it is shown to the boss when he is back, and his answer comes as a wait_card message", () => {
-	assert.match(parkedText("W2"), /do not ask it again: when they are back it is shown to them with the other parked cards, and their answer comes to you as a wait_card message\.$/);
+	assert.match(parkedText("W2"), /do not ask it again: if it has not lapsed when they are back it is shown to them with the other parked cards, and their answer comes to you as a wait_card message\.$/);
 	assert.match(offNotice("2026-11-25T01:00:00Z", "main"), /do not ask it again; their answer comes to you as a wait_card message\./);
 });

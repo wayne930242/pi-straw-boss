@@ -6,6 +6,7 @@ import type { Note } from "./automode.ts";
 import { ageOf } from "./towerbrief.ts";
 import { hhmm } from "./towermemory.ts";
 import { secretShaped } from "./waitcard.ts";
+import { type ReminderSource, remindWaits } from "./waitreminder.ts";
 
 // The auto watch (docs/specs/2026-11-12-auto-watch.md; issue #16): while auto mode is on, the sb server wakes the head tower about every 15 minutes with one notice that says, per workspace, what the server's own state shows:
 // the sessions auto mode refused or cancelled a wait of, the waits parked for the boss, the mains that are idle with open work, a tower that does not take its events, a train or a forward of the head that made no progress,
@@ -465,7 +466,9 @@ export interface WatchDeps {
 	now(): number;
 	log(event: string, facts: Record<string, string | number | boolean | undefined>): void;
 	/** Auto mode (automode.ts): whether it is on and since when, and the watch's state of the period. */
-	auto: { view(): { on: boolean; since?: string }; period(): { notes: Note[] } | undefined; watch(): WatchState | undefined; setWatch(state: WatchState): void };
+	auto: { view(): { on: boolean; since?: string }; period(): { notes: Note[] } | undefined; watch(): WatchState | undefined; setWatch(state: WatchState): void; sleeping?(): boolean };
+	/** While the boss is back, the same timer checks for one reminder before each card lapses. */
+	waits?: ReminderSource;
 	/** The head tower's workspace while the server stands in for it; `held`: it starts no run, so a notice would only pile up. */
 	head(): { workspace: string; held?: boolean } | undefined;
 	/** One reading of the net as facts; rejects when the net is not known. */
@@ -490,8 +493,21 @@ export function createAutoWatch(d: WatchDeps) {
 	let busy = false, mem: { since: string; state: WatchState } | undefined, idle: { since: string; sessions: Set<string> } | undefined, logged: string | undefined;
 	return {
 		async tick(): Promise<void> {
+			if (busy || d.stopped?.()) return;
 			const view = d.auto.view();
-			if (busy || !view.on || !view.since) return;
+			if (!view.on && d.waits) {
+				busy = true;
+				try {
+					await remindWaits(d.waits, d.now, (text, key) => {
+						if (d.stopped?.() || d.auto.view().on) return false;
+						const head = d.head();
+						return !!head && !head.held && d.wake(head.workspace, text, key);
+					});
+				} catch { d.log("watch-error", { text: "wait reminder failed" }); }
+				finally { busy = false; }
+				return;
+			}
+			if (!view.on || !view.since || d.auto.sleeping?.()) return;
 			const since = view.since, kept = d.auto.watch() ?? (mem?.since === since ? mem.state : freshWatch()), now = d.now();
 			if (now - Date.parse(kept.last ?? since) < WATCH_MS) return;
 			busy = true;
@@ -514,7 +530,7 @@ export function createAutoWatch(d: WatchDeps) {
 					return skip(state, `the net could not be read (${phrase((error as Error)?.message ?? error, 120)})`);
 				}
 				// Auto mode ended, or another period began, while the net was read: nothing is told.
-				if (d.stopped?.() || !d.auto.view().on || d.auto.view().since !== since) return;
+				if (d.stopped?.() || !d.auto.view().on || d.auto.view().since !== since || d.auto.sleeping?.()) return;
 				// Every reading moves the output clocks and the mains seen idle, whether it wakes the head or not.
 				idle = { since, sessions: new Set(facts.workspaces.flatMap((f) => f.idle.map((m) => m.session))) };
 				const out = outAfter(state.out, facts, state.last ?? since), findings = findingsOf(facts);

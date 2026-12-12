@@ -106,7 +106,7 @@ test("the rows carry when the broadcast began and when anything last happened, a
 	assert.deepEqual([rows[0]!.since, rows[0]!.at, rows[0]!.first], [T0 + 5 * 5 * MIN, T0 + 5 * 5 * MIN, "broadcast 5"]);
 });
 
-test("the head's summary leaves out a boss wait past its due, or with no due one a day old; the file keeps it and a workspace tower's summary is unchanged", () => {
+test("both summaries leave out boss waits at their due or a day old; memory keeps them, agent waits still count", () => {
 	const m = emptyMemory();
 	addWait(m, T0 - 2 * HOUR, "r1", { text: "due", for: "boss", dueMin: 60 });
 	addWait(m, T0 - 2 * HOUR, "r1", { text: "not yet due", for: "boss", dueMin: 600 });
@@ -114,10 +114,9 @@ test("the head's summary leaves out a boss wait past its due, or with no due one
 	addWait(m, T0 - 2 * HOUR, "r1", { text: "no due, fresh", for: "boss" });
 	addWait(m, T0 - 2 * HOUR, "r1", { text: "for an agent", for: "agent", on: { id: "s1", name: "main" }, dueMin: 60 });
 	const ids = (s: ReturnType<typeof memorySummary>) => s.bossWaits.map((w) => w.text);
-	assert.deepEqual(ids(memorySummary(m)), ["due", "not yet due", "no due, a day old", "no due, fresh"], "a workspace tower shows what it showed");
 	assert.deepEqual(ids(memorySummary(m, T0)), ["not yet due", "no due, fresh"]);
 	assert.equal(memorySummary(m, T0).waits, 3, "HM-F007: the head's count leaves out the lapsed waits for the boss (2), as the page does; the wait for an agent still counts");
-	assert.equal(memorySummary(m).waits, 5, "a workspace tower counts every open wait");
+	assert.match(memorySection(m, T0).text, /W1.*lapsed.*resolve/i, "a workspace tower knows not to renew it");
 	assert.deepEqual(m.entries.filter((e) => lapsed(e, T0)).map((e) => e.text), ["due", "no due, a day old", "for an agent"]);
 	assert.equal(m.entries.length, 5, "nothing is dropped: the server keeps it 7 days");
 	const brief = memorySection(m, T0).text;
@@ -129,9 +128,9 @@ test("the head's summary leaves out a boss wait past its due, or with no due one
 
 const input = (over: Partial<HeadBriefInput> = {}): HeadBriefInput => ({ identity: "sb-head", woken: "09:00", boss: false, chapter: { n: 1, since: "2026-11-01T00:00:00Z", turns: 1, resumed: true }, workspaces: [], asks: [], tools: ["- tower_list"], flags: [], ...over });
 
-test("the head's brief names the lapsed waits and tells the head to resolve them or ask the boss again; with none it says nothing of it", () => {
+test("the head's brief names the lapsed waits and tells the head to resolve them without renewing them", () => {
 	const text = buildHeadBrief(input({ lapsed: ["W1", "W3"] }));
-	assert.match(text, /Lapsed waits \(the boss no longer sees them on the page\): W1, W3\. Resolve each with tower_memory resolve, or ask the boss again with a new due\./);
+	assert.match(text, /Lapsed waits \(the boss no longer sees them on the page\): W1, W3\. Resolve each with tower_memory resolve\. Do not renew/);
 	assert.doesNotMatch(buildHeadBrief(input()), /Lapsed waits/);
 	assert.doesNotMatch(buildHeadBrief(input({ lapsed: [] })), /Lapsed waits/);
 });

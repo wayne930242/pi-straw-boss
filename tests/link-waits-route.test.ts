@@ -92,7 +92,7 @@ test("D11: a card says what the device waits on, quotes its message as the teamm
 	await none.router.take(item({ owner: "work-on" }, { text: "[waits on you: merge !13]\nPlease merge approval-api !13; the box train waits on it." }), "w15X");
 	assert.equal(none.posts.length, 0);
 	const [card] = cards();
-	assert.equal(memorySummary(loadMemory(slot, "w15X").memory).bossWaits[0]!.text, card!.card!.happened);
+	assert.equal(memorySummary(loadMemory(slot, "w15X").memory, none.t).bossWaits[0]!.text, card!.card!.happened);
 	assert.equal(card!.card!.type, "action");
 	assert.equal(card!.card!.from!.id, `link:${BOX}`);
 	assert.equal(card!.card!.happened, "waydosoft (teammate device) waits on this computer: «merge !13». Its message, in the teammate's words: «Please merge approval-api !13; the box train waits on it.». No main here to tell.");

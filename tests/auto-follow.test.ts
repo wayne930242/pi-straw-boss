@@ -46,9 +46,12 @@ test("every other auto ask is forwarded to the primary: a note lands in its peri
 });
 
 test("an unreachable primary is said, never answered as ok", async () => {
-	const f = createAutoFollower({ dir, primary: { ...slot(), dir: join(dir, "none"), stateDir: join(dir, "none") }, log: () => {} });
+	const audit: unknown[] = [];
+	const f = createAutoFollower({ dir, primary: { ...slot(), dir: join(dir, "none"), stateDir: join(dir, "none") }, log: (event, facts) => audit.push([event, facts]) });
 	const out = await f.reply({ cmd: "auto-on", said: "x" });
 	assert.deepEqual({ ok: out?.ok, error: out?.error }, { ok: false, error: PRIMARY_UNREACHABLE });
+	assert.equal(f.bossAuto(true, {}, undefined).ok, false);
+	assert.deepEqual(audit, [["auto-refused", { via: "pi", why: "primary-unreachable" }], ["auto-refused", { via: "head", why: "secondary" }]]);
 });
 
 test("the towers of a secondary slot follow the switch: the brief reads on, the end returns the parked cards and tells the head once", async () => {

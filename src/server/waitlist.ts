@@ -52,15 +52,15 @@ export interface ListDeps {
 	auto?(): { on: boolean; since?: string };
 }
 
-/** The boss's open and answered waits of one memory, newest first, cleaned. A wait the head's page hides as lapsed is left out of the head's list (memorySummary), so the pane never offers what the page does not. */
-export function waitRows(slot: Slot, key: string, now: number, head: boolean): { rows: WaitRow[]; problem?: string } {
+/** The boss's open and answered waits of one memory, newest first, cleaned. Leave out lapsed waits on both tiers, as memorySummary does. */
+export function waitRows(slot: Slot, key: string, now: number): { rows: WaitRow[]; problem?: string } {
 	const { memory, problem } = readMemory(slot, key, now);
 	if (problem) return { rows: [], problem };
-	return { rows: rowsFromMemory(memory, now, head) };
+	return { rows: rowsFromMemory(memory, now) };
 }
 
-export function rowsFromMemory(memory: Memory, now: number, head: boolean): WaitRow[] {
-	const kept = { ...memory, entries: memory.entries.filter((e) => e.kind === "wait" && e.for === "boss" && (e.state === "open" || e.state === "answered") && !(head && lapsed(e, now))) };
+export function rowsFromMemory(memory: Memory, now: number): WaitRow[] {
+	const kept = { ...memory, entries: memory.entries.filter((e) => e.kind === "wait" && e.for === "boss" && (e.state === "open" || e.state === "answered") && !lapsed(e, now)) };
 	// SAFETY: the view's entries are what `View` repeats (memorycmd.ts), with `state` and `at` the types of this reader.
 	const view = tidy(memoryView(kept) as unknown as View);
 	return view.entries.reverse().map((e): WaitRow => ({
@@ -88,7 +88,7 @@ export function waitList(d: ListDeps, towers: Target[], head: { at?: string } | 
 	return {
 		auto: { on: auto?.on === true, ...(auto?.since ? { since: auto.since } : {}) },
 		towers: found.map((t): TowerWaits => {
-			const read = waitRows(d.slot, t.workspace, now, t.head === true);
+			const read = waitRows(d.slot, t.workspace, now);
 			return { workspace: t.workspace, label: clean(t.label, 200), ...(t.head ? { head: true as const } : {}), ...(mine(t) ? { own: true as const } : {}), waits: read.rows, ...(read.problem ? { problem: read.problem } : {}) };
 		}),
 	};

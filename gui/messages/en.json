@@ -1533,6 +1533,7 @@
 	"wc_secret_parked": "Auto mode is on, so a secret is not entered now: end auto mode first, then start this card",
 	"back_title": "While you were away",
 	"back_when": "Auto mode ran from {from} to {until}",
+	"back_sleep": ". The Mac slept for about {hours} h {minutes} min. No auto watch ran during sleep.",
 	"back_parked": "Parked for you ({n})",
 	"back_none": "Nothing was parked for you.",
 	"back_settled": "{n} more were answered since and are no longer waiting.",

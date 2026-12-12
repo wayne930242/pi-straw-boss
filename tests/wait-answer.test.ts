@@ -32,7 +32,7 @@ test("answer marks a wait for the boss answered by its id (no rev), the summary 
 	const entry = (done.body.entries as { id: string; state?: string; answered?: string }[]).find((e) => e.id === "W1")!;
 	assert.deepEqual([entry.state, entry.answered], ["answered", ISO(NOW + 60_000)]);
 	assert.deepEqual(lines, [{ event: "tower-memory", fields: { workspace: "wA", op: "answer", by: "boss", id: "W1" } }], "no text in the log");
-	assert.deepEqual(memorySummary(readMemory(slot, "wA", NOW).memory).bossWaits, [{ id: "W1", text: "Boss token needed to add the ACL", at: ISO(NOW), answered: ISO(NOW + 60_000) }], "the snapshot says it was answered, and when");
+	assert.deepEqual(memorySummary(readMemory(slot, "wA", NOW).memory, NOW).bossWaits, [{ id: "W1", text: "Boss token needed to add the ACL", at: ISO(NOW), answered: ISO(NOW + 60_000) }], "the snapshot says it was answered, and when");
 	assert.equal(memoryRequest(slot, "wA", NOW + 120_000, { op: "answer", id: "W1" }).status, 200, "answering again is the boss's second message");
 	assert.equal(req({ op: "answer", id: "W2" }).status, 409, "a wait for an agent is answered by that session's message, not the boss's");
 	assert.equal(req({ op: "answer", id: "W9" }).status, 409);

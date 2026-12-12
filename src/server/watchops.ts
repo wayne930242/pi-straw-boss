@@ -76,6 +76,7 @@ export function startAutoWatch(o: StartWatch): (() => void) | undefined {
 	const watch: AutoWatch = createAutoWatch({
 		stopped: () => stopped,
 		now: o.now, log: o.log, auto: o.auto,
+		waits: { slot: o.slot, keys: () => o.towers()?.waitWorkspaces().keys ?? [] },
 		// The head tower is woken where the server stands in for it; a service that is held starts no run, so its notices would only pile up.
 		head: () => ((row) => (row ? { workspace: row.workspace, ...(row.service?.state === "held" ? { held: true } : {}) } : undefined))(o.towers()?.head.status()),
 		// The panes are read beside the net: a main whose Herdr pane is working is no idle main (boss 2026-11-26).

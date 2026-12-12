@@ -62,6 +62,7 @@ import type { Towers, TowersOptions } from "./towertypes.ts";
 import { headCommand, markWaitAnswered } from "./headcmds.ts";
 import { requesterFrom } from "../autostate.ts";
 import { createAutoMode } from "./automode.ts";
+import { deviceTicks } from "./autosleep.ts";
 import { createAutoFollower } from "./autofollow.ts";
 import { autoPanel, autoReply } from "./autoops.ts";
 import { createBackstop } from "./autoback.ts";
@@ -204,7 +205,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	let link: LinkService | undefined, linkFirst: Promise<void> | undefined;
 	let procs: ReturnType<typeof startProcs> | undefined; // the owner registry (procsops.ts), assigned before the first request is taken
 	// Auto mode (docs/specs/2026-11-09-auto-mode.md): the primary server alone writes `auto.json` at the state root, so every Herdr slot of this computer reads one file; the head's notices go through the tower service once it exists.
-	const auto = slot.primary ? createAutoMode({ dir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), showParked: () => towers?.showParked(), watch: reportWatch(slot, now, () => towers), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } }) : undefined;
+	const auto = slot.primary ? createAutoMode({ dir: slot.stateDir, now, sleepTicks: platform === "darwin" && !o.now ? deviceTicks : undefined, log: (event, facts) => log.line(event, facts), showParked: () => towers?.showParked(), watch: reportWatch(slot, now, () => towers), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } }) : undefined;
 	// A secondary slot follows the primary's files and forwards its asks (autofollow.ts, AMC-F002).
 	const follower = slot.primary ? undefined : createAutoFollower({ dir: slot.stateDir, primary: { ...slot, primary: true, dir: slot.stateDir }, log: (event, facts) => log.line(event, facts), showParked: () => towers?.showParked(), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } });
 	// An unattended device has no boss at it (autoops.ts): the link holder says which this computer is.
@@ -619,7 +620,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	writeOwn();
 	if (slot.primary) {
 		attention = serverAttention({ slot, now, ready: () => phase === "ready", towers: () => towers, hub: () => guiHost?.dialogs().hub, link: () => link,
-			sessions: () => client?.isConnected() ? client.listSessions() : Promise.reject(), failed: () => log.line("error", { code: "attention-write" }), unknown: sources => log.line("attention-unknown", { sources: sources.join(",") }) });
+			sessions: () => client?.isConnected() ? client.listSessions() : Promise.reject(), failed: () => log.line("error", { code: "attention-write" }), unknown: (sources, why) => log.line("attention-unknown", { sources: sources.join(","), why }) });
 		await attention.initial;
 	}
 	trace("listen", listening);

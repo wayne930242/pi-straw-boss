@@ -204,7 +204,7 @@ test("the summary the GUI snapshot carries: counts, the rev, the waits for the b
 	addWait(m, NOW, run(), wait);
 	addWait(m, NOW, run(), { text: "docs", for: "agent", on: { id: "m", name: "docs" } });
 	m.rev = 7;
-	assert.deepEqual(memorySummary(m), { rev: 7, standing: 1, decisions: 2, waits: 2, bossWaits: [{ id: "W1", text: wait.text, at: new Date(NOW).toISOString() }], proposals: [] });
+	assert.deepEqual(memorySummary(m, NOW), { rev: 7, standing: 1, decisions: 2, waits: 2, bossWaits: [{ id: "W1", text: wait.text, at: new Date(NOW).toISOString() }], proposals: [] });
 });
 
 // --- the tool a run calls: it proposes, and the boss confirms ------------------------------------------------------------------------------------------------------------------------------

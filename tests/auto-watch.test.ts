@@ -118,6 +118,49 @@ test("a restart while auto mode stays on goes on from the period file: the count
 	assert.equal(c.auto.watch()!.readings, 3);
 });
 
+test("a Mac's sleeping CPU clock, not a stalled timer, records the gap; dark wakes read nothing; resume and report once across a restart", async () => {
+	let ticks = 5_000_000, reads = 0;
+	const head: string[] = [];
+	const start = () => {
+		const auto = createAutoMode({ dir, now: clock.now, sleepTicks: () => ticks, log() {}, tellHead: text => head.push(text), watch: (p, until) => watchSection(p.watch, p.since, until, []) });
+		auto.start();
+		const watch = createAutoWatch({ now: clock.now, auto, head: () => ({ workspace: "wHead" }), log() {}, asks: () => [], wake: () => true,
+			facts: async input => { reads++; return factsOf({ bases: [] }, { ...input, stalls: [] }); } });
+		return { auto, watch };
+	};
+	const s = start(); s.auto.switchOn(pi);
+	ticks += WATCH_MS; clock.advance(WATCH_MS); await s.watch.tick();
+	assert.equal(reads, 1, "a stalled process on an awake device is not sleep");
+	for (let i = 0; i < 2; i++) {
+		clock.advance(60 * MIN + 10_000); ticks += 10_000;
+		await s.watch.tick();
+		assert.equal(reads, 1, "no reading at an hourly dark wake");
+	}
+	const resumed = start();
+	clock.advance(30_000); ticks += 30_000; await resumed.watch.tick();
+	assert.equal(reads, 2, "one catch-up after the device stays awake, not eight");
+	clock.advance(5 * MIN); // the boss switches off before the next tick
+	const off = resumed.auto.switchOff(pi);
+	assert.ok(off.ok);
+	assert.equal(resumed.auto.report()!.sleptMs, 125 * MIN, "only the parts with no CPU ticks, including the final gap");
+	for (const text of [String(off.report), head.at(-1)!]) assert.match(text, /slept.*2 h 5 min.*no (auto )?watch ran/i);
+	assert.equal(start().auto.report()!.sleptMs, 125 * MIN);
+	resumed.auto.switchOn(pi); resumed.auto.switchOff(pi);
+	assert.equal(resumed.auto.report()!.sleptMs, undefined, "a new period has its own sleep count");
+});
+
+test("sleep before even the first reading is reported; a missing CPU clock or reboot is not sleep", () => {
+	for (const end of [100, undefined, 0]) {
+		let ticks: number | undefined = 100;
+		const auto = createAutoMode({ dir, now: clock.now, sleepTicks: () => ticks, log() {} });
+		auto.start(); auto.switchOn(pi); clock.advance(10 * MIN); ticks = end;
+		const off = auto.switchOff(pi);
+		assert.equal(auto.report()!.watch, undefined);
+		assert.equal(auto.report()!.sleptMs, end === 100 ? 10 * MIN : undefined);
+		assert.equal(off.ok && /no (auto )?watch ran/i.test(String(off.report)), end === 100);
+	}
+});
+
 test("a wake that cannot reach the head is skipped and counted, not piled up: no head tower, a held one, a net that cannot be read", async () => {
 	shown = quietNet();
 	let head: ReturnType<WatchDeps["head"]>;

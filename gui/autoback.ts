@@ -15,7 +15,7 @@ export interface BackRow { workspace: string; head?: true; tower: string; id: st
 export interface BackLine { session: string; tool: string; kind: string; count: number; first: string; gist: string }
 /** The last period's return list, the fields the panel reads (src/server/autotower.ts `Report`). */
 export interface BackReport {
-	v: 1; since: string; until: string; on: string; off: string; parked: BackRow[]; lines: BackLine[];
+	v: 1; since: string; until: string; sleptMs?: number; on: string; off: string; parked: BackRow[]; lines: BackLine[];
 	decided: { at: string; run: string; to: string; gist: string; basis: string }[]; stillWaiting: BackLine[]; boxes: { box: string; gist: string }[]; foreign: { at: string; why: string }[];
 }
 /** A report older than this is not news (the boss was away that long and the cards stand as open waits anyway). */
@@ -90,7 +90,8 @@ export function mountBack(host: HTMLElement, d: BackDeps) {
 			report.foreign.length ? h("p", { class: "auto-back-foreign" }, m.back_foreign({ n: String(report.foreign.length) }, o)) : null);
 		host.replaceChildren(...nodes(
 			h("h2", { class: "auto-back-title", id: "auto-back-title" }, m.back_title({}, o)),
-			h("p", { class: "auto-back-when" }, m.back_when({ from: clockOf(report.since), until: clockOf(report.until) }, o)),
+			h("p", { class: "auto-back-when" }, m.back_when({ from: clockOf(report.since), until: clockOf(report.until) }, o),
+				report.sleptMs ? m.back_sleep({ hours: Math.floor(Math.round(report.sleptMs / 60_000) / 60), minutes: Math.round(report.sleptMs / 60_000) % 60 }, o) : ""),
 			returned.length ? h("section", { class: "auto-back-returned" }, h("h3", null, m.back_returned({ n: String(returned.length) }, o)), h("ul", null, ...returned.map((row) => h("li", null, `${row.id} · ${row.tower}: ${row.text} — ${wentTo(row)}`)))) : null,
 			drawn.length ? h("section", { class: "auto-back-parked" }, h("h3", null, m.back_parked({ n: String(drawn.length) }, o)), h("ul", { class: "auto-back-cards" }, ...drawn), said) : returned.length ? null : h("p", { class: "auto-back-none" }, m.back_none({}, o)),
 			settled ? h("p", { class: "auto-back-settled" }, m.back_settled({ n: String(settled) }, o)) : null,

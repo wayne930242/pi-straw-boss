@@ -2,17 +2,17 @@ import type { Slot } from "./record.ts";
 import type { By } from "../autostate.ts";
 import type { Decided, Note, Period } from "./automode.ts";
 import { type WatchReport, watchLines } from "./autowatch.ts";
-import { type Entry, hhmm, readMemory, updateMemory } from "./towermemory.ts";
+import { type Entry, hhmm, lapsed, readMemory, updateMemory } from "./towermemory.ts";
 
 // What auto mode adds for the towers (docs/specs/2026-11-09-auto-mode.md, §6 and §8): the line of a brief, the waits parked, the message to the raiser of a parked card, the check of a `basis`, and the return list the end of auto
-// mode builds from one period. When the period ends, every parked card is shown to the boss again, open, as one list (boss 2026-12-06, A1, which replaces AR-D3's close-and-return of docs/specs/2026-11-21-auto-return.md). Pure
+// mode builds from one period. When the period ends, every parked card still waiting is shown to the boss again, open, as one list (boss 2026-12-06, A1, which replaces AR-D3's close-and-return of docs/specs/2026-11-21-auto-return.md). Pure
 // functions over the memory files and the period; the server wires them in towers.ts and automode.ts.
 
 /** The one line every tower and head brief gains while auto mode is on, written by code (§6). */
 export const briefLine = (since: string | undefined): string =>
 	`Auto mode: on since ${since ? hhmm(since) : "?"} (the boss is away). A wait for the boss you record is parked and raises no alert. Answer a blocked call yourself only from your memory's standing instructions and decisions or a boss event you took; a sender's quote alone is not enough: record the wait and tell the sender with tower_reply to go on without it.`;
 /** What the raiser of a parked card is told, once, under the `wait_parked` header (not `wait_card`, which means the boss's answer). */
-export const parkedText = (id: string): string => `Wait ${id} is parked: the boss is away (auto mode). Do not wait on it, and do not ask it again: when they are back it is shown to them with the other parked cards, and their answer comes to you as a wait_card message.`;
+export const parkedText = (id: string): string => `Wait ${id} is parked: the boss is away (auto mode). Do not wait on it, and do not ask it again: if it has not lapsed when they are back it is shown to them with the other parked cards, and their answer comes to you as a wait_card message.`;
 
 /** A tower's workspace as the memory files know it (the head's is its own workspace, bound to its folder). */
 export interface Target { workspace: string; label: string; /** The head tower's own memory (its wait ids are counted apart from the towers'). */ head?: true }
@@ -23,15 +23,15 @@ export interface Target { workspace: string; label: string; /** The head tower's
 export type Returned = "raiser" | "tower" | "gone";
 export interface ParkedRow { workspace: string; /** Set for the head's rows: a wait id alone does not tell the head's W1 from a tower's. */ head?: true; tower: string; id: string; text: string; type: string; from?: string; at: string; /** Only in a list written under AR-D3 (see `Returned`). */ returned?: Returned }
 
-const waitsForBoss = (e: Entry) => e.kind === "wait" && e.for === "boss" && (e.state === "open" || e.state === "answered");
+const waitsForBoss = (e: Entry, now: number) => e.kind === "wait" && e.for === "boss" && (e.state === "open" || e.state === "answered") && !lapsed(e, now);
 
 /** Parks every open boss wait that is not parked yet (auto mode just turned on); returns the ones newly parked, with the raiser that must be told once (`parkedTold` is set in the same write, so a restart never tells twice). */
 export function parkOpen(slot: Slot, now: number, targets: Target[]): { target: Target; entry: Entry }[] {
 	const out: { target: Target; entry: Entry }[] = [];
 	for (const target of targets) {
 		const probe = readMemory(slot, target.workspace, now);
-		if (probe.problem || !probe.memory.entries.some((e) => waitsForBoss(e) && !e.parked)) continue;
-		const { value } = updateMemory(slot, target.workspace, now, (m) => m.entries.filter((e) => waitsForBoss(e) && !e.parked).map((e) => (Object.assign(e, { parked: true, ...(e.card?.from && !e.card.from.gone ? { parkedTold: true } : {}) }), { ...e })));
+		if (probe.problem || !probe.memory.entries.some((e) => waitsForBoss(e, now) && !e.parked)) continue;
+		const { value } = updateMemory(slot, target.workspace, now, (m) => m.entries.filter((e) => waitsForBoss(e, now) && !e.parked).map((e) => (Object.assign(e, { parked: true, ...(e.card?.from && !e.card.from.gone ? { parkedTold: true } : {}) }), { ...e })));
 		out.push(...value.map((entry) => ({ target, entry })));
 	}
 	return out;
@@ -40,7 +40,7 @@ export function parkOpen(slot: Slot, now: number, targets: Target[]): { target: 
 export function parkedRows(slot: Slot, now: number, targets: Target[]): ParkedRow[] {
 	return targets.flatMap((t) => {
 		const { memory, problem } = readMemory(slot, t.workspace, now);
-		return problem ? [] : memory.entries.filter((e) => waitsForBoss(e) && e.parked).map((e) => rowOf(t, e));
+		return problem ? [] : memory.entries.filter((e) => waitsForBoss(e, now) && e.parked).map((e) => rowOf(t, e));
 	});
 }
 const rowOf = (t: Target, e: Entry, returned?: Returned): ParkedRow => ({ workspace: t.workspace, ...(t.head ? { head: true as const } : {}), tower: t.label, id: e.id, text: e.text.slice(0, 160), type: e.card?.type ?? "legacy", ...(e.card?.from ? { from: e.card.from.name } : {}), at: e.at, ...(returned ? { returned } : {}) });
@@ -48,10 +48,10 @@ const rowOf = (t: Target, e: Entry, returned?: Returned): ParkedRow => ({ worksp
 // --- the end of the period: the parked cards are shown to the boss again (A1) -------------------------------------------------------------------------------------------------
 
 /** A parked card that still waits for the boss: open, never pressed. One the boss answered while away (a press, or a reply in its box) is the tower's to resolve. */
-const waitsStill = (e: Entry) => Boolean(e.parked) && e.kind === "wait" && e.for === "boss" && e.state === "open" && !e.press;
+const waitsStill = (e: Entry, now: number) => e.parked && waitsForBoss(e, now) && e.state === "open" && !e.press;
 /**
  * The period is over (boss 2026-12-06, A1): every parked card loses the flag and stays as it is, so a card that still waits is open for the boss again. On the primary slot a boss wait keeps `listed`: the return list (the page's
- * return panel, `/boss auto off`'s text, `/boss wait`) is its one notice, in place of an alert per card. A secondary slot's cards are on no return list (the list is the primary's), so they stay plain open cards that alert as
+ * return panel, `/boss auto off`'s text, `/boss wait`) replaces its initial alert, not its pre-lapse reminder. A secondary slot's cards are on no return list (the list is the primary's), so they stay plain open cards that alert as
  * any card does (review R-F003). Nothing is closed and nobody is told to ask again. Returns the rows of the cards that still wait, for the list.
  */
 export function showParked(slot: Slot, now: number, targets: Target[]): ParkedRow[] {
@@ -60,8 +60,8 @@ export function showParked(slot: Slot, now: number, targets: Target[]): ParkedRo
 		const probe = readMemory(slot, target.workspace, now);
 		if (probe.problem || !probe.memory.entries.some((e) => e.parked)) continue;
 		const { value } = updateMemory(slot, target.workspace, now, (m) => m.entries.flatMap((e) => {
-			const still = waitsStill(e);
-			if (e.parked && waitsForBoss(e) && slot.primary) e.listed = true;
+			const still = waitsStill(e, now);
+			if (e.parked && waitsForBoss(e, now) && slot.primary) e.listed = true;
 			delete e.parked;
 			delete e.parkedTold;
 			return still ? [rowOf(target, e)] : [];
@@ -98,6 +98,8 @@ export interface Report {
 	foreign: { at: string; why: string }[];
 	/** What the head tower's watch saw and did (autowatch.ts); absent when it never came due, and in a list written before it existed. */
 	watch?: WatchReport;
+	/** Sleep measured in this period, even when the watch never came due. */
+	sleptMs?: number;
 }
 const who = (by: By) => `${by.via}: ${by.name}`;
 const group = (notes: Note[]): Line[] => {
@@ -112,9 +114,13 @@ const group = (notes: Note[]): Line[] => {
 export function buildReport(p: Period, on: By, off: By, until: string, parked: ParkedRow[], boxes: BoxAsk[] = [], watch?: WatchReport): Report {
 	return {
 		v: 1, since: p.since, until, on: who(on), off: who(off), parked, lines: group(p.notes.filter((n) => n.kind !== "still-waiting")), decided: p.decided,
-		stillWaiting: group(p.notes.filter((n) => n.kind === "still-waiting")), boxes, foreign: p.foreign, ...(watch ? { watch } : {}),
+		stillWaiting: group(p.notes.filter((n) => n.kind === "still-waiting")), boxes, foreign: p.foreign, ...(watch ? { watch } : {}), ...(p.sleep?.sleptMs ? { sleptMs: p.sleep.sleptMs } : {}),
 	};
 }
+const sleepLine = (r: Report): string => {
+	const min = Math.round((r.sleptMs ?? 0) / 60_000);
+	return min ? ` The Mac slept for about ${Math.floor(min / 60)} h ${min % 60} min. No auto watch ran during sleep.` : "";
+};
 /** What a person did not choose: the cancels and refusals of the period (the count of the head's event). */
 const cancelled = (r: Report) => r.lines.filter((l) => l.kind !== "re-asked").reduce((n, l) => n + l.count, 0);
 export const summaryOf = (r: Report) => ({ parked: r.parked.length, towers: new Set(r.parked.map((p) => p.workspace)).size, cancels: cancelled(r), decided: r.decided.length, stillWaiting: r.stillWaiting.length, boxes: r.boxes.length, foreign: r.foreign.length });
@@ -124,14 +130,14 @@ export const summaryOf = (r: Report) => ({ parked: r.parked.length, towers: new 
  */
 export const endEvent = (r: Report): string => {
 	const s = summaryOf(r);
-	return `Auto mode ended at ${hhmm(r.until)} (${r.off}): ${s.parked ? `${s.parked} parked waits on ${s.towers} towers wait for the boss, open, as one list (the page's return panel, /boss wait)` : "no wait was parked"}; ${s.cancels} cancels or refusals.${s.parked ? " Tell him once that they wait there, not card by card; boss_wait_ask with no id shows them to him one after another at your pane." : ""}`;
+	return `Auto mode ended at ${hhmm(r.until)} (${r.off}): ${s.parked ? `${s.parked} parked waits on ${s.towers} towers wait for the boss, open, as one list (the page's return panel, /boss wait)` : "no wait was parked"}; ${s.cancels} cancels or refusals.${sleepLine(r)}${s.parked ? " Tell him once that they wait there, not card by card; boss_wait_ask with no id shows them to him one after another at your pane." : ""}`;
 };
 /** Where a row of a list written under AR-D3 went, as the printed list says it. */
 const wentTo = (p: ParkedRow) => (p.returned === "tower" ? " → back to the tower" : p.returned === "gone" ? ` → closed: ${p.from ?? "the raiser"} is gone` : p.returned ? ` → back to ${p.from ?? "the raiser"}` : "");
 /** What `/boss auto off` prints (§8, 2): the parked waits by `W<n>` first, open for the boss (A1), the rest folded by session. */
 export function reportText(r: Report): string {
 	const s = summaryOf(r);
-	const out = [`Auto mode ended at ${hhmm(r.until)} (${r.off}); it ran from ${hhmm(r.since)} (${r.on}).`];
+	const out = [`Auto mode ended at ${hhmm(r.until)} (${r.off}); it ran from ${hhmm(r.since)} (${r.on}).${sleepLine(r)}`];
 	// A1 (boss 2026-12-06): the parked cards are the boss's to answer now, together; an answer anywhere resolves the card everywhere.
 	if (r.parked.length) out.push(`Parked waits (${r.parked.length}) wait for your answer, open as they were: answer them together on the page's return panel or with /boss wait; each answer resolves its card everywhere:`, ...r.parked.map((p) => `- ${p.id} (${p.tower}, ${p.type}${p.from ? `, from ${p.from}` : ""}): ${p.text}${wentTo(p)}`));
 	else out.push("No wait was parked.");

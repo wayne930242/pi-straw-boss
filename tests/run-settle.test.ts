@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fieldsOf, stamp } from "../src/header.ts";
 import { writeDelivery } from "../src/server/allyledger.ts";
-import { readRun, type RunRecord, writeRun } from "../src/server/towerrunstore.ts";
+import { readNotes, readRun, type RunRecord, writeRun } from "../src/server/towerrunstore.ts";
 import { readQueue, towerDir } from "../src/server/towerstore.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { type Running, until } from "./server-world.ts";
@@ -37,6 +37,18 @@ const holdSends = (gate?: Promise<void>, failing?: { to: string; on: boolean }) 
 	return seen;
 };
 const notices = async (s: Running) => ((await ask(s, { cmd: "status" })).towers as { service: { notices: { text: string }[] } }[])[0]!.service.notices.map((n) => n.text);
+
+test("concurrent run-done calls crossing the asynchronous checks commit the first handoff only", async () => {
+	const gate = deferred();
+	const s = await started({ runs: { ...r.world.options().options.towers!.runs, unforwarded: async () => { await gate.p; } } });
+	towerClient().incoming(RM, { id: "m1", content: { text: NEWS } } as never);
+	const run = await claimed(s, 1);
+	const finish = (note: string) => r.world.expose!.runs.done({ token: run.token, note });
+	const first = finish("first"), second = finish("second");
+	gate.open();
+	assert.deepEqual((await Promise.all([first, second])).map(x => x.ok), [true, true]);
+	assert.deepEqual(readNotes(r.world.slot, "wA").filter(n => n.run === run.id).map(n => n.note), ["first"]);
+});
 
 // --- F003: a call settles what it says it settled ----------------------------------------------------------------------------------------------------------------
 

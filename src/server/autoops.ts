@@ -14,15 +14,19 @@ const text = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\
 /** The GUI's panel. A write is the boss's own act, so `on` switches at once (the page's two taps are its confirm) and a pending record from the head is confirmed by id. */
 export function autoPanel(auto: AutoMode, unattended: () => boolean = () => false): AutoPanel {
 	const by = (remote: boolean): By => ({ via: remote ? "phone" : "gui", name: remote ? "a paired phone" : "the page" });
-	const none = (): Http | undefined => (unattended() ? { status: 409, body: { error: "unattended", reason: UNATTENDED } } : undefined);
+	const none = (remote: boolean): Http | undefined => {
+		if (!unattended()) return undefined;
+		auto.refuse(by(remote).via, "unattended", UNATTENDED);
+		return { status: 409, body: { error: "unattended", reason: UNATTENDED } };
+	};
 	const answer = (out: Outcome) => (out.ok ? { status: 200, body: auto.view() } : { status: 409, body: { error: out.error === STALE ? "stale" : "refused", reason: out.error } });
 	return {
 		snap: () => { const v = auto.view(); return v.on || v.pending ? { on: v.on, ...(v.since ? { since: v.since } : {}), ...(v.pending ? { pending: { id: v.pending.id, said: v.pending.said, expires: v.pending.expires } } : {}) } : undefined; },
 		available: () => !unattended(),
 		state: () => ({ status: 200, body: auto.view() }),
 		report: () => ({ status: 200, body: { report: auto.report() ?? null } }),
-		set: (on, remote) => none() ?? answer(on ? auto.switchOn(by(remote)) : auto.switchOff(by(remote))),
-		confirm: (id, remote) => none() ?? answer(auto.confirm(id, by(remote))),
+		set: (on, remote) => none(remote) ?? answer(on ? auto.switchOn(by(remote)) : auto.switchOff(by(remote))),
+		confirm: (id, remote) => none(remote) ?? answer(auto.confirm(id, by(remote))),
 	};
 }
 
@@ -30,7 +34,7 @@ export function autoPanel(auto: AutoMode, unattended: () => boolean = () => fals
 export function autoReply(auto: AutoMode | undefined, request: Request, unattended: () => boolean = () => false): Reply | undefined {
 	if (!["auto-state", "auto-on", "auto-off", "auto-confirm", "auto-check", "auto-note", "auto-decided"].includes(request.cmd)) return undefined;
 	if (!auto) return { ok: false, error: "auto mode is held by the primary server of this computer" };
-	if (["auto-on", "auto-off", "auto-confirm"].includes(request.cmd) && unattended()) return { ok: false, error: UNATTENDED };
+	if (["auto-on", "auto-off", "auto-confirm"].includes(request.cmd) && unattended()) return auto.refuse("pi", "unattended", UNATTENDED);
 	const by: By = { via: "pi", name: text(request.name, 80) || "a session", ...((r) => (r ? { requester: r } : {}))(requesterFrom(request)) };
 	const done = (out: Outcome): Reply => (out.ok ? { ...out, ok: true } : { ok: false, error: out.error });
 	switch (request.cmd) {

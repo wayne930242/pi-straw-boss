@@ -291,6 +291,17 @@ const pressFirst = (host: El) => {
 };
 const cardOf = (type: string) => ({ type, lang: "en", happened: "h", do: "Re-authorize it", after: "a" });
 
+test("the return panel's time line names sleep and the watch gap in both languages; older reports have no sleep line", async () => {
+	for (const locale of ["en", "zh-TW"] as const) {
+		const { host, back } = panelWith(towerNet([]), { locale });
+		await back.open({ ...REPORT, sleptMs: 125 * 60_000 });
+		const line = () => host.querySelector(".auto-back-when")!.textContent;
+		assert.match(line(), locale === "en" ? /slept.*2 h 5 min.*no (auto )?watch ran/i : /睡眠.*2 小時 5 分鐘.*沒有巡查/);
+		back.close(); await back.open(REPORT);
+		assert.doesNotMatch(line(), /sleep|slept|睡眠/);
+	}
+});
+
 test("the panel lists the parked cards first as pressable cards; one that was answered meanwhile is counted, not drawn; the rest is folded", async () => {
 	const { host, back } = panelWith(towerNet([w("W1", { card: cardOf("action") }), w("W2", { card: cardOf("action") })]));
 	await back.open(REPORT);

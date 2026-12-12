@@ -74,11 +74,18 @@ export function createAutoFollower(d: FollowDeps): AutoFollower {
 		note: (raw) => { void call({ cmd: "auto-note", ...raw }); return { ok: true }; },
 		decided: (entry) => void call({ cmd: "auto-decided", ...entry }),
 		// The boss's words are read against the primary's list of words used: that stays with the primary, which a head tower here cannot reach in one step.
-		bossAuto: () => ({ ok: false, error: "auto mode is held by the primary server of this computer: use the page's switch or /boss auto in a session" }),
+		bossAuto: () => {
+			d.log("auto-refused", { via: "head", why: "secondary" });
+			return { ok: false, error: "auto mode is held by the primary server of this computer: use the page's switch or /boss auto in a session" };
+		},
 		onSwitch: (l) => (listeners.add(l), () => void listeners.delete(l)),
 		reply: (request) => {
 			if (request.cmd === "auto-check") return Promise.resolve({ ok: true, own: check(request.rev, request.hash), on: view().on });
-			return FORWARDED.includes(request.cmd) ? call(request) : undefined;
+			if (!FORWARDED.includes(request.cmd)) return undefined;
+			return call(request).then(reply => {
+				if (reply.error === PRIMARY_UNREACHABLE) d.log("auto-refused", { via: "pi", why: "primary-unreachable" });
+				return reply;
+			});
 		},
 	};
 }

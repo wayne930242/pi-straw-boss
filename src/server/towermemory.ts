@@ -56,8 +56,10 @@ export interface Entry {
 	/** A boss wait recorded (or open) while auto mode is on: silent until they are back (docs/specs/2026-11-09-auto-mode.md, §6). `parkedTold`: its raiser was told once. */
 	parked?: true;
 	parkedTold?: true;
-	/** The return list showed this wait (it was parked when auto mode ended, before 2026-11-21): the panel was its notice, so it raises no alert again. */
+	/** The return list took the place of this wait's alert. The pre-lapse reminder is separate. */
 	listed?: true;
+	/** The head took the one reminder for this decision, including any restatements. */
+	reminded?: true;
 	/** A parked card that auto mode's end gave back and closed (docs/specs/2026-11-21-auto-return.md, AR-D3, AR-D4): to its raiser, to the tower's own event, or closed because nobody could take it (`gone`). */
 	returned?: "raiser" | "tower" | "gone";
 }
@@ -239,15 +241,18 @@ export const restatable = (m: Memory, id: string): Entry | undefined => m.entrie
  * A card that `restates` a wait drops the old one in the same write, and the old one's place is free for it under the cap.
  */
 export function addCardWait(m: Memory, now: number, run: string, checked: Extract<ReturnType<typeof checkCard>, { ok: true }>, raiser: Raiser | undefined, parked = false): Entry {
+	const old = checked.restates ? restatable(m, checked.restates) : undefined;
 	if (checked.restates) {
-		const old = restatable(m, checked.restates);
 		if (!old) throw new Refused(`No such wait ${checked.restates} to restate`);
 		m.entries.splice(m.entries.indexOf(old), 1);
 	}
 	if (m.entries.filter((e) => e.kind === "wait" && e.state === "open").length >= MEM.wait) throw new Refused(`${MEM.wait} open waits are kept already: resolve or drop one`);
 	const from = typeof checked.from === "object" && "carried" in checked.from ? checked.from.carried : raiser;
 	const card: Card = { ...checked.card, ...(from ? { from } : {}) };
-	const entry: Entry = { id: idFor(m, "wait"), kind: "wait", text: card.do, by: "run", via: "run", at: iso(now), run, for: "boss", state: "open", card, ...(checked.dueMin !== undefined ? { due: iso(now + checked.dueMin * 60_000) } : {}), ...(parked ? { parked: true as const, ...(from && !from.gone ? { parkedTold: true as const } : {}) } : {}) };
+	const due = Math.min(old?.due ? Date.parse(old.due) : Infinity, checked.dueMin === undefined ? Infinity : now + checked.dueMin * 60_000);
+	const entry: Entry = { id: idFor(m, "wait"), kind: "wait", text: card.do, by: "run", via: "run", at: old?.at ?? iso(now), run, for: "boss", state: "open", card,
+		...(Number.isFinite(due) ? { due: iso(due) } : {}), ...(old?.listed || old?.reminded ? { listed: true } : {}), ...(old?.reminded ? { reminded: true } : {}),
+		...(parked ? { parked: true, ...(from && !from.gone ? { parkedTold: true } : {}) } : {}) };
 	m.entries.push(entry);
 	return entry;
 }
@@ -400,6 +405,7 @@ function waitRow(e: Entry, now: number): string {
 	const due = e.due ? (Date.parse(e.due) <= now ? ` (overdue ${ageOf(now - Date.parse(e.due))})` : ` (due in ${ageOf(Date.parse(e.due) - now)})`) : "";
 	// A wait a day old or more says so, so that the run checks whether it still holds (prompts/tower-run.md).
 	const open = now - Date.parse(e.at) >= 86_400_000 ? ` (open ${ageOf(now - Date.parse(e.at))})` : "";
+	if (e.for === "boss" && e.state === "open" && lapsed(e, now)) return row(e.id, `${who}: ${cut(waitSubject(e), MEM.waitText)}${due}${open} (lapsed: resolve it, do not renew or ask again)`, MEM.waitText + 140);
 	if (e.card) return cardRow(e, e.card, now, due, open);
 	// A legacy wait for the boss (free text, before the cards): the run restates it as a card.
 	if (e.for === "boss" && e.state === "open") return row(e.id, `${cut(`${who}: ${e.text}${due}${open}`, MEM.waitText + 140)} (old free-text wait: record it again as a card with restates: "${e.id}")`, MEM.waitText + 140 + 80);
@@ -453,15 +459,15 @@ export function markShown(slot: Slot, workspace: string, now: number, ids: strin
 	updateMemory(slot, workspace, now, (m) => void m.entries.forEach((e) => ids.includes(e.id) && e.state === "expired" && (e.shown = true)));
 }
 
-/** Whether an open wait is past what the boss should still be asked: it has a `due` and that has passed, or it has none and it is a day old (the page's FRESH window). Anything else is not a wait, so never lapsed. */
+/** Open waits lapse at their due or the one-day limit, whichever comes first. */
 export const lapsed = (e: Entry, now: number): boolean => isOpen(e) && lapsedWait(e, now);
 
 /**
- * What the net snapshot carries: counts, the rev the panel compares with its own, the waits for the boss with their text, and the proposals waiting for the boss. With `now` (the head's summary, docs/specs/2026-11-06-head-page-minimal.md)
+ * What the net snapshot carries: counts, the rev the panel compares with its own, the waits for the boss with their text, and the proposals waiting for the boss. On both tiers
  * the lapsed waits for the boss are left out of `bossWaits` and of the count `waits`, so the page, the Zen strip, the alerts, and the footer stop showing them; the file keeps them until they expire.
  */
-export function memorySummary(m: Memory, now?: number): MemorySummary {
-	const shown = (e: Entry) => isOpen(e) && !(now !== undefined && e.for === "boss" && lapsed(e, now));
+export function memorySummary(m: Memory, now: number): MemorySummary {
+	const shown = (e: Entry) => isOpen(e) && !(e.for === "boss" && lapsed(e, now));
 	return {
 		rev: m.rev, standing: m.entries.filter((e) => e.kind === "standing").length, decisions: m.entries.filter((e) => e.kind === "decision").length, waits: m.entries.filter(shown).length,
 		// A boss wait that was resolved or declined stays until the sweep drops it (24 h): the page draws it struck through, with what became of it.
@@ -607,6 +613,7 @@ export async function memoryTool(env: ToolEnv, args: Record<string, unknown>): P
 			return addCardWait(m, now, env.run, note ? { ...again, card: { ...again.card, happened: cut(`${again.card.happened} ${note}`, CARD_HAPPENED_NOTE) } } : again, raiser, env.auto?.on() === true);
 		});
 		logged("add", value);
+		if (lapsed(value, now)) return { text: `Noted [${value.id}]: ${checked.restates} was replaced, but the wait has lapsed. Resolve it; do not ask again.`, details: { id: value.id } };
 		if (value.parked && value.parkedTold) await env.auto!.told(value).catch((cause: Error) => env.log.line("error", { code: "wait-parked", text: cause.message.slice(0, 200) }));
 		return { text: `Noted [${value.id}]: the boss sees it as a card (${value.card!.type}) and it shows in your brief until you resolve or drop it${checked.restates ? `; ${checked.restates} was replaced` : ""}.`, details: { id: value.id } };
 	}

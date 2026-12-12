@@ -206,17 +206,20 @@ export function createRunCalls(c: RunCore) {
 		if (waits) return { ok: false as const, error: `Event ${waits.id} (call_tower from ${waits.from.name ?? waits.from.id}) waits on device ${waits.short}: forward it with tower_send {device: "${waits.short}", message, waitsOn: {event: "${waits.id}"}}, or answer its raiser with tower_reply, then call tower_done again` };
 		const slip = a.rec.kind === "local" ? await c.o.unforwardedSlip?.(a.rec.id, a.rec.workspace) : undefined;
 		if (slip) return { ok: false as const, error: slip };
+		// A concurrent call can have committed the handoff during either asynchronous check.
+		if (a.ended) return unknown;
+		if (a.closing !== undefined) return { ok: true as const };
 		// The note and what it covers are one row, written before the call is answered (MIDRUN-F006): a note that could not be written covers nothing, and the run's end hands its events on as it would without it. The record
 		// keeps a copy, and a restart that finds the copy missing reads the row (`withCovers`), so it ends the run as done and hands none of them on.
 		const covers = [...a.rec.events];
 		try { addNote(slot, a.rec.workspace, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note, covers }); } catch (cause) { return { ok: false as const, error: `the sb server could not keep the handoff note (${(cause as Error).message}): call tower_done again` }; }
 		a.rec.covered = covers;
 		try { writeRun(slot, a.rec); } catch (cause) { error("run-record", (cause as Error).message); }
-		if (a.rec.kind === "local") await a.svc.ref.clearDigest(a.digestKeys).catch(() => {});
 		if (wake !== undefined) c.hub.schedule(a.svc, now() + wake * 60_000, iso(now()));
 		a.closing = now();
 		if (a.rec.kind === "local") a.svc.state = "closing";
 		a.commands.length = 0;
+		if (a.rec.kind === "local") await a.svc.ref.clearDigest(a.digestKeys).catch(() => {});
 		return { ok: true as const };
 	}
 	/** The boss quit a run they were in: it ends as done, with a note of its own; the events it did not take wait for the next run. A quit of any other run, or of one the server is already ending, changes nothing. */

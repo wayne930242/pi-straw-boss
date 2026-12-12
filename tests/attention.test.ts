@@ -24,6 +24,7 @@ test("attention without a server or a snapshot prints only a versioned unknown, 
 		assert.deepEqual(Object.keys(value).sort(), ["computedAt", "freshForMs", "scope", "state", "v"]);
 		assert.equal(value.state, "unknown");
 		assert.equal(value.v, 1);
+		assert.equal(value.scope, "boss-waits,owner-dialogs,run-dialogs,link-dialogs");
 		assert.equal(w.record(), undefined);
 	} finally { await w.close(); }
 });
@@ -76,6 +77,8 @@ test("complete reads, partial reads, and owner waits in the existing workspace a
 			addWait(m, at, "run", { for: "agent", text: "CI", on: { id: "ci", name: "train" } });
 		});
 		assert.equal(await attentionOf(d), "clear", "neither a parked lapsed wait nor CI needs the boss");
+		updateMemory(w.slot, "wA", at, m => { for (const e of m.entries) delete e.parked; });
+		assert.equal(await attentionOf(d), "clear", "auto off does not reactivate a lapsed workspace wait");
 		writeFileSync(join(towerDir(w.slot, "wA"), "memory.json"), "bad");
 		assert.equal(await attentionOf(d), "unknown");
 		run = true; assert.equal(await attentionOf(d), "active");
@@ -134,6 +137,21 @@ test("unknown logs name only the missing sources, once per change and again afte
 		r.setHub(false); assert.equal(await r.state(), "clear"); r.setHub(undefined); await r.state();
 		assert.deepEqual(r.notices.slice(2), ["owner-dialogs", "owner-dialogs"]);
 	} finally { await r.writer.stop(); await w.close(); }
+});
+
+test("unknown says whether a whole read failed or went stale, without logging the exception", async () => {
+	const w = new ServerWorld(); mkdirSync(w.stateDir, { recursive: true });
+	let at = Date.now(), fail = true;
+	const reasons: string[] = [];
+	const writer = startAttention(w.stateDir, () => at, async () => {
+		if (fail) throw new Error("private");
+		at += 31_000; return "clear";
+	}, () => assert.fail("write"), (_sources, why) => reasons.push(why));
+	try {
+		await writer.initial; await writer.tick(); fail = false; await writer.tick();
+		assert.deepEqual(reasons, ["failed", "stale"]);
+		assert.equal((await readAttention(w.stateDir, () => at)).state, "unknown");
+	} finally { await writer.stop(); await w.close(); }
 });
 
 test("startup sweeps abandoned snapshot temp files, not another writer's files", async () => {

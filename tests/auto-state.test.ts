@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { AUTO_FILE, autoOnForTrust, matchBoss, OWN_FILE, parseAuto, readAuto, readOwn, seal } from "../src/autostate.ts";
+import { autoPanel, autoReply } from "../src/server/autoops.ts";
 import { createAutoMode, NOT_THE_BOSS, PENDING_MS, STALE } from "../src/server/automode.ts";
 
 // Auto mode's state and doors (docs/specs/2026-11-09-auto-mode.md, §1 and §2; task 1): the server writes, a foreign write is put back, an `on` is never one step, and the head acts only on the boss's own words.
@@ -181,6 +182,22 @@ test("a revision is checked against the server's own record (auto-check)", () =>
 });
 
 // --- the head's check ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+test("failed switches leave an audit reason, not the supplied words or confirmation id", () => {
+	const a = make();
+	assert.equal(a.bossAuto(true, ev("e1", "private words"), {}).ok, false);
+	assert.equal(a.confirm("private id", pi).ok, false);
+	const refused = logs.filter(([kind]) => kind === "auto-refused");
+	assert.deepEqual(refused.map(([, facts]) => [facts.via, facts.why]), [["head", "no-match"], ["pi", "stale"]]);
+	assert.doesNotMatch(JSON.stringify(refused), /private/);
+});
+
+test("an unattended switch refusal logs the door only, not even a self-reported name", () => {
+	const auto = make(), absent = () => true;
+	assert.equal(autoReply(auto, { cmd: "auto-on", name: "private" }, absent)?.ok, false);
+	assert.equal(autoPanel(auto, absent).confirm("private", true).status, 409);
+	assert.deepEqual(logs, [["auto-refused", { via: "pi", why: "unattended" }], ["auto-refused", { via: "phone", why: "unattended" }]]);
+});
 
 test("boss_auto is refused for words that are not the boss's matching words", () => {
 	const a = make();

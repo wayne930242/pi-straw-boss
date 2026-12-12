@@ -6,6 +6,9 @@ import { fieldsOf, header } from "../src/header.ts";
 import { reportSummary } from "../src/autostate.ts";
 import { basisOf, briefLine, buildReport, endEvent, parkedText, reportText, showParked } from "../src/server/autotower.ts";
 import { buildHeadBrief } from "../src/server/headbrief.ts";
+import { createAutoMode } from "../src/server/automode.ts";
+import { createAutoWatch } from "../src/server/autowatch.ts";
+import { fakeClock } from "./fake-clock.ts";
 import type { Slot } from "../src/server/record.ts";
 import { buildBrief } from "../src/server/towerbrief.ts";
 import { addCardWait, addText, addWait, loadMemory, updateMemory } from "../src/server/towermemory.ts";
@@ -93,7 +96,7 @@ test("a card recorded while on is parked and its raiser is told once under wait_
 	assert.equal(told.length, 1);
 	assert.equal(told[0]!.fields.wait, "W1");
 	assert.ok(told[0]!.text.endsWith(parkedText("W1")), told[0]!.text);
-	assert.equal(parkedText("W1"), "Wait W1 is parked: the boss is away (auto mode). Do not wait on it, and do not ask it again: when they are back it is shown to them with the other parked cards, and their answer comes to you as a wait_card message.", "A1: the card stays for the boss");
+	assert.equal(parkedText("W1"), "Wait W1 is parked: the boss is away (auto mode). Do not wait on it, and do not ask it again: if it has not lapsed when they are back it is shown to them with the other parked cards, and their answer comes to you as a wait_card message.", "A1: the card stays for the boss");
 	assert.equal(told[0]!.fields.role, "tower");
 	// recorded while on
 	assert.equal((await tool(s, token, "tower_memory", card({ happened: "Another go is needed." }))).ok, true);
@@ -202,6 +205,78 @@ test("A1: the return list covers the towers and the head: the parked waits per t
 	const again = await ask(s, { cmd: "auto-off", ...WHO });
 	assert.equal(again.changed, false);
 	assert.equal(readQueue(world.slot, head.workspace).filter((e) => e.kind === "notice" && e.text.startsWith("Auto mode ended at")).length, 1);
+});
+
+test("lapsed cards are not returned as open on either tier; unpark without erasing the record", () => {
+	const now = Date.now(), targets = [{ workspace: HEAD_KEY, label: "Head", head: true as const }, { workspace: "wA", label: "A" }];
+	for (const t of targets) updateMemory(world.slot, t.workspace, now, m => {
+		for (const dueMin of [5, undefined, 2880]) Object.assign(addWait(m, now, "r", { for: "boss", text: "do it", dueMin }), { parked: true });
+	});
+	assert.deepEqual(showParked(world.slot, now + 86_400_000, targets), []);
+	for (const t of targets) assert.deepEqual(loadMemory(world.slot, t.workspace).memory.entries.map(e => [e.state, e.parked, e.listed]), Array(3).fill(["open", undefined, undefined]));
+});
+
+test("one reminder per open decision in its final hour, including listed waits; none while away, after lapse or after restating a reminded id", async () => {
+	const clock = fakeClock(), now = clock.now, at = now(), hour = 3_600_000;
+	const keys = [HEAD_KEY, "wA"], sent: { text: string; key: string }[] = [];
+	const watch = (on: boolean, accept = true) => {
+		const auto = createAutoMode({ dir: world.slot.stateDir, now, log() {} });
+		auto.start();
+		if (on) auto.switchOn({ via: "gui", name: "page" }); else auto.switchOff({ via: "gui", name: "page" });
+		return createAutoWatch({ auto, now, log() {}, head: () => ({ workspace: "wHead" }), asks: () => [],
+			facts: async () => assert.fail("no auto reading is due"), waits: { slot: world.slot, keys: () => keys },
+			wake: (_, text, key) => accept && (sent.push({ text, key }), true) });
+	};
+	for (const key of keys) updateMemory(world.slot, key, at, m => {
+		const add = (dueMin?: number) => addWait(m, at, "r", { text: "PRIVATE", for: "boss", dueMin });
+		add().listed = true;
+		add().parked = true;
+		add().state = "answered";
+		add(60);
+		add().state = "resolved";
+		addWait(m, at, "r", { text: "CI", for: "agent", on: { id: "s", name: "s" } });
+	});
+	clock.advance(23 * hour - 1); await watch(false).tick(); assert.equal(sent.length, 0);
+	clock.advance(1); await watch(true).tick(); assert.equal(sent.length, 0);
+	await watch(false, false).tick(); assert.equal(sent.length, 0, "failed queueing can retry");
+	const first = watch(false);
+	await Promise.all([first.tick(), first.tick()]);
+	assert.equal(sent.length, 2, "head W1 and workspace W1 each get one reminder");
+	assert.equal(new Set(sent.map(n => n.key)).size, 2);
+	for (const n of sent) {
+		assert.match(n.text, /W1.*\/boss wait/); assert.doesNotMatch(n.text, /PRIVATE|W[2-9]/);
+	}
+	const checked = checkCard(card({ restates: "W1", from: "self", due: 1440 }), { senders: new Set(), lang: "en", restates: () => ({}) });
+	assert.ok(checked.ok);
+	updateMemory(world.slot, "wA", now(), m => addCardWait(m, now(), "r2", checked, undefined));
+	assert.equal(memory().entries.at(-1)!.listed, true, "a restatement does not also raise a fresh alert");
+	clock.advance(30_000); await watch(false).tick();
+	assert.equal(sent.length, 2, "neither restart nor a new id resets the reminder");
+	clock.advance(hour); await watch(false).tick(); assert.equal(sent.length, 2);
+});
+
+test("the server queues a single lapse reminder with the head, not with the raiser or an ally", async () => {
+	const clock = world.towerClock = fakeClock();
+	const s = await world.start({ now: clock.now, autoWatch: { tickMs: 20 } });
+	await s.handle.ready;
+	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	const head = await world.expose!.head.ensure();
+	updateMemory(world.slot, "wA", clock.now(), m => addWait(m, clock.now() - 23 * 3_600_000, "r", { text: "PRIVATE", for: "boss" }));
+	const reminders = () => readQueue(world.slot, head.workspace).filter(e => e.kind === "notice" && /W1.*\/boss wait/.test(e.text));
+	await until(() => reminders().length, "a reminder in the head's queue");
+	assert.equal(reminders().length, 1);
+	assert.doesNotMatch(reminders()[0]!.text, /PRIVATE/);
+});
+
+test("a short due gets one reminder before lapse, not an immediate duplicate alert", async () => {
+	const clock = fakeClock(), now = clock.now, auto = createAutoMode({ dir: world.slot.stateDir, now, log() {} });
+	let sent = 0;
+	const watcher = createAutoWatch({ auto, now, log() {}, head: () => ({ workspace: "wHead" }), asks: () => [],
+		facts: async () => assert.fail("not on"), waits: { slot: world.slot, keys: () => ["wA"] }, wake: () => (++sent, true) });
+	updateMemory(world.slot, "wA", now(), m => addWait(m, now(), "r", { text: "private", for: "boss", dueMin: 5 }));
+	await watcher.tick(); assert.equal(sent, 0);
+	clock.advance(4 * 60_000); await watcher.tick(); assert.equal(sent, 1);
+	clock.advance(60_000); await watcher.tick(); assert.equal(sent, 1);
 });
 
 test("the report text and the head event are built from one period: pure", () => {
