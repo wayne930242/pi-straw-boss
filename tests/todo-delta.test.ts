@@ -91,7 +91,7 @@ test("partial tool rows never count as a legacy list, even without a checkpoint"
 	assert.equal(snapshotScan()(branch), display);
 });
 
-test("the writer checkpoints every 31 deltas, but readers must not silently truncate a longer valid chain", () => {
+test("only 31 accepted deltas per checkpoint, across every prefix and branch switch", () => {
 	const scan = snapshotScan(), branch = [start];
 	let prev = "a";
 	const tasks: ReturnType<typeof task>[] = [old];
@@ -100,8 +100,8 @@ test("the writer checkpoints every 31 deltas, but readers must not silently trun
 		const next = task(n, `進度 ${i}\n\"`, i % 2 ? "completed" : "pending");
 		if (i === 32) branch.push(full(id, prev, [...tasks]));
 		else {
-			tasks[n - 1] = next;
-			branch.push(delta(id, prev, prev, [next], { nextId: tasks.length + 1 }));
+			if (i < 64) tasks[n - 1] = next;
+			branch.push(delta(id, prev, prev, [next], { nextId: Math.max(n, tasks.length) + 1 }));
 		}
 		prev = id;
 		const expected = full(id, "", tasks).data;
@@ -111,6 +111,26 @@ test("the writer checkpoints every 31 deltas, but readers must not silently trun
 	assert.equal(scan([start]), start.data);
 	assert.deepEqual(scan([start, delta("f", "a", "a", [now])]), full("f", "a", [now]).data);
 	assert.equal(scan([start, delta("g", "a", "f", [old])]), start.data, "no sibling base");
+});
+
+test("an invalid delta uses no slot; all file readers stop at 31 until a new valid checkpoint", async t => {
+	const branch = [start, delta("bad", "a", "missing", [old])];
+	for (let i = 1; i <= 31; i++) branch.push(delta(`d${i}`, i === 1 ? "bad" : `d${i - 1}`, i === 1 ? "a" : `d${i - 1}`, [{ ...claimed, subject: `step ${i}` }]));
+	const path = join(dir, "depth.jsonl");
+	writeFileSync(path, lines([header(sessionId), ...branch]));
+	const reader = openReader(path);
+	t.after(() => reader.stop());
+	assert.equal((await reader.todos())?.[0]?.subject, "step 31");
+	appendFileSync(path, lines([full("invalid", "d31", [], { nextId: 0 }), delta("extra", "invalid", "d31", [completed])]));
+	const check = async (subject: string) => {
+		assert.equal((await reader.todos())?.[0]?.subject, subject);
+		assert.equal(sessionTasks(path, sessionId)[0]?.subject, subject);
+		assert.deepEqual(todoSnapshot(path)?.tasks, sessionTasks(path, sessionId));
+		assert.equal(latestCopy(path, "work", 2)?.subject, subject);
+	};
+	await check("step 31");
+	appendFileSync(path, lines([full("reset", "extra", [old]), delta("fresh", "reset", "reset", [completed])]));
+	await check("new");
 });
 
 test("hot reads keep the snapshot on ordinary appends and never re-open the old checkpoint", () => {
