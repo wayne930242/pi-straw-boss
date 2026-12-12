@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 1e4fbec414cc -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 63e87a3abfbe -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -107,7 +107,7 @@ stateDiagram-v2
 2. 聊天者透過升任成為所在分頁的**主智慧體**。工作變大時（步驟變多、要派工作者、涉及不只一個 app），智慧體會呼叫 `boss_promote`；聊天者的 prompt 會這樣告訴它。聊天者如果沒有升任就呼叫 Straw Boss 的 `subagent` 或 `subagent_resume` 工具，會在子智慧體啟動或恢復之前自動升任。聊天者的 `todo` 呼叫建立它的第一個待辦時（`create`，一個或一批、`import`，包括移入的檔案，或不是試跑的 `flow` 展開）也一樣：呼叫結束後，它會像 `boss_promote` 那樣升任，那次呼叫的結果會告訴它一次：它現在是分頁的主智慧體，以及它的種類。分頁已有主智慧體時，待辦照樣建立、不升任，結果會告訴聊天者一次主智慧體是誰。子智慧體、塔台、列車、塔台 run 與隊友的回合都不會這樣升任。聊天者收不到 sb 給主智慧體的任何提醒：沒有閒置提醒、沒有欠回覆提醒，也沒有產能監看的停滯或產能通知，因為產能監看只讀主智慧體與列車。啟動時加入失敗、等到 session 的 pane 搬到另一個分頁後才重試的，會登記在它現在所在的分頁，所以那裡不會冒出第二個主智慧體。
 3. 一個分頁只有一個主智慧體。智慧體絕不會接手既有的主智慧體：分頁的主智慧體還活著時，`boss_promote` 會被拒絕並附上訊息，自動升任也會跳過。聊天者仍然可以派自己的子智慧體，但它的 prompt 要它先用 `call_peer`（`to: main`）通知主智慧體：它要做什麼、會用到哪些資源。sb 在呼叫當下從 broker 的紀錄找出分頁的主智慧體，所以交接之後的訊息會送到接手的那一位。同一個工具也能送到 sb 在呼叫當下指得出的其他同伴：`sender`（呼叫者分支上最新一則 intercom 訊息的寄件 session）、`caller`（接班者在接手前是舊 main，否則是開啟者標記指名的 session；塔台開的整合員是那座塔台；隊友裝置與沒人開啟的 session 會被拒絕）、帶 `of` 的 `main`（以精確名稱、待辦項目鍵 `t_…` 或 `<session8>#<id>`、分頁 id 或標籤找另一個活著的主智慧體；零個或多個相符會被拒絕，並列出至多五個候選）、`integrator`（checkout 所屬專案唯一活著的整合員，找法與開門時相同；零個或多個都會被拒絕）。角色紀錄說已交接的對象，會送到它的接班者。聊天者、任何種類的主智慧體與列車的啟用工具裡都有它；塔台用 `tower_send` 與 `tower_reply` 回覆，子智慧體沒有 sb 工具。sb net 以外的 session 與診斷仍用原始 intercom。
 4. 主智慧體不會降級。它的 session 結束後，分頁就沒有主智慧體，直到有聊天者升任為止（這時聊天者的 prompt 會提議升任）。`/boss` 是使用者手動接手：即使已經有別的主智慧體，它也會讓這個 session 成為分頁的主智慧體。
-5. 主智慧體有一種**類型**：`coordinator`（預設：規劃並派工）、`integrator`（專案的合併火車）、`standing`（負責一個系統或一台機器，沒有結束的時候）。類型就是這個主智慧體執行的 prompt：`main.md`，integrator 再加上 `integrator.md`；值守主智慧體只執行 `standing.md`，裡面是每一輪值守都需要的規則，沒有 `main.md` 的派工與收工規則（2026-11-26，[值守規格](specs/2026-11-26-standing-prompt.md)）。coordinator 與 integrator 從 `planning.md` 讀取派工設定：按負責的 app 拆分工作、每個工作者出發前先開 todo、相依的任務用 `blockedBy`、平行寫入的工作者各用一個 worktree、工作者平行出發（在無人值守的裝置上受它的產能預算限制）。計畫在待辦的 `graph` 欄位裡的協調圖（pi-todo-ledger 0.4.0；舊的 `metadata.graph` 仍算數）（`single-loop`、`fan-out/fan-in`、`orchestrator-worker`；由 `planGraph` 讀取，取最新的未完成者）是頁面上的標示，沒有 prompt 會隨它改變（0.83.0，[lite-main 規格](specs/2026-11-23-lite-main.md)）。coordinator 或值守主智慧體用 `todo` 建立待辦後，若未完成的待辦都沒有協調圖，那次結果會附上濃縮的 planning.md 第 1、2 節（0.101.0，[協調圖規格](specs/2026-11-26-plan-graph-jit.md)）。
+5. 主智慧體有一種**類型**：`coordinator`（預設：規劃並派工）、`integrator`（專案的合併火車）、`standing`（負責一個系統或一台機器，沒有結束的時候）。類型就是這個主智慧體執行的 prompt：`main.md`，integrator 再加上 `integrator.md`；值守主智慧體只執行 `standing.md`，裡面是每一輪值守都需要的規則，沒有 `main.md` 的派工與收工規則（2026-11-26，[值守規格](specs/2026-11-26-standing-prompt.md)）。coordinator 與 integrator 從 `planning.md` 讀取派工設定：按負責的 app 拆分工作、每個工作者出發前先開 todo、相依的任務用 `blockedBy`、平行寫入的工作者各用一個 worktree、工作者平行出發（在無人值守的裝置上受它的產能預算限制）。計畫在待辦的 `graph` 欄位裡的協調圖（pi-todo-ledger 0.4.0；舊的 `metadata.graph` 仍算數）（`single-loop`、`fan-out/fan-in`、`orchestrator-worker`；由 `planGraph` 讀取，取最新的未完成者）是頁面上的標示，沒有 prompt 會隨它改變（0.83.0，[lite-main 規格](specs/2026-11-23-lite-main.md)）。coordinator 或值守主智慧體用 `todo` 建立待辦後，若未完成的待辦都沒有協調圖，那次結果會附上濃縮的 planning.md 第 2 節（0.101.0，[協調圖規格](specs/2026-11-26-plan-graph-jit.md)）。
 
    派工不需要計畫，也沒有數量上限。紅燈時 `worker` 可能要排隊；`writer` 只在記憶體吃緊時排隊。在設了 `capacity.budget` 的無人值守裝置上，由裝置的點數決定兩者能否出發（[裝置產能](#裝置產能)的「放行」）；scout、planner、reviewer、其他角色和 `subagent_resume` 一律不擋。主智慧體用 `boss_duty` 改變類型（附一行理由；新類型的 prompt 以 steer 送達，段落保持不變；它會寫下一筆 `straw-boss` 條目 `{ duty, dutyFrom, dutyWhy, dutyAt }`，記進塔台的摘要，並顯示在頁面上）。
    在本機輪次裡，呼叫 `boss_duty` 宣告 `standing`，或由值守主智慧體呼叫 `boss_rename` 時，如果同一個工作區已有同名且仍在運作的值守主智慧體（比對方式與等待事項路由相同：不計大小寫，連續空白視為一個），工具會警告：指名這個 session 為負責人的 Straw Link 等待事項會同時符合兩位，因此不會只送給其中一位，而會送給每一位值守主智慧體。
@@ -151,7 +151,7 @@ pi 閒置時會直接存入 steer，這種情況在送出時就算說過。
 pi 重試當前輪次時用 steer；若當前輪次隨壓縮結束，就存成訊息，不另開一輪；若沒有執行中的輪次，則在下次執行開始時送出。
 這些情況都不會改寫 system prompt 的段落。
 
-協調與值守主智慧體用 `coordinating` 規劃，從 `prompts/planning.md` 查 sb 的待辦欄位與派工工具。找不到技能時，sb 只提醒一次，仍可派工。規劃者也用這個技能，但列出計畫與檢查點就停；偵察者用 `investigating`，審查者用 `inspecting`，工作者則按派工說明選用技能。主智慧體會替頁面指名一種協調圖：single-loop（一項任務，自己做或交給一個子智慧體）只需一項待辦。fan-out/fan-in 和 orchestrator-worker 則把計畫寫成 pi 的 `todo` 項目：每項任務一個，`owner` 是子智慧體（或 `self`），它依賴的任務放進 `blockedBy`（其餘的就保持平行；在無人值守的裝置上受它的產能預算限制），用 `anchor` 指定檢查方式。主智慧體依 anchorloop 的 Delegation 規則設檢查點：兩位以上工作者的成果匯合時，每次合併、部署、發布或交接前，以及每次符合 Review 審查條件時。啟用整合時，規劃提示會指出送出車廂單也算交接。每個檢查點各有一項待辦，等各工作者交付後，在匯合後的程式碼上執行自己的檢查。工作者以 SHA 記錄通過的檢查；只有能對應到這份程式碼的結果才可沿用。光憑子智慧體的回報不能完成檢查點。
+協調與值守主智慧體用 `coordinating` 規劃，從 `prompts/planning.md` 查 sb 的待辦欄位與派工工具。找不到技能時，sb 只提醒一次，仍可派工。規劃者也用這個技能，但列出計畫與檢查點就停；偵察者用 `investigating`，審查者用 `inspecting`，工作者則按派工說明選用技能。主智慧體會替頁面指名一種協調圖：single-loop（一項任務，自己做或交給一個子智慧體）只需一項待辦。fan-out/fan-in 和 orchestrator-worker 則把計畫寫成 pi 的 `todo` 項目：每項任務一個，`owner` 是子智慧體（或 `self`），它依賴的任務放進 `blockedBy`（其餘的就保持平行；在無人值守的裝置上受它的產能預算限制），用 `check` 列出驗證指令與判定項目。主智慧體依 anchorloop 的 Delegation 規則設檢查點：兩位以上工作者的成果匯合時，每次合併、部署、發布或交接前，以及每次符合 Review 審查條件時。啟用整合時，規劃提示會指出送出車廂單也算交接。每個檢查點各有一項待辦，等各工作者交付後，在匯合後的程式碼上執行自己的檢查。工作者以 SHA 記錄通過的檢查；只有能對應到這份程式碼的結果才可沿用。光憑子智慧體的回報不能完成檢查點。
 
 錨點有測試、擬人、真人和對抗式審查，每一種都是在變更之前就可能失敗的最輕量檢查。主智慧體派工時不請老闆確認計畫；它只在計畫解決不了的決定、且在被它們擋住的任務之前問老闆：不清楚或與架構矛盾的需求，以及像是合併到共用分支或部署這類的授權。瀏覽器檢視會把這些 todo 顯示成計畫的進度。
 
@@ -1498,7 +1498,7 @@ HEAD 指向的提交、工作樹的索引與 HEAD 檔案，以及上述目錄以
 
 #### 把專案遷移到 0.65.0
 
-1. 先安裝宣告合併火車契約的 skill（pi-anchorloop 2.16.3 或更新的版本）。
+1. 先安裝宣告合併火車契約的 skill（pi-anchorloop 3.15.0 或更新的版本）。
 2. 在 `apps.json` 裡，從每個 app 的 `integration.stages` 移除 `uat`（仍列著它的 app 是設定錯誤：塔台不為它開火車，整合員的 `train` todo 被拒絕，而且什麼都不出發）。為要求驗收的 app 加上 `integration.accept`，如果 3 不合適，再加上 `integration.maxTrains`。
 3. 在專案 skill 裡，把 `## UAT` 改名為 `## Acceptance`：它現在告訴協調者怎麼在它的分支上驗收。替 `## Load` 給一個數字，把 `## Full gates` 逐項列出，並用一行是 pipeline 結論或目標版本的文字，結束 `## Post-merge` 和 `## Deploy verify`。
 4. 協調者送出 `departs:` 和 `accept:` 行；有 `uat:` 而沒有 `accept:` 的車廂單會被退回。

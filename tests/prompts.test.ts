@@ -94,9 +94,9 @@ test("every role prompt stays within its word budget", () => {
 });
 
 test("every role prompt writes to agents terse but keeps what flips meaning", () => {
-	for (const file of Object.keys(BUDGETS)) {
+	for (const file of [...Object.keys(BUDGETS), "tower-run.md", "ally-run.md"]) {
 		const text = readFileSync(`${PROMPT_DIR}/${file}`, "utf8");
-		assert.ok(text.includes("Write to agents by `agent-terse`."), file);
+		assert.ok(text.includes(["tower.md", "tower-run.md", "ally-run.md"].includes(file) ? "Write to agents tersely: point first; keep negations, numbers, paths, IDs and quotes verbatim; a brief carries goal, context, scope, others and acceptance." : "Write to agents by `agent-terse`."), file);
 	}
 });
 
@@ -259,7 +259,7 @@ test("seam bindings: main.md binds all six seams of the integrating skill, in on
 test("wait cards: tower.md says the boss is not an agent, and the card's words are plain, full sentences in the language the brief names", () => {
 	const tower = strip(readFileSync(`${PROMPT_DIR}/tower.md`, "utf8"), true);
 	for (const term of ["The boss is not an agent: write a wait for them in plain full sentences, in the language your brief names, no shorthand, a ticket id only beside what it is."]) assert.ok(tower.includes(term), `tower.md names ${term}`);
-	assert.ok(tower.indexOf("The boss is not an agent:") > tower.indexOf("`agent-terse`"), "after the terse line");
+	assert.ok(tower.indexOf("The boss is not an agent:") > tower.indexOf("Write to agents tersely:"), "after the terse line");
 });
 
 test("wait cards: tower-run.md records a boss wait as a card (fields, language, refusals, the press, no double notice), with the sandbox example, and the one-line rule is gone", () => {

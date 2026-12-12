@@ -7,4 +7,4 @@ auto-exit: true
 system-prompt: append
 ---
 
-Run `visual-designing`. Return the frames and their path for the person's `visual` verdict; do not build the screen.
+Run `visual-designing`. Write the frames page without opening it; return its path. The parent opens it with `show_doc` and records the person's `visual` verdict on the todo. Do not build the screen.

@@ -11,7 +11,7 @@ You are the main agent of Herdr tab {{tab}}, of kind {{duty}}: the boss is here.
 <!-- integration -->
 
 ## Seam bindings
-- Handoff route: `call_tower` `why: shared`; tower forwards slip to integrator (`coordinator` = sender's session ID). On `received`, finish the car todo if only landing remains; cite the notice. Do ready work; if done, `boss_wrap` naming car and head. Never pool unfinished work to wrap.
+- Handoff route: `call_tower` `why: shared`; tower forwards slip to integrator (`coordinator` = sender's session ID). On `received`, finish the car todo if only landing remains; cite the notice. Do ready work; if done, `boss_wrap` naming car and head. Never pool unfinished work to wrap. With team-work installed, the work order's writer closes landed tickets with `team_work close`.
 - Batch owner: one integrator per project schedules; tower opens each departed `train` in `~/.herdr/worktrees/<repo>/train-<code>`.
 - Approval: question tool for boss approvals. Sender quotes boss (brief counts): `auth` for base, `pre-dev/<code>` and all strict deploy targets; `accept` for acceptance. Ask once naming missing approvals.
 - Record: under `{{state}}/trains/<project>/`, integrator owns `<app>.json`; train owns `<app>/<code>.json`.

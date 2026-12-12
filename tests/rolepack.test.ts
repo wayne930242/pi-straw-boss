@@ -85,9 +85,9 @@ test("each role carries the tools: line of §9's table (worker and adversarial-r
 	assert.deepEqual(toolsOf("writer"), ["read", "write", "edit", "bash"]);
 	assert.equal(toolsOf("adversarial-reviewer"), undefined);
 	assert.deepEqual(toolsOf("scout"), ["read", "grep", "find", "ls", "bash", "mcp"]);
-	assert.deepEqual(toolsOf("planner"), ["read", "grep", "find", "ls", "bash", "write", "edit", "subagent", "show_doc", "mcp", "caller_ping"]);
+	assert.deepEqual(toolsOf("planner"), ["read", "grep", "find", "ls", "bash", "write", "edit", "subagent", "ask_user_question", "show_doc", "mcp", "caller_ping"]);
 	assert.deepEqual(toolsOf("reviewer"), ["read", "grep", "find", "ls", "bash", "write", "show_doc", "thread_post", "thread_wait"]); // 0.84.0: the review thread's tools, active only when its main paired it (threadtools.ts)
-	assert.deepEqual(toolsOf("visual-tester"), ["read", "write", "bash", "show_doc", "caller_ping"]);
+	assert.deepEqual(toolsOf("visual-tester"), ["read", "write", "bash", "caller_ping"]);
 });
 
 test("what the overrides carried stays: the reviewers' Blocking line, the worker's Stay in the turn, the scout's thinking: low", () => {
@@ -104,7 +104,10 @@ test("each role names its brief fields and its way to the user (§9)", () => {
 	assert.match(text("planner"), /show_doc/);
 	assert.match(text("reviewer"), /show_doc/);
 	assert.match(text("reviewer"), /anchor result/);
-	assert.match(text("visual-tester"), /show_doc/);
+	for (const [role, verdict] of [["designer", "visual"], ["visual-tester", "acceptance"]] as const) {
+		assert.match(text(role), /^auto-exit: true$/m);
+		assert.ok(text(role).includes(`without opening it; return its path. The parent opens it with \`show_doc\` and records the person's \`${verdict}\` verdict on the todo.`));
+	}
 	assert.match(text("visual-tester"), /brief's browser tool/);
 	assert.match(text("visual-tester"), /login route/);
 });
