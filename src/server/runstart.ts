@@ -216,9 +216,15 @@ export function createRunStart(c: RunCore) {
 					active.unstarted = true;
 					if (win) svc.paneUnproven = true;
 				}
-				error("run-start", `${rec.id}: ${startFailure(cause)}`);
 				svc.paneBusy = busy.length ? busy : undefined;
 				svc.busyPids = busy.length ? programs.flatMap((p) => (typeof p.pid === "number" ? [p.pid] : [])) : undefined;
+				// A busy refusal launched nothing. Leave a foreground pi alone; the standing pane's free check retries the queued event.
+				if (active.unstarted && herdrCode(cause) === "agent_pane_busy" && programs.some(p => /^pi(?:\.exe)?$/i.test(programName(p)) || /^pi(?:\.exe)?$/i.test(p.name ?? ""))) {
+					svc.state = "held";
+					noticeOf(svc, { id: "start", level: "warning", kind: "start", text: busyText(busy) });
+					return void (await c.hub.finish(active, "quit", "standing pane occupied by pi", true));
+				}
+				error("run-start", `${rec.id}: ${startFailure(cause)}`);
 				// Herdr refused the start as busy, no program of the boss's is named, and a nested shell (cmd, git-bash) is seen in the pane: it is no program to name, and the notice says so, not Herdr's raw error.
 				const nested = !started && rec.kind === "local" && !busy.length && nestedSeen && herdrCode(cause) === "agent_pane_busy";
 				active.paneBlocked = busy.length > 0 || (!started && herdrCode(cause) === "agent_pane_busy");

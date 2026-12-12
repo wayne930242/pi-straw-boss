@@ -12,7 +12,7 @@ import type { Kit } from "./state.ts";
 import { secretShaped } from "./server/waitcard.ts";
 
 // The session's part of auto mode (docs/specs/2026-11-09-auto-mode.md, §3 and §4): it follows `auto.json`, refuses every call that would wait for the boss, answers a dialog opened inside a tool call as Escape, and tells the
-// agent why in words the code writes. It is registered before the child return, so it holds in mains, members, trains, subagents, and the standing panes' hand runs. The state changes only through the server (automode.ts):
+// agent why in words the code writes. It is registered before the child return, so it holds in mains, members, trains, and subagents. The state changes only through the server (automode.ts):
 // this module reads the file, and acts on a change only after the server says the write is its own (§1, task 3).
 
 /** The tools whose call waits for the boss: pi-code's `question` (drawn with ui.custom), rpiv's ask_user_question, pi-robot-hand's two, Straw Link's approval, and sb's own card dialog (waitask.ts, which also ends an open one when auto mode starts). */

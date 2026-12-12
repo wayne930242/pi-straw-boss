@@ -284,7 +284,7 @@ export function createRunEnd(c: RunCore) {
 				const exited = gone(a) || (a.rec.pid === undefined && a.token !== undefined && (await panes(c.o.run, a.rec.workspace).catch(() => undefined))?.every((p) => p.pane_id !== a.rec.pane) === true);
 				if (!exited) a.goneSeen = false; // a sighting counts only with the next tick's (RVAE-F002)
 				if (exited) {
-					// A hand run whose pi left before it ever polled was an orphan claim (the pi quit while the pane-role answer was late, and nothing released it): the boss left, nothing crashed.
+					// In records from before 0.164, a hand run whose pi left before it ever polled was an orphan claim (the pi quit while the pane-role answer was late, and nothing released it): the boss left, nothing crashed.
 					const orphan = a.rec.hand === true && !a.polled && a.pending === undefined && a.closing === undefined;
 					const outcome = a.pending ?? (a.closing !== undefined ? "done" : orphan ? "quit" : "crashed");
 					if (outcome === "crashed" && diedWithHerdr(a)) continue;

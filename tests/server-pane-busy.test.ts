@@ -72,6 +72,23 @@ test("a start that fails with a program of the boss's in the pane is held after 
 	assert.equal(after.notices.some((n) => n.kind === "start" || n.kind === "loop"), false, "the notices are gone");
 });
 
+test("a normal pi occupying the pane waits once without a crash or signal, then queued work starts", async () => {
+	world.herdr.shellPids = true;
+	const { s, pane } = await setup();
+	world.herdr.pane(pane).processes = [{ name: "pi", argv0: "pi", pid: 7777, cmdline: "pi" }];
+	world.herdr.onAgentStart = () => { throw paneBusyError(); };
+	tower().incoming(from, { id: "m1", content: { text: "one" } });
+	await until(async () => (await status(s)).state === "held", "the pane-free watch to take over");
+	const held = await status(s);
+	assert.equal(held.crashes ?? 0, 0);
+	assert.equal(starts(), 1);
+	assert.deepEqual(held.notices.map(n => [n.kind, n.text.includes("busy with pi")]), [["start", true]]);
+	assert.deepEqual(world.kills, []);
+	world.herdr.onAgentStart = real;
+	world.herdr.pane(pane).processes = [];
+	await until(() => world.pis.size === 1, "the queued event to start after pi leaves");
+});
+
 test("win32: the same hold, with nothing closed: the pane and its tab stay, and the service starts again when the foreground is back at the shell", async () => {
 	world.runPlatform = "win32";
 	world.herdr.winShell = true;

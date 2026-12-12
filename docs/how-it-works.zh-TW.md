@@ -2235,7 +2235,7 @@ flowchart TD
 
 接著它對基地 POST `close/all`（基地的關掉會先像 `/boss close all` 一樣檢查，只要有執行中的東西會遺失，就會連同所有原因一併拒絕）、`close/tab` 或 `close/unit`。關閉是每個 session 自己的事：伺服器請 session 的 bridge 像 `/boss close` 那樣讓它結束（pi 的 `shutdown`，原因 `quit`，所以它的 token 清除，而塔台的結束會把主智慧體降為聊天者）。
 
-sb server 所執行的塔台（塔台服務）沒有 pi，也沒有可詢問的 bridge：它的**關掉塔台**POST 同樣的 `close/unit`，伺服器像 `close-tower` 那樣結束該服務（關掉它的常駐 pane，絕不關分頁：老闆在那裡切出的 pane 會留著，ally run 的 pane 隨它們的 run 關掉，分頁沒有 pane 時由 Herdr 關掉；token 隨 `sb_tower_quit=<members>` 消失，基地的主智慧體變成聊天者）；小隊或基地被關閉時，不詢問那個身分，也不詢問服務 pane 中執行的 pi（老闆對話、事件 run、手動執行），而服務隨分頁或工作區結束（正在工作的執行的 pi 仍會拒絕基地的關掉）。
+sb server 所執行的塔台（塔台服務）沒有 pi，也沒有可詢問的 bridge：它的**關掉塔台**POST 同樣的 `close/unit`，伺服器像 `close-tower` 那樣結束該服務（關掉它的常駐 pane，絕不關分頁：老闆在那裡切出的 pane 會留著，ally run 的 pane 隨它們的 run 關掉，分頁沒有 pane 時由 Herdr 關掉；token 隨 `sb_tower_quit=<members>` 消失，基地的主智慧體變成聊天者）；小隊或基地被關閉時，不詢問那個身分，也不詢問服務 pane 中執行的 pi（老闆對話或事件 run），而服務隨分頁或工作區結束（正在工作的執行的 pi 仍會拒絕基地的關掉）。
 
 沒有回答的 session 會在對話框中被告知，並提示它可能執行較舊的 pi-straw-boss（對它 `/reload`）。pi 結束後，單位隨即從一個脫離的行程關閉它自己的 pane。在關掉之前，session 會用 token `sb_closing` 標記它的 pane（TTL 10 分鐘，session 絕不清除）：pi 還在關閉時它就離開 intercom，而 Herdr 仍列為沒有 session 的 pi 的 pane，在那幾秒會顯示成「網之外」下一張已完成的未加入 pi 的綠色卡片，所以網會把帶有這個 token 的 pane 排除在外，被關掉的主智慧體從它的分頁直接消失。
 

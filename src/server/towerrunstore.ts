@@ -10,7 +10,7 @@ import { ensureDir, safe, towerDir, writeDurable, writeDurableText } from "./tow
 export const KEEP_RUNS = 50;
 export const KEEP_NOTES = 10;
 export type Outcome = "done" | "timeout" | "crashed" | "quit" | "herdr-restart";
-/** One run: a pi session the service started (or the boss started by hand in the standing pane). */
+/** One run: a pi session the service started (older records can describe a pi the boss started by hand). */
 export interface RunRecord {
 	id: string;
 	workspace: string;
@@ -57,7 +57,7 @@ export interface RunRecord {
 	claimed?: true;
 	/** A Windows stop left the run's pi alone: the next server finds the record without an outcome and records `quit` when that pi is gone. */
 	left?: true;
-	/** The boss started pi in the standing pane by hand. */
+	/** Legacy records only: the boss started pi in the standing pane by hand. */
 	hand?: true;
 	/** A boss conversation (bossconv.ts): the run a present boss event woke when no local run was live. How it began; absent on an event run. */
 	conversation?: ConversationInfo;
