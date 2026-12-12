@@ -1,6 +1,6 @@
 // Copied from pi-herdr-agents f1590cb (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md.
 import { Text } from "@earendil-works/pi-tui";
-import { isPlainObject, isString } from "@weihung1017/maestro/core/config/type-guards";
+import { isPlainObject, isRecord, isString } from "@weihung1017/maestro/core/config/type-guards";
 import {
 	encodeHostValue,
 	HOST_ERROR_CHARS,
@@ -18,6 +18,14 @@ interface PartialSubagentArgs {
 	agent?: unknown;
 	cwd?: unknown;
 	worktree?: PartialWorktreeArgs | null;
+}
+
+/** Maestro's line for a launch whose routed model was dropped and replaced (its plan's `substitution`, routing.ts formatModelSubstitution), or undefined. */
+export function substitutionLine(details: unknown): string | undefined {
+	const plan = isRecord(details) && isRecord(details.runtimePlan) ? details.runtimePlan : undefined;
+	const s = plan && isRecord(plan.substitution) ? plan.substitution : undefined;
+	if (!s || !isString(plan?.model) || !isString(s.requested) || !isString(s.reason) || s.requested === plan.model) return undefined;
+	return encodeHostValue(`⚠ MODEL SUBSTITUTED: requested ${s.requested}, using ${plan.model} (${s.reason})`, HOST_ERROR_CHARS);
 }
 
 export const toolRenderers: PiToolRenderers = {
@@ -83,11 +91,13 @@ export const toolRenderers: PiToolRenderers = {
 				const worktree = details?.worktree?.branch
 					? ` · ${details.worktree.branch}`
 					: "";
+				const substituted = substitutionLine(details);
 				return new Text(
 					theme.fg("accent", "▸") +
 						" " +
 						theme.fg("toolTitle", theme.bold(name)) +
-						theme.fg("dim", runtime + worktree),
+						theme.fg("dim", runtime + worktree) +
+						(substituted ? "\n" + theme.fg("warning", substituted) : ""),
 					0,
 					0,
 				);
