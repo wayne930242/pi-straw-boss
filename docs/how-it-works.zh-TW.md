@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 0db6630dc3f5 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 6452d0408631 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -51,7 +51,7 @@ flowchart TD
 | `scout`（偵察） | `scout` | 調查並回報 | 一律不擋 |
 | `planner`（規劃） | `planner` | 寫計畫或設計 | 一律不擋 |
 | `reviewer`（審查） | `reader` | 用自己的話說明每節的意思、指出從哪裡開始讀不懂，不改稿 | 一律不擋 |
-| `reviewer`（審查） | `reviewer`、`media-tester`、`visual-tester`、`adversarial-reviewer` | 審查變更或檢查 UI | 一律不擋 |
+| `reviewer`（審查） | `reviewer`、`media-tester`、`visual-tester`、`adversarial-reviewer` | 審查變更、檢查 UI，或觀看錄影、聆聽錄音（`media-tester`） | 一律不擋 |
 
 **塔台 run的種類**（喚醒塔台的東西；規則在[本機 run](#本機 run)、[老闆對話](#老闆對話)與[隊友 run](#隊友-run)）
 
@@ -1552,7 +1552,7 @@ HEAD 指向的提交、工作樹的索引與 HEAD 檔案，以及上述目錄以
 pi-straw-boss 自己當子代理的宿主，跑在 Maestro 引擎上（`@weihung1017/maestro`，從 npm 安裝 0.2.0 版），用簡單模式：每個子代理一件任務，開在 Herdr 的分割窗格，結果以一則訊息送回來。一般的 `pi install npm:pi-straw-boss` 就會裝好它；派工只需要 Herdr。`worker` 在 macOS 與 Linux 上以 nice 10 啟動（啟動腳本在 pi 開始前先 renice 自己，所以工作者跑的東西都繼承它）：資源吃緊時，sb server、broker、塔台和你正在打字的 session 會先被服務。`config.json` 的 `capacity.workerNice` 設定它（0 到 19；0 表示關閉）；Windows、其他代理，以及 renice 失敗時，維持一般優先權。
 
 - **工具。** `subagent`（`name`、`task`、`agent`、`model`：精確 id、備援清單或 `task:<category>`、`thinking`、`cwd`、`item`、`solutionSpace`、`systemPrompt`、`skills`、`tools`、`fork`、`interactive`）、`subagent_cancel`、`subagent_resume`、`subagents_list` 與 `/subagent`；子代理有 `caller_ping`，不會自己結束的子代理還有 `subagent_done`。名稱和參數都沿用 pi-herdr-agents，所以 prompt 和 skill 不必改。不註冊的有：常駐專員（`subagent_send`、`subagent_stop`）、`subagent_interrupt`、受管 worktree（`worktree_list`、`worktree_remove`、`/worktree`）、任務模型寫入器（`subagents_write_task_models`、`/subagents-init`）、Herdr Core 與 Herdr 側欄外掛。帶了 `persistent`、`notify`、`worktree` 或 `accept` 的呼叫，或指名一個定義成常駐的角色，會被拒絕，並說明改用什麼做法。
-- **補充指示給執行中的子代理。** 對 agy 子代理，`subagent_steer` 會把訊息輸入它的 Herdr 窗格。`delivered` 只表示已輸入，不表示 agy 已讀。若 agy 正等人回答自己的提示，或無法判斷窗格狀態，工具不會輸入任何文字。用 `intercom` 對 agy 子代理執行 send 或 ask 時，呼叫會被攔下，並提示改用 `subagent_steer`。傳給 Pi 子代理才需要 pi-intercom 0.19.0 以上版本；sb server 仍可使用 0.18.1。`subagent_steer({ name, message })` 或 `subagent_steer({ id, message })` 只能傳給這個 session 派出或恢復的子代理。同時有兩個同名子代理時，用完整的 run id 指定。忙碌的子代理會在下一步讀到訊息，閒置的則開始新回合。子代理的 pi 收到指示後，會透過 pi-intercom 回報並記入活動紀錄。這份回執能證明指示已進入子代理的 pi，前提是信任同一作業系統帳號下的程序：這些程序本來就能寫入 session 檔案，也能在子代理的窗格輸入文字。十秒內沒有確認就回傳 `unconfirmed`，不要逕自重送。如果訊息已失效或子代理已結束，拒絕訊息會附上 `subagent_resume` 的參數。火車也能補充指示給自己的子代理，包括它派出的審查員。聊天者、塔台、盟友執行及遠端回合不能使用這項工具。
+- **補充指示給執行中的子代理。** 對 agy 子代理，`subagent_steer` 會把訊息輸入它的 Herdr 窗格。`delivered` 只表示已輸入，不表示 agy 已讀。若 agy 正等人回答自己的提示，或無法判斷窗格狀態，工具不會輸入任何文字。用 `intercom` 對 agy 子代理執行 send 或 ask 時，呼叫會被攔下，並提示改用 `subagent_steer`。Codex 子代理不收訊息：`subagent_steer` 和 intercom 都會拒絕傳送；要補充指示，先取消，再帶著訊息恢復執行。傳給 Pi 子代理才需要 pi-intercom 0.19.0 以上版本；sb server 仍可使用 0.18.1。`subagent_steer({ name, message })` 或 `subagent_steer({ id, message })` 只能傳給這個 session 派出或恢復的子代理。同時有兩個同名子代理時，用完整的 run id 指定。忙碌的子代理會在下一步讀到訊息，閒置的則開始新回合。子代理的 pi 收到指示後，會透過 pi-intercom 回報並記入活動紀錄。這份回執能證明指示已進入子代理的 pi，前提是信任同一作業系統帳號下的程序：這些程序本來就能寫入 session 檔案，也能在子代理的窗格輸入文字。十秒內沒有確認就回傳 `unconfirmed`，不要逕自重送。如果訊息已失效或子代理已結束，拒絕訊息會附上 `subagent_resume` 的參數。火車也能補充指示給自己的子代理，包括它派出的審查員。聊天者、塔台、盟友執行及遠端回合不能使用這項工具。
 - **誰可以派工。** 任何 pi session：main、chatter、train，或從沒加入網的 session，有沒有 todo 都可以。沒帶 `item` 就派出去的 worker（臨時的 scout、計畫外的檢查）是一般的 worker：沒有任何地方會對它發出警告，它的顯示也和綁了 todo 的一樣。
 - **派工前檢查。** 帶 `item` 的 `subagent` 或 `boss_pair` 呼叫，會先看那一個 todo（[規格](specs/2026-11-28-todo-preflight.md)；老闆 2026-11-28），讀派工者分支上原始的 `todo/v1` 快照。那個 todo 所等待的 `blockedBy` 有循環時，呼叫被拒絕並寫出循環的路徑，因為那個 todo 永遠不會就緒。沒有 anchor、anchor 沒有指出可以執行的檢查（沒有指令，也沒有看得到的具體結果，例如 `tests pass`）、blocker 已刪除或不存在，以及 item 指不到清單裡的 todo 或指到已刪除的 todo，都只在呼叫結果上加一行警告。別的 session 的 `<session8>#<id>` 由那個 session 自己檢查。帶有 `check` 的 todo 不受這些 anchor 警告：帶 `item` 的 `subagent` 或 `subagent_resume` 改在開任何窗格、佔任何容量名額之前，於子代理的目錄向 pi-todo-ledger 詢問（`todo:check`，同步的回覆欄位），檢查裡的指令子代理的 repository 沒有時，呼叫被拒絕並轉述 ledger 的原話（ledger 2026-12-10 todo-anchor 規格的老闆決定 6）；沒有 check 或只有 verdict 的 todo 一律照常派工，沒有 ledger 回答時派工照樣進行並附上警告。在 5,000 列、每個 todo 最多 12 個 blocker 的清單上，每次派工的 CPU 時間中位數不超過 5 毫秒；最慢的幾次會更久（每一列都未完成時，p95 接近 20 毫秒）。
 - **誰負責哪項檢查。** 呼叫 `subagent` 或 `subagent_resume` 時帶上 `item`，子代理的第一則訊息會以唯讀的上層項目開頭：待辦的主旨、pi-todo-ledger 渲染的檢查（就是 `todo get` 顯示的文字）、連結 `parent: {session, item}`，以及一行說明子代理自己的待辦只能細分這一項；它的環境同時得到 `PI_SUBAGENT_PARENT_ITEM`（待辦的 uid）與 `PI_SUBAGENT_PARENT_SESSION`（上層的 session 檔），兩個都給或都不給，子代理的 ledger 據此寫下 `parent`（`src/host/parentlink.ts`）。沒有 ledger 回答時，改在任務後面附上該項待辦的 `anchor`（舊版待辦用 `metadata.anchor`）。凡是 `blockedBy` 列有這項待辦的，檢查都由派工者負責。訊息會列出這些待辦的名稱和檢查內容；列不下時會註明還有幾項。沒帶 item，或待辦沒有 anchor 也沒有其他待辦依賴它，訊息就維持原樣。
