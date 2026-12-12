@@ -9,7 +9,9 @@ import { type Agent, World } from "./fakes.ts";
 import { attachLedger } from "./ledger-fake.ts";
 import { repos } from "./topic-fixture.ts";
 import { sourceFree, sourceOf } from "../src/pool/bound.ts";
-import { claimItem, poolKey, postItem, readItem } from "../src/pool/store.ts";
+import { claimItem, poolKey, poolLinks, postItem, readItem, readItems } from "../src/pool/store.ts";
+import { poolCap } from "../src/pool/cap.ts";
+import { poolHeadlines } from "../src/link/poolheadlines.ts";
 import { createPoolLink } from "../src/pool/away.ts";
 
 // Ticket records on the pool (docs/specs/2026-12-11-work-store.md §13.2, slice P1): a record bound to a remote ticket is free at the source only while the ticket is unstarted and is the user's or nobody's;
@@ -93,4 +95,24 @@ test("a teammate's pull of a free ticket record is refused: a device never takes
 	const out = sink.take({ team: "t", from: "dev", fromLabel: "box", fromAttended: false, level: "dispatch", message: { op: "pull", item: rec.uid, pushId: "3".repeat(32) } } as const);
 	assert.notEqual(out[0]?.op, "push");
 	assert.equal(readItem(dir, poolKey(dir).key, rec.uid)?.state, "open");
+});
+
+// Review P4S-F001 (the boss, 12/12: 「拿掉，隊友只看得到能拉的項目」): a teammate sees only items it could pull, so a ticket record is in neither its headlines nor its count.
+test("a teammate's pool listing leaves a ticket record out of both the headlines and the count", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-peer-ticket-"));
+	const plain = postItem(dir, { project: dir, by: "boss", now: 1, task: { subject: "plain" } });
+	ticket(dir, "MP-7", { type: "unstarted" });
+	const sink = createPoolLink({ stateDir: dir, project: () => dir, now: () => 2, log: () => {}, tell: () => {} });
+	const report = poolHeadlines(await sink.listing("t"), "dispatch");
+	assert.deepEqual([report.count, report.items!.map((i) => i.id)], [1, [plain.id]]);
+	assert.equal(poolHeadlines(readItems(dir, poolKey(dir).key), "status").count, 1, "the headlines leave it out of a count given every item too");
+});
+
+// Review P4S-F002: a ticket record is no ready work of the device until P6 makes a free one claimable through T4 (docs/specs/2026-12-11-work-store.md §13.6).
+test("the device's capacity counts no ticket record as claimable ready work", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-cap-ticket-")), key = poolKey(dir).key;
+	postItem(dir, { project: dir, by: "boss", now: 1, task: { subject: "plain", points: 3 } });
+	ticket(dir, "MP-8", { type: "unstarted" });
+	const cap = poolCap(readItems(dir, key), new Set(), Date.now(), poolLinks(dir, key));
+	assert.deepEqual([cap.facts.claimable, cap.minReady], [1, 3]);
 });

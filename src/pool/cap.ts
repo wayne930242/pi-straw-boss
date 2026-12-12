@@ -9,7 +9,8 @@ const pts = (it: Item) => it.task.points ?? 1;
 /** `items`: every pool's items on this device; `running`: the uids each main's capacity file lists as doing. */
 /** `link`: every pool's links (store.ts `poolLinks` with no key). */
 export function poolCap(items: readonly Item[], running: ReadonlySet<string>, now: number, link: Links): PoolCap {
-	const free = items.filter((it) => claimable(it, items, now, it.for?.session, link)), claimed = items.filter((it) => it.state === "claimed" && it.claim);
+	// A ticket record is no ready work until P6 claims a free one through pi-team-work's T4 (docs/specs/2026-12-11-work-store.md §13.6).
+	const free = items.filter((it) => claimable(it, items, now, it.for?.session, link) && !it.source), claimed = items.filter((it) => it.state === "claimed" && it.claim);
 	const held = new Map<string, number>(), units: PoolCap["units"] = [], counted: PoolCap["claims"] = [];
 	let claimedPoints = 0;
 	for (const it of claimed) {
