@@ -103,7 +103,7 @@ test("a teammate's pool listing leaves a ticket record out of both the headlines
 	const plain = postItem(dir, { project: dir, by: "boss", now: 1, task: { subject: "plain" } });
 	ticket(dir, "MP-7", { type: "unstarted" });
 	const sink = createPoolLink({ stateDir: dir, project: () => dir, now: () => 2, log: () => {}, tell: () => {} });
-	const report = poolHeadlines(await sink.listing("t"), "dispatch");
+	const report = poolHeadlines(await sink.listing!("t"), "dispatch");
 	assert.deepEqual([report.count, report.items!.map((i) => i.id)], [1, [plain.id]]);
 	assert.equal(poolHeadlines(readItems(dir, poolKey(dir).key), "status").count, 1, "the headlines leave it out of a count given every item too");
 });
