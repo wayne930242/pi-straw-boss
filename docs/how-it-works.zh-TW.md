@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ d7d60cc8d5e6 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 0db6630dc3f5 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -51,7 +51,7 @@ flowchart TD
 | `scout`（偵察） | `scout` | 調查並回報 | 一律不擋 |
 | `planner`（規劃） | `planner` | 寫計畫或設計 | 一律不擋 |
 | `reviewer`（審查） | `reader` | 用自己的話說明每節的意思、指出從哪裡開始讀不懂，不改稿 | 一律不擋 |
-| `reviewer`（審查） | `reviewer`、`visual-tester`、`adversarial-reviewer` | 審查變更或檢查 UI | 一律不擋 |
+| `reviewer`（審查） | `reviewer`、`media-tester`、`visual-tester`、`adversarial-reviewer` | 審查變更或檢查 UI | 一律不擋 |
 
 **塔台 run的種類**（喚醒塔台的東西；規則在[本機 run](#本機 run)、[老闆對話](#老闆對話)與[隊友 run](#隊友-run)）
 
@@ -1008,7 +1008,7 @@ sb server 把它啟動的 pane 清單（每個 pane 附它的資料夾）留在�
 
 **顯示在哪裡。** `board_read` 指定 `level:"detail"` 才會顯示所選主智慧體的 `topic`，塔台記下之前帶著 `provisional`（`derived` 或 `proposed`）；`tower_list` 給出每個分頁的，塔台執行的簡報則寫在每個主智慧體那一行。
 
-**把關。** 只針對分頁的主智慧體（絕不包括塔台、火車、整合員或聊天者，塔台執行裡也不算），塔台記下主題之後，sb 拒絕三件事；在暫定（推導或提議）的主題之外，同樣的呼叫會通過，每次通過都記錄下來，並且每個 repository 只在呼叫的結果裡告訴主智慧體一次，請塔台確認主題，附上 `call_tower` 參數。子代理實際啟動的位置（呼叫的 `cwd`，空字串代表主智慧體的資料夾，否則是角色自己的，照 Maestro 自己的規則）在主題之外某個 repository 裡的寫入型 `subagent`，以及 session 檔寫著這種資料夾的 `subagent_resume`：除了 `reader`、`scout`、`reviewer`、`adversarial-reviewer`、`visual-tester`，以及名稱表明是偵察、研究或審查的角色之外，所有角色都算，不帶角色的派工也算；sb 的子代理宿主在工具呼叫之內、Maestro 看到它之前，經由事件匯流排詢問主智慧體。在這種 repository 裡執行的 `git worktree add`、`git branch <new>`、`git checkout -b`、`git switch -c`（以及 `--orphan`）或 `herdr worktree create`（看 Herdr 選的 repository：`--cwd`，否則是 `--workspace` 的 checkout，再否則是它選取的工作區的；sb 判斷不出時要求帶 `--cwd`），在 `bash` 的 `tool_call` 擋下：只看一個簡單指令實際執行的那個字，子 shell 裡的 `cd` 隨子 shell 結束，`bash -c` 的字串也會讀，但指令執行的腳本不讀。`anchor` 或 `metadata.cwd` 指向這種 repository 的待辦，在一次變更把它指到新地方時逐項檢查（建立一筆、一批、更新、匯入的任務），由 pi-todo-ledger 的變更守衛 `sb-topic` 擋下，沒有 ledger 時則在 rpiv-todo 的 `tool_call` 擋下。拒絕訊息會寫出主題和位置（保留 app 資料夾），並提供兩種做法：轉交工作（`why: route`，那個資料夾放在 `route`），或請塔台擴大本主智慧體的主題（`why: blocked`，不帶 `route`）。
+**把關。** 只針對分頁的主智慧體（絕不包括塔台、火車、整合員或聊天者，塔台執行裡也不算），塔台記下主題之後，sb 拒絕三件事；在暫定（推導或提議）的主題之外，同樣的呼叫會通過，每次通過都記錄下來，並且每個 repository 只在呼叫的結果裡告訴主智慧體一次，請塔台確認主題，附上 `call_tower` 參數。子代理實際啟動的位置（呼叫的 `cwd`，空字串代表主智慧體的資料夾，否則是角色自己的，照 Maestro 自己的規則）在主題之外某個 repository 裡的寫入型 `subagent`，以及 session 檔寫著這種資料夾的 `subagent_resume`：除了 `reader`、`scout`、`reviewer`、`adversarial-reviewer`、`media-tester`、`visual-tester`，以及名稱表明是偵察、研究或審查的角色之外，所有角色都算，不帶角色的派工也算；sb 的子代理宿主在工具呼叫之內、Maestro 看到它之前，經由事件匯流排詢問主智慧體。在這種 repository 裡執行的 `git worktree add`、`git branch <new>`、`git checkout -b`、`git switch -c`（以及 `--orphan`）或 `herdr worktree create`（看 Herdr 選的 repository：`--cwd`，否則是 `--workspace` 的 checkout，再否則是它選取的工作區的；sb 判斷不出時要求帶 `--cwd`），在 `bash` 的 `tool_call` 擋下：只看一個簡單指令實際執行的那個字，子 shell 裡的 `cd` 隨子 shell 結束，`bash -c` 的字串也會讀，但指令執行的腳本不讀。`anchor` 或 `metadata.cwd` 指向這種 repository 的待辦，在一次變更把它指到新地方時逐項檢查（建立一筆、一批、更新、匯入的任務），由 pi-todo-ledger 的變更守衛 `sb-topic` 擋下，沒有 ledger 時則在 rpiv-todo 的 `tool_call` 擋下。拒絕訊息會寫出主題和位置（保留 app 資料夾），並提供兩種做法：轉交工作（`why: route`，那個資料夾放在 `route`），或請塔台擴大本主智慧體的主題（`why: blocked`，不帶 `route`）。
 
 **放行。** 老闆說過就在這裡做時，再呼叫一次，把他的原話放進 `topicOverride`（派工）、`metadata.topicOverride`（待辦），或一個 `# sb-topic-override: <his words>` 註解（指令）。引文必須出自老闆在這個 session 的終端機親自送出的提示。例如他輸入 `/work fix the tests`，「fix the tests」可以引用，範本展開後才出現的字不算。壓縮對話時排隊送出的提示仍可引用。如果 pi 把整行當作指令執行，例如 `/boss` 或 `/settings`，它就不是提示。未註冊的 `/x …` 若被 pi 當成一般文字送出，則可以引用。只輸入 `!` 或 `!!`，字數太少，不能引用。pi 還在回覆時，按 Alt+Enter 送出的 `! some words` 是追加提示，可以引用。pi 閒置時按 Alt+Enter 則和 Enter 一樣，會當作 shell 指令執行。intercom、Straw Net 或擴充套件代送的內容都不算；pi 對話紀錄裡的自訂條目也不算。只要 Straw Net 往編輯器送過按鍵、貼上文字或送入提示，整份草稿就不能作為引文。代送途中即使清空、重打也不算，因為送出的字可能還沒到。若每筆代送都成功，請先清空或送出草稿，再重打要引用的話。只要有一筆逾時或失敗，sb 就無法確認是否送達。請等最後一筆代送結束滿一分鐘，親自清空編輯器後再重打；按送出不算清空。只要有一筆代送一直沒有返回，這份草稿就不能作為引文。sb 在 `<state>/typed/` 留存自己的紀錄。同一個作業系統帳號執行的程式若刻意修改這份檔案，這項檢查無法防止。若原話是在更新前輸入的，請再輸入一次。sb 把每次放行記到 `<state>/topics/overrides.jsonl`，並在面板裡說明。
 
@@ -2903,7 +2903,7 @@ pi 不等待就發出這兩個事件，並逐一走過各擴充套件，所以�
 
 ## 角色包
 
-sb 隨附它的智慧體所用的 pi-herdr-agents 角色：`roles/` 裡的 `worker`、`isolated`、`writer`、`reader`、`scout`、`planner`、`reviewer`、`visual-tester`、`adversarial-reviewer`（0.83.0 讓 `watchdog` 退休：[盯守](#盯守)）。第五個擴充入口 `src/rolepack.ts` 在每個 pi（子智慧體也一樣）把這個資料夾登記到 pi-herdr-agents 的探索事件（`pi-herdr-subagents:roles:discover:v1`，API 版本 1），並在 `session_shutdown` 時撤掉。pi-herdr-roles 帶著同樣的名稱，兩者會衝突，pi-herdr-agents 會停用這些角色：請解除安裝它。全域（`~/.pi/agent/agents/`）或專案裡的同名角色，仍然優先於角色包。
+sb 隨附它的智慧體所用的 pi-herdr-agents 角色：`roles/` 裡的 `worker`、`isolated`、`writer`、`reader`、`scout`、`planner`、`reviewer`、`media-tester`、`visual-tester`、`adversarial-reviewer`（0.83.0 讓 `watchdog` 退休：[盯守](#盯守)）。第五個擴充入口 `src/rolepack.ts` 在每個 pi（子智慧體也一樣）把這個資料夾登記到 pi-herdr-agents 的探索事件（`pi-herdr-subagents:roles:discover:v1`，API 版本 1），並在 `session_shutdown` 時撤掉。pi-herdr-roles 帶著同樣的名稱，兩者會衝突，pi-herdr-agents 會停用這些角色：請解除安裝它。全域（`~/.pi/agent/agents/`）或專案裡的同名角色，仍然優先於角色包。
 
 每個角色的 `tools:` 列會成為子智慧體的工具允許清單。`worker` 與 `adversarial-reviewer` 沒有這一列，可用所有工具。`/boss roles-check [folder]` 把列出的每個名稱，和它所在 session 的工具、以及只有子智慧體才有的名稱比對：pi-herdr-agents 的 `caller_ping` 與 `subagent_done`，以及 sb 的 `thread_post` 與 `thread_wait`（[審查串](#審查串)）。session 沒有的名稱算失敗，只有上層才有的名稱也算失敗：sb 自己的工具（`src/tools.ts` 的 `PARENT_ONLY`，全都在子智慧體之外登記）以及 pi-herdr-agents 的 `worktree_list` 與 `worktree_remove`。它預設讀 sb 自己的 `roles/`，不啟動任何程序；以 `--tools` 或 `--exclude-tools` 啟動、工具清單被縮小的 session 會拒絕執行。
 
