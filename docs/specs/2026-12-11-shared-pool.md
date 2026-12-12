@@ -307,7 +307,7 @@ A claim ranks every candidate it may take, best first:
 
 ### Filtering
 
-On the work store, a ticket is a bound record, and "ttt shows it In Progress or later" is read from `remote.cache` (`sourceFree`, [work-store §13.2](2026-12-11-work-store.md#132-amendment-a-work-taken-at-the-source); its scope is the boss's Q1 there).
+On the work store, a ticket is a bound record, and "ttt shows it In Progress or later" is read from `remote.cache` (`sourceFree`, [work-store §13.2](2026-12-11-work-store.md#132-amendment-a-work-taken-at-the-source); its scope is the boss's decision Q1 there, 12/12: every ticket started or later, plus a Todo ticket assigned to someone else).
 
 
 - `pool list` and `board_read` leave out claimed items by default; `all: true` shows them.
