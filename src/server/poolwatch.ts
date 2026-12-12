@@ -6,7 +6,7 @@ import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
 import { lineageHead, posterLineages } from "../pool/lineage.ts";
 import { sweepMoves } from "../pool/post.ts";
-import { type Away, claimable, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
+import { type Away, claimable, closedText, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
 import { claimFile, finishItem, lockWait, poolEnabled, poolKey, poolLinks, purgeItems, readItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
 import { migratePools } from "../pool/migrate.ts";
@@ -18,6 +18,7 @@ import { poolSent } from './poolsent.ts';
 import { createWaitWatch, type WaitDeps } from './waitwatch.ts';
 import { revertDue, reverted } from "../link/pool.ts";
 import { dispatchLook, type LookHost } from "./dispatch.ts";
+import { endedElsewhere } from "../pool/bound.ts";
 
 // The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4), once a minute with the capacity watch (capwatch.ts): the lease of each claim from its holder's state (no heartbeat), one offer of an item to
 // each idle main whose topic covers the item's own targets, one main at a time, and a `pool_waits` notice to the project's tower for an item with no target (at once) or that no covering main took; an item that tower
@@ -112,15 +113,20 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		if (!returnItem(d.stateDir, key, it.id, { n, now, why: file && !copy && facts.kind !== "live" && facts.kind !== "script" ? `${why} (copy unreadable)` : why, ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}), ...(facts.kind === "live" ? { unlessImported: true as const } : {}), ...(facts.kind === "closed" && releasesOnClose(it) ? { release: true as const } : {}) })) return;
 		d.log("pool-returned", { item: it.id, why });
 	}
-	/** A record dropped while a session held it or a device had it (B2): the notice once, marked first under the record's lock, then the sidecar claim and push go; a push only once its cancel went. */
-	async function dropped(key: string, it: Item, now: number): Promise<void> {
-		const fresh = it.dropTold === undefined;
-		if (fresh && !updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state === "dropped" && (x.claim || x.away) && x.dropTold === undefined ? { ...x, dropTold: now } : undefined))) return;
-		if (fresh && it.claim && !isScript(it.claim.by)) { const head = lineageHead(d.stateDir, it.claim.by); if (d.live().has(head)) await d.tell(head, droppedText(it, it.project)).catch(() => false); }
+	/** Whether the holder's latest copy of its claim is completed (the lease's read): that holder closed the ticket itself (§13.3). */
+	const copyDone = (it: Item) => ((head) => latestCopy(readRecords(d.stateDir).find((r) => idOfFile(r.record.file) === head)?.record.file ?? closeoutOf(d.stateDir, head)?.record.main.file, it.id, it.claim!.n)?.status === "completed")(lineageHead(d.stateDir, it.claim!.by));
+	/**
+	 * A record someone else ended while a session held it or a device had it (B2; docs/specs/2026-12-11-work-store.md §13.3): the notice once, marked first under the record's lock, then the sidecar claim and
+	 * push go. A drop takes the push back with its cancel; a ticket closed `done` at the source keeps it as `awayEnded` with no cancel (Q3), and a holder whose copy is completed is not told.
+	 */
+	async function ended(key: string, it: Item, now: number): Promise<void> {
+		const fresh = it.dropTold === undefined, done = it.state === "done";
+		if (fresh && !updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state === it.state && endedElsewhere(x) && x.dropTold === undefined ? { ...x, dropTold: now } : undefined))) return;
+		if (fresh && it.claim && !isScript(it.claim.by)) { const head = lineageHead(d.stateDir, it.claim.by); if (d.live().has(head) && !(done && copyDone(it))) await d.tell(head, (done ? closedText : droppedText)(it, it.project)).catch(() => false); }
 		const poster = it.posted.by.startsWith("session:") ? it.posted.by.slice(8) : undefined, byPoster = poster !== undefined && it.history.at(-1)?.by === poster; // a poster's own drop needs no notice to it (RV-F001)
-		if (fresh && it.away && poster && !byPoster) await d.tell(lineageHead(d.stateDir, poster), takenBackText(it, it.project)).catch(() => false);
-		const cancelled = !it.away || (await d.cancelPush?.(it.away, it.id).catch(() => false)) === true;
-		updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state !== "dropped" ? undefined : (({ claim: _c, away, dropTold, ...rest }) => ({ ...rest, ...(away && !cancelled ? { away, dropTold } : {}) }))(x)));
+		if (fresh && it.away && poster && !byPoster) await d.tell(lineageHead(d.stateDir, poster), (done ? closedText : takenBackText)(it, it.project)).catch(() => false);
+		const cancelled = done || !it.away || (await d.cancelPush?.(it.away, it.id).catch(() => false)) === true;
+		updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state !== it.state ? undefined : (({ claim: _c, away, dropTold, ...rest }) => ({ ...rest, ...(away && !cancelled ? { away, dropTold } : {}) }))(x)), done && it.away ? { awayEnded: it.away } : undefined);
 	}
 	const mainOf = (f: MainFacts, caps: ReadonlyMap<string, MainCap>, dev: DeviceCap | undefined, now: number, held: boolean): PoolMain => {
 		const c = caps.get(f.session), budget = d.budget?.();
@@ -159,8 +165,8 @@ export function createPoolWatch(d: PoolWatchDeps) {
 					if (it.state === "open" && it.claim) updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state === "open" && x.claim ? (({ claim: _c, ...rest }) => rest)(x) : undefined)); // a crash between the sidecar and the record
 					if (it.state === "claimed" && !it.claim && !it.foreign && it.holder?.kind === "session" && returnUnheld(d.stateDir, key, it.id, now, "its claim record is missing")) d.log("pool-returned", { item: it.id, why: "its claim record is missing" });
 				} catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
-				// A dropped item's holder is told once, then the item keeps no claim (review F015); a push is taken back from its device and the poster told (B2).
-				for (const it of readItems(d.stateDir, key)) if (it.state === "dropped" && (it.claim || it.away)) await dropped(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
+				// An item someone else ended: its holder is told once, then it keeps no claim (review F015); a dropped push is taken back from its device and the poster told (B2), a closed one only told (§13.3).
+				for (const it of readItems(d.stateDir, key)) if (endedElsewhere(it)) await ended(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
 				// A standing item held after three returns in a row: its poster and the project's tower are told once (§6).
 				for (const it of readItems(d.stateDir, key)) if (it.held && it.held.told === undefined) {
 					const near = facts.find((f) => f.role === "main" && covers(f.session, it)), poster = it.posted.by.startsWith("session:") ? it.posted.by.slice(8) : undefined, text = heldText(it, it.project);

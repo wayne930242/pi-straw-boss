@@ -20,7 +20,7 @@ export interface Side {
 	runs?: number; returns?: number; held?: Item["held"]; device?: Item["device"];
 	/** A pushed item its home has not confirmed: kept here whole, since it gets its record only at the confirm (§6). */ pending?: Item;
 	/** Taken back at once (`removeItem`): dropped in the store, gone from sb's view. */ removed?: true;
-	/** When the holder of a record dropped by someone else was told (B2): the sidecar claim goes after the notice, and a busy record is not told twice. */ dropTold?: number;
+	/** When the holder of a record someone else ended was told: dropped (B2), or closed `done` at its ticket's source by `sync` (docs/specs/2026-12-11-work-store.md §13.3). The sidecar claim goes after the notice, and a busy record is not told twice. */ dropTold?: number;
 	/** The push of an item that was dropped before the move into the store (RV-F001): kept as it was, and never taken back. */ awayEnded?: Item["away"];
 	/** A dispatched item's process facts (docs/specs/2026-12-11-tower-dispatch.md §8): its offers and what became of them; the rest of `dispatch` is the record's `ext.sb.dispatch`. */ dispatch?: SideDispatch;
 }

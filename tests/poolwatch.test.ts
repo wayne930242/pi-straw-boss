@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { openStore, storeDirFor, type WorkRecord } from "@weihung1017/work-store";
-import { releaseOp } from "@weihung1017/work-store/rules";
+import { bindOp, releaseOp } from "@weihung1017/work-store/rules";
 import { readSide, sideFile, writeSide } from "../src/pool/side.ts";
 import { pushItem } from "../src/pool/away.ts";
 import { join } from "node:path";
@@ -474,6 +474,106 @@ test("P1: a free ticket record is neither offered to an idle main nor raised to 
 	await watch.tick(w.facts, w.caps);
 	assert.deepEqual(w.told.map((t) => t.text.includes(plain.id)), [true], JSON.stringify(w.told));
 	assert.ok(!w.towers.some((t) => t.text.includes(targeted.uid) || t.text.includes(loose.uid)), JSON.stringify(w.towers));
+});
+
+// Ends made by the remote (docs/specs/2026-12-11-work-store.md §13.3, slice P2): a record sb held, bound to a ticket while held (a promotion), that `ttt sync` ends when the ticket closes.
+const syncBind = (w: ReturnType<typeof world>, id: string, ticket = "MP-1") => {
+	const s = storeOf(w);
+	if (!s.info()?.binding) s.setBinding({ source: "linear", targets: ["MP"] });
+	return s.transact(id, "sync", (r) => bindOp(r, { source: "linear", target: "MP", id: ticket, cache: { type: "started" } }, s.info()!, w.now()) as WorkRecord);
+};
+const syncEnd = (w: ReturnType<typeof world>, id: string, outcome: "done" | "dropped", why = "closed in Linear") => storeOf(w).transact(id, "sync", (r) => releaseOp(r, { now: w.now(), why, outcome }) as WorkRecord);
+/** A session-held item bound to MP-1, then ended by sync. */
+const heldThenEnded = (w: ReturnType<typeof world>, holder: string, outcome: "done" | "dropped" = "done") => {
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "promoted" }, by: "boss", now: w.now() });
+	claimItem(w.dir, w.key, it.id, { by: holder, now: w.now() });
+	syncBind(w, it.id);
+	w.step(MIN);
+	syncEnd(w, it.id, outcome);
+	return it;
+};
+
+test("P2: a session-held record ended done by sync tells its holder pool_closed once, before its sidecar claim goes; a second look sends nothing", async () => {
+	const w = world(), watch = createPoolWatch(w.deps), seen: { text: string; claimed: boolean }[] = [];
+	w.main("h-closed", { paneStatus: "working" });
+	const it = heldThenEnded(w, "h-closed");
+	w.deps.tell = async (to, text) => (to === "h-closed" && seen.push({ text, claimed: sideOf(w, it.id)?.claim !== undefined }), true);
+	await watch.tick(w.facts, w.caps);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(seen.length, 1, "once");
+	assert.ok(seen[0]!.claimed, "while the sidecar still named the claim");
+	assert.match(seen[0]!.text, new RegExp(`^pool_closed: pool item ${it.id} .*closed at its source \\(ticket MP-1\\); your claim on it is released`));
+	assert.equal(sideOf(w, it.id)?.claim, undefined);
+	assert.equal(storeOf(w).get(it.id)!.local.state, "done");
+});
+
+test("P2: a holder whose latest copy is completed is not told, and its claim is still removed", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	w.main("h-finished", { paneStatus: "working" });
+	const it = heldThenEnded(w, "h-finished");
+	journal(w, "h-finished", { id: 1, subject: "promoted", status: "completed", metadata: { pool: { key: w.key, item: it.id, claim: 1 } } });
+	await watch.tick(w.facts, w.caps);
+	assert.ok(!w.told.some((t) => t.text.includes(it.id)), JSON.stringify(w.told));
+	assert.equal(sideOf(w, it.id)?.claim, undefined);
+});
+
+test("P2: a record busy at the look stays as it is until the next look", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	w.main("h-busy", { paneStatus: "working" });
+	const it = heldThenEnded(w, "h-busy"), lock = join(storeDirFor(w.r.sb).dir, "locks", `${it.id}.lock`);
+	mkdirSync(lock, { recursive: true });
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "busy", host: hostname() }));
+	await watch.tick(w.facts, w.caps);
+	assert.ok(!w.told.some((t) => t.text.includes(it.id)));
+	assert.equal(sideOf(w, it.id)?.claim?.by, "h-busy");
+	rmSync(lock, { recursive: true });
+	await watch.tick(w.facts, w.caps);
+	assert.equal(w.told.filter((t) => t.to === "h-busy" && t.text.startsWith("pool_closed:")).length, 1);
+	assert.equal(sideOf(w, it.id)?.claim, undefined);
+});
+
+test("P2: a sync drop of a session-held record still sends pool_dropped", async () => {
+	const w = world(), watch = createPoolWatch(w.deps);
+	w.main("h-sync-drop", { paneStatus: "working" });
+	const it = heldThenEnded(w, "h-sync-drop", "dropped");
+	await watch.tick(w.facts, w.caps);
+	await watch.tick(w.facts, w.caps);
+	const told = w.told.filter((t) => t.to === "h-sync-drop" && t.text.includes(it.id));
+	assert.equal(told.length, 1);
+	assert.match(told[0]!.text, /^pool_dropped: /);
+	assert.equal(sideOf(w, it.id)?.claim, undefined);
+});
+
+test("P2: a device-held record ended done by sync is not taken back: the push stays as awayEnded and the poster is told once (Q3)", async () => {
+	const w = world(), cancels: string[] = [];
+	w.deps.cancelPush = async (_a, item) => (cancels.push(item), true);
+	const watch = createPoolWatch(w.deps);
+	w.main("poster-q3", { paneStatus: "working" });
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "for the box" }, by: "session:poster-q3", now: w.now() });
+	const pushed = await pushItem({ stateDir: w.dir, key: w.key, id: it.id, target: { team: "t1", device: "dev-box", label: "box" }, now: w.now(), send: async () => {} });
+	syncBind(w, it.id);
+	w.step(MIN);
+	syncEnd(w, it.id, "done");
+	await watch.tick(w.facts, w.caps);
+	await watch.tick(w.facts, w.caps);
+	assert.deepEqual(cancels, [], "no cancel to the device");
+	const told = w.told.filter((t) => t.to === "poster-q3" && t.text.includes(it.id));
+	assert.equal(told.length, 1);
+	assert.match(told[0]!.text, /^pool_closed: .*pushed to box.*MP-1/);
+	assert.equal(sideOf(w, it.id)?.away, undefined);
+	assert.equal(sideOf(w, it.id)?.awayEnded?.pushId, pushed.away!.pushId);
+});
+
+test("P2: a pushed item its device reported done is no end made elsewhere: nobody is told twice and the push stays", async () => {
+	const w = world(), cancels: string[] = [];
+	w.deps.cancelPush = async (_a, item) => (cancels.push(item), true);
+	const watch = createPoolWatch(w.deps);
+	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "done there" }, by: "session:poster-dt", now: w.now() });
+	const pushed = await pushItem({ stateDir: w.dir, key: w.key, id: it.id, target: { team: "t1", device: "dev-box", label: "box" }, now: w.now(), send: async () => {} });
+	updateItem(w.dir, w.key, it.id, undefined, (x) => ({ ...x, state: "done", runs: 1, last: { at: w.now(), outcome: "done", by: "box" }, history: [...x.history, { at: w.now(), what: "done", by: "box" }] }));
+	await watch.tick(w.facts, w.caps);
+	assert.deepEqual([cancels, w.told], [[], []]);
+	assert.equal(sideOf(w, it.id)?.away?.pushId, pushed.away!.pushId);
 });
 
 // Review round 1 of the pool on the store (RV-F001, RV-F005, RV-F008).

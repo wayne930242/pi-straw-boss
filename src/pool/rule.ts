@@ -53,7 +53,7 @@ export interface Item {
 	away?: Away; from?: From;
 	/** A record assigned to a person through ttt (`for {user}`): never offered or claimable (B1). */ forUser?: string;
 	/** Waits other than `item:` that have not landed (a ttt-made record's links): each blocks the claim. */ links?: string[];
-	/** When the holder or the poster of an item dropped by someone else was told (B2, docs/specs/2026-12-11-work-store.md §6, Order): the sidecar claim or push goes after the notice. */ dropTold?: number;
+	/** When the holder or the poster of an item someone else ended was told: dropped (B2, docs/specs/2026-12-11-work-store.md §6, Order) or closed at its ticket's source (§13.3); the sidecar claim or push goes after the notice. */ dropTold?: number;
 	/** Claimed through another sb state folder (its record's `ext.sb.home` is not this one's, RV-F005): left alone like a person's claim. */ foreign?: true;
 	/** The holder of a claimed record sb does not act for: a person, a device with no push from here, or a session claim its sidecar lost (docs/specs/2026-12-11-work-store.md §6). */ holder?: Holder;
 	/** Mains that declined it (`pool decline`), each in the offer round it was offered in: a claim starts a new round. */ declines?: { by: string; at: number; round: number; why?: string }[];
@@ -211,6 +211,8 @@ export const unplaceableText = (it: Item, project: string) =>
 /** A standing item held after three returns in a row (§6), to its poster and the project's tower. */
 /** To the holder of an item dropped while it held it (review F015). */
 export const droppedText = (it: Item, project: string) => `pool_dropped: pool item ${it.id} «${it.task.subject}» in ${project} was dropped${it.history.at(-1)?.why ? ` (${it.history.at(-1)!.why})` : ""}; stop its work and delete your copy of it.`;
+/** To the holder of an item its ticket closed at the source while it held it, or to the poster of one pushed to a device, which sb does not take back (docs/specs/2026-12-11-work-store.md §13.3, Q3). */
+export const closedText = (it: Item, project: string) => `pool_closed: pool item ${it.id} «${it.task.subject}» in ${project}${it.away ? `, pushed to ${it.away.label},` : ""} was closed at its source${it.source ? ` (ticket ${it.source.id})` : ""}; ${it.away ? "sb does not take it back from that device." : "your claim on it is released: finish or delete your copy of it."}`;
 /** To the poster of a pushed item dropped while its device had it (B2): sb sends the device the take-back cancel. */
 export const takenBackText = (it: Item, project: string) => `pool_dropped: pool item ${it.id} «${it.task.subject}» in ${project}, pushed to ${it.away?.label ?? "a teammate's device"}, was dropped${it.history.at(-1)?.why ? ` (${it.history.at(-1)!.why})` : ""}; sb takes it back from that device.`;
 export const heldText = (it: Item, project: string) => `pool_held: standing item ${it.id} «${it.task.subject}» in ${project} went back to the pool ${it.returns ?? RETURNS_HELD} times in a row (last: ${it.history.at(-1)?.why ?? "returned"}); it is held until ${new Date(it.due ?? 0).toISOString()}. Find why its runs do not finish, or drop it with pool ${JSON.stringify({ action: "drop", item: it.id })}.`;

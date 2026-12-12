@@ -17,3 +17,8 @@ export function sourceOf(r: Remote): ItemSource {
 export const sourceFree = (it: { source?: ItemSource }): boolean => !it.source || (it.source.type === "unstarted" && (it.source.assignee === undefined || it.source.mine === true));
 /** The refusal of a ticket record to a claim of the pool's own: a ticket is taken through pi-team-work, which claims it at the source first (shared-pool §5). */
 export const boundRefusal = (it: Pick<Item, "id"> & { source: ItemSource }) => `pool item ${it.id} is the record of ticket ${it.source.id}; take it with team_work start ${it.source.id}, which claims it at the source first`;
+/**
+ * A record sb held (a session's sidecar claim or a push to a device) that someone else ended (§13.3): dropped, or `done` by the remote's sync. sb's own done (a holder's completed copy, `pool done`, a device's
+ * done report) writes `last` at the end's own time and clears a claim, so it is never one.
+ */
+export const endedElsewhere = (it: Item): boolean => (it.claim !== undefined || it.away !== undefined) && (it.state === "dropped" || (it.state === "done" && !(it.last?.outcome === "done" && it.last.at === it.history.at(-1)?.at)));
