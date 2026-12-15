@@ -132,7 +132,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		registerPaneWarnings(kit);
 		registerDeliverySeen(pi); // after the train's sign: a second delivery of a tower's send reads as one line, not as the message again (deliveryseen.ts)
 		auto.attach(); // the follow of auto.json and its transition come after it
-		const doctor = registerDoctor(pi, doctorDeps); // after the train's sign, which no session_start handler may come before
+		const doctor = registerDoctor(pi, { ...doctorDeps, run: () => runMode.active() }); // after the train's sign, which no session_start handler may come before; `run` is not the child's (it returns before `runMode` exists)
 		const holdsTopic = () => kit.role() === "main" && !s.isTrain && !s.isTower && mainDuty.now() !== "integrator" && !runMode.active();
 		const mainDuty = createMainDuty(kit), topics = createTopics(kit, holdsTopic, () => void (kit.role() === "main" && !runMode.active() && mainDuty.migrate(pi.getSessionName()))), link = createLink(kit), briefing = createBriefing(kit, mainDuty), look = cfg.server ? createServerLook(kit, cfg.server) : undefined, runMode = createRunMode(kit, look, cfg.runSide, link), reach = createReach(kit, look), election = createElection(kit), presence = createPresence(kit, mainDuty), digest = createDigest(run, now);
 		lookAsk = look?.ask;

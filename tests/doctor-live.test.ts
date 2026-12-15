@@ -46,6 +46,19 @@ test("session_start with subagent absent: one message at the next turn, none aft
 	assert.equal((p.fire("before_agent_start")[0] as { message?: unknown })?.message !== undefined, true, "a reload checks again");
 });
 
+test("a server-started tower run gets no self-check, an unjoined session missing the same tools still does", () => {
+	const missing = ALL.filter((n) => !DISPATCH.includes(n));
+	const run = fakePi(missing), told: string[] = [];
+	registerDoctor(run.api as never, { env, role: () => "none", tell: (t) => told.push(t), run: () => true });
+	run.fire("session_start");
+	assert.deepEqual(run.fire("before_agent_start"), [undefined]);
+	assert.equal(told.length, 0, "no visible warning either");
+	const plain = fakePi(missing);
+	registerDoctor(plain.api as never, { env, role: () => "none", run: () => false });
+	plain.fire("session_start");
+	assert.equal((plain.fire("before_agent_start")[0] as { message?: unknown })?.message !== undefined, true);
+});
+
 test("on reload with the tools present, no message", () => {
 	const p = fakePi(ALL);
 	registerDoctor(p.api as never, { env, role: () => "main" });
