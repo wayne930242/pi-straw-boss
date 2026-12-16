@@ -156,8 +156,10 @@ test("a live run that takes its brief as a message is given a new one when its m
 });
 
 test("the two texts of one input: the same parts as the whole brief, cut as it is, and a fixed text that no input but the identity and the tools can move", () => {
+	// The chapter's day is shown in local time (headbrief.ts `day`): a local noon is that day in every time zone, where midnight UTC is the day before west of UTC.
+	const noon = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12).toISOString();
 	const input = (over: Partial<HeadBriefInput> = {}): HeadBriefInput => ({
-		identity: "sb-head", woken: "09:41", boss: false, chapter: { n: 2, since: "2026-11-10T00:00:00Z", turns: 7, resumed: true },
+		identity: "sb-head", woken: "09:41", boss: false, chapter: { n: 2, since: noon(2026, 11, 10), turns: 7, resumed: true },
 		workspaces: [{ label: "Alpha", id: "wA", folder: "/w/alpha", tower: "running", rows: [{ tab: "work", main: { name: "docs-main", id: "main-1", state: "working", now: "docs: ship the guide", open: 2 }, members: 0 }] }],
 		asks: [{ id: "H3", label: "Alpha", age: "4m", first: "start MP-4129", answer: "landed" }], memory: "Memory:\n- [S1] Standing: forward MP work to MP Center", lapsed: ["W2"],
 		note: { text: "routed two", age: "12m" }, auto: "Auto mode: on since 23:10", tools: headTools("en"), flags: [], ...over,
@@ -172,7 +174,7 @@ test("the two texts of one input: the same parts as the whole brief, cut as it i
 	assert.match(live, /^Your conversation with the boss: chapter 2, since 2026-11-10, 7 boss turns\. The boss is away: a tower's answer woke you\. Woken 09:41\.\nAuto mode: on since 23:10/);
 	assert.ok(fixed.includes(headTools("en").join("\n")) && whole.includes(headTools("en").join("\n")) && !live.includes("Tools:"), "the tools are the fixed text's");
 	// Whatever the run and the workspaces are, the fixed text is the same.
-	const other = buildHeadSplit(input({ woken: "23:59", boss: true, chapter: { n: 3, since: "2026-11-16T00:00:00Z", turns: 0, resumed: false, why: "the boss asked for a new conversation", recap: ["boss: hello"] }, workspaces: [], asks: [], memory: "", lapsed: [], note: undefined, auto: undefined, flags: ["a flag"] }));
+	const other = buildHeadSplit(input({ woken: "23:59", boss: true, chapter: { n: 3, since: noon(2026, 11, 16), turns: 0, resumed: false, why: "the boss asked for a new conversation", recap: ["boss: hello"] }, workspaces: [], asks: [], memory: "", lapsed: [], note: undefined, auto: undefined, flags: ["a flag"] }));
 	assert.equal(other.fixed, fixed);
 	assert.match(other.live, /New chapter 3: the boss asked for a new conversation\./);
 	assert.match(other.live, /The last lines between you and the boss, oldest first:\n- boss: hello/);
