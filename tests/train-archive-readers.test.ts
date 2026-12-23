@@ -16,7 +16,7 @@ import { sweepTrainboards } from "../src/server/trainsweep.ts";
 import { endedSlip, readYards } from "../src/server/trainyard.ts";
 import { waitResolver } from "../src/server/waitresolve.ts";
 import type { LedgerRow } from "../src/opener.ts";
-import { archiveIndex, archivePath, indexPath, isArchived } from "../src/train/archive.ts";
+import { archiveIndex, archivePath, indexPath, isArchived, liveFolder } from "../src/train/archive.ts";
 import { carsDir, readTrainboards, trainboardDir, writeYard, type Yard } from "../src/train/board.ts";
 import { carFileName, emptyCar } from "../src/train/cars.ts";
 import { departedApp, departedBase, readDeparture } from "../src/train/departure.ts";
@@ -178,6 +178,20 @@ test("the opener's ledger is flushed off the main thread when rows leave it, and
 	putLedger(slot, "w1", entry("meanwhile", NOW), NOW);
 	await pruned;
 	assert.deepEqual([keys(), readdirSync(dirname(ledger))], [["today", "meanwhile"], ["opened.json"]]);
+});
+
+test("a train that comes back while the opener's ledger is flushed keeps its row", async () => {
+	const dir = newState(), slot = slotAt(dir), ledger = join(dir, "tower", "w1", "opened.json"), T = "2026-11-17-a";
+	mkdirSync(dirname(ledger), { recursive: true });
+	writeFileSync(ledger, JSON.stringify({ entries: [{ key: "k", sender: "s-integ", outcome: "opened", at: NOW - 3 * DAY, opened: { tab: "t", pane: "p", main: "m", sender: "s-integ", train: { project: "acme", code: T } } }] }));
+	const opens = archivedOpens(slot, () => NOW), open = opens.of("acme", T)!, pruned = opens.prune();
+	plantTrain(dir, T, []);
+	opens.put(open); // the ledger still holds the row, so nothing is written here
+	await pruned;
+	assert.deepEqual([(JSON.parse(readFileSync(ledger, "utf8")) as { entries: LedgerRow[] }).entries.map((e) => e.key), trainOpenOf(slot, "acme", T, NOW)?.main], [["k"], "m"]);
+	rmSync(liveFolder(dir, "acme", T), { recursive: true });
+	await opens.prune();
+	assert.deepEqual(JSON.parse(readFileSync(ledger, "utf8")), { entries: [] }, "it goes once the train has left again");
 });
 
 test("the tier a car rode with is the one its yard row gives while it rides, else the car's own", () => {

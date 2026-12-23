@@ -17,5 +17,4 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: git worktree add ../old 742d2739 && ln -s "$PWD/node_modules" ../old/node_modules
-      - run: for i in 1 2 3 4 5 6; do echo "ROUND $i OLD"; node scripts/bench-trains.ts --src ../old; echo "ROUND $i NEW"; node scripts/bench-trains.ts --src .; done
+      - run: for i in 1 2 3 4 5 6 7 8 9 10; do echo "ROUND $i NEW"; node --import ./watch.mjs scripts/bench-trains.ts; done

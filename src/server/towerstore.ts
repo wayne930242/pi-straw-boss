@@ -364,7 +364,7 @@ export function joinTrainOpen(slot: Slot, project: string, code: string, head: s
 }
 /**
  * The opens of finished trains (docs/specs/2026-12-23-train-archive.md), as the archiver moves them: `of` reads a train's newest open from the ledgers of every server on this state folder, `put` writes it back into the ledger it came from when
- * no ledger has one, and `prune` drops the rows that are kept no longer from this server's own ledgers. A ledger is parsed again only when its file changed, and one that is written while `prune` flushes keeps its rows until the next time.
+ * no ledger has one, and `prune` drops the rows that are kept no longer from this server's own ledgers. A ledger is parsed again only when its file changed, and one that is written while `prune` flushes, or holds the row of a train that came back meanwhile, keeps its rows until the next time.
  */
 export function archivedOpens(slot: Slot, now: () => number) {
 	const read = new Map<string, { stamp: string; rows: LedgerRow[] }>();
@@ -399,8 +399,11 @@ export function archivedOpens(slot: Slot, now: () => number) {
 		},
 		async prune(): Promise<void> {
 			for (const tower of subfolders(towersDir(slot))) {
-				const file = join(tower, OPENED), rows = rowsOf(file), kept = rows.filter((e) => typeof e?.at === "number" && live(slot, e, now()));
-				if (kept.length < rows.length) await writeDurableLater(file, JSON.stringify({ entries: kept }), () => rowsOf(file) === rows);
+				const keeps = (e: LedgerRow) => typeof e?.at === "number" && live(slot, e, now()), file = join(tower, OPENED), rows = rowsOf(file), kept = rows.filter(keeps);
+				if (kept.length === rows.length) continue;
+				const left = new Set(kept), gone = rows.filter((e) => !left.has(e));
+				// A train that came back during the flush needs its row again: `put` found it still in the file and wrote nothing.
+				await writeDurableLater(file, JSON.stringify({ entries: kept }), () => rowsOf(file) === rows && !gone.some(keeps));
 			}
 		},
 	};
