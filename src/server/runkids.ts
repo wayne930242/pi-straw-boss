@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import type { Log } from "./log.ts";
 import { type ChildExit, newNonce, type PiPath, pruneStderr, runEnv, type RunChild, type Spawn, startChild, stderrFile } from "./runchild.ts";
 import { createRing, plain, type Ring } from "./runring.ts";
+import { classifyModelError, type ModelError, providerId } from "./modelerror.ts";
+import { RUN_FILE_TOOLS } from "../runallow.ts";
 
 // The headless children of the run hub (docs/specs/2026-11-23-lite-b2-d-e-f.md §4.4, docs/specs/2026-11-23-f-entry.md): the pi each run is, the nonce its claim must carry, the transcript ring of each
 // workspace, and the dialogs the runs raise over RPC. runs.ts decides when a run starts and ends; this file holds the processes. A dialog is answered only by the boss (a viewer's typed key, this computer's
@@ -28,7 +30,9 @@ export interface KidsPort {
 export interface Dialog { key: string; run: string; workspace: string; method: string; title: string; message?: string; options?: string[]; at: number; approval?: true; /** The run's kind: `local`, `head`, or `ally`. */ kind?: string; /** The wait card a run's `boss_wait_ask` shows with this dialog (the run said so before drawing it: `waitShown`). */ wait?: { workspace: string; id: string } }
 type Held = Dialog & { timer: ReturnType<typeof setTimeout>; settle?: (yes: boolean) => void };
 /** `writing`: the text of the assistant message the run is writing now, for the page's `live` (a local or head run's only: an ally run is a teammate's, read-only in its own comms). */
-interface Kid { child: RunChild; nonce: string; workspace: string; kind: string; exit?: ChildExit; writing: string; /** The wait card the run's `boss_wait_ask` shows now: its dialogs carry it. */ showing?: { workspace: string; id: string }; /** The run's last assistant message ended in an error (a model or provider failure, runinfra.ts). */ modelFailed?: boolean }
+const NATIVE_TOOL = new Set<string>(RUN_FILE_TOOLS);
+interface Kid { localToolUsed?: true; child: RunChild; nonce: string; workspace: string; kind: string; exit?: ChildExit; writing: string; /** The wait card the run's `boss_wait_ask` shows now: its dialogs carry it. */ showing?: { workspace: string; id: string }; /** The run's last model call, off its last assistant message: whether it failed (a model or provider failure, runinfra.ts), its class and provider (modelerror.ts), and whether a poll spoke of the model since. */ call?: ModelCall }
+export interface ModelCall { failed: boolean; error?: ModelError; provider?: string; polled?: true }
 /** How long a server restart gives its headless runs to settle (decision F-5). */
 export const DRAIN_MS = 60_000;
 /** How long a run's dialog waits for the boss before it is cancelled. */
@@ -87,11 +91,12 @@ export function createKids(o: { port: KidsPort; log: Log; now: () => number; dia
 				pi: o.port.pi(), args: ["--mode", "rpc", ...input.args], cwd: input.cwd, env: { ...runEnv(o.port.env, nonce, o.port.herdr), STRAW_BOSS_CLAIM_LOG: `${dir}/runs/${input.run}-claim.stderr`, ...(input.claimUntil !== undefined ? { STRAW_BOSS_CLAIM_UNTIL: String(input.claimUntil) } : {}) }, stderr: stderrFile(dir, input.run),
 				onRecord: (rec) => {
 					if (rec.type === "extension_ui_request") return onUi(input.run, input.workspace, rec);
+					if (rec.type === "tool_execution_start" && typeof rec.toolName === "string" && NATIVE_TOOL.has(rec.toolName)) kid.localToolUsed = true;
 					const ev = rec.type === "message_update" ? (rec.assistantMessageEvent as { type?: unknown; delta?: unknown } | undefined) : undefined;
 					if (ev?.type === "text_delta" && typeof ev.delta === "string") kid.writing = (kid.writing + ev.delta).slice(-8000);
 					else if (rec.type === "message_end" || rec.type === "agent_settled") kid.writing = "";
-					const ended = rec.type === "message_end" ? (rec.message as { role?: unknown; stopReason?: unknown } | undefined) : undefined;
-					if (ended?.role === "assistant") kid.modelFailed = ended.stopReason === "error";
+					const ended = rec.type === "message_end" ? (rec.message as { role?: unknown; stopReason?: unknown; errorMessage?: unknown; provider?: unknown } | undefined) : undefined;
+					if (ended?.role === "assistant") kid.call = { failed: ended.stopReason === "error", ...(ended.stopReason === "error" ? { error: classifyModelError(ended.errorMessage, o.now()) } : {}), ...((provider) => (provider ? { provider } : {}))(providerId(ended.provider)) };
 					const said = ring(input.workspace).record(rec), f = follows.get(input.workspace);
 					// A tower the boss addressed from the head's viewer: each finished message of its run is one line there (docs/specs/2026-11-23-f-entry.md §2.6).
 					if (said && f) ring(f.head).add(`[${f.label}] ${said.slice(0, 160)}`);
@@ -121,8 +126,11 @@ export function createKids(o: { port: KidsPort; log: Log; now: () => number; dia
 			try { return readFileSync(`${o.port.dir(workspace)}/runs/${run}-claim.stderr`, "utf8"); } catch { return undefined; }
 		},
 		gone: (run: string) => Boolean(kids.get(run)?.child.done),
-		/** Whether the run's last model call failed (its last assistant message ended in an error). */
-		modelFailed: (run: string) => kids.get(run)?.modelFailed === true,
+		/** The run's last model call as its stream said it; the error's text itself goes nowhere. */
+		modelCall: (run: string) => kids.get(run)?.call,
+		/** A poll of the run spoke of its model: what the stream said before it is no longer the newest word. */
+		modelPolled: (run: string) => { const call = kids.get(run)?.call; if (call) call.polled = true; },
+		localToolUsed: (run: string) => kids.get(run)?.localToolUsed === true,
 		/** Closes the child's stdin: pi shuts down once it settles. */
 		close: (run: string) => kids.get(run)?.child.close(),
 		kill: (run: string) => kids.get(run)?.child.kill(),

@@ -724,11 +724,79 @@ test("a run's polls say its model's last call failed, and stop saying so once a 
 	r.faux.setResponses([fauxAssistantMessage([], { stopReason: "error", errorMessage: "529 overloaded" })]);
 	await until(() => srv.taken.length === 1, "the event taken");
 	await until(() => srv.requests.some((q) => q.cmd === "run-poll" && q.modelFailed === true), "a poll that says the model failed");
+	assert.deepEqual(srv.requests.find((q) => q.cmd === "run-poll" && q.modelFailed === true)?.modelError, { kind: "other" }, "an overload is neither a usage limit nor a login");
+	assert.equal(srv.requests.find((q) => q.cmd === "run-poll" && q.modelFailed === true)?.modelProvider, "faux", "the provider Pi used");
 	srv.push("e2", "again");
 	r.faux.setResponses([fauxAssistantMessage("fine"), fauxAssistantMessage("fine")]); // pi's own retry of the failed call, then the next event's turn
 	await until(() => srv.taken.length === 2, "the next event taken");
 	await until(() => srv.requests.slice(srv.requests.findLastIndex((q) => q.cmd === "run-taken")).some((q) => q.cmd === "run-poll" && q.idle === true), "the turn of the next event over");
 	const after = srv.requests.length;
 	await polls(srv, 3);
-	assert.ok(srv.requests.slice(after).filter((q) => q.cmd === "run-poll").every((q) => q.modelFailed === undefined), "a message that ended well clears it");
+	assert.ok(srv.requests.slice(after).filter((q) => q.cmd === "run-poll").every((q) => q.modelFailed === false && q.modelError === undefined && q.modelProvider === "faux"), "a message that ended well explicitly clears it");
+});
+
+test("a fast-quit offer received after interactive input is not accepted", async () => {
+	const srv = server(), inner = srv.ask.bind(srv);
+	srv.push("e1", "go");
+	let seen = false;
+	let deliver!: (answer: Answer) => void;
+	srv.ask = (request) => {
+		if (!seen && request.cmd === "run-poll" && request.idle === true && request.modelFailed === true) {
+			seen = true;
+			return new Promise((resolve) => (deliver = resolve));
+		}
+		return inner(request);
+	};
+	const r = await rig(srv);
+	r.faux.setResponses([fauxAssistantMessage([], { stopReason: "error", errorMessage: "401 Unauthorized" }), fauxAssistantMessage([], { stopReason: "error", errorMessage: "401 Unauthorized" })]);
+	await until(() => seen, "idle failure poll held in flight");
+	await r.session.prompt("I'm here");
+	deliver({ ok: true, command: { type: "fast-quit", offer: 1 } });
+	await polls(srv, 2);
+	assert.equal(r.shutdowns.length, 0);
+	assert.ok(srv.requests.some((q) => q.cmd === "run-poll" && q.canFastQuit === false), "presence veto travels even if the earlier run-boss request is delayed");
+	assert.ok(srv.requests.every((q) => q.fastQuit === undefined));
+});
+
+test("an untouched idle failure accepts the fast-quit offer in its shutdown receipt", async () => {
+	const srv = server(), inner = srv.ask.bind(srv);
+	srv.push("e1", "go");
+	srv.ask = async (request) => request.cmd === "run-poll" && request.idle === true && request.modelFailed === true
+		? { ok: true, command: { type: "fast-quit", offer: 7 } }
+		: inner(request);
+	const r = await rig(srv);
+	r.faux.setResponses([fauxAssistantMessage([], { stopReason: "error", errorMessage: "401 Unauthorized" })]);
+	await until(() => r.shutdowns.length === 1, "idle shutdown");
+	await quit(r);
+	assert.equal(srv.requests.find((q) => q.cmd === "run-done")?.fastQuit, 7);
+});
+
+test("a native read is latched on later model failure polls", async () => {
+	const srv = server();
+	srv.push("e1", "go");
+	const r = await rig(srv, { tools: ["read"] });
+	writeFileSync(join(root, "project", "note.txt"), "tool worked");
+	r.faux.setResponses([call("read", { path: "note.txt" }), fauxAssistantMessage([], { stopReason: "error", errorMessage: "401 Unauthorized" })]);
+	const failurePoll = () => srv.requests.find((q) => q.cmd === "run-poll" && q.idle === true && q.modelFailed === true);
+	await until(failurePoll, "failure after native read");
+	assert.match(results(r.session)[0]!, /tool worked/);
+	assert.equal(failurePoll()?.localToolUsed, true);
+	srv.command({ type: "fast-quit", offer: 9 });
+	await polls(srv, 3);
+	assert.equal(r.shutdowns.length, 0, "even a pending offer cannot quit a run that reached a native tool");
+});
+
+// The model breaker: the poll carries the class of the failure and the reset the provider named, never the provider's text.
+test("a run's poll after a usage limit says usage and when it resets, and carries none of the provider's words", async () => {
+	const srv = server();
+	srv.push("e1", "go");
+	const r = await rig(srv);
+	const before = Date.now();
+	r.faux.setResponses([fauxAssistantMessage([], { stopReason: "error", errorMessage: "You have hit your ChatGPT usage limit (plus plan). Try again in ~12 min." })]);
+	await until(() => srv.taken.length === 1, "the event taken");
+	await until(() => srv.requests.some((q) => q.cmd === "run-poll" && q.modelFailed === true), "a poll that says the model failed");
+	const error = srv.requests.find((q) => q.cmd === "run-poll" && q.modelFailed === true)?.modelError as { kind: string; resetAt?: number };
+	assert.equal(error.kind, "usage");
+	assert.ok(error.resetAt !== undefined && error.resetAt >= before + 12 * 60_000 && error.resetAt <= Date.now() + 12 * 60_000, `the reset is 12 minutes on: ${error.resetAt}`);
+	assert.ok(!JSON.stringify(srv.requests).includes("ChatGPT"), "the provider's text stays in the run");
 });

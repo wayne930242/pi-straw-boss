@@ -18,7 +18,7 @@ import { underLoad } from "./load.ts";
 import { type RunCore, LOOP_MAX } from "./runcore.ts";
 
 export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(c.o).closePane) {
-	const { now, t, log, reap, error, alive, startOf, slot, byToken, byRun, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, noticeOf, win, isHeadSvc, withoutTaken, lowered, ledger, liveById, procOf, resolve, standingOf, load, services } = c;
+	const { now, t, log, reap, error, alive, startOf, slot, byToken, byRun, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, liftBackoff, reportHealth, recoveryOf, noticeOf, win, isHeadSvc, withoutTaken, lowered, ledger, liveById, procOf, resolve, standingOf, load, services } = c;
 
 	// --- the end of a run ---------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -94,12 +94,25 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 		// never claimed keeps the pane's own rules (a program of the boss's there holds the service: typegate.ts). A run the server ended for idleness is asked too (its model may have failed and left it
 		// idle), unless the boss was in it: a quit of theirs, or the end after they left, is never such a failure.
 		const idleEnd = outcome === "quit" && a.idleEnded === true && !bossWasIn(a);
-		const cause = ((outcome === "crashed" || outcome === "timeout") && (a.headless || a.rec.claimed)) || idleEnd ? infraCause({ unclaimed: Boolean(a.headless && !a.rec.claimed), ...(a.reached === undefined ? {} : { reached: a.reached }), modelFailed: a.modelFailed === true || (a.headless === true && c.o.kids!.modelFailed(a.rec.id)), ...(a.lostAtLoad === undefined ? {} : { lostAtLoad: a.lostAtLoad }), loadLimit: loadLimit() }) : undefined;
-		const scope = scopeOf(a), backoff = cause && nextBackoff(now(), cause, t.backoff, backoffOf(svc, scope));
-		if (backoff) keepTaken = true;
+		const breaker = a.rec.kind === "local" && c.routes.on(), call = c.routes.lastCall(a);
+		c.routes.heard(a, call.provider);
+		const usedLocalTool = a.localToolUsed || (a.headless && c.o.kids?.localToolUsed(a.rec.id));
+		const reached = breaker && usedLocalTool ? Math.max(1, a.reached ?? 0) : a.reached;
+		if (breaker && usedLocalTool) c.routes.reached(a);
+		const cause = ((outcome === "crashed" || outcome === "timeout") && (a.headless || a.rec.claimed)) || idleEnd ? infraCause({ unclaimed: Boolean(a.headless && !a.rec.claimed), ...(reached === undefined ? {} : { reached }), modelFailed: call.failed, ...(a.lostAtLoad === undefined ? {} : { lostAtLoad: a.lostAtLoad }), loadLimit: loadLimit() }) : undefined;
+		// A proven refusal refunds the fallback before any other tower is woken (runroutes.ts).
+		if (a.route && !a.mayHaveSpawned) c.routes.drop(a);
+		// A model failure the model breaker holds its provider for is the breaker's (runroutes.ts): the events go back uncounted, the tower neither backs off nor counts a crash.
+		const modelRetry = breaker && cause === "model" && !bossWasIn(a);
+		const owned = c.routes.ended(a, modelRetry ? "model" : undefined, call.error);
+		const scope = scopeOf(a);
+		if ((reached ?? 0) > 0 && backoffOf(svc, scope)?.breaker) setBackoff(svc, scope);
+		const backoff = cause && !owned ? nextBackoff(now(), cause, t.backoff, backoffOf(svc, scope), modelRetry) : undefined;
+		if (modelRetry && !owned && !backoff) liftBackoff(svc); // keep the spent count, not the expired wait
+		if (backoff || owned) keepTaken = true;
 		// A failure outside the run's work past the free ones in a row is a crash, an idle end too: a quit would clear the count and start it over (re-review F001).
-		const ally = a.rec.kind === "ally", failed = outcome === "crashed" || outcome === "timeout" || (cause !== undefined && !backoff);
-		const loop = !ally && failed && !backoff && !a.paneBlocked && (svc.crashes.filter(x => x > now() - t.loop).length + 1 >= LOOP_MAX || !!svc.recovery);
+		const ally = a.rec.kind === "ally", failed = outcome === "crashed" || outcome === "timeout" || (cause !== undefined && !backoff && !owned);
+		const loop = !ally && failed && !backoff && !owned && !a.paneBlocked && (svc.crashes.filter(x => x > now() - t.loop).length + 1 >= LOOP_MAX || !!svc.recovery);
 		// Record the empty backlog with the exit, before a new event can arrive. A
 		// loop has a later boundary, even if the server dies before saving its timer.
 		if (fault && !loop && !svc.queueBlocked && !c.waitingOf(svc).length) a.rec.retryOwn = true;
@@ -137,7 +150,8 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 		if (failed) {
 			try { addNote(slot, ws, { kind: a.rec.kind, ...(a.rec.device ? { device: a.rec.device } : {}), run: a.rec.id, at: iso(now()), note: `(${outcome === "timeout" ? "timed out" : "crashed"}: ${detail ?? (outcome === "quit" ? "ended idle after a failed model call" : outcome)})` }); } catch (cause) { error("run-note", (cause as Error).message); }
 		}
-		if (!failed && !backoff && backoffOf(svc, scope)) setBackoff(svc, scope);
+		// A run that ends well clears the wait; so does a failure the breaker owns, whose own notice takes the wait's place.
+		if (((!failed && !backoff) || owned) && backoffOf(svc, scope)) setBackoff(svc, scope);
 		if (!ally) {
 			if (outcome === "done") reportHealth(svc, a.rec.id, "recovered");
 			if (outcome === "done" && svc.recovery) { recoveryOf(svc); svc.crashes = []; }
@@ -156,7 +170,7 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 				noticeOf(svc, { id: `ally-loop-${device}`, level: "error", kind: "loop", text: `${LOOP_MAX} ally runs for one device crashed or timed out in ${Math.round(t.loop / 60_000)} minutes, so that device's messages wait. They wake again when the window has passed.` });
 				log.line("run-loop", { workspace: ws, device, kind: "ally" });
 			}
-		} else if (failed) {
+		} else if (failed && !owned) { // an owned failure is the breaker's hold, not this tower's: its notice and its wake are the route's
 			const cutoff = now() - t.loop;
 			svc.crashes = [...svc.crashes.filter((x) => x > cutoff), now()];
 			if (svc.crashes.length >= LOOP_MAX || svc.recovery) {
@@ -255,6 +269,7 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 		if (!a || a.ended || c.n.retired || c.lease.expired(a)) return undefined;
 		a.calls = (a.calls ?? 0) + 1;
 		a.reached = (a.reached ?? 0) + 1;
+		c.routes.reached(a); // its model works: a hold of its provider ends
 		return a;
 	};
 	/** A tool call answered (it has kept what it settled, `acted`): a run that ended while it was under way ends its events now, when it was the last. */

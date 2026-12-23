@@ -30,13 +30,14 @@ export function infraCause(f: RunFacts): InfraCause | undefined {
 }
 
 /** The service's wait after such failures: the `n`th in a row, why, and when the next run may start. */
-export interface Backoff { n: number; cause: InfraCause; until: number }
+export interface Backoff { n: number; cause: InfraCause; until: number; breaker?: true }
 /** The wait after one more such failure: `first` (30 s), doubled each time up to 16 times it; undefined once `INFRA_FREE` came in a row, when this one counts as a crash. */
-export function nextBackoff(now: number, cause: InfraCause, first: number, previous?: Backoff): Backoff | undefined {
-	const n = (previous?.n ?? 0) + 1;
-	return n > INFRA_FREE ? undefined : { n, cause, until: now + first * 2 ** Math.min(n - 1, 4) };
+export function nextBackoff(now: number, cause: InfraCause, first: number, previous?: Backoff, breaker = false): Backoff | undefined {
+	// Keep breaker retries separate, but finite: another tower's success may keep the provider from ever being held.
+	const n = (Boolean(previous?.breaker) === breaker ? previous?.n ?? 0 : 0) + 1;
+	return n > INFRA_FREE ? undefined : { n, cause, until: now + first * 2 ** Math.min(n - 1, 4), ...(breaker ? { breaker: true } : {}) };
 }
 const WHY: Record<InfraCause, string> = { unclaimed: "its pi did not claim the run in time", busy: "the computer was over its load limit and the sb server did not hear the run", model: "its model call failed before any of its calls reached the sb server" };
 /** The tower's notice (the GUI translates it by its start, gui/towermodel.ts). */
 export const BACKOFF_TEXT = "A run failed for a reason outside its work: ";
-export const backoffText = (b: Backoff) => `${BACKOFF_TEXT}${WHY[b.cause]}. Its events are kept; the next run starts at ${new Date(b.until).toTimeString().slice(0, 5)} (${b.n} of ${INFRA_FREE} in a row before they count as crashes).`;
+export const backoffText = (b: Backoff) => `${BACKOFF_TEXT}${WHY[b.cause]}. Its events are kept; the next run starts at ${new Date(b.until).toTimeString().slice(0, 5)}${b.breaker ? "" : ` (${b.n} of ${INFRA_FREE} in a row before they count as crashes)`}.`;

@@ -55,7 +55,8 @@ function noticeText(n: TowerService["notices"][number], o?: Opts): string {
 	}
 	if (n.kind === "loop" && n.retryAt === undefined && n.text === "The tower is held after repeated start failures; check the standing pane.") return m.tower_notice_start_hold({}, o);
 	if (n.kind === "loop" && n.id === "loop") return n.retryAt === undefined ? m.tower_notice_loop({}, o) : m.tower_notice_retry_at({ time: clock(n.retryAt) }, o);
-	if (n.kind === "start" && n.id.startsWith("backoff") && n.retryAt !== undefined) return (n.id === "backoff" ? m.tower_notice_backoff : m.tower_notice_backoff_ally)({ why: BACKOFF_WHY[n.cause ?? ""]?.({}, o) ?? n.text, time: clock(n.retryAt), n: String(n.n ?? 1) }, o); // runinfra.ts; a held tower's own retry is the `loop` notice
+	if (n.kind === "start" && n.id === "model" && n.retryAt !== undefined && n.provider) return modelNotice(n, n.provider, n.retryAt, o); // the model breaker's (src/server/runroutes.ts)
+	if (n.kind === "start" && n.id.startsWith("backoff") && n.retryAt !== undefined) return n.cause === "model-retry" ? m.tower_notice_model_retry({ time: clock(n.retryAt) }, o) : (n.id === "backoff" ? m.tower_notice_backoff : m.tower_notice_backoff_ally)({ why: BACKOFF_WHY[n.cause ?? ""]?.({}, o) ?? n.text, time: clock(n.retryAt), n: String(n.n ?? 1) }, o); // runinfra.ts; a held tower's own retry is the `loop` notice
 	if (n.id === "quarantine") {
 		const count = /^(\d+) quarantined /.exec(n.text)?.[1]; // server/crashhold.ts showQuarantine
 		if (count) return m.tower_notice_quarantine({ count }, o);
@@ -64,6 +65,9 @@ function noticeText(n: TowerService["notices"][number], o?: Opts): string {
 	if (n.kind === "late" && n.text.startsWith(LATE)) return m.tower_notice_late({ what: n.text.slice(LATE.length) }, o);
 	return n.text;
 }
+const MODEL_WHY: Record<string, (i: Record<string, never>, o?: Opts) => string> = { usage: m.tower_model_usage, auth: m.tower_model_auth, other: m.tower_model_other }, MODEL_BLOCKED: Record<string, (i: Record<string, never>, o?: Opts) => string> = { limit: m.tower_model_blocked_limit, usage: m.tower_model_blocked_usage, held: m.tower_model_blocked_held, same: m.tower_model_blocked_same, unknown: m.tower_model_blocked_unknown, format: m.tower_model_blocked_format, ledger: m.tower_model_blocked_ledger };
+/** The model breaker's notice (src/server/runroutes.ts): the fallback in use, or a provider held and why its fallback is not used now. */
+const modelNotice = (n: TowerService["notices"][number], provider: string, at: number, o?: Opts): string => (n.level === "info" && n.fallback ? m.tower_notice_model_fallback({ model: n.fallback, provider, time: clock(at) }, o) : [m.tower_notice_model_held({ provider: provider === "Pi's default model" ? m.tower_model_default({}, o) : provider, n: String(n.n ?? 1), why: (MODEL_WHY[n.cause ?? ""] ?? m.tower_model_other)({}, o), time: clock(at) }, o), n.fallback && n.blocked && MODEL_BLOCKED[n.blocked] ? m.tower_notice_model_blocked({ model: n.fallback, why: MODEL_BLOCKED[n.blocked]!({}, o) }, o) : ""].filter(Boolean).join(" "));
 function rowText(subject: Subject, now: number, o?: Opts): string {
 	if (typeof subject === "string") return STATE[subject]({}, o);
 	if ("notice" in subject) return noticeText(subject.notice, o);

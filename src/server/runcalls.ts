@@ -7,6 +7,7 @@ import { dropParked, readQueue, updateEvent } from "./towerstore.ts";
 import { DIALOG_MS } from "./runkids.ts";
 import { BOOK_KEY } from "./logbook.ts";
 import { type RunCore } from "./runcore.ts";
+import { modelErrorOf, providerId } from "./modelerror.ts";
 
 export function createRunCalls(c: RunCore) {
 	const { itemsOf, threadOf, waitingOf, now, slot, byToken, releaseRecovery, log, headRun, byRun, services, restored, error, of, unknown, allyEvents, ledger, standingOf, liveById, heldRuns, t } = c;
@@ -147,6 +148,19 @@ export function createRunCalls(c: RunCore) {
 			a.refreshing = false;
 		}
 	};
+	/** Commit a fast failure after a headless idle poll, or after a pane run accepts its offer. */
+	function endModelFailure(a: Active) {
+		const kind = c.routes.lastCall(a).error?.kind ?? "other";
+		try { addNote(slot, a.rec.workspace, { kind: "local", run: a.rec.id, at: iso(now()), note: `(ended at once: its first model call failed: ${kind})` }); } catch (cause) { error("run-note", (cause as Error).message); }
+		log.line("run-model-failed", { workspace: a.rec.workspace, run: a.rec.id, kind });
+		a.idleEnded = true;
+		c.hub.terminate(a, "quit");
+		if (a.headless) {
+			// No editor to protect. An idle RPC Pi may never act on ctx.shutdown() without another stdin line; EOF starts shutdown.
+			a.escalated = now();
+			c.o.kids!.close(a.rec.id);
+		}
+	}
 	/** The run's poll: its heartbeat, and at idle the next event; or a command (steer, quit). */
 	async function poll(req: Record<string, unknown>) {
 		const a = of(req.token, true);
@@ -155,7 +169,18 @@ export function createRunCalls(c: RunCore) {
 		a.lastPoll = now();
 		if (a.terminating === undefined && a.closing === undefined) c.lease.checkpoint(a);
 		a.polled = true;
-		a.modelFailed = req.modelFailed === true;
+		a.fastQuitOffer = undefined;
+		a.modelFailed = typeof req.modelFailed === "boolean" ? req.modelFailed : undefined;
+		a.modelError = modelErrorOf(req.modelError, now());
+		a.modelProvider = providerId(req.modelProvider);
+		// A poll that speaks of the model is the newest word on it, until the headless child's stream says more (`lastCall`).
+		if (a.modelFailed !== undefined) c.o.kids?.modelPolled(a.rec.id);
+		const { failed, provider } = c.routes.lastCall(a);
+		c.routes.heard(a, provider);
+		if (!a.localToolUsed && (req.localToolUsed === true || (a.headless && c.o.kids?.localToolUsed(a.rec.id)))) {
+			a.localToolUsed = true;
+			c.routes.reached(a);
+		}
 		c.hub.settlePointer(a);
 		// The run is up and asking: what its brief showed as expired is shown (a run that never gets here shows it again to the next).
 		// Marking them shown moves the memory, which is the brief's own doing: the run has that brief already.
@@ -163,6 +188,17 @@ export function createRunCalls(c: RunCore) {
 		const command = a.commands.shift();
 		if (command) return { ok: true as const, command };
 		if (a.terminating !== undefined || a.closing !== undefined) return { ok: true as const };
+		if (c.routes.fastFail(a, req.idle === true, failed)) {
+			if (a.headless) {
+				endModelFailure(a);
+				return { ok: true as const, command: a.commands.shift() };
+			}
+			// Older pane extensions do not understand offers; the server never escalates one without a receipt.
+			if (req.canFastQuit === true) {
+				const offer = (a.fastQuitOffer = a.fastQuitSeq = (a.fastQuitSeq ?? 0) + 1);
+				return { ok: true as const, command: { type: "fast-quit" as const, offer } };
+			}
+		}
 		// A long-lived run (a conversation may last an hour) is given a new brief when what it is made of moved: it reads the newest at its next turn (runmode.ts `before_agent_start`).
 		const fresh = await refreshed(a);
 		if (a.ended || of(req.token) !== a) return unknown;
@@ -217,9 +253,15 @@ export function createRunCalls(c: RunCore) {
 		if (!a || a.ended) return unknown;
 		if (a.lostAtLoad !== undefined) return { ok: true as const };
 		// pi's word that it left (runmode.ts, at every quit, the server's own included) is no call of the run's work (runinfra.ts).
-		if (req.left !== true) a.reached = (a.reached ?? 0) + 1;
+		if (req.left !== true) (a.reached = (a.reached ?? 0) + 1), c.routes.reached(a);
 		if (a.closing !== undefined) return { ok: true as const };
-		if (req.left === true) return bossLeft(a);
+		if (req.left === true) {
+			if (a.fastQuitOffer !== undefined && req.fastQuit === a.fastQuitOffer && c.routes.fastFail(a, true, true)) {
+				a.fastQuitOffer = undefined;
+				endModelFailure(a);
+			}
+			return bossLeft(a);
+		}
 		// The boss is in this run: it is not the model's to end. It answers them, and the run ends when they quit it or are silent for `bossAway` (the idle wrap-up then asks for the note).
 		if (a.boss !== undefined && a.terminating === undefined) return { ok: true as const, stay: true as const, text: `The boss is in this session: they spoke here, or woke you from the tower prompt. The run stays open. What you wrote has reached them: do not answer again or repeat yourself now; write only when their next message comes. It ends when they quit it, or when they have been silent for ${Math.round(t.bossAway / 60_000)} minutes and you are asked to wrap up. Then call tower_done with your handoff note.` };
 		const note = typeof req.note === "string" ? req.note.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/g, "").split("\n").map((l) => l.trim()).filter(Boolean).join("\n") : "";

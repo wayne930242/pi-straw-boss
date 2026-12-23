@@ -62,6 +62,7 @@ export default defineConfig({
 						"guide/phone",
 						"guide/head-tower",
 						"guide/tower-queue",
+						"guide/model-breaker",
 						"guide/main-model",
 						"guide/auto-mode",
 						"guide/work-pool",

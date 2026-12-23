@@ -9,7 +9,7 @@ import { type Running, until } from "./server-world.ts";
 import { callControl } from "../src/server/socket.ts";
 import { KEEP_RUNS, listRuns, pruneRuns, readRun, writeRun } from "../src/server/towerrunstore.ts";
 import { type PiPath, resolvePi } from "../src/server/runchild.ts";
-import { towerId } from "../src/server/record.ts";
+import { fileOf, towerId } from "../src/server/record.ts";
 import { TIMERS } from "../src/server/runcore.ts";
 
 // One headless tower run with a real pi (REV-F001): the server spawns `pi --mode rpc` from the PATH, which loads this checkout's extension from the run's agent folder. The run relays pi's project-trust question as a
@@ -35,11 +35,16 @@ const stderrOf = (w: TowerWorld) => {
 	try { return readdirSync(dir).filter((n) => n.endsWith(".stderr")).map((n) => readFileSync(join(dir, n), "utf8")).join("\n").slice(-3000); } catch { return "(no stderr)"; }
 };
 /** A model endpoint that calls tower_done at the first turn and says "done" after the tool's result; it keeps the bodies it was sent. */
-function fakeModel(note: string, bodies: string[]): Promise<number> {
+function fakeModel(note: string, bodies: string[], reject = false): Promise<number> {
 	const chunk = (delta: Record<string, unknown>, finish: string | null) => `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 0, model: "fake-1", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
 	const read = (req: IncomingMessage) => new Promise<string>((res) => { let body = ""; req.setEncoding("utf8"); req.on("data", (c: string) => (body += c)); req.on("end", () => res(body)); });
 	model = createServer((req, res) => void read(req).then((body) => {
 		bodies.push(body);
+		if (reject) {
+			res.writeHead(401, { "content-type": "application/json" });
+			res.end(JSON.stringify({ error: { message: "401 Unauthorized" } }));
+			return;
+		}
 		res.writeHead(200, { "content-type": "text/event-stream" });
 		const answered = /"role":"tool"/.test(body);
 		res.write(answered ? chunk({ role: "assistant", content: "done" }, null) : chunk({ role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "tower_done", arguments: JSON.stringify({ note }) } }] }, null));
@@ -108,4 +113,45 @@ test("a real pi run: the server spawns pi --mode rpc, its project-trust question
 	if (existsSync(file)) assert.fail(`pi's actual JSONL was not recognized as a completed event: ${JSON.stringify(readFileSync(file, "utf8").trim().split("\n").map(line => { const row = JSON.parse(line); return [row.type, row.message?.role, row.customType, row.details?.kind, row.details?.id]; }))}`);
 	assert.ok(bodies.some((b) => b.includes("please look at the real thing")), "the event reached the model");
 	assert.ok(bodies.some((b) => /"role":"tool"/.test(b)), "tower_done ran and its result went back to the model");
+});
+
+test("pinned Pi RPC exits cleanly on headless model fast-fail", { timeout: 120_000 }, async () => {
+	const bodies: string[] = [], port = await fakeModel("", bodies, true);
+	const w = world = new TowerWorld();
+	w.realPi = { node: process.execPath, cli: join(checkout, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "cli.js") };
+	w.env.PATH = process.env.PATH;
+	w.env.PI_OFFLINE = "1";
+	w.env.SB_TEST_ROOT = process.env.SB_TEST_ROOT;
+	// An exit through the usual lost or idle timers must not be able to pass this check.
+	w.runTimers = { claim: 60_000, lost: 120_000, idleSteer: 120_000, backoff: 120_000, quitGrace: TIMERS.quitGrace, signal: TIMERS.signal };
+	mkdirSync(w.stateDir, { recursive: true });
+	writeFileSync(join(w.stateDir, "config.json"), JSON.stringify({ towerRuns: { enabled: true, headless: true, modelBreaker: 1 }, towerModel: "sbfake/fake-1" }));
+	const agent = w.env.PI_CODING_AGENT_DIR!;
+	writeFileSync(join(agent, "settings.json"), JSON.stringify({ extensions: [join(checkout, "src", "index.ts"), "-builtin:mcp", "-builtin:llama.cpp", "-builtin:codemode", "-builtin:tool-search"], quietStartup: true }));
+	writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { sbfake: { baseUrl: `http://127.0.0.1:${port}/v1`, api: "openai-completions", apiKey: "sbfake", models: [{ id: "fake-1", contextWindow: 200_000, maxTokens: 4096 }] } } }));
+	const project = join(w.root, "project");
+	mkdirSync(project);
+	w.herdr.workspaces[0]!.worktree = { checkout_path: project };
+
+	const s = await w.start({ pid: process.pid });
+	await s.handle.ready;
+	assert.equal((await callControl(s.handle.endpoint, w.record()!.secret, { cmd: "ensure-tower", workspace: "wA", view: false })).reply?.ok, true);
+	const id = towerId(w.slot, "wA");
+	await until(() => w.client(id), "the tower identity to register");
+	w.client(id)!.incoming({ id: "main-1", name: "docs-main" }, { id: "m1", content: { text: "check the failing model" } });
+	await until(() => w.realKids.length > 0, "the run's Pi to spawn", 10_000);
+	const child = w.realKids[0]!;
+	await until(() => bodies.length || child.exitCode !== null, "the model request", 60_000);
+	assert.ok(bodies.some((b) => b.includes("check the failing model")), stderrOf(w));
+	await until(() => child.exitCode !== null || child.signalCode !== null, "the RPC process to exit after its failed first call", 10_000);
+	assert.equal(child.exitCode, 0, stderrOf(w));
+	assert.equal(child.signalCode, null);
+	const [rec] = listRuns(w.slot, "wA");
+	assert.ok(rec?.claimed);
+	await until(() => readRun(w.slot, "wA", rec.id)?.outcome, "the run's outcome");
+	assert.equal(readRun(w.slot, "wA", rec.id)?.outcome, "quit");
+	const log = readFileSync(fileOf(w.slot, "log"), "utf8");
+	assert.match(log, new RegExp(`run-model-failed workspace=wA run=${rec.id} kind=auth`));
+	assert.match(log, new RegExp(`run-model-hold workspace=wA run=${rec.id} provider=sbfake kind=auth`), "held on the provider Pi reported");
+	assert.doesNotMatch(log, /run-lost/);
 });
