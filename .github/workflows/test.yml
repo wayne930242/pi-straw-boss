@@ -18,4 +18,7 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: git worktree add ../old bca101f7 && ln -s "$PWD/node_modules" ../old/node_modules
-      - run: for i in 1 2 3 4 5 6 7 8 9 10; do echo "ROUND $i OLD"; node --import ./watch.mjs scripts/bench-trains.ts --src ../old; echo "ROUND $i NEW"; node --import ./watch.mjs scripts/bench-trains.ts; done
+      - run: |
+          (while :; do dd if=/dev/zero of=/tmp/busy bs=1M count=64 conv=fsync 2>/dev/null; done) & busy=$!
+          for i in 1 2 3 4 5 6 7 8; do echo "ROUND $i OLD"; node --import ./watch.mjs scripts/bench-trains.ts --src ../old; echo "ROUND $i NEW"; node --import ./watch.mjs scripts/bench-trains.ts; done
+          kill $busy
