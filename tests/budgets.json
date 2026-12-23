@@ -25,9 +25,9 @@
   },
   "eager": {
     "ceiling": 180000,
-    "raw": 155132,
-    "gz": 55734,
-    "sha": "1c8062e182f0534f1087a4e1c4cfd9e1eb53b438"
+    "raw": 159733,
+    "gz": 55555,
+    "sha": "fbd606bad6fd0b085f482d4a13d16ab0b8dcbe29"
   },
   "chat": {
     "ceiling": 700000,
