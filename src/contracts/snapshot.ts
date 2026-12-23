@@ -56,7 +56,7 @@ export interface TowerService {
 	/** `key`: the read-only unit that shows the run's comms (the net adds it while the run's session file is known; the file itself never reaches the page). */
 	allyRuns: { id: string; device: string; label: string; startedAt: string; key?: string }[];
 	lastRun?: { endedAt: string; outcome: string }; crashes?: number; // `crashes`: runs that crashed or timed out in the loop window, when any did
-	notices: { id: string; level: "info" | "warning" | "error"; kind: string; text: string; at: number; detail?: string; retryAt?: number; /** A backoff's (runinfra.ts): why, and how many in a row. */ cause?: string; n?: number }[];
+	notices: { id: string; level: "info" | "warning" | "error"; kind: string; text: string; at: number; detail?: string; retryAt?: number; /** A backoff's (runinfra.ts): why, and how many in a row; the model breaker's (runroutes.ts): the class of the failure, and how many in a row. */ cause?: string; n?: number; /** The model breaker's: the provider held, the fallback model, and why it is not used now. */ provider?: string; fallback?: string; blocked?: string }[];
 	parked: { id: string; kind: string; from?: string; first: string }[];
 	/** Runs are headless (`towerRuns.headless`): no run has a pane. `viewer`: a viewer pane runs, which the Terminal tab mirrors; without one the comms are where runs show. */
 	headless?: true; viewer?: true;

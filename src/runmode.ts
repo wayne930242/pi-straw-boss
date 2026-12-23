@@ -23,9 +23,10 @@ import type { ServerLook } from "./server-look.ts";
 import { OPEN_CALL_MS } from "./trust/wait.ts";
 import { towerRunsEnabled } from "./server/towerruns.ts";
 import { systemLoadPerCore, underLoad } from "./server/load.ts";
+import { classifyModelError, type ModelError } from "./server/modelerror.ts";
 import { markRun } from "./runmark.ts";
 import { registerBossAuto, registerHeadSend, registerLedgerSweep, registerWorkspaceOpen } from "./runhead.ts";
-import { refusedForRun } from "./runallow.ts";
+import { refusedForRun, RUN_FILE_TOOLS } from "./runallow.ts";
 import { startOf as processStart } from "./startof.ts";
 import { promptSet } from "./trainswitch.ts";
 import { ALLY_ENTRY, ENTRY, type Kit } from "./state.ts";
@@ -69,7 +70,7 @@ interface Peer { device: string; label: string; short: string; team: string; tea
 interface Claim { token: string; kind: "local" | "ally" | "head"; level?: string; peer?: Peer; run: string; workspace: string; identity: string; label: string; brief: string; live?: string; /** The server's child (runchild.ts): its approvals are the server's dialogs. */ headless?: boolean }
 type Found = { role: "none" | "quit"; reason?: string };
 interface Event { id: string; kind: string; text: string; from?: { id: string; name?: string }; flag?: string; door?: string; press?: boolean }
-type Command = { type: "steer"; text: string } | { type: "quit" } | { type: "confirmed"; dialogId: string; allow: boolean };
+type Command = { type: "steer"; text: string } | { type: "quit" } | { type: "fast-quit"; offer: number } | { type: "confirmed"; dialogId: string; allow: boolean };
 
 const NO_SUBAGENTS = "A tower run dispatches no subagents: one would outlive the run. Open a main for the work with boss_open_main, or route it to the main that owns it.";
 // The note of a tower_done made beside other calls is written before their results: on 2026-11-29 such a turn's forward failed and its tower_done ended the run as "forwarded" (`batch` below).
@@ -121,7 +122,8 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 	// The turn a message was sent for has not begun, or one is under way: the run is not idle for the server until it settles.
 	let inTurn = false, triggered: number | undefined, outOfReach: number | undefined;
 	// The tool call ids of the model's last message: a tower_done among others is refused (ALONE). Whether it ended in an error: the polls say so, for the server reads no stream of a pi in a pane (runinfra.ts).
-	let batch: string[] = [], modelFailed = false;
+	let batch: string[] = [], modelFailed: boolean | undefined, modelError: ModelError | undefined, modelProvider: string | undefined;
+	let modelRevision = 0, localToolUsed = false, acceptedFastQuit: number | undefined;
 	// The server's event a sent message is for, and the one that started the turn under way: only an event's own message starts a turn that carries it (a steer, the boss's typing, or a notice does not).
 	let startedBy: string | undefined, turnStarter: string | undefined;
 	// The line the boss typed at this pane, the way an event starts a turn: set at the idle `input`, moved at `agent_start`, cleared at `agent_settled`, and numbered per run, so the server counts each typed line once (auto mode, §2).
@@ -398,7 +400,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		triggered = cfg.now();
 		steerKept(pi, { customType: MESSAGE, content: message, display: true, details }, { triggerTurn: true, deliverAs: "steer" }); // the server's `steer` (a cap's wrap-up) comes busy or not
 	};
-	const apply = async (answer: Answer) => {
+	const apply = async (answer: Answer, revision: number) => {
 		const command = answer.command as Command | undefined, event = answer.event as Event | undefined;
 		// A run that lives long is given a newer brief when what it is made of moved (runs.ts `refreshed`): `before_agent_start` reads it at the next turn.
 		if (typeof answer.brief === "string" && answer.brief && claim) {
@@ -406,6 +408,14 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 			keep();
 		}
 		if (command?.type === "quit") return void ((quitOrdered = true), flushQuit());
+		if (command?.type === "fast-quit") {
+			// Unlike a quit order, the offer never survives a new turn, boss input or a local tool. There is no await between this check and asking Pi to shut down.
+			if (Number.isSafeInteger(command.offer) && command.offer > 0 && revision === modelRevision && modelFailed && canFastQuit() && idle() && !ctx?.hasPendingMessages()) {
+				acceptedFastQuit = command.offer;
+				ctx?.shutdown();
+			}
+			return;
+		}
 		if (command?.type === "confirmed") return link?.answerForward(command.dialogId, command.allow);
 		if (command?.type === "steer") return send(`[sb server] ${command.text}`, { steer: true });
 		if (!event) return;
@@ -425,12 +435,15 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		return true;
 	}
 	const idle = () => Boolean(ctx?.isIdle()) && !inTurn && (triggered === undefined || cfg.now() - triggered > startMs);
+	const canFastQuit = () => !bossTyped && !localToolUsed && (!ctx?.hasUI || ctx.ui.getEditorText?.() === "");
 	async function tick() {
-		if (polling || ending || !claim) return;
+		if (polling || ending || acceptedFastQuit !== undefined || !claim) return;
 		if (flushQuit()) return;
 		polling = true;
 		try {
-			const answer = await ask({ cmd: "run-poll", token: claim.token, idle: idle(), ...(modelFailed ? { modelFailed: true } : {}) });
+			const revision = modelRevision, mine = epoch;
+			const answer = await ask({ cmd: "run-poll", token: claim.token, idle: idle(), canFastQuit: canFastQuit(), ...(localToolUsed ? { localToolUsed } : {}), ...(modelFailed !== undefined ? { modelFailed } : {}), ...(modelError ? { modelError } : {}), ...(modelProvider !== undefined ? { modelProvider } : {}) });
+			if (mine !== epoch) return;
 			if (!answer.ok) {
 				// A restarted server has no tokens: the run claims again with its run id and the server, which kept the run, answers (or refuses and the run leaves).
 				if (answer.error === "unknown_token") return await reclaim();
@@ -439,7 +452,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 			}
 			outOfReach = undefined;
 			showWaits(answer);
-			await apply(answer);
+			await apply(answer, revision);
 		} catch (error) {
 			unreachable((error as Error).message);
 		} finally {
@@ -472,7 +485,8 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		end("this ally run names no sender it can be pinned to, so it cannot run");
 		void ask({ cmd: "run-release", token: claim?.token, reason: "unpinned" }).catch(() => {});
 	}
-	const keep = () => void ((globalThis as Record<symbol, unknown>)[KEPT] = claim ? { claim, ...(briefSent !== undefined ? { briefSent } : {}) } : undefined);
+	interface KeptRun { claim: Claim; briefSent?: string; localToolUsed?: boolean; bossTyped?: boolean }
+	const keep = () => void ((globalThis as Record<symbol, KeptRun | undefined>)[KEPT] = claim ? { claim, ...(briefSent !== undefined ? { briefSent } : {}), localToolUsed, bossTyped } : undefined);
 	function end(reason: string) {
 		if (ending) return;
 		ending = true;
@@ -489,6 +503,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		if (mode !== "run" || claim?.kind === "ally" || !claim || event.source !== "interactive") return;
 		// Their words protect the turn from the abort whether or not the server heard them (it may be the very thing that is away): the flag is not undone by a failed request, the rate-limit mark is.
 		bossTyped = true;
+		keep();
 		(bossDoor = "pane"), (bossDoorAt = cfg.now());
 		if (idle()) ((startedTyped = { text: event.text, seq: ++typedSeq }));
 		if (bossSign !== undefined && cfg.now() - bossSign < BOSS_SIGN_MS) return;
@@ -504,9 +519,16 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 				: `Tower: closes on its own ${minutes} min after you stop typing; /quit ends it now`);
 		}).catch(() => { if (mine === epoch && sign === bossSign) bossSign = undefined; });
 	});
-	pi.on("agent_start", () => void ((inTurn = true), (triggered = undefined), (turnStarter = startedBy), (startedBy = undefined), (turnTyped = startedTyped), (startedTyped = undefined)));
+	pi.on("agent_start", () => void (modelRevision++, (inTurn = true), (triggered = undefined), (turnStarter = startedBy), (startedBy = undefined), (turnTyped = startedTyped), (startedTyped = undefined)));
 	pi.on("agent_settled", () => void ((inTurn = false), (turnStarter = undefined), (turnTyped = undefined), flushQuit()));
-	pi.on("message_end", (event) => void (mode === "run" && event.message.role === "assistant" && ((modelFailed = event.message.stopReason === "error"), (batch = event.message.content.flatMap((c) => (c.type === "toolCall" ? [c.id] : []))))));
+	// The class of a failed call (a usage limit, a login, other) and the provider Pi used go on the poll; the error's text stays here (modelerror.ts).
+	pi.on("message_end", (event) => void (mode === "run" && event.message.role === "assistant" && (modelRevision++, (modelFailed = event.message.stopReason === "error"), (modelError = modelFailed ? classifyModelError(event.message.errorMessage, cfg.now()) : undefined), (modelProvider = event.message.provider), (batch = event.message.content.flatMap((c) => (c.type === "toolCall" ? [c.id] : []))))));
+	pi.on("tool_execution_start", (event) => {
+		if (mode === "run" && !localToolUsed && (RUN_FILE_TOOLS as readonly string[]).includes(event.toolName)) {
+			localToolUsed = true;
+			keep();
+		}
+	});
 	pi.on("tool_call", (event, context) => {
 		if (mode === "normal") return;
 		if (!toolsReady || !claim) return { block: true, reason: "This tower run is not ready. No tool can run until startup completes." };
@@ -570,7 +592,10 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		epoch++;
 		if (mode === "run") return; // a /reload of a run: the claim is kept
 		mode = "unknown";
-		const record = (globalThis as Record<symbol, { claim?: Claim; briefSent?: string } | undefined>)[KEPT], kept = record?.claim;
+		const record = (globalThis as Record<symbol, KeptRun | undefined>)[KEPT], kept = record?.claim;
+		acceptedFastQuit = undefined;
+		localToolUsed = event.reason === "reload" && record?.localToolUsed === true;
+		bossTyped = event.reason === "reload" && record?.bossTyped === true;
 		const flag = pi.getFlag("sb-run"), claimAt = cfg.now();
 		section = undefined;
 		briefSent = event.reason === "reload" ? record?.briefSent : undefined; // /reload keeps the brief already given
@@ -604,7 +629,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		if (event.reason === "reload") return void (mode = "unknown");
 		if (!closing && event.reason !== "quit") await ask({ cmd: "run-release", token: claim.token, reason: event.reason }).catch(() => {});
 		// A quit that tower_done did not come before is the boss's /quit or the server's own order; the server knows which (a run it is ending ignores this) and ends a run the boss was in as done, not crashed.
-		if (!closing && event.reason === "quit" && claim.kind !== "ally") await ask({ cmd: "run-done", token: claim.token, left: true }).catch(() => {});
+		if (!closing && event.reason === "quit" && claim.kind !== "ally") await ask({ cmd: "run-done", token: claim.token, left: true, ...(acceptedFastQuit !== undefined ? { fastQuit: acceptedFastQuit } : {}) }).catch(() => {});
 		(globalThis as Record<symbol, unknown>)[KEPT] = undefined;
 	});
 

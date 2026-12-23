@@ -51,15 +51,19 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 		// A queue that holds only parked notices wakes nothing: the next run woken by any other event takes them.
 		if (!waiting.some((e) => !e.quiet)) return;
 		const holds = holdable(svc), at = now(), first = Math.min(...waiting.filter(holds).map((e) => Date.parse(e.at)).filter(Number.isFinite), at);
+		// A provider the model breaker holds keeps the wake until its hold ends (runroutes.ts); a login or a config edit since may have ended it, or moved the service off it, already.
+		if (svc.modelHold) c.routes.refresh(svc);
 		// After runs that failed outside their work the wake waits out the backoff (runinfra.ts), whatever waits: a boss message that came after it began has lifted it (`boss`).
-		const held = heldUntil(svc), due = Math.max(waiting.some((e) => !holds(e)) ? at + t.wake : Math.max(at + t.wake, first + t.hold), held, svc.backoff?.until ?? 0);
-		// A wake that is due no later is kept, unless the boss's answering now holds it past its time.
-		if (svc.wake && svc.wakeAt! <= due && svc.wakeAt! >= held) return;
+		const held = heldUntil(svc), due = Math.max(waiting.some((e) => !holds(e)) ? at + t.wake : Math.max(at + t.wake, first + t.hold), held, svc.backoff?.until ?? 0, svc.modelHold?.until ?? 0);
+		// A wake that is due no later is kept, unless the boss's answering now holds it past its time, or it was set under a model hold and its time has passed: its timer stood still while the computer slept.
+		if (svc.wake && svc.wakeAt! <= due && svc.wakeAt! >= held && !(svc.modelWake && svc.wakeAt! <= at)) return;
 		clearTimeout(svc.wake);
 		svc.wakeAt = due;
+		svc.modelWake = svc.modelHold !== undefined;
 		// A held wake is looked at again at the watcher's pace, and the hold is read off the clock then: no run begins while it stands, however late or early the timer fires, and none before the wake's own time (`due`) once it lapsed.
 		// A wake longer than the short wait (a milestone's hold) is read off the clock too when its timer fires: one that fires early is set again, so the hold is the clock's (a test's own), not the timer's.
-		svc.wake = setTimeout(() => ((svc.wake = undefined), now() < heldUntil(svc) || (due - at > t.wake && now() < due) ? poke(svc) : ((svc.watched = false), void begin(svc).catch((cause: Error) => (error("run-begin", cause.message), (svc.state = "standing"))))), ((svc.watched ||= held > at) && (held > at || due - at > t.wake)) ? Math.min(due - at, t.watch) : due - at);
+		// Under a model hold, which may last hours, the timer waits a minute at most and looks again: it notices a sleep of the computer, and a new login.
+		svc.wake = setTimeout(() => ((svc.wake = undefined), now() < heldUntil(svc) || (due - at > t.wake && now() < due) ? poke(svc) : ((svc.watched = false), void begin(svc).catch((cause: Error) => error("run-begin", cause.message)))), ((svc.watched ||= held > at) && (held > at || due - at > t.wake)) ? Math.min(due - at, t.watch) : Math.min(due - at, svc.modelHold ? Math.max(t.wake, Math.min(60_000, t.modelHold)) : Infinity));
 		svc.wake.unref();
 	};
 	const release = () => {
@@ -76,64 +80,76 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 		if (!svc.ref.live()) return; // the identity registers first: runs reply under it. The service pokes again when it is live.
 		if (missingSeat(svc)) return void svc.ref.seat?.("run");
 		if (c.n.slots >= c.o.max()) return void blocked.add(svc);
-		c.n.slots++;
-		svc.state = "waking";
-		svc.paneBusy = undefined;
-		svc.paneUnproven = undefined;
-		const id = newId(), woken = now();
-		const rec: RunRecord = { id, workspace: svc.ref.workspace, kind: "local", pane: svc.ref.record().pane, agent: agentName(slot, svc.ref.workspace, id, isHeadSvc(svc) ? "head" : "tower"), startedAt: iso(woken), events: [], acted: [] };
+		const id = newId(), woken = now(), head = isHeadSvc(svc);
+		const rec: RunRecord = { id, workspace: svc.ref.workspace, kind: "local", pane: svc.ref.record().pane, agent: agentName(slot, svc.ref.workspace, id, head ? "head" : "tower"), startedAt: iso(woken), events: [], acted: [] };
 		const active: Active = { rec, svc, commands: [], lastPoll: woken, started: woken, digestKeys: [], offered: new Map(), reached: 0 };
-		// The service holds the run before the settings check: a pi the boss starts by hand meanwhile asks `pane-role` and is turned away, not given a run this one overwrites (B5R-F007).
+		// Hold the slot before the settings check: a Pi the boss starts while it waits is refused, not overwritten.
+		c.n.slots++;
 		svc.run = active;
 		try {
-			await settings([await svc.ref.cwd()]);
+			if (!c.routes.take(active)) return; // the pending events wait on the provider hold
+			svc.state = "waking";
+			svc.paneBusy = undefined;
+			svc.paneUnproven = undefined;
+			try { await settings([await svc.ref.cwd()]); } catch (cause) {
+				if (active.ended) return;
+				svc.refusedAt = now();
+				const text = `A run could not start: ${(cause as Error).message}`;
+				noticeOf(svc, { id: "settings", level: "error", kind: "settings", text });
+				c.o.signal?.({ kind: "refused", workspace: svc.ref.workspace, label: svc.ref.record().label, ally: false, text });
+				log.line("run-refused", { workspace: svc.ref.workspace, why: "settings" });
+				return;
+			}
+			if (active.ended || c.n.stopped) return;
+			svc.refusedAt = undefined;
+			svc.notices = svc.notices.filter((n) => n.id !== "settings");
+			// Prove the current seat, not just the flag the last Herdr left (F10). A look pokes again when the seat is proven.
+			if (!headlessOn() && !(await svc.ref.proven())) {
+				if (!active.ended) log.line("run-refused", { workspace: svc.ref.workspace, why: "seat" });
+				return;
+			}
+			if (active.ended || c.n.stopped) return;
+			// Only a head run that the boss woke is a boss conversation, even though every head run resumes the same chapter.
+			const resume = head ? await c.hub.headConversationOf(svc, c.hub.bossWake(svc), rec) : c.hub.bossWake(svc) ? await c.hub.conversationOf(svc) : undefined;
+			if (active.ended || c.n.stopped) return;
+			if (resume?.info) (rec.conversation = resume.info, active.turns = resume.info.turns);
+			else if (head) active.turns = rec.chapter?.turns ?? 0;
+			let extra = resume?.file ? ["--session", resume.file] : [];
+			if (!head && !resume && !waitingOf(svc).some(e => e.kind === "boss")) {
+				try { extra = eventArgs(slot, rec); } catch (cause) {
+					active.unstarted = true;
+					error("run-session", (cause as Error).message);
+					return await c.hub.finish(active, "crashed", "could not reserve a private session folder");
+				}
+			}
+			byRun.set(id, active);
+			log.line("run-start", { workspace: svc.ref.workspace, run: id, kind: "local", ...(resume ? { conversation: resume.file ? "resumed" : "new" } : {}) });
+			c.hub.ensureWatcher();
+			const name = head ? (rec.conversation ? "head · boss" : `head run · ${id.slice(0, 8)}`) : resume ? `tower · boss · ${svc.ref.record().label}` : `tower run · ${svc.ref.record().label} · ${id.slice(0, 8)}`;
+			await launch(active, name, extra);
 		} catch (cause) {
-			if (active.ended) return;
-			c.n.slots--;
-			release();
-			svc.run = undefined;
-			svc.state = "standing";
-			svc.refusedAt = now();
-			noticeOf(svc, { id: "settings", level: "error", kind: "settings", text: `A run could not start: ${(cause as Error).message}` });
-			c.o.signal?.({ kind: "refused", workspace: svc.ref.workspace, label: svc.ref.record().label, ally: false, text: `A run could not start: ${(cause as Error).message}` });
-			log.line("run-refused", { workspace: svc.ref.workspace, why: "settings" });
-			return;
-		}
-		if (active.ended) return; // the service was detached during the check
-		svc.refusedAt = undefined;
-		svc.notices = svc.notices.filter((n) => n.id !== "settings");
-		// The seat is proven on a listing read now, not on the flag the last Herdr left: a new Herdr that answers before the server's connections are acknowledged again may hold the pane's id for the boss's own shell (F10).
-		// A refused wake is made again when the seat is proven (the look pokes) or at the service's next refresh.
-		if (!headlessOn() && !(await svc.ref.proven())) {
-			if (active.ended) return;
-			c.n.slots--;
-			release();
-			svc.run = undefined;
-			svc.state = "standing";
-			log.line("run-refused", { workspace: svc.ref.workspace, why: "seat" });
-			return;
-		}
-		if (active.ended) return;
-		// A boss event written at the tower prompt (or the GUI's composer) with no local run live starts the boss conversation: it resumes the boss session when bossconv.ts says it may, else begins a new one.
-		// The head tower's runs all resume its one conversation, the boss's word in them or not (headchapters.ts); only a run the boss's word woke is a conversation with the boss in it.
-		const head = isHeadSvc(svc), resume = head ? await c.hub.headConversationOf(svc, c.hub.bossWake(svc), rec) : c.hub.bossWake(svc) ? await c.hub.conversationOf(svc) : undefined;
-		if (active.ended || c.n.stopped) return;
-		if (resume?.info) (rec.conversation = resume.info, active.turns = resume.info.turns);
-		else if (head) active.turns = rec.chapter?.turns ?? 0;
-		let extra = resume?.file ? ["--session", resume.file] : [];
-		if (!head && !resume && !waitingOf(svc).some(e => e.kind === "boss")) {
-			try { extra = eventArgs(slot, rec); }
-			catch (cause) {
-				active.unstarted = true;
-				error("run-session", (cause as Error).message);
-				return c.hub.finish(active, "crashed", "could not reserve a private session folder");
+			if (active.ended || c.n.retired) return;
+			const detail = startFailure(cause);
+			error("run-begin", detail);
+			if (active.mayHaveSpawned) {
+				await reap(active).catch(() => {});
+				await c.hub.finish(active, "crashed", detail);
+			} else {
+				svc.refusedAt = now();
+				noticeOf(svc, { id: "start", level: "warning", kind: "start", text: `A run could not start: ${detail}` });
+			}
+		} finally {
+			// One owner for failures that never entered the run's end path (including a failed first writeRun).
+			if (!active.ended && !active.mayHaveSpawned && svc.run === active) {
+				active.ended = true;
+				byRun.delete(id);
+				svc.run = undefined;
+				svc.state = "standing";
+				c.n.slots--;
+				try { c.routes.drop(active); } finally { release(); }
+				if (svc.modelHold) poke(svc);
 			}
 		}
-		byRun.set(id, active);
-		log.line("run-start", { workspace: svc.ref.workspace, run: id, kind: "local", ...(resume ? { conversation: resume.file ? "resumed" : "new" } : {}) });
-		c.hub.ensureWatcher();
-		const name = head ? (rec.conversation ? "head · boss" : `head run · ${id.slice(0, 8)}`) : resume ? `tower · boss · ${svc.ref.record().label}` : `tower run · ${svc.ref.record().label} · ${id.slice(0, 8)}`;
-		await launch(active, name, extra);
 	};
 	/** The start notice for a pane Herdr calls busy with no program to name (the GUI translates this exact text, gui/towermodel.ts). */
 	const NOT_AT_SHELL = "The standing pane is not at its own shell: a nested shell or a program runs there. Leave it, then press Retry";
@@ -176,6 +192,7 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 		writeRun(slot, rec);
 		for (let attempt = 1; ; attempt++) {
 			let started = false;
+			const earlierSpawn = active.mayHaveSpawned;
 			try {
 				// The standing pane shows the tower prompt between runs; Herdr starts an agent only in an available shell, so the prompt leaves first. An ally run has a pane of its own.
 				if (rec.kind === "local") await svc.ref.yieldPane().catch((cause: Error) => error("run-yield", `${rec.id}: ${cause.message}`));
@@ -188,7 +205,9 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 				}
 				if (active.ended || c.n.stopped) return;
 				// A local run (the boss conversation included, whose resumed session may still have had a shell) names its tools: the tower tools and read-only files, no shell or edit (runallow.ts). An ally run keeps its sender's gate.
-				await start(c.o.run, c.o.sleep, rec.agent, rec.pane, [...runArgs(active, name), ...extra], () => (rec.kind === "ally" ? allyPaneHeld(active) : svc.ref.proven()));
+				const args = [...runArgs(active, name), ...extra];
+				active.mayHaveSpawned = true;
+				await start(c.o.run, c.o.sleep, rec.agent, rec.pane, args, () => (rec.kind === "ally" ? allyPaneHeld(active) : svc.ref.proven()));
 				started = true;
 				const found = await procOf(rec.pane, id);
 				if (typeof found !== "number") throw new Error("pi's process was not found in the pane");
@@ -202,6 +221,8 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 				return;
 			} catch (cause) {
 				if (active.ended || c.n.retired) return;
+				// The spawn boundary is ambiguous on a timeout; a proven busy/seat refusal is not. Keep any uncertainty from an earlier attempt.
+				if (!started && (cause instanceof StartUnproven || herdrCode(cause) === "agent_pane_busy")) active.mayHaveSpawned = earlierSpawn;
 				// The seat was lost while the start waited for the pane: pi started in none, and the run ends as one whose seat was lost before it.
 				if (cause instanceof StartUnproven) {
 					log.line("run-refused", { workspace: svc.ref.workspace, why: "seat", run: id });
@@ -269,8 +290,9 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 	 * for every run, no skills and no AGENTS.md of the user's agent folder, the project's kept (runcontext.ts).
 	 */
 	const runArgs = (active: Active, name: string) => {
-		const head = isHeadSvc(active.svc), model = head && c.o.headModel ? c.o.headModel() : c.o.model();
-		return ["--name", name, "--sb-run", active.rec.id, ...(active.rec.kind === "local" ? ["--tools", (head ? HEAD_RUN_TOOLS : LOCAL_RUN_TOOLS).join(",")] : []), ...(model ? ["--model", model] : []), ...context];
+		// A local run starts with the model its route chose (runroutes.ts: its own, or the fallback while its own provider is held); an ally run with the tower model.
+		const head = isHeadSvc(active.svc), model = active.route ? active.route.model : head && c.o.headModel ? c.o.headModel() : c.o.model();
+		return ["--name", name, "--sb-run", active.rec.id, ...(active.rec.kind === "local" ? ["--tools", (head ? HEAD_RUN_TOOLS : LOCAL_RUN_TOOLS).join(",")] : []), ...(active.route?.pin ? ["--provider", active.route.pin] : []), ...(model ? ["--model", model] : []), ...context];
 	};
 	/** Starts a headless run's pi as the server's child (runkids.ts) and waits for its claim; a start that fails ends the run as crashed. Nothing here touches a pane. */
 	const claimUntil = (a: Active) => now() + (a.claimMs ?? t.claim) - (a.claimWaited ?? 0) - Math.min(5000, Math.ceil(t.claim / 10));
@@ -283,6 +305,7 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 			const cwd = await svc.ref.cwd();
 			if (active.ended || c.n.stopped) return;
 			const got = kids.start({ run: rec.id, workspace: rec.workspace, kind: headRun(active) ? "head" : rec.kind, args, cwd, claimUntil: claimUntil(active), onExit: (exit) => kidExit(active, exit) });
+			active.mayHaveSpawned = true;
 			rec.pid = got.pid;
 			writeRun(slot, rec);
 			// The claim window does not count while the run's pi waits on a dialog before its claim (pi's project-trust question, runtrust.ts): the boss has its minute to answer.
@@ -295,6 +318,7 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 			if (!claimed) throw new Error(`pi did not claim the run within ${claimMs / 1000} s`);
 		} catch (cause) {
 			if (active.ended) return;
+			if (kids.has(rec.id)) active.mayHaveSpawned = true;
 			error("run-start", `${rec.id}: ${(cause as Error).message}`);
 			noticeOf(svc, { id: rec.kind === "ally" ? `start-${rec.id}` : "start", level: "warning", kind: "start", text: `A run could not start: ${(cause as Error).message}` });
 			kids.kill(rec.id);

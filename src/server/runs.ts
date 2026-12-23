@@ -243,8 +243,10 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 			const written = append(slot, svc.ref.record(), { kind: "boss", from: { id: "boss", name: from }, text, at: iso(now()), ...(opts.press ? { press: true as const } : {}), ...(opts.door ? { door: opts.door } : {}), ...(opts.requester ? { requester: opts.requester } : {}) });
 			releaseRecovery(svc);
 			if (svc.state === "held") (svc.state = svc.run ? "running" : "standing", (svc.crashes = []), (svc.paneBusy = undefined), (svc.notices = svc.notices.filter((n) => n.id !== "loop" && n.id !== "start")));
-			// A new message of the boss's lifts the backoff under way, once (runinfra.ts); the failures in a row still count, and one already queued lifts none.
+			// A new message of the boss's lifts the backoff under way, once (runinfra.ts); the failures in a row still count, and one already queued lifts none. A model breaker's hold
+			// of the provider this tower runs on ends too: its next run is the probe (runroutes.ts).
 			liftBackoff(svc);
+			c.routes.lift(svc);
 			// At the tower prompt the boss is at the pane: the run this wakes is one they are in, from its claim (or from now, when a run is live already).
 			if (opts.present) {
 				svc.bossAt = now();
@@ -339,6 +341,8 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 			const wasBusy = svc.paneBusy !== undefined;
 			svc.crashes = [];
 			liftBackoff(svc); // a Retry does not wait out the backoff; the failures in a row still count
+			// Nor the model breaker's hold: its next run is the probe. Only the boss's own Retry (not a main's, the crash hold's own retry, or a pane that came free) ends it.
+			if (!who && !wasBusy) c.routes.lift(svc);
 			svc.paneBusy = undefined;
 			svc.notices = svc.notices.filter((n) => n.id !== "loop" && n.id !== "start");
 			if (svc.state === "held") svc.state = "standing";

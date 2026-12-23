@@ -14,7 +14,8 @@ The settings file is `<agentDir>/straw-boss/config.json`, where `<agentDir>` is 
 {
   "towerModel": "provider/model-id",
   "headModel": "provider/model-id",
-  "towerRuns": { "enabled": true, "max": 4 },
+  "towerRuns": { "enabled": true, "max": 4, "modelBreaker": 3 },
+  "towerFallback": { "model": "provider/model-id", "perHour": 4, "perDay": 24 },
   "integration": "on",
   "locale": "zh-TW",
   "stallWatch": { "cpuMinutes": 5, "silentMinutes": 30 },
@@ -35,6 +36,12 @@ The settings file is `<agentDir>/straw-boss/config.json`, where `<agentDir>` is 
 | `towerRuns.max` | 4 | The most pi runs at once. |
 | `towerRuns.headless` | `false` | Every tower run is a `pi --mode rpc` child of the sb server, with no pane; a tower's tab is a viewer typed into once. Off is 0.84.0's behavior. See [Headless runs](/pi-straw-boss/docs/reference/how-it-works/the-sb-server/#headless-runs). |
 | `towerRuns.pi` | none | pi's CLI file for headless runs, when the `pi` on the server's `PATH` is not the one. |
+| `towerRuns.modelBreaker` | off | The [model breaker](/pi-straw-boss/docs/guide/model-breaker/): a tower or head run whose first model call failed ends at once, and this many such failures in a row on one provider (`true` is 3; 1 to 5) hold new tower and head runs on it until a probe run gets through. Their events stay queued. Without a provider hold, a tower gets five free model retries before further failures count as crashes. Explicit `false` or `0` turns it off. If unset, it defaults to 3 with a fallback configured and off otherwise. Read at each run start. |
+| `towerFallback.model` | none | The model tower runs use while the breaker holds their own model's provider. Write it `provider/model-id`, on another provider than the one held: Pi looks for it on that provider only. Written otherwise, or while no run of the workspace has reported the provider of the held model, it is not used and the tower card says why. Unset: no fallback, the runs wait. |
+| `towerFallback.headModel` | `towerFallback.model` | The head tower's fallback model. |
+| `towerFallback.perHour` | 4 | The most fallback runs started in the last hour (0 to 1000); at the limit the towers wait. The server reserves a place in `tower-fallback.json` before launch and blocks fallback if it cannot trust or write the ledger. Reservations survive a restart. |
+| `towerFallback.perDay` | 24 | The most fallback runs started in the last 24 hours. |
+| `towerFallback.usageCeiling` | none | A percentage (1 to 100): no fallback run while the 7-day Claude usage is at or over it. It needs `claude-usage.json` in the state folder, which sb reads but does not write: a tool of your own must write `7d` (the share used, 0 to 1), `at` (when it was read) and optionally `7d_reset` (when it resets), the last two in epoch seconds. A reading that is missing, dated in the future, older than 6 hours, or past its reset blocks the fallback too. See [the guide](/pi-straw-boss/docs/guide/model-breaker/#stop-at-a-claude-usage-ceiling). |
 | `integration` | `on` (`off` under `STRAW_BOSS_DESK=1`) | `off` turns the [merge train](/pi-straw-boss/docs/guide/merge-train/) off on this computer. On is `on`, `true`, `1`, or `yes`; off is `off`, `false`, `0`, or `no`. Any other value, and a file that cannot be read, turns it off with a notice. |
 | `locale` | from the environment | sb's language, `zh-TW` or `en`: the stand-in, the head's label, the tower prompt, a run's cards, and the `/boss` commands. Without it `LC_ALL`, `LC_MESSAGES`, or `LANG` decides, else the system's language. `/boss locale` sets it. See [Language](/pi-straw-boss/docs/reference/how-it-works/the-sb-server/#language). |
 | `stallWatch.enabled` | `true` | The [stall watch](/pi-straw-boss/docs/guide/process-hygiene/#the-stall-watch): the sb server tells a workspace's tower when a pi session looks frozen. It never stops the session. `false` turns it off. Every `stallWatch` key is read once a minute, so a change needs no restart. |

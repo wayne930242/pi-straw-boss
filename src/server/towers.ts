@@ -25,6 +25,7 @@ import { localeOf } from "../locale.ts";
 import { lateNotice, pressRequest } from "./waitpress.ts";
 import { type Entry, memoryRequest } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
+import { modelRoutes } from "./towerfallback.ts";
 import { createGate } from "./towergate.ts";
 import { rotatedTo } from "../rotationmarks.ts";
 import { appendQuiet, HEAD_KEY, queueLength, towerDir, unbindDir } from "./towerstore.ts";
@@ -75,7 +76,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 	});
 	const { slot, run, sleep, now, log, services, headLive, cfg, headless, noteHead, isHeadL, error, tabless, opening, timers } = core;
 	const { allyPort, refOf } = createTowerRef(core);
-	const runs: Runs = createRuns({ meter: o.meter, slot, run, sleep, now, log, sessions: sessionsRoot(core.o.env), enabled: core.o.enabled, max: () => readTowerRuns(slot.stateDir).max, retryLoadLimit: () => readTowerRuns(slot.stateDir).retryLoadPerCore, trustDir: trustDir(slot.stateDir), model: () => towerModel(slot.stateDir), headModel: () => headModel(slot.stateDir), ...(allyPort ? { ally: allyPort } : {}), unforwarded: async (run, ws) => unforwardedWait(slot, ws, run, await core.o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), (event, facts) => log.line(event, facts)), unforwardedSlip: async (run, ws) => unforwardedSlip(slot, ws, run, { live: await core.o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), startedAt: core.o.startedAt, log: (event, facts) => log.line(event, facts) }), namedOnly,
+	const runs: Runs = createRuns({ meter: o.meter, slot, run, sleep, now, log, sessions: sessionsRoot(core.o.env), enabled: core.o.enabled, max: () => readTowerRuns(slot.stateDir).max, retryLoadLimit: () => readTowerRuns(slot.stateDir).retryLoadPerCore, trustDir: trustDir(slot.stateDir), model: () => towerModel(slot.stateDir), headModel: () => headModel(slot.stateDir), ...modelRoutes(slot, core.o.env, (text, key) => ((h) => (!h || !runs.notice(h.record.workspace, text, key)) && appendQuiet(slot, HEAD_KEY, { kind: "notice", text, at: new Date(now()).toISOString(), messageId: key }))(headLive())), ...(allyPort ? { ally: allyPort } : {}), unforwarded: async (run, ws) => unforwardedWait(slot, ws, run, await core.o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), (event, facts) => log.line(event, facts)), unforwardedSlip: async (run, ws) => unforwardedSlip(slot, ws, run, { live: await core.o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), startedAt: core.o.startedAt, log: (event, facts) => log.line(event, facts) }), namedOnly,
 		kids: createKids({ port: { on: () => readTowerRuns(slot.stateDir).headless, pi: () => resolvePi(core.o.env, readTowerRuns(slot.stateDir).pi), env: core.o.env, herdr: slot.herdr, dir: (ws) => towerDir(slot, ws), ...core.o.kidsPort }, log, now }),
 		towerHealth: async (ws, runId, state) => {
 			const l = services.get(ws), h = headLive(), key = `tower-health:${runId}:${state}`;

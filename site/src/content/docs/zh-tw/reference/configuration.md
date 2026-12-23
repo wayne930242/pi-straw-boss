@@ -14,7 +14,8 @@ pi-straw-boss 不需要任何設定就能運作。
 {
   "towerModel": "provider/model-id",
   "headModel": "provider/model-id",
-  "towerRuns": { "enabled": true, "max": 4 },
+  "towerRuns": { "enabled": true, "max": 4, "modelBreaker": 3 },
+  "towerFallback": { "model": "provider/model-id", "perHour": 4, "perDay": 24 },
   "integration": "on",
   "locale": "zh-TW",
   "stallWatch": { "cpuMinutes": 5, "silentMinutes": 30 },
@@ -35,6 +36,12 @@ pi-straw-boss 不需要任何設定就能運作。
 | `towerRuns.max` | 4 | 同時跑的 pi 執行上限。 |
 | `towerRuns.headless` | `false` | 每個塔台 run 都是 sb server 的 `pi --mode rpc` 子行程，不佔窗格；塔台的分頁是只打一次字的 viewer。關閉時就是 0.84.0 的行為。見[無介面的 run](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/#無介面的-run)。 |
 | `towerRuns.pi` | 無 | 無介面 run 用的 pi CLI 檔案，用在 server `PATH` 上的 `pi` 不是要用的那個時。 |
+| `towerRuns.modelBreaker` | 關閉 | [模型斷路器](/pi-straw-boss/docs/zh-tw/guide/model-breaker/)：塔台或主塔台的執行若第一次模型呼叫就失敗，立即結束；同一個供應商連續這麼多次這類失敗（`true` 是 3；1 到 5），就暫停在它上面啟動新的塔台與主塔台執行，直到試探的執行成功。事件留在佇列裡。供應商未被暫停時，塔台可重試五次而不計當機；之後的失敗則計為當機。明確設為 `false` 或 `0` 時關閉；未設定此鍵時，有備援就預設為 3，沒有備援就關閉。每次執行開始時讀取。 |
+| `towerFallback.model` | 無 | 斷路器暫停塔台自己模型的供應商時，塔台執行改用的模型。要寫成 `provider/model-id`，且供應商與被暫停的不同：Pi 只在該供應商上找它。寫法不對，或工作區裡還沒有執行回報過被暫停模型的供應商時，不會用備援，塔台卡片會說明原因。未設定時沒有備援，執行會等待。 |
+| `towerFallback.headModel` | `towerFallback.model` | 主塔台的備援模型。 |
+| `towerFallback.perHour` | 4 | 最近一小時內最多啟動幾個備援執行（0 到 1000）；達到上限時塔台等待。server 在啟動 Pi 前先把名額記在 `tower-fallback.json`，重啟後仍保留。配額紀錄不可信或寫入失敗時，不用備援。 |
+| `towerFallback.perDay` | 24 | 最近 24 小時內最多啟動幾個備援執行。 |
+| `towerFallback.usageCeiling` | 無 | 百分比（1 到 100）：Claude 的 7 天用量達到或超過它時，不啟動備援執行。它需要狀態資料夾裡的 `claude-usage.json`，sb 只讀不寫，要由你自己的工具寫入 `7d`（已用比例，0 到 1）、`at`（讀取時間），以及可省略的 `7d_reset`（重置時間），後兩者以 epoch 秒表示。讀數缺漏、時間在未來、超過 6 小時或已過重置時間時，也會擋下備援。見[指南](/pi-straw-boss/docs/zh-tw/guide/model-breaker/#設定-claude-用量上限)。 |
 | `integration` | `on`（在 `STRAW_BOSS_DESK=1` 下為 `off`） | `off` 會在這台電腦上關掉[合併火車](/pi-straw-boss/docs/zh-tw/guide/merge-train/)。開啟是 `on`、`true`、`1` 或 `yes`；關閉是 `off`、`false`、`0` 或 `no`。任何其他值，以及讀不到的檔案，都會把它關掉並發出通知。 |
 | `locale` | 取自環境變數 | sb 的語言，`zh-TW` 或 `en`：替身、主塔台的名稱、塔台提示、執行寫的卡片，以及 `/boss` 指令。沒有設定時由 `LC_ALL`、`LC_MESSAGES` 或 `LANG` 決定，否則用系統語言。用 `/boss locale` 設定。見[語言](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/#語言)。 |
 | `stallWatch.enabled` | `true` | [停滯監看](/pi-straw-boss/docs/zh-tw/guide/process-hygiene/#停滯監看)：pi session 看起來卡死時，sb server 會告訴該工作區的塔台，但絕不停掉那個 session。`false` 關閉。`stallWatch` 的每個鍵每分鐘讀一次，改了不必重啟。 |

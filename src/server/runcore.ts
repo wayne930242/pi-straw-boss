@@ -19,8 +19,9 @@ import { appendEvent, type QueuedEvent, readQueue } from "./towerstore.ts";
 import { RUN_CAP_MINUTES } from "./towerbrief.ts";
 import { type CrashRetry, DEFAULT_RETRY_LOAD, saveRecovery, systemLoadPerCore } from "./crashretry.ts";
 import { type Backoff, backoffText } from "./runinfra.ts";
+import { createRunRoutes } from "./runroutes.ts";
 
-export const TIMERS: Timers = { wake: 1000, hold: 30_000, claim: 60_000, watch: 2000, idleSteer: 60_000, idleEnd: 300_000, steerAt: 18 * 60_000, quitAt: RUN_CAP_MINUTES * 60_000, quitGrace: 10_000, signal: 5000, lost: 30_000, refuse: 60_000, loop: 600_000, restored: 120_000, stopGrace: 1500, bossAway: 10 * 60_000, bossMax: 4 * 3_600_000, answer: 10_000, answerMax: 5 * 60_000, callGrace: 120_000, backoff: 30_000 };
+export const TIMERS: Timers = { wake: 1000, hold: 30_000, claim: 60_000, watch: 2000, idleSteer: 60_000, idleEnd: 300_000, steerAt: 18 * 60_000, quitAt: RUN_CAP_MINUTES * 60_000, quitGrace: 10_000, signal: 5000, lost: 30_000, refuse: 60_000, loop: 600_000, restored: 120_000, stopGrace: 1500, bossAway: 10 * 60_000, bossMax: 4 * 3_600_000, answer: 10_000, answerMax: 5 * 60_000, callGrace: 120_000, backoff: 30_000, modelHold: 30 * 60_000, modelRecheck: 30 * 60_000 };
 /**
  * Windows ends nothing by force if it can help it: a pi ended with TerminateProcess leaves its pane's console in a mode where the next `agent start` there types a mangled command and times out (VM pass B6,
  * x6a-x6i; 0 of 5 starts failed after a graceful /quit, 5 of 5 after a kill). So the quit command, and Escape and /quit after it, get a longer wait before any signal, and a stopping server waits longer for its runs.
@@ -140,7 +141,7 @@ export function createRunCore(o: RunsOptions) {
 		else if (b) svc.allyBackoffs.set(scope, b);
 		else svc.allyBackoffs.delete(scope);
 		svc.notices = svc.notices.filter((n) => n.id !== scope);
-		if (b) noticeOf(svc, { id: scope, level: "warning", kind: "start", text: backoffText(b), retryAt: b.until, cause: b.cause, n: b.n });
+		if (b) noticeOf(svc, { id: scope, level: "warning", kind: "start", text: backoffText(b), retryAt: b.until, cause: b.breaker ? "model-retry" : b.cause, n: b.n });
 	};
 	/** A new boss message or a Retry ends the local tower's wait: the failures in a row still count, and the notice that named the wait's end goes (re-review F007). */
 	const liftBackoff = (svc: Svc) => {
@@ -192,6 +193,8 @@ export function createRunCore(o: RunsOptions) {
 	/** The line an ally run reads for a message: the verified header (device, team, the ask it carries) and the peer's text. */
 	const allyText = (a: Active, i: AllyItem): string => a.svc.ref.allyLine(i);
 	const unknown = { ok: false as const, error: "unknown_token" };
-	return { o, n, hub, lease, isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, win, scanBelow, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, alive, startOf, byToken, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, withoutTaken, lowered, liveById, standingOf, services, threadOf, releaseRecovery, restored, of, unknown, allyEvents, append, confirmCalls, liftBackoff, liveRun };
+	/** Which model a local run starts with, and the model breaker that may hold its provider (runroutes.ts). */
+	const routes = createRunRoutes({ o, t, now, log, services, noticeOf, isHeadSvc, bossWasIn, poke: (svc) => hub.poke(svc), error });
+	return { routes, o, n, hub, lease, isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, win, scanBelow, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, alive, startOf, byToken, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, withoutTaken, lowered, liveById, standingOf, services, threadOf, releaseRecovery, restored, of, unknown, allyEvents, append, confirmCalls, liftBackoff, liveRun };
 }
 export type RunCore = ReturnType<typeof createRunCore>;

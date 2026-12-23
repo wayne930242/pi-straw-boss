@@ -9,6 +9,8 @@ import type { appendEvent, QueuedEvent, ServiceRecord } from "./towerstore.ts";
 import type { CrashRetry } from "./crashretry.ts";
 import type { Backoff, InfraCause } from "./runinfra.ts";
 import type { Kids } from "./runkids.ts";
+import type { ModelError, ModelErrorClass } from "./modelerror.ts";
+import type { ClaudeUsage, TowerFallback } from "./towerfallback.ts";
 
 export interface Timers {
 	/** Events are coalesced: a wake waits this long after the first. */
@@ -49,6 +51,9 @@ export interface Timers {
 	callGrace: number;
 	/** The first wait after a run that failed for a reason outside its work (runinfra.ts), doubled at each one in a row. */
 	backoff: number;
+	/** The model breaker's holds (modelbreaker.ts): a usage limit with no reset in its text, and the base of any other failure's; and how often a failed login is tried again. */
+	modelHold: number;
+	modelRecheck: number;
 }
 /** A boss conversation as the GUI and `/boss tower status` say it. Times are epoch milliseconds. */
 export interface ConversationStatus {
@@ -71,7 +76,13 @@ export interface ConversationStatus {
 export interface LocalRunRow { id: string; kind: "conversation" | "event"; resumed?: boolean; why?: string; startedAt: string; endedAt?: string; outcome?: Outcome; /** The first line of its handoff note. */ note?: string }
 export const RUNS_SHOWN = 6;
 export type ServiceState = "standing" | "waking" | "running" | "closing" | "held";
-export interface Notice { id: string; level: "info" | "warning" | "error"; kind: "settings" | "loop" | "start" | "late"; text: string; at: number; detail?: string; retryAt?: number; /** A backoff's (runinfra.ts): why, and how many in a row. */ cause?: InfraCause; n?: number }
+export interface Notice {
+	id: string; level: "info" | "warning" | "error"; kind: "settings" | "loop" | "start" | "late"; text: string; at: number; detail?: string; retryAt?: number;
+	/** A backoff's (runinfra.ts): why, and how many in a row; the model breaker's (`model`, runroutes.ts): the class of the failure, and how many in a row. */
+	cause?: InfraCause | ModelErrorClass | "model-retry"; n?: number;
+	/** The model breaker's notice: the provider held, the fallback model, and why it is not used now. */
+	provider?: string; fallback?: string; blocked?: "limit" | "usage" | "held" | "same" | "unknown" | "format" | "ledger";
+}
 /** What the GUI and `status` show of a service's runs. */
 export interface ServiceStatus {
 	state: ServiceState;
@@ -263,7 +274,22 @@ export interface Active {
 	reached?: number;
 	/** The run's last poll said its model's last call failed (runmode.ts); and the server ended it for idleness (`idleEnd`): such a run that did nothing failed outside its work too (runinfra.ts). */
 	modelFailed?: boolean;
+	/** Native file tools execute in Pi rather than through a server call. */
+	localToolUsed?: true;
+	/** A fast-quit offer is revocable until Pi echoes it on its shutdown receipt. */
+	fastQuitSeq?: number;
+	fastQuitOffer?: number;
 	idleEnded?: true;
+	/** The class of the run's last failed model call, and the provider of its last model call, as its last poll said (modelerror.ts); a headless run's stream may be newer (runroutes.ts `lastCall`). */
+	modelError?: ModelError;
+	modelProvider?: string;
+	/**
+	 * The model the run was started with and the breaker's key of it (runroutes.ts): the provider a run reported for it, else the reference itself. `pin`: the provider a fallback is started on. `told`: this
+	 * run reported its provider. `ok`: a call of it reached the server.
+	 */
+	route?: { model?: string; key: string; pin?: string; told?: true; ok?: true };
+	/** Once launch crosses the spawner boundary, keep the reservation unless it can prove nothing started. */
+	mayHaveSpawned?: true;
 	/** The load per core when the watcher found the run lost: its end reads it (runinfra.ts), not the load or the silence at the end, which a pi that exits on its own also has. */
 	lostAtLoad?: number;
 }
@@ -281,6 +307,10 @@ export interface Svc {
 	/** Local runs that failed in a row for reasons outside their work, and when the next may start (runinfra.ts); each teammate device's ally runs have their own, by notice id (`backoff-<device>`). */
 	backoff?: Backoff;
 	allyBackoffs: Map<string, Backoff>;
+	/** The model breaker holds the provider the service's runs would use, and no fallback may run: the wake waits until then (runroutes.ts). */
+	modelHold?: { until: number; key: string };
+	/** `wake` was set under such a hold (`poke`). */
+	modelWake?: boolean;
 	holdReported?: boolean;
 	recovery?: CrashRetry;
 	/** The server could not verify the queue. A Retry or boss event cannot lift this hold. */
@@ -353,6 +383,13 @@ export interface RunsOptions {
 	model(): string | undefined;
 	/** The head tower's model (`headModel`, else the tower model); the head's runs use it in place of `model`. */
 	headModel?(): string | undefined;
+	/** The model breaker (modelbreaker.ts): failures in a row that hold a provider (0: off), the fallback, the Claude usage reading, the stamp a login or config edit moves, the file of the fallback's count, and the one notice of a hold and of its end. */
+	breakAfter?(): number;
+	fallback?(): TowerFallback;
+	usage?(): ClaudeUsage | undefined;
+	stamp?(): string | undefined;
+	fallbackLedger?: string;
+	modelHealth?: (state: "held" | "recovered", text: string, key: string) => Promise<void>;
 	timers?: Partial<Timers>;
 	// Seams for tests: starting pi, the settings check, process liveness, the start time of a process, signals, and run ids.
 	startPi?: (run: HerdrRun, sleep: Sleep, name: string, paneId: string, piArgs: string[], proven?: () => Promise<boolean>) => Promise<unknown>;
