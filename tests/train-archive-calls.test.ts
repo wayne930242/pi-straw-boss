@@ -45,3 +45,12 @@ test("no periodic or per-request job touches a finished train, and what each cos
 	assert.deepEqual(costs[0], costs[1]);
 	assert.ok(costs[0]!.page! > 0 && costs[0]!.gate! > 0, "the calls are counted");
 });
+
+test("the new archive file takes its name off the main thread: that rename can wait for the disk for hundreds of milliseconds", async () => {
+	const dir = newState();
+	plantTrain(dir, code(1), [sha(1)]);
+	plantCar(dir, sha(1), { end: "landed", train: code(1) });
+	const w = archiver(dir), { value, calls } = await fileCalls(() => w.look());
+	assert.equal(value, 1);
+	assert.deepEqual(calls.filter((c) => /^rename/.test(c) && c.includes(`${code(1)}.json.`)).map((c) => c.split(" ")[0]), ["rename"]);
+});

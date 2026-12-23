@@ -1,5 +1,5 @@
 import { appendFileSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { stamp } from "../displayfiles.ts";
 import { type Board, type BoardEnd, type BoardRead, boardFrom, boardPath, boardReadOf, carsDir, endFrom, endOf, factsOf, type FileRead, MAX_BOARD_BYTES, readBoard, readEnd, stackFrom, trainboardDir, writePrivate } from "./board.ts";
@@ -213,7 +213,7 @@ export function writeIndex(stateDir: string, project: string, lines: Iterable<Ar
 
 // ---- writing one train
 
-/** Writes a train's archive whole and on the disk before its name exists. The write and the flush do not hold the event loop. */
+/** Writes a train's archive whole and on the disk before its name exists. The write, the flush and the rename, which can wait hundreds of milliseconds for the disk after a flush, do not hold the event loop. */
 export async function writeArchived(stateDir: string, train: ArchivedTrain): Promise<string> {
 	const file = archivePath(stateDir, train.project, train.code), text = `${JSON.stringify(train)}\n`, temp = `${file}.${process.pid}.tmp`;
 	if (Buffer.byteLength(text) > MAX_ARCHIVE_BYTES) throw new Error(`the train is more than ${MAX_ARCHIVE_BYTES / 1024 / 1024} MB`);
@@ -222,7 +222,7 @@ export async function writeArchived(stateDir: string, train: ArchivedTrain): Pro
 	rmSync(temp, { force: true });
 	const handle = await open(temp, "wx", 0o600);
 	try { await handle.writeFile(text); await handle.sync(); } finally { await handle.close(); }
-	renameSync(temp, file);
+	await rename(temp, file);
 	return file;
 }
 
