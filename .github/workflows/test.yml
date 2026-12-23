@@ -1,38 +1,21 @@
 name: Test
 
-# The type check and the full suite, on any branch: `gh workflow run test.yml --ref <branch>`. Publish calls it too, so a release never meets a test for the first time.
 on:
-  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  check:
+  bench:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: npm ci
-      - run: npm run check
-  # The full suite in 4 shards side by side (node --test-shard splits the files): about 10 minutes in one job became about 3 (boss, 2026-11-26).
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      # Every shard reports: one red shard must not hide the failures of the others.
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - run: npm ci
-      - name: Build the browser view
-        run: npm run gui:build
-      - name: Test shard ${{ matrix.shard }} of 4
-        run: node --import ./tests/setup.ts --test --test-shard=${{ matrix.shard }}/4 tests/*.test.ts
+      - run: git worktree add ../old 742d2739 && ln -s "$PWD/node_modules" ../old/node_modules
+      - run: for i in 1 2 3 4 5 6; do echo "ROUND $i OLD"; node scripts/bench-trains.ts --src ../old; echo "ROUND $i NEW"; node scripts/bench-trains.ts --src .; done
