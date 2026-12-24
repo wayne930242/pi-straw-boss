@@ -121,7 +121,7 @@ export function mountCommands({ ask, press }: RowDeps) {
 	};
 	[more.onclick, slash.onclick, find.oninput] = [open(more), open(slash), () => void search()];
 	list.addEventListener("keydown", (e) => {
-		if (e.isComposing) return;
+		if (e.isComposing || e.keyCode === 229) return;
 		if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), close());
 		else if (e.key === "Enter" && e.target === find) (e.preventDefault(), listed === find.value && items.querySelector<HTMLElement>(".cmd-item")?.click()); // the list of an earlier word, still drawn, has another first command
 	});

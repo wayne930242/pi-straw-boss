@@ -265,3 +265,13 @@ test("the server's late question leaves the focus in the box he types in, and ta
 		assert.equal(page.focused === (typing ? (w.box as never) : w.yes()), true, String(typing));
 	}
 });
+
+test("the Enter that ends an IME's composing (key code 229) runs nothing in More", async () => {
+	const w = mounted();
+	await w.wait();
+	w.at("cmd-more")[0]!.click();
+	await w.wait();
+	w.at("cmd-find")[0]!.bubble("keydown", { key: "Enter", keyCode: 229 });
+	await w.wait();
+	assert.deepEqual([w.sent, w.at("cmd-list")[0]!.hidden], [[], false]);
+});
