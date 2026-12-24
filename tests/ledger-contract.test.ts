@@ -13,7 +13,8 @@ const root = [process.env.SB_LEDGER, resolve(import.meta.dirname, "../../../pi-t
 
 test("the fake ledger answers and writes as pi-todo-ledger does", { skip: root ? false : "no pi-todo-ledger source here" }, async () => {
 	const real = await import(pathToFileURL(join(root!, "src/state/handover.ts")).href), kinds = new Set<string>();
-	const A = "a".repeat(40), B = "b".repeat(40), at = (n: number) => new Date(Date.UTC(2026, 11, 24, 0, n)).toISOString(), plain = (x: unknown) => JSON.parse(JSON.stringify(x, (k, v) => (k === "refusal" ? undefined : v)));
+	// The deadlines lie far ahead: the ledger reads an `until` against the clock, and one that has passed frees the todo.
+	const A = "a".repeat(40), B = "b".repeat(40), at = (n: number) => new Date(Date.UTC(2099, 11, 24, 0, n)).toISOString(), plain = (x: unknown) => JSON.parse(JSON.stringify(x, (k, v) => (k === "refusal" ? undefined : v)));
 	for (let seed = 1; seed <= 400; seed++) {
 		const r = dice(seed), pick = <T>(of: readonly T[]): T => of[Math.floor(r() * of.length)]!, links = [`car:${A}`, `car:${A.slice(0, 9)}`, `car:${B}`, `car:${A} car:${B}`, "train:2026-12-24-ha"], one = links.filter((l) => !l.includes(" "));
 		let list: List = { nextId: 5, tasks: [
