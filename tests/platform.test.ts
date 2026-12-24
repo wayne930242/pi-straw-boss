@@ -14,6 +14,7 @@ import { herdrSocket, localEndpoint } from "../src/endpoint.ts";
 import { writeRecordFile } from "../src/handover.ts";
 import { herdrCall } from "../src/herdr.ts";
 import { cmdHidden } from "../src/hidden.ts";
+import { startMs } from "../src/procstart.ts";
 import { listDirs, pickable } from "../src/spawn.ts";
 import { createStartOf, READ_MS, startedLater, startOf } from "../src/startof.ts";
 import { herdrEvents } from "../src/server-watch.ts";
@@ -169,7 +170,7 @@ test("S7: another process's start time is told, not earlier than this process's,
 		const mine = await startedLater(process.pid), theirs = await startedLater(child.pid!);
 		assert.ok(theirs, "a live process's start time");
 		if (process.platform === "win32") assert.match(theirs!, ISO);
-		assert.ok(Date.parse(/Z$/.test(theirs!) ? theirs! : `${theirs} UTC`) >= Date.parse(/Z$/.test(mine!) ? mine! : `${mine} UTC`) - 1000, "the child started after this process");
+		assert.ok(startMs(theirs!) >= startMs(mine!) - 1000, "the child started after this process");
 		assert.equal(startOf(child.pid!), theirs, "answered from the cache");
 	} finally {
 		child.kill();
