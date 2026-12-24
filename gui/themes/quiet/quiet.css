@@ -27,7 +27,7 @@
 [data-view="quiet"] .tower[data-mark="waiting"] .pulse { opacity: 0.55; }
 [data-view="quiet"] .hud { backdrop-filter: none; }
 @media (prefers-reduced-motion: no-preference) { html[data-view="quiet"] .composer:is([data-activity="working"], [data-activity="commanding"]) .cmp-row::before { background: color-mix(in srgb, var(--ring) 55%, transparent) !important; } } /* the working ring stays a flat line, as in Geek */
-[data-view="quiet"] :is(.base, .dialog, .tcard, .squad, .plate, .ava, .logo, .composer) { background: var(--raised); }
+[data-view="quiet"] :is(.base, .dialog, .tcard, .squad, .plate, .ava, .logo) { background: var(--raised); }
 [data-view="quiet"] :is(button, a, summary, input, textarea, select):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
 }
 }

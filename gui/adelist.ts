@@ -19,8 +19,14 @@ const SAY: Record<Word, () => string> = { need: m.ade_word_need, error: m.ade_wo
 /** This many plain terminals of a project show by themselves. */
 const PLAINS = 3;
 
-/** The units that wait for him: a question or a dialog, and a tower with a card for him. */
-const waitsOf = (net: Net, at: number) => new Set([...alertsOf(net, at).values()].filter((a) => !a.trust && rankOf(a) === 0).map(unitOf));
+/** The units that wait for him: a question, a dialog, or a card a tower holds. The card is the agent's that raised it, whose conversation it stands in (adetail.ts), and the tower's only once that agent is gone. */
+function waitsOf(net: Net, at: number) {
+	const here = new Set(unitsOf(net).map((r) => r.unit.key));
+	return new Set([...alertsOf(net, at).values()].filter((a) => !a.trust && rankOf(a) === 0).map((a) => {
+		const from = a.wait?.entry?.card?.from?.key, raiser = from && sessionOf(agentOf(from))?.key;
+		return raiser && here.has(raiser) ? raiser : unitOf(a);
+	}));
+}
 const wordOf = (r: Pick<Row, "key" | "mark" | "ended">, waits: Set<string>): Word | undefined =>
 	waits.has(r.key) ? "need" : r.ended || r.mark === "done" ? "done" : r.mark === "error" ? "error" : r.mark === "working" || r.mark === "commanding" ? "busy" : undefined;
 
