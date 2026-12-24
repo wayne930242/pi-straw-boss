@@ -821,6 +821,8 @@ A later change, or a wait that counts being set or taken off, starts a new stret
 The main's row in `board_read`, `/boss board` and the page says `no sign of work, 6 d`, and apart from it `queued, 2 d (after the release)` for what its main answered for or sb sees waiting. It adds `1 more claimed, not known` for a todo sb cannot tell about, and says `claimed work: not known` for a session of an older sb. Teammates' devices do not get it.
 The project's lead gets these mains as a fourth group in its list, `claimed, not worked`, when a todo joins it. A todo whose second named wait ran out with no change in between is marked there and no longer asked about; without a lead, the workspace's tower hears of it once. A todo that is not known for a while is no news when it is known again.
 sb changes no ticket at its source.
+With a pi-team-work that has them, `team_work` `claims` lists the user's tickets that stand still at the tracker, also those a device with an older sb holds, and `team_work` `release` puts one back to Todo after its work stood in the pool for a day.
+A project's lead reads `claims` once a day.
 
 #### `board_read({ scope?, device? })`
 
@@ -1232,6 +1234,10 @@ The sb server checks the work store once a minute and removes the reservation on
 On closure or cancellation it tells the holder once unless the ticket's todos are already complete.
 If the holder stays offline for more than 30 minutes, sb removes the local reservation and tells the project's tower once how to resume with `team_work pickup <id>`.
 The ticket stays In Progress at the source.
+
+**Is it only on a list?** A main elsewhere that has the ticket on a pending todo, without a claim, does not stop the start.
+The one who starts reads whose list it is on, and on which device.
+A device with an older sb gets a plain no for such a ticket; its own answer about one still counts as a hold.
 
 <details>
 <summary>Details</summary>
