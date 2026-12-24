@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { newDispatch, withOffer } from "../src/pool/dispatch.ts";
 import { claimItem, poolKey, postItem, postItemOnce, readItem, returnItem } from "../src/pool/store.ts";
+import { checkObligations } from "../src/pool/wrapobligations.ts";
 import { COORD } from "./train-car-rig.ts";
 import { handOnClaims } from "../src/pool/lineage.ts";
 import { type Main, main, MIN, scene, type Scene, SEC, settleDown } from "./car-scene.ts";
@@ -123,15 +124,50 @@ test("an item a tower handed on: the rework holds it in its second round, and it
 	assert.equal(t.item(item).state, "done");
 });
 
-test("a main that gives its item back while its slip waits: the item is on offer again only when that car comes back", async () => {
+for (const how of ["waits", "rides"] as const) test(`F002: a main that gives its item back while its slip ${how}: that stands, it may wrap, and what it left is still open after the landing`, async () => {
+	const t = await scene(), item = (open.push(t), t.post("T-15 the fix")), m = await main(t), id = await m.claim(item);
+	m.send(A, { todo: `#${id}` });
+	if (how === "rides") { await t.set("received", A); await settleDown(t, [m]); }
+	returnItem(t.w.stateDir, t.key, item, { n: 1, now: t.w.now(), why: "part 2 is left for another main", copy: { ...m.task(id), description: "left: part 2" } });
+	await m.call({ action: "delete", id });
+	const wraps = () => checkObligations({ s: { branch: () => [], saved: {} }, guiDir: t.w.stateDir, me: () => m.id, cfg: { now: t.w.now } } as never, m.id);
+	await away(t, 10 * MIN); await settleDown(t, [m]);
+	assert.deepEqual([t.item(item).state, t.item(item).last?.outcome], ["open", "returned"]);
+	assert.doesNotThrow(wraps);
+	if (how === "waits") await t.set("received", A);
+	await t.set("landed", A); await settleDown(t, [m]);
+	assert.deepEqual([t.item(item).state, t.item(item).task.description], ["open", "left: part 2"]);
+	assert.equal(claimBy(t, item), "claimed");
+});
+
+test("F002: an item given back is not taken again by a slip that takes the place of the first one without its todo, and is by one that carries it", async () => {
+	const t = await scene(), item = (open.push(t), t.post("T-15 the fix")), m = await main(t), id = await m.claim(item);
+	m.send(A, { todo: `#${id}` });
+	t.w.tick(SEC); returnItem(t.w.stateDir, t.key, item, { n: 1, now: t.w.now(), why: "part 2 is left" });
+	m.send(B, { todo: "none" }); await away(t, 5 * MIN);
+	assert.equal(t.item(item).state, "open");
+	m.send(C, { todo: `#${id}` }); await t.tick(SEC);
+	assert.deepEqual([t.item(item).state, t.item(item).claim?.by, t.item(item).claim?.cars], ["claimed", m.id, [`car:${C}`]]);
+});
+
+test("F002: an item is taken back for the main that sent the later slip, not for the one whose older car still waits", async () => {
+	const t = await scene(), item = (open.push(t), t.post("T-15 the fix")), m = await main(t), id = await m.claim(item);
+	m.send(A, { todo: `#${id}`, branch: "one" });
+	returnItem(t.w.stateDir, t.key, item, { n: 1, now: t.w.now(), why: "not now" });
+	const other = await main(t, "sess-second-1"), theirs = await other.claim(item);
+	assert.equal(other.task(theirs).uid, m.task(id).uid, "its list did not have the uid");
+	t.w.tick(SEC); returnItem(t.w.stateDir, t.key, item, { n: 2, now: t.w.now(), why: "not now either" });
+	other.record(); other.send(B, { todo: `#${theirs}`, branch: "two" }); await t.set("received", B); await t.tick(SEC); await t.look();
+	assert.deepEqual([t.item(item).claim?.by, t.item(item).claim?.n], [other.id, 2]);
+});
+
+test("F002: a car that comes back after its item was given back: its main is told that the item is on offer", async () => {
 	const t = await scene(), item = (open.push(t), t.post("T-15 the fix")), m = await main(t), id = await m.claim(item);
 	m.send(A, { todo: `#${id}` });
 	returnItem(t.w.stateDir, t.key, item, { n: 1, now: t.w.now(), why: "not now" });
-	await m.call({ action: "delete", id });
-	await t.tick(MIN); await t.look();
-	assert.notEqual(claimBy(t, item), "claimed");
 	await t.set("received", A); await t.set("returned", A, "web", { reason: "gate red" }); await settleDown(t, [m]);
 	assert.equal(t.item(item).state, "open");
+	assert.match(t.sent.filter((s) => s.to === m.id && /gate red/.test(s.text)).at(-1)!.text, new RegExp(`its pool item ${item} is on offer again`));
 });
 
 test("a main that returns to a reopened todo is told in the same message that the item is on offer, or who has it", async () => {

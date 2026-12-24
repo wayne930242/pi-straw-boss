@@ -26,7 +26,7 @@ import { revertDue, reverted } from "../link/pool.ts";
 import { dispatchLook, type LookHost } from "./dispatch.ts";
 import { endedElsewhere } from "../pool/bound.ts";
 import { endOf } from "../train/cars.ts";
-import { backWord, flying, holdsWork, inFlight, together, whereOf } from "./carplace.ts";
+import { backWord, flying, holdsWork, inFlight, together, whereIs, whereOf } from "./carplace.ts";
 import { ticketLook } from "./ticketwatch.ts";
 import { promotionWatch } from "./promotewatch.ts";
 
@@ -97,21 +97,22 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	};
 	const fileOf = (session: string) => readRecords(d.stateDir).find((r) => idOfFile(r.record.file) === session)?.record.file ?? closeoutOf(d.stateDir, session)?.record.main.file;
 	/** Where a claim's work is (carplace.ts): in the cars its copy or the claim names, and in every slip since the claim that carries its todo, answered or not. A holder that went away before its list recorded the receipt names no car. */
-	const placeOf = ({ uid, at }: Pick<Claim, "uid" | "at">, cars: readonly string[]) => {
+	const placeOf = ({ uid, at }: Claim, cars: readonly string[]) => {
 		const slips = d.slips?.() ?? [], mine = uid === undefined ? [] : slips.filter((s) => holdsWork(s, uid) && (flying(s) || Date.parse(endOf(s.life!.file)?.at ?? "") >= at));
 		return together([...cars.map((l) => d.fate?.(l)), ...mine.map((s) => whereOf(s, slips))]);
 	};
 	/** The todos the slips carry. */
-	const sentUids = () => new Set((d.slips?.() ?? []).flatMap((s) => [s.todo ?? [], s.took ?? []].flat()));
+	const sentUids = () => new Set((d.slips?.() ?? []).flatMap((s) => s.todo ?? []));
 	/**
-	 * An open item whose work is in a slip again: its sender came back to the copy it had when the item was opened, and sent the rework from it. The claim that copy names is that sender's again, so nobody is offered the item, no session
+	 * An open item whose work is in a slip again: its sender came back to the copy it had when the item was opened, and sent the rework from it. A slip from before that counts not: who gives an item back while its car is on the way means it. The claim that copy names is that sender's again, so nobody is offered the item, no session
 	 * takes it, and the lease ends it or opens it as it does every claim. Without a copy in that sender's list the claim lasts as long as the car. A ticket's record is left out: its source says who has it.
 	 */
 	function retake(key: string, it: Item, now: number, sent: ReadonlySet<string>): void {
 		const { last } = it, at = last?.at ?? it.posted.at;
 		if (!sent.size || it.state !== "open" || it.source || it.forUser !== undefined || last?.outcome === "done" || timeBlocked(it.until, now)) return;
+		const slips = d.slips?.() ?? [];
 		for (const uid of uidsOf(d.stateDir, key, it)) {
-			const place = sent.has(uid) ? placeOf({ uid, at }, []) : undefined;
+			const place = sent.has(uid) ? whereIs(slips.filter((s) => s.todo === uid && s.at > at), slips) : undefined;
 			if (!inFlight(place) && place?.is !== "landed") continue;
 			const by = lineageHead(d.stateDir, place!.slip.from), copy = copyWhere(fileOf(by), (x) => x.uid === uid), mark = poolMark(copy), n = mark?.item === it.id ? mark.claim : (it.claims ?? 0) + 1;
 			const claim: Claim = { n, by, at, uid, inherited: itemWaits(it), cars: [`car:${place!.slip.head}`], ...(mark?.item === it.id && copy!.status !== "deleted" ? { imported: at } : {}) };
