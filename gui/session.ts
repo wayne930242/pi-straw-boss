@@ -75,7 +75,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 		picker = headRoute ? mountTarget({ rows: () => targetsOf(scene.net, [], noun("head_tower")), chosen: () => target?.ws ?? HEAD_KEY, pick: (t) => ((target = t.ws === HEAD_KEY ? undefined : t), composer?.redraw(), composer?.box.focus()) }) : undefined;
 		const note = h("p", { class: "direct-note", role: "status" });
 		const send: typeof raw = (action, body) => raw(action, body).then((r) => (headRoute && action === "input" && typeof body.to === "string" && r.ok && sentTo(note, body.to), r));
-		[composer, asker] = [mountComposer(view.querySelector(".composer-root")!, key, send, undefined, picker ? { target: { button: picker.button, to: () => target?.ws, placeholder: () => (target ? m.placeholder_direct({ name: target.label }) : undefined) } } : {}), mountAnswer(view.querySelector(".ask-root")!, { key, post: send, box: () => Boolean(locate(scene.net, key)?.base.box), show: () => setMode("term") })];
+		[composer, asker] = [mountComposer(view.querySelector(".composer-root")!, key, send, undefined, { commands: { row: true, terminal: () => setMode("term") }, ...(picker && { target: { button: picker.button, to: () => target?.ws, placeholder: () => (target ? m.placeholder_direct({ name: target.label }) : undefined) } }) }), mountAnswer(view.querySelector(".ask-root")!, { key, post: send, box: () => Boolean(locate(scene.net, key)?.base.box), show: () => setMode("term") })];
 		if (picker) ((view.querySelector(".composer-root .composer") ?? view.querySelector(".composer-root"))!.append(note), view.querySelector(".comms-in")!.append(picker.veil)); // the note at the composer's foot
 		mountQueueEdit(view, () => composer?.takeQueue() ?? Promise.resolve());
 		mountQueueFold(view);
@@ -197,7 +197,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 			if (notes) (fillHeadActs(view.querySelector<HTMLElement>(".head-acts")!, isHead ? u?.service : undefined, isHead && headUnit?.state !== "absent"), fillConversation(view.querySelector<HTMLElement>(".tower-conv")!, hit?.base.id ?? wsOf(scene), isHead ? undefined : u?.service), fillMemory(view.querySelector<HTMLElement>(".tower-memory")!, hit?.base.id ?? wsOf(scene), isHead ? headMemory(u?.service?.memory) : u?.service?.memory)); // the head's page is the conversation and its composer: its actions sit beside the composer (headacts.ts), it has no conversation line and its memory shows only when there is something to read (headpage.ts)
 			if (shown === "term" && holdOf(u?.key ?? "") !== held) setMode("term"); // the tower woke or went to stand by: the terminal or its sentence changes
 			if (picker) (picker.button.hidden = !(isHead && u?.service?.headless), picker.button.hidden && ((target = undefined), picker.close(false)), picker.sync()); // headless runs only: with them off the server refuses `to`, and there is no button
-			composer?.update(composerUnit(u, { name, mk, state, online: online() && can(hit?.base, "input"), away: !can(hit?.base, "input"), role: scene.info?.role, head: isHead }));
+			composer?.update(composerUnit(u, { name, mk, state, online: online() && can(hit?.base, "input"), away: !can(hit?.base, "input"), role: scene.info?.role, head: isHead, ctx: scene.ctx }));
 			asker?.update(u?.pending, canAnswer(mk, Boolean(u?.control), online() && can(hit?.base, "input")), can(hit?.base, "input") ? undefined : m.box_answer_blocked()); // its dialog above the composer, answerable or not; an away box's says why, as Zen's and the dock's do
 		},
 	};

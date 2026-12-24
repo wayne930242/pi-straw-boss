@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext, getPackageDir } from "@earendil-works/pi-coding-agent";
 import { guiNamespace, MAX_QUEUED, QUEUED_TEXT, REGISTER } from "./bridgewire.ts";
 import { answerOk, type BlockAnswer, type Doc, type Fields, fieldsOk, listenDocs, submitAnswer, submitForm } from "./documents.ts";
 import { type Answer, type Bus, type Dialog, OWNERS, type OwnerAdapter, takesCancel, type Verdict } from "./owners.ts";
-import { type Cmd, listCommands, MAX_PREFIX } from "./commands.ts";
+import { type Ask, type Cmd, listCommands, MAX_PREFIX, namesOk } from "./commands.ts";
+import { inPi } from "./picommands.ts";
 import type { Queued } from "./net.ts";
 import { type Editor, probeEditor } from "./probe.ts";
 import { bindingReport } from "./bindings.ts";
@@ -28,7 +29,7 @@ import type { ReloadSelf, SbFacts } from "./reloadself.ts";
 // The bridge follows gui.json from the session's start (a stat every 2 s), so it is on G's channel whenever a server runs: the key pad's
 // Enter guard asks it what the editor would submit (`probe`, probe.ts), and it answers with a class and at most a command name, never the draft (for a command draft, and only when the probe carries a nonce, also the HMAC of the line under it: one-tap, runs.ts; and only when it carries `flags`, an operate session's, whether a command draft is a `!` shell line or a /boss command). It relays
 // the documents the session shows with its dialogs (documents.ts) and hands a form answer for one of them to their owner. The composer's `/` menu
-// asks it (`commands`) for the session's commands that match what is typed, and it answers with their names, sources, and descriptions.
+// asks it (`commands`) for the session's commands that match what is typed, pi's built-ins among them when asked, and it answers with their names, sources, and descriptions.
 // A close button asks it (`close`) to quit its session the way /boss close does (panefull.ts), which answers whether it will. Close all asks it
 // first (`close-check`, closeall.ts) whether the session can be closed without losing work; that question never quits anything.
 // It relays the session's queue too: pi tells extensions only whether messages wait (hasPendingMessages), so the bridge keeps what it saw
@@ -76,7 +77,7 @@ export interface LocalHub { receive(from: string, msg: ToHub): void }
 /** What the hub calls on the bridge of its own session. */
 /** A wait that auto mode ended or could not end (auto.ts): the tool whose call opened it, that call, and the dialog. */
 export interface Ended { tool: string; toolCallId?: string; dialog: Dialog }
-export interface Bridge { /** Ends the open waits for auto mode (docs/specs/2026-11-09-auto-mode.md, §5): an owner that takes a cancel gets one, the rest are `stuck` and need the turn aborted. `skip` leaves a dialog alone (the boss's own command's). */ cancelWaits?(skip?: (d: Dialog) => boolean): { cancelled: Ended[]; stuck: Ended[] }; deliver(msg: AnswerMessage, reply: (ack: Ack) => void): void; sync(): void; probe(nonce?: string, flags?: boolean): Editor; commands(prefix: string): Cmd[]; form(msg: FormMessage, reply: (r: FormReply) => void): void; close(keepPane: boolean, checkBeforeClose?: boolean): { accepted: boolean; reason?: string }; closeCheck(transferred?: boolean): string | undefined; /** What an `interrupt` of a stop uses (closemain.ts): whether a turn runs, what an abort does not end, and the abort. */ turn?: { running(): boolean; blockers(transferring?: boolean): string | undefined; abort(): void }; pull(step: "begin" | "finish", ref?: string, deadline?: number): Pull | Promise<Pull> }
+export interface Bridge { /** Ends the open waits for auto mode (docs/specs/2026-11-09-auto-mode.md, §5): an owner that takes a cancel gets one, the rest are `stuck` and need the turn aborted. `skip` leaves a dialog alone (the boss's own command's). */ cancelWaits?(skip?: (d: Dialog) => boolean): { cancelled: Ended[]; stuck: Ended[] }; deliver(msg: AnswerMessage, reply: (ack: Ack) => void): void; sync(): void; probe(nonce?: string, flags?: boolean): Editor; commands(prefix: string, more?: Ask): Cmd[]; form(msg: FormMessage, reply: (r: FormReply) => void): void; close(keepPane: boolean, checkBeforeClose?: boolean): { accepted: boolean; reason?: string }; closeCheck(transferred?: boolean): string | undefined; /** What an `interrupt` of a stop uses (closemain.ts): whether a turn runs, what an abort does not end, and the abort. */ turn?: { running(): boolean; blockers(transferring?: boolean): string | undefined; abort(): void }; pull(step: "begin" | "finish", ref?: string, deadline?: number): Pull | Promise<Pull> }
 interface Channel { snapshot(): { connected: boolean; owner?: { sessionId: string; epoch: string } }; publish(payload: unknown, options?: { audience?: "owner" | "capable" }): void }
 interface Rec { adapter: OwnerAdapter; d: Dialog; state: "open" | "settling" | "unknown" | "closed"; answerId?: string; accepted?: boolean; by?: string; allow?: true; won?: string; at?: number; last?: Ack; waiting: ((ack: Ack) => void)[] }
 type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string; epoch: string }; payload?: Record<string, unknown> };
@@ -93,6 +94,11 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	const open = () => [...recs.values()].filter((r) => r.state !== "closed");
 	const pidAlive = (pid: number) => { try { return pid > 0 && (process.kill(pid, 0), true); } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } };
 	const alive = () => pidAlive(gpid); // a server that died without removing gui.json gets no probe answers
+
+	let own: string[] | undefined;
+	/** This pi's built-ins, by its own list; none where there is no such file (a single binary): one it does not know would go to the model. */
+	const builtins = () => (own ??= (() => { try { return inPi(readFileSync(join(getPackageDir(), "dist/core/slash-commands.js"), "utf8")); } catch { return []; } })());
+	const commands = (prefix: string, more?: Ask) => listCommands(pi, prefix, { builtins: more?.builtins ? builtins() : [], names: more?.names });
 
 	// Where the dialogs go: the hub in this process while it runs here, else G's channel while G owns it.
 	const target = () => (local() ? me() : g);
@@ -161,7 +167,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		if (p.type === "pull" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && ((p.step === "begin" && (p.take === undefined || (typeof p.take === "string" && p.take.length <= 64))) || (p.step === "finish" && typeof p.ticket === "string" && p.ticket.length <= 64 && typeof p.deadline === "number" && Number.isFinite(p.deadline)))) void pull(p.step, (p.step === "begin" ? p.take : p.ticket) as string | undefined, p.deadline as number | undefined).then((r) => send(from, { version: 1, type: "pull-result", bridgeId, reqId: p.reqId as string, ...r }));
 		if (p.type === "park" && park && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && (p.op === "park" || p.op === "unpark")) void parked(from, p.reqId, p.op);
 		if (p.type === "reload" && reload && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && typeof p.pass === "string" && p.pass.length <= 16 && typeof p.armed === "boolean" && (p.note === undefined || (typeof p.note === "string" && p.note.length <= 2000))) void reloaded(from, p.reqId, { pass: p.pass, armed: p.armed, ...(typeof p.note === "string" ? { note: p.note } : {}), ...(p.noteOnly === true ? { noteOnly: true } : {}) });
-		if (p.type === "commands" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && typeof p.prefix === "string" && p.prefix.length <= MAX_PREFIX) send(from, { version: 1, type: "commands-result", bridgeId, reqId: p.reqId, commands: listCommands(pi, p.prefix) });
+		if (p.type === "commands" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && typeof p.prefix === "string" && p.prefix.length <= MAX_PREFIX) send(from, { version: 1, type: "commands-result", bridgeId, reqId: p.reqId, commands: commands(p.prefix, { builtins: p.builtins === true, ...(namesOk(p.names) && { names: p.names }) }) });
 	};
 	/** A park asked by the hub: its answer once every cancel or the resume request went, each list cut to 32 names. */
 	const parked = async (from: string, reqId: string, op: ParkReport["op"]) => {
@@ -389,5 +395,5 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		offs.splice(0).forEach((off) => off());
 		(clearInterval(poll), (poll = undefined));
 	});
-	return { cancelWaits, deliver, sync: () => ((seen = -1), follow()), probe: (nonce, flags) => editor(nonce, flags), commands: (prefix) => listCommands(pi, prefix), form, close: shut, closeCheck, turn: { running: () => !idle(), blockers, abort: () => abort() }, pull };
+	return { cancelWaits, deliver, sync: () => ((seen = -1), follow()), probe: (nonce, flags) => editor(nonce, flags), commands, form, close: shut, closeCheck, turn: { running: () => !idle(), blockers, abort: () => abort() }, pull };
 }

@@ -8,7 +8,7 @@ import type { Session } from "./intercom/session.ts";
 import { canonical } from "./history.ts";
 import type { Queued, Ref } from "./net.ts";
 import { type Answer, type Answerable, type Dialog, OWNERS, questionsDigest, type Reply, selectDigest, type Then } from "./owners.ts";
-import { checkCommands, type Cmd } from "./commands.ts";
+import { type Ask, checkCommands, type Cmd } from "./commands.ts";
 import { checkProbe, type Editor } from "./probe.ts";
 import { checkPull, type Pull } from "./pull.ts";
 import { type Background, backgroundOf } from "./background.ts";
@@ -221,7 +221,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		attention(sessions: Session[]): boolean | undefined;
 		localRetry(session: string, turn: string): Promise<boolean>; readonly running: boolean; readonly me: string; onChange(cb: () => void): () => void; answerable(): Offer[]; openIds(): string[]; monitors(): { pane: string; what: string }[]; outcome(dialogId: string): Outcome; start(onChange: () => void): void; track(): void; stop(): void; relayed(sessions: Session[], refs: Map<string, Ref>): Relayed; target(key: string): Target | undefined;
 		has(key: string, owner: string, at?: { pane?: string; file?: string }): boolean; replay(answerId: string, key: string): Sent | undefined; ended(key: string, dialog: string, answerId: string): Sent | undefined; send(key: string, t: Target, a: Answer): Promise<Sent>;
-		probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; pull(key: string, step: "begin" | "finish", ref?: string): Promise<Pull | undefined>; commands(key: string, prefix: string): Promise<Cmd[] | undefined>; close(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; closeCheck(key: string): Promise<{ reason?: string } | undefined>; parkable(key: string): boolean | undefined; park(key: string, op: "park" | "unpark"): Promise<ParkResult | undefined>; bridgeOf(session: string): { id: string; reload: boolean; running: number; sb?: SbFacts } | undefined; reload(session: string, ask: { pass: string; armed: boolean; note?: string; noteOnly?: true }): Promise<{ accepted: boolean; reason?: string } | undefined>; doc(cap: string): { key: string; doc: Doc } | undefined; form(cap: string, answerId: string, fields: Fields, answer?: BlockAnswer): Promise<FormResult | undefined>;
+		probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; pull(key: string, step: "begin" | "finish", ref?: string): Promise<Pull | undefined>; commands(key: string, prefix: string, more?: Ask): Promise<Cmd[] | undefined>; close(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; closeCheck(key: string): Promise<{ reason?: string } | undefined>; parkable(key: string): boolean | undefined; park(key: string, op: "park" | "unpark"): Promise<ParkResult | undefined>; bridgeOf(session: string): { id: string; reload: boolean; running: number; sb?: SbFacts } | undefined; reload(session: string, ask: { pass: string; armed: boolean; note?: string; noteOnly?: true }): Promise<{ accepted: boolean; reason?: string } | undefined>; doc(cap: string): { key: string; doc: Doc } | undefined; form(cap: string, answerId: string, fields: Fields, answer?: BlockAnswer): Promise<FormResult | undefined>;
 	} = {
 		receive,
 		/** Whether the bridge bound to `key` relays an open dialog of `owner` (a signal from the runtime that owns the approval, not from the session file). With `at` (the unit's pane and file) the bridges are read directly too, so a dialog relayed since the last net reading counts at once, on the pane intercom placed it on at that reading or the one it names (a guard's signal: a match only adds a refusal). */
@@ -361,7 +361,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		bridgeOf: (session) => ((b) => b && { id: b.bridgeId, reload: b.can?.includes("reload") === true, running: (b.monitors ?? []).filter((m) => m.status === "running").length, ...(b.sb ? { sb: b.sb } : {}) })(bridges.get(session)),
 		/** Asks the session's sb to reload itself (reloadself.ts), straight to the bridge it relays from now; undefined when it did not answer in time. */
 		reload: (session, ask) => ((b) => (b ? request("", reloads, () => undefined, (reqId) => ({ type: "reload", reqId, ...ask }), RELOAD_MS, 0, { from: session, bridgeId: b.bridgeId }) : Promise.resolve(undefined)))(bridges.get(session)).then((r) => r && { accepted: r.accepted, ...(r.reason ? { reason: r.reason } : {}) }),
-		commands: (key, prefix) => request(key, lists, () => checkCommands(local.commands(prefix)), (reqId) => ({ type: "commands", reqId, prefix })),
+		commands: (key, prefix, more) => request(key, lists, () => checkCommands(local.commands(prefix, more)), (reqId) => ({ type: "commands", reqId, prefix, ...more })),
 		/** A listed document by its capability, as its bridge lists it now (a list that changed since the reading counts, a bridge that left does not). */
 		doc(cap) {
 			const at = caps.find(cap), b = at && bridges.get(at.from), doc = at && b?.bridgeId === at.bridgeId ? b.documents?.find((d) => d.id === at.id) : undefined;

@@ -186,6 +186,8 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 | `/boss gui lan`、`/boss gui lan off`、`/boss gui lan reset` | 讓同一個 Wi-Fi 上的手機不用 Tailscale 就能連到 GUI。 |
 | `/boss gui devices`、`/boss gui unpair <id\|all>` | 列出已配對的手機；解除其中一支或全部的配對。 |
 
+pi 自己的指令，例如 `/compact` 和 `/model`，在 session 的輸入框下面有按鈕。見[瀏覽器檢視](/pi-straw-boss/docs/zh-tw/guide/browser-view/)。
+
 ## Straw Link
 
 | 指令 | 做什麼 |
