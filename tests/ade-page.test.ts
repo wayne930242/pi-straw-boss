@@ -52,6 +52,13 @@ test("following an agent through a handover changes no address: the row and the 
 	assert.equal(w.shell.all((x) => x.classes.has("ade-go") && x.getAttribute("aria-current") === "page")[0]!.textContent, "s2");
 });
 
+test("an address of an agent nobody knows goes to one that is here", () => {
+	const w = world();
+	w.route = { view: "agent", agent: "long-gone" };
+	w.seen({ bases: [base("harbor", [unit("billing")])] });
+	assert.deepEqual(w.went, ["a/billing"]);
+});
+
 test("with no project it asks for a folder, with no agent for one, and it says nothing before the first snapshot", () => {
 	const w = world();
 	w.draw();
@@ -111,6 +118,6 @@ test("the switch stands in the map's box in ADE, and the page under it is hidden
 	for (const line of css("style.css").split("\n")) if (/^\s*body:is\(\[data-route="map"\], \[data-route="settings"\]\)(:not\(\[data-recorded\]\) \.shell| \.hud) \{/.test(line)) assert.fail(`ADE's box is not in: ${line.slice(0, 120)}`);
 	const boxes = rules.filter((r) => r.parts.some((p) => /^body:is\(\[data-route="map"\], \[data-route="settings"\]\)(:not\(\[data-recorded\]\) \.shell| \.hud)$/.test(p)));
 	assert.equal(boxes.length, 4);
-	for (const r of boxes) assert.ok(r.parts.some((p) => p.startsWith('html[data-mode="ade"] body')), r.selector);
-	assert.ok(of('html[data-mode="ade"] body:not([data-route="settings"]) #hud > :not(#mode-switch, .alert-row)').some((r) => /display: none/.test(r.body)));
+	for (const r of boxes) assert.ok(r.parts.some((p) => p.startsWith('[data-mode="ade"] body')), r.selector);
+	assert.ok(of('[data-mode="ade"] body:not([data-route="settings"]) #hud > :not(#mode-switch, .alert-row)').some((r) => /display: none/.test(r.body)));
 });

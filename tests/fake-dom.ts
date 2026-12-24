@@ -299,7 +299,10 @@ class Parser {
 			if (el.className === "comms-head" || (el.className === "tower-notices" && stack.some((open) => open.className === "tower-notes"))) { // the session view's; a base card's notices (render.ts) are drawn
 				const skipped = new El("skipped"), info = new El("button");
 				info.setAttribute("class", "head-info");
-				stack.at(-1)?.append(info);
+				const modes = new El("div"); // its switch, which sets what the view shows
+				modes.setAttribute("class", "modes");
+				for (const mode of ["chat", "term"]) (modes.append(new El("button")), (modes.children.at(-1)!.dataset.mode = mode));
+				stack.at(-1)?.append(info, modes);
 				stack.push(skipped);
 				continue;
 			}

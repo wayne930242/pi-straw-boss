@@ -22,10 +22,10 @@ class Box extends El {
 	}
 }
 const focus = (el: El | undefined) => Object.assign(document, { activeElement: el });
-const scene = { route: { view: "session", ws: "w1", key: "k" }, net: { bases: [{ id: "w1", label: "w1", tabs: [], outside: [{ key: "k", name: "billing", role: "session", mark: "idle", subs: [], control: true }] }] }, cards: {}, info: { name: "billing", role: "session", state: "live" } } as never;
+const scene: any = { route: { view: "session", ws: "w1", key: "k" }, net: { bases: [{ id: "w1", label: "w1", tabs: [], outside: [{ key: "k", name: "billing", role: "session", mark: "idle", subs: [], control: true }] }] }, cards: {}, info: { name: "billing", role: "session", state: "live" } } as never;
 
-async function mounted(ade = false, info: object | undefined = scene.info) {
-	(scene as { info?: object }).info = info;
+async function mounted(ade = false, info: object | null = scene.info) {
+	scene.info = info ?? undefined;
 	const { mountSession } = await import("../gui/session.ts");
 	const view = new El("div"), sink = new El("textarea"), sinkFocus: string[] = [];
 	sink.setAttribute("class", "term-sink");
@@ -92,7 +92,7 @@ test("in ADE the terminal opens under the conversation, which stays with its box
 
 test("in ADE a conversation that is not here yet says so and takes nothing, and one without a word yet offers a first one (frames 16, 17)", async () => {
 	const { m } = await import("../gui/paraglide/messages.js"), { subject } = await import("../gui/scene.ts"), was = scene.info;
-	const w = await mounted(true, undefined), state = () => w.part("ade-state");
+	const w = await mounted(true, null), state = () => w.part("ade-state");
 	const draw = () => w.session.draw(subject(scene)!);
 	draw();
 	assert.deepEqual([state().hidden, state().textContent, w.part("composer-root").hasAttribute("inert")], [false, m.ade_loading(), true]);

@@ -67,6 +67,13 @@ test("a row leads to its agent, by the agent's own id, and stays the same row af
 	assert.equal(linesOf(after, { ...none, here: "s2" })[1]!.here, true);
 });
 
+test("during a handover the agent is one row, the session that took over, and the one before it is a line under it until its pane is gone", () => {
+	const net = known({ bases: [base("harbor", [unit("h1", "working", { subs: [unit("kid", "working", { role: "subagent" })] }), unit("h2", "idle", { agent: "h1", step: 1, from: "h1" }), unit("queue")])] });
+	assert.deepEqual(linesOf(net, none).map(say), ["# HARBOR open", "h2 shut", "  h1 [closing]", "queue"]);
+	assert.deepEqual(linesOf(net, { ...none, flips: new Set(["a:h1"]) }).map(say), ["# HARBOR open", "h2 open", "  h1 [closing]", "  kid [busy]", "queue"]);
+	assert.equal(new Set(linesOf(net, none).map((l) => l.id)).size, 4, "each row has an id of its own");
+});
+
 test("where ADE opens: the agent he was on, else the one that waits, else the first; in a project he asked for, one of its own; nowhere with no agent", () => {
 	const net = known({ bases: [base("harbor", [unit("billing"), unit("queue", "waiting")]), base("web", [unit("login")])] }), at = (kept?: string, ws?: string) => startAt(net, { kept, ws, at: 0 });
 	assert.deepEqual([at("login"), at("gone"), at()], [{ view: "agent", agent: "login" }, { view: "agent", agent: "queue" }, { view: "agent", agent: "queue" }]);
