@@ -4,7 +4,7 @@ import { isAbsolute, join } from "node:path";
 import type { DeviceCap, MainCap, MainFacts } from "../capacity.ts";
 import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
-import { lineageHead, posterLineages } from "../pool/lineage.ts";
+import { lineageHead, posterLineages, sessionFile } from "../pool/lineage.ts";
 import { dueMoves, sweepMoves } from "../pool/post.ts";
 import { type Away, type Claim, claimable, closedText, DEAD_HOLD_MS, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy, withHistory } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
@@ -96,7 +96,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		if (rec) return { facts: { kind: "dead", claim, completed, deadSince: claim.deadSince ?? now }, ...read };
 		return { facts: { kind: "closed", claim, completed } };
 	};
-	const fileOf = (session: string) => readRecords(d.stateDir).find((r) => idOfFile(r.record.file) === session)?.record.file ?? closeoutOf(d.stateDir, session)?.record.main.file;
+	const fileOf = (session: string) => sessionFile(d.stateDir, session);
 	/** Where a claim's work is (carplace.ts): in the cars its copy or the claim names, and in every slip sent since the claim that carries its todo, answered or not: one from before is the work of who had the item then. A holder that went away before its list recorded the receipt names no car. */
 	const placeOf = ({ uid, at }: Claim, cars: readonly string[]) => {
 		const slips = d.slips?.() ?? [], mine = uid === undefined ? [] : slips.filter((s) => holdsWork(s, uid) && s.at >= at);

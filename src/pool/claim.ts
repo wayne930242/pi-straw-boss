@@ -8,7 +8,7 @@ import { readTickets } from "../ticketindex.ts";
 import { claimReservation, deviceRoom } from "../workercap.ts";
 import { boundRefusal, sourceFree } from "./bound.ts";
 import { importClaim } from "./claim-import.ts";
-import { holdsFor } from "./lineage.ts";
+import { holdsFor, lineageOf, sessionFile } from "./lineage.ts";
 import { rank } from "./rank.ts";
 import { claimBlock, importCall, type Item, type Links, mayClaim, type PoolMain } from "./rule.ts";
 import { claimFile, claimItem, openPool, PoolBusy, poolEnabled, poolKey, poolLinks, readItem, readItems, returnItem, storeOf } from "./store.ts";
@@ -47,8 +47,11 @@ async function openTickets({ guiDir, s }: Kit) {
 function plainClaim({ guiDir, pi, cfg, s, me }: Kit, side: ClaimSide, it: Item) {
 	const now = cfg.now(), { key } = side, by = me(), tasks = ledgerList(s.branch())?.tasks ?? [];
 	if (it.state === "claimed" && it.claim && holdsFor(guiDir, it.claim.by, by)) {
-		const { n, cars } = it.claim, copy = tasks.find(t => t.status !== "deleted" && ((m) => m?.item === it.id && m.claim === n)(poolMark(t)));
-		return { refusal: `you hold pool item ${it.id} already (claim ${n}): ${copy ? `go on with your todo #${copy.id}` : cars?.length ? "its work is in the car you sent, which ends it" : `import it with ${importCall(claimFile(guiDir, key, it.id, n))}`}` };
+		const { n, cars, imported } = it.claim, copy = tasks.find(t => t.status !== "deleted" && ((m) => m?.item === it.id && m.claim === n)(poolMark(t)));
+		// Its claim file is taken only by the session that claimed it, and once: an heir has the copy from the list it took over, which goes into an empty list.
+		const old = tasks.length ? undefined : lineageOf(guiDir, it.claim.by).at(-2), list = old && sessionFile(guiDir, old), give = `give it back with pool ${JSON.stringify({ action: "return", item: it.id, why: "…" })}, and claim it again once it is on offer`;
+		const get = it.claim.by === by && imported === undefined ? `import it with ${importCall(claimFile(guiDir, key, it.id, n))}` : list ? `import the list you took over with todo ${JSON.stringify({ action: "import", session: list })}` : give;
+		return { refusal: `you hold pool item ${it.id} already (claim ${n}): ${copy ? `go on with your todo #${copy.id}` : cars?.length ? `its work is in the car you sent, which ends it; if that car came back, ${give}` : get}` };
 	}
 	const uids = new Set(tasks.flatMap(t => typeof t.uid === "string" ? [t.uid] : []));
 	let got;

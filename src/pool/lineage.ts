@@ -1,5 +1,5 @@
 import { heirOf } from "../carry.ts";
-import { listCloseouts } from "../closeout.ts";
+import { closeoutOf, listCloseouts } from "../closeout.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile, LINEAGE_STEPS } from "../stragglerscan.ts";
 import { handItem, readItems, readPools } from "./store.ts";
@@ -22,6 +22,8 @@ export function lineageOf(stateDir: string, session: string, memo: { records?: R
 	}
 	return chain;
 }
+/** The session file of a main, by its role record or its close-out. */
+export const sessionFile = (stateDir: string, session: string) => readRecords(stateDir).find((r) => idOfFile(r.record.file) === session)?.record.file ?? closeoutOf(stateDir, session)?.record.main.file;
 /** The posting sessions and their successors, computed once per distinct poster in a pool look. */
 export function posterLineages(state: string, items: readonly { posted: { by: string } }[]): Map<string, string[]> {
 	const memo = {}, result = new Map<string, string[]>();
