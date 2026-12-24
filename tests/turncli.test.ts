@@ -508,7 +508,7 @@ test("turn run --at says when it books that the running turn may still hold the 
 		await until(() => run.progress().some((m) => m.includes("runs")), "the holder");
 		const release = turn("release", "echo > release.ran", { args: ["--at", c.hm], io });
 		await until(() => release.progress().length > 0, "its place");
-		assert.match(release.said.join(""), new RegExp(`^sb: «run» \\(cap 30 min, so until \\d\\d:\\d\\d at the latest\\) may still hold box2 at ${c.hm};`, "m"));
+		assert.match(release.said.join(""), new RegExp(`^sb: «run» \\(cap 30 min, so until (?:\\d\\d/\\d\\d )?\\d\\d:\\d\\d at the latest\\) may still hold box2 at ${c.hm};`, "m"));
 		release.stop();
 		assert.equal(await release.code, 143);
 		ahead = 6 * 60_000;
@@ -571,7 +571,7 @@ test("turn run --at starts at its time and not before; a long run that would rea
 	assert.ok(w.at("long.began") >= w.at("release.began"));
 	const why = long.said.filter((l) => l.startsWith("sb: «long»"));
 	assert.equal(why.length, 1, "of a hundred looks");
-	assert.match(why[0]!, new RegExp(`waits until «release» of s-release \\([0-9a-f]{8}\\) is done, which has booked box2 for ${c.hm} and has a cap of 30 min, so until about \\d\\d:\\d\\d: with its own cap of 20 min it could run into that`));
+	assert.match(why[0]!, new RegExp(`waits until «release» of s-release \\([0-9a-f]{8}\\) is done, which has booked box2 for ${c.hm} and has a cap of 30 min, so until about (?:\\d\\d/\\d\\d )?\\d\\d:\\d\\d: with its own cap of 20 min it could run into that`));
 	assert.ok(long.progress().some((m) => m.includes(`could run into «release», booked for ${c.hm}`)));
 });
 
