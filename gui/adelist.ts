@@ -115,7 +115,7 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 	box.oninput = redraw;
 	box.addEventListener("keydown", (e) => {
 		if (e.key === "Escape" && box.value) (e.preventDefault(), (box.value = ""), redraw());
-		if (e.key === "Enter" && !e.isComposing) [...rows.querySelectorAll<HTMLElement>(".ade-go")].find((g) => g.hasAttribute("data-route"))?.click();
+		if (e.key === "Enter" && !e.isComposing) [...rows.querySelectorAll<HTMLElement>(".ade-row:not(.leaving) .ade-go")].find((g) => g.hasAttribute("data-route"))?.click();
 	});
 	below.onclick = () => under()[0]?.scrollIntoView({ block: "center" });
 	rows.addEventListener("scroll", count);
