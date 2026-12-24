@@ -61,8 +61,10 @@ export interface PageIo {
 	withPanels(call: (p: PanelsFace) => void): void;
 	/** The focus views; a call made before their chunk is here waits for it, in order. */
 	withFocus(call: (f: FocusFace) => void): void;
-	/** The router moves the page to a route. */
-	go(route: Route): void;
+	/** ADE's page once its chunk is here (ade.ts): Escape is its own there. */
+	ade?(): { escape(): boolean } | undefined;
+	/** The router moves the page to a route; `instead`: in place of the history entry shown. */
+	go(route: Route, instead?: boolean): void;
 	/** How far down the page is scrolled, and to scroll it there at once. */
 	scrolled(): number;
 	scroll(y: number): void;
@@ -75,7 +77,10 @@ export interface PageIo {
 export function createPage(io: PageIo) {
 	let current: Route = { view: "map" }, latest: Net | undefined, pending: Net | undefined, shown: Net | undefined, status: Status = CONNECTING;
 	let known: Map<string, Alert> | undefined, heard: Map<string, Alert> | undefined, zenKey: string | null = null, watching: string | null = null, pairList: PairRequest[] = [];
-	/** Where Dashboard was when the switch took the page off it: its route and how far down it was. Zen hides the page, which then has no height to be scrolled in. */
+	/** The mode is ADE. Dashboard and Zen share one route, ADE keeps its own: `kept` is where the side that is off was, `under` the last route that was not the settings page. */
+	const inAde = (name = io.mode.now()) => name === "ade", side = (name?: ModeName) => (inAde(name) ? "ade" : "page"), kept: { ade?: Route; page?: Route } = {};
+	let under: Route = current;
+	/** Where Dashboard was when the switch took the page off it: its route and how far down it was. Zen hides the page, which then has no height to be scrolled in, and so does ADE. */
 	let place: { at: string; y: number } | undefined;
 	// `own()`: the mode's own look while the page shows it, which is never over the settings page (it sets the mode aside, ZNR-F004). `zenOn()`: that look is Zen. `rules()`: the face's row (faces.ts).
 	const own = () => ownFace({ mode: io.mode.now(), settings: current.view === "settings" }), zenOn = () => own() === "zen", rules = () => rulesOf(own() ?? io.view.view());
@@ -101,7 +106,7 @@ export function createPage(io: PageIo) {
 		rewatch();
 	}
 	// Where the page's face moves (viewface.ts): the mode switch goes to a mode, a session opened from Zen to Dashboard, a theme's pick or follow never touches it, and the settings route suspends it.
-	const face = mountFace({ view: io.view, mode: io.mode, settings: () => current.view === "settings", leaveSettings: io.leaveSettings, draw: () => (sync(), io.faced()) });
+	const face = mountFace({ view: io.view, mode: io.mode, settings: () => current.view === "settings", leaveSettings: () => crossing || io.leaveSettings(), draw: () => (sync(), io.faced()) });
 	// Reminders and sounds follow every snapshot, a hidden page's above all: `heard` is apart from `known`, which the alert queue advances only while the page is shown, so a page that comes back still queues what arrived while it was hidden.
 	function snapshot(net: Net) {
 		latest = pending = net;
@@ -114,9 +119,10 @@ export function createPage(io: PageIo) {
 		if (heard && r.signal) io.signal(arrivals(heard, now)); // what was already waiting when the page opened is no news
 		heard = now;
 		if (io.hidden()) return;
-		const fresh = arrivals(known, now);
-		known = now;
-		io.draw(net, fresh, now);
+		// In ADE an agent's question is at the end of its conversation, and no dialog comes over it: the queue has the folders to trust alone.
+		const queue = inAde() ? new Map([...now].filter(([, a]) => a.trust)) : now, fresh = arrivals(known, queue);
+		known = queue;
+		io.draw(net, fresh, queue);
 		if (current.view !== "map") return;
 		io.map(net);
 		shown = net;
@@ -137,15 +143,20 @@ export function createPage(io: PageIo) {
 		if (zenOn()) return io.withZen((z) => (zenOn() ? z.step(s) : openStep(s)));
 		io.withPanels((p) => p.step(s, latest));
 	}
+	let crossing = false; // the switch goes between ADE and the others, to a route of its own: the settings page needs no Back
 	/** The page goes to a mode, and to `route` when a session or page was opened from Zen. Whenever Zen's look is left, for any mode, the page under it is as it was: the newest snapshot, and with no route opened, an open dialog has the focus again and the page is scrolled to where it was while the route is the same. */
 	function toMode(name: ModeName, route?: Route) {
-		const left = zenOn(), was = place, here = current.view === "settings" ? place : { at: formatRoute(current), y: io.scrolled() }; // read before the face moves. The settings page keeps no place of its own: the switch leaves it
-		place = ownFace({ mode: name, settings: false }) === "zen" ? here : undefined;
+		const hides = (n: ModeName) => inAde(n) || ownFace({ mode: n, settings: false }) === "zen", from = io.mode.now();
+		const left = zenOn() || inAde(), was = place, here = current.view === "settings" ? place : { at: formatRoute(current), y: io.scrolled() }; // read before the face moves. The settings page keeps no place of its own: the switch leaves it
+		place = hides(name) ? (hides(from) ? place : here) : undefined;
+		if ((crossing = side(from) !== side(name))) (kept[side(from)] = under), (pending = latest), (known = undefined); // the queue starts over: what still waits opens again
 		face.to(name);
-		route && io.go(route);
+		const to = route ?? (crossing ? kept[side(name)] ?? { view: "map" } : undefined);
+		if (to) io.go(to, crossing);
+		crossing = false;
 		if (zenOn()) return;
 		wake();
-		if (route || !left) return;
+		if (route || !left || inAde()) return;
 		io.panels()?.stack.enter();
 		if (was?.at === formatRoute(current)) io.scroll(was.y);
 	}
@@ -172,6 +183,7 @@ export function createPage(io: PageIo) {
 		route(next: Route) {
 			const before = current;
 			current = next;
+			if (next.view !== "settings") under = next;
 			if ((next.view === "settings") !== (before.view === "settings")) face.route(next.view === "settings"); // the settings page is never covered by a drift into Zen; leaving it shows Zen again
 			io.navigate(next, before);
 			if (next.view === "map" && latest && latest !== shown) (snapshot(latest), io.layout());
@@ -194,7 +206,7 @@ export function createPage(io: PageIo) {
 		/** The mode switch (modeswitch.ts): the page goes to that mode (from the settings page, it leaves the page first). A press on the mode that shows already does nothing. */
 		pickMode: (name: ModeName) => void ((name === io.mode.now() && own() === ownFace({ mode: name, settings: false })) || toMode(name)),
 		/** A click on a system notification: Zen tells its one item itself; a trust question or a wait for the boss opens its dialog, any other alert its session. */
-		notified: (a: Alert) => rules().announce === "current" || Boolean(a.card) || (a.trust || a.wait ? openAlert(a) : openSession(a.ws, unitOf(a))), // a card (Zen's) has no dialog or session in Standard: the click only brings the page forward
+		notified: (a: Alert) => rules().announce === "current" || Boolean(a.card) || (a.trust || (a.wait && !inAde()) ? openAlert(a) : openSession(a.ws, unitOf(a))), // a card (Zen's) has no dialog or session in Standard: the click only brings the page forward
 		/** The chime for new link notices: Zen makes no sound of its own accord. */
 		news: linkChime(() => !rules().chime, io.chime),
 		/** The keymap the page reads (hotkeys.ts), and whether a modal holds the keyboard. */
@@ -215,7 +227,7 @@ export function createPage(io: PageIo) {
 			if (zenOn()) return; // the layer's in the capture phase, or the terminal's own: the page goes up no route from Zen
 			e.preventDefault();
 			if (io.panels()?.stack.close() || current.view === "map") return;
-			current.view === "settings" ? io.leaveSettings() : io.go(upOf(drawn()));
+			current.view === "settings" ? io.leaveSettings() : inAde() ? io.ade?.()?.escape() : io.go(upOf(drawn()));
 		},
 		/** The Zen companion's session whose log the stream sends (none: the route's). */
 		watchLog(key: string | null) {

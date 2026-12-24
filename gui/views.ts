@@ -19,20 +19,20 @@ import { drawWorkspace } from "./workspace.ts";
 // place with the map's keyed `sync` and unit plates, so state changes animate the same way on every route. This file is their coordinator: it owns the
 // Scene they draw from (route, net, cards, the open session's header, model, and context), applies what the page tells it, and calls them to draw.
 
-export interface FocusDeps { /** Goes to a session in place of the history entry shown. */ follow(route: NetRoute): void; data(key: string): Data; restart(): void; openTile(tile: Tile, focus?: boolean): void; embedTerminal(key: string, name: string, host: HTMLElement): Promise<() => void>; online(): boolean }
+export interface FocusDeps { /** Goes to a session in place of the history entry shown. */ follow(route: NetRoute): void; data(key: string): Data; restart(): void; openTile(tile: Tile, focus?: boolean): void; embedTerminal(key: string, name: string, host: HTMLElement): Promise<() => void>; online(): boolean; /** The page is in ADE (ade.ts). */ ade?(): boolean }
 const MAX_QUEUE = 200;
 
-export function mountFocus({ follow, data, restart, openTile, embedTerminal, online }: FocusDeps) {
+export function mountFocus({ follow, data, restart, openTile, embedTerminal, online, ade }: FocusDeps) {
 	const $ = (id: string) => document.getElementById(id)!;
 	const [wsView, sessionView, dossierView] = ["ws-view", "session-view", "dossier"].map($) as HTMLElement[];
 	const scene: Scene = { route: { view: "map" }, cards: {} };
 	let queue: HistoryEvent[] = [], stale = false, waiting: ReturnType<typeof setTimeout> | undefined;
 	const seen = new Map<string, Set<string>>(); // each unit's documents at the last snapshot: what is new arrives
 	/** A phone's Info opens the dossier over the full-screen comms, and its × closes it. */
-	const fullScreen = (on: boolean) => dossierView.classList.toggle("full", on);
-	const dossier = mountDossier(dossierView, scene, { openTile, fullScreen });
+	const fullScreen = (on?: boolean) => dossierView.classList.toggle("full", on);
+	const dossier = mountDossier(dossierView, scene, { openTile, fullScreen, ade });
 	const session = mountSession(scene, {
-		view: sessionView, data, openTile, embedTerminal, online, fullScreen,
+		view: sessionView, data, openTile, embedTerminal, online, fullScreen, ade,
 		opened: () => (queue.splice(0).forEach(apply), drawSession()),
 	});
 	function apply(e: HistoryEvent) {
@@ -96,7 +96,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 				if (on) return moved(open, on.key, () => follow(on));
 			}
 			carryDrafts();
-			shelve(next, seen, scene.route.view === "session" ? scene.route.key : undefined, (unit, card) => openTile(docTile(unit, card), false));
+			shelve(next, seen, scene.route.view === "session" ? scene.route.key : undefined, (unit, card) => ade?.() || openTile(docTile(unit, card), false)); // in ADE a new document waits in the agent's facts: nothing covers the conversation by itself
 			if (scene.route.view !== "map") draw();
 		},
 		cards(next: Record<string, string>) {

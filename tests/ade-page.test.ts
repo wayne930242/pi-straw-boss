@@ -99,11 +99,11 @@ test("Escape closes what is open, one at a time, and leaves the agent never", ()
 });
 
 const css = (f: string) => readFileSync(new URL(`../gui/${f}`, import.meta.url), "utf8");
-test("ade.css reaches no other mode: every rule is under the mode's root, and what waits is the only thing in the loud colour", () => {
+test("ade.css reaches no other mode: every rule is under the mode's root, and the loud colour is only for what waits for him, an error, or a lost connection (frame 18)", () => {
 	const rules = rulesOf(css("ade.css"));
 	assert.ok(rules.length > 20);
 	for (const r of rules) for (const p of r.parts) assert.match(p, /^html\[data-mode="ade"\]/, p);
-	for (const r of rules.filter((x) => /--amber|--err/.test(x.body))) for (const p of r.parts) assert.match(p, /need|error|below|project/, p);
+	for (const r of rules.filter((x) => /--amber|--err/.test(x.body))) for (const p of r.parts) assert.match(p, /need|error|below|connect/, p);
 });
 
 test("the switch stands in the map's box in ADE, and the page under it is hidden from the first frame", () => {

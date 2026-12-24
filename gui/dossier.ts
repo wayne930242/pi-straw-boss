@@ -5,16 +5,17 @@ import { fillPlate, html, mark, PLATE, say, sync, text } from "./render.ts";
 import { liveMark } from "./unitstate.ts";
 import { roleWord } from "./unitwords.ts";
 import { closed, locate, type Scene, type Subject, wsOf } from "./scene.ts";
+import { aimSession } from "./quit.ts";
 import { fillToken, linkTo, tokenEl } from "./tokens.ts";
 import { statusLine } from "./towermodel.ts";
 
 // The session's side column, full-screen on a phone. A tower's dossier also lists its base's squads.
-const DOSSIER = () => `<div class="dossier-in"><span class="tag">${m.unit_dossier()}</span><button class="x d-x" type="button" aria-label="${m.close()}">×</button><div class="portrait">${PLATE}</div><h3></h3><p class="d-line"><em class="role"></em> <span class="state"></span></p><p class="d-note" hidden></p><dl class="specs"></dl><div class="d-docs" hidden><h4 data-m="documents">${noun("documents")}</h4><div class="d-doc-list"></div><p class="d-docs-cut" hidden>${m.docs_cut()}</p></div><div class="d-drones" hidden><h4>${m.dispatched()}</h4><div class="formation"></div></div><div class="d-squads" hidden><h4>${m.under_tower()}</h4><div class="d-squad-list"></div></div></div>`;
+const DOSSIER = () => `<div class="dossier-in"><span class="tag">${m.unit_dossier()}</span><button class="x d-x" type="button" aria-label="${m.close()}">×</button><div class="portrait">${PLATE}</div><h3></h3><p class="d-line"><em class="role"></em> <span class="state"></span></p><p class="d-note" hidden></p><dl class="specs"></dl><div class="d-docs" hidden><h4 data-m="documents">${noun("documents")}</h4><div class="d-doc-list"></div><p class="d-docs-cut" hidden>${m.docs_cut()}</p></div><div class="d-drones" hidden><h4>${m.dispatched()}</h4><div class="formation"></div></div><div class="d-squads" hidden><h4>${m.under_tower()}</h4><div class="d-squad-list"></div></div><button type="button" class="quit-btn d-quit" hidden></button></div>`;
 const droneOf = (el: HTMLElement) => el.classList.add("drone");
 
-export interface DossierDeps { openTile(tile: Tile, focus?: boolean): void; fullScreen(on: boolean): void }
+export interface DossierDeps { openTile(tile: Tile, focus?: boolean): void; fullScreen(on: boolean): void; /** The page is in ADE (ade.ts), where this is the sheet that ends the agent too. */ ade?(): boolean }
 
-export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTile, fullScreen }: DossierDeps) {
+export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTile, fullScreen, ade }: DossierDeps) {
 	return function draw({ key, hit, u, mk: last, state, name }: Subject) {
 		const mk = liveMark(u, state, last); // a closed channel keeps no spinner or tool
 		if (!host.firstElementChild) (host.append(html(DOSSIER())), (host.querySelector<HTMLElement>(".d-x")!.onclick = () => fullScreen(false)));
@@ -25,6 +26,10 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 		text(root, "h3", ally ? m.ally_run({ device: name }) : eventRun ? m.event_run({ id: name }) : name);
 		text(root, ".role", u ? roleWord(u.role, u.duty, u.todo?.graph, u.lead) : roleName(info?.role ?? "session"));
 		say(root, ".state", closed(u, state) ? undefined : u?.note, mk, u ? (u.service && !u.service.run ? statusLine(u.service, mk) : undefined) : ally ? m.ally_state() : eventRun ? m.event_run_state() : m.not_in_net()); // a tower the server runs says "standing by", as the map does
+		const quit = root.querySelector<HTMLElement>(".d-quit")!;
+		ade?.() ? aimSession(quit, hit) : (quit.hidden = true); // the same request, confirmation and refusals as the map's Quit
+		if (!quit.hidden) quit.textContent = m.ade_quit();
+		text(root, ".tag", ade?.() ? m.ade_info() : m.unit_dossier());
 		const note = root.querySelector<HTMLElement>(".d-note")!;
 		note.hidden = state !== "recent" && state !== "unknown";
 		note.replaceChildren(state === "unknown" ? m.note_unknown() : m.note_recent());

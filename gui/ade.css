@@ -1,0 +1,151 @@
+@layer standard, theme;
+/* Keep the layer order statement in minified CSS, as in style.css. */
+@media all {
+@layer standard {
+/* ADE (ade.ts; docs/specs/2026-12-24-ade.md): the list at the left, one conversation in the middle, the terminal under it, an agent's facts as a sheet at the right. The header's box holds the mode switch alone (style.css), and what is here
+   stands around it: `--ade-w` is the list's width, `--ade-h` the height of the first row, `--ade-c` what puts a line on the switch's centre. The conversation's own look is adetalk.css. No shadow, no motion. */
+html[data-mode="ade"] { --ade-w: calc(240px + max(0px, (100vw - 2200px) / 2)); --ade-h: 78px; --ade-c: 18px; --ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); }
+html[data-mode="ade"] body:not([data-route="settings"]) { overflow: hidden; }
+html[data-mode="ade"] :is(#session-view, .comms-in, .dossier) { animation: none; }
+
+/* The list. */
+html[data-mode="ade"] .ade-list { position: fixed; z-index: 2; inset: 0 auto 0 0; width: var(--ade-w); padding: var(--ade-h) 0 8px calc(var(--ade-w) - 240px); display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg); }
+html[data-mode="ade"] :is(.ade-list, .ade-menu, .ade-below, .ade-start, .ade-plain)[hidden] { display: none; }
+html[data-mode="ade"] .ade-find { flex: none; display: flex; gap: 4px; padding: 0 8px; }
+html[data-mode="ade"] .ade-search { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); font: 12px var(--sans); }
+html[data-mode="ade"] .ade-search::placeholder { color: var(--dim); opacity: 1; }
+html[data-mode="ade"] :is(.ade-add, .ade-menu) { flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 16px var(--sans); cursor: pointer; }
+html[data-mode="ade"] .ade-rows { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px; }
+html[data-mode="ade"] .ade-row { display: flex; align-items: center; height: 28px; border-radius: 6px; }
+html[data-mode="ade"] .ade-row[data-kind="project"] { margin-top: 10px; }
+html[data-mode="ade"] .ade-row[data-sub] { padding-left: 16px; }
+html[data-mode="ade"] .ade-turn { flex: none; align-self: stretch; width: 24px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; visibility: hidden; }
+html[data-mode="ade"] .ade-row[data-fold] > .ade-turn { visibility: visible; }
+html[data-mode="ade"] .ade-turn::before { content: ""; display: block; width: 6px; height: 6px; margin: 0 auto; border: solid var(--dim); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+html[data-mode="ade"] .ade-row[data-fold="open"] > .ade-turn::before { transform: rotate(45deg); }
+html[data-mode="ade"] .ade-go { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--dim); font: 13px/28px var(--sans); text-align: left; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+html[data-mode="ade"] .ade-row:is([data-word="need"], [data-word="error"], [data-word="busy"]) > .ade-go { color: var(--text); }
+html[data-mode="ade"] .ade-word { flex: none; padding: 0 10px 0 8px; color: var(--dim); font: 12px var(--sans); }
+html[data-mode="ade"] .ade-row:is([data-word="need"], [data-word="error"]) > .ade-word { color: var(--amber); font-weight: 600; }
+html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-go { padding-left: 8px; color: var(--dim); font-size: 12px; font-weight: 600; }
+html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-turn { order: 1; }
+html[data-mode="ade"] .ade-row[data-kind="project"][data-fold="open"]:not(:hover) > .ade-turn { visibility: hidden; }
+html[data-mode="ade"] .ade-row:has(> [aria-current]) { background: var(--raised); }
+html[data-mode="ade"] .ade-row > [aria-current] { color: var(--text); font-weight: 600; }
+html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-below, .ade-set):hover { background: var(--raised); }
+html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-below, .ade-set):active { background: var(--line); }
+html[data-mode="ade"] .ade-below { flex: none; height: 28px; margin: 4px 8px 0; padding: 0 0 0 24px; border: 0; border-radius: 6px; background: none; color: var(--amber); font: 600 12px var(--sans); text-align: left; cursor: pointer; }
+html[data-mode="ade"] .ade-set { flex: none; align-self: flex-start; margin: 4px 8px 0; padding: 0 10px; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); text-decoration: none; }
+html[data-mode="ade"] :is(.ade-list, .ade-start, .ade-plain, .comms-head, .dossier) :is(a, button, input):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
+html[data-mode="ade"] .ade-rows :is(a, button):focus-visible { outline-offset: -2px; }
+/* The notices that stand nowhere else (a phone that asks to pair, a team's alert) are at the list's foot. */
+html[data-mode="ade"] body:not([data-route="settings"]) .alert-row { position: fixed; z-index: 3; left: calc(var(--ade-w) - 232px); bottom: 40px; width: 224px; flex-wrap: wrap; }
+html[data-mode="ade"] body:has(:is(#lan-wait, #link-alerts):not([hidden])) .ade-rows { margin-bottom: 52px; }
+
+/* The middle: today's session view. */
+html[data-mode="ade"] .comms-in { display: flex; flex-direction: column; border: 0; border-radius: 0; background: var(--bg); }
+html[data-mode="ade"] .comms-in > * { flex: none; }
+html[data-mode="ade"] .comms-in > .chat-root { flex: 1 1 0; }
+html[data-mode="ade"] .comms-in > :is(.tower-notes, .queue-bar, .queue-list, .queue-act, .todos, .monitors, .run-dialogs, .head-acts) { width: calc(100% - 32px); max-width: 720px; margin-inline: auto; }
+html[data-mode="ade"] .comms-in > .tower-notes { max-height: 40%; overflow-y: auto; }
+html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { display: flex; align-items: center; gap: 4px; height: var(--ade-h); padding: var(--ade-c) 12px 0 24px; border: 0; background: none; }
+html[data-mode="ade"] .comms-head :is(.head-back, .logo, .head-kicker, .comms-allies, .chan, .head-menu, [data-mode="chat"]) { display: none; }
+html[data-mode="ade"] .head-id { display: flex; align-items: baseline; gap: 10px; }
+html[data-mode="ade"] :is(.head-id, .ade-plain > header) h2 { flex: 0 1 auto; margin: 0; color: var(--text); font: 600 15px var(--sans); text-shadow: none; }
+html[data-mode="ade"] .head-title { color: inherit; }
+html[data-mode="ade"] :is(.head-id > p, .ade-plain small) { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--dim); font: 13px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
+html[data-mode="ade"] .comms-head :is([data-mode="term"], .head-info) { display: block; height: 28px; min-height: 0; margin: 0; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 13px var(--sans); letter-spacing: 0; text-transform: none; }
+html[data-mode="ade"] .comms-head :is([data-mode="term"], .head-info):hover { background: var(--raised); }
+html[data-mode="ade"] .comms-head [data-mode="term"][aria-pressed="true"], html[data-mode="ade"] body:has(#dossier.full) .head-info { background: var(--raised); color: var(--text); }
+html[data-mode="ade"] #session-view > .lost { position: fixed; top: calc(var(--ade-h) + 4px); left: calc(var(--ade-w) + max(24px, (100vw - var(--ade-w)) / 2 - 360px)); height: auto; padding: 0; font-size: 15px; }
+
+/* With no agent, no project, no word yet, or a conversation still on its way. */
+html[data-mode="ade"] .ade-start { position: fixed; z-index: 1; inset: 0 0 0 var(--ade-w); padding: 35vh 24px 0 max(24px, 50% - 360px); background: var(--bg); }
+html[data-mode="ade"] .ade-state:not([hidden]) { position: absolute; z-index: 1; top: 35%; left: max(24px, 50% - 360px); right: 24px; }
+html[data-mode="ade"] .ade-state[data-say="late"] { top: calc(var(--ade-h) + 4px); }
+html[data-mode="ade"] .comms-in:has(> .ade-state:not([hidden])) .chat-empty { display: none; }
+html[data-mode="ade"] :is(.ade-start > h2, .ade-state > h3) { margin: 0 0 8px; color: var(--text); font: 600 16px/24px var(--sans); }
+html[data-mode="ade"] :is(.ade-start, .ade-state) > p { max-width: 560px; margin: 0; color: var(--dim); font: 15px/26px var(--sans); }
+html[data-mode="ade"] :is(.ade-act, .ade-first) { min-height: 36px; margin-top: 12px; padding: 0 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--text); font: 14px var(--sans); cursor: pointer; }
+html[data-mode="ade"] :is(.ade-act, .ade-first):hover { border-color: var(--ade-off); }
+html[data-mode="ade"] :is(.ade-act, .ade-first):active { background: var(--line); }
+html[data-mode="ade"] .ade-first:disabled { color: var(--ade-off); }
+html[data-mode="ade"] .shell[data-ade-over] #session-view { visibility: hidden; }
+
+/* The terminal under the conversation, and a plain terminal in its place. */
+html[data-mode="ade"] .term-root:not([hidden]) { height: min(340px, 45%); padding: 0; border-top: 1px solid var(--line); }
+html[data-mode="ade"] .ade-plain { position: fixed; z-index: 1; inset: 0 0 0 var(--ade-w); display: flex; flex-direction: column; background: var(--bg); }
+html[data-mode="ade"] .ade-shell { flex: 1; min-height: 0; }
+html[data-mode="ade"] :is(.term-root, .ade-shell) .term-tile { gap: 0; height: 100%; }
+html[data-mode="ade"] :is(.term-root, .ade-shell) .term-bar { min-height: 36px; padding: 0 24px; color: var(--dim); }
+html[data-mode="ade"] :is(.term-root, .ade-shell) .term-scroll { border: 0; border-radius: 0; padding: 0 24px 8px; }
+html[data-mode="ade"] .ade-shell :is(.pad, .term-kb) { display: none; } /* nothing is typed into a plain terminal from a page */
+
+/* The facts about an agent: a sheet, today's dossier in plain rows. */
+html[data-mode="ade"] .side { display: block; position: static; }
+html[data-mode="ade"] .dossier:not(.full) { display: none; }
+html[data-mode="ade"] .dossier.full { position: fixed; z-index: 2; inset: var(--ade-h) 0 0 auto; width: 400px; height: auto; padding: 16px 24px; overflow-y: auto; border: 0; border-left: 1px solid var(--line); border-radius: 0; background: var(--bg); }
+html[data-mode="ade"] .dossier-in { justify-items: stretch; gap: 16px; text-align: left; }
+html[data-mode="ade"] .dossier-in > :is(.portrait, h3, .d-line) { display: none; }
+html[data-mode="ade"] .dossier-in > .tag { color: var(--text); font: 600 15px/28px var(--sans); letter-spacing: 0; text-transform: none; }
+html[data-mode="ade"] .dossier.full .d-x { display: block; position: absolute; top: 0; right: -8px; width: 28px; height: 28px; min-height: 0; padding: 0; }
+html[data-mode="ade"] .dossier-in h4 { margin: 0; color: var(--dim); font: 600 12px/28px var(--sans); letter-spacing: 0; text-transform: none; }
+html[data-mode="ade"] .specs { gap: 0; font-size: 13px; }
+html[data-mode="ade"] .specs > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); min-height: 28px; padding: 4px 0; border: 0; background: none; text-align: left; }
+html[data-mode="ade"] .specs dt { color: var(--dim); font: 13px/20px var(--sans); letter-spacing: 0; text-transform: none; }
+html[data-mode="ade"] .formation { justify-content: flex-start; }
+html[data-mode="ade"] .d-quit:not([hidden]) { justify-self: start; min-height: 32px; margin: 0; padding: 0 12px; border-radius: 6px; font: 13px var(--sans); }
+/* A form or a document that he opened stands over the conversation. */
+html[data-mode="ade"] body:not([data-route="settings"]) .tiles:has(.tile) { position: fixed; z-index: 3; inset: var(--ade-h) 0 0 var(--ade-w); padding: 8px 24px 24px; background: var(--bg); }
+html[data-mode="ade"] body:not([data-route="settings"]) .tile { position: static; height: 100%; min-height: 0; border-radius: 8px; }
+html[data-mode="ade"] body:not([data-route="settings"]) .banner { position: fixed; z-index: 3; top: var(--ade-h); left: calc(var(--ade-w) + 24px); right: 24px; margin: 0; border-radius: 6px; }
+
+/* sb does not answer: the page as it was behind a veil, and what is still true. */
+html[data-mode="ade"] .connect { background: color-mix(in srgb, var(--bg) 78%, transparent); }
+html[data-mode="ade"] .connect[data-state="offline"] .connect-card { justify-items: start; gap: 8px; width: 720px; max-width: 100%; padding: 16px; border-color: var(--need-line, color-mix(in srgb, var(--amber) 40%, var(--line))); border-radius: 8px; background: var(--raised); text-align: left; }
+html[data-mode="ade"] .connect[data-state="offline"] :is(.connect-ring, #map-paused) { display: none; }
+html[data-mode="ade"] .connect[data-state="offline"] #connect-text { font-weight: 600; }
+html[data-mode="ade"] #connect-more { color: var(--dim); font-size: 14px; line-height: 24px; }
+html[data-mode="ade"] #connect-help { color: var(--dim); font-size: 12px; }
+html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height: 32px; padding: 0 12px; border: 0; border-radius: 6px; background: var(--amber); color: var(--ink); font: 600 13px var(--sans); letter-spacing: 0; text-transform: none; }
+
+@media (min-width: 641px) {
+	html[data-mode="ade"] .ade-menu { display: none; }
+	html[data-mode="ade"] .comms-in { position: fixed; z-index: 1; inset: 0 0 0 var(--ade-w); height: auto; min-height: 0; }
+	html[data-mode="ade"] .term-root .pad { display: none; } /* a keyboard types into it */
+	html[data-mode="ade"] .connect[open] { padding-left: calc(var(--ade-w) + 24px); }
+}
+@media (min-width: 1100px) { html[data-mode="ade"] { --ade-h: 84px; --ade-c: 24px; } }
+/* A phone: one column. The list is in the drawer (drawer.ts), the name opens the facts, and the terminal takes the conversation's place, since both do not fit. */
+@media (max-width: 640px) {
+	html[data-mode="ade"] { --ade-w: 0px; --ade-h: 72px; --ade-c: 12px; }
+	html[data-mode="ade"] body:not([data-route="settings"]) :is(#hud, .ade-menu) { z-index: 31; } /* above the drawer: the switch and its button stay where they are */
+	html[data-mode="ade"] .ade-menu { position: fixed; top: max(20px, env(safe-area-inset-top) + 8px); left: calc(max(12px, env(safe-area-inset-left)) + 146px); width: 44px; height: 44px; background: linear-gradient(currentColor 0 0) 50% 15px / 18px 1.5px no-repeat, linear-gradient(currentColor 0 0) 50% 50% / 18px 1.5px no-repeat, linear-gradient(currentColor 0 0) 50% 28px / 18px 1.5px no-repeat; }
+	html[data-mode="ade"] .shell > .ade-list { display: none; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .drawer { width: 100vw; border: 0; background: var(--bg); box-shadow: none; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .drawer > :not(.ade-list) { display: none; }
+	html[data-mode="ade"] .drawer > .ade-list { position: static; width: 100%; height: 100%; padding: var(--ade-h) 0 max(8px, env(safe-area-inset-bottom)); border: 0; }
+	html[data-mode="ade"] .ade-find { padding: 0 16px; }
+	html[data-mode="ade"] .ade-search { height: 44px; font-size: 16px; }
+	html[data-mode="ade"] :is(.ade-add, .ade-below) { min-width: 44px; height: 44px; }
+	html[data-mode="ade"] .ade-rows { padding: 0 12px; }
+	html[data-mode="ade"] .ade-row { height: 44px; }
+	html[data-mode="ade"] .ade-row[data-kind="project"] { height: 36px; }
+	html[data-mode="ade"] .ade-go { font-size: 15px; line-height: 44px; }
+	html[data-mode="ade"] .ade-set { padding: 0 14px; font-size: 14px; line-height: 44px; }
+	html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { position: relative; padding-left: 208px; }
+	html[data-mode="ade"] .head-id > p { display: none; }
+	html[data-mode="ade"] .comms-head [data-mode="term"] { min-height: 44px; }
+	html[data-mode="ade"] .modes { padding: 0; border: 0; }
+	html[data-mode="ade"] .comms-head .head-info, html[data-mode="ade"] body:has(#dossier.full) .head-info { position: absolute; top: 20px; left: 204px; right: 84px; height: 44px; background: none; color: transparent; }
+	html[data-mode="ade"] .comms-in:has(> .term-root:not([hidden])) > :not(.comms-head, .term-root) { display: none; }
+	html[data-mode="ade"] .term-root:not([hidden]) { flex: 1 1 0; height: auto; border: 0; }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) :is(.term-bar, .term-scroll) { padding-inline: 12px; }
+	html[data-mode="ade"] .dossier.full { inset: 0; z-index: 32; width: auto; padding-top: max(16px, env(safe-area-inset-top)); }
+	html[data-mode="ade"] .dossier.full .d-x { right: 0; width: 44px; height: 44px; }
+	html[data-mode="ade"] .ade-act, html[data-mode="ade"] .ade-first, html[data-mode="ade"] .connect-retry { min-height: 44px; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .tiles:has(.tile) { z-index: 32; inset: 0; padding: 8px; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .alert-row { top: var(--ade-h); bottom: auto; left: 8px; width: calc(100vw - 16px); }
+}
+}
+}

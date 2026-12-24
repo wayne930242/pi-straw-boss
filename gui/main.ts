@@ -17,6 +17,7 @@ import type { Net, RunDialog } from "../src/contracts/snapshot.ts";
 import type { Data, HistoryEvent } from "./chat.ts";
 import type { Post } from "./composer.ts";
 import type { Alert } from "./alerts.ts";
+import type { Ade } from "./ade.ts";
 import type { Drawer } from "./drawer.ts";
 import type { mountPanels, Tile } from "./layer.ts";
 import { settingsRoute } from "./settingsroute.ts";
@@ -73,10 +74,22 @@ let focus: Focus | undefined, loading: Promise<Focus> | undefined;
 const withFocus = (call: (f: Focus) => void) => (focus ? call(focus) : void loading?.then(call));
 function loadFocus() {
 	loading ??= import("./views.ts").then(({ mountFocus }) => {
-		focus = mountFocus({ follow: (route) => router.go(route, true), data, restart: () => stream.restart(), openTile, embedTerminal: (key, name, host) => embed(key, name, host, { keys: false }), online: core.online });
+		focus = mountFocus({ follow: (route) => router.go(route, true), data, restart: () => stream.restart(), openTile, embedTerminal: (key, name, host) => embed(key, name, host, { keys: false }), online: core.online, ade: inAde });
 		focus.show(netOf(core.current), netOf(core.current));
 		if (core.latest) focus.net(core.latest);
 		return focus;
+	});
+}
+
+// ADE's own page, the list and what stands around the session view (ade.ts, ade.css), is a chunk of its own, fetched the first time the page is in ADE.
+const inAde = () => mode.now() === "ade";
+let ade: Ade | undefined, adeLoading: Promise<void> | undefined;
+function showAde() {
+	if (ade) return ade.draw(inAde() && core.current.view !== "settings", core.latest, core.current, core.drawn());
+	if (inAde()) adeLoading ??= Promise.all([import("./ade.ts"), import("./ade.css")]).then(([{ mountAde }]) => {
+		const facts = el("dossier").classList;
+		ade = mountAde({ shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: false, end }), info: { open: () => facts.contains("full"), close: () => facts.remove("full") } });
+		showAde();
 	});
 }
 
@@ -172,6 +185,7 @@ function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 	if (fresh.length || panels) withPanels((p) => p.alerts(fresh, now, net));
 	timeline.net(net);
 	withFocus((f) => f.net(net));
+	showAde();
 }
 
 /** A route change: show its view (the focus chunk plays the entrance). */
@@ -198,6 +212,7 @@ function navigate(next: Route, before: Route) {
 		}
 		settings.show(next.section);
 	} else if (before.view === "settings") settings.hide();
+	showAde();
 }
 
 const leaveSettings = () => (depthOf(window.history.state) > 0 ? window.history.back() : router.go({ view: "map" })); // `history` is the module's own reader of a session's log
@@ -206,7 +221,7 @@ const modal = () => document.querySelector(MODAL) !== null;
 const core = createPage({
 	view, mode, zenEl: el("zen"), zen: () => zen, withZen, hidden: () => document.hidden, faced: () => (modes.sync(), showFace()), leaveSettings, restart: () => started && stream.restart(),
 	icon, link: (link) => linkBar.net(link), signal: (fresh) => notify.signal(fresh), draw, map: page.show, navigate, layout: () => requestAnimationFrame(page.layout),
-	panels: () => panels, withPanels, withFocus, go: (route) => router.go(route), scrolled: () => window.scrollY, scroll: (y) => window.scrollTo({ top: y, behavior: "instant" }), modal, chime: () => notify.chime(),
+	panels: () => panels, withPanels, withFocus, ade: () => ade, go: (route, instead) => router.go(route, instead), scrolled: () => window.scrollY, scroll: (y) => window.scrollTo({ top: y, behavior: "instant" }), modal, chime: () => notify.chime(),
 });
 own = core.own;
 // A face's theme (stylesheet, sprite, nouns) loads the first time the page shows it; its parts take effect, and the tab takes its icon with the badge in its colours (themes/registry.ts).
@@ -390,7 +405,7 @@ if (phoneOk) void import("./lanwait.ts").then(({ mountLanWait }) => mountLanWait
 // The phone's quick-switch drawer (drawer.ts, swipe.ts): its own chunk, fetched where there is a touch screen or a narrow window, now or once the window narrows.
 let drawer: Drawer | undefined;
 const touchy = matchMedia("(pointer: coarse), (max-width: 640px)");
-const loadDrawer = () => void import("./drawer.ts").then(({ mountDrawer }) => ((drawer ??= mountDrawer(core.noDrawer)), core.latest && drawer.net(core.latest), drawer.route(core.drawn())));
+const loadDrawer = () => void import("./drawer.ts").then(({ mountDrawer }) => ((drawer ??= mountDrawer(core.noDrawer)), core.latest && drawer.net(core.latest), drawer.route(core.drawn()), showAde()));
 if (touchy.matches) loadDrawer();
 else touchy.addEventListener("change", () => touchy.matches && !drawer && loadDrawer(), { once: true });
 mountQuit({ route: () => netOf(core.drawn()), net: () => core.latest, go: (route) => router.go(route) });

@@ -91,7 +91,7 @@ test("drawn: a long name is whole in its title, a press on the arrow folds, a pr
 	assert.equal(agent!.querySelector(".ade-go")!.title, name);
 	assert.equal(agent!.querySelector(".ade-go")!.getAttribute("aria-current"), "page");
 	assert.equal(agent!.dataset.word, "need");
-	agent!.querySelector(".ade-fold")!.click();
+	agent!.querySelector(".ade-turn")!.click();
 	assert.deepEqual(w.texts(), ["HARBOR", name, "tests", "shell 0"]);
 	project!.querySelector(".ade-go")!.click();
 	assert.deepEqual(w.texts(), ["HARBOR"]);

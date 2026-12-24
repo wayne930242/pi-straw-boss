@@ -1,0 +1,97 @@
+import type { Net } from "../src/contracts/snapshot.ts";
+import { mountList, opener, startAt } from "./adelist.ts";
+import { agentOf } from "./agent.ts";
+import { h } from "./dom.ts";
+import { createPrefs } from "./prefs.ts";
+import { formatRoute, type Route } from "./router.ts";
+import { m } from "./sentences.ts";
+
+// ADE (docs/specs/2026-12-24-ade.md §4): the list at the left, and in the middle one agent's conversation, which is today's session view (session.ts) laid out by ade.css. This is what stands around it: the list, the words where
+// there is no agent to show, and a plain terminal in the middle. A chunk of its own, loaded with ade.css the first time the page is in ADE; main.ts draws it with every snapshot and every route.
+
+export interface AdeDeps {
+	shell: HTMLElement;
+	store: Pick<Storage, "getItem" | "setItem">;
+	/** Goes to a route in place of the history entry shown. */
+	go(route: Route): void;
+	/** Shows a terminal inside a host until the function it gives is called. */
+	embed(key: string, name: string, host: HTMLElement, end: () => void): Promise<() => void>;
+	/** The sheet with an agent's facts (the dossier). */
+	info: { open(): boolean; close(): void };
+	now?(): number;
+}
+export type Ade = ReturnType<typeof mountAde>;
+/** So many turned folds are kept: those of agents long gone fall off the front. */
+const FOLDS = 200;
+
+export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeDeps) {
+	const prefs = createPrefs(store), flips = new Set(prefs.get("adeFolds").split(" ").filter(Boolean));
+	let net: Net | undefined, route: Route = { view: "map" }, at: Route = route, lost = false, term: { id: string; under: Route; off?: () => void } | undefined;
+	const flip = (id: string) => {
+		if (!flips.delete(id)) flips.add(id);
+		prefs.set("adeFolds", [...flips].slice(-FOLDS).join(" "));
+	};
+	const list = mountList({ flips: { get: () => flips, flip }, plain: open, now });
+	const title = h("h2", null), why = h("p", null), act = h("button", { type: "button", class: "ade-act" }), start = h("section", { class: "ade-start", hidden: "" }, title, why, act);
+	const name = h("h2", null), dir = h("small", null), host = h("div", { class: "ade-shell" }), plain = h("section", { class: "ade-plain", hidden: "" }, h("header", null, name, dir), host);
+	start.hidden = plain.hidden = true;
+	// A phone has the list in the drawer (drawer.ts), pulled out of the edge or by this button.
+	const menu = h("button", { type: "button", class: "ade-menu", "aria-label": m.ade_list() });
+	menu.onclick = () => document.dispatchEvent(new Event("sb-drawer"));
+	shell.append(list.el, menu, start, plain);
+	/** On a phone the list stands in the drawer, once that chunk is here, and moves with it. */
+	const phoned = (el: HTMLElement) => {
+		const home = (matchMedia("(max-width: 640px)").matches && document.querySelector(".drawer")) || shell;
+		if (el.parentNode !== home) home.append(el);
+	};
+
+	function close() {
+		term?.off?.();
+		term = undefined;
+	}
+	/** A plain terminal takes the middle; the agent under it stays the page's address, and any other route closes it. */
+	function open(id: string) {
+		const p = net?.plain?.find((x) => x.id === id);
+		if (!p || term?.id === id) return;
+		close();
+		const mine = (term = { id, under: route } as NonNullable<typeof term>);
+		void embed(`grant:${id}`, p.name || m.ade_word_term(), host, () => {}).then((off) => (term === mine ? (mine.off = off) : off()));
+		show();
+	}
+	function show() {
+		const p = term && net?.plain?.find((x) => x.id === term!.id);
+		if (term && (!p || term.under !== route)) close();
+		plain.hidden = !term;
+		if (p && term) [name.textContent, dir.textContent] = [p.name || m.ade_word_term(), p.dir ?? ""];
+		const none = lost && !term, base = net?.bases.find((b) => !b.box);
+		start.hidden = !none;
+		if (none) {
+			[title.textContent, why.textContent, act.textContent] = base ? [m.ade_no_agent(), m.ade_no_agent_more(), m.ade_new()] : [m.ade_no_project(), m.ade_no_project_more(), m.ade_pick_folder()];
+			opener(act, base);
+		}
+		shell.toggleAttribute("data-ade-over", none || Boolean(term));
+		if (net) list.draw(net, term ? term.id : "key" in at ? at.key : at.view === "head" ? net.head?.key : undefined);
+	}
+	return {
+		/** `on`: the page is in ADE, and not on the settings page. `shown`: the session the route stands for (pagecore.ts `drawn`). */
+		draw(on: boolean, snap: Net | undefined, to: Route, shown: Route) {
+			list.el.hidden = menu.hidden = !on;
+			if (!on) return void (close(), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
+			[net, route, at] = [snap, to, shown];
+			if (!net) return;
+			// ADE has no map and no page for a project, and an address can name an agent that is gone: it goes to one that is here.
+			lost = to.view === "map" || to.view === "workspace" || (to.view === "agent" && shown.view === "agent");
+			const next = lost ? startAt(net, { kept: prefs.get("adeAgent") ?? undefined, ws: to.view === "workspace" ? to.ws : undefined, at: now() }) : undefined;
+			if (next && formatRoute(next) !== formatRoute(to)) return go(next);
+			if ("key" in shown && prefs.get("adeAgent") !== agentOf(shown.key)) prefs.set("adeAgent", agentOf(shown.key));
+			phoned(list.el);
+			show();
+		},
+		/** Escape closes what is open over the conversation; true when it had something to close. */
+		escape(): boolean {
+			if (!info.open()) return false;
+			info.close();
+			return true;
+		},
+	};
+}
