@@ -68,3 +68,23 @@ test("Enter on a name typed in full sends it at once; on a part of one it picks 
 	fire(box, "keydown", { key: "Enter" });
 	assert.deepEqual([sent, list.hidden], [["/compact"], true]);
 });
+
+test("on a touch screen, where the composer's Enter adds a line, Enter on a name typed in full picks it; Alt+Enter sends", async () => {
+	const kept = globalThis.matchMedia, sent: unknown[] = [];
+	Object.assign(globalThis, { matchMedia: () => ({ matches: true }) });
+	try {
+		const post = (action: string, body: { text?: string }) => (action === "input" && sent.push(body.text), Promise.resolve({ ok: true, status: 200, body: { commands: [{ name: "compact", source: "builtin" }] } }));
+		const root = new El("div"), composer = mountComposer(root as never, "k4", post as never), box = boxOf(root);
+		composer.update(unit);
+		for (const [altKey, holds, went] of [[false, "/compact ", []], [true, "/compact", ["/compact"]]] as const) {
+			let prevented = false;
+			box.value = "/compact";
+			fire(box, "input");
+			await new Promise((r) => setTimeout(r, 200));
+			fire(box, "keydown", { key: "Enter", altKey, preventDefault: () => (prevented = true) });
+			assert.deepEqual([prevented, box.value, sent], [true, holds, went]);
+		}
+	} finally {
+		Object.assign(globalThis, { matchMedia: kept });
+	}
+});

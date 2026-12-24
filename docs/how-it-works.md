@@ -2418,7 +2418,7 @@ Under the log, the composer types into the unit's terminal through Herdr, as if 
 <details>
 <summary>Details</summary>
 
-While the box holds only `/` and a name being typed, a menu above it lists the session's matching commands (extension commands, prompt templates, and skills, as its own pi lists them; and pi's own built-in commands, except `/import`, `/export`, `/share` and `/bug`): ↑ and ↓ move, Enter, Tab, or a click puts `/name ` in the box (Enter on a name typed in full sends it), and Escape closes it. The session's dialog bridge answers the list, so it is the session's own set, and the menu shows nothing when it does not answer within a second.
+While the box holds only `/` and a name being typed, a menu above it lists the session's matching commands (extension commands, prompt templates, and skills, as its own pi lists them; and pi's own built-in commands, except `/import`, `/export`, `/share` and `/bug`): ↑ and ↓ move, Enter, Tab, or a click puts `/name ` in the box (Enter on a name typed in full sends it, except on a touch screen, where Enter never sends), and Escape closes it. The session's dialog bridge answers the list, so it is the session's own set, and the menu shows nothing when it does not answer within a second.
 
 **Command buttons** (`gui/cmdrow.ts`, `src/picommands.ts`) sit in one row under the box: `/compact` with the tokens in use, `/reload`, `/model`, `/new`, `/tree`, and **More**, a searchable list of everything the session offers. A star in that list puts a command into the row or takes it out; each device keeps its own row of at most eight. On a phone one `/` button beside **+** opens the list, and Zen has the starred commands in its ⌘K palette. A tower and the head have none.
 

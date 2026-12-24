@@ -187,7 +187,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 	const send = h("button", { type: "submit", class: "cmp-send" }, m.send()), follow = h("button", { type: "button", class: "cmp-alt" }, m.follow_up()), stop = h("button", { type: "button", class: "cmp-alt cmp-stop" }, m.stop());
 	const picker = h("input", { type: "file", multiple: "", hidden: "" }) as HTMLInputElement, attach = h("button", { type: "button", class: "cmp-alt", "aria-label": m.attach() }, "+");
 	const note = h("p", { class: "cmp-note", role: "status", "aria-live": "polite" });
-	const menu = mountSlash(box, (prefix) => post("commands", { prefix, builtins: true })); // before the composer's own keys, so Enter on the menu picks
+	const menu = mountSlash(box, (prefix) => post("commands", { prefix, builtins: true }), touch); // before the composer's own keys, so Enter on the menu picks
 	const bar = h("p", { class: "cmp-bar", role: "status" }), activity = h("p", { class: "cmp-activity", role: "status", "aria-live": "polite" }); // the unit's state in words, for assistive tech: the ring round the box is its picture
 	bar.hidden = true;
 	const which = (body: Record<string, unknown>) => post("commands", body), row = o.commands?.row ? mountCommands({ ask: which, press: (c) => pressed(c) }) : undefined, cmds = row ?? (o.commands && offeredBy(which));
