@@ -277,7 +277,7 @@ test("F009: a session told without his words asks again until it has them, and t
 });
 
 test("F009: a main opened for a teammate's device that asks again gets no word of his, and stops asking", async (t) => {
-	const x = await session(t, (i) => (i < 1 ? {} : undefined));
+	const x = await session(t, (i) => (i < 1 ? {} : { none: true }));
 	x.auto.switchOn(boss());
 	await until(() => x.asked() >= 2, "the second look");
 	await new Promise((done) => setTimeout(done, 60));

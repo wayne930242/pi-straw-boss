@@ -81,9 +81,9 @@ export interface Round {
 }
 /**
  * What the notice of auto mode says of the night (`auto-check`, auto.ts); a session of an older build does not read it. Without `words` and `collector` the server could not learn in time whom the session's pane was opened for: the
- * session is told the rest and asks again. `retarget`: it collects the round, and his words with `/boss auto on` came after its target was last set.
+ * session is told the rest and asks again. `none`: it is a main of a teammate's device, told nothing of the night, so it has nothing to ask for. `retarget`: it collects the round, and his words with `/boss auto on` came after its target was last set.
  */
-export interface Night { until?: string; words?: string; collector?: string; retarget?: true }
+export interface Night { until?: string; words?: string; collector?: string; retarget?: true; none?: true }
 /** What he sees before he confirms auto mode (bossauto.ts). `mark` names this state, so a confirm of another one is told apart. */
 export interface Before { mark?: string; until?: string; proposed?: string; asked: number; reported: number; open: number; /** How many of the open cards change something in each place. */ where?: Partial<Record<Place, number>>; silent: string[]; untold: string[] }
 
@@ -552,21 +552,22 @@ export function createRound(d: RoundDeps) {
 	return {
 		tick, standing, end, morning, round: () => round, stop: off,
 		/**
-		 * The answer to a session's `auto-check`, with what its notice says of the night: for the server's own switch on, in a round, to a session of this computer. A main opened for a teammate's device is told of auto mode as ever and
-		 * not of his words, which could reach that device. Whatever fails here, the session gets its answer.
+		 * The answer to a session's `auto-check`, with what its notice says of the night: for the server's own switch on, in a round. A main opened for a teammate's device is told of auto mode as ever and not of his words, which could
+		 * reach that device. A session not on the net gets the rest without them and asks again: after a restart nobody is on it until the first reading. Whatever fails here, the session gets its answer.
 		 */
 		async withNight(reply: Reply, request: Record<string, unknown>): Promise<Reply> {
 			try {
 				settle();
 				const session = typeof request.session === "string" ? request.session : "";
-				if (reply.own !== true || reply.on !== true || round?.state !== "night" || !d.lookup(session)?.live) return reply;
+				if (reply.own !== true || reply.on !== true || round?.state !== "night" || !session) return reply;
 				const { since, by } = d.auto.view(), last = round.words.at(-1)!, until = round.until ? { until: round.until } : {};
+				if (!d.lookup(session)?.live) return { ...reply, night: until };
 				// The pane he typed it in collects from now on, also before `moveTo` has written so.
 				const retarget = last.at === since && (session === round.collector.session || session === by.requester?.session);
 				const night: Night = { ...until, words: last.text, collector: round.collector.name, ...(retarget ? { retarget: true as const } : {}) };
 				const foreign = await Promise.race([(whose ??= d.foreign().finally(() => (whose = undefined))).catch(() => undefined), new Promise<undefined>((done) => void setTimeout(() => done(undefined), FOREIGN_MS).unref?.())]);
 				if (!foreign) return { ...reply, night: until };
-				return foreign(session) ? reply : { ...reply, night };
+				return { ...reply, night: foreign(session) ? { none: true } : night };
 			} catch {
 				return reply;
 			}

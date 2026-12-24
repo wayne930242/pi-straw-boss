@@ -37,6 +37,7 @@ export const wordsNotice = (night: Night): string => `sb: of this night: ${night
 export function nightOf(value: unknown): Night | undefined {
 	const n = value as Partial<Night> | null | undefined;
 	if (typeof n !== "object" || n === null) return undefined;
+	if (n.none === true) return { none: true };
 	return { ...(typeof n.until === "string" ? { until: n.until } : {}), ...(typeof n.words === "string" && typeof n.collector === "string" ? { words: n.words, collector: n.collector, ...(n.retarget === true ? { retarget: true as const } : {}) } : {}) };
 }
 /**

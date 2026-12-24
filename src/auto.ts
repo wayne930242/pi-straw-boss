@@ -162,8 +162,9 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 			if (!st || (st.rev === confirmedRev && (!owed || (++looks > ASK_AGAIN && looks % ASK_AGAIN)))) return;
 			const answer = await d.ask?.({ cmd: "auto-check", session: me(), rev: st.rev, hash: st.hash }, { start: "never" });
 			if (!answer?.ok || answer.own !== true || current?.rev !== st.rev) return;
-			const night = nightOf(answer.night), late = night !== undefined && night.words === undefined && kind() !== "subagent" && !d.silent?.();
-			owed = late;
+			const said = nightOf(answer.night), night = said?.none ? undefined : said, late = night !== undefined && night.words === undefined && kind() !== "subagent" && !d.silent?.();
+			// A reply with no word of the night, as from a server that has only just started, is no answer to a session that waits for his words.
+			owed = late || (owed && said === undefined && st.rev === confirmedRev);
 			if (st.rev === confirmedRev) {
 				if (night && !late && kind() !== "subagent") told(night, wordsNotice(night));
 				return;
