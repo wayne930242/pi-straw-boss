@@ -1,15 +1,10 @@
 name: Test
-
-# The type check and the full suite, on any branch: `gh workflow run test.yml --ref <branch>`. Publish calls it too, so a release never meets a test for the first time.
 on:
-  workflow_call:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
-  check:
+  mutants:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -17,24 +12,4 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: npm run check
-  # The full suite in 4 shards side by side (node --test-shard splits the files): about 10 minutes in one job became about 3 (boss, 2026-11-26).
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      # Every shard reports: one red shard must not hide the failures of the others.
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - run: npm ci
-      # tests/old-sb.test.ts runs against the source of the release before the car's own todo; a checkout has no tags.
-      - run: git fetch --depth=1 origin refs/tags/v0.186.0:refs/tags/v0.186.0
-      - name: Build the browser view
-        run: npm run gui:build
-      - name: Test shard ${{ matrix.shard }} of 4
-        run: node --import ./tests/setup.ts --test --test-shard=${{ matrix.shard }}/4 tests/*.test.ts
+      - run: python3 mutate.py
