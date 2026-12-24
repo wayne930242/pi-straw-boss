@@ -295,4 +295,7 @@ The item keeps its text, evidence and branch, and its history says when and why 
 Tasks that depend on each other go back together, and so do the open tasks of one ticket. While one of them is still in work, all of them stay.
 The time a main is closed does not count against it. The former main can claim them again.
 
+A task whose ticket is already done or dropped closes by itself after a day without a change, if your local ticket records say so. Its check is not marked as passed, and the main can open it again.
+Straw Boss changes nothing in the ticket tracker.
+
 The full rules are in [The work pool](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#the-work-pool).
