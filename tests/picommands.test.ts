@@ -32,6 +32,16 @@ test("a bridge adds the built-ins only when asked, before the session's own of t
 	assert.equal(checkCommands([{ name: "share", source: "builtin" }]), undefined, "only a built-in of the table");
 });
 
+test("a full list stays under the broker's 16 KB whatever its descriptions are written in", () => {
+	for (const [what, text] of [["Chinese", "說".repeat(400)], ["quotes and line ends", '"\n'.repeat(200)], ["control characters", "\u0001".repeat(400)], ["emoji", "🐴".repeat(200)]] as const) {
+		const list = listCommands(pi(Array.from({ length: 40 }, (_, i) => ({ name: `skill:${"n".repeat(60)}${i}`, source: "extension", description: text }))), "", { builtins: Object.keys(PI_COMMANDS) });
+		assert.ok(Buffer.byteLength(JSON.stringify(list)) < 13 * 1024, `${what}: ${Buffer.byteLength(JSON.stringify(list))}`);
+		assert.ok(list.at(-1)!.description!.isWellFormed() && list.at(-1)!.description!.length >= 20, what);
+		assert.deepEqual(checkCommands(list), list);
+	}
+	assert.equal(listCommands(pi([{ name: "a", source: "skill", description: "d".repeat(400) }]), "")[0]!.description!.length, 160, "English keeps its 160 characters");
+});
+
 test("only an empty editor that has the keyboard takes a command; every other class of the probe, and no answer, refuses it", () => {
 	assert.equal(cleanRefusal({ editor: "empty", covered: false }), undefined);
 	assert.equal(cleanRefusal({ editor: "empty", raw: true, covered: false }), undefined);
