@@ -21,7 +21,7 @@ const { world, root: rootOf } = roundWorlds();
 
 test("the alert answers before the first send, tells four at a time five seconds apart, and each main once", async () => {
 	const w = world(many(9)), s = w.server(), r = await s.ask("auto-alert", { words: "我要睡了，十一點起床", session: "boss", name: "boss-main" });
-	assert.equal(r.ok, true, r.error);
+	assert.equal(r.ok, true, String(r.error));
 	assert.deepEqual([w.at.sent.length, (r.telling as string[]).length], [0, 9], "answered, and nothing sent yet");
 	r[AFTER]!();
 	await s.round.settled();
@@ -327,24 +327,26 @@ test("one message, taken once: the same id for an unknown end, and only the sess
 test("a running server tells a main of the net, keeps its report, and after a restart tells it nothing again", async (t) => {
 	const w = new TowerWorld();
 	t.after(() => w.close());
-	const at = (n: number) => ({ herdrLocation: { paneId: `wA:p${n}`, tabId: "wA:t1", workspace: { id: "wA" } }, pid: process.pid });
+	const at = (n: number) => ({ herdrLocation: { paneId: `wA:p${n}`, tab: { id: "wA:t1", label: "work" }, workspace: { id: "wA", label: "Alpha" } }, pid: process.pid });
 	const client = () => Object.assign(new StubClient(), { sessions: [{ id: "boss", name: "boss-main", ...at(1) }, { id: "m1", name: "docs-main", status: "working", ...at(2) }] });
 	for (const n of [1, 2]) w.herdr.panes.push({ pane_id: `wA:p${n}`, tab_id: "wA:t1", workspace_id: "wA", agent: "pi", agent_status: n === 2 ? "working" : "idle", tokens: { sb_role: "main" } } as never);
 	const first = client(), run = await w.start({ intercom: async () => w.intercom(first) });
 	let here = run;
+	await run.handle.ready;
 	const ask = async (r: Record<string, unknown>) => (await callControl(here.handle.endpoint, w.record()!.secret, r as { cmd: string })).reply as Reply;
 	const opened = await ask({ cmd: "auto-alert", words: "晚安", session: "boss", name: "boss-main" });
-	assert.equal(opened.ok, true, opened.error);
+	assert.equal(opened.ok, true, String(opened.error));
 	const notes = (c: StubClient) => c.sent.filter((m) => m.text.includes("kind=auto_notice"));
 	await eventually(() => notes(first).length, "the message");
 	assert.deepEqual([notes(first)[0]!.to, notes(first).length], ["m1", 1]);
 	const said = await ask({ cmd: "auto-report", session: "m1", report: plan({ needs: [card()] }) });
-	assert.equal(said.ok, true, said.error);
+	assert.equal(said.ok, true, String(said.error));
 	await eventually(() => (JSON.parse(readFileSync(join(w.stateDir, ROUND_FILE), "utf8")) as Round).wake?.done, "the collector's wake");
 	assert.equal(notes(first).filter((m) => m.to === "boss").length, 1);
 	await run.handle.shutdown(0);
 	const second = client();
 	here = await w.start({ intercom: async () => w.intercom(second) });
+	await here.handle.ready;
 	const seen = await ask({ cmd: "auto-round" });
 	assert.deepEqual([(seen.round as Round).words[0]!.text, seen.reported, seen.open, (seen.cards as AskRecord[])[0]!.questions![0]!.question], ["晚安", 1, 1, "放上正式區？"]);
 	assert.deepEqual(notes(second), []);

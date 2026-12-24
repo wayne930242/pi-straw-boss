@@ -29,7 +29,6 @@ import { secretShaped } from "./waitcard.ts";
 //   auto-show {q}                                           one card as stored, and how long its answer holds
 //   auto-until {session, until}                             the target, from the collector alone
 //
-//
 // No run token asks any of them (rungate.ts), and nothing here answers a card for the boss.
 
 export const ROUND_FILE = "auto-round.json";
@@ -184,7 +183,7 @@ export function createRound(d: RoundDeps) {
 	const unit = async (session: string) => {
 		const seen = d.lookup(session);
 		if (seen?.live) return seen;
-		await d.read().catch(() => undefined);
+		await d.read(); // a net that cannot be read is told as that, never as a session that is not on it
 		const now = d.lookup(session);
 		return now?.live ? now : undefined;
 	};
