@@ -68,7 +68,7 @@ test("a main that starts a ticket another main has in progress reads who, on wha
 	const heard = a.sent.length;
 	assert.deepEqual(readCaps(capDir(join(w.stateDir, "board")), Date.now(), true).find((c) => c.session === a.id)?.bound, [{ todo: 1, repo: join(code, ".git"), ref: "feat/x" }]);
 	assert.equal(readCaps(capDir(join(w.stateDir, "board")), Date.now()).find((c) => c.session === a.id)?.bound, undefined, "an ordinary reader does not get it");
-	assert.deepEqual(await status(b, 1), [note(`mp-1 in progress too, by w-api, on branch feat/x (last commit ${sha}, 3 h ago)`)]);
+	assert.deepEqual(await status(b, 1), [note(`mp-1 in progress too, on branch feat/x (last commit ${sha}, 3 h ago)`)], "w-api does not run, so it is not named");
 	assert.deepEqual([await status(b, 1), await status(b, 2), await status(b, 1, "completed")], [[], [], []], "one work, one note");
 	assert.deepEqual(await status(b, 2, "pending"), []);
 	assert.equal((await status(b, 2)).length, 1, "a new stretch");
@@ -100,8 +100,29 @@ test("a running worker without a branch says so until it ends, and a branch that
 	assert.deepEqual(await status(b, 1), [], "the worker ended");
 	await status(b, 1, "pending");
 	a.ledger.commit(a.ledger.state.tasks.map((t) => ({ ...t, metadata: { ticket: "MP-1", ...bound({ ref: "feat/gone" }) } }))); await a.fire("tool_execution_end");
-	assert.deepEqual(await status(b, 1), [note("MP-1 in progress too, by w-api, on branch feat/gone (gone here)")]);
+	assert.deepEqual(await status(b, 1), [note("MP-1 in progress too, on branch feat/gone (gone here)")]);
 });
+
+/** The role record of a session. */
+function record(id: string, facts: object): void {
+	const file = join(root, `2026_${id}.jsonl`), path = recordPath(w.stateDir, file);
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, JSON.stringify({ role: "main", pane: "wA:p9", tab: "wA:t9", workspace: "wA", file, ...facts }));
+}
+/** The main's todo as it came from the list of `session`. */
+const from = (a: Main, session: string): Main => (a.ledger.commit(a.ledger.state.tasks.map((t) => ({ ...t, origin: { session, id: 1 } }))), a);
+/** A repository with two submodules, each with a linked worktree on its own branch feat/x; `bound` as a launch in that worktree writes it: git's common dir, which lies in the superproject's. */
+function modules() {
+	const sup = join(root, "sup"), lib = join(root, "lib");
+	for (const dir of [lib, sup]) { mkdirSync(dir); git(dir, "init", "-q", "-b", "main"); git(dir, "commit", "-q", "--allow-empty", "-m", "x"); }
+	const tree = (name: string) => join(root, "trees", name);
+	for (const name of ["one", "two"]) {
+		git(sup, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, `apps/${name}`);
+		git(join(sup, "apps", name), "worktree", "add", "-q", "-b", "feat/x", tree(name));
+	}
+	const bound = (name: string) => ({ boundBranch: { repo: git(tree(name), "rev-parse", "--path-format=absolute", "--git-common-dir"), ref: "feat/x", worktree: tree(name) } });
+	return { sup, tree, bound, sha: git(tree("one"), "rev-parse", "--short", "HEAD") };
+}
 
 const quiet: [string, () => Promise<Main>][] = [
 	["the other only has it on its list", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() }, { status: "pending" }); return mine({ ticket: "MP-1" }); }],
@@ -109,15 +130,16 @@ const quiet: [string, () => Promise<Main>][] = [
 	["the other session is gone", async () => { const a = await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() }), b = await mine({ ticket: "MP-1" }); w.broker.disconnect(a); return b; }],
 	["the same branch name in another repository", async () => { const other = join(root, "other"); git(root, "init", "-q", other); await busy("aaaaaaaa-1", "main a", bound({ repo: other })); return mine(bound()); }],
 	["a bare number in another project", async () => { const other = join(root, "other"); git(root, "init", "-q", other); git(other, "commit", "-q", "--allow-empty", "-m", "x"); await busy("aaaaaaaa-1", "main a", { ticket: "#9", ...bound({ repo: other }) }, {}, other); return mine({ ticket: "#9" }); }],
-	["the todo came from another list", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() }); const b = await mine({ ticket: "MP-1" }); b.ledger.commit(b.ledger.state.tasks.map((t) => ({ ...t, origin: { session: "aaaaaaaa-1", id: 1 } }))); return b; }],
+	["the todo came from the list of the other", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() }); return from(await mine({ ticket: "MP-1" }), "aaaaaaaa-1"); }],
 	["the todo came back with its car", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() }); const b = await mine({ ticket: "MP-1" }); b.ledger.commit(b.ledger.state.tasks.map((t) => ({ ...t, returned: [{ link: "car:abcdef1", reason: "red", at: "2026-12-24T00:00:00Z" }] }))); return b; }],
 	["the sessions cannot be listed", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() }); const b = await mine({ ticket: "MP-1" }); w.broker.listErrors.push("slow", "slow", "slow"); return b; }],
 	["git does not answer", async () => { const bare = join(root, "nogit"); mkdirSync(bare); await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound({ repo: bare }) }); return mine({ ticket: "MP-1" }); }],
-	...([["the other was opened by this main", "aaaaaaaa-1", { openedBy: "bbbbbbbb-1" }], ["this main was opened by the other", "bbbbbbbb-1", { openedBy: "aaaaaaaa-1" }], ["the other handed over to this main", "aaaaaaaa-1", { handedOver: { at: 1, to: "bbbbbbbb-1" } }]] as const).map(([name, id, facts]): [string, () => Promise<Main>] => [name, async () => {
+	["the todo came from a list the other took over", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() }); record("eeeeeeee-1", { handedOver: { at: 1, to: "aaaaaaaa-1" } }); return from(await mine({ ticket: "MP-1" }), "eeeeeeee-1"); }],
+	["two submodules have a branch of the same name", async () => { const m = modules(); await busy("aaaaaaaa-1", "main a", m.bound("one"), {}, m.sup); return mine(m.bound("two"), m.sup); }],
+	...([["the other was opened by this main", "aaaaaaaa-1", { openedBy: "bbbbbbbb-1" }], ["this main was opened by the other", "bbbbbbbb-1", { openedBy: "aaaaaaaa-1" }], ["the other handed over to this main", "aaaaaaaa-1", { handedOver: { at: 1, to: "bbbbbbbb-1" } }], ["this main handed over to the other", "bbbbbbbb-1", { handedOver: { at: 1, to: "aaaaaaaa-1" } }]] as const).map(([name, id, facts]): [string, () => Promise<Main>] => [name, async () => {
 		await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() });
-		const b = await mine({ ticket: "MP-1" }), file = join(root, `2026_${id}.jsonl`), path = recordPath(w.stateDir, file);
-		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, JSON.stringify({ role: "main", pane: "wA:p9", tab: "wA:t9", workspace: "wA", file, ...facts }));
+		const b = await mine({ ticket: "MP-1" });
+		record(id, facts);
 		return b;
 	}]),
 ];
@@ -126,6 +148,25 @@ for (const [name, set] of quiet) test(`no note: ${name}`, async () => { const b 
 test("the same bare number in the same project is the same ticket", async () => {
 	await busy("aaaaaaaa-1", "main a", { ticket: "#9", ...bound() }, {}, tree);
 	assert.equal((await status(await mine({ ticket: "#9" }), 1)).length, 1);
+});
+
+test("the same branch of the same submodule is the same work", async () => {
+	const m = modules();
+	await busy("aaaaaaaa-1", "main a", m.bound("one"), {}, m.sup);
+	assert.deepEqual(await status(await mine(m.bound("one"), m.sup), 1), [note(`a todo on the same branch in progress too, on branch feat/x (last commit ${m.sha}, 3 h ago)`)]);
+});
+
+for (const origin of ["dddddddd-1", "pool:0123456789abcdef"]) test(`a todo that came from ${origin.startsWith("pool") ? "the pool" : "a third main"} is told of the others as any`, async () => {
+	await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() });
+	assert.equal((await status(from(await mine({ ticket: "MP-1" }), origin), 1)).length, 1);
+});
+
+test("two starts on one work in one block of parallel calls give one note", async () => {
+	await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() });
+	const b = await mine({ ticket: "MP-1" });
+	await b.tool("todo", { action: "create", subject: "more of it", metadata: { ticket: "MP-1" } });
+	assert.equal((await Promise.all([status(b, 1), status(b, 2)])).flat().length, 1);
+	assert.deepEqual(await status(b, 2), [], "and none after");
 });
 
 /** Claims an item of the pool that carries `metadata`: what the answer says of it. */
@@ -143,7 +184,7 @@ test("a claim of work with a branch names it, its last commit, its folder and wh
 	assert.equal(await claimed(bound()), says(`, in ${tree}. Nobody works there now.`));
 	const d = w.agent({ id: "dddddddd-1", name: "w-old", tab: "wA:t8", pane: "wA:p8" });
 	d.cwd = tree; await d.start();
-	assert.equal(await claimed({ cwd: tree }), says(`, in ${tree}. w-old (dddddddd) works there now.`), "a folder alone names its branch");
+	assert.equal(await claimed({ cwd: tree }), `sb: Its folder ${tree} is on branch feat/x (last commit ${sha}, 3 h ago). w-old (dddddddd) works there now. Look there first instead of starting anew.`, "a folder alone says what it has checked out, not that the work was begun");
 });
 
 test("a claim of work whose folder was cleaned up says how to get it back, and one whose folder moved on says so", async () => {
@@ -152,6 +193,33 @@ test("a claim of work whose folder was cleaned up says how to get it back, and o
 	git(code, "worktree", "remove", tree);
 	assert.equal(await claimed(bound()), says(`; its folder ${tree} is gone and the branch is kept: git worktree add ${tree} feat/x. Nobody works there now.`));
 	git(code, "worktree", "add", "-q", tree, "feat/x"); // the command it named
+});
+
+test("a claim whose folder is gone offers no `git worktree add` that git refuses: it names where the branch is, or what git still lists", async () => {
+	const gone = `; its folder ${tree} is gone`, listed = (at: string) => says(`${gone}, but git still lists a worktree at ${at}: git worktree add needs -f. Nobody works there now.`), moved = join(root, "trees", "moved");
+	renameSync(tree, moved);
+	assert.equal(await claimed(bound()), listed(tree), "removed by hand");
+	assert.throws(() => git(code, "worktree", "add", "-q", tree, "feat/x"), /already registered/);
+	git(code, "worktree", "repair", moved);
+	const d = w.agent({ id: "dddddddd-1", name: "w-old", tab: "wA:t8", pane: "wA:p8" });
+	d.cwd = moved; await d.start();
+	assert.equal(await claimed(bound()), says(`${gone} and the branch is checked out in ${moved}. w-old (dddddddd) works there now.`));
+	renameSync(moved, tree);
+	assert.equal(await claimed(bound({ worktree: join(root, "trees", "old") })), says(`; its folder ${join(root, "trees", "old")} is gone, but git still lists a worktree at ${moved}: git worktree add needs -f. Nobody works there now.`));
+	git(code, "worktree", "add", "-q", "-f", join(root, "trees", "old"), "feat/x"); // as the note says
+	git(join(root, "trees", "old"), "checkout", "-q", "--detach"); renameSync(tree, join(root, "trees", "off")); git(code, "worktree", "prune"); git(code, "checkout", "-q", "feat/x");
+	assert.ok((await claimed(bound()))?.includes(`${gone} and the branch is checked out in ${code}. main c (cccccccc)`), "the main checkout, where the claimers before run");
+});
+
+test("a claim of work in a submodule finds its branch, and the command it names brings the folder back", async () => {
+	const m = modules(), repo = m.bound("one").boundBranch.repo, say = (rest: string) => `sb: This work was begun before, on branch feat/x (last commit ${m.sha}, 3 h ago)${rest} Look there first instead of starting anew.`;
+	assert.equal(await claimed(m.bound("one")), say(`, in ${m.tree("one")}. Nobody works there now.`));
+	git(join(m.sup, "apps", "one"), "worktree", "remove", m.tree("one"));
+	assert.equal(await claimed(m.bound("one")), say(`; its folder ${m.tree("one")} is gone and the branch is kept: git worktree add ${m.tree("one")} feat/x (in ${repo}). Nobody works there now.`));
+	git(repo, "worktree", "add", "-q", m.tree("one"), "feat/x");
+	assert.equal(git(m.tree("one"), "branch", "--show-current"), "feat/x");
+	git(m.tree("one"), "checkout", "-q", "--detach"); renameSync(m.tree("one"), join(root, "trees", "off")); git(repo, "worktree", "prune"); git(join(m.sup, "apps", "one"), "checkout", "-q", "feat/x");
+	assert.equal(await claimed(m.bound("one")), say(`; its folder ${m.tree("one")} is gone and the branch is checked out in ${join(m.sup, "apps", "one")}. Nobody works there now.`), "the submodule's own folder");
 });
 
 test("a claim says nothing of work without a branch, of a branch that is gone, of a folder that is no worktree, or where git or the sessions do not answer", async () => {
