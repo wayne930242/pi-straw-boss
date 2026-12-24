@@ -747,3 +747,11 @@ test("hub subscribers hear every bridge change with no page listening; answerabl
 	x.h.receive("S", x.list([dialog()], { file: path }));
 	assert.equal(heard.length, 3, "an unsubscribed callback hears nothing more");
 });
+
+test("what a bridge says of its session's compaction goes to its unit, in shape only", async () => {
+	const x = hub(), path = file([]);
+	x.h.receive("S", x.list([], { file: path, compact: { at: 183_616, running: true } }));
+	assert.deepEqual((await read(x, path)).unit.compact, { at: 183_616, running: true });
+	x.h.receive("S", x.list([], { file: path, compact: { at: "soon", running: 1 } as never }));
+	assert.equal((await read(x, path)).unit.compact, undefined);
+});

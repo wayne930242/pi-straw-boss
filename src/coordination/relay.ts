@@ -20,6 +20,8 @@ export function attachRelay(u: ObservedUnit, relayed?: Relayed, queue?: Readonly
 	if (queued?.length && !["standing", "waking", "held"].includes(u.service?.state ?? "running")) u.queued = queued;
 	const monitors = relayed?.monitorsOf?.(u.key);
 	if (monitors?.length) u.monitors = monitors;
+	const compact = relayed?.compactOf?.(u.key);
+	if (compact) u.compact = compact;
 	const background = relayed?.backgroundOf?.(u.key);
 	if (background || queue?.has(u.key)) u.background = queue?.get(u.key) ?? background;
 	const monitoring = monitors?.some(x => x.status === "running") ?? false;

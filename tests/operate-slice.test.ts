@@ -104,3 +104,9 @@ test("the snapshot of a running server is the sliced net: gui.operate.snapshot(s
 	assert.equal(typeof off, "function");
 	off();
 });
+
+test("when a session compacts never crosses: an operate session gets what it got before", () => {
+	const input = net();
+	input.bases[0]!.tabs[0]!.units[0]!.compact = { at: 180_000, running: true };
+	assert.equal(JSON.stringify(sliceNet(input, scopeOf(A))).includes("compact"), false);
+});

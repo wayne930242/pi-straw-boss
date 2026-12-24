@@ -961,3 +961,22 @@ test("boss question: Escape reads back the phone's winner while the page's answe
 		s.fire("session_shutdown");
 	}
 });
+
+test("a session tells that it compacts, and that it no longer does, whether pi finished, failed, or said nothing", () => {
+	const s = session();
+	let idle = false;
+	Object.assign(s.ctx, { isIdle: () => idle });
+	s.own();
+	const compact = () => (s.published.filter((p) => p.payload.type === "dialogs").at(-1)!.payload as Dialogs).compact;
+	assert.equal(compact(), undefined, "a pi that cannot say when it compacts tells nothing");
+	for (const over of ["session_compact", "session_compact_failed"]) {
+		s.fire("session_before_compact");
+		assert.deepEqual(compact(), { running: true });
+		s.fire(over);
+		assert.equal(compact(), undefined, over);
+	}
+	s.fire("session_before_compact");
+	idle = true;
+	s.bridge.sync();
+	assert.equal(compact(), undefined, "an idle pi compacts nothing");
+});
