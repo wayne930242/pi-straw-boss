@@ -30,7 +30,7 @@ export interface StackIO<F> { render(open: Alert[], queue: Alert[]): void; enter
 
 export function createStack<F>(io: StackIO<F>) {
 	// `raised` is the state that raised an open dialog's alert; the dialog itself shows the unit's current state.
-	let open: { alert: Alert; back: F | undefined; raised: Alert["mark"] }[] = [], queue: Alert[] = [];
+	let open: { alert: Alert; back: F | undefined; raised: Alert["mark"] }[] = [], queue: Alert[] = [], aside: string[] = [];
 	const draw = () => io.render(open.map((o) => o.alert), queue);
 	const show = (alert: Alert, back: F | undefined, user = true) => {
 		const i = open.findIndex((o) => o.alert.key === alert.key);
@@ -66,6 +66,23 @@ export function createStack<F>(io: StackIO<F>) {
 				const unit = now(o.alert.key);
 				o.alert = unit ? { ...o.alert, ...unit, gone: undefined, at: o.alert.at } : { ...o.alert, mark: "unknown", note: undefined, pending: undefined, gone: true };
 			}
+			draw();
+		},
+		/** ADE puts an agent's question into its conversation: only the alerts that `stay` keep their dialog and their place in the queue. The others go, with no answer sent. */
+		only(stay: (a: Alert) => boolean) {
+			const gone = open.filter((o) => !stay(o.alert));
+			if (!gone.length && queue.every(stay)) return;
+			aside.push(...gone.map((o) => o.alert.key));
+			[open, queue] = [open.filter((o) => !gone.includes(o)), queue.filter(stay)];
+			draw();
+		},
+		/** The dialogs `only` closed open again, beneath what is open now and without focus, when they still wait. */
+		again() {
+			if (!aside.length) return;
+			const back = aside.flatMap((key) => queue.find((q) => q.key === key && rankOf(q) === 0) ?? []);
+			aside = [];
+			open.unshift(...back.map((alert) => ({ alert, back: undefined, raised: alert.mark })));
+			queue = queue.filter((q) => !back.includes(q));
 			draw();
 		},
 		enter: () => void (open.length && io.enter(open.at(-1)!.alert)), // the page is shown again after Zen had it: the top dialog takes the focus as it did when it opened

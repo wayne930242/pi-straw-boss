@@ -102,7 +102,7 @@ export interface Who extends Shelf { key: string; name: string; role: string; ma
 /** `docFor` opens the document a show_doc path names while its session lists it (doc.ts), or is undefined. */
 export interface ChatDeps { /** `quiet` (Zen, docs/specs/2026-11-24-zen-f.md §3): the message under way is still ash text, with no "Writing now" tag, no caret, no motion, and no live region (a region that grows every 2 s would be read again and again). */ live?: "quiet"; who(): Who; link(name: string): HTMLAnchorElement | undefined; docFor?(path: string): (() => void) | undefined; /** The session route's log: for the head it shows the words only (docs/specs/2026-11-06-head-page-minimal.md). Zen's companion log leaves it out and shows the head's cards as before. */ page?: boolean; /** Whether the unit is a remote base's and its box takes no input now (unreachable or ended): its blocks cannot be submitted, with box_answer_blocked shown. Read at every answer and at `box()`. Without it the unit is local. */ away?(): boolean; /** The net, where a notice's sender (`name (id)`, towerturns.ts `senderOf`) is looked up (senders.ts): its role and kind give the notice its icon where the view draws senders. */ net?(): Net | undefined }
 /** `reveal` opens the log at an entry (scrolled into view and lit), or with none at the newest entry. `log` is the scrolling log, a focus target. `docs` shows Open beside on the show_doc cards whose document is listed now. */
-export interface Chat { apply(event: HistoryEvent): void; reveal(at?: string): void; docs(): void; /** The unit's box may have come or gone (`ChatDeps.away`): the blocks drawn read it again. */ box(): void; /** The boss conversation's runs (src/server/runs.ts `LocalRunRow`): a divider opens each in the log, with how it ended once it has. */ runs(rows: ConversationRun[]): void; /** Draws the log again when the page went into ADE or left it. */ look(): void; /** Puts `el` after the last entry, inside what scrolls. */ tail(el: HTMLElement): void; /** The newest assistant entry, and whether the context was compacted after it; nothing while the log's end is not mounted. */ last(): { answer?: Item; compacted?: boolean }; log: HTMLElement }
+export interface Chat { apply(event: HistoryEvent): void; reveal(at?: string): void; docs(): void; /** The unit's box may have come or gone (`ChatDeps.away`): the blocks drawn read it again. */ box(): void; /** The boss conversation's runs (src/server/runs.ts `LocalRunRow`): a divider opens each in the log, with how it ended once it has. */ runs(rows: ConversationRun[]): void; /** Draws the log again when the page went into ADE or left it. */ look(): void; /** Puts `el` after the last entry, inside what scrolls. */ tail(el: HTMLElement): void; /** The newest assistant entry, and whether the context was compacted after it or a message of his came; nothing while the log's end is not mounted. */ last(): { answer?: Item; compacted?: boolean; followed?: boolean }; log: HTMLElement }
 export type ConversationRun = NonNullable<TowerService["localRuns"]>[number];
 
 /** Who an assistant message is from, as its header says: the unit's role, since the page header already names the session. */
@@ -189,6 +189,8 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 			return b;
 		}));
 	}
+	/** The calls drawn, by their cards: the result each was drawn with, its thumbnails, and whether it stood open by itself. */
+	const calls = new WeakMap<Element, { r?: Item; pics: HTMLElement | null; open: boolean }>();
 	/** A tool call of entry `of` as an action card: its state badge (running, done, failed), name, and one line; arguments (all of them on request) and result inside. */
 	function action(t: NonNullable<Item["tools"]>[number], from: Item) {
 		const of = from.id;
@@ -203,7 +205,9 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		if (open) queueMicrotask(docs);
 		const result = r && h("div", { class: "result" }, r.images ? h("em", null, m.images({ count: r.images })) : null, body, more);
 		const card = ade() ? toolRow(t, r, { seconds: r && ran(from, r), aside: open, args: [args, whole], result, whole: () => data.entry(r!.id) }) : h("details", { class: "act" }, h("summary", { "data-mark": r ? (r.isError ? "error" : "done") : "working" }, h("b", { class: "badge" }), h("code", null, t.name), h("span", { class: "sum" }, t.summary), open), args, whole, result);
-		const pics = r && thumbs(r.id, r.images); // shown under the card, closed or open
+		const pics = (r && thumbs(r.id, r.images)) ?? null; // shown under the card, closed or open
+		card.dataset.call = t.id;
+		calls.set(card, { r, pics, open: card.hasAttribute("open") });
 		return pics ? [card, pics] : [card];
 	}
 	/** How long a call ran: from its message to its result. Of several calls in one message only the whole is known, so none says. */
@@ -291,7 +295,7 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		if (d.front) list.prepend(...made);
 		else list.append(...made);
 		// A message that just arrived or went out comes in with a motion; older pages and a redraw do not.
-		if (loaded && !d.front && !d.rebuild) made.forEach((el, i) => d.added[i]!.id !== quietId && (el.classList.add("fresh"), (el.dataset.born = String(Date.now())))); // a quiet log (Zen) takes the entry that replaces the live text in place, with no fade
+		if (loaded && !d.front && !d.rebuild) made.forEach((el, i) => d.added[i]!.id !== quietId && el.classList.add("fresh")); // a quiet log (Zen) takes the entry that replaces the live text in place, with no fade
 		empty.remove();
 		const svc = who().service;
 		empty.textContent = svc?.state === "standing" && !svc.run ? m.tower_empty() : m.no_transmissions(); // a tower the sb server stands in for says what standing by is
@@ -329,19 +333,21 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		}
 		for (const [id, rule] of rules) if (!shown.has(id)) (rule.el.remove(), rules.delete(id));
 	}
-	// Calls that just received a result are redrawn in place; one that holds the reader's selection waits until the selection is gone (a redraw would drop it).
+	// A call that just received a result is drawn again in its entry; the entry's other calls stay as they are, open or folded as he left them. An entry that holds the reader's selection waits until the selection is gone (a redraw would drop it).
 	const later = new Set<string>();
 	const redraw = (id: string) => {
 		const old = els.get(id), it = model.items.find((x) => x.id === id);
 		later.delete(id);
 		if (!old || !it) return;
 		if (selectedIn(old)) return void later.add(id);
-		const next = render(it);
-		if (old.classList.contains("fresh") && Date.now() - Number(old.dataset.born ?? 0) < 400) next.classList.add("fresh"); // its motion goes on
-		for (const kept of ["data-newest", "data-open"]) if (old.hasAttribute(kept)) next.setAttribute(kept, "");
-		if (newest === old) newest = next;
-		old.replaceWith(next);
-		els.set(id, next);
+		for (const row of old.querySelectorAll<HTMLElement>(".act")) {
+			const was = calls.get(row), t = it.tools?.find((x) => x.id === row.dataset.call), open = row.hasAttribute("open");
+			if (!was || !t || was.r === model.result(t.id)) continue;
+			const next = action(t, it);
+			if (open !== was.open) next[0]!.toggleAttribute("open", open); // he opened or closed it himself
+			row.before(...next);
+			row.remove(), was.pics?.remove();
+		}
 	};
 	const touch = (d: Delta) => d.touched.forEach(redraw);
 	onSelectionEnd(scroller, () => ([...later].forEach(redraw), follow.pinned && !model.detached && !touching() && toBottom()));
@@ -403,7 +409,8 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		tail: (el) => (foot.before(el), keep.observe(el)),
 		last() {
 			const at = model.detached ? -1 : model.items.findLastIndex((it) => it.kind === "assistant");
-			return at < 0 ? {} : { answer: model.items[at], compacted: model.items.slice(at + 1).some((it) => it.type === "compaction") };
+			const after = model.items.slice(at + 1);
+			return at < 0 ? {} : { answer: model.items[at], compacted: after.some((it) => it.type === "compaction"), followed: after.some((it) => it.kind === "user") };
 		},
 		docs,
 		box: () => blocks.forEach((ref) => {

@@ -124,6 +124,10 @@ export interface Activity { text: string; mark: Mark; kind: "thinking" | "tool" 
 /** `wakes`: the tower of the sb server's service, which has no pi to type into while it stands by: Send posts a boss event that wakes it (the server's tower route). `held`: the service stopped waking after repeated crashes; a boss event still wakes it. `allyLive`: an ally run is working and no local run is (a message wakes a run of the boss's own). `ally`: the unit is an ally run's comms, which are read and never written to. */
 export interface Unit { /** It has a pi of its own that takes commands: no tower. */ commands?: boolean; /** The tokens in use. */ ctx?: number; /** When pi compacts, and whether it does now. */ compact?: Compact; /** The head tower: its composer wakes it, and says so (it exists only from the first message). */ head?: boolean; /** Tower runs are headless: the head's composer reads `@<workspace>` (headline.ts). */ headless?: boolean; wakes?: boolean; /** The boss conversation is live (and not ending): a message continues it. */ conversation?: boolean; held?: boolean; allyLive?: boolean; /** The boss is in the live event run: a message goes to it. */ eventRun?: boolean; ally?: boolean; /** The unit is an event run's comms (read only; the boss writes to the tower). */ run?: boolean; name: string; control: boolean; live: boolean; mark: Mark; online: boolean; /** It has just left the net and may go on in a new session (agent.ts `soon`): the box stays open, and sending waits. */ soon?: boolean; /** The unit is a remote base's and its box cannot take typing now (greyed: not live): the notice says so, not that the stream is down. */ away?: boolean; answerable?: boolean; /** Zen's words-only item: it waits with no dialog open, so a reply in words is the answer and the waiting rule does not apply. */ unlocked?: boolean; activity?: Activity }
 
+/** What became of a message sent past the box: it went, it did not, or nobody can say. */
+export type Went = "went" | "refused" | "unsure";
+/** What pi reads as its /compact, with or without instructions. */
+const COMPACT = /^\/compact( |$)/;
 /** The server's input API for one session. */
 /** A file pasted, dropped, or picked: stored by the server, its path goes into the message (upload.ts). */
 export const MAX_FILE = 20 * 1024 * 1024;
@@ -274,29 +278,27 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		});
 		say(""), box.focus(), (box.selectionStart = box.selectionEnd = caret);
 	}
-	/** Sends a command past the box, only into an empty editor of the terminal (`clean`, src/control.ts). */
-	async function sendCommand(command: string, show: boolean, confirmed = false) {
+	const sendCommand = (command: string, show: boolean, confirmed = false) => sendPast(command, m.cmd_sent({ command }), show, confirmed);
+	/** Sends a command, or a message of the page's own, past the box, only into an empty editor of the terminal (`clean`, src/control.ts); `said` is the note once it went. */
+	async function sendPast(command: string, said: string, show: boolean, confirmed: boolean): Promise<Went> {
 		(busy = true), draw(), say(m.sending());
 		const r = await post("input", { text: command, as: "send", clean: true, confirmed }).catch(() => undefined);
 		(busy = flights.has(key) || takes.has(key)), draw();
-		const why = ({ draft: m.cmd_draft, covered: m.cmd_covered, unread: m.cmd_unread } as Record<string, () => string>)[r?.body.error ?? ""];
-		const text = r?.ok ? m.cmd_sent({ command }) : (why?.() ?? (!r || r.status === 504 ? m.unsure() : (operateWhy(r) ?? r.body.reason ?? m.refused({ status: r.status })))), tone = r?.ok ? "ok" : "error";
-		if (!form.isConnected) return void (here(key).map((c) => c.say(text, tone)).length || leaveNote(key, [tone, text]), carryDrafts()); // he left the session meanwhile
-		if (r?.ok) return say(text, tone), show && o.commands!.terminal();
-		if (r?.body.error === "confirm") return ((again) => ask(again.ask, again.yes ?? m.send_command({ command }), () => void sendCommand(command, show, true), document.activeElement !== box ? first() : ""))(compactAsk(true, unit.compact?.running)!); // it began to work after the page's last look; he may be typing by now
-		if (!why) return say(text, tone);
+		const went: Went = r?.ok ? "went" : !r || r.status === 504 ? "unsure" : "refused", why = ({ draft: m.cmd_draft, covered: m.cmd_covered, unread: m.cmd_unread } as Record<string, () => string>)[r?.body.error ?? ""];
+		const text = r?.ok ? said : (why?.() ?? (went === "unsure" ? m.unsure() : r!.body.error === "working" ? m.ade_retry_working() : (operateWhy(r!) ?? r!.body.reason ?? m.refused({ status: r!.status })))), tone = r?.ok ? "ok" : "error";
+		if (!form.isConnected) return here(key).map((c) => c.say(text, tone)).length || leaveNote(key, text ? [tone, text] : undefined), carryDrafts(), went; // he left the session meanwhile
+		if (r?.ok) return say(text, tone), show && o.commands!.terminal(), went;
+		if (r?.body.error === "confirm") return ((again) => ask(again.ask, again.yes ?? m.send_command({ command }), () => void sendCommand(command, show, true), document.activeElement !== box ? first() : ""))(compactAsk(true, unit.compact?.running)!), went; // it began to work after the page's last look; he may be typing by now
+		if (!why) return say(text, tone), went;
 		const look = h("button", { type: "button", class: "cmp-yes" }, m.cmd_show_terminal());
 		look.onclick = () => (say(""), o.commands!.terminal());
-		say(text, tone, look);
+		return say(text, tone, look), went;
 	}
-	/** Sends a message of the page's own, past the box, whose draft stays; false when it did not go. */
-	async function sendText(text: string): Promise<boolean> {
+	/** Sends a message of the page's own to a session at rest, past the box, whose draft stays. */
+	async function sendText(text: string): Promise<Went> {
 		const why = blocked(unit);
 		if (why) say(why, "error");
-		if (why || busy) return false;
-		const flight: Flight = { answer: post("input", { text, as: "send", confirmed: false }) };
-		await land(flight);
-		return flight.answer.then((r) => r.ok, () => false);
+		return why || busy ? "refused" : sendPast(text, "", false, false);
 	}
 	/** Waits for a send, this composer's or another's of the session, and says how it went; a detached composer touches nothing. */
 	async function land(flight: Flight, { sent } = flight) {
@@ -323,6 +325,8 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		if (why) return say(why, "error");
 		if (new TextEncoder().encode(text).length > MAX_TEXT) return say(m.too_long(), "error");
 		const command = !confirmed && endsSession(text, unit);
+		const stops = !confirmed && !unit.wakes && COMPACT.test(text.trim()) && compactAsk(unit.mark === "working" || Boolean(unit.compact?.running), unit.compact?.running);
+		if (stops) return ask(stops.ask, stops.yes ?? m.send_command({ command: "/compact" }), () => submit("send", text), first()); // as its button does; a queued one would reach the model as words
 		if (command) return ask(endingAsk(command), m.send_command({ command }), () => submit(as, text));
 		// The head's composer reads `@<workspace>` (headline.ts): the rest goes straight to that tower. Headless runs only; the server refuses `to` with them off.
 		const line = unit.head && unit.headless ? headLine(text) : { text }, to = !line.to && unit.headless ? o.target?.to() : undefined;

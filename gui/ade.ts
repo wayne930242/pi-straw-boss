@@ -39,12 +39,15 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 	const menu = h("button", { type: "button", class: "ade-menu", "aria-label": m.ade_list() });
 	const drawer = () => document.dispatchEvent(new Event("sb-drawer"));
 	menu.onclick = drawer;
-	shell.append(list.el, menu, start, plain);
+	shell.append(menu, start, plain);
+	shell.querySelector("#stage")?.before(menu); // the Tab key goes as the eye does: the switch, the list, the conversation
 	/** On a phone the list stands in the drawer, once that chunk is here, and moves with it. */
 	const phoned = (el: HTMLElement) => {
-		const home = (matchMedia("(max-width: 640px)").matches && document.querySelector(".drawer")) || shell;
-		if (el.parentNode !== home) home.append(el);
+		const drawn = matchMedia("(max-width: 640px)").matches && document.querySelector(".drawer");
+		if (el.parentNode !== (drawn || shell)) drawn ? drawn.append(el) : menu.before(el);
 	};
+
+	phoned(list.el);
 
 	function close() {
 		term?.off?.();

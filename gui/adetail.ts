@@ -7,6 +7,7 @@ import { plainError } from "./adeerror.ts";
 import type { SessionPost } from "./answer.ts";
 import { waitActions } from "./asks.ts";
 import type { Chat } from "./chat.ts";
+import type { Went } from "./composer.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import { waitCard } from "./waitcard.ts";
@@ -20,44 +21,62 @@ export interface TailDeps {
 	ask: HTMLElement; home: HTMLElement;
 	/** Where an answer to a wait of the tower `key` goes. */
 	post(key: string): SessionPost;
-	/** Sends the message that asks it to go on; false when it did not go. */
-	retry(): Promise<boolean>;
+	/** Sends the message that asks it to go on. */
+	retry(): Promise<Went>;
 	terminal(): void;
 }
 export interface TailState { net?: Net; key?: string; /** The stream is live. */ live: boolean; /** The error it stopped on, while it does nothing. */ fault?: Item; /** A message may be sent now. */ ready: boolean; /** It has a terminal to show. */ control: boolean; /** Opens the model picker, when the session offers one. */ model?(): void }
 
 type Raised = { id: string; ws: string; tower: string; wait: BossWait; box: boolean };
-/** The open waits for the boss that the agent of session `key` raised, in this session or an earlier one, on whichever tower holds them. */
-export const raisedBy = (net: Net | undefined, key: string | undefined): Raised[] =>
+/** The open waits for the boss, on whichever tower holds them. */
+const openWaits = (net: Net | undefined): Raised[] =>
 	[...(net?.bases ?? []).map((b) => ({ ws: b.id, tower: b.tower, box: Boolean(b.box) })), { ws: HEAD_KEY, tower: net?.head, box: false }]
-		.flatMap(({ ws, tower, box }) => (tower?.service?.memory?.bossWaits ?? []).flatMap((wait) => (((from) => key && from && !wait.state && agentOf(from) === agentOf(key))(wait.card?.from?.key) ? [{ id: `${ws}\u001f${wait.id}`, ws, tower: tower!.key, wait, box }] : [])));
+		.flatMap(({ ws, tower, box }) => (tower?.service?.memory?.bossWaits ?? []).flatMap((wait) => (wait.state ? [] : [{ id: `${ws}\u001f${wait.id}`, ws, tower: tower!.key, wait, box }])));
+/** Those that the agent of session `key` raised, in this session or an earlier one. */
+export const raisedBy = (net: Net | undefined, key: string | undefined): Raised[] => openWaits(net).filter(({ wait }) => ((from) => key && from && agentOf(from) === agentOf(key))(wait.card?.from?.key));
+
+/** The cards of the open waits, by wait. They outlive the conversation they were drawn in: a half-typed reply is still there when the agent goes on in another session, and when he comes back from another agent. */
+interface Kept { card: ReturnType<typeof waitCard>; /** The tower that holds the wait now. */ tower: string }
+const cards = new Map<string, Kept>();
+/** The errors whose "Try again" was pressed, by session and entry, and whether it is known to have gone: one press for each, however often the card is drawn again. */
+const tries = new Map<string, "sent" | "unsure">();
 
 export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) {
-	const waits = h("div", { class: "ade-waits" }), stop = h("div", { class: "ade-stop" }), tail = h("div", { class: "ade-tail" }, waits, stop), cards = new Map<string, ReturnType<typeof waitCard>>();
-	let on = false, drawn = "";
+	const waits = h("div", { class: "ade-waits" }), stop = h("div", { class: "ade-stop" }), tail = h("div", { class: "ade-tail" }, waits, stop);
+	let on = false, drawn = "", now: TailState;
 	ask.dataset.tag = m.ade_tag_answer(); // drawn in ADE only (adetalk.css)
 	function drawWaits(net: Net | undefined, key: string | undefined, live: boolean) {
-		const now = raisedBy(net, key).filter((r) => !r.wait.answered || cards.has(r.id)); // one he answered elsewhere is no question; one he answered here says so until its tower is done with it
-		for (const [id, card] of cards) if (!now.some((r) => r.id === id)) (card.el.remove(), cards.delete(id));
-		for (const { id, ws, tower, wait, box } of now) {
-			const had = cards.get(id), card = had ?? waitCard({ host: "row", open: true, wait, actions: waitActions({ ws, id: wait.id, tower }, post(tower)), ...(ws === HEAD_KEY && { head: true }), ...(box && { box }) });
-			if (!had) (cards.set(id, card), waits.append(card.el));
-			card.update(wait, live);
+		const open = new Set(openWaits(net).map((r) => r.id)), mine = raisedBy(net, key).filter((r) => !r.wait.answered || cards.has(r.id)); // one he answered elsewhere is no question; one he answered here says so until its tower is done with it
+		for (const [id, { card }] of cards) {
+			if (!mine.some((r) => r.id === id)) card.el.remove();
+			if (net && !open.has(id)) cards.delete(id);
+		}
+		for (const { id, ws, tower, wait, box } of mine) {
+			const had = cards.get(id), kept: Kept = had ?? { tower, card: waitCard({ host: "row", open: true, wait, actions: waitActions({ ws, id: wait.id, tower }, (action, body) => post(kept.tower)(action, body)), ...(ws === HEAD_KEY && { head: true }), ...(box && { box }) }) };
+			kept.tower = tower;
+			if (!had) cards.set(id, kept);
+			if (!waits.contains(kept.card.el)) waits.append(kept.card.el);
+			kept.card.update(wait, live);
 		}
 	}
-	function drawStop({ fault, ready, control, model }: TailState) {
-		const sig = fault ? JSON.stringify([fault.id, ready, control, Boolean(model)]) : "";
+	function drawStop({ key, fault, ready, control, model }: TailState) {
+		const id = `${key}/${fault?.id}`, tried = tries.get(id), sig = fault ? JSON.stringify([id, tried, ready, control, Boolean(model)]) : "";
 		if (sig === drawn) return; // the button he is on stays
 		drawn = sig;
 		if (!fault) return stop.replaceChildren();
 		const { title, todo } = plainError(fault.error), again = h("button", { type: "button", class: "ask-send" }, m.ade_retry());
 		const quiet = (label: string, act: () => void) => Object.assign(h("button", { type: "button", class: "ask-cancel" }, label), { onclick: act });
-		again.onclick = () => ((again.disabled = true), void retry().then((went) => (again.disabled = went))); // once: the card goes when it works again
-		stop.replaceChildren(h("section", { class: "ade-error" }, h("b", { class: "ade-tag" }, m.ade_tag_error()), h("h3", null, title), h("p", null, todo), fault.error ? h("p", { class: "ade-raw" }, h("span", null, m.ade_raw()), h("code", null, fault.error)) : null,
-			h("div", { class: "ask-acts" }, ready && again, ready && model && quiet(m.cmd_model(), model), control && quiet(m.cmd_show_terminal(), terminal))));
+		again.disabled = Boolean(tried);
+		again.onclick = () => {
+			(again.disabled = true), tries.set(id, "sent"); // once: the card goes when it works again
+			void retry().then((went) => (went === "refused" ? ((again.disabled = false), tries.delete(id)) : tries.set(id, went === "unsure" ? "unsure" : "sent"), on && drawStop(now)));
+		};
+		stop.replaceChildren(h("section", { class: "ade-error" }, h("b", { class: "ade-tag" }, m.ade_tag_error()), h("h3", null, title), h("p", null, todo), fault.error ? h("p", { class: "ade-raw" }, h("span", null, m.ade_raw()), h("code", null, fault.error)) : null, tried === "unsure" && h("p", { role: "status" }, m.unsure()),
+			h("div", { class: "ask-acts" }, ready && tried !== "unsure" && again, ready && model && quiet(m.cmd_model(), model), control && quiet(m.cmd_show_terminal(), terminal))));
 	}
 	return {
 		update(s: TailState) {
+			now = s;
 			if (inAde() !== on) {
 				on = !on;
 				if (on) (tail.append(ask), chat.tail(tail));

@@ -29,7 +29,12 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	let queue: HistoryEvent[] = [], stale = false, waiting: ReturnType<typeof setTimeout> | undefined;
 	const seen = new Map<string, Set<string>>(); // each unit's documents at the last snapshot: what is new arrives
 	/** A phone's Info opens the dossier over the full-screen comms, and its × closes it. */
-	const fullScreen = (on?: boolean) => dossierView.classList.toggle("full", on);
+	const fullScreen = (on?: boolean) => {
+		const at = document.activeElement, was = dossierView.classList.contains("full"), now = dossierView.classList.toggle("full", on);
+		if (!ade?.() || now === was) return;
+		if (now) dossierView.querySelector<HTMLElement>(".d-x")?.focus(); // ADE's sheet takes the focus, and gives it back to its button unless he is somewhere else
+		else if (!at || at === document.body || dossierView.contains(at)) sessionView.querySelector<HTMLElement>(".head-info")?.focus({ preventScroll: true });
+	};
 	const dossier = mountDossier(dossierView, scene, { openTile, fullScreen, ade });
 	const session = mountSession(scene, {
 		view: sessionView, data, openTile, embedTerminal, online, fullScreen, ade,
@@ -62,6 +67,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	}
 	const api = {
 		terminal: session.terminal,
+		details: fullScreen,
 		locate: (key: string) => locate(scene.net, key),
 		show(requested: NetRoute, before: NetRoute, from?: DOMRect) {
 			[asked, previous] = [requested, before];

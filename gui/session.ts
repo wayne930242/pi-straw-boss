@@ -52,7 +52,7 @@ export interface SessionDeps {
 
 export function mountSession(scene: Readonly<Scene>, { view, data, openTile, embedTerminal, online, fullScreen, opened, ade = () => false }: SessionDeps) {
 	let chat: Chat | undefined, composer: ReturnType<typeof mountComposer> | undefined, asker: ReturnType<typeof mountAnswer> | undefined, entering = 0;
-	let unembed: (() => void) | undefined, pendingMode: "term" | undefined, modeTurn = 0, shown: "chat" | "term" = "chat", under = false, held: string | undefined, onward: { key: string; term: boolean; typing: boolean; sink: boolean } | undefined; // onward: the session the page goes on to by itself, and how it leaves the one before
+	let unembed: (() => void) | undefined, pendingMode: "term" | undefined, modeTurn = 0, shown: "chat" | "term" = "chat", under = false, held: string | undefined, writing = false, onward: { key: string; term: boolean; typing: boolean; sink: boolean } | undefined; // onward: the session the page goes on to by itself, and how it leaves the one before; writing: he was in the box of the one before, and this one's has not taken him yet
 	/** What stands where a tower's terminal would be while the sb server's service has no run live (the server answers its keys and mirror with 409): a sentence, and no pad over an empty box. */
 	const holdOf = (key: string) => termHold(locate(scene.net, key)?.u.service);
 	let tail: ReturnType<typeof mountTail> | undefined; // what stands at the end of the log in ADE
@@ -88,7 +88,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 		const note = h("p", { class: "direct-note", role: "status" });
 		const send: typeof raw = (action, body) => raw(action, body).then((r) => (headRoute && action === "input" && typeof body.to === "string" && r.ok && sentTo(note, body.to), r));
 		[composer, asker] = [mountComposer(view.querySelector(".composer-root")!, key, send, undefined, { commands: { row: true, terminal: () => setMode("term") }, ...(picker && { target: { button: picker.button, to: () => target?.ws, placeholder: () => (target ? m.placeholder_direct({ name: target.label }) : undefined) } }) }), mountAnswer(view.querySelector(".ask-root")!, { key, post: send, box: () => Boolean(locate(scene.net, key)?.base.box), show: () => setMode("term") })];
-		tail = mountTail({ chat, ask: view.querySelector<HTMLElement>(".ask-root")!, home: view.querySelector<HTMLElement>(".head-acts")!, post: (k) => answerPost(k, () => data(k).post), retry: () => composer?.sendText(RETRY_TEXT) ?? Promise.resolve(false), terminal: () => setMode("term") });
+		tail = mountTail({ chat, ask: view.querySelector<HTMLElement>(".ask-root")!, home: view.querySelector<HTMLElement>(".head-acts")!, post: (k) => answerPost(k, () => data(k).post), retry: () => composer?.sendText(RETRY_TEXT) ?? Promise.resolve("refused" as const), terminal: () => setMode("term") });
 		if (picker) ((view.querySelector(".composer-root .composer") ?? view.querySelector(".composer-root"))!.append(note), view.querySelector(".comms-in")!.append(picker.veil)); // the note at the composer's foot
 		mountQueueEdit(view, () => composer?.takeQueue() ?? Promise.resolve());
 		mountQueueFold(view);
@@ -99,10 +99,16 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 		pendingMode = undefined;
 		chat.reveal(scene.route.at);
 		opened();
-		if (!own) claim();
-		else if (own.typing) composer.box.focus({ preventScroll: true }); // he goes on typing in the box he was in; a move he did not ask for takes no other focus
+		if (!own) claim(); // a move he did not ask for takes no focus, but that of a box he was typing in (`resume`)
 	}
-	/** He was typing in the terminal of the session before: what he types on goes nowhere, not to the page's keys either, until he puts the focus somewhere. */
+	/** He goes on typing in the box he was in, as soon as it takes words, unless he has put the focus somewhere himself meanwhile. */
+	function resume() {
+		if (!writing || !composer) return;
+		writing = false;
+		const at = document.activeElement;
+		if (!at || at === document.body || at === view) composer.box.focus({ preventScroll: true });
+	}
+	/** He was typing in the session before, in its terminal or in a box whose successor is not here yet: what he types on goes nowhere, not to the page's keys either, until he puts the focus somewhere. */
 	function hush() {
 		Object.assign(view, { tabIndex: -1 }).setAttribute("data-hush", "");
 		view.focus({ preventScroll: true });
@@ -138,6 +144,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 		const box = view.querySelector<HTMLElement>(".ade-state"), late = ade() && !scene.info, first = ade() && !late && !head && composer?.ready() && view.querySelector(".chat-list > .chat-empty"), say = late ? "late" : first ? "first" : "";
 		if (!box) return;
 		view.querySelector(".composer-root")!.toggleAttribute("inert", late);
+		if (!late) resume();
 		text(view, ".head-info", ade() ? m.ade_info() : m.info());
 		box.hidden = !say;
 		if (!say || box.dataset.say === say) return;
@@ -149,18 +156,19 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 	return {
 		get chat() { return chat; },
 		/** The page is about to go on to `key` by itself: in the mode it is in, and with the keyboard only if he is in the box. */
-		onward: (key: string) => void (onward = { key, term: shown === "term", typing: Boolean(composer && document.activeElement === composer.box), sink: Boolean(document.activeElement?.matches(".term-sink") && view.contains(document.activeElement)) }),
+		onward: (key: string) => void (onward = { key, term: shown === "term", typing: writing || Boolean(composer && document.activeElement === composer.box), sink: Boolean(document.activeElement?.matches(".term-sink") && view.contains(document.activeElement)) }),
 		/** A session other than the one shown: the comms start over for `key`. */
 		open(key: string) {
 			[chat, composer, asker, tail, picker, target] = [undefined, undefined, undefined, undefined, undefined, undefined];
 			delete view.dataset.role; // the role of the unit before is not this one's until the next draw
 			view.replaceChildren(html(`<p class="lost">${m.opening_channel()}</p>`));
-			onward?.key === key && onward.sink ? hush() : unhush(); // a view that was hidden may never have told of its blur
+			writing = onward?.key === key && onward.typing;
+			writing || (onward?.key === key && onward.sink) ? hush() : unhush(); // a view that was hidden may never have told of its blur
 			void enter(key);
 		},
 		/** A route that is not a session: its comms go, since entries that wait hidden with content-visibility keep a page with moving parts producing frames. */
 		close() {
-			entering++;
+			entering++, (writing = false);
 			(chat = composer = asker = tail = undefined), (picker = target = undefined), view.replaceChildren();
 			delete view.dataset.role;
 		},
@@ -179,7 +187,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 			const isHead = hit?.base.id === HEAD_KEY, headUnit = isHead ? scene.net?.head : undefined, role = u?.role ?? scene.info?.role;
 			if (role) view.dataset.role = role; // a theme dresses the page by it (Raven Keep's rooms)
 			view.querySelector<HTMLElement>(".modes")?.toggleAttribute("hidden", !u?.control || headUnit?.state === "absent"); // the head has no terminal before it exists
-			const adeNow = inAde(), last = adeNow ? chat?.last() : undefined; // ADE: what stands at the end of the log, and the tokens, which a compaction has just made old
+			const adeNow = inAde(), last = adeNow ? chat?.last() : undefined; // ADE: what stands at the end of the log, and the tokens, which a compaction has just made old and nobody knows while the log's end is not mounted
 			if (adeNow) void adeLook();
 			chat?.look();
 			chat?.docs();
@@ -238,8 +246,8 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 			if (notes) (fillHeadActs(view.querySelector<HTMLElement>(".head-acts")!, isHead ? u?.service : undefined, isHead && headUnit?.state !== "absent"), fillConversation(view.querySelector<HTMLElement>(".tower-conv")!, hit?.base.id ?? wsOf(scene), isHead ? undefined : u?.service), fillMemory(view.querySelector<HTMLElement>(".tower-memory")!, hit?.base.id ?? wsOf(scene), isHead ? headMemory(u?.service?.memory) : u?.service?.memory)); // the head's page is the conversation and its composer: its actions sit beside the composer (headacts.ts), it has no conversation line and its memory shows only when there is something to read (headpage.ts)
 			if (shown === "term" && (holdOf(u?.key ?? "") !== held || under !== ade())) setMode("term", under !== ade()); // the tower woke or went to stand by: the terminal or its sentence changes; or the page went to ADE or out of it
 			if (picker) (picker.button.hidden = !(isHead && u?.service?.headless), picker.button.hidden && ((target = undefined), picker.close(false)), picker.sync()); // headless runs only: with them off the server refuses `to`, and there is no button
-			composer?.update(composerUnit(u, { name, mk, state, online: online() && can(hit?.base, "input"), away: !can(hit?.base, "input"), role: scene.info?.role, head: isHead, ctx: last?.compacted ? undefined : scene.ctx, soon }));
-			const fault = last?.answer?.stop === "error" && !["working", "commanding", "waiting"].includes(mk) ? last.answer : undefined, ready = Boolean(composer?.ready());
+			composer?.update(composerUnit(u, { name, mk, state, online: online() && can(hit?.base, "input"), away: !can(hit?.base, "input"), role: scene.info?.role, head: isHead, ctx: adeNow && (!last?.answer || last.compacted) ? undefined : scene.ctx, soon }));
+			const fault = last?.answer?.stop === "error" && !last.compacted && !last.followed && !["working", "commanding", "waiting"].includes(mk) ? last.answer : undefined, ready = Boolean(composer?.ready());
 			tail?.update({ net: scene.net, key: u?.key, live: online() && can(hit?.base, "input"), fault, ready, control: Boolean(u?.control), model: composer?.commands().find((c) => c.name === "model")?.run });
 			asker?.update(u?.pending, canAnswer(mk, Boolean(u?.control), online() && can(hit?.base, "input")), can(hit?.base, "input") ? undefined : m.box_answer_blocked()); // its dialog above the composer, answerable or not; an away box's says why, as Zen's and the dock's do
 			fillState(isHead);

@@ -32,8 +32,22 @@ export interface NetInput { /** The tower service of a workspace, when the sb se
 
 const RECENT_MS = 10 * 60_000;
 
+type Raiser = NonNullable<WaitCardView["from"]>;
+/** The session ids of the raisers that the net does not have, by what the page gets of them: the server's reading asks who goes on for them (`follow`), and the id itself never leaves. */
+const left = new WeakMap<Raiser, string>();
 /** A raiser as the page gets it: the unit key when the net has the session, not its id. */
-const raiserView = ({ id, ...rest }: NonNullable<WaitCardView["from"]>, keys: Map<string, string>): NonNullable<WaitCardView["from"]> => ({ ...rest, ...(id && keys.get(id) ? { key: keys.get(id)! } : {}) });
+function raiserView({ id, ...rest }: Raiser, keys: Map<string, string>): Raiser {
+	const key = id && keys.get(id), view = { ...rest, ...(key ? { key } : {}) };
+	if (id && !key) left.set(view, id);
+	return view;
+}
+/** The cards whose raiser has left the net name the session its agent goes on in, if there is one. The cards stay on the tower that holds them, for the same pages. */
+function follow(net: Net, agents: Agents | undefined) {
+	for (const tower of [...net.bases.map((b) => b.tower), net.head]) for (const { card } of tower?.service?.memory?.bossWaits ?? []) {
+		const id = card?.from && left.get(card.from), key = id && agents?.heir(id);
+		if (key) Object.assign(card!.from!, { key, heir: true });
+	}
+}
 // A base needs a tower or a joined session. Its other pi panes appear under `outside` unless they are closing (`sb_closing`).
 // `refs` allows only files under pi's session directory or files verified by the tower's event reader.
 export function buildNet({ sessions, panes: ps, workspaces: all, children, services, head, leads, sessionDir = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions") }: NetInput, refs = new Map<string, Ref>()): Net {
@@ -146,6 +160,7 @@ export function netSource(env: { agents?: Agents; /** The plain terminals, for a
 		if (lite) return seen; // a timer's reading (the backstop, the dialog forwarder): the registry and the dialogs' binding, not what only the page draws
 		await env.agents?.look(new Set(next.keys()));
 		for (const u of seen.bases.flatMap((b) => [...b.tabs.flatMap((t) => t.units), ...b.outside])) Object.assign(u, env.agents?.of(u.key));
+		follow(seen, env.agents);
 		const files = env.board?.begin?.();
 		const board = env.board?.rows(seen, live.map((x) => x.id), files), cap = board && env.board?.capacity?.(files), pool = board && env.board?.pool?.(), boarded = board ? { ...seen, board, ...(cap ? { capacity: cap } : {}), ...(pool ? { pool } : {}) } : seen, snap = env.auto?.(), lines = env.lines?.(), lined = lines ? { ...boarded, lines } : boarded, able = env.autoable?.() ? { ...lined, autoable: true as const } : lined, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
 		if (!yards) return shown;

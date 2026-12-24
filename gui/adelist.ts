@@ -74,7 +74,7 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 		const flip = () => (flips.flip(l.id), redraw());
 		fold.onclick = flip;
 		if (!l.route) go.onclick = () => (l.plain ? plain(l.plain) : flip());
-		return h("div", { class: "ade-row", "data-kind": l.kind }, fold, go, h("b", { class: "ade-word" }));
+		return h("div", { class: "ade-row", "data-kind": l.kind }, fold, go, h("b", { class: "ade-word", "aria-hidden": "true" }));
 	};
 	/** Only what differs is written: a snapshot that changes one state touches one row. */
 	const fill = (row: HTMLElement, l: Line) => {
@@ -82,6 +82,7 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 		const put = (on: HTMLElement, name: string, value: string | undefined) => on.getAttribute(name) !== (value ?? null) && (value === undefined ? on.removeAttribute(name) : on.setAttribute(name, value));
 		if (go.textContent !== l.name) [go.textContent, go.title] = [l.name, l.name];
 		if (word.textContent !== say) word.textContent = say;
+		put(go, "aria-label", say && `${l.name}, ${say}`); // the word is told with the link
 		put(row, "data-word", l.word);
 		put(row, "data-sub", l.sub && "");
 		put(row, "data-fold", l.fold);
@@ -93,7 +94,7 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 	};
 	/** The waiting ones under the visible part of the list. */
 	const under = () => {
-		const foot = rows.scrollTop + rows.clientHeight, els = new Map([...rows.children].map((e) => [(e as HTMLElement).dataset.key, e as HTMLElement]));
+		const foot = rows.scrollTop + rows.clientHeight, els = new Map([...rows.children].filter((e) => !e.classList.contains("leaving")).map((e) => [(e as HTMLElement).dataset.key, e as HTMLElement]));
 		return lines.flatMap((l) => ((e) => (l.word === "need" && e && e.offsetTop + e.offsetHeight / 2 > foot ? [e] : []))(els.get(l.id)));
 	};
 	const count = () => {
@@ -114,7 +115,7 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 	box.oninput = redraw;
 	box.addEventListener("keydown", (e) => {
 		if (e.key === "Escape" && box.value) (e.preventDefault(), (box.value = ""), redraw());
-		if (e.key === "Enter" && !e.isComposing) [...rows.querySelectorAll<HTMLElement>(".ade-go")].find((g) => g.hasAttribute("data-route"))?.click();
+		if (e.key === "Enter" && !e.isComposing) [...rows.querySelectorAll<HTMLElement>(".ade-row:not(.leaving) .ade-go")].find((g) => g.hasAttribute("data-route"))?.click();
 	});
 	below.onclick = () => under()[0]?.scrollIntoView({ block: "center" });
 	rows.addEventListener("scroll", count);
