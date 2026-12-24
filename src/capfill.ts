@@ -15,7 +15,7 @@ import { snapshotScan } from "./todo.ts";
 import { ledgerScan } from "./todo/replay.ts";
 import { launchFacts } from "./queue/launch.ts";
 import { ownsBoard } from "./trainrole.ts";
-import { ownTickets, ticketIndex, type TicketRow } from "./ticketindex.ts";
+import { boundRows, ownTickets, ticketIndex, type TicketRow } from "./ticketindex.ts";
 
 /** The tickets that open work here names, whole list or none: a list that does not read says nothing, never "no ticket". */
 const worksOf = (snapshot: unknown): string[] | undefined => ((tasks) => (Array.isArray(tasks) ? [...new Set(tasks.flatMap((t) => (t?.status === "pending" || t?.status === "in_progress" || ridingLinks(t).length ? ticketsOf({ subject: String(t.subject ?? ""), metadata: t.metadata }) : [])))].sort() : undefined))((snapshot as { tasks?: unknown } | null | undefined)?.tasks);
@@ -81,7 +81,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 				const open = new Set(list.filter((t) => t.status !== "completed").map((t) => t.id));
 				if (held.some((id) => !open.has(id))) snoozes = snoozes.filter((s) => s.todo === undefined || open.has(s.todo));
 				tickets = ticketIndex.build(todosOf(snapshot) ?? [], tickets, cfg.now()); // the owner lookup's index, built with the rest only when the list changed
-				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...indexWaits(snapshot, cfg.now(), state.saved.manualThrough), ...launchFacts(at.committed, list, id), ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))), ...(tickets.length ? { tickets } : {}) }];
+				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...indexWaits(snapshot, cfg.now(), state.saved.manualThrough), ...launchFacts(at.committed, list, id), ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))), ...(tickets.length ? { tickets } : {}), ...((bound) => bound.length && { bound })(boundRows(snapshot)) }];
 				[at.key, at.works] = [JSON.stringify(at.facts), worksOf(snapshot)];
 			}
 			line = lineFor(id, at);

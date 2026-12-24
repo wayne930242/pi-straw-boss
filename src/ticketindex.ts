@@ -33,3 +33,10 @@ export function readTickets(raw: unknown): TicketRow[] {
 export function ownTickets(dir: string, session: string): TicketRow[] {
 	try { return readTickets((JSON.parse(readFileSync(join(dir, `${session}.json`), "utf8")) as { tickets?: unknown }).tickets); } catch { return []; }
 }
+
+/** A todo in progress that is bound to a branch (`metadata.boundBranch`), so that whoever starts work on the same branch hears of it (samework.ts). */
+export interface BoundRow { todo: number; repo: string; ref: string }
+/** The reader's check of a file's `bound`: known fields only, 64 rows at most. */
+export const readBound = (raw: unknown): BoundRow[] => (Array.isArray(raw) ? raw : []).flatMap((r: Record<string, unknown> | null): BoundRow[] =>
+	(Number.isSafeInteger(r?.todo) && typeof r!.repo === "string" && r!.repo && typeof r!.ref === "string" && /^[^\s\p{Cc}]{1,200}$/u.test(r!.ref) ? [{ todo: r!.todo as number, repo: r!.repo, ref: r!.ref }] : [])).slice(0, TICKETS);
+export const boundRows = (snapshot: unknown): BoundRow[] => ((tasks) => readBound((Array.isArray(tasks) ? tasks : []).flatMap((t) => (t?.status === "in_progress" ? [{ ...t.metadata?.boundBranch, todo: t.id }] : []))))((snapshot as { tasks?: unknown } | null | undefined)?.tasks);

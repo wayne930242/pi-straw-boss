@@ -59,6 +59,7 @@ import { registerForkImport } from "./forkimport.ts";
 import { registerCarry } from "./carry.ts";
 import { registerLinkGuard } from './pool/linkguard.ts';
 import { createPool } from "./pool/tool.ts";
+import { registerSameWork } from "./samework.ts";
 import { registerPoolFence } from "./pool/fence.ts";
 import { poolEnabled } from "./pool/store.ts";
 import { registerTicketClaims } from "./pool/teamwork.ts";
@@ -114,6 +115,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		registerForkImport(kit, { callTower: (...a) => reach.callTower(...a) });
 		registerPoolFence(kit, () => (poolEnabled(guiDir) ? pool.refusal() : "the work pool is off on this computer (config.json pool.enabled: false)")); // the guard sb-pool: a pool claim's copy counts only where its claim is held, and its end reaches the pool (pool/fence.ts)
 		registerTicketClaims(kit, () => Boolean(s.remoteOrigin || link.remoteScope() || runMode.active()));
+		registerSameWork(kit, () => Boolean(s.remoteOrigin || link.remoteScope() || runMode.active())); // another main has the work of the todo that starts here (samework.ts)
 		registerCarry(kit); // the guard sb-carry: a rotation's or a handover's successor imports its predecessor's todos before it creates any (carry.ts)
 		const forks = createForks(kit, { holds: holdsTopic, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), callTower: (...a) => reach.callTower(...a), read: () => reach.read(), post: (...a) => reach.post(...a), refresh: () => capFill.refresh() });
 		const pool = createPool(kit, { answer: (p, cwd) => claims.answer(p, cwd), read: reach.read, ask: cfg.ask ?? look?.ask, pull:async(item,device,approve)=>String((await link.waitOp({op:'pool-pull',item,device,approve})).text), priorityProof, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), topic: (cwd) => topics.current(cwd), attended: () => link.attended(), push: async (item) => String((await link.waitOp({ op: "pool-push", item })).text) }); // the work pool (docs/specs/2026-12-02-todo-pool.md)

@@ -5,6 +5,7 @@ import { ledgerList } from "../forkimport.ts";
 import type { Ask } from "../host.ts";
 import type { Kit } from "../state.ts";
 import { readTickets } from "../ticketindex.ts";
+import { claimNote } from "../samework.ts";
 import { claimReservation, deviceRoom } from "../workercap.ts";
 import { boundRefusal, sourceFree } from "./bound.ts";
 import { importClaim } from "./claim-import.ts";
@@ -44,7 +45,8 @@ async function openTickets({ guiDir, s }: Kit) {
 	return open;
 }
 
-function plainClaim({ guiDir, pi, cfg, s, me }: Kit, side: ClaimSide, it: Item) {
+async function plainClaim(kit: Kit, side: ClaimSide, it: Item) {
+	const { guiDir, pi, cfg, s, me } = kit;
 	const now = cfg.now(), { key } = side, by = me(), tasks = ledgerList(s.branch())?.tasks ?? [];
 	if (it.state === "claimed" && it.claim && holdsFor(guiDir, it.claim.by, by)) {
 		const { n, cars, imported } = it.claim, copy = tasks.find(t => t.status !== "deleted" && ((m) => m?.item === it.id && m.claim === n)(poolMark(t)));
@@ -63,7 +65,9 @@ function plainClaim({ guiDir, pi, cfg, s, me }: Kit, side: ClaimSide, it: Item) 
 		returnItem(guiDir, key, it.id, { n: got.n, now, why: "no room on the device", uncounted: true, release: true });
 		return { refusal: room };
 	}
-	return importClaim(pi.events, by, got.item.task.subject, { item: it.id, claim: got.n, path: got.file });
+	const { task } = got.item, done = await importClaim(pi.events, by, task.subject, { item: it.id, claim: got.n, path: got.file });
+	const note = await claimNote(kit, task, side.cwd).catch(() => undefined);
+	return note ? { ...done, text: `${done.text}\n${note}` } : done;
 }
 
 /** A named request has exactly one choice. Ticket ids are local to this checkout; only an actual dispatch can cross pools. */
