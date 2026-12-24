@@ -91,9 +91,13 @@ interface Round {
   collector: { session: string; name: string };
   words: { text: string; at: string }[];      // the last one counts, all are kept
   until?: string;                              // the target, ISO
-  asked: { session: string; name: string; workspace: string; told: string }[];
+  asked: { session: string; name: string; workspace: string; told: "waiting" | "delivered" | "failed" | "gone";
+           got: number; tries: number; fails?: number; next?: number }[]; // `got`: how many of `words` it has been sent
   skipped: { name: string; why: string }[];
-  plans: Record<string, { tonight: string[]; until?: string; safeStop?: string; reached?: string[]; at: string }>;
+  plans: Record<string, { tonight: string[]; until?: string; safeStop?: string; reached?: string[]; at: string; name: string }>;
+  sent?: string;                               // when the last main was first told
+  wake?: { to: string; text: string; fails?: number; done?: string }; // the collector's one wake, as it was worded
+  ended?: string;
 }
 ```
 
@@ -107,7 +111,7 @@ The filter will not save much: on 12/24 there were 36 mains and 447 open todos. 
 
 ### The message and the answer
 
-The message is written by code and sent by the server (`tellVia`, kind `auto_notice`). It holds his words verbatim, "this is not auto mode yet and grants nothing", the command below with its absolute path, and the night rule in three lines. Everything a main needs is in it, so **a session on the older build can take part without a reload**.
+The message is written by code and sent by the server (`tellonce.ts`, kind `auto_notice`). `tellVia` does not say whether a session may have a message it could not confirm, so it cannot send one twice safely: `tellOnce` counts only the receipt of the session it is for, and the record keeps the try before the send. After a restart, or when the end is unknown, the same message goes under the same id, which its receiver takes once; after a sure failure it goes under a new one, because the broker answers an id it knows with the failure it had. A main is tried four times, 15 seconds apart, then it is untold until the words change or it rotates. It holds his words verbatim, "this is not auto mode yet and grants nothing", the command below with its absolute path, and the night rule in three lines. Everything a main needs is in it, so **a session on the older build can take part without a reload**.
 
 ```sh
 node <package>/dist/server/cli.mjs auto report <<'JSON'
@@ -120,6 +124,8 @@ JSON
 - The caller is the session in `PI_INTERCOM_SESSION_ID`; a shell with `PI_SUBAGENT_ID` is refused, as in `cli.mjs reload`.
 - All failing fields come back in one refusal. A pass returns the `Q<n>` of each card.
 - A second report replaces the plan and adds only cards whose digest is new.
+- One report carries at most 12 cards, 20 lines of 160 characters for tonight and as many for `reached`; one session has at most 20 open cards. A report with `reached` alone leaves the plan as it is.
+- A question he answered with a condition or in his own words may be posted anew with `auto ask`; any other the session has already is named again.
 - `auto ask` posts one card, `auto withdraw Q12` takes one back, `auto show Q12` prints a record. **There is no command that answers a card.**
 - The message tells the main to think ahead to conditional needs ("if the tests pass, deploy X to Y?") and to leave out what his words, a standing instruction or an answered card already settle.
 
@@ -190,6 +196,7 @@ Valid until auto mode ends. Check: node <cli> auto show Q12
 |---|---|
 | `auto off` | The round ends. Open cards stay open and are listed; valid answers with `touches` expire |
 | `auto off` while still collecting | The round ends; answered cards keep their 24 hours |
+| A day with no new words while collecting | The round ends |
 | A second alert while collecting | Amends the round |
 | An alert while auto mode is on | Refused: end auto mode first |
 | The collector rotates | Its successor collects |
@@ -276,7 +283,7 @@ In order; each is one commit with its tests. Every anchor also runs `npm run che
 | # | Task | Files | Check |
 |---|---|---|---|
 | T1 | Need cards in the Ask store: the record, limits, withdraw, `closed.why: "rule"`, kept out of `viewsOf` and `rowsFor`; the present answer doors refuse one | `askstore.ts`, `asktypes.ts`, `askmirror.ts`, `askops.ts`, new `needcard.ts` | `tests/need-card.test.ts`, `tests/ask-store.test.ts` |
-| T2 | The round: file, who is asked, paced sends, amend, plans, the one wake, the target | new `autoround.ts`, wired in `autoops.ts` and `main.ts` | `tests/auto-round.test.ts` |
+| T2 | The round: file, who is asked, paced sends, amend, plans, the one wake, the target | new `autoround.ts`, `roundtext.ts`, `tellonce.ts`, wired in new `roundwire.ts` and `main.ts`; `automode.ts` (an off while off), `askops.ts` (who is on the net) | `tests/auto-round.test.ts` |
 | T3 | CLI `auto report / ask / withdraw / show / until` | new `autocli.ts`, `cli.ts`, `cliusage.ts`, `turnmark.ts`, `heavyguard.ts` | `tests/auto-cli.test.ts` |
 | T4 | Batch answer, and one message per asker with retry | `autoround.ts`, `askops.ts` | `tests/auto-answer.test.ts` |
 | T5 | The sheet; `/boss auto alert` and `ask`; `boss_wait_ask` in the collector; the status line | new `autosheet.ts`, `bossauto.ts`, `waitask.ts` | `tests/auto-sheet.test.ts`, `tests/wait-ask.test.ts` |

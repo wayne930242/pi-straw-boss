@@ -72,6 +72,8 @@ import { createAutoMode } from "./automode.ts";
 import { deviceTicks } from "./autosleep.ts";
 import { createAutoFollower } from "./autofollow.ts";
 import { autoPanel, autoReply } from "./autoops.ts";
+import { type AutoRound, roundReply } from "./autoround.ts";
+import { startRound } from "./roundwire.ts";
 import { createBackstop } from "./autoback.ts";
 import { headSeam } from "./headnet.ts";
 import { towerPanel } from "./towerpanel.ts";
@@ -214,12 +216,12 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	let link: LinkService | undefined, linkFirst: Promise<void> | undefined;
 	let procs: ReturnType<typeof startProcs> | undefined; // the owner registry (procsops.ts), assigned before the first request is taken
 	// Auto mode (docs/specs/2026-11-09-auto-mode.md): the primary server alone writes `auto.json` at the state root, so every Herdr slot of this computer reads one file; the head's notices go through the tower service once it exists.
-	const auto = slot.primary ? createAutoMode({ dir: slot.stateDir, now, sleepTicks: platform === "darwin" && !o.now ? deviceTicks : undefined, log: (event, facts) => log.line(event, facts), showParked: () => towers?.showParked(), watch: reportWatch(slot, now, () => towers), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } }) : undefined;
+	const auto = slot.primary ? createAutoMode({ dir: slot.stateDir, now, sleepTicks: platform === "darwin" && !o.now ? deviceTicks : undefined, log: (event, facts) => log.line(event, facts), showParked: () => towers?.showParked(), offAgain: () => round?.end("off"), watch: reportWatch(slot, now, () => towers), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } }) : undefined;
 	// A secondary slot follows the primary's files and forwards its asks (autofollow.ts, AMC-F002).
 	const follower = slot.primary ? undefined : createAutoFollower({ dir: slot.stateDir, primary: { ...slot, primary: true, dir: slot.stateDir }, log: (event, facts) => log.line(event, facts), showParked: () => towers?.showParked(), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } });
 	// An unattended device has no boss at it (autoops.ts): the link holder says which this computer is.
 	const unattended = () => Boolean(link?.holder) && !link!.attended();
-	let reloads: ReloadPasses | undefined, dog: WatchRoutes | undefined, threads: ReturnType<typeof startThreads> | undefined, cars: Cars | undefined, waitsHub: WaitsHub | undefined, bossAsks: AskOps | undefined, looked: ReturnType<NonNullable<OwnerOps["look"]>>; // the watch routes (watchesops.ts), assigned with the GUI host; the book of cars and the notice sender (carops.ts), and the wait router (linkwaitsops.ts), assigned before the first request is taken
+	let reloads: ReloadPasses | undefined, dog: WatchRoutes | undefined, threads: ReturnType<typeof startThreads> | undefined, cars: Cars | undefined, waitsHub: WaitsHub | undefined, bossAsks: AskOps | undefined, round: AutoRound | undefined, looked: ReturnType<NonNullable<OwnerOps["look"]>>; // the watch routes (watchesops.ts), assigned with the GUI host; the book of cars and the notice sender (carops.ts), and the wait router (linkwaitsops.ts), assigned before the first request is taken
 	const ownerOps: OwnerOps = { stateDir: slot.stateDir, now, book: () => cars?.book, look: () => looked, point: (ticket, scope) => link?.holder?.ownerPoint(ticket, scope) }; // the owner lookup's sources (ownerops.ts), built before the socket takes requests (review R-F002)
 	// The Allows the dialog hub gave (a gate or an approval closed with a yes) and the asks the towers made for their mains: both are held for the tower service (B6).
 	const allows = createAllows({ now }), asks = createAsks(slot, now);
@@ -480,7 +482,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			return leaveAfterReply("restarting", mode === "serve" ? SERVE_RESTART_CODE : 0);
 		}
 		const followed = follower?.reply(request); if (followed) return followed;
-		const autoAnswer = autoReply(auto, request, unattended); if (autoAnswer) return autoAnswer;
+		const autoAnswer = autoReply(auto, request, unattended) ?? roundReply(round, request, slot.primary); if (autoAnswer) return autoAnswer;
 		const owners = procsReply(procs, request) ?? watchReply(dog, request, () => towerRuns().enabled) ?? threadReply(threads?.threads, request, threads?.sessionsDir ?? "") ?? reloadReply(reloads, request); if (owners) return owners;
 		const carsAnswer = carsReply(cars, request); if (carsAnswer) return carsAnswer;
 		const owned = ownerReply(ownerOps, request) ?? claimsReply({ slot, cars: () => cars?.book.waitCars(), slips: () => cars?.book.slips(), caps: (team, device) => link?.holder?.capsFor(team, device) ?? [] }, request); if (owned) return owned; // who owns a ticket now (ownerops.ts); what a main's claimed todos wait on (claimops.ts)
@@ -672,7 +674,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// A state file that cannot be read or written is reported and the server goes on: refusals follow the file, and nothing is cancelled without the server's own record (§1).
 	const autoSafely = (work: () => void) => { try { work(); } catch (error) { recordError("auto", (error as Error).message); } };
 	autoSafely(() => auto?.start());
-	timers.push(setInterval(() => meter.run("auto-tick", () => autoSafely(() => (auto ?? follower)?.tick())), 2000));
+	timers.push(setInterval(() => meter.run("auto-tick", () => (autoSafely(() => (auto ?? follower)?.tick()), autoSafely(() => round?.tick()))), 2000));
 	let lines: ReturnType<typeof startLines> | undefined;
 	guiHost = createGuiHost({
 		meter,
@@ -732,6 +734,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	threads = startThreads({ slot, env, now, client: () => client, log: (event, facts) => log.line(event, facts), stops, ...(o.threads ? { over: o.threads } : {}) }); // the review threads (threadsops.ts, docs/specs/2026-11-23-lite-b2-d-e-f.md §2)
 	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), rotations: () => rotations(slot.stateDir), log: (event, facts) => log.line(event, facts) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
 	stops.push(() => bossAsks?.stop());
+	if (auto) stops.push((round = startRound({ slot, now, log: (event, facts) => log.line(event, facts), auto, asks: () => bossAsks, unattended, run: cfg.run, watch: () => guiHost!.watchNet(), client: () => client })).stop); // the round of questions before the boss rests (autoround.ts, docs/specs/2026-12-25-auto-alert.md), the primary server's as auto mode is
 	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), keepTrains: () => maintenanceLeaving() || integrationOff(env, slot.stateDir), stops });
 	waitsHub = startLinkWaits({ slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, link: () => link, stops, asks, autoOn: () => auto?.view().on === true, client: () => client, serverId: serverId(slot), owners: () => procs, ...(o.waits !== undefined ? { tickMs: o.waits } : {}) });
 	// The resource lines (linewatch.ts, docs/specs/2026-12-23-baton.md): one look at the table on Herdr's 5 s tick below, whose reading the towers get too; the primary server's, as the lines are the computer's.

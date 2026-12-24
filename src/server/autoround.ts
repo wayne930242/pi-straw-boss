@@ -1,0 +1,465 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { clock } from "../autostate.ts";
+import { clean } from "../boardtext.ts";
+import type { Found, Net } from "../net.ts";
+import { successorOf } from "../peertargets.ts";
+import type { CardLine, Standing } from "./autocli.ts";
+import type { AutoMode } from "./automode.ts";
+import { UNATTENDED } from "./autoops.ts";
+import type { AskOps } from "./askops.ts";
+import { type AskRecord, GONE_MS } from "./askstore.ts";
+import { checkNeed, type NeedCard, needDigest } from "./needcard.ts";
+import { alertText, amendText, wakeText } from "./roundtext.ts";
+import { AFTER, type Reply, type Request } from "./socket.ts";
+import { AT_ONCE, messageId, PACE_MS, RETRY_MS, type Took } from "./tellonce.ts";
+import { ensureDir, writeDurable } from "./towerstore.ts";
+import { secretShaped } from "./waitcard.ts";
+
+// The round of questions before the boss rests (docs/specs/2026-12-25-auto-alert.md, Stage one): `/boss auto alert` opens it in the session that collects it, this server tells the mains and keeps who took the message, each main
+// answers with one command (its plan, and its needs as need cards of the Ask store), and the collector is woken once. The primary server's, as auto mode is. The record is `auto-round.json` beside `auto.json`, a file of its own: a
+// session of an older build checks the hash of the fields it knows in `auto.json`. Everything here goes on after a restart: a send still open is made again under the same message id, which its receiver takes once.
+//
+//   auto-alert {words, session, name, subagent?, remote?}   opens a round, or amends the one that collects; answers whom it tells, before the first send
+//   auto-round {}                                           the round with its counts and its cards, for the list and the status line
+//   auto-report {session, report}                           a main's plan and needs (`cli.mjs auto report`)
+//   auto-ask {session, need}                                one more card, in the round or while auto mode is on
+//   auto-withdraw {session, q}                              its asker takes an open card back
+//   auto-show {q}                                           one card as stored, and how long its answer holds
+//   auto-until {session, until}                             the target, from the collector alone
+//
+//
+// No run token asks any of them (rungate.ts), and nothing here answers a card for the boss.
+
+export const ROUND_FILE = "auto-round.json";
+/** The collector is woken this long after the last main was first told, when a card waits. */
+export const WAKE_MS = 3 * 60_000;
+/** How often a main is told before the round gives it up as untold. */
+export const TRIES = 4;
+/** How long an answer that covers an act holds when auto mode never starts, and how long a round collects before it is over. */
+export const HOLD_MS = 24 * 3600_000;
+/** Nobody may have the page open, so the round reads the net itself this often while it stands. */
+const READ_MS = 60_000;
+const WORDS = 1000, LINES = 20, LINE = 160, NEEDS = 12, OPEN = 20, WAKE = "wake";
+const COMMANDS = new Set(["auto-alert", "auto-round", "auto-report", "auto-ask", "auto-withdraw", "auto-show", "auto-until"]);
+export const ROUND_ELSEWHERE = "the round is held by the primary server of this computer; a session of another Herdr server takes no part in it";
+
+/** `waiting`: not told yet (a send may be in the air); `failed`: given up; `gone`: closed with no rotation. */
+export type AskedState = "waiting" | "delivered" | "failed" | "gone";
+/** `got`: how many of the round's `words` its messages have carried, 0 when none arrived; `tries`: the sends of the present one; `fails`: those it surely did not take, each of which ends a message id; `next`: not before (epoch ms). */
+export interface AskedMain { session: string; name: string; workspace: string; told: AskedState; got: number; tries: number; fails?: number; next?: number }
+export interface Plan { tonight: string[]; until?: string; safeStop?: string; reached?: string[]; at: string; name: string }
+export interface Round {
+	v: 1; id: string; state: "collecting" | "night" | "ended";
+	collector: { session: string; name: string };
+	/** The last one counts, all are kept. */
+	words: { text: string; at: string }[];
+	/** The target, ISO. */
+	until?: string;
+	asked: AskedMain[];
+	skipped: { name: string; why: string }[];
+	plans: Record<string, Plan>;
+	/** When the last main was first told. */
+	sent?: string;
+	/** The collector's wake in the words it was first sent in, so a retry is the same message; `done` once it was taken. */
+	wake?: { to: string; text: string; fails?: number; done?: string };
+	ended?: string;
+}
+
+export interface RoundDeps {
+	/** The state root, where `auto.json` is. */
+	dir: string;
+	now(): number;
+	log(event: string, facts: Record<string, string | number | boolean>): void;
+	auto: Pick<AutoMode, "view" | "report" | "onSwitch">;
+	asks(): Pick<AskOps, "store" | "seen"> | undefined;
+	/** A reading of the net made now, which the Asks see too, and a unit of the last one. */
+	read(): Promise<Net>;
+	lookup(session: string): Pick<Found, "name" | "role" | "live"> | undefined;
+	/** The sessions whose pane was opened for a teammate's device. */
+	foreign(): Promise<(session: string) => boolean>;
+	/** Whether the session has an active loop (armedloop.ts). */
+	loops(session: string): boolean;
+	/** Each session that rotated, and the one it rotated to. */
+	rotations(): Map<string, string>;
+	/** One message from the server to a live session (tellonce.ts); the same `id` twice arrives once. */
+	tell(to: string, text: string, id: string): Promise<Took>;
+	/** The command that runs this server's own CLI (version.ts `cliCommand`). */
+	cli: string;
+	unattended(): boolean;
+}
+
+const text = (v: unknown, max: number) => clean(v, max), iso = (ms: number) => new Date(ms).toISOString();
+const no = (error: string): Reply => ({ ok: false, error });
+
+/** The next time a clock shows `11:00`, or a date and time (`2026-12-26T06:00`) of the coming two days. */
+export function targetAt(value: string, now: number): number | undefined {
+	const t = value.trim(), hm = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(t);
+	if (hm) {
+		const d = new Date(now);
+		d.setHours(Number(hm[1]), Number(hm[2]), 0, 0);
+		if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+		return d.getTime();
+	}
+	const at = /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(t) ? Date.parse(t) : Number.NaN;
+	return at > now && at - now <= 2 * HOLD_MS ? at : undefined;
+}
+
+export interface Report { tonight?: string[]; until?: string; safeStop?: string; reached?: string[]; needs: NeedCard[] }
+const REPORT_FIELDS = new Set(["tonight", "until", "safeStop", "reached", "needs"]);
+/** What a main posts with `auto report`, checked: every field that fails is a line, a card's under its place in `needs`. */
+export function checkReport(raw: unknown, now: number): { report?: Report; lines: string[] } {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { lines: ["- report: an object with tonight, until, safeStop, reached and needs"] };
+	const r = raw as Record<string, unknown>, lines: string[] = [], fail = (field: string, what: string) => void lines.push(`- ${field}: ${what}`);
+	const one = (field: string, v: unknown): string => {
+		const value = text(v, 1_000_000);
+		if (!value) fail(field, "a line of text");
+		else if (secretShaped(value)) fail(field, "looks like a secret or a key; a report never carries one");
+		else if (value.length > LINE) fail(field, `too long: ${value.length} characters, at most ${LINE}`);
+		return value;
+	};
+	const list = (name: "tonight" | "reached"): string[] | undefined => {
+		const v = r[name];
+		if (v === undefined) return undefined;
+		if (!Array.isArray(v) || v.length > LINES) return (fail(name, `a list of at most ${LINES} lines`), undefined);
+		return v.map((x, i) => one(`${name}[${i}]`, x));
+	};
+	const tonight = list("tonight"), reached = list("reached"), safeStop = r.safeStop === undefined || r.safeStop === "" ? undefined : one("safeStop", r.safeStop);
+	if (r.tonight === undefined && r.reached === undefined) fail("tonight", "missing. What you will do tonight, a list; [] when there is nothing");
+	const none = r.until === undefined || r.until === "", until = typeof r.until === "string" && !none ? targetAt(r.until, now) : undefined;
+	if (!none && until === undefined) fail("until", 'the time you expect to work until, such as "05:30"');
+	const needs = r.needs ?? [], cards: NeedCard[] = [];
+	if (!Array.isArray(needs) || needs.length > NEEDS) fail("needs", `a list of at most ${NEEDS} cards`);
+	else needs.forEach((x, i) => { const c = checkNeed(x); if (c.card) cards.push(c.card); else lines.push(...c.lines.map((l) => l.replace(/^- /, `- needs[${i}].`))); });
+	for (const name of Object.keys(r).filter((k) => !REPORT_FIELDS.has(k))) fail(secretShaped(name) ? "(withheld)" : text(name, 40) || "?", "no such field in a report");
+	return lines.length ? { lines } : { report: { ...(tonight ? { tonight } : {}), ...(until ? { until: iso(until) } : {}), ...(safeStop ? { safeStop } : {}), ...(reached ? { reached } : {}), needs: cards }, lines };
+}
+
+/** The round on disk; none for a file that does not read as one. */
+export function readRound(dir: string): Round | undefined {
+	try {
+		const r = JSON.parse(readFileSync(join(dir, ROUND_FILE), "utf8")) as Partial<Round>;
+		return r.v === 1 && typeof r.id === "string" && ["collecting", "night", "ended"].includes(r.state as string) && typeof r.collector?.session === "string" && Array.isArray(r.words) && r.words.length > 0 && Array.isArray(r.asked) && Array.isArray(r.skipped) && typeof r.plans === "object" && r.plans !== null ? (r as Round) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export function createRound(d: RoundDeps) {
+	let round = readRound(d.dir), batchAt = -Infinity, readAt = -Infinity, wakeAt = -Infinity;
+	/** The sessions a message is on its way to, and all work still open (tests wait for it). */
+	const flying = new Set<string>(), open = new Set<Promise<unknown>>();
+	/** When a session of the round was first missing from the net. */
+	const missed = new Map<string, number>();
+	const save = (next: Round): Round => {
+		ensureDir(d.dir);
+		writeDurable(join(d.dir, ROUND_FILE), next);
+		return (round = next);
+	};
+	const track = (work: Promise<unknown>) => { open.add(work); void work.finally(() => open.delete(work)); };
+	const live = () => (round && round.state !== "ended" ? round : undefined);
+	function end(why: string): void {
+		if (!round || round.state === "ended") return;
+		save({ ...round, state: "ended", ended: iso(d.now()) });
+		d.log("auto-round", { id: round.id, state: "ended", why });
+	}
+	/** The round follows auto mode, also a switch this server did not see; one nobody has added words to for a day is over. */
+	function settle(): void {
+		if (!round || round.state === "ended") return;
+		const on = d.auto.view().on;
+		if (round.state === "night") { if (!on) end("auto-off"); return; }
+		if (on) {
+			save({ ...round, state: "night" });
+			d.log("auto-round", { id: round.id, state: "night", why: "auto-on" });
+		} else if (d.now() - Date.parse(round.words.at(-1)!.at) > HOLD_MS) end("expired");
+	}
+	/** The session a session's work is in now, after its rotations; the role records are read once per use. */
+	const mover = () => { let map: Map<string, string> | undefined; return (id: string) => successorOf(id, (map ??= d.rotations()), ""); };
+	const cards = () => d.asks()?.store.list().filter((r): r is AskRecord & { need: NonNullable<AskRecord["need"]> } => r.need !== undefined) ?? [];
+	const openCards = () => cards().filter((r) => r.state === "open");
+
+	// ---- who speaks
+
+	const unit = async (session: string) => {
+		const seen = d.lookup(session);
+		if (seen?.live) return seen;
+		await d.read().catch(() => undefined);
+		const now = d.lookup(session);
+		return now?.live ? now : undefined;
+	};
+	/** A main of this computer, by the session its shell names; or why it may not speak. */
+	async function main(value: unknown): Promise<{ session: string; name: string } | string> {
+		const session = typeof value === "string" ? value.trim() : "";
+		if (!session || session.length > 128) return "this needs the session it speaks for";
+		const u = await unit(session);
+		if (!u) return "this session is not on this computer's net";
+		if (u.role !== "main") return `only a main posts a plan or a card, and this session is a ${u.role}: go through your main, or call_tower`;
+		if ((await d.foreign())(session)) return "this main was opened for a teammate's device: its questions go to that device";
+		return { session, name: u.name };
+	}
+	/** The boss's own door: a local pane he types in. Never a subagent, a tower, a teammate's turn, or a main opened for a teammate's device. */
+	async function bossDoor(request: Record<string, unknown>): Promise<{ session: string; name: string } | string> {
+		if (d.unattended()) return UNATTENDED;
+		if (request.remote) return "A teammate's turn cannot do this: it is the boss's own.";
+		const session = typeof request.session === "string" ? request.session.trim() : "", u = session && session.length <= 128 && !request.subagent ? await unit(session) : undefined;
+		if (!u || !["main", "member", "train", "outside"].includes(u.role) || (await d.foreign())(session)) return "This is the boss's own, in a pane of this computer: no subagent, tower or main of a teammate's device may do it.";
+		return { session, name: text(request.name, 80) || u.name };
+	}
+
+	// ---- the alert
+
+	type Who = Pick<AskedMain, "session" | "name" | "workspace">;
+	/** The mains that have something open, and the others with why they are not asked. Towers, trains, members and subagents go through their main. */
+	async function pick(net: Net, collector: string): Promise<{ busy: Who[]; skipped: Round["skipped"] }> {
+		const foreign = await d.foreign(), asking = new Set(d.asks()?.store.list({ open: true }).map((r) => r.asker.session)), busy: Who[] = [], skipped: Round["skipped"] = [];
+		for (const base of net.bases) for (const u of base.box ? [] : base.tabs.flatMap((t) => t.units)) {
+			if (u.role !== "main" || u.key === collector) continue;
+			const has = (u.todo !== undefined && u.todo.done < u.todo.total) || !["idle", "done"].includes(u.mark) || Boolean(u.background) || Boolean(u.monitors?.length) || u.subs.some((s) => !s.ended) || asking.has(u.key) || d.loops(u.key);
+			if (foreign(u.key)) skipped.push({ name: u.name, why: "opened for a teammate's device" });
+			else if (!has) skipped.push({ name: u.name, why: "nothing open" });
+			else busy.push({ session: u.key, name: u.name, workspace: base.label });
+		}
+		return { busy, skipped };
+	}
+	async function alert(request: Record<string, unknown>): Promise<Reply> {
+		const by = await bossDoor(request);
+		if (typeof by === "string") return no(by);
+		// Verbatim, but for control characters a terminal would act on.
+		const words = typeof request.words === "string" ? request.words.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").trim() : "";
+		if (words.length > WORDS) return no(`The words are ${words.length} characters long; at most ${WORDS}.`);
+		if (d.auto.view().on) return no("Auto mode is on, so no round can start: /boss auto off first. A new question of a main still goes to `auto ask`.");
+		let net: Net;
+		try { net = await d.read(); } catch (error) { return no(`the net could not be read: ${(error as Error).message}`); }
+		const { busy, skipped } = await pick(net, by.session), at = iso(d.now());
+		if (d.auto.view().on) return no("Auto mode was just started, so no round can start.");
+		settle();
+		const fresh = (m: Who): AskedMain => ({ ...m, told: "waiting", got: 0, tries: 0 }), old = round?.state === "collecting" ? round : undefined;
+		if (!old) {
+			save({ v: 1, id: randomBytes(6).toString("hex"), state: "collecting", collector: by, words: [{ text: words, at }], asked: busy.map(fresh), skipped, plans: {} });
+		} else {
+			// New words go to everybody asked; plans, cards and answers stay. A main that has work open by now joins, and one that was given up is tried again.
+			const { wake: woken, ...kept } = old, known = new Set(old.asked.map((a) => a.session)), back = new Set(busy.map((b) => b.session)), said = words ? [...old.words, { text: words, at }] : old.words;
+			const again = (a: AskedMain): AskedMain => ({ session: a.session, name: a.name, workspace: a.workspace, told: "waiting", got: a.got, tries: 0, ...(words ? {} : { fails: a.fails ?? 0 }) });
+			const asked = old.asked.filter((a) => a.session !== by.session).map((a) => (a.got < said.length && (a.told !== "gone" || back.has(a.session)) ? again(a) : a));
+			save({ ...kept, ...(woken && old.collector.session === by.session ? { wake: woken } : {}), collector: by, words: said, asked: [...asked, ...busy.filter((b) => !known.has(b.session)).map(fresh)], skipped });
+		}
+		const r = round!, telling = r.asked.filter((a) => a.told === "waiting").map((a) => a.name);
+		d.log("auto-alert", { id: r.id, amended: Boolean(old), telling: telling.length, skipped: skipped.length, by: by.session.slice(0, 8) });
+		return { ok: true, round: r, amended: Boolean(old), telling, skipped, cli: d.cli, [AFTER]: tick };
+	}
+
+	// ---- the sends
+
+	/** Runs one message, and what became of it. */
+	const carry = (key: string, to: string, body: string, id: string, then: (took: Took) => void) => {
+		flying.add(key);
+		track(d.tell(to, body, id).catch((): Took => "unknown").then((took) => { flying.delete(key); then(took); }).catch((error: Error) => d.log("error", { code: "auto-round", text: error.message.slice(0, 200) })));
+	};
+	const change = (session: string, to: (a: AskedMain) => AskedMain) => {
+		if (!round) return;
+		const moved = mover(), hit = round.asked.find((a) => a.session === session) ?? round.asked.find((a) => a.session === moved(session));
+		if (hit) save({ ...round, asked: round.asked.map((a) => (a === hit ? to(a) : a)) });
+	};
+	function send(r: Round): void {
+		const t = d.now(), due = t - batchAt < PACE_MS ? [] : r.asked.filter((a) => a.told === "waiting" && !flying.has(a.session) && (a.next ?? 0) <= t).slice(0, AT_ONCE);
+		if (!due.length) return;
+		batchAt = t;
+		const going = new Set(due.map((a) => a.session));
+		// Counted before it goes: a restart in the middle finds a try whose end it does not know, and makes it again under the same id.
+		save({ ...r, ...(due.some((a) => a.tries === 0) ? { sent: iso(t) } : {}), asked: r.asked.map((a) => (going.has(a.session) ? { ...a, tries: a.tries + 1 } : a)) });
+		const version = r.words.length, words = r.words.at(-1)!.text;
+		for (const { session, got, fails } of due) {
+			const body = got ? amendText({ words, cli: d.cli }) : alertText({ words, collector: r.collector.name, cli: d.cli });
+			carry(session, session, body, messageId(r.id, session, version, fails ?? 0, body), (took) => {
+				if (round?.id !== r.id || round.state === "ended") return;
+				change(session, (a) => {
+					const { next: _next, ...rest } = a, newer = version < round!.words.length;
+					if (took === "delivered") return a.got >= version ? a : { ...rest, got: version, ...(newer ? { told: "waiting" as const, tries: 0, fails: 0 } : { told: "delivered" as const }) };
+					if (a.told !== "waiting" || newer) return a;
+					if (took === "offline") return { ...rest, tries: Math.max(0, a.tries - 1), next: d.now() + RETRY_MS };
+					return { ...rest, ...(took === "failed" ? { fails: (a.fails ?? 0) + 1 } : {}), ...(a.tries >= TRIES ? { told: "failed" as const } : { next: d.now() + RETRY_MS }) };
+				});
+				if (took !== "delivered") d.log("auto-alert-untold", { session: session.slice(0, 8), took });
+			});
+		}
+	}
+
+	// ---- the round as it stands
+
+	function counts(r: Round) {
+		const asked = r.asked.filter((a) => a.told !== "gone" || r.plans[a.session]), latest = Object.values(r.plans).flatMap((p) => p.until ?? []).sort().at(-1), quiet = asked.filter((a) => !r.plans[a.session]);
+		return {
+			asked: asked.length, reported: asked.length - quiet.length, open: openCards().length,
+			/** Told, and no report yet. */ silent: quiet.filter((a) => a.told === "delivered" || a.got > 0).map((a) => a.name),
+			/** The message has not reached them. */ untold: quiet.filter((a) => a.told !== "delivered" && !a.got).map((a) => a.name),
+			/** The latest hour a plan names, for a collector whose boss named none. */ ...(latest ? { proposed: latest } : {}),
+		};
+	}
+	/** The collector's one wake: every asked main has reported, or three minutes have passed since the last of them was first told and a card waits. */
+	function wake(): void {
+		const r = round!, t = d.now();
+		if (r.wake?.done || flying.has(WAKE) || t - wakeAt < RETRY_MS) return;
+		if (r.wake?.to !== r.collector.session) {
+			const c = counts(r), all = c.asked > 0 && c.reported === c.asked, told = Date.parse(r.sent ?? r.words[0]!.at);
+			if (!all && !(c.open > 0 && !r.asked.some((a) => a.told === "waiting" && a.tries === 0) && t - told >= WAKE_MS)) return;
+			save({ ...r, wake: { to: r.collector.session, text: wakeText({ ...c, ...(r.until ? { until: r.until } : {}), cli: d.cli }) } });
+			d.log("auto-round-wake", { id: r.id, reported: c.reported, asked: c.asked, open: c.open });
+		}
+		wakeAt = t;
+		const { to, text: body, fails } = round!.wake!;
+		carry(WAKE, to, body, messageId(r.id, to, WAKE, fails ?? 0, body), (took) => {
+			const w = round?.id === r.id ? round.wake : undefined;
+			if (w?.to !== to || (took !== "delivered" && took !== "failed")) return;
+			save({ ...round!, wake: took === "delivered" ? { ...w, done: iso(d.now()) } : { ...w, fails: (w.fails ?? 0) + 1 } });
+		});
+	}
+	/** A main or a collector that rotated goes on under its new session; a main that is off the net for a minute with no rotation is gone, and nobody waits for its report. */
+	function follow(): void {
+		const seen = d.asks()?.seen(), r = live();
+		if (!r || !seen) return;
+		const away = [r.collector.session, ...r.asked.filter((a) => a.told !== "gone").map((a) => a.session)].filter((s) => (seen.live.has(s) ? (missed.delete(s), false) : true));
+		if (!away.length) return;
+		const moved = mover(), to = (s: string) => (seen.live.has(s) ? s : moved(s)), gone = new Set<string>();
+		for (const s of away) {
+			if (to(s) !== s) { missed.delete(s); continue; }
+			const first = missed.get(s) ?? seen.at;
+			missed.set(s, first);
+			if (s !== r.collector.session && seen.at - first >= GONE_MS && !r.plans[s]) gone.add(s);
+		}
+		// A successor that never got the message is told it afresh.
+		const next = (a: AskedMain): AskedMain => {
+			if (gone.has(a.session)) return { ...a, told: "gone" };
+			const session = to(a.session);
+			return session === a.session ? a : { session, name: a.name, workspace: a.workspace, got: a.got, ...(a.got ? { told: a.told, tries: a.tries } : { told: "waiting", tries: 0 }) };
+		};
+		const asked = r.asked.map(next), plans = Object.fromEntries(Object.entries(r.plans).map(([s, p]) => [to(s), p])), collector = { ...r.collector, session: to(r.collector.session) };
+		if (JSON.stringify([asked, plans, collector]) !== JSON.stringify([r.asked, r.plans, r.collector])) save({ ...r, asked, plans, collector });
+	}
+	/** The server's look every two seconds, and right after an alert has been answered. */
+	function tick(): void {
+		settle();
+		if (!live()) return;
+		if (d.now() - readAt >= READ_MS) (readAt = d.now(), track(d.read().catch(() => undefined)));
+		follow();
+		if (round!.state !== "collecting") return;
+		send(round!);
+		wake();
+	}
+
+	// ---- a main's cards
+
+	/** How long the boss's answer to a card holds: an answer to a card that touches one of his five exceptions covers this night's act, and any other is a decision that stays. */
+	function standing(r: AskRecord): Standing {
+		if (!r.answer || !r.need?.touches.length) return {};
+		const at = r.answer.at, auto = d.auto.view(), ended = Date.parse(d.auto.report()?.until ?? "");
+		if (ended >= at || (auto.on ? Date.parse(auto.since ?? "") : d.now()) - at > HOLD_MS) return { over: true };
+		return auto.on ? { auto: true } : { until: at + HOLD_MS };
+	}
+	/** Stores the cards that are new; one the session has already (open, let go tonight, or answered with an answer that holds) is named again instead. `again`: a condition of his was not met, so the same question may be put anew. */
+	function post(by: { session: string; name: string }, list: NeedCard[], again: boolean): CardLine[] | string {
+		const asks = d.asks();
+		if (!asks) return "the questions are not kept yet; try again in a moment";
+		const moved = mover(), own = (r: AskRecord) => r.asker.session === by.session || moved(r.asker.session) === by.session, since = Date.parse(d.auto.view().since ?? "");
+		const stands = (r: AskRecord) => r.state === "open" || (r.answer ? !standing(r).over && !(again && r.answer.replies?.some((x) => x.note || x.text)) : r.ruled !== undefined && r.ruled.at >= since);
+		const known = (digest: string) => cards().filter((r) => own(r) && r.digest === digest && stands(r)).at(-1);
+		const waiting = openCards().filter(own).length, fresh = list.filter((c) => !known(needDigest(c))).length;
+		if (fresh && waiting + fresh > OPEN) return `you have ${waiting} open cards, and at most ${OPEN} may wait: take back what no longer matters (auto withdraw)`;
+		return list.map((card): CardLine => {
+			const had = known(needDigest(card));
+			if (had) return { q: `Q${had.n}`, state: had.state, question: card.question };
+			const twin = openCards().find((r) => own(r) && r.questions![0]!.question === card.question);
+			const r = asks.store.openNeed({ asker: { ...by, ...asks.seen()?.place(by.session) }, card, ...(live() ? { round: round!.id } : {}) });
+			d.log("auto-card", { n: r.n, touches: r.need.touches.join(",") || "none", undo: r.need.undo !== false, by: by.session.slice(0, 8) });
+			return { q: `Q${r.n}`, state: r.state, question: card.question, fresh: true, ...(twin ? { twin: `Q${twin.n}` } : {}) };
+		});
+	}
+	const NONE = "no round is open and auto mode is off: the boss is here, so ask him yourself (ask_user_question)";
+	async function report(request: Record<string, unknown>): Promise<Reply> {
+		const by = await main(request.session);
+		if (typeof by === "string") return no(by);
+		settle();
+		if (!live()) return no(d.auto.view().on ? "no round is open, so there is no plan to keep: post a question with `auto ask`" : NONE);
+		const { report: given, lines } = checkReport(request.report, d.now());
+		if (!given) return no(`Nothing was kept. Fix these and report again:\n${lines.join("\n")}`);
+		const posted = post(by, given.needs, false);
+		if (typeof posted === "string") return no(posted);
+		const r = round!, had = r.plans[by.session], reached = given.reached ?? had?.reached, at = iso(d.now());
+		// `reached` alone is the word of the morning: the plan it answers stays.
+		const base: Omit<Plan, "at" | "name" | "reached"> = given.tonight ? { tonight: given.tonight, ...(given.until ? { until: given.until } : {}), ...(given.safeStop ? { safeStop: given.safeStop } : {}) } : had ?? { tonight: [] };
+		const plan: Plan = { ...base, ...(reached ? { reached } : {}), at, name: by.name };
+		save({ ...r, plans: { ...r.plans, [by.session]: plan } });
+		d.log("auto-report", { id: r.id, by: by.session.slice(0, 8), tonight: plan.tonight.length, cards: posted.filter((c) => c.fresh).length });
+		if (r.state === "collecting") wake();
+		const words = `Plan kept: ${plan.tonight.length ? `${plan.tonight.length} for tonight` : "nothing for tonight"}${plan.until ? `, until ${clock(plan.until)}` : ""}${plan.reached ? `, ${plan.reached.length} reached` : ""}.`;
+		return { ok: true, plan, cards: posted, say: posted.some((c) => c.state === "open") ? `${words} The boss answers the cards, and the server sends you what he said; go on with other work meanwhile.` : words };
+	}
+	async function ask(request: Record<string, unknown>): Promise<Reply> {
+		const by = await main(request.session);
+		if (typeof by === "string") return no(by);
+		settle();
+		const night = d.auto.view().on;
+		if (!live() && !night) return no(NONE);
+		const { card, lines } = checkNeed(request.need);
+		if (!card) return no(`Nothing was kept. Fix these and post it again:\n${lines.join("\n")}`);
+		const posted = post(by, [card], true);
+		if (typeof posted === "string") return no(posted);
+		const c = posted[0]!;
+		// The night rule decides here once it is built; until then every new question of the night waits.
+		return { ok: true, card: c, say: c.state !== "open" ? `See what became of it: auto show ${c.q}.` : night ? "It waits for the morning, and nobody has agreed to it: go on with other work." : "The boss answers it before he rests, and the server sends you what he said; go on with other work meanwhile." };
+	}
+	const cardOf = (q: unknown) => (typeof q === "string" && /^Q[1-9]\d{0,8}$/.test(q) ? cards().find((r) => r.n === Number(q.slice(1))) : undefined);
+	/** Whether a request speaks for this session or for the one its work went to. */
+	const speaks = (request: Record<string, unknown>, session: string) => typeof request.session === "string" && request.session !== "" && (session === request.session || mover()(session) === request.session);
+	function withdraw(request: Record<string, unknown>): Reply {
+		const r = cardOf(request.q);
+		if (!r) return no(`there is no card ${text(request.q, 20)}`);
+		if (!speaks(request, r.asker.session)) return no(`Q${r.n} is ${r.asker.name}'s: only its asker takes it back`);
+		if (r.state !== "open") return no(`Q${r.n} is ${r.ruled ? "decided by the night rule" : r.state === "closed" ? "closed" : `${r.state} by the boss`} already`);
+		d.asks()!.store.close(r.id, "withdrawn");
+		d.log("auto-withdraw", { n: r.n, by: String(request.session).slice(0, 8) });
+		return { ok: true, q: `Q${r.n}` };
+	}
+	function until(request: Record<string, unknown>): Reply {
+		settle();
+		const r = live(), at = typeof request.until === "string" ? targetAt(request.until, d.now()) : undefined;
+		if (!r) return no("no round is open, so there is no target to set");
+		if (request.remote || request.subagent || !speaks(request, r.collector.session)) return no(`only ${r.collector.name}, which collects this round, sets its target`);
+		if (at === undefined) return no("the target is a time such as 11:00, or a date and time such as 2026-12-26T06:00 within two days");
+		save({ ...r, until: iso(at) });
+		d.log("auto-until", { id: r.id, until: iso(at) });
+		return { ok: true, until: iso(at) };
+	}
+
+	const failed = (error: Error): Reply => (d.log("error", { code: "auto-round", text: error.message.slice(0, 200) }), no(`this could not be done: ${text(error.message, 200)}`));
+	const off = d.auto.onSwitch(settle);
+	return {
+		tick, standing, end, round: () => round, stop: off,
+		/** Resolves once all work now open has ended (tests). */
+		settled: async () => { while (open.size) await Promise.all(open); },
+		reply(request: Request): Promise<Reply> | Reply | undefined {
+			const r = request as Request & Record<string, unknown>;
+			switch (request.cmd) {
+				case "auto-alert": return alert(r).catch(failed);
+				case "auto-report": return report(r).catch(failed);
+				case "auto-ask": return ask(r).catch(failed);
+				case "auto-withdraw": return withdraw(r);
+				case "auto-until": return until(r);
+				case "auto-show": {
+					const card = cardOf(r.q);
+					return card ? { ok: true, card, standing: standing(card) } : no(`there is no card ${text(r.q, 20)}`);
+				}
+				case "auto-round": {
+					settle();
+					const now = round;
+					return now ? { ok: true, round: now, ...counts(now), cards: cards().filter((c) => c.state === "open" || c.need.round === now.id) } : { ok: true, cards: openCards() };
+				}
+				default: return undefined;
+			}
+		},
+	};
+}
+export type AutoRound = ReturnType<typeof createRound>;
+
+/** The round's commands on any server: a secondary one holds no round and says so. */
+export const roundReply = (round: AutoRound | undefined, request: Request, primary: boolean): Promise<Reply> | Reply | undefined => (!COMMANDS.has(request.cmd) ? undefined : round?.reply(request) ?? no(primary ? "the server is still starting; try again in a moment" : ROUND_ELSEWHERE));

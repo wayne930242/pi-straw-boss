@@ -83,6 +83,8 @@ export function startAsks(d: AskOpsDeps) {
 	return {
 		store,
 		answer,
+		/** Who the last reading of the net shows, and when it was made; undefined before the first. */
+		seen: () => last && { at: last.at, ...(({ live, place }) => ({ live, place }))(seenIn(last.net)) },
 		/** The open Asks as the page draws them, from the reading just made. */
 		view: (net: Net): AskView[] => ((views) => (countOn(net, views), views))(viewsOf(store.list({ open: true }), net)),
 		stop: () => (clearInterval(sweep), off?.()),

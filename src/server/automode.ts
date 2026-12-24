@@ -30,6 +30,8 @@ export interface AutoDeps {
 	tellHead?(text: string): void;
 	/** The end of the period for the towers and the head (towers.ts `showParked`, boss 2026-12-06, A1): every parked card that still waits is open for the boss again; its rows go on the return list. */
 	showParked?(): ParkedRow[] | undefined;
+	/** An off while auto mode is off already: it ends a round of questions that still collects (autoround.ts). */
+	offAgain?(): void;
 	/** The asks of the boxes this computer controls that were left waiting (D6). */
 	boxes?(): BoxAsk[];
 	/** The watch's section of the return list (autowatch.ts `watchSection`), from the period that ends. */
@@ -193,6 +195,7 @@ export function createAutoMode(d: AutoDeps) {
 	function switchOff(by: By): Outcome {
 		if (!own.state.on) {
 			if (own.pending) commit({ ...own, pending: undefined }, false);
+			d.offAgain?.();
 			return { ok: true, changed: false };
 		}
 		const change = move({ on: false, by }, { pending: undefined });
