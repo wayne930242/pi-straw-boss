@@ -39,7 +39,7 @@ export const ticketOf = (t: { subject: string; metadata?: unknown }) => ticketFi
 /** The short forms of a list: "MP-1/MP-2", and "MP-1／2" or "MP-1、2" for MP-1 and MP-2. */
 const SHORT = /(?<![\w-])([A-Z]{2,10}-)(\d+(?:[/／、,]\d+)*)(?![\w-])/g;
 /** Every ticket it names there, folded: "MP-1 and MP-2 rollout" is work on both. */
-const ticketsOf = (t: { subject: string; metadata?: unknown }) => { const own = str(obj(t.metadata).ticket) ?? "", ids = [...`${own} ${t.subject}`.matchAll(SHORT)].flatMap(([, team, all]) => (STANDARD.test(team!) ? [] : all!.split(/\D/).map((n) => `${team}${n}`))); return [...new Set([ticketField(own).ticket, ...ids].flatMap((id) => (id ? [fold(id)] : [])))]; };
+export const ticketsOf = (t: { subject: string; metadata?: unknown }) => { const own = str(obj(t.metadata).ticket) ?? "", ids = [...`${own} ${t.subject}`.matchAll(SHORT)].flatMap(([, team, all]) => (STANDARD.test(team!) ? [] : all!.split(/\D/).map((n) => `${team}${n}`))); return [...new Set([ticketField(own).ticket, ...ids].flatMap((id) => (id ? [fold(id)] : [])))]; };
 /** Whether a child's name carries the ticket: `w-mp-12-api` is MP-12's, never MP-1's. */
 const carries = (name: string, ticket: string) => /\d$/.test(ticket) && new RegExp(`(?<![a-z0-9])${ticket.split(/[^a-z0-9]+/).join("[^a-z0-9]*")}(?!\\d)`).test(name);
 

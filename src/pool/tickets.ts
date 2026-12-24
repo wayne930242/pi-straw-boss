@@ -45,6 +45,11 @@ function put(dir: string, claim: TicketClaim, create: boolean) {
 }
 /** The ranker's cheap exclusion. The reservation, not this read, decides a race. */
 export const ticketTaken = (stateDir: string, key: string, ticket: string) => existsSync(fileOf(ticketsDir(stateDir, key), ticket));
+/** Who holds the ticket here; undefined when nobody does, or when its file does not read (then `ticketTaken` says it is held). */
+export function ticketHolder(stateDir: string, key: string, ticket: string): string | undefined {
+	const dir = ticketsDir(stateDir, key);
+	try { return current(dir, fileOf(dir, ticket)).session; } catch { return undefined; }
+}
 /** One point read for the owner op; the minute look reads the directory instead. Neither trusts a file under the wrong name. */
 async function read(dir: string, file: string, invalid?: (file: string) => void): Promise<TicketClaim | undefined> {
 	try { return parse(file, dir, await readFile(file, "utf8")); }
@@ -94,11 +99,9 @@ export function reserveTicket(stateDir: string, o: { cwd: string; ticket: string
 				catch { return { refusal: `Could not read the local claim for ${ticket}. Check ${file} before retrying.` }; }
 				const holder = head?.(held.session) ?? held.session;
 				if (!head || holder !== session) return { refusal: `Ticket ${ticket} is already held by pi session ${holder} on this computer.` };
-				if (!held.uid) {
-					// Give this attempt its full grace period. A later retry supersedes the pool's right to roll back.
-					const poolStart = held.poolStart && !held.poolStart.entered ? { ...held.poolStart, entered: true as const } : undefined;
-					put(dir, { ...held, at, poolStart }, false);
-				}
+				// Give this attempt its full grace period: work given back before it frees the ticket no more (server/ticketwatch.ts). A later retry supersedes the pool's right to roll back.
+				const poolStart = held.poolStart && !held.poolStart.entered ? { ...held.poolStart, entered: true as const } : undefined;
+				put(dir, { ...held, at, poolStart }, false);
 				return { key, pending: () => false, release: () => false };
 			}
 			const poolStart = head ? undefined : { token: randomUUID() };

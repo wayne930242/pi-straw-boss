@@ -7,13 +7,18 @@ import { capDir, capOfTodos, capTasksOf, type Line, type MainCap, openOf, PAUSE_
 import type { Ask } from "./host.ts";
 import { SNOOZE_END, type Snooze, snoozeId, snoozeOf, withSnooze } from "./snooze.ts";
 import { engaged } from "./engaged.ts";
-import type { ClaimRow } from "./claims.ts";
+import { type ClaimRow, ticketsOf } from "./claims.ts";
+import { readCarry } from "./carry.ts";
+import { ridingLinks } from "./todo/handed.ts";
 import type { Kit } from "./state.ts";
 import { snapshotScan } from "./todo.ts";
 import { ledgerScan } from "./todo/replay.ts";
 import { launchFacts } from "./queue/launch.ts";
 import { ownsBoard } from "./trainrole.ts";
 import { ownTickets, ticketIndex, type TicketRow } from "./ticketindex.ts";
+
+/** The tickets that open work here names, whole list or none: a list that does not read says nothing, never "no ticket". */
+const worksOf = (snapshot: unknown): string[] | undefined => ((tasks) => (Array.isArray(tasks) ? [...new Set(tasks.flatMap((t) => (t?.status === "pending" || t?.status === "in_progress" || ridingLinks(t).length ? ticketsOf({ subject: String(t.subject ?? ""), metadata: t.metadata }) : [])))].sort() : undefined))((snapshot as { tasks?: unknown } | null | undefined)?.tasks);
 
 // A main writes its own capacity file on change. The server joins these files with what runs (server/capwatch.ts).
 /** Refused writes of a session that is not its tab's main. */
@@ -38,7 +43,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], tickets: TicketRow[] = [], claims: ClaimRow[] | undefined, last: string | undefined, wrote: string | undefined, restored = false;
 	const branch = (): readonly unknown[] => { try { return ctx?.sessionManager?.getBranch() ?? []; } catch { return []; } }; // a replaced session's context throws
 	// The whole ledger is projected again only when its snapshot changed (snapshotScan hands back the same one until a todo write): a refresh runs at every tool call (Performance in the stale-snooze spec).
-	let seen: { snapshot: unknown; committed?: unknown; view: ReturnType<typeof todosOf>; list: ReturnType<typeof capTasksOf>; keep?: string; key?: string; facts?: Omit<MainCap, "v" | "session" | "updated" | "pause" | "snoozes"> } | undefined, handed: typeof seen;
+	let seen: { snapshot: unknown; committed?: unknown; view: ReturnType<typeof todosOf>; list: ReturnType<typeof capTasksOf>; keep?: string; key?: string; works?: string[]; facts?: Omit<MainCap, "v" | "session" | "updated" | "pause" | "snoozes"> } | undefined, handed: typeof seen;
 	const listed = (): NonNullable<typeof seen> => {
 		const entries = branch(), committed = ledger(entries), snapshot = committed ?? snapshotOf(entries);
 		return seen && seen.snapshot === snapshot ? seen : (seen = { snapshot, committed, view: todosOf(snapshot, "board"), list: capTasksOf(snapshot) });
@@ -75,13 +80,14 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 				if (held.some((id) => !open.has(id))) snoozes = snoozes.filter((s) => s.todo === undefined || open.has(s.todo));
 				tickets = ticketIndex.build(todosOf(snapshot) ?? [], tickets, cfg.now()); // the owner lookup's index, built with the rest only when the list changed
 				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...indexWaits(snapshot, cfg.now(), state.saved.manualThrough), ...launchFacts(at.committed, list, id), ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))), ...(tickets.length ? { tickets } : {}) }];
-				at.key = JSON.stringify(at.facts);
+				[at.key, at.works] = [JSON.stringify(at.facts), worksOf(snapshot)];
 			}
 			line = lineFor(id, at);
 			const chat = !engaged({ s: state }, list.length > 0);
-			const facts = at.facts, key = `${at.key}${JSON.stringify([chat, hadTurn, background, pause ?? null, snoozes, line ?? null, claims ?? null])}`;
+			const works = at.works && !readCarry(guiDir, id) ? at.works : undefined; // a predecessor's list that is still to come may name more
+			const facts = at.facts, key = `${at.key}${JSON.stringify([works ?? null, chat, hadTurn, background, pause ?? null, snoozes, line ?? null, claims ?? null])}`;
 			if (key === last && wrote === id) return;
-			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(chat && { chat: true }), ...(hadTurn && { turnPid: process.pid }), ...(background && { background }), ...(pause ? { pause } : {}), ...(claims && !state.saved.successor && { claims }), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
+			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(works && { works }), ...(chat && { chat: true }), ...(hadTurn && { turnPid: process.pid }), ...(background && { background }), ...(pause ? { pause } : {}), ...(claims && !state.saved.successor && { claims }), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
 			writeCap(dir, cap);
 			[last, wrote] = [key, id];
 		} catch (error) {

@@ -13,7 +13,8 @@ import { claimBlock, type Item, type Links, mayClaim, type PoolMain } from "./ru
 import { claimItem, openPool, PoolBusy, poolEnabled, poolKey, poolLinks, readItem, readItems, returnItem, storeOf } from "./store.ts";
 import { receivedRefusal } from "./target.ts";
 import { startTicket } from "./ticket-start.ts";
-import { ticketTaken } from "./tickets.ts";
+import { ticketHolder, ticketTaken } from "./tickets.ts";
+import { holdsFor } from "./lineage.ts";
 import { timeBlocked } from "./timeblock.ts";
 
 interface ClaimSide {
@@ -105,7 +106,9 @@ export async function claimWork(kit: Kit, side: ClaimSide) {
 		const denied = allowed(it);
 		if (denied) { if (id !== undefined) reason = denied; continue; }
 		const ticket = it.source?.id ?? it.task.metadata?.ticket;
-		if (typeof ticket === "string" && /^[a-z0-9_#./-]+$/i.test(ticket) && ticketTaken(dir, key, ticket)) {
+		// Whoever holds the ticket takes the rest of its work too; a record of the ticket itself is claimed at its source, once.
+		const own = (id: string) => !it.source && ((holder) => holder !== undefined && holdsFor(dir, holder, session))(ticketHolder(dir, key, id));
+		if (typeof ticket === "string" && /^[a-z0-9_#./-]+$/i.test(ticket) && ticketTaken(dir, key, ticket) && !own(ticket)) {
 			if (id !== undefined) reason = `Ticket ${ticket} is already held on this computer.`;
 			continue;
 		}
