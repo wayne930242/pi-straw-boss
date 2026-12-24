@@ -543,7 +543,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			const ticket = car.tickets[0] ?? "?", sent = forwardsFor(forwards, car.head);
 			const own = sent.length === 0 ? [`sb: car ${ticket} has no forward by the tower on this branch: a car slip reaches the integrator as the tower's forward, whose header names its sender (fwd-from)`]
 				: sent.some((f) => f.from === car.coordinator) ? [] : [coordinatorWord(ticket, car.coordinator, sent.at(-1)!.from)];
-			const block = forwardedSlip(forwards, car.head), slip = block ? parseSlip(block) : undefined;
+			const block = forwardedSlip(forwards, car.head, app), slip = block ? parseSlip(block) : undefined;
 			const bad = receiptRisk(slip?.fields.risk, car.head, car.risk, budgeted, currentLife(views, app, car.head)?.file.retained);
 			return [...own, ...(slip?.problems ?? []), ...(bad ? [`sb: car ${ticket}: ${bad}`] : []), ...receivedTold(views, { app, head: car.head, ticket })];
 		});

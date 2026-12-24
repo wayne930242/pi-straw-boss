@@ -11,7 +11,7 @@ import { writePrivate } from "../trainboard.ts";
 // whole, and the book starts empty. One byte cap holds for the write and the read, and both files are opened without blocking (a FIFO there never holds the start).
 
 /** A slip as a resend list names it: its app, tickets and head (its coordinator is the forward's sender). */
-export interface SavedSlip { app: string; tickets: string[]; head: string; branch?: string } // Copies through 0.130.0 did not save the branch.
+export interface SavedSlip { app: string; tickets: string[]; head: string; branch?: string; todo?: string } // Copies through 0.130.0 did not save the branch, those through 0.187.0 not the todo.
 /** A forward as it is saved: the stamp's two fields (the event and the session that sent it to the tower), the sessions it went to, when, and its slips. */
 export interface SavedForward { fwd: string; from: string; to: string[]; at: number; slips: SavedSlip[] }
 /** One life of a car: its key in the book (`<file name>` or `<file name>#<n>`), its car file and its notice record. */

@@ -28,7 +28,7 @@ function original(env: OpenerEnv, train: TrainId, dir: string, { sender, request
 	if (!env.stateDir || !unusedBoard(env.stateDir, train)) throw new OpenLimitError("Cannot retire a train with board or step evidence");
 	const departure = readDeparture(env.stateDir, train.project, train.code), app = launchApp(request), config = readApps(dir);
 	if (!departure || "refusal" in departure || departure.project !== train.project || departure.code !== train.code || departure.app !== app || !config.ok || !sameAppsFile(config.file, departure.file)) throw new OpenLimitError("Cannot verify the original departure settings");
-	const targets = departureTargets(request, app, app ? departure.apps[app] : undefined, receipts?.(train.project, train.code, sender, facts.heads));
+	const targets = departureTargets(request, app, app ? departure.apps[app] : undefined, receipts?.(train.project, train.code, sender, facts.heads, app));
 	if ("refusal" in targets || !isDeepStrictEqual(targets.deployment, kept.deployment)) throw new OpenLimitError("The cars or deployment requirements no longer match the original departure");
 	return { row, old, kept, proof: { train: token, key, sender, pane: old.pane } };
 }
