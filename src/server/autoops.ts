@@ -1,4 +1,4 @@
-import { type By, requesterFrom } from "../autostate.ts";
+import { type By, requesterFrom, sealedText as text } from "../autostate.ts";
 import type { AutoPanel, Reply as Http } from "../control.ts";
 import type { AutoMode, Outcome } from "./automode.ts";
 import type { AutoRound } from "./autoround.ts";
@@ -10,7 +10,6 @@ import type { Reply, Request } from "./socket.ts";
 
 /** An unattended device has no boss at it (§10). */
 export const UNATTENDED = "an unattended device has no boss at it; its waits go to its controllers";
-const text = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
 
 /** The GUI's panel. A write is the boss's own act, so `on` switches at once (the page's two taps are its confirm) and a pending record from the head is confirmed by id. */
 export function autoPanel(auto: AutoMode, unattended: () => boolean = () => false): AutoPanel {
