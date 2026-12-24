@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AskRecord } from "../src/server/askstore.ts";
+import { ANSWERS_MAX } from "../src/server/autoanswer.ts";
 import { AFTER } from "../src/server/socket.ts";
 import { AT_ONCE, PACE_MS, RETRY_MS, type Took } from "../src/server/tellonce.ts";
 import { answerId, busy, card, many, MIN, plan, roundWorlds } from "./round-world.ts";
@@ -96,7 +97,7 @@ test("an asker that rotated hears its answer in its new session; one that is gon
 test("only his own pane answers: no subagent, tower, teammate's turn or teammate's main, and no more than one submit may carry", async () => {
 	const w = world([busy("m1"), { key: "w1", role: "subagent" }, busy("ally")], { links: ["ally"] }), s = w.server(), [one] = [...(await posted(s, { m1: [{}] })).values()];
 	for (const over of [{ remote: true }, { subagent: true }, { session: "w1" }, { session: "ally" }, { session: "nobody" }, { session: undefined }]) assert.equal((await submit(s, [of(one!, 1)], over)).ok, false, JSON.stringify(over));
-	for (const list of [[], undefined, Array(201).fill(of(one!, 1))]) assert.equal((await submit(s, list as unknown[])).ok, false);
+	for (const list of [[], undefined, Array(ANSWERS_MAX + 1).fill(of(one!, 1))]) assert.equal((await submit(s, list as unknown[])).ok, false);
 	assert.equal(s.asks.store.get(one!.id)!.state, "open");
 	const facts = () => w.at.log.filter(([e]) => e === "auto-answer").map(([, f]) => [f.n, f.status, f.via]);
 	assert.deepEqual(facts(), []);

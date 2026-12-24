@@ -5,6 +5,7 @@ import { secretShaped } from "./waitcard.ts";
 import { sampleSleep, type SleepClock, sleepOf } from "./autosleep.ts";
 import { type WatchReport, type WatchState, watchOf } from "./autowatch.ts";
 import { type BoxAsk, buildReport, endEvent, type ParkedRow, type Report, reportText } from "./autotower.ts";
+import type { NightList } from "./nightlist.ts";
 import { REPORT_FILE, AUTO_FILE, type AutoState, type By, isOwn, matchBoss, OWN_FILE, type Own, type Pending, readAuto, readOwn, seal } from "../autostate.ts";
 
 // The server's auto mode (docs/specs/2026-11-09-auto-mode.md, §1 and §2). The server alone writes `auto.json` (what every session reads) and `auto-own.json` (what it wrote last, a pending `on`, and the words it has used), the
@@ -34,6 +35,8 @@ export interface AutoDeps {
 	offAgain?(): void;
 	/** The asks of the boxes this computer controls that were left waiting (D6). */
 	boxes?(): BoxAsk[];
+	/** The need cards and the plans of the period that ends, for the return list (autoround.ts `morning`). */
+	night?(since: string, until: string): NightList | undefined;
 	/** The watch's section of the return list (autowatch.ts `watchSection`), from the period that ends. */
 	watch?(period: Period, until: string): WatchReport | undefined;
 }
@@ -53,7 +56,8 @@ export interface Period { since: string; sleep?: SleepClock; notes: Note[]; fore
 /** A `tower_reply` or `tower_send` a run made to a session whose `blocked` call it took, while auto mode was on (§6; AM2-F004). */
 export interface Decided { at: string; run: string; to: string; gist: string; basis: string }
 export const PERIOD_FILE = "auto-period.json", NOTES_MAX = 500;
-const phrase = (v: string, max: number) => v.replace(/\s+/g, " ").trim().slice(0, max);
+/** Trimmed after the cut too: `auto.json` is hashed as written and read with its texts trimmed, so a blank at the end would make it unreadable to every session. */
+const phrase = (v: string, max: number) => v.replace(/\s+/g, " ").trim().slice(0, max).trim();
 /** A gist of the return list: at most 120 characters, and `(withheld)` when it looks like a secret (§5). */
 const gistOf = (v: unknown) => { const g = phrase(String(v ?? ""), 120); return g && secretShaped(g) ? "(withheld)" : g; };
 
@@ -209,10 +213,13 @@ export function createAutoMode(d: AutoDeps) {
 			// The watch's section is the watch's alone: one that cannot be built costs that section, never the list or the cards' return.
 			let watch: WatchReport | undefined;
 			try { watch = d.watch?.(p, until); } catch (error) { d.log("auto-watch-report", { text: (error as Error).message }); }
+			// So is the part of the round and its cards (autoround.ts): a broken one costs its section, never the off.
+			let night: NightList | undefined;
+			try { night = d.night?.(p.since, until); } catch (error) { d.log("auto-night-report", { text: (error as Error).message }); }
 			// The parked cards are shown again first (A1), so the list names every card that waits for the boss, open.
 			let rows: ParkedRow[] | undefined;
 			try { rows = d.showParked?.(); } catch (error) { d.log("auto-return", { text: (error as Error).message }); }
-			const report = buildReport(p, change.from.by, by, until, rows ?? [], d.boxes?.() ?? [], watch);
+			const report = buildReport(p, change.from.by, by, until, rows ?? [], d.boxes?.() ?? [], watch, night);
 			last = report;
 			write(REPORT_FILE, report);
 			text = reportText(report);
@@ -264,8 +271,14 @@ export function createAutoMode(d: AutoDeps) {
 		if (period.decided.length > NOTES_MAX) period.decided.splice(0, period.decided.length - NOTES_MAX);
 		savePeriod();
 	}
+	/** The need cards of the last period, when its list was made before the round was read (a server that had just started). */
+	function addNight(until: string, night: NightList | undefined): void {
+		if (!night || !last || last.until !== until || last.night) return;
+		last = { ...last, night };
+		write(REPORT_FILE, last);
+	}
 	/** The watch's state of the period that runs; it is written with the period, and dropped when auto mode is off or the period's file is lost. */
 	const setWatch = (state: WatchState): void => { if (own.state.on && period) (period.watch = state, savePeriod()); };
-	return { refuse, sleeping, watch: () => (own.state.on ? period?.watch : undefined), setWatch, note, decided, report: () => last, period: () => period, start, tick, view, state, stage, confirm, switchOn, switchOff, bossAuto, check, onSwitch: (l: (change: Change) => void) => (listeners.add(l), () => void listeners.delete(l)), foreignCount: () => foreign };
+	return { refuse, sleeping, addNight, watch: () => (own.state.on ? period?.watch : undefined), setWatch, note, decided, report: () => last, period: () => period, start, tick, view, state, stage, confirm, switchOn, switchOff, bossAuto, check, onSwitch: (l: (change: Change) => void) => (listeners.add(l), () => void listeners.delete(l)), foreignCount: () => foreign };
 }
 export type AutoMode = ReturnType<typeof createAutoMode>;

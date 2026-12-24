@@ -49,6 +49,14 @@ export const answersText = (records: AskRecord[], cli: string): string => [
 	`Act on it. It covers what the card says and nothing more, and replaces no release gate. Check: ${cli} auto show Q${records[0]!.n}`,
 ].join("\n");
 
+/** The one message of the target, to the session that collects the round, or to the head tower when that one is gone. */
+export const targetText = ({ until, words, stops, cli }: { until: string; words: string; stops: { name: string; at?: string }[]; cli: string }): string => [
+	`The target of this night has come: ${clock(until)}. The boss still rests, and this grants nothing. ${quoted(words)}`,
+	"Have the others stop at a safe point now; a deployment or a database change that runs is let finish. Then go on with the steps he gave you for the end of his night (the going-to-sleep skill).",
+	...(stops.length ? [`Where each said it can stop: ${stops.slice(0, 20).map((s) => `${s.name}${s.at ? ` 「${s.at}」` : ""}`).join(", ")}${stops.length > 20 ? ` and ${stops.length - 20} more` : ""}.`] : []),
+	`A main that reached something posts it for his morning list: ${cli} auto report with { "reached": ["…"] }.`,
+].join("\n");
+
 /** The one message that wakes the collector. */
 export function wakeText(r: { open: number; asked: number; reported: number; silent: string[]; untold: string[]; until?: string; proposed?: string; cli: string }): string {
 	const names = (label: string, list: string[]) => (list.length ? [`${label}: ${list.slice(0, 12).join(", ")}${list.length > 12 ? ` and ${list.length - 12} more` : ""}.`] : []);

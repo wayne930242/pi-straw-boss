@@ -2,6 +2,7 @@ import type { Slot } from "./record.ts";
 import type { By } from "../autostate.ts";
 import type { Decided, Note, Period } from "./automode.ts";
 import { type WatchReport, watchLines } from "./autowatch.ts";
+import { type NightList, nightLines } from "./nightlist.ts";
 import { type Entry, hhmm, lapsed, readMemory, updateMemory } from "./towermemory.ts";
 
 // What auto mode adds for the towers (docs/specs/2026-11-09-auto-mode.md, §6 and §8): the line of a brief, the waits parked, the message to the raiser of a parked card, the check of a `basis`, and the return list the end of auto
@@ -125,6 +126,8 @@ export interface Report {
 	foreign: { at: string; why: string }[];
 	/** What the head tower's watch saw and did (autowatch.ts); absent when it never came due, and in a list written before it existed. */
 	watch?: WatchReport;
+	/** What the night rule decided, the need cards that wait, and each main's plan (nightlist.ts); absent with nothing to say, and in a list written before it existed. */
+	night?: NightList;
 	/** Sleep measured in this period, even when the watch never came due. */
 	sleptMs?: number;
 }
@@ -138,10 +141,10 @@ const group = (notes: Note[]): Line[] => {
 	}
 	return [...lines.values()];
 };
-export function buildReport(p: Period, on: By, off: By, until: string, parked: ParkedRow[], boxes: BoxAsk[] = [], watch?: WatchReport): Report {
+export function buildReport(p: Period, on: By, off: By, until: string, parked: ParkedRow[], boxes: BoxAsk[] = [], watch?: WatchReport, night?: NightList): Report {
 	return {
 		v: 1, since: p.since, until, on: who(on), off: who(off), parked, lines: group(p.notes.filter((n) => n.kind !== "still-waiting")), decided: p.decided,
-		stillWaiting: group(p.notes.filter((n) => n.kind === "still-waiting")), boxes, foreign: p.foreign, ...(watch ? { watch } : {}), ...(p.sleep?.sleptMs ? { sleptMs: p.sleep.sleptMs } : {}),
+		stillWaiting: group(p.notes.filter((n) => n.kind === "still-waiting")), boxes, foreign: p.foreign, ...(watch ? { watch } : {}), ...(night ? { night } : {}), ...(p.sleep?.sleptMs ? { sleptMs: p.sleep.sleptMs } : {}),
 	};
 }
 const sleepLine = (r: Report): string => {
@@ -156,8 +159,8 @@ export const summaryOf = (r: Report) => ({ parked: r.parked.length, towers: new 
  * `boss_wait_ask` and no id, where each answer resolves its card everywhere.
  */
 export const endEvent = (r: Report): string => {
-	const s = summaryOf(r);
-	return `Auto mode ended at ${hhmm(r.until)} (${r.off}): ${s.parked ? `${s.parked} parked waits on ${s.towers} towers wait for the boss, open, as one list (the page's return panel, /boss wait)` : "no parked wait still needs the boss"}; ${s.cancels} cancels or refusals.${sleepLine(r)}${s.parked ? " Tell him once that they wait there, not card by card; boss_wait_ask with no id shows them to him one after another at your pane." : ""}`;
+	const s = summaryOf(r), n = r.night, cards = n && (n.ruled.length || n.open.length) ? ` The night rule decided ${n.ruled.length} question${n.ruled.length === 1 ? "" : "s"} without him, and ${n.open.length} wait${n.open.length === 1 ? "s" : ""} for him: tell him once that /boss auto in any pi lists them.` : "";
+	return `Auto mode ended at ${hhmm(r.until)} (${r.off}): ${s.parked ? `${s.parked} parked waits on ${s.towers} towers wait for the boss, open, as one list (the page's return panel, /boss wait)` : "no parked wait still needs the boss"}; ${s.cancels} cancels or refusals.${sleepLine(r)}${s.parked ? " Tell him once that they wait there, not card by card; boss_wait_ask with no id shows them to him one after another at your pane." : ""}${cards}`;
 };
 /** Where a row of a list written under AR-D3 went, as the printed list says it. */
 const wentTo = (p: ParkedRow) => (p.returned === "tower" ? " → back to the tower" : p.returned === "gone" ? ` → closed: ${p.from ?? "the raiser"} is gone` : p.returned ? ` → back to ${p.from ?? "the raiser"}` : "");
@@ -165,6 +168,7 @@ const wentTo = (p: ParkedRow) => (p.returned === "tower" ? " → back to the tow
 export function reportText(r: Report): string {
 	const s = summaryOf(r);
 	const out = [`Auto mode ended at ${hhmm(r.until)} (${r.off}); it ran from ${hhmm(r.since)} (${r.on}).${sleepLine(r)}`];
+	if (r.night) out.push(...nightLines(r.night));
 	// A1 (boss 2026-12-06): the parked cards are the boss's to answer now, together; an answer anywhere resolves the card everywhere.
 	if (r.parked.length) out.push(`Parked waits (${r.parked.length}) wait for your answer, open as they were: answer them together on the page's return panel or with /boss wait; each answer resolves its card everywhere:`, ...r.parked.map((p) => `- ${p.id} (${p.tower}, ${p.type}${p.from ? `, from ${p.from}` : ""}): ${p.text}${wentTo(p)}`));
 	else out.push("No parked wait still needs your answer.");

@@ -3,12 +3,13 @@ import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { AUTO_FILE, type AutoState, autoOnForTrust, readAuto } from "./autostate.ts";
 import { underBoss } from "./autoscope.ts";
-import { type AgentKind, CALL_TOWER_LINE, cancelledText, offNotice, onNotice, refusedText, SHOW_DOC_LINE, typedHint } from "./autotext.ts";
+import { type AgentKind, CALL_TOWER_LINE, cancelledText, nightOf, offNotice, onNotice, refusedText, SHOW_DOC_LINE, typedHint } from "./autotext.ts";
 import type { Bridge, Ended } from "./bridge.ts";
 import type { Declined } from "./declined.ts";
 import type { Ask } from "./host.ts";
 import { bossQuestion } from "./owners.ts";
 import type { Kit } from "./state.ts";
+import type { Night } from "./server/autoround.ts";
 import { secretShaped } from "./server/waitcard.ts";
 
 // The session's part of auto mode (docs/specs/2026-11-09-auto-mode.md, §3 and §4): it follows `auto.json`, refuses every call that would wait for the boss, answers a dialog opened inside a tool call as Escape, and tells the
@@ -111,7 +112,7 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 		return line && secretShaped(line) ? "(withheld)" : line;
 	};
 	/** A confirmed `on`: the open waits end (an owner that takes a cancel gets it; for the rest the turn is aborted), each with sb's text; a first `on` also tells the session once, unless it is a subagent or an ally run. */
-	function cancelOpen(st: AutoState, first: boolean) {
+	function cancelOpen(st: AutoState, first: boolean, night?: Night) {
 		const unrelayed = tracker?.unrelayed() ?? 0, ended = d.bridge?.cancelWaits?.((dlg) => bossDialogs.has(dlg.id)) ?? { cancelled: [], stuck: [] };
 		// `call_tower`'s boss question (bossask.ts) is cancelled too, but says nothing here: it sends itself to the tower and its result says so.
 		const own = (e: Ended) => e.dialog.owner !== bossQuestion.name;
@@ -121,7 +122,7 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 		}
 		const cancels = [...new Set([...ended.cancelled, ...ended.stuck].filter(own).map((e) => cancelledText(st.since, e.tool, kind())))];
 		// A subagent learns of auto mode only from the calls it refused or cancelled (their results say so): its brief is its task, and the notice alone once took the place of that task (2026-12-08).
-		const texts = first && !d.silent?.() && kind() !== "subagent" ? [...cancels, onNotice(st.since)] : cancels;
+		const texts = first && !d.silent?.() && kind() !== "subagent" ? [...cancels, onNotice(st.since, kind(), night)] : cancels;
 		// An owner that took the cancel closes the ui.custom it drew (rpiv, robot_hand 0.8.0), which the wrap counts as a dialog nobody relays: those do not need the turn aborted (AMC-F001).
 		const open = Math.max(0, unrelayed - ended.cancelled.length);
 		if (!ended.stuck.length && !open) return void (texts.length && tell(texts.join("\n")));
@@ -154,12 +155,12 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 			refresh();
 			const st = current;
 			if (!st || st.rev === confirmedRev) return;
-			const answer = await d.ask?.({ cmd: "auto-check", rev: st.rev, hash: st.hash }, { start: "never" });
+			const answer = await d.ask?.({ cmd: "auto-check", session: me(), rev: st.rev, hash: st.hash }, { start: "never" });
 			if (!answer?.ok || answer.own !== true || current?.rev !== st.rev) return;
 			confirmedRev = st.rev;
 			const was = lastOn;
 			lastOn = st.on;
-			if (st.on) cancelOpen(st, was !== true);
+			if (st.on) cancelOpen(st, was !== true, nightOf(answer.night));
 			else if (was === true) offTold();
 		} catch { /* the next poll tries again */ } finally {
 			checking = false;

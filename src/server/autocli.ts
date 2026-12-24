@@ -1,6 +1,7 @@
 import { clock } from "../autostate.ts";
 import { TURN_REMOTE } from "../turnmark.ts";
 import type { AskRecord } from "./askstore.ts";
+import { CARD_SHAPE } from "./needcard.ts";
 import type { Asked } from "./procscli.ts";
 import { NONCE_ENV } from "./runchild.ts";
 
@@ -9,7 +10,7 @@ import { NONCE_ENV } from "./runchild.ts";
 // Exit codes: 0 done, 1 the server refused or was not reached, 2 usage or no JSON.
 
 export const AUTO_USAGE = `usage: cli.mjs auto report [--json] <<'JSON'   {"tonight": ["…"], "until": "05:30", "safeStop": "…", "reached": ["…"], "needs": [CARD, …]}
-       cli.mjs auto ask [--json] <<'JSON'      CARD: {"q": "…", "why": "…", "options": ["…", "…"], "recommend": 0, "because": "…", "touches": "none" or ["production", "delete", "access", "money", "outside"], "undo": "…" or false, "without": "…"}
+       cli.mjs auto ask [--json] <<'JSON'      CARD: ${CARD_SHAPE}
        cli.mjs auto withdraw Q12 | show Q12 [--json]
        cli.mjs auto until 11:00   (the session that collects the round only)`;
 const SUBS = ["report", "ask", "withdraw", "show", "until"] as const;

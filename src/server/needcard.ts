@@ -11,6 +11,9 @@ export type Touch = (typeof TOUCHES)[number];
 /** The question and the options hold what an Ask holds (askstore.ts), so nothing is cut when the card is stored. */
 export const NEED = { question: 500, option: 120, optionsMin: 2, optionsMax: 8, text: 160 } as const;
 
+/** One card as a main posts it, for the texts that name the command. */
+export const CARD_SHAPE = '{"q": "…", "why": "…", "options": ["…", "…"], "recommend": 0, "because": "…", "touches": "none" or ["production", "delete", "access", "money", "outside"], "undo": "…" or false, "without": "…"}';
+
 export interface Need {
 	/** The round it joined; none when it was posted after auto mode began without one. */
 	round?: string;

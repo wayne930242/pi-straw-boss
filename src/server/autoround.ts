@@ -12,7 +12,9 @@ import { UNATTENDED } from "./autoops.ts";
 import type { AskOps } from "./askops.ts";
 import { type AskRecord, GONE_MS } from "./askstore.ts";
 import { checkNeed, type NeedCard, needDigest } from "./needcard.ts";
-import { alertText, amendText, wakeText } from "./roundtext.ts";
+import { type NightList, nightList } from "./nightlist.ts";
+import { goText, nightRule, sameQuestion, waitText } from "./nightrule.ts";
+import { alertText, amendText, targetText, wakeText } from "./roundtext.ts";
 import { AFTER, type Reply, type Request } from "./socket.ts";
 import { AT_ONCE, messageId, PACE_MS, RETRY_MS, type Took } from "./tellonce.ts";
 import { ensureDir, writeDurable } from "./towerstore.ts";
@@ -44,9 +46,11 @@ export const HOLD_MS = 24 * 3600_000;
 export const COLLECT_MS = 12 * 3600_000;
 /** Nobody may have the page open, so the round reads the net itself this often while it stands. */
 const READ_MS = 60_000;
-const WORDS = 1000, LINES = 20, LINE = 160, NEEDS = 12, OPEN = 20, WAKE = "wake";
+/** How long the answer to a session's check waits to learn whom the session was opened for. */
+const FOREIGN_MS = 1500;
+const WORDS = 1000, LINES = 20, LINE = 160, NEEDS = 12, OPEN = 20, WAKE = "wake", TARGET = "target";
 const COMMANDS = new Set(["auto-alert", "auto-round", "auto-report", "auto-ask", "auto-withdraw", "auto-show", "auto-until", "auto-answer"]);
-export const ROUND_ELSEWHERE = "the round is held by the primary server of this computer; a session of another Herdr server takes no part in it";
+export const ROUND_ELSEWHERE = "the round is held by the primary server of this computer; a session of another Herdr server takes no part in it: park what needs the boss with call_tower (why: blocked)";
 
 /** `waiting`: not told yet (a send may be in the air); `failed`: given up; `gone`: closed with no rotation. */
 export type AskedState = "waiting" | "delivered" | "failed" | "gone";
@@ -69,15 +73,21 @@ export interface Round {
 	texts?: { version: number; alert: string; amend: string };
 	/** The collector's wake in the words it was first sent in, so a retry is the same message; `done` once it was taken. */
 	wake?: { to: string; text: string; fails?: number; done?: string };
+	/** The one message at the target `at`, as `wake` is kept; another target is another message. */
+	target?: { at: string; to: string; text: string; fails?: number; done?: string };
 	ended?: string;
 }
+/** What the notice of auto mode says of the night (`auto-check`, auto.ts); a session of an older build does not read it. */
+export interface Night { until?: string; words: string; collector: string }
+/** What he sees before he confirms auto mode (bossauto.ts). */
+export interface Before { until?: string; proposed?: string; asked: number; reported: number; open: number; silent: string[]; untold: string[] }
 
 export interface RoundDeps {
 	/** The state root, where `auto.json` is. */
 	dir: string;
 	now(): number;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
-	auto: Pick<AutoMode, "view" | "report" | "onSwitch">;
+	auto: Pick<AutoMode, "view" | "report" | "onSwitch" | "addNight">;
 	asks(): Pick<AskOps, "store" | "seen"> | undefined;
 	/** A reading of the net made now, which the Asks see too, and a unit of the last one. */
 	read(): Promise<Net>;
@@ -90,6 +100,8 @@ export interface RoundDeps {
 	rotations(): Map<string, string>;
 	/** One message from the server to a live session (tellonce.ts); the same `id` twice arrives once. */
 	tell(to: string, text: string, id: string): Promise<Took>;
+	/** One event to the head tower, once per `key`; false when no head tower is open. */
+	tellHead(text: string, key: string): boolean;
 	/** The command that runs this server's own CLI (version.ts `cliCommand`). */
 	cli: string;
 	unattended(): boolean;
@@ -161,9 +173,11 @@ const once = (asked: AskedMain[]): AskedMain[] => {
 };
 
 export function createRound(d: RoundDeps) {
-	let round = readRound(d.dir, () => d.log("auto-round-unreadable", {})), batchAt = -Infinity, readAt = -Infinity, wakeAt = -Infinity;
+	let round = readRound(d.dir, () => d.log("auto-round-unreadable", {})), batchAt = -Infinity, readAt = -Infinity, wakeAt = -Infinity, targetAtLast = -Infinity;
 	/** The sessions a message is on its way to, and all work still open (tests wait for it). */
 	const flying = new Set<string>(), open = new Set<Promise<unknown>>();
+	/** One reading of whom the panes were opened for, which the sessions that check at once share. */
+	let whose: ReturnType<RoundDeps["foreign"]> | undefined;
 	/** When a session of the round was first missing from the net. */
 	const missed = new Map<string, number>();
 	const save = (next: Round): Round => {
@@ -181,12 +195,14 @@ export function createRound(d: RoundDeps) {
 	/** The round follows auto mode, also a switch this server did not see; one that collects is over once its target or `COLLECT_MS` has passed. */
 	function settle(): void {
 		if (!round || round.state === "ended") return;
-		const { on, since } = d.auto.view();
+		const { on, since, by } = d.auto.view();
 		if (round.state === "night") { if (!on) end("auto-off"); return; }
 		const at = on ? Date.parse(since ?? "") : d.now();
 		if ((round.until !== undefined && Date.parse(round.until) <= at) || at - Date.parse(round.words.at(-1)!.at) > COLLECT_MS) return end("expired");
 		if (!on) return;
-		save({ ...round, state: "night" });
+		// Words he typed with `/boss auto on` are his last for this night.
+		const said = /^\/boss auto on (.+)$/.exec(by.said ?? "")?.[1];
+		save({ ...round, state: "night", ...(said ? { words: [...round.words, { text: said, at: since! }] } : {}) });
 		d.log("auto-round", { id: round.id, state: "night", why: "auto-on" });
 	}
 	/** The session a session's work is in now, after its rotations; the role records are read once per use, or once per reading of the net for the looks every two seconds (`at`: when it was made). */
@@ -336,6 +352,33 @@ export function createRound(d: RoundDeps) {
 			save({ ...round!, wake: took === "delivered" ? { ...w, done: iso(d.now()) } : { ...w, fails: (w.fails ?? 0) + 1 } });
 		});
 	}
+	/** At the target of the night the collector is told once; when it has been off the net for a minute with no rotation, the head tower is. */
+	function target(): void {
+		const r = round!, t = d.now(), at = r.until, seen = d.asks()?.seen();
+		if (!at || t < Date.parse(at) || !seen || (r.target?.at === at && r.target.done) || flying.has(TARGET) || t - targetAtLast < RETRY_MS) return;
+		const to = r.collector.session, first = missed.get(to), head = !seen.live.has(to);
+		if (head && !(first !== undefined && seen.at - first >= GONE_MS)) return;
+		targetAtLast = t;
+		if (r.target?.at !== at || r.target.to !== to) save({ ...r, target: { at, to, text: targetText({ until: at, words: r.words.at(-1)!.text, cli: d.cli, stops: Object.entries(r.plans).flatMap(([s, p]) => (s === to || !p.tonight.length ? [] : [{ name: p.name, ...(p.safeStop ? { at: p.safeStop } : {}) }])) }) } });
+		const { text: body, fails } = round!.target!, done = () => { save({ ...round!, target: { ...round!.target!, done: iso(d.now()) } }); d.log("auto-round-target", { id: r.id, to: head ? "head" : to.slice(0, 8) }); };
+		if (head) { if (d.tellHead(body, `auto-target:${r.id}:${at}`)) done(); return; }
+		carry(TARGET, to, body, messageId(r.id, to, TARGET, at, fails ?? 0, body), (took) => {
+			const w = round?.id === r.id ? round.target : undefined;
+			if (w?.at !== at || w.to !== to) return;
+			if (took === "delivered") done();
+			else if (took === "failed") save({ ...round!, target: { ...w, fails: (w.fails ?? 0) + 1 } });
+		});
+	}
+	/** Auto mode was started from a pane of his: the round is collected there from now on, if that pane may open one. */
+	function moveTo(session: string | undefined): void {
+		const id = round?.id;
+		if (!session || round?.state !== "night" || session === round.collector.session) return;
+		track(bossDoor({ session }).then((by) => {
+			if (typeof by === "string" || round?.id !== id || round?.state !== "night") return;
+			save({ ...round, collector: by });
+			d.log("auto-round", { id: round.id, state: "night", why: "collector", to: by.session.slice(0, 8) });
+		}).catch((error: Error) => d.log("error", { code: "auto-round", text: error.message.slice(0, 200) })));
+	}
 	/** A main or a collector that rotated goes on under its new session; a main that is off the net for a minute with no rotation is gone, and nobody waits for its report. */
 	function follow(): void {
 		const seen = d.asks()?.seen(), r = live();
@@ -368,7 +411,7 @@ export function createRound(d: RoundDeps) {
 		if (d.now() - readAt >= READ_MS) (readAt = d.now(), track(d.read().catch(() => undefined)));
 		if (!live()) return;
 		follow();
-		if (round!.state !== "collecting") return;
+		if (round!.state !== "collecting") return target();
 		send(round!);
 		wake();
 	}
@@ -420,6 +463,7 @@ export function createRound(d: RoundDeps) {
 		if (!live()) return no(d.auto.view().on ? "no round is open, so there is no plan to keep: post a question with `auto ask`" : NONE);
 		const { report: given, lines } = checkReport(request.report, d.now());
 		if (!given) return no(`Nothing was kept. Fix these and report again:\n${lines.join("\n")}`);
+		if (given.needs.length && d.auto.view().on) return no("Nothing was kept: he rests now, so post each question with `auto ask`, which answers at once; a report of the night carries the plan and `reached` alone");
 		const posted = post(by, given.needs, false);
 		if (typeof posted === "string") return no(posted);
 		const r = round!, had = r.plans[by.session], reached = given.reached ?? had?.reached, at = iso(d.now());
@@ -440,11 +484,21 @@ export function createRound(d: RoundDeps) {
 		if (!live() && !night) return no(NONE);
 		const { card, lines } = checkNeed(request.need);
 		if (!card) return no(`Nothing was kept. Fix these and post it again:\n${lines.join("\n")}`);
-		const posted = post(by, [card], true);
+		const spoken = night && putBefore(by.session, card.question), posted = post(by, [card], true);
 		if (typeof posted === "string") return no(posted);
 		const c = posted[0]!;
-		// The night rule decides here once it is built; until then every new question of the night waits.
-		return { ok: true, card: c, say: c.state !== "open" ? `See what became of it: auto show ${c.q}.` : night ? "It waits for the morning, and nobody has agreed to it: go on with other work." : "The boss answers it before he rests, and the server sends you what he said; go on with other work meanwhile." };
+		if (!night) return { ok: true, card: c, say: c.state === "open" ? "The boss answers it before he rests, and the server sends you what he said; go on with other work meanwhile." : `See what became of it: auto show ${c.q}.` };
+		// One posted already keeps its first result; a new one is judged now, and what the rule let go is on the disk before its asker hears of it.
+		const ruling = c.fresh ? nightRule(card, spoken) : undefined, r = ruling?.go ? d.asks()!.store.rule(cardOf(c.q)!.id)! : cardOf(c.q)!;
+		if (ruling) d.log("auto-rule", { n: r.n, go: ruling.go });
+		if (r.ruled) return { ok: true, card: { ...c, state: r.state }, go: true, say: goText(r) };
+		if (r.state !== "open") return { ok: true, card: c, say: `${r.answer?.cancel ? "The boss declined it: he does not want it done." : "The boss has answered it."} See auto show ${c.q}.` };
+		return { ok: true, card: c, say: waitText(ruling && !ruling.go ? ruling.why : "it is open already") };
+	}
+	/** Whether a question is no new one for the night rule: the session has put it before (one the rule let go on an earlier night aside), it waits with another main, or the boss has had a word on it. */
+	function putBefore(session: string, question: string): boolean {
+		const moved = mover(), since = Date.parse(d.auto.view().since ?? "");
+		return cards().some((r) => sameQuestion(r.questions![0]!.question, question) && (r.asker.session === session || moved(r.asker.session) === session ? !(r.ruled && r.ruled.at < since) : r.state === "open" || r.answer !== undefined));
 	}
 	const cardOf = (q: unknown) => (typeof q === "string" && /^Q[1-9]\d{0,8}$/.test(q) ? cards().find((r) => r.n === Number(q.slice(1))) : undefined);
 	/** Whether a request speaks for this session or for the one its work went to. */
@@ -473,11 +527,38 @@ export function createRound(d: RoundDeps) {
 	const off = d.auto.onSwitch(({ from, to }) => {
 		if (from.on && !to.on) expire(d.now());
 		settle();
+		if (to.on && !from.on) moveTo(to.by.requester?.session);
 	});
+	/** The need cards and the plans of a period for its return list (nightlist.ts). */
+	const morning = (since: string, until: string): NightList | undefined => nightList(cards(), round, Date.parse(since), Date.parse(until));
+	// A period that ended before this server held the round has a list without them: it is made whole now.
+	const last = d.auto.report();
+	if (last && !last.night && !d.auto.view().on) d.auto.addNight(last.until, morning(last.since, last.until));
 	/** What follows a reply runs in the socket's own callback, where nobody catches it. */
 	const safely = (r: Reply): Reply => ((after) => (after ? { ...r, [AFTER]: () => { try { after(); } catch (error) { failed(error as Error); } } } : r))(r[AFTER]);
 	return {
-		tick, standing, end, round: () => round, stop: off,
+		tick, standing, end, morning, round: () => round, stop: off,
+		/**
+		 * The answer to a session's `auto-check`, with what its notice says of the night: for the server's own switch on, in a round, to a session of this computer. A main opened for a teammate's device is told of auto mode as ever and
+		 * not of his words, which could reach that device. Whatever fails here, the session gets its answer.
+		 */
+		async withNight(reply: Reply, request: Record<string, unknown>): Promise<Reply> {
+			try {
+				settle();
+				const session = typeof request.session === "string" ? request.session : "";
+				if (reply.own !== true || reply.on !== true || round?.state !== "night" || !d.lookup(session)?.live) return reply;
+				const night: Night = { ...(round.until ? { until: round.until } : {}), words: round.words.at(-1)!.text, collector: round.collector.name };
+				const foreign = await Promise.race([(whose ??= d.foreign().finally(() => (whose = undefined))), new Promise<undefined>((done) => void setTimeout(done, FOREIGN_MS).unref?.())]);
+				return foreign && !foreign(session) ? { ...reply, night } : reply;
+			} catch {
+				return reply;
+			}
+		},
+		/** What he sees before he confirms auto mode; none without a round that collects. */
+		before(): Before | undefined {
+			settle();
+			return round?.state === "collecting" ? { ...(round.until ? { until: round.until } : {}), ...counts(round) } : undefined;
+		},
 		/** Resolves once all work now open has ended (tests). */
 		settled: async () => { while (open.size) await Promise.all(open); },
 		reply(request: Request): Promise<Reply> | Reply | undefined {

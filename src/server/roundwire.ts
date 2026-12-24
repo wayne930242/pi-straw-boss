@@ -11,7 +11,7 @@ import { tellOnce } from "./tellonce.ts";
 import { cliCommand } from "./version.ts";
 
 /** What the running server gives the round (autoround.ts): its net, Herdr's panes, its intercom client. */
-export interface StartRound extends Pick<RoundDeps, "now" | "log" | "auto" | "asks" | "unattended"> {
+export interface StartRound extends Pick<RoundDeps, "now" | "log" | "auto" | "asks" | "unattended" | "tellHead"> {
 	slot: Slot;
 	run: HerdrRun;
 	watch(): NetWatch;
@@ -20,7 +20,7 @@ export interface StartRound extends Pick<RoundDeps, "now" | "log" | "auto" | "as
 	loopsDir?: string;
 }
 export const startRound = (o: StartRound): AutoRound => createRound({
-	dir: o.slot.stateDir, now: o.now, log: o.log, auto: o.auto, asks: o.asks, unattended: o.unattended, cli: cliCommand(),
+	dir: o.slot.stateDir, now: o.now, log: o.log, auto: o.auto, asks: o.asks, unattended: o.unattended, tellHead: o.tellHead, cli: cliCommand(),
 	read: () => o.watch().read(),
 	lookup: (session) => o.watch().lookup(session),
 	foreign: async () => {

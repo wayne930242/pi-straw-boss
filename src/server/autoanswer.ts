@@ -12,8 +12,8 @@ import { secretShaped } from "./waitcard.ts";
 //
 //   auto-answer {session, name?, subagent?, remote?, answers: [{id, digest, answerId, replies | cancel}]}   → {results: [{id, q?, status, outcome, reason?}], telling: [name]}
 
-/** The most one submit may carry. */
-export const ANSWERS_MAX = 200;
+/** The most one submit may carry: a full round of 36 mains with 12 cards each, so no asker hears one submit in two messages. */
+export const ANSWERS_MAX = 500;
 export interface AnswerDeps {
 	now(): number;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
