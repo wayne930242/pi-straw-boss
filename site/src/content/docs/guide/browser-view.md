@@ -104,7 +104,8 @@ The page reads in English or Traditional Chinese, following your browser, with a
 ## Situation board
 
 On the head tower's work board, the device tray shows its capacity in points, the work using those points, and the free slots. The barracks lists work ready to start. The board also marks mains paused on a quota or stale with open todos.
-A main that claimed a ticket and changed nothing on it for a day shows *claimed, not worked* with the number of days. Straw Boss asks that main once and takes no work back.
+A main that claimed a ticket and changed nothing on it for a day shows *no sign of work* with the number of days. Straw Boss asks that main which of its work it will do.
+Work it answers for shows *queued*, with what it waits for. Work with no answer and no change for another day goes back to the [work pool](/pi-straw-boss/docs/guide/work-pool/#work-that-comes-back).
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-board-capacity.png" width="49%" alt="Standard: device capacity, occupied slots, and ready work"> <img src="/pi-straw-boss/docs/img/gui-board-raven.png" width="49%" alt="Raven Keep: deployed bats, empty graves, and waiting bats at the gate"></p>
 

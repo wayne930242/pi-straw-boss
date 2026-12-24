@@ -520,3 +520,19 @@ test("F107: a clock turned back silences nobody: what was written by the old one
 	const claims = [{ ticket: "MP-7", at: ahead }], taken = [{ id: "L3", key: "w3", side: "holder" as const, label: "box", at: ahead }];
 	assert.deepEqual([1, 25].map((h) => asks(new Branch(), { claims, taken, ...dark(h, "look ticket:mp-7", "look link:w3") }).map((i) => i.text)), [[], ["MP-7", "L3 (box)"]]);
 });
+
+test("a rotation: the predecessor's answer holds for the heir and its next one is the second; what was announced to the predecessor alone is asked about once more before it goes back", () => {
+	const at = NOW - 4 * DAY, asked = (b: Branch, t: number, about: number) => b.add(t, { type: "custom_message", customType: CLAIMS, details: { asked: { [uid(1)]: about }, back: [uid(1)] } }).add(t + 1, { type: "message", message: { role: "assistant", content: [], stopReason: "stop" } });
+	const keep = (b: Branch, t: number, until: number) => b.add(t, { type: "custom", customType: CLAIMS, data: { keep: { [uid(1)]: { until, after: "the release" } } } });
+	const heir = (before: Branch, t: number) => new Branch().add(t, { type: "custom", customType: CLAIMS, data: JSON.parse(JSON.stringify({ carried: { from: "old", ...recordOf(before.history(t)) } })) }).list(t + 1, [row(1)]);
+	const look = (b: Branch) => judge(b.history(), world({ flying: [] }));
+	const old = () => asked(new Branch().list(at - 2 * DAY, [row(1)]), at, at - 2 * DAY);
+	assert.deepEqual(look(old()).items[0]!.due, [uid(1)], "without a rotation it goes back");
+	const next = heir(old(), NOW - 3 * DAY), left = look(next);
+	assert.equal(left.items[0]!.due, undefined);
+	assert.deepEqual(question(left.items, next.history(), NOW, { back: true })!.details.back, [uid(1)]);
+	const kept = heir(keep(old(), NOW - 2 * DAY, NOW + HOUR), NOW - DAY);
+	assert.deepEqual([look(kept).rows[0]!.state, look(kept).rows[0]!.after, look(kept).items.length], ["queued", "the release", 0]);
+	const again = keep(asked(heir(keep(old(), NOW - 3 * DAY, NOW - 2 * DAY), NOW - 2 * DAY + HOUR), NOW - DAY, NOW - 2 * DAY), NOW - HOUR, NOW + DAY);
+	assert.deepEqual([look(again).rows[0]!.state, look(again).rows[0]!.twice], ["queued", true]);
+});

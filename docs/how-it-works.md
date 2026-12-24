@@ -797,11 +797,28 @@ The end of a link, a car, a monitor, a blocker, a turn in a line or a heavy comm
 If sb cannot read one of these, the todo is "not known" and nobody is asked: for 7 days when only a link stays unknown, for one day when children, cars, questions, loops or git do. After that it counts as not standing behind the todo. A question to the boss that names no todo, and a time that lies ahead because the computer's clock was turned back, are "not known" too.
 
 The main gets one message with everything on its list: the todos not worked, links open, cars unmoved and places in a line kept for over a week, tickets it holds whose todos here are all closed, and link waits taken for a day with no answer or note. It comes only between turns, and never while the session hands over. A `/reload`, a restart, a fork or a rotation neither repeats nor loses it.
-Each part gives its step as a whole call with the main's own ids, which needs nobody to confirm it. For a todo the main can neither start nor set a wait for, that is one word to the project's lead (`call_peer`), or to the tower without another main as lead (`call_tower`, `why: "blocked"`). An item from the pool can be returned (`pool return`), unless the main holds a claim on its ticket. Changing the todo is the answer; no reply is needed. A later change, or a wait that counts being set or taken off, starts a new stretch, which is asked about anew. The stale reminder leaves out a todo only for the day after its main was asked about it; a main that cannot be asked still gets that reminder. Children are never asked.
+Each part gives its step as a whole call with the main's own ids, which needs nobody to confirm it.
+For the todos that is one call for the whole list, `pool {action: "answer", keep: [{id, after, until?}], back: [id], why?}`:
 
-The main's row in `board_read`, `/boss board` and the page says `claimed, not worked, 6 d`, adds `1 more claimed, not known` for a todo sb cannot tell about, and says `claimed work: not known` for a session of an older sb. Teammates' devices do not get it.
+- `keep` says that the main will do it, and what it is queued behind. It holds until the time it names, at most 3 days, and for a day without one; then the main is asked again. When a main keeps a todo twice in a row and nothing changed between, the project's lead hears of it once, or the tower without one.
+- `back` puts it into the pool at once, with the reason.
+- Starting it, or giving it a wait of the kinds above, is an answer too. Words in the chat are none.
+
+Each id is judged by itself, and the reply names those that could not be done, with the reason.
+Where the pool is off, the message asks for a start or a wait instead, or for one word to the project's lead (`call_peer`), or to the tower without another main as lead (`call_tower`, `why: "blocked"`).
+
+A todo with neither an answer nor a change for a day after the turn that took the message goes back to the pool (`src/claimback.ts`).
+Its text, evidence and branch go along, and the item's history says when and why it came back. The main is told once and may claim it again.
+Todos tied by `blockedBy` go back together or not at all. sb gives nothing back while a child runs on it, its car waits or rides, a question to the boss is open for it, or one of these cannot be read. The same holds while the session hands over.
+Once the holder has given back its work on a ticket and has none left, the server frees the ticket's local claim, so that another main can start it.
+
+A todo whose own `metadata.ticket` is done or dropped at its source, by the local work store, closes as settled by the ticket once nothing has changed on it for a day. Its check is not marked as passed, and `pool answer` with `keep` opens it again. A ticket that is only named in the subject is mentioned in the question instead.
+
+A later change, or a wait that counts being set or taken off, starts a new stretch, which is asked about anew. The stale reminder leaves out a todo only for the day after its main was asked about it; a main that cannot be asked still gets that reminder. Children are never asked.
+
+The main's row in `board_read`, `/boss board` and the page says `no sign of work, 6 d`, and apart from it `queued, 2 d (after the release)` for what its main answered for or sb sees waiting. It adds `1 more claimed, not known` for a todo sb cannot tell about, and says `claimed work: not known` for a session of an older sb. Teammates' devices do not get it.
 The project's lead gets these mains as a fourth group in its list, `claimed, not worked`, when a todo joins it. A todo whose second named wait ran out with no change in between is marked there and no longer asked about; without a lead, the workspace's tower hears of it once. A todo that is not known for a while is no news when it is known again.
-sb gives no work back and changes no ticket.
+sb changes no ticket at its source.
 
 #### `board_read({ scope?, device? })`
 
