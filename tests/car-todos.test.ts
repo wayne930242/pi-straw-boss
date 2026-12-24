@@ -174,7 +174,7 @@ test("a landing answers every session whose todos wait on that car, by the link 
 
 test("a notice somebody must act on waits for the todo, then says what became of it; a landing nothing follows is not told at all", async () => {
 	const lives = [life(A, [["received", 14]], { then: ["check ws01"] })], s = server(lives), file = () => lives[0]!.file;
-	const voice = () => s.todos.voice(file().states.at(-1)!);
+	const voice = () => s.todos.voice(file().states.at(-1)!, ME);
 	file().states[0]!.at = new Date(s.now()).toISOString();
 	const [move] = (await s.todos.ask(ME, [])).moves;
 	const word = { note: true, next: "sb hands its todo over to the train once each of its cars is received; a return opens it again. If nothing else is left, call boss_wrap." };
@@ -245,7 +245,7 @@ test("F007 one of the two apps came back: the todo is settled with the car that 
 
 test("F007 the notices of one head in two apps: the first landing waits for the last, which wakes the sender once; a sender that is gone loses no steps", async () => {
 	const lives = both([["received", 14], ["landed", 60]], [["received", 14]], { web: { record: done("received") }, api: { record: done("received"), then: [] } }), s = server(lives);
-	const voice = (i: number) => s.todos.voice(lives[i]!.file.states.at(-1)!);
+	const voice = (i: number) => s.todos.voice(lives[i]!.file.states.at(-1)!, ME);
 	await s.todos.ask(ME, []);
 	s.tick(HOLD_MS);
 	assert.deepEqual(voice(0), { wait: true, waived: true });

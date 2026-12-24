@@ -169,7 +169,7 @@ export class CarNotices {
 	/** How a session that moves its own todos hears of a state (cartodos.ts); undefined for one that does not, which is told as it always was. */
 	private voice(session: string, { entry }: Item): Voice | undefined {
 		const todos = this.d.todos;
-		return todos && (todos.settles(session) ? todos.voice(entry) : todos.early() ? { wait: true } : undefined);
+		return todos && (todos.settles(session) ? todos.voice(entry, session) : todos.early() ? { wait: true } : undefined);
 	}
 	/** Nobody is sent this state, and no gate waits for it any more. A landing whose sender is gone is a line in the logbook; `waived`: a sender that comes back still hears it. */
 	private record(item: Item, gone = false, waived = false): void {

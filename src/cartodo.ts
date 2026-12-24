@@ -24,6 +24,8 @@ export interface CarTodosDeps {
 	call: ServerCall;
 	/** Whether the list this session takes over is still to be imported (carry.ts). */
 	importing(): boolean;
+	/** What became of the pool item of a todo that is open again, when it is this session's no more (pool/stray.ts). */
+	stray?(uid: string): string | undefined;
 	/** Tells the person at the session, without a line in its file. */
 	say(text: string): void;
 }
@@ -95,7 +97,7 @@ export function createCarTodos(d: CarTodosDeps) {
 			const line = String(move.fields.line ?? "");
 			if (reply.ok) {
 				released(reply.released, line, item);
-				if (move.late && reply.changed && reply.id !== undefined) notes.push(move.event === "todo:hand-over" ? `#${reply.id} is handed over (${line})` : move.event === "todo:reopen" ? `#${reply.id} is open again (${String(move.fields.reason).slice(0, 200)})` : "");
+				if (move.late && reply.changed && reply.id !== undefined) notes.push(move.event === "todo:hand-over" ? `#${reply.id} is handed over (${line})` : move.event === "todo:reopen" ? ((stray) => `#${reply.id} is open again (${String(move.fields.reason).slice(0, 200)})${stray ? `, but ${stray}` : ""}`)(item && d.stray?.(item)) : "");
 				// A return older than the present hand-over opens nothing: the notice must not say so.
 				const id = move.event === "todo:reopen" && reply.status === "completed" ? undefined : reply.id;
 				await tell({ ok: true, ...(id !== undefined ? { id } : {}), ...(item ? { uid: item } : {}), ...(found && move.event === "todo:hand-over" ? { text: [found.subject, found.description].filter(Boolean).join("\n") } : {}) });
