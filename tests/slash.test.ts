@@ -88,3 +88,15 @@ test("on a touch screen, where the composer's Enter adds a line, Enter on a name
 		Object.assign(globalThis, { matchMedia: kept });
 	}
 });
+
+test("the menu starts on the name typed in full, though a built-in that starts with it stands first", async () => {
+	const sent: unknown[] = [], commands = [{ name: "model", source: "builtin" }, { name: "mod", source: "prompt" }], post = (action: string, body: { text?: string }) => (action === "input" && sent.push(body.text), Promise.resolve({ ok: true, status: 200, body: { commands } }));
+	const root = new El("div"), composer = mountComposer(root as never, "k5", post as never), box = boxOf(root);
+	composer.update(unit);
+	box.value = "/mod";
+	fire(box, "input");
+	await new Promise((r) => setTimeout(r, 200));
+	assert.deepEqual(listOf(root).children.map((li) => li.getAttribute("aria-selected")), ["false", "true"]);
+	fire(box, "keydown", { key: "Enter" });
+	assert.deepEqual(sent, ["/mod"]);
+});

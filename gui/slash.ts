@@ -44,7 +44,7 @@ export function mountSlash(box: HTMLTextAreaElement, ask: (prefix: string) => Pr
 			const r = await ask(prefix).catch(() => undefined);
 			if (box.value !== asked) return; // typed on meanwhile: the next answer draws
 			const got = r?.ok && Array.isArray(r.body.commands) ? (r.body.commands as Cmd[]) : [];
-			[items, at] = [got, 0];
+			[items, at] = [got, Math.max(0, got.findIndex((c) => c.name === prefix))]; // a name typed in full, though another one stands first
 			draw();
 		}, 120);
 	});
