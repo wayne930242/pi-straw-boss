@@ -57,27 +57,30 @@ function told({ guiDir, s }: Kit, key: string, other: string): boolean {
 /** Who else has the work of `task` in progress, a line each. `asking`: what the other calls of this block are reading now, so that two starts on one work say it once and neither waits for the other. */
 async function startNotes(kit: Kit, task: Json, cwd: string, asking: Set<string>): Promise<string[]> {
 	if (Array.isArray(task.returned) && task.returned.length) return []; // it came back with its car
-	const { ticket, branch } = worksOn(task), hits = others(lookOf(kit)).flatMap((c) => {
+	const { ticket, branch } = worksOn(task), found = others(lookOf(kit)).flatMap((c) => {
 		// A ticket alone may be a todo that only follows or decides it: somebody builds where it has a branch or a running worker. Both lists hold only todos in progress.
 		const rows = ticket ? capacityHits(c.session, c, ticket).filter((h) => h.match === "ticket").map((h) => ({ h, todo: Number(h.evidence[0]?.todo) })).map((r) => ({ ...r, bound: c.bound?.find((b) => b.todo === r.todo) })) : [];
 		const hit = rows.find((d) => d.bound) ?? rows.find((d) => c.worked?.includes(d.todo)), at = branch && onBranch(c, branch);
 		return hit ? [{ c, key: ticket!, child: c.worked?.includes(hit.todo) ? hit.h.child?.name : undefined, at: hit.bound ?? at }] : at ? [{ c, key: `${branch!.repo} ${branch!.ref}`, child: undefined, at }] : [];
-	}).map((h) => ({ ...h, id: `${h.c.session} ${h.key}` })).filter((h) => !asking.has(h.id));
+	}).map((h) => ({ ...h, id: `${h.c.session} ${h.key}` }));
+	if (!found.length) return [];
+	const own = ownOf(kit, task), hits = found.filter((h) => !asking.has(h.id) && !own(h.c.session)); // its own first: a start that will say nothing keeps no other from saying it
 	if (!hits.length) return [];
 	for (const h of hits) asking.add(h.id);
 	try { return await linesOf(kit, task, cwd, ticket, hits); } finally { for (const h of hits) asking.delete(h.id); }
 }
+/** Whose work is this main's own: a successor either way, the list the todo came from and whoever took that over, and a main this one opened or was opened by. */
+function ownOf({ guiDir, s, me }: Kit, task: Json): (id: string) => boolean {
+	const self = me(), from = obj(task.origin).session, records = readRecords(guiDir), openerOf = (id: string) => records.find((r) => idOfFile(r.record.file) === id)?.record.openedBy;
+	return (id) => holdsFor(guiDir, id, self) || holdsFor(guiDir, self, id) || (typeof from === "string" && lineageOf(guiDir, from).includes(id)) || [[openerOf(id), self], [s.openedBy ?? openerOf(self), id]].some(([opener, by]) => opener !== undefined && holdsFor(guiDir, opener, by!));
+}
 interface Match { c: MainCap; key: string; child?: string; at?: BoundRow }
 async function linesOf(kit: Kit, task: Json, cwd: string, ticket: string | undefined, hits: readonly Match[]): Promise<string[]> {
-	const { guiDir, cfg, s, me, pi } = kit, self = me(), from = obj(task.origin).session;
-	const sessions = await s.c.listSessions(), records = readRecords(guiDir), openerOf = (id: string) => records.find((r) => idOfFile(r.record.file) === id)?.record.openedBy;
-	// A successor either way, the list the todo came from and whoever took that over, and a main this one opened or was opened by.
-	const own = (id: string) => holdsFor(guiDir, id, self) || holdsFor(guiDir, self, id) || (typeof from === "string" && lineageOf(guiDir, from).includes(id)) || [[openerOf(id), self], [s.openedBy ?? openerOf(self), id]].some(([opener, by]) => opener !== undefined && holdsFor(guiDir, opener, by!));
-	const out: string[] = [];
+	const { cfg, s, pi } = kit, sessions = await s.c.listSessions(), out: string[] = [];
 	for (const { c, key, child, at } of hits) {
 		const live = sessions.find((x) => x.id === c.session);
 		// A bare number is a ticket of one project only, and the file does not say which.
-		if (!live || own(c.session) || (/^\W?\d+$/.test(key) && !(live.cwd && poolKey(live.cwd).key === poolKey(cwd).key)) || told(kit, key, c.session)) continue;
+		if (!live || (/^\W?\d+$/.test(key) && !(live.cwd && poolKey(live.cwd).key === poolKey(cwd).key)) || told(kit, key, c.session)) continue;
 		const tip = at && (await newestCommit(at.repo, at.ref, GIT_MS));
 		if (at && tip === undefined) continue;
 		const where = at ? `on branch ${at.ref} (${tip ? `last commit ${tip.sha}, ${agoText(cfg.now() - tip.at)}` : "gone here"})` : "with no branch noted";
@@ -117,10 +120,12 @@ function checkouts(repo: string): { folder: string; ref?: string }[] {
 		try { return [{ folder: dirname(resolve(dir, readFileSync(join(dir, "gitdir"), "utf8").trim())), ref: headIn(dir) }]; } catch { return []; }
 	})];
 }
+/** A word for a POSIX shell: a path or a branch may hold what a shell reads. */
+const word = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 /** What work that a main takes, and that names a branch or a worktree, left there; none when git or the session list does not answer. */
 export const claimNote = (look: Look, task: Json, cwd: string): Promise<string | undefined> => begun(look, task, cwd).catch(() => undefined);
 async function begun(look: Look, task: Json, cwd: string): Promise<string | undefined> {
-	const md = obj(task.metadata), bound = boundOf(task), folder = [obj(md.boundBranch).worktree, ...(bound ? [] : [md.cwd])].find((f): f is string => typeof f === "string" && f !== "");
+	const md = obj(task.metadata), bound = boundOf(task), folder = [obj(md.boundBranch).worktree, ...(bound ? [] : [md.cwd])].find((f): f is string => typeof f === "string" && f !== "" && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(f)); // a folder with a line break would write lines of its own
 	const there = folder !== undefined && existsSync(folder), head = there ? headOf(folder) : undefined, ref = bound?.ref ?? head, repo = bound ? repoAt(bound.repo) : folder && repoOf(folder);
 	if (!ref || !repo || (there && !head)) return undefined;
 	const [tip, sessions] = await Promise.all([newestCommit(repo, ref, GIT_MS), look.sessions()]);
@@ -129,8 +134,8 @@ async function begun(look: Look, task: Json, cwd: string): Promise<string | unde
 	const kept = !folder || head === ref ? [] : checkouts(repo).filter((c) => c.ref === ref || physical(c.folder) === physical(folder)), at = head === ref ? folder : kept.find((c) => c.ref === ref && existsSync(c.folder))?.folder;
 	const busy = new Set(others(look).flatMap((c) => (onBranch(c, { repo, ref }) ? [c.session] : []))), root = at && physical(at);
 	const who = sessions.filter((x) => x.id !== look.me && (busy.has(x.id) || (root && x.cwd && under(physical(x.cwd), root)))).slice(0, LINES).map(nameOf);
-	const add = () => `git worktree add ${/^[\w@%+=:,./-]+$/.test(folder!) ? folder : JSON.stringify(folder)} ${ref}${repo === repoOf(cwd) ? "" : ` (in ${repo})`}`;
-	const place = !folder ? "" : at === folder ? `, in ${folder}` : `; its folder ${folder} ${there ? "has another branch now" : "is gone"}${at ? ` and ${ref} is checked out in ${at}` : there ? "" : kept.length ? `, but git still lists a worktree at ${kept[0]!.folder}: git worktree add needs -f` : ` and the branch is kept: ${add()}`}`;
+	const add = () => `git worktree add ${word(folder!)} ${word(ref)}${repo === repoOf(cwd) ? "" : ` (in ${repo})`}`;
+	const place = !folder ? "" : at === folder ? `, in ${folder}` : `; its folder ${folder} ${there ? "has another branch now" : "is gone"}${at ? ` and ${ref} is checked out in ${at}` : there ? "" : kept.length ? `, but git still lists a worktree at ${kept[0]!.folder}. If it was moved: git worktree repair <its new path>. If it is gone: git worktree remove ${word(kept[0]!.folder)}, then ${add()}` : ` and the branch is kept: ${add()}`}`;
 	const last = `(last commit ${tip.sha}, ${agoText(look.now - tip.at)})`;
 	return `sb: ${bound ? `This work was begun before, on branch ${ref} ${last}${place}` : `Its folder ${folder} is on branch ${ref} ${last}`}. ${who.length ? `${who.join(", ")} work${who.length > 1 ? "" : "s"} there now.` : "Nobody works there now."} Look there first instead of starting anew.`;
 }

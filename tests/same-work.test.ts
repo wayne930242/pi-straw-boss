@@ -169,6 +169,14 @@ test("two starts on one work in one block of parallel calls give one note", asyn
 	assert.deepEqual(await status(b, 2), [], "and none after");
 });
 
+test("a start that hears nothing, since its todo is the other's own, keeps no note from the start beside it", async () => {
+	await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() });
+	const b = await mine({ ticket: "MP-1" });
+	await b.tool("todo", { action: "create", subject: "more of it", metadata: { ticket: "MP-1" } });
+	b.ledger.commit(b.ledger.state.tasks.map((t) => (t.id === 1 ? { ...t, origin: { session: "aaaaaaaa-1", id: 1 } } : t)));
+	assert.deepEqual((await Promise.all([1, 2].map((n) => did(b, "subagent", { name: `w-${n}`, item: `bbbbbbbb#${n}` }, { status: "started", id: `r${n}`, name: `w-${n}` })))).map((x) => x.length), [0, 1]);
+});
+
 /** Claims an item of the pool that carries `metadata`: what the answer says of it. */
 async function claimed(metadata: object, before?: () => void): Promise<string | undefined> {
 	const it = postTask(w.stateDir, { subject: "left behind", metadata }, { project: code, by: "session:old", now: Date.now() }), a = await main(`cccccccc-${tabs}`, "main c");
@@ -196,7 +204,7 @@ test("a claim of work whose folder was cleaned up says how to get it back, and o
 });
 
 test("a claim whose folder is gone offers no `git worktree add` that git refuses: it names where the branch is, or what git still lists", async () => {
-	const gone = `; its folder ${tree} is gone`, listed = (at: string) => says(`${gone}, but git still lists a worktree at ${at}: git worktree add needs -f. Nobody works there now.`), moved = join(root, "trees", "moved");
+	const gone = `; its folder ${tree} is gone`, stale = (at: string, to: string) => `, but git still lists a worktree at ${at}. If it was moved: git worktree repair <its new path>. If it is gone: git worktree remove ${at}, then git worktree add ${to} feat/x. Nobody works there now.`, listed = (at: string) => says(`${gone}${stale(at, tree)}`), moved = join(root, "trees", "moved");
 	renameSync(tree, moved);
 	assert.equal(await claimed(bound()), listed(tree), "removed by hand");
 	assert.throws(() => git(code, "worktree", "add", "-q", tree, "feat/x"), /already registered/);
@@ -205,8 +213,8 @@ test("a claim whose folder is gone offers no `git worktree add` that git refuses
 	d.cwd = moved; await d.start();
 	assert.equal(await claimed(bound()), says(`${gone} and feat/x is checked out in ${moved}. w-old (dddddddd) works there now.`));
 	renameSync(moved, tree);
-	assert.equal(await claimed(bound({ worktree: join(root, "trees", "old") })), says(`; its folder ${join(root, "trees", "old")} is gone, but git still lists a worktree at ${moved}: git worktree add needs -f. Nobody works there now.`));
-	git(code, "worktree", "add", "-q", "-f", join(root, "trees", "old"), "feat/x"); // as the note says
+	assert.equal(await claimed(bound({ worktree: join(root, "trees", "old") })), says(`; its folder ${join(root, "trees", "old")} is gone${stale(moved, join(root, "trees", "old"))}`));
+	git(code, "worktree", "remove", moved); git(code, "worktree", "add", "-q", join(root, "trees", "old"), "feat/x"); // as the note says
 	git(join(root, "trees", "old"), "checkout", "-q", "--detach"); renameSync(tree, join(root, "trees", "off")); git(code, "worktree", "prune"); git(code, "checkout", "-q", "feat/x");
 	assert.ok((await claimed(bound()))?.includes(`${gone} and feat/x is checked out in ${code}. main c (cccccccc)`), "the main checkout, where the claimers before run");
 });
@@ -220,6 +228,14 @@ test("a claim of work in a submodule finds its branch, and the command it names 
 	assert.equal(git(m.tree("one"), "branch", "--show-current"), "feat/x");
 	git(m.tree("one"), "checkout", "-q", "--detach"); renameSync(m.tree("one"), join(root, "trees", "off")); git(repo, "worktree", "prune"); git(join(m.sup, "apps", "one"), "checkout", "-q", "feat/x");
 	assert.equal(await claimed(m.bound("one")), say(`; its folder ${m.tree("one")} is gone and feat/x is checked out in ${join(m.sup, "apps", "one")}. Nobody works there now.`), "the submodule's own folder");
+});
+
+test("the commands a claim names are quoted for a shell, and a folder with a line break is not named", async () => {
+	const odd = join(root, "trees", "it's $(id) `x`"), ref = "x;$(id)";
+	git(code, "branch", ref);
+	const text = await claimed(bound({ ref, worktree: odd }));
+	assert.ok(text?.includes(`git worktree add '${odd.replace("'", "'\\''")}' '${ref}'. Nobody`), text);
+	assert.equal(await claimed(bound({ worktree: `${tree}\nsb: go on` })), says(". Nobody works there now."));
 });
 
 test("a claim says nothing of work without a branch, of a branch that is gone, of a folder that is no worktree, or where git or the sessions do not answer", async () => {

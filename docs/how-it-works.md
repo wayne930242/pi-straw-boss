@@ -1066,7 +1066,7 @@ sb: This work was begun before, on branch feat/api (last commit 1a2b3c4, 3 d ago
 ```
 
 For a folder known from `metadata.cwd` alone it says only which branch the folder is on.
-Where git would refuse the `git worktree add`, the note names what stands in the way instead: the folder that has the branch checked out, or the worktree git still lists.
+Where git would refuse the `git worktree add`, the note names what stands in the way instead: the folder that has the branch checked out, or the worktree git still lists, with `git worktree repair` for one that was moved and `git worktree remove` before the add for one that is gone.
 
 sb reads git and the session list only when there is something to say, with two seconds for each git read and up to five for the session list. If one of them does not answer, there is no note.
 
