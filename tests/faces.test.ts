@@ -17,6 +17,10 @@ test("Geek is Standard's behavior with one difference: its stylesheet keeps the 
 	assert.deepEqual(RULES.geek, { ...STANDARD, calm: false });
 });
 
+test("Quiet stands still from the start, as Geek does, and is Standard's behavior otherwise", () => {
+	assert.deepEqual(RULES.quiet, { ...STANDARD, calm: false });
+});
+
 test("Zen: no count, no clip, no Standard keys, no drawer, no chime; it announces the current item itself; calm on; Esc blurs a filled field first", () => {
 	assert.deepEqual(RULES.zen, { count: false, signal: false, announce: "current", keys: "zen", drawer: false, calm: true, chime: false, escape: "blur" });
 });
