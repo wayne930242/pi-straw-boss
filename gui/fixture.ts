@@ -54,6 +54,7 @@ const demo = (): Net => ({
 		] },
 		{ id: "w4", label: "Quarry Tools", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "w4:t1", label: "quarry", units: [unit("d1", "quarry-scout", "member", "idle")] }] },
 	],
+	plain: [{ id: "p1", ws: "w1", name: "dev server", dir: "~/work/harbor" }, { id: "p2", ws: "w3", name: "database", dir: "~/work/orchard" }], // plain terminals: ADE lists them (adelist.ts)
 	// An unattended device of a team: its ally base with the unit-status it sent, and a notice it raised (src/link/unitstatus.ts).
 	link: {
 		allies: [{ id: "t/d1/Harbor API", team: "t", teamName: "Harbor", device: "d1", short: "9f3a1c", label: "ci-box", online: true, unattended: true, workspace: "Harbor API", tower: "working", tabs: [{ label: "tower", state: "working" }, { label: "billing", state: "idle" }] }],
