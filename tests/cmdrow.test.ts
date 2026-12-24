@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { El, page } from "./fake-dom.ts";
 
 // The command buttons of the page (gui/cmdrow.ts, composer.ts; docs/specs/2026-12-24-ade.md, "2. Command buttons"): each row of its two tables, the row, the list, and the draft that stays.
-const store = new Map<string, string>();
+const store = new Map<string, string>(), kept = new Map<string, string>();
 Object.assign(globalThis, { matchMedia: () => ({ matches: false }), CSS: { supports: () => true }, window: {}, localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } });
+Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) } });
 Object.assign(document, { removeEventListener() {} });
 El.prototype.contains ??= () => false;
 const { MAX_ROW, star, starred, stepOf } = await import("../gui/cmdrow.ts");
@@ -43,8 +44,8 @@ const nameOf = (el: InstanceType<typeof El>) => (el.kids[0] as InstanceType<type
 const ALL = [...Object.keys(PI_COMMANDS).map((name) => ({ name, source: "builtin" })), { name: "review", source: "prompt" }];
 type Body = Record<string, unknown>;
 let n = 0;
-function mounted({ offers = ALL, reply = { ok: true, status: 200, body: {} } as unknown, held, ...unit }: Record<string, unknown> & { offers?: typeof ALL; /** What an answer to the list's question waits for. */ held?: (body: Body) => Promise<unknown> | undefined } = {}) {
-	const sent: Body[] = [], shows: string[] = [], root = new El("div"), key = `cmd-${++n}`;
+function mounted({ offers = ALL, reply = { ok: true, status: 200, body: {} } as unknown, key = `cmd-${++n}`, held, ...unit }: Record<string, unknown> & { offers?: typeof ALL; key?: string; /** What an answer to the list's question waits for. */ held?: (body: Body) => Promise<unknown> | undefined } = {}) {
+	const sent: Body[] = [], shows: string[] = [], root = new El("div");
 	const post = async (action: string, body: Body) => (action === "commands" ? (await held?.(body), { ok: true, status: 200, body: { commands: offers.filter((c) => (body.names ? (body.names as string[]).includes(c.name) : c.name.includes(String(body.prefix)))) } }) : (sent.push(body), reply));
 	page.body.append(root);
 	const composer = mountComposer(root as never, key, post as never, undefined, { commands: { row: true, terminal: () => void shows.push("terminal") } });
@@ -52,7 +53,7 @@ function mounted({ offers = ALL, reply = { ok: true, status: 200, body: {} } as 
 	const update = (more = {}) => composer.update({ name: "kid", control: true, live: true, online: true, mark: "idle", commands: true, ...unit, ...more } as never);
 	update();
 	const buttons = () => (at("cmd-buttons")[0]!.kids as InstanceType<typeof El>[]), named = (name: string) => buttons().find((b) => b.textContent.startsWith(`/${name}`))!;
-	return { composer, sent, shows, at, wait, update, buttons, named, box: composer.box, note: () => at("cmp-note")[0]!.textContent, yes: () => at("cmp-yes")[0] };
+	return { root, composer, sent, shows, at, wait, update, buttons, named, box: composer.box, note: () => at("cmp-note")[0]!.textContent, yes: () => at("cmp-yes")[0] };
 }
 
 test("the row draws the starred commands the session offers; an old bridge that names no built-in gives none, and a tower has no row", async () => {
@@ -181,4 +182,22 @@ test("/compact that the server finds at work asks then, with the question of a w
 	w.yes()!.click();
 	await w.wait();
 	assert.deepEqual(w.sent.map((b) => b.confirmed), [false, true]);
+});
+
+test("a press whose answer comes after he left the session is told: by the session's box that is there, or by the next one", async () => {
+	const refused = { ok: false, status: 409, body: { error: "draft", reason: "x" } }, taken = { ok: true, status: 200, body: {} };
+	for (const [reply, says] of [[refused, m.cmd_draft()], [taken, m.cmd_sent({ command: "/compact" })]] as const) for (const back of ["before", "after"]) {
+		let answer = (_: unknown) => {};
+		const key = `left-${reply.status}-${back}`, w = mounted({ key, reply: new Promise((r) => (answer = r)) });
+		await w.wait();
+		w.named("compact").click();
+		w.root.remove();
+		let next = back === "before" ? mounted({ key }) : undefined;
+		answer(reply);
+		await w.wait();
+		next ??= mounted({ key });
+		assert.equal(next.note(), says, back);
+		next.root.remove();
+		assert.equal(mounted({ key }).note(), "", "once");
+	}
 });

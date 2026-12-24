@@ -243,14 +243,15 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		(busy = true), draw(), say(m.sending());
 		const r = await post("input", { text: command, as: "send", clean: true, confirmed }).catch(() => undefined);
 		(busy = flights.has(key) || takes.has(key)), draw();
-		if (!form.isConnected) return;
-		if (r?.ok) return say(m.cmd_sent({ command }), "ok"), show && o.commands!.terminal();
-		if (r?.body.error === "confirm") return ask(m.cmd_compact_ask(), m.send_command({ command }), () => void sendCommand(command, show, true)); // it began to work after the page's last look
 		const why = ({ draft: m.cmd_draft, covered: m.cmd_covered, unread: m.cmd_unread } as Record<string, () => string>)[r?.body.error ?? ""];
-		if (!why) return say(!r || r.status === 504 ? m.unsure() : (operateWhy(r) ?? r.body.reason ?? m.refused({ status: r.status })), "error");
+		const text = r?.ok ? m.cmd_sent({ command }) : (why?.() ?? (!r || r.status === 504 ? m.unsure() : (operateWhy(r) ?? r.body.reason ?? m.refused({ status: r.status })))), tone = r?.ok ? "ok" : "error";
+		if (!form.isConnected) return void (here(key).map((c) => c.say(text, tone)).length || leaveNote(key, [tone, text])); // he left the session meanwhile
+		if (r?.ok) return say(text, tone), show && o.commands!.terminal();
+		if (r?.body.error === "confirm") return ask(m.cmd_compact_ask(), m.send_command({ command }), () => void sendCommand(command, show, true)); // it began to work after the page's last look
+		if (!why) return say(text, tone);
 		const look = h("button", { type: "button", class: "cmp-yes" }, m.cmd_show_terminal());
 		look.onclick = () => (say(""), o.commands!.terminal());
-		say(why(), "error", look);
+		say(text, tone, look);
 	}
 	/** Waits for a send, this composer's or another's of the session, and says how it went; a detached composer touches nothing. */
 	async function land(flight: Flight, { sent } = flight) {
