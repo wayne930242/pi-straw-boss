@@ -28,9 +28,10 @@ function local(o: OwnerOps, q: { ticket: string; key: string }, look: Look, scop
 	return lookupOwners(q, { stateDir: o.stateDir, now, ...(cars ? { cars } : { carsWhy: "the sb server is still starting" }), ...(live ? { live } : { netWhy: "the sb server has no look of the net from the last 5 minutes" }),
 		...scope, ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.sources ? { sources: o.sources } : {}) });
 }
-function relationOf(h: Owner): PeerRelation | undefined {
+/** A pending todo is a list, not a hold (docs/specs/2026-12-24-claims.md): only its ticket claim, a `pool` row of its own, makes it one. */
+function relationOf(h: Owner): PeerRelation | "listed" | undefined {
 	if (h.match !== "ticket" || h.device || h.state === "unconfirmed (restart)") return;
-	if (h.kind === "main") return h.relation === "doing" ? "doing" : h.relation === "next" ? "waiting" : undefined;
+	if (h.kind === "main") return h.relation === "doing" ? "doing" : h.relation === "next" ? "listed" : undefined;
 	if (h.kind === "pool" && h.relation === "claimed") return "waiting";
 	if ((h.kind === "car" || h.kind === "train" || h.kind === "integrator") && ["riding", "forwarded", "waiting"].includes(h.relation)) return "car";
 	return;
@@ -40,14 +41,17 @@ export async function answerForPeer(o: OwnerOps, ticket: string, project: string
 	const q = ownerQuery(ticket), look = o.look?.();
 	if ("refusal" in q || !singleTicket(ticket) || !look?.scope || !liveOf(look, o.now())) return;
 	const answer = await local(o, q, look, { includePool: dir => insideAsync(dir, project) });
+	let listed: string | undefined;
 	for (const hit of answer.owners) {
 		const relation = relationOf(hit), pane = hit.session && look.scope.get(hit.session);
 		if (!relation || !pane || !await insideAsync(pane.cwd, project)) continue;
 		const current = o.look?.(), session = hit.session!;
 		if (!liveOf(current, o.now())?.has(session) || current?.scope?.get(session)?.cwd !== pane.cwd) return;
-		return { hit: true, name: pane.name === session ? "?" : allyLabel(pane.name, 40) || "?", relation };
+		const name = pane.name === session ? "?" : allyLabel(pane.name, 40) || "?";
+		if (relation !== "listed") return { hit: true, name, relation };
+		listed ??= name;
 	}
-	return answer.partial || answer.net || answer.cars ? undefined : { hit: false };
+	return answer.partial || answer.net || answer.cars ? undefined : { hit: false, ...(listed !== undefined && { listed }) };
 }
 function point(o: OwnerOps, ticket: string, scope: OwnerScope) {
 	try { return o.point?.(ticket, scope); } catch { return; } // a failed link cannot prevent the local read

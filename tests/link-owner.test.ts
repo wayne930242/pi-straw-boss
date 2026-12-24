@@ -26,12 +26,14 @@ test("one ticket in a dedicated, strict tower extension; no batch, mixed payload
 	const owner = { op: "ask" as const, id, ticket: "team/web#34" };
 	const m = { ...blank, owner };
 	assert.deepEqual(decodePlaintext("tower", encodePlaintext("tower", m)), m);
+	const listed = { ...blank, owner: { op: "listed" as const, id, name: "Main two" } };
+	assert.deepEqual(decodePlaintext("tower", encodePlaintext("tower", listed)), listed);
 	const tower = (...fields: string[]) => Buffer.concat([encodePlaintext("tower", blank), enc(str(""), enc(), enc(), enc(), enc(str("owner"), enc(...fields.map(str))))]);
 	for (const ticket of ["", "A-1 B-2", "A-1,B-2", "A-1\nB-2", "*", "A".repeat(41), "\u200bA-1", "[\"A\"]"]) {
 		assert.equal(decodePlaintext("tower", tower("ask", id, ticket)), null, ticket);
 		assert.throws(() => encodePlaintext("tower", { ...blank, owner: { ...owner, ticket } }));
 	}
-	for (const fields of [["list", id], ["ask", id, "A", "B"], ["ask", "bad", "A"], ["no", id, "details"], ["yes", id, "next", "x"]]) assert.equal(decodePlaintext("tower", tower(...fields)), null);
+	for (const fields of [["list", id], ["ask", id, "A", "B"], ["ask", "bad", "A"], ["no", id, "details"], ["yes", id, "next", "x"], ["listed", id], ["listed", id, "a", "b"]]) assert.equal(decodePlaintext("tower", tower(...fields)), null);
 	assert.throws(() => encodePlaintext("tower", { ...m, text: "also deliver this" }));
 	assert.throws(() => encodePlaintext("tower", { ...m, awaitsReply: id }));
 });
@@ -99,10 +101,28 @@ test("two holders: proof before disclosure; only yes, a scrubbed live name and r
 	assert.doesNotMatch(JSON.stringify(messages.slice(0, 2)), /web-0/i);
 	assert.equal(bytes.match(/web-0/gi)?.length, 1);
 	assert.doesNotMatch(bytes, /CANARY|private|WEB-[129]|session|todo|evidence|workspace|child|since/);
-	assert.deepEqual(await a.query("WEB-1"), { ok: true, peers: [{ ...hit, relation: "waiting" }] });
+	assert.deepEqual(await a.query("WEB-1"), { ok: true, peers: [{ device: LABELS.bob, hit: false, listed: hit.name }] }, "a pending todo without a claim is a list, and a list blocks nobody");
 	for (const t of ["WEB-2", "WEB-9"]) assert.deepEqual(await a.query(t), { ok: true, peers: [{ device: LABELS.bob, hit: false }] });
 	assert.deepEqual(await a.query(["WEB-0", "WEB-1"]), { ok: false, error: `Not a ticket id: a ticket id is 1 to 40 letters, digits and _ # . / - (such as ABC-123 or acme/web#42).` });
 	assert.equal(b.calls.length, 4);
+});
+test("a pending todo whose ticket its main claimed is a hit, not a list", async () => {
+	const { a, b } = await pair(), dir = join(poolDir(b.o.stateDir, poolKey(b.project).key), "tickets");
+	postItem(b.o.stateDir, { project: b.project, task: { subject: "another page" }, by: "boss", now: clock.now() });
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "web-1.json"), JSON.stringify({ v: 1, ticket: "WEB-1", session: b.fact.session, at: clock.now() }));
+	assert.deepEqual(await a.query("WEB-1"), { ok: true, peers: [{ ...hit, relation: "waiting" }] });
+});
+test("an asker from before the list was told apart gets a plain no, in the words it knows", async () => {
+	const { a, b } = await pair(), run = (b.holder as unknown as { runs: Map<string, TeamRun> }).runs.get(TEAM_HEX)!, caps = run.caps.get(alice.id)!;
+	assert.ok(caps.features.includes("owner.listed"), "this build says that it reads a list");
+	run.caps.set(alice.id, { ...caps, features: caps.features.filter(f => f !== "owner.listed") });
+	assert.deepEqual(await a.query("WEB-1"), { ok: true, peers: [{ device: LABELS.bob, hit: false }] });
+	assert.doesNotMatch(JSON.stringify(wire()), /listed|Main/);
+});
+test("the CLI's line says a list is no claim", () => {
+	const lines = ownerLines({ ticket: "WEB-1", at: "", conflict: false, owners: [], peers: [{ device: "box", hit: false, listed: "Main two" }] });
+	assert.equal(lines.at(-1), 'peer box: on the list of "Main two", not claimed');
 });
 test("an active team main's ticket claims and claimed items count only in the team's pools", async () => {
 	const { a, b } = await pair(), { stateDir } = b.o, session = b.fact.session, now = clock.now();
