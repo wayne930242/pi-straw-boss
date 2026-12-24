@@ -1724,6 +1724,7 @@
 	"ade_tag_error": "出錯",
 	"ade_raw": "原始訊息",
 	"ade_retry": "再試一次",
+	"ade_retry_working": "它又在工作了，這次沒有再送出。",
 	"ade_err_busy": "模型服務太忙，它停下來了",
 	"ade_err_limit": "模型的用量到上限了，它停下來了",
 	"ade_err_login": "模型服務的登入失效了，它停下來了",

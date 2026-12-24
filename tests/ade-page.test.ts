@@ -59,6 +59,13 @@ test("an address of an agent nobody knows goes to one that is here", () => {
 	assert.deepEqual(w.went, ["a/billing"]);
 });
 
+test("F005: the Tab key meets the list after the header and before the conversation", () => {
+	const shell = new El("div"), parts = ["hud", "stage", "foot"].map((id) => Object.assign(new El("div"), { id }));
+	shell.append(...parts);
+	mountAde({ shell: shell as never, store: { getItem: () => null, setItem() {} }, go() {}, embed: async () => () => {}, info: { open: () => false, close() {} } });
+	assert.deepEqual(shell.children.slice(0, 5).map((el) => el.id || el.className), ["hud", "ade-list", "ade-menu", "stage", "foot"]);
+});
+
 test("with no project it asks for a folder, with no agent for one, and it says nothing before the first snapshot", () => {
 	const w = world();
 	w.draw();

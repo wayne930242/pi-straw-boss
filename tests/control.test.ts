@@ -32,7 +32,7 @@ after(async () => {
 const FILE = "/s/2026_sess-1.jsonl";
 interface Pane { pane_id: string; agent?: string; agent_status?: string; agent_session?: { value: string } }
 /** A server with one live session (sess-1 in pane wA:p1) and a fake Herdr socket that records every call. */
-async function setup({ pane = {}, found = {}, fail, link }: { pane?: Partial<Pane>; found?: Partial<Found>; fail?: (method: string) => Error | undefined; link?: import("../src/control.ts").LinkPort } = {}) {
+async function setup({ pane = {}, found = {}, fail, link, plain }: { plain?: (id: string) => { pane: string; terminal: string } | undefined; pane?: Partial<Pane>; found?: Partial<Found>; fail?: (method: string) => Error | undefined; link?: import("../src/control.ts").LinkPort } = {}) {
 	const calls: [string, Record<string, unknown>][] = [];
 	let hold: Promise<void> | undefined;
 	const state: Pane = { pane_id: "wA:p1", agent: "pi", agent_status: "idle", agent_session: { value: FILE }, ...pane };
@@ -45,7 +45,7 @@ async function setup({ pane = {}, found = {}, fail, link }: { pane?: Partial<Pan
 		return {};
 	};
 	const lookup = (key: string): Found | undefined => (key === "sess-1" ? { key, base: "wA", name: "billing", role: "main", file: FILE, pane: "wA:p1", live: true, ...found } : undefined);
-	const gui = await startGui({ read: async () => ({ bases: [] }), net: { lookup, workspace: () => [] }, call, link, dir: join(scratch, "bundle"), pollMs: 50 });
+	const gui = await startGui({ read: async () => ({ bases: [] }), net: { lookup, workspace: () => [], ...(plain && { plain }) }, call, link, dir: join(scratch, "bundle"), pollMs: 50 });
 	running.push(gui);
 	return { gui, calls, state, typed: () => calls.filter(([m]) => m !== "pane.get"), holdWith: (p: Promise<void>) => (hold = p) };
 }
@@ -1086,4 +1086,25 @@ test("clean: /compact during a compaction, which Herdr may show as rest, asks fi
 	assert.deepEqual([r.status, r.body.error, typed()], [409, "confirm", []]);
 	assert.equal((await input(gui, "/tree", "send", { clean: true })).status, 200);
 	assert.equal((await input(gui, "/compact", "send", { clean: true, confirmed: true })).status, 200);
+});
+
+test("F004: a plain terminal is shown to read: the server takes no key for one, from this computer or a phone", async () => {
+	const { gui, typed } = await setup({ plain: (id) => (id === "plain1" ? { pane: "p1", terminal: "term-p1" } : undefined) }), { post } = await paired(gui);
+	const key = { stream: "s", key: "enter" };
+	for (const r of [await send(gui, "panes/plain1/keys", key), await post("panes/plain1/keys", key)]) assert.deepEqual([r.status, r.body.error], [403, "view_only"]);
+	assert.equal((await send(gui, "panes/plain2/keys", key)).status, 404);
+	assert.deepEqual(typed(), []);
+});
+
+test("T3: words sent `clean` go only to a session at rest: one that works, or compacts while Herdr shows rest, gets nothing", async () => {
+	const { gui, hub, typed, state } = await answering(), press = () => input(gui, "go on", "send", { clean: true });
+	for (const [status, busy] of [["working", undefined], ["idle", true]] as const) {
+		state.agent_status = status;
+		hub.editor = { editor: "empty", covered: false, ...(busy && { busy }) };
+		const r = await press();
+		assert.deepEqual([r.status, r.body.error, typed()], [409, "working", []], status);
+	}
+	hub.editor = { editor: "empty", covered: false };
+	assert.equal((await press()).status, 200);
+	assert.equal(typed().length, 1);
 });

@@ -47,24 +47,24 @@ beforeEach(() => {
 });
 
 /** The focus views as main.ts mounts them; `writes` are the requests the page sent, by session. */
-async function views(route: NetRoute, first: Net, answer: Answer = { ok: true, status: 200, body: {} }) {
+async function views(route: NetRoute, first: Net, answer: Answer = { ok: true, status: 200, body: {} }, ade = false, more: { /** The page before the first. */ older?: object[]; commands?: object[] } = {}) {
 	const ids = ["ws-view", "session-view", "dossier", "crumbs", "stage"].map((id) => { const el = new El("div"); el.setAttribute("id", id); return el; });
 	page.body.replaceChildren(...ids); // one page at a time
 	const writes: string[] = [], followed: NetRoute[] = [], terminals: string[] = [];
-	const data = (key: string) => ({ older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async (action: string) => (action === "commands" ? { ok: true, status: 200, body: {} } : (writes.push(`${key} ${action}`), answer)) });
+	const data = (key: string) => ({ older: async () => ({ items: more.older ?? [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async (action: string) => (action === "commands" ? { ok: true, status: 200, body: more.commands ? { commands: more.commands } : {} } : (writes.push(`${key} ${action}`), answer)) });
 	let now = route;
 	const focus = mountFocus({ follow: (next) => { followed.push(next); const before = now; focus.show((now = next), before); }, data: data as never, restart() {}, openTile() {}, embedTerminal: async (key, _name, host) => {
 		const sink = new El("textarea");
 		sink.setAttribute("class", "term-sink");
 		(host as unknown as El).replaceChildren(sink);
 		return terminals.push(key), () => {};
-	}, online: () => true });
+	}, online: () => true, ade: () => ade });
 	const snapshot = async (net: Net) => { learn(net); focus.net(net); await settle(); };
 	learn(first);
 	focus.show(route, route);
 	await snapshot(first);
 	const field = () => ids[1]!.querySelector(".composer textarea")!, open = (to: NetRoute) => { const before = now; focus.show((now = to), before); return settle(); };
-	return { focus, snapshot, open, row: () => ids[1]!.querySelector(".cmp-row")!, crumbs: () => ids[3]!.textContent, enter: () => field().bubble("keydown", { key: "Enter" }), writes, followed, terminals, box: field, note: () => ids[1]!.querySelector(".cmp-note")!.textContent, type: (text: string) => { field().value = text; field().bubble("input"); } };
+	return { focus, snapshot, open, view: ids[1]!, sheet: ids[2]!, row: () => ids[1]!.querySelector(".cmp-row")!, crumbs: () => ids[3]!.textContent, enter: () => field().bubble("keydown", { key: "Enter" }), writes, followed, terminals, box: field, note: () => ids[1]!.querySelector(".cmp-note")!.textContent, type: (text: string) => { field().value = text; field().bubble("input"); } };
 }
 
 test("a page left open on a main through a rotation and then a handover shows the live session with its draft, and sends nothing", async () => {
@@ -334,4 +334,113 @@ test("a session nobody has open, and a page loaded again: the draft is in the su
 	learn(netOf(next("h3", "h1", 2, "h2"), next("i3", "i1", 2, "i2")));
 	carryDrafts();
 	assert.deepEqual([box("h3").el.value, box("i3").el.value, draftOf("h2"), draftOf("i2")], ["left here", "from before the reload", "", ""]);
+});
+
+const read = (key: string) => ({ key, reset: true, state: "live", items: [] }) as never;
+const pageKey = (key: string) => hotkeyOf({ key, ctrlKey: false, altKey: false, metaKey: false, isComposing: false, defaultPrevented: false, target: page.activeElement }, false);
+
+test("F001: in ADE he goes on typing in the box he was in once the new session's conversation is here; what he types until then is no key of the page's", async () => {
+	const v = await views({ view: "agent", agent: "ty1" }, netOf(unit("ty1")), undefined, true);
+	v.focus.history(read("ty1"));
+	v.box().focus();
+	assert.ok(page.activeElement === v.box());
+	await v.snapshot(netOf(next("ty2", "ty1", 1, "ty1")));
+	assert.deepEqual([page.activeElement === v.box(), pageKey(" "), pageKey("f")], [false, undefined, undefined], "the conversation is still on its way");
+	await v.snapshot(netOf(next("ty3", "ty1", 2, "ty2")));
+	v.focus.history(read("ty3"));
+	assert.ok(page.activeElement === v.box(), "through two changes in a row");
+});
+
+test("F001: a place he chose himself meanwhile keeps the focus, and he who was in no box gets none", async () => {
+	const v = await views({ view: "agent", agent: "tz1" }, netOf(unit("tz1")), undefined, true), other = new El("input");
+	page.body.append(other);
+	v.focus.history(read("tz1"));
+	v.box().focus();
+	await v.snapshot(netOf(next("tz2", "tz1", 1, "tz1")));
+	other.focus();
+	v.focus.history(read("tz2"));
+	assert.ok(page.activeElement === other);
+	page.focused = undefined;
+	await v.snapshot(netOf(next("tz3", "tz1", 2, "tz2")));
+	v.focus.history(read("tz3"));
+	assert.ok(page.activeElement === page.body);
+});
+
+test("F005: in ADE the details sheet takes the focus, and gives it back to its button when it closes", async () => {
+	const v = await views({ view: "agent", agent: "sh1" }, netOf(unit("sh1")), undefined, true), button = v.view.querySelector(".head-info")!, other = new El("input");
+	page.body.append(other);
+	v.focus.history(read("sh1"));
+	button.focus();
+	button.click();
+	assert.ok(page.activeElement === v.sheet.querySelector(".d-x"));
+	v.focus.details(false);
+	assert.ok(page.activeElement === button);
+	button.click();
+	other.focus();
+	v.focus.details(false);
+	assert.ok(page.activeElement === other, "he is somewhere else by now");
+	const plain = await views({ view: "session", ws: "w", key: "sh2" }, netOf(unit("sh2")));
+	page.focused = undefined;
+	plain.view.querySelector(".head-info")!.click();
+	assert.ok(page.activeElement === page.body, "the other modes' dossier is as before");
+});
+
+/** The page in ADE on one agent whose last answer is `items`' last: its error card, and what the /compact button says. */
+async function stopped(t: { after(fn: () => void): void }, key: string, items: object[], more: { older?: object[]; commands?: object[] } = {}) {
+	const html = new El("html");
+	Object.assign(page, { documentElement: html, createTextNode: (text: string) => String(text), createDocumentFragment: () => new El("#fragment") });
+	html.dataset.mode = "ade";
+	t.after(() => void Object.assign(page, { documentElement: undefined }));
+	const v = await views({ view: "agent", agent: key }, netOf(unit(key)), undefined, true, more);
+	v.focus.history({ ...(read(key) as object), items, ...(more.older && { before: "older" }) } as never);
+	const card = () => v.view.all((el) => el.classes.has("ade-error"))[0];
+	return { ...v, card, again: () => card()?.all((el) => el.tagName === "button" && el.textContent === m.ade_retry())[0], add: (item: object) => v.focus.history({ key, items: [item] } as never) };
+}
+const failed = { id: "x1", kind: "assistant", text: "", at: "2026-12-24T08:00:00.000Z", stop: "error", error: "529 overloaded" };
+
+test("the error card shows while the agent does nothing, and `Try again` posts to the session on the page, once", async (t) => {
+	const v = await stopped(t, "er1", [failed]);
+	for (const [mark, shows] of [["idle", true], ["error", true], ["unknown", true], ["working", false], ["commanding", false], ["waiting", false], ["idle", true]] as const) {
+		await v.snapshot(netOf(unit("er1", { mark })));
+		assert.equal(Boolean(v.card()), shows, mark);
+	}
+	v.again()!.click();
+	await settle();
+	assert.deepEqual(v.writes, ["er1 input"]);
+	v.again()!.click();
+	await settle();
+	assert.deepEqual(v.writes, ["er1 input"]);
+});
+
+test("T6: a message of his or a compaction after the error takes its card away", async (t) => {
+	for (const [key, item] of [["er2", { id: "u1", kind: "user", text: "go on" }], ["er3", { id: "d1", kind: "divider", type: "compaction", text: "gone" }]] as const) {
+		const v = await stopped(t, key, [failed]);
+		assert.ok(v.card(), key);
+		v.add(item);
+		assert.equal(v.card(), undefined, key);
+	}
+});
+
+test("T7: the tokens show near pi's point; while the end of the log is not mounted, or after a compaction, nobody knows them", async (t) => {
+	const seen: ((entries: { isIntersecting: boolean }[]) => void)[] = [], watcher = globalThis.IntersectionObserver;
+	Object.assign(globalThis, { IntersectionObserver: class { constructor(on: (typeof seen)[number]) { seen.push(on); } observe() {} disconnect() {} } });
+	t.after(() => void Object.assign(globalThis, { IntersectionObserver: watcher }));
+	const said = { id: "a1", kind: "assistant", text: "", at: "2026-12-24T08:00:00.000Z", ctx: 170_000 }, near = { compact: { at: 183_616 } }, commands = [{ name: "compact", source: "builtin" }];
+	const drawn = async (key: string, older?: object[]) => {
+		const v = await stopped(t, key, [said], { commands, ...(older && { older }) }), told = () => v.view.all((el) => el.classes.has("cmd")).map((b) => b.textContent.includes("170k"));
+		await v.snapshot(netOf(unit(key, near)));
+		await v.snapshot(netOf(unit(key, near)));
+		return { ...v, told, look: () => v.snapshot(netOf(unit(key, near))) };
+	};
+	const v = await drawn("tk1");
+	assert.ok(v.told().includes(true));
+	v.add({ id: "d1", kind: "divider", type: "compaction", text: "gone" });
+	assert.ok(v.told().length && !v.told().includes(true), "after a compaction");
+	seen.length = 0;
+	const far = await drawn("tk2", Array.from({ length: 600 }, (_, i) => ({ id: `o${i}`, kind: "user", text: "old" })));
+	assert.ok(far.told().includes(true), "its end is mounted still");
+	seen.forEach((on) => on([{ isIntersecting: true }])); // he scrolls to the top: the page before pushes the end out
+	await settle();
+	await far.look();
+	assert.ok(far.told().length && !far.told().includes(true), "the end is not mounted");
 });

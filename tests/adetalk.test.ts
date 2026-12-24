@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Item } from "../src/items.ts";
 import type { BossWait, Net } from "../src/net.ts";
+import type { Went } from "../gui/composer.ts";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
 
 // The conversation in ADE (gui/adetalk.ts, adetail.ts, adeerror.ts, adelimits.ts; docs/specs/2026-12-24-ade.md, section 4): a tool call is a line that opens, an edit opens on its own diff, long answers and diffs fold, the cards at the end, and what the other modes keep.
@@ -157,11 +158,11 @@ test("a wait follows its agent into the session that goes on after a handover", 
 
 function ended() {
 	const w = log([says("a", "x")]), ask = new El("div"), home = new El("div"), column = new El("div"), sent: string[] = [];
-	let went = true;
+	let went: Went = "went";
 	column.append(ask, home);
 	const tail = mountTail({ chat: w.chat, ask: ask as never, home: home as never, post: () => async () => ({ ok: true, status: 200, body: {} }), retry: async () => (sent.push("retry"), went), terminal: () => void sent.push("terminal") });
 	const update = (more = {}) => tail.update({ net: undefined, key: "a1", live: true, ready: true, control: true, ...more }), buttons = () => w.cls("ade-error").flatMap((e) => e.find((el) => el.tag === "button"));
-	return { ...w, ask, column, sent, update, buttons, refuse: () => (went = false) };
+	return { ...w, ask, column, sent, update, buttons, tail, answers: (next: Went) => (went = next) };
 }
 
 test("in ADE the question panel stands at the end of the log, elsewhere above the composer", () => {
@@ -204,8 +205,8 @@ test("the error card says what happened and goes on once; one that did not go ca
 	assert.deepEqual([w.sent, models, again!.disabled], [["retry", "terminal"], ["model"], true]);
 	w.update({ fault, ready: false });
 	assert.deepEqual(w.buttons().map((b) => b.textContent), [m.cmd_show_terminal()], "nothing can be sent: only the terminal");
-	w.refuse();
-	w.update({ fault });
+	w.answers("refused");
+	w.update({ fault: { ...fault, id: "e2" } });
 	w.buttons()[0]!.click();
 	await settle();
 	assert.equal(w.buttons()[0]!.disabled, false);
@@ -218,4 +219,75 @@ test("what the end of the log tells the view: the newest answer, and that a comp
 	assert.deepEqual([w.chat.last().answer?.id, w.chat.last().compacted], ["a", false]);
 	w.chat.apply({ key: "a1", items: [{ id: "z", kind: "divider", type: "compaction", text: "s" }] });
 	assert.deepEqual([w.chat.last().answer?.id, w.chat.last().compacted], ["a", true]);
+});
+
+test("T6: one error takes one press, however often its card is drawn again or comes back; one that nobody can say went says so and offers no second", async () => {
+	mode("ade");
+	const w = ended(), fault = says("t6", "", { stop: "error", error: "529 overloaded" }), retry = (x = w) => x.buttons().find((b) => b.textContent === m.ade_retry());
+	w.update({ fault });
+	retry()!.click();
+	await settle();
+	for (const ready of [false, true]) w.update({ fault, ready });
+	assert.equal(retry()!.disabled, true, "a redraw makes no second send possible");
+	const back = ended();
+	back.update({ fault });
+	assert.equal(retry(back)!.disabled, true, "nor does another agent's page in between");
+	w.answers("unsure");
+	const lost = { ...fault, id: "t6b" };
+	w.update({ fault: lost });
+	retry()!.click();
+	await settle();
+	assert.deepEqual([w.sent, retry(), w.cls("ade-error")[0]!.textContent.includes(m.unsure())], [["retry", "retry"], undefined, true]);
+	w.update({ fault: lost, ready: false }), w.update({ fault: lost });
+	assert.equal(retry(), undefined);
+});
+
+test("T6, T7: a message of his after the error is told, and a log whose end is not mounted tells nothing", async () => {
+	const w = log([says("a", "", { stop: "error" })]);
+	assert.equal(w.chat.last().followed, false);
+	w.chat.apply({ key: "a1", items: [{ id: "u", kind: "user", text: "go on" }] });
+	assert.equal(w.chat.last().followed, true);
+});
+
+test("T2: a half-typed reply stays with its wait when the agent goes on in another session and when he comes back from another agent; it goes with the wait", () => {
+	mode("ade");
+	const unit = (key: string, more = {}) => ({ id: key, key, name: "main", role: "main", mark: "idle", subs: [], ...more }), at = (...units: object[]) => ({ bases: [{ ...net(wait("W7", "r1")).bases[0]!, mark: "idle", outposts: [], tabs: [{ id: "t", label: "t", units }] }] }) as unknown as Net;
+	const reply = (x: ReturnType<typeof ended>) => x.cls("wait-box")[0]!, first = ended(), before = at(unit("r1"));
+	learn(before);
+	first.update({ net: before, key: "r1" });
+	first.cls("wait-card")[0]!.find((el) => el.dataset.act === "reply")[0]!.click();
+	reply(first).type("the second one, bec");
+	first.update({ net: before, key: "other" });
+	assert.equal(first.cls("wait-card").length, 0, "another agent's page does not show it");
+	first.update({ net: before, key: "r1" });
+	assert.equal(reply(first).value, "the second one, bec");
+	const after = at(unit("r2", { agent: "r1", step: 1, from: "r1" })), next = ended();
+	learn(after);
+	next.update({ net: after, key: "r2" });
+	assert.deepEqual([reply(next).value, reply(next).hidden, next.cls("wait-card").length], ["the second one, bec", false, 1]);
+	next.update({ net: net(), key: "r2" });
+	next.update({ net: after, key: "r2" });
+	assert.equal(reply(next).value, "", "the tower was done with it");
+	next.update({ net: net() });
+});
+
+test("T4: when one call of several gets its result, the rows he opened stay open with their diff unfolded, and the ones he closed stay closed, in every mode", () => {
+	for (const name of ["ade", "dashboard"] as const) {
+		mode(name);
+		const diff = Array.from({ length: DIFF_LINES + 5 }, (_, i) => `+${i + 1} x`).join("\n");
+		const many = { ...call("1", "edit", "a"), tools: ["1", "2", "3", "4"].map((n) => ({ id: `c-${n}`, name: n === "1" ? "edit" : "bash", summary: n })) };
+		const w = log([many, result("1", { diff, edits: [DIFF_LINES + 5, 0] }), result("2", { isError: true })]), row = (n: string) => w.rows().find((r) => r.dataset.call === `c-${n}`)!, open = () => ["1", "2", "3", "4"].map((n) => row(n).hasAttribute("open"));
+		w.open(row("1"));
+		w.cls("ade-more")[0]?.click();
+		row("2").removeAttribute("open");
+		w.open(row("3"));
+		w.chat.apply({ key: "a1", items: [result("4")] });
+		assert.deepEqual([open(), w.cls("dl").length], [[true, false, true, false], name === "ade" ? DIFF_LINES + 5 : 0], name);
+		w.chat.apply({ key: "a1", items: [result("3", { text: "came late" })] });
+		assert.deepEqual([open(), row("3").textContent.includes("came late"), w.rows().length], [[true, false, true, false], true, 4], `${name}: the row that got its result too`);
+	}
+	mode("ade");
+	const fails = log([call("9", "bash", "x")]);
+	fails.chat.apply({ key: "a1", items: [result("9", { isError: true })] });
+	assert.equal(fails.rows()[0]!.hasAttribute("open"), true, "one he did not touch opens when it fails");
 });

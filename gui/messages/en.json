@@ -1955,6 +1955,7 @@
 	"ade_tag_error": "Error",
 	"ade_raw": "Original message",
 	"ade_retry": "Try again",
+	"ade_retry_working": "It is working again, so nothing more was sent.",
 	"ade_err_busy": "The model service is too busy, so it stopped",
 	"ade_err_limit": "The model's usage limit is reached, so it stopped",
 	"ade_err_login": "The sign-in to the model service no longer works, so it stopped",

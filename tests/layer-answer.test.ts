@@ -183,3 +183,24 @@ test("BR-F006: the dock's dialog of a box's unit disables the choices only this 
 		Object.assign(globalThis, { location: was });
 	}
 });
+
+test("F002: ADE closes every dialog but a folder to trust, and answers none; back in Dashboard what still waits opens again", (t) => {
+	const html = new El("html"), wait = { key: "wait:w:W1", unit: "u2", ws: "w", name: "Bea", role: "main", mark: "waiting" as const, at: 2, wait: { id: "W1", text: "Deploy?" } }, late = { ...alert, key: "u3", name: "Cal", at: 3 };
+	Object.assign(document, { documentElement: html });
+	t.after(() => void Object.assign(document, { documentElement: undefined }));
+	const layer = mount(), all = [alert, wait, late, trust] as never[], now = (list: never[]) => new Map(list.map((a: { key: string }) => [a.key, a])) as never, keys = () => [layer.stack.open.map((a) => a.key), layer.stack.queue.map((a) => a.key)], work = page.body.find((el) => el.id === "work")[0]!;
+	html.dataset.mode = "dashboard";
+	layer.alerts(all, now(all));
+	for (const a of [trust, alert, wait]) layer.stack.show(a as never);
+	assert.deepEqual([keys(), work.hasAttribute("inert")], [[[trust.key, "u1", wait.key], ["u3"]], true]);
+	html.dataset.mode = "ade";
+	layer.alerts([trust as never], now([trust as never])); // the queue starts over with the folders alone (pagecore.ts)
+	assert.deepEqual([keys(), work.hasAttribute("inert"), layer.stack.open.some((a) => a.gone)], [[[trust.key], []], false, false]);
+	assert.deepEqual([calls.posts, calls.trusts, fetched], [[], [], []]);
+	html.dataset.mode = "dashboard";
+	const still = [alert, late, trust] as never[]; // the wait was answered meanwhile
+	layer.alerts(still, now(still));
+	assert.deepEqual([keys(), layer.stack.open.some((a) => a.gone)], [[["u1", trust.key], ["u3"]], false]);
+	layer.alerts([], now(still));
+	assert.deepEqual(keys(), [["u1", trust.key], ["u3"]], "once");
+});

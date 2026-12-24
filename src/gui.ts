@@ -152,7 +152,7 @@ export async function startGui({ meter, stateDir, auto, asks, board, line, read,
 		if (net !== "tailnet") docs?.revoke(device); // a LAN device's document tickets and answer nonces end with it (Unpair, Unpair all, Wi-Fi access off, a new token)
 	}, paired, { ...(lan ? { file: lan.file } : {}), ...(lan?.notify ? { notify: lan.notify } : {}), ...(lan?.log ? { log: lan.log } : {}) });
 	const pair = (code = access.pair(), host = access.remote?.host, url = `https://${host}/${token}/pair/${code}`) => (code && host ? { url, rows: qr(url).map((row) => row.map(Number).join("")), code: access.pairCode() } : undefined);
-	const entry = createEntry(access, token, HEADERS), opened = call && createGrants({ call }), grants = opened && { ...opened, get: (id: string) => opened.get(id) ?? ((p) => p && { id, session: "", ...p, at: 0, view: true as const })(net?.plain?.(id)) }, mirrors = createMirrors({ call, lookup: (key) => net?.lookup(key), secret: waitsForSecret, canonical }), docs = hub && createDocs(hub, (key) => net?.lookup(key)?.name ?? key, { answered });
+	const entry = createEntry(access, token, HEADERS), opened = call && createGrants({ call }), grants = opened && { ...opened, get: (id: string) => opened.get(id) ?? ((p) => p && { id, session: "", ...p, at: 0 })(net?.plain?.(id)) }, mirrors = createMirrors({ call, lookup: (key) => net?.lookup(key), secret: waitsForSecret, canonical }), docs = hub && createDocs(hub, (key) => net?.lookup(key)?.name ?? key, { answered });
 	const stop = (asked: Asked) => (refuseTake && asked.take ? false : (setTimeout(() => (onStop ? onStop(asked) : void halt()), 10), true)); // after the reply has gone out
 	const dismissAll = async () => {
 		const n = net?.dismissAll?.() ?? 0;

@@ -319,8 +319,39 @@ test("in ADE a question closes the box and every command, and says so in the box
 	w.update({ mark: "waiting", answerable: true });
 	assert.equal((w.box as unknown as { placeholder: string }).placeholder, m.ade_answer_first_short(), "a phone's box has room for the short sentence");
 	globalThis.matchMedia = wide;
-	assert.equal(await w.composer.sendText("go on"), false, "nothing goes past a question");
+	assert.equal(await w.composer.sendText("go on"), "refused", "nothing goes past a question");
 	w.update();
-	assert.deepEqual([w.box.disabled, form.dataset.why, await w.composer.sendText("go on"), w.box.value], [false, undefined, true, "half a thought"]);
-	assert.deepEqual(w.sent, [{ text: "go on", as: "send", confirmed: false }]);
+	assert.deepEqual([w.box.disabled, form.dataset.why, await w.composer.sendText("go on"), w.box.value], [false, undefined, "went", "half a thought"]);
+	assert.deepEqual(w.sent, [{ text: "go on", as: "send", clean: true, confirmed: false }]);
+});
+
+test("T3: a message of the page's own goes only into an empty editor of a session at rest, and a refusal is said in the page's words", async () => {
+	for (const [status, error, says, went] of [[409, "draft", m.cmd_draft(), "refused"], [409, "covered", m.cmd_covered(), "refused"], [409, "unread", m.cmd_unread(), "refused"], [409, "working", m.ade_retry_working(), "refused"], [504, "timeout", m.unsure(), "unsure"]] as const) {
+		const w = mounted({ reply: { ok: false, status, body: { error, reason: "the server's own words" } } });
+		w.box.value = "half a thought";
+		assert.equal(await w.composer.sendText("go on"), went, error);
+		assert.deepEqual([w.note().startsWith(says), w.note().includes("own words"), w.sent[0]!.clean, w.box.value], [true, false, true, "half a thought"], error);
+	}
+});
+
+test("T5: a typed /compact asks as its button does while the agent works or compacts, in both modes, with its words kept; at rest it goes at once", async (t) => {
+	const root = new El("html");
+	Object.assign(document, { documentElement: root });
+	t.after(() => void delete root.dataset.mode);
+	const enter = (w: ReturnType<typeof mounted>, text: string, alt = false) => ((w.box as unknown as InstanceType<typeof El>).type(text), (w.box as unknown as InstanceType<typeof El>).bubble("input"), (w.box as unknown as InstanceType<typeof El>).bubble("keydown", { key: "Enter", altKey: alt }));
+	for (const mode of ["dashboard", "ade"]) for (const state of [{ mark: "working" }, { compact: { running: true } }]) for (const text of ["/compact", "/compact ", "/compact keep the plan"]) for (const alt of [false, true]) {
+		root.dataset.mode = mode;
+		const w = mounted(state), at = JSON.stringify([mode, state, text, alt]), asks = mode === "dashboard" ? m.cmd_compact_ask() : state.mark ? m.ade_compact_ask() : m.ade_compact_running();
+		enter(w, text, alt);
+		assert.deepEqual([w.sent, w.note().startsWith(asks), w.box.value], [[], true, text], at);
+		w.yes()!.click();
+		await w.wait();
+		assert.deepEqual(w.sent, [{ text, as: "send", confirmed: true }], at);
+	}
+	for (const [more, text] of [[{}, "/compact"], [{ mark: "working" }, "/compactor"], [{ mark: "working" }, "say /compact"]] as const) {
+		const w = mounted(more);
+		enter(w, text);
+		await w.wait();
+		assert.deepEqual(w.sent.map((b) => b.text), [text]);
+	}
 });

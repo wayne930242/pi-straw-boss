@@ -5,6 +5,7 @@ import type { Mark } from "../src/netdata.ts";
 import type { Base, Net, PlainPane, Unit } from "../src/contracts/snapshot.ts";
 import { type Line, linesOf, mountList, startAt } from "../gui/adelist.ts";
 import { learn } from "../gui/agent.ts";
+import { m } from "../gui/sentences.ts";
 import { groupUnits as shared } from "../gui/grouping.ts";
 import { groupUnits as drawers } from "../gui/drawer.ts";
 
@@ -113,6 +114,17 @@ test("drawn: a long name is whole in its title, a press on the arrow folds, a pr
 	assert.deepEqual(w.texts(), ["HARBOR"]);
 	plain!.querySelector(".ade-go")!.click();
 	assert.deepEqual(w.said, ["harbor-p0"]);
+});
+
+test("F003: Enter in the search opens the first agent still in the list, not one on its way out; F005: a row's link says its state", () => {
+	const w = drawn(known({ bases: [base("harbor", [unit("billing", "waiting"), unit("queue")])] })), box = w.el.querySelector(".ade-search")!, went: string[] = [];
+	const links = w.el.all((x) => x.classes.has("ade-go"));
+	assert.deepEqual(links.map((g) => g.getAttribute("aria-label")), [null, `billing, ${m.ade_word_need()}`, null]);
+	for (const g of links) g.addEventListener("click", () => void went.push(g.textContent));
+	box.type("queue");
+	assert.ok(w.el.all((x) => x.classes.has("leaving")).length, "the other row is still drawn");
+	box.bubble("keydown", { key: "Enter" });
+	assert.deepEqual(went, ["queue"]);
 });
 
 test("the line at the foot counts the waiting ones under the visible part, and is gone at none", () => {

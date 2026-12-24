@@ -158,7 +158,9 @@ export class El {
 		for (let at: El | undefined = this; at; at = at.parent) if (at === page.body) return true;
 		return false;
 	}
+	/** A browser focuses nothing inside an `inert` part. */
 	focus() {
+		if (this.closest("[inert]")) return;
 		page.focused = this;
 		this.bubble("focusin");
 	}
