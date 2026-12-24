@@ -54,7 +54,7 @@ need?: {
   without: string;           // ≤160, what stops with no answer
 };
 ruled?: { option: number; at: number; undone?: number }; // the night rule let it go; never an answer of the boss
-told?: { status: "delivered" | "queued" | "failed" | "gone"; at: number };
+told?: { status: "waiting" | "delivered" | "gone"; batch: string; at: number; fails?: number }; // whether the asker heard his answer; `batch`: the submit it came in
 ```
 
 - **A card never changes.** Other words are another card, so what he approved is what was stored. The asker may withdraw an open one.
@@ -172,13 +172,13 @@ The sheet sends one `auto-answer` with a list of `{ id, digest, answerId, replie
 The server then sends **one message per asker** with all its answers of that submit:
 
 ```text
-The boss answered at 00:41 (his own answer, sent by sb from the card):
-Q12 「把修正版放上正式區？」 → 「測試通過就放（建議）」 His words: 「只放測試公司那一台」
-Valid until auto mode ends. Check: node <cli> auto show Q12
+The boss answered at 00:41 (his own answer, sent by sb from the card, word for word):
+Q12 「把修正版放上正式區？」 → 「測試通過就放」 (as you recommended) His words: 「只放測試公司那一台」 Holds until auto mode ends, or for 24 hours if it never starts.
+Act on it. It covers what the card says and nothing more, and replaces no release gate. Check: node <cli> auto show Q12
 ```
 
 - Question, option and note are quoted from the record. No model touches them.
-- A message that did not go is tried again on the server's tick while the asker lives. The same Q id twice does no harm: it names one answer.
+- Which answers an asker has yet to hear is written with the answer (`told`). A message that did not go is tried again on the server's tick while the asker lives, under the same message id when its end is unknown, so it arrives once. An asker that is off the net for `GONE_MS` with no rotation is marked `gone`. Four askers are told at a time, five seconds apart, as at the alert.
 - **A condition is part of the answer.** If it is not met, the answer does not cover the act, and the card's question is open again: the main posts it anew.
 - **How long it holds.** An answer to a card with `touches` ends when auto mode ends, or 24 hours after it if auto mode never starts, unless his note says otherwise. An answer about the product itself (which layout, which wording) is a decision and stays.
 - **At the towers.** A brief gains a section written by code: his answers of this night for the workspace's sessions, by Q id. `basisOf` accepts such an id when the record holds *his* answer, is still valid, and the asker is in that workspace. An agent that writes "he agreed" is still no proof; the record is.
@@ -285,7 +285,7 @@ In order; each is one commit with its tests. Every anchor also runs `npm run che
 | T1 | Need cards in the Ask store: the record, limits, withdraw, `closed.why: "rule"`, kept out of `viewsOf` and `rowsFor`; the present answer doors refuse one | `askstore.ts`, `asktypes.ts`, `askmirror.ts`, `askops.ts`, new `needcard.ts` | `tests/need-card.test.ts`, `tests/ask-store.test.ts` |
 | T2 | The round: file, who is asked, paced sends, amend, plans, the one wake, the target | new `autoround.ts`, `roundtext.ts`, `tellonce.ts`, wired in new `roundwire.ts` and `main.ts`; `automode.ts` (an off while off), `askops.ts` (who is on the net) | `tests/auto-round.test.ts` |
 | T3 | CLI `auto report / ask / withdraw / show / until` | new `autocli.ts`, `cli.ts`, `cliusage.ts`, `turnmark.ts`, `heavyguard.ts` | `tests/auto-cli.test.ts` |
-| T4 | Batch answer, and one message per asker with retry | `autoround.ts`, `askops.ts` | `tests/auto-answer.test.ts` |
+| T4 | Batch answer, and one message per asker with retry | new `autoanswer.ts`, `autoround.ts`, `askstore.ts`, `roundtext.ts` | `tests/auto-answer.test.ts` |
 | T5 | The sheet; `/boss auto alert` and `ask`; `boss_wait_ask` in the collector; the status line | new `autosheet.ts`, `bossauto.ts`, `waitask.ts` | `tests/auto-sheet.test.ts`, `tests/wait-ask.test.ts` |
 | T6 | Auto on with a round, the notices, the night rule, refusal text | `automode.ts`, `auto.ts`, `autotext.ts`, new `nightrule.ts` | `tests/night-rule.test.ts`, `tests/auto-state.test.ts`, `tests/auto-cancel.test.ts` |
 | T7 | The morning list, and the docs | `autotower.ts`, `docs/how-it-works.md`, site pages in both languages | `tests/auto-towers.test.ts`, `npm --prefix site run check` |

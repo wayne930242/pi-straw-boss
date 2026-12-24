@@ -26,12 +26,14 @@ export interface AskRecord {
 	need?: Need;
 	/** The night rule let the card go as recommended (its close says `rule`): never an answer of the boss, and never read as one. `undone`: he had it undone. */
 	ruled?: { option: number; at: number; undone?: number };
+	/** Whether the asker of a need card has heard his answer (autoanswer.ts): `batch` is the submit it came in, whose answers go in one message; `fails`: the sends it surely did not take. */
+	told?: { status: "waiting" | "delivered" | "gone"; batch: string; at: number; fails?: number };
 }
 /** A question the store owns (`ask-open`). */
 export interface OpenInput { kind: "boss"; asker: Asker; subject: string; questions: AskQuestion[]; toolCallId?: string; item?: AskItem }
 /** A question its owner holds, as one reading of the net sees it (askmirror.ts). */
 export interface MirrorEntry { mirror: string; kind: Exclude<AskKind, "boss">; asker: Asker; subject: string; since: number; item?: AskItem }
-export interface AnswerIn { answerId: unknown; digest: unknown; replies?: unknown; cancel?: unknown; by: Exclude<AnswerBy, "owner"> }
+export interface AnswerIn { answerId: unknown; digest: unknown; replies?: unknown; cancel?: unknown; by: Exclude<AnswerBy, "owner">; /** A need card: the submit it came in, whose answers its asker hears in one message. */ batch?: string }
 export interface Judged { status: number; body: Record<string, unknown> }
 
 /** An ended Ask is kept this long (a resent answer, the list of what was asked), and at most this many; an open one however long it waits (the boss chose no timeout). */
@@ -101,7 +103,12 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 			if (typeof checked === "string") return { status: 400, body: { outcome: "refused", reason: checked } };
 			const answer: AskAnswer = { by: a.by, at: now(), answerId: a.answerId, ...("answers" in checked ? { replies: checked.answers } : { cancel: true as const }) };
 			missed.delete(r.id);
-			return { status: 200, body: { outcome: "accepted", ask: save({ ...r, state: answer.cancel ? "cancelled" : "answered", answer }) } };
+			return { status: 200, body: { outcome: "accepted", ask: save({ ...r, state: answer.cancel ? "cancelled" : "answered", answer, ...(a.batch ? { told: { status: "waiting" as const, batch: a.batch, at: answer.at } } : {}) }) } };
+		},
+		/** What became of the message with his answer; the answer itself never changes. */
+		told(id: string, told: NonNullable<AskRecord["told"]>): void {
+			const r = asks.get(id);
+			if (r?.told) save({ ...r, told });
 		},
 		/** The asker ends its own question with no answer: the pane's Escape, its turn stopped, auto mode, a need card taken back. An Ask that already ended stays as it is. */
 		close(id: string, why: CloseWhy): AskRecord | undefined {

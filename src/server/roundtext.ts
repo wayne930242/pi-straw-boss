@@ -1,4 +1,5 @@
 import { clock } from "../autostate.ts";
+import type { AskRecord } from "./askstore.ts";
 import { NEED, TOUCHES } from "./needcard.ts";
 
 // The texts of the round before the boss rests (docs/specs/2026-12-25-auto-alert.md): written by code and sent by the server (autoround.ts), so no session words them. Everything a main needs is in the one it gets, so a session
@@ -32,6 +33,21 @@ ${NIGHT_RULE}`;
 
 /** What a main that was asked already gets when he changes his words. */
 export const amendText = ({ words, cli }: { words: string; cli: string }): string => `The boss changed his words for tonight. ${quoted(words)} Your plan, your cards and his answers stay. Report again only if this changes your plan or your needs: ${cli} auto report. This is still not auto mode and grants nothing.`;
+
+/** One card with what he said, every word of it as the record holds it. */
+function answerLine(r: AskRecord): string {
+	const q = r.questions![0]!, reply = r.answer!.replies?.[0], pick = reply?.choices?.[0];
+	const said = !reply ? "DECLINED: he does not want it done." : pick !== undefined ? `「${q.options[pick]}」${pick === r.need!.recommend ? " (as you recommended)" : " (not the one you recommended)"}` : `his own words 「${reply.text ?? ""}」`;
+	const holds = !reply ? "" : r.need!.touches.length ? " Holds until auto mode ends, or for 24 hours if it never starts." : " A decision: it stays.";
+	return `Q${r.n} 「${q.question}」 → ${said}${reply?.note ? ` His words: 「${reply.note}」` : ""}${holds}`;
+}
+/** What the asker of these cards gets: all its answers of one submit, by the records alone, so the same submit always makes the same message. */
+export const answersText = (records: AskRecord[], cli: string): string => [
+	`The boss answered at ${clock(new Date(Math.min(...records.map((r) => r.answer!.at))).toISOString())} (his own answer, sent by sb from the card, word for word):`,
+	...records.map(answerLine),
+	...(records.some((r) => r.answer!.replies?.some((x) => x.note)) ? ["His words are part of the answer: where a condition in them is not met, it does not cover the act; post the question anew with `auto ask`."] : []),
+	`Act on it. It covers what the card says and nothing more, and replaces no release gate. Check: ${cli} auto show Q${records[0]!.n}`,
+].join("\n");
 
 /** The one message that wakes the collector. */
 export function wakeText(r: { open: number; asked: number; reported: number; silent: string[]; untold: string[]; until?: string; proposed?: string; cli: string }): string {

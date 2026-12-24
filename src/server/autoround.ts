@@ -5,6 +5,7 @@ import { clock } from "../autostate.ts";
 import { clean } from "../boardtext.ts";
 import type { Found, Net } from "../net.ts";
 import { successorOf } from "../peertargets.ts";
+import { createAnswers } from "./autoanswer.ts";
 import type { CardLine, Standing } from "./autocli.ts";
 import type { AutoMode } from "./automode.ts";
 import { UNATTENDED } from "./autoops.ts";
@@ -28,8 +29,9 @@ import { secretShaped } from "./waitcard.ts";
 //   auto-withdraw {session, q}                              its asker takes an open card back
 //   auto-show {q}                                           one card as stored, and how long its answer holds
 //   auto-until {session, until}                             the target, from the collector alone
+//   auto-answer {session, answers}                          his answers to the cards he marked, from his own pane (autoanswer.ts)
 //
-// No run token asks any of them (rungate.ts), and nothing here answers a card for the boss.
+// No run token asks any of them (rungate.ts), and only `auto-answer` answers a card: the sheet he fills in sends it, and neither the CLI nor a tool does.
 
 export const ROUND_FILE = "auto-round.json";
 /** The collector is woken this long after the last main was first told, when a card waits. */
@@ -41,7 +43,7 @@ export const HOLD_MS = 24 * 3600_000;
 /** Nobody may have the page open, so the round reads the net itself this often while it stands. */
 const READ_MS = 60_000;
 const WORDS = 1000, LINES = 20, LINE = 160, NEEDS = 12, OPEN = 20, WAKE = "wake";
-const COMMANDS = new Set(["auto-alert", "auto-round", "auto-report", "auto-ask", "auto-withdraw", "auto-show", "auto-until"]);
+const COMMANDS = new Set(["auto-alert", "auto-round", "auto-report", "auto-ask", "auto-withdraw", "auto-show", "auto-until", "auto-answer"]);
 export const ROUND_ELSEWHERE = "the round is held by the primary server of this computer; a session of another Herdr server takes no part in it";
 
 /** `waiting`: not told yet (a send may be in the air); `failed`: given up; `gone`: closed with no rotation. */
@@ -206,6 +208,8 @@ export function createRound(d: RoundDeps) {
 		return { session, name: text(request.name, 80) || u.name };
 	}
 
+	const answers = createAnswers({ now: d.now, log: d.log, asks: d.asks, door: bossDoor, mover, tell: d.tell, cli: d.cli, track });
+
 	// ---- the alert
 
 	type Who = Pick<AskedMain, "session" | "name" | "workspace">;
@@ -338,8 +342,10 @@ export function createRound(d: RoundDeps) {
 	/** The server's look every two seconds, and right after an alert has been answered. */
 	function tick(): void {
 		settle();
-		if (!live()) return;
+		answers.tick();
+		if (!live() && !answers.waiting()) return;
 		if (d.now() - readAt >= READ_MS) (readAt = d.now(), track(d.read().catch(() => undefined)));
+		if (!live()) return;
 		follow();
 		if (round!.state !== "collecting") return;
 		send(round!);
@@ -444,6 +450,7 @@ export function createRound(d: RoundDeps) {
 				case "auto-ask": return ask(r).catch(failed);
 				case "auto-withdraw": return withdraw(r);
 				case "auto-until": return until(r);
+				case "auto-answer": return answers.answer(r).catch(failed);
 				case "auto-show": {
 					const card = cardOf(r.q);
 					return card ? { ok: true, card, standing: standing(card) } : no(`there is no card ${text(r.q, 20)}`);
