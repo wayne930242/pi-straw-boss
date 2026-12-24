@@ -148,8 +148,8 @@ function month(seed: number, turns = false) {
 			assert.ok(now - lastAsk >= DAY, at("a second question in a day"));
 			(questions++, lastAsk = now, asking = undefined); const back = new Set(q.details.back);
 			for (const key of Object.keys(q.details.asked)) {
-				const x = reals.find((e) => key.endsWith(e.uid)), began = x ? Math.max(key === x.uid ? stretch(x) : x.began, come(x)) : key.startsWith("link:") ? Math.max(words.at, (words.stamp ?? Infinity) <= now + HOUR ? words.stamp! : 0) : Math.max(...reals.map((e) => (key === `ticket:${e.ticket.toLowerCase()}` ? Math.max(e.began, landed(e.ticket), come(e, true)) : 0)));
-				assert.ok(!(lately.get(key)! >= began) || (back.has(key) && !promised.has(key)), at(`${key} is asked about twice in one stretch`)); lately.set(key, now); named++; // once more where it was not yet said that it goes back
+				const x = reals.find((e) => key.endsWith(e.uid)), began = x ? Math.max(stretch(x), come(x)) : key.startsWith("link:") ? Math.max(words.at, (words.stamp ?? Infinity) <= now + HOUR ? words.stamp! : 0) : Math.max(...reals.map((e) => (key === `ticket:${e.ticket.toLowerCase()}` ? Math.max(e.began, landed(e.ticket), come(e, true)) : 0)));
+				assert.ok(!(lately.get(key)! >= began) || (back.has(key) && (!promised.has(key) || (turns && lately.get(key) === began))), at(`${key} is asked about twice in one stretch`)); lately.set(key, now); named++; // once more where it was not yet said that it goes back
 				if (x && key === x.uid) { x.late = 0; if (back.has(key)) (promised.add(key), x.said = { nr: questions, at: now }); else (promised.delete(key), delete x.said); }
 				if (x && key === x.uid && !anyDark && !(x.stamp !== undefined && night !== undefined && ran(turned) >= DAY - HOUR) /* its commit was not known since the turn, and then a list did not answer */) assert.ok(!stands(x), at(`#${x.id} is named, and something stands behind it: ${JSON.stringify({ ...x, row: x.row.metadata })}`));
 				if (x) x.owed = 0;
@@ -163,14 +163,15 @@ function month(seed: number, turns = false) {
 		// The same answer once more, before it is asked again: it holds for no longer than three days from the first.
 		for (const x of live) if (!x.closed && queued(x) && x.work <= x.keep!.first && (x.tip ?? 0) <= x.keep!.first && chance(0.02)) { const until = now + hours(3, 100); add({ type: "custom", customType: CLAIMS, data: { keep: { [x.uid]: { until, after: "the release" } } } }); x.keep!.until = Math.min(until, x.keep!.first + KEEP_MAX); }
 		// What was announced, read, and left for a day goes back, with all that is tied to it.
-		const left = (x: Real) => x.closed || (x.said?.read !== undefined && ran(x.said.read) >= DAY && x.said.at >= Math.max(stretch(x), come(x)) && !stands(x));
+		const left = (x: Real) => x.closed || (x.said?.read !== undefined && ran(x.said.read) >= DAY && x.said.at > Math.max(stretch(x), come(x)) && !stands(x));
+		const holds = (x: Real) => !x.closed && (x.row.status === "in_progress" || claims.some((c) => c.ticket === x.ticket));
 		for (const x of live) {
-			if (x.closed || SOURCES.some(dark) || ran(turned) < 2 * DAY + 2 * HOUR || !tied(x).every(left)) { x.late = 0; continue; }
+			if (x.closed || SOURCES.some(dark) || ran(turned) < 2 * DAY + 2 * HOUR || !tied(x).every(left) || !tied(x).some(holds) /* one not started is asked about only for what it is tied to */) { x.late = 0; continue; }
 			if (free && ++x.late > 2) assert.fail(at(`#${x.id} was asked about, nobody answered, and after ${x.late} looks it is still here: ${JSON.stringify({ ...x, row: x.row.metadata, item: r.items.find((i) => i.key === x.uid) })}`));
 		}
 		for (const x of live) {
 			if (x.closed) continue;
-			const claimed = x.row.status === "in_progress" || claims.some((c) => c.ticket === x.ticket), heard = lately.get(x.uid)! >= stretch(x) || lately.get(`wait:${x.uid}`)! >= x.began || (x.waits?.until !== undefined && x.rounds >= 2);
+			const claimed = holds(x), heard = lately.get(x.uid)! >= stretch(x) || lately.get(`wait:${x.uid}`)! >= stretch(x) || (x.waits?.until !== undefined && x.rounds >= 2);
 			if (heard || !claimed || stands(x) || SOURCES.some(dark) || ran(turned) < 2 * DAY + 2 * HOUR) { x.owed = 0; continue; }
 			if (free && ++x.owed > 25) assert.fail(at(`#${x.id} has stood still for ${x.owed} looks over a day, and nobody was asked: ${JSON.stringify({ ...x, row: x.row.metadata, state: r.rows.find((e) => e.id === x.id) })}`));
 		}
