@@ -292,6 +292,7 @@ Work the main keeps stays on its list as *queued* for up to three days, and then
 Work it gives up goes into the pool at once. Work it neither answers for nor changes within another day goes back by itself.
 
 The item keeps its text, evidence and branch, and its history says when and why it came back.
-Tasks that depend on each other go back together. The former main can claim them again.
+Tasks that depend on each other go back together, and so do the open tasks of one ticket. While one of them is still in work, all of them stay.
+The time a main is closed does not count against it. The former main can claim them again.
 
 The full rules are in [The work pool](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#the-work-pool).

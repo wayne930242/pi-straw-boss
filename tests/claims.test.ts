@@ -591,3 +591,11 @@ test("R6: the named waits of a stretch are counted across a rotation, also one t
 	assert.equal(b.history().tracks.get(uid(1))!.rounds, 3);
 	assert.equal(stateOf(b), "lead", "a third one holds nothing: the lead decides");
 });
+
+test("claims-return-review-F004: a main may give back what sb alone may not judge, work beside a child or a command that names no todo; what names the todo holds it", () => {
+	const b = old(), of = (w: Partial<World>) => judge(b.history(), world({ flying: [], ...w })).go(uid(1), () => true)!.no;
+	assert.deepEqual([of({}), of({ kids: [kid("scout")] }), of({ work: [{ since: NOW - HOUR }] }), of({ asks: [{}] })], [undefined, undefined, undefined, undefined]);
+	assert.match(of({ work: [{ since: NOW - HOUR, todo: uid(1) }] })!, /its heavy command runs, or has a place in a line/);
+	assert.match(of({ kids: undefined, asks: undefined })!, /^sb cannot read its children now/);
+	const day = world({ flying: [], kids: [kid("scout")] }); assert.equal(judge(b.history(), day).items[0]?.due, undefined);
+});

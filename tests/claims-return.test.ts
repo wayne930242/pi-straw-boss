@@ -354,7 +354,7 @@ test("claims-return-review-F003: a todo stays while another open todo of its tic
 	assert.match(await answer(c, { back: [1, 2] }), /^Given back to the pool: #1 as p_\w+, #2 as p_/);
 });
 
-test("claims-return-review-F004: back is refused by name for what is never given back: a running child, a question to the boss, a car by its todo or its ticket, a place in a line, and what cannot be read", async () => {
+test("claims-return-review-F004: back is refused by name for what is never given back: a running child, a question to the boss, a car by its todo or its ticket, and what cannot be read", async () => {
 	const asks: object[] = [], down = { asks: false }, a = await main("first", { asks: () => (down.asks ? undefined : asks as never) });
 	await create(a, { subject: "MP-11 a" }); await set(a, 1, { status: "in_progress" }); await a.look();
 	const uid = (JSON.parse(readFileSync(join(w.stateDir, "capacity", "first.json"), "utf8")) as { claims: { uid: string }[] }).claims[0]!.uid, no = async (why: RegExp) => { assert.match(await answer(a, { back: [1] }), why); assert.equal(items().length, 0, String(why)); };

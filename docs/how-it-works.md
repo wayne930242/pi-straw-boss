@@ -792,16 +792,16 @@ After a day without a change the todo counts as not worked, unless one of these 
 - an `until` at most 7 days ahead, alone or beside a name or a link
 - the monitor it waits on while that runs, or the loop it waits on until its first firing
 
-The day does not run while the computer sleeps or the main waits for its quota, a device hold, a heavy slot or an open dialog.
+The day does not run while the computer sleeps or the main waits for its quota, a device hold, a heavy slot or an open dialog, nor while no pi runs for the main: one that was away has the rest of its day once it is back.
 The end of a link, a car, a monitor, a blocker, a turn in a line or a heavy command, and taking such a wait off, give the todo a new day. A turn that named no todo and a heavy command do so only until a week after the todo's last change.
-If sb cannot read one of these, the todo is "not known" and nobody is asked: for 7 days when only a link stays unknown, for one day when children, cars, questions, loops or git do. After that it counts as not standing behind the todo. A question to the boss that names no todo, and a time that lies ahead because the computer's clock was turned back, are "not known" too.
+If sb cannot read one of these, the todo is "not known" and nobody is asked: for one day when children, cars, questions, loops or git cannot be read, after which they count as not standing behind the todo. A link nobody can read stays "not known" for as long as that lasts, and like one that is still open it is asked about once, 7 days after the wait was set. A question to the boss that names no todo, and a time that lies ahead because the computer's clock was turned back, are "not known" too.
 
 The main gets one message with everything on its list: the todos not worked, links open, cars unmoved and places in a line kept for over a week, tickets it holds whose todos here are all closed, and link waits taken for a day with no answer or note. It comes only between turns, and never while the session hands over. A `/reload`, a restart, a fork or a rotation neither repeats nor loses it.
 Each part gives its step as a whole call with the main's own ids, which needs nobody to confirm it.
 For the todos that is one call for the whole list, `pool {action: "answer", keep: [{id, after, until?}], back: [id], why?}`:
 
 - `keep` says that the main will do it, and what it is queued behind. It holds until the time it names, at most 3 days, and for a day without one; then the main is asked again. When a main keeps a todo twice in a row and nothing changed between, the project's lead hears of it once, or the tower without one.
-- `back` puts it into the pool at once, with the reason.
+- `back` puts it into the pool at once, with the reason. What must stay, by the rules below, is refused with its own reason.
 - Starting it, or giving it a wait of the kinds above, is an answer too. Words in the chat are none.
 
 Each id is judged by itself, and the reply names those that could not be done, with the reason.
@@ -809,7 +809,9 @@ Where the pool is off, the message asks for a start or a wait instead, or for on
 
 A todo with neither an answer nor a change for a day after the turn that took the message goes back to the pool (`src/claimback.ts`).
 Its text, evidence and branch go along, and the item's history says when and why it came back. The main is told once and may claim it again.
-Todos tied by `blockedBy` go back together or not at all. sb gives nothing back while a child runs on it, its car waits or rides, a question to the boss is open for it, or one of these cannot be read. The same holds while the session hands over.
+Todos tied by `blockedBy`, and the open todos of one ticket, go back together or not at all: nobody else could claim a part of a ticket this main still works on. A closed todo ties nobody of its own, but the ledger moves no todo away from one it is `blockedBy` while another still depends on that; the message names the `blockedBy` to take off.
+A todo stays while a child or a heavy command of its own runs, its car waits or rides, a question to the boss is open for it, or one of these cannot be read. The same holds while the session hands over.
+A copy of a pool item that is another main's by now is neither kept nor given back: the message says who has the item.
 Once the holder has given back its work on a ticket and has none left, the server frees the ticket's local claim, so that another main can start it.
 
 A todo whose own `metadata.ticket` is done or dropped at its source, by the local work store, closes as settled by the ticket once nothing has changed on it for a day. Its check is not marked as passed, and `pool answer` with `keep` opens it again. One that was opened again, or that the ledger here cannot close, is asked about like any other. A ticket that is only named in the subject is mentioned in the question instead.
