@@ -8,7 +8,7 @@ import { clock } from "../src/capacity.ts";
 import { barrier, forecast, ranOf } from "../src/lineforecast.ts";
 import { briefLines } from "../src/lineboard.ts";
 import { order, pause } from "../src/lineops.ts";
-import { ANSWER_MS, type Entry, KEEP_MS, type LineLook } from "../src/lines.ts";
+import { ANSWER_MS, type Entry, KEEP_MS, type LineLook, type Turn } from "../src/lines.ts";
 import { lineText, parseAt } from "../src/linetext.ts";
 import { linesView } from "../src/lineview.ts";
 import { parseTurn } from "../src/server/turnargs.ts";
@@ -102,15 +102,15 @@ test("a booked entry that is not started within 5 minutes gives the slot up as a
 	assert.ok(next.got.turn);
 	const e = w.entry(id)!;
 	assert.deepEqual([e.state, e.misses, e.booked, e.after], ["waiting", 1, undefined, undefined]);
-	next.got.turn.end("done");
+	(next.got as { turn?: Turn }).turn!.end("done");
 	w.line.see(); w.change(() => {});
 	assert.equal(w.entry(id)!.state, "offered", "it has its second turn as an ordinary entry");
 });
 
 test("a booking whose session or process is gone stands as its place does: the gap before it is kept, 5 minutes after its time the slot is given up, and what left 15 minutes ago holds back nobody", () => {
 	for (const kind of ["join", "command"] as const) {
-		const w = world(), gone = kind === "join" ? ((s) => ({ pid: s.pid, id: s.join("release", booked(w, 10 * MIN)) }))(w.session("duty")) : w.command("release", booked(w, 10 * MIN)), long = taker(w.command("long", cap(60)).ticket);
-		w.pass(8 * MIN, long.look, ...("ticket" in gone ? [() => gone.ticket.try()] : []));
+		const w = world(), gone = kind === "join" ? ((s) => ({ pid: s.pid, id: s.join("release", booked(w, 10 * MIN)), ticket: undefined }))(w.session("duty")) : w.command("release", booked(w, 10 * MIN)), long = taker(w.command("long", cap(60)).ticket);
+		w.pass(8 * MIN, long.look, ...(gone.ticket ? [gone.ticket.try] : []));
 		w.gone.add(gone.pid);
 		w.pass(2 * MIN + ANSWER_MS - 30_000, long.look);
 		assert.equal(long.got.turn, undefined, `${kind}: it may come back in time`);
@@ -167,6 +167,19 @@ test("two bookings that overlap on one line: the second is refused with the firs
 	w.change((t) => t.configure({ width: 2 }));
 	b.join("beside", at(0));
 	assert.throws(() => b.join("third", at(MIN)), refusal);
+});
+
+test("a booking that starts late takes no other one away: the next one, started again after a /reload with the same time and cap, has its own back; a longer cap is asked anew", () => {
+	const w = world(), one = w.session("one"), first = one.join("first", booked(w, 10 * MIN, 30 * MIN)), run = w.command("run", { cap: 9 * MIN, est: { low: MIN, high: MIN } }).ticket.try().turn!, second = booked(w, 45 * MIN, 30 * MIN), two = w.command("second", second);
+	run.starts({ pid: 1 });
+	w.pass(20 * MIN, () => run.beat(), two.ticket.try);
+	run.end("done");
+	w.change(() => {});
+	assert.ok(one.start(first), "10 minutes late: its cap ends 5 minutes into the second one");
+	w.gone.add(two.pid);
+	assert.throws(() => w.command("second", { ...second, cap: 40 * MIN }), /«first» of one/);
+	const again = w.command("second", second);
+	assert.deepEqual([again.ticket.back, w.entry(two.id)!.booked], [true, second.booked]);
 });
 
 test("a booked turn that runs is a booking still: the next one is refused where its cap reaches", () => {

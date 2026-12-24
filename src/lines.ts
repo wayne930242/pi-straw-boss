@@ -449,7 +449,7 @@ export function openLine(d: LineDeps) {
 		// A booking stays the entry's own until another time or an --after is said; and one started again past its time, as after a /reload, means the same 08:00, not tomorrow's.
 		const was = old && !missed(lookOf(scan(dir))).some((w) => w.entry.id === old.id) ? bookedAt(old) : undefined;
 		if (was !== undefined && (req.booked === undefined ? !req.after : was <= now() && clock(req.booked, req.booked) === clock(was, was))) req = { ...req, booked: was, after: { at: was } };
-		const other = req.booked === undefined ? undefined : clash(req.booked, req.cap, old?.id);
+		const other = req.booked === undefined || (req.booked === was && req.cap <= old!.cap) ? undefined : clash(req.booked, req.cap, old?.id);
 		if (other) throw new Refused(clashText(other, d.line, now()));
 		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, with: _w, carries: _c, started: _st, booked: _bk, toldOf: _tf, ...kept } = old ?? ({} as Partial<Entry>);
 		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...req, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), queuedAt: old?.queuedAt ?? now() };
