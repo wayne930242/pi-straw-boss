@@ -2,6 +2,7 @@ import type { Item } from "../src/items.ts";
 import type { BossWait, Net } from "../src/contracts/snapshot.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
 import { inAde } from "./adelimits.ts";
+import { agentOf } from "./agent.ts";
 import { plainError } from "./adeerror.ts";
 import type { SessionPost } from "./answer.ts";
 import { waitActions } from "./asks.ts";
@@ -26,10 +27,10 @@ export interface TailDeps {
 export interface TailState { net?: Net; key?: string; /** The stream is live. */ live: boolean; /** The error it stopped on, while it does nothing. */ fault?: Item; /** A message may be sent now. */ ready: boolean; /** It has a terminal to show. */ control: boolean; /** Opens the model picker, when the session offers one. */ model?(): void }
 
 type Raised = { id: string; ws: string; tower: string; wait: BossWait; box: boolean };
-/** The open waits for the boss that the session `key` raised, on whichever tower holds them. */
+/** The open waits for the boss that the agent of session `key` raised, in this session or an earlier one, on whichever tower holds them. */
 export const raisedBy = (net: Net | undefined, key: string | undefined): Raised[] =>
 	[...(net?.bases ?? []).map((b) => ({ ws: b.id, tower: b.tower, box: Boolean(b.box) })), { ws: HEAD_KEY, tower: net?.head, box: false }]
-		.flatMap(({ ws, tower, box }) => (tower?.service?.memory?.bossWaits ?? []).flatMap((wait) => (key && !wait.state && wait.card?.from?.key === key ? [{ id: `${ws}\u001f${wait.id}`, ws, tower: tower!.key, wait, box }] : [])));
+		.flatMap(({ ws, tower, box }) => (tower?.service?.memory?.bossWaits ?? []).flatMap((wait) => (((from) => key && from && !wait.state && agentOf(from) === agentOf(key))(wait.card?.from?.key) ? [{ id: `${ws}\u001f${wait.id}`, ws, tower: tower!.key, wait, box }] : [])));
 
 export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) {
 	const waits = h("div", { class: "ade-waits" }), stop = h("div", { class: "ade-stop" }), tail = h("div", { class: "ade-tail" }, waits, stop), cards = new Map<string, ReturnType<typeof waitCard>>();

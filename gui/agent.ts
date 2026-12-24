@@ -14,6 +14,8 @@ const places = new Map<string, At>();
 const left = new Map<string, number>();
 let net: Net | undefined;
 const placeOf = (key: string): Place => line.get(key) ?? { agent: key, step: 0 };
+/** The id of the agent a session is part of: its address and its row stay while its sessions change. */
+export const agentOf = (key: string): string => placeOf(key).agent;
 /** Every snapshot comes here first (pagecore.ts). */
 export function learn(next: Net) {
 	const units = unitsOf(next).map((r) => r.unit as Unit), here = new Set(units.map((u) => u.key));

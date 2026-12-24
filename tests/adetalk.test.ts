@@ -12,6 +12,7 @@ Object.assign(page, { documentElement: root, createTextNode: (text: string) => S
 const { mountChat } = await import("../gui/chat.ts");
 const { linesOf } = await import("../gui/adetalk.ts");
 const { mountTail, raisedBy } = await import("../gui/adetail.ts");
+const { learn } = await import("../gui/agent.ts");
 const { plainError } = await import("../gui/adeerror.ts");
 const { ANSWER_LINES, DIFF_LINES, nearCompact } = await import("../gui/adelimits.ts");
 const { m } = await import("../gui/sentences.ts");
@@ -145,6 +146,13 @@ test("the waits at the end are the open ones this agent raised, on any tower", (
 	assert.deepEqual([raisedBy(undefined, "a1"), raisedBy(net(wait("W1", "a1")), undefined)], [[], []]);
 	const head = { bases: [], head: { key: "sb-head", service: { memory: { bossWaits: [wait("W9", "a1")] } } } } as unknown as Net;
 	assert.deepEqual(raisedBy(head, "a1").map((r) => r.tower), ["sb-head"]);
+});
+
+test("a wait follows its agent into the session that goes on after a handover", () => {
+	const unit = { id: "s2", key: "s2", agent: "s1", step: 1, from: "s1", name: "main", role: "main", mark: "idle", subs: [] };
+	const after = { bases: [{ ...net(wait("W1", "s1"), wait("W2", "x")).bases[0]!, mark: "idle", outposts: [], tabs: [{ id: "t", label: "t", units: [unit] }] }] } as unknown as Net;
+	learn(after);
+	assert.deepEqual(raisedBy(after, "s2").map((r) => r.wait.id), ["W1"]);
 });
 
 function ended() {
