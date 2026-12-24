@@ -78,7 +78,7 @@ test("Head opens in a new tab under the token; Back and Forward restore Teams an
 	const move = (step: number) => { at += step; pop(); };
 	const globals = {
 		location: initial,
-		history: { state: null, pushState(_: unknown, _title: string, path: string) { entries.push(new URL(path, base)); at++; }, back: () => move(-1), forward: () => move(1) },
+		history: { state: null, pushState(_: unknown, _title: string, path: string) { entries.push(new URL(path, base)); at++; }, replaceState(_: unknown, _title: string, path: string) { entries[at] = new URL(path, base); }, back: () => move(-1), forward: () => move(1) },
 		document: { baseURI: base, addEventListener(_name: string, run: typeof click) { click = run; } },
 		addEventListener(_name: string, run: typeof pop) { pop = run; },
 	};
@@ -96,6 +96,9 @@ test("Head opens in a new tab under the token; Back and Forward restore Teams an
 	router.go(session);
 	history.back(); history.back(); history.forward(); history.forward();
 	assert.deepEqual(seen, [teams, session, teams, head, teams, session]);
+	const n = entries.length, on = { view: "session", ws: "base", key: "after" } as const;
+	router.go(on, true);
+	assert.deepEqual([entries.length, router.route(), seen.at(-1)], [n, on, on], "a page that goes on by itself takes the place of the entry it was on");
 });
 
 test("the head page is the route `head`: it formats back, a session link to the head's stand-in workspace is the same address, going up leaves for the map, and the stream watches the key the net gives", () => {

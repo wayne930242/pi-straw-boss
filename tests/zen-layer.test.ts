@@ -3603,15 +3603,26 @@ test("R-F001: the context expanded on a card (Zen's history of the unit) is told
 	}
 });
 
-test("the session for company goes on in another one: the company goes along, with the words and the keyboard", async () => {
+test("the session for company goes on in another one: its box stays open between the two, and the company goes along, with the words and the keyboard", async () => {
 	const { draftOf, joinDraft } = await import("../gui/composer.ts"), { learn } = await import("../gui/agent.ts");
-	const r = rig({ start: { key: "z1", ws: "w" } }), show = (n: Net) => (learn(n), r.feed(n));
+	const r = rig({ start: { key: "z1", ws: "w" } }), show = (n: Net) => (learn(n), r.feed(n)), box = () => r.calls.composers.at(-1)!, facts = () => box().updates.at(-1) as { soon?: boolean; live: boolean };
 	show(net([unit("z1", "idle")]));
 	r.z.show();
-	assert.equal(r.calls.composers.at(-1)!.key, "z1");
+	assert.equal(box().key, "z1");
 	joinDraft("z1", "half a thought");
-	page.focused = r.calls.composers.at(-1)!.box;
-	show(net([unit("z2", "idle", { agent: "z1", from: "z1" })]));
-	const now = r.calls.composers.at(-1)!;
-	assert.deepEqual([now.key, draftOf("z1"), draftOf("z2"), page.focused === now.box, r.calls.posts], ["z2", "", "half a thought", true, []]);
+	page.focused = box().box;
+	show(net([]));
+	const open = box().box as El & { readOnly?: boolean };
+	assert.deepEqual([facts().soon, facts().live, open.readOnly, r.root.querySelector(".zen-company-note")!.textContent], [true, true, false, ""]);
+	show(net([unit("z2", "idle", { agent: "z1", step: 1, from: "z1" })]));
+	assert.deepEqual([box().key, draftOf("z1"), draftOf("z2"), page.focused === box().box, r.calls.posts], ["z2", "", "half a thought", true, []]);
+	show(net([]));
+	const now = Date.now;
+	Date.now = () => now() + 20_000;
+	try {
+		await r.advance(20_000);
+	} finally {
+		Date.now = now;
+	}
+	assert.deepEqual([facts().live, (box().box as El & { readOnly?: boolean }).readOnly, r.root.querySelector(".zen-company-note")!.textContent], [false, true, m.zen_company_ended()]);
 });

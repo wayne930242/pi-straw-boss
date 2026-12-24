@@ -527,11 +527,13 @@ test("ZNR upgrade: a new build reloads Standard and Geek at once; a page showing
 	assert.equal(loadingReloads, 1, "Zen's chunk not even fetched: nothing to interrupt");
 });
 
-test("on an agent's route the stream watches the session that stands for the agent, the successor from its first snapshot on", () => {
+test("on an agent's route the stream watches the session that stands for the agent, the successor from its first snapshot on, and Escape goes up to its workspace", () => {
 	const w = world({ route: { view: "agent", agent: "p1" } });
 	w.core.snapshot(net(unit("p1")));
 	assert.deepEqual(w.core.drawn(), { view: "session", ws: "w", key: "p1" });
 	const before = w.restarts;
-	w.core.snapshot(net(unit("p1"), unit("p2", "idle", { agent: "p1", from: "p1" })));
+	w.core.snapshot(net(unit("p1"), unit("p2", "idle", { agent: "p1", step: 1, from: "p1" })));
 	assert.deepEqual([w.core.drawn(), w.restarts - before], [{ view: "session", ws: "w", key: "p2" }, 1]);
+	w.core.escape({ key: "Escape", defaultPrevented: false, isComposing: false, preventDefault() {}, stopPropagation() {} } as Esc, false);
+	assert.equal(w.calls.at(-1), `go:${JSON.stringify({ view: "workspace", ws: "w" })}`);
 });

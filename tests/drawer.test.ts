@@ -145,3 +145,9 @@ test("the drawer's first row is the head tower while the net has one: its state 
 	assert.equal(headEntry(net({ mark: "idle" }), "zh-TW")?.word, shortState("idle", false, "zh-TW"));
 	assert.deepEqual(groupUnits(net({ state: "running" })), [], "the head is no base: the list of bases has no row for it");
 });
+
+test("F12: on an agent's route the drawer marks the session that stands for the agent, at each snapshot too: a handover changes it without a navigation", () => {
+	const main = readFileSync(new URL("../gui/main.ts", import.meta.url), "utf8");
+	assert.match(main, /drawer\?\.net\(net\);\n\tif \(core\.current\.view === "agent"\) drawer\?\.route\(core\.drawn\(\)\);/);
+	assert.match(main, /follow: \(route\) => router\.go\(route, true\)/, "and a page that goes on by itself leaves no entry behind");
+});

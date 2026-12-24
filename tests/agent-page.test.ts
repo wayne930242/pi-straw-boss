@@ -15,41 +15,55 @@ const storage = Object.create({
 	removeItem(k: string) { delete (this as unknown as Record<string, string>)[k]; },
 }) as Record<string, string>;
 Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: storage });
-const { learn, laterOf, sessionOf } = await import("../gui/agent.ts");
+/** The page's clock and timers: a test moves them. */
+const clock = { now: Date.now(), timers: [] as { at: number; fn(): void }[] };
+Date.now = () => clock.now;
+Object.assign(globalThis, { setTimeout: (fn: () => void, ms = 0) => { const t = { at: clock.now + ms, fn }; clock.timers.push(t); return t; }, clearTimeout: (t: unknown) => void (clock.timers = clock.timers.filter((x) => x !== t)) });
+const pass = (ms: number) => { clock.now += ms; for (const t of clock.timers.filter((x) => x.at <= clock.now)) (clearTimeout(t as never), t.fn()); };
+const { learn, sessionOf } = await import("../gui/agent.ts");
 const { carryDrafts, draftOf, joinDraft, mountComposer } = await import("../gui/composer.ts");
 const { mountFocus } = await import("../gui/views.ts");
 const { m } = await import("../gui/paraglide/messages.js");
 
 const unit = (key: string, o: Partial<Unit> = {}): Unit => ({ id: key, key, control: true, name: "api-main", role: "main", mark: "idle", subs: [], ...o });
 const netOf = (...units: Unit[]): Net => ({ bases: [{ id: "w", label: "w", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units }] }] });
-const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((done) => setImmediate(done)); };
-const box = (key: string, root = new El("div")) => {
+const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((done) => setImmediate(done)); pass(0); };
+/** The session after `from` in the line of `agent`. */
+const next = (key: string, agent: string, step: number, from: string) => unit(key, { agent, step, from });
+const box = (key: string, root = new El("div"), upload?: (file: File) => Promise<Answer>) => {
 	const posts: { action: string; reply(status: number, body?: Answer["body"]): Promise<void> }[] = [];
 	page.body.append(root);
-	const c = mountComposer(root as never, key, (action) => new Promise<Answer>((done) => void posts.push({ action, reply: (status, body = {}) => (done({ ok: status < 400, status, body }), settle()) })));
+	const c = mountComposer(root as never, key, (action) => new Promise<Answer>((done) => void posts.push({ action, reply: (status, body = {}) => (done({ ok: status < 400, status, body }), settle()) })), upload);
 	c.update({ name: key, control: true, live: true, mark: "idle", online: true });
 	const el = c.box as unknown as El;
-	return { root, el, posts, note: () => root.querySelector(".cmp-note")!.textContent, type: (text: string) => { el.value = text; el.bubble("input"); }, enter: () => el.bubble("keydown", { key: "Enter" }) };
+	return { root, el, posts, take: c.takeQueue, note: () => root.querySelector(".cmp-note")!.textContent, type: (text: string) => { el.value = text; el.bubble("input"); }, enter: () => el.bubble("keydown", { key: "Enter" }) };
 };
 beforeEach(() => {
 	page.body.replaceChildren();
+	page.focused = undefined;
+	clock.timers = [];
 	for (const slot of Object.keys(storage)) delete storage[slot];
 });
 
 /** The focus views as main.ts mounts them; `writes` are the requests the page sent, by session. */
-async function views(route: NetRoute, first: Net) {
+async function views(route: NetRoute, first: Net, answer: Answer = { ok: true, status: 200, body: {} }) {
 	const ids = ["ws-view", "session-view", "dossier", "crumbs", "stage"].map((id) => { const el = new El("div"); el.setAttribute("id", id); return el; });
 	page.body.append(...ids);
 	const writes: string[] = [], followed: NetRoute[] = [], terminals: string[] = [];
-	const data = (key: string) => ({ older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async (action: string) => (action === "commands" || writes.push(`${key} ${action}`), { ok: true, status: 200, body: {} }) });
+	const data = (key: string) => ({ older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async (action: string) => (action === "commands" ? { ok: true, status: 200, body: {} } : (writes.push(`${key} ${action}`), answer)) });
 	let now = route;
-	const focus = mountFocus({ follow: (next) => { followed.push(next); const before = now; focus.show((now = next), before); }, data: data as never, restart() {}, openTile() {}, embedTerminal: async (key) => (terminals.push(key), () => {}), online: () => true });
+	const focus = mountFocus({ follow: (next) => { followed.push(next); const before = now; focus.show((now = next), before); }, data: data as never, restart() {}, openTile() {}, embedTerminal: async (key, _name, host) => {
+		const sink = new El("textarea");
+		sink.setAttribute("class", "term-sink");
+		(host as unknown as El).replaceChildren(sink);
+		return terminals.push(key), () => {};
+	}, online: () => true });
 	const snapshot = async (net: Net) => { learn(net); focus.net(net); await settle(); };
 	learn(first);
 	focus.show(route, route);
 	await snapshot(first);
-	const field = () => ids[1]!.querySelector("textarea")!;
-	return { focus, snapshot, writes, followed, terminals, box: field, note: () => ids[1]!.querySelector(".cmp-note")!.textContent, type: (text: string) => { field().value = text; field().bubble("input"); } };
+	const field = () => ids[1]!.querySelector(".composer textarea")!, open = (to: NetRoute) => { const before = now; focus.show((now = to), before); return settle(); };
+	return { focus, snapshot, open, row: () => ids[1]!.querySelector(".cmp-row")!, crumbs: () => ids[3]!.textContent, enter: () => field().bubble("keydown", { key: "Enter" }), writes, followed, terminals, box: field, note: () => ids[1]!.querySelector(".cmp-note")!.textContent, type: (text: string) => { field().value = text; field().bubble("input"); } };
 }
 
 test("a page left open on a main through a rotation and then a handover shows the live session with its draft, and sends nothing", async () => {
@@ -57,12 +71,12 @@ test("a page left open on a main through a rotation and then a handover shows th
 	v.type("look at the parser");
 	await v.snapshot(netOf()); // the pane is between two sessions
 	assert.deepEqual([v.followed, draftOf("s1")], [[], "look at the parser"]);
-	await v.snapshot(netOf(unit("s2", { agent: "s1", from: "s1" })));
+	await v.snapshot(netOf(next("s2", "s1", 1, "s1")));
 	assert.deepEqual([v.followed.at(-1), v.box().value, v.note()], [{ view: "session", ws: "w", key: "s2" }, "look at the parser", m.agent_went_on()]);
 	v.type("look at the parser, then the lexer");
-	await v.snapshot(netOf(unit("s2", { agent: "s1", from: "s1" }), unit("s3", { agent: "s1", from: "s2" })));
+	await v.snapshot(netOf(next("s2", "s1", 1, "s1"), next("s3", "s1", 2, "s2")));
 	assert.equal(v.followed.length, 1, "the one that hands over keeps its page until it is gone");
-	await v.snapshot(netOf(unit("s3", { agent: "s1", from: "s2" })));
+	await v.snapshot(netOf(next("s3", "s1", 2, "s2")));
 	assert.deepEqual([v.followed.at(-1), v.box().value], [{ view: "session", ws: "w", key: "s3" }, "look at the parser, then the lexer"]);
 	assert.deepEqual([draftOf("s1"), draftOf("s2"), draftOf("s3"), v.writes], ["", "", "look at the parser, then the lexer", []]);
 });
@@ -70,13 +84,23 @@ test("a page left open on a main through a rotation and then a handover shows th
 test("the route a/<agent> shows the successor as soon as it stands, by any session's id, and stays on the last one while none does", async () => {
 	const v = await views({ view: "agent", agent: "r1" }, netOf(unit("r1")));
 	v.type("half a sentence");
-	await v.snapshot(netOf(unit("r1"), unit("r2", { agent: "r1", from: "r1" })));
+	await v.snapshot(netOf(unit("r1"), next("r2", "r1", 1, "r1")));
 	assert.deepEqual([v.box().value, draftOf("r1"), v.followed], ["half a sentence", "", []], "the address stays");
 	assert.deepEqual(sessionOf("r2"), { view: "session", ws: "w", key: "r2" });
-	assert.equal(laterOf("r1")?.key, "r2");
 	await v.snapshot(netOf());
 	assert.equal(sessionOf("r1")?.key, "r2");
 	assert.equal(v.box().value, "half a sentence");
+});
+
+test("the route a/<agent>: a pane that moved to another workspace moves the page's way back; a handover called off brings the page and the words back", async () => {
+	const elsewhere = (n: Net): Net => ({ bases: [{ ...n.bases[0]!, id: "w2", label: "other" }] });
+	const v = await views({ view: "agent", agent: "c1" }, netOf(unit("c1")));
+	await v.snapshot(elsewhere(netOf(unit("c1"))));
+	assert.match(v.crumbs(), /other/);
+	await v.snapshot(netOf(unit("c1"), next("c2", "c1", 1, "c1")));
+	v.type("for the agent");
+	await v.snapshot(netOf(unit("c1"), unit("c2")));
+	assert.deepEqual([v.box().value, draftOf("c2"), sessionOf("c1")?.key, sessionOf("c2")?.key], ["for the agent", "", "c1", "c2"]);
 });
 
 test("after /new the page stays where it is, and so do the words", async () => {
@@ -86,31 +110,168 @@ test("after /new the page stays where it is, and so do the words", async () => {
 	assert.deepEqual([v.followed, draftOf("n1"), draftOf("n2")], [[], "for the old one", ""]);
 });
 
-test("a link to an entry of a session that is over stays on that session", async () => {
-	const now = netOf(unit("e2", { agent: "e1", from: "e1" })), v = await views({ view: "session", ws: "w", key: "e1", at: "entry" }, now);
-	assert.deepEqual(v.followed, []);
-	const plain = await views({ view: "session", ws: "w", key: "e1" }, now);
-	assert.deepEqual(plain.followed, [{ view: "session", ws: "w", key: "e2" }]);
+test("F1: an earlier session of the agent that is resumed is not where it goes on: the page and the words stay, for the one right before and for one the page never saw", async () => {
+	const v = await views({ view: "session", ws: "w", key: "b2" }, netOf(next("b2", "b1", 1, "b1")));
+	v.type("for the new session only");
+	await v.snapshot(netOf(unit("b1")));
+	assert.deepEqual([v.followed, draftOf("b1"), draftOf("b2")], [[], "", "for the new session only"]);
+	const late = await views({ view: "session", ws: "w", key: "q4" }, netOf(next("q4", "q1", 3, "q3")));
+	late.type("for q4");
+	await late.snapshot(netOf(next("q2", "q1", 1, "q1")));
+	assert.deepEqual([late.followed, draftOf("q2"), draftOf("q4")], [[], "", "for q4"]);
 });
 
-test("a page that shows the terminal shows the successor's terminal", async () => {
-	const v = await views({ view: "session", ws: "w", key: "t1" }, netOf(unit("t1")));
-	v.focus.terminal("t1");
+test("F2: a send Herdr did not confirm comes along as that, never as not sent", async () => {
+	const v = await views({ view: "session", ws: "w", key: "g1" }, netOf(unit("g1")), { ok: false, status: 504, body: {} });
+	v.type("deploy it");
+	v.enter();
 	await settle();
-	await v.snapshot(netOf(unit("t2", { agent: "t1", from: "t1" })));
-	assert.deepEqual(v.terminals, ["t1", "t2"]);
+	assert.equal(v.note(), m.unsure());
+	await v.snapshot(netOf(next("g2", "g1", 1, "g1")));
+	assert.deepEqual([v.box().value, v.note(), v.writes], ["deploy it", m.unsure(), ["g1 input"]]);
+});
+
+test("F3: a page that shows the terminal shows the successor's, without the keyboard, which stays where he types", async () => {
+	Object.assign(globalThis, { matchMedia: (q: string) => ({ matches: q === "(pointer: fine)" }) });
+	try {
+		for (const [i, typing] of [true, false].entries()) {
+			const [a, b] = [`t${i}a`, `t${i}b`], v = await views({ view: "session", ws: "w", key: a }, netOf(unit(a)));
+			v.focus.terminal(a);
+			await settle();
+			assert.equal(page.activeElement.className, "term-sink", "his own switch gives it the keyboard");
+			const answer = new El("input");
+			page.body.append(answer);
+			page.focused = typing ? answer : undefined;
+			await v.snapshot(netOf(next(b, a, 1, a)));
+			assert.deepEqual([v.terminals, page.activeElement === (typing ? answer : page.body)], [[a, b], true]);
+		}
+	} finally {
+		sessionGlobals();
+	}
+});
+
+test("F3: the keyboard goes along only from box to box", async () => {
+	const v = await views({ view: "session", ws: "w", key: "k1" }, netOf(unit("k1")));
+	page.focused = v.box();
+	await v.snapshot(netOf(next("k2", "k1", 1, "k1")));
+	assert.ok(page.activeElement === v.box(), "he goes on typing");
+	page.focused = undefined;
+	await v.snapshot(netOf(next("k3", "k1", 2, "k2")));
+	assert.ok(page.activeElement === page.body);
+});
+
+test("F4: between two sessions the box stays open with one sentence and sends nothing; what is typed then arrives in the successor's", async () => {
+	const v = await views({ view: "session", ws: "w", key: "o1" }, netOf(unit("o1")));
+	v.focus.history({ key: "o1", state: "live", items: [] } as never);
+	v.type("half a ");
+	page.focused = v.box();
+	const was = v.box();
+	await v.snapshot(netOf());
+	v.focus.history({ key: "o1", state: "recent", items: [] } as never);
+	assert.deepEqual([v.row().hidden, v.box().disabled, v.note(), page.activeElement === was], [false, false, m.blocked_soon(), true]);
+	v.type("half a sentence");
+	v.enter();
+	pass(15_000);
+	await v.snapshot(netOf(next("o2", "o1", 1, "o1")));
+	assert.deepEqual([v.box().value, v.writes, page.activeElement === v.box()], ["half a sentence", [], true]);
+});
+
+test("F4: with no successor after 20 seconds the box closes by itself and keeps the words; a session that is no main closes at once", async () => {
+	const v = await views({ view: "session", ws: "w", key: "y1" }, netOf(unit("y1")));
+	v.type("kept");
+	await v.snapshot(netOf());
+	v.focus.history({ key: "y1", state: "recent", items: [] } as never);
+	pass(19_000);
+	assert.equal(v.row().hidden, false);
+	pass(1000);
+	assert.deepEqual([v.row().hidden, v.box().disabled, draftOf("y1")], [true, true, "kept"]);
+	const other = await views({ view: "session", ws: "w", key: "y2" }, netOf(unit("y2", { role: "member" })));
+	await other.snapshot(netOf());
+	other.focus.history({ key: "y2", state: "recent", items: [] } as never);
+	assert.equal(other.row().hidden, true);
+});
+
+test("F5: a file refused around the change is told in the successor's box, whichever came first", async () => {
+	const refused: Answer = { ok: false, status: 409, body: { reason: "This session is no longer live in a pane." } }, file = (name: string) => ({ name, size: 9 });
+	learn(netOf(unit("u1")));
+	const old = box("u1", undefined, async (f) => (f.name === "1.png" ? (learn(netOf(next("u2", "u1", 1, "u1"))), { ok: true, status: 200, body: { path: "/up/1.png" } }) : refused));
+	old.type("see these");
+	old.el.bubble("paste", { clipboardData: { files: [file("1.png"), file("2.png")] } });
+	old.root.remove(); // the page went on
+	await settle();
+	carryDrafts();
+	const at = box("u2");
+	assert.match(at.el.value, /see these/);
+	assert.match(at.el.value, /\/up\/1\.png/);
+	assert.equal(at.note(), refused.body.reason);
+	let reply!: (a: Answer) => void;
+	learn(netOf(unit("v1")));
+	const late = box("v1", undefined, () => new Promise((done) => (reply = done)));
+	late.type("what is this?");
+	late.el.bubble("paste", { clipboardData: { files: [file("shot.png")] } });
+	learn(netOf(next("v2", "v1", 1, "v1")));
+	carryDrafts();
+	late.root.remove();
+	const to = box("v2");
+	reply(refused);
+	await settle();
+	assert.deepEqual([to.el.value, to.note()], ["what is this?", refused.body.reason]);
+});
+
+test("a file stored, and queued messages taken back, after the page went on: both arrive in the successor's box", async () => {
+	let reply!: (a: Answer) => void;
+	learn(netOf(unit("w1")));
+	const old = box("w1", undefined, () => new Promise((done) => (reply = done)));
+	old.el.bubble("paste", { clipboardData: { files: [{ name: "a.png", size: 9 }] } });
+	void old.take();
+	old.root.remove();
+	learn(netOf(next("w2", "w1", 1, "w1")));
+	const at = box("w2");
+	reply({ ok: true, status: 200, body: { path: "/up/a.png" } });
+	await settle();
+	assert.match(at.el.value, /\/up\/a\.png/);
+	learn(netOf(unit("z1")));
+	const queue = box("z1");
+	void queue.take();
+	queue.root.remove();
+	learn(netOf(next("z2", "z1", 1, "z1")));
+	const to = box("z2");
+	await queue.posts.find((p) => p.action === "dequeue")!.reply(200, { text: "the queued one" });
+	assert.equal(to.el.value, "the queued one");
+});
+
+test("F6: a session that was over when he opened it stays open, also right after the page went on from it; an entry link whose session ends while it is open goes on", async () => {
+	const now = netOf(next("e2", "e1", 1, "e1")), v = await views({ view: "session", ws: "w", key: "e1" }, netOf(unit("e1")));
+	await v.snapshot(now);
+	assert.equal(v.followed.length, 1);
+	await v.open({ view: "session", ws: "w", key: "e1" });
+	await v.snapshot(now);
+	assert.equal(v.followed.length, 1);
+	const link = await views({ view: "session", ws: "w", key: "e1", at: "entry" }, now);
+	assert.deepEqual(link.followed, []);
+	const lived = await views({ view: "session", ws: "w", key: "e2", at: "entry" }, now);
+	await lived.snapshot(netOf(next("e3", "e1", 2, "e2")));
+	assert.deepEqual(lived.followed, [{ view: "session", ws: "w", key: "e3" }]);
+});
+
+test("F8: of two live successors the page takes the same one in either tab order", () => {
+	const a = next("x2", "x1", 1, "x1"), b = next("x3", "x1", 1, "x1");
+	learn(netOf(a, b));
+	const one = sessionOf("x1")?.key;
+	learn(netOf(b, a));
+	assert.deepEqual([one, sessionOf("x1")?.key], ["x3", "x3"]);
 });
 
 test("words go in front of those the successor's box has, once however many boxes and snapshots there are", () => {
 	learn(netOf(unit("d1")));
 	const old = box("d1"), second = box("d1");
 	old.type("the old words");
-	learn(netOf(unit("d2", { agent: "d1", from: "d1" })));
-	const next = box("d2");
-	next.type("the new ones");
+	learn(netOf(next("d2", "d1", 1, "d1")));
+	const at = box("d2");
+	at.type("the new ones");
 	for (let i = 0; i < 3; i++) carryDrafts();
-	assert.deepEqual([old.el.value, second.el.value, next.el.value], ["", "", "the old words\n\nthe new ones"]);
-	assert.deepEqual([old, second, next].flatMap((c) => c.posts.filter((p) => p.action === "input")), []);
+	assert.deepEqual([old.el.value, second.el.value, at.el.value], ["", "", "the old words\n\nthe new ones"]);
+	assert.deepEqual([old, second, at].flatMap((c) => c.posts.filter((p) => p.action === "input")), []);
 });
 
 test("words on their way when the session ends: taken, they are gone; refused, they arrive unsent with the reason", async () => {
@@ -122,30 +283,22 @@ test("words on their way when the session ends: taken, they are gone; refused, t
 		old.enter();
 		old.type("go\nand then this");
 		old.root.remove();
-		learn(netOf(unit(b, { agent: a, from: a })));
+		learn(netOf(next(b, a, 1, a)));
 		carryDrafts();
-		const next = box(b);
-		assert.equal(next.el.value, "and then this", "what was not sent goes at once");
+		const at = box(b);
+		assert.equal(at.el.value, "and then this", "what was not sent goes at once");
 		await old.posts.find((p) => p.action === "input")!.reply(status, { reason: "The pane moved to another session." });
-		assert.deepEqual([next.el.value, draftOf(a)], [status === 200 ? "and then this" : "go\n\nand then this", ""]);
-		if (status === 409) assert.equal(next.note(), "The pane moved to another session.");
-		assert.equal(next.posts.filter((p) => p.action === "input").length, 0);
+		assert.deepEqual([at.el.value, draftOf(a)], [status === 200 ? "and then this" : "go\n\nand then this", ""]);
+		if (status === 409) assert.equal(at.note(), "The pane moved to another session.");
+		assert.equal(at.posts.filter((p) => p.action === "input").length, 0);
 	}
 });
 
-test("a session nobody has open: its draft is in the successor's box when that is opened, and is kept with its agent", () => {
-	learn(netOf(unit("k2", { agent: "k1", from: "k1" })));
-	joinDraft("k2", "left here");
-	assert.equal(storage["sb-draft:k2:agent"], "k1");
-	learn(netOf(unit("k3", { agent: "k1", from: "k2" })));
+test("a session nobody has open, and a page loaded again: the draft is in the successor's box when that is opened", () => {
+	learn(netOf(next("h2", "h1", 1, "h1")));
+	joinDraft("h2", "left here");
+	storage["sb-draft:i2"] = "from before the reload"; // no snapshot of this load ever named i2
+	learn(netOf(next("h3", "h1", 2, "h2"), next("i3", "i1", 2, "i2")));
 	carryDrafts();
-	assert.deepEqual([box("k3").el.value, Object.keys(storage).filter((k) => k.startsWith("sb-draft:k2"))], ["left here", []]);
-});
-
-test("a page loaded again after two handovers still knows whose words it kept", async () => {
-	Object.assign(storage, { "sb-draft:q2": "from before", "sb-draft:q2:agent": "q1" }); // no snapshot of this load ever named q2
-	const reloaded: string = "../gui/composer.ts?again", again = (await import(reloaded)) as typeof import("../gui/composer.ts");
-	learn(netOf(unit("q4", { agent: "q1", from: "q3" })));
-	again.carryDrafts();
-	assert.deepEqual([again.draftOf("q4"), again.draftOf("q2")], ["from before", ""]);
+	assert.deepEqual([box("h3").el.value, box("i3").el.value, draftOf("h2"), draftOf("i2")], ["left here", "from before the reload", "", ""]);
 });
