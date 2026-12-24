@@ -146,6 +146,22 @@ for (const how of ["waits", "rides"] as const) test(`F002: a main that gives its
 	assert.equal(claimBy(t, item), "claimed");
 });
 
+test("what a main left when it gave its item back stays, though the next holder is gone when that car lands; a slip of the next one ends it", async () => {
+	for (const sends of [false, true]) {
+		const t = await scene(), item = (open.push(t), t.post("T-15 the fix")), m = await main(t), id = await m.claim(item);
+		m.send(A, { todo: `#${id}` }); await t.set("received", A); await settleDown(t, [m]);
+		returnItem(t.w.stateDir, t.key, item, { n: 1, now: t.w.now(), why: "part 2 is left", copy: { ...m.task(id), description: "left: part 2" } });
+		const z = await main(t, "sess-second-1"), theirs = await z.claim(item);
+		if (sends) z.send(B, { todo: `#${theirs}`, branch: "two" });
+		z.record(); t.live.delete(z.id);
+		if (sends) await t.set("received", B);
+		await t.set("landed", A); if (sends) await t.set("landed", B);
+		await away(t, 45 * MIN);
+		assert.equal(t.item(item).state, sends ? "done" : "open");
+		assert.match(String(t.item(item).task.description), /left: part 2/);
+	}
+});
+
 test("F002: an item given back is not taken again by a slip that takes the place of the first one without its todo, and is by one that carries it", async () => {
 	const t = await scene(), item = (open.push(t), t.post("T-15 the fix")), m = await main(t), id = await m.claim(item);
 	m.send(A, { todo: `#${id}` });

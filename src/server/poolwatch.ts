@@ -25,8 +25,7 @@ import { createWaitWatch, type WaitDeps } from './waitwatch.ts';
 import { revertDue, reverted } from "../link/pool.ts";
 import { dispatchLook, type LookHost } from "./dispatch.ts";
 import { endedElsewhere } from "../pool/bound.ts";
-import { endOf } from "../train/cars.ts";
-import { backWord, flying, holdsWork, inFlight, together, whereIs, whereOf } from "./carplace.ts";
+import { backWord, holdsWork, inFlight, together, whereIs, whereOf } from "./carplace.ts";
 import { ticketLook } from "./ticketwatch.ts";
 import { promotionWatch } from "./promotewatch.ts";
 
@@ -98,9 +97,9 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		return { facts: { kind: "closed", claim, completed } };
 	};
 	const fileOf = (session: string) => readRecords(d.stateDir).find((r) => idOfFile(r.record.file) === session)?.record.file ?? closeoutOf(d.stateDir, session)?.record.main.file;
-	/** Where a claim's work is (carplace.ts): in the cars its copy or the claim names, and in every slip since the claim that carries its todo, answered or not. A holder that went away before its list recorded the receipt names no car. */
+	/** Where a claim's work is (carplace.ts): in the cars its copy or the claim names, and in every slip sent since the claim that carries its todo, answered or not: one from before is the work of who had the item then. A holder that went away before its list recorded the receipt names no car. */
 	const placeOf = ({ uid, at }: Claim, cars: readonly string[]) => {
-		const slips = d.slips?.() ?? [], mine = uid === undefined ? [] : slips.filter((s) => holdsWork(s, uid) && (flying(s) || Date.parse(endOf(s.life!.file)?.at ?? "") >= at));
+		const slips = d.slips?.() ?? [], mine = uid === undefined ? [] : slips.filter((s) => holdsWork(s, uid) && s.at >= at);
 		return together([...cars.map((l) => d.fate?.(l)), ...mine.map((s) => whereOf(s, slips))]);
 	};
 	/** The todos the slips carry. */
