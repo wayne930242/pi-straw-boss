@@ -133,12 +133,19 @@ test("words on their way when the session ends: taken, they are gone; refused, t
 	}
 });
 
-test("a session nobody has open: its draft is in the successor's box when that is opened; and a page loaded again two handovers later still knows whose words it kept", async () => {
+test("a session nobody has open: its draft is in the successor's box when that is opened, and is kept with its agent", () => {
 	learn(netOf(unit("k2", { agent: "k1", from: "k1" })));
 	joinDraft("k2", "left here");
 	assert.equal(storage["sb-draft:k2:agent"], "k1");
+	learn(netOf(unit("k3", { agent: "k1", from: "k2" })));
+	carryDrafts();
+	assert.deepEqual([box("k3").el.value, Object.keys(storage).filter((k) => k.startsWith("sb-draft:k2"))], ["left here", []]);
+});
+
+test("a page loaded again after two handovers still knows whose words it kept", async () => {
+	Object.assign(storage, { "sb-draft:q2": "from before", "sb-draft:q2:agent": "q1" }); // no snapshot of this load ever named q2
 	const reloaded: string = "../gui/composer.ts?again", again = (await import(reloaded)) as typeof import("../gui/composer.ts");
-	learn(netOf(unit("k4", { agent: "k1", from: "k3" })));
+	learn(netOf(unit("q4", { agent: "q1", from: "q3" })));
 	again.carryDrafts();
-	assert.deepEqual([box("k4").el.value, Object.keys(storage).filter((k) => k.startsWith("sb-draft:k2"))], ["left here", []]);
+	assert.deepEqual([again.draftOf("q4"), again.draftOf("q2")], ["from before", ""]);
 });
