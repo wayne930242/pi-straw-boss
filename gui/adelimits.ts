@@ -10,6 +10,6 @@ export const DIFF_LINES = 20;
 export const RETRY_TEXT = "請接著做";
 
 /** `data-mode` on <html> says the page's mode (boot.js, then modeswitch.ts). */
-export const inAde = () => document.documentElement?.dataset.mode === "ade";
+export const inAde = () => globalThis.document?.documentElement?.dataset.mode === "ade";
 /** The tokens in use, only when pi is near compacting (`at`, from the bridge); an unknown point says nothing. */
 export const nearCompact = (ctx?: number, at?: number) => (ctx && at && ctx >= COMPACT_NEAR * at ? ctx : undefined);

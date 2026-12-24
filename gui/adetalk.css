@@ -30,7 +30,7 @@
 	.act { border: 0; border-radius: 6px; background: none; }
 	.act > summary { gap: 8px; min-height: 28px; padding: 0; border-radius: 6px; font-size: 13px; }
 	.act > summary:hover { background: var(--raised); }
-	.act > summary::before { content: ""; flex: none; width: 5px; height: 5px; margin: 0 5px 0 2px; border: solid var(--dim); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); } .act[open] > summary::before { transform: rotate(45deg); }
+	.act > summary::before { content: ""; flex: none; width: 6px; height: 10px; margin: 0 4px 0 2px; background: var(--dim); clip-path: polygon(18% 0, 100% 50%, 18% 100%, 0 88%, 66% 50%, 0 12%); } .act[open] > summary::before { transform: rotate(90deg); }
 	.act .verb { flex: none; color: var(--dim); } .act .sum { overflow: hidden; color: var(--text); font: 13px/20px var(--mono); text-overflow: ellipsis; white-space: nowrap; } .act[open] .sum { white-space: normal; overflow-wrap: anywhere; }
 	.act > summary > small { flex: none; margin-left: auto; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; } .act > summary > .open { margin-left: 0; }
 	:is(.act > pre, .result) { margin: 0 0 4px 20px; } :is(.out, .args) { max-height: 20em; overflow: auto; font: 12px/20px var(--mono); }
