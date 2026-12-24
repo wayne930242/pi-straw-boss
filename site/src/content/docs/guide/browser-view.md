@@ -167,10 +167,22 @@ Look beside the animal icons to read a unit’s state: pencil for work, envelope
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-storybook-day.png" width="49%" alt="The Storybook view by day: cream paper cards held by washi tape, hand-drawn outlines, plum text"> <img src="/pi-straw-boss/docs/img/gui-storybook-night.png" width="49%" alt="The Storybook view at night: grey-violet cards held by grey-green tape on a night-blue ground"></p>
 
+## ADE
+
+ADE is for a day of development: your agents in a list at the left, and one conversation beside it.
+Pick it with the switch at the start of the header. It has a view of its own, which starts as Quiet.
+
+- The list shows each project with its agents. A word stands beside those that need you, work, or are done. Subagents are folded under the agent that launched them.
+- Press an agent to read its conversation. Its question is at the end of it, with the answers to choose from.
+- **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.
+- Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself.
+
+On a phone the button beside the switch opens the list, and a swipe to the right does too.
+
 ## Zen
 
 Zen is for the hours when you are answering the net rather than steering it.
-The switch at the start of the header picks the mode, **Dashboard** or **Zen**, and stays in the same place in both (on a phone it shows two icons: a grid and a circle).
+The switch at the start of the header picks the mode, **ADE**, **Dashboard** or **Zen**, and stays in the same place in all of them (on a phone it shows three icons).
 This device stays in Zen across reloads until you switch back; another open tab is never switched.
 Switching keeps what you were doing: the card with your unsent answer, the message to the head tower, the session beside you, and how far you had scrolled in Dashboard.
 **Dashboard** shows your own view again: Standard, Geek, Raven Keep, Storybook, or Quiet. The settings page sets Zen aside while it is open.
