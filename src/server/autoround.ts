@@ -13,7 +13,8 @@ import type { AskOps } from "./askops.ts";
 import { type AskRecord, GONE_MS } from "./askstore.ts";
 import { checkNeed, type NeedCard, needDigest } from "./needcard.ts";
 import { type NightList, nightList } from "./nightlist.ts";
-import { goText, nightRule, sameQuestion, waitText } from "./nightrule.ts";
+import { akin, goText, nightRule, sameQuestion, waitText } from "./nightrule.ts";
+import { fold } from "./nightwords.ts";
 import { alertText, amendText, targetText, wakeText } from "./roundtext.ts";
 import { AFTER, type Reply, type Request } from "./socket.ts";
 import { AT_ONCE, messageId, PACE_MS, RETRY_MS, type Took } from "./tellonce.ts";
@@ -484,7 +485,7 @@ export function createRound(d: RoundDeps) {
 		if (!live() && !night) return no(NONE);
 		const { card, lines } = checkNeed(request.need);
 		if (!card) return no(`Nothing was kept. Fix these and post it again:\n${lines.join("\n")}`);
-		const spoken = night && putBefore(by.session, card.question), posted = post(by, [card], true);
+		const spoken = night ? putBefore(by.session, card) : undefined, posted = post(by, [card], true);
 		if (typeof posted === "string") return no(posted);
 		const c = posted[0]!;
 		if (!night) return { ok: true, card: c, say: c.state === "open" ? "The boss answers it before he rests, and the server sends you what he said; go on with other work meanwhile." : `See what became of it: auto show ${c.q}.` };
@@ -495,10 +496,18 @@ export function createRound(d: RoundDeps) {
 		if (r.state !== "open") return { ok: true, card: c, say: `${r.answer?.cancel ? "The boss declined it: he does not want it done." : "The boss has answered it."} See auto show ${c.q}.` };
 		return { ok: true, card: c, say: waitText(ruling && !ruling.go ? ruling.why : "it is open already") };
 	}
-	/** Whether a question is no new one for the night rule: the session has put it before (one the rule let go on an earlier night aside), it waits with another main, or the boss has had a word on it. */
-	function putBefore(session: string, question: string): boolean {
-		const moved = mover(), since = Date.parse(d.auto.view().since ?? "");
-		return cards().some((r) => sameQuestion(r.questions![0]!.question, question) && (r.asker.session === session || moved(r.asker.session) === session ? !(r.ruled && r.ruled.at < since) : r.state === "open" || r.answer !== undefined));
+	/** The beginning of this evening: the round's when one leads into this night, else auto mode's own. */
+	const evening = (since: number) => (round?.state === "night" ? Math.min(since, Date.parse(round.words[0]!.at)) : since);
+	/**
+	 * Why a question is no new one for the night rule, or nothing. The same question: the session has put it before (one the rule let go on an earlier night aside), or another main has and the rule did not let it go: it waits there,
+	 * was taken back, closed with its asker, or has the boss's word. Other words: the session has a card that still waits, or one of this evening that was taken back, and this one names it or is most likely the same (`akin`).
+	 */
+	function putBefore(session: string, card: NeedCard): string | undefined {
+		const moved = mover(), since = Date.parse(d.auto.view().since ?? ""), from = evening(since), all = cards(), own = (r: AskRecord) => r.asker.session === session || moved(r.asker.session) === session;
+		if (all.some((r) => sameQuestion(r.questions![0]!.question, card.question) && (own(r) ? !(r.ruled && r.ruled.at < since) : !r.ruled))) return "the same question was put before with other facts, by another main, or has a word of his";
+		const named: string[] = fold([card.question, ...card.options, card.need.why, card.need.because].join("\n")).match(/(?<![a-z0-9])q\d+/gu) ?? [];
+		const like = all.filter((r) => own(r) && !r.ruled && !r.answer && (r.state === "open" || r.since >= from) && (named.includes(`q${r.n}`) || akin({ ...r.questions![0]!, need: r.need }, card))).at(-1);
+		return like && `it reads like Q${like.n}, which ${like.state === "open" ? "waits for him" : "was taken back or closed with no word of his"}; put in other words it is no new question`;
 	}
 	const cardOf = (q: unknown) => (typeof q === "string" && /^Q[1-9]\d{0,8}$/.test(q) ? cards().find((r) => r.n === Number(q.slice(1))) : undefined);
 	/** Whether a request speaks for this session or for the one its work went to. */
