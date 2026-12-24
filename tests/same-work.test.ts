@@ -26,7 +26,10 @@ beforeEach(() => {
 	const broker = w.broker as unknown as { info(a: Agent): object }, info = broker.info.bind(broker);
 	broker.info = (a) => ({ ...info(a), ...(a.cwd && { cwd: a.cwd }) });
 });
-afterEach(() => w.stopAll());
+const HOST = Symbol.for("pi-subagents/runtime"), host = globalThis as Record<symbol, unknown>, hosted = host[HOST];
+/** The children this process runs, by their run ids. */
+const running = (...ids: string[]) => void (host[HOST] = { runningSubagents: new Map(ids.map((id) => [id, { id, name: "w-x", startTime: Date.now() }])) });
+afterEach(() => { host[HOST] = hosted; return w.stopAll(); });
 
 async function main(id: string, name: string, cwd = code): Promise<Main> {
 	const n = ++tabs, a = w.agent({ id, name, tab: `wA:t${n}`, pane: `wA:p${n}` });
@@ -81,26 +84,37 @@ test("a worker launched on a todo whose branch another main works on; the launch
 	assert.equal((await launch("bbbbbbbb#1")).length, 1);
 });
 
-test("a ticket without a branch says so, and one whose branch is gone as well", async () => {
-	const a = await busy("aaaaaaaa-1", "main a", { ticket: "MP-1" }), b = await mine({ ticket: "MP-1" });
-	assert.deepEqual(await status(b, 1), [note("MP-1 in progress too, with no branch noted")]);
+test("a ticket counts only where it has a branch or a running worker: a decision todo stays silent, and its main hears of the one that builds", async () => {
+	const a = await busy("aaaaaaaa-1", "main a", { ticket: "MP-1" }, { owner: "somebody" }), b = await mine({ ticket: "MP-1", ...bound() });
+	assert.deepEqual(await status(b, 1), [], "main a only decides");
+	await status(a, 1, "pending");
+	assert.deepEqual(await status(a, 1), [`sb: main b (bbbbbbbb) has MP-1 in progress too, on branch feat/x (last commit ${sha}, 3 h ago). Ask them first with call_peer {"to":"main","of":"bbbbbbbb-1","message":"…"}, or go on.`]);
+});
+
+test("a running worker without a branch says so until it ends, and a branch that is gone says that", async () => {
+	running("r1");
+	const a = await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", herdr: { name: "w-api", id: "r1", runs: [{ name: "w-api", id: "r1" }] } }, { owner: "w-api" }), b = await mine({ ticket: "MP-1" });
+	assert.deepEqual(await status(b, 1), [note("MP-1 in progress too, by w-api, with no branch noted")]);
+	await status(b, 1, "pending");
+	running("r2"); await a.fire("turn_end");
+	assert.deepEqual(await status(b, 1), [], "the worker ended");
 	await status(b, 1, "pending");
 	a.ledger.commit(a.ledger.state.tasks.map((t) => ({ ...t, metadata: { ticket: "MP-1", ...bound({ ref: "feat/gone" }) } }))); await a.fire("tool_execution_end");
 	assert.deepEqual(await status(b, 1), [note("MP-1 in progress too, on branch feat/gone (gone here)")]);
 });
 
 const quiet: [string, () => Promise<Main>][] = [
-	["the other only has it on its list", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1" }, { status: "pending" }); return mine({ ticket: "MP-1" }); }],
-	["the other only names the ticket in a subject", async () => { await busy("aaaaaaaa-1", "main a", {}, { subject: "after MP-1" }); return mine({ ticket: "MP-1" }); }],
-	["the other session is gone", async () => { const a = await busy("aaaaaaaa-1", "main a", { ticket: "MP-1" }), b = await mine({ ticket: "MP-1" }); w.broker.disconnect(a); return b; }],
+	["the other only has it on its list", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() }, { status: "pending" }); return mine({ ticket: "MP-1" }); }],
+	["the other only names the ticket in a subject", async () => { await busy("aaaaaaaa-1", "main a", bound(), { subject: "after MP-1" }); return mine({ ticket: "MP-1" }); }],
+	["the other session is gone", async () => { const a = await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() }), b = await mine({ ticket: "MP-1" }); w.broker.disconnect(a); return b; }],
 	["the same branch name in another repository", async () => { const other = join(root, "other"); git(root, "init", "-q", other); await busy("aaaaaaaa-1", "main a", bound({ repo: other })); return mine(bound()); }],
-	["a bare number in another project", async () => { const other = join(root, "other"); git(root, "init", "-q", other); await busy("aaaaaaaa-1", "main a", { ticket: "#9" }, {}, other); return mine({ ticket: "#9" }); }],
-	["the todo came from another list", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1" }); const b = await mine({ ticket: "MP-1" }); b.ledger.commit(b.ledger.state.tasks.map((t) => ({ ...t, origin: { session: "aaaaaaaa-1", id: 1 } }))); return b; }],
-	["the todo came back with its car", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1" }); const b = await mine({ ticket: "MP-1" }); b.ledger.commit(b.ledger.state.tasks.map((t) => ({ ...t, returned: [{ link: "car:abcdef1", reason: "red", at: "2026-12-24T00:00:00Z" }] }))); return b; }],
-	["the sessions cannot be listed", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1" }); const b = await mine({ ticket: "MP-1" }); w.broker.listErrors.push("slow", "slow", "slow"); return b; }],
+	["a bare number in another project", async () => { const other = join(root, "other"); git(root, "init", "-q", other); git(other, "commit", "-q", "--allow-empty", "-m", "x"); await busy("aaaaaaaa-1", "main a", { ticket: "#9", ...bound({ repo: other }) }, {}, other); return mine({ ticket: "#9" }); }],
+	["the todo came from another list", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() }); const b = await mine({ ticket: "MP-1" }); b.ledger.commit(b.ledger.state.tasks.map((t) => ({ ...t, origin: { session: "aaaaaaaa-1", id: 1 } }))); return b; }],
+	["the todo came back with its car", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() }); const b = await mine({ ticket: "MP-1" }); b.ledger.commit(b.ledger.state.tasks.map((t) => ({ ...t, returned: [{ link: "car:abcdef1", reason: "red", at: "2026-12-24T00:00:00Z" }] }))); return b; }],
+	["the sessions cannot be listed", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() }); const b = await mine({ ticket: "MP-1" }); w.broker.listErrors.push("slow", "slow", "slow"); return b; }],
 	["git does not answer", async () => { const bare = join(root, "nogit"); mkdirSync(bare); await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound({ repo: bare }) }); return mine({ ticket: "MP-1" }); }],
 	...([["the other was opened by this main", "aaaaaaaa-1", { openedBy: "bbbbbbbb-1" }], ["this main was opened by the other", "bbbbbbbb-1", { openedBy: "aaaaaaaa-1" }], ["the other handed over to this main", "aaaaaaaa-1", { handedOver: { at: 1, to: "bbbbbbbb-1" } }]] as const).map(([name, id, facts]): [string, () => Promise<Main>] => [name, async () => {
-		await busy("aaaaaaaa-1", "main a", { ticket: "MP-1" });
+		await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() });
 		const b = await mine({ ticket: "MP-1" }), file = join(root, `2026_${id}.jsonl`), path = recordPath(w.stateDir, file);
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, JSON.stringify({ role: "main", pane: "wA:p9", tab: "wA:t9", workspace: "wA", file, ...facts }));
@@ -110,7 +124,7 @@ const quiet: [string, () => Promise<Main>][] = [
 for (const [name, set] of quiet) test(`no note: ${name}`, async () => { const b = await set(); assert.deepEqual(await status(b, 1), []); });
 
 test("the same bare number in the same project is the same ticket", async () => {
-	await busy("aaaaaaaa-1", "main a", { ticket: "#9" }, {}, tree);
+	await busy("aaaaaaaa-1", "main a", { ticket: "#9", ...bound() }, {}, tree);
 	assert.equal((await status(await mine({ ticket: "#9" }), 1)).length, 1);
 });
 
