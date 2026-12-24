@@ -165,7 +165,7 @@ test("two starts on one work in one block of parallel calls give one note", asyn
 	await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound() });
 	const b = await mine({ ticket: "MP-1" });
 	await b.tool("todo", { action: "create", subject: "more of it", metadata: { ticket: "MP-1" } });
-	assert.equal((await Promise.all([status(b, 1), status(b, 2)])).flat().length, 1);
+	assert.equal((await Promise.all([1, 2].map((n) => did(b, "subagent", { name: `w-${n}`, item: `bbbbbbbb#${n}` }, { status: "started", id: `r${n}`, name: `w-${n}` })))).flat().length, 1);
 	assert.deepEqual(await status(b, 2), [], "and none after");
 });
 
