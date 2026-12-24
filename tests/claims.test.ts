@@ -378,27 +378,27 @@ function dark(b: Branch, days: number, facts: (at: number) => Partial<World>) {
 	return { asked, states };
 }
 
-test("not known ends: a link nobody can resolve after a week, everything else after a day; then its main is asked once", () => {
+test("not known ends after a day, and of a link nobody can resolve its main is asked after a week; once", () => {
 	const lost = dark(long({ waitsOn: "todo:bbbbbbbb#7" }), 30, () => links("unknown"));
-	assert.deepEqual([lost.asked, lost.states[8 * 24 - 2], lost.states[8 * 24 - 1]], [[8 * 24], "unknown", "unworked"], "a day by its clock, and a week in the dark");
+	assert.deepEqual([lost.asked, new Set(lost.states.slice(24))], [[7 * 24], new Set(["unknown"])], "a week after the wait was set; it stays not known");
 	const cases: [string, Branch, Partial<World>][] = [
 		["the children", long({}), { kids: undefined }], ["the cars", long(), { cars: undefined }], ["the questions", long({ waitsOn: "the boss" }), { asks: undefined }], ["git", long(), { commit: () => undefined }],
 		["the loops", long({ waitsOn: "loop:0f8fad5b-d9cb-469f-a165-70867728950e" }), { armed: undefined }], ["a question that names no todo", long(), { asks: [{}] }], ["and one beside a todo that waits on words (F105)", long({ waitsOn: "the boss" }), { asks: [{}] }],
 	];
 	cases[0]![1] = new Branch().list(T0, [row(1, { owner: "w" })]);
 	for (const [what, b, w] of cases) assert.deepEqual([dark(b, 10, () => w).asked, stateOf(b, { ...w, now: T0 + 25 * HOUR })], [[48], "unknown"], what);
-	assert.deepEqual(dark(long({ waitsOn: "todo:bbbbbbbb#7" }), 30, (at) => (Math.floor((at - T0) / DAY) % 5 ? links("unknown") : links("open"))).asked, [], "a link that answers in between is a wait");
+	assert.deepEqual(dark(long({ waitsOn: "todo:bbbbbbbb#7" }), 30, (at) => (Math.floor((at - T0) / DAY) % 5 ? links("unknown") : links("open"))).asked, [7 * 24], "one that answers in between begins no week anew");
 	const blocked = new Branch().list(T0, [row(1, { blockedBy: [2] }), row(2, { subject: "tidy", owner: "w" })]);
 	assert.deepEqual(dark(blocked, 10, (at) => ({ asks: undefined, kids: [{ name: "w", since: at }] })).asked, [], "what blocks it is worked on, whatever did not answer");
 	assert.deepEqual(dark(long(), 10, (at) => ({ cars: undefined, commit: () => at - HOUR })).asked, [], "a commit is work, whatever did not answer");
 	const shut = new Branch().list(T0, [row(1, { status: "completed" })]);
 	assert.deepEqual([25, 48].map((h) => judge(shut.history(), world({ now: T0 + h * HOUR, cars: undefined, claims: [{ ticket: "MP-1", at: T0 }], dark: new Map([["look ticket:mp-1", T0 + 24 * HOUR]]) })).items.length), [0, 1], "a ticket with no open todo");
-	const text = question(judge(long({ waitsOn: "todo:bbbbbbbb#7" }).history(), world({ dark: new Map([[`link ${uid(1)}`, NOW - 8 * DAY]]) })).items, long().history(), NOW)!.text;
+	const text = question(judge(long({ waitsOn: "todo:bbbbbbbb#7" }).history(), world()).items, long().history(), NOW)!.text;
 	assert.match(text, /^sb: Waiting on a link for over a week: #1 MP-1 \(todo:bbbbbbbb#7, 60 d\)\. Check that it still comes/);
 });
 
 test("what is not known, and since when, comes along in a rotation and ends with the first answer", () => {
-	const key = `link ${uid(1)}`, h = new Branch().add(NOW - 5 * DAY, { type: "custom", customType: CLAIMS, data: { dark: { [key]: NOW - 6 * DAY, "look x": NOW } } }).add(NOW - 4 * DAY, { type: "custom", customType: CLAIMS, data: { dark: { "look x": 0 } } }).history();
+	const key = `look ${uid(1)}`, h = new Branch().add(NOW - 5 * DAY, { type: "custom", customType: CLAIMS, data: { dark: { [key]: NOW - 6 * DAY, "look x": NOW } } }).add(NOW - 4 * DAY, { type: "custom", customType: CLAIMS, data: { dark: { "look x": 0 } } }).history();
 	assert.deepEqual([...h.dark], [[key, NOW - 6 * DAY]]);
 	assert.deepEqual([...new Branch().add(NOW, { type: "custom", customType: CLAIMS, data: { carried: { from: "old", ...recordOf(h) } } }).history().dark], [[key, NOW - 6 * DAY]]);
 });
@@ -470,7 +470,7 @@ test("F103: a blocker that is worked on, or not known, wins over a wait that end
 	const car = `car:${"a".repeat(40)}`, over = (h: number) => ({ waitsOn: "Molly", until: new Date(NOW - h * HOUR).toISOString() });
 	const of = (md: object, blocker: object = { owner: "w" }) => new Branch().list(NOW - 20 * DAY, [row(1, { blockedBy: [2], metadata: md }), row(2, { subject: "tidy", ...blocker })]);
 	const twice = (blocker?: object) => of({}, blocker).delta(NOW - 9 * DAY, row(1, { blockedBy: [2], metadata: over(100) })).delta(NOW - 4 * DAY, row(1, { blockedBy: [2], metadata: over(2) }));
-	const lost = { ...links("unknown"), dark: new Map([[`link ${uid(1)}`, NOW - 9 * DAY]]) }, busy = { kids: [kid("w")] };
+	const lost = links("unknown"), busy = { kids: [kid("w")] };
 	for (const [what, b, w] of [["nothing", of({}), {}], ["words", of({ waitsOn: "after the API" }), {}], ["a car that landed", of({ waitsOn: car }), links("ended", NOW - 3 * DAY)], ["a link nobody can resolve", of({ waitsOn: car }), lost], ["two times that ran out", twice(), {}]] as [string, Branch, Partial<World>][]) {
 		assert.deepEqual([stateOf(b, { ...w, ...busy }), asks(b, { ...w, ...busy })], ["waiting", []], what);
 		assert.notEqual(stateOf(b, w), "waiting", `${what}, and nobody works on the blocker`);
@@ -544,13 +544,13 @@ test("kept twice means nothing changed between the two answers: a commit between
 	assert.deepEqual([twice(null), twice(NOW - 6 * DAY), twice(NOW - 3 * DAY)], [["queued", true], ["queued", true], ["queued", false]]);
 });
 
-test("a link nobody can read is not known for a week, whatever holds the todo meanwhile: an answer for its blocker does not begin the week anew", () => {
-	const at = NOW - 10 * DAY, b = new Branch().list(at, [row(1, { blockedBy: [2], metadata: { waitsOn: "car:abcdef6" } }), row(2)]);
-	b.add(NOW - DAY, { type: "custom", customType: CLAIMS, data: { keep: { [uid(2)]: { until: NOW + HOUR, after: "the release" } } } });
-	const key = `link ${uid(1)}`, held = judge(b.history(), world());
-	assert.deepEqual([held.rows[0]!.state, held.dark.includes(key)], ["waiting", true], "its clock runs behind the blocker");
-	const later = NOW + 2 * HOUR, seen = (since: number) => judge(b.history(later), world({ now: later, dark: new Map([[key, since]]) })).rows[0]!.state;
-	assert.deepEqual([seen(later - 6 * DAY), seen(later - 8 * DAY)], ["unknown", "unworked"]);
+test("a link nobody can read is not known for as long as that lasts; a week after the wait was set, by the clock that stands still, its main is asked about it once, and nothing goes back", () => {
+	const at = NOW - 20 * DAY, link = (l: string) => row(1, { metadata: { waitsOn: `car:${l}` } }), b = new Branch().list(at, [link("abcdef6")]), told = { type: "custom_message", customType: CLAIMS, details: { asked: { [uid(1)]: at }, back: [uid(1)] } };
+	const of = (days: number, more: Partial<World> = {}) => ((r) => [r.rows[0]!.state, r.items.map((i) => [i.kind, i.key, i.due])])(judge(b.history(at + days * DAY), world({ now: at + days * DAY, flying: [], ...more }))), late = [["link", `wait:${uid(1)}`, undefined]];
+	assert.deepEqual([of(6), of(7), of(9), of(9, { spans: [[at, at + 3 * DAY]] })], [["unknown", []], ["unknown", late], ["unknown", late], ["unknown", []]]);
+	assert.equal(of(9, links("open", 0))[0], "waiting", "an answer in between begins no week anew"); assert.deepEqual(of(10), ["unknown", late]);
+	b.add(at + 10 * DAY, told).say(at + 10 * DAY, "ok"); assert.deepEqual(of(19), ["unknown", late], "also where the question had said that it goes back");
+	b.delta(at + 19 * DAY, link("abcdef7")); assert.deepEqual([of(19.5), of(26)], [["unknown", []], ["unknown", late]], "another link has a week of its own");
 });
 
 test("one not started that would go back with an idle todo is looked at like it: a commit an hour old, or a git that does not say, keeps both", () => {
@@ -560,17 +560,9 @@ test("one not started that would go back with an idle todo is looked at like it:
 	for (const at of [NOW - HOUR, undefined]) assert.deepEqual(of(at), [[1, "it goes back only together with #2: blockedBy ties #2 to #1"]]);
 });
 
-test("another link nobody can read has a week of its own, not what the one before it left", () => {
-	const link = (l: string) => row(1, { metadata: { waitsOn: `car:${l}` } }), b = new Branch().list(NOW - 20 * DAY, [link("abcdef6")]).delta(NOW - 4 * DAY, link("abcdef7"));
-	const dark = new Map([[`link ${uid(1)}`, NOW - 10 * DAY]]);
-	assert.equal(stateOf(b, { dark }), "unknown");
-	assert.equal(stateOf(b, { dark, now: NOW + 4 * DAY }), "unworked");
-});
-
-test("a todo that waits on one of its own list is not known for as long as that one is, and no longer: it has no week of its own", () => {
-	const b = new Branch().list(NOW - 20 * DAY, [row(1, { blockedBy: [2] }), row(2, { metadata: { waitsOn: "car:abcdef6" } })]).delta(NOW - DAY - HOUR, row(2, { metadata: { waitsOn: "car:abcdef7" } }));
-	const dark = new Map([[`link ${uid(1)}`, NOW - 10 * DAY], [`link ${uid(2)}`, NOW - 10 * DAY]]), of = (now: number) => judge(b.history(now), world({ now, dark })).rows.map((r) => r.state);
-	assert.deepEqual([of(NOW), of(NOW + 7 * DAY)], [["unknown", "unknown"], ["unworked", "unworked"]]);
+test("a todo that waits on one of its own list is not known for as long as that one is: only the one with the link is asked about", () => {
+	const b = new Branch().list(NOW - 20 * DAY, [row(1, { blockedBy: [2] }), row(2, { metadata: { waitsOn: "car:abcdef6" } })]), { rows, items } = judge(b.history(), world());
+	assert.deepEqual([rows.map((r) => r.state), items.map((i) => i.key)], [["unknown", "unknown"], [`wait:${uid(2)}`]]);
 });
 
 test("R7: a todo whose own ticket ended is closed, not asked about; where the ledger cannot close it, it is asked about, so that it is never hidden", () => {
@@ -581,7 +573,7 @@ test("R7: a todo whose own ticket ended is closed, not asked about; where the le
 
 test("a todo behind a link nobody could read for a week is asked about again after a commit and another idle day", () => {
 	const b = new Branch().list(NOW - 20 * DAY, [row(1, { metadata: { waitsOn: "car:abcdef6", boundBranch: { repo: "/r", ref: "b" } } })]).add(NOW - 9 * DAY, { type: "custom_message", customType: CLAIMS, details: { asked: { [`wait:${uid(1)}`]: NOW - 20 * DAY } } });
-	const of = (at: number | null) => { const { items } = judge(b.history(), world({ dark: new Map([[`link ${uid(1)}`, NOW - 20 * DAY]]), commit: () => at })); return [items.map((i) => i.key), Boolean(question(items, b.history(), NOW))]; };
+	const of = (at: number | null) => { const { items } = judge(b.history(), world({ commit: () => at })); return [items.map((i) => i.key), Boolean(question(items, b.history(), NOW))]; };
 	assert.deepEqual([of(null), of(NOW - 2 * DAY)], [[[`wait:${uid(1)}`], false], [[`wait:${uid(1)}`], true]]);
 });
 

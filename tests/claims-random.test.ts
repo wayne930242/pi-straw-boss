@@ -70,7 +70,7 @@ function month(seed: number, turns = false) {
 		if (w?.link) {
 			const own = reals.find((x) => `todo:${x.uid}` === w.link), l = links.get(w.link), a = armed.get(w.link);
 			if (own?.gone) return true; // it waits in the pool
-			if (own ? (own.closed ? ran(own.work) < DAY : stands(own, [...from, r])) : a !== undefined ? (now < a ? now - w.set < WEEK : ran(a) < DAY) : l!.lost ? ran(w.set) < WEEK || ran(r.work) < WEEK + DAY /* it is looked at once a day has passed, and then for a week */ : now < l!.to || ran(l!.to) < DAY) return true;
+			if (own ? (own.closed ? ran(own.work) < DAY : stands(own, [...from, r])) : a !== undefined ? (now < a ? now - w.set < WEEK : ran(a) < DAY) : l!.lost ? from.length > 0 /* what waits on this one is not known either */ || ran(w.set) < WEEK : now < l!.to || ran(l!.to) < DAY) return true;
 		}
 		return r.row.status === "pending" && reals.some((x) => x !== r && !x.closed && x.ticket === r.ticket && stands(x, [...from, r]));
 	}
@@ -137,6 +137,7 @@ function month(seed: number, turns = false) {
 			if (x.closed) continue;
 			assert.ok(!queued(x), `${what}, and its main answered for it`);
 			assert.ok(!stands(x), `${what}, and something stands behind it`);
+			assert.ok(!links.get(x.waits?.link ?? "")?.lost, `${what}, and nobody can read what it waits on`);
 			assert.ok(!dark("server") && !dark("kids") && !(dark("git") && (x.row.metadata as { boundBranch?: object }).boundBranch), `${what}, and a list did not answer`);
 			assert.ok(x.said?.read !== undefined && ran(x.said.read) >= DAY, `${what}, and its main was not told, or not a day ago`);
 			assert.ok(x.said.at >= stretch(x), `${what}, and it changed since`);
