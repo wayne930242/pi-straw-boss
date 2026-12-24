@@ -57,7 +57,7 @@ export const KEEP = DAY, KEEP_MAX = 3 * DAY;
 export interface Kept { keep?: Keep; since?: number; waitAt?: number; freed?: number; rounds?: number; asked?: number; about?: number; /** Its pool item and the number of the claim. */ pool?: string; closed?: number; fired?: number }
 /** What was asked: when, and the start of the stretch it was about. A stretch that began later is asked about anew, by one comparison for every kind of key. One sb learns of late, a commit while git was silent, began before the question and is covered by it. */
 export interface Asked { at: number; about: number; /** The message said that sb gives it back without an answer. A successor's own message has to say it again, so this is not carried over. */ back?: true; /** When the turn that took the message last spoke; none while no turn has. */ read?: number }
-const covers = (a: Asked | undefined, since: number) => a !== undefined && (a.about >= since || a.at > since); // a change of the same moment came after it
+const covers = (a: Asked | undefined, since: number) => a !== undefined && Math.max(a.at, a.about) >= since;
 /** The entry of this feature: a span the clock stood still, since when something has not been known (`World.dark`; 0 when it is known again), when a heavy command ended, or what a predecessor kept. */
 export interface Mark { /** Answers, by the todo's key. */ keep?: Record<string, { until: number; after: string }>; /** Todos sb is about to give back, by uid, and those it could not after all: a crash between the steps is put right by the next look. */ returning?: string[]; stayed?: string[]; still?: Span; dark?: Record<string, number>; ran?: number; carried?: { from: string; last?: number; ran?: number; still?: Span[]; dark?: Record<string, number>; rows: Record<string, Kept> } }
 export interface History { tracks: ReadonlyMap<string, Track>; asked: ReadonlyMap<string, Asked>; keeps: ReadonlyMap<string, Keep>; /** The todos sb gave back that the main has not been told of. */ gone: ReadonlySet<string>; /** When the last question went out. */ last?: number; /** When a heavy command last ended, to the hour. */ ran?: number; still: readonly Span[]; dark: ReadonlyMap<string, number>; /** Since when a question to the boss is open in this session. */ dialog?: number; /** The sessions whose record this one took over. */ from: ReadonlySet<string> }
@@ -381,11 +381,12 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	}
 	// R5. What `blockedBy` ties to such a todo is part of the same work: it is asked about with it, and they go back together or not at all.
 	for (const { t } of [...asked.values()]) for (const x of tied(t)) if (x.closed === undefined && !asked.has(x.key) && !asksFor(x) && verdict(x).state === "idle") ((k) => put(x, Math.max(x.since, (holds(x) ? x.waitAt : x.freed) ?? 0, k ? k.until : 0), `#${x.id}${x.ticket ? ` ${x.ticket}` : ""}`))(h.keeps.get(x.key));
+	// A change of the very moment it was asked counts as one after it: nothing goes back on a tie.
 	for (const { item, t } of asked.values()) {
 		const all = tied(t), open = all.filter((x) => x.closed === undefined), other = open.find((x) => !asked.has(x.key)), lost = all.flatMap((x) => x.blockedBy.filter((id) => ((b) => !b || b.status === "deleted")(byId.get(id))).map((id) => [x.id, id] as const))[0], train = open.flatMap((x) => { const why = w.stuck?.(x); return why ? [x === t ? why : `#${x.id}, tied to it by blockedBy: ${why}`] : []; })[0];
 		const stays = other ? `#${other.id}, tied to it by blockedBy, is not idle` : all.some((x) => !x.key.startsWith("t_")) ? "the list gave it no uid" : lost ? `#${lost[0]} is still blockedBy the deleted #${lost[1]}` : train;
 		if (stays) item.stays = stays;
-		else if (all.every((x) => nobody(x)) && open.every((x) => { const a = h.asked.get(x.key); return a?.back && a.read !== undefined && a.read <= w.now && covers(a, asked.get(x.key)!.from) && ran(a.read) >= DAY; })) item.due = all.map((x) => x.key);
+		else if (all.every((x) => nobody(x)) && open.every((x) => { const a = h.asked.get(x.key); return a?.back && a.read !== undefined && a.read <= w.now && ((from) => a.about >= from || a.at > from)(asked.get(x.key)!.from) && ran(a.read) >= DAY; })) item.due = all.map((x) => x.key);
 	}
 	// R8: a local claim whose todos are all closed. A car on its way is what the ticket waits for.
 	for (const c of w.claims) {
