@@ -15,9 +15,8 @@ export const heldTurns = (env: NodeJS.ProcessEnv) => (env[TURN_HELD] ?? "").spli
 /** The pi process of the session, for the entries that live as long as it does (`turn join`). A pi started below it sets its own. */
 export const SESSION_PID = "SB_SESSION_PID";
 const CALLS = /\bturn\s+(?:run|join)\b/;
-/** Set while a call of a teammate's turn that names `cli.mjs auto` runs: that turn sets no target for the boss (server/autocli.ts). */
+/** Set while a shell call of a teammate's turn runs, whatever it runs (a script or a quoted word hides a name): that turn speaks for no main and sets no target for the boss (server/autocli.ts). */
 export const TURN_REMOTE = "SB_TURN_REMOTE";
-const AUTO_CALLS = /\bauto\s+(?:report|ask|withdraw|until)\b/;
 
 /** What an entry takes from a todo. */
 export interface TodoMark { uid?: string; title: string; tier?: Tier }
@@ -49,7 +48,7 @@ export function turnMark(pi: Pick<ExtensionAPI, "on"> & Partial<Pick<ExtensionAP
 	pi.on("tool_call", (event, ctx) => {
 		const command = (event.input as { command?: unknown } | undefined)?.command;
 		if ((event.toolName !== "bash" && event.toolName !== "MonitorCreate") || typeof command !== "string") return;
-		if (AUTO_CALLS.test(command) && d.remote?.()) (open.add(event.toolCallId), (d.env[TURN_REMOTE] = "1"));
+		if (d.remote?.()) (open.add(event.toolCallId), (d.env[TURN_REMOTE] = "1"));
 		if (!CALLS.test(command)) return;
 		const todo = (() => { try { return d.todo?.(ctx); } catch { return undefined; } })(), boss = d.bossTurn(); // a replaced session's context throws: no todo
 		if (!boss && !todo) return;

@@ -100,13 +100,15 @@ test("a printed card says first who decided: the boss, the night rule, or nobody
 	assert.match(cardText(answered, {}), /\nIt is a decision and stays\.\n/);
 });
 
-test("the mark of a teammate's turn stands only while a call of it that names auto runs", () => {
+test("the mark of a teammate's turn stands only while a shell call of it runs", () => {
 	const handlers = new Map<string, ((event: Record<string, unknown>) => unknown)[]>(), env: NodeJS.ProcessEnv = { [TURN_REMOTE]: "1" };
 	let remote = true;
 	turnMark({ on: (e: string, h: (event: Record<string, unknown>) => unknown) => void handlers.set(e, [...(handlers.get(e) ?? []), h]) } as never, { env, bossTurn: () => false, remote: () => remote });
 	const fire = (e: string, event: Record<string, unknown> = {}) => { for (const h of handlers.get(e) ?? []) h(event); }, call = (id: string, command: string) => fire("tool_call", { toolName: "bash", toolCallId: id, input: { command } });
 	assert.equal(env[TURN_REMOTE], undefined, "one inherited is not this session's");
 	call("1", "ls");
+	assert.equal(env[TURN_REMOTE], "1", "what a command runs in the end is not in its words");
+	fire("tool_execution_end", { toolCallId: "1" });
 	assert.equal(env[TURN_REMOTE], undefined);
 	call("2", "node cli.mjs auto until 11:00");
 	assert.equal(env[TURN_REMOTE], "1");

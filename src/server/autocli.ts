@@ -70,7 +70,7 @@ export async function runAuto(argv: string[], io: AutoIo): Promise<number> {
 	// The rest is a main's own word. Its shell carries its intercom id; a subagent's names it too, so that one is told apart by its own mark, and a tower run by its nonce.
 	if (io.env.PI_SUBAGENT_ID?.trim()) return fail("a subagent posts no plan and no card: tell your main what you need (caller_ping)");
 	if (io.env[NONCE_ENV]?.trim()) return fail("a tower run posts no plan and no card");
-	if (verb === "until" && io.env[TURN_REMOTE]?.trim()) return fail("a teammate's turn does not set the boss's target");
+	if (io.env[TURN_REMOTE]?.trim()) return fail("a teammate's turn posts no plan and no card in this main's name, takes none back, and sets no target: only the main's own turn does, and the boss would read the card as this main's own question");
 	const session = io.env.PI_INTERCOM_SESSION_ID?.trim();
 	if (!session) return fail("this shell belongs to no pi session (no PI_INTERCOM_SESSION_ID): run it from the main it speaks for");
 	if (verb === "withdraw") {
