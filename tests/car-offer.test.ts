@@ -192,6 +192,27 @@ test("a main that returns to a reopened todo is told in the same message that th
 	assert.doesNotMatch(notice, /Rework the car/);
 });
 
+for (const [now, whom, words] of [
+	["is claimed by another main", "sess-second-1", /is with sess-second-1 now/], ["was finished by another main", "tower", /was finished by sess-second-1/],
+	["is with its tower again", "tower", /is with its tower again/], ["went on to the heir of its main, which is still open", "sess-rot-1", /went on to sess-rot-1/],
+] as const) test(`R2-F001: a car comes back and its item ${now}: its sender is asked to pass that on, and by which call`, async () => {
+	const t = await scene(), item = (open.push(t), now === "is with its tower again" ? postItemOnce(t.w.stateDir, withOffer(newDispatch({ event: "e1", requester: { id: "sess-asks-1" }, tower: "sb-tower-wa", body: "T-15 the fix", cwd: t.project, project: t.project, now: t.w.now(), uid: "t_abcdefghij" }), { to: COORD, at: t.w.now(), by: "sb", dlv: "d1", tower: "sb-tower-wa" })).item.id : t.post("T-15 the fix")), m = await main(t), id = await m.claim(item);
+	m.send(A, { todo: `#${id}` }); await t.set("received", A); await settleDown(t, [m]);
+	if (whom === "sess-rot-1") {
+		m.record({ handedOver: { at: t.w.now(), to: whom, rotated: true } });
+		await (await main(t, whom)).call({ action: "import", session: m.file });
+	} else returnItem(t.w.stateDir, t.key, item, { n: 1, now: t.w.now(), why: "part 2 is left" });
+	if (/another main/.test(now)) {
+		const z = await main(t, "sess-second-1"), theirs = await z.claim(item);
+		if (whom === "tower") { await z.call({ action: "update", id: theirs, status: "completed" }); z.wrap(); }
+	}
+	await t.set("returned", A, "web", { reason: "gate red" }); await settleDown(t, [m]);
+	const notice = t.sent.filter((s) => s.to === m.id && /gate red/.test(s.text)).at(-1)!.text;
+	assert.match(notice, words);
+	assert.match(notice, whom === "tower" ? /Tell the tower that this car came back: call_tower \{"why":"blocked",/ : new RegExp(`Tell ${whom} that this car came back: call_peer \\{"to":"main","of":"${whom}",.*If it is gone, tell the tower: call_tower \\{`));
+	assert.doesNotMatch(notice, /Rework the car/);
+});
+
 for (const moved of [false, true]) test(`F001: a car that comes back after a rotation: the heir holds the item${moved ? ", also in its record," : ""} and is told to rework it`, async () => {
 	const t = await scene(), item = (open.push(t), t.post("T-15 the fix")), m = await main(t), id = await m.claim(item);
 	m.send(A, { todo: `#${id}` }); await t.set("received", A); await settleDown(t, [m]);

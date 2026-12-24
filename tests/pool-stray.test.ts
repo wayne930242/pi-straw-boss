@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { Value } from "typebox/value";
+import { peerParameters } from "../src/callpeer.ts";
+import { callTowerParameters } from "../src/link/waitcall.ts";
+import { selectMains } from "../src/peertargets.ts";
 import { type Dispatched, newDispatch, withOffer } from "../src/pool/dispatch.ts";
 import { current, poolMark } from "../src/pool/fence.ts";
 import { handOnClaims, holdsFor } from "../src/pool/lineage.ts";
@@ -67,6 +71,8 @@ const rows: [state: string, reader: string, says: Says, words: RegExp | undefine
 	["claimed, moved to the heir", "its forebear", "heir", /went on to sess-rot-1/, async (c) => { await rotate(c); handOnClaims(c.t.w.stateDir, c.x.id, HEIR, c.t.w.now()); }],
 	["claimed", "its holder, of an older copy", "newer", /you hold its pool item .* in a newer copy/, again],
 	["claimed", "another main", "leave", /is with sess-second-1 now/, async (c) => { back(c); await claimedBy(c); }],
+	["claimed by a main that handed it on", "another main", "leave", /is with sess-second-1 now.*"of":"sess-second-2"/, async (c) => { back(c); const z = await main(c.t, Z); await z.claim(c.item); z.record({ handedOver: { at: c.t.w.now(), to: "sess-second-2", rotated: true } }); }],
+	["claimed by a script", "another main", "leave", /is with script:nightly now/, async (c) => { back(c); await claimedBy(c); change(c, (x) => ({ ...x, claim: { ...x.claim!, by: "script:nightly" } })); }],
 	["claimed by another main", "a main that handed over", "leave", /is with sess-second-1 now/, async (c) => { await rotate(c); back(c); await claimedBy(c); }],
 	["claimed by a person", "another main", "leave", /is with user alice now/, (c) => { back(c); record(c, (r) => ({ ...r, local: { ...r.local, state: "claimed", holder: { kind: "user", user: "alice" } } })); }],
 	["sent to a device", "another main", "leave", /is with device k3f9qa now/, (c) => { back(c); change(c, (x) => ({ ...x, state: "sent", away: { device: "d".repeat(64), label: "k3f9qa", at: c.t.w.now(), acked: c.t.w.now(), pushId: "p" } as never })); }],
@@ -81,6 +87,15 @@ const rows: [state: string, reader: string, says: Says, words: RegExp | undefine
 	["dropped, of a ticket", "its last holder", "leave", /was dropped \(not wanted\)/, (c) => { back(c); ticket(c); drop(c); }],
 	["unreadable", "its holder", "rework", undefined, (c) => record(c, () => "{ torn")],
 ];
+/** Whom the words ask it to tell of the car, in order, by calls that the tools take. */
+const told = (said = "", me: string) => [...said.matchAll(/(call_peer|call_tower) (\{.*?\})/g)].map(([, tool, json]) => {
+	const args = JSON.parse(json!) as { of: string };
+	assert.ok(Value.Check(tool === "call_peer" ? peerParameters() : callTowerParameters(false), args), json);
+	if (tool === "call_tower") return "tower";
+	const mains = [Z, "sess-second-2", HEIR].map((id) => ({ id, name: id, tab: { id: `tab ${id}`, label: id } })), hit = selectMains(args.of, mains, new Map(), me, () => []);
+	assert.ok(hit !== "ambiguous" && hit.length === 1, json);
+	return hit[0]!.id;
+});
 for (const [state, who, says, words, make, post] of rows) test(`${state}; ${who} reads: ${says}`, async () => {
 	const t = await scene(), item = (scenes.push(t), post ? post(t) : t.post("T-15 the fix")), x = await main(t), id = await x.claim(item), c: Case = { t, x, item, id, uid: x.task(id).uid!, reader: x };
 	x.record(); await make(c);
@@ -89,6 +104,7 @@ for (const [state, who, says, words, make, post] of rows) test(`${state}; ${who}
 	assert.equal(says === "rework", said === undefined, said ?? "nothing was said");
 	if (words) assert.match(said ?? "", words);
 	assert.doesNotMatch(strayWord(dir, c.uid, reader.id, t.w.now(), false) ?? "", /delete/, "a list without the todo is told to delete nothing");
+	assert.deepEqual(told(said, reader.id), says === "heir" ? [HEIR, "tower"] : says !== "leave" || /^dropped/.test(state) || /newer copy/.test(who) ? [] : /^claimed by a main/.test(state) ? ["sess-second-2", "tower"] : it(c).claim?.by === Z ? [Z, "tower"] : ["tower"]);
 	if (says === "rework") return void assert.equal(may(), true);
 	assert.equal(/delete this/.test(said!), says !== "heir");
 	assert.equal(/do not rework it/.test(said!), says === "leave");
