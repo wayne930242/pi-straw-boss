@@ -16,7 +16,8 @@ html[data-mode="ade"] .ade-search { flex: 1; min-width: 0; height: 32px; padding
 html[data-mode="ade"] .ade-search::placeholder { color: var(--dim); opacity: 1; }
 html[data-mode="ade"] :is(.ade-add, .ade-menu) { flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 16px var(--sans); cursor: pointer; }
 html[data-mode="ade"] .ade-rows { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px; }
-html[data-mode="ade"] .ade-row { display: flex; align-items: center; height: 28px; border-radius: 6px; }
+html[data-mode="ade"] .ade-row { display: flex; align-items: center; height: 28px; border-radius: 6px; animation: none; }
+html[data-mode="ade"] .ade-row.leaving { display: none; } /* a fold shuts at once */
 html[data-mode="ade"] .ade-row[data-kind="project"] { margin-top: 10px; }
 html[data-mode="ade"] .ade-row[data-sub] { padding-left: 16px; }
 html[data-mode="ade"] .ade-turn { flex: none; align-self: stretch; width: 24px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; visibility: hidden; }
@@ -118,9 +119,9 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 @media (min-width: 1100px) { html[data-mode="ade"] { --ade-h: 84px; --ade-c: 24px; } }
 /* A phone: one column. The list is in the drawer (drawer.ts), the name opens the facts, and the terminal takes the conversation's place, since both do not fit. */
 @media (max-width: 640px) {
-	html[data-mode="ade"] { --ade-w: 0px; --ade-h: 72px; --ade-c: 12px; }
+	html[data-mode="ade"] { --ade-w: 0px; --ade-c: max(12px, env(safe-area-inset-top)); --ade-h: calc(var(--ade-c) + 60px); }
 	html[data-mode="ade"] body:not([data-route="settings"]) :is(#hud, .ade-menu) { z-index: 31; } /* above the drawer: the switch and its button stay where they are */
-	html[data-mode="ade"] .ade-menu { position: fixed; top: max(20px, env(safe-area-inset-top) + 8px); left: calc(max(12px, env(safe-area-inset-left)) + 146px); width: 44px; height: 44px; background: linear-gradient(currentColor 0 0) 50% 15px / 18px 1.5px no-repeat, linear-gradient(currentColor 0 0) 50% 50% / 18px 1.5px no-repeat, linear-gradient(currentColor 0 0) 50% 28px / 18px 1.5px no-repeat; }
+	html[data-mode="ade"] .ade-menu { position: fixed; top: calc(var(--ade-c) + 8px); left: calc(max(12px, env(safe-area-inset-left)) + 146px); width: 44px; height: 44px; background: linear-gradient(currentColor 0 0) 50% 15px / 18px 1.5px no-repeat, linear-gradient(currentColor 0 0) 50% 50% / 18px 1.5px no-repeat, linear-gradient(currentColor 0 0) 50% 28px / 18px 1.5px no-repeat; }
 	html[data-mode="ade"] .shell > .ade-list { display: none; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .drawer { width: 100vw; border: 0; background: var(--bg); box-shadow: none; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .drawer > :not(.ade-list) { display: none; }
@@ -137,7 +138,7 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .head-id > p { display: none; }
 	html[data-mode="ade"] .comms-head [data-mode="term"] { min-height: 44px; }
 	html[data-mode="ade"] .modes { padding: 0; border: 0; }
-	html[data-mode="ade"] .comms-head .head-info, html[data-mode="ade"] body:has(#dossier.full) .head-info { position: absolute; top: 20px; left: 204px; right: 84px; height: 44px; background: none; color: transparent; }
+	html[data-mode="ade"] .comms-head .head-info, html[data-mode="ade"] body:has(#dossier.full) .head-info { position: absolute; top: calc(var(--ade-c) + 8px); left: 204px; right: 84px; height: 44px; background: none; color: transparent; }
 	html[data-mode="ade"] .comms-in:has(> .term-root:not([hidden])) > :not(.comms-head, .term-root) { display: none; }
 	html[data-mode="ade"] .term-root:not([hidden]) { flex: 1 1 0; height: auto; outline: 0; }
 	html[data-mode="ade"] :is(.term-root, .ade-shell) :is(.term-bar, .term-scroll) { padding-inline: 12px; }
