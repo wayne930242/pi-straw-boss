@@ -10,7 +10,7 @@ import { groupRuns } from "./procs/group.ts";
 import type { Stamp } from "./server/awake.ts";
 import { LOCK_NAME, lockDirOf, takeLock } from "./server/trainlock.ts";
 import { beatWatch, HEARTBEAT_MS, hex, lookInWake, lookWatch, mtimeOf, pidAlive, type SlotLog, slotFiles, WAKE_ROW_MS } from "./slotfiles.ts";
-import { sameStart } from "./procstart.ts";
+import { sameStart, storedStart } from "./procstart.ts";
 import { startOf as realStartOf } from "./startof.ts";
 export { ANSWER_MS, able } from "./lineforecast.ts";
 
@@ -174,7 +174,7 @@ export function openLine(d: LineDeps) {
 		const started = p.started === undefined ? undefined : startOf(p.pid); // the group's id is another process's by now when that one started at another time
 		return started === undefined || sameStart(started, p.started);
 	});
-	const publish = (file: string, folder: string, name: string, value: unknown) => finished(folder, name, JSON.stringify(value), (temp) => renameSync(temp, file));
+	const publish = (file: string, folder: string, name: string, value: unknown) => finished(folder, name, JSON.stringify(value, storedStart), (temp) => renameSync(temp, file));
 	const remove = (file: string) => { try { unlinkSync(file); } catch { /* gone */ } };
 
 	let mine: string | undefined; // this process's start time, read once: the step's lock tells a reused pid by it
@@ -284,7 +284,7 @@ export function openLine(d: LineDeps) {
 	const out = (e: Entry, k?: number) => { if (e.end && e.news !== undefined) put({ ...waiting(e, {}), left: now(), end: e.end, news: e.news }); else remove(waitFile(e.id)); if (k !== undefined) remove(lockFile(k)); };
 	/** Links an entry into the first free number within the width; its waiter's file goes after. Places given beside it are spent: when it comes back into the line, nobody stands with it any more. */
 	function take(e: Entry, width: number): number | undefined {
-		const k = finished(dir, e.id, JSON.stringify(e), (temp) => { for (let n = 1; n <= width; n++) if (link(temp, n)) return n; return undefined; });
+		const k = finished(dir, e.id, JSON.stringify(e, storedStart), (temp) => { for (let n = 1; n <= width; n++) if (link(temp, n)) return n; return undefined; });
 		if (k === undefined) return undefined;
 		remove(waitFile(e.id));
 		for (const { entry: { pin, ...other } } of scan(dir).waiters) if (pin && (pin.before ?? pin.behind) === e.id) put(other);
@@ -344,7 +344,7 @@ export function openLine(d: LineDeps) {
 			beats.beat(stamp());
 			if (current()) try { return touch(file); } catch { /* the next beat tries again */ }
 			// Taken over while this process stood still, or removed by hand: back at once when nobody has it.
-			const again = step(() => (existsNow(file) ? false : finished(dir, first.id, JSON.stringify(body), (temp) => link(temp, k))));
+			const again = step(() => (existsNow(file) ? false : finished(dir, first.id, JSON.stringify(body, storedStart), (temp) => link(temp, k))));
 			if (again && lost !== !again.done) (lost = !again.done), log(lost ? "turn-lost" : "turn-retaken", { id: first.id, slot: k });
 		};
 		const timer = setInterval(() => { try { beat(); } catch { /* the next beat tries again */ } }, every);

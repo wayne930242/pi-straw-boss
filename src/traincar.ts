@@ -4,6 +4,7 @@ import { createReturnWatch, type ReturnWatch } from "./carwait.ts";
 import { bodyOf, fieldsOf } from "./headerfields.ts";
 import type { Reply } from "./server/socket.ts";
 import { callServer, type ServerCall } from "./server-call.ts";
+import { olderStart } from "./procstart.ts";
 import { startOf } from "./startof.ts";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
@@ -64,7 +65,7 @@ export function createCarClient(d: CarClientDeps) {
 			const session = d.session(), pane = d.pane();
 			if (!session || !pane) throw new Error("sb: this session has not joined the net yet; try again in a moment");
 			const started = d.started?.(pid) ?? startOf(pid);
-			const reply = await d.call({ cmd: "cars-register", session, pid, ...(started ? { started } : {}), pane });
+			const reply = await d.call({ cmd: "cars-register", session, pid, ...(started ? { started: olderStart(started) } : {}), pane });
 			if (!reply?.ok || typeof reply.secret !== "string") throw failure(reply, "registering");
 			held.set(key, reply.secret);
 			return reply.secret;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { sameStart } from "../procstart.ts";
+import { knownStart, sameStart, storedStart } from "../procstart.ts";
 import { startOf as realStartOf } from "../startof.ts";
 
 // The named machine-wide lock of the train gate wrapper (docs/specs/2026-11-07-train-workers.md §9.1): `<state dir>/locks/<name>.lock` (one folder for every slot of the computer), held by the wrapper process for the child's life. Node has no flock, so the
@@ -71,7 +71,7 @@ const readRaw = (file: string) => {
 };
 const parse = (raw: string | undefined): LockHolder | undefined => {
 	try {
-		const value = JSON.parse(raw ?? "");
+		const value = JSON.parse(raw ?? "", knownStart);
 		return isHolder(value) ? value : undefined;
 	} catch {
 		return undefined;
@@ -115,7 +115,7 @@ export function takeLock(dir: string, name: string, who: { train: string; step: 
 	const now = deps.now ?? Date.now, pid = who.pid ?? process.pid, started = who.started ?? (deps.startOf ?? realStartOf)(pid);
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const holder: LockHolder = { train: who.train, step: who.step, pid, ...(started ? { started } : {}), since: new Date(now()).toISOString() };
-	const body = JSON.stringify(holder), file = fileOf(dir, name);
+	const body = JSON.stringify(holder, storedStart), file = fileOf(dir, name);
 	const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
 	writeFileSync(temp, body, { flag: "wx", mode: 0o600 });
 	const release = () => {
@@ -163,7 +163,7 @@ const isLooker = (value: unknown): value is { pid: number; started?: string } =>
 };
 const parseLooker = (raw: string) => {
 	try {
-		const value = JSON.parse(raw);
+		const value = JSON.parse(raw, knownStart);
 		return isLooker(value) ? value : undefined;
 	} catch {
 		return undefined;
@@ -179,7 +179,7 @@ const markerPattern = (name: string) => new RegExp(`^${name}\\.lock\\.looking\\.
  * removal can reach a live looker's marker. The body is written whole under another name and linked into place.
  */
 function enterMarker(dir: string, name: string, started: string, now: () => number, deps: LockDeps): string | undefined {
-	const pattern = markerPattern(name), body = JSON.stringify({ pid: process.pid, started });
+	const pattern = markerPattern(name), body = JSON.stringify({ pid: process.pid, started }, storedStart);
 	const list = () => {
 		let names: string[] = [];
 		try {

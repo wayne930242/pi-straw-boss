@@ -381,7 +381,7 @@ test("a recorded server counts as running only when its PID is alive and that pr
 	assert.equal(runs({ pid: process.pid }, at, () => "Sat Oct 17 21:00:00 2026"), true, "an entry from before start times: the process is older than the file");
 	assert.equal(runs({ pid: process.pid }, at, () => "Sat Oct 17 22:30:00 2026"), false, "an entry from before start times: the process started after the file was written, so it did not write it");
 	assert.equal(runs({ pid: process.pid, started: "x" }, at, () => undefined), true, "ps cannot say: another live server's entry is not taken for stale");
-	assert.match(startOf(process.pid) ?? "", /\d{4}$/, "ps names this process's start time");
+	assert.match(startOf(process.pid) ?? "", process.platform === "linux" ? /^linux:[0-9a-f-]{36}:\d+$/ : /\d{4}$/, "this process's start is told");
 	// Two pi processes with another LANG or TZ write and read the same text, so a live server's entry is not taken for a crashed one's.
 	const [lc, tz] = [process.env.LC_ALL, process.env.TZ], here = startOf(process.pid);
 	try {

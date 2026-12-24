@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { linkSync, readdirSync, readFileSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEVICE_FRESH_MS } from "./capacity.ts";
+import { knownStart } from "./procstart.ts";
 import { awakeStep, type Stamp } from "./server/awake.ts";
 import type { Fact } from "./server/log.ts";
 
@@ -83,7 +84,7 @@ export function slotFiles(dir: string, now: () => number, alive: (pid: number) =
 	const touch = (file: string) => { const t = now() / 1000; utimesSync(file, t, t); };
 	return {
 		read: (file: string) => { try { return readFileSync(file, "utf8"); } catch { return undefined; } },
-		parse: (raw: string | undefined): unknown => { try { return raw === undefined ? undefined : JSON.parse(raw); } catch { return undefined; } },
+		parse: (raw: string | undefined): unknown => { try { return raw === undefined ? undefined : JSON.parse(raw, knownStart); } catch { return undefined; } },
 		list: (folder: string) => { try { return readdirSync(folder); } catch { return []; } },
 		touch,
 		live: (pid: number, file: string, pass: Pass) => { const at = mtimeOf(file); return at !== undefined && (pass === "wake" || now() - at <= STALE_MS) && alive(pid); },

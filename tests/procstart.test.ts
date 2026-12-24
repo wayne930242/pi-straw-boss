@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { ageText } from "../src/procs/guard.ts";
 import { PS_ARGS, readTable } from "../src/procs/table.ts";
-import { linuxStarts, startTicks } from "../src/procstart.ts";
+import { knownStart, linuxStarts, olderStart, startMs, startTicks, storedStart } from "../src/procstart.ts";
 import { type Flag, type StallConfig, stallText } from "../src/server/stallwatch.ts";
-import { createStartOf } from "../src/startof.ts";
+import { createStartOf, startOf } from "../src/startof.ts";
 
 // The start a process is known by (src/procstart.ts), on a /proc of the test's own: what is read, how a text of before compares, and what a failed read means.
 
@@ -92,4 +93,17 @@ test("what a person reads: an age from a start of another boot is unknown, and t
 	assert.match(text, /`sed 's\/\.\*\) \/\/' \/proc\/7\/stat \| cut -d ' ' -f 20` prints 360050\)/);
 	assert.doesNotMatch(text, /lstart|linux:/);
 	assert.match(stallText({ ...flag, started: "Thu Dec 24 11:00:00 2026" }, cfg), /started Thu Dec 24 11:00:00 2026 UTC.*`TZ=UTC LC_ALL=C ps -o lstart= -p 7` prints Thu Dec 24 11:00:00 2026\)/s);
+});
+
+test("the text for an older sb: the lstart of the ticks, with a day below 10 padded as ps does; a file keeps both, and what is not in ticks is not touched", { skip: process.platform !== "linux" }, () => {
+	const now = startOf(process.pid)!, ps = execFileSync("ps", ["-o", "lstart=", "-p", String(process.pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }).trim();
+	assert.equal(olderStart(now), ps);
+	const cut = now.lastIndexOf(":") + 1, later = (Date.UTC(new Date().getUTCFullYear() + 1, 0, 5, 1, 2, 3) - startMs(now)) / 10;
+	assert.match(olderStart(now.slice(0, cut) + (Number(now.slice(cut)) + later)), /^\w{3} Jan  5 01:02:03 \d{4}$/);
+	const other = "linux:00000000-0000-0000-0000-000000000000:5";
+	for (const text of [other, "Mon Nov  3 08:00:00 2025", "2026-11-03T08:00:00.000Z"]) assert.equal(olderStart(text), text);
+	const file = { v: 1, owners: [{ pid: 1, started: now, snapshot: [{ pid: 2, started: now }, { pid: 3, started: ps }] }], start: "x", none: null };
+	const text = JSON.stringify(file, storedStart);
+	assert.deepEqual(JSON.parse(text).owners, [{ pid: 1, started: ps, start: now, snapshot: [{ pid: 2, started: ps, start: now }, { pid: 3, started: ps }] }]);
+	assert.deepEqual(JSON.parse(text, knownStart), file);
 });

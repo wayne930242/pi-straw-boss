@@ -80,6 +80,27 @@ export type LinuxStarts = ReturnType<typeof linuxStarts>;
 export const linux = linuxStarts();
 export const { startMs, sameStart } = linux;
 
+// An sb from before the Linux form runs beside this one until its sessions are reloaded: a server that waits for a train to end, a session, or an older package a person went back to. It compares its own `lstart` with
+// `===`, so the new text would read to it as another process: a live owner as ended, a lock as free. What it reads therefore says `started` as it knows it, and a file keeps the ticks beside it, in `start`.
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** A start text as an older sb reads it for the same process: the `lstart` that `ps` prints now for the ticks of this boot; any other text as it is. */
+export function olderStart(text: string): string {
+	const at = isTicks(text) ? new Date(startMs(text)) : undefined;
+	if (!at || Number.isNaN(at.getTime())) return text;
+	return `${DAYS[at.getUTCDay()]} ${MONTHS[at.getUTCMonth()]} ${String(at.getUTCDate()).padStart(2)} ${at.toISOString().slice(11, 19)} ${at.getUTCFullYear()}`;
+}
+/** A `JSON.stringify` replacer for a file an older sb reads too: each `started` in ticks is written as its `lstart`, with the ticks in `start`. */
+export function storedStart(_key: string, value: unknown): unknown {
+	const { started } = (value ?? {}) as { started?: unknown };
+	return typeof started === "string" && isTicks(started) ? { ...(value as object), started: olderStart(started), start: started } : value;
+}
+/** The `JSON.parse` reviver for such a file: the ticks are `started` again. A record without them (an older sb wrote it) stays as it is, for `sameStart`. */
+export function knownStart(_key: string, value: unknown): unknown {
+	if (typeof value !== "object" || value === null || !("start" in value) || !("started" in value)) return value;
+	const { start, ...rest } = value;
+	return typeof start === "string" && isTicks(start) ? { ...rest, started: start } : value;
+}
+
 /** `rows` of a `ps` table with the start each process is known by: on Linux the kernel's, the same text `startOf` gives for the pid; elsewhere the row's own. A row whose process ended meanwhile is dropped. */
 export function withStarts<T extends { pid: number; started?: string }>(rows: readonly T[], platform: NodeJS.Platform = process.platform, starts: Pick<LinuxStarts, "boot" | "start"> = linux): T[] {
 	if (platform !== "linux" || starts.boot() === undefined) return [...rows];

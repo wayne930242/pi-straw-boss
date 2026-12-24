@@ -11,6 +11,7 @@ import { type Cwd, readCwds } from "../procs/cwd.ts";
 import { type KillReport, reap as realReap } from "../procs/kill.ts";
 import { killSet, type Protect } from "../procs/killset.ts";
 import { baseName, descendants, named, programOf, type Proc, readTable, type Ref, refOf, sameProc } from "../procs/table.ts";
+import { olderStart } from "../procstart.ts";
 import { type Checkout, checkoutOf, physical, under } from "../procs/worktree.ts";
 import type { Ctx } from "./client.ts";
 import { protectedSet } from "./procs.ts";
@@ -189,7 +190,7 @@ const OLD_SERVER = "unknown command procs-reap-bounded";
 export const OLD_SERVER_TEXT = "the running sb server has no bounded checkout reap (procs-reap-bounded), so it cannot reap the checkout for pane close: restart it with cli.mjs restart";
 /** The server's bounded reap of a checkout; an old server's answer is said plainly. */
 export async function askBounded(ask: Ask, root: string, caller: Ref): Promise<Asked> {
-	const asked = await ask({ cmd: "procs-reap-bounded", checkout: root, caller });
+	const asked = await ask({ cmd: "procs-reap-bounded", checkout: root, caller: { ...caller, started: olderStart(caller.started) } });
 	return !asked.ok && asked.error === OLD_SERVER ? { ok: false, error: `${OLD_SERVER_TEXT}; nothing in the checkout was signalled` } : asked;
 }
 /** Before the close: whether the running server lacks the bounded reap. The request carries no checkout, so a server that has it refuses it and runs nothing; no server at all is the reap's error later. */

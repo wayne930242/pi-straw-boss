@@ -9,7 +9,9 @@ import { runs } from "../src/remote.ts";
 import { CarRegistration } from "../src/server/carregistration.ts";
 import { readProcs } from "../src/server/lineage.ts";
 import { createProcs } from "../src/server/procs.ts";
+import { createCarClient } from "../src/traincar.ts";
 import { holderAlive } from "../src/server/record.ts";
+import { takeLock } from "../src/server/trainlock.ts";
 import { writerAlive } from "../src/server/traingate.ts";
 import { startedLater, startOf } from "../src/startof.ts";
 import { until } from "./server-world.ts";
@@ -81,10 +83,14 @@ test("records of an sb that wrote lstart stand after the update: the registry ke
 	await procs.start();
 	assert.deepEqual([ended, procs.list().map((o) => [o.id, o.live, o.started, o.snapshot])], [[], [["w1", true, startOf(pi), 1]]]);
 	procs.flush();
-	assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).owners[0].snapshot, [{ pid: adopted, started: startOf(adopted) }]);
+	const kept = JSON.parse(readFileSync(file, "utf8")).owners[0];
+	assert.deepEqual([kept.started, kept.start, kept.snapshot], [lstart(pi), startOf(pi), [{ pid: adopted, started: lstart(adopted), start: startOf(adopted) }]], "an older sb finds the text it knows, the ticks stand beside it");
 	clock.step();
 	await procs.tick();
 	assert.deepEqual([ended, reaped], [[], []], "and the clock may be set now");
+	const again = registry(clock.dir);
+	await again.procs.start();
+	assert.deepEqual([again.ended, again.reaped, again.procs.list().map((o) => o.started)], [[], [], [startOf(pi)]], "also for a server that starts after the step: it goes by the ticks of the file");
 	// A session that still runs the older code says hello with its older text.
 	const older = spawnNode(t);
 	await procs.hello({ pid: older, started: lstart(older), id: "w2" });
@@ -127,4 +133,20 @@ test("the guard of a turn's program knows the program and what it started after 
 	const code = `const { guardProgram } = await import(${JSON.stringify(new URL("../src/procs/program.ts", import.meta.url).href)}); const g = guardProgram(${JSON.stringify(known[0])}); g.tell(${JSON.stringify(known)}); setTimeout(() => process.kill(process.pid, "SIGKILL"), 300);`;
 	await new Promise((done) => spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "inherit"] }).once("close", done));
 	await until(() => !runsNow() && program.signalCode !== null, "the end of the program and of what it started", 15_000);
+});
+
+test("an older sb beside this one: the lock file and the words to the server say the lstart it compares, and the lock still stands after a step", { skip: SKIP }, async (t) => {
+	const clock = steppedPs(t), dir = join(clock.dir, "locks"), who = { train: "t1", step: 1 }, own = lstart(process.pid);
+	const taken = takeLock(dir, "box", who);
+	assert.ok(taken.ok);
+	const body = JSON.parse(readFileSync(join(dir, "box.lock"), "utf8"));
+	assert.deepEqual([body.started, body.start], [own, startOf(process.pid)]);
+	const asked: Record<string, unknown>[] = [], cars = createCarClient({ session: () => "s1", pane: () => "p1", held: new Map(), call: async (request: Record<string, unknown>) => (asked.push(request), { ok: true, secret: "x", cars: [] }) } as never);
+	await cars.ensure();
+	assert.equal(asked[0]?.started, own, "cars-register");
+	clock.step();
+	writeFileSync(join(dir, "box.lock"), JSON.stringify({ ...body, started: "Mon Nov  3 08:00:00 2025" })); // what the step made of the text an older reader compares
+	const other = takeLock(dir, "box", { ...who, train: "t2" });
+	assert.deepEqual([other.ok, !other.ok && other.why], [false, "held"]);
+	taken.release();
 });
