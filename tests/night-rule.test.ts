@@ -84,7 +84,16 @@ test("a listed word is found in its other forms too", () => {
 	})) for (const q of texts) assert.deepEqual([exceptionIn(q)?.touch, goes({ q, where: "test" })], [touch, false], q);
 });
 
-test("in a card of his own work alone the English words of access and money are names in the code; the Chinese ones, production, deletion and sending outside still stop it", () => {
+test("in a card of his own work alone a secret, a purchase and an amount of money still stop it, in both languages", () => {
+	for (const q of [
+		"Push the .env with the credentials to my branch?", "Keep the credentials in the fixture?", "Use the paid key?", "Commit the API key to my branch?", "Put the password in the config of my branch?", "Run the evaluation with the paid key, about $80?", "Rent a GPU for two hours?", // the fourth review's
+		"Keep the ssh keys in the fixture?", "Write the auth token to the log?", "Is the secret in the file?", "Commit the .env as it is?", "Set a passphrase?", "Buy the plan?", "Pay for the run?", "Spend more on it?", "They spent it?", "Put it on the credit card?", "Five hundred dollars for it?", "A hundred euros?", "Bought it already, run it?", "Purchase the data set?", "Renting it?", "Run it for $1,500?", "Run it for $2k?", "Spend up to 80 dollars?", "About 20 euros?", "Costs 90 USD?",
+		"把金鑰放進分支？", "私鑰留在測試檔？", "權杖寫進檔案？", "密碼寫進設定？", "機密檔也提交？", "跑一次要 300 元？", "花三百塊？", "用 20 美金跑？", "買點數？",
+	]) assert.equal(goes({ q }), false, q);
+	for (const q of ["Replace $1 by $2?", "Add the name to .env.example?", "Keep the key of the map sorted?", "Read the next token?", "三個元件？", "十元件一排？", "3 元素一組？", "這一塊先做？", "畫成 3 塊狀圖？"]) assert.equal(goes({ q }), true, q);
+});
+
+test("in a card of his own work alone the other English words of access and money are names in the code; the Chinese ones, production, deletion and sending outside still stop it", () => {
 	for (const q of [
 		"Make the method private?", "Share the helper between both pages?", "Use the public API of the module?", "Is the cost estimate column on the left?", "Use access time or change time?", // the third review's, and
 		"Rename the role enum?", "Expose the field on the type?", "Replace $1 by a named group?", "Let the hook read the config?", "Charge the retry to the caller's budget?", "函式改成 private？",
