@@ -141,6 +141,8 @@ test("no source file starts a program by a bare name: every child_process call i
 		"src/procs/program.ts": /^(file|SH)$/,
 		// src/jobs/proc.ts (Straw Link A3, A4): `file`, process.execPath for a job's `job exec`, or an evidence target's program through exe.mjs `resolveExe`.
 		"src/jobs/proc.ts": /^file$/,
+		// src/screen.ts (the terminal mirror's observer): `SH`, the literal "/bin/sh"; the herdr it holds comes from exe.mjs `resolveExe`.
+		"src/screen.ts": /^SH$/,
 		"src/server/lineage.ts": /^file$/, "src/server/traingate.ts": /^file$/, "src/server/winprep.ts": /^file$/, "src/startof.ts": /^file$/, "src/trust/settings.ts": /^node$/, "src/server/runchild.ts": /^(o\.pi\.node|file)$/,
 	};
 	const offenders: string[] = [];

@@ -18,14 +18,14 @@ export const polled = (call: HerdrCall): OpenScreen => (pane) => ({
 });
 
 // An observer notices that nobody reads it only when it writes the next frame, which a quiet pane may never bring. So a shell holds it: when the server closes the shell's input, or is gone (a crash too), it ends the observer.
-const HOLD = '"$@" </dev/null & p=$!; exec >&-; read -r _; kill $p 2>/dev/null';
+const SH = "/bin/sh", HOLD = '"$@" </dev/null & p=$!; exec >&-; read -r _; kill $p 2>/dev/null';
 export const observed = (socket: string, env = process.env): OpenScreen => (pane, { rows, cols }, heard) => {
 	const grid = createGrid(rows, cols);
 	let frames = 0, over = false, stop = () => {};
 	const broken = () => over || ((over = true), stop(), heard("broken"));
 	try {
 		const args = ["terminal", "session", "observe", pane, "--cols", String(cols), "--rows", String(rows)];
-		const child = spawn("/bin/sh", ["-c", HOLD, "sh", resolveExe(env.HERDR_BIN_PATH || "herdr"), ...args], { env: { ...env, HERDR_SOCKET_PATH: socket }, stdio: ["pipe", "pipe", "ignore"] });
+		const child = spawn(SH, ["-c", HOLD, "sh", resolveExe(env.HERDR_BIN_PATH || "herdr"), ...args], { env: { ...env, HERDR_SOCKET_PATH: socket }, stdio: ["pipe", "pipe", "ignore"] });
 		stop = () => (child.stdin.destroy(), child.stdout.destroy());
 		for (const from of [child, child.stdin, child.stdout]) from.on("error", broken);
 		createInterface({ input: child.stdout }).on("line", (text) => {
