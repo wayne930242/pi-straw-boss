@@ -40,18 +40,9 @@ export interface RowDeps { ask(body: Record<string, unknown>): Promise<Answer>; 
 export interface RowState { shown: boolean; why?: string; working: boolean; ctx?: number }
 const RETRY_MS = 5000, RETRY_MAX_MS = 300_000;
 
-export function mountCommands({ ask, press }: RowDeps) {
-	let state: RowState = { shown: false, working: false }, offered: Cmd[] = [], got = "", asked = 0, wait = RETRY_MS, drawn = "", listed: string | undefined, turn = 0, opener: HTMLElement | undefined;
-	const button = (cls: string, ...kids: (Node | string)[]) => h("button", { type: "button", class: cls, "aria-haspopup": "dialog" }, ...kids);
-	const buttons = h("div", { class: "cmd-buttons" }), more = button("cmd cmd-more", m.menu_more()), row = h("div", { class: "cmd-row", role: "group", "aria-label": m.commands() }, buttons, more);
-	const slash = button("cmp-alt cmd-slash", "/"), find = h("input", { type: "search", class: "cmd-find", placeholder: m.cmd_find(), "aria-label": m.cmd_find(), autocomplete: "off", spellcheck: "false" });
-	slash.setAttribute("aria-label", m.commands());
-	const items = h("ul", null), said = h("p", { class: "cmd-said", role: "status" }), list = h("div", { class: "cmd-list", role: "dialog", "aria-label": m.commands() }, find, items, said);
-	list.hidden = true;
-	const label = (c: Cmd) => [h("b", null, `/${c.name}`), h("span", null, saidOf(c))];
-	const offOf = (c: Cmd) => state.why ?? ((s) => (s.do === "off" ? s.why : undefined))(stepOf(c, state.working));
-
-	/** Asks the session which of the row's commands it offers: once for a row, and again when it did not say, each time after twice the wait. */
+/** Which of the starred commands the session offers: asked once for a row, and again when it did not say, each time after twice the wait. All that Zen needs, which draws no row. */
+export function offeredBy(ask: RowDeps["ask"], changed = () => {}) {
+	let shown = false, offered: Cmd[] = [], got = "", asked = 0, wait = RETRY_MS;
 	async function load() {
 		const names = starred(), want = names.join(" ");
 		if (got === want || Date.now() - asked < wait) return;
@@ -61,12 +52,27 @@ export function mountCommands({ ask, press }: RowDeps) {
 		if (!r?.ok || !Array.isArray(r.body?.commands)) return;
 		const has = r.body.commands as Cmd[];
 		[got, wait, offered] = [want, RETRY_MS, names.flatMap((n) => has.find((c) => c.name === n) ?? [])];
-		draw();
+		changed();
 	}
+	return { offered: () => (shown ? offered : []), /** Asks at once: the stars changed. */ again: () => (([asked, wait] = [0, RETRY_MS]), void load()), update(next: RowState) { shown = next.shown; if (shown && !next.why) void load(); } };
+}
+
+export function mountCommands({ ask, press }: RowDeps) {
+	const from = offeredBy(ask, () => draw());
+	let state: RowState = { shown: false, working: false }, drawn = "", listed: string | undefined, turn = 0, opener: HTMLElement | undefined;
+	const button = (cls: string, ...kids: (Node | string)[]) => h("button", { type: "button", class: cls, "aria-haspopup": "dialog" }, ...kids);
+	const buttons = h("div", { class: "cmd-buttons" }), more = button("cmd cmd-more", m.menu_more()), row = h("div", { class: "cmd-row", role: "group", "aria-label": m.commands() }, buttons, more);
+	const slash = button("cmp-alt cmd-slash", "/"), find = h("input", { type: "search", class: "cmd-find", placeholder: m.cmd_find(), "aria-label": m.cmd_find(), autocomplete: "off", spellcheck: "false" });
+	slash.setAttribute("aria-label", m.commands());
+	const items = h("ul", null), said = h("p", { class: "cmd-said", role: "status" }), list = h("div", { class: "cmd-list", role: "dialog", "aria-label": m.commands() }, find, items, said);
+	list.hidden = true;
+	const label = (c: Cmd) => [h("b", null, `/${c.name}`), h("span", null, saidOf(c))];
+	const offOf = (c: Cmd) => state.why ?? ((s) => (s.do === "off" ? s.why : undefined))(stepOf(c, state.working));
+
 	function draw() {
 		row.hidden = slash.hidden = !state.shown;
 		if (!state.shown) return close(false);
-		const next = JSON.stringify([offered, offered.map(offOf), state.ctx]);
+		const offered = from.offered(), next = JSON.stringify([offered, offered.map(offOf), state.ctx]);
 		if (next === drawn) return; // a snapshot that changes nothing keeps the buttons, and the focus on one
 		drawn = next;
 		const at = [...buttons.children].indexOf(document.activeElement as Element);
@@ -90,7 +96,7 @@ export function mountCommands({ ask, press }: RowDeps) {
 				if (!star(c.name)) return void (said.textContent = m.cmd_full({ count: MAX_ROW }));
 				const now = starred().includes(c.name);
 				(s.textContent = now ? "★" : "☆"), s.setAttribute("aria-pressed", String(now)), (said.textContent = "");
-				([asked, wait] = [0, RETRY_MS]), void load();
+				from.again();
 			};
 			return h("li", null, go, s);
 		}));
@@ -116,5 +122,5 @@ export function mountCommands({ ask, press }: RowDeps) {
 		if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), close());
 		else if (e.key === "Enter" && e.target === find) (e.preventDefault(), listed === find.value && items.querySelector<HTMLElement>(".cmd-item")?.click()); // the list of an earlier word, still drawn, has another first command
 	});
-	return { row, slash, list, /** The row's commands the session offers. */ offered: () => (state.shown ? offered : []), update(next: RowState) { state = next; draw(); if (next.shown && !next.why) void load(); } };
+	return { row, slash, list, offered: from.offered, update(next: RowState) { state = next; from.update(next); draw(); } };
 }

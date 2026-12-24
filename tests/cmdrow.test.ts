@@ -44,11 +44,11 @@ const nameOf = (el: InstanceType<typeof El>) => (el.kids[0] as InstanceType<type
 const ALL = [...Object.keys(PI_COMMANDS).map((name) => ({ name, source: "builtin" })), { name: "review", source: "prompt" }];
 type Body = Record<string, unknown>;
 let n = 0;
-function mounted({ offers = ALL, reply = { ok: true, status: 200, body: {} } as unknown, key = `cmd-${++n}`, held, ...unit }: Record<string, unknown> & { offers?: typeof ALL; key?: string; /** What an answer to the list's question waits for. */ held?: (body: Body) => Promise<unknown> | undefined } = {}) {
+function mounted({ offers = ALL, reply = { ok: true, status: 200, body: {} } as unknown, key = `cmd-${++n}`, row = true, held, ...unit }: Record<string, unknown> & { offers?: typeof ALL; key?: string; row?: boolean; /** What an answer to the list's question waits for. */ held?: (body: Body) => Promise<unknown> | undefined } = {}) {
 	const sent: Body[] = [], shows: string[] = [], root = new El("div");
 	const post = async (action: string, body: Body) => (action === "commands" ? (await held?.(body), { ok: true, status: 200, body: { commands: offers.filter((c) => (body.names ? (body.names as string[]).includes(c.name) : c.name.includes(String(body.prefix)))) } }) : (sent.push(body), reply));
 	page.body.append(root);
-	const composer = mountComposer(root as never, key, post as never, undefined, { commands: { row: true, terminal: () => void shows.push("terminal") } });
+	const composer = mountComposer(root as never, key, post as never, undefined, { commands: { row, terminal: () => void shows.push("terminal") } });
 	const at = (cls: string) => root.find((el) => el.classes.has(cls)), wait = () => new Promise((r) => setTimeout(r, 5));
 	const update = (more = {}) => composer.update({ name: "kid", control: true, live: true, online: true, mark: "idle", commands: true, ...unit, ...more } as never);
 	update();
@@ -228,4 +228,18 @@ test("More tells a session that did not answer from a name that matches nothing"
 		await new Promise((r) => setTimeout(r, 5));
 		assert.equal(at("cmd-said").textContent, says, JSON.stringify([commands, find]));
 	}
+});
+
+test("Zen's composer builds no row and no list, and still knows the starred commands and runs them", async () => {
+	const made: string[] = [], create = document.createElement;
+	document.createElement = ((tag: string) => (made.push(tag), create.call(document, tag))) as never;
+	const w = mounted({ row: false });
+	await w.wait();
+	document.createElement = create;
+	assert.equal(made.filter((tag) => tag === "input").length, 1, "the file input, and no search box");
+	assert.deepEqual([w.at("cmd-row"), w.at("cmd-list")], [[], []]);
+	assert.deepEqual(w.composer.commands().map((c) => c.name), starred());
+	w.composer.commands()[0]!.run();
+	await w.wait();
+	assert.deepEqual(w.sent.map((b) => b.text), ["/compact"]);
 });
