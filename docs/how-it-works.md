@@ -1043,6 +1043,29 @@ A request names the entries he saw. When one has left or has started since, noth
 
 </details>
 
+#### Two mains on the same work
+
+sb says so at two moments (`src/samework.ts`). Both are notes to the one who starts: nothing is refused, no answer is due, and the other side is not woken.
+
+**When a todo starts**, by `in_progress` or by a worker launched on it with `item`, and another live main on this computer has a todo in progress with the same `metadata.ticket`, or bound to the same branch of the same repository (`metadata.boundBranch`), the result of that call ends with a line:
+
+```text
+sb: billing-main (0193ab12) has MP-12 in progress too, by w-api, on branch feat/api (last commit 1a2b3c4, 3 h ago). Ask them first with call_peer {"to":"main","of":"<session>","message":"…"}, or go on.
+```
+
+It comes once for each main and work, until none of your todos on that work is in progress; the next start may bring it again.
+A ticket that is only named in a subject does not count, nor does one that is pending on the other list. A bare number such as `#9` counts only within one project.
+There is no note for a todo that came from another list or came back with its car, between a main and one it opened, or from a main to its successor.
+Each main's capacity file lists its bound todos in progress (`bound`) for this. Like its ticket index, that stays on this computer. A main of an older sb writes none, so only the ticket is compared with it.
+
+**When you claim pool work that names a branch**, by its `boundBranch` or by a linked worktree in `metadata.cwd`, the claim's answer names the branch, its last commit, its folder and the sessions that work there:
+
+```text
+sb: This work was begun before, on branch feat/api (last commit 1a2b3c4, 3 d ago); its folder /work/trees/feat-api is gone and the branch is kept: git worktree add /work/trees/feat-api feat/api. Nobody works there now. Look there first instead of starting anew.
+```
+
+sb reads git and the session list only when there is something to say, with two seconds for git. If one of them does not answer, there is no note.
+
 #### The work pool
 
 A project's work pool holds todos nobody has claimed and todos that come back on a schedule, so an idle main of the same project takes work without a tower routing it (`src/pool/`, `server/poolwatch.ts`; the design is `docs/specs/2026-12-02-todo-pool.md`). A project is a repository with all its worktrees (a submodule and its worktrees count as the superproject). Its items are records of the work store it shares with ttt (`@weihung1017/work-store`, in ttt's config folder: `$TTT_CONFIG_HOME`, else `~/.config/ttt`, then `projects/<sha256>/work/`, keyed by the sha256 of the main checkout's path; the design is `docs/specs/2026-12-11-work-store.md`), and each device keeps its own facts of them (claims, pushes, offers, priority proof, standing-run counts) beside the claim files, in `<state dir>/pool/<key>/`. The sb server moves a pool kept the old way (`items/`) into the store at its first look and leaves a file named `items` in its place, so a session still running an older sb fails at its next pool write until its `/reload`.
