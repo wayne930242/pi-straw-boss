@@ -457,7 +457,7 @@ export function openLine(d: LineDeps) {
 		if (was !== undefined && (req.booked === undefined ? !req.after : same)) req = { ...req, booked: was, after: { at: was } };
 		else if (same) { const { booked: _b, after: _a, ...plain } = req; req = plain; }
 		else if (req.booked !== undefined) { // the same command by hand, while its first process or its turn still stands
-			const s = scan(dir), twin = [...s.holders, ...s.waiters].find(({ entry: e }) => e && e.id !== old?.id && !parted(e) && e.key === req.key && (d.owns ?? ((a, b) => a === b))(e.session, req.session) && saidAgain(e, req, now()))?.entry, passed = req.dated ? undefined : passedText(req.booked, now());
+			const s = scan(dir), twin = [...s.holders, ...s.waiters].find(({ entry: e }) => e && e.id !== old?.id && !parted(e) && e.key === req.key && (d.owns ?? ((a, b) => a === b))(e.session, req.session) && saidAgain(e, req, now()))?.entry, passed = req.dated || req.booked === was ? undefined : passedText(req.booked, now());
 			if (twin) throw new Refused(twinText(twin, d.line));
 			if (passed) throw new Refused(passed); // its own booking of today may have run already, as before a /reload
 		}

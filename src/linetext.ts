@@ -56,7 +56,7 @@ export function parseAt(text: string, now: number): { at: number } | string {
 		at = on(today.getFullYear(), today.getMonth(), today.getDate());
 		if (at === "past") at = on(today.getFullYear(), today.getMonth(), today.getDate() + 1);
 	}
-	if (typeof at === "string") return at === "past" ? `${what} is past` : at;
+	if (typeof at === "string") return at === "past" ? `${what} is past: leave --at out to start now` : at;
 	return at > new Date(now).setDate(today.getDate() + 1) ? `${what} is more than a day away: book it within a day of its time, or wait for it with --after` : { at };
 }
 
@@ -95,7 +95,7 @@ const owned = (e: Entry) => `«${e.what}» of ${e.name ?? e.session} (${e.id})`;
 /** The refusal of a booking that would overlap `other`. */
 export const clashText = (other: Entry, line: string, now: number) => ((at) => `${owned(other)} has booked ${line} for ${clock(at, now)}, until ${clock((other.startedAt ?? Math.max(at, now)) + other.cap, now)} at the latest: book another time, or join without --at`)(bookedAt(other)!);
 /** The refusal of a start whose booking the session's other call of the same key has. */
-export const twinText = (e: Entry, line: string) => ((at) => `${owned(e)} has that start of ${clock(at, at)} on ${line} already, and ${e.state === "waiting" ? "still waits" : "has its turn"}: it is not booked a second time, nor for the next day${e.state === "waiting" && e.kind === "command" ? ". If its process hangs, stop its monitor and run this again" : ""}. Another start takes another --key`)(bookedAt(e) ?? e.unbooked!);
+export const twinText = (e: Entry, line: string) => ((at) => `${owned(e)} has that start of ${clock(at, at)} on ${line} already, and ${e.state === "waiting" ? "still waits" : "has its turn"}: it is not booked a second time, nor for the next day${e.state === "waiting" && e.kind === "command" ? ". If its process hangs, stop its monitor and run this again" : ""}. The next day's takes its date, and another start another --key`)(bookedAt(e) ?? e.unbooked!);
 /** The refusal of a time of day that went by so lately that today's is meant as likely as tomorrow's. */
 export function passedText(booked: number, now: number): string | undefined {
 	const day = new Date(booked), at = clock(booked, booked), ago = now - new Date(booked).setDate(day.getDate() - 1), two = (n: number) => String(n).padStart(2, "0");

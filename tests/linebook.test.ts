@@ -25,7 +25,7 @@ const text = (w: World) => lineText(w.line.look(), [], w.wall.now(), ranOf(w.wal
 test("--at is the next time the machine's clock shows it, within a day; what is unclear, past or further off is refused with the reason", () => {
 	const now = new Date(2026, 11, 24, 7, 30).getTime(), at = (h: number, m = 0, day = 24) => ({ at: new Date(2026, 11, day, h, m).getTime() });
 	assert.deepEqual([parseAt("08:00", now), parseAt("7:30", now), parseAt("07:29", now), parseAt("2026-12-25T07:30", now), parseAt(new Date(2026, 11, 24, 9).toISOString().replace(".000", ""), now)], [at(8), at(7, 30), at(7, 29, 25), at(7, 30, 25), at(9)]);
-	for (const [said, why] of [["2026-12-25T07:31", /more than a day away/], ["2026-12-24T07:29", /is past$/], ["soon", /is not a time such as/], ["8", /is not a time/], ["24:00", /is not a time/], ["2026-12-25", /is not a time/], ["2026-02-30T08:00", /is not a time/], ["ab12cd34", /is not a time/]] as const) assert.match(String(parseAt(said, now)), why, said);
+	for (const [said, why] of [["2026-12-25T07:31", /more than a day away/], ["2026-12-24T07:29", /is past: leave --at out to start now$/], ["soon", /is not a time such as/], ["8", /is not a time/], ["24:00", /is not a time/], ["2026-12-25", /is not a time/], ["2026-02-30T08:00", /is not a time/], ["ab12cd34", /is not a time/]] as const) assert.match(String(parseAt(said, now)), why, said);
 	const ask = (...more: string[]) => parseTurn("join", ["--line", LINE, "--what", "release", "--est", "30-40m", ...more], {}, now);
 	const asked = ask("--at", "08:00");
 	assert.ok(typeof asked !== "string");
@@ -230,6 +230,8 @@ test("a date is what it says: a missed release, a waiting or an offered one is b
 	assert.deepEqual([again.id, w.entry(first.id)!.booked, w.entry(first.id)!.unbooked, "dated" in w.entry(first.id)!], [first.id, day.booked, undefined, false]);
 	run.end("done");
 	assert.equal(again.ticket.try().turn, undefined, "it does not run today");
+	again.ticket.leave(); w.gone.add(again.pid);
+	assert.equal(w.entry(w.command("release", of(at + 24 * HOUR)).id)!.booked, day.booked, "the time it has booked is no news, so without its date too it is taken back");
 	const v = world(), duty = v.session("duty"), then = v.wall.now() + 10 * MIN, id = duty.join("release", of(then));
 	v.pass(11 * MIN);
 	assert.equal(v.entry(id)!.state, "offered");
