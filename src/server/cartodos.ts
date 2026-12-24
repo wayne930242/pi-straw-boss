@@ -278,7 +278,7 @@ export class CarTodos {
 	}
 	/** How a state is told to `session`, which moves its own todos (the table of docs/specs/2026-12-23-car-settle.md): the sender, or the one its work went on to. */
 	voice(entry: StateEntry, session: string): Voice {
-		const { lives } = this.d.book.todoRead(), life = lives.find((l) => l.file.states.includes(entry)), record: CarTodo = life ? recordOf(life) : { done: {} }, went = cargo(life), steps = this.dueSteps(entry);
+		const { lives, forwards } = this.d.book.todoRead(), life = lives.find((l) => l.file.states.includes(entry)), record: CarTodo = life ? recordOf(life) : { done: {} }, went = cargo(life), steps = this.dueSteps(entry);
 		const step: Step = entry.state === "landed" && (steps || record.done.then || (life && owes(landingOf(life)))) ? "then" : entry.state, quiet = went === "todo" || went === "none";
 		if (entry.state === "landed" && step !== "then" && quiet) return { quiet: true };
 		// The train's departure waits for this word, and nobody has to act on it: it is said at once, ahead of the todo.
@@ -292,7 +292,11 @@ export class CarTodos {
 		switch (entry.state) {
 			case "returned": case "dropped": return by ? { note: !todo, next: `${replacedWord(by.head)}${todo ? ` ${cap(todo)} is open again, since that slip does not carry it: send the slip again with todo: #${id}, or complete the todo if nothing is left of it.` : ""}` } : { note: false, next: stray ? `${todo ? `${cap(todo)} is open again, but ${stray}` : cap(stray)}.` : `Rework the car, then send a new car slip.${todo ? ` ${cap(todo)} is open again.` : ""}` };
 			case "landed": {
-				if (step !== "then") return { note: false, next: NO_TODO };
+				if (step !== "then") {
+					// Its todo is still the sender's, for a car that nobody has received: the landing of this one completes nothing.
+					const uid = life && uidOf(life), other = went === undefined && uid ? slipsOf(lives, forwards).find((s) => s.todo === uid && !s.life) : undefined;
+					return other ? { note: !other.held, next: `Its todo stays open until your car at ${other.head.slice(0, 12)} is received too${other.held ? ": the sb server has started since that slip, so send it again" : ""}.` } : { note: false, next: NO_TODO };
+				}
 				const last = lives.filter((l) => l.file.car.head === life!.file.car.head && l.file.coordinator === life!.file.coordinator && endOf(l.file)?.state === "landed").sort((a, b) => time(endOf(a.file)!.at) - time(endOf(b.file)!.at)).at(-1);
 				if (last !== life && quiet) return { quiet: true };
 				const still = steps?.lives.map(landingOf).filter(owes).map((c) => (c.rest ? restName(c.rest) : c.file.then!.join("; "))).join("; ");

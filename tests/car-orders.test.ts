@@ -60,11 +60,17 @@ test("F002 a server start between the receipts of a todo's two cars: the todo go
 	assert.equal(m.task(n).status, "in_progress", "nor after another start");
 	await t.set("landed", A); await settleDown(t, [m]); await away(t, 40 * MIN);
 	assert.deepEqual([m.task(n).status, t.item(item).state], ["in_progress", "claimed"], "nothing is done with one of two");
+	assert.match(t.sent.filter((s) => s.to === m.id).at(-1)!.text, /^landed in .*Its todo stays open until your car at b{12} is received too: the sb server has started since that slip, so send it again\.$/);
 	m.send(B, { todo: `#${n}`, branch: "two" });
 	await t.set("received", B); await settleDown(t, [m]);
 	assert.deepEqual(over(m, n), ["completed", [LA, LB]]);
 	await t.set("landed", B); await settleDown(t, [m]); await away(t, 40 * MIN);
 	assert.equal(t.item(item).state, "done");
+});
+test("F002 the first of two cars lands before the second has an answer: its sender is told in a note that the todo stays open", async () => {
+	const { t, m } = await twoCars();
+	await t.set("landed", A); await settleDown(t, [m]);
+	assert.match(t.sent.filter((s) => s.to === m.id).at(-1)!.text, /^landed in .*Its todo stays open until your car at b{12} is received too\.$/);
 });
 test("F002 the sender is gone when the first of two cars lands after a start: its item is not done", async () => {
 	const { t, item, m } = await twoCars();

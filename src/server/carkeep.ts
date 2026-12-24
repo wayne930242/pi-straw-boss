@@ -209,7 +209,7 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
 		}
 	}
 	// Find the latest still-actionable forward before applying the row cap. Old copies lack branches: never guess that two of their slips are siblings.
-	const forwards: SavedForward[] = [], latest = new Map<string, Map<string, number>>();
+	const forwards: SavedForward[] = [], latest = new Map<string, Map<string, number>>(), newest = new Map<string, number>();
 	const held: SavedForward[] = [], seen = new Set<string>();
 	let omitted = 0;
 	for (const [i, x] of saved.forwards.entries()) {
@@ -219,6 +219,8 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
 		if (!liveForward(f, now)) continue;
 		forwards.push(f);
 		for (const slip of f.slips) {
+			// The same head sent again corrects its branch and its todo.
+			for (const to of f.to) { const route = routeOf(slip.app, slip.head, to); newest.set(route, Math.max(f.at, newest.get(route) ?? -Infinity)); }
 			if (!slip.branch) continue;
 			const group = carKey(slip, f.from), recipients = latest.get(group) ?? new Map<string, number>();
 			for (const to of f.to) {
@@ -229,13 +231,12 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
 			latest.set(group, recipients);
 		}
 	}
-	// Newest first: the same head sent again corrects its branch and its todo.
-	for (const f of [...forwards].sort((a, b) => b.at - a.at)) {
+	for (const f of forwards) {
 		for (const slip of f.slips) {
 			const recipients = slip.branch ? latest.get(carKey(slip, f.from)) : undefined;
 			for (const to of f.to) {
 				const key = routeOf(slip.app, slip.head, to);
-				if (answered(key, f.at) || seen.has(key) || f.at < (recipients?.get(to) ?? -Infinity)) continue;
+				if (answered(key, f.at) || seen.has(key) || f.at < newest.get(key)! || f.at < (recipients?.get(to) ?? -Infinity)) continue;
 				if (held.length >= MAX_HELD_ROWS) { omitted++; continue; }
 				seen.add(key);
 				held.push({ fwd: f.fwd, from: f.from, to: [to], at: f.at, slips: [slip] });
