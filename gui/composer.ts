@@ -201,13 +201,13 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 	/** Writes the note line. It replaces an open confirm, which is off then. */
 	const say = (text: string, tone = "", ...kids: HTMLElement[]) => ((asking = false), (note.dataset.tone = tone), note.replaceChildren(text, ...kids));
 	/** An inline confirm in the note line: the action runs only on its button. */
-	const ask = (question: string, label: string, run: () => void) => {
+	const ask = (question: string, label: string, run: () => void, focus = true) => {
 		const yes = h("button", { type: "button", class: "cmp-yes" }, label), no = h("button", { type: "button", class: "cmp-link" }, m.cancel());
 		yes.onclick = () => ((asking = false), run());
 		no.onclick = () => (say(""), box.focus());
 		say(question, "ask", yes, no);
 		asking = true;
-		yes.focus();
+		if (focus) yes.focus();
 	};
 	function call(action: "input" | "keys", body: Record<string, unknown>, sent?: string) {
 		const flight: Flight = { sent, answer: post(action, body) };
@@ -247,7 +247,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		const text = r?.ok ? m.cmd_sent({ command }) : (why?.() ?? (!r || r.status === 504 ? m.unsure() : (operateWhy(r) ?? r.body.reason ?? m.refused({ status: r.status })))), tone = r?.ok ? "ok" : "error";
 		if (!form.isConnected) return void (here(key).map((c) => c.say(text, tone)).length || leaveNote(key, [tone, text])); // he left the session meanwhile
 		if (r?.ok) return say(text, tone), show && o.commands!.terminal();
-		if (r?.body.error === "confirm") return ask(m.cmd_compact_ask(), m.send_command({ command }), () => void sendCommand(command, show, true)); // it began to work after the page's last look
+		if (r?.body.error === "confirm") return ask(m.cmd_compact_ask(), m.send_command({ command }), () => void sendCommand(command, show, true), document.activeElement !== box); // it began to work after the page's last look; he may be typing by now
 		if (!why) return say(text, tone);
 		const look = h("button", { type: "button", class: "cmp-yes" }, m.cmd_show_terminal());
 		look.onclick = () => (say(""), o.commands!.terminal());

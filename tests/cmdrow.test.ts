@@ -251,3 +251,17 @@ test("Zen's composer builds no row and no list, and still knows the starred comm
 	await w.wait();
 	assert.deepEqual(w.sent.map((b) => b.text), ["/compact"]);
 });
+
+test("the server's late question leaves the focus in the box he types in, and takes it otherwise", async () => {
+	for (const typing of [true, false]) {
+		let answer = (_: unknown) => {};
+		const w = mounted({ reply: new Promise((r) => (answer = r)) });
+		await w.wait();
+		w.named("compact").click();
+		typing ? w.box.focus() : w.box.blur();
+		answer({ ok: false, status: 409, body: { error: "confirm", reason: "x" } });
+		await w.wait();
+		assert.ok(w.yes());
+		assert.equal(page.focused === (typing ? (w.box as never) : w.yes()), true, String(typing));
+	}
+});
