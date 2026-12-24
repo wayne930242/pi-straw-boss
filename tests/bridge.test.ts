@@ -540,6 +540,18 @@ test("a commands request from G for this bridge is answered with the session's c
 	assert.deepEqual(results().at(-1)!.commands.map((c) => c.name), ["new", "boss"]);
 });
 
+test("a pi whose own command list cannot be read (a single binary) offers none of its built-ins: one it does not know would go to the model", () => {
+	const kept = process.env.PI_PACKAGE_DIR;
+	process.env.PI_PACKAGE_DIR = join(tmpdir(), "no-such-pi");
+	try {
+		const s = session();
+		s.cmds.push({ name: "review", source: "prompt" });
+		assert.deepEqual(s.bridge.commands("", { builtins: true }).map((c) => c.name), ["review"]);
+	} finally {
+		kept === undefined ? delete process.env.PI_PACKAGE_DIR : (process.env.PI_PACKAGE_DIR = kept);
+	}
+});
+
 test("a close check from G for this bridge says what closing would lose, quits nothing, and only answers G", () => {
 	const s = session();
 	s.own();

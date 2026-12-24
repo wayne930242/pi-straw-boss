@@ -6,7 +6,7 @@ import { guiNamespace, MAX_QUEUED, QUEUED_TEXT, REGISTER } from "./bridgewire.ts
 import { answerOk, type BlockAnswer, type Doc, type Fields, fieldsOk, listenDocs, submitAnswer, submitForm } from "./documents.ts";
 import { type Answer, type Bus, type Dialog, OWNERS, type OwnerAdapter, takesCancel, type Verdict } from "./owners.ts";
 import { type Ask, type Cmd, listCommands, MAX_PREFIX, namesOk } from "./commands.ts";
-import { inPi, PI_COMMANDS } from "./picommands.ts";
+import { inPi } from "./picommands.ts";
 import type { Queued } from "./net.ts";
 import { type Editor, probeEditor } from "./probe.ts";
 import { bindingReport } from "./bindings.ts";
@@ -96,8 +96,8 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	const alive = () => pidAlive(gpid); // a server that died without removing gui.json gets no probe answers
 
 	let own: string[] | undefined;
-	/** This pi's built-ins, by its own list; the whole table where there is no such file (a single binary). */
-	const builtins = () => (own ??= (() => { try { return inPi(readFileSync(join(getPackageDir(), "dist/core/slash-commands.js"), "utf8")); } catch { return Object.keys(PI_COMMANDS); } })());
+	/** This pi's built-ins, by its own list; none where there is no such file (a single binary): one it does not know would go to the model. */
+	const builtins = () => (own ??= (() => { try { return inPi(readFileSync(join(getPackageDir(), "dist/core/slash-commands.js"), "utf8")); } catch { return []; } })());
 	const commands = (prefix: string, more?: Ask) => listCommands(pi, prefix, { builtins: more?.builtins ? builtins() : [], names: more?.names });
 
 	// Where the dialogs go: the hub in this process while it runs here, else G's channel while G owns it.
