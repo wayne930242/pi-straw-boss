@@ -1916,6 +1916,7 @@
 	"ade_tag_decide": "Needs your decision",
 	"ade_later": "Set aside",
 	"ade_answer_first": "Answer the question above first, then you can send messages and commands",
+	"ade_answer_first_short": "Answer the question above first",
 	"ade_tag_error": "Error",
 	"ade_raw": "Original message",
 	"ade_retry": "Try again",

@@ -46,7 +46,7 @@
 	:is(.ade-tail > .ask-root, .ade-tail .wait-card, .ade-error) { position: relative; box-sizing: border-box; min-width: 0; padding: 16px; border: 1px solid var(--ade-need-line); border-radius: 8px; background: var(--raised); }
 	.ade-tail > .ask-root > .ask { max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
 	.ade-tail > .ask-root::before { content: attr(data-tag); position: absolute; top: 16px; right: 16px; } :is(.ade-tail > .ask-root::before, .ade-tag, .wait-card .wc-tag) { color: var(--amber); font: 600 12px/26px var(--sans); letter-spacing: 0; }
-	.ade-tail :is(.ask-one, .ask-title, .ask-why) { padding-right: 88px; } .ade-tail .ask-one > .ask-opts { margin-right: -88px; } .ade-tail .ask-own { margin-right: -88px; }
+	.ade-tail :is(.ask-one, .ask-title, .ask-why) { padding-right: 88px; } .ade-tail .ask-one > .ask-opts { margin-right: -88px; } .ade-tail .ask-one > .ask-own { margin-right: -88px; }
 	.ade-tail :is(.ask-q, .ask-title, .wc-do, .ade-error h3) { margin: 0; font: 600 15px/26px var(--sans); } .ade-tail .ask-title { max-height: none; font: 14px/24px var(--sans); } .ade-tail .ask-title::first-line { font-size: 15px; font-weight: 600; }
 	.ade-tail :is(.ask-ctx, .ask-why, .wc-text, .ade-error p) { max-height: none; margin: 0; color: var(--dim); font-size: 14px; line-height: 24px; }
 	.ade-tail .ask-head:not(.wc-head) { padding: 0; background: none; color: var(--dim); font: 12px var(--sans); letter-spacing: 0; text-transform: none; }
@@ -56,7 +56,7 @@
 	.ade-tail button.ask-opt::before { content: ""; position: absolute; top: 9px; left: 0; box-sizing: border-box; width: 14px; height: 14px; border: 1.5px solid var(--dim); border-radius: 50%; } .ade-tail button.ask-opt[role="checkbox"]::before { border-radius: 3px; }
 	.ade-tail button.ask-opt[aria-checked="true"]::before { border-color: var(--text); background: var(--text); background-clip: content-box; padding: 2.5px; }
 	.ade-tail .ask-opt b { font-weight: 400; } .ade-tail .ask-opt b::before { content: none; } .ade-tail .ask-opt small { font-size: 13px; }
-	.ade-tail .ask-acts { gap: 8px; } .ade-tail .ask-acts > :last-child { margin-left: 0; }
+	.ade-tail .ask-acts { position: static; gap: 8px; margin: 0; padding: 0; background: none; } .ade-tail .ask-acts > :last-child { margin-left: 0; }
 	.ade-tail :is(.ask-send, .ask-cancel, .ask-acts .cmp-link) { min-height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: 6px; font: 13px var(--sans); }
 	.ade-tail .ask-send { background: var(--amber); color: var(--bg); font-weight: 600; } .ade-tail .ask-send:hover { opacity: .9; } .ade-tail .ask-send:active { opacity: .8; } .ade-tail .ask-send:disabled { border: 1px solid var(--line); background: none; color: var(--ade-off); opacity: 1; }
 	.ade-tail :is(.ask-cancel, .ask-acts .cmp-link) { background: none; color: var(--dim); } .ade-tail :is(.ask-cancel, .ask-acts .cmp-link):hover { background: color-mix(in srgb, var(--line) 50%, transparent); }
@@ -85,7 +85,11 @@
 	[data-mode="ade"] .comms-in {
 		.act > summary { min-height: 44px; } .dl { font-size: 12px; }
 		.ade-tail button.ask-opt { min-height: 44px; padding-top: 10px; font-size: 15px; } .ade-tail button.ask-opt::before { top: 13px; } .ade-tail .ask-opt small { flex: 1 1 100%; }
-		.composer { width: calc(100% - 32px); padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+		:is(.ade-more, .cmp-yes, .cmd-item), :is(.ade-tail, .composer) :is(.ask-send, .ask-cancel, .cmp-link, .cmp-send, .cmp-alt) { min-height: 44px; }
+		.composer { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+		/* The box alone has the border; at rest it is one row: + and / before it, Send after it. */
+		.cmp-row { padding: 0; border: 0; } .composer textarea, .composer textarea:focus { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; }
+		.composer:has(textarea:placeholder-shown:not(:focus)) { .cmp-row { flex-wrap: nowrap; } textarea { order: 0; flex: 1 1 0; } .cmp-row > .cmp-alt { order: -1; } .cmp-acts { order: 1; margin-left: 0; } }
 		.cmd-list { right: 0; left: 0; bottom: 0; width: auto; }
 	}
 }

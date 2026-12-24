@@ -336,7 +336,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		for (const [name, value] of [["activity", doing?.mark], ["kind", doing?.kind]] as const) value === undefined ? delete form.dataset[name] : (form.dataset[name] = value);
 		if (activity.textContent !== (doing?.text ?? "")) activity.textContent = doing?.text ?? "";
 		const why = blocked(unit), working = unit.mark === "working";
-		box.placeholder = why ?? o.target?.placeholder() ?? placeholderOf(unit);
+		box.placeholder = shut && matchMedia("(max-width: 640px)").matches ? m.ade_answer_first_short() : why ?? o.target?.placeholder() ?? placeholderOf(unit);
 		const ade = inAde(), shut = ade && unit.mark === "waiting" && Boolean(why); // ADE: the question comes first, and the box says so; over a draft the line under it does
 		shut && box.value ? (form.dataset.why = why) : delete form.dataset.why;
 		box.disabled = attach.disabled = !typable(unit) || shut; // a closed channel (the session left the net, or a finished subagent's pi exited) takes no typing at all, as it takes no sending

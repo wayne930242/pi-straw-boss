@@ -1685,6 +1685,7 @@
 	"ade_tag_decide": "等你決定",
 	"ade_later": "暫放",
 	"ade_answer_first": "先回答上面的問題，才能傳訊息和用指令",
+	"ade_answer_first_short": "先回答上面的問題",
 	"ade_tag_error": "出錯",
 	"ade_raw": "原始訊息",
 	"ade_retry": "再試一次",
