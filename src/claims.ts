@@ -102,7 +102,7 @@ export function claimHistory() {
 	};
 }
 function empty() {
-	const step = ledgerSteps(), tracks = new Map<string, Track>(), raw = new Map<string, { row: unknown; sig: string }>(), asked = new Map<string, Asked>(), still: Span[] = [], calls = new Map<string, { at: number; slip?: string }>(), from = new Set<string>(), dark = new Map<string, number>(), keeps = new Map<string, Keep>(), gone = new Set<string>();
+	const step = ledgerSteps(), tracks = new Map<string, Track>(), raw = new Map<string, { row: unknown; sig: string }>(), asked = new Map<string, Asked>(), still: Span[] = [], calls = new Map<string, { at: number; slip?: string }>(), from = new Set<string>(), dark = new Map<string, number>(), keeps = new Map<string, Keep>(), /** Asked about since the last answer: by the order of the entries, for their times are one where a clock was turned back. */ reasked = new Set<string>(), gone = new Set<string>();
 	let unread: Asked[] = [];
 	let kept: Record<string, Kept> = {}, last: number | undefined, ran: number | undefined;
 	const change = (t: Track, at: number) => { if (at >= t.since) Object.assign(t, { since: at, touched: true, rounds: t.until !== undefined ? 1 : 0 }); };
@@ -110,8 +110,9 @@ function empty() {
 	const keep = (key: string, v: Json, at: number) => {
 		const until = num(v.until), after = str(v.after), had = keeps.get(key), t = tracks.get(key);
 		if (until === undefined || !after) return;
-		const same = had !== undefined && !(t !== undefined && t.since > had.at) && at < had.until && !((asked.get(key)?.at ?? -1) > had.at), first = same ? had.first : at, before = same ? had.before : had?.at;
+		const same = had !== undefined && !(t !== undefined && t.since > had.at) && at < had.until && !reasked.has(key), first = same ? had.first : at, before = same ? had.before : had?.at;
 		keeps.set(key, { at, until: Math.min(until, first + KEEP_MAX), after: after.slice(0, 80), first, ...(before !== undefined && { before }) });
+		reasked.delete(key);
 	};
 	/** A todo first seen by an import is as old as the predecessor knew it. Another claim from the pool is a new owner's: its clock is its own. */
 	const inherit = (t: Track) => { const k = kept[t.key]; if (k?.closed !== undefined && t.closed === 0) t.closed = k.closed; if (k?.since !== undefined && !t.touched && k.pool === poolOf(t)) Object.assign(t, { since: Math.min(k.since, t.since), ...(k.freed !== undefined && { freed: k.freed }), ...(t.waitAt !== undefined && k.waitAt !== undefined && { waitAt: k.waitAt, ...(k.fired !== undefined && { fired: k.fired }) }), ...(t.until !== undefined && k.rounds && { rounds: k.rounds }) }); };
@@ -170,7 +171,7 @@ function empty() {
 			if (entry.customType === CLAIMS && isObject(d.asked)) {
 				const back = new Set(arr(d.back));
 				[last, unread] = [at, []];
-				for (const [k, about] of Object.entries(d.asked)) if (num(about) !== undefined) { const a: Asked = { at, about: past(about)!, ...(back.has(k) && { back: true as const }) }; asked.set(k, a); unread.push(a); }
+				for (const [k, about] of Object.entries(d.asked)) if (num(about) !== undefined) { const a: Asked = { at, about: past(about)!, ...(back.has(k) && { back: true as const }) }; asked.set(k, a); reasked.add(k); unread.push(a); }
 			}
 			if (entry.customType === CLAIMS) for (const uid of arr(d.returned)) gone.delete(String(uid));
 			// A child's end or question; a list that never named the run gives nothing.
@@ -202,7 +203,7 @@ function empty() {
 			for (const [k, raw] of Object.entries(obj(carried.rows))) { const v = obj(obj(raw).keep), [a, until, first, before] = [past(v.at), num(v.until), past(v.first), past(v.before)], after = str(v.after); if (a !== undefined && until !== undefined && first !== undefined && after && !((keeps.get(k)?.at ?? -1) >= a)) keeps.set(k, { at: a, until: Math.min(until, first + KEEP_MAX), after: after.slice(0, 80), first, ...(before !== undefined && { before }) }); }
 			from.add(carried.from);
 			last = Math.max(last ?? 0, past(carried.last) ?? 0) || undefined;
-			for (const [k, v] of Object.entries(kept)) if (v.asked !== undefined && v.about !== undefined && !((asked.get(k)?.at ?? -1) >= v.asked)) asked.set(k, { at: v.asked, about: v.about });
+			for (const [k, v] of Object.entries(kept)) if (v.asked !== undefined && v.about !== undefined && !((asked.get(k)?.at ?? -1) >= v.asked)) { asked.set(k, { at: v.asked, about: v.about }); if (v.asked > (keeps.get(k)?.at ?? -1)) reasked.add(k); }
 			for (const t of tracks.values()) inherit(t);
 		}
 	}
