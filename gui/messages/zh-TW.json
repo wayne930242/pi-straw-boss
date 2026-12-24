@@ -1652,6 +1652,7 @@
 	"cmd_hotkeys": "鍵盤快速鍵",
 	"cmd_changelog": "pi 的更新紀錄",
 	"cmd_quit": "結束 pi",
+	"cmd_reload_ask": "/reload 會重新載入擴充套件、技能和設定，對話會保留。",
 	"cmd_reload_off": "工作中不能 /reload，pi 會拒絕；等它停下來再按。",
 	"cmd_working": "它正在工作，會被中斷。",
 	"cmd_compact_ask": "它正在工作。/compact 會先停下這一輪，再壓縮對話。",

@@ -1883,6 +1883,7 @@
 	"cmd_hotkeys": "keyboard shortcuts",
 	"cmd_changelog": "what changed in pi",
 	"cmd_quit": "end pi",
+	"cmd_reload_ask": "/reload loads extensions, skills and settings again. The conversation stays.",
 	"cmd_reload_off": "/reload waits: pi refuses it while the agent works.",
 	"cmd_working": "It is working now, and that stops.",
 	"cmd_compact_ask": "It is working now. /compact stops this turn, then shrinks the context.",

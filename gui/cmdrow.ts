@@ -16,13 +16,16 @@ const SAID: Record<string, () => string> = {
 /** What a command does, in the page's words for pi's own and in its owner's for the rest. */
 export const saidOf = (c: Cmd): string => (c.source === "builtin" ? SAID[c.name]?.() : c.description) ?? "";
 
+/** What the page asks before a command that ends or replaces the session; /reload keeps it. */
+export const endingAsk = (command: string) => (command === "/reload" ? m.cmd_reload_ask() : m.ends_session({ command }));
+
 /** What one press does: `insert` puts it into the box, `off` says why not, `send` sends it, after `ask` when there is one; `show`: the terminal shows once it is sent. */
 export type Step = { do: "insert" } | { do: "off"; why: string } | { do: "send"; show: boolean; ask?: string };
 export function stepOf(c: Pick<Cmd, "name" | "source">, working: boolean): Step {
 	const press = c.source === "builtin" ? PI_COMMANDS[c.name] : undefined, command = `/${c.name}`;
 	if (!press || press === "words") return { do: "insert" };
 	if (c.name === "reload" && working) return { do: "off", why: m.cmd_reload_off() };
-	const ask = ENDING.test(command) ? m.ends_session({ command }) + (working ? ` ${m.cmd_working()}` : "") : c.name === "compact" && working ? m.cmd_compact_ask() : undefined;
+	const ask = ENDING.test(command) ? endingAsk(command) + (working ? ` ${m.cmd_working()}` : "") : c.name === "compact" && working ? m.cmd_compact_ask() : undefined;
 	return { do: "send", show: press === "show", ...(ask && { ask }) };
 }
 

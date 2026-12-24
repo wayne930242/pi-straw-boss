@@ -28,6 +28,14 @@ test("each built-in does what its row says, at rest and while the agent works", 
 	assert.equal(step("compact", false, "extension"), "insert", "an extension's command of that name is not pi's");
 	const said = (working: boolean) => (stepOf({ name: "new", source: "builtin" }, working) as { ask: string }).ask;
 	assert.ok(said(true).includes(m.cmd_working()) && !said(false).includes(m.cmd_working()), "it says that work is running");
+	assert.equal((stepOf({ name: "reload", source: "builtin" }, false) as { ask: string }).ask, m.cmd_reload_ask(), "it keeps the session, so it does not say that it ends");
+});
+
+test("a typed /reload asks with the same words", async () => {
+	const w = mounted();
+	w.box.value = "/reload";
+	w.root.find((el) => el.tag === "form")[0]!.bubble("submit");
+	assert.ok(w.note().startsWith(m.cmd_reload_ask()));
 });
 
 test("the row is kept per device, at most eight", () => {

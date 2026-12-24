@@ -1,5 +1,5 @@
 import type { Mark } from "../src/netdata.ts";
-import { type Cmd, mountCommands, offeredBy, stepOf } from "./cmdrow.ts";
+import { type Cmd, endingAsk, mountCommands, offeredBy, stepOf } from "./cmdrow.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import { headLine } from "./headline.ts";
@@ -277,7 +277,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		if (why) return say(why, "error");
 		if (new TextEncoder().encode(text).length > MAX_TEXT) return say(m.too_long(), "error");
 		const command = !confirmed && endsSession(text, unit);
-		if (command) return ask(m.ends_session({ command }), m.send_command({ command }), () => submit(as, text));
+		if (command) return ask(endingAsk(command), m.send_command({ command }), () => submit(as, text));
 		// The head's composer reads `@<workspace>` (headline.ts): the rest goes straight to that tower. Headless runs only; the server refuses `to` with them off.
 		const line = unit.head && unit.headless ? headLine(text) : { text }, to = !line.to && unit.headless ? o.target?.to() : undefined;
 		void call("input", { ...line, ...(to ? { to } : {}), as, confirmed }, text);
