@@ -1077,3 +1077,13 @@ test("clean: /compact to a session that began to work after the page's last look
 	assert.equal((await press()).status, 200, "at rest it needs no question");
 	assert.equal(typed().length, 2);
 });
+
+test("clean: /compact during a compaction, which Herdr may show as rest, asks first; other commands go", async () => {
+	const { gui, hub, typed, state } = await answering();
+	state.agent_status = "idle";
+	hub.editor = { editor: "empty", covered: false, busy: true };
+	const r = await input(gui, "/compact", "send", { clean: true });
+	assert.deepEqual([r.status, r.body.error, typed()], [409, "confirm", []]);
+	assert.equal((await input(gui, "/tree", "send", { clean: true })).status, 200);
+	assert.equal((await input(gui, "/compact", "send", { clean: true, confirmed: true })).status, 200);
+});

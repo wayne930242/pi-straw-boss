@@ -364,7 +364,7 @@ export function createControl({ stateDir, auto, asks, board, line, bridge, lan, 
 					const barred = cleanRefusal(e);
 					if (barred) throw no(409, barred.error, barred.reason);
 					pane = await live(found); // the check took up to 4 s (dialogs.ts)
-					if (text.trim() === "/compact" && pane.agent_status === "working" && json.confirmed !== true) throw no(409, "confirm", "It is working now, and /compact stops that turn; confirm to send it."); // the page may have seen it at rest
+					if (text.trim() === "/compact" && (pane.agent_status === "working" || e?.busy) && json.confirmed !== true) throw no(409, "confirm", "It is working now, and /compact stops that turn; confirm to send it."); // the page may have seen it at rest, and Herdr may show a compaction as rest
 				}
 				if (operate) { // the text joins whatever draft the editor holds (pasted at the cursor, then Enter), so it goes only into an empty one (probe.ts)
 					// and the Enter it ends with (agent.prompt's, or the Alt+Enter of a follow-up while it works) is a key write like the pad's: its binding must be the editor's

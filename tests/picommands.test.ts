@@ -68,3 +68,13 @@ test("the probe says when something other than the editor has the keyboard, only
 	assert.deepEqual(checkProbe({ editor: "empty", covered: false }), { editor: "empty", covered: false });
 	assert.deepEqual(checkProbe({ editor: "empty", covered: "x" }), { editor: "empty" });
 });
+
+test("the probe says that the session is busy, a compaction included, only when asked for the flags; a context that cannot say tells nothing", () => {
+	const ctx = (isIdle: () => boolean) => ({ hasUI: true, isIdle, ui: { getEditorText: () => "" } }) as never;
+	assert.deepEqual(probeEditor(ctx(() => false), undefined, true), { editor: "empty", busy: true });
+	assert.deepEqual(probeEditor(ctx(() => true), undefined, true), { editor: "empty" });
+	assert.deepEqual(probeEditor(ctx(() => false)), { editor: "empty" });
+	assert.deepEqual(probeEditor(ctx(() => { throw new Error("replaced"); }), undefined, true), { editor: "empty" });
+	assert.deepEqual(checkProbe({ editor: "empty", busy: true }), { editor: "empty", busy: true });
+	assert.deepEqual(checkProbe({ editor: "empty", busy: "x" }), { editor: "empty" });
+});
