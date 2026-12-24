@@ -7,6 +7,7 @@ import { snapshotScan } from "./todo.ts";
 import { SENDER_KEYS } from "./train/accept.ts";
 import type { CarFact } from "./train/carfacts.ts";
 import { slipsInText } from "./train/cars.ts";
+import { strayWord } from "./pool/stray.ts";
 import { owesCarry } from "./carry.ts";
 import { createCarTodos, type SessionCarTodos } from "./cartodo.ts";
 import { callServer, type ServerCall } from "./server-call.ts";
@@ -126,7 +127,7 @@ export function carRowsOf(kit: Kit, enabled: () => boolean): CarRows {
 	const { pi, cfg } = kit;
 	let lang: { at: number; value: Locale } | undefined;
 	const call: ServerCall = cfg.server ? callServer(cfg.env, kit.guiDir) : async () => undefined, scan = snapshotScan();
-	const todos = createCarTodos({ pi, me: kit.me, call, importing: () => owesCarry(kit.guiDir, kit.me(), cfg.now()), snapshot: () => { try { return scan(kit.s.branch()); } catch { return undefined; } }, say: (text) => kit.tell(text, "warning") });
+	const todos = createCarTodos({ pi, me: kit.me, call, importing: () => owesCarry(kit.guiDir, kit.me(), cfg.now()), stray: (uid) => strayWord(kit.guiDir, uid, kit.me(), cfg.now()), snapshot: () => { try { return scan(kit.s.branch()); } catch { return undefined; } }, say: (text) => kit.tell(text, "warning") });
 	return registerCarRows({
 		pi, me: kit.me, enabled: () => !kit.s.isTower && enabled(), call, todos, branch: () => kit.s.branch(), now: cfg.now,
 		lang: () => (lang && cfg.now() - lang.at < 30_000 ? lang.value : (lang = { at: cfg.now(), value: localeOf(cfg.env, kit.guiDir) }).value),

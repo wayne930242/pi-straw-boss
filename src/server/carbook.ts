@@ -248,6 +248,7 @@ export class CarBook {
 		this.forwards = [...this.forwards.filter((x) => this.d.now() - x.at < KEEP_MS), { fwd: f.fwd, from: f.from, to: f.to.slice(0, 20), slips, at: this.d.now(), blocks }].slice(-MAX_FORWARDS);
 		this.dirty();
 		this.d.onChange?.();
+		for (const fn of this.listeners) fn();
 	}
 	/** The newest forward of this head to this session, with the slip it carries: that of `app` when one is, since a head can be sent for several apps, else the newest of any (the caller refuses an app that differs). */
 	forwardOf(head: string, to: string, project?: string, app?: unknown): (ForwardRecord & { slip: SlipFacts }) | undefined {
@@ -400,6 +401,7 @@ export class CarBook {
 		held.notice = notice;
 		this.writeCar(project, at ?? carFileName(held.file.app, held.file.car.head), held, true); // the car's own file does not change, and one that left with its train stays gone
 		this.dirty();
+		for (const fn of this.listeners) fn();
 	}
 
 	/**
