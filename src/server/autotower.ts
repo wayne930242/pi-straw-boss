@@ -2,7 +2,7 @@ import type { Slot } from "./record.ts";
 import type { By } from "../autostate.ts";
 import type { Decided, Note, Period } from "./automode.ts";
 import { type WatchReport, watchLines } from "./autowatch.ts";
-import { type NightList, nightLines } from "./nightlist.ts";
+import { cardLines, type NightList, planLines } from "./nightlist.ts";
 import { type Entry, hhmm, lapsed, readMemory, updateMemory } from "./towermemory.ts";
 
 // What auto mode adds for the towers (docs/specs/2026-11-09-auto-mode.md, §6 and §8): the line of a brief, the waits parked, the message to the raiser of a parked card, the check of a `basis`, and the return list the end of auto
@@ -168,10 +168,11 @@ const wentTo = (p: ParkedRow) => (p.returned === "tower" ? " → back to the tow
 export function reportText(r: Report): string {
 	const s = summaryOf(r);
 	const out = [`Auto mode ended at ${hhmm(r.until)} (${r.off}); it ran from ${hhmm(r.since)} (${r.on}).${sleepLine(r)}`];
-	if (r.night) out.push(...nightLines(r.night));
+	if (r.night) out.push(...cardLines(r.night));
 	// A1 (boss 2026-12-06): the parked cards are the boss's to answer now, together; an answer anywhere resolves the card everywhere.
 	if (r.parked.length) out.push(`Parked waits (${r.parked.length}) wait for your answer, open as they were: answer them together on the page's return panel or with /boss wait; each answer resolves its card everywhere:`, ...r.parked.map((p) => `- ${p.id} (${p.tower}, ${p.type}${p.from ? `, from ${p.from}` : ""}): ${p.text}${wentTo(p)}`));
 	else out.push("No parked wait still needs your answer.");
+	if (r.night) out.push(...planLines(r.night));
 	const bySession = Object.groupBy(r.lines, (l) => l.session || "(unknown)");
 	if (r.lines.length) out.push(`Cancelled or refused (${s.cancels}):`, ...Object.entries(bySession).map(([session, lines]) => `- ${session}: ${lines!.map((l) => `${l.tool} ${l.kind}${l.count > 1 ? ` ×${l.count}` : ""}${l.gist ? ` "${l.gist}"` : ""} (from ${hhmm(l.first)})`).join("; ")}`));
 	if (r.decided.length) out.push(`A tower answered a blocked call itself (${r.decided.length}):`, ...r.decided.map((d) => `- ${hhmm(d.at)} to ${d.to}, basis ${d.basis}: ${d.gist}`));

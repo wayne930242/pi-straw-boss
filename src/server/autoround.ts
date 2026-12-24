@@ -548,7 +548,7 @@ export function createRound(d: RoundDeps) {
 				const session = typeof request.session === "string" ? request.session : "";
 				if (reply.own !== true || reply.on !== true || round?.state !== "night" || !d.lookup(session)?.live) return reply;
 				const night: Night = { ...(round.until ? { until: round.until } : {}), words: round.words.at(-1)!.text, collector: round.collector.name };
-				const foreign = await Promise.race([(whose ??= d.foreign().finally(() => (whose = undefined))), new Promise<undefined>((done) => void setTimeout(done, FOREIGN_MS).unref?.())]);
+				const foreign = await Promise.race([(whose ??= d.foreign().finally(() => (whose = undefined))), new Promise<undefined>((done) => void setTimeout(() => done(undefined), FOREIGN_MS).unref?.())]);
 				return foreign && !foreign(session) ? { ...reply, night } : reply;
 			} catch {
 				return reply;

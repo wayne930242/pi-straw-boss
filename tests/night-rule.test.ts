@@ -46,7 +46,7 @@ test("the same question is known whatever its spacing, width and marks", () => {
 });
 
 type Server = ReturnType<ReturnType<typeof world>["server"]>;
-const ask = async (s: Server, over: Record<string, unknown> = {}, session = "m1") => { const r = await s.ask("auto-ask", { session, need: free(over) }); return { ...r, q: (r.card as { q: string } | undefined)?.q, say: String(r.say) }; };
+const ask = async (s: Server, over: Record<string, unknown> = {}, session = "m1") => { const r = await s.ask("auto-ask", { session, need: free(over) }); return { ok: r.ok, error: r.error, go: r.go, q: (r.card as { q: string } | undefined)?.q, say: String(r.say) }; };
 const of = (s: Server, q: string | undefined) => s.asks.store.list().find((r) => `Q${r.n}` === q)!;
 const night = async (units = [busy("m1"), busy("m2")]) => { const w = world(units), s = w.server(); s.auto.switchOn({ via: "pi", name: "boss" }); return { w, s }; };
 
@@ -89,7 +89,7 @@ test("the same question again gets its first result; with other facts, taken bac
 test("a card he left open, answered with a condition or declined in the round is never let go in the night", async () => {
 	const w = world([busy("m1"), busy("m2")]), s = w.server();
 	await s.alert();
-	const cards = [];
+	const cards: ReturnType<typeof of>[] = [];
 	for (const q of ["左邊？", "中間？", "右邊？"]) cards.push(of(s, (await ask(s, { q })).q));
 	const answer = (i: number, over: object) => ({ id: cards[i]!.id, digest: cards[i]!.digest, answerId: `answer-00000000000${i}`, ...over });
 	const done = await s.ask("auto-answer", { session: "boss", answers: [answer(1, { replies: [{ choices: [0], note: "只在備份好之後" }] }), answer(2, { cancel: true })] });
