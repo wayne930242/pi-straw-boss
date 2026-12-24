@@ -346,9 +346,10 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 			const at = shown(t) || from.size ? w.commit(t) : null; // also of one that such a todo waits on
 			if ((at === undefined || ahead(at) || carEnds(t.tickets).some(ahead)) && hidden(t, "look")) return BLIND;
 			if (at && at > t.since && !ahead(at)) { commits.set(t.key, at); if (ran(at) < DAY) return WORKED; }
-			if (v.state === "unknown") return far ? v : { state: "idle", late: v.late }; // nobody knew for a week
+			if (far) return v;
 			const ended = Math.max(v.ended ?? 0, carEnd(t.tickets), t.freed ?? 0, over(t.since, t.key));
 			if (ended && ran(ended) < DAY) return WORKED;
+			if (v.state === "unknown") return { state: "idle", late: v.late }; // nobody knew for a week
 			// A pending one of a ticket that is in work in another todo is what comes after it.
 			const own = t.tickets.filter((x) => held.has(x)), mine = t.status !== "pending" ? [] : own.length ? own : t.tickets, twins = open.filter((o) => o !== t && o.tickets.some((x) => mine.includes(x))).map((o) => [o, verdict(o, new Set([...from, t.key]))] as const).filter(([, x]) => x.state !== "idle" && x.state !== "lead");
 			return mine.length && mine.every((x) => twins.some(([o]) => o.tickets.includes(x))) ? { state: twins.every(([, x]) => x.state === "unknown") ? "unknown" : "waiting", on: twins.slice(0, ON).map(([o]) => linkOf(o)) } : v;
