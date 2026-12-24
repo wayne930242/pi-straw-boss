@@ -568,6 +568,7 @@ test("a todo that waits on one of its own list is not known for as long as that 
 test("R7: a todo whose own ticket ended is closed, not asked about; where the ledger cannot close it, it is asked about, so that it is never hidden", () => {
 	const b = new Branch().list(NOW - 5 * DAY, [row(1, { subject: "the api", metadata: { ticket: "MP-1" } })]), of = (more: Partial<World>) => ((r) => [r.items.map((i) => i.text), r.ended.map((e) => e.how)])(judge(b.history(), world({ flying: [], ticketEnd: () => "done", ...more })));
 	assert.deepEqual(of({}), [[], ["done"]]);
+	assert.deepEqual(of({ stuck: () => "the pool does not know its wait" }), [[], ["done"]], "what keeps it out of the pool does not keep it open");
 	assert.deepEqual(of({ settles: () => false }), [["#1 MP-1 (5 d; MP-1 is done at its source)"], []]);
 });
 
@@ -597,5 +598,7 @@ test("claims-return-review-F004: a main may give back what sb alone may not judg
 	assert.deepEqual([of({}), of({ kids: [kid("scout")] }), of({ work: [{ since: NOW - HOUR }] }), of({ asks: [{}] })], [undefined, undefined, undefined, undefined]);
 	assert.match(of({ work: [{ since: NOW - HOUR, todo: uid(1) }] })!, /its heavy command runs, or has a place in a line/);
 	assert.match(of({ kids: undefined, asks: undefined })!, /^sb cannot read its children now/);
+	const along = new Branch().list(NOW - 9 * DAY, [row(1), row(2, { status: "pending", blockedBy: [1] })]); for (const d of [5, 2]) along.add(NOW - d * DAY, { type: "custom", customType: CLAIMS, data: { keep: { [uid(2)]: { until: NOW + DAY, after: "#1" } } } }).add(NOW - d * DAY + HOUR, { type: "custom_message", customType: CLAIMS, details: { asked: { [uid(2)]: 1 } } });
+	assert.deepEqual(judge(along.history(), world()).rows.map((r) => [r.id, r.twice]), [[1, undefined], [2, undefined]], "one not started is no claim: its commits are not looked at, and nobody is told that it was kept twice");
 	const day = world({ flying: [], kids: [kid("scout")] }); assert.equal(judge(b.history(), day).items[0]?.due, undefined);
 });

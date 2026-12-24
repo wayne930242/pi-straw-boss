@@ -56,7 +56,7 @@ function month(seed: number, turns = false) {
 	}
 
 	/** The newest stamp of the clock before its turn whose time has come: it counts from then, once more. The claim's own is the ticket's alone. */
-	const come = (r: Real, ticket = false) => Math.max(0, ...[r.stamp, ...cars.flatMap((c) => (c.ticket === r.ticket ? [c.stamp] : [])), ...claims.flatMap((c) => (ticket && c.ticket === r.ticket ? [c.at] : [])), ...(r.waits?.link ? [links.get(r.waits.link)?.stamp] : [])].flatMap((at) => (turns && at !== undefined && at <= now + HOUR ? [at] : [])));
+	const come = (r: Real, ticket = false) => Math.max(0, ...[r.stamp, ...cars.flatMap((c) => (c.ticket === r.ticket && now - (c.stamp ?? now) < 3 * DAY ? [c.stamp] : [])), ...claims.flatMap((c) => (ticket && c.ticket === r.ticket ? [c.at] : [])), ...(r.waits?.link ? [links.get(r.waits.link)?.stamp] : [])].flatMap((at) => (turns && at !== undefined && at <= now + HOUR ? [at] : [])));
 
 	/** Whether something stands behind the todo by the rules of the spec, as far as anybody can know it. */
 	function stands(r: Real, from: readonly Real[] = []): boolean {
@@ -106,7 +106,7 @@ function month(seed: number, turns = false) {
 		if (dialog && now >= dialog.to) { add({ type: "message", message: { role: "toolResult", toolCallId: dialog.id, content: [] } }); spans.push([dialog.at, now]); talks.push([dialog.at, now]); dialog = undefined; }
 		if (chance(0.05)) busyTo = now + hours(1, 6);
 		for (const s of SOURCES) if (!dark(s) && chance(0.004)) out.set(s, [now, now + (chance(0.7) ? hours(1, 12) : hours(24, 60))]);
-		if (!dialog && chance(0.012)) { const record = recordOf(read(entries, now)); [entries, read, seen, last, deltas] = [[], claimHistory(), new Map(), "", 0]; [asking, promised] = [undefined, new Set()]; for (const x of reals) delete x.said; /* the heir says it itself */ add({ type: "custom", customType: CLAIMS, data: JSON.parse(JSON.stringify({ carried: { from: `old${n}`, ...record } })) }); list(); }
+		if (!dialog && chance(0.012)) { const record = recordOf(read(entries, now)); [entries, read, seen, last, deltas] = [[], claimHistory(), new Map(), "", 0]; [asking, promised] = [undefined, new Set()]; for (const x of reals) { delete x.said; /* the heir says it itself */ if (turns && x.keep && lately.get(x.uid) === x.keep.first) x.keep.nr = x.nr!; /* a clock turned back gave the question after an answer the time of that answer: their order does not come along, so the next answer counts into the old round and is asked about sooner */ } add({ type: "custom", customType: CLAIMS, data: JSON.parse(JSON.stringify({ carried: { from: `old${n}`, ...record } })) }); list(); }
 	}
 
 	function look() {
@@ -127,7 +127,7 @@ function month(seed: number, turns = false) {
 		for (const x of live) if (silent.has(x.id)) assert.ok(queued(x) || now - (lately.get(x.uid) ?? -Infinity) < DAY, at(`#${x.id} is kept from the older reminder, and nobody asked`));
 		for (const row of r.rows) {
 			const x = reals[row.id - 1]!;
-			if (!turns && !SOURCES.some(dark) && (row.state === "queued" || row.state === "unworked") && !links.get(x.waits?.link ?? "")?.lost) assert.equal(row.twice ?? false, x.answers >= 2, at(`#${x.id} was kept ${x.answers} times in a row without a change`));
+			if (!turns && !SOURCES.some(dark) && (row.state === "queued" || row.state === "unworked") && !links.get(x.waits?.link ?? "")?.lost) assert.equal(row.twice ?? false, Boolean(row.claimed) && x.answers >= 2, at(`#${x.id} was kept ${x.answers} times in a row without a change`));
 		}
 		for (const item of due) for (const x of item.due!.map((uid) => reals.find((e) => e.uid === uid)!)) {
 			const what = at(`#${x.id} goes back: ${JSON.stringify({ ...x, row: x.row.metadata })}`);
@@ -155,7 +155,7 @@ function month(seed: number, turns = false) {
 				const x = reals.find((e) => key.endsWith(e.uid)), began = x ? Math.max(stretch(x), come(x)) : key.startsWith("link:") ? Math.max(words.at, (words.stamp ?? Infinity) <= now + HOUR ? words.stamp! : 0) : Math.max(...reals.map((e) => (key === `ticket:${e.ticket.toLowerCase()}` ? Math.max(e.began, landed(e.ticket), come(e, true)) : 0)));
 				assert.ok(!(lately.get(key)! >= began) || (back.has(key) && (!promised.has(key) || (turns && lately.get(key) === began))), at(`${key} is asked about twice in one stretch`)); lately.set(key, now); named++; // once more where it was not yet said that it goes back
 				if (x && key === x.uid) { x.late = 0; x.nr = questions; if (back.has(key)) (promised.add(key), x.said = { nr: questions, at: now }); else (promised.delete(key), delete x.said); }
-				if (x && key === x.uid && !anyDark && !(x.stamp !== undefined && night !== undefined && ran(turned) >= DAY - HOUR) /* its commit was not known since the turn, and then a list did not answer */) assert.ok(!stands(x), at(`#${x.id} is named, and something stands behind it: ${JSON.stringify({ ...x, row: x.row.metadata })}`));
+				if (x && key === x.uid && !anyDark && !(night !== undefined && ran(turned) >= DAY - HOUR && [...tied(x), ...reals.filter((e) => `todo:${e.uid}` === x.waits?.link)].some((e) => e.stamp !== undefined)) /* a commit on it, or on what it waits for, was not known since the turn, and then a list did not answer */) assert.ok(!stands(x), at(`#${x.id} is named, and something stands behind it: ${JSON.stringify({ ...x, row: x.row.metadata })}`));
 				if (x) x.owed = 0;
 			}
 			add({ type: "custom_message", customType: CLAIMS, content: q.text, details: q.details }); asking = questions;

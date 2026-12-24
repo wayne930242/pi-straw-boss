@@ -394,11 +394,11 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		if (w.flying?.some((f) => f.todos.includes(t.key) || f.tickets.some((x) => t.tickets.includes(fold(x))))) return "its car waits or rides";
 		if (t.closed !== undefined) return undefined;
 		const kid = w.kids?.find((k) => named(t, k));
-		return kid ? `its child ${kid.name} runs` : w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id)) ? "a question to the boss is open for it" : place(t.key) ? "its heavy command runs, or has a place in a line" : w.stray?.(t) ?? w.stuck?.(t);
+		return kid ? `its child ${kid.name} runs` : w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id)) ? "a question to the boss is open for it" : place(t.key) ? "its heavy command runs, or has a place in a line" : undefined;
 	};
 	/** Whether its work may go back to the pool now, where `goes` says of the others whether they go with it, and if not why. The look and the main's own answer both ask here. */
 	const go = (t: Track, goes: (x: Track) => boolean): { all: Track[]; no?: string } => {
-		const from = tied(t), all = [...from.keys()], others = all.filter((x) => x.closed === undefined && !goes(x)), lost = all.flatMap((x) => x.blockedBy.filter((id) => ((b) => !b || b.status === "deleted")(byId.get(id))).map((id) => [x.id, id] as const))[0], stuck = all.flatMap((x) => { const why = bars(x); return why ? [x === t ? why : `#${x.id}, which goes with it: ${why}`] : []; })[0];
+		const from = tied(t), all = [...from.keys()], others = all.filter((x) => x.closed === undefined && !goes(x)), lost = all.flatMap((x) => x.blockedBy.filter((id) => ((b) => !b || b.status === "deleted")(byId.get(id))).map((id) => [x.id, id] as const))[0], stuck = all.flatMap((x) => { const why = bars(x) ?? (x.closed === undefined ? w.stray?.(x) ?? w.stuck?.(x) : undefined); return why ? [x === t ? why : `#${x.id}, which goes with it: ${why}`] : []; })[0];
 		const no = others.length ? bond(t, from.get(others[0]!)!, others[0]!, others, from) : all.some((x) => !x.key.startsWith("t_")) ? "the list gave it no uid" : lost ? `#${lost[0]} is still blockedBy the deleted #${lost[1]}` : stuck;
 		return { all, ...(no && { no }) };
 	};
@@ -409,7 +409,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		const lost = asksFor(t) ? w.stray?.(t) : undefined, claimed = asksFor(t) && !lost, v = verdict(t);
 		if (!shown(t) && (v.state === "idle" || v.state === "lead")) continue; // not started: a row only where something stands behind it, for a main whose todo waits on it
 		const since = Math.max(t.since, commits.get(t.key) ?? 0), answer = h.keeps.get(t.key), from = Math.max(since, stretch(h, t, w.now)), was = h.asked.get(t.key), name = t.ticket ?? t.pool, state = v.state === "idle" ? "unworked" : v.state, label = `#${t.id}${name ? ` ${name}` : ""}`;
-		rows.push({ id: t.id, ...(t.key.startsWith("t_") && { uid: t.key }), ...(name && { name }), since: Math.floor((w.now - ran(since)) / HOUR) * HOUR, state, ...(claimed && { claimed: true as const }), ...(covers(was, from) && { asked: was!.at }), ...(state === "queued" ? { after: v.after } : state === "waiting" && claimed && behind(t) ? { after: behind(t) } : {}), ...(answer?.before !== undefined && since <= answer.before && { twice: true as const }), ...(v.on && (state === "waiting" || state === "unknown") && { on: v.on }) });
+		rows.push({ id: t.id, ...(t.key.startsWith("t_") && { uid: t.key }), ...(name && { name }), since: Math.floor((w.now - ran(since)) / HOUR) * HOUR, state, ...(claimed && { claimed: true as const }), ...(covers(was, from) && { asked: was!.at }), ...(state === "queued" ? { after: v.after } : state === "waiting" && claimed && behind(t) ? { after: behind(t) } : {}), ...(claimed && answer?.before !== undefined && since <= answer.before && { twice: true as const }), ...(v.on && (state === "waiting" || state === "unknown") && { on: v.on }) });
 		if (lost && state !== "worked") items.push({ kind: "stray", key: `stray:${t.key}`, since: from, text: `${label}, ${lost}` });
 		if (claimed && v.late) ((at) => items.push({ kind: "link", key: `wait:${t.key}`, since: state === "waiting" ? at : Math.max(at, from) /* nobody can read it: a change since begins a stretch, as for any other */, text: `${label} (${v.late}, ${days(w.now - at)} d)` }))(v.from ?? t.waitAt ?? since);
 		else if (claimed && state === "unworked") {
