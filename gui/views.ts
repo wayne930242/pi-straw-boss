@@ -51,7 +51,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	let asked: NetRoute = scene.route, previous: NetRoute = scene.route, lived: string | undefined; // lived: the open session, once the net listed it while it was open
 	/** The agent on the page goes on in another session: the page goes along, in the same mode, with what was typed. */
 	function moved(from: string | undefined, to: string, go: () => void) {
-		if (from && session.term) session.terminal(to);
+		if (from) session.onward(to);
 		go();
 		if (from) carryDraft(from, to, true);
 	}

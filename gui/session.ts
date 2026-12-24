@@ -44,7 +44,7 @@ export interface SessionDeps {
 
 export function mountSession(scene: Readonly<Scene>, { view, data, openTile, embedTerminal, online, fullScreen, opened }: SessionDeps) {
 	let chat: Chat | undefined, composer: ReturnType<typeof mountComposer> | undefined, asker: ReturnType<typeof mountAnswer> | undefined, entering = 0;
-	let unembed: (() => void) | undefined, pendingMode: "term" | undefined, modeTurn = 0, shown: "chat" | "term" = "chat", held: string | undefined;
+	let unembed: (() => void) | undefined, pendingMode: "term" | undefined, modeTurn = 0, shown: "chat" | "term" = "chat", held: string | undefined, onward: { key: string; term: boolean; typing: boolean } | undefined; // onward: the session the page goes on to by itself, and how it leaves the one before
 	/** What stands where a tower's terminal would be while the sb server's service has no run live (the server answers its keys and mirror with 409): a sentence, and no pad over an empty box. */
 	const holdOf = (key: string) => termHold(locate(scene.net, key)?.u.service);
 	/** Focus that fell to the page (the dialog that opened this route closed, its link gone) lands in the comms: the box, or the log on a touch screen. */
@@ -58,6 +58,8 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 		note.replaceChildren(m.direct_sent({ name }), ...(route ? [" · ", linkTo(route, m.direct_open())] : []));
 	}
 	async function enter(key: string) {
+		const own = onward?.key === key ? onward : undefined;
+		onward = undefined;
 		const turn = ++entering, { mountChat } = await import("./chat.ts");
 		if (turn !== entering || scene.route.view !== "session") return;
 		view.replaceChildren(html(COMMS()));
@@ -82,13 +84,15 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 		view.querySelectorAll<HTMLButtonElement>(".modes button").forEach((b) => (b.onclick = () => setMode(b.dataset.mode as "chat" | "term")));
 		view.querySelector<HTMLElement>(".head-info")!.onclick = () => fullScreen(true);
 		if (pendingMode === "term") setMode("term");
+		else if (own?.term) setMode("term", true);
 		pendingMode = undefined;
 		chat.reveal(scene.route.at);
 		opened();
-		claim();
+		if (!own) claim();
+		else if (own.typing) composer.box.focus({ preventScroll: true }); // he goes on typing in the box he was in; a move he did not ask for takes no other focus
 	}
 	/** The session view shows its chat or its terminal, one at a time; the terminal mirrors the pane only while it shows. */
-	function setMode(mode: "chat" | "term") {
+	function setMode(mode: "chat" | "term", quiet = false) { // quiet: the page went on by itself, and his keys never go into another session's terminal for it
 		if (scene.route.view !== "session") return;
 		const key = scene.route.key, root = view.querySelector<HTMLElement>(".comms-in");
 		if (!root) return void (pendingMode = mode === "term" ? "term" : undefined);
@@ -109,12 +113,12 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 		const turn = ++modeTurn, name = locate(scene.net, key)?.u.name ?? scene.info?.name ?? key;
 		if ((held = holdOf(key))) return host.replaceChildren(h("p", { class: "term-hold", role: "status" }, held));
 		// Switching to the terminal gives it the keyboard once, on a desktop; a phone opens its soft keyboard with the terminal's Keyboard button (a focus without a tap does not open it).
-		void embedTerminal(key, name, host).then((off) => (turn === modeTurn && scene.route.view === "session" && scene.route.key === key ? ((unembed = off), matchMedia("(pointer: fine)").matches && host.querySelector<HTMLElement>(".term-sink")?.focus({ preventScroll: true })) : off()));
+		void embedTerminal(key, name, host).then((off) => (turn === modeTurn && scene.route.view === "session" && scene.route.key === key ? ((unembed = off), !quiet && matchMedia("(pointer: fine)").matches && host.querySelector<HTMLElement>(".term-sink")?.focus({ preventScroll: true })) : off()));
 	}
 	return {
 		get chat() { return chat; },
-		/** It shows its terminal. */
-		get term() { return shown === "term"; },
+		/** The page is about to go on to `key` by itself: in the mode it is in, and with the keyboard only if he is in the box. */
+		onward: (key: string) => void (onward = { key, term: shown === "term", typing: Boolean(composer && document.activeElement === composer.box) }),
 		/** A session other than the one shown: the comms start over for `key`. */
 		open(key: string) {
 			[chat, composer, asker, picker, target] = [undefined, undefined, undefined, undefined, undefined];
