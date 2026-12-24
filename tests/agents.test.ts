@@ -180,13 +180,16 @@ test("the net: a unit carries its agent and the session before it, a moved pane 
 	const at = (id: string, pane: string, ws = "wA") => ({ id, name: id, status: "idle", herdrLocation: { status: "current", paneId: pane, workspace: { id: ws, label: ws }, tab: { id: `${ws}:t`, label: "t" } } }) as Session;
 	const pane = (id: string, ws = "wA") => ({ pane_id: id, tab_id: `${ws}:t`, workspace_id: ws, agent: "pi", tokens: { sb_role: "main" } }) as Pane;
 	let sessions = [at("s1", "p1")], panes = [pane("p1")];
-	const source = netSource({ run: async () => { throw new Error("the world supplies the panes"); }, sessions: async () => sessions, world: async () => ({ panes, tabs: [], workspaces: ["wA", "wB"].map((id) => ({ workspace_id: id, label: id })) }), agents: w.server() });
+	const agents = w.server(), asked: string[] = [];
+	const source = netSource({ run: async () => { throw new Error("the world supplies the panes"); }, sessions: async () => sessions, world: async () => ({ panes, tabs: [], workspaces: ["wA", "wB"].map((id) => ({ workspace_id: id, label: id })) }), agents: { ...agents, heir: (id) => (asked.push(id), agents.heir(id)) } });
 	const units = async () => (await source.read()).bases.flatMap((b) => [...b.tabs.flatMap((x) => x.units), ...b.outside].map((u) => [b.id, u.key, u.agent, u.step, u.from]));
 	assert.deepEqual(await units(), [["wA", "s1", undefined, undefined, undefined]]);
 	w.role("s1", "s2");
 	[sessions, panes] = [[at("s2", "p2")], [pane("p2")]];
 	assert.deepEqual(await units(), [["wA", "s2", "s1", 1, "s1"]]);
 	assert.deepEqual([source.lookup("s1")?.live, source.lookup("s1")?.successor], [false, "s2"], "in another pane");
+	assert.equal(source.lookup("s2")?.live, true);
+	assert.deepEqual([...new Set(asked)], ["s1"], "F14: only of a session that left");
 	[sessions, panes] = [[at("s2", "p9", "wB")], [pane("p9", "wB")]];
 	assert.deepEqual(await units(), [["wB", "s2", "s1", 1, "s1"]]);
 	[sessions, panes] = [[at("s2", "p9", "wB"), at("m9", "p8", "wB")], [{ ...pane("p9", "wB"), tokens: {} }, pane("p8", "wB")]];

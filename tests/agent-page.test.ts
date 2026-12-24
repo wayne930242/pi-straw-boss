@@ -217,6 +217,23 @@ test("F5: a file refused around the change is told in the successor's box, which
 	assert.deepEqual([to.el.value, to.note()], ["what is this?", refused.body.reason]);
 });
 
+test("F5: a command button's late answer is told in the successor's box", async () => {
+	let reply!: (a: Answer) => void;
+	learn(netOf(unit("j1")));
+	const root = new El("div");
+	page.body.append(root);
+	const c = mountComposer(root as never, "j1", (action) => (action === "commands" ? Promise.resolve({ ok: true, status: 200, body: { commands: [{ name: "compact" }] } }) : new Promise<Answer>((done) => (reply = done))), undefined, { commands: { row: false, terminal() {} } });
+	c.update({ name: "j1", control: true, live: true, mark: "idle", online: true, commands: true });
+	await settle();
+	c.commands()[0]!.run();
+	root.remove();
+	learn(netOf(next("j2", "j1", 1, "j1")));
+	const at = box("j2");
+	reply({ ok: false, status: 409, body: { reason: "The pane moved to another session." } });
+	await settle();
+	assert.equal(at.note(), "The pane moved to another session.");
+});
+
 test("a file stored, and queued messages taken back, after the page went on: both arrive in the successor's box", async () => {
 	let reply!: (a: Answer) => void;
 	learn(netOf(unit("w1")));
