@@ -19,9 +19,9 @@
   },
   "quiet": {
     "ceiling": 16000,
-    "raw": 3600,
-    "gz": 1700,
-    "sha": "4016e5b308ce7ba73dad23af41e3d442f04c696e"
+    "raw": 2644,
+    "gz": 1126,
+    "sha": "156cb76edc1933113516ec0ae2fd1bf5efec833d"
   },
   "zen": {
     "ceiling": 180000,
@@ -31,9 +31,9 @@
   },
   "eager": {
     "ceiling": 180000,
-    "raw": 165412,
-    "gz": 58221,
-    "sha": "4016e5b308ce7ba73dad23af41e3d442f04c696e"
+    "raw": 170076,
+    "gz": 60035,
+    "sha": "156cb76edc1933113516ec0ae2fd1bf5efec833d"
   },
   "chat": {
     "ceiling": 700000,
@@ -46,5 +46,11 @@
     "raw": 187738,
     "gz": 37547,
     "sha": "4016e5b308ce7ba73dad23af41e3d442f04c696e"
+  },
+  "ade": {
+    "ceiling": 64000,
+    "raw": 23161,
+    "gz": 7219,
+    "sha": "156cb76edc1933113516ec0ae2fd1bf5efec833d"
   }
 }
