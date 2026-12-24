@@ -25,7 +25,7 @@ export const observed = (socket: string, env = process.env): OpenScreen => (pane
 	const broken = () => over || ((over = true), stop(), heard("broken"));
 	try {
 		const args = ["terminal", "session", "observe", pane, "--cols", String(cols), "--rows", String(rows)];
-		const child = spawn(resolveExe("sh"), ["-c", HOLD, "sh", resolveExe(env.HERDR_BIN_PATH || "herdr"), ...args], { env: { ...env, HERDR_SOCKET_PATH: socket }, stdio: ["pipe", "pipe", "ignore"] });
+		const child = spawn("/bin/sh", ["-c", HOLD, "sh", resolveExe(env.HERDR_BIN_PATH || "herdr"), ...args], { env: { ...env, HERDR_SOCKET_PATH: socket }, stdio: ["pipe", "pipe", "ignore"] });
 		stop = () => (child.stdin.destroy(), child.stdout.destroy());
 		for (const from of [child, child.stdin, child.stdout]) from.on("error", broken);
 		createInterface({ input: child.stdout }).on("line", (text) => {
