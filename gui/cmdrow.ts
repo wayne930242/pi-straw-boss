@@ -78,11 +78,11 @@ export function mountCommands({ ask, press }: RowDeps) {
 		if (at >= 0) (buttons.children[at] as HTMLElement | undefined)?.focus();
 	}
 	async function search() {
-		const mine = ++turn, typed = find.value, prefix = typed.trim().replace(/^\//, "").slice(0, 64), r = /\s/.test(prefix) ? undefined : await ask({ prefix, builtins: true }).catch(() => undefined);
+		const mine = ++turn, typed = find.value, prefix = typed.trim().replace(/^\//, "").slice(0, 64), spaced = /\s/.test(prefix), r = spaced ? undefined : await ask({ prefix, builtins: true }).catch(() => undefined);
 		if (mine !== turn || list.hidden) return; // typed on, or closed, meanwhile
-		const found = r?.ok && Array.isArray(r.body.commands) ? (r.body.commands as Cmd[]) : [], stars = starred();
+		const told = r?.ok && Array.isArray(r.body.commands) ? (r.body.commands as Cmd[]) : undefined, found = told ?? [], stars = starred();
 		listed = typed;
-		said.textContent = !found.length ? m.pal_none() : found.filter((c) => c.source !== "builtin").length >= 30 ? m.cmd_type_more() : "";
+		said.textContent = !told && !spaced ? m.cmd_silent() : !found.length ? m.pal_none() : found.filter((c) => c.source !== "builtin").length >= 30 ? m.cmd_type_more() : "";
 		items.replaceChildren(...found.map((c) => {
 			const go = h("button", { type: "button", class: "cmd-item", title: saidOf(c) }, ...label(c)), on = stars.includes(c.name), s = h("button", { type: "button", class: "cmd-star", "aria-pressed": String(on), "aria-label": m.cmd_star({ command: `/${c.name}` }), title: m.cmd_star({ command: `/${c.name}` }) }, on ? "★" : "☆");
 			go.onclick = () => (close(), press(c));

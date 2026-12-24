@@ -1892,6 +1892,7 @@
 	"cmd_unread": "The session did not say what its editor holds, so nothing was sent.",
 	"cmd_show_terminal": "Show terminal",
 	"cmd_find": "Find a command",
+	"cmd_silent": "The session did not answer. Try again in a moment.",
 	"cmd_type_more": "There are more: type to find them.",
 	"cmd_star": "Keep {command} in the row",
 	"cmd_full": "The row holds {count}. Take one out first.",

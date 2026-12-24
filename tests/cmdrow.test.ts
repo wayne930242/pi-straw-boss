@@ -217,3 +217,15 @@ test("a press whose answer comes after he left the session is told: by the sessi
 		assert.equal(mounted({ key }).note(), "", "once");
 	}
 });
+
+test("More tells a session that did not answer from a name that matches nothing", async () => {
+	for (const [commands, find, says] of [[null, "", m.cmd_silent()], [undefined, "", m.cmd_silent()], [[], "", m.pal_none()], [null, "a b", m.pal_none()]] as const) {
+		const root = new El("div"), at = (cls: string) => root.find((el) => el.classes.has(cls))[0]!;
+		page.body.append(root);
+		mountComposer(root as never, `silent-${++n}`, (async () => ({ ok: true, status: 200, body: { commands } })) as never, undefined, { commands: { row: true, terminal() {} } }).update({ name: "kid", control: true, live: true, online: true, mark: "idle", commands: true } as never);
+		at("cmd-more").click();
+		at("cmd-find").type(find);
+		await new Promise((r) => setTimeout(r, 5));
+		assert.equal(at("cmd-said").textContent, says, JSON.stringify([commands, find]));
+	}
+});

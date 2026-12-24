@@ -1661,6 +1661,7 @@
 	"cmd_unread": "讀不到終端機輸入框的內容，所以沒有送出。",
 	"cmd_show_terminal": "看終端機",
 	"cmd_find": "找指令",
+	"cmd_silent": "這個 session 沒有回應，請稍後再試。",
 	"cmd_type_more": "還有更多，輸入名稱來找。",
 	"cmd_star": "把 {command} 放在常用列",
 	"cmd_full": "常用列最多 {count} 個，請先拿掉一個。",
