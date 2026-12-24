@@ -32,11 +32,13 @@ type Raised = { id: string; ws: string; tower: string; wait: BossWait; box: bool
 const openWaits = (net: Net | undefined): Raised[] =>
 	[...(net?.bases ?? []).map((b) => ({ ws: b.id, tower: b.tower, box: Boolean(b.box) })), { ws: HEAD_KEY, tower: net?.head, box: false }]
 		.flatMap(({ ws, tower, box }) => (tower?.service?.memory?.bossWaits ?? []).flatMap((wait) => (wait.state ? [] : [{ id: `${ws}\u001f${wait.id}`, ws, tower: tower!.key, wait, box }])));
+/** The workspaces whose tower's waits are in this snapshot. */
+const told = (net: Net) => new Set([...net.bases.flatMap((b) => (b.tower?.service?.memory ? [b.id] : [])), ...(net.head?.service?.memory ? [HEAD_KEY] : [])]);
 /** Those that the agent of session `key` raised, in this session or an earlier one. */
 export const raisedBy = (net: Net | undefined, key: string | undefined): Raised[] => openWaits(net).filter(({ wait }) => ((from) => key && from && agentOf(from) === agentOf(key))(wait.card?.from?.key));
 
 /** The cards of the open waits, by wait. They outlive the conversation they were drawn in: a half-typed reply is still there when the agent goes on in another session, and when he comes back from another agent. */
-interface Kept { card: ReturnType<typeof waitCard>; /** The tower that holds the wait now. */ tower: string }
+interface Kept { ws: string; card: ReturnType<typeof waitCard>; /** The tower that holds the wait now. */ tower: string }
 const cards = new Map<string, Kept>();
 /** The errors whose "Try again" was pressed, by session and entry, and whether it is known to have gone: one press for each, however often the card is drawn again. */
 const tries = new Map<string, "sent" | "unsure">();
@@ -47,12 +49,13 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 	ask.dataset.tag = m.ade_tag_answer(); // drawn in ADE only (adetalk.css)
 	function drawWaits(net: Net | undefined, key: string | undefined, live: boolean) {
 		const open = new Set(openWaits(net).map((r) => r.id)), mine = raisedBy(net, key).filter((r) => !r.wait.answered || cards.has(r.id)); // one he answered elsewhere is no question; one he answered here says so until its tower is done with it
-		for (const [id, { card }] of cards) {
+		const known = net && told(net);
+		for (const [id, { ws, card }] of cards) {
 			if (!mine.some((r) => r.id === id)) card.el.remove();
-			if (net && !open.has(id)) cards.delete(id);
+			if (known?.has(ws) && !open.has(id)) cards.delete(id); // a tower that is not there for a moment is not done with it
 		}
 		for (const { id, ws, tower, wait, box } of mine) {
-			const had = cards.get(id), kept: Kept = had ?? { tower, card: waitCard({ host: "row", open: true, wait, actions: waitActions({ ws, id: wait.id, tower }, (action, body) => post(kept.tower)(action, body)), ...(ws === HEAD_KEY && { head: true }), ...(box && { box }) }) };
+			const had = cards.get(id), kept: Kept = had ?? { ws, tower, card: waitCard({ host: "row", open: true, wait, actions: waitActions({ ws, id: wait.id, tower }, (action, body) => post(kept.tower)(action, body)), ...(ws === HEAD_KEY && { head: true }), ...(box && { box }) }) };
 			kept.tower = tower;
 			if (!had) cards.set(id, kept);
 			if (!waits.contains(kept.card.el)) waits.append(kept.card.el);

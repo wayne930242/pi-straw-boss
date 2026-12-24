@@ -264,6 +264,24 @@ test("T2: a half-typed reply stays with its wait when the agent goes on in anoth
 	next.update({ net: net() });
 });
 
+test("RR-F003: a half-typed reply outlives a snapshot without its tower", () => {
+	mode("ade");
+	const w = ended(), held = net(wait("W8", "g1")), gone = { bases: [{ ...held.bases[0]!, tower: null }] } as unknown as Net, reply = () => w.cls("wait-box")[0]!;
+	w.update({ net: held, key: "g1" });
+	w.cls("wait-card")[0]!.find((el) => el.dataset.act === "reply")[0]!.click();
+	reply().type("the first, bec");
+	for (const away of [gone, { bases: [] } as unknown as Net]) {
+		w.update({ net: away, key: "g1" });
+		assert.equal(w.cls("wait-card").length, 0);
+		w.update({ net: held, key: "g1" });
+		assert.equal(reply().value, "the first, bec");
+	}
+	w.update({ net: net(), key: "g1" });
+	w.update({ net: held, key: "g1" });
+	assert.equal(reply().value, "", "its tower was there and no longer had the wait");
+	w.update({ net: net() });
+});
+
 test("T4: when one call of several gets its result, the rows he opened stay open with their diff unfolded, and the ones he closed stay closed, in every mode", () => {
 	for (const name of ["ade", "dashboard"] as const) {
 		mode(name);

@@ -374,6 +374,43 @@ test("F001: a place he chose himself meanwhile keeps the focus, and he who was i
 	assert.ok(page.activeElement === page.body);
 });
 
+test("RR-F001: a place he chose while the new session is late keeps the focus through one more change", async () => {
+	const v = await views({ view: "agent", agent: "tw1" }, netOf(unit("tw1")), undefined, true), other = new El("input");
+	page.body.append(other);
+	v.focus.history(read("tw1"));
+	v.box().focus();
+	await v.snapshot(netOf(next("tw2", "tw1", 1, "tw1")));
+	other.focus();
+	await v.snapshot(netOf(next("tw3", "tw1", 2, "tw2")));
+	assert.ok(page.activeElement === other, "while it is late");
+	v.focus.history(read("tw3"));
+	assert.ok(page.activeElement === other, "and once it is here");
+});
+
+test("RR-F002: a new session that opens on a question gives him the box back once the box takes words", async (t) => {
+	const html = new El("html");
+	Object.assign(page, { documentElement: html });
+	html.dataset.mode = "ade";
+	t.after(() => void Object.assign(page, { documentElement: undefined }));
+	const v = await views({ view: "agent", agent: "tv1" }, netOf(unit("tv1")), undefined, true), other = new El("input");
+	page.body.append(other);
+	const asks = (key: string, agent: string, step: number, from: string, mark: Unit["mark"]) => netOf({ ...next(key, agent, step, from), mark });
+	v.focus.history(read("tv1"));
+	v.box().focus();
+	await v.snapshot(asks("tv2", "tv1", 1, "tv1", "waiting"));
+	v.focus.history(read("tv2"));
+	assert.equal(v.box().disabled, true);
+	await v.snapshot(asks("tv2", "tv1", 1, "tv1", "idle"));
+	assert.ok(page.activeElement === v.box());
+	await v.snapshot(asks("tv3", "tv1", 2, "tv2", "waiting"));
+	v.focus.history(read("tv3"));
+	other.focus();
+	await v.snapshot(asks("tv3", "tv1", 2, "tv2", "waiting"));
+	page.focused = undefined;
+	await v.snapshot(asks("tv3", "tv1", 2, "tv2", "idle"));
+	assert.ok(page.activeElement === page.body, "he went somewhere else meanwhile, and left it");
+});
+
 test("F005: in ADE the details sheet takes the focus, and gives it back to its button when it closes", async () => {
 	const v = await views({ view: "agent", agent: "sh1" }, netOf(unit("sh1")), undefined, true), button = v.view.querySelector(".head-info")!, other = new El("input");
 	page.body.append(other);

@@ -104,10 +104,10 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 	/** He goes on typing in the box he was in, as soon as it takes words, unless he has put the focus somewhere himself meanwhile. */
 	function resume() {
 		if (!writing || !composer) return;
-		writing = false;
-		const at = document.activeElement;
-		if (!at || at === document.body || at === view) composer.box.focus({ preventScroll: true });
+		if ((writing = unplaced()) && !composer.box.disabled) (composer.box.focus({ preventScroll: true }), (writing = false)); // a box shut by a question waits for its answer
 	}
+	/** Nothing on the page has the focus by his own choice. */
+	const unplaced = () => ((at) => !at || at === document.body || at === view)(document.activeElement);
 	/** He was typing in the session before, in its terminal or in a box whose successor is not here yet: what he types on goes nowhere, not to the page's keys either, until he puts the focus somewhere. */
 	function hush() {
 		Object.assign(view, { tabIndex: -1 }).setAttribute("data-hush", "");
@@ -156,7 +156,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 	return {
 		get chat() { return chat; },
 		/** The page is about to go on to `key` by itself: in the mode it is in, and with the keyboard only if he is in the box. */
-		onward: (key: string) => void (onward = { key, term: shown === "term", typing: writing || Boolean(composer && document.activeElement === composer.box), sink: Boolean(document.activeElement?.matches(".term-sink") && view.contains(document.activeElement)) }),
+		onward: (key: string) => void (onward = { key, term: shown === "term", typing: (writing && unplaced()) || Boolean(composer && document.activeElement === composer.box), sink: Boolean(document.activeElement?.matches(".term-sink") && view.contains(document.activeElement)) }),
 		/** A session other than the one shown: the comms start over for `key`. */
 		open(key: string) {
 			[chat, composer, asker, tail, picker, target] = [undefined, undefined, undefined, undefined, undefined, undefined];
