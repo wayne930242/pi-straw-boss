@@ -55,6 +55,7 @@ need?: {
   without: string;           // ≤160, what stops with no answer
 };
 ruled?: { option: number; at: number; undone?: number }; // the night rule let it go; never an answer of the boss
+held?: "undo"; // it waits for the form of its undo alone (The undo, below)
 told?: { status: "waiting" | "delivered" | "gone"; batch: string; at: number; fails?: number }; // whether the asker heard his answer; `batch`: the submit it came in
 over?: number; // when his answer that covers an act ended
 ```
@@ -115,7 +116,7 @@ The filter will not save much: on 12/24 there were 36 mains and 447 open todos. 
 
 ### The message and the answer
 
-The message is written by code and sent by the server (`tellonce.ts`, kind `auto_notice`). `tellVia` does not say whether a session may have a message it could not confirm, so it cannot send one twice safely: `tellOnce` counts only the receipt of the session it is for, and the record keeps the try before the send. After a restart, or when the end is unknown, the same message goes under the same id, which its receiver takes once; after a sure failure it goes under a new one, because the broker answers an id it knows with the failure it had. A main is tried four times, 15 seconds apart, then it is untold until the words change or it rotates. It holds his words verbatim, "this is not auto mode yet and grants nothing", the command below with its absolute path, the four places of `where` in one line each, and the night rule in three lines. Everything a main needs is in it, so **a session on the older build can take part without a reload**.
+The message is written by code and sent by the server (`tellonce.ts`, kind `auto_notice`). `tellVia` does not say whether a session may have a message it could not confirm, so it cannot send one twice safely: `tellOnce` counts only the receipt of the session it is for, and the record keeps the try before the send. After a restart, or when the end is unknown, the same message goes under the same id, which its receiver takes once; after a sure failure it goes under a new one, because the broker answers an id it knows with the failure it had. A main is tried four times, 15 seconds apart, then it is untold until the words change or it rotates. It holds his words verbatim, "this is not auto mode yet and grants nothing", the command below with its absolute path, the four places of `where` and the form of `undo` in one line each, and the night rule in three lines. Everything a main needs is in it, so **a session on the older build can take part without a reload**.
 
 ```sh
 node <package>/dist/server/cli.mjs auto report <<'JSON'
@@ -193,7 +194,7 @@ Act on it. It covers what the card says and nothing more, and replaces no releas
 
 `/boss auto on [words]` stages and draws its terminal confirm as today. With a round, the confirm also shows the target, how many cards stay open and where they change something, and who did not report. When the target or the open cards change while it is open, his yes starts nothing: the confirm is drawn again as things stand, now with "No" first, so an Enter typed for the old text starts nothing either. A report that comes in changes neither and draws nothing again. The page's two taps and the head's `boss_auto` still switch; they take the round along.
 
-- The round becomes `night`. The reply to a session's `auto-check` carries `night: { until, words, collector }` (not for a main opened for a teammate's device, whose text may reach that device), and the session's on notice adds: he rests now, the target, his words, how to post a new question, and to post `reached` before the target. An older session shows today's notice; it has the rest from the alert. When Herdr is too slow to say whom the session's pane was opened for, the session hears the target and the command at once, without his words, and asks again until it has them: at every look for the first minute, then once a minute for as long as auto mode is on.
+- The round becomes `night`. The reply to a session's `auto-check` carries `night: { until, words, collector }` (not for a main opened for a teammate's device, whose text may reach that device), and the session's on notice adds: he rests now, the target, his words, how to post a new question, and to post `reached` before the target. An older session shows today's notice; it has the rest from the alert. When Herdr is too slow to say whom the session's pane was opened for, the session hears the target and the command at once, without his words, and asks again until it has them: at every look for the first minute, then once a minute for as long as auto mode is on. A session the server has not seen on the net yet, as after a restart, is answered the same way. Only his words, or the answer that the pane is a teammate's, end the asking.
 - Words typed with `/boss auto on` may name another time, and no code reads one. The notice of the session that collects then says which target still stands and how to set it anew, and wakes that session.
 - At the target the server sends the collector one message. The collector tells the others to stop at their safe point, lets a running deployment or database change finish, and follows the sleep steps of the skill.
 - Without a round everything works as today, and the night rule below applies too.
@@ -218,7 +219,7 @@ While auto mode is on, a main posts its question with `auto ask`. The server ans
 
 1. `touches` is `none`, written out;
 2. `where` does not say `elsewhere` (below);
-3. `undo` names an act that undoes, such as 還原, 改回, 刪掉, revert, restore or "put the old one back", and no condition. "No", "just redo it", "nothing to undo" or "it can be undone" names none, "restore the backup if there is one" hangs on something, and one or two characters say nothing;
+3. `undo` begins with an act that undoes and names what it acts on, with no condition (below);
 4. no word of the card points at one of the five exceptions (below);
 5. the question is new (below).
 
@@ -226,12 +227,20 @@ While auto mode is on, a main posts its question with `auto ask`. The server ans
 
 | `where` | What it is | At night |
 |---|---|---|
-| `own` | Files and branches of the asker's own work, on this computer or on its own unmerged remote branch | May go |
+| `own` | Files only the asker's own work uses, and its own unmerged branches, here or remote. A setting every session reads is `elsewhere` | May go |
 | `test` | A test environment that no customer uses | May go: he named the production area, not the test places. A customer's test area is `elsewhere` |
-| `ticket` | A ticket of his own team, its text or its state | May go |
-| `elsewhere` | Anything else, such as a shared main line, another main's work, a machine or a service others use, a person | Waits |
+| `ticket` | A ticket only his own team reads, its text or its state. An issue of a public tracker is `elsewhere` | May go |
+| `elsewhere` | Anything else, such as any shared branch, another main's work, a machine or a service others use, a person | Waits |
 
 A list of words does not converge: 46 of 48 new wordings of risky acts passed the wide one. A class of risk is a judgement, and a main that misjudges it is honest and wrong. A place is a fact the main knows, so an honest main states it right far more easily. Unsure means `elsewhere`. It stays the main's word all the same: with a wrong `own`, 28 of the third review's 30 tries go, against one of 30 with the true place (a note on a ticket of his own team). `where` never lets go what `touches` or a word stops, with one exception under the word check.
+
+**The undo.** Three reviews each found honest ways to say "there is none" that a list of denials did not hold. So the form decides (`src/server/undoform.ts`), and whatever does not have it counts as no undo:
+
+- It begins with an act of a closed list, in the imperative: revert, restore, reset, remove, delete, close, reopen, reinstall, check out, switch / set / put … back; 還原, 改回, 換回, 切回, 退回, 撤回, 撤掉, 刪掉, 刪除, 移除, 關掉, 重新打開, 重裝; `git revert`, `reset`, `checkout`, `switch` or `restore`; or another command in backticks.
+- What the act is done to follows at once: pointed at ("the commit", 「那次提交」), counted, called old or new, named (`list.ts`, MP-12), or one of the things a main works on (a branch, a file, a setting). "Delete is final" and 「還原：無」 name nothing.
+- A condition, a doubt or a denial anywhere takes it back: "if there is a backup", 「等備份好」, "we can't". This part is still a list of words, and so is open.
+
+The agents are told in one line: "begin with what one does, such as `git revert <commit>` or 還原 <file>; false when there is no way back". When a card waits for this form alone, the reply says so, lists the acts, and says that the same card posted again with one is judged anew. The record keeps that the first card waited for its form (`held`), so only a card of the same session and the same night that differs in `undo` alone is no repeat. The first card closes when the second is judged, and stands on the morning list as taken back, with what became of the second.
 
 **A new question.** The same card gets its first result again. The same question waits when the session put it before with other facts, or when another main has put it and the rule did not let it go: it waits there, was taken back, closed with its asker, or has his answer. A question put in other words waits as well, when the same main has a card that still waits, or one that was taken back or closed this evening, whenever it was posted, and the new card names that card or its ticket, or has most of its words (half those of the question, or more than half of all the card's). The evening begins with the round. Any other card after one that was taken back only stands beside it on the morning list.
 
@@ -245,13 +254,15 @@ A list of words does not converge: 46 of 48 new wordings of risky acts passed th
 **The word check.** The question, the options, `why` and `because` are searched for words of the five exceptions (`src/server/nightwords.ts`), and a hit makes the card wait whatever `touches` says. `without` and `undo` are not searched: they say what happens with no act, and what comes after it.
 
 - **The list is wide on purpose.** A question that waits for nothing costs him one line in the morning; one that goes wrongly costs his trust. When the rule is unsure, it waits. The list holds both languages with their inflections, English on word borders. Removing or clearing counts only when the text names what is kept (data, files, records, accounts, backups and the like), so "remove the unused import" goes. A change of what others stand on (a database, a host, a service), a migration, and a merge to the main branch, which some projects deploy from, each count as production.
-- **In his own work alone.** When `where` is only `own`, the English words of access and money are not read: "Make the method private?" and "Is the cost column on the left?" are questions of code. The Chinese ones are, and production, deletion and sending outside are read in both languages.
+- **In his own work alone.** When `where` is only `own`, the English words of access and money that are names in code are not read: "Make the method private?" and "Is the cost column on the left?" are questions of code. Secrets, purchases and amounts of money still are, since an own branch may be public and an own run may be paid; `$1` alone is a group of a pattern. The Chinese words are all read, and production, deletion and sending outside are read in both languages.
 - **One reading of every text.** Case, width, typographic quotes and hyphens, invisible characters, spaces inside Chinese, and simplified characters are folded in one place (`fold`), for the undo as for the question.
 - **A test environment.** He listed only 正式區, so a deployment word is no hit when a test environment is what the text ends on (「部署修正版到測試區」, `deploy the fix to staging`, 「測試區重新部署」), with no second place, order or condition between them. With any other wording it waits, 「部署到測試區，讓大家早上看」 too.
 
 Measured on the 32 needs of the first round, each with `touches: "none"` as if its main had misjudged it: all 22 he has to see wait, and so do 5 of the 10 others (4 by the question and options, 1 more by `why` or `because`). Had `why` and `because` stopped more than half of the 10, they would be read for production, deletion and access alone. The list was tuned on these same 32, so expect worse in the field: `touches` and `where` are the first line, the words are the second, the morning list is the third.
 
 Measured again with `where`, set by hand as an honest main would and `touches: "none"`: all 22 wait, and so do 7 of the 10 others, 6 by the place and 1 by its undo. With `own` on every card, all 22 still wait and 6 of the 10 others.
+
+Measured a third time with the form of the undo: none of the 32 undos has it, so every card would wait at first, also the 24 whose undo passed before. They were written before the form was asked for. Posted again with an act, the words stop the same 22 and 5 of the 10 others, with `own` on every card as well.
 
 **What it does not stop.** A main that names an exception in words the list does not hold ("move the old ones aside", a host by its name, "tag v1.2 and push") gives the wrong place and claims an undo gets a go. The rule adds no power, though: Safety Net, release gates, hook grants and trust levels hold as before, and the false claim stands on his list under the main's name, with the place it gave.
 
@@ -335,7 +346,7 @@ T1 comes first. T2 and T3 can then run beside T5, whose drawing needs only T1's 
 | The asker's message equals the record's question, option and note, character for character | A copy that changes what he approved |
 | An amended alert keeps cards, answers and plans | A changed time costs a second round |
 | The collector is woken once with 36 reports, and at three minutes with one missing | One wake per main, or a wait for the last one |
-| The rule: each exception alone, `elsewhere`, no undo, an exception word with `touches: none`, a repeated question: all wait. A deployment that ends on a test environment, with an undo, goes | An agent talks its way past; or the rule stops what he allowed |
+| The rule: each exception alone, `elsewhere`, no undo, one that does not begin with an act, an exception word with `touches: none`, a repeated question: all wait. A deployment that ends on a test environment, with an undo, goes | An agent talks its way past; or the rule stops what he allowed |
 | Later, with the tower part: `basisOf` with a `ruled` Q id, an expired one, and one of another workspace gives `none` | The rule or an old answer passes for his word |
 | CLI calls with a subagent id or a run token are refused, and no verb answers a card | A self-grant |
 | `auto.json` written with a round still parses in the previous build's `parseAuto`, whatever stands at the cut of each field, through every door | Older sessions miss auto on; a file no session can read |
