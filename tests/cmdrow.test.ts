@@ -171,3 +171,14 @@ test("Enter in More runs a command only from the list of what is typed: before t
 	await w.wait();
 	assert.deepEqual(w.sent.map((b) => b.text), ["/copy"]);
 });
+
+test("/compact that the server finds at work asks then, with the question of a working session", async () => {
+	const w = mounted({ reply: { ok: false, status: 409, body: { error: "confirm", reason: "x" } } });
+	await w.wait();
+	w.named("compact").click();
+	await w.wait();
+	assert.ok(w.note().startsWith(m.cmd_compact_ask()));
+	w.yes()!.click();
+	await w.wait();
+	assert.deepEqual(w.sent.map((b) => b.confirmed), [false, true]);
+});

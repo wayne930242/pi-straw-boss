@@ -363,6 +363,7 @@ export function createControl({ stateDir, auto, asks, board, line, bridge, lan, 
 					const barred = cleanRefusal(await answers?.probe(key, undefined, true));
 					if (barred) throw no(409, barred.error, barred.reason);
 					pane = await live(found); // the check took up to 4 s (dialogs.ts)
+					if (text.trim() === "/compact" && pane.agent_status === "working" && json.confirmed !== true) throw no(409, "confirm", "It is working now, and /compact stops that turn; confirm to send it."); // the page may have seen it at rest
 				}
 				if (operate) { // the text joins whatever draft the editor holds (pasted at the cursor, then Enter), so it goes only into an empty one (probe.ts)
 					const e = await answers?.probe(key, undefined, true);

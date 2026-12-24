@@ -1064,3 +1064,16 @@ test("commands: the page's question for the built-ins and its row's names reache
 	assert.deepEqual(hub.asked, [["sess-1", "", { builtins: true, names: ["new"] }], ["sess-1", "", {}]]);
 	for (const names of ["new", [3], Array(9).fill("a")]) assert.equal((await send(gui, "sessions/sess-1/commands", { prefix: "", names })).status, 400);
 });
+
+test("clean: /compact to a session that began to work after the page's last look asks first, and says so before anything is written", async () => {
+	const { gui, hub, typed, state } = await answering();
+	hub.editor = { editor: "empty", covered: false };
+	const press = (extra = {}) => input(gui, "/compact", "send", { clean: true, ...extra });
+	state.agent_status = "working";
+	const r = await press();
+	assert.deepEqual([r.status, r.body.error, typed()], [409, "confirm", []]);
+	assert.equal((await press({ confirmed: true })).status, 200);
+	state.agent_status = "idle";
+	assert.equal((await press()).status, 200, "at rest it needs no question");
+	assert.equal(typed().length, 2);
+});
