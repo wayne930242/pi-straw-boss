@@ -4,6 +4,7 @@ import { localeOf, type Locale } from "./locale.ts";
 import type { Kit } from "./state.ts";
 import { todosOf } from "./items.ts";
 import { snapshotScan } from "./todo.ts";
+import { rideOf } from "./sliptodo.ts";
 import { SENDER_KEYS } from "./train/accept.ts";
 import type { CarFact } from "./train/carfacts.ts";
 import { slipsInText } from "./train/cars.ts";
@@ -112,11 +113,11 @@ export function registerCarRows(d: CarRowsDeps) {
 		/** `/boss cars`: asks the server first, so the text is the newest. */
 		async text(): Promise<string> { await refresh(); return carsText(rows(), todos(), d.me(), d.lang(), d.now()); },
 		answered: () => answered,
-		/** The heads of this session's cars that ride or landed, when the server that answers now takes the sender's own lines of a slip; asked at each slip, since an update waits for a train to end and a rollback does not. */
+		/** This session's cars that ride or landed (`rideOf`), when the server that answers now takes the sender's own lines of a slip; asked at each slip, since an update waits for a train to end and a rollback does not. */
 		async rides(): Promise<ReadonlySet<string> | undefined> {
 			const reply = d.me() ? await d.call({ cmd: "cars-rows", session: d.me() }).catch(() => undefined) : undefined, takes = reply?.ok ? reply.takes : undefined;
 			if (!Array.isArray(takes) || !SENDER_KEYS.every((k) => takes.includes(k))) return undefined;
-			return new Set((Array.isArray(reply!.cars) ? (reply!.cars as CarFact[]) : []).filter((f) => f.phase !== "returned" && f.phase !== "dropped").map((f) => f.head));
+			return new Set((Array.isArray(reply!.cars) ? (reply!.cars as CarFact[]) : []).filter((f) => f.phase !== "returned" && f.phase !== "dropped").map((f) => rideOf(f.app, f.head)));
 		},
 	};
 }

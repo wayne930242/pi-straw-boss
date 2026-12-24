@@ -108,7 +108,7 @@ export function carFileName(app: string, head: string): string {
 }
 
 /** What a slip's `todo:` can say to a reader outside the sender's session: a uid, or none. */
-const isCarTodo = (v: unknown): v is string => typeof v === "string" && (v === "none" || UID.test(v));
+export const isCarTodo = (v: unknown): v is string => typeof v === "string" && (v === "none" || UID.test(v));
 
 const label = (file: { car: { tickets: string[] } }) => file.car.tickets[0] ?? "?";
 

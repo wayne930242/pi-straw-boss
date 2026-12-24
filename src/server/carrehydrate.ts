@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { addState, type CarFile, type NoticeRecord, slipFacts } from "../train/cars.ts";
-import type { CarBook } from "./carbook.ts";
+import { blockKey, type CarBook } from "./carbook.ts";
 import type { Unconfirmed } from "./carkeep.ts";
 import { iso } from "./phrase.ts";
 import { slipRefusals } from "../train/slipcheck.ts";
@@ -36,7 +36,7 @@ export interface RehydrateDeps {
 /** The car as the book takes it back: its file and saved notice, and the forward of its slip to its integrator, at its receipt. */
 function riding(u: Unconfirmed, session: string, path: readonly string[]) {
 	const receipt = u.file.states[0]!, facts = slipFacts(u.slip!)!, at = Date.parse(receipt.at);
-	const forward = { fwd: createHash("sha256").update(`${u.project}/${u.key}/${receipt.at}`).digest("hex").slice(0, 16), from: u.file.coordinator, to: [session], at, slips: [{ ...facts, coordinator: u.file.coordinator, ...(u.file.todo ? { todo: u.file.todo } : {}), ...(u.file.then ? { then: u.file.then } : {}) }], blocks: { [u.file.car.head]: u.slip! } };
+	const forward = { fwd: createHash("sha256").update(`${u.project}/${u.key}/${receipt.at}`).digest("hex").slice(0, 16), from: u.file.coordinator, to: [session], at, slips: [{ ...facts, coordinator: u.file.coordinator, ...(u.file.todo ? { todo: u.file.todo } : {}), ...(u.file.then ? { then: u.file.then } : {}) }], blocks: { [blockKey(u.file.app, u.file.car.head)]: u.slip! } };
 	const notice: NoticeRecord = u.told ?? { v: 1, states: {} };
 	const life = { file: u.file, notice, slip: u.slip! };
 	if (session === receipt.by.session) return { life, forward };

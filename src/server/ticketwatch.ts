@@ -70,7 +70,7 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 	let snapshot: ReturnType<typeof store.list> | undefined;
 	for (const claim of claims) try {
 		const head = lineageOf(d.stateDir, claim.session, memo).at(-1)!, live = d.live().has(head);
-		const slips = d.slips?.() ?? [], where = whereIs(slips.filter(s => s.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase()) && (flying(s) || Date.parse(endOf(s.life!.file)?.at ?? "") >= claim.at) && lineageOf(d.stateDir, s.from, memo).at(-1) === head), slips);
+		const slips = d.slips?.() ?? [], where = whereIs(slips.filter(s => s.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase()) && (!s.life || flying(s) || Date.parse(endOf(s.life.file)?.at ?? "") >= claim.at) && lineageOf(d.stateDir, s.from, memo).at(-1) === head), slips);
 		// An adopter's list may still lack what it adopted, so only what it gave back itself counts.
 		if (live && await givenUp(d, claim, head, items, inFlight(where) || slips.some(s => s.unread && s.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase())), s => s === head || lineageOf(d.stateDir, s, { ...memo, closeouts: [] }).at(-1) === head)) {
 			if (changeTicket(d.stateDir, key, claim)) d.log("ticket-freed", { ticket: claim.ticket, by: head.slice(0, 8) });
