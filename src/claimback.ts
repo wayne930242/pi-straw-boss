@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ClaimDeps } from "./claimlook.ts";
-import { type AskItem, CLAIMS, type Ended, type History, KEEP, KEEP_MAX, type Mark, type Track, type World } from "./claims.ts";
+import { type AskItem, CLAIMS, type Ended, type History, type judge, KEEP, KEEP_MAX, type Mark, type Track, type World } from "./claims.ts";
 import { execFileExe } from "./exe.mjs";
 import { poolEnabled, poolKey, storeOf } from "./pool/store.ts";
 import { untilInput } from "./pool/timeblock.ts";
@@ -27,7 +27,7 @@ const headOf = (repo: string, ref: string) => new Promise<string>((done) => {
 	execFileExe("git", ["-C", repo, "rev-parse", "--verify", "--quiet", `refs/heads/${ref}`], { encoding: "utf8", deadline: 5000, windowsHide: true }, (error: unknown, out: unknown) => done(!error && /^[0-9a-f]{40,64}\s*$/.test(String(out)) ? `; ${ref} at ${String(out).slice(0, 12)}` : ""));
 });
 
-interface Seams { history(now: number): History; /** The next look judges anew. */ again(): void }
+interface Seams { history(now: number): History; /** The next look judges anew. */ again(): void; /** What may go back, on facts of this moment. */ judged(cwd: string): Promise<ReturnType<typeof judge>["go"]> }
 interface Act { ctx: ExtensionContext; items: readonly AskItem[]; ended: readonly Ended[]; now: number; free(): boolean; refused: Map<string, number> }
 
 export function claimBack(kit: Kit, d: Pick<ClaimDeps, "pool" | "ask" | "cars">, seams: Seams) {
@@ -157,20 +157,16 @@ export function claimBack(kit: Kit, d: Pick<ClaimDeps, "pool" | "ask" | "cars">,
 			const keeps = seams.history(now).keeps;
 			for (const [key, id] of names) { const k = keeps.get(key); kept.push(`#${id} until ${clock(k?.until ?? said[key]!.until)} (after ${k?.after ?? said[key]!.after})`); }
 		}
-		const wanted = new Set(back.filter((id) => { const no = Number.isSafeInteger(id) ? absent(id) : "back takes todo numbers"; if (no) not.push(no); return !no; })), seen = new Set<number>();
-		const flying = wanted.size ? await d.ask?.({ cmd: "claim-facts", sessions: [me(), ...seams.history(now).from].slice(0, 16), links: [] }, { start: "never" }).then((r) => (r.ok ? (r as { flying?: World["flying"] }).flying : undefined), () => undefined) : undefined;
+		const wanted = new Set(back.filter((id) => { const no = Number.isSafeInteger(id) ? absent(id) : "back takes todo numbers"; if (no) not.push(no); return !no; })), seen = new Set<number>(), go = wanted.size ? await seams.judged(cwd) : undefined;
 		for (const id of wanted) {
 			if (seen.has(id)) continue;
-			// Todos tied by blockedBy keep their order only together. A closed one goes along, and stays closed.
-			const group = new Set([of(id)!]);
-			for (const x of group) for (const y of list) if (y.status !== "deleted" && (x.blockedBy?.includes(y.id) || y.blockedBy?.includes(x.id))) group.add(y);
-			const all = [...group], live = all.filter(open), left = live.filter((t) => !wanted.has(t.id)), tag = live.filter((t) => wanted.has(t.id)).map((t) => `#${t.id}`).join(", "), lost = all.flatMap((t) => (t.blockedBy ?? []).filter((b) => !list.some((y) => y.id === b && y.status !== "deleted")).map((b) => `#${t.id} is still blockedBy the deleted #${b}`))[0];
-			for (const t of all) seen.add(t.id);
-			const stop = left.length ? `tied by blockedBy to ${left.map((t) => `#${t.id}`).join(", ")}, which would lose its order: name both, or take the blockedBy off` : all.some((t) => !t.uid) ? "the list gave it no uid" : lost ?? live.flatMap((t) => stuckTask(t, now, cwd) ?? [])[0] ?? (flying?.some((f) => all.some((t) => f.todos.includes(t.uid!))) ? "its car waits or rides" : undefined);
-			if (stop) { not.push(`${tag}: ${stop}`); continue; }
-			const text = typeof p.why === "string" && p.why.trim() ? p.why.replace(/\s+/g, " ").trim() : "it will not do it now", r = d.pool ? await d.pool.giveBack(cwd, all.map((t) => t.uid!), await why(live[0], `given back by its main: ${text.slice(0, 120)}`)).catch((e: unknown) => ({ refusal: reasonOf(e) })) : { refusal: "the pool is off" };
+			const t = of(id)!, text = await why(t, `given back by its main: ${(typeof p.why === "string" && p.why.replace(/\s+/g, " ").trim()) || "it will not do it now"}`.slice(0, 150)), { all, no } = go!(t.uid ?? `#${id}`, (x) => wanted.has(x.id)) ?? { all: [], no: "it is not on the list any more" };
+			for (const x of [t, ...all]) seen.add(x.id);
+			const live = all.filter((x) => x.closed === undefined), tag = live.filter((x) => wanted.has(x.id)).map((x) => `#${x.id}`).join(", ") || `#${id}`;
+			if (no) { not.push(`${tag}: ${no}`); continue; }
+			const r = d.pool ? await d.pool.giveBack(cwd, all.map((x) => x.key), text).catch((e: unknown) => ({ refusal: reasonOf(e) })) : { refusal: "the pool is off" };
 			if ("refusal" in r) not.push(`${tag}: ${r.refusal.replace(/^sb: /, "")}`);
-			else given.push(...live.map((t) => `#${t.id}${r.items[t.uid!] ? ` as ${r.items[t.uid!]!.id}` : " (it is posted at the end of this turn)"}`));
+			else given.push(...live.map((x) => `#${x.id}${r.items[x.key] ? ` as ${r.items[x.key]!.id}` : " (it is posted at the end of this turn)"}`));
 		}
 		seams.again();
 		return { text: [...(kept.length ? [`Kept, queued: ${kept.join(", ")}. sb asks again after that; starting it is the better answer.`] : []), ...(given.length ? [`Given back to the pool: ${given.join(", ")}. They are off your list.`] : []), ...(not.length ? [`Not done: ${not.join("; ")}.`] : [])].join("\n"), details: { kept: [...names.values()], back: given.length, not: not.length } };

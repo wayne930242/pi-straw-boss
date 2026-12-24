@@ -279,7 +279,7 @@ type Verdict = { /** Not known for a todo of this list that is not: it follows t
 const IDLE: Verdict = { state: "idle" }, WAITING: Verdict = { state: "waiting" }, WORKED: Verdict = { state: "worked" }, FAR: Verdict = { state: "unknown" }, NEAR: Verdict = { state: "unknown", near: true }, BLIND: Verdict = { state: "unknown" };
 
 /** The rules R1 to R4, R6 and R8 over one session's todos (the spec's table). `dark`: what is not known in this look, for the next one's `World.dark`. */
-export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[]; ended: Ended[]; dark: string[] } {
+export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[]; ended: Ended[]; dark: string[]; go(key: string, goes: (x: Track) => boolean): { all: Track[]; no?: string } | undefined } {
 	const open = [...h.tracks.values()].filter((t) => t.closed === undefined && (t.status === "in_progress" || t.status === "pending")), byId = new Map([...h.tracks.values()].filter((t) => !t.key.startsWith("moved:")).map((t) => [t.id, t])), spans = [...w.spans, ...h.still], ran = (from: number) => ranFor(spans, from, w.now);
 	const held = new Map(w.claims.map((c) => [fold(c.ticket), c])), me = w.session.slice(0, 8), named = (t: Track, k: Kid) => (k.uid !== undefined ? k.uid === t.key : k.todo === t.id) || (k.id !== undefined && t.runs.includes(k.id)) || t.names.includes(fold(k.name)) || t.tickets.some((x) => carries(fold(k.name), x));
 	/** Since when its car stands where it is, of several the one that moved last. After a week there it is asked about once, as a link is, and holds the ticket no more. */
@@ -378,14 +378,23 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		for (const x of all) for (const y of byId.values()) if (y.status !== "deleted" && (x.blockedBy.includes(y.id) || y.blockedBy.includes(x.id))) all.add(y);
 		return [...all];
 	};
-	/** Whether its work may go back to the pool now, where `goes` says of the others whether they go with it, and if not why. */
+	/** A list without which nothing goes back, neither by sb nor by its main. */
+	const blind = (([list]) => list && `sb cannot read ${list} now: try again later`)([...(w.flying ? [] : ["which cars wait or ride"]), ...(w.kids ? [] : ["its children"]), ...(w.asks ? [] : ["the questions to the boss"])]);
+	/** What stands behind it by name. */
+	const bars = (t: Track): string | undefined => {
+		if (w.flying?.some((f) => f.todos.includes(t.key) || f.tickets.some((x) => t.tickets.includes(fold(x))))) return "its car waits or rides";
+		if (t.closed !== undefined) return undefined;
+		const kid = w.kids?.find((k) => named(t, k));
+		return kid ? `its child ${kid.name} runs` : w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id)) ? "a question to the boss is open for it" : place(t.key) ? "its heavy command runs, or has a place in a line" : w.stuck?.(t);
+	};
+	/** Whether its work may go back to the pool now, where `goes` says of the others whether they go with it, and if not why. The look and the main's own answer both ask here. */
 	const go = (t: Track, goes: (x: Track) => boolean): { all: Track[]; no?: string } => {
-		const all = tied(t), open = all.filter((x) => x.closed === undefined), other = open.find((x) => !goes(x)), lost = all.flatMap((x) => x.blockedBy.filter((id) => ((b) => !b || b.status === "deleted")(byId.get(id))).map((id) => [x.id, id] as const))[0], stuck = open.flatMap((x) => { const why = w.stuck?.(x); return why ? [x === t ? why : `#${x.id}, tied to it by blockedBy: ${why}`] : []; })[0];
+		const all = tied(t), open = all.filter((x) => x.closed === undefined), other = open.find((x) => !goes(x)), lost = all.flatMap((x) => x.blockedBy.filter((id) => ((b) => !b || b.status === "deleted")(byId.get(id))).map((id) => [x.id, id] as const))[0], stuck = all.flatMap((x) => { const why = bars(x); return why ? [x === t ? why : `#${x.id}, tied to it by blockedBy: ${why}`] : []; })[0];
 		const no = other ? `#${other.id}, tied to it by blockedBy, is not idle` : all.some((x) => !x.key.startsWith("t_")) ? "the list gave it no uid" : lost ? `#${lost[0]} is still blockedBy the deleted #${lost[1]}` : stuck;
 		return { all, ...(no && { no }) };
 	};
-	/** Whether everything that could speak for it was read, and none of it does. */
-	const nobody = (t: Track) => w.flying !== undefined && w.asks !== undefined && !dark.has(`look ${t.key}`) && !dark.has(`link ${t.key}`) && !w.asks.some((a) => (a.uid === undefined && a.id === undefined) || a.uid === t.key || a.id === t.id) && !w.flying.some((f) => f.todos.includes(t.key) || f.tickets.some((x) => t.tickets.includes(fold(x))));
+	/** Whether nothing else that sb cannot tell might speak for it: enough for the main to give it back, not for sb. */
+	const sure = (t: Track) => !blind && !dark.has(`look ${t.key}`) && !dark.has(`link ${t.key}`) && !w.asks?.some((a) => a.uid === undefined && a.id === undefined);
 	const put = (t: Track, from: number, label: string, more: object = {}) => { const item: AskItem = { kind: t.pool ? "pool" : "todo", key: t.key, id: t.id, since: from, text: `${label} (${days(ran(t.since))} d)`, ...more }; items.push(item); asked.set(t.key, { item, from, t }); return item; };
 	for (const t of [...open.filter(shown), ...open.filter((x) => !shown(x))]) {
 		const claimed = asksFor(t), v = verdict(t);
@@ -395,7 +404,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		if (claimed && v.late && state !== "unknown") ((at) => items.push({ kind: "link", key: `wait:${t.key}`, since: state === "waiting" ? at : Math.max(at, from) /* nothing holds it any more: a change or an answer since begins a stretch, as for any other */, text: `${label} (${v.late}, ${days(w.now - at)} d)` }))(v.from ?? t.waitAt ?? since);
 		else if (claimed && state === "unworked") {
 			const done = t.tickets.flatMap((x) => { const how = w.ticketEnd?.(x); return how ? [{ x, how }] : []; });
-			if (done.length && t.exact !== undefined && !t.pool && t.key.startsWith("t_") && fold(t.exact) === done[0]!.x && t.tickets.length === 1 && w.settles?.(t) !== false && nobody(t)) { ended.push({ key: t.key, id: t.id, ticket: t.exact, how: done[0]!.how }); continue; }
+			if (done.length && t.exact !== undefined && !t.pool && t.key.startsWith("t_") && fold(t.exact) === done[0]!.x && t.tickets.length === 1 && w.settles?.(t) !== false && !bars(t) && sure(t)) { ended.push({ key: t.key, id: t.id, ticket: t.exact, how: done[0]!.how }); continue; }
 			put(t, from, label, { text: `${label} (${days(ran(since))} d${done.length ? `; ${done.map((d) => `${d.x.toUpperCase()} is ${d.how} at its source`).join(", ")}` : ""})`, ...(t.pool && { ref: t.pool }) });
 		}
 	}
@@ -408,7 +417,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	for (const { item, t } of asked.values()) {
 		const { all, no } = go(t, (x) => asked.has(x.key));
 		if (no) item.stays = no;
-		else if (all.every((x) => nobody(x)) && all.every((x) => { if (x.closed !== undefined) return true; const a = h.asked.get(x.key); return a?.back && a.read !== undefined && a.read <= w.now && after(a, asked.get(x.key)!.from) && ran(a.read) >= DAY; })) item.due = all.map((x) => x.key);
+		else if (all.every((x) => { if (!sure(x)) return false; if (x.closed !== undefined) return true; const a = h.asked.get(x.key); return a?.back && a.read !== undefined && a.read <= w.now && after(a, asked.get(x.key)!.from) && ran(a.read) >= DAY; })) item.due = all.map((x) => x.key);
 	}
 	// R8: a local claim whose todos are all closed. A car on its way is what the ticket waits for.
 	for (const c of w.claims) {
@@ -421,7 +430,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		const key = `link:${l.key}`, at = ahead(l.at) ? 0 : l.at;
 		if ((at || !hidden({ key }, "look")) && ran(at) >= DAY) items.push({ kind: l.side, key, since: at, text: `${l.id} (${l.label}${at ? `, ${days(w.now - at)} d` : ""})`, wait: l });
 	}
-	return { rows: rows.slice(0, ROWS), items, ended, dark: [...dark] };
+	return { rows: rows.slice(0, ROWS), items, ended, dark: [...dark], go: (key, goes) => { const t = h.tracks.get(key), r = t && go(t, goes); return r && blind ? { ...r, no: r.no ?? blind } : r; } };
 }
 
 const HEAD: Record<ItemKind, string> = {

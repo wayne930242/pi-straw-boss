@@ -79,7 +79,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit, dir = capDir(join(guiDir, "board")), loops = d.loopsDir ?? join(homedir(), ".pi", "loops"), tip = d.tip ?? branchTip;
 	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], ended0: Ended[] = [], dialogs = 0, dialogAt: number | undefined, busy = false, before = 0, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[]; ended?: World["ended"]; flying?: World["flying"] } | undefined, judges = false, heavy = false, ran: number | undefined, away: Span | undefined;
 	const unseen = new Map<string, number>(), tips = new Map<string, { at: number; tip: number | null }>(), firstEnd = new Map<string, number>(), stale = new Map<string, { mtime: number; at: number }>();
-	const back = claimBack(kit, d, { history: (now) => history(s.branch(), now), again: () => { due = 0; } }), refused = new Map<string, number>();
+	const back = claimBack(kit, d, { history: (now) => history(s.branch(), now), again: () => { due = 0; }, judged: (cwd) => { const now = cfg.now(), { h, spans, work, children } = gather(now); taken = undefined; return judgeAll(h, now, spans, work, children, cwd).then((r) => r.go); } }), refused = new Map<string, number>();
 	const reset = () => { unseen.clear(); refused.clear(); ended0 = []; [history, stamp, due, items, dialogs, dialogAt, still, sent, taken, heavy, ran] = [claimHistory(), undefined, 0, [], 0, undefined, undefined, undefined, undefined, false, undefined]; };
 	const mark = (to: number) => { if (still !== undefined && to - still >= STILL_MIN) pi.appendEntry(CLAIMS, { still: [still, to] }); still = undefined; };
 	/** A predecessor's record comes with its list, before the first turn that could import it. */
@@ -193,20 +193,25 @@ export function registerClaims(kit: Kit, d: ClaimDeps) {
 		if (ran !== undefined) ran = Math.min(ran, now);
 		if (dialogAt !== undefined) dialogAt = Math.min(dialogAt, now);
 	};
+	/** What a judging starts from: the history, the clock's pauses, what runs for this main. */
+	const gather = (now: number, idle = true) => {
+		const h = history(s.branch(), now), table = openTable({ dir: heavyDirOf(lockDirOf(guiDir)), now: () => now, slots: () => slotCountOf(guiDir, now) }).look();
+		// The clock stands still from the first of these to the end of the last.
+		const since = [d.paused(), readHold(dir, now)?.since, ...table.waiters.filter((w) => w.session === me()).map((w) => w.queuedAt), dialogAt, idle ? undefined : h.dialog].filter((x) => x !== undefined);
+		if (since.length) still = Math.min(still ?? now, ...since); else mark(now);
+		const spans: Span[] = [...readSlept(dir), ...(still !== undefined ? [[still, now] as const] : [])], held = table.holders.filter((x) => x.session === me()).map((x) => ({ since: Date.parse(x.since) })), children = kids(now, spans);
+		if (heavy && !held.length) ended(now);
+		heavy = held.length > 0;
+		const last = ran ?? h.ran, work: Work[] = [...held, ...lines(h, now), ...(last !== undefined ? [{ since: last, end: last }] : [])];
+		return { h, spans, work, children };
+	};
 	const look = async (ctx: ExtensionContext): Promise<boolean> => {
 		if (role() !== "main" || s.isTrain || s.isTower || s.stopped || !me()) { if (judges) { judges = false; d.write(undefined); } return false; }
 		inherit(); settle();
 		const now = cfg.now();
 		if (now < before - STEP) turnBack(now);
 		before = now;
-		const h = history(s.branch(), now), table = openTable({ dir: heavyDirOf(lockDirOf(guiDir)), now: () => now, slots: () => slotCountOf(guiDir, now) }).look();
-		// The clock stands still from the first of these to the end of the last.
-		const since = [d.paused(), readHold(dir, now)?.since, ...table.waiters.filter((w) => w.session === me()).map((w) => w.queuedAt), dialogAt, ctx.isIdle() ? undefined : h.dialog].filter((x) => x !== undefined);
-		if (since.length) still = Math.min(still ?? now, ...since); else mark(now);
-		const spans: Span[] = [...readSlept(dir), ...(still !== undefined ? [[still, now] as const] : [])], held = table.holders.filter((x) => x.session === me()).map((x) => ({ since: Date.parse(x.since) })), children = kids(now, spans);
-		if (heavy && !held.length) ended(now);
-		heavy = held.length > 0;
-		const last = ran ?? h.ran, work: Work[] = [...held, ...lines(h, now), ...(last !== undefined ? [{ since: last, end: last }] : [])];
+		const { h, spans, work, children } = gather(now, ctx.isIdle());
 		const seen = JSON.stringify([h.tracks.size, [...h.tracks.values()].reduce((n, t) => n + t.since, 0), work, children?.map((k) => k.id ?? k.name) ?? null, h.last ?? 0]);
 		const judgeNow = async () => {
 			const r = await judgeAll(h, now, spans, work, children, ctx.cwd ?? cfg.cwd());

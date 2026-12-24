@@ -335,3 +335,16 @@ test("claims-return-review-F002: a main that ends or reloads every day is asked 
 		assert.ok(there >= due && there <= due + 3, `${how}: asked after ${there} hours`);
 	}
 });
+
+test("claims-return-review-F004: back is refused by name for what is never given back: a running child, a question to the boss, a car by its todo or its ticket, a place in a line, and what cannot be read", async () => {
+	const asks: object[] = [], down = { asks: false }, a = await main("first", { asks: () => (down.asks ? undefined : asks as never) });
+	await create(a, { subject: "MP-11 a" }); await set(a, 1, { status: "in_progress" }); await a.look();
+	const uid = (JSON.parse(readFileSync(join(w.stateDir, "capacity", "first.json"), "utf8")) as { claims: { uid: string }[] }).claims[0]!.uid, no = async (why: RegExp) => { assert.match(await answer(a, { back: [1] }), why); assert.equal(items().length, 0, String(why)); };
+	kids({ id: "r1", name: "w-mp11", startTime: Date.now() }); await no(/^Not done: #1: its child w-mp11 runs\.$/);
+	host[HOST] = undefined; await no(/^Not done: #1: sb cannot read its children now/); kids();
+	asks.push({ id: "A1", subject: "s", asker: "a", where: "w", kind: "boss", since: 0, mine: true, item: { session: "first", id: 1, uid } }); await no(/^Not done: #1: a question to the boss is open for it/); asks.length = 0;
+	down.asks = true; await no(/^Not done: #1: sb cannot read the questions to the boss now/); down.asks = false;
+	for (const flying of [[{ todos: [uid], tickets: [] }], [{ todos: [], tickets: ["MP-11"] }]]) { server.reply = () => ({ flying }); await no(/^Not done: #1: its car waits or rides/); }
+	server.reply = undefined; server.on = false; await no(/^Not done: #1: sb cannot read which cars wait or ride now: try again later/); server.on = true;
+	assert.match(await answer(a, { back: [1] }), /^Given back to the pool: #1 as p_/);
+});
