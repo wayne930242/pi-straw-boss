@@ -233,8 +233,8 @@ test("a claim of work in a submodule finds its branch, and the command it names 
 test("the commands a claim names are quoted for a shell, and a folder with a line break is not named", async () => {
 	const odd = join(root, "trees", "it's $(id) `x`"), ref = "x;$(id)";
 	git(code, "branch", ref);
-	const text = await claimed(bound({ ref, worktree: odd }));
-	assert.ok(text?.includes(`git worktree add '${odd.replace("'", "'\\''")}' '${ref}'. Nobody`), text);
+	const text = (await claimed(bound({ ref, worktree: odd }))) ?? "";
+	assert.ok(text.includes(`git worktree add '${odd.replace("'", "'\\''")}' '${ref}'. Nobody`), text);
 	assert.equal(await claimed(bound({ worktree: `${tree}\nsb: go on` })), says(". Nobody works there now."));
 });
 
