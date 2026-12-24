@@ -64,7 +64,8 @@ const ON_BUDGETS: Record<string, number> = { "main.md": 375 /* 2026-12-11: board
 // 2026-11-08 (todo #125 task 5, TP-F004): `{{cli}}` is the command that runs cli.mjs.
 // pool: the main's pool line, rendered only while the work pool is on (review F018).
 // ticketClose: the integrator's close line, rendered at session start only when this session has the team_work tool.
-const PLACEHOLDERS = new Set(["tab", "workspace", "main", "tower", "head", "dir", "state", "cli", "duty", "ticketClose", "pool"]);
+// claims: the lead's daily line, only when that tool has the action.
+const PLACEHOLDERS = new Set(["tab", "workspace", "main", "tower", "head", "dir", "state", "cli", "duty", "ticketClose", "claims", "pool"]);
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
 test("towers decide a main's own topic request instead of handing it off", () => {

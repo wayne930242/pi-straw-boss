@@ -650,7 +650,7 @@ export class Agent {
 			},
 			getSessionName: () => this.name,
 			getCommands: () => world.commands,
-			getAllTools: () => [...this.tools.values()].map((t) => ({ name: t.name, description: t.description })),
+			getAllTools: () => [...this.tools.values()].map((t) => ({ name: t.name, description: t.description, parameters: (t as { parameters?: unknown }).parameters })),
 			// pi's active set: every tool unless it says `defaultActive: false`, until the extension sets it.
 			getActiveTools: () => this.active ?? [...this.tools.values()].filter((t) => (t as { defaultActive?: boolean }).defaultActive !== false).map((t) => t.name),
 			setActiveTools: (names: string[]) => void (this.active = names.filter((name) => this.tools.has(name))),
