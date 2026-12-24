@@ -174,7 +174,7 @@ test("a wait's card starts open and can be set aside; it goes when the tower is 
 	const w = ended();
 	w.update({ net: net(wait("W1", "a1")) });
 	const card = w.cls("wait-card")[0]!, button = (label: string) => card.find((el) => el.tag === "button" && el.textContent === label)[0];
-	assert.ok(card.textContent.includes("Which one? W1") && button(m.ade_later()));
+	assert.ok(["Which one? W1", m.ade_tag_decide()].every((t) => card.textContent.includes(t)) && button(m.ade_later()));
 	assert.notEqual(card.dataset.folded, "true");
 	button(m.ade_later())!.click();
 	assert.equal(card.dataset.folded, "true");

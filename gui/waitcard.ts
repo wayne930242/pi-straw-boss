@@ -216,7 +216,7 @@ export function waitCard(o: WaitCardOptions) {
 		if (sig !== last) {
 			last = sig;
 			if (o.host === "row") {
-				const fold = h("button", { type: "button", class: "wc-fold", "aria-expanded": String(!folded) }, h("b", { class: "wc-tag" }, md.tag), md.parked ? h("small", { class: "wc-parked" }, md.parked) : null, h("span", { class: "wc-do", lang }, doText), h("small", { class: "wc-raised" }, md.raised));
+				const fold = h("button", { type: "button", class: "wc-fold", "aria-expanded": String(!folded) }, h("b", { class: "wc-tag" }, o.open && md.kind === "choice" ? m.ade_tag_decide() : md.tag), md.parked ? h("small", { class: "wc-parked" }, md.parked) : null, h("span", { class: "wc-do", lang }, doText), h("small", { class: "wc-raised" }, md.raised));
 				if (summary) fold.replaceChildren(h("span", { class: "wc-summary", title: summary }, summary));
 				fold.onclick = () => ((folded = !folded), folded && (pick = undefined), render()); // folding drops the pick: nothing is preselected when it is unfolded again
 				head.replaceChildren(fold);

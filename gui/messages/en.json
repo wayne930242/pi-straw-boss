@@ -1913,6 +1913,7 @@
 	"ade_aborted": "This turn was stopped",
 	"ade_length": "The answer was too long and is not finished",
 	"ade_tag_answer": "Needs your answer",
+	"ade_tag_decide": "Needs your decision",
 	"ade_later": "Set aside",
 	"ade_answer_first": "Answer the question above first, then you can send messages and commands",
 	"ade_tag_error": "Error",

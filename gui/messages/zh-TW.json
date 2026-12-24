@@ -1682,6 +1682,7 @@
 	"ade_aborted": "這一輪被停下了",
 	"ade_length": "回答太長，沒有寫完",
 	"ade_tag_answer": "等你回答",
+	"ade_tag_decide": "等你決定",
 	"ade_later": "暫放",
 	"ade_answer_first": "先回答上面的問題，才能傳訊息和用指令",
 	"ade_tag_error": "出錯",
