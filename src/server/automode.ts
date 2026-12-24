@@ -5,7 +5,7 @@ import { secretShaped } from "./waitcard.ts";
 import { sampleSleep, type SleepClock, sleepOf } from "./autosleep.ts";
 import { type WatchReport, type WatchState, watchOf } from "./autowatch.ts";
 import { type BoxAsk, buildReport, endEvent, type ParkedRow, type Report, reportText } from "./autotower.ts";
-import type { NightList } from "./nightlist.ts";
+import { carry, type NightList } from "./nightlist.ts";
 import { REPORT_FILE, AUTO_FILE, type AutoState, type By, byOf, isOwn, matchBoss, OWN_FILE, type Own, type Pending, parseAuto, readAuto, readOwn, seal, sealedText as phrase } from "../autostate.ts";
 
 // The server's auto mode (docs/specs/2026-11-09-auto-mode.md, §1 and §2). The server alone writes `auto.json` (what every session reads) and `auto-own.json` (what it wrote last, a pending `on`, and the words it has used), the
@@ -218,6 +218,7 @@ export function createAutoMode(d: AutoDeps) {
 			// So is the part of the round and its cards (autoround.ts): a broken one costs its section, never the off.
 			let night: NightList | undefined;
 			try { night = d.night?.(p.since, until); } catch (error) { d.log("auto-night-report", { text: (error as Error).message }); }
+			try { night = carry(night, last?.printed ? undefined : last?.night); } catch (error) { d.log("auto-night-report", { text: (error as Error).message }); }
 			// The parked cards are shown again first (A1), so the list names every card that waits for the boss, open.
 			let rows: ParkedRow[] | undefined;
 			try { rows = d.showParked?.(); } catch (error) { d.log("auto-return", { text: (error as Error).message }); }
@@ -230,7 +231,7 @@ export function createAutoMode(d: AutoDeps) {
 			d.log("auto-report", { text: (error as Error).message });
 		}
 		tell(change);
-		return { ok: true, changed: true, ...(text ? { report: text } : {}) };
+		return { ok: true, changed: true, ...(text ? { report: text, until: last?.until } : {}) };
 	}
 	/** The confirm of a staged `on`. A stale, replaced, or cleared id is refused. */
 	function confirm(id: unknown, by: By): Outcome {
@@ -275,12 +276,19 @@ export function createAutoMode(d: AutoDeps) {
 	}
 	/** The need cards of the last period, when its list was made before the round was read (a server that had just started). */
 	function addNight(until: string, night: NightList | undefined): void {
-		if (!night || !last || last.until !== until || last.night) return;
-		last = { ...last, night };
+		if (!night || !last || last.until !== until || (last.night && !last.night.carried)) return;
+		const { printed: _printed, ...rest } = last;
+		last = { ...rest, night: carry(night, last.night)! };
+		write(REPORT_FILE, last);
+	}
+	/** A terminal of his has printed the list of the period that ended then, so nothing of it is carried on. */
+	function printed(until: unknown): void {
+		if (!last || last.until !== until || last.printed) return;
+		last = { ...last, printed: true };
 		write(REPORT_FILE, last);
 	}
 	/** The watch's state of the period that runs; it is written with the period, and dropped when auto mode is off or the period's file is lost. */
 	const setWatch = (state: WatchState): void => { if (own.state.on && period) (period.watch = state, savePeriod()); };
-	return { refuse, sleeping, addNight, watch: () => (own.state.on ? period?.watch : undefined), setWatch, note, decided, report: () => last, period: () => period, start, tick, view, state, stage, confirm, switchOn, switchOff, bossAuto, check, onSwitch: (l: (change: Change) => void) => (listeners.add(l), () => void listeners.delete(l)), foreignCount: () => foreign };
+	return { refuse, sleeping, addNight, printed, watch: () => (own.state.on ? period?.watch : undefined), setWatch, note, decided, report: () => last, period: () => period, start, tick, view, state, stage, confirm, switchOn, switchOff, bossAuto, check, onSwitch: (l: (change: Change) => void) => (listeners.add(l), () => void listeners.delete(l)), foreignCount: () => foreign };
 }
 export type AutoMode = ReturnType<typeof createAutoMode>;

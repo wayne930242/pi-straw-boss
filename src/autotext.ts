@@ -27,12 +27,17 @@ export function onNotice(since: string | undefined, kind: AgentKind = "main", ni
 	const base = `sb: auto mode is on since ${clock(since)}: the boss is away until they end it. Nothing that waits for them runs; decide only where the boss's words cover it, or park it; never wait for the boss.`;
 	if (!night) return base;
 	const main = kind === "main" ? ` A tab's main posts each new question with \`${cliCommand()} auto ask\` (one CARD on stdin), and the server answers at once: go on as you recommend, or it waits for the morning. ${night.until ? `Before ${clock(night.until)}` : "Before you stop"}, post what you reached of your plan: \`auto report\` with {"reached": ["…"]}.` : "";
-	return `${base} He rests now${night.until ? `, until about ${clock(night.until)}` : ""}; ${night.collector} collects the night.${night.words ? ` His words: 「${night.words}」` : ""}${main}`;
+	return `${base} He rests now${night.until ? `, until about ${clock(night.until)}` : ""}${night.collector ? `; ${night.collector} collects the night` : ""}.${night.words ? ` His words: 「${night.words}」` : ""}${main}${retarget(night)}`;
 }
+/** To the session that collects: no code reads a time out of his words, so the target is still the one set before them. */
+const retarget = (night: Night) => (night.retarget ? ` You collect this night, and these words came with his switch: the target is ${night.until ? `still ${clock(night.until)}` : "not set"}. If they name another time, set it now: \`${cliCommand()} auto until 10:00\`.` : "");
+/** What a session hears when the server could not tell it his words with the notice, and can now. */
+export const wordsNotice = (night: Night): string => `sb: of this night: ${night.collector} collects it.${night.words ? ` His words: 「${night.words}」` : ""}${retarget(night)}`;
 /** The night of a server's reply, or none: an older server sends none, and nothing else of the reply hangs on it. */
 export function nightOf(value: unknown): Night | undefined {
 	const n = value as Partial<Night> | null | undefined;
-	return typeof n === "object" && n !== null && typeof n.words === "string" && typeof n.collector === "string" ? { words: n.words, collector: n.collector, ...(typeof n.until === "string" ? { until: n.until } : {}) } : undefined;
+	if (typeof n !== "object" || n === null) return undefined;
+	return { ...(typeof n.until === "string" ? { until: n.until } : {}), ...(typeof n.words === "string" && typeof n.collector === "string" ? { words: n.words, collector: n.collector, ...(n.retarget === true ? { retarget: true as const } : {}) } : {}) };
 }
 /**
  * The end notice (§8 item 5; boss 2026-12-06, A1, which replaces AR-D3's return): a parked wait stays open for the boss, shown with the others as one list, and its answer comes as any answer does; nobody asks it again. A main and a

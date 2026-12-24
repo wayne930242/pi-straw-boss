@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { AUTO_FILE, type AutoState, autoOnForTrust, readAuto } from "./autostate.ts";
 import { underBoss } from "./autoscope.ts";
-import { type AgentKind, CALL_TOWER_LINE, cancelledText, nightOf, offNotice, onNotice, refusedText, SHOW_DOC_LINE, typedHint } from "./autotext.ts";
+import { type AgentKind, CALL_TOWER_LINE, cancelledText, nightOf, offNotice, onNotice, refusedText, SHOW_DOC_LINE, typedHint, wordsNotice } from "./autotext.ts";
 import type { Bridge, Ended } from "./bridge.ts";
 import type { Declined } from "./declined.ts";
 import type { Ask } from "./host.ts";
@@ -21,6 +21,8 @@ const WAITING = new Set(["ask_user_question", "question", "robot_hand", "secret_
 /** pi-mcp-adapter's `mcp` waits for a browser login only for these actions. */
 const MCP_LOGIN = new Set(["auth-start", "auth-complete"]);
 const POLL_MS = 2000;
+/** How often a session asks again for his words, when the server could not say in time whether it may hear them. */
+const ASK_AGAIN = 30;
 const waits = (tool: string, input: unknown) => WAITING.has(tool) || (tool === "mcp" && typeof input === "object" && input !== null && MCP_LOGIN.has(String((input as { action?: unknown }).action)));
 const GIST_MAX = 120;
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -48,6 +50,8 @@ export interface AutoDeps {
 export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 	let key = "", current: AutoState | undefined, warned = false, hinted = false;
 	let ctx: ExtensionContext | undefined, timer: ReturnType<typeof setInterval> | undefined, confirmedRev = -1, lastOn: boolean | undefined, checking = false;
+	/** How often this session still asks for his words of the confirmed rev's night. */
+	let owed = 0;
 	let tracker: { unrelayed(): number } | undefined, queued: string[] | undefined, hadTurn = false;
 	/** Calls auto mode cancelled: their result is replaced by id, and the Esc rule leaves them alone. */
 	const cancelledIds = new Map<string, string>(), bossDialogs = new Set<string>();
@@ -104,8 +108,7 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 
 	const idle = () => { try { return ctx?.isIdle() !== false; } catch { return true; } };
 	const send = (text: string, trigger: boolean) => void pi.sendMessage({ customType: "straw-auto", content: text, display: true }, trigger ? { triggerTurn: true } : { deliverAs: idle() ? "nextTurn" : "steer" });
-	const tell = (text: string) => { if (!d.silent?.()) send(text, false); };
-	/** What the wait was about, for the return list: a question's header, a command's first line, a secret's label; a secret-shaped gist is withheld. */
+		/** What the wait was about, for the return list: a question's header, a command's first line, a secret's label; a secret-shaped gist is withheld. */
 	const gistOfDialog = (e: Ended): string => {
 		const dlg = e.dialog, raw = dlg.questions?.[0]?.header ?? dlg.questions?.[0]?.question ?? dlg.secret?.label ?? dlg.select?.title ?? "";
 		const line = raw.split("\n")[0]!.replace(/\s+/g, " ").trim().slice(0, GIST_MAX);
@@ -125,14 +128,16 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 		const texts = first && !d.silent?.() && kind() !== "subagent" ? [...cancels, onNotice(st.since, kind(), night)] : cancels;
 		// An owner that took the cancel closes the ui.custom it drew (rpiv, robot_hand 0.8.0), which the wrap counts as a dialog nobody relays: those do not need the turn aborted (AMC-F001).
 		const open = Math.max(0, unrelayed - ended.cancelled.length);
-		if (!ended.stuck.length && !open) return void (texts.length && tell(texts.join("\n")));
+		if (!ended.stuck.length && !open) return void (texts.length && told(night ?? {}, texts.join("\n")));
 		// A wait that cannot be ended (secret_drop and a robot_hand before 0.8.0 take no cancel, nor does a dialog nobody relays) goes with the turn: abort it, and once pi has settled, a message starts the next turn with sb's text (AM-F004).
 		if (d.bridge?.turn?.running()) (queued = texts.length ? texts : [cancelledText(st.since, "dialog", kind())], d.bridge.turn.abort());
 		// With no turn running, a message starts one only to carry what sb ended; the notice alone waits for the next turn (§4). A turn it started would take the place of a prompt pi is about to send: pi sends a
 		// session's launch prompt only after every session_start handler returned (@pify/memory's consent confirm, a dialog nobody relays, holds it), and its prompt() refuses one while a run is active.
 		else if (cancels.length) send(texts.join("\n"), true);
-		else if (texts.length) send(texts.join("\n"), false);
+		else if (texts.length) told(night ?? {}, texts.join("\n"));
 	}
+	/** A word of the night. The session that has to set the target anew is woken for it, since nobody else is and the old one would stand; as `offTold`, never before its first turn. */
+	const told = (night: Night, text: string) => { if (!d.silent?.()) send(text, night.retarget === true && hadTurn && idle()); };
 	/**
 	 * The end of auto mode: the boss is back (boss 2026-12-09: 「好像有人還不知道我回來了」). An idle main or train that has had a turn here is woken by it, so one holding questions for the boss asks them now; a busy
 	 * one is steered. Before its first turn none is woken: pi may still hold its launch prompt (see `cancelOpen`), whose place a started turn would take. A tower run and a subagent are told with their next turn, an
@@ -154,13 +159,20 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 		try {
 			refresh();
 			const st = current;
-			if (!st || st.rev === confirmedRev) return;
+			if (!st || (st.rev === confirmedRev && !owed)) return;
 			const answer = await d.ask?.({ cmd: "auto-check", session: me(), rev: st.rev, hash: st.hash }, { start: "never" });
 			if (!answer?.ok || answer.own !== true || current?.rev !== st.rev) return;
+			const night = nightOf(answer.night), late = night !== undefined && night.words === undefined;
+			if (st.rev === confirmedRev) {
+				owed = late ? owed - 1 : 0;
+				if (night && !late && kind() !== "subagent") told(night, wordsNotice(night));
+				return;
+			}
 			confirmedRev = st.rev;
+			owed = st.on && late ? ASK_AGAIN : 0;
 			const was = lastOn;
 			lastOn = st.on;
-			if (st.on) cancelOpen(st, was !== true, nightOf(answer.night));
+			if (st.on) cancelOpen(st, was !== true, night);
 			else if (was === true) offTold();
 		} catch { /* the next poll tries again */ } finally {
 			checking = false;

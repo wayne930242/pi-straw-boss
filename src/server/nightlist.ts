@@ -11,18 +11,24 @@ import type { Touch } from "./needcard.ts";
 export interface RuledRow { q: string; at: string; by: string; question: string; option: string; undo: string }
 export interface OpenRow { q: string; at: string; by: string; question: string; recommend: string; touches: Touch[]; undo: boolean }
 export interface PlanRow { by: string; tonight: string[]; /** Absent: the main gave no word of it, which is no failure. */ reached?: string[] }
+export interface TakenRow { q: string; at: string; by: string; question: string; touches: Touch[]; next?: { q: string; question: string; /** What became of it. */ now: "went" | "waits" | "answered" | "closed" } }
+export interface GoneRow { q: string; at: string; by: string; question: string }
 export interface NightList {
 	ruled: RuledRow[]; open: OpenRow[]; plans: PlanRow[];
-	/** Cards that closed because their asker was gone with no successor. */
-	gone?: number;
+	/** Cards an asker took back this evening, and what it posted next: a question put in softer words shows here. */
+	taken?: TakenRow[];
+	/** Cards that closed because their asker was gone with no successor, since the round began. */
+	gone?: GoneRow[];
+	/** Every row is an earlier period's, whose list no terminal had printed (`carry`): this period's own part is still to come, or empty. */
+	carried?: true;
 	/** The cards he answered whose asker has not heard it. */
 	unheard?: { q: string; by: string }[];
 }
 type Card = AskRecord & { need: NonNullable<AskRecord["need"]> };
 const iso = (ms: number) => new Date(ms).toISOString();
 
-/** The list of one period; undefined when there is nothing to say. */
-export function nightList(cards: Card[], round: Round | undefined, since: number, until: number): NightList | undefined {
+/** The list of one period; undefined when there is nothing to say. `moved`: the session a session's work is in now. */
+export function nightList(cards: Card[], round: Round | undefined, since: number, until: number, moved: (session: string) => string = (id) => id): NightList | undefined {
 	const within = (ms: number | undefined) => ms !== undefined && ms >= since && ms <= until, q = (r: Card) => `Q${r.n}`, by = (r: Card) => r.asker.name, one = (r: Card) => r.questions![0]!;
 	const mine = round && round.state !== "collecting" && (!round.ended || Date.parse(round.ended) >= since) && Date.parse(round.words[0]!.at) <= until ? round : undefined;
 	const list: NightList = {
@@ -30,18 +36,38 @@ export function nightList(cards: Card[], round: Round | undefined, since: number
 		open: cards.filter((r) => r.state === "open").map((r) => ({ q: q(r), at: iso(r.since), by: by(r), question: one(r).question, recommend: one(r).options[r.need.recommend]!, touches: r.need.touches, undo: r.need.undo !== false })),
 		plans: Object.values(mine?.plans ?? {}).filter((p: Plan) => p.tonight.length || p.reached).map((p) => ({ by: p.name, tonight: p.tonight, ...(p.reached ? { reached: p.reached } : {}) })),
 	};
-	const gone = cards.filter((r) => r.closed?.why === "asker-ended" && within(r.closed.at)).length, unheard = cards.filter((r) => r.told && r.told.status !== "delivered" && r.over === undefined).map((r) => ({ q: q(r), by: by(r) }));
-	return list.ruled.length || list.open.length || list.plans.length || gone || unheard.length ? { ...list, ...(gone ? { gone } : {}), ...(unheard.length ? { unheard } : {}) } : undefined;
+	const from = mine ? Math.min(since, Date.parse(mine.words[0]!.at)) : since, ended = (why: "withdrawn" | "asker-ended") => cards.filter((r) => r.closed?.why === why && r.closed.at >= from && r.closed.at <= until);
+	const row = (r: Card): GoneRow => ({ q: q(r), at: iso(r.closed!.at), by: by(r), question: one(r).question });
+	const taken = ended("withdrawn").map((r): TakenRow => {
+		const next = cards.filter((x) => moved(x.asker.session) === moved(r.asker.session) && x.n > r.n && x.since <= until).sort((a, b) => a.n - b.n)[0];
+		return { ...row(r), touches: r.need.touches, ...(next ? { next: { q: q(next), question: one(next).question, now: next.ruled ? "went" : next.state === "open" ? "waits" : next.answer ? "answered" : "closed" } } : {}) };
+	});
+	const gone = ended("asker-ended").map(row), unheard = cards.filter((r) => r.told && r.told.status !== "delivered" && r.over === undefined).map((r) => ({ q: q(r), by: by(r) }));
+	return list.ruled.length || list.open.length || list.plans.length || taken.length || gone.length || unheard.length ? { ...list, ...(taken.length ? { taken } : {}), ...(gone.length ? { gone } : {}), ...(unheard.length ? { unheard } : {}) } : undefined;
 }
 
+/** The most rows of a kind that go on from list to list. */
+const CARRY_MAX = 500;
+/** The list of this period with what the last one held and no terminal has printed: a decision made without him is never lost because two periods ended before he read the first. What waits is always as it stands now. */
+export function carry(now: NightList | undefined, left: NightList | undefined): NightList | undefined {
+	if (!left) return now;
+	const rows = <T extends { q: string }>(old: T[] | undefined, own: T[] | undefined): T[] => { const mine = own ?? []; return [...(Array.isArray(old) ? old : []).filter((r) => !mine.some((m) => m.q === r.q)), ...mine].slice(-CARRY_MAX); };
+	const ruled = rows(left.ruled, now?.ruled), taken = rows(left.taken, now?.taken), gone = rows(left.gone, now?.gone), plans = [...(Array.isArray(left.plans) ? left.plans : []).filter((p) => !now?.plans.some((m) => m.by === p.by)), ...(now?.plans ?? [])].slice(-CARRY_MAX);
+	if (!now && !ruled.length && !taken.length && !gone.length && !plans.length) return undefined;
+	const { taken: _taken, gone: _gone, ...own } = now ?? { open: [], carried: true as const };
+	return { ...own, ruled, plans, ...(taken.length ? { taken } : {}), ...(gone.length ? { gone } : {}) };
+}
+
+const NEXT: Record<NonNullable<TakenRow["next"]>["now"], string> = { went: "the night rule let it go", waits: "it waits for you", answered: "you answered it", closed: "it closed with no answer" };
 const said = (lines: string[]) => lines.map((l) => `「${l}」`).join("; ");
 /** The cards as `/boss auto off` prints them: what was decided without him first, then what waits. */
 export function cardLines(n: NightList): string[] {
 	const out: string[] = [];
 	if (n.ruled.length) out.push(`Decided by the night rule, not by you (${n.ruled.length}); to undo one, tell its main:`, ...n.ruled.map((r) => `- ${r.q} at ${clock(r.at)}, ${r.by}: 「${r.question}」 → 「${r.option}」. Undo: 「${r.undo}」`));
 	if (n.open.length) out.push(`Questions that wait for you (${n.open.length}); nobody has decided them, and you answer each in its main's own pane:`, ...n.open.map((r) => `- ${r.q}, ${r.by}: 「${r.question}」 It recommends 「${r.recommend}」.${r.touches.length ? ` Touches ${r.touches.join(", ")}.` : ""}${r.undo ? "" : " Cannot be undone."}`));
+	if (n.taken?.length) out.push(`Questions their asker took back (${n.taken.length}); nobody has decided them:`, ...n.taken.map((r) => `- ${r.q}, ${r.by}: 「${r.question}」${r.touches.length ? ` Touches ${r.touches.join(", ")}.` : ""}${r.next ? ` Next it posted ${r.next.q} 「${r.next.question}」: ${NEXT[r.next.now]}.` : ""}`));
+	if (n.gone?.length) out.push(`Questions that closed because their asker left (${n.gone.length}); nobody has decided them:`, ...n.gone.map((r) => `- ${r.q}, ${r.by}: 「${r.question}」`));
 	if (n.unheard?.length) out.push(`Your answer has not reached its asker: ${n.unheard.map((r) => `${r.q} (${r.by})`).join(", ")}.`);
-	if (n.gone) out.push(`${n.gone} question${n.gone > 1 ? "s" : ""} closed because the asker left.`);
 	return out;
 }
 /** Each main's plan against what it says it reached. */

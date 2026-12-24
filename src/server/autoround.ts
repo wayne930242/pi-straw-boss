@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { clock } from "../autostate.ts";
 import { clean } from "../boardtext.ts";
 import type { Found, Net } from "../net.ts";
+import { digestOf } from "../owners.ts";
 import { successorOf } from "../peertargets.ts";
 import { createAnswers } from "./autoanswer.ts";
 import type { CardLine, Standing } from "./autocli.ts";
@@ -78,10 +79,13 @@ export interface Round {
 	target?: { at: string; to: string; text: string; fails?: number; done?: string };
 	ended?: string;
 }
-/** What the notice of auto mode says of the night (`auto-check`, auto.ts); a session of an older build does not read it. */
-export interface Night { until?: string; words: string; collector: string }
-/** What he sees before he confirms auto mode (bossauto.ts). */
-export interface Before { until?: string; proposed?: string; asked: number; reported: number; open: number; silent: string[]; untold: string[] }
+/**
+ * What the notice of auto mode says of the night (`auto-check`, auto.ts); a session of an older build does not read it. Without `words` and `collector` the server could not learn in time whom the session's pane was opened for: the
+ * session is told the rest and asks again. `retarget`: it collects the round, and his words with `/boss auto on` came after its target was last set.
+ */
+export interface Night { until?: string; words?: string; collector?: string; retarget?: true }
+/** What he sees before he confirms auto mode (bossauto.ts). `mark` names this state, so a confirm of another one is told apart. */
+export interface Before { mark?: string; until?: string; proposed?: string; asked: number; reported: number; open: number; silent: string[]; untold: string[] }
 
 export interface RoundDeps {
 	/** The state root, where `auto.json` is. */
@@ -539,10 +543,10 @@ export function createRound(d: RoundDeps) {
 		if (to.on && !from.on) moveTo(to.by.requester?.session);
 	});
 	/** The need cards and the plans of a period for its return list (nightlist.ts). */
-	const morning = (since: string, until: string): NightList | undefined => nightList(cards(), round, Date.parse(since), Date.parse(until));
+	const morning = (since: string, until: string): NightList | undefined => nightList(cards(), round, Date.parse(since), Date.parse(until), mover());
 	// A period that ended before this server held the round has a list without them: it is made whole now.
 	const last = d.auto.report();
-	if (last && !last.night && !d.auto.view().on) d.auto.addNight(last.until, morning(last.since, last.until));
+	if (last && (!last.night || last.night.carried) && !d.auto.view().on) d.auto.addNight(last.until, morning(last.since, last.until));
 	/** What follows a reply runs in the socket's own callback, where nobody catches it. */
 	const safely = (r: Reply): Reply => ((after) => (after ? { ...r, [AFTER]: () => { try { after(); } catch (error) { failed(error as Error); } } } : r))(r[AFTER]);
 	return {
@@ -556,9 +560,13 @@ export function createRound(d: RoundDeps) {
 				settle();
 				const session = typeof request.session === "string" ? request.session : "";
 				if (reply.own !== true || reply.on !== true || round?.state !== "night" || !d.lookup(session)?.live) return reply;
-				const night: Night = { ...(round.until ? { until: round.until } : {}), words: round.words.at(-1)!.text, collector: round.collector.name };
-				const foreign = await Promise.race([(whose ??= d.foreign().finally(() => (whose = undefined))), new Promise<undefined>((done) => void setTimeout(() => done(undefined), FOREIGN_MS).unref?.())]);
-				return foreign && !foreign(session) ? { ...reply, night } : reply;
+				const { since, by } = d.auto.view(), last = round.words.at(-1)!, until = round.until ? { until: round.until } : {};
+				// The pane he typed it in collects from now on, also before `moveTo` has written so.
+				const retarget = last.at === since && (session === round.collector.session || session === by.requester?.session);
+				const night: Night = { ...until, words: last.text, collector: round.collector.name, ...(retarget ? { retarget: true as const } : {}) };
+				const foreign = await Promise.race([(whose ??= d.foreign().finally(() => (whose = undefined))).catch(() => undefined), new Promise<undefined>((done) => void setTimeout(() => done(undefined), FOREIGN_MS).unref?.())]);
+				if (!foreign) return { ...reply, night: until };
+				return foreign(session) ? reply : { ...reply, night };
 			} catch {
 				return reply;
 			}
@@ -566,7 +574,9 @@ export function createRound(d: RoundDeps) {
 		/** What he sees before he confirms auto mode; none without a round that collects. */
 		before(): Before | undefined {
 			settle();
-			return round?.state === "collecting" ? { ...(round.until ? { until: round.until } : {}), ...counts(round) } : undefined;
+			if (round?.state !== "collecting") return undefined;
+			const now = { ...(round.until ? { until: round.until } : {}), ...counts(round) };
+			return { mark: digestOf([round.id, now, openCards().map((r) => r.n)]), ...now };
 		},
 		/** Resolves once all work now open has ended (tests). */
 		settled: async () => { while (open.size) await Promise.all(open); },

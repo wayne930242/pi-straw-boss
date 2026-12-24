@@ -32,7 +32,7 @@ export function autoPanel(auto: AutoMode, unattended: () => boolean = () => fals
 
 /** The socket commands. `auto-on` only stages (D9): nothing over the socket switches auto mode on in one step. */
 export function autoReply(auto: AutoMode | undefined, request: Request, unattended: () => boolean = () => false, round?: Pick<AutoRound, "before">): Reply | undefined {
-	if (!["auto-state", "auto-on", "auto-off", "auto-confirm", "auto-check", "auto-note", "auto-decided"].includes(request.cmd)) return undefined;
+	if (!["auto-state", "auto-on", "auto-off", "auto-confirm", "auto-check", "auto-note", "auto-decided", "auto-printed"].includes(request.cmd)) return undefined;
 	if (!auto) return { ok: false, error: "auto mode is held by the primary server of this computer" };
 	if (["auto-on", "auto-off", "auto-confirm"].includes(request.cmd) && unattended()) return auto.refuse("pi", "unattended", UNATTENDED);
 	const by: By = { via: "pi", name: text(request.name, 80) || "a session", ...((r) => (r ? { requester: r } : {}))(requesterFrom(request)) };
@@ -43,8 +43,14 @@ export function autoReply(auto: AutoMode | undefined, request: Request, unattend
 		case "auto-state": return { ok: true, state: auto.view(), ...before() };
 		case "auto-on": return ((staged) => (staged.ok ? { ...staged, ...before() } : staged))(done(auto.stage(text(request.said, 200) || "/boss auto on", by)));
 		case "auto-off": return { ...done(auto.switchOff(by)), state: auto.view() };
-		case "auto-confirm": return done(auto.confirm(request.id, by));
+		case "auto-confirm": {
+			// What he saw when he said yes (`seen`; an older session sends none): when the round has moved on since, he is shown it as it is now and asked again.
+			const now = before();
+			if (request.seen !== undefined && request.seen !== (now.before?.mark ?? "") && auto.view().pending?.id === request.id) return { ok: false, error: "the round has changed since he was asked", changed: true, ...now };
+			return done(auto.confirm(request.id, by));
+		}
 		case "auto-note": return done(auto.note(request));
+		case "auto-printed": return (auto.printed(request.until), { ok: true });
 		case "auto-decided": return (auto.decided({ run: text(request.run, 40), to: text(request.to, 80), gist: text(request.gist, 120), basis: text(request.basis, 120) }), { ok: true });
 		default: return { ok: true, own: auto.check(request.rev, request.hash), on: auto.view().on }; // the round adds the night to it (autoround.ts `withNight`)
 	}

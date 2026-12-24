@@ -128,6 +128,8 @@ export interface Report {
 	watch?: WatchReport;
 	/** What the night rule decided, the need cards that wait, and each main's plan (nightlist.ts); absent with nothing to say, and in a list written before it existed. */
 	night?: NightList;
+	/** A terminal has printed it (`auto-printed`); until then the next list carries what the night rule decided. */
+	printed?: true;
 	/** Sleep measured in this period, even when the watch never came due. */
 	sleptMs?: number;
 }
@@ -159,7 +161,8 @@ export const summaryOf = (r: Report) => ({ parked: r.parked.length, towers: new 
  * `boss_wait_ask` and no id, where each answer resolves its card everywhere.
  */
 export const endEvent = (r: Report): string => {
-	const s = summaryOf(r), n = r.night, cards = n && (n.ruled.length || n.open.length) ? ` The night rule decided ${n.ruled.length} question${n.ruled.length === 1 ? "" : "s"} without him, and ${n.open.length} wait${n.open.length === 1 ? "s" : ""} for him: tell him once that /boss auto in any pi lists them.` : "";
+	const s = summaryOf(r), n = r.night, back = (n?.taken?.length ?? 0) + (n?.gone?.length ?? 0);
+	const cards = n && (n.ruled.length || n.open.length || back) ? ` The night rule decided ${n.ruled.length} question${n.ruled.length === 1 ? "" : "s"} without him, and ${n.open.length} wait${n.open.length === 1 ? "s" : ""} for him${back ? `; ${back} closed with no word of his` : ""}: tell him once that /boss auto in any pi lists them.` : "";
 	return `Auto mode ended at ${hhmm(r.until)} (${r.off}): ${s.parked ? `${s.parked} parked waits on ${s.towers} towers wait for the boss, open, as one list (the page's return panel, /boss wait)` : "no parked wait still needs the boss"}; ${s.cancels} cancels or refusals.${sleepLine(r)}${s.parked ? " Tell him once that they wait there, not card by card; boss_wait_ask with no id shows them to him one after another at your pane." : ""}${cards}`;
 };
 /** Where a row of a list written under AR-D3 went, as the printed list says it. */

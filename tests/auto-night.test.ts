@@ -23,7 +23,7 @@ const { world, root } = roundWorlds();
 type Server = ReturnType<ReturnType<typeof world>["server"]>;
 const boss = (session?: string) => ({ via: "pi" as const, name: "boss", ...(session ? { requester: { session } } : {}) });
 const check = (s: Server, over: Record<string, unknown> = {}) => { const v = s.auto.view(), r = { cmd: "auto-check", session: "m1", rev: v.rev, hash: v.hash, ...over }; return s.round.withNight(autoReply(s.auto, r as Request)!, r); };
-const free = (over: Record<string, unknown> = {}) => card({ q: "索引要重建嗎？", options: ["重建", "等早上"], touches: "none", undo: "換回舊索引", ...over });
+const free = (over: Record<string, unknown> = {}) => card({ q: "索引要重建嗎？", why: "查詢變慢", because: "十分鐘就好", without: "整晚都慢", options: ["重建", "等早上"], touches: "none", undo: "換回舊索引", ...over });
 const report = () => JSON.parse(readFileSync(join(root(), "auto-report.json"), "utf8")) as Report;
 const targets = (w: ReturnType<typeof world>, to: string) => w.to(to).filter((x) => x.text.startsWith("The target of this night"));
 
@@ -192,15 +192,15 @@ test("the morning list says first what was decided without him and how to undo i
 	assert.equal(w.file().state, "ended");
 	// A pane that did not end the period prints the same part.
 	const told: string[] = [];
-	await createBossAuto({ pi: {}, cfg: { env: {} }, s: {}, guiDir: root(), me: () => "", tell: (t: string) => void told.push(t) } as never, undefined)("", {} as never);
+	await createBossAuto({ pi: {}, cfg: { env: {} }, s: {}, guiDir: root(), me: () => "", tell: (t: string) => void told.push(t) } as never, { ask: async (r: Record<string, unknown>) => autoReply(s.auto, r as Request, undefined, s.round)! } as never)("", { hasUI: true } as never);
 	assert.match(told[0]!, /^Auto mode is off\. Last time it ended[^]*\nDecided by the night rule[^]*\n- Q4, m2-name/);
-	// The next night's list holds its own only.
+	// It stood in a terminal of his, so the next night's list holds its own only.
 	w.at.now += 10 * 60 * MIN;
 	for (const c of s.asks.store.list({ open: true })) s.asks.store.close(c.id, "withdrawn");
 	s.auto.switchOn(boss());
 	w.at.now += MIN;
 	s.auto.switchOff(boss());
-	assert.equal("night" in report(), false, "nothing to say: the list of today");
+	assert.deepEqual([report().night?.ruled, report().night?.plans], [[], []], "nothing of the first night");
 });
 
 test("every field of today's return list stands beside the new one, so an older reader reads it", async () => {

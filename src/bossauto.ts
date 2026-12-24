@@ -24,22 +24,26 @@ export const beforeLines = (b: Before): string[] => [
 
 export function createBossAuto({ pi, cfg, s, guiDir, me, tell }: Kit, server: ServerLook | undefined) {
 	const who = () => ({ name: pi.getSessionName() || s.ownName || me().slice(0, 8) || "a session", session: me(), pane: cfg.env.HERDR_PANE_ID, pid: process.pid });
-	const show = (): void => {
+	/** The list of the last period stands in his terminal now, so the server carries nothing of it on to the next one; one that is not told so carries it, and he reads it twice. */
+	const printed = (ctx: ExtensionCommandContext, until: unknown) => { if (ctx.hasUI && !s.remoteOrigin && until) void server?.ask({ cmd: "auto-printed", until }, { start: "never" }).catch(() => undefined); };
+	const show = (ctx: ExtensionCommandContext): void => {
 		const now = autoSummary(guiDir);
 		tell(`${now.on ? `Auto mode is on since ${clock(now.since)} (${now.by ?? "?"}). /boss auto off ends it.` : "Auto mode is off."}${now.pending ? ` A request waits for your confirm (${Math.ceil(now.pending.expiresInS / 60)} min left): "${now.pending.said}". /boss auto confirm.` : ""}${!now.on && now.report ? ` Last time it ended at ${clock(now.report.until)}: ${now.report.parked} parked waits on ${now.report.towers} towers, ${now.report.cancels} cancels or refusals.` : ""}${!now.on && now.report ? lastNightLines(guiDir).map((l) => `\n${l}`).join("") : ""}`);
+		if (!now.on) printed(ctx, now.report?.until);
 	};
 	/** The terminal confirm of a staged request; a yes sends the confirm with its id. */
-	async function confirmHere(ctx: ExtensionCommandContext, pending: { id: string; said: string }, before?: Before): Promise<void> {
-		const yes = await asBoss(() => ctx.ui.confirm("Start auto mode?", [pending.said, "", ...(before ? [...beforeLines(before), ""] : []), WARNING].join("\n"), terminalOnlyOpts()));
+	async function confirmHere(ctx: ExtensionCommandContext, pending: { id: string; said: string }, before?: Before, again = false): Promise<void> {
+		const yes = await asBoss(() => ctx.ui.confirm("Start auto mode?", [pending.said, "", ...(again ? ["Something changed while this was open. It is now:", ""] : []), ...(before ? [...beforeLines(before), ""] : []), WARNING].join("\n"), terminalOnlyOpts()));
 		if (yes !== true) return tell("Auto mode was not started. The request stays for 10 minutes: /boss auto confirm, or the button on the GUI.");
-		const done = await server!.ask({ cmd: "auto-confirm", id: pending.id, ...who() }, { start: "never" });
+		const done = await server!.ask({ cmd: "auto-confirm", id: pending.id, seen: before?.mark ?? "", ...who() }, { start: "never" });
+		if (done.changed === true) return confirmHere(ctx, pending, done.before as Before | undefined, true);
 		if (!done.ok) return tell(`Auto mode did not start: ${String(done.error)}`, "error");
 		const now = autoSummary(guiDir);
 		tell(`Auto mode is on${now.since ? ` since ${clock(now.since)}` : ""}. /boss auto off ends it.`);
 	}
 	return async function run(rest: string, ctx: ExtensionCommandContext): Promise<void> {
 		const typed = rest.trim(), words = /^on\s+([^]+)$/.exec(typed)?.[1]?.replace(/\s+/g, " "), op = words ? "on" : typed;
-		if (!op) return show();
+		if (!op) return show(ctx);
 		if (!["on", "off", "confirm"].includes(op)) return tell("Usage: /boss auto [on [words] | off | confirm]", "warning");
 		if (words && words.length > WORDS_MAX) return tell(`Your words are ${words.length} characters long; at most ${WORDS_MAX} with /boss auto on.`, "warning");
 		if (!ctx.hasUI) return tell("/boss auto needs a screen: it is the boss's own switch.", "warning");
@@ -47,7 +51,11 @@ export function createBossAuto({ pi, cfg, s, guiDir, me, tell }: Kit, server: Se
 		if (!server) return tell("The sb server is not available in this session.", "warning");
 		if (op === "off") {
 			const done = await server.ask({ cmd: "auto-off", ...who() }, { start: "boss" });
-			return done.ok ? tell(String(done.report ?? "Auto mode is off.")) : tell(String(done.error), "error");
+			if (!done.ok) return tell(String(done.error), "error");
+			// Another door ended it: he reads the list of that period here.
+			if (typeof done.report !== "string") return show(ctx);
+			tell(done.report);
+			return printed(ctx, done.until);
 		}
 		if (op === "confirm") {
 			const asked = await server.ask({ cmd: "auto-state" }, { start: "boss" }), pending = (asked.state as { pending?: { id: string; said: string } } | undefined)?.pending;
@@ -57,7 +65,7 @@ export function createBossAuto({ pi, cfg, s, guiDir, me, tell }: Kit, server: Se
 		const staged = await server.ask({ cmd: "auto-on", said: words ? `/boss auto on ${words}` : "/boss auto on", ...who() }, { start: "boss" });
 		if (!staged.ok) return tell(String(staged.error), "error");
 		const pending = staged.pending as { id: string; said: string } | undefined;
-		if (!pending) return show();
+		if (!pending) return show(ctx);
 		return confirmHere(ctx, pending, staged.before as Before | undefined);
 	};
 }
