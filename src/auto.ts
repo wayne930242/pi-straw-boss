@@ -21,7 +21,7 @@ const WAITING = new Set(["ask_user_question", "question", "robot_hand", "secret_
 /** pi-mcp-adapter's `mcp` waits for a browser login only for these actions. */
 const MCP_LOGIN = new Set(["auth-start", "auth-complete"]);
 const POLL_MS = 2000;
-/** How often a session asks again for his words, when the server could not say in time whether it may hear them. */
+/** A session that has yet to hear his words, since the server could not say in time whether it may, asks again at each of this many looks (a minute); after that once in as many, for as long as auto mode is on. */
 const ASK_AGAIN = 30;
 const waits = (tool: string, input: unknown) => WAITING.has(tool) || (tool === "mcp" && typeof input === "object" && input !== null && MCP_LOGIN.has(String((input as { action?: unknown }).action)));
 const GIST_MAX = 120;
@@ -50,8 +50,8 @@ export interface AutoDeps {
 export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 	let key = "", current: AutoState | undefined, warned = false, hinted = false;
 	let ctx: ExtensionContext | undefined, timer: ReturnType<typeof setInterval> | undefined, confirmedRev = -1, lastOn: boolean | undefined, checking = false;
-	/** How often this session still asks for his words of the confirmed rev's night. */
-	let owed = 0;
+	/** Whether this session has yet to hear his words of the confirmed rev's night, and its looks since. */
+	let owed = false, looks = 0;
 	let tracker: { unrelayed(): number } | undefined, queued: string[] | undefined, hadTurn = false;
 	/** Calls auto mode cancelled: their result is replaced by id, and the Esc rule leaves them alone. */
 	const cancelledIds = new Map<string, string>(), bossDialogs = new Set<string>();
@@ -159,17 +159,17 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 		try {
 			refresh();
 			const st = current;
-			if (!st || (st.rev === confirmedRev && !owed)) return;
+			if (!st || (st.rev === confirmedRev && (!owed || (++looks > ASK_AGAIN && looks % ASK_AGAIN)))) return;
 			const answer = await d.ask?.({ cmd: "auto-check", session: me(), rev: st.rev, hash: st.hash }, { start: "never" });
 			if (!answer?.ok || answer.own !== true || current?.rev !== st.rev) return;
-			const night = nightOf(answer.night), late = night !== undefined && night.words === undefined;
+			const night = nightOf(answer.night), late = night !== undefined && night.words === undefined && kind() !== "subagent" && !d.silent?.();
+			owed = late;
 			if (st.rev === confirmedRev) {
-				owed = late ? owed - 1 : 0;
 				if (night && !late && kind() !== "subagent") told(night, wordsNotice(night));
 				return;
 			}
 			confirmedRev = st.rev;
-			owed = st.on && late ? ASK_AGAIN : 0;
+			looks = 0;
 			const was = lastOn;
 			lastOn = st.on;
 			if (st.on) cancelOpen(st, was !== true, night);

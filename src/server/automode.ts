@@ -37,7 +37,7 @@ export interface AutoDeps {
 	/** The asks of the boxes this computer controls that were left waiting (D6). */
 	boxes?(): BoxAsk[];
 	/** The need cards and the plans of the period that ends, for the return list (autoround.ts `morning`). */
-	night?(since: string, until: string): NightList | undefined;
+	night?(since: string, until: string, /** When the last list ended that no terminal has printed. */ unread?: string): NightList | undefined;
 	/** The watch's section of the return list (autowatch.ts `watchSection`), from the period that ends. */
 	watch?(period: Period, until: string): WatchReport | undefined;
 }
@@ -217,12 +217,13 @@ export function createAutoMode(d: AutoDeps) {
 			try { watch = d.watch?.(p, until); } catch (error) { d.log("auto-watch-report", { text: (error as Error).message }); }
 			// So is the part of the round and its cards (autoround.ts): a broken one costs its section, never the off.
 			let night: NightList | undefined;
-			try { night = d.night?.(p.since, until); } catch (error) { d.log("auto-night-report", { text: (error as Error).message }); }
-			try { night = carry(night, last?.printed ? undefined : last?.night); } catch (error) { d.log("auto-night-report", { text: (error as Error).message }); }
+			const left = last?.printed ? undefined : last;
+			try { night = d.night?.(p.since, until, left?.until); } catch (error) { d.log("auto-night-report", { text: (error as Error).message }); }
+			try { night = carry(night, left?.night); } catch (error) { d.log("auto-night-report", { text: (error as Error).message }); }
 			// The parked cards are shown again first (A1), so the list names every card that waits for the boss, open.
 			let rows: ParkedRow[] | undefined;
 			try { rows = d.showParked?.(); } catch (error) { d.log("auto-return", { text: (error as Error).message }); }
-			const report = buildReport(p, change.from.by, by, until, rows ?? [], d.boxes?.() ?? [], watch, night);
+			const report: Report = { ...buildReport(p, change.from.by, by, until, rows ?? [], d.boxes?.() ?? [], watch, night), ...(left ? { unread: left.until } : {}) };
 			last = report;
 			write(REPORT_FILE, report);
 			text = reportText(report);

@@ -130,6 +130,8 @@ export interface Report {
 	night?: NightList;
 	/** A terminal has printed it (`auto-printed`); until then the next list carries what the night rule decided. */
 	printed?: true;
+	/** When the list before it ended, if no terminal had printed that one when this was made: a card that closed between the two belongs here. */
+	unread?: string;
 	/** Sleep measured in this period, even when the watch never came due. */
 	sleptMs?: number;
 }

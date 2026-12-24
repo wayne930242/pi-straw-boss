@@ -510,7 +510,7 @@ export function createRound(d: RoundDeps) {
 		const moved = mover(), since = Date.parse(d.auto.view().since ?? ""), from = evening(since), all = cards(), own = (r: AskRecord) => r.asker.session === session || moved(r.asker.session) === session;
 		if (all.some((r) => sameQuestion(r.questions![0]!.question, card.question) && (own(r) ? !(r.ruled && r.ruled.at < since) : !r.ruled))) return "the same question was put before with other facts, by another main, or has a word of his";
 		const named: string[] = fold([card.question, ...card.options, card.need.why, card.need.because].join("\n")).match(/(?<![a-z0-9])q\d+/gu) ?? [];
-		const like = all.filter((r) => own(r) && !r.ruled && !r.answer && (r.state === "open" || r.since >= from) && (named.includes(`q${r.n}`) || akin({ ...r.questions![0]!, need: r.need }, card))).at(-1);
+		const like = all.filter((r) => own(r) && !r.ruled && !r.answer && (r.state === "open" || (r.closed?.at ?? r.since) >= from) && (named.includes(`q${r.n}`) || akin({ ...r.questions![0]!, need: r.need }, card))).at(-1);
 		return like && `it reads like Q${like.n}, which ${like.state === "open" ? "waits for him" : "was taken back or closed with no word of his"}; put in other words it is no new question`;
 	}
 	const cardOf = (q: unknown) => (typeof q === "string" && /^Q[1-9]\d{0,8}$/.test(q) ? cards().find((r) => r.n === Number(q.slice(1))) : undefined);
@@ -543,10 +543,10 @@ export function createRound(d: RoundDeps) {
 		if (to.on && !from.on) moveTo(to.by.requester?.session);
 	});
 	/** The need cards and the plans of a period for its return list (nightlist.ts). */
-	const morning = (since: string, until: string): NightList | undefined => nightList(cards(), round, Date.parse(since), Date.parse(until), mover());
+	const morning = (since: string, until: string, unread?: string): NightList | undefined => nightList(cards(), round, Date.parse(since), Date.parse(until), mover(), unread === undefined ? undefined : Date.parse(unread));
 	// A period that ended before this server held the round has a list without them: it is made whole now.
 	const last = d.auto.report();
-	if (last && (!last.night || last.night.carried) && !d.auto.view().on) d.auto.addNight(last.until, morning(last.since, last.until));
+	if (last && (!last.night || last.night.carried) && !d.auto.view().on) d.auto.addNight(last.until, morning(last.since, last.until, last.unread));
 	/** What follows a reply runs in the socket's own callback, where nobody catches it. */
 	const safely = (r: Reply): Reply => ((after) => (after ? { ...r, [AFTER]: () => { try { after(); } catch (error) { failed(error as Error); } } } : r))(r[AFTER]);
 	return {
@@ -576,7 +576,8 @@ export function createRound(d: RoundDeps) {
 			settle();
 			if (round?.state !== "collecting") return undefined;
 			const waiting = openCards(), where = Object.fromEntries(PLACES.map((p) => [p, waiting.filter((r) => r.need.where.includes(p)).length] as const).filter(([, n]) => n));
-			return { mark: digestOf([round.id, round.until ?? "", counts(round), waiting.map((r) => r.n)]), ...(round.until ? { until: round.until } : {}), ...counts(round), ...(waiting.length ? { where } : {}) };
+			// The mark is of what his yes is about, the target and the cards he leaves open: a report that comes in changes neither, and draws nothing again.
+			return { mark: digestOf([round.until ?? "", waiting.map((r) => r.n)]), ...(round.until ? { until: round.until } : {}), ...counts(round), ...(waiting.length ? { where } : {}) };
 		},
 		/** Resolves once all work now open has ended (tests). */
 		settled: async () => { while (open.size) await Promise.all(open); },

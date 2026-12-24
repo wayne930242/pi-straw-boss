@@ -38,7 +38,7 @@ export function roundWorlds() {
 			const lookup = (key: string) => { const u = at.units.find((x) => x.key === key); return u && { key, base: "wA", name: `${key}-name`, role: u.role ?? "main", live: true }; };
 			const log = (event: string, facts: Record<string, unknown>) => void at.log.push([event, facts]);
 			let round: ReturnType<typeof createRound> | undefined;
-			const auto = createAutoMode({ dir: root, now: () => at.now, log, offAgain: () => round?.end("off"), night: (since, until) => round?.morning(since, until) });
+			const auto = createAutoMode({ dir: root, now: () => at.now, log, offAgain: () => round?.end("off"), night: (...period) => round?.morning(...period) });
 			auto.start();
 			const asks = startAsks({ slot: { dir: root }, now: () => at.now, watch: () => ({ onRead: (cb) => (listeners.add(cb), () => void listeners.delete(cb)), read, lookup }), rotations: () => at.rotated, log: () => {} });
 			stops.push(asks.stop);

@@ -35,7 +35,9 @@ export function createBossAuto({ pi, cfg, s, guiDir, me, tell }: Kit, server: Se
 	};
 	/** The terminal confirm of a staged request; a yes sends the confirm with its id. */
 	async function confirmHere(ctx: ExtensionCommandContext, pending: { id: string; said: string }, before?: Before, again = false): Promise<void> {
-		const yes = await asBoss(() => ctx.ui.confirm("Start auto mode?", [pending.said, "", ...(again ? ["Something changed while this was open. It is now:", ""] : []), ...(before ? [...beforeLines(before), ""] : []), WARNING].join("\n"), terminalOnlyOpts()));
+		const title = "Start auto mode?", body = [pending.said, "", ...(again ? ["Something changed while this was open. It is now:", ""] : []), ...(before ? [...beforeLines(before), ""] : []), WARNING].join("\n");
+		// Drawn again it is a new text, and the Enter he has just typed for the old one must not start auto mode: "No" stands first, where the cursor is.
+		const yes = await asBoss(async () => (again ? (await ctx.ui.select(`${title}\n${body}`, ["No", "Yes"], terminalOnlyOpts())) === "Yes" : ctx.ui.confirm(title, body, terminalOnlyOpts())));
 		if (yes !== true) return tell("Auto mode was not started. The request stays for 10 minutes: /boss auto confirm, or the button on the GUI.");
 		const done = await server!.ask({ cmd: "auto-confirm", id: pending.id, seen: before?.mark ?? "", ...who() }, { start: "never" });
 		if (!done.ok && done.moved === true) return confirmHere(ctx, pending, done.before as Before | undefined, true);

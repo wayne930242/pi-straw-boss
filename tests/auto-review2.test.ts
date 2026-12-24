@@ -136,7 +136,7 @@ test("F005: the evening begins with the round: a card taken back before auto mod
 const pane = (s: Server, o: { confirm?: (body: string, i: number) => boolean | Promise<boolean>; ui?: boolean; remote?: boolean } = {}) => {
 	const told: string[] = [], drawn: string[] = [];
 	const run = createBossAuto({ pi: { getSessionName: () => "boss" }, cfg: { env: {} }, s: o.remote ? { remoteOrigin: "mate" } : {}, guiDir: root(), me: () => "boss", tell: (t: string) => void told.push(t) } as never, { ask: async (r: Record<string, unknown>) => autoReply(s.auto, r as Request, undefined, s.round)! } as never);
-	return { told, drawn, run: (words: string) => run(words, { hasUI: o.ui ?? true, ui: { confirm: async (_t: string, body: string) => (drawn.push(body), (await o.confirm?.(body, drawn.length)) ?? false) } } as never) };
+	return { told, drawn, run: (words: string) => run(words, { hasUI: o.ui ?? true, ui: { confirm: async (_t: string, body: string) => (drawn.push(body), (await o.confirm?.(body, drawn.length)) ?? false), select: async (body: string, rows: string[]) => (assert.deepEqual(rows, ["No", "Yes"], "drawn again, the cursor stands on No"), drawn.push(body), (await o.confirm?.(body, drawn.length)) ? "Yes" : undefined) } } as never) };
 };
 
 test("F006: what the rule decided goes on from list to list until a terminal of his has printed it", async () => {
@@ -191,7 +191,7 @@ test("F006: a list made before the round was read gains its own cards beside tho
 	assert.deepEqual([report().night!.carried, report().night!.ruled.map((r) => r.q)], [undefined, [first.q, second.q]]);
 });
 
-test("F007: a card, a report or a target that comes while the confirm is open draws it again, and his yes to the old one starts nothing", async () => {
+test("F007: a card or a target that comes while the confirm is open draws it again, and his yes to the old one starts nothing; a report that comes draws nothing again", async () => {
 	const w = world([busy("m1"), busy("m2")]), s = w.server();
 	await s.alert();
 	const steps = [
@@ -202,11 +202,10 @@ test("F007: a card, a report or a target that comes while the confirm is open dr
 	];
 	const on: boolean[] = [], p = pane(s, { confirm: async (_b, i) => { on.push(s.auto.view().on); await steps[i - 1]?.(); return true; } });
 	await p.run("on");
-	assert.deepEqual([on, p.drawn.length, s.auto.view().on], [[false, false, false, false, false], 5, true]);
+	assert.deepEqual([on, p.drawn.length, s.auto.view().on], [[false, false, false, false], 4, true]);
 	assert.match(p.drawn[0]!, /No card is open\./);
 	assert.match(p.drawn[1]!, /Something changed while this was open[^]*1 card still open/);
 	assert.match(p.drawn[2]!, /Target: 11:00/);
-	assert.match(p.drawn[4]!, /1 of 2 mains reported/);
 	assert.match(p.told.at(-1)!, /^Auto mode is on/);
 	// An older session sends no mark, and is asked once as before.
 	s.auto.switchOff(boss());
