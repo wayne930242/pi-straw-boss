@@ -4,6 +4,7 @@ import { type AskRecord, GONE_MS, type Judged } from "./askstore.ts";
 import { answersText } from "./roundtext.ts";
 import { AFTER, type Reply } from "./socket.ts";
 import { AT_ONCE, messageId, PACE_MS, RETRY_MS, type Took } from "./tellonce.ts";
+import { secretShaped } from "./waitcard.ts";
 
 // The boss's answers to need cards (docs/specs/2026-12-25-auto-alert.md, The answer): one `auto-answer` carries all he marked. Each is judged alone against its card as it stands now, so one that was answered elsewhere fails
 // alone. The server then tells each asker once, in one message with all its answers of that submit, quoted from the stored records. Which of them an asker has not heard is written with the answer itself (`told`), so a server
@@ -19,14 +20,18 @@ export interface AnswerDeps {
 	asks(): Pick<AskOps, "store" | "seen"> | undefined;
 	/** The boss's own door (autoround.ts): who he is typing as, or why this is not he. */
 	door(request: Record<string, unknown>): Promise<{ session: string; name: string } | string>;
-	/** The session a session's work is in now, after its rotations. */
-	mover(): (session: string) => string;
+	/** The session a session's work is in now, after its rotations, as of a reading of the net made at `at`. */
+	mover(at?: number): (session: string) => string;
+	/** Whether his answer to the card still holds (autoround.ts). */
+	holds(card: AskRecord): boolean;
 	tell(to: string, text: string, id: string): Promise<Took>;
 	cli: string;
 	/** Keeps a send in the round's list of open work. */
 	track(work: Promise<unknown>): void;
 }
 type Waiting = AskRecord & { told: NonNullable<AskRecord["told"]> };
+/** Whether he typed something that looks like a secret into an answer: it would be stored, and sent to its asker. */
+const hides = (replies: unknown) => Array.isArray(replies) && replies.some((x: { note?: unknown; text?: unknown } | null) => [x?.note, x?.text].some((t) => typeof t === "string" && secretShaped(t)));
 
 export function createAnswers(d: AnswerDeps) {
 	const flying = new Set<string>(), next = new Map<string, number>(), missed = new Map<string, number>();
@@ -41,7 +46,8 @@ export function createAnswers(d: AnswerDeps) {
 		const batch = randomBytes(6).toString("hex"), telling = new Set<string>();
 		const results = list.map((raw: unknown) => {
 			const a = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>, id = typeof a.id === "string" ? a.id : "", r = asks.store.get(id);
-			const judged: Judged = r && r.kind !== "need" ? { status: 403, body: { outcome: "refused", reason: `Q${r.n} is no need card: it is answered where it was asked.` } } : asks.store.answer(id, { answerId: a.answerId, digest: a.digest, replies: a.replies, cancel: a.cancel, by: "terminal", batch });
+			const judged: Judged = r && hides(a.replies) ? { status: 400, body: { outcome: "refused", reason: `Q${r.n} is not answered: your words look like a secret or a key, and they would be sent to its asker. Answer it again without that.` } }
+				: r && r.kind !== "need" ? { status: 403, body: { outcome: "refused", reason: `Q${r.n} is no need card: it is answered where it was asked.` } } : asks.store.answer(id, { answerId: a.answerId, digest: a.digest, replies: a.replies, cancel: a.cancel, by: "terminal", batch });
 			if (judged.status === 200 && r?.state === "open") telling.add(r.asker.name);
 			d.log("auto-answer", { ...(r ? { n: r.n } : {}), status: judged.status, via: "terminal", by: by.session.slice(0, 8) });
 			const { ask: _ask, ...body } = judged.body;
@@ -52,9 +58,14 @@ export function createAnswers(d: AnswerDeps) {
 
 	/** The server's look every two seconds, and right after a submit has been answered. */
 	function tick(): void {
+		const asks = d.asks(), unheard = asks?.store.list().filter((r): r is Waiting => r.told !== undefined && r.told.status !== "delivered") ?? [];
+		if (!asks || !unheard.length) return;
+		const seen = asks.seen(), moved = d.mover(seen?.at), here = (id: string) => seen?.live.has(id) === true;
+		// An asker that was gone and is on the net again hears what still holds.
+		for (const r of unheard) if (r.told.status === "gone" && (here(r.asker.session) || here(moved(r.asker.session))) && d.holds(r)) asks.store.told(r.id, { ...r.told, status: "waiting" });
 		const all = waiting();
 		if (!all.length) return;
-		const t = d.now(), asks = d.asks()!, seen = asks.seen(), moved = d.mover(), groups = new Map<string, Waiting[]>();
+		const t = d.now(), groups = new Map<string, Waiting[]>();
 		for (const r of all) groups.set(`${r.told.batch} ${r.asker.session}`, [...(groups.get(`${r.told.batch} ${r.asker.session}`) ?? []), r]);
 		let free = t - batchAt < PACE_MS ? 0 : AT_ONCE;
 		for (const [key, records] of groups) {

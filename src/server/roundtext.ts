@@ -38,7 +38,7 @@ export const amendText = ({ words, cli }: { words: string; cli: string }): strin
 function answerLine(r: AskRecord): string {
 	const q = r.questions![0]!, reply = r.answer!.replies?.[0], pick = reply?.choices?.[0];
 	const said = !reply ? "DECLINED: he does not want it done." : pick !== undefined ? `「${q.options[pick]}」${pick === r.need!.recommend ? " (as you recommended)" : " (not the one you recommended)"}` : `his own words 「${reply.text ?? ""}」`;
-	const holds = !reply ? "" : r.need!.touches.length ? " Holds until auto mode ends, or for 24 hours if it never starts." : " A decision: it stays.";
+	const holds = !reply ? "" : r.over !== undefined ? ` It was over at ${clock(new Date(r.over).toISOString())}: ask again before the act.` : r.need!.touches.length ? " Holds until auto mode ends, or for 24 hours if it never starts." : " A decision: it stays.";
 	return `Q${r.n} 「${q.question}」 → ${said}${reply?.note ? ` His words: 「${reply.note}」` : ""}${holds}`;
 }
 /** What the asker of these cards gets: all its answers of one submit, by the records alone, so the same submit always makes the same message. */

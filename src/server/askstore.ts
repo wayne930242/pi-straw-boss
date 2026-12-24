@@ -28,6 +28,8 @@ export interface AskRecord {
 	ruled?: { option: number; at: number; undone?: number };
 	/** Whether the asker of a need card has heard his answer (autoanswer.ts): `batch` is the submit it came in, whose answers go in one message; `fails`: the sends it surely did not take. */
 	told?: { status: "waiting" | "delivered" | "gone"; batch: string; at: number; fails?: number };
+	/** When his answer to a need card that covers an act ended (autoround.ts `standing`): with the night it was given for, or a day after it. */
+	over?: number;
 }
 /** A question the store owns (`ask-open`). */
 export interface OpenInput { kind: "boss"; asker: Asker; subject: string; questions: AskQuestion[]; toolCallId?: string; item?: AskItem }
@@ -38,6 +40,8 @@ export interface Judged { status: number; body: Record<string, unknown> }
 
 /** An ended Ask is kept this long (a resent answer, the list of what was asked), and at most this many; an open one however long it waits (the boss chose no timeout). */
 export const ASK_KEEP_MS = 7 * 86_400_000, ENDED_MAX = 500;
+/** A need card is kept by what it proves, whatever the other questions number: his answer about the product itself for 90 days, his answer that covers an act for 14 days after it ended, and one with no answer of his for 14 days. */
+export const DECISION_KEEP_MS = 90 * 86_400_000, ACT_KEEP_MS = 14 * 86_400_000;
 /** A blocking Ask's asker is gone when two readings at least this far apart found no unit of its session. */
 export const GONE_MS = 60_000;
 const WHERE: Record<AnswerBy, string> = { terminal: "in the asker's terminal", gui: "on this computer's page", phone: "on the phone", owner: "where it was asked" };
@@ -110,6 +114,11 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 			const r = asks.get(id);
 			if (r?.told) save({ ...r, told });
 		},
+		/** His answer that covers an act has ended; the first end stands. */
+		over(id: string, at: number): void {
+			const r = asks.get(id);
+			if (r?.need && r.answer && r.over === undefined) save({ ...r, over: at });
+		},
 		/** The asker ends its own question with no answer: the pane's Escape, its turn stopped, auto mode, a need card taken back. An Ask that already ended stays as it is. */
 		close(id: string, why: CloseWhy): AskRecord | undefined {
 			const r = asks.get(id);
@@ -147,12 +156,15 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 			}
 			for (const e of by.values()) create({ kind: e.kind, blocking: false, mirror: e.mirror, asker: e.asker, subject: oneLine(e.subject) || "?", ...(e.item ? { item: e.item } : {}), since: e.since });
 		},
-		/** Drops the ended Asks older than seven days, and the oldest beyond 500. */
+		/** Drops the ended Asks older than seven days, and the oldest beyond 500; a need card by what it proves (`keptUntil`), and never one whose asker has yet to hear his answer. */
 		sweep(): void {
-			const ended = [...asks.values()].filter((r) => r.state !== "open").sort((a, b) => endOf(b) - endOf(a));
-			for (const [i, r] of ended.entries()) if (i >= ENDED_MAX || now() - endOf(r) > ASK_KEEP_MS) (asks.delete(r.id), rmSync(join(dir, `${r.id}.json`), { force: true }));
+			const ended = [...asks.values()].filter((r) => r.state !== "open").sort((a, b) => endOf(b) - endOf(a)), drop = (r: AskRecord) => (asks.delete(r.id), rmSync(join(dir, `${r.id}.json`), { force: true }));
+			for (const [i, r] of ended.filter((x) => !x.need).entries()) if (i >= ENDED_MAX || now() - endOf(r) > ASK_KEEP_MS) drop(r);
+			for (const r of ended) if (r.need && r.told?.status !== "waiting" && now() > keptUntil(r)) drop(r);
 		},
 	};
 }
 const endOf = (r: AskRecord) => r.answer?.at ?? r.closed?.at ?? r.since;
+/** An answer that covers an act and whose end nobody wrote is kept as a decision is. */
+const keptUntil = (r: AskRecord) => (r.over !== undefined ? r.over + ACT_KEEP_MS : endOf(r) + (r.answer ? DECISION_KEEP_MS : ACT_KEEP_MS));
 export type AskStore = ReturnType<typeof createAskStore>;

@@ -31,7 +31,7 @@ export function roundWorlds() {
 	beforeEach(() => void (root = mkdtempSync(join(tmpdir(), "psb-round-"))));
 	afterEach(() => (stops.forEach((s) => s()), (stops = []), rmSync(root, { recursive: true, force: true })));
 	function world(units: U[] = [], o: { took?: (s: Send) => Took | Promise<Took>; links?: string[]; loops?: string[]; unattended?: boolean } = {}) {
-		const at = { now: START, units: [{ key: "boss" }, ...units] as U[], rotated: new Map<string, string>(), sent: [] as Send[], took: o.took ?? ((): Took => "delivered"), log: [] as [string, Record<string, unknown>][] };
+		const at = { now: START, units: [{ key: "boss" }, ...units] as U[], rotated: new Map<string, string>(), sent: [] as Send[], /** How often the round read the role records. */ records: 0, /** What the head tower was told; `false` when none is open. */ head: [] as { text: string; key: string }[], headOpen: true, took: o.took ?? ((): Took => "delivered"), log: [] as [string, Record<string, unknown>][] };
 		const net = (): Net => ({ bases: [{ id: "wA", label: "Alpha", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "wA:t1", label: "docs", units: at.units.map(unit) }] }] });
 		const server = () => {
 			const listeners = new Set<(n: Net) => void>(), read = async () => { const n = net(); listeners.forEach((cb) => cb(n)); return n; };
@@ -43,7 +43,7 @@ export function roundWorlds() {
 			const asks = startAsks({ slot: { dir: root }, now: () => at.now, watch: () => ({ onRead: (cb) => (listeners.add(cb), () => void listeners.delete(cb)), read, lookup }), rotations: () => at.rotated, log: () => {} });
 			stops.push(asks.stop);
 			const made = round = createRound({
-				dir: root, now: () => at.now, log, auto, asks: () => asks, read, lookup, foreign: async () => (s) => o.links?.includes(s) ?? false, loops: (s) => o.loops?.includes(s) ?? false, rotations: () => at.rotated,
+				dir: root, now: () => at.now, log, auto, asks: () => asks, read, lookup, foreign: async () => (s) => o.links?.includes(s) ?? false, loops: (s) => o.loops?.includes(s) ?? false, rotations: () => (at.records++, at.rotated), tellHead: (text: string, key: string) => (at.headOpen && at.head.push({ text, key }), at.headOpen),
 				tell: async (to, text, id) => { const s = { to, text, id }; at.sent.push(s); return at.took(s); }, cli: "node '/pkg/dist/server/cli.mjs'", unattended: () => o.unattended ?? false,
 			});
 			stops.push(made.stop);

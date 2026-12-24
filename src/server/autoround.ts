@@ -38,8 +38,10 @@ export const ROUND_FILE = "auto-round.json";
 export const WAKE_MS = 3 * 60_000;
 /** How often a main is told before the round gives it up as untold. */
 export const TRIES = 4;
-/** How long an answer that covers an act holds when auto mode never starts, and how long a round collects before it is over. */
+/** How long an answer that covers an act holds when auto mode never starts. */
 export const HOLD_MS = 24 * 3600_000;
+/** A round collects until its target has passed, or this long after his last words: an alert of the next evening is a round of its own. */
+export const COLLECT_MS = 12 * 3600_000;
 /** Nobody may have the page open, so the round reads the net itself this often while it stands. */
 const READ_MS = 60_000;
 const WORDS = 1000, LINES = 20, LINE = 160, NEEDS = 12, OPEN = 20, WAKE = "wake";
@@ -63,6 +65,8 @@ export interface Round {
 	plans: Record<string, Plan>;
 	/** When the last main was first told. */
 	sent?: string;
+	/** What the mains are told of the last words, as it was first made: a retry is the same message, wherever the round is collected by then. */
+	texts?: { version: number; alert: string; amend: string };
 	/** The collector's wake in the words it was first sent in, so a retry is the same message; `done` once it was taken. */
 	wake?: { to: string; text: string; fails?: number; done?: string };
 	ended?: string;
@@ -137,18 +141,27 @@ export function checkReport(raw: unknown, now: number): { report?: Report; lines
 	return lines.length ? { lines } : { report: { ...(tonight ? { tonight } : {}), ...(until ? { until: iso(until) } : {}), ...(safeStop ? { safeStop } : {}), ...(reached ? { reached } : {}), needs: cards }, lines };
 }
 
-/** The round on disk; none for a file that does not read as one. */
-export function readRound(dir: string): Round | undefined {
+/** The round on disk; none for a file that does not read as one, which `broken` hears of. */
+export function readRound(dir: string, broken: () => void = () => {}): Round | undefined {
 	try {
-		const r = JSON.parse(readFileSync(join(dir, ROUND_FILE), "utf8")) as Partial<Round>;
-		return r.v === 1 && typeof r.id === "string" && ["collecting", "night", "ended"].includes(r.state as string) && typeof r.collector?.session === "string" && Array.isArray(r.words) && r.words.length > 0 && Array.isArray(r.asked) && Array.isArray(r.skipped) && typeof r.plans === "object" && r.plans !== null ? (r as Round) : undefined;
-	} catch {
-		return undefined;
+		const r = JSON.parse(readFileSync(join(dir, ROUND_FILE), "utf8")) as Partial<Round>, all = (list: unknown, ok: (x: Record<string, unknown>) => boolean) => Array.isArray(list) && list.every((x) => typeof x === "object" && x !== null && ok(x as Record<string, unknown>));
+		if (r.v === 1 && typeof r.id === "string" && ["collecting", "night", "ended"].includes(r.state as string) && typeof r.collector?.session === "string" && all(r.words, (x) => typeof x.text === "string" && typeof x.at === "string") && r.words!.length > 0 && all(r.asked, (x) => typeof x.session === "string" && typeof x.name === "string")
+			&& Array.isArray(r.skipped) && typeof r.plans === "object" && r.plans !== null && all(Object.values(r.plans), (x) => Array.isArray(x.tonight) && typeof x.name === "string" && typeof x.at === "string")) return r as Round;
+		broken();
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") broken();
 	}
+	return undefined;
 }
+/** One entry a session: a main that rotated into one that was asked itself is one main, and what the messages have carried stays. */
+const once = (asked: AskedMain[]): AskedMain[] => {
+	const by = new Map<string, AskedMain>();
+	for (const a of asked) if (!by.has(a.session) || by.get(a.session)!.got < a.got) by.set(a.session, a);
+	return [...by.values()];
+};
 
 export function createRound(d: RoundDeps) {
-	let round = readRound(d.dir), batchAt = -Infinity, readAt = -Infinity, wakeAt = -Infinity;
+	let round = readRound(d.dir, () => d.log("auto-round-unreadable", {})), batchAt = -Infinity, readAt = -Infinity, wakeAt = -Infinity;
 	/** The sessions a message is on its way to, and all work still open (tests wait for it). */
 	const flying = new Set<string>(), open = new Set<Promise<unknown>>();
 	/** When a session of the round was first missing from the net. */
@@ -165,18 +178,23 @@ export function createRound(d: RoundDeps) {
 		save({ ...round, state: "ended", ended: iso(d.now()) });
 		d.log("auto-round", { id: round.id, state: "ended", why });
 	}
-	/** The round follows auto mode, also a switch this server did not see; one nobody has added words to for a day is over. */
+	/** The round follows auto mode, also a switch this server did not see; one that collects is over once its target or `COLLECT_MS` has passed. */
 	function settle(): void {
 		if (!round || round.state === "ended") return;
-		const on = d.auto.view().on;
+		const { on, since } = d.auto.view();
 		if (round.state === "night") { if (!on) end("auto-off"); return; }
-		if (on) {
-			save({ ...round, state: "night" });
-			d.log("auto-round", { id: round.id, state: "night", why: "auto-on" });
-		} else if (d.now() - Date.parse(round.words.at(-1)!.at) > HOLD_MS) end("expired");
+		const at = on ? Date.parse(since ?? "") : d.now();
+		if ((round.until !== undefined && Date.parse(round.until) <= at) || at - Date.parse(round.words.at(-1)!.at) > COLLECT_MS) return end("expired");
+		if (!on) return;
+		save({ ...round, state: "night" });
+		d.log("auto-round", { id: round.id, state: "night", why: "auto-on" });
 	}
-	/** The session a session's work is in now, after its rotations; the role records are read once per use. */
-	const mover = () => { let map: Map<string, string> | undefined; return (id: string) => successorOf(id, (map ??= d.rotations()), ""); };
+	/** The session a session's work is in now, after its rotations; the role records are read once per use, or once per reading of the net for the looks every two seconds (`at`: when it was made). */
+	let moves: { at: number; map: Map<string, string> } | undefined;
+	const mover = (at?: number) => {
+		let map = at !== undefined && moves?.at === at ? moves.map : undefined;
+		return (id: string) => successorOf(id, (map ??= ((read) => (at !== undefined && (moves = { at, map: read }), read))(d.rotations())), "");
+	};
 	const cards = () => d.asks()?.store.list().filter((r): r is AskRecord & { need: NonNullable<AskRecord["need"]> } => r.need !== undefined) ?? [];
 	const openCards = () => cards().filter((r) => r.state === "open");
 
@@ -208,7 +226,7 @@ export function createRound(d: RoundDeps) {
 		return { session, name: text(request.name, 80) || u.name };
 	}
 
-	const answers = createAnswers({ now: d.now, log: d.log, asks: d.asks, door: bossDoor, mover, tell: d.tell, cli: d.cli, track });
+	const answers = createAnswers({ now: d.now, log: d.log, asks: d.asks, door: bossDoor, mover, holds: (r) => !standing(r).over, tell: d.tell, cli: d.cli, track });
 
 	// ---- the alert
 
@@ -237,6 +255,7 @@ export function createRound(d: RoundDeps) {
 		const { busy, skipped } = await pick(net, by.session), at = iso(d.now());
 		if (d.auto.view().on) return no("Auto mode was just started, so no round can start.");
 		settle();
+		follow(); // a main that rotated since the last look is known by its new session before the busy ones join
 		const fresh = (m: Who): AskedMain => ({ ...m, told: "waiting", got: 0, tries: 0 }), old = round?.state === "collecting" ? round : undefined;
 		if (!old) {
 			save({ v: 1, id: randomBytes(6).toString("hex"), state: "collecting", collector: by, words: [{ text: words, at }], asked: busy.map(fresh), skipped, plans: {} });
@@ -270,10 +289,10 @@ export function createRound(d: RoundDeps) {
 		batchAt = t;
 		const going = new Set(due.map((a) => a.session));
 		// Counted before it goes: a restart in the middle finds a try whose end it does not know, and makes it again under the same id.
-		save({ ...r, ...(due.some((a) => a.tries === 0) ? { sent: iso(t) } : {}), asked: r.asked.map((a) => (going.has(a.session) ? { ...a, tries: a.tries + 1 } : a)) });
-		const version = r.words.length, words = r.words.at(-1)!.text;
+		const version = r.words.length, words = r.words.at(-1)!.text, texts = r.texts?.version === version ? r.texts : { version, alert: alertText({ words, collector: r.collector.name, cli: d.cli }), amend: amendText({ words, cli: d.cli }) };
+		save({ ...r, texts, ...(due.some((a) => a.tries === 0) ? { sent: iso(t) } : {}), asked: r.asked.map((a) => (going.has(a.session) ? { ...a, tries: a.tries + 1 } : a)) });
 		for (const { session, got, fails } of due) {
-			const body = got ? amendText({ words, cli: d.cli }) : alertText({ words, collector: r.collector.name, cli: d.cli });
+			const body = got ? texts.amend : texts.alert;
 			carry(session, session, body, messageId(r.id, session, version, fails ?? 0, body), (took) => {
 				if (round?.id !== r.id || round.state === "ended") return;
 				change(session, (a) => {
@@ -323,7 +342,7 @@ export function createRound(d: RoundDeps) {
 		if (!r || !seen) return;
 		const away = [r.collector.session, ...r.asked.filter((a) => a.told !== "gone").map((a) => a.session)].filter((s) => (seen.live.has(s) ? (missed.delete(s), false) : true));
 		if (!away.length) return;
-		const moved = mover(), to = (s: string) => (seen.live.has(s) ? s : moved(s)), gone = new Set<string>();
+		const moved = mover(seen.at), to = (s: string) => (seen.live.has(s) ? s : moved(s)), gone = new Set<string>();
 		for (const s of away) {
 			if (to(s) !== s) { missed.delete(s); continue; }
 			const first = missed.get(s) ?? seen.at;
@@ -336,12 +355,14 @@ export function createRound(d: RoundDeps) {
 			const session = to(a.session);
 			return session === a.session ? a : { session, name: a.name, workspace: a.workspace, got: a.got, ...(a.got ? { told: a.told, tries: a.tries } : { told: "waiting", tries: 0 }) };
 		};
-		const asked = r.asked.map(next), plans = Object.fromEntries(Object.entries(r.plans).map(([s, p]) => [to(s), p])), collector = { ...r.collector, session: to(r.collector.session) };
+		// Of two plans that are one main's now, the later stands.
+		const asked = once(r.asked.map(next)), plans = Object.fromEntries(Object.entries(r.plans).sort(([, a], [, b]) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).map(([s, p]) => [to(s), p])), collector = { ...r.collector, session: to(r.collector.session) };
 		if (JSON.stringify([asked, plans, collector]) !== JSON.stringify([r.asked, r.plans, r.collector])) save({ ...r, asked, plans, collector });
 	}
 	/** The server's look every two seconds, and right after an alert has been answered. */
 	function tick(): void {
 		settle();
+		expire();
 		answers.tick();
 		if (!live() && !answers.waiting()) return;
 		if (d.now() - readAt >= READ_MS) (readAt = d.now(), track(d.read().catch(() => undefined)));
@@ -357,9 +378,21 @@ export function createRound(d: RoundDeps) {
 	/** How long the boss's answer to a card holds: an answer to a card that touches one of his five exceptions covers this night's act, and any other is a decision that stays. */
 	function standing(r: AskRecord): Standing {
 		if (!r.answer || !r.need?.touches.length) return {};
-		const at = r.answer.at, auto = d.auto.view(), ended = Date.parse(d.auto.report()?.until ?? "");
-		if (ended >= at || (auto.on ? Date.parse(auto.since ?? "") : d.now()) - at > HOLD_MS) return { over: true };
-		return auto.on ? { auto: true } : { until: at + HOLD_MS };
+		return endedAt(r) !== undefined ? { over: true } : d.auto.view().on ? { auto: true } : { until: r.answer.at + HOLD_MS };
+	}
+	/** When his answer that covers an act ended; undefined while it holds. */
+	function endedAt(r: AskRecord): number | undefined {
+		if (r.over !== undefined || !r.answer) return r.over;
+		const auto = d.auto.view(), ended = Date.parse(d.auto.report()?.until ?? ""), last = r.answer.at + HOLD_MS;
+		return ended >= r.answer.at ? ended : (auto.on ? Date.parse(auto.since ?? "") : d.now()) > last ? last : undefined;
+	}
+	/** Writes the end of each answer that covers an act on its card, so neither a later night nor a lost return list brings it back. `night`: auto mode ends now, and every one of them with it. */
+	function expire(night?: number): void {
+		for (const r of cards()) {
+			if (!r.answer || r.over !== undefined || !r.need.touches.length) continue;
+			const at = night ?? endedAt(r);
+			if (at !== undefined) d.asks()!.store.over(r.id, at);
+		}
 	}
 	/** Stores the cards that are new; one the session has already (open, let go tonight, or answered with an answer that holds) is named again instead. `again`: a condition of his was not met, so the same question may be put anew. */
 	function post(by: { session: string; name: string }, list: NeedCard[], again: boolean): CardLine[] | string {
@@ -437,7 +470,12 @@ export function createRound(d: RoundDeps) {
 	}
 
 	const failed = (error: Error): Reply => (d.log("error", { code: "auto-round", text: error.message.slice(0, 200) }), no(`this could not be done: ${text(error.message, 200)}`));
-	const off = d.auto.onSwitch(settle);
+	const off = d.auto.onSwitch(({ from, to }) => {
+		if (from.on && !to.on) expire(d.now());
+		settle();
+	});
+	/** What follows a reply runs in the socket's own callback, where nobody catches it. */
+	const safely = (r: Reply): Reply => ((after) => (after ? { ...r, [AFTER]: () => { try { after(); } catch (error) { failed(error as Error); } } } : r))(r[AFTER]);
 	return {
 		tick, standing, end, round: () => round, stop: off,
 		/** Resolves once all work now open has ended (tests). */
@@ -445,12 +483,12 @@ export function createRound(d: RoundDeps) {
 		reply(request: Request): Promise<Reply> | Reply | undefined {
 			const r = request as Request & Record<string, unknown>;
 			switch (request.cmd) {
-				case "auto-alert": return alert(r).catch(failed);
+				case "auto-alert": return alert(r).then(safely).catch(failed);
 				case "auto-report": return report(r).catch(failed);
 				case "auto-ask": return ask(r).catch(failed);
 				case "auto-withdraw": return withdraw(r);
 				case "auto-until": return until(r);
-				case "auto-answer": return answers.answer(r).catch(failed);
+				case "auto-answer": return answers.answer(r).then(safely).catch(failed);
 				case "auto-show": {
 					const card = cardOf(r.q);
 					return card ? { ok: true, card, standing: standing(card) } : no(`there is no card ${text(r.q, 20)}`);
