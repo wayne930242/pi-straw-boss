@@ -4,13 +4,12 @@ import { createGrid } from "./ansigrid.ts";
 import { resolveExe } from "./exe.mjs";
 import type { HerdrCall } from "./herdr.ts";
 
-// Where the terminal mirror (mirror.ts) gets a pane's screen. One interface, two ways: Herdr's own live stream (`observe`), decoded into rows, and asking for the screen each time (`pane.read`).
-// Another host of terminals is one more of these.
+// Where the terminal mirror (mirror.ts) gets a terminal's screen: one interface, which knows no host, and Herdr's two ways to serve it, its live stream (`observe`) decoded into rows, and asking for the screen each time (`pane.read`).
 
-/** `changed`: there is something new to take; `resized`: the pane has another size now, and what is taken until it is opened again is cut to the old one; `broken`: this way does not work here, use the other. */
+/** `changed`: there is something new to take; `resized`: the terminal has another size now, and what is taken until it is opened again is cut to the old one; `broken`: this way does not work here, use the other. */
 export type Heard = (what: "changed" | "resized" | "broken") => void;
 export interface Screen { /** The rows as they are at this moment (undefined: nothing has come yet), which later changes do not touch. */ take(): string[] | undefined | Promise<string[]>; stop(): void }
-export type OpenScreen = (pane: string, size: { rows: number; cols: number }, heard: Heard) => Screen;
+export type OpenScreen = (terminal: string, size: { rows: number; cols: number }, heard: Heard) => Screen;
 
 export const polled = (call: HerdrCall): OpenScreen => (pane) => ({
 	take: async () => String(((await call("pane.read", { pane_id: pane, source: "visible", format: "ansi", strip_ansi: false })) as { read: { text: string } }).read.text).split("\n"),
