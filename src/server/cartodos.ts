@@ -33,6 +33,7 @@ const KNOWN_MS = 15_000;
 
 export const carLinkOf = (file: CarFile) => `car:${file.car.head}`;
 const recordOf = (life: TodoLife): CarTodo => life.notice?.todo ?? { done: {} };
+const holderOf = (life: TodoLife) => recordOf(life).holder ?? life.file.coordinator;
 const received = (life: TodoLife) => life.file.states.find((s) => s.state === "received");
 const time = (at: string) => Date.parse(at);
 const trainOf = (file: CarFile, entry?: StateEntry) => { const code = entry?.carrier ?? file.states.find((s) => s.state === "received")?.train; return isCode(code) ? shortCode(code) : "?"; };
@@ -44,14 +45,16 @@ const laterOf = (life: TodoLife, slips: readonly Slip[]) => { const mine = slipO
 /** Every move that is due and not done, in the order a todo goes through them. */
 export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardRecord[]): Due[] {
 	const out: Due[] = [], groups = new Map<string, TodoLife[]>(), slips = slipsOf(lives, forwards);
-	const add = (step: Step, event: MoveEvent, of: TodoLife[], fields: Record<string, unknown>, o: { item?: string; holder?: string; over?: Over[] } = {}) => {
-		const life = of.at(-1)!, { file, notice } = life, told = step !== "then" && of.some((l) => noticeStatus(l.notice, step).kind !== "pending");
-		const id = createHash("sha256").update(JSON.stringify([event, o.item ?? "", ...[...of, ...(o.over ?? []).map((x) => x.life)].map((l) => [l.project, l.key, recordOf(l).since, l.file.states.map((s) => s.at)])])).digest("hex").slice(0, 24);
-		out.push({ step, lives: of, ...(o.over?.length ? { over: o.over } : {}), holder: o.holder ?? notice?.todo?.holder ?? file.coordinator, move: { id, event, ...(o.item ? { item: o.item } : step === "then" ? {} : { find: { link: carLinkOf(file), tickets: file.car.tickets } }), ...(told ? { late: true as const } : {}), fields } });
+	const add = (step: Step, event: MoveEvent, of: TodoLife[], fields: Record<string, unknown>, o: { item?: string; holder?: string; over?: Over[]; /** Those the move is done for, when it names more. */ lives?: TodoLife[] } = {}) => {
+		const life = of.at(-1)!, { file } = life, lives = o.lives ?? of, told = step !== "then" && lives.some((l) => noticeStatus(l.notice, step).kind !== "pending");
+		const id = createHash("sha256").update(JSON.stringify([event, o.item ?? "", o.holder ?? "", ...[...of, ...(o.over ?? []).map((x) => x.life)].map((l) => [l.project, l.key, recordOf(l).since, l.file.states.map((s) => s.at)])])).digest("hex").slice(0, 24);
+		out.push({ step, lives, ...(o.over?.length ? { over: o.over } : {}), holder: o.holder ?? holderOf(life), move: { id, event, ...(o.item ? { item: o.item } : step === "then" ? {} : { find: { link: carLinkOf(file), tickets: file.car.tickets } }), ...(told ? { late: true as const } : {}), fields } });
 	};
+	// Several sessions may each have the todo in a list of their own, as when an item went back to the pool while its car was on the way: each that still owes a receipt gets the move, with every link, and answers for its own cars alone.
 	const handOver = (of: TodoLife[], item?: string, over: Over[] = []) => {
-		const last = of.reduce((a, b) => (time(received(b)!.at) > time(received(a)!.at) ? b : a)), entry = received(last)!, trains = [...new Set(of.map((l) => trainOf(l.file)))];
-		add("received", "todo:hand-over", of, { to: of.map((l) => carLinkOf(l.file)).join(" "), receipt: `received by ${entry.by.name} (${entry.by.session})`, line: `train ${trains.join(", ")}, ${of.map((l) => nameOf(l.file)).join(", ")}`, at: iso(Math.max(time(entry.at), ...of.map((l) => time(recordOf(l).since ?? entry.at)), ...over.map((x) => time(x.at)))) }, { ...(item ? { item } : {}), holder: last.notice?.todo?.holder ?? last.file.coordinator, over });
+		const last = of.reduce((a, b) => (time(received(b)!.at) > time(received(a)!.at) ? b : a)), entry = received(last)!, trains = [...new Set(of.map((l) => trainOf(l.file)))], newest = holderOf(last);
+		const fields = { to: of.map((l) => carLinkOf(l.file)).join(" "), receipt: `received by ${entry.by.name} (${entry.by.session})`, line: `train ${trains.join(", ")}, ${of.map((l) => nameOf(l.file)).join(", ")}`, at: iso(Math.max(time(entry.at), ...of.map((l) => time(recordOf(l).since ?? entry.at)), ...over.map((x) => time(x.at)))) };
+		for (const holder of new Set([...of.filter((l) => !recordOf(l).done.received).map(holderOf), ...(over.length ? [newest] : [])])) add("received", "todo:hand-over", of, fields, { ...(item ? { item } : {}), holder, over: holder === newest ? over : [], lives: of.filter((l) => holderOf(l) === holder) });
 	};
 	const reopen = (life: TodoLife, end: StateEntry, item?: string) => add(end.state, "todo:reopen", [life], { link: carLinkOf(life.file), reason: `${end.state}: ${String(end.reason)}`, at: end.at }, item ? { item } : {});
 
@@ -204,7 +207,7 @@ export class CarTodos {
 		for (const life of lives) {
 			const { app, car, coordinator } = life.file, named = forwards.flatMap((f) => f.slips.flatMap((s) => (s.app === app && s.head === car.head && s.todo ? [{ from: f.from, at: f.at, todo: s.todo }] : []))).sort((a, b) => a.at - b.at).at(-1);
 			if (!named || !received(life) || cameBack(life) || named.at <= sentAt(life) || named.todo === uidOf(life)) continue;
-			const holder = recordOf(life).holder ?? coordinator;
+			const holder = holderOf(life);
 			if (named.from !== holder && named.from !== coordinator && (await this.heir(named.from)) !== (await this.heir(holder))) continue;
 			const at = iso(this.d.now()), uid = uidOf(life);
 			this.change([life], (r) => {

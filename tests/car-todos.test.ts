@@ -60,6 +60,21 @@ test("several cars of one todo: it goes when the last of them is in, with all of
 	assert.deepEqual(due([life(A, [["received", 14]], { record: done("received") }), two]).map(([, , f]) => f.to), [`car:${A} car:${B}`], "a second car sent later joins it");
 });
 
+test("F001 a todo two sessions have goes from each list that owes a receipt, with every link; what one says marks its own cars alone", async () => {
+	const a = life(A, [["received", 20]]), b = life(B, [["received", 14]], { branch: "fix-api", coordinator: NEXT }), s = server([a, b]), to = `car:${A} car:${B}`;
+	const mine = (await s.todos.ask(ME, [])).moves, theirs = (await s.todos.ask(NEXT, [])).moves;
+	assert.deepEqual([mine, theirs].map((moves) => moves.map((m) => [m.event, m.item, m.fields.to, m.fields.at])), Array(2).fill([["todo:hand-over", T, to, at(20)]]));
+	assert.notEqual(mine[0]!.id, theirs[0]!.id);
+	assert.equal(await s.todos.moved(ME, theirs[0]!.id, { ok: true }), false);
+	assert.equal(await s.todos.moved(ME, mine[0]!.id, { final: "unknown" }), true);
+	assert.deepEqual([a, b].map((l) => l.notice?.todo?.done.received?.how), ["unknown", undefined]);
+	assert.equal(await s.todos.moved(NEXT, theirs[0]!.id, { ok: true, id: 7, uid: T }), true);
+	assert.deepEqual([a, b].map((l) => l.notice?.todo?.done.received?.how), ["unknown", "moved"]);
+	const again = [life(A, [["received", 20]]), life(B, [["received", 14]], { branch: "fix-api", coordinator: NEXT })], w = server(again);
+	w.todos.close(again[0]!.file.states[0]!, "wrapped");
+	assert.deepEqual([(await w.todos.ask(ME, [])).moves.length, (await w.todos.ask(NEXT, [])).moves.length], [0, 1]);
+});
+
 test("one of several cars comes back: the todo stays with the sender until a repaired car is in", () => {
 	const back = life(A, [["received", 14], ["returned", 30]], { record: done("received", "returned") }), rides = life(B, [["received", 40]], { branch: "fix-api" });
 	assert.deepEqual(events([back, rides]), [], "the car sent before the return does not take the todo away from the repair");

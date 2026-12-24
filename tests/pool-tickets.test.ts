@@ -253,6 +253,16 @@ test("a ticket whose holder wrapped once its car rode stays claimed until the ca
 			assert.deepEqual([existsSync(w.file), w.towers.length, w.start(w.second) === undefined], [true, 0, false], `${first} first`);
 		}
 	}
+	// car-orders-F002: a slip that a start holds without its answer keeps no ticket, and no landing of another car of the ticket speaks for it.
+	{
+		const w = rig(t); w.claim((w.start(w.first), w.record()));
+		const at = () => new Date(w.clock.now()).toISOString(), slip = (head: string) => ({ tickets: ["MP-1"], branch: head, head: head.repeat(40) }), car = emptyCar({ project: "mp", app: "web", ...slip("a"), coordinator: w.first.id });
+		car.states.push({ state: "received", at: at(), by, train: "2026-12-24-ha", departs: "next" }, { state: "landed", at: at(), by, version: "1.68.0", commit: "9".repeat(40) });
+		const asked = { fwd: "e".repeat(16), from: w.first.id, to: ["integ"], at: w.clock.now(), held: true as const, slips: [{ app: "web", ...slip("b") }] };
+		w.deps.slips = () => slipsOf([{ project: "mp", key: "", file: car }], [asked]).map((s) => (s.held ? { ...s, unread: true as const } : s));
+		w.live.delete(w.first.id); await w.tick(); w.clock.advance(DEAD_HOLD_MS + 1); await w.tick();
+		assert.match(w.towers[0]!.text, /team_work pickup MP-1/);
+	}
 	// Somebody else's car for the same ticket is not this holder's work, and neither is a car of its own that came back before it took the ticket.
 	for (const old of [false, true]) {
 		const w = rig(t); w.claim((w.start(w.first), w.record()));
