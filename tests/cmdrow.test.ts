@@ -313,6 +313,12 @@ test("in ADE a question closes the box and every command, and says so in the box
 	w.box.value = "half a thought";
 	w.update({ mark: "waiting", answerable: true });
 	assert.deepEqual([w.box.value, form.dataset.why], ["half a thought", m.ade_answer_first()]);
+	const wide = globalThis.matchMedia;
+	t.after(() => void (globalThis.matchMedia = wide));
+	globalThis.matchMedia = (() => ({ matches: true })) as never;
+	w.update({ mark: "waiting", answerable: true });
+	assert.equal((w.box as unknown as { placeholder: string }).placeholder, m.ade_answer_first_short(), "a phone's box has room for the short sentence");
+	globalThis.matchMedia = wide;
 	assert.equal(await w.composer.sendText("go on"), false, "nothing goes past a question");
 	w.update();
 	assert.deepEqual([w.box.disabled, form.dataset.why, await w.composer.sendText("go on"), w.box.value], [false, undefined, true, "half a thought"]);
