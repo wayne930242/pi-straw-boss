@@ -6,10 +6,10 @@ import type { AskRowV1 } from "./asktypes.ts";
 import { capDir, type MainCap, readCaps, readSent } from "./capacity.ts";
 import { queueDir, readTickets } from "./capqueue.ts";
 import type { CarRowV1 } from "./carline.ts";
+import { newestCommit } from "./branchtip.ts";
 import { CARRY_MS, readCarry } from "./carry.ts";
 import { claimBack } from "./claimback.ts";
 import { type AskItem, claimHistory, type ClaimRow, CLAIMS, darkness, DAY, type Ended, type History, HOUR, inLine, judge, type Kid, lastThere, type LinkFact, question, ranFor, type Span, STEP, STILL_MIN, type Taken, type Track, WEEK, type Work, type World } from "./claims.ts";
-import { execFileExe } from "./exe.mjs";
 import { heavyDirOf, openTable, slotCountOf } from "./heavyslots.ts";
 import { readHold } from "./hold.ts";
 import type { Ask } from "./host.ts";
@@ -50,12 +50,8 @@ export interface ClaimDeps {
 	tip?: typeof branchTip;
 }
 
-/** The newest commit of a branch, here or as last fetched (epoch ms); null when the branch or its repository is gone, undefined when git did not say. */
-export const branchTip = (repo: string, ref: string) => new Promise<number | null | undefined>((done) => {
-	if (!existsSync(repo)) return done(null);
-	execFileExe("git", ["-C", repo, "for-each-ref", "--format=%(committerdate:unix)", `refs/heads/${ref}`, `refs/remotes/*/${ref}`], { encoding: "utf8", deadline: GIT_MS, windowsHide: true }, (error, out) =>
-		done(error ? undefined : ((at) => (Number.isFinite(at) ? at * 1000 : null))(Math.max(...String(out).split("\n").flatMap((l) => (/^\d+$/.test(l.trim()) ? [Number(l)] : []))))));
-});
+/** When the newest commit of a branch was made (branchtip.ts), epoch ms; null when the branch or its repository is gone, undefined when git did not say. */
+export const branchTip = async (repo: string, ref: string) => { const tip = await newestCommit(repo, ref, GIT_MS); return tip && tip.at; };
 
 type Named = { id: number; uid?: string };
 /** What another main's own file says of a todo it holds; undefined when no file here names it. Two mains that wait on each other wait on nothing. */

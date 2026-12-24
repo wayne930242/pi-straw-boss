@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -284,6 +285,21 @@ test("boss_open_main pool reserves the session id, claims the item for it, and t
 	const handoff = world.broker.delivered.find((d) => d.to === id)!.message;
 	assert.ok(handoff.includes(JSON.stringify({ action: "import", path: join(world.stateDir, "pool", poolKey(folder).key, "moves", `${it.id}-1.json`), append: true })), handoff);
 	rmSync(folder, { recursive: true, force: true });
+});
+
+test("the first message of a main opened for a pool item says what branch the work has already", async () => {
+	const { postItem } = await import("../src/pool/store.ts");
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "psb-pool-"))), folder = join(root, "code"), tree = join(root, "tree");
+	const git = (...args: string[]) => execFileSync("git", ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+	mkdirSync(folder); git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "x"); git("worktree", "add", "-q", "-b", "feat/x", tree);
+	const it = postItem(world.stateDir, { project: folder, task: { subject: "Port the parser", metadata: { boundBranch: { repo: join(folder, ".git"), ref: "feat/x", worktree: tree } } }, by: "boss", now: Date.now() });
+	world.herdr.onAgentStart = (pane, args) => void world.agent({ id: args[args.indexOf("--session-id") + 1]!, name: "main · pool", pane: pane.pane_id, env: { STRAW_BOSS_ROLE: "main" } }).start();
+	const { tower } = await net();
+	inWorkspace(folder);
+	const result = await tower.tool("boss_open_main", { pool: it.id, sender: "sender-1", request: `Take pool item ${it.id}.` });
+	const handoff = world.broker.delivered.find((d) => d.to === (result.details as { main: string }).main)!.message;
+	assert.match(handoff, new RegExp(`sb: This work was begun before, on branch feat/x \\(last commit ${git("rev-parse", "--short", "feat/x")}, [^)]+\\), in ${tree}\\. Nobody works there now\\. Look there first instead of starting anew\\.$`));
+	rmSync(root, { recursive: true, force: true });
 });
 
 test("a failed pool open returns the item with open failed", async () => {
