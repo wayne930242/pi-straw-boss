@@ -591,3 +591,11 @@ test("a question and a change of one moment, as a clock that was turned back lea
 	assert.deepEqual([items.length, items[0]!.due], [1, undefined]);
 	assert.deepEqual(question(items, b.history(), NOW, { back: true })!.details.back, [uid(1)]);
 });
+
+test("R6: the named waits of a stretch are counted across a rotation, also one that comes while the todo waits on a link", () => {
+	const named = (at: number) => row(1, { metadata: { waitsOn: "Molly", until: new Date(at).toISOString() } }), link = row(1, { metadata: { waitsOn: "car:abcdef6" } });
+	const before = new Branch().list(NOW - 20 * DAY, [named(NOW - 18 * DAY)]).delta(NOW - 17 * DAY, named(NOW - 15 * DAY)).delta(NOW - 14 * DAY, link), at = NOW - 13 * DAY;
+	const b = new Branch().add(at, { type: "custom", customType: CLAIMS, data: JSON.parse(JSON.stringify({ carried: { from: "old", ...recordOf(before.history(at)) } })) }).list(at + 1, [link]).delta(NOW - 5 * DAY, named(NOW + DAY));
+	assert.equal(b.history().tracks.get(uid(1))!.rounds, 3);
+	assert.equal(stateOf(b), "lead", "a third one holds nothing: the lead decides");
+});

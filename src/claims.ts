@@ -117,7 +117,7 @@ function empty() {
 		reasked.delete(key);
 	};
 	/** A todo first seen by an import is as old as the predecessor knew it. Another claim from the pool is a new owner's: its clock is its own. */
-	const inherit = (t: Track) => { const k = kept[t.key]; if (k?.closed !== undefined && t.closed === 0) t.closed = k.closed; if (k?.since !== undefined && !t.touched && k.pool === poolOf(t)) Object.assign(t, { since: Math.min(k.since, t.since), ...(k.freed !== undefined && { freed: k.freed }), ...(t.waitAt !== undefined && k.waitAt !== undefined && { waitAt: k.waitAt, ...(k.fired !== undefined && { fired: k.fired }) }), ...(t.until !== undefined && k.rounds && { rounds: k.rounds }) }); };
+	const inherit = (t: Track) => { const k = kept[t.key]; if (k?.closed !== undefined && t.closed === 0) t.closed = k.closed; if (k?.since !== undefined && !t.touched && k.pool === poolOf(t)) Object.assign(t, { since: Math.min(k.since, t.since), ...(k.freed !== undefined && { freed: k.freed }), ...(t.waitAt !== undefined && k.waitAt !== undefined && { waitAt: k.waitAt, ...(k.fired !== undefined && { fired: k.fired }) }), ...(k.rounds && { rounds: k.rounds }) }); };
 	function row(t: Json, at: number) {
 		const uid = uidOf(t), gone = t.status === "deleted" && isObject(t.moved), key = gone ? `moved:${uid ?? ""}#${String(t.id)}` : uid ?? `#${String(t.id)}`, seen = raw.get(key);
 		if (seen?.row === t) return;
