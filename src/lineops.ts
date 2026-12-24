@@ -1,5 +1,6 @@
-import { able, bookedAt, type Entry, type Line, type LineLook, type Pause, spent, type Table, type TurnRequest, unasked, waitsFor } from "./lines.ts";
-import { agreed, barredText, forecast, forecastText, heldText, pauseText, rangeText, ranOf, spanText } from "./linetext.ts";
+import { able, bookedAt, type Entry, type Line, type LineLook, type Pause, saidAgain, spent, type Table, type TurnRequest, unasked, waitsFor } from "./lines.ts";
+import { clock } from "./capacity.ts";
+import { agreed, barredText, forecast, forecastText, heldText, missedText, overrunText, pauseText, rangeText, ranOf, spanText } from "./linetext.ts";
 import { ordinal } from "./slotfiles.ts";
 
 // What a session does with its joined entries (`cli.mjs turn join`, `start`, `end`, `extend`, `attach`) and what the tower does with a line (`tower_line`, linetool.ts; `turn order` for a project lead), as changes of one line's table inside
@@ -63,7 +64,7 @@ export function placeText(look: LineLook, id: string, now: number): string {
 	if (me?.carried) return `it stands aside for ${me.entry.with}, whose session ${agreed(look, me.entry) ? "agreed" : "was asked"} to carry it`;
 	const times = forecastText(forecast(look, now, ranOf(now)).get(id));
 	if (me?.barred !== undefined) return `waiting for a booking: ${barredText(me, look, now)}`;
-	return `${at < 0 ? (me && bookedAt(me.entry) !== undefined ? `${heldText(me, look, now)}: it stands first from then on, and nothing starts before that could run into it` : "waiting for its --after; others pass meanwhile") : `${ordinal(at + 1)} in line`}, ${times}${look.pause ? `; the line is ${pauseText(look, now)}` : ""}`;
+	return `${at < 0 ? (me && bookedAt(me.entry) !== undefined ? `${heldText(me, look, now)}: it stands first from then on, and nothing starts before that could run into it${((over) => (over ? `; but ${over}` : ""))(overrunText(look, id, now))}` : "waiting for its --after; others pass meanwhile") : `${ordinal(at + 1)} in line`}, ${times}${look.pause ? `; the line is ${pauseText(look, now)}` : ""}`;
 }
 
 /** What an entry's `--carries` comes to: which ids count, which are not attached to it, and which attached entries it leaves out. */
@@ -78,7 +79,9 @@ export function carriesText(look: LineLook, id: string, carries: readonly string
 /** Joins with work that is not one command. A second join with the same key changes the estimate and cap of the entry it finds, in its place, and says whose work its run does too: that a holder may still say, at the cap it has. */
 export function join(t: Table, line: string, req: TurnRequest, by: Caller, now: number): { id: string; text: string; back: boolean } {
 	adopt(t, by);
-	const has = t.look().holders.find((h) => h.entry?.kind === "join" && h.entry.key === req.key && by.owns(h.entry.session))?.entry;
+	const at = t.look().holders.find((h) => h.entry?.kind === "join" && h.entry.key === req.key && by.owns(h.entry.session)), books = at?.entry?.state === "offered" && req.booked !== undefined && !saidAgain(at.entry, req.booked, now);
+	if (books) t.back(at.entry!, at.k); // it does not want its turn now, but at that time
+	const has = books ? undefined : at?.entry;
 	if (has?.state === "held" && !req.carries) throw new Error(`${has.id} ${quoted(has)} has the turn on ${line} already: cli.mjs turn end ${has.id} passes it on`);
 	const too = (id: string) => ((text) => (text ? `; ${text}` : ""))(carriesText(t.look(), id, req.carries));
 	if (has) {
@@ -86,9 +89,9 @@ export function join(t: Table, line: string, req: TurnRequest, by: Caller, now: 
 		t.put(unasked({ ...rest, est: req.est, cap, ...(req.carries ? { carries: req.carries } : {}) }), t.find(has.id)!.k);
 		return { id: has.id, back: true, text: `${held ? `${quoted(has)} has the turn on ${line}: ${rangeText(req.est)}, cap ${spanText(cap)} as before` : `your turn on ${line} is here: ${startHint(has)}`}${too(has.id)}` };
 	}
-	const { entry, back } = t.place(req, "join", by), look = t.look(), barred = look.waiters.find((w) => w.entry.id === entry.id)?.barred, before = look.waiters.find((w) => w.entry.id === barred)?.entry;
+	const { entry, back } = t.place(req, "join", by), missed = req.booked === undefined ? undefined : missedText(entry), look = t.look(), barred = look.waiters.find((w) => w.entry.id === entry.id)?.barred, before = look.waiters.find((w) => w.entry.id === barred)?.entry;
 	if (before) t.put({ ...entry, toldOf: bookedAt(before)! }); // the reply says it
-	return { id: entry.id, back, text: `${quoted(entry)} ${back ? "is back in its place" : "joined"} on ${line} as ${entry.id}: ${placeText(look, entry.id, now)}${too(entry.id)}` };
+	return { id: entry.id, back, text: `${quoted(entry)} ${back ? "is back in its place" : "joined"} on ${line} as ${entry.id}: ${placeText(look, entry.id, now)}${missed ? `; ${missed}` : ""}${too(entry.id)}` };
 }
 
 /** Takes the turn that was offered. */
@@ -176,7 +179,8 @@ export function order(t: Table, line: string, id: string, before: string, now: n
 	for (const x of [e, other, ...stood.filter((y) => y.with === other.id)]) if (may && !may(x)) throw new Error(`${x.id} ${quoted(x)} is of ${x.project ? `project ${x.project}` : "no project sb knows"}: a lead orders its own project's entries, and across projects only the tower decides (call_tower why shared, first line "line: ${line}")`);
 	if (may && at(e) < at(other)) return `${quoted(e)} stands before ${quoted(other)} on ${line} already`;
 	if (may) t.put({ ...other, pin: { at: now, behind: e.id } }); else t.put({ ...e, pin: { at: now, before: other.id, ...(by ? { by } : {}) } });
-	return `${quoted(e)} goes before ${quoted(other)} on ${line}: ${t.look().waiters.map((w) => quoted(w.entry)).join(", ")}`;
+	const until = [e, other].flatMap((x) => ((time) => (time !== undefined && time > now ? [`. Until ${clock(time, now)} only: from then on ${quoted(x)}, which booked it, stands first, and nothing starts before that could run into it`] : []))(bookedAt(x)));
+	return `${quoted(e)} goes before ${quoted(other)} on ${line}: ${t.look().waiters.map((w) => quoted(w.entry)).join(", ")}${until[0] ?? ""}`;
 }
 export function pause(t: Table, line: string, p: Pause): string {
 	t.configure({ pause: p });

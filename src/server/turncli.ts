@@ -1,10 +1,11 @@
 import { basename, resolve } from "node:path";
+import { clock } from "../capacity.ts";
 import { resolveExe } from "../exe.mjs";
 import { heavyOf } from "../heavy.ts";
 import type { Holder as SlotHolder } from "../heavyslots.ts";
 import { JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
 import { able, type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, ownsIn, Refused, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
-import { barredText, forecast, forecastText, heldText, holderText, lineText, leftText, missText, pauseText, rangeText, ranOf, spanText } from "../linetext.ts";
+import { barredText, forecast, forecastText, heldText, holderText, lineText, leftText, missedText, missText, overrunText, pauseText, rangeText, ranOf, spanText } from "../linetext.ts";
 import { carriesText, withCli } from "../lineops.ts";
 import { type Left, openFamily } from "../procs/family.ts";
 import { endGroup } from "../procs/group.ts";
@@ -55,7 +56,13 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	let ticket: Ticket, line: Line;
 	try {
 		line = open(asked.line);
-		if (line.look().holders.some(({ entry: e }) => e && (e.id === outer || (e.kind === "join" && e.state === "held" && ownsIn(io.stateDir)(e.session, req.session))))) {
+		const inside = line.look().holders.find(({ entry: e }) => e && (e.id === outer || (e.kind === "join" && e.state === "held" && ownsIn(io.stateDir)(e.session, req.session))))?.entry;
+		if (inside) {
+			// Inside a turn it would start now, and in line it would wait for the turn it runs in.
+			if (req.booked !== undefined && req.booked > now()) {
+				const how = inside.kind === "join" ? `End that turn first with \`cli.mjs turn end ${inside.id}\`` : "That turn ends with its program: book the start outside it";
+				return (io.err(withCli(`sb: this runs inside the turn of «${inside.what}» (${inside.id}) on ${asked.line}, so it cannot wait for ${clock(req.booked, now())} there. ${how}, or leave --at out to start now, inside it; the program did not run\n`, cliCommand())), 1);
+			}
 			io.err(`sb: this already runs inside a turn on ${asked.line}, so it starts at once\n`);
 			return await inTurn(undefined, asked, io, stop) as number;
 		}
@@ -69,7 +76,7 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	}
 	const hint = missText(line.past(), req.key, req.est), carries = carriesText(line.look(), ticket.entry.id, req.carries);
 	if (ticket.back) io.err(`sb: back in its earlier place on ${asked.line}\n`);
-	if (hint) io.err(`sb: ${hint}\n`);
+	for (const text of [hint, req.booked === undefined ? undefined : missedText(ticket.entry), overrunText(line.look(), ticket.entry.id, now())]) if (text) io.err(`sb: ${text}\n`);
 	if (carries) io.err(`sb: ${withCli(carries, cliCommand())}\n`);
 	const said = new Set<string>();
 	for (;;) {

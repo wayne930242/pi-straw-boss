@@ -1837,6 +1837,7 @@
 	"roster_pause_for": "For how long",
 	"roster_pause_open": "No end time",
 	"roster_did_move": "The order is changed.",
+	"roster_did_move_booked": "The order is changed. “{what}” has booked {time} and still goes first then.",
 	"roster_did_pause": "{line} is paused.",
 	"roster_did_resume": "{line} goes on.",
 	"roster_did_stop": "“{what}” is being stopped.",

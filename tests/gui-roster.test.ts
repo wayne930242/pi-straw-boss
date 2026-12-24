@@ -290,6 +290,15 @@ test("an entry that left and stays only until its session is told is no waiter: 
 	assert.match(at.textContent, /「結帳頁冒煙測試」已經離開，只等 sb 通知它的工作階段/);
 });
 
+test("a move beside a booking that is still ahead says that the booking has its time all the same (review F003)", async () => {
+	const lines = demoLines("busy", NOW), d = desk(lines), what = lines.lines[0]!.waiters[1]!.entry.what;
+	d.reply = { ok: true, status: 200, body: { done: true, booked: { what: "發版", at: new Date(2026, 11, 24, 15, 30).getTime() } } };
+	d.answers.push("first");
+	d.button(`調整「${what}」`).click();
+	await later();
+	assert.match(d.text("ln-status")[0]!, /^順序改好了。「發版」預約了 .*15:30，到時仍然排第一。$/);
+});
+
 test("a booking says its time, in one line, and what would run into it says after what it goes", () => {
 	const lines = demoLines("busy", NOW), box2 = lines.lines.find((l) => l.line === "box2")!, release = box2.waiters.at(-1)!, long = box2.waiters[2]!, at = new Date(2026, 11, 24, 15, 30).getTime();
 	Object.assign(release.entry, { booked: at, after: { at } });

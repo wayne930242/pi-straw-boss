@@ -35,7 +35,8 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
   --key      names a repeated job: its actual times are kept under it, and its place for 15 minutes (default: --what)
   --at       books a start, at most a day ahead (08:00, or 2026-12-24T08:00): from then on the entry stands first, and before it no turn
              starts whose cap reaches into it; a turn that still runs then is not stopped, and a joined entry that is not started within
-             5 minutes gives the slot up. For a start the clock decides, such as a release
+             5 minutes gives the slot up. Run again over 5 minutes late, it is an ordinary entry, not tomorrow's booking. For a start the clock
+             decides, such as a release; refused inside a turn this session holds
   --after    not before a time of day or a date and time, or after another entry (its id in turn list); others pass meanwhile
   --urgent   goes to the front, behind the running turn; the reason is shown in turn list
   --carries  the attached entries whose work this run does too, by id: say it only when it is true. To say it later, join again with the

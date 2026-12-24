@@ -12,13 +12,22 @@ export interface ForecastLine<E extends ForecastEntry = ForecastEntry> { width: 
 
 /** The time an entry has booked (`--at`). A value another version wrote in a form of its own is none. */
 export const bookedAt = (e: { booked?: unknown }): number | undefined => (typeof e.booked === "number" && Number.isFinite(e.booked) ? e.booked : undefined);
+interface Runs { cap: number; startedAt?: number; passBy?: number }
+/** Whether a turn may still stand at `t`; over its cap nobody knows until when. */
+const past = (x: Runs | undefined, t: number, now: number) => !x || (x.passBy !== undefined ? x.passBy > t : x.startedAt === undefined ? now + x.cap > t : x.startedAt + x.cap > t || x.startedAt + x.cap <= now);
+/** The turns that may still hold the whole line at `at` by their caps; none when one is free by then. */
+export function heldAt<E extends Runs>(l: { width: number; holders: readonly { entry?: E; lapsed?: true }[] }, at: number, now: number): (E | undefined)[] {
+	const held = l.holders.filter((h) => !h.lapsed && past(h.entry, at, now)).map((h) => h.entry);
+	return held.length >= l.width ? held : [];
+}
+/** The first booking whose time is still to come. */
+export const aheadOf = <E extends { booked?: number }>(waiters: readonly (Passed & { entry: E })[], now: number): E | undefined => waiters.filter((w) => !w.parted && !w.carried && (bookedAt(w.entry) ?? 0) > now).map((w) => w.entry).sort((a, b) => a.booked! - b.booked!)[0];
 /** The booking that `e` would run into if it began now and ran to its cap: from the booking's time on fewer turns than the line has would be free for it. `beside`: waiters ahead of `e` that begin now too. A booking whose process or session is gone
  * stands like its place, until 5 minutes after its time; from its time on one that is there stands first anyway. No booking is held back for another: they do not overlap (lines.ts `place`), so only one that started late reaches into the next. */
 export function barrier<E extends ForecastEntry>(l: { width: number; holders: readonly { entry?: E; lapsed?: true }[]; waiters: readonly (Passed & { entry: E })[] }, e: E, now: number, beside: readonly E[] = []): E | undefined {
 	if (bookedAt(e) !== undefined) return undefined;
 	const booked = l.waiters.flatMap(({ entry: b, kept, parted, carried }) => ((at) => (at === undefined || parted || carried || (at <= now && !(kept && now < at + ANSWER_MS)) ? [] : [{ b, at, to: Math.max(at, now) + b.cap }]))(bookedAt(b))).sort((x, y) => x.at - y.at);
-	const past = (x: E | undefined, t: number) => !x || (x.passBy !== undefined ? x.passBy > t : x.startedAt === undefined ? now + x.cap > t : x.startedAt + x.cap > t || x.startedAt + x.cap <= now); // over its cap: nobody knows until when
-	return booked.find(({ at }) => now + e.cap > at && l.holders.filter((h) => !h.lapsed && past(h.entry, at)).length + beside.filter((x) => past(x, at)).length + booked.filter((x) => x.at <= at && at < x.to).length >= l.width)?.b;
+	return booked.find(({ at }) => now + e.cap > at && l.holders.filter((h) => !h.lapsed && past(h.entry, at, now)).length + beside.filter((x) => past(x, at, now)).length + booked.filter((x) => x.at <= at && at < x.to).length >= l.width)?.b;
 }
 
 /** When each waiter's turn comes, in ms from now, by the low ends and by the high ends: a forecast, never a promise. Nothing while a pause has no end. `ran`: how long a turn's program has run, nothing before it started. */

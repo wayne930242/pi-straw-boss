@@ -1,6 +1,6 @@
 import { clock } from "./capacity.ts";
 import type { After, Entry, Est, LineLook, Past, Waiter } from "./lines.ts";
-import { bookedAt, forecast } from "./lineforecast.ts";
+import { bookedAt, forecast, heldAt } from "./lineforecast.ts";
 import type { Left } from "./procs/family.ts";
 export { forecast, ranOf } from "./lineforecast.ts";
 
@@ -94,12 +94,23 @@ export function afterText(after: After, l: LineLook, now: number): string {
 const owned = (e: Entry) => `«${e.what}» of ${e.name ?? e.session} (${e.id})`;
 /** The refusal of a booking that would overlap `other`. */
 export const clashText = (other: Entry, line: string, now: number) => ((at) => `${owned(other)} has booked ${line} for ${clock(at, now)}, until ${clock((other.startedAt ?? Math.max(at, now)) + other.cap, now)} at the latest: book another time, or join without --at`)(bookedAt(other)!);
+/** The refusal of a start whose booking the session's other call of the same key has. */
+export const twinText = (e: Entry, line: string) => ((at) => `${owned(e)} has that start of ${clock(at, at)} on ${line} already, and ${e.state === "waiting" ? "still waits" : "has its turn"}: it is not booked a second time, nor for the next day. Another start takes another --key`)(bookedAt(e) ?? e.unbooked!);
+/** What the caller hears whose `--at` is one the entry missed or gave up. */
+export const missedText = (e: Entry) => (e.booked === undefined && e.unbooked !== undefined ? `its start booked for ${clock(e.unbooked, e.unbooked)} is over, so it is an ordinary entry now, and no other day is booked (that takes another --key)` : undefined);
+/** That a booked start may have to wait at its time, by the caps of the turns that run now. */
+export function overrunText(l: LineLook, id: string, now: number): string | undefined {
+	const at = ((e) => e && bookedAt(e))(l.waiters.find((w) => w.entry.id === id)?.entry), held = at === undefined || at <= now ? [] : heldAt(l, at, now);
+	if (!held.length) return undefined;
+	const each = held.map((e) => { const end = e && (e.passBy ?? (e.startedAt ?? now) + e.cap); return e ? `«${e.what}» (cap ${spanText(e.cap)}, ${end! <= now ? "passed already" : `so until ${clock(end!, now)} at the latest`})` : "a turn this sb cannot read"; });
+	return `${each.join(" and ")} may still hold ${l.line} at ${clock(at!, now)}; nobody stops a running turn for a booking, so the start waits for it then`;
+}
 /** Why a waiter waits for a booking, and until when: said to its session once. */
 export function barredText({ entry: e, barred }: Waiter, l: LineLook, now: number): string | undefined {
 	const b = l.waiters.find((w) => w.entry.id === barred)?.entry, at = b && bookedAt(b);
 	if (!b || at === undefined) return undefined;
 	const fits = Math.floor((at - now) / 60_000);
-	return `«${e.what}» (${e.id}) waits until ${owned(b)} is done, which has booked ${l.line} for ${clock(at, now)} and has a cap of ${spanText(b.cap)}, so until about ${clock(Math.max(at, now) + b.cap, now)}: with its own cap of ${spanText(e.cap)} it could run into that. Shorter ones pass meanwhile${fits > 0 && l.width === 1 ? `; a cap of ${spanText(fits * 60_000)} would still fit now` : ""}.`;
+	return `«${e.what}» (${e.id}) waits until ${owned(b)} is done, which has booked ${l.line} for ${clock(at, now)} and has a cap of ${spanText(b.cap)}, so until about ${clock(Math.max(at, now) + b.cap, now)}: with its own cap of ${spanText(e.cap)} it could run into that. Shorter ones pass meanwhile${fits > 0 && l.width === 1 && !l.pause && !l.holders.some((h) => !h.lapsed) ? `; a cap of ${spanText(fits * 60_000)} would still fit now` : ""}.`;
 }
 /** What an entry waits for besides its turn: its own time, another entry, a booking it would run into. */
 export function heldText({ entry: e, unmet, barred }: Waiter, l: LineLook, now: number): string | undefined {

@@ -482,6 +482,41 @@ test("a turn run of a session that holds a joined turn on the line runs at once,
 	assert.equal(await other.code, 0);
 });
 
+test("turn run --at inside a turn of its own does not start at once: it is refused with the turn that is held and how to end it, a joined one's and an outer turn run's (review F001)", { skip: SKIP }, async (t) => {
+	const w = world(t), c = beforeMinute(40_000), io = { now: c.now }, env = { PI_SESSION_ID: "holder", [SESSION_PID]: String(process.pid) }, call = (...argv: string[]) => runTurn(argv, { stateDir: w.state, env: { ...w.env, ...env }, cwd: w.base, now: c.now, out: () => {}, err: () => {} });
+	await call("join", "--line", "box2", "--what", "UAT", "--est", "10-20m");
+	assert.equal(await call("start"), 0);
+	const { id } = w.line().look().holders[0]!.entry!, release = w.turn("release", "echo > release.ran", { args: ["--at", c.hm], env, io });
+	assert.equal(await release.code, 1);
+	assert.match(release.said.join(""), new RegExp(`^sb: this runs inside the turn of «UAT» \\(${id}\\) on box2, so it cannot wait for ${c.hm} there\\. End that turn first with \`[^\`]+ turn end ${id}\`, or leave --at out to start now, inside it; the program did not run\n$`));
+	assert.equal(await call("end"), 0);
+	const outer = w.turn("outer", 'echo "$SB_TURN_HELD" > held; while [ ! -e go ]; do sleep 0.05; done', { io });
+	await until(() => w.has("held") && w.text("held"), "the outer program");
+	const inner = w.turn("release", "echo > release.ran", { args: ["--at", c.hm], env: { SB_TURN_HELD: w.text("held").trim() }, io });
+	assert.equal(await inner.code, 1);
+	assert.match(inner.said.join(""), /inside the turn of «outer» \([0-9a-f]{8}\) on box2[^\n]* That turn ends with its program: book the start outside it, or leave --at out/);
+	writeFileSync(join(w.base, "go"), "");
+	assert.deepEqual([await outer.code, w.has("release.ran"), w.line().look().waiters], [0, false, []]);
+});
+
+test("turn run --at says when it books that the running turn may still hold the line then (review F008), and, started again after a missed booking, that it is an ordinary entry now (review F002)", { skip: SKIP }, async (t) => {
+	const w = world(t), c = beforeMinute(20_000);
+	let ahead = 0;
+	const io = { now: () => c.now() + ahead }, run = w.turn("run", "while [ ! -e go ]; do sleep 0.05; done", { io });
+	await until(() => run.progress().some((m) => m.includes("runs")), "the holder");
+	const release = w.turn("release", "echo > release.ran", { args: ["--at", c.hm], io });
+	await until(() => release.progress().length > 0, "its place");
+	assert.match(release.said.join(""), new RegExp(`^sb: «run» \\(cap 30 min, so until \\d\\d:\\d\\d at the latest\\) may still hold box2 at ${c.hm};`, "m"));
+	release.stop();
+	assert.equal(await release.code, 143);
+	ahead = 6 * 60_000;
+	const again = w.turn("release", "echo > release.ran", { args: ["--at", c.hm], io });
+	await until(() => again.progress().length > 0, "its place again");
+	assert.match(again.said.join(""), new RegExp(`back in its earlier place on box2\nsb: its start booked for ${c.hm} is over, so it is an ordinary entry now, and no other day is booked`));
+	writeFileSync(join(w.base, "go"), "");
+	assert.deepEqual([await run.code, await again.code, w.has("release.ran")], [0, 0, true]);
+});
+
 test("a program that a signal of its own ended (an abort, a crash) ended by itself: what it left running is not stopped", { skip: SKIP }, async (t) => {
 	const w = world(t), run = w.turn("crash", `sh -c '${writes("left")}' & while [ ! -e left.pid ]; do sleep 0.05; done; kill -USR1 $$; sleep 5`, { io: { leftMs: 300 } });
 	assert.equal(await run.code, 128 + constants.signals.SIGUSR1);
