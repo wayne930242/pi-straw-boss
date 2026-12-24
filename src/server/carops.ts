@@ -29,6 +29,7 @@ import type { CarFile, StateEntry } from "../train/cars.ts";
 import { isObject } from "../train/spec.ts";
 import type { Reply, Request } from "./socket.ts";
 import { handovers, successorOf } from "../peertargets.ts";
+import { strayWord } from "../pool/stray.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { archivedOpen, archivedOpens, joinTrainOpen, trainOpenOf } from "./towerstore.ts";
 import { type TrainArchiver, trainArchiver } from "./trainarchive.ts";
@@ -162,7 +163,7 @@ export function startCars(o: StartCars): Cars {
 	// A coordinator that cannot be told, whose work a live session took over (a rotation or a handover), has the notice sent there by code (docs/specs/2026-12-02-tower-direct.md §3).
 	const wrapped = (id: string) => endedByWrap(o.slot.stateDir, id), successor = async (id: string, path?: string[]) => successorOf(id, handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), "", path);
 	const ends = linkEnds(o.slot.stateDir, () => book.waitCars(), o.now);
-	todos = new CarTodos({ book, now: o.now, successor, departures: () => book.departures(), over: ends, log: o.log, kick: () => notices?.kick() });
+	todos = new CarTodos({ book, now: o.now, successor, departures: () => book.departures(), over: ends, stray: (uid, session) => strayWord(o.slot.stateDir, uid, session), log: o.log, kick: () => notices?.kick() });
 	// A sender that wrapped or died left its steps after the landing to nobody: they go to the pool of the integrator's project.
 	const post = async (file: CarFile, entry: StateEntry, steps: Steps) => {
 		const checkout = (await workspaces(o.run)).find((w) => w.workspace_id === entry.by.workspace)?.worktree?.checkout_path;

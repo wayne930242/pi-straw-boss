@@ -6,10 +6,13 @@ import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
 import { lineageHead, posterLineages } from "../pool/lineage.ts";
 import { dueMoves, sweepMoves } from "../pool/post.ts";
-import { type Away, type Claim, claimable, closedText, DEAD_HOLD_MS, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
+import { type Away, type Claim, claimable, closedText, DEAD_HOLD_MS, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy, withHistory } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
-import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
+import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
 import { poolRound, type PoolRound } from "../pool/round.ts";
+import { uidsOf } from "../pool/stray.ts";
+import { timeBlocked } from "../pool/timeblock.ts";
+import { itemWaits, poolMark } from "../pool/waits.ts";
 import { migratePools } from "../pool/migrate.ts";
 import { VERSION } from "./version.ts";
 import { readRecords } from "../roles.ts";
@@ -49,11 +52,12 @@ export interface PoolWatchDeps extends WaitDeps {
 }
 
 /** The newest copy of claim `n` of item `id` on the current branch, including a copy kept only in an earlier list. */
-export function latestCopy(file: string | undefined, id: string, n: number): Json | undefined {
+export const latestCopy = (file: string | undefined, id: string, n: number) => copyWhere(file, x => isObject(x.metadata) && isObject(x.metadata.pool) && x.metadata.pool.item === id && x.metadata.pool.claim === n);
+function copyWhere(file: string | undefined, is: (task: Json) => boolean): Json | undefined {
 	if (!file) return undefined;
 	let text: string;
 	try { text = readFileSync(file, "utf8"); } catch { return undefined; }
-	return fromJournal(text, s => s.tasks.find(x => isObject(x.metadata) && isObject(x.metadata.pool) && x.metadata.pool.item === id && x.metadata.pool.claim === n));
+	return fromJournal(text, s => s.tasks.find(is));
 }
 const pidAlive = (pid: number | undefined) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
 
@@ -91,11 +95,30 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		if (rec) return { facts: { kind: "dead", claim, completed, deadSince: claim.deadSince ?? now }, ...read };
 		return { facts: { kind: "closed", claim, completed } };
 	};
+	const fileOf = (session: string) => readRecords(d.stateDir).find((r) => idOfFile(r.record.file) === session)?.record.file ?? closeoutOf(d.stateDir, session)?.record.main.file;
 	/** Where a claim's work is (carplace.ts): in the cars its copy or the claim names, and in every slip since the claim that carries its todo, answered or not. A holder that went away before its list recorded the receipt names no car. */
-	const placeOf = ({ uid, at }: Claim, cars: readonly string[]) => {
+	const placeOf = ({ uid, at }: Pick<Claim, "uid" | "at">, cars: readonly string[]) => {
 		const slips = d.slips?.() ?? [], mine = uid === undefined ? [] : slips.filter((s) => holdsWork(s, uid) && (flying(s) || Date.parse(endOf(s.life!.file)?.at ?? "") >= at));
 		return together([...cars.map((l) => d.fate?.(l)), ...mine.map((s) => whereOf(s, slips))]);
 	};
+	/** The todos the slips carry. */
+	const sentUids = () => new Set((d.slips?.() ?? []).flatMap((s) => [s.todo ?? [], s.took ?? []].flat()));
+	/**
+	 * An open item whose work is in a slip again: its sender came back to the copy it had when the item was opened, and sent the rework from it. The claim that copy names is that sender's again, so nobody is offered the item, no session
+	 * takes it, and the lease ends it or opens it as it does every claim. Without a copy in that sender's list the claim lasts as long as the car. A ticket's record is left out: its source says who has it.
+	 */
+	function retake(key: string, it: Item, now: number, sent: ReadonlySet<string>): void {
+		const { last } = it, at = last?.at ?? it.posted.at;
+		if (!sent.size || it.state !== "open" || it.source || it.forUser !== undefined || last?.outcome === "done" || timeBlocked(it.until, now)) return;
+		for (const uid of uidsOf(d.stateDir, key, it)) {
+			const place = sent.has(uid) ? placeOf({ uid, at }, []) : undefined;
+			if (!inFlight(place) && place?.is !== "landed") continue;
+			const by = lineageHead(d.stateDir, place!.slip.from), copy = copyWhere(fileOf(by), (x) => x.uid === uid), mark = poolMark(copy), n = mark?.item === it.id ? mark.claim : (it.claims ?? 0) + 1;
+			const claim: Claim = { n, by, at, uid, inherited: itemWaits(it), cars: [`car:${place!.slip.head}`], ...(mark?.item === it.id && copy!.status !== "deleted" ? { imported: at } : {}) };
+			if (updateItem(d.stateDir, key, it.id, undefined, ({ declines: _d, unplaceable: _u, ...x }) => (x.state === "open" && x.claims === it.claims ? { ...x, state: "claimed", claim, claims: Math.max(n, x.claims ?? 0), history: withHistory(x, { at: now, what: "claimed", n, by, why: "its rework was sent from an older copy" }) } : undefined))) d.log("pool-retaken", { item: it.id, by: by.slice(0, 8) });
+			return;
+		}
+	}
 	async function lease(key: string, it: Item, now: number): Promise<void> {
 		const n = it.claim!.n, carried = it.claim!.cars ?? [], place = placeOf(it.claim!, carried);
 		// Asked before its holder: from the receipt on the work is the train's, whoever is here.
@@ -103,7 +126,8 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		const { facts, file, copy } = holderOf(it, now), verdict = leaseVerdict(facts, now);
 		if ((facts.kind === "live" || facts.kind === "handed") && it.claim!.deadSince !== undefined) updateItem(d.stateDir, key, it.id, n, (x) => (({ deadSince: _d, ...c }) => ({ ...x, claim: c }))(x.claim!)); // seen live again: a later death gets its own 30 minutes (review F006)
 		if (facts.kind === "dead" && it.claim!.deadSince === undefined) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, deadSince: now } }));
-		const gone = facts.kind === "dead" || facts.kind === "closed" || facts.kind === "closedout", cars = !gone ? [] : copy && copy.status !== "deleted" ? ridingLinks(copy) : carried;
+		const bare = (facts.kind === "live" || facts.kind === "handed") && it.claim!.imported === undefined && carried.length > 0; // its sender is here, but no list has a copy (retake)
+		const gone = bare || facts.kind === "dead" || facts.kind === "closed" || facts.kind === "closedout", cars = !gone ? [] : copy && copy.status !== "deleted" ? ridingLinks(copy) : carried;
 		// Its holder is gone: the item is done with the last landing, and open again when a car came back. One that only died may be on its way back to its todo.
 		const where = gone ? placeOf(it.claim!, cars) : undefined, landed = where?.is === "landed";
 		if (inFlight(where)) return;
@@ -111,7 +135,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		const noted = (line: string) => ({ ...(copy ?? { ...it.task, status: "deleted" }), description: [copy?.description ?? (it.dispatch ? undefined : it.task.description), `sb: ${line}.`].filter(Boolean).join("\n\n") });
 		if (cars.length && !landed) {
 			if (facts.kind === "dead" && now - facts.deadSince < DEAD_HOLD_MS) return;
-			const why = !where ? `nothing here says how ${cars.join(", ")} ended: look whether it landed` : `its car came back after its holder closed: ${backWord(where)}`;
+			const why = !where ? `nothing here says how ${cars.join(", ")} ended: look whether it landed` : `its car came back ${bare ? "and its sender has no copy of it" : "after its holder closed"}: ${backWord(where)}`;
 			if (returnItem(d.stateDir, key, it.id, { n, now, why, copy: noted(why) })) d.log("pool-returned", { item: it.id, why: !where ? "its car is unknown" : "its car came back" });
 			return;
 		}
@@ -136,7 +160,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		d.log("pool-returned", { item: it.id, why });
 	}
 	/** Whether the holder's latest copy of its claim is completed (the lease's read): that holder closed the ticket itself (§13.3). */
-	const copyDone = (it: Item) => ((head) => latestCopy(readRecords(d.stateDir).find((r) => idOfFile(r.record.file) === head)?.record.file ?? closeoutOf(d.stateDir, head)?.record.main.file, it.id, it.claim!.n)?.status === "completed")(lineageHead(d.stateDir, it.claim!.by));
+	const copyDone = (it: Item) => ((head) => latestCopy(fileOf(head), it.id, it.claim!.n)?.status === "completed")(lineageHead(d.stateDir, it.claim!.by));
 	/**
 	 * A record someone else ended while a session held it or a device had it (B2; docs/specs/2026-12-11-work-store.md §13.3): the notice once, marked first under the record's lock, then the sidecar claim and
 	 * push go. A drop takes the push back with its cancel; a ticket closed `done` at the source keeps it as `awayEnded` with no cancel (Q3), and a holder whose copy is completed is not told.
@@ -161,7 +185,12 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		};
 	};
 	return {
-		kick: waits.kick,
+		/** A slip was sent, or a car has a new state. */
+		async kick(): Promise<void> {
+			const sent = sentUids();
+			if (sent.size && poolEnabled(d.stateDir)) for (const { key } of readPools(d.stateDir)) for (const it of readItems(d.stateDir, key)) try { retake(key, it, d.now(), sent); } catch { /* busy: the look of the minute */ }
+			await waits.kick();
+		},
 		async tick(facts: readonly MainFacts[], caps: readonly MainCap[], dev?: DeviceCap, items?: readonly Item[], round = poolRound(d.stateDir)): Promise<void> {
 			const initial = items ?? await round.items();
 			await waits.update(caps, initial, round).catch((error: Error) => d.log('wait-error', { text: error.message.slice(0, 200) }));
@@ -182,7 +211,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			const capsBy = new Map(caps.map((c) => [c.session, c])), hold = heldHere(d.stateDir, now), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, false)), red = dev?.unattended === false && dev.pressure === "red"; // an attended device at full load (docs/specs/2026-12-05-load-gate.md §2.1)
 			// Dispatched items (M9): their offers, timeouts and returns are the tower's, decided here from the item files and the holder facts, never by the generic offer below.
 			await dispatchLook({ stateDir: d.stateDir, now: d.now, live: d.live, note: d.note ?? d.tell, tell: d.tell, tellTower: d.tellTower, log: d.log, ...(d.offer ? { offer: d.offer } : {}), ...(d.towerWorkspace ? { towerWorkspace: d.towerWorkspace } : {}), ...(d.nameOf ? { nameOf: d.nameOf } : {}), ...(d.expect ? { expect: d.expect } : {}), ...(d.book ? { book: d.book } : {}) }, round).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
-			const offered = new Set<string>(), rounds = new Set<string>();
+			const offered = new Set<string>(), rounds = new Set<string>(), carried = sentUids();
 			for await (const { key, items: beforeLeases } of round.projects()) {
 				// Revalidate each file at the original pass boundaries. A delivery may have allowed a
 				// claim or drop, and a write under lock can have refused a busy or changed record.
@@ -193,6 +222,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 					if (it.state === "open" && it.claim) updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state === "open" && x.claim ? (({ claim: _c, ...rest }) => rest)(x) : undefined)); // a crash between the sidecar and the record
 					if (it.state === "claimed" && !it.claim && !it.foreign && it.holder?.kind === "session" && returnUnheld(d.stateDir, key, it.id, now, "its claim record is missing")) d.log("pool-returned", { item: it.id, why: "its claim record is missing" });
 				} catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
+				for (const it of round.read(key).items) try { retake(key, it, now, carried); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				// An item someone else ended: its holder is told once, then it keeps no claim (review F015); a dropped push is taken back from its device and the poster told (B2), a closed one only told (§13.3).
 				for (const it of round.read(key).items) if (endedElsewhere(it)) await ended(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
 				// A standing item held after three returns in a row: its poster and the project's tower are told once (§6).

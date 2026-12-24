@@ -5,6 +5,7 @@ import { endCarry, owesCarry } from "../src/carry.ts";
 import { createCarTodos } from "../src/cartodo.ts";
 import { keepCars, registerPoolFence } from "../src/pool/fence.ts";
 import { claimItem, poolKey, postItem, readItem, readItems } from "../src/pool/store.ts";
+import { strayWord } from "../src/pool/stray.ts";
 import { recordPath } from "../src/roles.ts";
 import { CarBook } from "../src/server/carbook.ts";
 import { diskFate } from "../src/server/carfate.ts";
@@ -40,11 +41,13 @@ export async function scene(o: { pool?: boolean } = {}) {
 		w.cars.book = book;
 		Object.assign((book as unknown as { landing: object }).landing, { unlanded: async () => ({}), endsReceived: async () => {}, landed: async () => {} });
 		Object.assign(book, { deploymentFor: () => ({ targets: [] }) });
-		const todos = (w.cars.todos = new CarTodos({ book, now: w.now, successor, departures: () => book.departures(), over: linkEnds(w.stateDir, () => book.waitCars(), w.now) }));
+		const todos = (w.cars.todos = new CarTodos({ book, now: w.now, successor, departures: () => book.departures(), over: linkEnds(w.stateDir, () => book.waitCars(), w.now), stray: (uid, session) => strayWord(w.stateDir, uid, session) }));
+		const watch = createPoolWatch({ stateDir: w.stateDir, now: w.now, log: () => {}, tell: async (to, text) => live.has(to) && say(to, text), tellTower: async (_w, text) => say(TOWER, text), tellHead: async () => true, cwdOf: () => project, live: () => live, waitCars: () => book.waitCars(), slips: () => book.slips(), fate: (l) => book.fate(l) ?? diskFate(w.stateDir, l), todoFate: (r) => book.todoFate(r), settles: (s) => todos.settles(s), waitDelivery: async () => ({ live, tell: async (to, text) => say(to, text), tower: async (_w, text) => say(TOWER, text) }) });
+		book.onState(() => void watch.kick()); // as capops.ts has it
 		return {
 			todos, back: rehydrator({ book, now: w.now, sessions: async () => [...live], successor: async (id) => successor(id), integrator: async () => INTEG, checkout: async () => project, check: () => [] }), whole: false,
 			notices: new CarNotices({ book, todos, successor, now: w.now, intercom: () => (net.off ? undefined : intercom), tower: () => TOWER, wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(w.stateDir, file, steps), post: async (file, entry, steps) => o.pool !== false && postSteps(w.stateDir, project, file, entry, steps, `session:${file.coordinator}`, w.now()) }),
-			watch: createPoolWatch({ stateDir: w.stateDir, now: w.now, log: () => {}, tell: async (to, text) => live.has(to) && say(to, text), tellTower: async (_w, text) => say(TOWER, text), tellHead: async () => true, cwdOf: () => project, live: () => live, waitCars: () => book.waitCars(), slips: () => book.slips(), fate: (l) => book.fate(l) ?? diskFate(w.stateDir, l), todoFate: (r) => book.todoFate(r), settles: (s) => todos.settles(s), waitDelivery: async () => ({ live, tell: async (to, text) => say(to, text), tower: async (_w, text) => say(TOWER, text) }) }),
+			watch,
 		};
 	};
 	let server = start(w.book), forwards = 0, trains = 0;
@@ -80,7 +83,7 @@ export async function main(t: Scene, id = COORD) {
 	mkdirSync(dirname(file), { recursive: true });
 	const call = async (params: object): Promise<void> => { const r = await tools.get("todo").execute("c", params, undefined, undefined, { cwd: t.project }); if (r.isError) throw new Error(r.content[0].text); if ("session" in params) endCarry(w.stateDir, id); };
 	const net = { lose: 0 };
-	const todos = createCarTodos({ me: () => id, snapshot, importing: () => owesCarry(w.stateDir, id, w.now()), say: () => {}, call: (r) => (r.cmd === "cars-moved" && net.lose-- > 0 ? Promise.resolve(undefined) : w.call(r)) as never, pi: { events, sendMessage: (m: { content: string }) => void msgs.push(m.content) } as never });
+	const todos = createCarTodos({ me: () => id, snapshot, importing: () => owesCarry(w.stateDir, id, w.now()), stray: (uid) => strayWord(w.stateDir, uid, id), say: () => {}, call: (r) => (r.cmd === "cars-moved" && net.lose-- > 0 ? Promise.resolve(undefined) : w.call(r)) as never, pi: { events, sendMessage: (m: { content: string }) => void msgs.push(m.content) } as never });
 	const tasks = () => ((snapshot() as { tasks?: Task[] } | undefined)?.tasks ?? []), task = (n: number) => tasks().find((x) => x.id === n)!;
 	/** Its file and its role record, as a session that is there, or ended without a wrap, has them. */
 	const record = (over: object = {}) => {

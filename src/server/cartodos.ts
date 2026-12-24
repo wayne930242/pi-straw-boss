@@ -128,6 +128,8 @@ export interface TodosDeps {
 	departures?(): Iterable<Departure>;
 	/** How a train ended, or a car this book holds no more, once it has (linkends.ts). */
 	over?(link: string): Promise<LinkEnd | undefined>;
+	/** What became of the pool item of a todo that came back, when its sender holds it no more (pool/stray.ts). */
+	stray?(uid: string, session: string): string | undefined;
 	/** A move was made: the notices look again. */
 	kick?(): void;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
@@ -283,8 +285,9 @@ export class CarTodos {
 		const hold = this.d.now() - Math.max(time(entry.at), this.since) < HOLD_MS;
 		if (hold && this.due().some((x) => (x.step === step || (entry.state === "landed" && x.step === "received")) && x.lives.some((l) => l.file.states.includes(entry)))) return { wait: true };
 		const by = this.replaced(entry), id = record.done[step]?.id, todo = id === undefined ? undefined : `todo #${id}`;
+		const uid = life && entry.state !== "landed" && !by ? uidOf(life) : undefined, stray = uid && this.d.stray?.(uid, record.holder ?? life!.file.coordinator);
 		switch (entry.state) {
-			case "returned": case "dropped": return by ? { note: !todo, next: `${replacedWord(by.head)}${todo ? ` ${cap(todo)} is open again, since that slip does not carry it: send the slip again with todo: #${id}, or complete the todo if nothing is left of it.` : ""}` } : { note: false, next: `Rework the car, then send a new car slip.${todo ? ` ${cap(todo)} is open again.` : ""}` };
+			case "returned": case "dropped": return by ? { note: !todo, next: `${replacedWord(by.head)}${todo ? ` ${cap(todo)} is open again, since that slip does not carry it: send the slip again with todo: #${id}, or complete the todo if nothing is left of it.` : ""}` } : { note: false, next: stray ? `${todo ? `${cap(todo)} is open again, but ` : ""}${stray}.` : `Rework the car, then send a new car slip.${todo ? ` ${cap(todo)} is open again.` : ""}` };
 			case "landed": {
 				if (step !== "then") return { note: false, next: NO_TODO };
 				const last = lives.filter((l) => l.file.car.head === life!.file.car.head && l.file.coordinator === life!.file.coordinator && endOf(l.file)?.state === "landed").sort((a, b) => time(endOf(a.file)!.at) - time(endOf(b.file)!.at)).at(-1);
