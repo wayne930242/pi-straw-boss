@@ -10,7 +10,7 @@ import type { ClaimDeps } from "../src/claimlook.ts";
 import { CLAIMS, DAY, HOUR } from "../src/claims.ts";
 import type { Slip } from "../src/server/carplace.ts";
 import { createPoolWatch } from "../src/server/poolwatch.ts";
-import { poolDir, poolKey, readItems } from "../src/pool/store.ts";
+import { poolDir, poolKey, readItems, returnItem } from "../src/pool/store.ts";
 import { type Agent, World } from "./fakes.ts";
 import { attachRealLedger } from "./real-tools.ts";
 import { repos } from "./topic-fixture.ts";
@@ -365,6 +365,22 @@ test("claims-return-review-F004: back is refused by name for what is never given
 	for (const flying of [[{ todos: [uid], tickets: [] }], [{ todos: [], tickets: ["MP-11"] }]]) { server.reply = () => ({ flying }); await no(/^Not done: #1: its car waits or rides/); }
 	server.reply = undefined; server.on = false; await no(/^Not done: #1: sb cannot read which cars wait or ride now: try again later/); server.on = true;
 	assert.match(await answer(a, { back: [1] }), /^Given back to the pool: #1 as p_/);
+});
+
+test("claims-return-review-F005: of an item that is another main's by now, the first hears who has it, and neither keeps it nor gives it back", async () => {
+	const a = await main("first"), b = await main("second"), c = await main("third");
+	await ok(b, "pool", { action: "post", what: "Port the parser" });
+	const { id } = items()[0]!;
+	await ok(a, "pool", { action: "claim", item: id }); await set(a, 1, { status: "in_progress" });
+	returnItem(w.stateDir, key, id, { n: 1, now: Date.now(), why: "its holder died" });
+	await ok(c, "pool", { action: "claim", item: id });
+	const [[, text], ...more] = await pass(a, 24); turn(a);
+	assert.equal(more.length, 0);
+	assert.match(text!, new RegExp(`^sb: No longer yours: #1 .*its pool item ${id} is with third now: do not rework it, and delete this copy`)); assert.doesNotMatch(text!, /action: "answer"|car came back|gives back|A change is the answer/);
+	for (const p of [{ keep: [{ id: 1, after: "the release" }] }, { back: [1] }]) assert.match(await answer(a, p), new RegExp(`^Not done: #1: its pool item ${id} is with third now`));
+	assert.deepEqual(await pass(a, 50), [], "told once");
+	assert.deepEqual(items().map((i) => [i.state, i.claim?.by]), [["claimed", "third"]]);
+	await set(a, 1, { status: "deleted" });
 });
 
 test("claims-return-review-F006: a closed todo ties nobody: beside a sibling in work the answer names the one edge the ledger holds, and without it the todo goes alone", async () => {

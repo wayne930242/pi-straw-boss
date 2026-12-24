@@ -2,7 +2,9 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ClaimDeps } from "./claimlook.ts";
 import { type AskItem, CLAIMS, type Ended, type History, type judge, KEEP, KEEP_MAX, type Mark, type Track, type World } from "./claims.ts";
 import { execFileExe } from "./exe.mjs";
-import { poolEnabled, poolKey, storeOf } from "./pool/store.ts";
+import { current } from "./pool/fence.ts";
+import { poolEnabled, poolKey, readItem, storeOf } from "./pool/store.ts";
+import { strayWord } from "./pool/stray.ts";
 import { untilInput } from "./pool/timeblock.ts";
 import { moveWaitRefusal } from "./pool/waitguard.ts";
 import { poolMark } from "./pool/waits.ts";
@@ -48,6 +50,11 @@ export function claimBack(kit: Kit, d: Pick<ClaimDeps, "pool" | "ask" | "cars">,
 		pi.events.emit(event, req);
 		return req.out === undefined ? undefined : await (req.out as Promise<{ ok: boolean }>);
 	};
+	/** Of a copy whose claim is over, who has the work: neither an answer nor a return is this main's to give for it. */
+	const strayTask = (t: Task): string | undefined => {
+		const m = poolMark(t), it = m && readItem(guiDir, m.key, m.item);
+		return m && it && !current(guiDir, it, m, me()) ? strayWord(guiDir, t.uid ?? "", me(), cfg.now(), true, false) ?? `its pool item ${m.item} is not yours any more: delete this copy` : undefined;
+	};
 	/** Why a todo cannot go to the pool as it stands. */
 	const stuckTask = (t: Task, now: number, cwd: string): string | undefined => {
 		const key = poolKey(cwd).key, m = poolMark(t);
@@ -56,11 +63,12 @@ export function claimBack(kit: Kit, d: Pick<ClaimDeps, "pool" | "ask" | "cars">,
 		return moveWaitRefusal(guiDir, cwd, [t as unknown as Json], now)?.replace(/^sb: /, "");
 	};
 	/** What `judge` asks of the list and of the ticket records here, read once per judging. */
-	const reader = (now: number, cwd: string): Pick<World, "stuck" | "ticketEnd" | "settles"> => {
+	const reader = (now: number, cwd: string): Pick<World, "stray" | "stuck" | "ticketEnd" | "settles"> => {
 		if (!poolEnabled(guiDir)) return {};
 		const list = new Map(tasks().filter((t) => t.uid).map((t) => [t.uid!, t]));
 		let ends: ((token: string) => unknown) | undefined;
 		return {
+			stray: (t: Track) => { const task = list.get(t.key); return task && strayTask(task); },
 			stuck: (t: Track) => { const task = list.get(t.key); return task && stuckTask(task, now, cwd); },
 			// Not one its main opened again, nor one the ledger here did not close.
 			settles: (t) => !unsettled.has(t.key) && !list.get(t.key)?.returned?.some((x) => x.link?.startsWith("ticket:")),
@@ -139,7 +147,7 @@ export function claimBack(kit: Kit, d: Pick<ClaimDeps, "pool" | "ask" | "cars">,
 		};
 		const said: NonNullable<Mark["keep"]> = {}, names = new Map<string, number>();
 		for (const k of keep) {
-			const id = Number(k.id), t = of(id), after = typeof k.after === "string" ? k.after.replace(/\s+/g, " ").trim() : "", link = t && !t.moved && t.status === "completed" ? t.handedOver?.to?.split(/\s+/).find((l) => l.startsWith("ticket:")) : undefined, no = link && !both.has(id) ? undefined : absent(id);
+			const id = Number(k.id), t = of(id), lost = t && open(t) && !both.has(id) ? strayTask(t) : undefined, after = typeof k.after === "string" ? k.after.replace(/\s+/g, " ").trim() : "", link = t && !t.moved && t.status === "completed" ? t.handedOver?.to?.split(/\s+/).find((l) => l.startsWith("ticket:")) : undefined, no = link && !both.has(id) ? undefined : absent(id) ?? (lost && `#${id}: ${lost}`);
 			if (no) { not.push(no); continue; }
 			if (!/[\p{L}\p{N}]/u.test(after)) { not.push(`#${id}: say in after what it is queued behind`); continue; }
 			let until = now + KEEP;

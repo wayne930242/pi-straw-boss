@@ -159,11 +159,11 @@ export function registerClaims(kit: Kit, d: ClaimDeps) {
 			const first = firstEnd.get(`${t.key} ${link}`) ?? (firstEnd.set(`${t.key} ${link}`, now), now);
 			return now - first < HOUR ? { state: "unknown" } : f;
 		};
-		const { stuck, ticketEnd, settles } = back.reader(now, cwd);
+		const { stray, stuck, ticketEnd, settles } = back.reader(now, cwd);
 		for (let pass = 0; ; pass++) {
 			const links = new Set<string>(), branches = new Map<string, { repo: string; ref: string }>();
 			const world: World = {
-				now, session: me(), spans, work, claims, dark, ...(children && { kids: children }), ...(on && { armed: on }), ...(taken && { taken: taken.list, ended: taken.ended }), ...(taken?.at === now && taken.flying && { flying: taken.flying }), stuck, ...(ticketEnd && { ticketEnd, settles }),
+				now, session: me(), spans, work, claims, dark, ...(children && { kids: children }), ...(on && { armed: on }), ...(taken && { taken: taken.list, ended: taken.ended }), ...(taken?.at === now && taken.flying && { flying: taken.flying }), stray, stuck, ...(ticketEnd && { ticketEnd, settles }),
 				...(asks && { asks: asks.filter((a) => a.mine).map((a) => (a.item?.session === me() ? { id: a.item.id, ...(a.item.uid && { uid: a.item.uid }) } : {})) }),
 				...(cars && { cars: cars.filter((c) => ON_ITS_WAY.has(c.phase)).map((c) => ({ tickets: c.tickets, since: c.since, ...(c.item && { item: c.item }) })) }),
 				link: (t, link) => { const f = (link.startsWith("todo:") ? elsewhere(caps, me(), t, link) : undefined) ?? facts.get(link); if (!f) links.add(link); return f ? dated(t, link, f) : { state: "unknown" }; },

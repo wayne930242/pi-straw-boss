@@ -249,6 +249,7 @@ export interface World {
 	/** Its cars on their way, by the todo they stand under and their tickets. */ cars?: readonly { item?: string; tickets: readonly string[]; /** When its present stage began. */ since?: number }[];
 	/** Those that landed or came back lately, and when: that end gives a day, as a link's does. */ ended?: readonly { tickets: readonly string[]; at: number }[];
 	/** The todos and tickets of the slips that wait or ride, as server/carplace.ts says; absent when no server said, and then nothing goes back. */ flying?: readonly { todos: readonly string[]; tickets: readonly string[] }[];
+	/** Of a copy of a pool item whose claim is over: who has the work now. */ stray?(t: Track): string | undefined;
 	/** Why the todo cannot go back to the pool as it stands (a wait the pool does not know, a train's own), or none. */ stuck?(t: Track): string | undefined;
 	/** How the ticket ended at its source, as the local store has it. */ ticketEnd?(ticket: string): "done" | "dropped" | undefined;
 	/** Whether that can close the todo; one that it cannot is asked about. */ settles?(t: Track): boolean;
@@ -266,7 +267,7 @@ export interface Taken { id: string; key: string; side: "holder" | "raiser"; lab
 export type ClaimState = "worked" | "waiting" | "queued" | "unworked" | "lead" | "unknown";
 /** A row of the capacity file: a todo in progress, or a pending one with a local claim. `claimed`: it names a ticket or came from the pool, so its main is asked; any other only shows its age. `since`: the start of its clock, to the hour. `on`: the todos it still stands on (`todo:…`), when it waits, or is not known, for nothing but them: another main follows them, so that todos that wait on each other do not look alive. */
 export interface ClaimRow { id: number; uid?: string; name?: string; since: number; state: ClaimState; claimed?: true; asked?: number; on?: string[]; /** What it is queued behind: the main's own words, or what sb sees. */ after?: string; /** Its main answered twice in a row that it will do it, and nothing changed between. */ twice?: true }
-export type ItemKind = "todo" | "pool" | "link" | "ticket" | "holder" | "raiser";
+export type ItemKind = "stray" | "todo" | "pool" | "link" | "ticket" | "holder" | "raiser";
 /** One line of the question. `since` is the start of the stretch it is asked about: a later change starts a new one, and so does a wait that counts, set or taken off. */
 export interface AskItem { kind: ItemKind; key: string; since: number; text: string; /** The pool item or the ticket, and the link wait, as the call for it takes them. */ ref?: string; wait?: Taken; /** Of a todo: its number here. */ id?: number; /** Why it cannot go back to the pool. */ stays?: string; /** The question said that it goes back, nobody answered and nothing changed for a day: these todos go together, by uid. */ due?: string[] }
 /** A todo whose ticket ended at its source (R7). */
@@ -396,7 +397,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		if (w.flying?.some((f) => f.todos.includes(t.key) || f.tickets.some((x) => t.tickets.includes(fold(x))))) return "its car waits or rides";
 		if (t.closed !== undefined) return undefined;
 		const kid = w.kids?.find((k) => named(t, k));
-		return kid ? `its child ${kid.name} runs` : w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id)) ? "a question to the boss is open for it" : place(t.key) ? "its heavy command runs, or has a place in a line" : w.stuck?.(t);
+		return kid ? `its child ${kid.name} runs` : w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id)) ? "a question to the boss is open for it" : place(t.key) ? "its heavy command runs, or has a place in a line" : w.stray?.(t) ?? w.stuck?.(t);
 	};
 	/** Whether its work may go back to the pool now, where `goes` says of the others whether they go with it, and if not why. The look and the main's own answer both ask here. */
 	const go = (t: Track, goes: (x: Track) => boolean): { all: Track[]; no?: string } => {
@@ -408,10 +409,11 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	const sure = (t: Track) => !blind && !dark.has(`look ${t.key}`) && !dark.has(`link ${t.key}`) && !w.asks?.some((a) => a.uid === undefined && a.id === undefined);
 	const put = (t: Track, from: number, label: string, more: object = {}) => { const item: AskItem = { kind: t.pool ? "pool" : "todo", key: t.key, id: t.id, since: from, text: `${label} (${days(ran(t.since))} d)`, ...more }; items.push(item); asked.set(t.key, { item, from, t }); return item; };
 	for (const t of [...open.filter(shown), ...open.filter((x) => !shown(x))]) {
-		const claimed = asksFor(t), v = verdict(t);
+		const lost = asksFor(t) ? w.stray?.(t) : undefined, claimed = asksFor(t) && !lost, v = verdict(t);
 		if (!shown(t) && (v.state === "idle" || v.state === "lead")) continue; // not started: a row only where something stands behind it, for a main whose todo waits on it
 		const since = Math.max(t.since, commits.get(t.key) ?? 0), answer = h.keeps.get(t.key), from = Math.max(since, stretch(h, t, w.now)), was = h.asked.get(t.key), name = t.ticket ?? t.pool, state = v.state === "idle" ? "unworked" : v.state, label = `#${t.id}${name ? ` ${name}` : ""}`;
 		rows.push({ id: t.id, ...(t.key.startsWith("t_") && { uid: t.key }), ...(name && { name }), since: Math.floor((w.now - ran(since)) / HOUR) * HOUR, state, ...(claimed && { claimed: true as const }), ...(covers(was, from) && { asked: was!.at }), ...(state === "queued" ? { after: v.after } : state === "waiting" && claimed && behind(t) ? { after: behind(t) } : {}), ...(answer?.before !== undefined && since <= answer.before && { twice: true as const }), ...(v.on && (state === "waiting" || state === "unknown") && { on: v.on }) });
+		if (lost && state !== "worked") items.push({ kind: "stray", key: `stray:${t.key}`, since: from, text: `${label}, ${lost}` });
 		if (claimed && v.late && state !== "unknown") ((at) => items.push({ kind: "link", key: `wait:${t.key}`, since: state === "waiting" ? at : Math.max(at, from) /* nothing holds it any more: a change or an answer since begins a stretch, as for any other */, text: `${label} (${v.late}, ${days(w.now - at)} d)` }))(v.from ?? t.waitAt ?? since);
 		else if (claimed && state === "unworked") {
 			const done = t.tickets.flatMap((x) => { const how = w.ticketEnd?.(x); return how ? [{ x, how }] : []; });
@@ -445,6 +447,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 }
 
 const HEAD: Record<ItemKind, string> = {
+	stray: "No longer yours: ",
 	todo: "Claimed, and nothing changed for a day: ",
 	pool: "From the pool, and nothing changed for a day: ",
 	link: "Waiting on a link for over a week: ",
@@ -462,6 +465,7 @@ const call = (tool: string, args: object) => `${tool} ${JSON.stringify(args).rep
 const others = (ids: readonly string[]) => (ids.length > 1 ? ` (the others: ${ids.slice(1).join(", ")})` : "");
 const WAIT = "set its waitsOn to a link or to a name with an `until` (at most 7 days ahead)";
 const DO: Record<ItemKind, (of: readonly AskItem[], can: Means) => string> = {
+	stray: () => "Keep and back do nothing for such a copy.",
 	// The one who gives out work hears of what its main can neither start nor wait for.
 	todo: (_of, can) => `Start it, or ${WAIT}. If you can do neither, say so once: ${can.lead ? call("call_peer", { to: "lead", message: "…" }) : call("call_tower", { why: "blocked", message: "…" })}.`,
 	pool: (of, can) => (can.pool === false ? DO.todo(of, can) : `Start it, ${WAIT}, or give it back: ${call("pool", { action: "return", item: of[0]!.ref })}${others(of.map((i) => i.ref!))}.`),
@@ -497,7 +501,7 @@ export function question(items: readonly AskItem[], h: Pick<History, "asked" | "
 	if (!list.length) return undefined;
 	const mine = whole ? list.filter(todo) : [], rest = list.filter((i) => !mine.includes(i)), back = list.filter(goes).map((i) => i.key);
 	const parts = (Object.keys(HEAD) as ItemKind[]).flatMap((kind) => ((of) => (of.length ? [`${HEAD[kind]}${of.map((i) => i.text).join(", ")}. ${DO[kind](of, can)}`] : []))(rest.filter((i) => i.kind === kind)));
-	const text = [...(mine.length ? [answerPart(mine, can)] : []), ...parts, ...(!rest.length ? [] : mine.length ? ["For these last ones a change is the answer; sb asks again only after one."] : ["A change is the answer: work that runs, a commit on the todo's branch, evidence or a new status (todo update), or such a wait. No reply is needed; sb asks again only after one."])].join("\n");
+	const text = [...(mine.length ? [answerPart(mine, can)] : []), ...parts, ...(rest.every((i) => i.kind === "stray") ? [] : mine.length ? ["For these last ones a change is the answer; sb asks again only after one."] : ["A change is the answer: work that runs, a commit on the todo's branch, evidence or a new status (todo update), or such a wait. No reply is needed; sb asks again only after one."])].join("\n");
 	return { text: `sb: ${text}`, details: { asked: Object.fromEntries(list.map((i) => [i.key, i.since])), ...(back.length && { back }) } };
 }
 

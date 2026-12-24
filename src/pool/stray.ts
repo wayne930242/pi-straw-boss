@@ -11,12 +11,13 @@ export function uidsOf(stateDir: string, key: string, it: Item): string[] {
 }
 const call = (tool: string, args: object) => `${tool} ${JSON.stringify({ ...args, message: "…" })}`, TOWER = call("call_tower", { why: "blocked", reply: false });
 /** Nobody else hears that this car came back: its reader is asked to tell who has the work, or the tower, which places what nobody live holds. */
-const passOn = (to?: string) => (to ? `. Tell ${to} that this car came back: ${call("call_peer", { to: "main", of: to })}. If it is gone, tell the tower: ${TOWER}` : `. Tell the tower that this car came back: ${TOWER}`);
+const carBack = (to?: string) => (to ? `. Tell ${to} that this car came back: ${call("call_peer", { to: "main", of: to })}. If it is gone, tell the tower: ${TOWER}` : `. Tell the tower that this car came back: ${TOWER}`);
 /**
  * What `session`, whose todo came back with its car, has to know of the todo's pool item before it reworks it; nothing when the copy is that session's to work on. Each state of the item with each reader is a case of
- * tests/pool-stray.test.ts, which also makes the call the words name. `copy`: its list has the todo still. A ticket's record says nothing unless it was dropped (docs/specs/2026-12-23-car-settle.md, "Work whose holder has left").
+ * tests/pool-stray.test.ts, which also makes the call the words name. `copy`: its list has the todo still. `car`: a car came back, of which somebody has to hear. A ticket's record says nothing unless it was dropped (docs/specs/2026-12-23-car-settle.md, "Work whose holder has left").
  */
-export function strayWord(stateDir: string, uid: string, session: string, now: number, copy = true): string | undefined {
+export function strayWord(stateDir: string, uid: string, session: string, now: number, copy = true, car = true): string | undefined {
+	const passOn = (to?: string) => (car ? carBack(to) : "");
 	for (const { key } of readPools(stateDir)) {
 		const items = readItems(stateDir, key);
 		for (const it of items) {
