@@ -173,8 +173,6 @@
 	"note_unknown": "Not in the net (it may have ended more than ten minutes ago).",
 	"note_recent": "No longer live; its history stays readable for ten minutes.",
 	"successor": "Now:",
-	"note_closing": "Its work went on in a new session; this one is closing.",
-	"spec_closing": "closing",
 	"agent_went_on": "Same agent, new session. Anything you had typed is still here, not sent.",
 	"new_session": "the new session",
 	"spec_model": "model",

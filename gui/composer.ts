@@ -1,5 +1,5 @@
 import type { Mark } from "../src/netdata.ts";
-import { agentOf, goesOn, recallAgent } from "./agent.ts";
+import { goesOn } from "./agent.ts";
 import { type Cmd, endingAsk, mountCommands, offeredBy, stepOf } from "./cmdrow.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
@@ -60,7 +60,6 @@ const slots = (of = "") => {
 		return [];
 	}
 };
-for (const key of slots(":agent")) recallAgent(key, stored(`sb-draft:${key}:agent`)!); // a page loaded again still knows whose words it kept
 /** Drafts the storage refused, for the next composer of the session. */
 const unstored = new Map<string, string>();
 /** A session's draft as it is now: what its composers on the page hold, or with none there the stored one. */
@@ -69,7 +68,6 @@ export const draftOf = (key: string): string => here(key)[0]?.box.value ?? unsto
 function editDraft(key: string, edit: (now: string) => string) {
 	const next = edit(draftOf(key));
 	store(`sb-draft:${key}`, next) ? unstored.delete(key) : unstored.set(key, next);
-	store(`sb-draft:${key}:agent`, next && agentOf(key) !== key ? agentOf(key) : undefined);
 	for (const c of here(key)) c.show(next);
 }
 /** What of the draft is on its way: it stays in front until its answer, which takes it from there (`settle`). */
