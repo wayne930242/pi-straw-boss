@@ -395,3 +395,21 @@ test("claims-return-review-F006: a closed todo ties nobody: beside a sibling in 
 	await work(6);
 	assert.deepEqual(items().map((i) => i.task.subject), ["MP-12 api"]);
 });
+
+test("claims-return-review-F007: what the main does while git is asked for the branch's head counts: the last check comes right before the move", { skip: process.platform === "win32" }, async () => {
+	const code = join(r.root, "code"), bin = join(r.root, "bin"), asked = join(r.root, "asked"), go = join(r.root, "go"), path = process.env.PATH!;
+	execFileSync("git", ["init", "-q", "-b", "feat/api", code]); mkdirSync(bin);
+	writeFileSync(join(bin, "git"), `#!/bin/sh\nPATH="${path}"\ncase "$*" in *--verify*feat/api*) touch "${asked}"; while [ ! -e "${go}" ]; do sleep 0.02; done;; esac\nexec git "$@"\n`, { mode: 0o755 });
+	for (const act of [(a: Main) => answer(a, { keep: [{ id: 1, after: "the release" }] }), (a: Main) => set(a, 1, { evidence: [{ command: "npm test", result: "pass" }] })]) {
+		const a = await main(`main-${mains.size}`);
+		await create(a, { subject: "MP-1 api", metadata: { boundBranch: { repo: join(code, ".git"), ref: "feat/api", worktree: code } } }); await set(a, 1, { status: "in_progress" });
+		assert.equal((await pass(a, 24)).length, 1); turn(a); await pass(a, 23); wait(2 * HOUR);
+		try {
+			process.env.PATH = `${bin}:${path}`; rmSync(asked, { force: true }); rmSync(go, { force: true });
+			const looked = a.look();
+			while (!existsSync(asked)) await new Promise((done) => setImmediate(done));
+			await act(a); writeFileSync(go, ""); await looked;
+		} finally { process.env.PATH = path; writeFileSync(go, ""); }
+		assert.equal(items().length, 0); assert.match(await live(a), /MP-1 api/);
+	}
+});

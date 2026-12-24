@@ -68,6 +68,8 @@ export interface History { tracks: ReadonlyMap<string, Track>; asked: ReadonlyMa
 const holds = (t: Pick<Track, "wait" | "until">) => t.until !== undefined || isObject(parseLinks(t.wait)) || /(?<!\S)(?:loop|monitor):/.test(t.wait ?? "");
 /** When its present stretch began, as far as the session's own branch shows it: with its last change, with a wait that counts, set or taken off, or with the end of its main's answer. */
 const stretch = (h: Pick<History, "keeps">, t: Track, now: number) => Math.max(t.since, (holds(t) ? t.waitAt : t.freed) ?? 0, ((k) => (k && now >= k.until ? k.until : 0))(h.keeps.get(t.key)));
+/** Whether a question that said so gives `t` back: a turn took it, and since then nobody answered and nothing changed. `from`: when its present stretch began. */
+export const announced = (h: Pick<History, "asked" | "keeps">, t: Track, now: number, from = stretch(h, t, now)): Asked | undefined => ((a, k) => (a?.back && a.read !== undefined && a.read <= now && after(a, from) && !(k && now < k.until) ? a : undefined))(h.asked.get(t.key), h.keeps.get(t.key));
 const poolOf = (t: Pick<Track, "pool" | "claim">) => (t.pool ? `${t.pool}#${t.claim ?? ""}` : undefined);
 const uidOf = (t: Json) => (typeof t.uid === "string" && /^t_[a-z2-7]{10}$/.test(t.uid) ? t.uid : undefined);
 /** What counts as a change: the status, the owner, evidence, a recorded verdict, a child that started or ended. A subject, a note and a wait are none. */
@@ -430,7 +432,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	for (const { item, t } of asked.values()) {
 		const { all, no } = go(t, (x) => asked.has(x.key));
 		if (no) item.stays = no;
-		else if (all.every((x) => { if (!sure(x)) return false; if (x.closed !== undefined) return true; const a = h.asked.get(x.key); return a?.back && a.read !== undefined && a.read <= w.now && after(a, asked.get(x.key)!.from) && ran(a.read) >= DAY; })) item.due = all.map((x) => x.key);
+		else if (all.every((x) => { if (!sure(x)) return false; if (x.closed !== undefined) return true; const a = announced(h, x, w.now, asked.get(x.key)!.from); return a !== undefined && ran(a.read!) >= DAY; })) item.due = all.map((x) => x.key);
 	}
 	// R8: a local claim whose todos are all closed. A car on its way is what the ticket waits for.
 	for (const c of w.claims) {

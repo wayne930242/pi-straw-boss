@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ClaimDeps } from "./claimlook.ts";
-import { type AskItem, CLAIMS, type Ended, type History, type judge, KEEP, KEEP_MAX, type Mark, type Track, type World } from "./claims.ts";
+import { announced, type AskItem, CLAIMS, type Ended, type History, type judge, KEEP, KEEP_MAX, type Mark, type Track, type World } from "./claims.ts";
 import { execFileExe } from "./exe.mjs";
 import { current } from "./pool/fence.ts";
 import { poolEnabled, poolKey, readItem, storeOf } from "./pool/store.ts";
@@ -94,9 +94,13 @@ export function claimBack(kit: Kit, d: Pick<ClaimDeps, "pool" | "ask" | "cars">,
 		if (able()) for (const item of items) {
 			if (!item.due || done.has(item.key)) continue;
 			for (const uid of item.due) done.add(uid);
+			const t = tasks().find((x) => x.uid === item.key), since = seams.history(now).tracks.get(item.key)?.since, text = await why(t, `given back by sb: no answer and no change for a day after it asked${since ? `, last change ${clock(since)}` : ""}`);
+			// The last look comes right before the move: git took its time, and the main may have used it.
 			if (!free()) break;
+			const h = seams.history(cfg.now());
+			if (!item.due.every((uid) => { const x = h.tracks.get(uid); return x && (x.closed !== undefined || announced(h, x, cfg.now())); })) continue;
 			mark({ returning: item.due });
-			const t = tasks().find((x) => x.uid === item.key), since = seams.history(now).tracks.get(item.key)?.since, r = await d.pool!.giveBack(cwd, item.due, await why(t, `given back by sb: no answer and no change for a day after it asked${since ? `, last change ${clock(since)}` : ""}`)).catch((e: unknown) => ({ refusal: reasonOf(e) }));
+			const r = await d.pool!.giveBack(cwd, item.due, text).catch((e: unknown) => ({ refusal: reasonOf(e) }));
 			if ("refusal" in r && !tasks().some((x) => x.uid && item.due!.includes(x.uid) && x.moved)) { mark({ stayed: item.due }); for (const uid of item.due) refused.set(uid, now); }
 		}
 		for (const e of ended) {
