@@ -100,7 +100,7 @@ test("a running worker without a branch says so until it ends, and a branch that
 	assert.deepEqual(await status(b, 1), [], "the worker ended");
 	await status(b, 1, "pending");
 	a.ledger.commit(a.ledger.state.tasks.map((t) => ({ ...t, metadata: { ticket: "MP-1", ...bound({ ref: "feat/gone" }) } }))); await a.fire("tool_execution_end");
-	assert.deepEqual(await status(b, 1), [note("MP-1 in progress too, on branch feat/gone (gone here)")]);
+	assert.deepEqual(await status(b, 1), [note("MP-1 in progress too, by w-api, on branch feat/gone (gone here)")]);
 });
 
 const quiet: [string, () => Promise<Main>][] = [
@@ -154,8 +154,8 @@ test("a claim of work whose folder was cleaned up says how to get it back, and o
 	git(code, "worktree", "add", "-q", tree, "feat/x"); // the command it named
 });
 
-test("a claim says nothing of work without a branch, of a branch that is gone, or where git or the sessions do not answer", async () => {
-	for (const metadata of [{}, { cwd: code }, { cwd: join(code, "none") }, bound({ ref: "feat/gone" }), bound({ repo: join(root, "none") })]) assert.equal(await claimed(metadata), undefined, JSON.stringify(metadata));
+test("a claim says nothing of work without a branch, of a branch that is gone, of a folder that is no worktree, or where git or the sessions do not answer", async () => {
+	for (const metadata of [{}, { cwd: code }, { cwd: join(code, "none") }, bound({ ref: "feat/gone" }), bound({ repo: join(root, "none") }), bound({ worktree: code })]) assert.equal(await claimed(metadata), undefined, JSON.stringify(metadata));
 	assert.equal(await claimed(bound(), () => w.broker.listErrors.push("slow", "slow", "slow")), undefined, "the sessions");
 	renameSync(join(code, ".git", "HEAD"), join(code, ".git", "HEAD.off"));
 	assert.equal(await claimed(bound()), undefined, "git");

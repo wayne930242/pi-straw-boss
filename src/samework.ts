@@ -53,8 +53,10 @@ async function startNotes(kit: Kit, task: Json, cwd: string): Promise<string[]> 
 	const { guiDir, cfg, s, me, pi } = kit, self = me(), { ticket, branch } = worksOn(task);
 	if (task.origin || (Array.isArray(task.returned) && task.returned.length)) return []; // it came from another list, or came back
 	const hits = others(kit).flatMap((c) => {
-		const hit = ticket ? capacityHits(c.session, c, ticket).find((h) => h.match === "ticket" && h.relation === "doing") : undefined, at = branch && onBranch(c, branch);
-		return hit ? [{ c, key: ticket!, child: hit.child?.name, at: c.bound?.find((b) => b.todo === hit.evidence[0]?.todo) ?? at }] : at ? [{ c, key: `${branch!.repo} ${branch!.ref}`, child: undefined, at }] : [];
+		// A ticket alone may be a todo that only follows or decides it: somebody builds where it has a branch or a running worker. Both lists hold only todos in progress.
+		const rows = ticket ? capacityHits(c.session, c, ticket).filter((h) => h.match === "ticket").map((h) => ({ h, todo: h.evidence[0]?.todo, bound: c.bound?.find((b) => b.todo === h.evidence[0]?.todo) })) : [];
+		const hit = rows.find((d) => d.bound) ?? rows.find((d) => c.worked?.includes(d.todo!)), at = branch && onBranch(c, branch);
+		return hit ? [{ c, key: ticket!, child: hit.h.child?.name, at: hit.bound ?? at }] : at ? [{ c, key: `${branch!.repo} ${branch!.ref}`, child: undefined, at }] : [];
 	});
 	if (!hits.length) return [];
 	const sessions = await s.c.listSessions(), records = readRecords(guiDir), openerOf = (id: string) => records.find((r) => idOfFile(r.record.file) === id)?.record.openedBy;

@@ -40,3 +40,6 @@ export interface BoundRow { todo: number; repo: string; ref: string }
 export const readBound = (raw: unknown): BoundRow[] => (Array.isArray(raw) ? raw : []).flatMap((r: Record<string, unknown> | null): BoundRow[] =>
 	(Number.isSafeInteger(r?.todo) && typeof r!.repo === "string" && r!.repo && typeof r!.ref === "string" && /^[^\s\p{Cc}]{1,200}$/u.test(r!.ref) ? [{ todo: r!.todo as number, repo: r!.repo, ref: r!.ref }] : [])).slice(0, TICKETS);
 export const boundRows = (snapshot: unknown): BoundRow[] => ((tasks) => readBound((Array.isArray(tasks) ? tasks : []).flatMap((t) => (t?.status === "in_progress" ? [{ ...t.metadata?.boundBranch, todo: t.id }] : []))))((snapshot as { tasks?: unknown } | null | undefined)?.tasks);
+/** The todos in progress whose launch (`metadata.herdr`, the ledger's record of it) is one of the children that run now. */
+export const workedRows = (snapshot: unknown, running: ReadonlyMap<string, unknown> | undefined): number[] => !running?.size ? [] : ((tasks) => (Array.isArray(tasks) ? tasks : []).flatMap((t) =>
+	(t?.status === "in_progress" && [t.metadata?.herdr, ...(Array.isArray(t.metadata?.herdr?.runs) ? t.metadata.herdr.runs : [])].some((r) => running.has(r?.id)) ? [t.id as number] : [])).slice(0, TICKETS))((snapshot as { tasks?: unknown } | null | undefined)?.tasks);

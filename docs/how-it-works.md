@@ -1047,16 +1047,16 @@ A request names the entries he saw. When one has left or has started since, noth
 
 sb says so at two moments (`src/samework.ts`). Both are notes to the one who starts: nothing is refused, no answer is due, and the other side is not woken.
 
-**When a todo starts**, by `in_progress` or by a worker launched on it with `item`, and another live main on this computer has a todo in progress with the same `metadata.ticket`, or bound to the same branch of the same repository (`metadata.boundBranch`), the result of that call ends with a line:
+**When a todo starts**, by `in_progress` or by a worker launched on it with `item`, and another live main on this computer has a todo in progress bound to the same branch of the same repository (`metadata.boundBranch`), or one with the same `metadata.ticket` that is bound to a branch or that a worker runs for, the result of that call ends with a line:
 
 ```text
 sb: billing-main (0193ab12) has MP-12 in progress too, by w-api, on branch feat/api (last commit 1a2b3c4, 3 h ago). Ask them first with call_peer {"to":"main","of":"<session>","message":"…"}, or go on.
 ```
 
 It comes once for each main and work, until none of your todos on that work is in progress; the next start may bring it again.
-A ticket that is only named in a subject does not count, nor does one that is pending on the other list. A bare number such as `#9` counts only within one project.
+A ticket that is only named in a subject does not count, nor does one that is pending on the other list, or in progress there with neither a branch nor a running worker: such a todo may only follow or decide the work. A bare number such as `#9` counts only within one project.
 There is no note for a todo that came from another list or came back with its car, between a main and one it opened, or from a main to its successor.
-Each main's capacity file lists its bound todos in progress (`bound`) for this. Like its ticket index, that stays on this computer. A main of an older sb writes none, so only the ticket is compared with it.
+Each main's capacity file lists its bound todos in progress (`bound`) and those a worker runs for (`worked`) for this. Like its ticket index, they stay on this computer. A main of an older sb writes neither, so there is no note about it.
 
 **When you claim pool work that names a branch**, by its `boundBranch` or by a linked worktree in `metadata.cwd`, the claim's answer names the branch, its last commit, its folder and the sessions that work there:
 
