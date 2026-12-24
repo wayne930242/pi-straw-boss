@@ -56,6 +56,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 		if (from) carryDraft(from, to, true);
 	}
 	const api = {
+		lived = to;
 		terminal: session.terminal,
 		locate: (key: string) => locate(scene.net, key),
 		show(requested: NetRoute, before: NetRoute, from?: DOMRect) {
@@ -67,6 +68,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 			wsView.hidden = next.view !== "workspace";
 			sessionView.hidden = next.view !== "session" && next.view !== "head" && next.view !== "agent";
 			dossierView.hidden = next.view !== "session" || next.ws === HEAD_KEY;
+			if (next.view !== "session" || next.key !== lived) lived = undefined;
 			fullScreen(false);
 			if (next.view !== "session" || next.key !== key) session.leaveMode();
 			if (next.view === "session" && next.key !== key) {
@@ -86,7 +88,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 				if (at.key !== open) return moved(open, at.key, () => api.show(asked, open ? asked : previous));
 				scene.route = at; // its pane may be in another workspace now
 			} else if (open && locate(next, open)) lived = open;
-			else if (open && asked.view === "session" && (!asked.at || lived === open)) { // a link to an entry of a session that is over stays on it
+			else if (open && lived === open) { // a session that was over when he opened it stays, with its "Now:" link
 				const on = goesOn(open);
 				if (on) return moved(open, on.key, () => follow(on));
 			}
