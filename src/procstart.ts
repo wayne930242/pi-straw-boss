@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-
 // The text a process's start is recorded as, and how two such texts compare. There are three forms:
 // - Linux: `linux:<boot id>:<start ticks>`, from the kernel (/proc/<pid>/stat field 22, /proc/sys/kernel/random/boot_id). Neither part moves when the system clock is set.
 // - macOS: the `ps -o lstart=` text in the C locale and UTC. Linux wrote it too before, and still does where /proc does not tell the boot id.
@@ -21,8 +19,8 @@ export function startTicks(stat: string): string | undefined {
 	return stat.includes(")") && ticks !== undefined && /^\d+$/.test(ticks) ? ticks : undefined;
 }
 
-export interface LinuxFiles { read?: (path: string) => string; mono?: () => number }
-export function linuxStarts({ read = (path) => readFileSync(path, "latin1"), mono = () => performance.now() }: LinuxFiles = {}) {
+export interface LinuxFiles { read: (path: string) => string; mono?: () => number }
+export function linuxStarts({ read, mono = () => performance.now() }: LinuxFiles) {
 	let id: string | undefined, booted: { at: number; ms: number } | undefined;
 	/** The id of this boot; undefined where /proc does not tell it (then `ps` stands). It cannot change while this process runs, so it is read until it is known. */
 	const boot = (): string | undefined => {
@@ -76,8 +74,11 @@ export function linuxStarts({ read = (path) => readFileSync(path, "latin1"), mon
 	return { boot, start, startMs, sameStart };
 }
 export type LinuxStarts = ReturnType<typeof linuxStarts>;
-/** This machine's. Asked for a start only on Linux; `startMs` and `sameStart` take the texts of every platform. */
-export const linux = linuxStarts();
+let readProc = (path: string): string => { throw new Error(`${path}: nothing reads /proc here (procread.ts)`); };
+/** Gives this module the disk. Only procread.ts calls it: the rule modules that compare starts (procs/proc.ts, procs/guard.ts) import no IO, and whoever has a start to compare got it through procread.ts. */
+export const readProcWith = (read: typeof readProc) => { readProc = read; };
+/** This machine's: import it from procread.ts. `startMs` and `sameStart` take the texts of every platform. */
+export const linux = linuxStarts({ read: (path) => readProc(path) });
 export const { startMs, sameStart } = linux;
 
 // An sb from before the Linux form runs beside this one until its sessions are reloaded: a server that waits for a train to end, a session, or an older package a person went back to. It compares its own `lstart` with
@@ -89,16 +90,21 @@ export function olderStart(text: string): string {
 	if (!at || Number.isNaN(at.getTime())) return text;
 	return `${DAYS[at.getUTCDay()]} ${MONTHS[at.getUTCMonth()]} ${String(at.getUTCDate()).padStart(2)} ${at.toISOString().slice(11, 19)} ${at.getUTCFullYear()}`;
 }
-/** A `JSON.stringify` replacer for a file an older sb reads too: each `started` in ticks is written as its `lstart`, with the ticks in `start`. */
+/**
+ * A `JSON.stringify` replacer for a file an older sb reads too: each `started` in ticks is written as its `lstart`, with the ticks in `start`. They name the `lstart` they were written with, so an older sb that copies
+ * the record and sets its own `started` leaves no ticks of another process behind that count.
+ */
 export function storedStart(_key: string, value: unknown): unknown {
 	const { started } = (value ?? {}) as { started?: unknown };
-	return typeof started === "string" && isTicks(started) ? { ...(value as object), started: olderStart(started), start: started } : value;
+	if (typeof started !== "string" || !isTicks(started)) return value;
+	const lstart = olderStart(started);
+	return { ...(value as object), started: lstart, start: { ticks: started, lstart } };
 }
 /** The `JSON.parse` reviver for such a file: the ticks are `started` again. A record without them (an older sb wrote it) stays as it is, for `sameStart`. */
 export function knownStart(_key: string, value: unknown): unknown {
 	if (typeof value !== "object" || value === null || !("start" in value) || !("started" in value)) return value;
-	const { start, ...rest } = value;
-	return typeof start === "string" && isTicks(start) ? { ...rest, started: start } : value;
+	const { start, ...rest } = value, { ticks, lstart } = (start ?? {}) as { ticks?: unknown; lstart?: unknown };
+	return typeof ticks === "string" && isTicks(ticks) && lstart === rest.started ? { ...rest, started: ticks } : value;
 }
 
 /** `rows` of a `ps` table with the start each process is known by: on Linux the kernel's, the same text `startOf` gives for the pid; elsewhere the row's own. A row whose process ended meanwhile is dropped. */

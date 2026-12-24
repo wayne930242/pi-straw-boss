@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import { execFileExe, execFileSyncExe } from "./exe.mjs";
 import { POWERSHELL_FLAGS, PROGRESS_OFF, START_OF_PS } from "./server/acl.ts";
 import { powershellEnv, powershellPath, system32 } from "./winpath.ts";
-import { linux, type LinuxStarts } from "./procstart.ts";
+import { linux } from "./procread.ts";
+import { type LinuxStarts } from "./procstart.ts";
 
 // A process's start, which tells a PID another process now holds from the process that wrote a record (remote.ts `runs`, the GUI and link records). Two of them are compared with `sameStart`, and one is read as a time
 // with `startMs` (procstart.ts, which says what the text is on each platform).

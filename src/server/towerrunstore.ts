@@ -3,6 +3,7 @@ import { expireSessions, type SessionCheck } from "./eventexpiry.ts";
 import type { EventSession } from "./eventsession.ts";
 import { changeHistory, fenceExpiry } from "./historylock.ts";
 import { join } from "node:path";
+import { knownStart, storedStart } from "../procstart.ts";
 import type { ConversationInfo } from "./bossconv.ts";
 import { readRecovery } from "./crashretry.ts";
 import { digest, directory, owned, parse, stat } from "./queuejournal.ts";
@@ -98,7 +99,7 @@ export interface NoteRow {
 const runsDir = (slot: Slot, workspace: string) => join(towerDir(slot, workspace), "runs");
 const readJson = <T>(file: string): T | undefined => {
 	try {
-		return JSON.parse(readFileSync(file, "utf8")) as T;
+		return JSON.parse(readFileSync(file, "utf8"), knownStart) as T;
 	} catch {
 		return undefined;
 	}
@@ -107,7 +108,7 @@ const readJson = <T>(file: string): T | undefined => {
 export function writeRun(slot: Slot, run: RunRecord): void {
 	ensureDir(towerDir(slot, run.workspace));
 	ensureDir(runsDir(slot, run.workspace));
-	changeHistory(slot, () => writeDurable(join(runsDir(slot, run.workspace), `${safe(run.id)}.json`), run));
+	changeHistory(slot, () => writeDurable(join(runsDir(slot, run.workspace), `${safe(run.id)}.json`), JSON.parse(JSON.stringify(run, storedStart))));
 }
 /** The events a run settled: what its calls settled and what its accepted `tower_done` covers, of the ones it took. */
 export const settledOf = (rec: Pick<RunRecord, "events" | "acted" | "covered">): Set<string> => new Set([...(rec.acted ?? []), ...(rec.covered ?? [])].filter((id) => rec.events.includes(id)));

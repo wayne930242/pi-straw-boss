@@ -6,7 +6,7 @@ import { killSet, type Owned, type Place, type Protect } from "../procs/killset.
 import { type Marks, readMarks } from "../procs/marker.ts";
 import { baseName, descendants, isOrphan, readTable, refOf, sameProc, type Proc, type Ref } from "../procs/table.ts";
 import { type Checkout, checkoutOf, physical, under } from "../procs/worktree.ts";
-import { knownStart, sameStart, startMs, storedStart } from "../procstart.ts";
+import { knownStart, sameStart, startMs } from "../procstart.ts";
 import { startOf } from "../startof.ts";
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { writeJson } from "./record.ts";
@@ -156,7 +156,7 @@ export function createProcs(d: ProcsDeps): Procs {
 		savedAt = d.now();
 		try {
 			mkdirSync(folder, { recursive: true, mode: 0o700 });
-			writeJson(file, JSON.parse(JSON.stringify({ v: 1, owners: [...owners.values()] }, storedStart)));
+			writeJson(file, { v: 1, owners: [...owners.values()] });
 		} catch (error) {
 			d.log("procs-error", { text: `owners.json was not written (${(error as NodeJS.ErrnoException).code ?? (error as Error).name})` });
 		}
@@ -537,7 +537,7 @@ export function serverPids(stateDir: string): { pid: number; started?: string }[
 	const found: { pid: number; started?: string }[] = [];
 	for (const f of files) {
 		try {
-			const { pid, started } = JSON.parse(readFileSync(f, "utf8")) as { pid?: unknown; started?: unknown };
+			const { pid, started } = JSON.parse(readFileSync(f, "utf8"), knownStart) as { pid?: unknown; started?: unknown };
 			if (typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1) found.push({ pid, ...(typeof started === "string" && started ? { started } : {}) });
 		} catch { /* none, or not a record */ }
 	}

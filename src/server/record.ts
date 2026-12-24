@@ -3,7 +3,7 @@ import { chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstat
 import { dirname, join, sep } from "node:path";
 import { herdrSocket } from "../endpoint.ts";
 import { alive as pidAlive } from "../remote.ts";
-import { sameStart } from "../procstart.ts";
+import { knownStart, sameStart, storedStart } from "../procstart.ts";
 import { startedOrWait, startOf } from "../startof.ts";
 import { protectFolder, refuseLink, resetFileAcl, type RunNative } from "./winprep.ts";
 
@@ -183,7 +183,7 @@ export function writeJson(file: string, value: unknown) {
 	// Created new (`wx`) under a name no earlier file has: a temporary file that was already there (another account's, with its owner) is never written to and renamed into place (R8-F002).
 	const temp = `${file}.${process.pid}.${temps++}.${randomBytes(4).toString("hex")}.tmp`;
 	try {
-		writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
+		writeFileSync(temp, JSON.stringify(value, storedStart), { mode: 0o600, flag: "wx" });
 		return renameInto(temp, file);
 	} catch (error) {
 		rmSync(temp, { force: true });
@@ -207,7 +207,7 @@ function readOwned(file: string): { text: string; id: string } | undefined {
 }
 /** The text of a file this account owns (a link is not followed): undefined when it is absent, foreign, or unreadable. */
 export const readOwnedText = (file: string): string | undefined => readOwned(file)?.text;
-const parse = <T>(raw: string | undefined): T | undefined => { try { return raw === undefined ? undefined : (JSON.parse(raw) as T); } catch { return undefined; } };
+const parse = <T>(raw: string | undefined): T | undefined => { try { return raw === undefined ? undefined : (JSON.parse(raw, knownStart) as T); } catch { return undefined; } };
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The identity of the file each record was read from, so a caller can tell that the file the gate judged is the one whose content it holds. */
@@ -392,7 +392,7 @@ export async function takeLock(slot: Slot, by: string, deps: LockDeps = {}, wait
 	await undefined; // one turn of the microtask queue: an answer that is already in has been taken by then
 	const first = settled ? known : undefined;
 	const info: LockInfo = { pid: self.pid, ...(first ? { started: first } : {}), by, since: at(now()) };
-	let body = JSON.stringify(info);
+	let body = JSON.stringify(info, storedStart);
 	(deps.prepare ?? prepareSlot)(slot);
 	const temp = `${lock}.${self.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	writeFileSync(temp, body, { flag: "wx", mode: 0o600 });
@@ -454,7 +454,7 @@ function completeLock(lock: string, body: string, started: string | undefined): 
 	if (!started || readRaw(lock) !== body) return undefined;
 	const info = parse<LockInfo>(body);
 	if (!info || info.started) return undefined;
-	const next = JSON.stringify({ ...info, started }), temp = `${lock}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+	const next = JSON.stringify({ ...info, started }, storedStart), temp = `${lock}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	try {
 		writeFileSync(temp, next, { flag: "wx", mode: 0o600 });
 		if (readRaw(lock) !== body) return undefined;

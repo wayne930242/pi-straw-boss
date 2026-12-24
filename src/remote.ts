@@ -7,7 +7,7 @@ import { createDevices, SESSION_MS, labelOf, type Listed } from "./devices.ts";
 import { APP, createLanAccess, type LanAccessDeps, type LanAt } from "./lan/access.ts";
 import { createTypedCodes, typedText } from "./paircode.ts";
 import { qr, qrLines } from "./qr.ts";
-import { sameStart, startMs } from "./procstart.ts";
+import { knownStart, sameStart, startMs, storedStart } from "./procstart.ts";
 import { forgetStart, startedLater, startOf } from "./startof.ts";
 
 // Remote access over Tailscale, tailnet only (never Funnel). `/boss gui remote` adds one `tailscale serve` entry, HTTPS on 8443 to the server's
@@ -250,7 +250,7 @@ export async function switchRemote(gui: { port: number; remotePort: number; toke
 	const target = `http://127.0.0.1:${gui.remotePort}`, old = `http://127.0.0.1:${gui.port}`, file = join(dir, "remote.json");
 	let stale: string | undefined;
 	try {
-		const record = JSON.parse(readFileSync(file, "utf8"));
+		const record = JSON.parse(readFileSync(file, "utf8"), knownStart);
 		stale = record.pid === process.pid || !runs(record, statSync(file).mtimeMs) ? record.target : undefined; // another live server's entry (its session too busy to answer) is not stale
 	} catch {} // no entry was recorded
 	if (!on) {
@@ -267,11 +267,11 @@ export async function switchRemote(gui: { port: number; remotePort: number; toke
 	const id = await identity(run);
 	await serveOn(run, id.host, target, [stale, old]);
 	const started = startOf(process.pid);
-	writeFileSync(file, JSON.stringify({ target, pid: process.pid, started }), { mode: 0o600 });
+	writeFileSync(file, JSON.stringify({ target, pid: process.pid, started }, storedStart), { mode: 0o600 });
 	if (!started) void startedLater(process.pid, { hold: false }).then((known) => { // Windows reads its own start time in the background: the entry is written again with it, if it is still this one
 		try {
 			const now = JSON.parse(readFileSync(file, "utf8")) as { target?: string; pid?: number; started?: string };
-			if (known && now.pid === process.pid && now.target === target && !now.started) writeFileSync(file, JSON.stringify({ ...now, started: known }), { mode: 0o600 });
+			if (known && now.pid === process.pid && now.target === target && !now.started) writeFileSync(file, JSON.stringify({ ...now, started: known }, storedStart), { mode: 0o600 });
 		} catch {} // the entry is gone: nothing to complete
 	});
 	gui.access.enable(id);

@@ -1,7 +1,8 @@
 import { readlinkSync } from "node:fs";
 import { basename } from "node:path";
 import { execFileExe } from "../exe.mjs";
-import { type LinuxStarts, withStarts } from "../procstart.ts";
+import { withStarts } from "../procread.ts";
+import { type LinuxStarts } from "../procstart.ts";
 
 // The process table of the account: what `ps` tells about each process, and the relations the reaper decides on. A process is known by (pid, start time), never by pid alone: a pid is reused.
 // Nothing here reads or returns a command line or an environment; `comm` is the program's name only (on Linux, where it is a thread name a program may set for itself, `exe` names the program).

@@ -3,7 +3,7 @@ import { constants } from "node:os";
 import type { Writable } from "node:stream";
 import { resolveExe } from "../exe.mjs";
 import { noteOwned } from "./killguard.ts";
-import { linux } from "../procstart.ts";
+import { linux } from "../procread.ts";
 import type { Ref } from "./proc.ts";
 
 // The program a wrapper runs for its caller (`heavy run`, server/heavycli.ts; `turn run`, server/turncli.ts): found through exe.mjs, with the wrapper's own stdio, in a process group of its own where there

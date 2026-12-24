@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { execFileExe } from "../exe.mjs";
 import { POWERSHELL_FLAGS, PROGRESS_OFF, START_FORMAT, dmtfUtcPs } from "./acl.ts";
-import { startMs, withStarts } from "../procstart.ts";
+import { withStarts } from "../procread.ts";
+import { startMs } from "../procstart.ts";
 import { powershellEnv, powershellPath, system32 } from "../winpath.ts";
 
 // Which process is pi. `herdr pane process-info` lists what runs in a pane's foreground, and when pi is started through a wrapper (`cmd.exe /c pi.cmd` on Windows, a `sh -c` or Volta shim elsewhere)

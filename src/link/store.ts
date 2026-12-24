@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { sameStart } from "../procstart.ts";
+import { knownStart, sameStart, storedStart } from "../procstart.ts";
 import { startOf } from "../startof.ts";
 import { deviceFromSeeds, type DeviceKeys } from "./device.ts";
 
@@ -307,7 +307,7 @@ export class LinkStore {
 		} catch { /* orphan cleanup is best effort */ }
 		const token = randomUUID(), end = Date.now() + waitMs;
 		for (;;) {
-			if (this.create(JSON.stringify({ pid: process.pid, ...(this.started() ? { started: this.started() } : {}), token, t: this.now() }), token)) return token;
+			if (this.create(JSON.stringify({ pid: process.pid, ...(this.started() ? { started: this.started() } : {}), token, t: this.now() }, storedStart), token)) return token;
 			const stale = this.stale();
 			if (stale !== undefined) {
 				this.breakStale(stale);
@@ -357,7 +357,7 @@ export class LinkStore {
 		}
 		let info: { pid?: unknown; started?: unknown };
 		try {
-			info = JSON.parse(raw) as typeof info;
+			info = JSON.parse(raw, knownStart) as typeof info;
 		} catch {
 			return age > this.staleMs ? raw : undefined; // partial: wait, unless it never completed
 		}
@@ -425,7 +425,7 @@ export class LinkStore {
 	}
 	private read<T>(path: string, parse: (v: unknown) => T | undefined): T | undefined {
 		try {
-			return parse(JSON.parse(readFileSync(path, "utf8")));
+			return parse(JSON.parse(readFileSync(path, "utf8"), knownStart));
 		} catch {
 			return undefined;
 		}
@@ -442,7 +442,7 @@ export class LinkStore {
 	}
 	writeHolder(record: HolderRecord): void {
 		this.assertLocked("Writing holder.json");
-		this.write(this.path("holder.json"), JSON.stringify(record));
+		this.write(this.path("holder.json"), JSON.stringify(record, storedStart));
 	}
 	/** Removes the record when `match` says it is the caller's; true when it was removed. */
 	clearHolder(match: (record: HolderRecord) => boolean): boolean {

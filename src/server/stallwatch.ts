@@ -1,7 +1,7 @@
-import { isTicks, sameStart, startMs } from "../procstart.ts";
 import { phrase } from "./phrase.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { isTicks, knownStart, sameStart, startMs } from "../procstart.ts";
 import { baseName, descendants, type Proc } from "../procs/table.ts";
 import { writeJson } from "./record.ts";
 
@@ -182,7 +182,7 @@ export function createStallWatch(d: StallDeps): StallWatch {
 	const load = () => {
 		loaded = true;
 		try {
-			const parsed = JSON.parse(readFileSync(file, "utf8")) as { watched?: unknown };
+			const parsed = JSON.parse(readFileSync(file, "utf8"), knownStart) as { watched?: unknown };
 			for (const r of Array.isArray(parsed.watched) ? parsed.watched : []) {
 				const o = r as Partial<Watched>, i = o?.incident as Partial<Incident> | undefined;
 				if (!Number.isSafeInteger(o?.pid) || typeof o.started !== "string" || typeof o.pane !== "string") continue;

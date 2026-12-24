@@ -104,6 +104,9 @@ test("the text for an older sb: the lstart of the ticks, with a day below 10 pad
 	for (const text of [other, "Mon Nov  3 08:00:00 2025", "2026-11-03T08:00:00.000Z"]) assert.equal(olderStart(text), text);
 	const file = { v: 1, owners: [{ pid: 1, started: now, snapshot: [{ pid: 2, started: now }, { pid: 3, started: ps }] }], start: "x", none: null };
 	const text = JSON.stringify(file, storedStart);
-	assert.deepEqual(JSON.parse(text).owners, [{ pid: 1, started: ps, start: now, snapshot: [{ pid: 2, started: ps, start: now }, { pid: 3, started: ps }] }]);
+	assert.deepEqual(JSON.parse(text).owners, [{ pid: 1, started: ps, start: { ticks: now, lstart: ps }, snapshot: [{ pid: 2, started: ps, start: { ticks: now, lstart: ps } }, { pid: 3, started: ps }] }]);
 	assert.deepEqual(JSON.parse(text, knownStart), file);
+	assert.equal(JSON.stringify(JSON.parse(text, knownStart)), JSON.stringify(file), "the fields keep their order");
+	const copied = { ...JSON.parse(JSON.stringify({ pid: 1, started: now }, storedStart)), pid: 9, started: "Mon Nov  3 08:00:00 2025" };
+	assert.equal(JSON.parse(JSON.stringify(copied), knownStart).started, copied.started, "an older sb wrote its own start over the record: the ticks beside it are not its");
 });

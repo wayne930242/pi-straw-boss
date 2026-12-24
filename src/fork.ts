@@ -1,5 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { knownStart, storedStart } from "./procstart.ts";
 import { clean, safeSession } from "./board.ts";
 import type { Pane, Session } from "./herdr.ts";
 import { entryName, repoAt, taskTargets, type Topic, topicCovers, withTopicLock } from "./topic.ts";
@@ -53,7 +54,7 @@ export const stepAt = (step: ForkStep) => STEPS.indexOf(step);
 export function readFork(dir: string, id: string): Fork | undefined {
 	if (!safeSession(id)) return undefined;
 	try {
-		const raw = JSON.parse(readFileSync(fileOf(dir, id), "utf8")) as Fork;
+		const raw = JSON.parse(readFileSync(fileOf(dir, id), "utf8"), knownStart) as Fork;
 		const ok = raw?.v === 1 && raw.id === id && STEPS.includes(raw.step) && Array.isArray(raw.ids) && raw.ids.every((n) => Number.isSafeInteger(n)) && isObject(raw.source) && typeof raw.source.id === "string" && typeof raw.source.cwd === "string" && isObject(raw.topic) && (raw.model === undefined || typeof raw.model === "string") && (raw.thinking === undefined || typeof raw.thinking === "string") && Array.isArray(raw.replies);
 		return ok ? raw : undefined;
 	} catch {
@@ -63,7 +64,7 @@ export function readFork(dir: string, id: string): Fork | undefined {
 const put = (dir: string, fork: Fork) => {
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const file = fileOf(dir, fork.id), temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-	writeFileSync(temp, `${JSON.stringify(fork)}\n`, { mode: 0o600 });
+	writeFileSync(temp, `${JSON.stringify(fork, storedStart)}\n`, { mode: 0o600 });
 	renameSync(temp, file);
 };
 const locked = <T>(dir: string, id: string, fn: () => T): T => {

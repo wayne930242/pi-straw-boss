@@ -10,7 +10,10 @@ import { CarRegistration } from "../src/server/carregistration.ts";
 import { readProcs } from "../src/server/lineage.ts";
 import { createProcs } from "../src/server/procs.ts";
 import { createCarClient } from "../src/traincar.ts";
-import { holderAlive } from "../src/server/record.ts";
+import { readRecord as readRecordFile, writeRecordFile } from "../src/handover.ts";
+import { readRun as readJob, runFile, writeRun as writeJob } from "../src/jobs/ledger.ts";
+import { fileOf, holderAlive, slotOf, takeLock as takeServerLock, writeRecord } from "../src/server/record.ts";
+import { readRun, writeRun } from "../src/server/towerrunstore.ts";
 import { takeLock } from "../src/server/trainlock.ts";
 import { writerAlive } from "../src/server/traingate.ts";
 import { startedLater, startOf } from "../src/startof.ts";
@@ -84,7 +87,7 @@ test("records of an sb that wrote lstart stand after the update: the registry ke
 	assert.deepEqual([ended, procs.list().map((o) => [o.id, o.live, o.started, o.snapshot])], [[], [["w1", true, startOf(pi), 1]]]);
 	procs.flush();
 	const kept = JSON.parse(readFileSync(file, "utf8")).owners[0];
-	assert.deepEqual([kept.started, kept.start, kept.snapshot], [lstart(pi), startOf(pi), [{ pid: adopted, started: lstart(adopted), start: startOf(adopted) }]], "an older sb finds the text it knows, the ticks stand beside it");
+	assert.deepEqual([kept.started, kept.start, kept.snapshot], [lstart(pi), { ticks: startOf(pi), lstart: lstart(pi) }, [{ pid: adopted, started: lstart(adopted), start: { ticks: startOf(adopted), lstart: lstart(adopted) } }]], "an older sb finds the text it knows, the ticks stand beside it");
 	clock.step();
 	await procs.tick();
 	assert.deepEqual([ended, reaped], [[], []], "and the clock may be set now");
@@ -140,13 +143,35 @@ test("an older sb beside this one: the lock file and the words to the server say
 	const taken = takeLock(dir, "box", who);
 	assert.ok(taken.ok);
 	const body = JSON.parse(readFileSync(join(dir, "box.lock"), "utf8"));
-	assert.deepEqual([body.started, body.start], [own, startOf(process.pid)]);
+	assert.deepEqual([body.started, body.start], [own, { ticks: startOf(process.pid), lstart: own }]);
 	const asked: Record<string, unknown>[] = [], cars = createCarClient({ session: () => "s1", pane: () => "p1", held: new Map(), call: async (request: Record<string, unknown>) => (asked.push(request), { ok: true, secret: "x", cars: [] }) } as never);
 	await cars.ensure();
 	assert.equal(asked[0]?.started, own, "cars-register");
 	clock.step();
-	writeFileSync(join(dir, "box.lock"), JSON.stringify({ ...body, started: "Mon Nov  3 08:00:00 2025" })); // what the step made of the text an older reader compares
+	const stale = "Mon Nov  3 08:00:00 2025";
+	writeFileSync(join(dir, "box.lock"), JSON.stringify({ ...body, started: stale, start: { ...body.start, lstart: stale } })); // the lstart of before the step, which this process no longer has
 	const other = takeLock(dir, "box", { ...who, train: "t2" });
 	assert.deepEqual([other.ok, !other.ok && other.why], [false, "held"]);
 	taken.release();
+});
+
+test("every record an older sb reads names the process by the lstart it compares: jobs, tower runs, the server and its lock, the GUI, link, trust and fork files", { skip: SKIP }, async (t) => {
+	const root = mkdtempSync(join(process.env.SB_TEST_ROOT!, "older-")), now = startOf(process.pid)!, own = lstart(process.pid);
+	const raw = (file: string) => JSON.parse(readFileSync(file, "utf8")) as { started?: string; start?: unknown }, both = { started: own, start: { ticks: now, lstart: own } };
+	const said = (file: string) => ((r) => ({ started: r.started, start: r.start }))(raw(file));
+	const id = "0123456789abcdef0123456789abcdef";
+	writeJob(root, { v: 1, id, state: "running", pid: process.pid, started: now } as never);
+	assert.deepEqual([said(runFile(root, id)), readJob(root, id)?.started], [both, now], "a job");
+	const slot = slotOf(root, { HERDR_SOCKET_PATH: join(root, "herdr.sock") });
+	mkdirSync(slot.dir, { recursive: true });
+	writeRun(slot, { id: "r1", workspace: "wA", kind: "local", startedAt: new Date().toISOString(), events: [], pid: process.pid, started: now } as never);
+	assert.equal(readRun(slot, "wA", "r1")?.started, now, "a tower run");
+	writeRecord(slot, { pid: process.pid, started: now } as never);
+	assert.deepEqual(said(fileOf(slot, "record")), both, "server.json");
+	const lock = await takeServerLock(slot, "test");
+	assert.deepEqual(said(fileOf(slot, "lock")), both, "server.lock");
+	lock.release();
+	assert.equal(existsSync(fileOf(slot, "lock")), false);
+	writeRecordFile(root, { pid: process.pid, started: now } as never);
+	assert.deepEqual([said(join(root, "gui.json")), readRecordFile(root)?.started], [both, now], "gui.json");
 });

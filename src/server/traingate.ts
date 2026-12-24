@@ -5,7 +5,7 @@ import { availableParallelism, homedir, loadavg } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { sendSignal } from "../procs/kill.ts";
-import { isTicks, startMs } from "../procstart.ts";
+import { isTicks, knownStart, startMs, storedStart } from "../procstart.ts";
 import { startOf as realStartOf } from "../startof.ts";
 import { factsOf, readJsonFile, type ReadBudget, readTrainboards, type Writer } from "../train/board.ts";
 import { departedApp } from "../train/departure.ts";
@@ -206,7 +206,7 @@ export function readGate(file: string, budget?: ReadBudget): GateFile | undefine
 }
 /** A parsed gate file, when it is one. */
 export function gateOf(parsed: unknown): GateFile | undefined {
-	const value = parsed as GateFile;
+	const value = knownStart("", parsed) as GateFile;
 	const ok = isObject(value) && value.v === 1 && typeof value.train === "string" && Number.isInteger(value.step) && STATES.includes(value.state) && typeof value.since === "string" && typeof value.updated === "string"
 		&& Array.isArray(value.waits) && Number.isInteger(value.pid) && typeof value.spec === "string";
 	return ok ? value : undefined;
@@ -215,7 +215,7 @@ export function gateOf(parsed: unknown): GateFile | undefined {
 function writeGate(file: string, gate: GateFile) {
 	const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
 	try {
-		writeFileSync(temp, `${JSON.stringify(gate)}\n`, { mode: 0o600, flag: "wx" });
+		writeFileSync(temp, `${JSON.stringify(gate, storedStart)}\n`, { mode: 0o600, flag: "wx" });
 		renameSync(temp, file);
 		chmodSync(file, 0o600);
 	} catch (error) {
