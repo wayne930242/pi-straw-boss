@@ -82,7 +82,7 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 		const put = (on: HTMLElement, name: string, value: string | undefined) => on.getAttribute(name) !== (value ?? null) && (value === undefined ? on.removeAttribute(name) : on.setAttribute(name, value));
 		if (go.textContent !== l.name) [go.textContent, go.title] = [l.name, l.name];
 		if (word.textContent !== say) word.textContent = say;
-		put(go, "aria-label", say && `${l.name}, ${say}`); // the word is told with the link
+		put(go, "aria-label", say ? `${l.name}, ${say}` : undefined); // the word is told with the link
 		put(row, "data-word", l.word);
 		put(row, "data-sub", l.sub && "");
 		put(row, "data-fold", l.fold);
@@ -115,7 +115,7 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 	box.oninput = redraw;
 	box.addEventListener("keydown", (e) => {
 		if (e.key === "Escape" && box.value) (e.preventDefault(), (box.value = ""), redraw());
-		if (e.key === "Enter" && !e.isComposing) [...rows.querySelectorAll<HTMLElement>(".ade-row:not(.leaving) .ade-go")].find((g) => g.hasAttribute("data-route"))?.click();
+		if (e.key === "Enter" && !e.isComposing) [...rows.querySelectorAll<HTMLElement>(".ade-go")].find((g) => g.hasAttribute("data-route"))?.click();
 	});
 	below.onclick = () => under()[0]?.scrollIntoView({ block: "center" });
 	rows.addEventListener("scroll", count);

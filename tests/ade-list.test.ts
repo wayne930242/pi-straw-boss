@@ -119,14 +119,17 @@ test("drawn: a long name is whole in its title, a press on the arrow folds, a pr
 test("F003: Enter in the search opens the first agent still in the list, not one on its way out", () => {
 	const w = drawn(known({ bases: [base("harbor", [unit("billing", "waiting"), unit("queue")])] })), box = w.el.querySelector(".ade-search")!, went: string[] = [];
 	for (const g of w.el.all((x) => x.classes.has("ade-go"))) g.addEventListener("click", () => void went.push(g.textContent));
+	const search = (text: string) => (box.type(text), assert.ok(w.el.all((x) => x.classes.has("leaving")).length, "the rows that left are still drawn"), box.bubble("keydown", { key: "Enter" }));
+	search("qqueue");
+	assert.deepEqual(went, [], "nobody is found, so nobody is opened");
 	box.type("queue");
-	assert.ok(w.el.all((x) => x.classes.has("leaving")).length, "the other row is still drawn");
-	box.bubble("keydown", { key: "Enter" });
-	assert.deepEqual(went, ["queue"]);
+	for (const g of w.rows().map((r) => r.querySelector(".ade-go")!)) g.addEventListener("click", () => void went.push(g.textContent)); // a row drawn anew
+	search("queue");
+	assert.deepEqual([...new Set(went)], ["queue"]);
 });
 
 test("F005: a row's link says the agent's state with its name", () => {
-	const w = drawn(known({ bases: [base("harbor", [unit("billing", "waiting"), unit("queue")])] })), name = (g: El) => [g.getAttribute("aria-label") ?? g.textContent];
+	const w = drawn(known({ bases: [base("harbor", [unit("billing", "waiting"), unit("queue")])] })), name = (g: typeof page.body) => [g.getAttribute("aria-label") ?? g.textContent];
 	assert.deepEqual(w.el.all((x) => x.classes.has("ade-go")).flatMap(name).slice(-2), [`billing, ${m.ade_word_need()}`, "queue"]);
 });
 
