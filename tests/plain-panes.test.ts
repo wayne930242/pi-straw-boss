@@ -41,12 +41,11 @@ test("its id is the server's own, stays while the pane does, and is void once th
 });
 
 test("the net carries them only where the server asks for them, and leaves the field out with none", async () => {
-	const all = [pane("p1", { label: "dev server" }), pane("p0", { agent: "pi" })];
+	const all = [pane("p1", { label: "dev server" }), pane("p0", { agent: "pi", tokens: { sb_role: "main" } })];
 	const world = async () => ({ panes: all, tabs: [], workspaces: [{ workspace_id: "wA", label: "Harbor" }] }) as never;
-	const session = { id: "s1", name: "main", cwd: "/work/harbor", pid: 1, status: "idle", location: { paneId: "p0", tabId: "wA:t1", workspaceId: "wA" } } as never;
+	const session = { id: "s1", name: "main", status: "idle", herdrLocation: { status: "current", paneId: "p0", workspace: { id: "wA", label: "Harbor" }, tab: { id: "wA:t1", label: "one" } } } as never;
 	const source = (o: object) => netSource({ run: async () => "", sessions: async () => [session], world, sessionDir: "/s", ...o }), seen = source({ plain: createPlainPanes(ids()) }), net = await seen.read();
-	assert.deepEqual(net.plain, net.bases.length ? [{ id: "plain1", ws: "wA", name: "dev server", dir: "/work/harbor" }] : undefined);
-	assert.ok(net.bases.length, "the project is on the net");
+	assert.deepEqual(net.plain, [{ id: "plain1", ws: "wA", name: "dev server", dir: "/work/harbor" }]);
 	assert.deepEqual(seen.plain("plain1"), { pane: "p1", terminal: "term-p1" });
 	assert.ok(!("plain" in (await source({}).read())));
 	all.shift();

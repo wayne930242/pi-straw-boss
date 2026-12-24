@@ -12,6 +12,7 @@ import { type Relayed, withPending } from "./ask.ts";
 import { canonical } from "./history.ts";
 import type { EventReader } from "./history/file.ts";
 import { trackActivity } from "./activity.ts";
+import type { PlainPanes } from "./plainpanes.ts";
 import { type CoordinatorDuty, isCoordinatorDuty } from "./duty.ts";
 import { trainFromToken } from "./trainrole.ts";
 import type { NetLoad, YardJoin, Yards } from "./train/yardview.ts";
@@ -110,10 +111,11 @@ export function buildNet({ sessions, panes: ps, workspaces: all, children, servi
 }
 
 /** One reading of Herdr and intercom as a net. */
-export async function collectNet({ run, world = worldOf(run), sessions, now = Date.now(), refs, sessionDir, trust, services, head, leads }: { leads?: () => ReadonlySet<string>; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; now?: number; refs?: Map<string, Ref>; sessionDir?: string; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }, activity?: (file: string) => unknown): Promise<Net> {
+export async function collectNet({ run, world = worldOf(run), sessions, now = Date.now(), refs, sessionDir, trust, services, head, leads, plain }: { plain?: Pick<PlainPanes, "read">; leads?: () => ReadonlySet<string>; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; now?: number; refs?: Map<string, Ref>; sessionDir?: string; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }, activity?: (file: string) => unknown): Promise<Net> {
 	const [live, { panes: ps, workspaces: all }] = await Promise.all([sessions(), world()]);
 	const net = buildNet({ sessions: live, panes: ps, workspaces: all, children: subagentsOfAll(ps, now, undefined, false, activity), sessionDir, ...(services ? { services } : {}), ...(head ? { head } : {}), ...(leads ? { leads: leads() } : {}) }, refs), asks = trust?.asks(ps, all) ?? [];
-	return asks.length ? { ...net, trust: asks } : net;
+	const rows = plain?.read(ps, new Set(net.bases.map((b) => b.id)), new Set([...(refs?.values() ?? [])].flatMap((r) => r.pane ?? [])));
+	return { ...net, ...(rows?.length ? { plain: rows } : {}), ...(asks.length ? { trust: asks } : {}) };
 }
 
 /**
@@ -126,7 +128,7 @@ export function joinOf(net: Net): YardJoin {
 	return { trains: units.flatMap((u) => (u.role === "train" && u.train ? [{ key: u.key, project: u.train.project, code: u.train.code }] : [])), mains: new Set(units.filter((u) => u.role === "main").map((u) => u.key)), integrators: new Set(units.filter((u) => u.role === "main" && (u.duty === "integrator" || u.duty === undefined)).map((u) => u.key)) };
 }
 
-export function netSource(env: { agents?: Agents; leads?: () => ReadonlySet<string>; auto?: () => AutoSnap | undefined; autoable?: () => boolean; /** The resource lines (lineview.ts), from the server's one reading of them. */ lines?: () => LinesView | undefined; board?: BoardSeam; trainyard?: { yards(join: YardJoin): Yards | undefined; load(): NetLoad | undefined }; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; sessionDir?: string; hub?: { relayed(sessions: Session[], refs: Map<string, Ref>): Relayed }; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }) {
+export function netSource(env: { agents?: Agents; /** The plain terminals, for a source that pages draw from. */ plain?: PlainPanes; leads?: () => ReadonlySet<string>; auto?: () => AutoSnap | undefined; autoable?: () => boolean; /** The resource lines (lineview.ts), from the server's one reading of them. */ lines?: () => LinesView | undefined; board?: BoardSeam; trainyard?: { yards(join: YardJoin): Yards | undefined; load(): NetLoad | undefined }; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; sessionDir?: string; hub?: { relayed(sessions: Session[], refs: Map<string, Ref>): Relayed }; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }) {
 	let refs = new Map<string, Ref>(), live: Session[] = [];
 	const gone = new Map<string, { ref: Ref; at: number }>(), sessions = async () => (live = await env.sessions()), dismissed = new Set<string>(), ended = new Set<string>();
 	const lately = trackActivity(), activity = displayJson();
@@ -169,6 +171,8 @@ export function netSource(env: { agents?: Agents; leads?: () => ReadonlySet<stri
 			return old && { ...old, live: false, get file() { return old.file; }, successor: next && refs.has(next) ? next : (old.pane ? [...refs.values()].find((r) => r.pane === old.pane)?.key : undefined) };
 		},
 		workspace: (id: string): Ref[] => [...refs.values()].filter((r) => r.base === id),
+		/** The pane behind a plain terminal's id (plainpanes.ts). */
+		plain: (id: string) => env.plain?.get(id),
 		refs: (): Ref[] => [...refs.values()], // every unit of the last reading: the operate scope reads the owner of each (operatescope.ts)
 		/** Hides a finished subagent from every page until it leaves the net; false for anything else. */
 		dismiss: (key: string) => ended.has(key) && Boolean(dismissed.add(key)),
