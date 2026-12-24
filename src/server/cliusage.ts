@@ -11,6 +11,7 @@ export const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout S
        cli.mjs unpark --all [--json]   (ask those mains to resume their parked subagents)
        cli.mjs owner ID [--json]   (local owners and trusted peers' replies for one ticket; repeat in 5 seconds for pending replies; needs the server)
        cli.mjs reload [--session ID|NAME[,…]] [--stale] [--include-armed] [--deadline 30m] [--why TEXT] [--watch] [--json] | reload status [PASS] [--watch] | reload cancel PASS   (a reload pass: idle mains, chatters and trains reload the sb on disk; --watch: one JSONL progress line per look)
+       cli.mjs auto report | ask | withdraw Q12 | show Q12 | until 11:00   (a main's plan and its questions for the boss before he rests, JSON on stdin; nothing here answers one; a wrong word prints the fields)
        cli.mjs procs [list]
        cli.mjs doctor --session ID|PREFIX|PANE [--json]   (another session's tools and loads: a fresh load, its session file, its pane; exit 1 on a fault)
        cli.mjs procs reap (--owner ID | --checkout PATH)   (kill what an ended worker left; refused while a live worker works in the checkout)

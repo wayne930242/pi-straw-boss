@@ -41,6 +41,7 @@ import { runParkAll } from "./clipark.ts";
 import { runHeavy } from "./heavycli.ts";
 import { runTurn } from "./turncli.ts";
 import { runReload } from "./reloadcli.ts";
+import { readInput, runAuto } from "./autocli.ts";
 import { runQueue } from "./queuecli.ts";
 
 // `up --dir <folder> --label <name>` adds the desk steps (docs/specs/2026-10-26-desk-mode.md S5, S6; desk.ts): Herdr's pi integration, the home base, and its tower, which the server makes.
@@ -170,7 +171,9 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	if (argv[0] === "heavy") return runHeavy(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // heavy-job slots (heavycli.ts): a heavy MonitorCreate's wrapper, and the table
 	if (argv[0] === "turn") return runTurn(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // resource lines (turncli.ts): a command waits for its turn, and the table
 	if (argv[0] === "job") return runJobExec(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, err }); // a box's link job, started detached by its runner (jobs/exec.ts)
-	if (argv[0] === "reload") return runReload(argv.slice(1), { env, out, err, ask: (request) => askProcs(makeCtx({ env, slot: slotOf(deps.stateDir ?? stateDirOf(env), env), version: deps.version ?? VERSION, cli: deps.cli ?? selfPath(), by: "cli reload", ...deps.ctx }), request) }); // the reload pass (reloadcli.ts), its own words and flags
+	const askAs = (by: string) => (request: { cmd: string } & Record<string, unknown>) => askProcs(makeCtx({ env, slot: slotOf(deps.stateDir ?? stateDirOf(env), env), version: deps.version ?? VERSION, cli: deps.cli ?? selfPath(), by, ...deps.ctx }), request);
+	if (argv[0] === "reload") return runReload(argv.slice(1), { env, out, err, ask: askAs("cli reload") }); // the reload pass (reloadcli.ts), its own words and flags
+	if (argv[0] === "auto") return runAuto(argv.slice(1), { env, out, err, ask: askAs("cli auto"), input: () => readInput(deps.stdin ?? process.stdin) }); // the round before he rests (autocli.ts): a main's plan and need cards
 	if (argv[0] === "pool") return runPool(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, out, err }); // the work pool (pool/cli.ts), its own words and flags
 	let args: Args;
 	try {
