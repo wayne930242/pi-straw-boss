@@ -121,7 +121,7 @@ test("F003: Enter in the search opens the first agent still in the list, not one
 	for (const g of w.el.all((x) => x.classes.has("ade-go"))) g.addEventListener("click", () => void went.push(g.textContent));
 	const search = (text: string) => (box.type(text), assert.ok(w.el.all((x) => x.classes.has("leaving")).length, "the rows that left are still drawn"), box.bubble("keydown", { key: "Enter" }));
 	search("qqueue");
-	assert.deepEqual(went, [], "nobody is found, so nobody is opened");
+	assert.equal(went.length, 0, "nobody is found, so nobody is opened");
 	box.type("queue");
 	for (const g of w.rows().map((r) => r.querySelector(".ade-go")!)) g.addEventListener("click", () => void went.push(g.textContent)); // a row drawn anew
 	search("queue");
