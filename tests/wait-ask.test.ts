@@ -325,7 +325,7 @@ test("auto mode starting while the dialog is open aborts it at the next look: th
 	await until(() => h.dialogs.length === 1, "the dialog");
 	h.setAuto(true);
 	await h.look();
-	assert.deepEqual((await pending).split("\n"), [`W2: ${cancelledText(iso(NOW), WAIT_ASK, "main")}`, "W1: not shown (auto mode started); it stays parked for the boss."]);
+	assert.equal(await pending, `W2: ${cancelledText(iso(NOW), WAIT_ASK, "main")}\nW1: not shown (auto mode started); it stays parked for the boss.`);
 	assert.equal(h.dialogs.length, 1);
 	assert.equal(h.sent.length, 0);
 });
