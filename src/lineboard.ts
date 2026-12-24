@@ -1,6 +1,6 @@
 import { pairsOf, placeText, withCli } from "./lineops.ts";
 import { able, type Entry, type LineLook, lineNames, lineOf, type Past } from "./lines.ts";
-import { forecast, holderText, lineText, pauseText, rangeText, ranOf } from "./linetext.ts";
+import { forecast, heldText, holderText, lineText, pauseText, rangeText, ranOf } from "./linetext.ts";
 import { resourcesOf } from "./server/logbook.ts";
 
 // One reading of every line of the computer, and what is made of it: `board_read {only: "lines"}`, the tower's brief, and the answer to a heads-up. The sb server makes the reading once per look (server/linewatch.ts) and hands the
@@ -22,7 +22,7 @@ export function linesSection(rows: readonly LineReading[], now: number): { lines
 export function briefLines(rows: readonly LineReading[], now: number): string[] {
 	const used = rows.filter(inUse);
 	return [...used.map(({ look: l }) => {
-		const times = forecast(l, now, ranOf(now)), wait = l.waiters.map((w) => `«${w.entry.what}»${able(w) ? ((f) => (f ? ` in ${rangeText(f)}` : ""))(times.get(w.entry.id)) : " (passed over)"}`);
+		const times = forecast(l, now, ranOf(now)), wait = l.waiters.map((w) => `«${w.entry.what}»${able(w) ? ((f) => (f ? ` in ${rangeText(f)}` : ""))(times.get(w.entry.id)) : ` (${heldText(w, l, now) ?? "passed over"})`}`);
 		return `${l.line}: ${[pauseText(l, now), ...l.holders.map((h) => holderText(h, ranOf(now))), ...(wait.length ? [`waiting: ${wait.join(", ")}`] : [])].filter(Boolean).join("; ") || "free"}`;
 	}), ...used.flatMap((r) => pairs(r.look)).map((p) => `one run may serve both on ${p} (tower_line suggest; they decide)`)];
 }

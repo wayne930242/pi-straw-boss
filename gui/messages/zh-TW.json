@@ -1569,6 +1569,7 @@
 	"roster_joining": "想和「{what}」一起做，對方還沒答應",
 	"roster_carries": "同時做{list}",
 	"roster_not_before": "{time} 以後才開始",
+	"roster_booked": "預約 {time} 開始",
 	"roster_after": "等「{what}」結束",
 	"roster_after_other": "等另一件結束",
 	"roster_kept": "它的程序結束了，位置先保留一陣子",

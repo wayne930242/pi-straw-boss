@@ -1,5 +1,5 @@
-import { able, type Entry, type Line, type LineLook, type Pause, type Table, type TurnRequest, unasked, waitsFor } from "./lines.ts";
-import { agreed, forecast, forecastText, pauseText, rangeText, ranOf, spanText } from "./linetext.ts";
+import { able, bookedAt, type Entry, type Line, type LineLook, type Pause, spent, type Table, type TurnRequest, unasked, waitsFor } from "./lines.ts";
+import { agreed, barredText, forecast, forecastText, heldText, pauseText, rangeText, ranOf, spanText } from "./linetext.ts";
 import { ordinal } from "./slotfiles.ts";
 
 // What a session does with its joined entries (`cli.mjs turn join`, `start`, `end`, `extend`, `attach`) and what the tower does with a line (`tower_line`, linetool.ts; `turn order` for a project lead), as changes of one line's table inside
@@ -62,7 +62,8 @@ export function placeText(look: LineLook, id: string, now: number): string {
 	const list = look.waiters.filter(able), at = list.findIndex((w) => w.entry.id === id), me = look.waiters.find((w) => w.entry.id === id);
 	if (me?.carried) return `it stands aside for ${me.entry.with}, whose session ${agreed(look, me.entry) ? "agreed" : "was asked"} to carry it`;
 	const times = forecastText(forecast(look, now, ranOf(now)).get(id));
-	return `${at < 0 ? "waiting for its --after; others pass meanwhile" : `${ordinal(at + 1)} in line`}, ${times}${look.pause ? `; the line is ${pauseText(look, now)}` : ""}`;
+	if (me?.barred !== undefined) return `waiting for a booking: ${barredText(me, look, now)}`;
+	return `${at < 0 ? (me && bookedAt(me.entry) !== undefined ? `${heldText(me, look, now)}: it stands first from then on, and nothing starts before that could run into it` : "waiting for its --after; others pass meanwhile") : `${ordinal(at + 1)} in line`}, ${times}${look.pause ? `; the line is ${pauseText(look, now)}` : ""}`;
 }
 
 /** What an entry's `--carries` comes to: which ids count, which are not attached to it, and which attached entries it leaves out. */
@@ -85,13 +86,15 @@ export function join(t: Table, line: string, req: TurnRequest, by: Caller, now: 
 		t.put(unasked({ ...rest, est: req.est, cap, ...(req.carries ? { carries: req.carries } : {}) }), t.find(has.id)!.k);
 		return { id: has.id, back: true, text: `${held ? `${quoted(has)} has the turn on ${line}: ${rangeText(req.est)}, cap ${spanText(cap)} as before` : `your turn on ${line} is here: ${startHint(has)}`}${too(has.id)}` };
 	}
-	const { entry, back } = t.place(req, "join", by);
-	return { id: entry.id, back, text: `${quoted(entry)} ${back ? "is back in its place" : "joined"} on ${line} as ${entry.id}: ${placeText(t.look(), entry.id, now)}${too(entry.id)}` };
+	const { entry, back } = t.place(req, "join", by), look = t.look(), barred = look.waiters.find((w) => w.entry.id === entry.id)?.barred, before = look.waiters.find((w) => w.entry.id === barred)?.entry;
+	if (before) t.put({ ...entry, toldOf: bookedAt(before)! }); // the reply says it
+	return { id: entry.id, back, text: `${quoted(entry)} ${back ? "is back in its place" : "joined"} on ${line} as ${entry.id}: ${placeText(look, entry.id, now)}${too(entry.id)}` };
 }
 
 /** Takes the turn that was offered. */
 export function start(t: Table, line: string, by: Caller, id: string | undefined, now: number): { started: boolean; text: string } {
-	const { entry: e, k } = own(t, line, by, id);
+	const { entry: e, k: has } = own(t, line, by, id), late = e.state === "offered" && t.look().holders.some((h) => h.k === has && h.barred !== undefined), k = late ? undefined : has;
+	if (late) t.back(e, has!); // a booking came too near since the offer, and no look took that back in the minute after a sleep
 	if (k === undefined) return { started: false, text: `it is not your turn on ${line} yet: ${quoted(e)} (${e.id}) is ${placeText(t.look(), e.id, now)}. sb wakes you when it comes` };
 	if (e.state === "held") return { started: true, text: `${quoted(e)} has the turn on ${line} since ${spanText(now - (e.startedAt ?? now))} ago` };
 	const { news, told: _t, unread: _u, misses: _m, offeredAt: _o, ...rest } = e;
@@ -109,7 +112,7 @@ export function end(t: Table, line: string, by: Caller, id: string | undefined, 
 	}
 	if (how === "yielded") {
 		const next = t.look().waiters.find(able)?.entry;
-		t.back(e, k, next ? { pin: { at: now, behind: next.id } } : {});
+		t.back(e, k, { ...spent(e), ...(next ? { pin: { at: now, behind: next.id } } : {}) });
 		return `${line} passed on${next ? ` to ${quoted(next)}; ${quoted(e)} (${e.id}) stands right behind it` : `; ${quoted(e)} (${e.id}) is back in the line`}, and sb wakes you at its turn`;
 	}
 	const ms = now - (e.startedAt ?? now);
@@ -142,11 +145,11 @@ export function attach(t: Table, line: string, by: Caller, id: string | undefine
 	if (carrier.entry.state === "held") throw new Error(`${to} ${quoted(carrier.entry)} runs already, without your work in it`);
 	if (waitsFor(t.look(), to, e.id)) throw new Error(`${to} ${quoted(carrier.entry)} waits for ${quoted(e)} itself, so its run cannot come first`);
 	if (t.look().waiters.some((w) => w.entry.with === e.id)) throw new Error(`${e.id} carries others itself`);
-	const { pin: _p, ...rest } = e;
+	const { pin: _p, ...rest } = { ...e, ...spent(e) };
 	t.put({ ...rest, with: to, ...(e.kind === "command" ? { left: now } : {}) });
 	const said = carrier.entry.carries ?? [];
 	if (!said.includes(e.id)) t.put(add(carrier.entry, `${quoted(e)} of ${e.name ?? e.session} (${e.id}) now counts on your ${quoted(carrier.entry)} (${to}) on ${line}. If you do its work too, ${agreeHow(carrier.entry, [...new Set([...said, ...t.look().waiters.filter((w) => w.entry.with === to).map((w) => w.entry.id)])])}. No answer changes nothing: it gets a run of its own after yours.`), carrier.k);
-	return `${quoted(e)} (${e.id}) stands aside for ${quoted(carrier.entry)}. When that session ${said.includes(e.id) ? "ends its run done" : "agrees and its run ends done"}, both are done; else ${quoted(e)} is back in its old place, and sb tells you. ${e.kind === "join" ? "Joining" : "Its turn run ends now; starting it"} again with the same --key takes it out`;
+	return `${quoted(e)} (${e.id}) stands aside for ${quoted(carrier.entry)}. When that session ${said.includes(e.id) ? "ends its run done" : "agrees and its run ends done"}, both are done; else ${quoted(e)} is back in its old place, and sb tells you. ${e.kind === "join" ? "Joining" : "Its turn run ends now; starting it"} again with the same --key takes it out${bookedAt(e) === undefined ? "" : "; its booking is given up"}`;
 }
 
 /** Asks the sessions whose entries still wait although the todo they name was closed whether to drop them, once each. The todo itself is only read. */

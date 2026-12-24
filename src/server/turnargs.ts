@@ -3,7 +3,7 @@ import { execFileSyncExe } from "../exe.mjs";
 import { leadProject } from "../lead.ts";
 import type { Caller } from "../lineops.ts";
 import { ownsIn, type TurnRequest } from "../lines.ts";
-import { parseAfter, parseRange, parseSpan, rangeText, spanText } from "../linetext.ts";
+import { parseAfter, parseAt, parseRange, parseSpan, rangeText, spanText } from "../linetext.ts";
 import { tierOf } from "../priority.ts";
 import { pidAlive } from "../slotfiles.ts";
 import { startOf } from "../startof.ts";
@@ -12,9 +12,9 @@ import { LOCK_NAME } from "./trainlock.ts";
 
 // The words of `cli.mjs turn …` (turncli.ts, joincli.ts): the usage, the options a turn is asked for with, and who calls.
 
-export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--after 08:00|ENTRY] [--urgent WHY] [--carries ENTRY,ENTRY] [--session ID] [--name NAME] -- PROGRAM [ARG...]
+export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--at 08:00 | --after 08:00|ENTRY] [--urgent WHY] [--carries ENTRY,ENTRY] [--session ID] [--name NAME] -- PROGRAM [ARG...]
        cli.mjs turn list [--line NAME] [--json]
-       cli.mjs turn join --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--after 08:00|ENTRY] [--urgent WHY] [--carries ENTRY,ENTRY]
+       cli.mjs turn join --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--at 08:00 | --after 08:00|ENTRY] [--urgent WHY] [--carries ENTRY,ENTRY]
        cli.mjs turn start|end [ENTRY] [--line NAME]   (end: [--failed | --yield])
        cli.mjs turn extend [ENTRY] --by 10m [--line NAME]
        cli.mjs turn attach [ENTRY] --to ENTRY [--line NAME]
@@ -33,6 +33,9 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
              what a program that ended by itself left running is not stopped, and holds the turn for a minute at most
              a stop ends a local ssh, not what it runs on the other machine: use ssh -tt, or a timeout there equal to the cap
   --key      names a repeated job: its actual times are kept under it, and its place for 15 minutes (default: --what)
+  --at       books a start, at most a day ahead (08:00, or 2026-12-24T08:00): from then on the entry stands first, and before it no turn
+             starts whose cap reaches into it; a turn that still runs then is not stopped, and a joined entry that is not started within
+             5 minutes gives the slot up. For a start the clock decides, such as a release
   --after    not before a time of day or a date and time, or after another entry (its id in turn list); others pass meanwhile
   --urgent   goes to the front, behind the running turn; the reason is shown in turn list
   --carries  the attached entries whose work this run does too, by id: say it only when it is true. To say it later, join again with the
@@ -67,7 +70,7 @@ const ENTRY_ID = /^[0-9a-f]{8,32}$/;
 export interface Asked { line: string; program: string[]; req: TurnRequest }
 /** The words after `turn run` or `turn join`; or what is wrong with them. `cwd` names the project. */
 export function parseTurn(sub: "run" | "join", argv: readonly string[], env: NodeJS.ProcessEnv, now: number, cwd?: string): Asked | string {
-	const read = readOptions(argv, ["line", "what", "est", "cap", "key", "after", "urgent", "carries", ...(sub === "run" ? ["session", "name"] : [])]);
+	const read = readOptions(argv, ["line", "what", "est", "cap", "key", "at", "after", "urgent", "carries", ...(sub === "run" ? ["session", "name"] : [])]);
 	if (typeof read === "string") return read;
 	const { flags, rest: program } = read, { line = "" } = flags, what = oneLine(flags.what ?? "", 120), key = oneLine(flags.key ?? what, 80);
 	if (!LOCK_NAME.test(line)) return `turn ${sub} needs --line, 1 to 32 of a-z, 0-9 and -`;
@@ -79,6 +82,9 @@ export function parseTurn(sub: "run" | "join", argv: readonly string[], env: Nod
 	if (cap < est.low) return `--cap ${spanText(cap)} is under the estimate ${rangeText(est)}: ${sub === "run" ? "the program would always be stopped" : "it would always be passed"}`;
 	const after = flags.after === undefined ? undefined : parseAfter(flags.after, now);
 	if (flags.after !== undefined && !after) return `--after ${flags.after} is neither a time such as 08:00 or 2026-12-24T08:00 nor an entry's id`;
+	const booked = flags.at === undefined ? undefined : parseAt(flags.at, now);
+	if (typeof booked === "string") return booked;
+	if (booked && after) return "--at or --after, not both: --at books the start, --after only waits";
 	const urgent = flags.urgent === undefined ? undefined : oneLine(flags.urgent, 200);
 	if (urgent === "") return "--urgent needs its reason";
 	const carries = flags.carries?.split(",").map((x) => x.trim());
@@ -90,7 +96,7 @@ export function parseTurn(sub: "run" | "join", argv: readonly string[], env: Nod
 	return {
 		line, program,
 		req: {
-			what, key, ...sessionOf(env, flags.session), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(after ? { after } : {}), ...(urgent ? { urgent } : {}), ...(carries ? { carries } : {}),
+			what, key, ...sessionOf(env, flags.session), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(booked ? { booked: booked.at, after: booked } : after ? { after } : {}), ...(urgent ? { urgent } : {}), ...(carries ? { carries } : {}),
 			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(todo ? { todo: todo.slice(0, 100) } : {}), ...(title ? { title } : {}), ...(project ? { project } : {}), ...(sub === "run" && Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
 		},
 	};

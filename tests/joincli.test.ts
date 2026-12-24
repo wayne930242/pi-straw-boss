@@ -94,3 +94,18 @@ test("an entry lives as long as the pi of its session: the pid the session names
 	const e = w.line().look().holders[0]!.entry!;
 	assert.deepEqual([e.session, e.to, e.name, e.pid], ["run-1", "child", "gate-worker", process.pid]);
 });
+
+test("join --at books a time and says so; a second booking of that time is refused with the first one's name, and a time that is unclear is a usage error", async (t) => {
+	const w = world(t), at = new Date(Date.now() + 60 * 60_000), hm = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+	const said = await w.as("duty")(...JOIN, "release", "--cap", "65m", "--at", hm);
+	assert.equal(said.code, 0);
+	assert.match(said.said, new RegExp(`^«release» joined on box2 as [0-9a-f]{8}: booked for (\\d+/\\d+ )?${hm}: it stands first from then on, and nothing starts before that could run into it, forecast: in .*\nsb wakes this session at its turn`));
+	const other = await w.as("B")(...JOIN, "drill", "--at", hm);
+	assert.equal(other.code, 1);
+	assert.match(other.said, new RegExp(`^sb: «release» of duty \\(${w.id("release")}\\) has booked box2 for (\\d+/\\d+ )?${hm}, until .* at the latest: book another time, or join without --at\n$`));
+	const long = await w.as("C")(...JOIN, "long", "--cap", "3h");
+	assert.match(long.said, /^«long» joined on box2 as [0-9a-f]{8}: waiting for a booking: «long» \([0-9a-f]{8}\) waits until «release» of duty/);
+	assert.match((await w.as("C")("start")).said, /it is not your turn on box2 yet: «long» .* waiting for a booking/);
+	for (const bad of ["8", "soon", "2026-01-01T08:00"]) assert.equal((await w.as("C")(...JOIN, "x", "--at", bad)).code, 2, bad);
+	assert.deepEqual(w.line().look().waiters.map((x) => x.entry.what), ["release", "long"]);
+});

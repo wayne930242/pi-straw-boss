@@ -414,3 +414,35 @@ test("a session that came back in another process, and the successor of one that
 	await w.run(5000);
 	assert.match(w.take().at(-1)!, new RegExp(`^C2: sb: your turn on box2 is here: «third».*turn start ${third}`));
 });
+
+test("a booking: the session that waits for it hears why once, also across a restart; the booked one is woken at its time, and nobody is told of a wait over twice the forecast for the gap", async () => {
+	const w = server(), a = w.here("A"), duty = w.here("duty"), at = w.wall.now() + 40 * MIN, run = w.command("gate", { cap: 90 * MIN }).ticket.try().turn!;
+	const id = a.join("uat"), release = duty.join("release", { booked: at, after: { at }, cap: 65 * MIN });
+	await w.run(9 * MIN, [() => run.beat()]);
+	assert.deepEqual(w.take(), []);
+	await w.run(2 * MIN, [() => run.beat()]);
+	const [why, ...more] = w.take();
+	assert.deepEqual(more, []);
+	assert.match(why!, new RegExp(`^A: sb: «uat» \\(${id}\\) waits until «release» of duty \\(${release}\\) is done, which has booked box2 for `));
+	run.end("done", 11 * MIN);
+	w.restart();
+	await w.run(28 * MIN);
+	assert.deepEqual([w.take(), w.seen()], [[], ["uat", "unmet release"]], "the line stands free, and nobody is woken for it");
+	await w.run(2 * MIN);
+	assert.match(w.take().join("\n"), new RegExp(`^duty: sb: your turn on box2 is here: «release».*turn start ${release}`));
+	duty.start(release);
+	await w.run(30 * MIN);
+	duty.end("done", release);
+	await w.run(5000);
+	assert.match(w.take().join("\n"), /^A: sb: your turn on box2 is here: «uat»/);
+	assert.deepEqual(w.tower(), []);
+});
+
+test("a word that a running turn has for its session, that its cap comes near, goes out once", async () => {
+	const w = server(), run = w.command("gate").ticket.try().turn!;
+	run.starts({ pid: 1 });
+	assert.equal(run.say("«gate» reaches its cap in 5 min"), "ok");
+	await w.run(MIN, [() => run.beat()]);
+	assert.deepEqual(w.take(), ["s-gate: sb: «gate» reaches its cap in 5 min"]);
+	assert.equal(run.end("done", MIN), true);
+});

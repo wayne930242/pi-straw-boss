@@ -1800,6 +1800,7 @@
 	"roster_joining": "wants to be done together with “{what}”, which has not agreed yet",
 	"roster_carries": "also does {list}",
 	"roster_not_before": "not before {time}",
+	"roster_booked": "booked for {time}",
 	"roster_after": "after “{what}”",
 	"roster_after_other": "after another entry",
 	"roster_kept": "its process ended; its place is kept for a while",

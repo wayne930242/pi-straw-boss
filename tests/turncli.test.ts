@@ -508,3 +508,53 @@ test("the boss stops a running program from the roster: all of it ends, the turn
 	assert.deepEqual([w.has("ran"), w.line().look().holders, w.line().look().waiters], [false, [], []], "it never ran, and keeps no place");
 	slot.release();
 });
+
+/** A clock `ahead` ms before the next minute, and the time of day of that minute: what `--at` takes. */
+const beforeMinute = (ahead: number) => {
+	const real = Date.now(), at = Math.ceil((real + ahead) / 60_000) * 60_000, by = at - ahead - real, d = new Date(at);
+	return { now: () => Date.now() + by, at, hm: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` };
+};
+
+test("turn run --at starts at its time and not before; a long run that would reach into it says once why it waits and until when, goes after it, and an overlapping booking runs nothing", { skip: SKIP }, async (t) => {
+	const w = world(t), c = beforeMinute(3000), io = { now: c.now };
+	const release = w.turn("release", "echo > release.began; sleep 0.3", { args: ["--at", c.hm], io });
+	await until(() => release.progress().length > 0, "its place");
+	assert.match(release.progress()[0]!, new RegExp(`^waiting for box2: 1st of 1 · booked for ${c.hm} · `));
+	const long = w.turn("long", "echo > long.began", { args: ["--cap", "20m"], io });
+	const second = w.turn("drill", "echo > drill.ran", { args: ["--at", c.hm], io });
+	assert.equal(await second.code, 1);
+	assert.match(second.said.join(""), new RegExp(`^sb: «release» of s-release \\([0-9a-f]{8}\\) has booked box2 for ${c.hm}, until .* at the latest: book another time, or join without --at; the program did not run\n$`));
+	assert.deepEqual([await release.code, await long.code, w.has("drill.ran")], [0, 0, false]);
+	const shift = c.now() - Date.now();
+	assert.ok(w.at("release.began") + shift >= c.at - 20, `${w.at("release.began") + shift - c.at} ms after its time`);
+	assert.ok(w.at("long.began") >= w.at("release.began"));
+	const why = long.said.filter((l) => l.startsWith("sb: «long»"));
+	assert.equal(why.length, 1, "of a hundred looks");
+	assert.match(why[0]!, new RegExp(`waits until «release» of s-release \\([0-9a-f]{8}\\) is done, which has booked box2 for ${c.hm} and has a cap of 30 min, so until about \\d\\d:\\d\\d: with its own cap of 20 min it could run into that`));
+	assert.ok(long.progress().some((m) => m.includes(`could run into «release», booked for ${c.hm}`)));
+});
+
+test("a turn that waits for its heavy slot when a booking comes too near gives the line back and waits on, and its program does not start before the booking", { skip: SKIP }, async (t) => {
+	const w = world(t), x = w.table.ticket(slotReq("x")).try().held!, at = Date.now() + 6500;
+	w.line().change((l) => l.place({ what: "release", key: "release", session: "duty", est: { low: 1, high: 60_000 }, cap: 60_000, tier: "normal", head: "", booked: at, after: { at } }, "join", { pid: process.pid }));
+	const a = w.turn("heavy", "", { ...heavyJob(w, "a", "echo > ran\n"), est: "1-5s", args: ["--cap", "5s"] });
+	await until(() => a.progress().some((m) => m.startsWith("waiting for a heavy slot")), "the wait for a slot, inside its turn");
+	await until(() => w.line().look().holders.length === 0, "the line is free again");
+	x.release();
+	await sleep(300);
+	assert.deepEqual([w.has("ran"), w.line().look().waiters.map((y) => [y.entry.what, y.barred !== undefined, y.kept])], [false, [["release", false, undefined], ["heavy", true, undefined]]]);
+	assert.match(a.said.join(""), /sb: «heavy» \([0-9a-f]{8}\) waits until «release» of duty/);
+	a.stop();
+	assert.equal(await a.code, 143);
+});
+
+test("a program is told of before its cap: once for each cap, in its output and as a word for its session, early enough to ask for more", { skip: SKIP }, async (t) => {
+	const w = world(t), a = w.turn("slow", "sleep 60", { est: "1s", args: ["--cap", "3s"] }), told = () => a.said.filter((l) => l.startsWith("sb: «slow» reaches its cap")), holder = () => w.line().look().holders[0]!.entry!;
+	await until(() => told().length > 0 && holder().news !== undefined, "the notice");
+	assert.match(told()[0]!, /^sb: «slow» reaches its cap of 3 s in \d s, and is stopped then with all it started\n$/);
+	assert.match(holder().news!, /^«slow» reaches its cap of 3 s in \d s, .* \([0-9a-f]{8} on box2\)\. Will it not be done by then\? Ask the tower for a higher cap now \(call_tower why shared, first line "line: box2"\), or end it yourself at a safe point\.$/);
+	assert.equal(a.said.some((l) => l.includes("and is stopped\n")), false, "it still runs");
+	w.line().change((x) => x.put({ ...holder(), cap: 5000, news: undefined }, 1));
+	assert.equal(await a.code, 124);
+	assert.deepEqual(told().map((l) => /cap of (\d s)/.exec(l)![1]), ["3 s", "5 s"]);
+});
