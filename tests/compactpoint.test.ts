@@ -10,7 +10,7 @@ const root = mkdtempSync(join(tmpdir(), "psb-compactpoint-"));
 after(() => rmSync(root, { recursive: true, force: true }));
 let n = 0;
 /** The point pi's own settings reader gives with these user settings, for model `m-1` with a window of 200,000. */
-function point(settings: object, { window = 200_000 as number | undefined, id = "m-1" } = {}) {
+function point(settings: object, { window = 200_000, id = "m-1" } = {}) {
 	const dir = join(root, String(++n));
 	mkdirSync(dir);
 	writeFileSync(join(dir, "settings.json"), JSON.stringify(settings));
@@ -26,6 +26,6 @@ test("pi compacts at the window less its reserve: pi's default, the user's, or t
 });
 
 test("nothing is said when pi does not compact by itself, or the window or the reserve is not known", () => {
-	assert.deepEqual([point({ compaction: { enabled: false } }), point({}, { window: undefined }), point({ compaction: { reserveTokens: 300_000 } }), point({ compaction: { reserveTokens: "many" } })], [undefined, undefined, undefined, undefined]);
+	assert.deepEqual([point({ compaction: { enabled: false } }), point({}, { window: 0 }), point({ compaction: { reserveTokens: 300_000 } }), point({ compaction: { reserveTokens: "many" } })], [undefined, undefined, undefined, undefined]);
 	assert.equal(compactPoint({} as ExtensionContext), undefined);
 });

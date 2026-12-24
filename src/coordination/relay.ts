@@ -3,7 +3,7 @@ import type { Background } from "../background.ts";
 import type { Base, Unit } from "../net.ts";
 
 type Tower = NonNullable<Base["tower"]>;
-type ObservedUnit = (Unit | Tower) & Pick<Unit, "ended" | "note"> & Pick<Tower, "service">;
+type ObservedUnit = (Unit | Tower) & Pick<Unit, "ended" | "note" | "compact"> & Pick<Tower, "service">;
 
 export function unitsOf(b: Base): ObservedUnit[] {
 	const sessions = [...b.tabs.flatMap(t => t.units), ...b.outside];

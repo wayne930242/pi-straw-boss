@@ -969,7 +969,7 @@ test("a session tells that it compacts, and that it no longer does, whether pi f
 	s.own();
 	const compact = () => (s.published.filter((p) => p.payload.type === "dialogs").at(-1)!.payload as Dialogs).compact;
 	assert.equal(compact(), undefined, "a pi that cannot say when it compacts tells nothing");
-	for (const over of ["session_compact", "session_compact_failed"]) {
+	for (const over of ["session_compact", "turn_end"]) {
 		s.fire("session_before_compact");
 		assert.deepEqual(compact(), { running: true });
 		s.fire(over);

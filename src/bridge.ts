@@ -126,7 +126,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		background?.sweep(); // even an idle session with no next turn can lose a wake in the loop dashboard
 		const at = (statSync(join(dir, "gui.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0) + (statSync(join(dir, "hub.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0);
 		if (queued.length && !waits()) requeue([]); // pi emptied its queue without delivering (Esc, Alt+Up)
-		if (compact?.running && idle()) compacts({ running: undefined }); // an older pi does not say that a compaction failed
+		if (compact?.running && idle()) compacts({ running: undefined }); // it failed or was stopped: pi is not idle while it compacts
 		if (at === seen) return false;
 		seen = at;
 		// gui.json names the server when it has a GUI; hub.json when it has none (`gui: false`, or a fresh state folder where the GUI could not bind) but still keeps the hub for the gates' Allows.
@@ -349,12 +349,12 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		const { at, running } = { ...compact, ...next }, now = at === undefined && !running ? undefined : { ...(at !== undefined && { at }), ...(running && { running }) };
 		if (JSON.stringify(now) !== JSON.stringify(compact)) ((compact = now), push());
 	};
-	pi.on("model_select", (_e, ctx) => compacts({ at: compactPoint(ctx) }));
-	pi.on("session_before_compact", () => compacts({ running: true }));
-	for (const over of ["session_compact", "session_compact_failed"] as const) pi.on(over as "session_compact", () => compacts({ running: undefined }));
 	pi.on("turn_end", retodo);
 	pi.on("session_tree", retodo);
 	pi.on("session_compact", retodo);
+	pi.on("model_select", (_e, ctx) => compacts({ at: compactPoint(ctx) }));
+	pi.on("session_before_compact", () => compacts({ running: true }));
+	for (const over of ["session_compact", "turn_end"] as const) pi.on(over as "session_compact", () => compacts({ running: undefined })); // one that failed ends with the next turn, or when the session is idle (the poll below)
 	pi.on("agent_settled", () => {
 		background?.settled();
 		if (queued.length && !waits()) requeue([]);

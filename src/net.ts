@@ -19,7 +19,7 @@ import type { BoardSeam } from "./boardview.ts";
 import type { LinesView } from "./lineview.ts";
 import type { TrustAsk } from "./trust/types.ts";
 import type { AutoSnap, Base, BossWait, Net, Outpost, Queued, Tab, TowerService, Unit, WaitCardView } from "./contracts/snapshot.ts";
-export type { AutoSnap, Base, BossWait, MemoryProposal, MemorySummary, Net, Outpost, Queued, RemoteBox, RunDialog, Tab, TowerService, Unit, WaitCardView, WaitPressView } from "./contracts/snapshot.ts";
+export type { AutoSnap, Base, BossWait, Compact, MemoryProposal, MemorySummary, Net, Outpost, Queued, RemoteBox, RunDialog, Tab, TowerService, Unit, WaitCardView, WaitPressView } from "./contracts/snapshot.ts";
 
 export type TowerView = TowerService & { queue: Queued[]; file?: string; /** A server-issued event session only. No id selects the tower's comms. */ eventReader?(workspace: string, id?: string): EventReader | undefined; /** The session files of the live ally runs, by run id. */ allyFiles?: Record<string, string>; /** The session files of the recent event runs, by run id. */ eventFiles?: Record<string, string> };
 /** What the server may read for a key: the registry entry is the allow list, and paths never come from the browser. */

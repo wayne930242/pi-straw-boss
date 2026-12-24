@@ -26,7 +26,7 @@ test("the page gets the tower and head queues, not the registry's files, reader 
 });
 
 const paths = {
-	"net.ts": ["Queued", "Unit", "Tab", "Outpost", "MemoryProposal", "BossWait", "WaitCardView", "WaitPressView", "MemorySummary", "TowerService", "RunDialog", "RemoteBox", "Base", "AutoSnap", "Net"],
+	"net.ts": ["Queued", "Unit", "Tab", "Outpost", "MemoryProposal", "BossWait", "Compact", "WaitCardView", "WaitPressView", "MemorySummary", "TowerService", "RunDialog", "RemoteBox", "Base", "AutoSnap", "Net"],
 	"nethead.ts": ["HeadAskRow", "HeadUnit"],
 };
 function parse(file: string) {
