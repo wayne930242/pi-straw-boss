@@ -44,7 +44,7 @@ export interface SessionDeps {
 
 export function mountSession(scene: Readonly<Scene>, { view, data, openTile, embedTerminal, online, fullScreen, opened }: SessionDeps) {
 	let chat: Chat | undefined, composer: ReturnType<typeof mountComposer> | undefined, asker: ReturnType<typeof mountAnswer> | undefined, entering = 0;
-	let unembed: (() => void) | undefined, pendingMode: "term" | undefined, modeTurn = 0, shown: "chat" | "term" = "chat", held: string | undefined, onward: { key: string; term: boolean; typing: boolean } | undefined; // onward: the session the page goes on to by itself, and how it leaves the one before
+	let unembed: (() => void) | undefined, pendingMode: "term" | undefined, modeTurn = 0, shown: "chat" | "term" = "chat", held: string | undefined, onward: { key: string; term: boolean; typing: boolean; sink: boolean } | undefined; // onward: the session the page goes on to by itself, and how it leaves the one before
 	/** What stands where a tower's terminal would be while the sb server's service has no run live (the server answers its keys and mirror with 409): a sentence, and no pad over an empty box. */
 	const holdOf = (key: string) => termHold(locate(scene.net, key)?.u.service);
 	/** Focus that fell to the page (the dialog that opened this route closed, its link gone) lands in the comms: the box, or the log on a touch screen. */
@@ -91,6 +91,13 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 		if (!own) claim();
 		else if (own.typing) composer.box.focus({ preventScroll: true }); // he goes on typing in the box he was in; a move he did not ask for takes no other focus
 	}
+	/** He was typing in the terminal of the session before: what he types on goes nowhere, not to the page's keys either, until he puts the focus somewhere. */
+	function hush() {
+		Object.assign(view, { tabIndex: -1 }).setAttribute("data-hush", "");
+		view.focus({ preventScroll: true });
+		view.addEventListener("blur", unhush, { once: true });
+	}
+	const unhush = () => ["tabindex", "data-hush"].forEach((a) => view.removeAttribute(a));
 	/** The session view shows its chat or its terminal, one at a time; the terminal mirrors the pane only while it shows. */
 	function setMode(mode: "chat" | "term", quiet = false) { // quiet: the page went on by itself, and his keys never go into another session's terminal for it
 		if (scene.route.view !== "session") return;
@@ -118,12 +125,13 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 	return {
 		get chat() { return chat; },
 		/** The page is about to go on to `key` by itself: in the mode it is in, and with the keyboard only if he is in the box. */
-		onward: (key: string) => void (onward = { key, term: shown === "term", typing: Boolean(composer && document.activeElement === composer.box) }),
+		onward: (key: string) => void (onward = { key, term: shown === "term", typing: Boolean(composer && document.activeElement === composer.box), sink: Boolean(document.activeElement?.matches(".term-sink") && view.contains(document.activeElement)) }),
 		/** A session other than the one shown: the comms start over for `key`. */
 		open(key: string) {
 			[chat, composer, asker, picker, target] = [undefined, undefined, undefined, undefined, undefined];
 			delete view.dataset.role; // the role of the unit before is not this one's until the next draw
 			view.replaceChildren(html(`<p class="lost">${m.opening_channel()}</p>`));
+			onward?.key === key && onward.sink ? hush() : unhush(); // a view that was hidden may never have told of its blur
 			void enter(key);
 		},
 		/** A route that is not a session: its comms go, since entries that wait hidden with content-visibility keep a page with moving parts producing frames. */

@@ -23,6 +23,7 @@ const pass = (ms: number) => { clock.now += ms; for (const t of clock.timers.fil
 const { learn, sessionOf } = await import("../gui/agent.ts");
 const { carryDrafts, draftOf, joinDraft, mountComposer } = await import("../gui/composer.ts");
 const { mountFocus } = await import("../gui/views.ts");
+const { hotkeyOf } = await import("../gui/hotkeys.ts");
 const { m } = await import("../gui/paraglide/messages.js");
 
 const unit = (key: string, o: Partial<Unit> = {}): Unit => ({ id: key, key, control: true, name: "api-main", role: "main", mark: "idle", subs: [], ...o });
@@ -144,6 +145,22 @@ test("F3: a page that shows the terminal shows the successor's, without the keyb
 			await v.snapshot(netOf(next(b, a, 1, a)));
 			assert.deepEqual([v.terminals, page.activeElement === (typing ? answer : page.body)], [[a, b], true]);
 		}
+	} finally {
+		sessionGlobals();
+	}
+});
+
+test("F3: he types in the terminal while the page goes on: his next keys are neither the new terminal's nor the page's, until he puts the focus somewhere", async () => {
+	Object.assign(globalThis, { matchMedia: (q: string) => ({ matches: q === "(pointer: fine)" }) });
+	try {
+		const v = await views({ view: "session", ws: "w", key: "h1" }, netOf(unit("h1")));
+		v.focus.terminal("h1");
+		await settle();
+		await v.snapshot(netOf(next("h2", "h1", 1, "h1")));
+		const at = page.activeElement, press = (key: string) => hotkeyOf({ key, ctrlKey: false, altKey: false, metaKey: false, isComposing: false, defaultPrevented: false, target: page.activeElement }, false);
+		assert.deepEqual([v.terminals, at.className === "term-sink", press(" "), press("f")], [["h1", "h2"], false, undefined, undefined]);
+		at.bubble("blur"); page.focused = undefined;
+		assert.deepEqual([at.getAttribute("data-hush"), at.getAttribute("tabindex"), press(" ")], [null, null, "next"]);
 	} finally {
 		sessionGlobals();
 	}

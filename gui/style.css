@@ -194,6 +194,7 @@ body:has(#remind[data-state="blocked"]) .prefs-btn { color: var(--err-soft); } /
 .modes { display: flex; flex: none; gap: 4px; }
 .modes button { white-space: nowrap; padding: 4px 14px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--dim); font: 600 12px var(--sans); cursor: pointer; }
 .modes button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+[data-hush] { outline: none; }
 .term-root { min-height: 0; padding: 10px 16px 14px; } .term-root .term-tile { height: 100%; }
 /* Images in the chat as thumbnails; the lightbox shows one over the whole page, fitted, or at its own size when tapped. */
 .pics { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin-top: 8px; }
