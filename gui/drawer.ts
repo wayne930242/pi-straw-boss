@@ -171,7 +171,7 @@ export function mountDrawer(off: () => boolean = () => false) {
 	document.addEventListener("touchend", lift);
 	document.addEventListener("touchcancel", lift);
 	veil.addEventListener("click", () => settle(false));
-	panel.addEventListener("click", (e) => (e.target as Element).closest("a[data-route], button[data-open], [data-kind=\"plain\"] > .ade-go, .x") && settle(false)); // the router goes on to the unit, main.ts opens the tile
+	panel.addEventListener("click", (e) => (e.target as Element).closest("a[data-route], button[data-open], .x") && settle(false)); // the router goes on to the unit, main.ts opens the tile
 	document.addEventListener("keydown", (e) => open && e.key === "Escape" && (e.preventDefault(), settle(false)), true);
 	document.addEventListener("sb-drawer", () => (open || begin(), settle(!open))); // the demo's toolbar
 	return {

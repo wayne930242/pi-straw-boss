@@ -37,7 +37,8 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 	start.hidden = plain.hidden = true;
 	// A phone has the list in the drawer (drawer.ts), pulled out of the edge or by this button.
 	const menu = h("button", { type: "button", class: "ade-menu", "aria-label": m.ade_list() });
-	menu.onclick = () => document.dispatchEvent(new Event("sb-drawer"));
+	const drawer = () => document.dispatchEvent(new Event("sb-drawer"));
+	menu.onclick = drawer;
 	shell.append(list.el, menu, start, plain);
 	/** On a phone the list stands in the drawer, once that chunk is here, and moves with it. */
 	const phoned = (el: HTMLElement) => {
@@ -52,6 +53,7 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 	/** A plain terminal takes the middle; the agent under it stays the page's address, and any other route closes it. */
 	function open(id: string) {
 		const p = net?.plain?.find((x) => x.id === id);
+		if (list.el.closest(".drawer")) drawer(); // shuts it: the terminal is behind it
 		if (!p || term?.id === id) return;
 		close();
 		const mine = (term = { id, under: route } as NonNullable<typeof term>);
@@ -80,10 +82,10 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 			[net, route, at] = [snap, to, shown];
 			if (!net) return;
 			// ADE has no map and no page for a project, and an address can name an agent that is gone: it goes to one that is here.
-			lost = to.view === "map" || to.view === "workspace" || (to.view === "agent" && shown.view === "agent");
+			lost = to.view === "map" || to.view === "workspace" || ("ws" in shown && !shown.ws); // no session of that agent was ever told of
 			const next = lost ? startAt(net, { kept: prefs.get("adeAgent") ?? undefined, ws: to.view === "workspace" ? to.ws : undefined, at: now() }) : undefined;
 			if (next && formatRoute(next) !== formatRoute(to)) return go(next);
-			if ("key" in shown && prefs.get("adeAgent") !== agentOf(shown.key)) prefs.set("adeAgent", agentOf(shown.key));
+			if ("key" in shown && shown.ws && prefs.get("adeAgent") !== agentOf(shown.key)) prefs.set("adeAgent", agentOf(shown.key));
 			phoned(list.el);
 			show();
 		},

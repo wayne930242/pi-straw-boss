@@ -125,9 +125,9 @@ html[data-view="zen"] #mode-switch button { color: color-mix(in srgb, currentCol
 html[data-view="zen"] #mode-switch button:is([data-mode="zen"], :hover, :focus-visible) { color: inherit; }
 html[data-view="zen"] #mode-switch [data-mode="zen"] { background: color-mix(in srgb, currentColor 8%, transparent); }
 /* ADE keeps the header's box in the same way, for the switch alone (and the notices that stand nowhere else); its page is ade.css, which comes with its chunk (ade.ts). Until then, and under it, nothing of the other modes' page shows. */
-html[data-mode="ade"] body:not([data-route="settings"]) #hud { position: relative; top: 0; border-color: transparent; background: none; box-shadow: none; backdrop-filter: none; pointer-events: none; }
-html[data-mode="ade"] body:not([data-route="settings"]) :is(#mode-switch, .alert-row) { pointer-events: auto; }
-html[data-mode="ade"] body:not([data-route="settings"]) #hud > :not(#mode-switch, .alert-row), html[data-mode="ade"] body:not([data-route="settings"]) :is(#link-home, #bar, #map, #ws-view, .foot, .stage > .deco, #alerts, #done, #yard-loose) { display: none; }
+[data-mode="ade"] body:not([data-route="settings"]) #hud { position: relative; top: 0; border-color: transparent; background: none; box-shadow: none; backdrop-filter: none; pointer-events: none; }
+[data-mode="ade"] body:not([data-route="settings"]) :is(#mode-switch, .alert-row) { pointer-events: auto; }
+[data-mode="ade"] body:not([data-route="settings"]) #hud > :not(#mode-switch, .alert-row), [data-mode="ade"] body:not([data-route="settings"]) :is(#link-home, #bar, #map, #ws-view, .foot, .stage > .deco, #alerts, #done, #yard-loose) { display: none; }
 html[data-view="zen"] #zen:empty:not([hidden]) { position: fixed; inset: 0; display: grid; place-items: center; } html[data-view="zen"] #zen:empty:not([hidden])::after { content: ""; width: min(48vmin, 320px); aspect-ratio: 1; box-sizing: border-box; border: 1px solid #857a6b; border-radius: 50%; background: radial-gradient(circle, rgba(150, 136, 116, 0.14), transparent 70%); transform: scale(0.72); opacity: 0.55; animation: zen-breath 10s infinite; }
 [data-view="zen"][data-calm] #zen:empty:not([hidden])::after { animation: none; }
 @keyframes zen-breath { 0% { transform: scale(0.72); opacity: 0.55; animation-timing-function: ease-in-out; } 40% { transform: scale(1); opacity: 1; animation-timing-function: ease-in-out; } 100% { transform: scale(0.72); opacity: 0.55; } } /* 4 s in, 6 s out */
@@ -1841,7 +1841,7 @@ summary.yard-chip { display: inline-block; cursor: pointer; list-style: none; } 
 /* Home and Settings share navigation. The detailed totals and legend stay under the map. */
 #map-nav, .map-title, #map-empty, .prefs-btn span, #link-alerts .link-wide { display: none; }
 body:is([data-route="map"], [data-route="settings"]) :is(.brand p, .prefs-btn svg, .alerts:disabled, .crumbs) { display: none; }
-body:is([data-route="map"], [data-route="settings"]) .hud, html[data-mode="ade"] body .hud { min-height: 68px; padding: 10px 18px; gap: 8px 12px; }
+body:is([data-route="map"], [data-route="settings"]) .hud, [data-mode="ade"] body .hud { min-height: 68px; padding: 10px 18px; gap: 8px 12px; }
 body:is([data-route="map"], [data-route="settings"]) .brand { min-height: 44px; margin: 0; }
 body:is([data-route="map"], [data-route="settings"]) .logo { background: none; border: 0; width: 30px; }
 body:is([data-route="map"], [data-route="settings"]) .logo svg { width: 30px; height: 30px; filter: none; }
@@ -1883,7 +1883,7 @@ html:not([data-view="standard"]) :is(.map-title, #map-empty) { padding: 4px 10px
 	body[data-route="map"] .bar-acts { flex-wrap: wrap; }
 }
 @media (min-width: 1100px) {
-	body:is([data-route="map"], [data-route="settings"]):not([data-recorded]) .shell, html[data-mode="ade"] body:not([data-recorded]) .shell { padding: 20px 32px 28px; }
+	body:is([data-route="map"], [data-route="settings"]):not([data-recorded]) .shell, [data-mode="ade"] body:not([data-recorded]) .shell { padding: 20px 32px 28px; }
 	body:is([data-route="map"], [data-route="settings"]) .hud :is(#map-nav a, .prefs-btn) { min-width: 104px; }
 	body:is([data-route="map"], [data-route="settings"]) .link { margin-right: clamp(0px, 100vw - 1280px, 100px); }
 	#link-home:not(:empty) { margin-top: 24px; }
@@ -1893,8 +1893,8 @@ html:not([data-view="standard"]) :is(.map-title, #map-empty) { padding: 4px 10px
 	#link-home .link-entry { min-width: 148px; font-size: 15px; }
 }
 @media (max-width: 640px) {
-	body:is([data-route="map"], [data-route="settings"]):not([data-recorded]) .shell, html[data-mode="ade"] body:not([data-recorded]) .shell { padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
-	body:is([data-route="map"], [data-route="settings"]) .hud, html[data-mode="ade"] body .hud { min-height: 58px; padding: 6px 8px; gap: 6px; }
+	body:is([data-route="map"], [data-route="settings"]):not([data-recorded]) .shell, [data-mode="ade"] body:not([data-recorded]) .shell { padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+	body:is([data-route="map"], [data-route="settings"]) .hud, [data-mode="ade"] body .hud { min-height: 58px; padding: 6px 8px; gap: 6px; }
 	/* The brand takes what the mode switch and the buttons leave on the first row; with no room for the name it is the logo alone (its link keeps its label), so the row does not wrap. */
 	.brand, body:is([data-route="map"], [data-route="settings"]) .brand { flex: 1 1 0; min-width: 24px; margin: 0; gap: 6px; container-type: inline-size; }
 	.brand h1, body:is([data-route="map"], [data-route="settings"]) .brand h1 { font-size: 14px; }

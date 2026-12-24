@@ -1,5 +1,5 @@
 import type { Net } from "../src/contracts/snapshot.ts";
-import { agentOf } from "./agent.ts";
+import { agentOf, sessionOf } from "./agent.ts";
 import { alertsOf, rankOf, unitOf } from "./alerts.ts";
 import { h } from "./dom.ts";
 import { groupUnits, nest, type Row } from "./grouping.ts";
@@ -12,10 +12,10 @@ import { unitsOf } from "./units.ts";
 // ADE's list (docs/specs/2026-12-24-ade.md §4, frame 19): the agents by project, in the drawer's grouping, one line each. What waits for him is the only loud thing in it; an agent at rest is a dim name with no word.
 // Subagents are folded under the agent that launched them, more than three plain terminals under one line, and a fold that hides somebody who waits says so.
 
-/** need: it waits for him. busy: it works, or its subagents do. term: a plain terminal. None: at rest. */
-export type Word = "need" | "error" | "busy" | "done" | "term";
+/** need: it waits for him. busy: it works, or its subagents do. term: a plain terminal. closing: it handed over and is about to go. None: at rest. */
+export type Word = "need" | "error" | "busy" | "done" | "term" | "closing";
 export interface Line { id: string; kind: "project" | "agent" | "plain" | "plains"; name: string; word?: Word; sub?: true; here?: true; fold?: "open" | "shut"; route?: Route; /** The plain terminal it opens. */ plain?: string }
-const SAY: Record<Word, () => string> = { need: m.ade_word_need, error: m.ade_word_error, busy: m.ade_word_busy, done: m.ade_word_done, term: m.ade_word_term };
+const SAY: Record<Word, () => string> = { need: m.ade_word_need, error: m.ade_word_error, busy: m.ade_word_busy, done: m.ade_word_done, term: m.ade_word_term, closing: m.ade_word_closing };
 /** This many plain terminals of a project show by themselves. */
 const PLAINS = 3;
 
@@ -28,13 +28,17 @@ const wordOf = (r: Pick<Row, "key" | "mark" | "ended">, waits: Set<string>): Wor
 export function linesOf(net: Net, { flips, query, at, here }: { flips: ReadonlySet<string>; query: string; at: number; /** The session on the page. */ here?: string }): Line[] {
 	const waits = waitsOf(net, at), words = query.toLowerCase().split(/\s+/).filter(Boolean), found = (name: string) => words.every((w) => name.toLowerCase().includes(w));
 	const said = (word?: Word) => (word ? { word } : {}), mine = (key: string) => (key === here ? { here: true as const } : {});
-	const projects = groupUnits(net).flatMap((s): Line[] => {
-		const agents = s.groups.flatMap((g) => nest(g.rows)), plains = (net.plain ?? []).filter((p) => p.ws === s.id), shut = !words.length && flips.has(`p:${s.id}`);
+	const sections = groupUnits(net).map((s) => ({ ...s, agents: s.groups.flatMap((g) => nest(g.rows)) })), first = new Set<string>(), twice = new Set<string>();
+	for (const { key } of sections.flatMap((s) => s.agents)) (first.has(agentOf(key)) ? twice : first).add(agentOf(key));
+	/** In a handover an agent has two sessions: one stands for it, and the one before is a line under it until its pane is gone. */
+	const before = sections.flatMap((s) => s.agents).filter((a) => twice.has(agentOf(a.key)) && sessionOf(agentOf(a.key))?.key !== a.key);
+	const projects = sections.flatMap((s): Line[] => {
+		const agents = s.agents.filter((a) => !before.includes(a)), plains = (net.plain ?? []).filter((p) => p.ws === s.id), shut = !words.length && flips.has(`p:${s.id}`);
 		if (shut) return [{ id: `p:${s.id}`, kind: "project", name: s.label, fold: "shut", ...said(agents.some((a) => [a, ...a.subs].some((r) => waits.has(r.key))) ? "need" : undefined) }];
 		const rows = agents.flatMap((a): Line[] => {
-			const id = `a:${agentOf(a.key)}`, open = Boolean(words.length) || flips.has(id) || a.subs.some((c) => c.key === here);
-			const own: Line = { id, kind: "agent", name: a.name, route: { view: "agent", agent: agentOf(a.key) }, ...said(!open && a.subs.some((c) => waits.has(c.key)) ? "need" : wordOf(a, waits)), ...(a.subs.length && !words.length ? { fold: open ? "open" : "shut" } : {}), ...mine(a.key) };
-			return [own, ...(open ? a.subs : []).map((c): Line => ({ id: `s:${c.key}`, kind: "agent", sub: true, name: c.name, route: { view: "session", ws: c.ws, key: c.key }, ...said(wordOf(c, waits)), ...mine(c.key) }))];
+			const id = `a:${agentOf(a.key)}`, old = before.filter((b) => agentOf(b.key) === agentOf(a.key)), subs = [...old.flatMap((b) => b.subs), ...a.subs], open = Boolean(words.length) || flips.has(id) || subs.some((c) => c.key === here);
+			const own: Line = { id, kind: "agent", name: a.name, route: { view: "agent", agent: agentOf(a.key) }, ...said(!open && subs.some((c) => waits.has(c.key)) ? "need" : wordOf(a, waits)), ...(subs.length && !words.length ? { fold: open ? "open" : "shut" } : {}), ...mine(a.key) };
+			return [own, ...[...old, ...(open ? subs : [])].map((c): Line => ({ id: `s:${c.key}`, kind: "agent", sub: true, name: c.name, route: { view: "session", ws: c.ws, key: c.key }, ...said(old.some((b) => b.key === c.key) && !waits.has(c.key) ? "closing" : wordOf(c, waits)), ...mine(c.key) }))];
 		});
 		const many = !words.length && plains.length > PLAINS, all = many && flips.has(`t:${s.id}`);
 		const terms: Line[] = [...(many ? [{ id: `t:${s.id}`, kind: "plains" as const, name: m.ade_terms({ n: String(plains.length) }), fold: all ? ("open" as const) : ("shut" as const) }] : []), ...(many && !all ? [] : plains).map((p): Line => ({ id: `x:${p.id}`, kind: "plain", name: p.name || m.ade_word_term(), word: "term", plain: p.id, ...mine(p.id) }))];
