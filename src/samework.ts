@@ -54,8 +54,8 @@ async function startNotes(kit: Kit, task: Json, cwd: string): Promise<string[]> 
 	if (task.origin || (Array.isArray(task.returned) && task.returned.length)) return []; // it came from another list, or came back
 	const hits = others(kit).flatMap((c) => {
 		// A ticket alone may be a todo that only follows or decides it: somebody builds where it has a branch or a running worker. Both lists hold only todos in progress.
-		const rows = ticket ? capacityHits(c.session, c, ticket).filter((h) => h.match === "ticket").map((h) => ({ h, todo: h.evidence[0]?.todo, bound: c.bound?.find((b) => b.todo === h.evidence[0]?.todo) })) : [];
-		const hit = rows.find((d) => d.bound) ?? rows.find((d) => c.worked?.includes(d.todo!)), at = branch && onBranch(c, branch);
+		const rows = ticket ? capacityHits(c.session, c, ticket).filter((h) => h.match === "ticket").map((h) => ({ h, todo: Number(h.evidence[0]?.todo) })).map((r) => ({ ...r, bound: c.bound?.find((b) => b.todo === r.todo) })) : [];
+		const hit = rows.find((d) => d.bound) ?? rows.find((d) => c.worked?.includes(d.todo)), at = branch && onBranch(c, branch);
 		return hit ? [{ c, key: ticket!, child: hit.h.child?.name, at: hit.bound ?? at }] : at ? [{ c, key: `${branch!.repo} ${branch!.ref}`, child: undefined, at }] : [];
 	});
 	if (!hits.length) return [];
