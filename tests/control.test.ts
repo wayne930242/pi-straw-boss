@@ -1031,7 +1031,7 @@ test("clean: a command button's text goes only into an empty editor; any other a
 	const { gui, hub, typed, state } = await answering();
 	state.agent_status = "working";
 	const press = (extra = {}) => input(gui, "/tree", "send", { clean: true, ...extra });
-	for (const [e, code] of [[{ editor: "text" }, "draft"], [{ editor: "command" }, "draft"], [{ editor: "unknown" }, "unread"], [undefined, "unread"], [{ editor: "empty", covered: true }, "covered"]] as [Editor | undefined, string][]) {
+	for (const [e, code] of [[{ editor: "text" }, "draft"], [{ editor: "command" }, "draft"], [{ editor: "unknown" }, "unread"], [undefined, "unread"], [{ editor: "empty" }, "unread"], [{ editor: "empty", covered: true }, "covered"]] as [Editor | undefined, string][]) {
 		hub.editor = e;
 		const r = await press();
 		assert.deepEqual([r.status, r.body.error], [409, code], JSON.stringify(e));
@@ -1039,7 +1039,7 @@ test("clean: a command button's text goes only into an empty editor; any other a
 	assert.deepEqual(typed(), []);
 	assert.deepEqual(hub.asked[0], ["sess-1", undefined, true], "with the flags, which say what has the keyboard");
 	assert.equal((await input(gui, "/tree")).status, 200, "typed text still joins what is there");
-	hub.editor = { editor: "empty" };
+	hub.editor = { editor: "empty", covered: false };
 	assert.equal((await press()).status, 200);
 	assert.equal(typed().length, 2);
 	state.agent_status = "blocked";
@@ -1050,7 +1050,7 @@ test("clean: a command button's text goes only into an empty editor; any other a
 test("clean from a paired device: the same buttons, and nothing it may not send today", async () => {
 	const { gui, hub, typed, state } = await answering();
 	state.agent_status = "idle";
-	hub.editor = { editor: "empty" };
+	hub.editor = { editor: "empty", covered: false };
 	const { post } = await paired(gui);
 	assert.equal((await post("sessions/sess-1/input", { text: "/compact", as: "send", clean: true })).status, 200);
 	assert.equal((await post("sessions/sess-1/input", { text: "/boss gui remote", as: "send", clean: true })).body.error, "local_only");

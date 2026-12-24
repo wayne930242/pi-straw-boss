@@ -33,8 +33,9 @@ test("a bridge adds the built-ins only when asked, before the session's own of t
 });
 
 test("only an empty editor that has the keyboard takes a command; every other class of the probe, and no answer, refuses it", () => {
-	assert.equal(cleanRefusal({ editor: "empty" }), undefined);
-	assert.equal(cleanRefusal({ editor: "empty", raw: true }), undefined);
+	assert.equal(cleanRefusal({ editor: "empty", covered: false }), undefined);
+	assert.equal(cleanRefusal({ editor: "empty", raw: true, covered: false }), undefined);
+	assert.equal(cleanRefusal({ editor: "empty", raw: true })!.error, "unread", "a session that cannot tell what has the keyboard");
 	assert.equal(cleanRefusal({ editor: "text" })!.error, "draft");
 	assert.equal(cleanRefusal({ editor: "text", ending: "quit" })!.error, "draft");
 	assert.equal(cleanRefusal({ editor: "command" })!.error, "draft");
@@ -47,9 +48,11 @@ test("only an empty editor that has the keyboard takes a command; every other cl
 test("the probe says when something other than the editor has the keyboard, only when asked for the flags", () => {
 	const ui = (focus: unknown) => ({ hasUI: true, ui: { getEditorText: () => "", setWidget: (_: string, make?: (tui: unknown) => unknown) => void make?.({ getFocusedComponent: () => focus }) } }) as never;
 	assert.deepEqual(probeEditor(ui({ handleInput() {} }), undefined, true), { editor: "empty", covered: true });
-	assert.deepEqual(probeEditor(ui({ getText: () => "" }), undefined, true), { editor: "empty" });
-	assert.deepEqual(probeEditor(ui(null), undefined, true), { editor: "empty" }, "a pi that cannot say");
+	assert.deepEqual(probeEditor(ui({ getText: () => "" }), undefined, true), { editor: "empty", covered: false });
+	assert.deepEqual(probeEditor(ui(null), undefined, true), { editor: "empty" }, "nothing has the keyboard: it cannot tell");
+	assert.deepEqual(probeEditor({ hasUI: true, ui: { getEditorText: () => "", setWidget: (_: string, make?: (tui: unknown) => unknown) => void make?.({}) } } as never, undefined, true), { editor: "empty" }, "a pi that cannot say");
 	assert.deepEqual(probeEditor(ui({ handleInput() {} })), { editor: "empty" });
 	assert.deepEqual(checkProbe({ editor: "empty", covered: true }), { editor: "empty", covered: true });
+	assert.deepEqual(checkProbe({ editor: "empty", covered: false }), { editor: "empty", covered: false });
 	assert.deepEqual(checkProbe({ editor: "empty", covered: "x" }), { editor: "empty" });
 });
