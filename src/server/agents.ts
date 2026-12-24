@@ -51,7 +51,12 @@ export function createAgents({ stateDir, primary, now = Date.now, log }: AgentsD
 		const next = `${roles}:${heirs}`;
 		if (next === sign && [roles, heirs].every((at) => Math.abs(Date.now() - at!) > FRESH_MS)) return;
 		sign = next;
-		const back = (links: Map<string, string>) => new Map([...links].map(([from, to]) => [to, from] as const));
+		// A fork copies its parent's entry of the handover, so two records can name one successor, and nothing tells which of them handed over: no link then, rather than a wrong one.
+		const back = (links: Map<string, string>) => {
+			const all = [...links], named = new Map<string, number>();
+			for (const [, to] of all) named.set(to, (named.get(to) ?? 0) + 1);
+			return new Map(all.flatMap(([from, to]) => (named.get(to) === 1 ? [[to, from] as const] : [])));
+		};
 		marked = back(await heirMarks(stateDir)); // before the records: a handover writes its record, then clears its mark
 		told = back(handovers(stateDir, await roleFiles(stateDir)));
 	}
