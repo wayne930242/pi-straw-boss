@@ -66,6 +66,8 @@ export interface History { tracks: ReadonlyMap<string, Track>; asked: ReadonlyMa
 
 /** Whether its wait is one that counts: a link, a time, a loop or a monitor. Words alone hold nothing. */
 const holds = (t: Pick<Track, "wait" | "until">) => t.until !== undefined || isObject(parseLinks(t.wait)) || /(?<!\S)(?:loop|monitor):/.test(t.wait ?? "");
+/** When its present stretch began, as far as the session's own branch shows it: with its last change, with a wait that counts, set or taken off, or with the end of its main's answer. */
+const stretch = (h: Pick<History, "keeps">, t: Track, now: number) => Math.max(t.since, (holds(t) ? t.waitAt : t.freed) ?? 0, ((k) => (k && now >= k.until ? k.until : 0))(h.keeps.get(t.key)));
 const poolOf = (t: Pick<Track, "pool" | "claim">) => (t.pool ? `${t.pool}#${t.claim ?? ""}` : undefined);
 const uidOf = (t: Json) => (typeof t.uid === "string" && /^t_[a-z2-7]{10}$/.test(t.uid) ? t.uid : undefined);
 /** What counts as a change: the status, the owner, evidence, a recorded verdict, a child that started or ended. A subject, a note and a wait are none. */
@@ -376,13 +378,19 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		for (const x of all) for (const y of byId.values()) if (y.status !== "deleted" && (x.blockedBy.includes(y.id) || y.blockedBy.includes(x.id))) all.add(y);
 		return [...all];
 	};
+	/** Whether its work may go back to the pool now, where `goes` says of the others whether they go with it, and if not why. */
+	const go = (t: Track, goes: (x: Track) => boolean): { all: Track[]; no?: string } => {
+		const all = tied(t), open = all.filter((x) => x.closed === undefined), other = open.find((x) => !goes(x)), lost = all.flatMap((x) => x.blockedBy.filter((id) => ((b) => !b || b.status === "deleted")(byId.get(id))).map((id) => [x.id, id] as const))[0], stuck = open.flatMap((x) => { const why = w.stuck?.(x); return why ? [x === t ? why : `#${x.id}, tied to it by blockedBy: ${why}`] : []; })[0];
+		const no = other ? `#${other.id}, tied to it by blockedBy, is not idle` : all.some((x) => !x.key.startsWith("t_")) ? "the list gave it no uid" : lost ? `#${lost[0]} is still blockedBy the deleted #${lost[1]}` : stuck;
+		return { all, ...(no && { no }) };
+	};
 	/** Whether everything that could speak for it was read, and none of it does. */
 	const nobody = (t: Track) => w.flying !== undefined && w.asks !== undefined && !dark.has(`look ${t.key}`) && !dark.has(`link ${t.key}`) && !w.asks.some((a) => (a.uid === undefined && a.id === undefined) || a.uid === t.key || a.id === t.id) && !w.flying.some((f) => f.todos.includes(t.key) || f.tickets.some((x) => t.tickets.includes(fold(x))));
 	const put = (t: Track, from: number, label: string, more: object = {}) => { const item: AskItem = { kind: t.pool ? "pool" : "todo", key: t.key, id: t.id, since: from, text: `${label} (${days(ran(t.since))} d)`, ...more }; items.push(item); asked.set(t.key, { item, from, t }); return item; };
 	for (const t of [...open.filter(shown), ...open.filter((x) => !shown(x))]) {
 		const claimed = asksFor(t), v = verdict(t);
 		if (!shown(t) && (v.state === "idle" || v.state === "lead")) continue; // not started: a row only where something stands behind it, for a main whose todo waits on it
-		const since = Math.max(t.since, commits.get(t.key) ?? 0), answer = h.keeps.get(t.key), from = Math.max(since, (holds(t) ? t.waitAt : t.freed) ?? 0, answer && !kept(t) ? answer.until : 0), was = h.asked.get(t.key), name = t.ticket ?? t.pool, state = v.state === "idle" ? "unworked" : v.state, label = `#${t.id}${name ? ` ${name}` : ""}`;
+		const since = Math.max(t.since, commits.get(t.key) ?? 0), answer = h.keeps.get(t.key), from = Math.max(since, stretch(h, t, w.now)), was = h.asked.get(t.key), name = t.ticket ?? t.pool, state = v.state === "idle" ? "unworked" : v.state, label = `#${t.id}${name ? ` ${name}` : ""}`;
 		rows.push({ id: t.id, ...(t.key.startsWith("t_") && { uid: t.key }), ...(name && { name }), since: Math.floor((w.now - ran(since)) / HOUR) * HOUR, state, ...(claimed && { claimed: true as const }), ...(covers(was, from) && { asked: was!.at }), ...(state === "queued" ? { after: v.after } : state === "waiting" && claimed && behind(t) ? { after: behind(t) } : {}), ...(answer?.before !== undefined && since <= answer.before && { twice: true as const }), ...(v.on && (state === "waiting" || state === "unknown") && { on: v.on }) });
 		if (claimed && v.late && state !== "unknown") ((at) => items.push({ kind: "link", key: `wait:${t.key}`, since: state === "waiting" ? at : Math.max(at, from) /* nothing holds it any more: a change or an answer since begins a stretch, as for any other */, text: `${label} (${v.late}, ${days(w.now - at)} d)` }))(v.from ?? t.waitAt ?? since);
 		else if (claimed && state === "unworked") {
@@ -395,13 +403,12 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	for (const { t } of [...asked.values()]) for (const x of tied(t)) {
 		if (x.closed !== undefined || asked.has(x.key) || asksFor(x)) continue;
 		along.add(x.key); known.delete(x.key);
-		if (verdict(x).state === "idle") put(x, Math.max(x.since, commits.get(x.key) ?? 0, (holds(x) ? x.waitAt : x.freed) ?? 0, h.keeps.get(x.key)?.until ?? 0), `#${x.id}${x.ticket ? ` ${x.ticket}` : ""}`);
+		if (verdict(x).state === "idle") put(x, Math.max(stretch(h, x, w.now), commits.get(x.key) ?? 0), `#${x.id}${x.ticket ? ` ${x.ticket}` : ""}`);
 	}
 	for (const { item, t } of asked.values()) {
-		const all = tied(t), open = all.filter((x) => x.closed === undefined), other = open.find((x) => !asked.has(x.key)), lost = all.flatMap((x) => x.blockedBy.filter((id) => ((b) => !b || b.status === "deleted")(byId.get(id))).map((id) => [x.id, id] as const))[0], train = open.flatMap((x) => { const why = w.stuck?.(x); return why ? [x === t ? why : `#${x.id}, tied to it by blockedBy: ${why}`] : []; })[0];
-		const stays = other ? `#${other.id}, tied to it by blockedBy, is not idle` : all.some((x) => !x.key.startsWith("t_")) ? "the list gave it no uid" : lost ? `#${lost[0]} is still blockedBy the deleted #${lost[1]}` : train;
-		if (stays) item.stays = stays;
-		else if (all.every((x) => nobody(x)) && open.every((x) => { const a = h.asked.get(x.key); return a?.back && a.read !== undefined && a.read <= w.now && after(a, asked.get(x.key)!.from) && ran(a.read) >= DAY; })) item.due = all.map((x) => x.key);
+		const { all, no } = go(t, (x) => asked.has(x.key));
+		if (no) item.stays = no;
+		else if (all.every((x) => nobody(x)) && all.every((x) => { if (x.closed !== undefined) return true; const a = h.asked.get(x.key); return a?.back && a.read !== undefined && a.read <= w.now && after(a, asked.get(x.key)!.from) && ran(a.read) >= DAY; })) item.due = all.map((x) => x.key);
 	}
 	// R8: a local claim whose todos are all closed. A car on its way is what the ticket waits for.
 	for (const c of w.claims) {
