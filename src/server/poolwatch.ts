@@ -1,4 +1,4 @@
-import { releasesOnClose } from "../pool/dispatch.ts";
+import { isDispatched, type Offer, pendingOffer, releasesOnClose, voidLine, withOutcome } from "../pool/dispatch.ts";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { DeviceCap, MainCap, MainFacts } from "../capacity.ts";
@@ -51,6 +51,8 @@ export interface PoolWatchDeps extends WaitDeps {
 	/** The take-back `cancel` of a push to its device (B2); false when no link holder runs here. */ cancelPush?(away: Away, item: string): Promise<boolean>;
 }
 
+/** Why the offer of an item ends that its former main took back. */
+const REWORKED = "the main that had it sent the rework";
 /** The newest copy of claim `n` of item `id` on the current branch, including a copy kept only in an earlier list. */
 export const latestCopy = (file: string | undefined, id: string, n: number) => copyWhere(file, x => isObject(x.metadata) && isObject(x.metadata.pool) && x.metadata.pool.item === id && x.metadata.pool.claim === n);
 function copyWhere(file: string | undefined, is: (task: Json) => boolean): Json | undefined {
@@ -116,7 +118,16 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			if (!inFlight(place) && place?.is !== "landed") continue;
 			const by = lineageHead(d.stateDir, place!.slip.from), copy = copyWhere(fileOf(by), (x) => x.uid === uid), mark = poolMark(copy), n = mark?.item === it.id ? mark.claim : (it.claims ?? 0) + 1;
 			const claim: Claim = { n, by, at, uid, inherited: itemWaits(it), cars: [`car:${place!.slip.head}`], ...(mark?.item === it.id && copy!.status !== "deleted" ? { imported: at } : {}) };
-			if (updateItem(d.stateDir, key, it.id, undefined, ({ declines: _d, unplaceable: _u, ...x }) => (x.state === "open" && x.claims === it.claims ? { ...x, state: "claimed", claim, claims: Math.max(n, x.claims ?? 0), history: withHistory(x, { at: now, what: "claimed", n, by, why: "its rework was sent from an older copy" }) } : undefined))) d.log("pool-retaken", { item: it.id, by: by.slice(0, 8) });
+			let offer: Offer | undefined;
+			const taken = updateItem(d.stateDir, key, it.id, undefined, (was) => {
+				if (was.state !== "open" || was.claims !== it.claims) return undefined;
+				// The main it was offered to meanwhile has not answered: that offer is over, or it would count as taken when this claim ends.
+				offer = [was.dispatch && pendingOffer(was.dispatch)].find((o) => o && lineageHead(d.stateDir, o.to) !== by);
+				const { declines: _d, unplaceable: _u, ...x } = isDispatched(was) && offer ? withOutcome(was, "closed", now, REWORKED) : was;
+				return { ...x, state: "claimed", claim, claims: Math.max(n, x.claims ?? 0), history: withHistory(x, { at: now, what: "claimed", n, by, why: "its rework was sent from an older copy" }) };
+			});
+			if (taken) d.log("pool-retaken", { item: it.id, by: by.slice(0, 8) });
+			if (taken && offer && !offer.queued) void (d.note ?? d.tell)(lineageHead(d.stateDir, offer.to), voidLine(it, REWORKED)).catch(() => false);
 			return;
 		}
 	}

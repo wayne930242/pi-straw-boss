@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { newDispatch, withOffer } from "../src/pool/dispatch.ts";
-import { claimItem, poolKey, postItem, postItemOnce, readItem, returnItem } from "../src/pool/store.ts";
+import { type Dispatched, newDispatch, withOffer } from "../src/pool/dispatch.ts";
+import { claimItem, poolKey, postItem, postItemOnce, readItem, returnItem, updateItem } from "../src/pool/store.ts";
 import { checkObligations } from "../src/pool/wrapobligations.ts";
 import { COORD } from "./train-car-rig.ts";
 import { handOnClaims } from "../src/pool/lineage.ts";
@@ -118,8 +118,14 @@ test("an item a tower handed on: the rework holds it in its second round, and it
 	});
 	assert.equal(t.item(item).dispatch!.round, 2);
 	await comeBack(t, m);
+	assert.match(m.msgs.join("\n"), new RegExp(`its pool item ${item} is with its tower again, which places it: do not rework it, and delete this copy`), "F005");
+	assert.notEqual(claimBy(t, item, m.id), "claimed", "it cannot claim it, so it is not told to");
+	t.live.add("sess-second-1");
+	updateItem(t.w.stateDir, t.key, item, undefined, (x) => withOffer(x as Dispatched, { to: "sess-second-1", at: t.w.now(), by: "run", dlv: "d2", tower: "sb-tower-wa" }));
 	m.send(B, { todo: `#${id}` }); await t.tick(SEC);
 	assert.equal(t.item(item).claim?.by, m.id);
+	assert.deepEqual(t.item(item).dispatch!.offers.at(-1)!.outcome, "closed", "F005: the other main's offer is over");
+	assert.match(t.sent.filter((s) => s.to === "sess-second-1").map((s) => s.text).join("\n"), new RegExp(`the offer of pool item ${item} .* is void: the main that had it sent the rework`));
 	await t.set("received", B); await away(t, 60 * MIN); await t.set("landed", B); await settleDown(t, [m]);
 	assert.equal(t.item(item).state, "done");
 });
@@ -200,4 +206,16 @@ for (const moved of [false, true]) test(`F001: a car that comes back after a rot
 	assert.match(notice, new RegExp(`Rework the car, then send a new car slip\\. Todo #${id} is open again`));
 	assert.doesNotMatch(notice, /do not rework|delete/);
 	await heir.call({ action: "update", id, owner: "me" });
+});
+
+test("F003: a main that returns to an item that was dropped is told so, and again when one more car of it comes back", async () => {
+	const { t, m, item, id } = await reopened(), says = new RegExp(`its pool item ${item} was dropped \\(not wanted any more\\): do not rework it, and delete this copy`);
+	updateItem(t.w.stateDir, t.key, item, undefined, (x) => ({ ...x, state: "dropped", history: [...x.history, { at: t.w.now(), what: "dropped", by: "boss", why: "not wanted any more" }] }));
+	await comeBack(t, m);
+	assert.match(m.msgs.join("\n"), says);
+	m.send(B, { todo: `#${id}` }); await t.set("received", B); await settleDown(t, [m]);
+	await t.set("returned", B, "web", { reason: "red again" }); await settleDown(t, [m]);
+	const notice = t.sent.filter((s) => s.to === m.id && /red again/.test(s.text)).at(-1)!.text;
+	assert.match(notice, says);
+	assert.doesNotMatch(notice, /Rework the car/);
 });
