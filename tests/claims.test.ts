@@ -543,3 +543,12 @@ test("kept twice means nothing changed between the two answers: a commit between
 	const twice = (at: number | null) => ((r) => [r.state, r.twice ?? false])(judge(b.history(), world({ commit: () => at })).rows[0]!);
 	assert.deepEqual([twice(null), twice(NOW - 6 * DAY), twice(NOW - 3 * DAY)], [["queued", true], ["queued", true], ["queued", false]]);
 });
+
+test("a link nobody can read is not known for a week, whatever holds the todo meanwhile: an answer for its blocker does not begin the week anew", () => {
+	const at = NOW - 10 * DAY, b = new Branch().list(at, [row(1, { blockedBy: [2], metadata: { waitsOn: "car:abcdef6" } }), row(2)]);
+	b.add(NOW - DAY, { type: "custom", customType: CLAIMS, data: { keep: { [uid(2)]: { until: NOW + HOUR, after: "the release" } } } });
+	const key = `link ${uid(1)}`, held = judge(b.history(), world());
+	assert.deepEqual([held.rows[0]!.state, held.dark.includes(key)], ["waiting", true], "its clock runs behind the blocker");
+	const later = NOW + 2 * HOUR, seen = (since: number) => judge(b.history(later), world({ now: later, dark: new Map([[key, since]]) })).rows[0]!.state;
+	assert.deepEqual([seen(later - 6 * DAY), seen(later - 8 * DAY)], ["unknown", "unworked"]);
+});

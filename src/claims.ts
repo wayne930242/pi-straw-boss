@@ -306,6 +306,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		const parsed = parseLinks(t.wait), links = parsed && parsed !== "invalid" ? parsed.links.map((l): [string, Verdict] => [l, linked(t, l, seen)]) : undefined;
 		const blocks = t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b): [string, Verdict] => [linkOf(b), b.closed !== undefined ? { state: "idle", ended: b.closed } : stand(verdict(b, seen))]);
 		const all = upon([...(links ?? []), ...blocks]), set = t.waitAt ?? t.since, over = t.until !== undefined && t.rounds >= 2;
+		if (links?.some(([, v]) => v.state === "unknown")) hidden(t, "link"); // its week runs on while something else holds the todo, or each answer for a blocker would begin it anew
 		if (all.state === "waiting") {
 			const old = w.now - set >= WEEK && !blocks.some(([, v]) => v.state === "waiting") ? (links ?? []).flatMap(([l, v]) => (v.state === "waiting" && !l.startsWith("todo:") ? [l] : [])) : [];
 			return { ...all, ...(old.length && { late: old.join(" ") }) };
