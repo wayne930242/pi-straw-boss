@@ -25,6 +25,8 @@ export type TowerView = TowerService & { queue: Queued[]; file?: string; /** A s
 /** What the server may read for a key: the registry entry is the allow list, and paths never come from the browser. */
 export interface Ref { key: string; base: string; name: string; role: string; file?: string; guard?: EventReader; pane?: string; /** The head tower's chapters, oldest first (the last is `file`): the history chains through them (watch.ts). */ chapters?: HeadChapter[] }
 export interface Found extends Ref { live: boolean; successor?: string }
+/** Which sessions are one agent (server/agents.ts). `look` takes the sessions of a reading; `of` gives a session's agent and the session before it, and nothing for one that is its own agent; `heir` is the live session that goes on for one that left. */
+export interface Agents { look(live: ReadonlySet<string>): Promise<void>; of(id: string): Pick<Unit, "agent" | "from">; heir(id: string): string | undefined }
 export interface NetInput { /** The tower service of a workspace, when the sb server runs towers there. */ services?(workspace: string): TowerView | undefined; /** The head tower: its key, asks, and chapters. */ head?: HeadSeam; sessions: Session[]; panes: Pane[]; workspaces: Workspace[]; children(pane: Pane | undefined): Row[]; sessionDir?: string; /** The sessions that hold a project's lead seat (lead.ts). */ leads?: ReadonlySet<string> }
 
 const RECENT_MS = 10 * 60_000;
@@ -116,7 +118,7 @@ export async function collectNet({ run, world = worldOf(run), sessions, now = Da
 
 /**
  * The net as the server reads it: each read also refreshes the registry. A key that left the net (the pane closed, or moved to
- * another session) stays findable for ten minutes, the window finished subagents already use, with the pane's new session as its successor.
+ * another session) stays findable for ten minutes, the window finished subagents already use. Its successor is the live session its agent goes on in (a rotation, a handover), else the pane's new session (/new, /resume, /fork, /clone).
  */
 /** The trains the page draws: the units of the net that are trains (by their panes' tokens) and the keys of the mains, which is all the reader needs of the net to name the unit that runs a train or wrote a yard. */
 export function joinOf(net: Net): YardJoin {
@@ -124,7 +126,7 @@ export function joinOf(net: Net): YardJoin {
 	return { trains: units.flatMap((u) => (u.role === "train" && u.train ? [{ key: u.key, project: u.train.project, code: u.train.code }] : [])), mains: new Set(units.filter((u) => u.role === "main").map((u) => u.key)), integrators: new Set(units.filter((u) => u.role === "main" && (u.duty === "integrator" || u.duty === undefined)).map((u) => u.key)) };
 }
 
-export function netSource(env: { leads?: () => ReadonlySet<string>; auto?: () => AutoSnap | undefined; autoable?: () => boolean; /** The resource lines (lineview.ts), from the server's one reading of them. */ lines?: () => LinesView | undefined; board?: BoardSeam; trainyard?: { yards(join: YardJoin): Yards | undefined; load(): NetLoad | undefined }; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; sessionDir?: string; hub?: { relayed(sessions: Session[], refs: Map<string, Ref>): Relayed }; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }) {
+export function netSource(env: { agents?: Agents; leads?: () => ReadonlySet<string>; auto?: () => AutoSnap | undefined; autoable?: () => boolean; /** The resource lines (lineview.ts), from the server's one reading of them. */ lines?: () => LinesView | undefined; board?: BoardSeam; trainyard?: { yards(join: YardJoin): Yards | undefined; load(): NetLoad | undefined }; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; sessionDir?: string; hub?: { relayed(sessions: Session[], refs: Map<string, Ref>): Relayed }; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }) {
 	let refs = new Map<string, Ref>(), live: Session[] = [];
 	const gone = new Map<string, { ref: Ref; at: number }>(), sessions = async () => (live = await env.sessions()), dismissed = new Set<string>(), ended = new Set<string>();
 	const lately = trackActivity(), activity = displayJson();
@@ -140,6 +142,8 @@ export function netSource(env: { leads?: () => ReadonlySet<string>; auto?: () =>
 		refs = next;
 		const seen = lately(net); // after the dialogs and the finished: the marks the page shows
 		if (lite) return seen; // a timer's reading (the backstop, the dialog forwarder): the registry and the dialogs' binding, not what only the page draws
+		await env.agents?.look(new Set(next.keys()));
+		for (const u of seen.bases.flatMap((b) => [...b.tabs.flatMap((t) => t.units), ...b.outside])) Object.assign(u, env.agents?.of(u.key));
 		const files = env.board?.begin?.();
 		const board = env.board?.rows(seen, live.map((x) => x.id), files), cap = board && env.board?.capacity?.(files), pool = board && env.board?.pool?.(), boarded = board ? { ...seen, board, ...(cap ? { capacity: cap } : {}), ...(pool ? { pool } : {}) } : seen, snap = env.auto?.(), lines = env.lines?.(), lined = lines ? { ...boarded, lines } : boarded, able = env.autoable?.() ? { ...lined, autoable: true as const } : lined, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
 		if (!yards) return shown;
@@ -159,9 +163,9 @@ export function netSource(env: { leads?: () => ReadonlySet<string>; auto?: () =>
 		/** A reading for a timer that only needs the registry and the dialogs bound: the one in flight, or one finished less than `maxAgeMs` ago, is shared (S3 of docs/specs/2026-12-03-priority-load.md). */
 		recent: (maxAgeMs: number): Promise<Net> => (latest && (latest.done === undefined || Date.now() - latest.done < maxAgeMs) ? latest.result : queued(true)),
 		lookup(key: string): Found | undefined {
-			const live = refs.get(key), old = gone.get(key)?.ref;
+			const live = refs.get(key), old = gone.get(key)?.ref, next = env.agents?.heir(key);
 			if (live) return { ...live, live: true, get file() { return live.file; } };
-			return old && { ...old, live: false, get file() { return old.file; }, successor: old.pane ? [...refs.values()].find((r) => r.pane === old.pane)?.key : undefined };
+			return old && { ...old, live: false, get file() { return old.file; }, successor: next && refs.has(next) ? next : (old.pane ? [...refs.values()].find((r) => r.pane === old.pane)?.key : undefined) };
 		},
 		workspace: (id: string): Ref[] => [...refs.values()].filter((r) => r.base === id),
 		refs: (): Ref[] => [...refs.values()], // every unit of the last reading: the operate scope reads the owner of each (operatescope.ts)

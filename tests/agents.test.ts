@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { clearHeir, writeHeir } from "../src/carry.ts";
+import type { Pane, Session } from "../src/herdr.ts";
+import { netSource } from "../src/net.ts";
+import { recordPath, rolesDir } from "../src/roles.ts";
+import { createAgents } from "../src/server/agents.ts";
+
+// Which sessions are one agent (docs/specs/2026-12-24-ade.md §3): src/server/agents.ts over the role records and the heir marks, and what the net makes of it.
+
+const DAY = 86_400_000;
+function world(t: TestContext) {
+	const dir = mkdtempSync(join(tmpdir(), "sb-agents-")), file = join(dir, "agents.json");
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	mkdirSync(rolesDir(dir), { recursive: true });
+	let now = Date.parse("2026-12-24T00:00:00Z");
+	const session = (id: string) => `/s/2026_${id}.jsonl`;
+	const w = {
+		dir, file, lines: () => (JSON.parse(readFileSync(file, "utf8")) as { sessions: Record<string, { agent: string; from: string; seen: number }> }).sessions,
+		pass: (ms: number) => void (now += ms),
+		server: (primary = true, log?: (event: string, facts: Record<string, string>) => void) => createAgents({ stateDir: dir, primary, now: () => now, log }),
+		/** The role record of a main, as roles.ts writes it; `to` is the session it handed over to. */
+		role: (id: string, to?: string, more: object = {}) => writeFileSync(recordPath(dir, session(id)), JSON.stringify({ role: "main", pane: "p", tab: "t", workspace: "w", file: session(id), at: now, ...(to ? { handedOver: { at: now, to } } : {}), ...more })),
+		forget: (id: string) => rmSync(recordPath(dir, session(id))),
+	};
+	return w;
+}
+const live = (...ids: string[]) => new Set(ids);
+
+test("an agent keeps the id of its first session through a rotation, a handover after it, and a restart of the server", async (t) => {
+	const w = world(t), a = w.server();
+	w.role("s1");
+	await a.look(live("s1"));
+	assert.deepEqual([a.of("s1"), existsSync(w.file)], [{}, false], "a first session is its own agent, and there is nothing to write down");
+	w.role("s1", "s2", { handedOver: { at: 1, to: "s2", rotated: true } });
+	await a.look(live("s2"));
+	assert.deepEqual([a.of("s2"), a.heir("s1")], [{ agent: "s1", from: "s1" }, "s2"]);
+	w.role("s2", "s3");
+	await a.look(live("s3"));
+	assert.deepEqual([a.of("s3"), a.heir("s1"), a.heir("s2")], [{ agent: "s1", from: "s2" }, "s3", "s3"]);
+	const again = w.server();
+	await again.look(live("s3"));
+	assert.deepEqual(again.of("s3"), { agent: "s1", from: "s2" });
+});
+
+test("while a handover is under way both sessions are one agent by the heir mark alone, which is not written down: called off, the other session is an agent of its own again", async (t) => {
+	const w = world(t), a = w.server();
+	w.role("s1");
+	writeHeir(w.dir, "s1", "s2", 1);
+	await a.look(live("s1", "s2"));
+	assert.deepEqual([a.of("s1"), a.of("s2"), existsSync(w.file)], [{}, { agent: "s1", from: "s1" }, false]);
+	clearHeir(w.dir, "s1");
+	await a.look(live("s1", "s2"));
+	assert.deepEqual([a.of("s2"), a.heir("s1")], [{}, undefined]);
+});
+
+test("a server that was down through two handovers finds the line, and the session before is the nearest one still there", async (t) => {
+	const w = world(t);
+	await w.server().look(live("s1"));
+	w.role("s1", "s2");
+	w.role("s2", "s3");
+	const a = w.server();
+	await a.look(live("s1", "s3"));
+	assert.deepEqual(a.of("s3"), { agent: "s1", from: "s1" }, "s2 is not in the net");
+	assert.deepEqual(Object.keys(w.lines()).sort(), ["s2", "s3"]);
+});
+
+test("the id outlives the role records; without the file only the line they still tell is known", async (t) => {
+	const w = world(t);
+	w.role("s1", "s2");
+	await w.server().look(live("s2"));
+	w.forget("s1");
+	w.role("s2", "s3");
+	const a = w.server();
+	await a.look(live("s3"));
+	assert.equal(a.of("s3").agent, "s1");
+	for (const lost of ["", '{"v":1,"sess', '{"v":2,"sessions":{}}', '{"v":1,"sessions":{"s3":{"agent":7}}}']) {
+		writeFileSync(w.file, lost);
+		const b = w.server();
+		await b.look(live("s3"));
+		assert.deepEqual(b.of("s3"), { agent: "s2", from: "s2" }, lost);
+	}
+});
+
+test("/new, a fork and an adoption leave no handover: another agent, never a wrong link; and records that name each other end", async (t) => {
+	const w = world(t), a = w.server();
+	w.role("s1", undefined, { ended: { at: 1, reason: "new" } });
+	w.role("s2");
+	await a.look(live("s2"));
+	assert.deepEqual([a.of("s2"), a.heir("s1"), existsSync(w.file)], [{}, undefined, false]);
+	w.role("x", "y");
+	w.role("y", "x");
+	await a.look(live("x", "y"));
+	assert.equal(typeof a.of("x").agent, "string");
+});
+
+test("the file is written only on a change; a line goes 14 days after its session was last seen, a live one stays, and a clock turned back drops none", async (t) => {
+	const w = world(t), a = w.server();
+	w.role("s1", "s2");
+	w.role("o1", "o2");
+	await a.look(live("s2", "o2"));
+	const ino = statSync(w.file).ino;
+	w.pass(3_600_000);
+	await a.look(live("s2"));
+	assert.equal(statSync(w.file).ino, ino, "an hour later nothing changed");
+	w.forget("o1");
+	w.pass(-400 * DAY);
+	await a.look(live("s2"));
+	assert.deepEqual(Object.keys(w.lines()).sort(), ["o2", "s2"]);
+	for (let day = 0; day < 16; day++) (w.pass(DAY), await a.look(live("s2")));
+	assert.deepEqual(Object.keys(w.lines()), ["s2"]);
+	assert.equal(a.of("s2").agent, "s1");
+});
+
+test("a server that starts after a long pause keeps old lines for its first hour, in which the panes come back", async (t) => {
+	const w = world(t);
+	w.role("s1", "s2");
+	await w.server().look(live("s2"));
+	w.forget("s1");
+	w.pass(30 * DAY);
+	const a = w.server();
+	await a.look(live());
+	await a.look(live("s2"));
+	assert.equal(a.of("s2").agent, "s1");
+});
+
+test("another Herdr's server writes nothing, and a folder that takes no write is told once and tried again", async (t) => {
+	const w = world(t), second = w.server(false), told: string[] = [];
+	w.role("s1", "s2");
+	await second.look(live("s2"));
+	assert.deepEqual([second.of("s2").agent, existsSync(w.file)], ["s1", false]);
+	mkdirSync(join(w.file, "in the way"), { recursive: true });
+	const a = w.server(true, (_event, facts) => void told.push(facts.code!));
+	await a.look(live("s2"));
+	await a.look(live("s2"));
+	assert.deepEqual([a.of("s2").agent, told], ["s1", ["agents"]]);
+	rmSync(w.file, { recursive: true });
+	await a.look(live("s2"));
+	assert.deepEqual(Object.keys(w.lines()), ["s2"]);
+});
+
+test("the net: a unit carries its agent and the session before it, a moved pane changes neither, and one that handed over to another pane names its successor", async (t) => {
+	const w = world(t);
+	const at = (id: string, pane: string, ws = "wA") => ({ id, name: id, status: "idle", herdrLocation: { status: "current", paneId: pane, workspace: { id: ws, label: ws }, tab: { id: `${ws}:t`, label: "t" } } }) as Session;
+	const pane = (id: string, ws = "wA") => ({ pane_id: id, tab_id: `${ws}:t`, workspace_id: ws, agent: "pi", tokens: { sb_role: "main" } }) as Pane;
+	let sessions = [at("s1", "p1")], panes = [pane("p1")];
+	const source = netSource({ run: async () => { throw new Error("the world supplies the panes"); }, sessions: async () => sessions, world: async () => ({ panes, tabs: [], workspaces: ["wA", "wB"].map((id) => ({ workspace_id: id, label: id })) }), agents: w.server() });
+	const units = async () => (await source.read()).bases.flatMap((b) => [...b.tabs.flatMap((x) => x.units), ...b.outside].map((u) => [b.id, u.key, u.agent, u.from]));
+	assert.deepEqual(await units(), [["wA", "s1", undefined, undefined]]);
+	w.role("s1", "s2");
+	[sessions, panes] = [[at("s2", "p2")], [pane("p2")]];
+	assert.deepEqual(await units(), [["wA", "s2", "s1", "s1"]]);
+	assert.deepEqual([source.lookup("s1")?.live, source.lookup("s1")?.successor], [false, "s2"], "in another pane");
+	[sessions, panes] = [[at("s2", "p9", "wB")], [pane("p9", "wB")]];
+	assert.deepEqual(await units(), [["wB", "s2", "s1", "s1"]]);
+});

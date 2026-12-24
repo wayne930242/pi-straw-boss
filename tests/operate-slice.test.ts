@@ -46,6 +46,13 @@ test("what is not the session's never travels: link, trust, head, other units' e
 	assert.equal(JSON.stringify(out).includes('"cap"'), false, "no capability anywhere");
 });
 
+test("the ids of a unit's agent and of the session before it never cross: either may be a session out of scope", () => {
+	const input = net();
+	Object.assign(input.bases[0]!.tabs[0]!.units[0]!, { agent: "b-old", from: "b-1" });
+	const a1 = sliceNet(input, scopeOf(A)).bases[0]!.tabs[0]!.units[0]!;
+	assert.deepEqual([a1.key, "agent" in a1, "from" in a1], ["a-1", false, false]);
+});
+
 test("the Asks never cross: neither the net's list nor a unit's, a subagent's or a tower's count (asks-r3-F002)", () => {
 	const input = net(), b = input.bases[0]!;
 	input.asks = [{ id: "k1", n: 1, kind: "boss", subject: "Deploy?", asker: "a-1", where: "work", since: 1, ws: "w1", unit: "a-1" }] as Net["asks"];
