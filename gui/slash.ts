@@ -6,7 +6,7 @@ import { type Cmd, saidOf } from "./cmdrow.ts";
 // The composer's `/` menu. While the box holds only `/` and a name being typed (no space yet), it asks the server for the session's commands
 // that match (control.ts, which asks the session's bridge, src/commands.ts) and lists them above the box. ↑ and ↓ move, Enter or Tab puts
 // `/name ` in the box, Escape closes, and a click picks one too. An answer for text the box no longer holds is dropped, and a session that did
-// not answer shows no menu. Its keys are taken before the composer's own, so Enter on an open menu picks instead of sending.
+// not answer shows no menu. Its keys are taken before the composer's own, so Enter on an open menu picks instead of sending, unless the name is typed in full.
 
 /** The name start the box asks about, or undefined when it holds anything but one `/word` being typed. */
 export const slashPrefix = (text: string) => /^\/(\S{0,64})$/.exec(text)?.[1];
@@ -52,6 +52,7 @@ export function mountSlash(box: HTMLTextAreaElement, ask: (prefix: string) => Pr
 	box.addEventListener("keydown", (event) => {
 		if (!open() || event.isComposing || event.keyCode === 229) return;
 		const k = event.key;
+		if (k === "Enter" && box.value === `/${items[at]!.name}`) return close(); // typed in full: the composer's Enter sends it
 		if (k === "ArrowDown" || k === "ArrowUp") (at = step(at, items.length, k === "ArrowDown" ? 1 : -1)), draw();
 		else if ((k === "Enter" && !event.shiftKey) || k === "Tab") pick(items[at]!);
 		else if (k === "Escape") close();
