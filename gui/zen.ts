@@ -42,7 +42,7 @@ import { mountMenu } from "./zenmenu.ts";
 import { mountMusic } from "./zenmusicbar.ts";
 import { syncQuestions } from "./zenquestions.ts";
 import { domRipples, mountRipples } from "./zenripple.ts";
-import { goesOn } from "./agent.ts";
+import { goesOn, soon } from "./agent.ts";
 import { companionOf, createZen, type Outcome, questionOf, type Screen, type Sound, type With } from "./zenmodel.ts";
 
 // The Zen layer (docs/specs/2026-11-01-zen-view.md): one waiting item on the page, the breathing pause after it, or the session for company. The model (zenmodel.ts)
@@ -341,7 +341,9 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		}
 		view = "pause";
 	}
+	let stopSoon = () => {};
 	function disposeCompany() {
+		stopSoon();
 		company?.picker?.veil.remove();
 		turn++;
 		company = undefined;
@@ -373,13 +375,15 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		if (view !== "companion" || company?.key !== c.key) openCompany(c);
 		if (typing) company!.composer?.box.focus(); // or his next letters would be the page's keys
 		view = "companion";
-		const u = locate(net, c.key), over = live ? undefined : u && !("ended" in u.u && u.u.ended) ? "lost" : "ended";
-		if (live || !over) company!.name.textContent = histOpen ? noun("head_tower") : (u?.u.name ?? c.key);
+		const u = locate(net, c.key), wait = live || u || histOpen ? 0 : soon(c.key), over = live || wait ? undefined : u && !("ended" in u.u && u.u.ended) ? "lost" : "ended";
+		stopSoon();
+		if (wait) stopSoon = later(() => active && shown.kind === "companion" && drawCompany(), wait); // no session came after it: it is over
+		if (live || (!over && !wait)) company!.name.textContent = histOpen ? noun("head_tower") : (u?.u.name ?? c.key);
 		if (live) company!.where.textContent = u && !histOpen ? deps.label(u.base.id) : "";
 		company!.cue.set(model.queued().length); // a card never takes this screen by itself: the cue says how many wait, and a tap on it takes one
 		markOver(company!, over);
-		if (u || over || histOpen) {
-			const facts = composerUnit(u?.u, { name: u?.u.name ?? company!.name.textContent ?? c.key, mk: u?.u.mark ?? "unknown", state: company!.state, online: deps.online() && can(u?.base, "input"), away: !can(u?.base, "input"), head: histOpen });
+		if (u || over || wait || histOpen) {
+			const facts = composerUnit(u?.u, { name: u?.u.name ?? company!.name.textContent ?? c.key, mk: u?.u.mark ?? "unknown", state: company!.state, online: deps.online() && can(u?.base, "input"), away: !can(u?.base, "input"), head: histOpen, soon: wait > 0 });
 			company!.composer?.update(over ? { ...facts, live: over === "lost" && facts.live, control: false, activity: undefined } : facts); // a session that is over takes no more words: Send is off and the composer's own line says why
 			if (company!.composer) company!.composer.box.readOnly = Boolean(over); // the box keeps its draft but takes no typing: a session that lost control is off, not just unsendable (R2, ZNR)
 		}
@@ -573,11 +577,11 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			card?.hist?.box();
 			company?.chat?.box(); // the blocks in the logs read the box again
 			if (active) apply(model.update(alerts));
+			carryDrafts();
 			explain(alerts);
 		},
 		/** Every headless run's dialogs, as the server's `run-dialogs` event lists them now (this computer's page only): each is a card that waits for Enter, never one that takes the screen. */
 		runs(list: RunDialog[]) {
-			carryDrafts();
 			runs = list;
 			alerts = withCards();
 			if (active) apply(model.update(alerts));

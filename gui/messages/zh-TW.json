@@ -222,6 +222,7 @@
 	"bar_ended": "這個 session 已經結束",
 	"blocked_offline": "串流中斷；要等它恢復才能送出。",
 	"blocked_ended": "這個 session 已不再即時；紀錄仍可閱讀。",
+	"blocked_soon": "這個 main 可能正在換到新的 session。可以繼續打字，換好之後才能送出。",
 	"blocked_no_pane": "這個單位沒有即時的 pi 窗格，無處可輸入。",
 	"blocked_answer_above": "請在上方或終端機回答。",
 	"blocked_answer_terminal": "它在等待對話框；請在它的終端機中回答。",

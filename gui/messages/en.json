@@ -286,6 +286,7 @@
 	"bar_ended": "This session has ended",
 	"blocked_offline": "The stream is down; sending waits for it to come back.",
 	"blocked_ended": "This session is no longer live; its history stays readable.",
+	"blocked_soon": "This main may be moving to a new session. Keep typing; sending waits until it is there.",
 	"blocked_no_pane": "No live pi pane backs this unit, so there is nothing to type into.",
 	"blocked_answer_above": "Answer above or in pi",
 	"blocked_answer_terminal": "It waits on a dialog; answer it in its terminal.",

@@ -120,7 +120,7 @@ export const uploading = () => uploads.length > 0;
 export interface Activity { text: string; mark: Mark; kind: "thinking" | "tool" | "monitoring" }
 /** `live`: its channel is open (scene.ts `closed`). `answerable`: its question panel on the page answers it. */
 /** `wakes`: the tower of the sb server's service, which has no pi to type into while it stands by: Send posts a boss event that wakes it (the server's tower route). `held`: the service stopped waking after repeated crashes; a boss event still wakes it. `allyLive`: an ally run is working and no local run is (a message wakes a run of the boss's own). `ally`: the unit is an ally run's comms, which are read and never written to. */
-export interface Unit { /** It has a pi of its own that takes commands: no tower. */ commands?: boolean; /** The tokens in use. */ ctx?: number; /** The head tower: its composer wakes it, and says so (it exists only from the first message). */ head?: boolean; /** Tower runs are headless: the head's composer reads `@<workspace>` (headline.ts). */ headless?: boolean; wakes?: boolean; /** The boss conversation is live (and not ending): a message continues it. */ conversation?: boolean; held?: boolean; allyLive?: boolean; /** The boss is in the live event run: a message goes to it. */ eventRun?: boolean; ally?: boolean; /** The unit is an event run's comms (read only; the boss writes to the tower). */ run?: boolean; name: string; control: boolean; live: boolean; mark: Mark; online: boolean; /** The unit is a remote base's and its box cannot take typing now (greyed: not live): the notice says so, not that the stream is down. */ away?: boolean; answerable?: boolean; /** Zen's words-only item: it waits with no dialog open, so a reply in words is the answer and the waiting rule does not apply. */ unlocked?: boolean; activity?: Activity }
+export interface Unit { /** It has a pi of its own that takes commands: no tower. */ commands?: boolean; /** The tokens in use. */ ctx?: number; /** The head tower: its composer wakes it, and says so (it exists only from the first message). */ head?: boolean; /** Tower runs are headless: the head's composer reads `@<workspace>` (headline.ts). */ headless?: boolean; wakes?: boolean; /** The boss conversation is live (and not ending): a message continues it. */ conversation?: boolean; held?: boolean; allyLive?: boolean; /** The boss is in the live event run: a message goes to it. */ eventRun?: boolean; ally?: boolean; /** The unit is an event run's comms (read only; the boss writes to the tower). */ run?: boolean; name: string; control: boolean; live: boolean; mark: Mark; online: boolean; /** It has just left the net and may go on in a new session (agent.ts `soon`): the box stays open, and sending waits. */ soon?: boolean; /** The unit is a remote base's and its box cannot take typing now (greyed: not live): the notice says so, not that the stream is down. */ away?: boolean; answerable?: boolean; /** Zen's words-only item: it waits with no dialog open, so a reply in words is the answer and the waiting rule does not apply. */ unlocked?: boolean; activity?: Activity }
 
 /** The server's input API for one session. */
 /** A file pasted, dropped, or picked: stored by the server, its path goes into the message (upload.ts). */
@@ -191,6 +191,7 @@ export const typable = (u: Pick<Unit, "live" | "ally">) => u.live && !u.ally;
 /** Why nothing can be sent right now, or undefined. */
 export function blocked(u: Unit): string | undefined {
 	if (!u.online) return u.away ? m.box_blocked() : m.blocked_offline();
+	if (u.soon) return m.blocked_soon();
 	if (!u.live) return m.blocked_ended();
 	if (!u.control) return u.run ? m.blocked_run() : u.ally ? m.blocked_ally() : m.blocked_no_pane();
 	if (u.mark === "waiting") return u.answerable ? m.blocked_answer_above() : m.blocked_answer_terminal();
@@ -445,5 +446,13 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		else if (recallTake(key)) unsure(); // a take-back whose answer never came: its button asks for the messages again
 		else if (uploads.includes(key)) say(m.uploading());
 	}
-	return { box, update: (next: Unit) => ((unit = next), draw()), ready: () => !blocked(unit), /** A send, a take-back or an upload is on its way. */ sending: () => busy || uploads.includes(key), takeQueue, /** The starred commands the session offers (Zen's palette). */ commands: () => (cmds?.offered() ?? []).map((c) => ({ ...c, run: () => pressed(c) })), /** Draws again (the target changed). */ redraw: draw };
+	/** The unit as it is now. While it changes sessions the note says that sending waits; a refusal that stands there says more. */
+	function update(next: Unit) {
+		const was = unit.soon, text = m.blocked_soon();
+		unit = next;
+		if (next.soon && !was && note.dataset.tone !== "error") say(text);
+		else if (was && !next.soon && note.textContent === text) say("");
+		draw();
+	}
+	return { box, update, ready: () => !blocked(unit), /** A send, a take-back or an upload is on its way. */ sending: () => busy || uploads.includes(key), takeQueue, /** The starred commands the session offers (Zen's palette). */ commands: () => (cmds?.offered() ?? []).map((c) => ({ ...c, run: () => pressed(c) })), /** Draws again (the target changed). */ redraw: draw };
 }

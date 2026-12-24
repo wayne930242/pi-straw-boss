@@ -1,6 +1,6 @@
 import { HEAD_KEY } from "../src/headkey.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
-import { goesOn, sessionOf } from "./agent.ts";
+import { goesOn, sessionOf, soon } from "./agent.ts";
 import type { Data, HistoryEvent } from "./chat.ts";
 import { carryDraft, carryDrafts } from "./composer.ts";
 import { docTile, shelve } from "./doc.ts";
@@ -26,7 +26,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	const $ = (id: string) => document.getElementById(id)!;
 	const [wsView, sessionView, dossierView] = ["ws-view", "session-view", "dossier"].map($) as HTMLElement[];
 	const scene: Scene = { route: { view: "map" }, cards: {} };
-	let queue: HistoryEvent[] = [], stale = false;
+	let queue: HistoryEvent[] = [], stale = false, waiting: ReturnType<typeof setTimeout> | undefined;
 	const seen = new Map<string, Set<string>>(); // each unit's documents at the last snapshot: what is new arrives
 	/** A phone's Info opens the dossier over the full-screen comms, and its × closes it. */
 	const fullScreen = (on: boolean) => dossierView.classList.toggle("full", on);
@@ -42,8 +42,11 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	function drawSession() {
 		const s = subject(scene);
 		if (!s) return;
+		const ms = s.u ? 0 : soon(s.key); // its box closes when no session came after it by then
+		clearTimeout(waiting);
+		if (ms) waiting = setTimeout(drawSession, ms);
 		dossier(s);
-		session.draw(s);
+		session.draw(s, ms > 0);
 	}
 	const draw = () => (crumbs(scene), scene.route.view === "workspace" ? drawWorkspace(wsView, scene) : drawSession());
 	/** The head page is the comms of the head's key, which only the net knows: its route becomes a session route on the head's stand-in workspace as the net arrives (until then the view waits, empty). */
@@ -53,23 +56,23 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	function moved(from: string | undefined, to: string, go: () => void) {
 		if (from) session.onward(to);
 		go();
+		lived = to;
 		if (from) carryDraft(from, to, true);
+		carryDrafts();
 	}
 	const api = {
-		lived = to;
 		terminal: session.terminal,
-		carryDrafts();
 		locate: (key: string) => locate(scene.net, key),
 		show(requested: NetRoute, before: NetRoute, from?: DOMRect) {
 			[asked, previous] = [requested, before];
 			const next = resolve(requested);
 			const [key, at] = scene.route.view === "session" ? [scene.route.key, scene.route.at] : [];
 			if (next.view !== "workspace" || scene.route.view !== "workspace" || next.ws !== scene.route.ws) scene.cards = {};
+			if (next.view !== "session" || next.key !== lived) lived = undefined;
 			scene.route = next;
 			wsView.hidden = next.view !== "workspace";
 			sessionView.hidden = next.view !== "session" && next.view !== "head" && next.view !== "agent";
 			dossierView.hidden = next.view !== "session" || next.ws === HEAD_KEY;
-			if (next.view !== "session" || next.key !== lived) lived = undefined;
 			fullScreen(false);
 			if (next.view !== "session" || next.key !== key) session.leaveMode();
 			if (next.view === "session" && next.key !== key) {
@@ -92,10 +95,10 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 				const on = goesOn(open);
 				if (on) return moved(open, on.key, () => follow(on));
 			}
+			carryDrafts();
 			shelve(next, seen, scene.route.view === "session" ? scene.route.key : undefined, (unit, card) => openTile(docTile(unit, card), false));
 			if (scene.route.view !== "map") draw();
 		},
-			carryDrafts();
 		cards(next: Record<string, string>) {
 			scene.cards = { ...scene.cards, ...next };
 			if (scene.route.view === "workspace") drawWorkspace(wsView, scene);
