@@ -58,6 +58,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	const api = {
 		lived = to;
 		terminal: session.terminal,
+		carryDrafts();
 		locate: (key: string) => locate(scene.net, key),
 		show(requested: NetRoute, before: NetRoute, from?: DOMRect) {
 			[asked, previous] = [requested, before];
@@ -82,7 +83,6 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 		net(next: Net) {
 			scene.net = next;
 			if (asked.view === "head" && scene.route.view === "head" && next.head) return api.show(asked, previous);
-			carryDrafts();
 			const open = scene.route.view === "session" ? scene.route.key : undefined, at = resolve(asked);
 			if (asked.view === "agent" && at.view === "session") {
 				if (at.key !== open) return moved(open, at.key, () => api.show(asked, open ? asked : previous));
@@ -95,6 +95,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 			shelve(next, seen, scene.route.view === "session" ? scene.route.key : undefined, (unit, card) => openTile(docTile(unit, card), false));
 			if (scene.route.view !== "map") draw();
 		},
+			carryDrafts();
 		cards(next: Record<string, string>) {
 			scene.cards = { ...scene.cards, ...next };
 			if (scene.route.view === "workspace") drawWorkspace(wsView, scene);

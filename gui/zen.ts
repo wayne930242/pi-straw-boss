@@ -570,7 +570,6 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			menu.link(whole.linkStatus);
 			alerts = withCards();
 			term.follow(whole);
-			carryDrafts();
 			card?.hist?.box();
 			company?.chat?.box(); // the blocks in the logs read the box again
 			if (active) apply(model.update(alerts));
@@ -578,6 +577,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		},
 		/** Every headless run's dialogs, as the server's `run-dialogs` event lists them now (this computer's page only): each is a card that waits for Enter, never one that takes the screen. */
 		runs(list: RunDialog[]) {
+			carryDrafts();
 			runs = list;
 			alerts = withCards();
 			if (active) apply(model.update(alerts));

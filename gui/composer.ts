@@ -102,10 +102,10 @@ export function carryDraft(from: string, to: string, says = false) {
 	const [tone, text]: Note = kept ?? ["ok", m.agent_went_on()];
 	if (!here(to).map((c) => c.say(text, tone)).length) leaveNote(to, [tone, text]);
 }
-/** Every draft of a session that is over goes to the one its agent goes on in, those of sessions nobody has open too. */
+/** Every draft of a session that is over goes to the one its agent goes on in, and every note nobody has read there; those of sessions nobody has open too. */
 export function carryDrafts() {
-	for (const key of new Set([...slots(), ...unstored.keys(), ...mounted.map((c) => c.key)])) {
-		const on = draftOf(key) ? goesOn(key) : undefined;
+	for (const key of new Set([...slots(), ...slots(":note"), ...unstored.keys(), ...mounted.map((c) => c.key)])) {
+		const on = draftOf(key) || stored(`sb-draft:${key}:note`) ? goesOn(key) : undefined;
 		if (on) carryDraft(key, on.key);
 	}
 }
@@ -276,7 +276,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		(busy = flights.has(key) || takes.has(key)), draw();
 		const why = ({ draft: m.cmd_draft, covered: m.cmd_covered, unread: m.cmd_unread } as Record<string, () => string>)[r?.body.error ?? ""];
 		const text = r?.ok ? m.cmd_sent({ command }) : (why?.() ?? (!r || r.status === 504 ? m.unsure() : (operateWhy(r) ?? r.body.reason ?? m.refused({ status: r.status })))), tone = r?.ok ? "ok" : "error";
-		if (!form.isConnected) return void (here(key).map((c) => c.say(text, tone)).length || leaveNote(key, [tone, text])); // he left the session meanwhile
+		if (!form.isConnected) return void (here(key).map((c) => c.say(text, tone)).length || leaveNote(key, [tone, text]), carryDrafts()); // he left the session meanwhile
 		if (r?.ok) return say(text, tone), show && o.commands!.terminal();
 		if (r?.body.error === "confirm") return ask(m.cmd_compact_ask(), m.send_command({ command }), () => void sendCommand(command, show, true), document.activeElement !== box); // it began to work after the page's last look; he may be typing by now
 		if (!why) return say(text, tone);
@@ -386,7 +386,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		const why = blocked(unit);
 		if (why) return say(why, "error");
 		const tell = (text: string, tone = "") => here(key).map((c) => c.say(text, tone)).length > 0; // in every box of the session: he may be in another by now
-		const refuse = (text: string) => void (tell(text, "error") || leaveNote(key, ["error", text]));
+		const refuse = (text: string) => void (tell(text, "error") || leaveNote(key, ["error", text]), carryDrafts());
 		tell(m.uploading());
 		uploads.push(key);
 		try {
