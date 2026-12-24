@@ -5,6 +5,7 @@ import { afterEach, test } from "node:test";
 import { newDispatch, withOffer } from "../src/pool/dispatch.ts";
 import { claimItem, poolKey, postItem, postItemOnce, readItem, returnItem } from "../src/pool/store.ts";
 import { COORD } from "./train-car-rig.ts";
+import { handOnClaims } from "../src/pool/lineage.ts";
 import { type Main, main, MIN, scene, type Scene, SEC, settleDown } from "./car-scene.ts";
 
 // settle6-F002 (docs/specs/2026-12-23-car-settle.md, "Work whose holder has left"): a car came back while its sender was away, so its pool item was opened again; then the sender returns to its old copy and sends the rework from it.
@@ -147,4 +148,20 @@ test("a main that returns to a reopened todo is told in the same message that th
 	const notice = x.t.sent.filter((s) => s.to === x.m.id && /red again/.test(s.text)).at(-1)!.text;
 	assert.match(notice, new RegExp(`Todo #${x.id} is open again, but its pool item ${x.item} is with sess-second-1 now: do not rework it`));
 	assert.doesNotMatch(notice, /Rework the car/);
+});
+
+for (const moved of [false, true]) test(`F001: a car that comes back after a rotation: the heir holds the item${moved ? ", also in its record," : ""} and is told to rework it`, async () => {
+	const t = await scene(), item = (open.push(t), t.post("T-15 the fix")), m = await main(t), id = await m.claim(item);
+	m.send(A, { todo: `#${id}` }); await t.set("received", A); await settleDown(t, [m]);
+	m.record({ handedOver: { at: t.w.now(), to: "sess-rot-1", rotated: true } }); t.heirs[m.id] = "sess-rot-1";
+	const heir = await main(t, "sess-rot-1");
+	await heir.call({ action: "import", session: m.file }); t.live.delete(m.id); heir.record();
+	if (moved) handOnClaims(t.w.stateDir, m.id, heir.id, t.w.now());
+	await settleDown(t, [heir], 2);
+	await t.set("returned", A, "web", { reason: "gate red" }); await settleDown(t, [heir], 8);
+	assert.deepEqual([t.item(item).state, t.item(item).claim?.by], ["claimed", moved ? heir.id : m.id]);
+	const notice = t.sent.filter((s) => s.to === heir.id && /gate red/.test(s.text)).at(-1)!.text;
+	assert.match(notice, new RegExp(`Rework the car, then send a new car slip\\. Todo #${id} is open again`));
+	assert.doesNotMatch(notice, /do not rework|delete/);
+	await heir.call({ action: "update", id, owner: "me" });
 });

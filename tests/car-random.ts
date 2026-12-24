@@ -28,6 +28,9 @@ export function dayOf(seed: number, away = false): { cfg: Cfg; ops: Op[] } {
 const pick = <X>(list: readonly X[], r: number): X | undefined => list[r % list.length];
 const isOpen = (x: { status: string }) => x.status === "pending" || x.status === "in_progress";
 
+/** One app of the head landed, and another came back with nothing of it sent since: the head has not landed until that is done again. `of`: for the cars of one todo. */
+export const halfLanded = (hist: readonly Pick<Sent, "head" | "app" | "branch" | "at" | "todo" | "end">[], link: string, of?: string) => hist.some((s) => link.endsWith(s.head) && (!of || !s.todo || s.todo === of) && s.end && s.end !== "landed" && !hist.some((o) => o.at > s.at && o.app === s.app && (o.branch === s.branch || o.head === s.head) && o.end === "landed") && hist.some((o) => o.head === s.head && o.app !== s.app && o.end === "landed"));
+
 /** Lives one day and says what does not hold at its end. */
 export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: string) => void = () => {}): Promise<string[]> {
 	const t = await scene({ pool: cfg.poolOn }), T0 = t.w.now(), bad = new Set<string>(), hist: Sent[] = [];
@@ -146,11 +149,11 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 		// A state is told once to each, but for a notice tried again under the same id.
 		const told = new Map<string, Set<string>>();
 		for (const s of notices) { const k = /^(car-[0-9a-f]{12}-\w+)-/.exec(s.id)?.[1]; if (k) { const key = `${k} ${s.to}`, ids = told.get(key) ?? new Set(); if (ids.size) bad.add(`a notice is told twice: ${k.replace(/[0-9a-f]{12}/, "")}`); told.set(key, ids.add(s.id)); } }
+		if (t.sent.some((s) => s.own)) bad.add("a holder is told not to rework its own item");
 		// No train waits for ever for a word: the notices of its cars are over a day later. A todo that has not moved holds it an hour at most (trainarchive.ts).
 		const held = () => t.lives().flatMap(({ file, notice }) => (endOf(file) ? trainSettled([{ ticket: "T-15", life: { file, ...(notice ? { notice } : {}) } }], t.w.now()) : noticeStatus(notice, "received").kind === "pending" ? ["a receipt is told to nobody"] : []));
 		if (held().length) { for (let i = 0; i < 3; i++) { t.w.tick(9 * HOUR); await rest(6, 15 * SEC); } for (const x of held()) bad.add(`a train waits for ever: ${x}`); }
-		/** One app of the head came back and nothing of it was sent since: the head has not landed until that is done again. */
-		const half = (l: string, of?: string) => hist.some((s) => l.endsWith(s.head) && (!of || !s.todo || s.todo === of) && s.end && s.end !== "landed" && !hist.some((o) => o.at > s.at && o.app === s.app && (o.branch === s.branch || o.head === s.head) && o.end === "landed"));
+		const half = (l: string, of?: string) => halfLanded(hist, l, of);
 		for (const x of tasks) {
 			const landed = (l: string) => { const last = new Map(hist.filter((s) => l.endsWith(s.head) && s.answered && !s.again).map((s) => [s.app, s])); return last.size > 0 && [...last.values()].every((s) => s.end === "landed"); };
 			for (const l of x.status === "completed" ? (x.handedOver?.to.split(" ") ?? []) : []) if (!x.settled?.some((s) => s.link === l) && !alive(l) && !riding().some((s) => s.todo === x.uid) && !half(l)) bad.add("a todo stays held for a car that ended");

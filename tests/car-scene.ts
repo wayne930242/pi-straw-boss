@@ -4,6 +4,7 @@ import { capTasksOf } from "../src/capacity.ts";
 import { endCarry, owesCarry } from "../src/carry.ts";
 import { createCarTodos } from "../src/cartodo.ts";
 import { keepCars, registerPoolFence } from "../src/pool/fence.ts";
+import { holdsFor } from "../src/pool/lineage.ts";
 import { claimItem, poolKey, postItem, readItem, readItems } from "../src/pool/store.ts";
 import { strayWord } from "../src/pool/stray.ts";
 import { recordPath } from "../src/roles.ts";
@@ -27,13 +28,13 @@ import { slipBlock } from "./train-guard-rig.ts";
 // broker and the ledger are fakes, and the ledger is held to the real one (ledger-contract.test.ts).
 
 export const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, TOWER = "sb-tower-wa";
-export interface Said { to: string; text: string; id: string; at: number; pool?: true }
+export interface Said { to: string; text: string; id: string; at: number; pool?: true; /** It is told to leave alone an item that it holds. */ own?: true }
 const trainCode = (n: number) => `2026-11-${String(7 + Math.floor(n / 26)).padStart(2, "0")}-${String.fromCharCode(97 + (n % 26))}`;
 
 export async function scene(o: { pool?: boolean } = {}) {
 	const w = carWorld({ store: true }), sent: Said[] = [], wrapped = new Set<string>(), live = new Set([COORD, INTEG, TOWER]), heirs: Record<string, string> = {}, net = { off: false };
 	w.deps.git = async () => "";
-	const intercom = { listSessions: async () => [...live].map((id) => ({ id })), send: async (to: string, m: { text: string; messageId: string }) => (live.has(to) ? (sent.push({ to, text: m.text.replace(/^\[[^\n]*?\] /, ""), id: m.messageId, at: w.now() }), { id: "m", delivered: true, delivery: "socket_delivered" }) : { id: "m", delivered: false, reason: "not live" }) } as unknown as Intercom;
+	const intercom = { listSessions: async () => [...live].map((id) => ({ id })), send: async (to: string, m: { text: string; messageId: string }) => (live.has(to) ? (sent.push({ to, text: m.text.replace(/^\[[^\n]*?\] /, ""), id: m.messageId, at: w.now(), ...(/do not rework/.test(m.text) && readItems(w.stateDir, key).some((it) => it.claim && m.text.includes(it.id) && holdsFor(w.stateDir, it.claim.by, to)) ? { own: true as const } : {}) }), { id: "m", delivered: true, delivery: "socket_delivered" }) : { id: "m", delivered: false, reason: "not live" }) } as unknown as Intercom;
 	const project = join(w.root, "project"), key = (mkdirSync(project, { recursive: true }), poolKey(project).key);
 	const successor = (id: string) => { while (heirs[id]) id = heirs[id]!; return id; };
 	const say = (to: string, text: string) => (sent.push({ to, text, id: "", at: w.now(), pool: true }), true);
