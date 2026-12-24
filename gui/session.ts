@@ -179,8 +179,8 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 			const isHead = hit?.base.id === HEAD_KEY, headUnit = isHead ? scene.net?.head : undefined, role = u?.role ?? scene.info?.role;
 			if (role) view.dataset.role = role; // a theme dresses the page by it (Raven Keep's rooms)
 			view.querySelector<HTMLElement>(".modes")?.toggleAttribute("hidden", !u?.control || headUnit?.state === "absent"); // the head has no terminal before it exists
-			const ade = inAde(), last = ade ? chat?.last() : undefined; // ADE: what stands at the end of the log, and the tokens, which a compaction has just made old
-			if (ade) void adeLook();
+			const adeNow = inAde(), last = adeNow ? chat?.last() : undefined; // ADE: what stands at the end of the log, and the tokens, which a compaction has just made old
+			if (adeNow) void adeLook();
 			chat?.look();
 			chat?.docs();
 			chat?.box();
