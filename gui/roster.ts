@@ -75,7 +75,8 @@ export function mountRoster(io: RosterIo): Roster {
 			if (!want) return;
 			const a = await io.post(`line/${want.op}`, want.body).catch((): Answer => ({ ok: false, status: 0, body: {} }));
 			status.toggleAttribute("data-bad", !a.ok);
-			status.textContent = a.ok ? want.said : a.body.error === "changed" ? m.roster_changed() : a.body.error === "started" ? m.roster_started() : a.body.reason ?? m.no_answer();
+			const booked = a.body.booked as { what: string; at: number } | undefined; // a move does not put it behind (server/linepanel.ts)
+			status.textContent = a.ok ? (booked ? m.roster_did_move_booked({ what: booked.what, time: clock(booked.at, now()) }) : want.said) : a.body.error === "changed" ? m.roster_changed() : a.body.error === "started" ? m.roster_started() : a.body.reason ?? m.no_answer();
 		} finally {
 			busy = false;
 			draw(mark, line);

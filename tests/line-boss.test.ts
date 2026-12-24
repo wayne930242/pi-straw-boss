@@ -86,6 +86,21 @@ test("the boss moves an entry, and the page's next reading has it at once; an en
 	assert.deepEqual(await w.act("pause"), [404, "not_found"], "it makes no line");
 });
 
+test("to the front goes past a booking whose time is still to come, and the answer names it: the booking has its time all the same; one that is due is stepped before", async () => {
+	const w = desk(), run = w.command("gate").ticket.try().turn!, at = w.wall.now() + 20 * MIN, release = w.session("duty").join("release", { booked: at, after: { at }, urgent: "x" }), [a, b] = ["a", "b"].map((x) => w.command(x));
+	const move = async (body: object) => (await w.panel("move", { line: LINE, ...body })).body;
+	assert.deepEqual(w.view().waiters.map((x) => x.entry.what), ["release", "a", "b"]);
+	assert.deepEqual(await move({ entry: b!.id, first: true }), { done: true, booked: { what: "release", at } });
+	assert.deepEqual([w.view().waiters.map((x) => x.entry.what), w.entry(b!.id)!.pin!.before], [["release", "b", "a"], a!.id]);
+	assert.deepEqual(await move({ entry: release, first: true }), { done: true, booked: { what: "release", at } });
+	assert.equal(w.entry(release)!.pin, undefined);
+	assert.deepEqual(await move({ entry: a!.id, before: release }), { done: true, booked: { what: "release", at } }, "nor does a move right before it take its time");
+	w.pass(21 * MIN, () => run.beat(), a!.ticket.try, b!.ticket.try);
+	assert.deepEqual(w.view().waiters.map((x) => x.entry.what)[0], "release");
+	assert.deepEqual(await move({ entry: a!.id, first: true }), { done: true });
+	assert.deepEqual(w.view().waiters.map((x) => x.entry.what).slice(0, 2), ["a", "release"]);
+});
+
 test("a move he asked for from an older look is refused when the entry stands ahead already, so it never goes back", async () => {
 	const w = desk();
 	w.command("gate").ticket.try();

@@ -1,7 +1,8 @@
+import { clock } from "../capacity.ts";
 import { type HerdrRun, type Session, workspaces } from "../herdr.ts";
 import type { LineReading } from "../lineboard.ts";
 import { adopted, capText, changed, offerText, withCli } from "../lineops.ts";
-import { ANSWER_MS, able, type Entry, type Line, type LineLook, lineNames, lineOf, type Table } from "../lines.ts";
+import { ANSWER_MS, able, bookedAt, type Entry, type Line, type LineLook, lineNames, lineOf, type Table } from "../lines.ts";
 import { forecast, ranOf, spanText } from "../linetext.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { nameOf } from "../reach.ts";
@@ -65,7 +66,7 @@ export function createLineWatch(d: LineWatchDeps) {
 		if (slept) await again(() => changed(line, (t) => {
 			const at = d.now(), look = t.look();
 			for (const { id } of [...look.holders.flatMap((h) => h.entry ?? []), ...look.waiters.map((w) => w.entry)]) {
-				const { entry, k } = t.find(id)!, moved = { ...entry, ...(entry.lateAt === undefined ? {} : { lateAt: entry.lateAt + slept }) };
+				const { entry, k } = t.find(id)!, moved = { ...entry, ...(entry.lateAt === undefined ? {} : { lateAt: bookedAt(entry) === undefined ? entry.lateAt + slept : Math.max(entry.lateAt, at + LATE_FLOOR_MS) }) }; // a booking's time does not move, and one slept over is late from the wake on
 				for (const f of ["startedAt", "told", "asked", "left"] as const) if (entry[f] !== undefined) moved[f] = Math.min(at, entry[f] + slept);
 				t.put(moved, k);
 			}
@@ -113,14 +114,15 @@ export function createLineWatch(d: LineWatchDeps) {
 			if (now - since >= PAUSE_MS && (await tower(`line-pause:${line.name}:${since}`, async () => p.by, `Resource line ${line.name} is paused without an end for ${spanText(now - p.at)}: ${p.why || "no reason given"}. ${waitingText(l)} Resume it, or pause it again with an until (tower_line).`))) await told();
 		}
 
-		// An entry's first forecast says when it has waited twice as long. A pause does not count: the entry is measured by a new forecast after it.
-		const times = forecast(l, now, ran), fresh = l.waiters.filter((w) => (p ? w.entry.lateAt !== undefined : !w.kept && !w.carried && w.entry.lateAt === undefined && times.has(w.entry.id)));
+		// An entry's first forecast says when it has waited twice as long; a booking is late 5 minutes after its time. One that waits for a booking counts too: one after the other could hold it for good, unheard. A pause does not count: the entry is measured by a new forecast after it.
+		const times = forecast(l, now, ran), fresh = l.waiters.filter((w) => (p ? w.entry.lateAt !== undefined : !w.kept && !w.carried && w.entry.lateAt === undefined && (bookedAt(w.entry) !== undefined || times.has(w.entry.id))));
 		if (fresh.length) await changed(line, (t) => {
-			for (const w of fresh) { const at = t.find(w.entry.id); if (at) t.put({ ...at.entry, lateAt: p ? undefined : now + 2 * Math.max(LATE_FLOOR_MS, times.get(w.entry.id)!.high) }, at.k); }
+			for (const w of fresh) { const at = t.find(w.entry.id); if (at) t.put({ ...at.entry, lateAt: p ? undefined : ((booked) => (booked !== undefined ? Math.max(booked, now) + LATE_FLOOR_MS : now + 2 * Math.max(LATE_FLOOR_MS, times.get(w.entry.id)!.high)))(bookedAt(w.entry)) }, at.k); }
 		});
-		const late = l.waiters.filter((w) => able(w) && !w.entry.misses && w.entry.late === undefined && now > (w.entry.lateAt ?? Infinity)).map((w) => w.entry);
-		if (late.length && (await tower(`line-late:${line.name}:${late.map((e) => e.id).join(",")}`, () => workspaceOf(late[0]!), `Resource line ${line.name}: ${late.map((e) => `${named(e)} has waited ${spanText(now - e.queuedAt)}`).join(", ")}, over twice the forecast. Now: ${l.holders.map((h) => (h.entry ? named(h.entry) : "a turn this sb cannot read")).join(", ") || "nobody"}. The order, the width and the caps are yours (tower_line, board_read {only:"lines"}); nothing is wrong when the line is just long.`)))
-			await changed(line, (t) => { for (const e of late) { const at = t.find(e.id); if (at) t.put({ ...at.entry, late: now }, at.k); } });
+		const late = l.waiters.filter((w) => (w.barred !== undefined || (able(w) && !w.entry.misses)) && w.entry.late === undefined && now > (w.entry.lateAt ?? Infinity)), long = late.filter((w) => bookedAt(w.entry) === undefined), bookings = l.waiters.filter((b) => late.some((w) => w.barred === b.entry.id));
+		const said = [long.length && `${long.map((w) => `${named(w.entry)} has waited ${spanText(now - w.entry.queuedAt)}`).join(", ")}, over twice the forecast`, ...late.filter((w) => !long.includes(w)).map((w) => `${named(w.entry)} has booked ${clock(bookedAt(w.entry)!, now)} and still waits`)].filter(Boolean).join("; ");
+		if (late.length && (await tower(`line-late:${line.name}:${late.map((w) => w.entry.id).join(",")}`, () => workspaceOf(late[0]!.entry), `Resource line ${line.name}: ${said}. Now: ${l.holders.map((h) => (h.entry ? named(h.entry) : "a turn this sb cannot read")).join(", ") || "nobody"}.${bookings.length ? ` Kept back for a booking: ${bookings.map((b) => `${named(b.entry)} at ${clock(bookedAt(b.entry)!, now)}`).join(", ")}.` : ""} The order, the width and the caps are yours (tower_line, board_read {only:"lines"}); nothing is wrong when the line is just long.`)))
+			await changed(line, (t) => { for (const { entry: e } of late) { const at = t.find(e.id); if (at) t.put({ ...at.entry, late: now }, at.k); } });
 		return { look: line.look(), past: line.past };
 	}
 	return {
