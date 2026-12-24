@@ -82,7 +82,7 @@ export function createOperate({ control, files, mirrors, net, call, active }: Se
 			let latest: OperateScope | undefined, epoch = 0, ended = false, ticket = 0;
 			/** The newest request of each watch id: an earlier one still setting up when a later one (or `stop`) came does not register, so no watch lives outside `watches`, where `enforce` and `stop` reach it. */
 			const newest = new Map<string, number>();
-			mirrors.open(stream, (event, data) => sink(`m:${(data as { key?: string }).key ?? ""}`, event, data));
+			mirrors.open(stream, (event, data) => sink(`m:${(data as { key?: string }).key ?? ""}`, event, data), { every: 250 });
 			/** Each watch and mirror keeps the scope it was asked under; whatever unit has left it ends here (§1.5: an admin's removal ends open operate streams at once). */
 			const enforce = async (next?: OperateScope) => {
 				for (const [id, held] of watches) {

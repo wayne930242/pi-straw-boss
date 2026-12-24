@@ -2363,12 +2363,12 @@ New entries appear when pi writes them; text still being streamed is not in the 
 
 ##### Terminal mirror
 
-The **Terminal** button opens a live mirror of the unit's pane beside the log. The server sends only colours and attributes, the page draws the rows as text, and the mirror refreshes within a second while the pane changes.
+The **Terminal** button opens a live mirror of the unit's pane beside the log. The server sends only colours and attributes, the page draws the rows as text, and the mirror follows the pane as it changes.
 
 <details>
 <summary>Details</summary>
 
-The tile shows what the unit's pane shows, with colours and attributes, updated within a second while it changes (at most 4 reads a second, shared by every page that shows it, and none while no page does). The server sends only colour and attribute escapes, and the page builds the rows from text. **Fit width** scales the tile and scrolls to the bottom, where pi's editor is; otherwise it keeps its size and scrolls sideways, as on a phone. While the session waits for a secret (`secret_drop`) nothing is read and the tile says so. A tile pauses 5 s after its browser tab is hidden and resumes when it shows. A read-only question panel offers **Show terminal** too. On a phone the mirror is display only: typing or tapping in it sends nothing.
+The tile shows what the unit's pane shows, with colours and attributes, as it changes: at most 30 updates a second on this computer and 10 on a paired device, and none kept waiting for a page whose connection is slow (it gets the newest rows once it can). The server follows Herdr's live stream of the pane (`herdr terminal session observe`), one for every page that shows it and none while no page does; it does not change the pane's size. Where that stream does not work (on Windows, with a Herdr that has none, or one that sends something the server does not know), the server reads the pane instead, at most 4 times a second, and tries the stream again after a minute. The server sends only colour and attribute escapes, and the page builds the rows from text. Rows you have selected text in are redrawn once the selection is gone. **Fit width** scales the tile and scrolls to the bottom, where pi's editor is; otherwise it keeps its size and scrolls sideways, as on a phone. While the session waits for a secret (`secret_drop`) nothing is read, the stream is closed, and the tile says so; what arrived while the secret was open is dropped unsent. A tile pauses 5 s after its browser tab is hidden and resumes when it shows. A read-only question panel offers **Show terminal** too. On a phone the mirror is display only: typing or tapping in it sends nothing.
 
 </details>
 

@@ -102,6 +102,8 @@ export interface GuiHostOptions {
 	startedLater?(pid: number): Promise<string | undefined>;
 	/** How long the hand-over waits for it; `RECLAIM_START_WAIT_MS` by default. */
 	startWaitMs?: number;
+	/** Herdr's live stream for the terminal mirrors (screen.ts); without it they poll. */
+	observe?: GuiOptions["observe"];
 	/** Whether the GUI listens; false (`gui: false`) keeps only the hub and its gate tracking, which the terminal's yes of an ally run's gated call needs. */
 	listen?: boolean;
 	/** The GUI's way to the link holder. */
@@ -287,7 +289,7 @@ export function createGuiHost(o: GuiHostOptions) {
 			...(o.auto ? { auto: o.auto } : {}), asks: { answer: (id, json, remote) => o.asks?.()?.answer(id, json, remote) ?? { status: 503, body: { error: "unavailable", reason: "The questions are not kept yet; try again in a moment." } } },
 			...(o.lines ? { line: createLinePanel({ watch: o.lines, now: () => cfg.now(), log: (event, facts) => log.line(event, facts) }) } : {}),
 			board: createBoardPanel({ dir: boardDir, read: () => net.read(), tell: o.tell ?? (async () => false) }),
-			net, stateDir: slot.stateDir, call: cfg.call, hub, dir: o.bundle ?? BUNDLE, paired: join(dir, "paired.json"), answered, port: prefer.port, remotePort: prefer.remotePort, ...(prefer.keep ? { keep: prefer.keep } : {}), bindWaitMs: wait, desk: cfg.env.STRAW_BOSS_DESK === "1", view, music: musicDirOf(cfg.env),
+			net, stateDir: slot.stateDir, call: cfg.call, observe: o.observe, hub, dir: o.bundle ?? BUNDLE, paired: join(dir, "paired.json"), answered, port: prefer.port, remotePort: prefer.remotePort, ...(prefer.keep ? { keep: prefer.keep } : {}), bindWaitMs: wait, desk: cfg.env.STRAW_BOSS_DESK === "1", view, music: musicDirOf(cfg.env),
 			lan: { panel: host.panel, overlay: host.faces, ...(slot.primary ? { file: join(dir, "lan.json") } : {}), notify: host.event, log: (event, fields) => log.line(event, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? v : JSON.stringify(v)]))) },
 			link: { call: (name, args) => o.link.call(name, args), enable: () => o.link.enable() }, ...(o.operateHost ? { operateHost: o.operateHost() } : {}), ...(o.tower ? { tower: o.tower } : {}), trust: { answer: trust.answer, watch: trust.watch },
 			server: { status: () => o.status(), log: (lines) => tailLog(fileOf(slot, "log"), lines), restart: async (reason) => (o.restart ? o.restart(reason) : { status: 501, body: { error: "unavailable", reason: "This server cannot restart itself." } }) },

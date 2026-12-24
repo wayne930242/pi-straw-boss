@@ -2,6 +2,7 @@ import { h, replay } from "./dom.ts";
 import type { Tile } from "./layer.ts";
 import { m } from "./sentences.ts";
 import { type Conn, type Frame, MAX_ROWS, mountConns, type Post, type TermState } from "./mirrorconn.ts";
+import { onSelectionEnd, selectedIn } from "./selection.ts";
 
 export type { Frame, Post, TermState } from "./mirrorconn.ts";
 
@@ -66,13 +67,15 @@ export function rowSpans(row: string): Span[] {
 	push(row.slice(at));
 	return out;
 }
-/** A frame into the rows of `box`: the row count first, then each row it sets, built from text nodes. */
-export function applyFrame(box: HTMLElement, f: Frame) {
+/** A frame into the rows of `box`: the row count first, then each row it sets, built from text nodes. A row the reader's selection touches is not redrawn, which would end the selection: its number goes to `held`. */
+export function applyFrame(box: HTMLElement, f: Frame, held?: Set<number>) {
 	const n = Math.min(Math.max(0, Number(f.rows) || 0), MAX_ROWS);
+	const picked = held && selectedIn(box) ? getSelection()!.getRangeAt(0) : undefined;
 	while (box.children.length < n) box.append(h("div", { class: "tr" }));
 	while (box.children.length > n) box.lastElementChild!.remove();
 	for (const [i, row] of Array.isArray(f.set) ? f.set : []) {
 		if (!Number.isInteger(i) || i < 0 || i >= n || typeof row !== "string") continue;
+		if (picked?.intersectsNode(box.children[i]!)) { held!.add(i); continue; }
 		box.children[i]!.replaceChildren(...rowSpans(row).map((s) => {
 			if (!s.cls && !s.fg && !s.bg) return s.text;
 			const span = h("span", s.cls ? { class: s.cls } : null, s.text);
@@ -151,7 +154,9 @@ export function mountTerminals({ tiles, post, stream, pad }: { tiles: { open(til
 		}
 		new ResizeObserver(() => fit(t)).observe(t.scroll);
 		open.set(key, t);
-		Object.assign(t, conns.join(key, { rows: (_, f, size) => (applyFrame(t.box, f), size && fit(t), t.first && f.whole && ((t.first = false), requestAnimationFrame(() => (t.scroll.scrollTop = t.scroll.scrollHeight)))), state: () => say(t), end: () => t.end?.(), taken: () => t.taken?.() }));
+		const held = new Set<number>();
+		onSelectionEnd(t.box, () => (applyFrame(t.box, { key, rows: t.conn.rows.length, set: [...held].filter((i) => i < t.conn.rows.length).map((i) => [i, t.conn.rows[i]!]) }), held.clear()));
+		Object.assign(t, conns.join(key, { rows: (_, f, size) => (applyFrame(t.box, f, held), size && fit(t), t.first && f.whole && ((t.first = false), requestAnimationFrame(() => (t.scroll.scrollTop = t.scroll.scrollHeight)))), state: () => say(t), end: () => t.end?.(), taken: () => t.taken?.() }));
 		const { conn } = t;
 		if (conn.rows.length) applyFrame(t.box, { key, rows: conn.rows.length, set: conn.rows.map((row, i) => [i, row]) });
 		if (conn.phase !== "connecting") say(t);

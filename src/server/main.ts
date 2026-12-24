@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { allyLabel } from "../boardauto.ts";
 import { herdrApi, herdrCall, herdrRun, panes, socketRun, workspaces } from "../herdr.ts";
+import { observed } from "../screen.ts";
 import { inside } from "../link/routing.ts";
 import { type HeadlessDeps, headlessConfig, serverWorld } from "./headless.ts";
 import { createHeadlessKit, type IntercomLike } from "./kit.ts";
@@ -676,6 +677,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	guiHost = createGuiHost({
 		meter,
 		...(auto ? { auto: autoPanel(auto, unattended) } : {}),
+		...(o.herdr?.call || process.platform === "win32" ? {} : { observe: observed(slot.herdr) }), // a shell holds each observer, which Windows does not have
 		listen: o.gui !== false, onAllow: (note) => allows.note(note),
 		slot, kit, log, pid, version, started: () => own.started, runs: (record) => runsAs({ alive, startOf }, record), startedLater: gui.startedLater ?? (o.startOf ? async (other) => o.startOf!(other) : (other) => startedLater(other, { hold: false })), startWaitMs: gui.startWaitMs, waiting: gui.waiting,
 		sessions: async () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))),

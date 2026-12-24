@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { askOf, openCalls, pendingOf, questionsOf, waitsForSecret, withPending } from "../src/ask.ts";
+import { askOf, openCalls, pendingOf, questionsOf, secretOf, waitsForSecret, withPending } from "../src/ask.ts";
 import type { Net, Unit } from "../src/net.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "psb-ask-test-"));
@@ -163,6 +163,17 @@ test("the answer panel's pure rules: the body it sends, what it says for each ou
 	const unit = { name: "u", control: true, live: true, mark: "waiting" as const, online: true };
 	assert.equal(blocked({ ...unit, answerable: true }), "Answer above or in pi");
 	assert.equal(blocked(unit), "It waits on a dialog; answer it in its terminal.");
+});
+
+test("secretOf: names the last secret_drop in the file, so that one opened and closed between two looks is noticed, and a mention of it in text is none", async () => {
+	const none = await secretOf(file(user("hi"), asked("c0"), result("c0", "say \"secret_drop\""))), open = await secretOf(file(user("hi"), asked("c1", {}, "secret_drop")));
+	assert.deepEqual(none, { open: false, last: undefined });
+	assert.equal(open.open, true);
+	const passed = await secretOf(file(user("hi"), asked("c1", {}, "secret_drop"), result("c1", "done"), user("go on")));
+	assert.deepEqual([passed.open, Boolean(passed.last)], [false, true], "over, and still named");
+	const again = await secretOf(file(user("hi"), asked("c1", {}, "secret_drop"), result("c1", "done"), asked("c2", {}, "secret_drop"), result("c2", "done")));
+	assert.equal(again.open, false);
+	assert.notEqual(again.last, passed.last, "a second one has another name");
 });
 
 test("waitsForSecret: any open call of secret_drop, and a file that cannot be read through; a missing file (a new session) is not", async () => {

@@ -82,6 +82,23 @@ test("a frame sets the row count first, then the rows it names; a whole frame se
 	assert.equal(b.children.length, 0);
 });
 
+test("a row the reader has selected is not redrawn until the selection is gone, and the others are", () => {
+	const b = box(), held = new Set<number>();
+	applyFrame(b, { key: "k", rows: 3, whole: true, set: [[0, "one"], [1, "two"], [2, "three"]] }, held);
+	const picked = [b.children[1] as unknown as El], sel = { isCollapsed: false, anchorNode: picked[0], getRangeAt: () => ({ intersectsNode: (el: El) => picked.includes(el) }) };
+	Object.assign(b, { contains: (el: El) => el === picked[0] });
+	Object.assign(globalThis, { getSelection: () => sel });
+	try {
+		applyFrame(b, { key: "k", rows: 3, set: [[0, "ONE"], [1, "TWO"]] }, held);
+		assert.deepEqual([b.children.map((r) => r.textContent), [...held]], [["ONE", "two", "three"], [1]]);
+		sel.isCollapsed = true;
+		applyFrame(b, { key: "k", rows: 3, set: [[1, "TWO"]] }, held);
+		assert.deepEqual(b.children.map((r) => r.textContent), ["ONE", "TWO", "three"]);
+	} finally {
+		Reflect.deleteProperty(globalThis, "getSelection");
+	}
+});
+
 test("a 60 × 200 frame applies within the page's budget", () => {
 	const b = box(), row = Array.from({ length: 40 }, (_, i) => `\x1b[38;5;${i}m${"x".repeat(5)}`).join("");
 	const set = Array.from({ length: 60 }, (_, i): [number, string] => [i, row]);

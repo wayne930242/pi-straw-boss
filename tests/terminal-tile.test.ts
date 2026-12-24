@@ -54,7 +54,7 @@ class El {
 	}
 }
 const listeners: (() => void)[] = [];
-const doc = { hidden: false, createElement: () => new El(), addEventListener: (_: string, f: () => void) => listeners.push(f) };
+const doc = { hidden: false, createElement: () => new El(), addEventListener: (type: string, f: () => void) => void (type === "visibilitychange" && listeners.push(f)) };
 Object.assign(globalThis, { document: doc, ResizeObserver: class { observe() {} }, requestAnimationFrame: (f: () => void) => f() });
 const { mountTerminals } = await import("../gui/mirror.ts");
 const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
