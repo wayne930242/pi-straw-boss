@@ -12,7 +12,7 @@ import type { AutoMode } from "./automode.ts";
 import { UNATTENDED } from "./autoops.ts";
 import type { AskOps } from "./askops.ts";
 import { type AskRecord, GONE_MS } from "./askstore.ts";
-import { checkNeed, type NeedCard, needDigest } from "./needcard.ts";
+import { checkNeed, type NeedCard, needDigest, type Place, PLACES, refusalLines } from "./needcard.ts";
 import { type NightList, nightList } from "./nightlist.ts";
 import { akin, goText, nightRule, sameQuestion, waitText } from "./nightrule.ts";
 import { fold } from "./nightwords.ts";
@@ -85,7 +85,7 @@ export interface Round {
  */
 export interface Night { until?: string; words?: string; collector?: string; retarget?: true }
 /** What he sees before he confirms auto mode (bossauto.ts). `mark` names this state, so a confirm of another one is told apart. */
-export interface Before { mark?: string; until?: string; proposed?: string; asked: number; reported: number; open: number; silent: string[]; untold: string[] }
+export interface Before { mark?: string; until?: string; proposed?: string; asked: number; reported: number; open: number; /** How many of the open cards change something in each place. */ where?: Partial<Record<Place, number>>; silent: string[]; untold: string[] }
 
 export interface RoundDeps {
 	/** The state root, where `auto.json` is. */
@@ -456,7 +456,7 @@ export function createRound(d: RoundDeps) {
 			if (had) return { q: `Q${had.n}`, state: had.state, question: card.question };
 			const twin = openCards().find((r) => own(r) && r.questions![0]!.question === card.question);
 			const r = asks.store.openNeed({ asker: { ...by, ...asks.seen()?.place(by.session) }, card, ...(live() ? { round: round!.id } : {}) });
-			d.log("auto-card", { n: r.n, touches: r.need.touches.join(",") || "none", undo: r.need.undo !== false, by: by.session.slice(0, 8) });
+			d.log("auto-card", { n: r.n, touches: r.need.touches.join(",") || "none", where: r.need.where.join(","), undo: r.need.undo !== false, by: by.session.slice(0, 8) });
 			return { q: `Q${r.n}`, state: r.state, question: card.question, fresh: true, ...(twin ? { twin: `Q${twin.n}` } : {}) };
 		});
 	}
@@ -467,7 +467,7 @@ export function createRound(d: RoundDeps) {
 		settle();
 		if (!live()) return no(d.auto.view().on ? "no round is open, so there is no plan to keep: post a question with `auto ask`" : NONE);
 		const { report: given, lines } = checkReport(request.report, d.now());
-		if (!given) return no(`Nothing was kept. Fix these and report again:\n${lines.join("\n")}`);
+		if (!given) return no(`Nothing was kept. Fix these and report again:\n${refusalLines(lines)}`);
 		if (given.needs.length && d.auto.view().on) return no("Nothing was kept: he rests now, so post each question with `auto ask`, which answers at once; a report of the night carries the plan and `reached` alone");
 		const posted = post(by, given.needs, false);
 		if (typeof posted === "string") return no(posted);
@@ -488,7 +488,7 @@ export function createRound(d: RoundDeps) {
 		const night = d.auto.view().on;
 		if (!live() && !night) return no(NONE);
 		const { card, lines } = checkNeed(request.need);
-		if (!card) return no(`Nothing was kept. Fix these and post it again:\n${lines.join("\n")}`);
+		if (!card) return no(`Nothing was kept. Fix these and post it again:\n${refusalLines(lines)}`);
 		const spoken = night ? putBefore(by.session, card) : undefined, posted = post(by, [card], true);
 		if (typeof posted === "string") return no(posted);
 		const c = posted[0]!;
@@ -575,8 +575,8 @@ export function createRound(d: RoundDeps) {
 		before(): Before | undefined {
 			settle();
 			if (round?.state !== "collecting") return undefined;
-			const now = { ...(round.until ? { until: round.until } : {}), ...counts(round) };
-			return { mark: digestOf([round.id, now, openCards().map((r) => r.n)]), ...now };
+			const waiting = openCards(), where = Object.fromEntries(PLACES.map((p) => [p, waiting.filter((r) => r.need.where.includes(p)).length] as const).filter(([, n]) => n));
+			return { mark: digestOf([round.id, round.until ?? "", counts(round), waiting.map((r) => r.n)]), ...(round.until ? { until: round.until } : {}), ...counts(round), ...(waiting.length ? { where } : {}) };
 		},
 		/** Resolves once all work now open has ended (tests). */
 		settled: async () => { while (open.size) await Promise.all(open); },

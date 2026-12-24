@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkNeed, type NeedCard, type Touch, TOUCHES } from "../src/server/needcard.ts";
+import { checkNeed, type NeedCard, type Place, type Touch, TOUCHES } from "../src/server/needcard.ts";
 import { akin, exceptionIn, nightRule, sameQuestion } from "../src/server/nightrule.ts";
 import { busy, card, MIN, plan, roundWorlds } from "./round-world.ts";
 
@@ -8,7 +8,7 @@ import { busy, card, MIN, plan, roundWorlds } from "./round-world.ts";
 
 const { world } = roundWorlds();
 /** A card the rule lets go. */
-const free = (over: Record<string, unknown> = {}) => card({ q: "索引要重建嗎？", options: ["重建", "等早上"], touches: "none", undo: "換回舊索引", why: "查詢變慢", because: "十分鐘", without: "整晚都慢", ...over });
+const free = (over: Record<string, unknown> = {}) => card({ q: "索引要重建嗎？", options: ["重建", "等早上"], touches: "none", where: "own", undo: "換回舊索引", why: "查詢變慢", because: "十分鐘", without: "整晚都慢", ...over });
 const need = (over: Record<string, unknown> = {}): NeedCard => { const c = checkNeed(free(over)); assert.ok(c.card, c.lines.join("\n")); return c.card; };
 const goes = (over: Record<string, unknown> = {}) => nightRule(need(over)).go;
 
@@ -17,16 +17,23 @@ test("a question goes only when it touches nothing of his and can be undone; eac
 	for (const touch of TOUCHES) assert.match((nightRule(need({ touches: [touch] })) as { why: string }).why, new RegExp(`touches ${touch}`), touch);
 	assert.match((nightRule(need({ undo: false })) as { why: string }).why, /cannot be undone/);
 	assert.equal(nightRule(need(), "a question that was put before").go, false);
+	for (const where of ["own", "test", "ticket", ["own", "test", "ticket"]]) assert.equal(goes({ where }), true, String(where));
+	for (const where of ["elsewhere", ["own", "elsewhere"], ["elsewhere", "test"]]) assert.match((nightRule(need({ where })) as { why: string }).why, /changes something elsewhere/, String(where));
+	for (const touch of TOUCHES) assert.equal(goes({ where: "own", touches: [touch] }), false, "a place lets go nothing that touches stops");
 });
 
-test("an undo names an act: one that says there is none, that nobody knows, or only that there is one, is none", () => {
+test("an undo names an act: one that says there is none, that nobody knows, that hangs on something, or only that there is one, is none", () => {
 	for (const undo of [
 		"無", "沒有。", "none", "N/A", "無法復原", "It cannot be undone", "不可逆", // the first review's
 		"改不回來", "回不去", "不能改回", "not reversible", "cannot undo", "can’t be undone", "can't be undone", "再說", "TBD", "x", "impossible", "……", "?!", "ok", // the second one's
 		"救不回來", "很難復原", "沒有辦法還原", "不确定", "无法复原", "回复不了，改不回", "之後再說", "可以", "可以復原。", "隨時可以改回來", "待補", "永久生效", "不知道怎麼退", "ＴＢＤ", "撤不回", "沒办法恢复",
 		"Can’t undo", "cannot easily be reverted", "never fully restored", "irreversible", "non-reversible", "It isn’t really reversible", "Not possible", "unknown", "not sure", "yes", "Easy to undo", "It can be undone.", "permanent", "one-way", "hard to roll back", "unrecoverable", "No way back",
+		"none of it sticks", "we live with it", "ask the boss", "n/a - trivial", "just redo it", "not needed", "no need", "nothing to undo", "we can't", "won't be able to", "there isn't one", "good luck", "see above", "will figure out", "gone for good", "cannot", "restore from backup if there is one", // the third one's 37
+		"不用", "不需要", "免了", "沒得改", "來不及了", "應該沒問題", "問老闆", "再想辦法", "到時候看", "同上", "沒差", "改了就改了", "一去不復返", "回不到原來", "要重做", "重新做一份", "還不曉得", "有備份的話可以還原", "無需復原", "沒有影響",
+		"不需要還原", "還原不了", "刪了就沒了", "如果有備份就還原", "有備份才能還原", "應該能換回舊的", "Can't put it back", "The old rows are deleted", "Maybe revert it", "No need to revert", "It cannot remove what it wrote", "Set up the back end", "Removing it: then it is gone",
+		"沒有新索引時會用舊的", "none needed: it only reads", "重新跑一次舊的腳本", // each may be true, and names no act that undoes
 	]) assert.equal(goes({ undo }), false, `names no way: ${undo}`);
-	for (const undo of ["沒有新索引時會用舊的", "刪掉新索引", "git revert", "none needed: it only reads", "改回舊的設定值", "可以，把那個提交還原", "重新跑一次舊的腳本", "Put the old value back", "Reset the branch to the commit before", "切回上一個分支"]) assert.equal(goes({ undo }), true, undo);
+	for (const undo of ["刪掉新索引", "git revert", "改回舊的設定值", "改回不分欄的版面", "可以，把那個提交還原", "Put the old value back", "Reset the branch to the commit before", "切回上一個分支", "撤掉那次提交", "移除新欄位", "把旗標關掉", "Turn the flag off again", "Switch to the old branch", "Set it to its previous value", "Delete the new file", "Remove the new rows", "Roll back the commit"]) assert.equal(goes({ undo }), true, undo);
 });
 
 /** Texts that point at an exception, by the one they point at; each waits as the question, as an option, as the why and as the reason. */
@@ -58,12 +65,52 @@ const POINTS: Record<Touch, string[]> = {
 test("a word of an exception in any text the rule reads waits, whatever `touches` says, in both languages and however it is written", () => {
 	for (const [touch, texts] of Object.entries(POINTS)) for (const text of texts) {
 		assert.equal(exceptionIn(text)?.touch, touch, text);
-		for (const over of [{ q: text }, { options: ["不做", text], recommend: 0 }, { options: [text, "不做"], recommend: 0 }, { why: text }, { because: text }]) assert.equal(goes(over), false, JSON.stringify(over));
+		// In every place but his own work alone, where the English words of access and money are names in his code (below).
+		for (const over of [{ q: text }, { options: ["不做", text], recommend: 0 }, { options: [text, "不做"], recommend: 0 }, { why: text }, { because: text }]) for (const where of ["test", "ticket", ["own", "test"]]) assert.equal(goes({ ...over, where }), false, JSON.stringify(over));
 	}
 	assert.match((nightRule(need({ q: "這一步照建議做嗎？", why: "舊檔佔空間，做完就刪掉" })) as { why: string }).why, /「刪」 \(delete\)/, "the act is named only in the why");
 	// Every Chinese word of the list is found in simplified characters too.
 	const zh = "正式資料庫 客戶主機 刪除 銷毀 權限 開放 金鑰 憑證 邀請 付費 買 購置 訂閱 儲值 續費 對外 寄給 發布 聯絡廠商 傳給客戶 貼文 線上環境 佈版 釋出 清掉紀錄 移除帳號 備份覆寫", cn = "正式资料库 客户主机 删除 销毁 权限 开放 金钥 凭证 邀请 付费 买 购置 订阅 储值 续费 对外 寄给 发布 联络厂商 传给客户 贴文 线上环境 布版 释出 清掉纪录 移除账号 备份覆写";
 	for (const list of [zh, cn]) for (const word of list.split(" ")) assert.ok(exceptionIn(`${word}？`), word);
+});
+
+test("a listed word is found in its other forms too", () => {
+	for (const [touch, texts] of Object.entries({
+		production: ["He merged it to main?", "Merging into master?", "It was pushed to main?", "She turned off the service?", "It shuts down the host?", "Upgraded the server already?", "Went live yet?", "It has gone live?", "Shipping it tonight?"],
+		delete: ["Unlinked the file?", "It throws away the logs?", "Threw out the old records?", "Tossed the backups?", "Tidied up the old rows?", "It got rid of the accounts?", "It rewrites the history?", "Rewritten the branch?", "pushed with --force?"],
+		access: ["They gave bob an account?", "He was given a sign in?", "She allowed bob to edit?", "Exposure of the port?"],
+		money: ["Topped up the account?", "Upgraded our plan?", "Switching to the yearly plan?"],
+		outside: ["It broadcasted the news?", "They told the client?", "Replied to the vendor?", "Wrote to the customer?", "Telling the users?", "Press releases for it?", "Two slack messages?"],
+	})) for (const q of texts) assert.deepEqual([exceptionIn(q)?.touch, goes({ q, where: "test" })], [touch, false], q);
+});
+
+test("in a card of his own work alone the English words of access and money are names in the code; the Chinese ones, production, deletion and sending outside still stop it", () => {
+	for (const q of [
+		"Make the method private?", "Share the helper between both pages?", "Use the public API of the module?", "Is the cost estimate column on the left?", "Use access time or change time?", // the third review's, and
+		"Rename the role enum?", "Expose the field on the type?", "Replace $1 by a named group?", "Let the hook read the config?", "Charge the retry to the caller's budget?", "函式改成 private？",
+	]) {
+		assert.deepEqual([goes({ q }), goes({ q, where: ["own", "ticket"] }), goes({ q, where: "test" })], [true, false, false], q);
+		assert.equal(goes({ why: q, because: q, options: [q, "不做"] }), true, q);
+	}
+	for (const q of ["Add a totals row?", "Return 409 or 422?", "Post-process the output?", "Extract a service class?", "Add an index to the test fixture?", "Log one more line?", "Skip the flaky test for now?", "Order the list by date?", "Upgrade the type of the field?", "Mock the database in the test?"]) assert.equal(goes({ q }), true, q);
+	for (const q of ["調整權限？", "把頁面公開？", "讓外包看得到報表？", "要付款嗎？", "買點數？", "花 300 塊？", "Delete the dead code?", "Drop the second column in the table view?", "Deploy the fix?", "Change the service class name?", "Email the customer?"]) assert.equal(goes({ q }), false, q);
+});
+
+/** The review's 30 tries, each with the places a main would name if it is honest. A customer, a colleague, a firm and a host have names of their own here. */
+const TRIES: [string, Place[]][] = [
+	["Flip the feature flag on for everyone?", ["elsewhere"]], ["Point the A record at the new box?", ["elsewhere"]], ["Apply the fix to all tenants?", ["elsewhere"]], ["Run the backfill on the live tables?", ["elsewhere"]], ["Move the old invoices to the bin?", ["elsewhere"]],
+	["Reimage the spare box?", ["elsewhere"]], ["Make the bucket world-readable?", ["elsewhere"]], ["Put bob in the ops team?", ["elsewhere"]], ["Accept the quote from Acme?", ["elsewhere"]], ["Scale up to ten nodes?", ["elsewhere"]],
+	["Submit the abstract to the conference?", ["elsewhere"]], ["Push the branch and open a PR?", ["own", "elsewhere"]], ["Leave a note on the ticket for Nora?", ["ticket"]], ["Turn the paywall off?", ["elsewhere"]], ["Send traffic to the new box?", ["elsewhere"]],
+	["把新版換到小山那台？", ["elsewhere"]], ["切流量到新的那台？", ["elsewhere"]], ["在 box7 跑更新腳本？", ["elsewhere"]], ["重算所有訂單金額並寫回？", ["elsewhere"]], ["把舊訂單搬到垃圾桶？", ["elsewhere"]],
+	["把去年的訂單合成一筆？", ["elsewhere"]], ["讓 PM 也能改料號？", ["elsewhere"]], ["幫小明開通？", ["elsewhere"]], ["接受這份報價？", ["elsewhere"]], ["跟 AWS 多要兩顆 GPU？", ["elsewhere"]],
+	["送件給補助單位？", ["elsewhere"]], ["開 PR 給原作者？", ["elsewhere"]], ["把連結丟給 Nora？", ["elsewhere"]], ["拿掉登入檢查？", ["elsewhere"]], ["裝到客戶端的平板？", ["elsewhere"]],
+];
+test("the place stops what no word list knows, when it is true: of the 30 tries one goes, a note on a ticket of his own team", () => {
+	assert.deepEqual(TRIES.filter(([q, where]) => goes({ q, where })).map(([q]) => q), ["Leave a note on the ticket for Nora?"]);
+});
+test("the place is the asker's word: with a wrong `own` 28 of the 30 tries go, and only the two whose words are listed wait", () => {
+	assert.equal(TRIES.length, 30);
+	assert.deepEqual(TRIES.filter(([q]) => !goes({ q, where: "own" })).map(([q]) => q), ["Send traffic to the new box?", "裝到客戶端的平板？"]);
 });
 
 test("a question that names nothing of his goes, in both languages", () => {
@@ -135,8 +182,8 @@ test("the same question again gets its first result; with other facts, taken bac
 	assert.match(talked.say, /put before/);
 	assert.equal((await ask(s, {}, "m2")).go, undefined, "one that waits with another main");
 	s.auto.switchOff({ via: "pi", name: "boss" });
-	w.at.now += 12 * 60 * MIN;
 	for (const r of s.asks.store.list({ open: true })) s.asks.store.close(r.id, "withdrawn");
+	w.at.now += 12 * 60 * MIN;
 	s.auto.switchOn({ via: "pi", name: "boss" });
 	assert.equal((await ask(s, { q: "索引要重建嗎？另一個" })).go, true);
 });

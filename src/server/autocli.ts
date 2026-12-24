@@ -1,7 +1,7 @@
 import { clock } from "../autostate.ts";
 import { TURN_REMOTE } from "../turnmark.ts";
 import type { AskRecord } from "./askstore.ts";
-import { CARD_SHAPE } from "./needcard.ts";
+import { CARD_SHAPE, placesText, WHERE_TEXT } from "./needcard.ts";
 import type { Asked } from "./procscli.ts";
 import { NONCE_ENV } from "./runchild.ts";
 
@@ -12,7 +12,8 @@ import { NONCE_ENV } from "./runchild.ts";
 export const AUTO_USAGE = `usage: cli.mjs auto report [--json] <<'JSON'   {"tonight": ["…"], "until": "05:30", "safeStop": "…", "reached": ["…"], "needs": [CARD, …]}
        cli.mjs auto ask [--json] <<'JSON'      CARD: ${CARD_SHAPE}
        cli.mjs auto withdraw Q12 | show Q12 [--json]
-       cli.mjs auto until 11:00   (the session that collects the round only)`;
+       cli.mjs auto until 11:00   (the session that collects the round only)
+${WHERE_TEXT}`;
 const SUBS = ["report", "ask", "withdraw", "show", "until"] as const;
 /** The most one report may carry. */
 const INPUT_MAX = 256 * 1024;
@@ -46,7 +47,7 @@ export function cardText(r: AskRecord, standing?: Standing): string {
 	const holds = r.state !== "answered" || !standing ? "" : standing.over ? "This answer is over: ask again before the act." : standing.auto ? "It holds until auto mode ends." : standing.until !== undefined ? `It holds until ${at(standing.until)}, or until auto mode ends if that comes first.` : "It is a decision and stays.";
 	return [
 		`Q${r.n} ${said}`, ...(holds ? [holds] : []), `Asked by ${r.asker.name} at ${at(r.since)}: 「${q.question}」`, ...q.options.map((o, i) => `  ${i}. ${o}${i === n.recommend ? " (recommended by the asker)" : ""}`),
-		`Why: ${n.why}`, `Why that one: ${n.because}`, `Touches: ${n.touches.join(", ") || "none"}`, `Undo: ${n.undo === false ? "cannot be undone" : n.undo}`, `Without an answer: ${n.without}`,
+		`Why: ${n.why}`, `Why that one: ${n.because}`, `Touches: ${n.touches.join(", ") || "none"}`, `Where: ${placesText(n.where)}`, `Undo: ${n.undo === false ? "cannot be undone" : n.undo}`, `Without an answer: ${n.without}`,
 	].join("\n");
 }
 const STATE: Record<AskRecord["state"], string> = { open: "open", answered: "answered by the boss", cancelled: "declined by the boss", closed: "closed" };

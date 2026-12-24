@@ -83,7 +83,7 @@ test("input that is no JSON is refused without a word of it, and a terminal is n
 	await assert.rejects(readInput(Readable.from(["x".repeat(300 * 1024)])), /over 256 KB/);
 });
 
-const need = { round: "r1", why: "客戶回報", recommend: 0, because: "測過", touches: ["production" as const], undo: "退回上一版", without: "明早仍錯" };
+const need = { round: "r1", why: "客戶回報", recommend: 0, because: "測過", touches: ["production" as const], where: ["elsewhere" as const], undo: "退回上一版", without: "明早仍錯" };
 const card = (over: Partial<AskRecord> = {}): AskRecord => ({ v: 1, id: "a".repeat(32), n: 12, kind: "need", blocking: false, asker: { session: "main-1", name: "docs-main" }, subject: "放嗎？", questions: [{ question: "放嗎？", options: ["測試通過就放", "等早上"] }], digest: "d", need, since: 0, state: "open", ...over });
 test("a printed card says first who decided: the boss, the night rule, or nobody", () => {
 	const first = (r: AskRecord) => cardText(r).split("\n")[0]!;
@@ -94,6 +94,8 @@ test("a printed card says first who decided: the boss, the night rule, or nobody
 	const ruled = first(card({ state: "closed", closed: { at: 0, why: "rule" }, ruled: { option: 0, at: 0 } }));
 	assert.match(ruled, /^Q12 NOT ANSWERED BY THE BOSS\. The night rule let it go as recommended/);
 	assert.match(first(card({ state: "closed", closed: { at: 0, why: "withdrawn" } })), /^Q12 CLOSED with no answer at \d\d:\d\d \(withdrawn\)\.$/);
+	assert.match(cardText(card()), /\nTouches: production\nWhere: elsewhere \(其他地方\)\nUndo: /, "the place, in both languages");
+	assert.match(cardText(card({ need: { ...need, where: ["own", "test", "ticket"] } })), /\nWhere: own \(自己的檔案和分支\), test \(沒有客戶使用的測試環境\), ticket \(自己團隊的票\)\n/);
 	const answered = card({ state: "answered", answer: { by: "terminal", at: 0, answerId: "x", replies: [{ choices: [0] }] } });
 	assert.match(cardText(answered, { auto: true }), /\nIt holds until auto mode ends\.\n/);
 	assert.match(cardText(answered, { over: true }), /\nThis answer is over: ask again before the act\.\n/);

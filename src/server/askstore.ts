@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ANSWER_ID, checkAnswer } from "../dialogs.ts";
 import { type Question, questionsDigest, type Reply } from "../owners.ts";
 import type { AskItem, AskKind, AskRecordKind } from "../asktypes.ts";
-import { isNeed, type Need, type NeedCard, needDigest } from "./needcard.ts";
+import { isNeed, type Need, type NeedCard, needDigest, placed } from "./needcard.ts";
 import { writeDurable } from "./towerstore.ts";
 
 // The Ask store (docs/specs/2026-11-28-boss-asks.md): every open question to the boss, one file per Ask under the slot's asks/ (askops.ts), written by this server only and each write a rename, loaded at the start so an
@@ -58,7 +58,7 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 		for (const name of readdirSync(dir)) {
 			if (name === "seq.json") { try { next = Math.max(next, Number(JSON.parse(readFileSync(join(dir, name), "utf8")).next) || 1); } catch { /* the records' numbers stand in */ } continue; }
 			if (!/^[0-9a-f]{32}\.json$/.test(name)) continue;
-			try { const r = JSON.parse(readFileSync(join(dir, name), "utf8")) as AskRecord; if (valid(r) && `${r.id}.json` === name) asks.set(r.id, r); } catch { /* a broken file is skipped and left for the boss to look at */ }
+			try { const r = JSON.parse(readFileSync(join(dir, name), "utf8")) as AskRecord; if (valid(r) && `${r.id}.json` === name) asks.set(r.id, r.need ? { ...r, need: placed(r.need) } : r); } catch { /* a broken file is skipped and left for the boss to look at */ }
 		}
 	} catch { /* no folder yet */ }
 	for (const r of asks.values()) next = Math.max(next, r.n + 1);

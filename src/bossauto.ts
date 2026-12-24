@@ -5,6 +5,7 @@ import { terminalOnlyOpts } from "./intercept.ts";
 import type { ServerLook } from "./server-look.ts";
 import type { Kit } from "./state.ts";
 import type { Before } from "./server/autoround.ts";
+import { type Place, PLACES, placesText } from "./server/needcard.ts";
 import { lastNightLines } from "./server/nightlist.ts";
 
 // `/boss auto [on [words] | off | confirm]` (docs/specs/2026-11-09-auto-mode.md, §2): the pi door, the first one. `on` stages a request on the server and the same handler then draws the confirm in this terminal (D9); the dialog is
@@ -19,6 +20,7 @@ const names = (label: string, list: string[]) => (list.length ? [`${label}: ${li
 export const beforeLines = (b: Before): string[] => [
 	b.until ? `Target: ${clock(b.until)}.` : `No target is set${b.proposed ? ` (the latest plan runs until ${clock(b.proposed)})` : ""}: nobody is told to stop.`,
 	b.open ? `${b.open} card${b.open === 1 ? "" : "s"} still open: ${b.open === 1 ? "it waits" : "they wait"} until you are back.` : "No card is open.",
+	...(b.where ? [`Where they change something: ${PLACES.flatMap((p: Place) => (b.where![p] ? `${placesText([p])} ${b.where![p]}` : [])).join(", ")}.`] : []),
 	`${b.reported} of ${b.asked} mains reported.`, ...names("No report from", b.silent), ...names("Not reached", b.untold),
 ];
 

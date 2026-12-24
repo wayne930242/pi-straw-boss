@@ -1,6 +1,6 @@
 import { clock } from "./autostate.ts";
 import type { Night } from "./server/autoround.ts";
-import { CARD_SHAPE } from "./server/needcard.ts";
+import { CARD_SHAPE, WHERE_TEXT } from "./server/needcard.ts";
 import { cliCommand } from "./server/version.ts";
 
 // What an agent is told under auto mode (docs/specs/2026-11-09-auto-mode.md, §4): written by code, in English, and shaped by the kind of session. The model never writes any of it.
@@ -8,7 +8,7 @@ import { cliCommand } from "./server/version.ts";
 export type AgentKind = "main" | "subagent" | "train" | "run";
 const KIND: Record<AgentKind, string> = {
 	// The night rule (docs/specs/2026-12-25-auto-alert.md): the server, not a tower, says whether a main's question goes. A tab's other sessions have no card, so they keep the tower.
-	main: `Decide yourself only where the boss's words in your brief or this session cover it, quoting them. Else, as a tab's main, post the question as a card, and the server answers at once, go on as you recommend or wait for the morning: ${cliCommand()} auto ask <<'JSON' with ${CARD_SHAPE}. A session that is no main, or whose card the server refuses, has to park it: call_tower why: blocked with the decision in boss and what you need. While it waits, go on with work that does not need it, or stop this line and say so in your todos.`,
+	main: `Decide yourself only where the boss's words in your brief or this session cover it, quoting them. Else, as a tab's main, post the question as a card, and the server answers at once, go on as you recommend or wait for the morning: ${cliCommand()} auto ask <<'JSON' with ${CARD_SHAPE}.\n${WHERE_TEXT}\nA session that is no main, or whose card the server refuses, has to park it: call_tower why: blocked with the decision in boss and what you need. While it waits, go on with work that does not need it, or stop this line and say so in your todos.`,
 	subagent: "Decide within your brief; else caller_ping your dispatcher with the decision and stop.",
 	train: "call_tower blocked with reply: false naming what needs the boss, then end.",
 	run: "Record a wait for the boss with tower_memory; it is parked.",
@@ -27,7 +27,7 @@ export function onNotice(since: string | undefined, kind: AgentKind = "main", ni
 	const base = `sb: auto mode is on since ${clock(since)}: the boss is away until they end it. Nothing that waits for them runs; decide only where the boss's words cover it, or park it; never wait for the boss.`;
 	if (!night) return base;
 	const main = kind === "main" ? ` A tab's main posts each new question with \`${cliCommand()} auto ask\` (one CARD on stdin), and the server answers at once: go on as you recommend, or it waits for the morning. ${night.until ? `Before ${clock(night.until)}` : "Before you stop"}, post what you reached of your plan: \`auto report\` with {"reached": ["…"]}.` : "";
-	return `${base} He rests now${night.until ? `, until about ${clock(night.until)}` : ""}${night.collector ? `; ${night.collector} collects the night` : ""}.${night.words ? ` His words: 「${night.words}」` : ""}${main}${retarget(night)}`;
+	return `${base} He rests now${night.until ? `, until about ${clock(night.until)}` : ""}${night.collector ? `; ${night.collector} collects the night` : ""}.${night.words ? ` His words: 「${night.words}」` : ""}${main}${retarget(night)}${main ? `\n${WHERE_TEXT}` : ""}`;
 }
 /** To the session that collects: no code reads a time out of his words, so the target is still the one set before them. */
 const retarget = (night: Night) => (night.retarget ? ` You collect this night, and these words came with his switch: the target is ${night.until ? `still ${clock(night.until)}` : "not set"}. If they name another time, set it now: \`${cliCommand()} auto until 10:00\`.` : "");

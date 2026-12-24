@@ -75,11 +75,11 @@ test("F003: a state that would not read back is not written: the switch is refus
 // ---- the night's cards
 
 /** A card the rule lets go, with words of its own. */
-const free = (q: string, over: Record<string, unknown> = {}) => card({ q, why: Array.from(q).reverse().join(""), because: q, without: q, options: [q, Array.from(q).reverse().join("")], touches: "none", undo: "換回舊的設定值", ...over });
+const free = (q: string, over: Record<string, unknown> = {}) => card({ q, why: Array.from(q).reverse().join(""), because: q, without: q, options: [q, Array.from(q).reverse().join("")], touches: "none", where: "own", undo: "換回舊的設定值", ...over });
 const ask = async (s: Server, need: Record<string, unknown>, session = "m1") => { const r = await s.ask("auto-ask", { session, need }); assert.equal(r.ok, true, String(r.error)); return { q: (r.card as { q: string }).q, go: r.go === true, say: String(r.say) }; };
 const report = () => JSON.parse(onDisk("auto-report.json")) as Report;
 const off = (s: Server) => String((s.auto.switchOff(boss()) as { report?: string }).report);
-const HARD = { q: "放上正式區？", why: "客戶等這個修正", because: "測試都過了", without: "明早仍錯", options: ["測試過就放", "等早上"], recommend: 0, touches: ["production"], undo: "退回上一版" };
+const HARD = { q: "放上正式區？", why: "客戶等這個修正", because: "測試都過了", without: "明早仍錯", options: ["測試過就放", "等早上"], recommend: 0, touches: ["production"], where: ["elsewhere"], undo: "退回上一版" };
 
 test("F005: a card taken back is on the morning list with what the same main posted next, also after its session rotated", async () => {
 	const w = world([busy("m1"), busy("m2")]), s = w.server();
@@ -94,7 +94,7 @@ test("F005: a card taken back is on the morning list with what the same main pos
 	w.at.now += MIN;
 	const text = off(s);
 	assert.deepEqual(report().night!.taken!.map((r) => [r.q, r.by, r.question, r.touches, r.next]), [[held.q, "m1-name", "放上正式區？", ["production"], { q: next.q, question: "版面要換兩欄嗎？", now: "went" }]]);
-	assert.match(text, /Questions their asker took back \(1\); nobody has decided them:\n- Q1, m1-name: 「放上正式區？」 Touches production\. Next it posted Q3 「版面要換兩欄嗎？」: the night rule let it go\./);
+	assert.match(text, /Questions their asker took back \(1\); each closed with no answer on the card:\n- Q1, m1-name: 「放上正式區？」 Where: elsewhere \(其他地方\)\. Touches production\. Next it posted Q3 「版面要換兩欄嗎？」: the night rule let it go\./);
 	assert.match(endEvent(report()), /1 closed with no word of his/);
 });
 
@@ -296,7 +296,7 @@ test("F010: a card whose asker left stands in the morning list with its question
 	w.at.now += MIN;
 	const text = off(s);
 	assert.deepEqual(report().night!.gone!.map((r) => [r.q, r.by, r.question]), [["Q1", "m1-name", "放上正式區？"]]);
-	assert.match(text, /Questions that closed because their asker left \(1\); nobody has decided them:\n- Q1, m1-name: 「放上正式區？」/);
+	assert.match(text, /Questions that closed because their asker left \(1\); each closed with no answer on the card:\n- Q1, m1-name: 「放上正式區？」 Where: elsewhere \(其他地方\)\./);
 });
 
 test("F011: a question another main took back, or that closed with it, is no new one; one the rule let go is", async () => {

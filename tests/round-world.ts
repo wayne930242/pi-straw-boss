@@ -21,7 +21,7 @@ export const busy = (key: string, over: Partial<Unit> = {}): U => ({ key, todo: 
 export const many = (n: number) => Array.from({ length: n }, (_, i) => busy(`m${String(i + 1).padStart(2, "0")}`));
 export const unit = ({ key, ...over }: U): Unit => ({ id: key, key, control: true, name: `${key}-name`, role: "main", mark: "idle", subs: [], ...over });
 export interface Send { to: string; text: string; id: string }
-export const card = (over: Record<string, unknown> = {}) => ({ q: "放上正式區？", why: "客戶回報", options: ["測試通過就放", "等早上"], recommend: 0, because: "測過", touches: ["production"], undo: "退回上一版", without: "明早仍錯", ...over });
+export const card = (over: Record<string, unknown> = {}) => ({ q: "放上正式區？", why: "客戶回報", options: ["測試通過就放", "等早上"], recommend: 0, because: "測過", touches: ["production"], where: ["elsewhere"], undo: "退回上一版", without: "明早仍錯", ...over });
 export const plan = (over: Record<string, unknown> = {}) => ({ tonight: ["跑完測試"], until: "05:30", needs: [], ...over });
 export const answerId = (n: number) => `answer-${String(n).padStart(12, "0")}`;
 

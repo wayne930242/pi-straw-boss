@@ -23,7 +23,7 @@ const { world, root } = roundWorlds();
 type Server = ReturnType<ReturnType<typeof world>["server"]>;
 const boss = (session?: string) => ({ via: "pi" as const, name: "boss", ...(session ? { requester: { session } } : {}) });
 const check = (s: Server, over: Record<string, unknown> = {}) => { const v = s.auto.view(), r = { cmd: "auto-check", session: "m1", rev: v.rev, hash: v.hash, ...over }; return s.round.withNight(autoReply(s.auto, r as Request)!, r); };
-const free = (over: Record<string, unknown> = {}) => card({ q: "索引要重建嗎？", why: "查詢變慢", because: "十分鐘就好", without: "整晚都慢", options: ["重建", "等早上"], touches: "none", undo: "換回舊索引", ...over });
+const free = (over: Record<string, unknown> = {}) => card({ q: "索引要重建嗎？", why: "查詢變慢", because: "十分鐘就好", without: "整晚都慢", options: ["重建", "等早上"], touches: "none", where: "own", undo: "換回舊索引", ...over });
 const report = () => JSON.parse(readFileSync(join(root(), "auto-report.json"), "utf8")) as Report;
 const targets = (w: ReturnType<typeof world>, to: string) => w.to(to).filter((x) => x.text.startsWith("The target of this night"));
 
@@ -150,7 +150,7 @@ test("the confirm shows the target, the open cards and who did not report; witho
 	const run = createBossAuto({ pi: { getSessionName: () => "boss" }, cfg: { env: {} }, s: {}, guiDir: root(), me: () => "boss", tell: (t: string) => void told.push(t) } as never, { ask: async (r: Record<string, unknown>) => autoReply(s.auto, r as Request, undefined, s.round)! } as never);
 	const ctx = { hasUI: true, ui: { confirm: async (_t: string, body: string) => (drawn.push(body), false) } } as never;
 	await run("on", ctx);
-	assert.match(drawn[0]!, /^\/boss auto on\n\nNo target is set \(the latest plan runs until 05:30\): nobody is told to stop\.\n1 card still open: it waits until you are back\.\n1 of 3 mains reported\.\nNo report from: m2-name\.\nNot reached: deaf-name\.\n\nWhile auto mode is on/);
+	assert.match(drawn[0]!, /^\/boss auto on\n\nNo target is set \(the latest plan runs until 05:30\): nobody is told to stop\.\n1 card still open: it waits until you are back\.\nWhere they change something: elsewhere \(其他地方\) 1\.\n1 of 3 mains reported\.\nNo report from: m2-name\.\nNot reached: deaf-name\.\n\nWhile auto mode is on/);
 	await s.ask("auto-until", { session: "boss", until: "11:00" });
 	await run("confirm", ctx);
 	assert.match(drawn[1]!, /\nTarget: 11:00\.\n/);
@@ -182,10 +182,10 @@ async function oneNight() {
 
 test("the morning list says first what was decided without him and how to undo it, then what waits, then plan against reached", async () => {
 	const { w, s } = await oneNight(), off = s.auto.switchOff(boss()), text = String((off as { report?: string }).report), r = report();
-	assert.deepEqual(r.night!.ruled.map((x) => [x.q, x.by, x.question, x.option, x.undo]), [["Q3", "m2-name", "索引要重建嗎？", "重建", "換回舊索引"]]);
-	assert.deepEqual(r.night!.open.map((x) => [x.q, x.touches, x.undo]), [["Q1", ["production"], true], ["Q4", [], false]]);
+	assert.deepEqual(r.night!.ruled.map((x) => [x.q, x.by, x.question, x.option, x.undo, x.where]), [["Q3", "m2-name", "索引要重建嗎？", "重建", "換回舊索引", ["own"]]]);
+	assert.deepEqual(r.night!.open.map((x) => [x.q, x.touches, x.undo, x.where]), [["Q1", ["production"], true, ["elsewhere"]], ["Q4", [], false, ["own"]]]);
 	assert.deepEqual(r.night!.plans, [{ by: "m1-name", tonight: ["跑測試", "寫文件"], reached: ["跑測試"] }, { by: "m2-name", tonight: ["整理"] }]);
-	const order = ["Decided by the night rule, not by you (1)", "- Q3 at 00:50, m2-name: 「索引要重建嗎？」 → 「重建」. Undo: 「換回舊索引」", "Questions that wait for you (2)", "- Q1, m1-name: 「放上正式區？」 It recommends 「測試通過就放」. Touches production.", "- Q4, m2-name: 「這批要刪除嗎？」 It recommends 「重建」. Cannot be undone.", "No parked wait still needs your answer.", "What each main planned and reached:", "- m1-name: planned 「跑測試」; 「寫文件」. Reached 「跑測試」.", "- m2-name: planned 「整理」. No word of what it reached."].map((part) => { const i = text.indexOf(part); assert.ok(i > 0, part); return i; });
+	const order = ["Decided by the night rule, not by you (1)", "- Q3 at 00:50, m2-name: 「索引要重建嗎？」 → 「重建」. Undo: 「換回舊索引」 Where: own (自己的檔案和分支).", "Questions that wait for you (2)", "- Q1, m1-name: 「放上正式區？」 It recommends 「測試通過就放」. Where: elsewhere (其他地方). Touches production.", "- Q4, m2-name: 「這批要刪除嗎？」 It recommends 「重建」. Where: own (自己的檔案和分支). Cannot be undone.", "No parked wait still needs your answer.", "What each main planned and reached:", "- m1-name: planned 「跑測試」; 「寫文件」. Reached 「跑測試」.", "- m2-name: planned 「整理」. No word of what it reached."].map((part) => { const i = text.indexOf(part); assert.ok(i > 0, part); return i; });
 	assert.deepEqual(order, [...order].sort((a, b) => a - b));
 	assert.doesNotMatch(text, /他答了/, "one he answered himself is no news");
 	assert.match(endEvent(r), /The night rule decided 1 question without him, and 2 wait for him: tell him once that \/boss auto in any pi lists them\./);
