@@ -27,7 +27,7 @@ export function releaseOpening(stateDir: string, p: PoolOpen, now: number, why: 
 		return then({ ...rest, state: "open", history: withHistory(x, { at: now, what: "released", n: p.n, by: p.id, why }) } as Dispatched);
 	});
 }
-/** The request with the claim's import as its first step. */
-export const poolRequest = (request: string, p: PoolOpen) => `${request}\n\nsb opened you for pool item ${p.item.id}. ${claimedText(p.item, p.n, p.file)}`;
+/** The request with the claim's import as its first step, and what the work left on its branch (`claimNote`). */
+export const poolRequest = (request: string, p: PoolOpen, note?: string) => `${request}\n\nsb opened you for pool item ${p.item.id}. ${claimedText(p.item, p.n, p.file)}${note ? `\n${note}` : ""}`;
 /** The open failed: the item goes back to the pool. */
 export const poolOpenFailed = (stateDir: string, p: PoolOpen, now: number) => void (isDispatched(p.item) ? releaseOpening(stateDir, p, now, "open failed", (x) => withOpenFailed(x, now)) : returnItem(stateDir, p.key, p.item.id, { n: p.n, now, why: "open failed" })); // a dispatched item's failed open is no new round (§3)
