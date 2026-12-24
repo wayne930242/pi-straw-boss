@@ -130,7 +130,7 @@ description: pi-straw-boss 給智慧體的每個工具，以及每個 /boss 指�
 | `/boss memory done\|choose\|decline W<n>` | 處理一個等待事項；自動模式結束後，它擱置的卡片也在這裡。 |
 | `/boss wait [-w workspace \| label \| head]` | 列出等你處理的等待卡片，並按下其中一張：完成、選一個選項、略過、回覆塔台，或開始輸入機密。有裝 rpiv 的 `ask_user_question` 時，可用 Tab 換張，選「自行輸入」回覆塔台；沒裝則沿用原本的對話框。按下、略過或回覆之後直接開下一張還在等的卡片（卡片的動作裡有**下一張**與**全部卡片**）。塔台的常駐 pane 會自己把卡片一張接一張畫出來：↑↓ 或數字標記一列，Enter 按下，←→ 換張，Esc 把按鍵還給訊息列，`/wait` 把卡片叫回來；你回答的期間不會啟動塔台 run（到最後一個卡片按鍵之後約一分鐘為止，總共最多 5 分鐘）。不回報按鍵的地方（管線、`TERM=dumb`、Windows），`/wait` 是數字選擇器。 |
 | `/boss auto` | 顯示自動模式的狀態與上一份回來清單的摘要，並列出夜間規則代為決定的問題和仍在等你的問題。 |
-| `/boss auto on [文字]`、`/boss auto confirm`、`/boss auto off` | 請求自動模式並在終端機確認；確認一個等你確認的請求；結束它，把每張仍在等你的卡片整理成一份清單拿給你看（仍開著，等你回答），並印出回來清單。 |
+| `/boss auto on [文字]`、`/boss auto confirm`、`/boss auto off` | 請求自動模式並在終端機確認；確認一個等你確認的請求；結束它，把每張仍在等你的卡片整理成一份清單拿給你看（仍開著，等你回答），並印出回來清單。自動模式已經關閉時，`off` 會和 `/boss auto` 一樣印出上一份清單。 |
 
 GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/#塔台記憶)。
 

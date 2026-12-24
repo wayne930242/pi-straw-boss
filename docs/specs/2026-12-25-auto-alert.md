@@ -60,7 +60,7 @@ over?: number; // when his answer that covers an act ended
 
 - **A card never changes.** Other words are another card, so what he approved is what was stored. The asker may withdraw an open one.
 - **`ruled` is not `answer`.** The record closes with `closed.why: "rule"`. A reader of answers can then never take the rule for his word.
-- **A gone asker.** A card follows a rotation (`rotatedTo`). Otherwise it closes as `asker-ended` after `GONE_MS`, as a blocking Ask does today, and the lists count it.
+- **A gone asker.** A card follows a rotation (`rotatedTo`). Otherwise it closes as `asker-ended` after `GONE_MS`, as a blocking Ask does today, and the lists name it.
 - **Secrets.** Every text field passes `secretShaped`; a hit refuses the whole command and names the field.
 - **How long a card is kept.** Other questions push none out. His answer about the product itself is kept 90 days, his answer that covers an act 14 days after it ended, and a card with no answer of his 14 days. One whose asker has yet to hear his answer is kept until it has. The end of an answer is written on its card, so a later night or a lost return list brings no permission back.
 - **Wait cards stay where they are.** The sheet shows open ones in the same list and presses them through the existing `tower-memory` press. A main does not post a card for a wait that is open already.
@@ -189,9 +189,10 @@ Act on it. It covers what the card says and nothing more, and replaces no releas
 
 ## Stage two: auto on
 
-`/boss auto on [words]` stages and draws its terminal confirm as today. With a round, the confirm also shows the target, how many cards stay open, and who did not report. The page's two taps and the head's `boss_auto` still switch; they take the round along.
+`/boss auto on [words]` stages and draws its terminal confirm as today. With a round, the confirm also shows the target, how many cards stay open, and who did not report. When one of these changes while it is open, his yes starts nothing: the confirm is drawn again as things stand. The page's two taps and the head's `boss_auto` still switch; they take the round along.
 
-- The round becomes `night`. The reply to a session's `auto-check` carries `night: { until, words, collector }` (not for a main opened for a teammate's device, whose text may reach that device), and the session's on notice adds: he rests now, the target, his words, how to post a new question, and to post `reached` before the target. An older session shows today's notice; it has the rest from the alert.
+- The round becomes `night`. The reply to a session's `auto-check` carries `night: { until, words, collector }` (not for a main opened for a teammate's device, whose text may reach that device), and the session's on notice adds: he rests now, the target, his words, how to post a new question, and to post `reached` before the target. An older session shows today's notice; it has the rest from the alert. When Herdr is too slow to say whom the session's pane was opened for, the session hears the target and the command at once, without his words, and asks again until it has them.
+- Words typed with `/boss auto on` may name another time, and no code reads one. The notice of the session that collects then says which target still stands and how to set it anew, and wakes that session.
 - At the target the server sends the collector one message. The collector tells the others to stop at their safe point, lets a running deployment or database change finish, and follows the sleep steps of the skill.
 - Without a round everything works as today, and the night rule below applies too.
 
@@ -214,9 +215,11 @@ While auto mode is on, a main posts its question with `auto ask`. The server ans
 **Go as recommended**, only if all of these hold:
 
 1. `touches` is `none`, written out;
-2. `undo` says how;
+2. `undo` names an act. "No", "not sure", "later" or "it can be undone" names none, nor do one or two characters;
 3. no word of the card points at one of the five exceptions (below);
-4. the question is new. The same card gets its first result again. The same question waits when the session put it before with other facts (a card it took back counts), when it is open with another main, or when he has answered or declined it.
+4. the question is new (below).
+
+**A new question.** The same card gets its first result again. The same question waits when the session put it before with other facts, or when another main has put it and the rule did not let it go: it waits there, was taken back, closed with its asker, or has his answer. A question put in other words waits as well, when the same main has a card that still waits, or one of this evening that was taken back or closed, and the new card names that card or its ticket, or has most of its words (half those of the question, or more than half of all the card's). The evening begins with the round. Any other card after one that was taken back only stands beside it on the morning list.
 
 **Otherwise it waits**: the card stays open for the morning, and the reply says to go on with other work.
 
@@ -225,22 +228,26 @@ While auto mode is on, a main posts its question with `auto ask`. The server ans
 - **Logged before the act.** `ruled` is written before the reply, so a decision that is not on the morning list was never allowed.
 - **The refusal text** of `ask_user_question` and the others names this command, in place of "park it with `call_tower`", for mains.
 
-**The word check.** The question and options are searched for words of the five exceptions (listed below). A hit makes the card wait whatever `touches` says. A deployment word is no hit when a named test environment is its place (「部署到測試區」, 「測試區重新部署」), since he listed only 正式區. A condition, an order or a second place between them (「測試區通過就部署」, 「部署到測試區再上線」) is a hit. An `undo` that names no way back counts as none.
+**The word check.** The question, the options, `why` and `because` are searched for words of the five exceptions (`src/server/nightwords.ts`), and a hit makes the card wait whatever `touches` says. `without` and `undo` are not searched: they say what happens with no act, and what comes after it.
 
-Tried on the 32 needs of the first round, this list hit 19 of the 22 exceptions and none of the 10 others: 正式區, 正式站, 正式環境, 上線, 部署, 佈版, 刪除, 刪掉, 清空, 權限, 公開, 寄出, 寄信, 對外, 付費, 花錢, 購買, production, deploy, npm publish, delete, drop table, force push. A wider one (with 發布, 開放, 移除, release, grant) hit 20 and also 3 of the 10 others. Both were chosen on those same 32, and the allowance for test environments was not tried, so expect worse in the field. The three misses show its place: `touches` is the first line, the words are the second, the morning list is the third.
+- **The list is wide on purpose.** A question that waits for nothing costs him one line in the morning; one that goes wrongly costs his trust. When the rule is unsure, it waits. The list holds both languages with their inflections, English on word borders. Removing or clearing counts only when the text names what is kept (data, files, records, accounts, backups and the like), so "remove the unused import" goes.
+- **One reading of every text.** Case, width, typographic quotes and hyphens, invisible characters, spaces inside Chinese, and simplified characters are folded in one place (`fold`), for the undo as for the question.
+- **A test environment.** He listed only 正式區, so a deployment word is no hit when a test environment is what the text ends on (「部署修正版到測試區」, `deploy the fix to staging`, 「測試區重新部署」), with no second place, order or condition between them. With any other wording it waits, 「部署到測試區，讓大家早上看」 too.
 
-**What it does not stop.** A main that calls a deletion "tidying up" and claims an undo gets a go. The rule adds no power, though: Safety Net, release gates, hook grants and trust levels hold as before, and the false claim stands on his list under the main's name.
+Measured on the 32 needs of the first round, each with `touches: "none"` as if its main had misjudged it: all 22 he has to see wait, and so do 4 of the 10 others (3 by the question and options, 1 more by `why` or `because`). Had `why` and `because` stopped more than half of the 10, they would be read for production, deletion and access alone. The list was tuned on these same 32, so expect worse in the field: `touches` is the first line, the words are the second, the morning list is the third.
+
+**What it does not stop.** A main that names an exception in words the list does not hold ("tidy up", a host by its name, "merge to main") and claims an undo gets a go. The rule adds no power, though: Safety Net, release gates, hook grants and trust levels hold as before, and the false claim stands on his list under the main's name.
 
 ## The morning list
 
 `/boss auto off` prints it, and `auto-report.json` gains optional fields for it. In order:
 
 1. **Decided by the rule**: question, what was done, how to undo it, by whom.
-2. **Waiting for him**: open need cards and wait cards.
+2. **Waiting for him**: open need cards and wait cards. Then the cards of this evening that closed with no word of his: those their asker took back, each with what the same main posted next, and those whose asker left.
 3. **Each project**: `tonight` against `reached`. A main with a plan and no `reached` is named as "no word", not as failed.
 4. Today's list: refusals, tower decisions with their basis, the watch.
 
-`/boss auto` prints parts 1 to 3 of the last list again in any pi, for a night that ended on the page or at the head tower. Until the sheet exists he answers a card in its main's pane, and the main takes the card back.
+`/boss auto` prints parts 1 to 3 of the last list again in any pi, for a night that ended on the page or at the head tower, and so does `/boss auto off` when auto mode is off already. Until a terminal has printed a list, the next one carries its decisions, its closed cards and its plans, so a second short period loses none of them. Until the sheet exists he answers a card in its main's pane, and the main takes the card back.
 
 The sheet opens on the same data with `/boss auto ask`: decided ones first, where `u` sends the asker "the boss wants Q31 undone: <undo>; do it and report", then the open ones to answer.
 
@@ -294,7 +301,7 @@ In order; each is one commit with its tests. Every anchor also runs `npm run che
 | T3 | CLI `auto report / ask / withdraw / show / until` | new `autocli.ts`, `cli.ts`, `cliusage.ts`, `turnmark.ts`, `heavyguard.ts` | `tests/auto-cli.test.ts` |
 | T4 | Batch answer, and one message per asker with retry | new `autoanswer.ts`, `autoround.ts`, `askstore.ts`, `roundtext.ts` | `tests/auto-answer.test.ts` |
 | T5 | The sheet; `/boss auto alert` and `ask`; `boss_wait_ask` in the collector; the status line | new `autosheet.ts`, `bossauto.ts`, `waitask.ts` | `tests/auto-sheet.test.ts`, `tests/wait-ask.test.ts` |
-| T6 | Auto on with a round, the notices, the night rule, refusal text | `automode.ts`, `auto.ts`, `autotext.ts`, new `nightrule.ts` | `tests/night-rule.test.ts`, `tests/auto-state.test.ts`, `tests/auto-cancel.test.ts` |
+| T6 | Auto on with a round, the notices, the night rule, refusal text | `automode.ts`, `auto.ts`, `autotext.ts`, new `nightrule.ts`, `nightwords.ts` | `tests/night-rule.test.ts`, `tests/auto-state.test.ts`, `tests/auto-cancel.test.ts` |
 | T7 | The morning list, and the docs | `autotower.ts`, `docs/how-it-works.md`, site pages in both languages | `tests/auto-towers.test.ts`, `npm --prefix site run check` |
 | T8 | The skill's lines | `weihung-basic-agent/skills/going-to-sleep/SKILL.md` | read once against the table above |
 
@@ -311,10 +318,10 @@ T1 comes first. T2 and T3 can then run beside T5, whose drawing needs only T1's 
 | The asker's message equals the record's question, option and note, character for character | A copy that changes what he approved |
 | An amended alert keeps cards, answers and plans | A changed time costs a second round |
 | The collector is woken once with 36 reports, and at three minutes with one missing | One wake per main, or a wait for the last one |
-| The rule: each exception alone, no undo, an exception word with `touches: none`, a repeated question: all wait. A test deployment with an undo goes | An agent talks its way past; or the rule stops what he allowed |
+| The rule: each exception alone, no undo, an exception word with `touches: none`, a repeated question: all wait. A deployment that ends on a test environment, with an undo, goes | An agent talks its way past; or the rule stops what he allowed |
 | Later, with the tower part: `basisOf` with a `ruled` Q id, an expired one, and one of another workspace gives `none` | The rule or an old answer passes for his word |
 | CLI calls with a subagent id or a run token are refused, and no verb answers a card | A self-grant |
-| `auto.json` written with a round still parses in the previous build's `parseAuto` | Older sessions miss auto on |
+| `auto.json` written with a round still parses in the previous build's `parseAuto`, whatever stands at the cut of each field, through every door | Older sessions miss auto on; a file no session can read |
 | A secret-shaped field refuses the report and is not echoed | A secret in the store |
 
 ### Budgets
@@ -334,5 +341,5 @@ A card he left unanswered in the round waits after auto on, also when it could b
 - **The honest-facts assumption.** The rule rests on what the agent states. The word check and the morning list catch part of a wrong statement, not all of it.
 - **Mains that skip the command.** A main may still write its need as prose or call `call_tower`. The first real round should count cards against mains that reported none.
 - **Thirty turns at once** on a Mac short of memory. Pacing spreads the start, not the work that follows.
-- **A gone asker** loses its open card. In the morning list it is a count, not a question.
+- **A gone asker** loses its open card. The morning list shows its question, and nobody is left to hear the answer.
 - **Other Herdr slots and boxes** are outside the round, as an unattended box has no auto mode.
