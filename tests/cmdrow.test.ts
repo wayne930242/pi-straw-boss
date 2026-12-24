@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { El, page } from "./fake-dom.ts";
+
+// The command buttons of the page (gui/cmdrow.ts, composer.ts; docs/specs/2026-12-24-ade.md, "2. Command buttons"): each row of its two tables, the row, the list, and the draft that stays.
+const store = new Map<string, string>();
+Object.assign(globalThis, { matchMedia: () => ({ matches: false }), CSS: { supports: () => true }, window: {}, localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } });
+Object.assign(document, { removeEventListener() {} });
+El.prototype.contains ??= () => false;
+const { MAX_ROW, star, starred, stepOf } = await import("../gui/cmdrow.ts");
+const { mountComposer } = await import("../gui/composer.ts");
+const { composerUnit } = await import("../gui/sessionfacts.ts");
+const { PI_COMMANDS } = await import("../src/picommands.ts");
+const { m } = await import("../gui/sentences.ts");
+
+const step = (name: string, working = false, source = "builtin") => {
+	const s = stepOf({ name, source }, working);
+	return s.do !== "send" ? s.do : `${s.ask ? "asks, " : ""}${s.show ? "shows" : "sends"}`;
+};
+test("each built-in does what its row says, at rest and while the agent works", () => {
+	const want: Record<string, [string, string]> = { compact: ["sends", "asks, sends"], copy: ["sends", "sends"], reload: ["asks, sends", "off"], resume: ["asks, shows", "asks, shows"], fork: ["asks, shows", "asks, shows"], name: ["insert", "insert"] };
+	for (const name of ["new", "quit", "clone"]) want[name] = ["asks, sends", "asks, sends"];
+	for (const name of ["model", "thinking", "tree", "settings", "scoped-models", "login", "logout", "trust", "session", "hotkeys", "changelog"]) want[name] = ["shows", "shows"];
+	assert.deepEqual(Object.keys(want).sort(), Object.keys(PI_COMMANDS).sort());
+	for (const [name, [idle, working]] of Object.entries(want)) assert.deepEqual([step(name), step(name, true)], [idle, working], name);
+	for (const source of ["extension", "prompt", "skill"]) assert.equal(step("review", false, source), "insert", source);
+	assert.equal(step("compact", false, "extension"), "insert", "an extension's command of that name is not pi's");
+	const said = (working: boolean) => (stepOf({ name: "new", source: "builtin" }, working) as { ask: string }).ask;
+	assert.ok(said(true).includes(m.cmd_working()) && !said(false).includes(m.cmd_working()), "it says that work is running");
+});
+
+test("the row is kept per device, at most eight", () => {
+	assert.deepEqual(starred(), ["compact", "reload", "model", "new", "tree"]);
+	assert.ok(star("tree") && star("review") && star("copy") && star("quit") && star("boss"));
+	assert.equal(starred().length, MAX_ROW);
+	assert.equal(star("login"), false);
+	assert.ok(star("compact"));
+	assert.equal(store.get("sb.commands"), "reload model new review copy quit boss");
+	store.clear();
+});
+
+const nameOf = (el: InstanceType<typeof El>) => (el.kids[0] as InstanceType<typeof El>).textContent;
+const ALL = [...Object.keys(PI_COMMANDS).map((name) => ({ name, source: "builtin" })), { name: "review", source: "prompt" }];
+type Body = Record<string, unknown>;
+let n = 0;
+function mounted({ offers = ALL, reply = { ok: true, status: 200, body: {} } as unknown, ...unit }: Record<string, unknown> & { offers?: typeof ALL } = {}) {
+	const sent: Body[] = [], shows: string[] = [], root = new El("div"), key = `cmd-${++n}`;
+	const post = async (action: string, body: Body) => (action === "commands" ? { ok: true, status: 200, body: { commands: offers.filter((c) => (body.names ? (body.names as string[]).includes(c.name) : c.name.includes(String(body.prefix)))) } } : (sent.push(body), reply));
+	page.body.append(root);
+	const composer = mountComposer(root as never, key, post as never, undefined, { commands: { row: true, terminal: () => void shows.push("terminal") } });
+	const at = (cls: string) => root.find((el) => el.classes.has(cls)), wait = () => new Promise((r) => setTimeout(r, 5));
+	const update = (more = {}) => composer.update({ name: "kid", control: true, live: true, online: true, mark: "idle", commands: true, ...unit, ...more } as never);
+	update();
+	const buttons = () => (at("cmd-buttons")[0]!.kids as InstanceType<typeof El>[]), named = (name: string) => buttons().find((b) => b.textContent.startsWith(`/${name}`))!;
+	return { composer, sent, shows, at, wait, update, buttons, named, box: composer.box, note: () => at("cmp-note")[0]!.textContent, yes: () => at("cmp-yes")[0] };
+}
+
+test("the row draws the starred commands the session offers; an old bridge that names no built-in gives none, and a tower has no row", async () => {
+	const w = mounted({ ctx: 123_456, offers: ALL.filter((c) => c.name !== "tree") });
+	assert.equal(w.at("cmd-row")[0]!.hidden, false, "its room is kept before the session answered");
+	await w.wait();
+	assert.deepEqual(w.buttons().map(nameOf), ["/compact", "/reload", "/model", "/new"]);
+	assert.match(w.named("compact").textContent, /123k$/);
+	const old = mounted({ offers: ALL.filter((c) => c.source !== "builtin") });
+	await old.wait();
+	assert.deepEqual(old.buttons(), []);
+	for (const u of [{ control: true, role: "tower", service: { state: "standing", allyRuns: [] } }, { control: true, role: "tower" }, { control: false, role: "main" }]) assert.equal(composerUnit(u, { name: "t", mk: "idle", online: true }).commands, false);
+	assert.equal(composerUnit({ control: true, role: "main" }, { name: "t", mk: "idle", online: true, head: true }).commands, false);
+	assert.equal(composerUnit({ control: true, role: "main" }, { name: "t", mk: "idle", online: true, ctx: 5 }).commands, true);
+	w.update({ commands: false });
+	assert.equal(w.at("cmd-row")[0]!.hidden, true);
+});
+
+test("a press sends past the box: the draft stays, the text goes only into an empty editor, and the terminal shows once it was taken", async () => {
+	const w = mounted();
+	await w.wait();
+	w.box.value = "half a thought";
+	w.named("compact").click();
+	await w.wait();
+	assert.deepEqual(w.sent, [{ text: "/compact", as: "send", clean: true, confirmed: false }]);
+	assert.deepEqual([w.box.value, w.shows, w.note()], ["half a thought", [], m.cmd_sent({ command: "/compact" })]);
+	w.named("model").click();
+	await w.wait();
+	assert.deepEqual([w.sent.length, w.shows], [2, ["terminal"]]);
+	w.named("new").click();
+	await w.wait();
+	assert.equal(w.sent.length, 2, "it asks first");
+	w.yes()!.click();
+	await w.wait();
+	assert.deepEqual(w.sent[2], { text: "/new", as: "send", clean: true, confirmed: true });
+	assert.equal(w.box.value, "half a thought");
+});
+
+test("a refused press says why, keeps the draft, and shows the terminal only on its button", async () => {
+	for (const [error, why] of [["draft", m.cmd_draft()], ["covered", m.cmd_covered()], ["unread", m.cmd_unread()]]) {
+		const w = mounted({ reply: { ok: false, status: 409, body: { error, reason: "x" } } });
+		await w.wait();
+		w.box.value = "mine";
+		w.named("tree").click();
+		await w.wait();
+		assert.ok(w.note().startsWith(why!), error);
+		assert.deepEqual([w.shows, w.box.value], [[], "mine"]);
+		w.yes()!.click();
+		assert.deepEqual(w.shows, ["terminal"]);
+	}
+});
+
+test("a button that is off says why: it waits on a question, or /reload while the agent works", async () => {
+	const w = mounted();
+	await w.wait();
+	w.update({ mark: "waiting" });
+	assert.ok(w.buttons().every((b) => b.getAttribute("aria-disabled") === "true"));
+	w.named("compact").click();
+	assert.equal(w.note(), m.blocked_answer_terminal());
+	w.update({ mark: "working" });
+	assert.deepEqual(w.buttons().filter((b) => b.getAttribute("aria-disabled")).map(nameOf), ["/reload"]);
+	w.named("reload").click();
+	assert.equal(w.note(), m.cmd_reload_off());
+	assert.deepEqual(w.sent, []);
+});
+
+test("a command sb does not know goes into the box in front of the draft, once", async () => {
+	store.set("sb.commands", "review name");
+	const w = mounted();
+	await w.wait();
+	w.box.value = "the refund path";
+	w.named("review").click();
+	assert.equal(w.box.value, "/review the refund path");
+	w.named("review").click();
+	assert.equal(w.box.value, "/review the refund path");
+	assert.deepEqual(w.sent, []);
+	assert.deepEqual(w.composer.commands().map((c) => c.name), ["review", "name"], "Zen's palette runs the same ones");
+	store.clear();
+});
+
+test("More lists what the session offers, finds by name, and its star puts a command into the row", async () => {
+	const w = mounted(), items = () => w.at("cmd-item").map(nameOf);
+	await w.wait();
+	w.at("cmd-more")[0]!.click();
+	await w.wait();
+	assert.equal(items().length, ALL.length);
+	const find = w.at("cmd-find")[0]!;
+	find.value = "/copy";
+	find.oninput!();
+	await w.wait();
+	assert.deepEqual(items(), ["/copy"]);
+	w.at("cmd-star")[0]!.click();
+	await w.wait();
+	assert.ok(w.named("copy"), "it is in the row at once");
+	w.at("cmd-item")[0]!.click();
+	await w.wait();
+	assert.deepEqual([w.at("cmd-list")[0]!.hidden, w.sent.at(-1)!.text], [true, "/copy"]);
+	store.clear();
+});

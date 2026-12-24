@@ -446,7 +446,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		const sent = bare ? toHeadRoute : answerPost(c.key, deps.post);
 		if (ws) co.picker = mountTarget({ rows: () => targets() ?? [], chosen: () => addressed ?? HEAD_KEY, pick: (t) => (t.ws === HEAD_KEY ? unaddress(true) : t.ws !== addressed && address(t.ws, liftDraft(co.key))) });
 		co.bare = bare;
-		co.composer = mounts.composer(composerRoot, c.key, sent, undefined, co.picker ? { target: { button: co.picker.button, to: () => undefined, placeholder: () => m.zen_target_placeholder({ name: deps.label(c.ws) || c.ws }) } } : {});
+		co.composer = mounts.composer(composerRoot, c.key, sent, undefined, { ...(!bare && { commands: { row: false, terminal: () => void openTerm(c.key) } }), ...(co.picker && { target: { button: co.picker.button, to: () => undefined, placeholder: () => m.zen_target_placeholder({ name: deps.label(c.ws) || c.ws }) } }) });
 		if (co.picker) (co.picker.button.isConnected || composerRoot.prepend(co.picker.button), root.append(co.picker.veil)); // a composer that has no row for it (a stand-in) still gets the button first
 		if (bare) {
 			// No tower yet: the faint circle behind one ash line and the composer; its log mounts once the snapshot lists the tower (drawAddressed opens it again under its key).
@@ -493,7 +493,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		const c = shown.kind === "companion" ? company : undefined, n = deps.companions?.().length ?? 0;
 		return entriesOf({
 			leave: () => deps.leave({}), settings: deps.settings,
-			companion: c && !histOpen ? { name: c.name.textContent ?? c.key, session: () => deps.leave({ route: companionRoute(c) }), ...(c.bare ? {} : { terminal: () => openTerm(c.key) }), rest } : undefined,
+			companion: c && !histOpen ? { name: c.name.textContent ?? c.key, session: () => deps.leave({ route: companionRoute(c) }), ...(c.bare ? {} : { terminal: () => openTerm(c.key) }), rest, commands: c.composer?.commands?.() } : undefined,
 			head: net?.head && shown.kind === "companion" && !company ? { talk: () => void head.unfold(), history: () => void openHistory(), page: () => deps.leave({ route: { view: "head" } }) } : undefined,
 			cycle: shown.kind === "companion" && n > 0 ? { prev: () => void cycle(-1), next: () => void cycle(1) } : undefined,
 		}, { ...deps.menu, music: music?.switch });

@@ -1,13 +1,13 @@
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
+import { type Cmd, saidOf } from "./cmdrow.ts";
 
 // The composer's `/` menu. While the box holds only `/` and a name being typed (no space yet), it asks the server for the session's commands
 // that match (control.ts, which asks the session's bridge, src/commands.ts) and lists them above the box. ↑ and ↓ move, Enter or Tab puts
 // `/name ` in the box, Escape closes, and a click picks one too. An answer for text the box no longer holds is dropped, and a session that did
 // not answer shows no menu. Its keys are taken before the composer's own, so Enter on an open menu picks instead of sending.
 
-export interface Cmd { name: string; source: string; description?: string }
 /** The name start the box asks about, or undefined when it holds anything but one `/word` being typed. */
 export const slashPrefix = (text: string) => /^\/(\S{0,64})$/.exec(text)?.[1];
 /** The entry the arrow keys reach from `at` among `n`, wrapping around. */
@@ -21,7 +21,7 @@ export function mountSlash(box: HTMLTextAreaElement, ask: (prefix: string) => Pr
 	const close = () => ((items = []), (list.hidden = true), box.removeAttribute("aria-activedescendant"));
 	const draw = () => {
 		list.replaceChildren(...items.map((c, i) => {
-			const li = h("li", { id: `slash-${i}`, role: "option", "aria-selected": String(i === at) }, h("b", null, `/${c.name}`), c.description && h("span", null, c.description));
+			const li = h("li", { id: `slash-${i}`, role: "option", "aria-selected": String(i === at) }, h("b", null, `/${c.name}`), saidOf(c) && h("span", null, saidOf(c)));
 			li.onmousedown = (e) => e.preventDefault(); // the box keeps the focus
 			li.onclick = () => pick(c);
 			return li;

@@ -184,6 +184,8 @@ See [The role pack](/pi-straw-boss/docs/reference/how-it-works/the-role-pack/).
 | `/boss gui lan`, `/boss gui lan off`, `/boss gui lan reset` | Reach the GUI from a phone on the same Wi-Fi, without Tailscale. |
 | `/boss gui devices`, `/boss gui unpair <id\|all>` | List the paired phones; unpair one or all. |
 
+pi's own commands, such as `/compact` and `/model`, have buttons under a session's message box. See [The browser view](/pi-straw-boss/docs/guide/browser-view/).
+
 ## Straw Link
 
 | Command | What it does |

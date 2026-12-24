@@ -534,6 +534,10 @@ test("a commands request from G for this bridge is answered with the session's c
 	s.message({ version: 1, type: "commands", to, reqId: "x".repeat(65), prefix: "" });
 	assert.equal(results().length, 2, "another sender, another bridge, a prefix too long or missing, an id too long");
 	assert.deepEqual(s.bridge.commands("bo").map((c) => c.name), ["boss"], "the hub of this session asks in-process");
+	s.message({ version: 1, type: "commands", to, reqId: "p", prefix: "re", builtins: true });
+	assert.deepEqual(results().at(-1)!.commands.map((c) => c.name), ["reload", "resume", "review", "tree", "skill:release"], "pi's own when the server asks for them");
+	s.message({ version: 1, type: "commands", to, reqId: "q", prefix: "", builtins: true, names: ["new", "boss", "gone"] });
+	assert.deepEqual(results().at(-1)!.commands.map((c) => c.name), ["new", "boss"]);
 });
 
 test("a close check from G for this bridge says what closing would lose, quits nothing, and only answers G", () => {
