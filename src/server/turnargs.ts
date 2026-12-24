@@ -35,7 +35,8 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
   --key      names a repeated job: its actual times are kept under it, and its place for 15 minutes (default: --what)
   --at       books a start, at most a day ahead (08:00, or 2026-12-24T08:00): from then on the entry stands first, and before it no turn
              starts whose cap reaches into it; a turn that still runs then is not stopped, and a joined entry that is not started within
-             5 minutes gives the slot up. Run again over 5 minutes late, it is an ordinary entry, not tomorrow's booking. For a start the clock
+             5 minutes gives the slot up. Run again over 5 minutes late, it is an ordinary entry, not tomorrow's booking; a time that
+             went by within 4 hours and is no entry's of yours is refused: leave --at out, or name the date. For a start the clock
              decides, such as a release; refused inside a turn this session holds
   --after    not before a time of day or a date and time, or after another entry (its id in turn list); others pass meanwhile
   --urgent   goes to the front, behind the running turn; the reason is shown in turn list
@@ -97,7 +98,7 @@ export function parseTurn(sub: "run" | "join", argv: readonly string[], env: Nod
 	return {
 		line, program,
 		req: {
-			what, key, ...sessionOf(env, flags.session), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(booked ? { booked: booked.at, after: booked } : after ? { after } : {}), ...(urgent ? { urgent } : {}), ...(carries ? { carries } : {}),
+			what, key, ...sessionOf(env, flags.session), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(booked ? { booked: booked.at, after: booked, ...(flags.at!.includes("T") ? { dated: true as const } : {}) } : after ? { after } : {}), ...(urgent ? { urgent } : {}), ...(carries ? { carries } : {}),
 			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(todo ? { todo: todo.slice(0, 100) } : {}), ...(title ? { title } : {}), ...(project ? { project } : {}), ...(sub === "run" && Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
 		},
 	};

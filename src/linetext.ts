@@ -95,9 +95,14 @@ const owned = (e: Entry) => `«${e.what}» of ${e.name ?? e.session} (${e.id})`;
 /** The refusal of a booking that would overlap `other`. */
 export const clashText = (other: Entry, line: string, now: number) => ((at) => `${owned(other)} has booked ${line} for ${clock(at, now)}, until ${clock((other.startedAt ?? Math.max(at, now)) + other.cap, now)} at the latest: book another time, or join without --at`)(bookedAt(other)!);
 /** The refusal of a start whose booking the session's other call of the same key has. */
-export const twinText = (e: Entry, line: string) => ((at) => `${owned(e)} has that start of ${clock(at, at)} on ${line} already, and ${e.state === "waiting" ? "still waits" : "has its turn"}: it is not booked a second time, nor for the next day. Another start takes another --key`)(bookedAt(e) ?? e.unbooked!);
+export const twinText = (e: Entry, line: string) => ((at) => `${owned(e)} has that start of ${clock(at, at)} on ${line} already, and ${e.state === "waiting" ? "still waits" : "has its turn"}: it is not booked a second time, nor for the next day${e.state === "waiting" && e.kind === "command" ? ". If its process hangs, stop its monitor and run this again" : ""}. Another start takes another --key`)(bookedAt(e) ?? e.unbooked!);
+/** The refusal of a time of day that went by so lately that today's is meant as likely as tomorrow's. */
+export function passedText(booked: number, now: number): string | undefined {
+	const day = new Date(booked), at = clock(booked, booked), ago = now - new Date(booked).setDate(day.getDate() - 1), two = (n: number) => String(n).padStart(2, "0");
+	return ago >= 0 && ago <= PASSED_MS ? `${at} went by ${spanText(ago)} ago: leave --at out to start now, or name the date for the next day, --at ${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}T${at}` : undefined;
+}
 /** What the caller hears whose `--at` is one the entry missed or gave up. */
-export const missedText = (e: Entry) => (e.booked === undefined && e.unbooked !== undefined ? `its start booked for ${clock(e.unbooked, e.unbooked)} is over, so it is an ordinary entry now, and no other day is booked (that takes another --key)` : undefined);
+export const missedText = (e: Entry) => (e.booked === undefined && e.unbooked !== undefined ? `its start booked for ${clock(e.unbooked, e.unbooked)} is over, so it is an ordinary entry now, and no other day is booked (that takes its date)` : undefined);
 /** That a booked start may have to wait at its time, by the caps of the turns that run now. */
 export function overrunText(l: LineLook, id: string, now: number): string | undefined {
 	const at = ((e) => e && bookedAt(e))(l.waiters.find((w) => w.entry.id === id)?.entry), held = at === undefined || at <= now ? [] : heldAt(l, at, now);

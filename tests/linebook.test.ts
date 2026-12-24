@@ -29,6 +29,8 @@ test("--at is the next time the machine's clock shows it, within a day; what is 
 	const ask = (...more: string[]) => parseTurn("join", ["--line", LINE, "--what", "release", "--est", "30-40m", ...more], {}, now);
 	const asked = ask("--at", "08:00");
 	assert.ok(typeof asked !== "string");
+	const dated = ask("--at", "2026-12-24T08:00");
+	assert.deepEqual([asked.req.dated, typeof dated === "string" ? dated : [dated.req.dated, dated.req.booked]], [undefined, [true, at(8).at]]);
 	assert.deepEqual([asked.req.booked, asked.req.after], [at(8).at, at(8)], "a version that knows no bookings reads the after, and starts it no earlier");
 	assert.match(String(ask("--at", "8am")), /--at 8am is not a time/);
 	assert.match(String(ask("--at", "08:00", "--after", "09:00")), /--at or --after, not both/);
@@ -194,14 +196,55 @@ test("a joined booking missed or given up: joining again with the same time is a
 test("the same booked command run by hand while its first process still waits, or has its turn, is refused with the entry it has: it is not booked for tomorrow beside it (review F002)", () => {
 	const w = world(), at = w.wall.now() + 10 * MIN, of = (booked: number) => ({ booked, after: { at: booked }, cap: 65 * MIN }), run = w.command("run", cap(60)).ticket.try().turn!, first = w.command("release", of(at));
 	w.pass(16 * MIN, () => run.beat(), first.ticket.try);
-	assert.throws(() => w.command("release", of(at + 24 * HOUR)), new RegExp(`«release» of s-release \\(${first.id}\\) has that start of ${clock(at, at)} on box2 already, and still waits: it is not booked a second time, nor for the next day`));
+	assert.throws(() => w.command("release", of(at + 24 * HOUR)), new RegExp(`«release» of s-release \\(${first.id}\\) has that start of ${clock(at, at)} on box2 already, and still waits: it is not booked a second time, nor for the next day\\. If its process hangs, stop its monitor and run this again`));
 	run.end("done");
 	assert.ok(first.ticket.try().turn);
 	assert.throws(() => w.command("release", of(at + 24 * HOUR)), /and has its turn/);
 	assert.deepEqual(w.seen(), ["held release"]);
 	w.command("release", of(at + 3 * HOUR));
-	w.command("release", { ...of(at + 24 * HOUR), session: "other" });
+	w.command("release", { ...of(at + 24 * HOUR), dated: true, session: "other" });
 	assert.deepEqual(w.seen(), ["held release", "unmet release", "unmet release"], "another time, and another session's, are bookings of their own");
+});
+
+test("a time of day that went by within 4 hours and that nothing here had booked is refused, not booked for tomorrow: a release that a /reload ended after its start does not come a day later (review F012)", () => {
+	const w = world(), at = w.wall.now() + 10 * MIN, of = (booked: number, more: object = {}) => ({ booked, after: { at: booked }, cap: 65 * MIN, ...more }), next = of(at + 24 * HOUR), first = taker(w.command("release", of(at)).ticket);
+	w.pass(10 * MIN, first.look);
+	first.got.turn!.end("failed");
+	w.pass(20 * MIN);
+	const why = new RegExp(`${clock(at, at)} went by 20 min ago: leave --at out to start now, or name the date for the next day, --at \\d{4}-\\d\\d-\\d\\dT${clock(at, at)}$`);
+	assert.throws(() => w.command("release", next), why);
+	assert.throws(() => w.session("duty").join("release", next), why);
+	assert.deepEqual(w.seen(), []);
+	const e = w.entry(w.command("release", { ...next, dated: true }).id)!;
+	assert.deepEqual([e.booked, "dated" in e], [next.booked, false], "with its date it is booked");
+	const v = world(), t = v.wall.now() + 20 * HOUR - MIN;
+	assert.equal(v.entry(v.command("release", of(t)).id)!.booked, t, "longer ago it is the next day's");
+});
+
+test("a date is what it says: a missed release, a waiting or an offered one is booked for the day after with its date and the same key (review F011)", () => {
+	const of = (booked: number, more: object = {}) => ({ booked, after: { at: booked }, cap: 65 * MIN, ...more });
+	const w = world(), at = w.wall.now() + 10 * MIN, run = w.command("run", cap(60)).ticket.try().turn!, first = w.command("release", of(at)), day = of(at + 24 * HOUR, { dated: true });
+	w.pass(16 * MIN, () => run.beat(), first.ticket.try);
+	first.ticket.leave(); w.gone.add(first.pid);
+	const again = w.command("release", day);
+	assert.deepEqual([again.id, w.entry(first.id)!.booked, w.entry(first.id)!.unbooked, "dated" in w.entry(first.id)!], [first.id, day.booked, undefined, false]);
+	run.end("done");
+	assert.equal(again.ticket.try().turn, undefined, "it does not run today");
+	const v = world(), duty = v.session("duty"), then = v.wall.now() + 10 * MIN, id = duty.join("release", of(then));
+	v.pass(11 * MIN);
+	assert.equal(v.entry(id)!.state, "offered");
+	duty.join("release", of(then + 24 * HOUR, { dated: true }));
+	assert.deepEqual([v.entry(id)!.state, v.entry(id)!.booked], ["waiting", then + 24 * HOUR]);
+});
+
+test("an offer that stands since yesterday does not swallow today's booking of the same time (review F014)", () => {
+	const w = world(), duty = w.session("duty"), at = w.wall.now() + 10 * MIN, of = (booked: number) => ({ booked, after: { at: booked }, cap: 65 * MIN }), id = duty.join("release", of(at));
+	w.pass(11 * MIN);
+	assert.equal(w.entry(id)!.state, "offered");
+	w.pass(23 * HOUR);
+	assert.ok(w.entry(id), "a quiet line keeps it");
+	duty.join("release", of(at + 24 * HOUR));
+	assert.deepEqual([w.entry(id)!.state, w.entry(id)!.booked], ["waiting", at + 24 * HOUR]);
 });
 
 test("an order set before a booking's time ends when that comes: what was put before it does not take its slot; one that fits the gap starts at once, and an order given from its time on counts, a lead's too (review F003)", () => {

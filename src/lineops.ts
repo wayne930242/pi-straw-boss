@@ -79,7 +79,7 @@ export function carriesText(look: LineLook, id: string, carries: readonly string
 /** Joins with work that is not one command. A second join with the same key changes the estimate and cap of the entry it finds, in its place, and says whose work its run does too: that a holder may still say, at the cap it has. */
 export function join(t: Table, line: string, req: TurnRequest, by: Caller, now: number): { id: string; text: string; back: boolean } {
 	adopt(t, by);
-	const at = t.look().holders.find((h) => h.entry?.kind === "join" && h.entry.key === req.key && by.owns(h.entry.session)), books = at?.entry?.state === "offered" && req.booked !== undefined && !saidAgain(at.entry, req.booked, now);
+	const at = t.look().holders.find((h) => h.entry?.kind === "join" && h.entry.key === req.key && by.owns(h.entry.session)), books = at?.entry?.state === "offered" && req.booked !== undefined && !saidAgain(at.entry, req, now);
 	if (books) t.back(at.entry!, at.k); // it does not want its turn now, but at that time
 	const has = books ? undefined : at?.entry;
 	if (has?.state === "held" && !req.carries) throw new Error(`${has.id} ${quoted(has)} has the turn on ${line} already: cli.mjs turn end ${has.id} passes it on`);
