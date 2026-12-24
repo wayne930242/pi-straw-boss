@@ -17,6 +17,12 @@
     "gz": 24235,
     "sha": "4016e5b308ce7ba73dad23af41e3d442f04c696e"
   },
+  "quiet": {
+    "ceiling": 16000,
+    "raw": 3600,
+    "gz": 1700,
+    "sha": "4016e5b308ce7ba73dad23af41e3d442f04c696e"
+  },
   "zen": {
     "ceiling": 180000,
     "raw": 153333,

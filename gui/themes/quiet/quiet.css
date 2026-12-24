@@ -1,0 +1,33 @@
+@layer standard, theme;
+/* Keep the layer order statement in minified CSS, as in style.css. */
+@media all {
+@layer theme {
+/* The Quiet theme (低調; docs/specs/2026-12-24-ade.md §4): two flat grounds, two greys for words, and one loud colour (--amber) that only what waits for him or stopped on an error wears.
+   Nothing glows, fades or moves. Dark only. `--off` and `--need-line` are its own, beside the contract's tokens: ade.css reads them with a fallback, since ADE can wear any theme. */
+[data-view="quiet"] {
+	color-scheme: dark;
+	--bg: #1e1e2e; --bg-2: #1e1e2e; --surface-0: #262637; --surface-1: #313244; --raised: #262637; --sunken: #1e1e2e; --well: #1e1e2e; --panel: #262637; --plate: #262637; --plate-hi: #313244;
+	--line-c: #6c7086; --line: #313244; --text: #cdd6f4; --dim: #9399b2; --off: #6c7086; --ink: #1e1e2e; --tint: #cdd6f4;
+	--accent: #cdd6f4; --accent-hi: #cdd6f4; --working: #9399b2; --violet: #9399b2; --idle: #9399b2; --ok: #9399b2; --unknown: #9399b2; --gold: #9399b2;
+	--amber: #fab387; --err: #fab387; --err-soft: #fab387; --err-text: var(--amber); --need-line: #6d5a5c;
+	--paper-hi: #cdd6f4; --paper: #9399b2; --paper-ink: #1e1e2e; --paper-edge: #6c7086;
+	--shadow: transparent; --scrim: color-mix(in srgb, var(--bg) 78%, transparent); --glow: 0; --aura-1: transparent; --aura-2: transparent; --grid: none;
+	--term-bg: #1e1e2e; --term-fg: #cdd6f4;
+	--ansi-0: #45475a; --ansi-1: #f38ba8; --ansi-2: #a6e3a1; --ansi-3: #f9e2af; --ansi-4: #89b4fa; --ansi-5: #f5c2e7; --ansi-6: #94e2d5; --ansi-7: #bac2de;
+	--ansi-8: #585b70; --ansi-9: #f38ba8; --ansi-10: #a6e3a1; --ansi-11: #f9e2af; --ansi-12: #89b4fa; --ansi-13: #f5c2e7; --ansi-14: #94e2d5; --ansi-15: #cdd6f4;
+	--sans: system-ui, -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif; --mono: "MesloLGS NF", ui-monospace, Menlo, Consolas, "PingFang TC", monospace;
+	--pbs-bg: var(--bg); --pbs-fg: var(--text); --pbs-muted: var(--dim); --pbs-surface: var(--raised); --pbs-line: var(--line); --pbs-control: var(--line-c);
+	--pbs-accent: var(--text); --pbs-on-accent: var(--ink); --pbs-note: var(--dim); --pbs-ok: var(--dim); --pbs-warn: var(--dim); --pbs-risk: var(--amber);
+	--pbs-radius: 8px; --pbs-gap: 12px; --pbs-font: var(--sans); --pbs-font-display: var(--sans); --pbs-mono: var(--mono); --pbs-font-size: 14px;
+}
+/* Still from the first frame, as Geek is (faces.ts `calm`), and flat; what a motion said, the still signs of the calm page say (style.css). */
+[data-view="quiet"] *, [data-view="quiet"] *::before, [data-view="quiet"] *::after { animation: none !important; transition: none !important; box-shadow: none !important; text-shadow: none !important; }
+[data-view="quiet"] .connect a { animation: connect-reveal 0s linear 10s forwards !important; } /* a visibility step, not motion: the way out of a stalled connection */
+[data-view="quiet"] .packet { opacity: 0; }
+[data-view="quiet"] .tower[data-mark="waiting"] .pulse { opacity: 0.55; }
+[data-view="quiet"] .hud { backdrop-filter: none; }
+@media (prefers-reduced-motion: no-preference) { html[data-view="quiet"] .composer:is([data-activity="working"], [data-activity="commanding"]) .cmp-row::before { background: color-mix(in srgb, var(--ring) 55%, transparent) !important; } } /* the working ring stays a flat line, as in Geek */
+[data-view="quiet"] :is(.base, .dialog, .tcard, .squad, .plate, .ava, .logo, .composer) { background: var(--raised); }
+[data-view="quiet"] :is(button, a, summary, input, textarea, select):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
+}
+}

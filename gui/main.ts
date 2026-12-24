@@ -55,10 +55,10 @@ const env = zenDemo ? { ...domEnv(), storage: { getItem: (key: string) => demoSt
 const mode = mountMode(env.storage);
 /** The mode's own look, when the page shows one: the mode alone says until the core knows the route (pagecore.ts `own`). */
 let own = () => ownFace({ mode: mode.now(), settings: false });
-const view = mountView(env, () => own());
+const view = mountView(env, () => own(), undefined, mode.now);
 startI18n();
 mountMenus();
-mountPick(document.getElementById("view-pick")!, view, followLabel);
+const litView = mountPick(document.getElementById("view-pick")!, view, followLabel);
 const page = mountPage(), timeline = mountTimeline(document.getElementById("timeline") as HTMLDetailsElement);
 const el = (id: string) => document.getElementById(id)!;
 const modes = mountModes(el("mode-switch"), { root: document.documentElement, now: mode.now, said: el("mode-said"), pick: (name) => core.pickMode(name) });
@@ -214,7 +214,9 @@ own = core.own;
 const idle = (run: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(() => run()) : setTimeout(run, 200));
 let faceShown: Face | undefined;
 function showFace() {
-	const face = view.face(), theme = view.view();
+	const face = view.face(), theme = view.view(), ade = mode.now() === "ade", name = el("view-label");
+	litView(); // the settings page changes the theme of the mode he came from, and names it
+	[name.dataset.m, name.textContent] = ade ? ["view_of_ade", m.view_of_ade()] : ["view_of_dashboard", m.view_of_dashboard()];
 	if (face === "zen" && isTheme(theme)) idle(() => void loadTheme(theme).catch(() => undefined)); // fetched once (registry.ts); its parts take effect on leaving
 	if (face === faceShown) return;
 	faceShown = face;
