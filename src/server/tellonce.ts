@@ -28,7 +28,7 @@ export const tellOnce = (client: () => IntercomLike | undefined, serverId: strin
 	const text = stamp({ from: { name: "straw boss", id: serverId, role: "session" }, kind: "auto_notice", scope: "session", to: [{ name: to, id: to, role: "session" }], reply: false }, body);
 	try {
 		const done = await confirmSend(c, target, messageId, () => c.send(to, { text, messageId }), sleep);
-		return done.status === "sent" ? "delivered" : done.code === DELIVERY_UNKNOWN || done.code === "unconfirmed" ? "unknown" : "failed";
+		return done.status === "sent" ? "delivered" : done.code === DELIVERY_UNKNOWN || done.code === "unconfirmed" || done.kept ? "unknown" : "failed";
 	} catch {
 		return "unknown"; // the client's send threw once it had the message
 	}

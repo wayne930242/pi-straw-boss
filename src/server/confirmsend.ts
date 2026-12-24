@@ -12,7 +12,7 @@ export const RECEIPT_MS = 2000;
 export const receiptSleep = (ms: number) => new Promise<void>((resolve) => void setTimeout(resolve, ms).unref?.());
 
 type Sent = Awaited<ReturnType<IntercomLike["send"]>>;
-export interface Confirmed { id: string; status: "sent" | "failed"; code?: string; detail?: string }
+export interface Confirmed { id: string; status: "sent" | "failed"; code?: string; detail?: string; /** The broker keeps a queued copy it could not take back: the session may still get it. */ kept?: true }
 /**
  * The code of a send pi-intercom did not deliver: `delivery_unknown` when the outcome is unknown, so the session may have it (pi-intercom says so: a receipt the broker never got, a broker that went; or the client's send threw
  * once it had it, kit.ts), else `delivery_failed`. A sender that keeps state for the message (the head's ask, MIDRUN5-F002) keeps it for an unknown one, whose retry goes under the same delivery id.
@@ -39,7 +39,7 @@ export async function confirmSend(active: IntercomLike, target: { id: string }, 
 		if (!sent.delivered) return { id: sent.id, status: "failed", code: failedCode(sent), detail: sent.reason ?? "Delivery failed" };
 		if (sent.delivery === "queued") {
 			const withdrawn = await (active.cancelMessage?.(sent.id) ?? Promise.resolve({ delivered: false })).then((x) => x.delivered, () => false);
-			return { id: sent.id, status: "failed", code: "target_offline", detail: `Session "${target.id}" went offline before delivery; the broker's queued copy ${withdrawn ? "was withdrawn" : "could not be withdrawn and may reach it when it reconnects"}` };
+			return { id: sent.id, status: "failed", code: "target_offline", ...(withdrawn ? {} : { kept: true as const }), detail: `Session "${target.id}" went offline before delivery; the broker's queued copy ${withdrawn ? "was withdrawn" : "could not be withdrawn and may reach it when it reconnects"}` };
 		}
 		const heardFrom = (): Confirmed | undefined => {
 			const other = from.find((x) => x !== target.id);
