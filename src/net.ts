@@ -25,8 +25,8 @@ export type TowerView = TowerService & { queue: Queued[]; file?: string; /** A s
 /** What the server may read for a key: the registry entry is the allow list, and paths never come from the browser. */
 export interface Ref { key: string; base: string; name: string; role: string; file?: string; guard?: EventReader; pane?: string; /** The head tower's chapters, oldest first (the last is `file`): the history chains through them (watch.ts). */ chapters?: HeadChapter[] }
 export interface Found extends Ref { live: boolean; successor?: string }
-/** Which sessions are one agent (server/agents.ts). `look` takes the sessions of a reading; `of` gives a session's agent and the session before it, and nothing for one that is its own agent; `heir` is the live session that goes on for one that left. */
-export interface Agents { look(live: ReadonlySet<string>): Promise<void>; of(id: string): Pick<Unit, "agent" | "from">; heir(id: string): string | undefined }
+/** Which sessions are one agent (server/agents.ts). `look` takes the sessions of a reading; `of` gives a session's agent, its step and the session before it, and nothing for one that is the first of its agent; `heir` is the live session that goes on for one that left. */
+export interface Agents { look(live: ReadonlySet<string>): Promise<void>; of(id: string): Pick<Unit, "agent" | "step" | "from">; heir(id: string): string | undefined }
 export interface NetInput { /** The tower service of a workspace, when the sb server runs towers there. */ services?(workspace: string): TowerView | undefined; /** The head tower: its key, asks, and chapters. */ head?: HeadSeam; sessions: Session[]; panes: Pane[]; workspaces: Workspace[]; children(pane: Pane | undefined): Row[]; sessionDir?: string; /** The sessions that hold a project's lead seat (lead.ts). */ leads?: ReadonlySet<string> }
 
 const RECENT_MS = 10 * 60_000;
@@ -163,8 +163,9 @@ export function netSource(env: { agents?: Agents; leads?: () => ReadonlySet<stri
 		/** A reading for a timer that only needs the registry and the dialogs bound: the one in flight, or one finished less than `maxAgeMs` ago, is shared (S3 of docs/specs/2026-12-03-priority-load.md). */
 		recent: (maxAgeMs: number): Promise<Net> => (latest && (latest.done === undefined || Date.now() - latest.done < maxAgeMs) ? latest.result : queued(true)),
 		lookup(key: string): Found | undefined {
-			const live = refs.get(key), old = gone.get(key)?.ref, next = env.agents?.heir(key);
+			const live = refs.get(key), old = gone.get(key)?.ref;
 			if (live) return { ...live, live: true, get file() { return live.file; } };
+			const next = old && env.agents?.heir(key);
 			return old && { ...old, live: false, get file() { return old.file; }, successor: next && refs.has(next) ? next : (old.pane ? [...refs.values()].find((r) => r.pane === old.pane)?.key : undefined) };
 		},
 		workspace: (id: string): Ref[] => [...refs.values()].filter((r) => r.base === id),

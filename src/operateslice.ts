@@ -8,7 +8,7 @@ import type { OperateScope } from "./operateroutes.ts";
 // (box-wide), the events of units out of scope, every shelf document's capability (decision 12: the cards keep their names, `cap` never crosses, and nothing here serves a document), and the Asks, their list and each unit's or tower's count (local only: docs/specs/2026-11-28-boss-asks.md, asks-r3-F002). An outpost (a sub workspace) belongs to nobody: the box part only.
 
 /** A unit or tower without the ids of its agent and the session before it, which may be out of scope (a box's session is an agent of its own there), and with its shelf's names but no capabilities (decision 12: names only, never served): a document's `cap` is what opens it, and nothing else of a card grants anything. `docsCut` stays; its count of Asks goes. */
-const bare = <T extends Shelf & { asks?: number; agent?: string; from?: string }>({ docs, asks: _asks, agent: _agent, from: _from, ...rest }: T): T => (docs ? { ...rest, docs: docs.map(({ cap: _cap, ...card }) => card) } : rest) as unknown as T;
+const bare = <T extends Shelf & { asks?: number; agent?: string; step?: number; from?: string }>({ docs, asks: _asks, agent: _agent, step: _step, from: _from, ...rest }: T): T => (docs ? { ...rest, docs: docs.map(({ cap: _cap, ...card }) => card) } : rest) as unknown as T;
 const keep = (scope: OperateScope) => function unit(u: Unit): Unit[] {
 	return scope.has(u.key) ? [{ ...bare(u), subs: u.subs.flatMap(unit) }] : [];
 };

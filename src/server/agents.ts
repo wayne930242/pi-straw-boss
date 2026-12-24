@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { nextOf, type Place } from "../agentline.ts";
 import { heirsDir } from "../carry.ts";
 import type { Agents } from "../net.ts";
 import { heirMarks } from "../ownersources.ts";
@@ -13,12 +14,12 @@ import { writeDurable } from "./towerstore.ts";
 // `agents.json` in the state folder keeps the links of the role records, which go after 14 days of rest. Only the primary server writes it, only here, and only when something changed. A session it does not hold is its own agent, so a lost
 // file costs the ids of older handovers and nothing else. A link that only a heir mark tells is not written: a handover that is called off takes it back.
 
-const DAY = 86_400_000, KEEP_MS = 14 * DAY, HOUR = 3_600_000;
+const DAY = 86_400_000, KEEP_MS = 14 * DAY;
 /** A folder changed this lately is read again: its time may be too coarse to show a second change right after. */
 const FRESH_MS = 2000;
-interface Line { agent: string; from: string; seen: number }
+interface Line extends Place { from: string; seen: number }
 
-const isLine = (v: unknown): v is Line => typeof v === "object" && v !== null && typeof (v as Line).agent === "string" && typeof (v as Line).from === "string" && Number.isFinite((v as Line).seen);
+const isLine = (v: unknown): v is Line => typeof v === "object" && v !== null && typeof (v as Line).agent === "string" && typeof (v as Line).from === "string" && [(v as Line).step, (v as Line).seen].every(Number.isFinite);
 function load(file: string): Map<string, Line> {
 	try {
 		const { v, sessions } = JSON.parse(readFileSync(file, "utf8")) as { v?: unknown; sessions?: Record<string, unknown> };
@@ -30,20 +31,16 @@ function load(file: string): Map<string, Line> {
 
 export interface AgentsDeps { stateDir: string; /** The server of the default Herdr; another one keeps its links in memory. */ primary: boolean; now?(): number; log?(event: string, facts: Record<string, string>): void }
 export function createAgents({ stateDir, primary, now = Date.now, log }: AgentsDeps): Agents {
-	const file = join(stateDir, "agents.json"), lines = primary ? load(file) : new Map<string, Line>(), began = now();
+	const file = join(stateDir, "agents.json"), lines = primary ? load(file) : new Map<string, Line>();
 	let told = new Map<string, string>(), marked = new Map<string, string>(), live: ReadonlySet<string> = new Set(), sign = "", dirty = false, failed = false; // told, marked: by successor, the session a role record or a heir mark says it came from
 	const before = (id: string) => lines.get(id)?.from ?? told.get(id) ?? marked.get(id);
 	/** The sessions before `id`, the nearest first. */
 	function* line(id: string) {
 		for (let seen = new Set([id]), at = before(id); at !== undefined && !seen.has(at); at = before(at)) (seen.add(at), yield at);
 	}
-	const agentOf = (id: string) => {
-		let at = id;
-		for (const next of [id, ...line(id)]) {
-			const known = lines.get((at = next));
-			if (known) return known.agent;
-		}
-		return at;
+	const placeOf = (id: string): Place => {
+		const all = [id, ...line(id)], n = all.findIndex((x) => lines.has(x)), known = lines.get(all[n] ?? "");
+		return known ? { agent: known.agent, step: known.step + n } : { agent: all.at(-1)!, step: all.length - 1 };
 	};
 	/** Reads who came after whom, only when one of the two folders changed. */
 	async function read() {
@@ -80,24 +77,21 @@ export function createAgents({ stateDir, primary, now = Date.now, log }: AgentsD
 			for (const id of live) for (const next of [id, ...line(id)].reverse()) {
 				const from = told.get(next);
 				if (from === undefined || lines.has(next)) continue;
-				const agent = agentOf(from);
-				for (const l of lines.values()) if (l.agent === next) l.agent = agent; // `next` was the first of a line until its own predecessor was known
-				lines.set(next, { agent, from, seen: at });
+				const before = placeOf(from), place = { agent: before.agent, step: before.step + 1 };
+				for (const l of lines.values()) if (l.agent === next) (l.agent = place.agent), (l.step += place.step); // `next` was the first of a line until its own predecessor was known
+				lines.set(next, { ...place, from, seen: at });
 				dirty = true;
 			}
 			for (const [id, l] of lines) {
-				if (!live.has(id) && at - l.seen > KEEP_MS && Math.abs(at - began) > HOUR) dirty = lines.delete(id); // not in the first hour: after a long pause Herdr's panes may still be coming back
+				if (!live.has(id) && at - l.seen > KEEP_MS) dirty = lines.delete(id);
 				else if (live.has(id) ? Math.abs(at - l.seen) >= DAY : l.seen - at >= DAY) (l.seen = at), (dirty = true); // once a day; a time ahead of a clock that was turned back starts over
 			}
 			if (dirty) save();
 		},
 		of(id) {
-			const from = [...line(id)];
-			return from.length ? { agent: agentOf(id), from: from.find((x) => live.has(x)) ?? from[0]! } : {};
+			const from = before(id);
+			return from === undefined ? {} : { ...placeOf(id), from };
 		},
-		heir(id) {
-			const after = [...live].map((x) => [x, [...line(x)].indexOf(id)] as const).filter(([, n]) => n >= 0);
-			return after.sort((a, b) => b[1] - a[1])[0]?.[0];
-		},
+		heir: (id) => nextOf(placeOf(id), [...live].map((key) => ({ key, ...placeOf(key) })))?.key,
 	};
 }
