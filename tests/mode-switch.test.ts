@@ -135,9 +135,9 @@ test("the first frame lights the right mode, before any script of the page runs"
 });
 
 test("the switch stands where it stays from the first frame: the body has its route before anything is painted, as main.ts writes it later (zen-review-F005)", () => {
-	assert.match(read("main.ts"), /const slot = next\.view === "head" \? "session" : next\.view;[^\n]*\n\tdocument\.body\.dataset\.route = slot;/);
-	const slot = (rel: string) => ((r: Route) => (r.view === "head" ? "session" : r.view))(parseRoute(rel));
-	const paths = ["", ...([{ view: "workspace", ws: "w1" }, { view: "session", ws: "w1", key: "a/1" }, { view: "session", ws: "..", key: "s" }, { view: "head" }, { view: "settings" }, { view: "settings", section: "teams" }] as Route[]).map(formatRoute), "w", "w/", "w/w1/", "w/w1/s", "w/w1/x/y", "head/x", "settings/none", "nowhere"];
+	assert.match(read("main.ts"), /const slot = next\.view === "head" \|\| next\.view === "agent" \? "session" : next\.view;[^\n]*\n\tdocument\.body\.dataset\.route = slot;/);
+	const slot = (rel: string) => ((r: Route) => (r.view === "head" || r.view === "agent" ? "session" : r.view))(parseRoute(rel));
+	const paths = ["", ...([{ view: "workspace", ws: "w1" }, { view: "session", ws: "w1", key: "a/1" }, { view: "session", ws: "..", key: "s" }, { view: "head" }, { view: "agent", agent: "s/1" }, { view: "settings" }, { view: "settings", section: "teams" }] as Route[]).map(formatRoute), "a", "a/x/y", "w", "w/", "w/w1/", "w/w1/s", "w/w1/x/y", "head/x", "settings/none", "nowhere"];
 	for (const path of paths) assert.equal(boot(null, false, null, { zen: "1", path }).route, slot(path), `/${path}`);
 	assert.equal(boot(null, false, null, { refuse: true, path: "w/w1" }).route, "workspace", "a refused storage changes nothing here");
 });

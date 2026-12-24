@@ -24,7 +24,7 @@ const unit = (key: string, o: Partial<Unit> = {}): Unit => ({ id: key, key, cont
 const netOf = (...units: Unit[]): Net => ({ bases: [{ id: "w", label: "w", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units }] }] });
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((done) => setImmediate(done)); };
 const box = (key: string, root = new El("div")) => {
-	const posts: { action: string; reply(status: number, body?: object): Promise<void> }[] = [];
+	const posts: { action: string; reply(status: number, body?: Answer["body"]): Promise<void> }[] = [];
 	page.body.append(root);
 	const c = mountComposer(root as never, key, (action) => new Promise<Answer>((done) => void posts.push({ action, reply: (status, body = {}) => (done({ ok: status < 400, status, body }), settle()) })));
 	c.update({ name: key, control: true, live: true, mark: "idle", online: true });
@@ -137,7 +137,7 @@ test("a session nobody has open: its draft is in the successor's box when that i
 	learn(netOf(unit("k2", { agent: "k1", from: "k1" })));
 	joinDraft("k2", "left here");
 	assert.equal(storage["sb-draft:k2:agent"], "k1");
-	const again = await import(`../gui/composer.ts?again`) as typeof import("../gui/composer.ts");
+	const reloaded: string = "../gui/composer.ts?again", again = (await import(reloaded)) as typeof import("../gui/composer.ts");
 	learn(netOf(unit("k4", { agent: "k1", from: "k3" })));
 	again.carryDrafts();
 	assert.deepEqual([box("k4").el.value, Object.keys(storage).filter((k) => k.startsWith("sb-draft:k2"))], ["left here", []]);

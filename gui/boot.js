@@ -40,11 +40,11 @@
 	function phase(hours) {
 		return hours >= 6 && hours < 18 ? "day" : "night";
 	}
-	/** The view of gui/router.ts `parseRoute`, as main.ts writes it on the body (the head page is the session view): the header's place follows it (style.css), so the mode switch stands still from the first frame. */
+	/** The view of gui/router.ts `parseRoute`, as main.ts writes it on the body (the head page and an agent's are the session view): the header's place follows it (style.css), so the mode switch stands still from the first frame. */
 	function route(rel) {
 		var at = rel.replace(/^\/+|\/+$/g, "").split("/");
 		if (at[0] === "settings") return "settings";
-		if (at[0] === "head" && !at[1]) return "session";
+		if ((at[0] === "head" && !at[1]) || (at[0] === "a" && at[1] && !at[2])) return "session";
 		return at[0] !== "w" || !at[1] ? "map" : at[2] === "s" && at[3] ? "session" : "workspace";
 	}
 	globalThis.sbBoot = { resolve: resolve, face: face, phase: phase, route: route };
