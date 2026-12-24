@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -99,11 +99,11 @@ const quiet: [string, () => Promise<Main>][] = [
 	["the todo came back with its car", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1" }); const b = await mine({ ticket: "MP-1" }); b.ledger.commit(b.ledger.state.tasks.map((t) => ({ ...t, returned: [{ link: "car:abcdef1", reason: "red", at: "2026-12-24T00:00:00Z" }] }))); return b; }],
 	["the sessions cannot be listed", async () => { await busy("aaaaaaaa-1", "main a", { ticket: "MP-1" }); const b = await mine({ ticket: "MP-1" }); w.broker.listErrors.push("slow", "slow", "slow"); return b; }],
 	["git does not answer", async () => { const bare = join(root, "nogit"); mkdirSync(bare); await busy("aaaaaaaa-1", "main a", { ticket: "MP-1", ...bound({ repo: bare }) }); return mine({ ticket: "MP-1" }); }],
-	...(["aaaaaaaa-1", "bbbbbbbb-1"] as const).map((child, i): [string, () => Promise<Main>] => [`${i ? "this main was opened by the other" : "the other was opened by this main"}`, async () => {
+	...([["the other was opened by this main", "aaaaaaaa-1", { openedBy: "bbbbbbbb-1" }], ["this main was opened by the other", "bbbbbbbb-1", { openedBy: "aaaaaaaa-1" }], ["the other handed over to this main", "aaaaaaaa-1", { handedOver: { at: 1, to: "bbbbbbbb-1" } }]] as const).map(([name, id, facts]): [string, () => Promise<Main>] => [name, async () => {
 		await busy("aaaaaaaa-1", "main a", { ticket: "MP-1" });
-		const b = await mine({ ticket: "MP-1" }), file = join(root, `2026_${child}.jsonl`), path = recordPath(w.stateDir, file);
+		const b = await mine({ ticket: "MP-1" }), file = join(root, `2026_${id}.jsonl`), path = recordPath(w.stateDir, file);
 		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, JSON.stringify({ role: "main", pane: "wA:p9", tab: "wA:t9", workspace: "wA", file, openedBy: i ? "aaaaaaaa-1" : "bbbbbbbb-1" }));
+		writeFileSync(path, JSON.stringify({ role: "main", pane: "wA:p9", tab: "wA:t9", workspace: "wA", file, ...facts }));
 		return b;
 	}]),
 ];
@@ -115,8 +115,10 @@ test("the same bare number in the same project is the same ticket", async () => 
 });
 
 /** Claims an item of the pool that carries `metadata`: what the answer says of it. */
-async function claimed(metadata: object): Promise<string | undefined> {
-	const it = postTask(w.stateDir, { subject: "left behind", metadata }, { project: code, by: "session:old", now: Date.now() }), a = await main(`cccccccc-${tabs}`, "main c"), r = await a.call("pool", { action: "claim", item: it.id });
+async function claimed(metadata: object, before?: () => void): Promise<string | undefined> {
+	const it = postTask(w.stateDir, { subject: "left behind", metadata }, { project: code, by: "session:old", now: Date.now() }), a = await main(`cccccccc-${tabs}`, "main c");
+	before?.();
+	const r = await a.call("pool", { action: "claim", item: it.id });
 	const text = r.result.content.map((c) => c.text).join("");
 	assert.equal(r.isError, false, text); assert.match(text, /^Claimed p_/);
 	return /^sb: This work .*$/m.exec(text)?.[0];
@@ -139,6 +141,8 @@ test("a claim of work whose folder was cleaned up says how to get it back, and o
 });
 
 test("a claim says nothing of work without a branch, of a branch that is gone, or where git or the sessions do not answer", async () => {
-	mkdirSync(join(root, "nogit"));
-	for (const metadata of [{}, { cwd: code }, { cwd: join(root, "none") }, bound({ ref: "feat/gone" }), bound({ repo: join(root, "nogit") })]) assert.equal(await claimed(metadata), undefined, JSON.stringify(metadata));
+	for (const metadata of [{}, { cwd: code }, { cwd: join(code, "none") }, bound({ ref: "feat/gone" }), bound({ repo: join(root, "none") })]) assert.equal(await claimed(metadata), undefined, JSON.stringify(metadata));
+	assert.equal(await claimed(bound(), () => w.broker.listErrors.push("slow", "slow", "slow")), undefined, "the sessions");
+	renameSync(join(code, ".git", "HEAD"), join(code, ".git", "HEAD.off"));
+	assert.equal(await claimed(bound()), undefined, "git");
 });

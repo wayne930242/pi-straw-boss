@@ -37,9 +37,10 @@ const nameOf = (x: Session) => `${clean(x.name, 40) || "a session"} (${x.id.slic
 
 /** Whether this session was told of `other` on this work in the present stretch, which lasts while a todo of the list on it is in progress. */
 function told({ guiDir, s }: Kit, key: string, other: string): boolean {
-	const step = ledgerSteps();
+	const entries = s.branch(), step = ledgerSteps();
+	if (!entries.some((e) => obj(e).customType === SAME)) return false;
 	let on = false, said = false;
-	for (const e of s.branch()) {
+	for (const e of entries) {
 		const tasks = step(e)?.tasks, { customType, data } = obj(e);
 		if (tasks) { const now = tasks.some((t) => t.status === "in_progress" && worksOn(t).keys.includes(key)); said &&= now || !on; on = now; }
 		else if (customType === SAME && obj(data).key === key && typeof obj(data).other === "string") said ||= holdsFor(guiDir, obj(data).other as string, other);
