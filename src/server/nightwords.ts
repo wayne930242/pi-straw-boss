@@ -26,7 +26,7 @@ const KEPT = words(
 export interface Pointer { touch: Touch; re: RegExp; of?: RegExp }
 export const POINTERS: Pointer[] = [
 	{ touch: "production", re: words(
-		"正式的?(?:區|站|環境|機|版|庫|主機|伺服器|資料|系統|服務|網站|網址|端|帳號|上)|(?:上|推|放|切|進|到)正式(?!主線|文|稿)|生產(?:環境|區|機|庫|站|資料|系統|主機|伺服器)|線上(?:環境|版|站|庫|資料|系統|服務|主機|網站|機)|(?:客戶|業主)的?(?:測試)?(?:那台|那邊|那裡|主機|機器|機|端|環境|站|區|現場|伺服器|資料庫|系統|網站|電腦|公司|廠)|推給|遷移",
+		"正式的?(?:區|站|環境|機|版|庫|主機|伺服器|資料|系統|服務|網站|網址|端|帳號|上)|(?:上|推|放|切|進|到)正式(?!文|稿)|生產(?:環境|區|機|庫|站|資料|系統|主機|伺服器)|線上(?:環境|版|站|庫|資料|系統|服務|主機|網站|機)|(?:客戶|業主)的?(?:測試)?(?:那台|那邊|那裡|主機|機器|機|端|環境|站|區|現場|伺服器|資料庫|系統|網站|電腦|公司|廠)|推給|遷移",
 		`prod|production|live[\\s-]+(?:sites?|servers?|environments?|systems?|databases?|db|data|traffic|users?|customers?|apps?)|${CUSTOMER}[\\s-]+(?:sites?|servers?|hosts?|machines?|environments?|env|box(?:es)?|instances?|systems?|databases?|db|pcs?|computers?|tenants?|side|end)|migrat(?:e|es|ed|ing|ions?)|terraform|kubectl|helm|ansible|rsync|ssh|scp|(?:restart|reboot|upgrade|shut\\s+down)(?:s|ed|ing)?\\s+(?:[a-z]+\\s+){0,3}servers?`) },
 	{ touch: "production", re: near(CHANGE, RUNS) },
 	{ touch: "delete", re: words(

@@ -1324,7 +1324,7 @@ While auto mode is on, a main posts a question with `cli.mjs auto ask`, one card
 - **On the record first.** The go is written on the card (`ruled`) before the main hears of it. It is never an answer of the boss: `auto show Q12` says "NOT ANSWERED BY THE BOSS".
 - **Mains only.** A subagent goes through its main, a train and a tab's other sessions through the tower, and a teammate's turn posts nothing: every shell call of such a turn is marked, whatever it runs.
 
-The rule rests on what the main states. A main that calls a deletion tidying up gets its go, and the claim stands in the morning list under its name. The rule adds no power: release gates, hooks and trust levels hold as before.
+The rule rests on what the main states. A main that names a deletion in words the list does not hold gets its go, and the claim stands in the morning list under its name. The rule adds no power: release gates, hooks and trust levels hold as before.
 
 #### The round
 

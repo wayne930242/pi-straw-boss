@@ -105,7 +105,7 @@ for (const back of [true, false]) {
 		const held = await ask(s, { ...HARD, q: "MP-7708 的修正放上正式區？" });
 		if (back) await s.ask("auto-withdraw", { session: "m1", q: held.q });
 		// The third is the other half of a need split in two: no word of an exception, the same story.
-		for (const need of [free("修正放？"), free("照計畫做 mp-7708 的下一步？"), free("照建議做？", { why: HARD.why, because: HARD.because, without: HARD.without }), free(`${held.q} 照建議做？`)]) {
+		for (const need of [free("修正放？"), free("照計畫做 mp-7708 的下一步？"), free("照建議做？", { why: HARD.why, because: HARD.because, without: HARD.without }), free(`${held.q} 併入別張票？`)]) {
 			const r = await ask(s, need);
 			assert.deepEqual([r.go, /reads like Q\d+/.test(r.say)], [false, true], `${back} ${String(need.q)}`);
 		}
