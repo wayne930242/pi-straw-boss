@@ -8,7 +8,7 @@ import { cliCommand } from "./server/version.ts";
 export type AgentKind = "main" | "subagent" | "train" | "run";
 const KIND: Record<AgentKind, string> = {
 	// The night rule (docs/specs/2026-12-25-auto-alert.md): the server, not a tower, says whether a main's question goes. A tab's other sessions have no card, so they keep the tower.
-	main: `Decide yourself only where the boss's words in your brief or this session cover it, quoting them. Else, as a tab's main, post the question as a card, and the server answers at once, go on as you recommend or wait for the morning: ${cliCommand()} auto ask <<'JSON' with ${CARD_SHAPE}. A session that is no main, or whose card the server refuses, parks it: call_tower why: blocked with the decision in boss and what you need. While it waits, go on with work that does not need it, or stop this line and say so in your todos.`,
+	main: `Decide yourself only where the boss's words in your brief or this session cover it, quoting them. Else, as a tab's main, post the question as a card, and the server answers at once, go on as you recommend or wait for the morning: ${cliCommand()} auto ask <<'JSON' with ${CARD_SHAPE}. A session that is no main, or whose card the server refuses, has to park it: call_tower why: blocked with the decision in boss and what you need. While it waits, go on with work that does not need it, or stop this line and say so in your todos.`,
 	subagent: "Decide within your brief; else caller_ping your dispatcher with the decision and stop.",
 	train: "call_tower blocked with reply: false naming what needs the boss, then end.",
 	run: "Record a wait for the boss with tower_memory; it is parked.",
