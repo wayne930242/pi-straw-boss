@@ -85,6 +85,10 @@ test("towers hand work as pool items by scope and never widen a topic to fit wor
 	assert.ok(!read("main.md").includes("kind=dispatch"), "only through {{pool}}, which renders while the pool is on");
 });
 
+test("the three prompts that keep clock times out of the resource lines name the one exception, a start the clock fixes (review F009)", () => {
+	for (const file of ["planning.md", "tower.md", "tower-run.md"]) assert.match(readFileSync(`${PROMPT_DIR}/${file}`, "utf8").split("\n").find((l) => /resource lines|Shared machine or database/.test(l))!, /clock.*`turn run\|join --at/, file);
+});
+
 test("every role prompt stays within its word budget", () => {
 	for (const [file, budget] of Object.entries(BUDGETS)) {
 		for (const off of [false, true]) {
