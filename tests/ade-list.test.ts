@@ -74,6 +74,15 @@ test("during a handover the agent is one row, the session that took over, and th
 	assert.equal(new Set(linesOf(net, none).map((l) => l.id)).size, 4, "each row has an id of its own");
 });
 
+test("a tower's card for him is the agent's that raised it: its row waits, its successor's after a handover, and the tower's own once that agent is gone", () => {
+	const net = (units: Unit[]) => known({ bases: [base("harbor", units, { tower: { name: "tower", mark: "idle", key: "t1", control: true, subs: [], service: { state: "standing", memory: { bossWaits: [{ id: "W1", text: "which port?", at: "2026-12-24T00:00:00Z", card: { from: { name: "billing", role: "main", key: "h1" } } }] } } } as never })] });
+	const loud = (n: Net) => linesOf(n, none).filter((l) => l.word === "need").map((l) => l.name);
+	assert.deepEqual(loud(net([unit("queue"), unit("h1")])), ["h1"]);
+	assert.deepEqual(startAt(net([unit("queue"), unit("h1")]), { at: 0 }), { view: "agent", agent: "h1" }, "one press from the answer");
+	assert.deepEqual(loud(net([unit("queue"), unit("h2", "idle", { agent: "h1", step: 1, from: "h1" })])), ["h2"]);
+	assert.deepEqual(loud(net([unit("queue")])), ["tower"]);
+});
+
 test("where ADE opens: the agent he was on, else the one that waits, else the first; in a project he asked for, one of its own; nowhere with no agent", () => {
 	const net = known({ bases: [base("harbor", [unit("billing"), unit("queue", "waiting")]), base("web", [unit("login")])] }), at = (kept?: string, ws?: string) => startAt(net, { kept, ws, at: 0 });
 	assert.deepEqual([at("login"), at("gone"), at()], [{ view: "agent", agent: "login" }, { view: "agent", agent: "queue" }, { view: "agent", agent: "queue" }]);
