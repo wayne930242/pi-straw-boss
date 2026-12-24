@@ -10,7 +10,7 @@ import { gateRun } from "../src/server/rungate.ts";
 import { AFTER, callControl, type Reply, type Request } from "../src/server/socket.ts";
 import { AT_ONCE, PACE_MS, RETRY_MS, type Took, tellOnce } from "../src/server/tellonce.ts";
 import { StubClient } from "./intercom-fakes.ts";
-import { answered, busy, card, many, MIN, plan, roundWorlds, START, unit } from "./round-world.ts";
+import { answered, answerId, busy, card, many, MIN, plan, roundWorlds, START, unit } from "./round-world.ts";
 import { sleep, until as eventually } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
 
@@ -324,7 +324,7 @@ test("one message, taken once: the same id for an unknown end, and only the sess
 	assert.equal(await tell("m1", "hello", "id-7"), "offline");
 });
 
-test("a running server tells a main of the net, keeps its report, and after a restart tells it nothing again", async (t) => {
+test("a running server tells a main of the net, keeps its report, and after a restart tells it nothing again but the answer it did not take", async (t) => {
 	const w = new TowerWorld();
 	t.after(() => w.close());
 	const at = (n: number) => ({ herdrLocation: { paneId: `wA:p${n}`, tab: { id: "wA:t1", label: "work" }, workspace: { id: "wA", label: "Alpha" } }, pid: process.pid });
@@ -351,4 +351,16 @@ test("a running server tells a main of the net, keeps its report, and after a re
 	assert.deepEqual([(seen.round as Round).words[0]!.text, seen.reported, seen.open, (seen.cards as AskRecord[])[0]!.questions![0]!.question], ["晚安", 1, 1, "放上正式區？"]);
 	assert.deepEqual(notes(second), []);
 	assert.equal((await ask({ cmd: "asks-rows", session: "m1" })).ok, true);
+	// An answer its asker did not take before the server went: the next server's own look sends it, and nobody asks for that.
+	const [waits] = seen.cards as AskRecord[];
+	second.deliver = { delivered: false, delivery: "failed" };
+	const sent = await ask({ cmd: "auto-answer", session: "boss", answers: [{ id: waits!.id, digest: waits!.digest, answerId: answerId(1), replies: [{ choices: [0] }] }] });
+	assert.deepEqual(sent.telling, ["docs-main"], String(sent.error));
+	await eventually(() => notes(second).length, "the answer's first send");
+	await here.handle.shutdown(0);
+	const third = client();
+	here = await w.start({ intercom: async () => w.intercom(third) });
+	await eventually(() => notes(third).length, "the answer from the next server", 10_000);
+	assert.match(notes(third)[0]!.text, /The boss answered at [^]*Q1 「放上正式區？」 → 「測試通過就放」/);
+	assert.deepEqual(notes(third).map((m) => m.to), ["m1"]);
 });
