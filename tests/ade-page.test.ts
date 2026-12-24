@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { El, page, sessionGlobals } from "./fake-dom.ts";
+import { rulesOf } from "./css-rules.ts";
+import type { Mark } from "../src/netdata.ts";
+import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
+import { mountAde } from "../gui/ade.ts";
+import { learn, sessionOf } from "../gui/agent.ts";
+import { m } from "../gui/paraglide/messages.js";
+import { formatRoute, type Route } from "../gui/router.ts";
+
+// ADE's page around the session view (gui/ade.ts; docs/specs/2026-12-24-ade.md §4, frames 14 to 20): which agent it opens, what it says with none, and a plain terminal in the middle.
+sessionGlobals();
+
+const unit = (key: string, mark: Mark = "idle", o: Partial<Unit> = {}): Unit => ({ id: key, key, control: true, name: key, role: "main", mark, subs: [], ...o });
+const base = (id: string, units: Unit[], o: Partial<Base> = {}): Base => ({ id, label: id, mark: "idle", tower: null, tabs: [{ id: `${id}:t`, label: "t", units }], outposts: [], outside: [], ...o });
+const settle = () => new Promise((r) => setImmediate(r));
+
+/** The page as main.ts drives it: `go` moves the route and draws again. */
+function world(stored: Record<string, string> = {}) {
+	const kept = new Map(Object.entries(stored)), shell = new El("div"), shows: string[] = [], w = { went: [] as string[], route: { view: "map" } as Route, net: undefined as Net | undefined, shows, info: false };
+	page.body.replaceChildren(shell);
+	const ade = mountAde({
+		shell: shell as never, store: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) },
+		go: (route) => (w.went.push(formatRoute(route)), (w.route = route), draw()),
+		embed: async (key) => (shows.push(`+${key}`), () => void shows.push(`-${key}`)),
+		info: { open: () => w.info, close: () => void (w.info = false) }, now: () => 0,
+	});
+	const draw = (on = true) => ade.draw(on, w.net, w.route, w.route.view === "agent" ? sessionOf(w.route.agent) ?? w.route : w.route);
+	const part = (cls: string) => shell.querySelector(`.${cls}`)!;
+	return Object.assign(w, { ade, kept, shell, draw, part, seen: (net: Net) => (learn(net), (w.net = net), draw()), press: (name: string) => shell.all((x) => x.classes.has("ade-go") && x.textContent === name)[0]!.click(), start: () => part("ade-start").hidden ? "" : part("ade-start").querySelector("h2")!.textContent });
+}
+
+test("ADE goes to an agent by itself: the one he was on, which it keeps on this device, else the one that waits", () => {
+	const net: Net = { bases: [base("harbor", [unit("billing"), unit("queue", "waiting")])] }, w = world();
+	w.seen(net);
+	assert.deepEqual(w.went, ["a/queue"]);
+	assert.equal(w.start(), "");
+	w.route = { view: "agent", agent: "billing" };
+	w.draw();
+	const again = world(Object.fromEntries(w.kept));
+	again.seen(net);
+	assert.deepEqual(again.went, ["a/billing"]);
+});
+
+test("following an agent through a handover changes no address: the row and the route are the agent's", () => {
+	const w = world();
+	w.seen({ bases: [base("harbor", [unit("s1", "working")])] });
+	w.seen({ bases: [base("harbor", [unit("s2", "working", { agent: "s1", step: 1, from: "s1" })])] });
+	assert.deepEqual(w.went, ["a/s1"]);
+	assert.equal(w.shell.all((x) => x.classes.has("ade-go") && x.getAttribute("aria-current") === "page")[0]!.textContent, "s2");
+});
+
+test("with no project it asks for a folder, with no agent for one, and it says nothing before the first snapshot", () => {
+	const w = world();
+	w.draw();
+	assert.equal(w.start(), "");
+	w.seen({ bases: [] });
+	assert.equal(w.start(), m.ade_no_project());
+	assert.equal(w.part("ade-start").querySelector("button")!.dataset.open, "base");
+	w.seen({ bases: [base("harbor", [])] });
+	assert.equal(w.start(), m.ade_no_agent());
+	const add = w.part("ade-start").querySelector("button")!;
+	assert.deepEqual([add.dataset.open, add.dataset.ws], ["member", "harbor"]);
+	assert.deepEqual(w.went, []);
+	w.seen({ bases: [base("harbor", [unit("billing")])] });
+	assert.deepEqual([w.start(), w.went], ["", ["a/billing"]]);
+});
+
+test("a plain terminal opens in the middle, once, and goes when he goes to an agent, when it closes, and with the mode", async () => {
+	const net = (plain: Net["plain"]): Net => ({ bases: [base("harbor", [unit("billing"), unit("queue")])], ...(plain ? { plain } : {}) }), shell = [{ id: "p1", ws: "harbor", name: "dev server", dir: "/work/harbor" }], w = world();
+	w.seen(net(shell));
+	w.press("dev server");
+	w.seen(net(shell));
+	await settle();
+	assert.deepEqual([w.shows, w.part("ade-plain").hidden, w.part("ade-plain").querySelector("h2")!.textContent], [["+grant:p1"], false, "dev server"]);
+	w.route = { view: "agent", agent: "queue" };
+	w.draw();
+	assert.deepEqual([w.shows, w.part("ade-plain").hidden], [["+grant:p1", "-grant:p1"], true]);
+	w.press("dev server");
+	await settle();
+	w.seen(net(undefined));
+	assert.deepEqual([w.shows.at(-1), w.part("ade-plain").hidden], ["-grant:p1", true]);
+	w.seen(net(shell));
+	w.press("dev server");
+	await settle();
+	w.draw(false);
+	assert.equal(w.shows.at(-1), "-grant:p1", "no terminal is read for a mode that is not on");
+	assert.equal(w.shell.querySelector(".ade-list")!.hidden, true);
+});
+
+test("Escape closes what is open, one at a time, and leaves the agent never", () => {
+	const w = world();
+	w.seen({ bases: [base("harbor", [unit("billing")])] });
+	w.info = true;
+	assert.deepEqual([w.ade.escape(), w.info, w.ade.escape()], [true, false, false]);
+	assert.deepEqual(w.went, ["a/billing"]);
+});
+
+const css = (f: string) => readFileSync(new URL(`../gui/${f}`, import.meta.url), "utf8");
+test("ade.css reaches no other mode: every rule is under the mode's root, and what waits is the only thing in the loud colour", () => {
+	const rules = rulesOf(css("ade.css"));
+	assert.ok(rules.length > 20);
+	for (const r of rules) for (const p of r.parts) assert.match(p, /^html\[data-mode="ade"\]/, p);
+	for (const r of rules.filter((x) => /--amber|--err/.test(x.body))) for (const p of r.parts) assert.match(p, /need|error|below|project/, p);
+});
+
+test("the switch stands in the map's box in ADE, and the page under it is hidden from the first frame", () => {
+	const rules = rulesOf(css("style.css")), of = (part: string) => rules.filter((r) => r.parts.includes(part));
+	for (const line of css("style.css").split("\n")) if (/^\s*body:is\(\[data-route="map"\], \[data-route="settings"\]\)(:not\(\[data-recorded\]\) \.shell| \.hud) \{/.test(line)) assert.fail(`ADE's box is not in: ${line.slice(0, 120)}`);
+	const boxes = rules.filter((r) => r.parts.some((p) => /^body:is\(\[data-route="map"\], \[data-route="settings"\]\)(:not\(\[data-recorded\]\) \.shell| \.hud)$/.test(p)));
+	assert.equal(boxes.length, 4);
+	for (const r of boxes) assert.ok(r.parts.some((p) => p.startsWith('html[data-mode="ade"] body')), r.selector);
+	assert.ok(of('html[data-mode="ade"] body:not([data-route="settings"]) #hud > :not(#mode-switch, .alert-row)').some((r) => /display: none/.test(r.body)));
+});

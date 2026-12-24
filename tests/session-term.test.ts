@@ -24,13 +24,14 @@ class Box extends El {
 const focus = (el: El | undefined) => Object.assign(document, { activeElement: el });
 const scene = { route: { view: "session", ws: "w1", key: "k" }, net: { bases: [{ id: "w1", label: "w1", tabs: [], outside: [{ key: "k", name: "billing", role: "session", mark: "idle", subs: [], control: true }] }] }, cards: {}, info: { name: "billing", role: "session", state: "live" } } as never;
 
-async function mounted() {
+async function mounted(ade = false, info: object | undefined = scene.info) {
+	(scene as { info?: object }).info = info;
 	const { mountSession } = await import("../gui/session.ts");
 	const view = new El("div"), sink = new El("textarea"), sinkFocus: string[] = [];
 	sink.setAttribute("class", "term-sink");
 	sink.focus = () => void sinkFocus.push("focus");
 	const data = { older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async () => ({ ok: true }) };
-	const session = mountSession(scene, { view: view as never, data: () => data as never, openTile() {}, embedTerminal: async (_k, _n, host) => (host.append(sink as never), () => host.replaceChildren()), online: () => true, fullScreen() {}, opened() {} });
+	const session = mountSession(scene, { view: view as never, data: () => data as never, openTile() {}, embedTerminal: async (_k, _n, host) => (host.append(sink as never), () => host.replaceChildren()), online: () => true, fullScreen() {}, opened() {}, ade: () => ade });
 	session.open("k");
 	await new Promise((r) => setImmediate(r));
 	await new Promise((r) => setImmediate(r));
@@ -74,4 +75,35 @@ test("a phone's terminal text box does not take the focus by itself (its Keyboar
 	await w.term();
 	assert.deepEqual(w.sinkFocus, ["focus"]);
 	fine.on = false;
+});
+
+test("in ADE the terminal opens under the conversation, which stays with its box; the button that opened it closes it (frame 04)", async () => {
+	const { part, box, blurred, sinkFocus, term } = await mounted(true), press = () => part("modes").all((el) => el.dataset.mode === "term")[0]!.click();
+	focus(box);
+	press();
+	await term();
+	assert.deepEqual([part("chat-root").hidden, part("composer-root").hidden, part("term-root").hidden, blurred], [false, false, false, []]);
+	assert.equal(part("comms-in").classes.has("in-term"), false, "nothing of the conversation steps aside");
+	assert.deepEqual(sinkFocus, []);
+	assert.equal(part("modes").all((el) => el.dataset.mode === "term")[0]!.getAttribute("aria-pressed"), "true");
+	press();
+	assert.deepEqual([part("term-root").hidden, part("term-root").children.length], [true, 0]);
+});
+
+test("in ADE a conversation that is not here yet says so and takes nothing, and one without a word yet offers a first one (frames 16, 17)", async () => {
+	const { m } = await import("../gui/paraglide/messages.js"), { subject } = await import("../gui/scene.ts"), was = scene.info;
+	const w = await mounted(true, undefined), state = () => w.part("ade-state");
+	const draw = () => w.session.draw(subject(scene)!);
+	draw();
+	assert.deepEqual([state().hidden, state().textContent, w.part("composer-root").hasAttribute("inert")], [false, m.ade_loading(), true]);
+	Object.assign(scene, { info: was });
+	w.session.chat!.apply({ key: "k", reset: true, items: [] });
+	draw();
+	assert.deepEqual([state().querySelector("h3")!.textContent, w.part("composer-root").hasAttribute("inert")], [m.ade_first(), false]);
+	w.session.chat!.apply({ key: "k", items: [{ id: "u1", kind: "user", text: "go" }] } as never);
+	draw();
+	assert.equal(state().hidden, true);
+	const other = await mounted(false, was);
+	other.session.draw(subject(scene)!);
+	assert.equal(other.part("ade-state").hidden, true, "the other modes keep their own words");
 });
