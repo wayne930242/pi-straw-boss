@@ -61,7 +61,7 @@ const covers = (a: Asked | undefined, since: number) => a !== undefined && Math.
 /** The same without a tie: a clock that was turned back can leave the question and a later change with one time. Nothing goes back on that, and the main is asked once more. */
 const after = (a: Asked, since: number) => a.about >= since || a.at > since;
 /** The entry of this feature: a span the clock stood still, since when something has not been known (`World.dark`; 0 when it is known again), when a heavy command ended, or what a predecessor kept. */
-export interface Mark { /** Answers, by the todo's key. */ keep?: Record<string, { until: number; after: string }>; /** Todos sb is about to give back, by uid, and those it could not after all: a crash between the steps is put right by the next look. */ returning?: string[]; stayed?: string[]; still?: Span; dark?: Record<string, number>; ran?: number; carried?: { from: string; last?: number; ran?: number; still?: Span[]; dark?: Record<string, number>; rows: Record<string, Kept> } }
+export interface Mark { /** Written as pi ends. */ off?: true; /** Answers, by the todo's key. */ keep?: Record<string, { until: number; after: string }>; /** Todos sb is about to give back, by uid, and those it could not after all: a crash between the steps is put right by the next look. */ returning?: string[]; stayed?: string[]; still?: Span; dark?: Record<string, number>; ran?: number; carried?: { from: string; last?: number; ran?: number; still?: Span[]; dark?: Record<string, number>; rows: Record<string, Kept> } }
 export interface History { tracks: ReadonlyMap<string, Track>; asked: ReadonlyMap<string, Asked>; keeps: ReadonlyMap<string, Keep>; /** The todos sb gave back that the main has not been told of. */ gone: ReadonlySet<string>; /** When the last question went out. */ last?: number; /** When a heavy command last ended, to the hour. */ ran?: number; still: readonly Span[]; dark: ReadonlyMap<string, number>; /** Since when a question to the boss is open in this session. */ dialog?: number; /** The sessions whose record this one took over. */ from: ReadonlySet<string> }
 
 /** Whether its wait is one that counts: a link, a time, a loop or a monitor. Words alone hold nothing. */
@@ -85,6 +85,8 @@ function facts(t: Json): Pick<Track, "id" | "status" | "ticket" | "exact" | "tic
 const timeOf = (entry: unknown) => { const t = obj(entry).timestamp; return typeof t === "string" ? num(Date.parse(t)) : undefined; };
 /** How far a clock may step back without a word: what a time server puts right. */
 export const STEP = 60_000;
+/** As a session starts, when its process before this one was last there: its own word as it ended, else, after a crash, its last entry. What this very start has written already is none. */
+export const lastThere = (entries: readonly unknown[], now: number) => timeOf(entries.findLast((e) => obj(obj(e).data).off === true || (timeOf(e) ?? now) < now - STEP));
 /**
  * The history of a session's branch, oldest entry first. Asked again as the branch grows, it reads only what was appended. Another branch is read anew, and so is one whose clock was turned back: no entry is later than the
  * one after it, nor than the moment the turn was first noticed.

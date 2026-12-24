@@ -29,6 +29,8 @@ export interface CapFill {
 	refresh(): void;
 	/** What stands behind its claimed todos, as the session's own look judged it (claimlook.ts). */
 	claims(rows: ClaimRow[] | undefined): void;
+	/** When the session's file was last written before this start. */
+	before(): number | undefined;
 	/** Since when a quota pause holds the session. */
 	paused(): number | undefined;
 	/** The whole main's snooze, including the watch end the capacity watch recorded. */
@@ -40,7 +42,7 @@ export interface CapFill {
 export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): CapFill {
 	const dir = capDir(join(guiDir, "board")), snapshotOf = snapshotScan(), ledger = ledgerScan();
 	let background: Background | undefined, indexWaits = waitIndexer(), hadTurn = false;
-	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], tickets: TicketRow[] = [], claims: ClaimRow[] | undefined, last: string | undefined, wrote: string | undefined, restored = false;
+	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], tickets: TicketRow[] = [], claims: ClaimRow[] | undefined, last: string | undefined, wrote: string | undefined, restored = false, before: number | undefined;
 	const branch = (): readonly unknown[] => { try { return ctx?.sessionManager?.getBranch() ?? []; } catch { return []; } }; // a replaced session's context throws
 	// The whole ledger is projected again only when its snapshot changed (snapshotScan hands back the same one until a todo write): a refresh runs at every tool call (Performance in the stale-snooze spec).
 	let seen: { snapshot: unknown; committed?: unknown; view: ReturnType<typeof todosOf>; list: ReturnType<typeof capTasksOf>; keep?: string; key?: string; works?: string[]; facts?: Omit<MainCap, "v" | "session" | "updated" | "pause" | "snoozes"> } | undefined, handed: typeof seen;
@@ -61,7 +63,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		restored = true;
 		const mine = readCaps(dir, cfg.now(), true).find((x) => x.session === id);
 		indexWaits = waitIndexer(mine?.closed,mine?.waits);
-		pause ??= mine?.pause;
+		[pause, before] = [pause ?? mine?.pause, mine?.updated];
 		if (!snoozes.length) snoozes = mine?.snoozes ?? [];
 		line ??= mine?.line; // a /reload keeps the line's own age
 		claims ??= mine?.claims;
@@ -113,7 +115,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		if ((event as { reason?: string }).reason !== "reload" && wrote) removeCap(dir, wrote);
 	});
 	return {
-		claims: (rows) => { claims = rows; refresh(); }, paused: () => pause?.at,
+		claims: (rows) => { [claims, last] = [rows, undefined]; refresh(); } /* its hourly judging writes the file though nothing changed: a sign of life */, before: () => before, paused: () => pause?.at,
 		onMain: () => { if (hadTurn) refresh(); }, refresh, // a resumed session can rejoin after session_start and then sit idle
 		snoozed() {
 			const id = me();

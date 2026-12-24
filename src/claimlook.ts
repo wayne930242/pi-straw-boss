@@ -8,7 +8,7 @@ import { queueDir, readTickets } from "./capqueue.ts";
 import type { CarRowV1 } from "./carline.ts";
 import { CARRY_MS, readCarry } from "./carry.ts";
 import { claimBack } from "./claimback.ts";
-import { type AskItem, claimHistory, type ClaimRow, CLAIMS, darkness, DAY, type Ended, type History, HOUR, inLine, judge, type Kid, type LinkFact, question, ranFor, type Span, STEP, STILL_MIN, type Taken, type Track, WEEK, type Work, type World } from "./claims.ts";
+import { type AskItem, claimHistory, type ClaimRow, CLAIMS, darkness, DAY, type Ended, type History, HOUR, inLine, judge, type Kid, lastThere, type LinkFact, question, ranFor, type Span, STEP, STILL_MIN, type Taken, type Track, WEEK, type Work, type World } from "./claims.ts";
 import { execFileExe } from "./exe.mjs";
 import { heavyDirOf, openTable, slotCountOf } from "./heavyslots.ts";
 import { readHold } from "./hold.ts";
@@ -38,6 +38,8 @@ export interface ClaimDeps {
 	paused(): number | undefined;
 	/** Writes the rows into the main's capacity file; undefined when this session judges none. */
 	write(rows: ClaimRow[] | undefined): void;
+	/** When its capacity file was last written before this start: a crash leaves it, and every hour writes it. */
+	before?(): number | undefined;
 	/** The pool's way back for todos of this list (pool/tool.ts). */
 	pool?: Pick<ReturnType<typeof createPool>, "giveBack" | "itemOfTodo">;
 	/** This wake's turn is no new work to the idle clocks (wrapup.ts). */
@@ -75,20 +77,22 @@ export function elsewhere(caps: readonly MainCap[], me: string, start: Pick<Trac
 /** A main's look, which answers whether it sent something; and `answer`, the main's own to the question (`pool answer`). */
 export function registerClaims(kit: Kit, d: ClaimDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit, dir = capDir(join(guiDir, "board")), loops = d.loopsDir ?? join(homedir(), ".pi", "loops"), tip = d.tip ?? branchTip;
-	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], ended0: Ended[] = [], dialogs = 0, dialogAt: number | undefined, busy = false, before = 0, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[]; ended?: World["ended"]; flying?: World["flying"] } | undefined, judges = false, heavy = false, ran: number | undefined;
+	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], ended0: Ended[] = [], dialogs = 0, dialogAt: number | undefined, busy = false, before = 0, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[]; ended?: World["ended"]; flying?: World["flying"] } | undefined, judges = false, heavy = false, ran: number | undefined, away: Span | undefined;
 	const unseen = new Map<string, number>(), tips = new Map<string, { at: number; tip: number | null }>(), firstEnd = new Map<string, number>(), stale = new Map<string, { mtime: number; at: number }>();
 	const back = claimBack(kit, d, { history: (now) => history(s.branch(), now), again: () => { due = 0; } }), refused = new Map<string, number>();
 	const reset = () => { unseen.clear(); refused.clear(); ended0 = []; [history, stamp, due, items, dialogs, dialogAt, still, sent, taken, heavy, ran] = [claimHistory(), undefined, 0, [], 0, undefined, undefined, undefined, undefined, false, undefined]; };
 	const mark = (to: number) => { if (still !== undefined && to - still >= STILL_MIN) pi.appendEntry(CLAIMS, { still: [still, to] }); still = undefined; };
 	/** A predecessor's record comes with its list, before the first turn that could import it. */
 	const inherit = () => { const c = me() ? readCarry(guiDir, me()) : undefined; if (c?.claims && !history(s.branch(), cfg.now()).from.has(c.from)) pi.appendEntry(CLAIMS, { carried: { from: c.from, ...c.claims } }); };
-	pi.on("session_start", reset);
+	/** The time without a pi process stands still too: a main that was away has the rest of its day. A reload ends none. Written once this session is known to be a main. */
+	const settle = () => { if (!away || role() !== "main") return; const from = Math.max(away[0], d.before?.() ?? 0), to = away[1]; away = undefined; if (to - from >= STILL_MIN) pi.appendEntry(CLAIMS, { still: [from, to] }); };
+	pi.on("session_start", (event, ctx) => { reset(); const now = cfg.now(), from = event.reason === "reload" ? undefined : lastThere(ctx.sessionManager.getBranch(), now); away = from === undefined ? undefined : [from, now]; });
 	pi.on("before_agent_start", () => { try { inherit(); } catch { /* a record that does not read: the ages start anew */ } });
 	pi.on("agent_start", () => { busy = true; });
 	pi.on("agent_settled", () => { busy = false; });
 	pi.on("ui_prompt_start", () => { if (++dialogs > 0) dialogAt ??= cfg.now(); }); // an end can precede its start (blocked.ts)
 	pi.on("ui_prompt_end", () => { if (--dialogs <= 0) dialogAt = undefined; });
-	pi.on("session_shutdown", () => { try { mark(cfg.now()); if (heavy) ended(cfg.now()); } catch { /* the session is gone */ } });
+	pi.on("session_shutdown", (event) => { try { settle(); mark(cfg.now()); if (heavy) ended(cfg.now()); if (role() === "main" && event.reason !== "reload") pi.appendEntry(CLAIMS, { off: true }); } catch { /* the session is gone */ } });
 	pi.events?.on(CHANGED_EVENT, () => { due = 0; });
 
 	/** The session hands its work over, waits for the list of the one it took over from, or ends: nothing is asked. The stale reminder still names its todos. */
@@ -191,7 +195,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps) {
 	};
 	const look = async (ctx: ExtensionContext): Promise<boolean> => {
 		if (role() !== "main" || s.isTrain || s.isTower || s.stopped || !me()) { if (judges) { judges = false; d.write(undefined); } return false; }
-		inherit();
+		inherit(); settle();
 		const now = cfg.now();
 		if (now < before - STEP) turnBack(now);
 		before = now;

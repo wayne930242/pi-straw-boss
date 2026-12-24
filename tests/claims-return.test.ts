@@ -303,3 +303,35 @@ test("R7: a todo whose ticket ended at its source closes as settled by it, unche
 	const later = (await pass(a, 100)).map(([, t]) => t).join("\n");
 	assert.match(later, /#1 MP-1 \(\d d; MP-1 is done at its source\)/, "its main said that work is left: the ticket closes it no second time, and it is asked about like any other"); assert.doesNotMatch(later, /Closed as settled/);
 });
+
+/** pi ends, stays away for `hours`, and starts again on the same session. A `crash` gets no last word into the journal and leaves its capacity file, which goes after a day (`purgeCaps`). */
+const off = async (a: Main, hours: number, how: "quit" | "reload" | "crash" = "quit") => {
+	const file = join(w.stateDir, "capacity", `${a.id}.json`), left = readFileSync(file), j = a.journal, append = j.appendCustomEntry;
+	if (how === "crash") j.appendCustomEntry = () => "";
+	await a.fire("session_shutdown", { reason: how === "reload" ? "reload" : "quit" });
+	j.appendCustomEntry = append;
+	if (how === "crash" && hours <= 24) writeFileSync(file, left);
+	wait(hours * HOUR);
+	await a.fire("session_start", { reason: how === "reload" ? "reload" : "resume" });
+};
+
+test("claims-return-review-F002: a main that was away gets the rest of its day once it is back, however pi ended", async () => {
+	for (const how of ["quit", "crash"] as const) {
+		const a = await main(`gone-${how}`), of = () => items().filter((i) => i.posted.by === `session:${a.id}`).length;
+		await create(a, { subject: "MP-1 api" }); await set(a, 1, { status: "in_progress" });
+		assert.equal((await pass(a, 24)).length, 1); turn(a); assert.deepEqual(await pass(a, 1), []);
+		await off(a, 48, how);
+		assert.deepEqual([await look(a), of()], [[], 0], `${how}: the first look back`);
+		assert.deepEqual([await pass(a, 21), of()], [[], 0], `${how}: the rest of its day`);
+		assert.deepEqual([(await pass(a, 4)).length, of()], [1, 1], `${how}: then it goes back`);
+	}
+});
+
+test("claims-return-review-F002: a main that ends or reloads every day is asked in the end, by the hours it was there", async () => {
+	for (const [how, hours, due] of [["reload", 0, 24], ["quit", 14, 24], ["crash", 14, 24]] as const) {
+		const a = await main(`daily-${how}`); await create(a, { subject: "MP-1 api" }); await set(a, 1, { status: "in_progress" });
+		let there = 0;
+		for (let asked = false; !asked; ) { assert.ok(there < 40, `${how}: nobody was asked in ${there} hours`); for (let h = 0; h < 10 && !asked; h++) (asked = (await pass(a, 1)).length > 0, there++); if (!asked) await off(a, hours, how); }
+		assert.ok(there >= due && there <= due + 3, `${how}: asked after ${there} hours`);
+	}
+});

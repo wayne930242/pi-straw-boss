@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedInstead, CLAIMS, claimHistory, darkness, DAY, type History, HOUR, judge, KEEP_MAX, type LinkFact, question, ranFor, recordOf, type Span, type World } from "../src/claims.ts";
+import { askedInstead, CLAIMS, claimHistory, darkness, DAY, type History, HOUR, judge, KEEP_MAX, lastThere, type LinkFact, question, ranFor, recordOf, type Span, type World } from "../src/claims.ts";
 
-// Thirty random days of a main, hour by hour, over the rules of src/claims.ts (docs/specs/2026-12-24-claims.md): todos, blockers, tickets, links, waits, a clock that is turned back, commits, notes, cars, monitors, dialogs, rotations, sleep and lists that do not answer.
+// Thirty random days of a main, hour by hour, over the rules of src/claims.ts (docs/specs/2026-12-24-claims.md): todos, blockers, tickets, links, waits, a clock that is turned back, commits, notes, cars, monitors, dialogs, rotations, restarts, days off, sleep and lists that do not answer.
 // The main answers for some of what it is asked about, and what it leaves goes back to the pool. The test keeps its own book of what really happened (`Real`) and holds every question, every return, and every silence against it.
 
 const START = Date.parse("2026-11-01T00:00:00Z"), WEEK = 7 * DAY, DAYS = 30, SOURCES = ["server", "kids", "git"] as const;
@@ -39,7 +39,7 @@ function month(seed: number, turns = false) {
 	const ran = (from: number) => ranFor(spans, from, now), dark = (s: Source) => { const o = out.get(s); return o && now < o[1] ? o : undefined; };
 	const md = (r: Real, wait?: object) => ({ metadata: { ...((r.row.metadata as { boundBranch?: object }).boundBranch ? { boundBranch: (r.row.metadata as { boundBranch?: object }).boundBranch } : {}), ...(r.pool && { pool: { key: "k", item: "p_aaaaaaaaaa", claim: 1 } }), ...wait } });
 	const wait = (r: Real, w: Real["waits"], meta: object) => { const had = r.waits; put(r, md(r, meta)); r.waits = w; r.owed = 0; if (had && !w) r.over = now; if (w || had) r.began = now; if (w?.until !== undefined) r.rounds++; };
-	const riding = (r: { ticket: string }) => cars.some((c) => c.ticket === r.ticket && now < c.to), landed = (ticket: string) => Math.max(0, ...cars.map((c) => (c.ticket === ticket && c.to <= now ? c.to : 0)));
+	const riding = (r: { ticket: string }) => cars.some((c) => c.ticket === r.ticket && now < c.to), landed = (ticket: string) => Math.max(0, ...cars.map((c) => (c.ticket === ticket && c.to <= now && now - (c.stamp ?? c.to) < 3 * DAY /* the server keeps an ended car for so long, also for a main that was away */ ? c.to : 0)));
 
 	/** The clock goes back by `by`. What was written keeps its stamp, what is still to come keeps its distance, and the test's book counts nothing as later than the turn. */
 	function turn(by: number) {
@@ -180,8 +180,18 @@ function month(seed: number, turns = false) {
 		}
 		if (dialog) spans.pop();
 	}
+	/** pi ends and starts again, at once or days later. With its last word the time off is known to the minute; after a crash it counts from its last entry, or from the capacity file, which goes after a day. */
+	function restart(hours: number, crash: boolean) {
+		const left = Math.max(...entries.map((e) => Date.parse(e.timestamp as string)).filter((at) => at <= now), 0), from = !crash ? now : hours <= 24 ? now - HOUR : Math.min(left, now);
+		if (!crash) add({ type: "custom", customType: CLAIMS, data: { off: true } });
+		now += hours * HOUR; seen = new Map();
+		const said = Math.max(lastThere(entries, now) ?? 0, crash && hours <= 24 ? from : 0);
+		if (!turns) assert.equal(said, Math.max(from, crash ? Math.min(left, now) : 0), `seed ${seed}: when it was last there`);
+		if (now > said) { add({ type: "custom", customType: CLAIMS, data: { still: [said, now] } }); spans.push([said, now]); talks.push([said, now]); }
+	}
 	for (let h = 0; h < DAYS * 24; h++) {
 		now = T0 + h * HOUR;
+		if (!dialog && chance(0.012)) { const hours = pick([0, 0, 1, 12, 15, 48, 64]); restart(hours, chance(0.3)); h += hours; now = T0 + h * HOUR; }
 		if (!dialog && chance(0.01)) { const s: Span = [now, now + hours(2, 14)]; slept.push(s); spans.push(s); h += (s[1] - now) / HOUR; now = T0 + h * HOUR; }
 		if (turns && !dialog && now - turned > 5 * DAY && chance(0.006)) turn(hours(2, 72));
 		happen(); look();
