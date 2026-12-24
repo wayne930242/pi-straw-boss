@@ -8,7 +8,7 @@ import { askedInstead, CLAIMS, claimHistory, darkness, DAY, type History, HOUR, 
 const START = Date.parse("2026-11-01T00:00:00Z"), WEEK = 7 * DAY, DAYS = 30, SOURCES = ["server", "kids", "git"] as const;
 type Source = (typeof SOURCES)[number];
 /** What really happened to a todo. `work`: its last change; `began`: when its last stretch began; `waits`: what it waits on now, if that counts; `over`: when the last such wait ended or was taken off. */
-interface Real { id: number; uid: string; ticket: string; pool: boolean; row: Record<string, unknown>; work: number; began: number; waits?: { until?: number; link?: string; set: number }; over: number; rounds: number; kidTo?: number; tip?: number; owed: number; closed?: true; blockedBy: number[]; /** The time on the commit, where the clock was turned back since. */ stamp?: number; /** It went back to the pool. */ gone?: true; /** The question that said it goes back, and when the turn that took it last spoke. */ said?: { nr: number; at: number; read?: number }; /** Its main's last answer. */ keep?: { first: number; until: number }; /** The answers in a row without a change between. */ answers: number; /** The looks since it should have gone back. */ late: number }
+interface Real { id: number; uid: string; ticket: string; pool: boolean; row: Record<string, unknown>; work: number; began: number; waits?: { until?: number; link?: string; set: number }; over: number; rounds: number; kidTo?: number; tip?: number; owed: number; closed?: true; blockedBy: number[]; /** The time on the commit, where the clock was turned back since. */ stamp?: number; /** It went back to the pool. */ gone?: true; /** The question that said it goes back, and when the turn that took it last spoke. */ said?: { nr: number; at: number; read?: number }; /** The last question that named it. */ nr?: number; /** Its main's last answer, and the question it was for. */ keep?: { nr: number; first: number; until: number }; /** The answers in a row without a change between. */ answers: number; /** The looks since it should have gone back. */ late: number }
 const uidOf = (n: number) => `t_${[...n.toString(25)].map((c) => String.fromCharCode(98 + parseInt(c, 25))).join("").padStart(10, "a")}`;
 
 function month(seed: number, turns = false) {
@@ -32,6 +32,8 @@ function month(seed: number, turns = false) {
 	const worked = (r: Real) => { r.work = r.began = now; r.rounds = r.waits?.until !== undefined ? 1 : 0; r.owed = r.late = r.answers = 0; };
 	/** When its present stretch began: an answer that ran out begins one. */
 	const stretch = (r: Real) => Math.max(r.began, r.keep && now >= r.keep.until ? r.keep.until : 0), queued = (r: Real) => r.keep !== undefined && now < r.keep.until;
+	/** An answer to the last question: it holds for three days at most. */
+	const answered = (r: Real, until: number) => { r.keep = { nr: r.nr!, first: now, until: Math.min(until, now + KEEP_MAX) }; };
 	/** What `blockedBy` ties to it, itself among them. */
 	const tied = (r: Real) => { const all = new Set([r]); for (const x of all) for (const y of reals) if (!y.gone && (x.blockedBy.includes(y.id) || y.blockedBy.includes(x.id))) all.add(y); return [...all]; };
 	const ran = (from: number) => ranFor(spans, from, now), dark = (s: Source) => { const o = out.get(s); return o && now < o[1] ? o : undefined; };
@@ -42,7 +44,7 @@ function month(seed: number, turns = false) {
 	/** The clock goes back by `by`. What was written keeps its stamp, what is still to come keeps its distance, and the test's book counts nothing as later than the turn. */
 	function turn(by: number) {
 		const old = now, to = (now -= by), least = (at: number) => Math.min(at, to), next = <T extends { to: number; stamp?: number }>(x: T) => { if (x.to > old) x.to -= by; else (x.stamp ??= x.to, x.to = least(x.to)); };
-		for (const r of reals) { if (r.kidTo !== undefined) r.kidTo = r.kidTo > old ? r.kidTo - by : least(r.kidTo); if (r.tip !== undefined) (r.stamp ??= r.tip, r.tip = least(r.tip)); if (r.waits) r.waits = { ...r.waits, set: least(r.waits.set) }; [r.work, r.began, r.over, r.owed] = [least(r.work), least(r.began), least(r.over), 0]; r.late = 0; if (r.said) r.said = { ...r.said, at: least(r.said.at), ...(r.said.read !== undefined && { read: least(r.said.read) }) }; if (r.keep) r.keep = { first: least(r.keep.first), until: Math.min(r.keep.until, least(r.keep.first) + KEEP_MAX) }; }
+		for (const r of reals) { if (r.kidTo !== undefined) r.kidTo = r.kidTo > old ? r.kidTo - by : least(r.kidTo); if (r.tip !== undefined) (r.stamp ??= r.tip, r.tip = least(r.tip)); if (r.waits) r.waits = { ...r.waits, set: least(r.waits.set) }; [r.work, r.began, r.over, r.owed] = [least(r.work), least(r.began), least(r.over), 0]; r.late = 0; if (r.said) r.said = { ...r.said, at: least(r.said.at), ...(r.said.read !== undefined && { read: least(r.said.read) }) }; if (r.keep) r.keep = { nr: r.keep.nr, first: least(r.keep.first), until: Math.min(r.keep.until, least(r.keep.first) + KEEP_MAX) }; }
 		for (const x of [...links.values(), ...cars]) next(x);
 		for (const [k, at] of armed) armed.set(k, at > old ? at - by : least(at));
 		for (const [s, [a, b]] of out) out.set(s, [least(a), b > old ? b - by : least(b)]);
@@ -131,6 +133,7 @@ function month(seed: number, turns = false) {
 			const what = at(`#${x.id} goes back: ${JSON.stringify({ ...x, row: x.row.metadata })}`);
 			assert.ok(!x.gone, `${what}, a second time`);
 			assert.deepEqual(new Set(item.due), new Set(tied(x).map((y) => y.uid)), `${what}, without what blockedBy ties to it`);
+			assert.ok(!riding(x), `${what}, and its car rides`);
 			if (x.closed) continue;
 			assert.ok(!queued(x), `${what}, and its main answered for it`);
 			assert.ok(!stands(x), `${what}, and something stands behind it`);
@@ -150,20 +153,20 @@ function month(seed: number, turns = false) {
 			for (const key of Object.keys(q.details.asked)) {
 				const x = reals.find((e) => key.endsWith(e.uid)), began = x ? Math.max(stretch(x), come(x)) : key.startsWith("link:") ? Math.max(words.at, (words.stamp ?? Infinity) <= now + HOUR ? words.stamp! : 0) : Math.max(...reals.map((e) => (key === `ticket:${e.ticket.toLowerCase()}` ? Math.max(e.began, landed(e.ticket), come(e, true)) : 0)));
 				assert.ok(!(lately.get(key)! >= began) || (back.has(key) && (!promised.has(key) || (turns && lately.get(key) === began))), at(`${key} is asked about twice in one stretch`)); lately.set(key, now); named++; // once more where it was not yet said that it goes back
-				if (x && key === x.uid) { x.late = 0; if (back.has(key)) (promised.add(key), x.said = { nr: questions, at: now }); else (promised.delete(key), delete x.said); }
+				if (x && key === x.uid) { x.late = 0; x.nr = questions; if (back.has(key)) (promised.add(key), x.said = { nr: questions, at: now }); else (promised.delete(key), delete x.said); }
 				if (x && key === x.uid && !anyDark && !(x.stamp !== undefined && night !== undefined && ran(turned) >= DAY - HOUR) /* its commit was not known since the turn, and then a list did not answer */) assert.ok(!stands(x), at(`#${x.id} is named, and something stands behind it: ${JSON.stringify({ ...x, row: x.row.metadata })}`));
 				if (x) x.owed = 0;
 			}
 			add({ type: "custom_message", customType: CLAIMS, content: q.text, details: q.details }); asking = questions;
 			if (chance(0.8)) says("Still on it.", chance(0.1) ? "error" : "stop");
 			const keep: Record<string, { until: number; after: string }> = {};
-			for (const x of live) if (!x.closed && x.uid in q.details.asked && chance(0.35)) { const until = now + hours(3, 100); keep[x.uid] = { until, after: "the release" }; x.keep = { first: now, until: Math.min(until, now + KEEP_MAX) }; x.answers++; x.owed = 0; kept++; }
+			for (const x of live) if (!x.closed && x.uid in q.details.asked && chance(0.35)) { const until = now + hours(3, 100); keep[x.uid] = { until, after: "the release" }; answered(x, until); x.answers++; x.owed = 0; kept++; }
 			if (Object.keys(keep).length) add({ type: "custom", customType: CLAIMS, data: { keep } });
 		} else if (!dialog && chance(0.1)) { add(chance(0.5) ? { type: "message", message: { role: "user", content: "go on" } } : { type: "custom_message", customType: "pi-loop-monitor", details: {} }); says("Nothing changed."); }
-		// The same answer once more, before it is asked again: it holds for no longer than three days from the first.
-		for (const x of live) if (!x.closed && queued(x) && x.work <= x.keep!.first && (x.tip ?? 0) <= x.keep!.first && chance(0.02)) { const until = now + hours(3, 100); add({ type: "custom", customType: CLAIMS, data: { keep: { [x.uid]: { until, after: "the release" } } } }); x.keep!.until = Math.min(until, x.keep!.first + KEEP_MAX); }
+		// The same answer once more, before it is asked again: it holds for no longer than three days from the first. A clock that was turned back can bring one back that ran out and was asked about since: then it is another.
+		for (const x of live) if (!x.closed && queued(x) && x.work <= x.keep!.first && (x.tip ?? 0) <= x.keep!.first && chance(0.02)) { const until = now + hours(3, 100); add({ type: "custom", customType: CLAIMS, data: { keep: { [x.uid]: { until, after: "the release" } } } }); if (x.nr! > x.keep!.nr) (answered(x, until), x.answers++); else x.keep!.until = Math.min(until, x.keep!.first + KEEP_MAX); }
 		// What was announced, read, and left for a day goes back, with all that is tied to it.
-		const left = (x: Real) => x.closed || (x.said?.read !== undefined && ran(x.said.read) >= DAY && x.said.at > Math.max(stretch(x), come(x)) && !stands(x));
+		const left = (x: Real) => x.closed ? !riding(x) /* it would go along, away from its car */ : (x.said?.read !== undefined && ran(x.said.read) >= DAY && x.said.at > Math.max(stretch(x), come(x)) && !stands(x));
 		const holds = (x: Real) => !x.closed && (x.row.status === "in_progress" || claims.some((c) => c.ticket === x.ticket));
 		for (const x of live) {
 			if (x.closed || SOURCES.some(dark) || ran(turned) < 2 * DAY + 2 * HOUR || !tied(x).every(left) || !tied(x).some(holds) /* one not started is asked about only for what it is tied to */) { x.late = 0; continue; }
