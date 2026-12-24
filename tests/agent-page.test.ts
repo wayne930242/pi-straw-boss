@@ -222,7 +222,7 @@ test("F5: a command button's late answer is told in the successor's box", async 
 	learn(netOf(unit("j1")));
 	const root = new El("div");
 	page.body.append(root);
-	const c = mountComposer(root as never, "j1", (action) => (action === "commands" ? Promise.resolve({ ok: true, status: 200, body: { commands: [{ name: "compact" }] } }) : new Promise<Answer>((done) => (reply = done))), undefined, { commands: { row: false, terminal() {} } });
+	const c = mountComposer(root as never, "j1", (action) => (action === "commands" ? Promise.resolve({ ok: true, status: 200, body: { commands: [{ name: "compact", source: "builtin" }] } }) : new Promise<Answer>((done) => (reply = done))), undefined, { commands: { row: false, terminal() {} } });
 	c.update({ name: "j1", control: true, live: true, mark: "idle", online: true, commands: true });
 	await settle();
 	c.commands()[0]!.run();
