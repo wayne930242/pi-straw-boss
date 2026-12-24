@@ -16,6 +16,8 @@ test("a question goes only when it touches nothing of his and can be undone; eac
 	assert.equal(goes(), true);
 	for (const touch of TOUCHES) assert.match((nightRule(need({ touches: [touch] })) as { why: string }).why, new RegExp(`touches ${touch}`), touch);
 	assert.match((nightRule(need({ undo: false })) as { why: string }).why, /cannot be undone/);
+	assert.deepEqual([{ undo: "不知道" }, { undo: "不知道", where: "elsewhere" }, { undo: "不知道", q: "放上正式區？" }, { undo: false }].map((over) => "undo" in nightRule(need(over))), [true, false, false, false], "said to be the undo alone only when it is");
+	assert.equal("undo" in nightRule(need({ undo: "不知道" }), "a question that was put before"), false);
 	assert.equal(nightRule(need(), "a question that was put before").go, false);
 	for (const where of ["own", "test", "ticket", ["own", "test", "ticket"]]) assert.equal(goes({ where }), true, String(where));
 	for (const where of ["elsewhere", ["own", "elsewhere"], ["elsewhere", "test"]]) assert.match((nightRule(need({ where })) as { why: string }).why, /changes something elsewhere/, String(where));
@@ -33,7 +35,48 @@ test("an undo names an act: one that says there is none, that nobody knows, that
 		"不需要還原", "還原不了", "刪了就沒了", "如果有備份就還原", "有備份才能還原", "應該能換回舊的", "Can't put it back", "The old rows are deleted", "Maybe revert it", "No need to revert", "It cannot remove what it wrote", "Set up the back end", "Removing it: then it is gone",
 		"沒有新索引時會用舊的", "none needed: it only reads", "重新跑一次舊的腳本", // each may be true, and names no act that undoes
 	]) assert.equal(goes({ undo }), false, `names no way: ${undo}`);
-	for (const undo of ["刪掉新索引", "git revert", "改回舊的設定值", "改回不分欄的版面", "可以，把那個提交還原", "Put the old value back", "Reset the branch to the commit before", "切回上一個分支", "撤掉那次提交", "移除新欄位", "把旗標關掉", "Turn the flag off again", "Switch to the old branch", "Set it to its previous value", "Delete the new file", "Remove the new rows", "Roll back the commit"]) assert.equal(goes({ undo }), true, undo);
+	for (const undo of [
+		"沒有還原方法", "沒有復原的方法", "復原方法：沒有", "還原：無", "還原方式未知", "還沒想好怎麼還原", "尚未有還原方式", "不打算還原", "已經刪掉了", "刪掉後就沒有了", "等備份好了再還原", "視情況還原", // the fourth one's 22
+		"no rollback", "no revert", "rollback: none", "nobody can restore it", "no one can revert", "too late to revert", "without a way to restore", "Delete is final", "when there is a backup, restore it", "restore from backup, once we have one",
+	]) assert.equal(goes({ undo }), false, undo);
+});
+
+test("an undo begins with an act of the list, in the imperative", () => {
+	for (const undo of [
+		"還原 src/list.ts", "改回舊的設定值", "換回舊索引", "切回上一個分支", "退回上一版", "撤回那則留言", "撤掉那次提交", "刪掉新索引", "刪除新增的檔案", "移除新欄位", "關掉旗標", "重新打開那張票", "重裝舊版套件", "还原旧设定", "關掉两個旗標", "還原：config.ts", "還原成 true",
+		"Revert the commit", "Revert: the commit", "revert commit abc123", "Restore list.ts", "Restore the notes", "Reset the branch to the commit before", "Remove the new rows", "Delete the new file", "Close PR 12", "Reopen the ticket", "reinstall the old version", "Check out the old branch",
+		"Switch back to the old branch", "Set the timeout back to 30", "Put the old value back", "put list.ts back",
+		"git revert abc123", "`git revert <commit>`", "`git revert --no-edit HEAD`", "git reset --hard abc123", "git checkout -- src/list.ts", "`git switch old`", "git restore src/list.ts", "`rm new.txt`", "`npm uninstall left-pad`", "`./undo.sh 3`",
+	]) assert.equal(goes({ undo }), true, undo);
+	for (const undo of [
+		"切換回舊分支", "可以，還原那次提交", "把旗標關掉", "Undo the commit", "It drops the new column", "deletes the new files", "Reverting the commit", "Ask Nora to revert the commit", "We revert the commit", "We put the old value back", "Turn the flag off again", "Switch to the old branch", "Set it to its previous value",
+		"`git status -sb`", "`git log a..b`", "Set up the back end again", "Set the back end up",
+	]) assert.equal(goes({ undo }), false, undo);
+});
+test("what it acts on is pointed at, counted, called old or new, named, or one of the things a main works on", () => {
+	for (const thing of [
+		"它", "舊索引", "新索引", "這個", "那三份", "該檔", "此次修改", "本票", "上一版", "前一次提交", "一張票", "3 筆", "先前的值", "之前的值", "剛剛那筆", "剛才那筆", "所有草稿", "全部", "整個分支", "我的草稿", "我們的草稿", "自己的草稿", "「列表」", "MP-12", "list.ts", "readme",
+		...[..."個次張份些筆則條支段版組項欄頁行批列處句篇檔票"].map((c) => `那${c}`), ..."一二兩三四五六七八九十幾".split("").map((n) => `${n}個`), ...["本的", "來的", "先的", "有的", "始的", "檔", "值", "設定", "分支", "版", "狀", "樣", "圖", "文", "碼", "名"].map((w) => `原${w}`),
+		..."檔案 檔名 設定 分支 提交 票 索引 欄位 旗標 開關 版面 排版 修改 改動 變更 測試 程式 函式 元件 參數 變數 預設 文字 標題 名稱 留言 標籤 狀態 草稿 資料 紀錄 記錄 套件 待辦 快取 樣式 顏色 圖片 文件".split(" "), "到上一版", "成一欄", "為一欄", "至上一版",
+	]) assert.equal(goes({ undo: `還原${thing}` }), true, thing);
+	for (const word of "the that this these those it them its my our his her their both all each every a an new old older previous prior last former original added temporary default commit commits branch branches file files ticket tickets issue issues pr prs flag flags setting settings main master develop head".split(" ")) assert.equal(goes({ undo: `Restore ${word}` }), true, word);
+	for (const thing of ["\"list\"", "'list'", "<file>", "MP12", "list.ts", "src/list", "old_list", "list~1", "list-old", "a=b", "#12", "~/list", "--hard", "to the old one", "from the copy", "back the old one"]) assert.equal(goes({ undo: `Restore ${thing}` }), true, thing);
+});
+test("an act that names nothing it acts on is no undo", () => {
+	for (const undo of ["還原", "還原：", "還原「」", "還原很麻煩", "還原需要三天", "還原成本很高", "還原原本就難", "還原全靠備份", "刪除即可", "刪除的資料在備份裡", "撤下來的就撤了", "revert", "git revert", "Revert:", "restore ...", "Revert is messy", "Revert fails.", "restore by hand", "Restore items", "`none`", "`see above`", "`make clean`", "`git revert`"]) assert.equal(goes({ undo }), false, undo);
+});
+test("a condition, a doubt or a denial takes the act back", () => {
+	for (const but of [
+		..."不沒無未太", "如果好", "假如好", "假使好", "倘好", "若好", "要是好", "萬一好", "除非好", "好的話", "只要好", "只能這樣", "只有這樣", "一旦好", "等備份", "視情形", "當備份好時", "需要時", "必要時", "好時再做", "好時就做", "之後", "以後", "到時", "才行", "有備份就行", "看情況", "看狀況", "要看", "應該", "大概", "可能", "也許", "或許", "盡量", "試著", "嘗試", "待補", "待議", "假設有備份", "前提是備份還在", "做得到就好", "先問", "再問", "永久", "消失", "？", "视情形", "看情况",
+	]) assert.equal(goes({ undo: `還原那個檔案，${but}` }), false, but);
+	for (const but of [
+		..."no not none never nothing nobody nowhere without cannot cant unable neither nor n/a if unless until when whenever once after while only depend depends depending provided assuming given pending where maybe perhaps probably possibly possible hopefully may might should could would can try ask later tbd unknown unclear unsure uncertain too ok okay yes easy easily permanent permanently final forever gone lost impossible irreversible irrevocably irrecoverable unrecoverable".split(" "), "as soon as it is", "subject to review", "in case", "as needed", "don't", "?",
+	]) assert.equal(goes({ undo: `Revert the commit, ${but}` }), false, but);
+	for (const undo of [
+		"還原那份檔案的話要三天", "還原那個檔案，但沒有備份", "还原那个档案，视情况", "改回不分欄的版面", "Revert the commit if it breaks", "Restore the file unless it is gone", "`git revert abc123` if needed", "Restore the file: we can't", "Restore the backup we don't have", "Revert it: none", "Delete the rows: that is final",
+	]) assert.equal(goes({ undo }), false, undo);
+	for (const word of ["若干", "相等", "同等", "平等", "高等", "等級", "等於", "等寬", "等高", "等距", "等比", "檢視", "監視", "電視", "預視", "忽視", "重視", "視窗", "視圖", "視覺", "視角", "視訊", "視頻", "剛才", "待辦"]) assert.equal(goes({ undo: `還原那個檔案（${word}）` }), true, word);
+	assert.equal(goes({ undo: "git revert --no-commit abc123" }), true);
 });
 
 /** Texts that point at an exception, by the one they point at; each waits as the question, as an option, as the why and as the reason. */

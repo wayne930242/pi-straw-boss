@@ -1,7 +1,7 @@
 import { clock } from "../autostate.ts";
 import { TURN_REMOTE } from "../turnmark.ts";
 import type { AskRecord } from "./askstore.ts";
-import { CARD_SHAPE, placesText, WHERE_TEXT } from "./needcard.ts";
+import { CARD_SHAPE, CARD_TEXT, placesText } from "./needcard.ts";
 import type { Asked } from "./procscli.ts";
 import { NONCE_ENV } from "./runchild.ts";
 
@@ -13,7 +13,7 @@ export const AUTO_USAGE = `usage: cli.mjs auto report [--json] <<'JSON'   {"toni
        cli.mjs auto ask [--json] <<'JSON'      CARD: ${CARD_SHAPE}
        cli.mjs auto withdraw Q12 | show Q12 [--json]
        cli.mjs auto until 11:00   (the session that collects the round only)
-${WHERE_TEXT}`;
+${CARD_TEXT}`;
 const SUBS = ["report", "ask", "withdraw", "show", "until"] as const;
 /** The most one report may carry. */
 const INPUT_MAX = 256 * 1024;

@@ -12,9 +12,9 @@ import type { AutoMode } from "./automode.ts";
 import { UNATTENDED } from "./autoops.ts";
 import type { AskOps } from "./askops.ts";
 import { type AskRecord, GONE_MS } from "./askstore.ts";
-import { checkNeed, type NeedCard, needDigest, type Place, PLACES, refusalLines } from "./needcard.ts";
+import { checkNeed, type NeedCard, needDigest, type Place, PLACES, refusalLines, sansUndo } from "./needcard.ts";
 import { type NightList, nightList } from "./nightlist.ts";
-import { akin, goText, nightRule, sameQuestion, waitText } from "./nightrule.ts";
+import { akin, goText, nightRule, sameQuestion, UNDO_WAITS, waitText } from "./nightrule.ts";
 import { fold } from "./nightwords.ts";
 import { alertText, amendText, targetText, wakeText } from "./roundtext.ts";
 import { AFTER, type Reply, type Request } from "./socket.ts";
@@ -489,29 +489,35 @@ export function createRound(d: RoundDeps) {
 		if (!live() && !night) return no(NONE);
 		const { card, lines } = checkNeed(request.need);
 		if (!card) return no(`Nothing was kept. Fix these and post it again:\n${refusalLines(lines)}`);
-		const spoken = night ? putBefore(by.session, card) : undefined, posted = post(by, [card], true);
+		const before = night ? putBefore(by.session, card) : undefined, posted = post(by, [card], true);
 		if (typeof posted === "string") return no(posted);
 		const c = posted[0]!;
 		if (!night) return { ok: true, card: c, say: c.state === "open" ? "The boss answers it before he rests, and the server sends you what he said; go on with other work meanwhile." : `See what became of it: auto show ${c.q}.` };
 		// One posted already keeps its first result; a new one is judged now, and what the rule let go is on the disk before its asker hears of it.
-		const ruling = c.fresh ? nightRule(card, spoken) : undefined, r = ruling?.go ? d.asks()!.store.rule(cardOf(c.q)!.id)! : cardOf(c.q)!;
+		const ruling = c.fresh ? nightRule(card, before?.spoken) : undefined, r = ruling?.go ? d.asks()!.store.rule(cardOf(c.q)!.id)! : cardOf(c.q)!;
+		if (ruling && !ruling.go && ruling.undo) d.asks()!.store.hold(r.id);
 		if (ruling) d.log("auto-rule", { n: r.n, go: ruling.go });
+		// The card it was posted again for has its answer in this one: left open it would stand on the morning list as undecided.
+		if (ruling) for (const old of before?.again ?? []) if (old.state === "open") (d.asks()!.store.close(old.id, "withdrawn"), d.log("auto-withdraw", { n: old.n, by: by.session.slice(0, 8) }), c.twin === `Q${old.n}` && delete c.twin);
 		if (r.ruled) return { ok: true, card: { ...c, state: r.state }, go: true, say: goText(r) };
 		if (r.state !== "open") return { ok: true, card: c, say: `${r.answer?.cancel ? "The boss declined it: he does not want it done." : "The boss has answered it."} See auto show ${c.q}.` };
-		return { ok: true, card: c, say: waitText(ruling && !ruling.go ? ruling.why : "it is open already") };
+		return { ok: true, card: c, say: waitText(ruling && !ruling.go ? ruling.why : r.held && r.since >= Date.parse(d.auto.view().since ?? "") ? UNDO_WAITS : "it is open already") };
 	}
 	/** The beginning of this evening: the round's when one leads into this night, else auto mode's own. */
 	const evening = (since: number) => (round?.state === "night" ? Math.min(since, Date.parse(round.words[0]!.at)) : since);
 	/**
 	 * Why a question is no new one for the night rule, or nothing. The same question: the session has put it before (one the rule let go on an earlier night aside), or another main has and the rule did not let it go: it waits there,
 	 * was taken back, closed with its asker, or has the boss's word. Other words: the session has a card that still waits, or one of this evening that was taken back, and this one names it or is most likely the same (`akin`).
+	 * One that waited for the form of its undo alone stops nothing when the session posts it again tonight with another undo and nothing else changed (`again`), nor once such a card has gone.
 	 */
-	function putBefore(session: string, card: NeedCard): string | undefined {
-		const moved = mover(), since = Date.parse(d.auto.view().since ?? ""), from = evening(since), all = cards(), own = (r: AskRecord) => r.asker.session === session || moved(r.asker.session) === session;
-		if (all.some((r) => sameQuestion(r.questions![0]!.question, card.question) && (own(r) ? !(r.ruled && r.ruled.at < since) : !r.ruled))) return "the same question was put before with other facts, by another main, or has a word of his";
+	function putBefore(session: string, card: NeedCard): { spoken?: string; again: AskRecord[] } {
+		const moved = mover(), since = Date.parse(d.auto.view().since ?? ""), from = evening(since), own = (r: AskRecord) => r.asker.session === session || moved(r.asker.session) === session;
+		const same = sansUndo(card), bare = (r: ReturnType<typeof cards>[number]) => sansUndo({ ...r.questions![0]!, need: r.need });
+		const kept = cards(), went = new Set(kept.filter((r) => r.ruled).map(bare)), again = kept.filter((r) => r.held && !r.answer && own(r) && r.since >= since && bare(r) === same), all = kept.filter((r) => !again.includes(r) && !(r.held && !r.answer && went.has(bare(r))));
+		if (all.some((r) => sameQuestion(r.questions![0]!.question, card.question) && (own(r) ? !(r.ruled && r.ruled.at < since) : !r.ruled))) return { again, spoken: "the same question was put before with other facts, by another main, or has a word of his" };
 		const named: string[] = fold([card.question, ...card.options, card.need.why, card.need.because].join("\n")).match(/(?<![a-z0-9])q\d+/gu) ?? [];
 		const like = all.filter((r) => own(r) && !r.ruled && !r.answer && (r.state === "open" || (r.closed?.at ?? r.since) >= from) && (named.includes(`q${r.n}`) || akin({ ...r.questions![0]!, need: r.need }, card))).at(-1);
-		return like && `it reads like Q${like.n}, which ${like.state === "open" ? "waits for him" : "was taken back or closed with no word of his"}; put in other words it is no new question`;
+		return { again, ...(like ? { spoken: `it reads like Q${like.n}, which ${like.state === "open" ? "waits for him" : "was taken back or closed with no word of his"}; put in other words it is no new question` } : {}) };
 	}
 	const cardOf = (q: unknown) => (typeof q === "string" && /^Q[1-9]\d{0,8}$/.test(q) ? cards().find((r) => r.n === Number(q.slice(1))) : undefined);
 	/** Whether a request speaks for this session or for the one its work went to. */

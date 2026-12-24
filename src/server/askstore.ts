@@ -26,6 +26,8 @@ export interface AskRecord {
 	need?: Need;
 	/** The night rule let the card go as recommended (its close says `rule`): never an answer of the boss, and never read as one. `undone`: he had it undone. */
 	ruled?: { option: number; at: number; undone?: number };
+	/** The night rule kept the card for the form of its undo alone, so the same card with another undo is no repeat of it (autoround.ts `putBefore`). */
+	held?: "undo";
 	/** Whether the asker of a need card has heard his answer (autoanswer.ts): `batch` is the submit it came in, whose answers go in one message; `fails`: the sends it surely did not take. */
 	told?: { status: "waiting" | "delivered" | "gone"; batch: string; at: number; fails?: number };
 	/** When his answer to a need card that covers an act ended (autoround.ts `standing`): with the night it was given for, or a day after it. */
@@ -93,6 +95,11 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 			const r = asks.get(id);
 			if (!r?.need) return undefined;
 			return r.state === "open" ? end({ ...r, ruled: { option: r.need.recommend, at: now() } }, "rule") : r;
+		},
+		/** An open need card waits for the form of its undo alone. */
+		hold(id: string): void {
+			const r = asks.get(id);
+			if (r?.need && r.state === "open") save({ ...r, held: "undo" });
 		},
 		/** One answer, judged against the Ask as it stands now (docs/specs/2026-11-28-boss-asks.md, The answer path). */
 		answer(id: string, a: AnswerIn): Judged {

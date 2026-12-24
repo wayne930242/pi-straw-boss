@@ -1,6 +1,7 @@
 import type { AskRecord } from "./askstore.ts";
 import type { NeedCard, Touch } from "./needcard.ts";
 import { DEPLOY, fold, POINTERS, TEST_PLACE } from "./nightwords.ts";
+import { ACTS_TEXT, undoes } from "./undoform.ts";
 
 // The night rule (docs/specs/2026-12-25-auto-alert.md, The night rule), in the boss's words of 2026-12-25: 「能復原的照建議做，早上列給你」. While auto mode is on, a main's question goes as its asker recommends when it can be undone,
 // changes nothing `elsewhere` (needcard.ts `PLACES`) and touches none of his five exceptions; any other waits for him. The server applies it to the card alone and argues with nobody (autoround.ts `ask`). What an agent claims
@@ -52,37 +53,22 @@ export function akin(a: Asked, b: Asked): boolean {
 	return [...ticketsOf(all(a))].some((t) => tickets.has(t)) || shared(wordsOf(a.question), wordsOf(b.question)) >= 0.5 || shared(wordsOf(...all(a)), wordsOf(...all(b))) > 0.5;
 }
 
-/** What an `undo` has to name: a word that undoes. A past form tells what was done ("the rows are deleted") and is none. */
-const ACT_ZH = "還原|復原|回復|恢復|改回|換回|切回|退回|放回|搬回|加回|補回|套回|撤|刪|移除|拿掉|關掉|收回|回到";
-const ACT_EN = "revert(?:s|ing)?|restor(?:e|es|ing)|reset(?:s|ting)?|undo(?:es|ing)?|re-?add(?:s|ing)?|remov(?:e|es|ing)|delet(?:e|es|ing)|drop(?:s|ping)?|disabl(?:e|es|ing)|rollback|roll(?:s|ing)?[ -]back|(?:put(?:s|ting)?|switch(?:es|ing)?|chang(?:e|es|ing)|set(?:s|ting)?|mov(?:e|es|ing)|turn(?:s|ing)?|go(?:es|ing)?|bring(?:s|ing)?|swap(?:s|ping)?)\\b[^.,;!?]{0,40}?\\b(?:back(?![ -]?(?:end|up))|off|to (?:[a-z]+ )?(?:old|previous))";
-const ACT = new RegExp(`${ACT_ZH}|(?<![a-z])(?:${ACT_EN})(?![a-z])`, "u");
-/** A way back that hangs on something is none tonight. */
-const MAYBE = /的話|如果|假如|要是|萬一|除非|若|應該|大概|可能|才[能可]|(?<![a-z])(?:if|unless|maybe|perhaps|probably|might|should|hopefully|provided|assuming|in case)(?![a-z])/u;
-/** An `undo` that names no way back: it says there is none, that nobody knows, that none is needed, or only that there is one. */
-const NO_UNDO = new RegExp([
-	"^(?:無|沒有|none|no|n/?a|unknown|yes|sure|ok(?:ay)?|maybe|later|todo|easy|trivial|(?:it )?(?:can|could) be (?:easily )?(?:undone|reverted)|(?:easily |fully )?(?:reversible|undoable|revertible)|(?:easy|simple) to (?:undo|revert)|(?:可以?|能夠?|都可以?|隨時可以?|應該可以?|當然可以?)(?:再)?(?:復原|還原|回復|改回來?|退回|撤回)?的?|之後再說|到時再說|再看看)$",
-	"(?:不能|無法|不可以?|沒有?辦法|沒法|無從|難以|很難|不易|不太能|不好)[^，。；！？,;!?]{0,6}(?:復原|還原|回復|恢復|退回|撤回|撤銷|挽回|收回|改回|救回|找回|取消|補救|重來)|[改救回收拿找退撤]不[回了]|回不[了來去到得]|不能改|不可逆|沒了|不知道|不確定|不清楚|待補|待定|再說|永久",
-	"irreversibl|irrevocabl|irrecoverabl|unrecoverabl|permanent|impossible|\\btbd\\b|\\bno (?:way|undo|idea)\\b|\\b(?:un|not )(?:sure|clear|known)\\b|\\bdon'?t know\\b|\\bone[ -]way\\b",
-	"(?:\\bnot|n't|\\bnon)[ -]?(?:[a-z]+ ){0,2}(?:possible|reversible|revertible|recoverable|undoable)|(?:\\bcannot|\\bnot|\\bnever|n't|\\bunable to|\\bhard to|\\bdifficult to|\\bcant) (?:[a-z]+ ){0,3}(?:undo|undone|revert|reverted|reverse|reversed|restored?|recover|recovered|roll(?:ed)? back|taken? back|go back)\\b",
-	`(?:不能|無法|不可以?|無需|無須|毋須|不需要?|不用|不必|沒有?(?:東西|什麼|可))[^，。；！？,;!?]{0,6}(?:${ACT_ZH})|(?:${ACT_ZH})不[了來得到掉回]`,
-	`\\bgone\\b|(?:\\b(?:nothing|cannot|not|never|no need|unable|cant)|n't) (?:[a-z]+ ){0,3}(?:${ACT_EN})(?![a-z])`,
-].join("|"), "u");
-/** Whether an `undo` names an act and no condition: one or two characters name none. */
-const undoes = (undo: string): boolean => { const text = fold(undo).replace(/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gu, ""); return Array.from(plain(undo)).length > 2 && ACT.test(text) && !MAYBE.test(text) && !NO_UNDO.test(text); };
-
-/** What the rule says of a card: it goes, or it waits and why. `spoken`: why the question is no new one (autoround.ts), so its first word stands. */
-export type Ruling = { go: true } | { go: false; why: string };
+/** What the rule says of a card: it goes, or it waits and why; `undo`: for the form of its undo alone. `spoken`: why the question is no new one (autoround.ts), so its first word stands. */
+export type Ruling = { go: true } | { go: false; why: string; undo?: true };
+/** Why such a card waits, and that its asker may post it again: only the undo may differ then (autoround.ts `putBefore`). */
+export const UNDO_WAITS = `only its \`undo\` keeps it. That field has to begin with an act and name what it acts on, with no condition, doubt or denial. The acts: ${ACTS_TEXT}. When you can undo it so, post the same card again with that act in \`undo\` and nothing else changed: it is judged anew. When there is no way back, leave it`;
 export function nightRule({ question, options, need }: NeedCard, spoken?: string): Ruling {
 	const wait = (why: string): Ruling => ({ go: false, why });
 	if (need.touches.length) return wait(`it touches ${need.touches.join(", ")}, which he keeps for himself`);
-	if (need.where.includes("elsewhere")) return wait("it changes something elsewhere: not only in your own work, a test environment or a ticket of your team");
-	if (need.undo === false || !undoes(need.undo)) return wait("it cannot be undone, or the card does not say how");
+	if (need.where.includes("elsewhere")) return wait("it changes something elsewhere: not only in your own work, a test environment or a ticket only your team reads");
+	if (need.undo === false) return wait("it cannot be undone");
 	const own = need.where.every((p) => p === "own");
 	for (const text of [question, ...options, need.why, need.because]) {
 		const hit = exceptionIn(text, own);
 		if (hit) return wait(`its words say 「${hit.word}」 (${hit.touch}), which he keeps for himself`);
 	}
-	return spoken ? wait(spoken) : { go: true };
+	if (spoken) return wait(spoken);
+	return undoes(need.undo) ? { go: true } : { go: false, why: UNDO_WAITS, undo: true };
 }
 
 /** What the asker is told of a card the rule let go; its option and undo are the record's. */

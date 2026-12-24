@@ -1,6 +1,6 @@
 import { clock } from "../autostate.ts";
 import type { AskRecord } from "./askstore.ts";
-import { NEED, TOUCHES, WHERE_TEXT } from "./needcard.ts";
+import { CARD_TEXT, NEED, TOUCHES } from "./needcard.ts";
 
 // The texts of the round before the boss rests (docs/specs/2026-12-25-auto-alert.md): written by code and sent by the server (autoround.ts), so no session words them. Everything a main needs is in the one it gets, so a session
 // whose sb is older takes part without a reload. His words are quoted as he typed them.
@@ -23,7 +23,7 @@ ${cli} auto report <<'JSON'
               "touches": ["production"], "where": ["elsewhere"], "undo": "how to undo it, or false", "without": "what stops with no answer" }] }
 JSON
 Nothing to do or to ask: { "tonight": [] }. \`touches\` is "none" or a list of ${TOUCHES.join(", ")}. A question holds ${NEED.question} characters, an option ${NEED.option}, any other field ${NEED.text}; write what he reads (q, why, options, because, undo, without) in his language, in plain words.
-${WHERE_TEXT}
+${CARD_TEXT}
 
 - Think ahead: ask now what you would have to ask at 3 a.m., as a condition ("if the tests pass, put X on Y?").
 - Leave out what his words, a standing instruction or an answered card already settle, and a wait card that is open already.

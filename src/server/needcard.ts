@@ -22,6 +22,10 @@ const PLACE: Record<Place, { zh: string; means: string }> = {
 };
 /** The four places as every agent is told them. */
 export const WHERE_TEXT = ["`where` lists every place in which the act changes something:", ...PLACES.map((p) => `- ${p}: ${PLACE[p].means}.`), "Unsure: elsewhere."].join("\n");
+/** The form of an `undo` (undoform.ts), as every agent is told it. */
+export const UNDO_TEXT = "`undo`: begin with what one does, such as `git revert <commit>` or 還原 <file>; false when there is no way back.";
+/** What an agent needs to know to fill in a card. */
+export const CARD_TEXT = `${WHERE_TEXT}\n${UNDO_TEXT}`;
 /** The places as the boss reads them, in both languages; a list written before the field was there says `elsewhere`. */
 export const placesText = (where: Place[] | undefined): string => (where?.length ? where : (["elsewhere"] as const)).map((p) => `${p} (${PLACE[p]?.zh ?? "?"})`).join(", ");
 /** The question and the options hold what an Ask holds (askstore.ts), so nothing is cut when the card is stored. */
@@ -84,7 +88,7 @@ export function checkNeed(raw: unknown): { card?: NeedCard; lines: string[] } {
 	if (!none && (!said.length || !said.every((t) => (TOUCHES as readonly unknown[]).includes(t)))) fail("touches", `say which it touches (${TOUCHES.join(", ")}), or "none"`);
 	const where = typeof r.where === "string" ? [r.where] : Array.isArray(r.where) ? [...new Set(r.where as unknown[])] : [];
 	if (!where.length || !where.every((p) => (PLACES as readonly unknown[]).includes(p))) fail("where", `say every place in which it changes something: ${PLACES.join(", ")}`);
-	const undo = r.undo === false ? false : text("undo", NEED.text, "How to undo it, or false when it cannot be undone."), without = text("without", NEED.text, "What stops when he does not answer.");
+	const undo = r.undo === false ? false : text("undo", NEED.text, `How to undo it. ${UNDO_TEXT}`), without = text("without", NEED.text, "What stops when he does not answer.");
 	// A field the card has no place for would be dropped without a word, and its writer would think he saw it.
 	for (const name of Object.keys(r).filter((k) => !FIELDS.has(k))) fail(secretShaped(name) ? "(withheld)" : clean(name, 40) || "?", "no such field on a card");
 	return lines.length ? { lines } : { card: { question, options, need: { why, recommend, because, touches: none ? [] : (said as Touch[]), where: where as Place[], undo, without } }, lines };
@@ -95,3 +99,5 @@ export const refusalLines = (lines: string[]): string => [...lines, ...(lines.so
 
 /** Over everything the boss is shown of the card: an answer names it, so it holds for these words and facts alone, and the same card posted again is known. */
 export const needDigest = ({ question, options, need: n }: NeedCard): string => digestOf(["need", question, options, n.why, n.recommend, n.because, n.touches, n.where, n.undo, n.without]);
+/** A card without its undo: the same for one posted again with another undo and nothing else changed (autoround.ts `putBefore`). */
+export const sansUndo = (card: NeedCard): string => needDigest({ ...card, need: { ...card.need, undo: false } });
