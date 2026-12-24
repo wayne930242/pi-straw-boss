@@ -8,7 +8,7 @@ import type { NetRoute } from "./router.ts";
 // handed it read-only and draw whatever it holds when views.ts calls them.
 
 export interface Scene { route: NetRoute; net?: Net; cards: Record<string, string>; info?: HistoryEvent; model?: string; ctx?: number }
-export const wsOf = (scene: Readonly<Scene>) => (scene.route.view === "map" || scene.route.view === "head" ? "" : scene.route.ws);
+export const wsOf = (scene: Readonly<Scene>) => ("ws" in scene.route ? scene.route.ws : "");
 
 export type Found = { u: Who & { subs: Unit[] }; base: Base; squad?: string; launcher?: Unit };
 

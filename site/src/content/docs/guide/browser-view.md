@@ -41,6 +41,8 @@ Text you select stays selected while new messages and tool results arrive: the l
 A review in chat or in a Markdown document can ask you to choose one item from each group or tick as many items as you like, including none.
 You can change your picks and add comments until you press **Send**; the answered review shows which items you chose.
 
+A main that rotates or hands over stays the same agent. Its page goes on to the new session by itself, and what you had typed moves along, unsent.
+
 ### Alerts
 A unit that waits on you raises an alert, and the alerts queue up.
 

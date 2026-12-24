@@ -1,4 +1,5 @@
 import type { Mark } from "../src/netdata.ts";
+import { agentOf, goesOn, recallAgent } from "./agent.ts";
 import { type Cmd, endingAsk, mountCommands, offeredBy, stepOf } from "./cmdrow.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
@@ -51,6 +52,15 @@ const store = (slot: string, text?: string) => {
 		return false;
 	}
 };
+/** The sessions that `sb-draft:<session><of>` keeps something for. */
+const slots = (of = "") => {
+	try {
+		return Object.keys(sessionStorage).flatMap((slot) => ((key) => (key && !key.includes(":") ? [key] : []))(slot.startsWith("sb-draft:") && slot.endsWith(of) ? slot.slice(9, slot.length - of.length) : ""));
+	} catch {
+		return [];
+	}
+};
+for (const key of slots(":agent")) recallAgent(key, stored(`sb-draft:${key}:agent`)!); // a page loaded again still knows whose words it kept
 /** Drafts the storage refused, for the next composer of the session. */
 const unstored = new Map<string, string>();
 /** A session's draft as it is now: what its composers on the page hold, or with none there the stored one. */
@@ -59,6 +69,7 @@ export const draftOf = (key: string): string => here(key)[0]?.box.value ?? unsto
 function editDraft(key: string, edit: (now: string) => string) {
 	const next = edit(draftOf(key));
 	store(`sb-draft:${key}`, next) ? unstored.delete(key) : unstored.set(key, next);
+	store(`sb-draft:${key}:agent`, next && agentOf(key) !== key ? agentOf(key) : undefined);
 	for (const c of here(key)) c.show(next);
 }
 /** What of the draft is on its way: it stays in front until its answer, which takes it from there (`settle`). */
@@ -78,6 +89,25 @@ export function liftDraft(key: string): string {
 }
 /** The note the session's next composer says; none forgets it. */
 const leaveNote = (key: string, n?: Note) => store(`sb-draft:${key}:note`, n && JSON.stringify(n));
+/**
+ * Moves the unsent words of a session to the one its agent goes on in, and says so there (`says`: also when there were none). They are only in the box: nothing is sent. Words on their way stay until their answer, and move then if they were
+ * refused (`land`), with the reason.
+ */
+export function carryDraft(from: string, to: string, says = false) {
+	const kept = flights.has(from) || takes.has(from) ? undefined : recall(stored(`sb-draft:${from}:note`)), words = liftDraft(from);
+	if (words) joinDraft(to, words);
+	if (kept) leaveNote(from);
+	if (!words && !kept && !says) return;
+	const [tone, text]: Note = kept ?? ["ok", m.agent_went_on()];
+	if (!here(to).map((c) => c.say(text, tone)).length) leaveNote(to, [tone, text]);
+}
+/** Every draft of a session that is over goes to the one its agent goes on in, those of sessions nobody has open too. */
+export function carryDrafts() {
+	for (const key of new Set([...slots(), ...unstored.keys(), ...mounted.map((c) => c.key)])) {
+		const on = draftOf(key) ? goesOn(key) : undefined;
+		if (on) carryDraft(key, on.key);
+	}
+}
 /** The sessions of the uploads on their way, one entry each. */
 const uploads: string[] = [];
 /** A file is on its way whose path a reload of the page would lose. */
@@ -267,6 +297,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 			say(m.unsure(), "error");
 		} finally {
 			if (flights.get(key) === flight) flights.delete(key);
+			carryDrafts(); // its session may have ended meanwhile
 			(busy = flights.has(key) || takes.has(key)), draw(); // a Stop's answer does not free the box from a send begun after it
 		}
 	}
@@ -332,6 +363,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 			say(m.edit_taken(), "ok");
 		} finally {
 			if (takes.get(key) === flight) takes.delete(key);
+			carryDrafts();
 			(busy = flights.has(key) || takes.has(key)), draw();
 		}
 	}
@@ -362,6 +394,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 				const r = await upload(file).catch(() => undefined);
 				if (!r?.ok || typeof r.body.path !== "string") return refuse(r?.body.reason ?? m.no_answer());
 				place(r.body.path);
+				carryDrafts();
 			}
 		} finally {
 			uploads.splice(uploads.indexOf(key), 1);

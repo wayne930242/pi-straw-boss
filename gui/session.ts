@@ -113,6 +113,8 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 	}
 	return {
 		get chat() { return chat; },
+		/** It shows its terminal. */
+		get term() { return shown === "term"; },
 		/** A session other than the one shown: the comms start over for `key`. */
 		open(key: string) {
 			[chat, composer, asker, picker, target] = [undefined, undefined, undefined, undefined, undefined];

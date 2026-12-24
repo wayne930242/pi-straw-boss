@@ -324,7 +324,7 @@ export async function startGui({ meter, stateDir, auto, asks, board, line, read,
 		// The page loads its assets and the stream relative to its own URL, so that URL must end with a slash.
 		if (path.length === 0) return void res.writeHead(308, { ...HEADERS, location: `${pathname}/` }).end();
 		if (path.join("/") === "events") return events(req, res, url.searchParams.get("watch"), url.searchParams.get("delta") === "1", who.remote ? { device: who.device ?? "", net: wifi ? "lan" : "tailnet" } : undefined);
-		if (path[0] === "w" || path[0] === "settings" || /^head\/?$/.test(path.join("/"))) return void res.writeHead(200, { ...HEADERS, "content-type": TYPES[".html"] }).end(pageOf());
+		if (path[0] === "w" || path[0] === "a" || path[0] === "settings" || /^head\/?$/.test(path.join("/"))) return void res.writeHead(200, { ...HEADERS, "content-type": TYPES[".html"] }).end(pageOf());
 		let file: string;
 		try {
 			file = decodeURIComponent(path.join("/")) || "index.html";

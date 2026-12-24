@@ -113,3 +113,11 @@ test("the head page is the route `head`: it formats back, a session link to the 
 	assert.deepEqual(parseRoute("headx"), { view: "map" });
 	assert.deepEqual(parseRoute("head/extra"), { view: "map" }, "the head page has no sub route");
 });
+
+test("an agent's route is `a/<agent id>`: it formats back, watches the session the net gives, and goes up to the map while none is known", () => {
+	const route: Route = { view: "agent", agent: "s/1" };
+	assert.equal(formatRoute(route), "a/s%2F1");
+	assert.deepEqual(parseRoute("a/s%2F1"), route);
+	assert.deepEqual([parseRoute("a"), parseRoute("a/x/y")], [{ view: "map" }, { view: "map" }]);
+	assert.deepEqual([watchOf(route), watchOf(route, "s2"), upOf(route), upOf({ view: "session", ws: "", key: "s1" })], [null, "s2", { view: "map" }, { view: "map" }]);
+});

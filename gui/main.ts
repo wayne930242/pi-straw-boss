@@ -73,7 +73,7 @@ let focus: Focus | undefined, loading: Promise<Focus> | undefined;
 const withFocus = (call: (f: Focus) => void) => (focus ? call(focus) : void loading?.then(call));
 function loadFocus() {
 	loading ??= import("./views.ts").then(({ mountFocus }) => {
-		focus = mountFocus({ data, restart: () => stream.restart(), openTile, embedTerminal: (key, name, host) => embed(key, name, host, { keys: false }), online: core.online });
+		focus = mountFocus({ follow: (route) => router.go(route, true), data, restart: () => stream.restart(), openTile, embedTerminal: (key, name, host) => embed(key, name, host, { keys: false }), online: core.online });
 		focus.show(netOf(core.current), netOf(core.current));
 		if (core.latest) focus.net(core.latest);
 		return focus;
@@ -176,11 +176,11 @@ function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 /** A route change: show its view (the focus chunk plays the entrance). */
 function navigate(next: Route, before: Route) {
 	const from = next.view === "workspace" && before.view === "map" ? document.querySelector(`#bases [data-key="${CSS.escape(next.ws)}"]`)?.getBoundingClientRect() : undefined;
-	const slot = next.view === "head" ? "session" : next.view; // the head page is the session view, on the head's key
+	const slot = next.view === "head" || next.view === "agent" ? "session" : next.view; // both are the session view, on a key the net gives
 	document.body.dataset.route = slot;
 	moreActs();
-	drawer?.route(next);
-	if (next.view === "workspace" || next.view === "session" || next.view === "head") loadFocus();
+	drawer?.route(core.drawn());
+	if (slot === "workspace" || slot === "session") loadFocus();
 	el("map").hidden = next.view !== "map";
 	el("settings-view").hidden = next.view !== "settings"; // the settings page has a header of its own
 	el("crumbs").hidden = next.view === "settings";
@@ -387,10 +387,10 @@ if (phoneOk) void import("./lanwait.ts").then(({ mountLanWait }) => mountLanWait
 // The phone's quick-switch drawer (drawer.ts, swipe.ts): its own chunk, fetched where there is a touch screen or a narrow window, now or once the window narrows.
 let drawer: Drawer | undefined;
 const touchy = matchMedia("(pointer: coarse), (max-width: 640px)");
-const loadDrawer = () => void import("./drawer.ts").then(({ mountDrawer }) => ((drawer ??= mountDrawer(core.noDrawer)), core.latest && drawer.net(core.latest), drawer.route(core.current)));
+const loadDrawer = () => void import("./drawer.ts").then(({ mountDrawer }) => ((drawer ??= mountDrawer(core.noDrawer)), core.latest && drawer.net(core.latest), drawer.route(core.drawn())));
 if (touchy.matches) loadDrawer();
 else touchy.addEventListener("change", () => touchy.matches && !drawer && loadDrawer(), { once: true });
-mountQuit({ route: () => netOf(core.current), net: () => core.latest, go: (route) => router.go(route) });
+mountQuit({ route: () => netOf(core.drawn()), net: () => core.latest, go: (route) => router.go(route) });
 // The opening buttons on the map and in a base (data-open with data-ws and data-tab) open their tile, read against the newest net.
 document.addEventListener("click", (event) => {
 	const button = (event.target as Element | null)?.closest?.<HTMLElement>("button[data-open]");

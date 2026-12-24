@@ -1,6 +1,8 @@
 import { HEAD_KEY } from "../src/headkey.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
+import { goesOn, sessionOf } from "./agent.ts";
 import type { Data, HistoryEvent } from "./chat.ts";
+import { carryDraft, carryDrafts } from "./composer.ts";
 import { docTile, shelve } from "./doc.ts";
 import { mountDossier } from "./dossier.ts";
 import type { Tile } from "./layer.ts";
@@ -17,10 +19,10 @@ import { drawWorkspace } from "./workspace.ts";
 // place with the map's keyed `sync` and unit plates, so state changes animate the same way on every route. This file is their coordinator: it owns the
 // Scene they draw from (route, net, cards, the open session's header, model, and context), applies what the page tells it, and calls them to draw.
 
-export interface FocusDeps { data(key: string): Data; restart(): void; openTile(tile: Tile, focus?: boolean): void; embedTerminal(key: string, name: string, host: HTMLElement): Promise<() => void>; online(): boolean }
+export interface FocusDeps { /** Goes to a session in place of the history entry shown. */ follow(route: NetRoute): void; data(key: string): Data; restart(): void; openTile(tile: Tile, focus?: boolean): void; embedTerminal(key: string, name: string, host: HTMLElement): Promise<() => void>; online(): boolean }
 const MAX_QUEUE = 200;
 
-export function mountFocus({ data, restart, openTile, embedTerminal, online }: FocusDeps) {
+export function mountFocus({ follow, data, restart, openTile, embedTerminal, online }: FocusDeps) {
 	const $ = (id: string) => document.getElementById(id)!;
 	const [wsView, sessionView, dossierView] = ["ws-view", "session-view", "dossier"].map($) as HTMLElement[];
 	const scene: Scene = { route: { view: "map" }, cards: {} };
@@ -45,8 +47,14 @@ export function mountFocus({ data, restart, openTile, embedTerminal, online }: F
 	}
 	const draw = () => (crumbs(scene), scene.route.view === "workspace" ? drawWorkspace(wsView, scene) : drawSession());
 	/** The head page is the comms of the head's key, which only the net knows: its route becomes a session route on the head's stand-in workspace as the net arrives (until then the view waits, empty). */
-	const resolve = (r: NetRoute): NetRoute => (r.view === "head" && scene.net?.head ? { view: "session", ws: HEAD_KEY, key: scene.net.head.key } : r);
-	let asked: NetRoute = scene.route, previous: NetRoute = scene.route;
+	const resolve = (r: NetRoute): NetRoute => (r.view === "head" && scene.net?.head ? { view: "session", ws: HEAD_KEY, key: scene.net.head.key } : r.view === "agent" ? (sessionOf(r.agent) ?? r) : r);
+	let asked: NetRoute = scene.route, previous: NetRoute = scene.route, lived: string | undefined; // lived: the open session, once the net listed it while it was open
+	/** The agent on the page goes on in another session: the page goes along, in the same mode, with what was typed. */
+	function moved(from: string | undefined, to: string, go: () => void) {
+		if (from && session.term) session.terminal(to);
+		go();
+		if (from) carryDraft(from, to, true);
+	}
 	const api = {
 		terminal: session.terminal,
 		locate: (key: string) => locate(scene.net, key),
@@ -57,7 +65,7 @@ export function mountFocus({ data, restart, openTile, embedTerminal, online }: F
 			if (next.view !== "workspace" || scene.route.view !== "workspace" || next.ws !== scene.route.ws) scene.cards = {};
 			scene.route = next;
 			wsView.hidden = next.view !== "workspace";
-			sessionView.hidden = next.view !== "session" && next.view !== "head";
+			sessionView.hidden = next.view !== "session" && next.view !== "head" && next.view !== "agent";
 			dossierView.hidden = next.view !== "session" || next.ws === HEAD_KEY;
 			fullScreen(false);
 			if (next.view !== "session" || next.key !== key) session.leaveMode();
@@ -72,6 +80,16 @@ export function mountFocus({ data, restart, openTile, embedTerminal, online }: F
 		net(next: Net) {
 			scene.net = next;
 			if (asked.view === "head" && scene.route.view === "head" && next.head) return api.show(asked, previous);
+			carryDrafts();
+			const open = scene.route.view === "session" ? scene.route.key : undefined, at = resolve(asked);
+			if (asked.view === "agent" && at.view === "session") {
+				if (at.key !== open) return moved(open, at.key, () => api.show(asked, open ? asked : previous));
+				scene.route = at; // its pane may be in another workspace now
+			} else if (open && locate(next, open)) lived = open;
+			else if (open && asked.view === "session" && (!asked.at || lived === open)) { // a link to an entry of a session that is over stays on it
+				const on = goesOn(open);
+				if (on) return moved(open, on.key, () => follow(on));
+			}
 			shelve(next, seen, scene.route.view === "session" ? scene.route.key : undefined, (unit, card) => openTile(docTile(unit, card), false));
 			if (scene.route.view !== "map") draw();
 		},

@@ -10,7 +10,7 @@ import { answerPost, canAnswer, trustPost } from "./answer.ts";
 import { forwardedAnswer, outcome, waitActions } from "./asks.ts";
 import { type AnswerPost, mountAsk } from "./ask.ts";
 import type { Chat, Data, HistoryEvent, Who } from "./chat.ts";
-import { joinDraft, liftDraft, mountComposer, uploading } from "./composer.ts";
+import { carryDraft, carryDrafts, joinDraft, liftDraft, mountComposer, uploading } from "./composer.ts";
 import { h } from "./dom.ts";
 import { begunIn, placeIn } from "./kept.ts";
 import { type PairRequest, pairLine } from "./pairs.ts";
@@ -42,6 +42,7 @@ import { mountMenu } from "./zenmenu.ts";
 import { mountMusic } from "./zenmusicbar.ts";
 import { syncQuestions } from "./zenquestions.ts";
 import { domRipples, mountRipples } from "./zenripple.ts";
+import { goesOn } from "./agent.ts";
 import { companionOf, createZen, type Outcome, questionOf, type Screen, type Sound, type With } from "./zenmodel.ts";
 
 // The Zen layer (docs/specs/2026-11-01-zen-view.md): one waiting item on the page, the breathing pause after it, or the session for company. The model (zenmodel.ts)
@@ -354,7 +355,9 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 	const addressedOf = (ws: string) => ((t) => (t ? { key: t.key, ws } : { key: `addr:${ws}`, ws }))(net?.bases.find((b) => b.id === ws)?.tower);
 	function drawCompany() {
 		if (addressed && !histOpen) return drawAddressed(addressedOf(addressed));
-		const live = histOpen ? { key: net?.head?.key ?? company?.key ?? HEAD_KEY, ws: HEAD_KEY } : companionOf(net, company ?? picked), c = live ?? (company && company.ws !== HEAD_KEY ? { key: company.key, ws: company.ws } : undefined); // a session on the screen that ended or lost control stays (Z-D20): it is not taken from the boss. The head's conversation is none of those: a snapshot without the head (an older server) leaves it open, its composer off, and its Back to the breath works (ZNR-F002)
+		const whose = histOpen ? undefined : (company ?? picked), on = whose && goesOn(whose.key), typing = Boolean(on && company?.composer && document.activeElement === company.composer.box); // its agent went on in another session: the company goes along, with what was typed
+		if (on && company) carryDraft(company.key, on.key, true);
+		const live = histOpen ? { key: net?.head?.key ?? company?.key ?? HEAD_KEY, ws: HEAD_KEY } : companionOf(net, on ?? company ?? picked), c = live ?? (company && company.ws !== HEAD_KEY ? { key: company.key, ws: company.ws } : undefined); // a session on the screen that ended or lost control stays (Z-D20): it is not taken from the boss. The head's conversation is none of those: a snapshot without the head (an older server) leaves it open, its composer off, and its Back to the breath works (ZNR-F002)
 		if (!c) {
 			[company, view] = [undefined, "companion"];
 			deps.watch(net?.head?.key ?? null); // the strip's lines come from the head's stream
@@ -368,6 +371,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		}
 		stopLine();
 		if (view !== "companion" || company?.key !== c.key) openCompany(c);
+		if (typing) company!.composer?.box.focus(); // or his next letters would be the page's keys
 		view = "companion";
 		const u = locate(net, c.key), over = live ? undefined : u && !("ended" in u.u && u.u.ended) ? "lost" : "ended";
 		if (live || !over) company!.name.textContent = histOpen ? noun("head_tower") : (u?.u.name ?? c.key);
@@ -566,6 +570,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			menu.link(whole.linkStatus);
 			alerts = withCards();
 			term.follow(whole);
+			carryDrafts();
 			card?.hist?.box();
 			company?.chat?.box(); // the blocks in the logs read the box again
 			if (active) apply(model.update(alerts));

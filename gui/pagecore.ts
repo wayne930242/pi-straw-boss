@@ -1,5 +1,6 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import type { ModeName } from "../src/views.ts";
+import { learn, sessionOf } from "./agent.ts";
 import { type Alert, alertsOf, arrivals, unitOf } from "./alerts.ts";
 import { rulesOf } from "./faces.ts";
 import type { Hotkey } from "./hotkeys.ts";
@@ -78,8 +79,10 @@ export function createPage(io: PageIo) {
 	let place: { at: string; y: number } | undefined;
 	// `own()`: the mode's own look while the page shows it, which is never over the settings page (it sets the mode aside, ZNR-F004). `zenOn()`: that look is Zen. `rules()`: the face's row (faces.ts).
 	const own = () => ownFace({ mode: io.mode.now(), settings: current.view === "settings" }), zenOn = () => own() === "zen", rules = () => rulesOf(own() ?? io.view.view());
+	/** The route as the net has it: an agent's is the session that stands for it. */
+	const drawn = () => (current.view === "agent" ? sessionOf(current.agent) ?? current : current);
 	/** What the stream is asked to watch: the companion's session while Zen shows one, else the route's. */
-	const watch = () => (zenOn() && zenKey) || watchOf(current, latest?.head?.key);
+	const watch = () => (zenOn() && zenKey) || watchOf(drawn(), latest?.head?.key);
 	function rewatch() {
 		const next = watch();
 		if (next === watching) return;
@@ -102,9 +105,10 @@ export function createPage(io: PageIo) {
 	// Reminders and sounds follow every snapshot, a hidden page's above all: `heard` is apart from `known`, which the alert queue advances only while the page is shown, so a page that comes back still queues what arrived while it was hidden.
 	function snapshot(net: Net) {
 		latest = pending = net;
+		learn(net);
 		badge(net);
 		io.link(net.link);
-		if (current.view === "head") rewatch(); // the head page watches the key the net gives, which the first snapshot brings
+		if (current.view === "head" || current.view === "agent") rewatch(); // they watch the key the net gives, which the first snapshot brings and a handover changes
 		const now = alertsOf(net, Date.now()), r = rules();
 		if (r.announce === "current") return void ((heard = now), io.withZen((z) => z.net(now, net))); // Zen makes no clip and counts nothing: it takes the alerts, and Standard draws this snapshot on leaving
 		if (heard && r.signal) io.signal(arrivals(heard, now)); // what was already waiting when the page opened is no news
@@ -149,6 +153,7 @@ export function createPage(io: PageIo) {
 		/** The route and the newest snapshot. */
 		get current() { return current },
 		get latest() { return latest },
+		drawn,
 		/** The alert a unit raised in the snapshot Standard last drew, by key. */
 		alertOf: (key: string) => known?.get(key),
 		rules, own, zenOn, watch, face, snapshot, sync,
@@ -210,7 +215,7 @@ export function createPage(io: PageIo) {
 			if (zenOn()) return; // the layer's in the capture phase, or the terminal's own: the page goes up no route from Zen
 			e.preventDefault();
 			if (io.panels()?.stack.close() || current.view === "map") return;
-			current.view === "settings" ? io.leaveSettings() : io.go(upOf(current));
+			current.view === "settings" ? io.leaveSettings() : io.go(upOf(drawn()));
 		},
 		/** The Zen companion's session whose log the stream sends (none: the route's). */
 		watchLog(key: string | null) {

@@ -3602,3 +3602,16 @@ test("R-F001: the context expanded on a card (Zen's history of the unit) is told
 		assert.ok(r.calls.boxes > before, state);
 	}
 });
+
+test("the session for company goes on in another one: the company goes along, with the words and the keyboard", async () => {
+	const { draftOf, joinDraft } = await import("../gui/composer.ts"), { learn } = await import("../gui/agent.ts");
+	const r = rig({ start: { key: "z1", ws: "w" } }), show = (n: Net) => (learn(n), r.feed(n));
+	show(net([unit("z1", "idle")]));
+	r.z.show();
+	assert.equal(r.calls.composers.at(-1)!.key, "z1");
+	joinDraft("z1", "half a thought");
+	page.focused = r.calls.composers.at(-1)!.box;
+	show(net([unit("z2", "idle", { agent: "z1", from: "z1" })]));
+	const now = r.calls.composers.at(-1)!;
+	assert.deepEqual([now.key, draftOf("z1"), draftOf("z2"), page.focused === now.box, r.calls.posts], ["z2", "", "half a thought", true, []]);
+});

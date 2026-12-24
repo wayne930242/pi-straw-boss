@@ -360,7 +360,7 @@ test("a route that is not a file answers the page with <base href>, so assets an
 	assert.ok(page.body.includes(`<head>\n<base href="/${gui.token}/">\n<meta name="sb-csrf" content="${gui.csrf}">`), page.body);
 	assert.match(gui.csrf, /^[0-9a-f]{32}$/);
 	assert.notEqual(gui.csrf, gui.token, "the CSRF secret is a second secret");
-	for (const path of [`/${gui.token}/w/wA`, `/${gui.token}/w/wA/s/abc`, `/${gui.token}/w/a%20b/s/x%2Fy`, `/${gui.token}/w/wA/s/abc/`, `/${gui.token}/settings`, `/${gui.token}/settings/`, `/${gui.token}/settings/wifi`]) {
+	for (const path of [`/${gui.token}/w/wA`, `/${gui.token}/w/wA/s/abc`, `/${gui.token}/w/a%20b/s/x%2Fy`, `/${gui.token}/w/wA/s/abc/`, `/${gui.token}/a/abc`, `/${gui.token}/settings`, `/${gui.token}/settings/`, `/${gui.token}/settings/wifi`]) {
 		const deep = await raw(gui, path);
 		assert.deepEqual([deep.status, deep.body], [200, page.body], path);
 		assert.match(String(deep.headers["content-type"]), /text\/html/);
