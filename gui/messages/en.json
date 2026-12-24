@@ -62,6 +62,7 @@
 	"ade_first_ask": "Ask it to explain this project",
 	"ade_first_send": "Please explain this project",
 	"ade_info": "Details",
+	"ade_project": "project",
 	"ade_quit": "End this agent",
 	"ade_offline": "Cannot reach sb",
 	"ade_offline_more": "Behind this is the page as it was, and it does not change now. The agents run in Herdr and do not stop because this page lost its connection.",

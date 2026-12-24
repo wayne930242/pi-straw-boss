@@ -56,6 +56,7 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 		if (list.el.closest(".drawer")) drawer(); // shuts it: the terminal is behind it
 		if (!p || term?.id === id) return;
 		close();
+		info.close(); // the sheet tells of the agent, not of this terminal
 		const mine = (term = { id, under: route } as NonNullable<typeof term>);
 		void embed(`grant:${id}`, p.name || m.ade_word_term(), host, () => {}).then((off) => (term === mine ? (mine.off = off) : off()));
 		show();

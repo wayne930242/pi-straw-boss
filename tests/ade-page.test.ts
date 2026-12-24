@@ -78,9 +78,11 @@ test("with no project it asks for a folder, with no agent for one, and it says n
 test("a plain terminal opens in the middle, once, and goes when he goes to an agent, when it closes, and with the mode", async () => {
 	const net = (plain: Net["plain"]): Net => ({ bases: [base("harbor", [unit("billing"), unit("queue")])], ...(plain ? { plain } : {}) }), shell = [{ id: "p1", ws: "harbor", name: "dev server", dir: "/work/harbor" }], w = world();
 	w.seen(net(shell));
+	w.info = true;
 	w.press("dev server");
 	w.seen(net(shell));
 	await settle();
+	assert.equal(w.info, false, "the sheet tells of the agent: it shuts");
 	assert.deepEqual([w.shows, w.part("ade-plain").hidden, w.part("ade-plain").querySelector("h2")!.textContent], [["+grant:p1"], false, "dev server"]);
 	w.route = { view: "agent", agent: "queue" };
 	w.draw();
@@ -106,6 +108,14 @@ test("Escape closes what is open, one at a time, and leaves the agent never", ()
 });
 
 const css = (f: string) => readFileSync(new URL(`../gui/${f}`, import.meta.url), "utf8");
+test("on a phone the agent's name stands beside the switch in both languages, and no notice covers the conversation or the search", () => {
+	const sheet = css("ade.css"), phone = sheet.slice(sheet.indexOf("@media (max-width: 640px)")), wide = sheet.slice(sheet.indexOf("@media (min-width: 641px)"), sheet.indexOf("@media (min-width: 1100px)"));
+	assert.match(phone, /:is\(\.comms-head, \.ade-plain > header\) \{ position: relative; padding-left: 208px; \}/);
+	assert.equal(sheet.split('[lang="en"]').length, 2, "one rule for the wider English words");
+	assert.match(wide, /\[lang="en"\] :is\(\.comms-head/, "and only where the switch has words");
+	assert.match(phone, /:not\(:has\(\.drawer:not\(\[inert\]\)\)\) \.alert-row \{ display: none; \}/, "the notices are at the open list's foot");
+});
+
 test("ade.css reaches no other mode: every rule is under the mode's root, and the loud colour is only for what waits for him, an error, or a lost connection (frame 18)", () => {
 	const rules = rulesOf(css("ade.css"));
 	assert.ok(rules.length > 20);
