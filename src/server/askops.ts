@@ -3,6 +3,7 @@ import type { AskView } from "../asktypes.ts";
 import type { Found, Net } from "../net.ts";
 import { openCalls } from "../ask.ts";
 import { UID } from "../items.ts";
+import { successorOf } from "../peertargets.ts";
 import { asksOfNet, countOn, rowsFor, viewsOf } from "./askmirror.ts";
 import { type AnswerBy, type AskQuestion, type AskRecord, type CloseWhy, createAskStore, GONE_MS, type Judged, oneLine } from "./askstore.ts";
 import type { Slot } from "./record.ts";
@@ -16,12 +17,14 @@ import type { Reply, Request } from "./socket.ts";
 //   ask-get {id}                                                               the record, which an asker looks at while its dialog is open
 //   ask-close {id, session, why}                                               the asker ends its own question with no answer (esc, abort, auto)
 //   asks-rows {session}                                                        the rows of `straw-boss:ask-rows:v1` for that session
+//
+// A need card (needcard.ts) is in none of them: the rows and the page's views leave it out, and neither `ask-answer` nor the page's route answers it.
 
 /** How old the last reading may be when a session asks for its rows; an older one is read again first. */
 const FRESH_MS = 10_000, SWEEP_MS = 3600_000, CLOSE_WHY = new Set<CloseWhy>(["esc", "abort", "auto"]), BY = new Set<AnswerBy>(["terminal", "gui", "phone"]);
 export interface NetWatch { onRead(cb: (net: Net) => void): () => void; read(): Promise<Net>; lookup(key: string): Found | undefined }
 /** `slot`: the server's slot (record.ts), whose own folder holds the store, so two Herdr servers of one account never write one (asks-r2-F003). `openCalls`: the open tool calls of a session file (ask.ts; a test gives its own). */
-export interface AskOpsDeps { slot: Pick<Slot, "dir">; now(): number; watch(): NetWatch | undefined; log(event: string, facts: Record<string, string | number | boolean>): void; openCalls?(file: string): Promise<{ id: string }[] | "cut"> }
+export interface AskOpsDeps { slot: Pick<Slot, "dir">; now(): number; watch(): NetWatch | undefined; log(event: string, facts: Record<string, string | number | boolean>): void; openCalls?(file: string): Promise<{ id: string }[] | "cut">; /** Each session that rotated, and the one it rotated to (rotationmarks.ts `rotations`): a need card goes with its asker. */ rotations?(): Map<string, string> }
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === "string" && v.trim() && v.length <= max ? v : undefined);
 /** The questions of an `ask-open`: one to four, each with up to eight options of one line. */
@@ -54,7 +57,8 @@ export function startAsks(d: AskOpsDeps) {
 		last = { net, at: d.now() };
 		try {
 			const seen = seenIn(net);
-			store.sync(seen.entries, seen.live, seen.place);
+			let moved: Map<string, string> | undefined; // the role records are read once a reading, and only when a card's asker is not on it
+			store.sync(seen.entries, seen.live, seen.place, (id) => successorOf(id, (moved ??= d.rotations?.() ?? new Map()), ""));
 			orphans();
 		} catch (error) {
 			d.log("error", { code: "asks", text: oneLine((error as Error).message) });
@@ -72,8 +76,10 @@ export function startAsks(d: AskOpsDeps) {
 		const w = d.watch();
 		return w ? await w.read().then((net) => (off ? net : (synced(net), net)), () => last?.net) : last?.net; // a reading the watch makes reaches `synced` through it
 	};
+	/** An answer by one of the doors of a question that blocks; a need card has its own. */
+	const judge = (id: string, a: Parameters<typeof store.answer>[1]): Judged => ((r) => (r?.kind === "need" ? { status: 403, body: { outcome: "refused", code: "owner", reason: `Q${r.n} is a need card: the boss answers it in the list of the round.` } } : store.answer(id, a)))(store.get(id));
 	/** The page's answer route (`POST api/asks/<id>/answer`): this computer's page is `gui`, a paired device `phone`. */
-	const answer = (id: string, json: Record<string, unknown>, remote: boolean): Judged => store.answer(id, { answerId: json.answerId, digest: json.digest, replies: json.replies, cancel: json.cancel, by: remote ? "phone" : "gui" });
+	const answer = (id: string, json: Record<string, unknown>, remote: boolean): Judged => judge(id, { answerId: json.answerId, digest: json.digest, replies: json.replies, cancel: json.cancel, by: remote ? "phone" : "gui" });
 	return {
 		store,
 		answer,
@@ -94,7 +100,7 @@ export function startAsks(d: AskOpsDeps) {
 				}
 				case "ask-answer": {
 					if (!id || !BY.has(r.by as AnswerBy)) return Promise.resolve({ ok: false, error: "ask-answer needs an id and by (terminal, gui, or phone)" });
-					const judged = store.answer(id, { answerId: r.answerId, digest: r.digest, replies: r.replies, cancel: r.cancel, by: r.by as Exclude<AnswerBy, "owner"> });
+					const judged = judge(id, { answerId: r.answerId, digest: r.digest, replies: r.replies, cancel: r.cancel, by: r.by as Exclude<AnswerBy, "owner"> });
 					if (judged.status === 200) d.log("ask-answer", { id: id.slice(0, 8), by: String(r.by) });
 					return Promise.resolve({ ok: true, status: judged.status, body: judged.body });
 				}

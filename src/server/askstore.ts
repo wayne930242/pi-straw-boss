@@ -4,22 +4,28 @@ import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ANSWER_ID, checkAnswer } from "../dialogs.ts";
 import { type Question, questionsDigest, type Reply } from "../owners.ts";
-import type { AskItem, AskKind } from "../asktypes.ts";
+import type { AskItem, AskKind, AskRecordKind } from "../asktypes.ts";
+import { isNeed, type Need, type NeedCard, needDigest } from "./needcard.ts";
 import { writeDurable } from "./towerstore.ts";
 
 // The Ask store (docs/specs/2026-11-28-boss-asks.md): every open question to the boss, one file per Ask under the slot's asks/ (askops.ts), written by this server only and each write a rename, loaded at the start so an
 // open Ask outlives a restart. The store owns the answer path of the questions it owns (`call_tower`'s boss question): the first valid answer wins, a late one gets 409 naming where it was answered,
 // and a resent answerId replays the first result. The other questions sb can see are mirrors (askmirror.ts): opened and closed from the net's readings, never answered here.
+// A need card (docs/specs/2026-12-25-auto-alert.md, needcard.ts) is a question the store owns that blocks nobody: its words never change once stored, and it goes with its asker's rotation.
 
 export type { AskItem, AskKind };
 export type AnswerBy = "terminal" | "gui" | "phone" | "owner";
-export type CloseWhy = "esc" | "abort" | "auto" | "owner" | "asker-ended";
+export type CloseWhy = "esc" | "abort" | "auto" | "owner" | "asker-ended" | "withdrawn" | "rule";
 export interface Asker { session: string; name: string; role?: string; workspace?: string; workspaceLabel?: string; tab?: string; tabLabel?: string; pane?: string; device?: string }
 export interface AskQuestion { question: string; options: string[] }
 export interface AskAnswer { by: AnswerBy; at: number; answerId: string; replies?: Reply[]; cancel?: true }
 export interface AskRecord {
-	v: 1; id: string; n: number; kind: AskKind; blocking: boolean; mirror?: string; asker: Asker; subject: string; questions?: AskQuestion[]; digest?: string; toolCallId?: string; item?: AskItem; since: number;
+	v: 1; id: string; n: number; kind: AskRecordKind; blocking: boolean; mirror?: string; asker: Asker; subject: string; questions?: AskQuestion[]; digest?: string; toolCallId?: string; item?: AskItem; since: number;
 	state: "open" | "answered" | "cancelled" | "closed"; answer?: AskAnswer; closed?: { at: number; why: CloseWhy };
+	/** The facts of a need card. */
+	need?: Need;
+	/** The night rule let the card go as recommended (its close says `rule`): never an answer of the boss, and never read as one. `undone`: he had it undone. */
+	ruled?: { option: number; at: number; undone?: number };
 }
 /** A question the store owns (`ask-open`). */
 export interface OpenInput { kind: "boss"; asker: Asker; subject: string; questions: AskQuestion[]; toolCallId?: string; item?: AskItem }
@@ -37,7 +43,7 @@ const HEX = /^[0-9a-f]{32}$/;
 export { phrase as oneLine, SUBJECT_MAX } from "./phrase.ts";
 /** The questions as the dialog contract hashes them (owners.ts), so the store's digest is the relay's. */
 export const asQuestions = (qs: AskQuestion[]): Question[] => qs.map((q) => ({ question: q.question, multiple: false, options: q.options.map((title) => ({ title })) }));
-const valid = (r: Partial<AskRecord> | null): r is AskRecord => Boolean(r && r.v === 1 && typeof r.id === "string" && HEX.test(r.id) && Number.isSafeInteger(r.n) && typeof r.kind === "string" && typeof r.subject === "string" && typeof r.asker?.session === "string" && Number.isFinite(r.since) && ["open", "answered", "cancelled", "closed"].includes(r.state as string));
+const valid = (r: Partial<AskRecord> | null): r is AskRecord => Boolean(r && r.v === 1 && (r.kind !== "need" || isNeed(r.need)) && typeof r.id === "string" && HEX.test(r.id) && Number.isSafeInteger(r.n) && typeof r.kind === "string" && typeof r.subject === "string" && typeof r.asker?.session === "string" && Number.isFinite(r.since) && ["open", "answered", "cancelled", "closed"].includes(r.state as string));
 
 export function createAskStore(dir: string, now: () => number = Date.now) {
 	const asks = new Map<string, AskRecord>(), missed = new Map<string, number>();
@@ -74,6 +80,14 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 			const questions = input.questions.map((q) => ({ question: oneLine(q.question, 500), options: q.options.map((o) => oneLine(o, 120)) }));
 			return create({ kind: input.kind, blocking: true, asker: input.asker, subject: oneLine(input.subject) || questions[0]?.question || "?", questions, digest: questionsDigest(asQuestions(questions)), ...(input.toolCallId ? { toolCallId: input.toolCallId } : {}), ...(input.item ? { item: input.item } : {}), since: now() });
 		},
+		/** A need card as its check left it (needcard.ts `checkNeed`): stored word for word. */
+		openNeed: ({ asker, card, round }: { asker: Asker; card: NeedCard; round?: string }): AskRecord & { need: Need; digest: string } => create({ kind: "need", blocking: false, asker, subject: oneLine(card.question), questions: [{ question: card.question, options: card.options }], digest: needDigest(card), need: { ...(round ? { round } : {}), ...card.need }, since: now() }) as AskRecord & { need: Need; digest: string },
+		/** The night rule lets an open need card go as its main recommends; any other Ask, and one that ended, stays as it is. */
+		rule(id: string): AskRecord | undefined {
+			const r = asks.get(id);
+			if (!r?.need) return undefined;
+			return r.state === "open" ? end({ ...r, ruled: { option: r.need.recommend, at: now() } }, "rule") : r;
+		},
 		/** One answer, judged against the Ask as it stands now (docs/specs/2026-11-28-boss-asks.md, The answer path). */
 		answer(id: string, a: AnswerIn): Judged {
 			const r = asks.get(id);
@@ -89,7 +103,7 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 			missed.delete(r.id);
 			return { status: 200, body: { outcome: "accepted", ask: save({ ...r, state: answer.cancel ? "cancelled" : "answered", answer }) } };
 		},
-		/** The asker ends its own question with no answer: the pane's Escape, its turn stopped, auto mode. An Ask that already ended stays as it is. */
+		/** The asker ends its own question with no answer: the pane's Escape, its turn stopped, auto mode, a need card taken back. An Ask that already ended stays as it is. */
 		close(id: string, why: CloseWhy): AskRecord | undefined {
 			const r = asks.get(id);
 			return r && r.state === "open" ? end(r, why) : r;
@@ -97,10 +111,15 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 		/**
 		 * One reading of the net: the mirrors it saw are opened or refreshed (their subject and place; never their number, since or item), an open mirror it did not see is closed (`owner`, or `asker-ended` when its
 		 * asker's session is not on the net), and a blocking Ask whose asker is missing from two readings `GONE_MS` apart ends as `asker-ended`. `place` fills a blocking Ask's place from the net once it is known.
+		 * A need card is held as a blocking Ask is, and first goes to the session its asker rotated to (`rotated`, asked only for an asker that is not on the net).
 		 */
-		sync(seen: MirrorEntry[], live: Set<string>, place?: (session: string) => Partial<Asker> | undefined): void {
+		sync(seen: MirrorEntry[], live: Set<string>, place?: (session: string) => Partial<Asker> | undefined, rotated: (session: string) => string = (id) => id): void {
 			const by = new Map(seen.map((e) => [e.mirror, e]));
-			for (const r of [...asks.values()].filter((x) => x.state === "open")) {
+			for (let r of [...asks.values()].filter((x) => x.state === "open")) {
+				if (r.kind === "need" && !live.has(r.asker.session)) {
+					const session = rotated(r.asker.session);
+					if (session !== r.asker.session) r = (missed.delete(r.id), save({ ...r, asker: { ...r.asker, session } }));
+				}
 				if (r.mirror) {
 					const e = by.get(r.mirror);
 					by.delete(r.mirror);

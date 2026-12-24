@@ -67,6 +67,7 @@ import { createTowers } from "./towers.ts";
 import type { Towers, TowersOptions } from "./towertypes.ts";
 import { headCommand, markWaitAnswered } from "./headcmds.ts";
 import { requesterFrom } from "../autostate.ts";
+import { rotations } from "../rotationmarks.ts";
 import { createAutoMode } from "./automode.ts";
 import { deviceTicks } from "./autosleep.ts";
 import { createAutoFollower } from "./autofollow.ts";
@@ -729,7 +730,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		ward: { run: cfg.run, monitorPanes: () => new Set(guiHost!.dialogs().hub.monitors().map((m) => m.pane)), loopsDir: join(homedir(), ".pi", "loops"), owner: async (secret) => (cars ? cars.book.sessionOf(secret) : "the server is still starting") } });
 	if (slot.primary) stops.push((reloads = startReloads({ priorVersion: prior?.version, dir: join(slot.stateDir, "reload"), stateDir: slot.stateDir, root: packageRoot(), version, now, log: (event, facts) => log.line(event, facts), read: () => guiHost!.watchNet().read(), lookup: (key) => guiHost!.watchNet().lookup(key), hub: () => guiHost!.dialogs().hub, world: () => cfg.world(), run: cfg.run })).stop); // the reload pass (reloadwire.ts, docs/specs/2026-12-09-command-center.md §5)
 	threads = startThreads({ slot, env, now, client: () => client, log: (event, facts) => log.line(event, facts), stops, ...(o.threads ? { over: o.threads } : {}) }); // the review threads (threadsops.ts, docs/specs/2026-11-23-lite-b2-d-e-f.md §2)
-	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), log: (event, facts) => log.line(event, facts) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
+	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), rotations: () => rotations(slot.stateDir), log: (event, facts) => log.line(event, facts) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
 	stops.push(() => bossAsks?.stop());
 	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), keepTrains: () => maintenanceLeaving() || integrationOff(env, slot.stateDir), stops });
 	waitsHub = startLinkWaits({ slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, link: () => link, stops, asks, autoOn: () => auto?.view().on === true, client: () => client, serverId: serverId(slot), owners: () => procs, ...(o.waits !== undefined ? { tickMs: o.waits } : {}) });

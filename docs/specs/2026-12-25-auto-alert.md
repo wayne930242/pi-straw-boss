@@ -275,7 +275,7 @@ In order; each is one commit with its tests. Every anchor also runs `npm run che
 
 | # | Task | Files | Check |
 |---|---|---|---|
-| T1 | Need cards in the Ask store: the record, limits, withdraw, `closed.why: "rule"`, kept out of `viewsOf` and `rowsFor` | `askstore.ts`, `asktypes.ts`, `askmirror.ts`, new `needcard.ts` | `tests/need-card.test.ts`, `tests/ask-store.test.ts` |
+| T1 | Need cards in the Ask store: the record, limits, withdraw, `closed.why: "rule"`, kept out of `viewsOf` and `rowsFor`; the present answer doors refuse one | `askstore.ts`, `asktypes.ts`, `askmirror.ts`, `askops.ts`, new `needcard.ts` | `tests/need-card.test.ts`, `tests/ask-store.test.ts` |
 | T2 | The round: file, who is asked, paced sends, amend, plans, the one wake, the target | new `autoround.ts`, wired in `autoops.ts` and `main.ts` | `tests/auto-round.test.ts` |
 | T3 | CLI `auto report / ask / withdraw / show / until` | new `autocli.ts`, `cli.ts`, `cliusage.ts` | `tests/auto-cli.test.ts` |
 | T4 | Batch answer, and one message per asker with retry | `autoround.ts`, `askops.ts` | `tests/auto-answer.test.ts` |
