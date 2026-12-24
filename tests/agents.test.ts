@@ -189,7 +189,7 @@ test("the net: a unit carries its agent and the session before it, a moved pane 
 	assert.deepEqual([source.lookup("s1")?.live, source.lookup("s1")?.successor], [false, "s2"], "in another pane");
 	[sessions, panes] = [[at("s2", "p9", "wB")], [pane("p9", "wB")]];
 	assert.deepEqual(await units(), [["wB", "s2", "s1", 1, "s1"]]);
-	delete panes[0]!.tokens;
-	const alone = await source.read();
-	assert.deepEqual([alone.bases[1]!.tabs.length, alone.bases[1]!.outside[0]?.agent], [0, "s1"], "a unit outside the net too");
+	[sessions, panes] = [[at("s2", "p9", "wB"), at("m9", "p8", "wB")], [{ ...pane("p9", "wB"), tokens: {} }, pane("p8", "wB")]];
+	const base = (await source.read()).bases.find((b) => b.id === "wB")!;
+	assert.deepEqual(base.outside.map((u) => [u.key, u.agent]), [["s2", "s1"]], "a unit outside the net too");
 });

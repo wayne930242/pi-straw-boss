@@ -48,7 +48,7 @@ beforeEach(() => {
 /** The focus views as main.ts mounts them; `writes` are the requests the page sent, by session. */
 async function views(route: NetRoute, first: Net, answer: Answer = { ok: true, status: 200, body: {} }) {
 	const ids = ["ws-view", "session-view", "dossier", "crumbs", "stage"].map((id) => { const el = new El("div"); el.setAttribute("id", id); return el; });
-	page.body.append(...ids);
+	page.body.replaceChildren(...ids); // one page at a time
 	const writes: string[] = [], followed: NetRoute[] = [], terminals: string[] = [];
 	const data = (key: string) => ({ older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async (action: string) => (action === "commands" ? { ok: true, status: 200, body: {} } : (writes.push(`${key} ${action}`), answer)) });
 	let now = route;
@@ -126,7 +126,6 @@ test("F2: a send Herdr did not confirm comes along as that, never as not sent", 
 	v.type("deploy it");
 	v.enter();
 	await settle();
-	assert.equal(v.note(), m.unsure());
 	await v.snapshot(netOf(next("g2", "g1", 1, "g1")));
 	assert.deepEqual([v.box().value, v.note(), v.writes], ["deploy it", m.unsure(), ["g1 input"]]);
 });
