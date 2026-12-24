@@ -20,12 +20,12 @@ import { idOfFile } from "../stragglerscan.ts";
 import { fromJournal } from "../todo/journal.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
 import { poolSent } from './poolsent.ts';
-import { ridingLinks } from "../todo/handed.ts";
+import { ridingLinks, sameLink } from "../todo/handed.ts";
 import { createWaitWatch, type WaitDeps } from './waitwatch.ts';
 import { revertDue, reverted } from "../link/pool.ts";
 import { dispatchLook, type LookHost } from "./dispatch.ts";
 import { endedElsewhere } from "../pool/bound.ts";
-import { backWord, holdsWork, inFlight, together, whereIs, whereOf } from "./carplace.ts";
+import { backWord, holdsWork, inFlight, type Slip, together, whereIs, whereOf } from "./carplace.ts";
 import { ticketLook } from "./ticketwatch.ts";
 import { promotionWatch } from "./promotewatch.ts";
 
@@ -98,9 +98,17 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	};
 	const fileOf = (session: string) => sessionFile(d.stateDir, session);
 	/** Where a claim's work is (carplace.ts): in the cars its copy or the claim names, and in every slip sent since the claim that carries its todo, answered or not: one from before is the work of who had the item then. A holder that went away before its list recorded the receipt names no car. */
-	const placeOf = ({ uid, at }: Claim, cars: readonly string[]) => {
-		const slips = d.slips?.() ?? [], mine = uid === undefined ? [] : slips.filter((s) => holdsWork(s, uid) && s.at >= at);
-		return together([...cars.map((l) => d.fate?.(l)), ...mine.map((s) => whereOf(s, slips))]);
+	const placeOf = (claim: Claim, cars: readonly string[]) => {
+		const slips = d.slips?.() ?? [];
+		return together([...cars.map((l) => d.fate?.(l)), ...sentFor(claim, slips).map((s) => whereOf(s, slips))]);
+	};
+	const sentFor = ({ uid, at }: Claim, slips: readonly Slip[]) => (uid === undefined ? [] : slips.filter((s) => holdsWork(s, uid) && s.at >= at));
+	/** Why nothing says where a claim's work is: the slips a server start holds, which only have to be sent again, and the cars whose end nobody here knows. */
+	const unknownWord = (claim: Claim, cars: readonly string[]) => {
+		const slips = d.slips?.() ?? [], of = (l: string) => slips.filter((s) => s.unread && sameLink(l, `car:${s.head}`)), lost = cars.filter((l) => !d.fate?.(l));
+		const stuck = [...new Set([...lost.flatMap(of), ...sentFor(claim, slips).filter((s) => s.unread)])], held = stuck.filter((s) => s.held);
+		const unknown = [...new Set([...lost.filter((l) => !of(l).length), ...stuck.filter((s) => !s.held).map((s) => `car:${s.head}`)])];
+		return [...held.map((s) => `the slip of ${s.app} at head ${s.head} (branch ${s.branch}) got no answer before the sb server started: send it again`), ...(unknown.length || !held.length ? [`nothing here says how ${(unknown.length ? unknown : cars).join(", ")} ended: look whether it landed`] : [])].join("; ");
 	};
 	/** The todos the slips carry. */
 	const sentUids = () => new Set((d.slips?.() ?? []).flatMap((s) => s.todo ?? []));
@@ -146,7 +154,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		const noted = (line: string) => ({ ...(copy ?? { ...it.task, status: "deleted" }), description: [copy?.description ?? (it.dispatch ? undefined : it.task.description), `sb: ${line}.`].filter(Boolean).join("\n\n") });
 		if (cars.length && !landed) {
 			if (facts.kind === "dead" && now - facts.deadSince < DEAD_HOLD_MS) return;
-			const why = !where ? `nothing here says how ${cars.join(", ")} ended: look whether it landed` : `its car came back ${bare ? "and its sender has no copy of it" : "after its holder closed"}: ${backWord(where)}`;
+			const why = !where ? unknownWord(it.claim!, cars) : `its car came back ${bare ? "and its sender has no copy of it" : "after its holder closed"}: ${backWord(where)}`;
 			if (returnItem(d.stateDir, key, it.id, { n, now, why, copy: noted(why) })) d.log("pool-returned", { item: it.id, why: !where ? "its car is unknown" : "its car came back" });
 			return;
 		}

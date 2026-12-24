@@ -151,8 +151,9 @@ const RECEIVED: Record<"todo" | "none" | "lost" | "asked", string> = {
 	asked: "If one open todo of yours waits on this car, sb hands it over to the train; otherwise keep the one it finishes open, or send the slip again with todo: #<n>.",
 };
 const NO_TODO = "No todo went with the car: complete the one it lands, if one is still open.";
-/** What the sender of a car that came back does when a later slip of its own took the car's place. */
-export const replacedWord = (head: string) => `Your later slip for this branch (head ${head.slice(0, 12)}) takes its place: there is nothing to rework.`;
+const carOf = ({ app, head }: Slip) => `${app}, head ${head.slice(0, 12)}`;
+/** What the sender of a car that came back does when a later slip took the car's place; `own`: the reader sent that slip too. */
+export const replacedWord = (by: Slip, own: boolean) => `${own ? `Your later slip for this branch (${carOf(by)})` : `A later slip for this branch (${carOf(by)}), which session ${by.from} sent,`} takes its place: there is nothing to rework.${by.held ? ` The sb server has started since that slip: ${own ? "send it again" : "that session has to send it again"}.` : ""}`;
 /** How a notice goes to a session that moves its own todos: not yet (`waived`: and no gate waits for it), not at all, as a note for its next turn, or as a wake; with what follows the notice's own line. */
 export type Voice = { wait: true; waived?: true } | { quiet: true } | { note: boolean; next: string };
 
@@ -289,13 +290,15 @@ export class CarTodos {
 		if (hold && this.due().some((x) => (x.step === step || (entry.state === "landed" && x.step === "received")) && x.lives.some((l) => l.file.states.includes(entry)))) return { wait: true };
 		const by = this.replaced(entry), id = record.done[step]?.id, todo = id === undefined ? undefined : `todo #${id}`;
 		const uid = life && entry.state !== "landed" && !by ? uidOf(life) : undefined, stray = uid && this.d.stray?.(uid, session, id !== undefined);
+		/** Whether the reader sent the slip, itself or as the session it took over from. */
+		const own = (s: Slip) => s.from === session || s.from === life?.file.coordinator || this.heirs.get(s.from)?.id === session;
 		switch (entry.state) {
-			case "returned": case "dropped": return by ? { note: !todo, next: `${replacedWord(by.head)}${todo ? ` ${cap(todo)} is open again, since that slip does not carry it: send the slip again with todo: #${id}, or complete the todo if nothing is left of it.` : ""}` } : { note: false, next: stray ? `${todo ? `${cap(todo)} is open again, but ${stray}` : cap(stray)}.` : `Rework the car, then send a new car slip.${todo ? ` ${cap(todo)} is open again.` : ""}` };
+			case "returned": case "dropped": return by ? { note: !todo && !(by.held && own(by)), next: `${replacedWord(by, own(by))}${todo ? ` ${cap(todo)} is open again, since that slip does not carry it: ${own(by) ? `send the slip again with todo: #${id}, or ` : ""}complete the todo if nothing is left of it.` : ""}` } : { note: false, next: stray ? `${todo ? `${cap(todo)} is open again, but ${stray}` : cap(stray)}.` : `Rework the car, then send a new car slip.${todo ? ` ${cap(todo)} is open again.` : ""}` };
 			case "landed": {
 				if (step !== "then") {
 					// Its todo is still the sender's, for a car that nobody has received: the landing of this one completes nothing.
 					const uid = life && uidOf(life), other = went === undefined && uid ? slipsOf(lives, forwards).find((s) => s.todo === uid && !s.life) : undefined;
-					return other ? { note: !other.held, next: `Its todo stays open until your car at ${other.head.slice(0, 12)} is received too${other.held ? ": the sb server has started since that slip, so send it again" : ""}.` } : { note: false, next: NO_TODO };
+					return other ? { note: !(other.held && own(other)), next: `Its todo stays open until ${own(other) ? `your car (${carOf(other)})` : `the car of session ${other.from} (${carOf(other)})`} is received too${other.held ? `: the sb server has started since that slip, so ${own(other) ? "send it again" : "that session has to send it again"}` : ""}.` } : { note: false, next: NO_TODO };
 				}
 				const last = lives.filter((l) => l.file.car.head === life!.file.car.head && l.file.coordinator === life!.file.coordinator && endOf(l.file)?.state === "landed").sort((a, b) => time(endOf(a.file)!.at) - time(endOf(b.file)!.at)).at(-1);
 				if (last !== life && quiet) return { quiet: true };
