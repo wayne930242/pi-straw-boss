@@ -15,7 +15,6 @@ import { claimFile, claimItem, openPool, PoolBusy, poolEnabled, poolKey, poolLin
 import { receivedRefusal } from "./target.ts";
 import { startTicket } from "./ticket-start.ts";
 import { ticketHolder, ticketTaken } from "./tickets.ts";
-import { holdsFor } from "./lineage.ts";
 import { timeBlocked } from "./timeblock.ts";
 import { poolMark } from "./waits.ts";
 
