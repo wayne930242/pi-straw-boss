@@ -41,7 +41,7 @@ export interface RowState { shown: boolean; why?: string; working: boolean; ctx?
 const RETRY_MS = 5000;
 
 export function mountCommands({ ask, press }: RowDeps) {
-	let state: RowState = { shown: false, working: false }, offered: Cmd[] = [], got = "", asked = 0, drawn = "", turn = 0, opener: HTMLElement | undefined;
+	let state: RowState = { shown: false, working: false }, offered: Cmd[] = [], got = "", asked = 0, drawn = "", listed: string | undefined, turn = 0, opener: HTMLElement | undefined;
 	const button = (cls: string, ...kids: (Node | string)[]) => h("button", { type: "button", class: cls, "aria-haspopup": "dialog" }, ...kids);
 	const buttons = h("div", { class: "cmd-buttons" }), more = button("cmd cmd-more", m.menu_more()), row = h("div", { class: "cmd-row", role: "group", "aria-label": m.commands() }, buttons, more);
 	const slash = button("cmp-alt cmd-slash", "/"), find = h("input", { type: "search", class: "cmd-find", placeholder: m.cmd_find(), "aria-label": m.cmd_find(), autocomplete: "off", spellcheck: "false" });
@@ -77,9 +77,10 @@ export function mountCommands({ ask, press }: RowDeps) {
 		if (at >= 0) (buttons.children[at] as HTMLElement | undefined)?.focus();
 	}
 	async function search() {
-		const mine = ++turn, prefix = find.value.trim().replace(/^\//, "").slice(0, 64), r = /\s/.test(prefix) ? undefined : await ask({ prefix, builtins: true }).catch(() => undefined);
+		const mine = ++turn, typed = find.value, prefix = typed.trim().replace(/^\//, "").slice(0, 64), r = /\s/.test(prefix) ? undefined : await ask({ prefix, builtins: true }).catch(() => undefined);
 		if (mine !== turn || list.hidden) return; // typed on, or closed, meanwhile
 		const found = r?.ok && Array.isArray(r.body.commands) ? (r.body.commands as Cmd[]) : [], stars = starred();
+		listed = typed;
 		said.textContent = !found.length ? m.pal_none() : found.filter((c) => c.source !== "builtin").length >= 30 ? m.cmd_type_more() : "";
 		items.replaceChildren(...found.map((c) => {
 			const go = h("button", { type: "button", class: "cmd-item", title: saidOf(c) }, ...label(c)), on = stars.includes(c.name), s = h("button", { type: "button", class: "cmd-star", "aria-pressed": String(on), "aria-label": m.cmd_star({ command: `/${c.name}` }), title: m.cmd_star({ command: `/${c.name}` }) }, on ? "★" : "☆");
@@ -102,7 +103,7 @@ export function mountCommands({ ask, press }: RowDeps) {
 	const away = (e: Event) => !list.contains(e.target as Node) && !opener?.contains(e.target as Node) && close(false);
 	const open = (by: HTMLElement) => () => {
 		if (!list.hidden) return close();
-		[opener, list.hidden, find.value] = [by, false, ""];
+		[opener, list.hidden, find.value, listed] = [by, false, "", undefined];
 		items.replaceChildren();
 		document.addEventListener("pointerdown", away, true);
 		if (by === more) find.focus(); // a phone's keyboard would cover the list before he saw it
@@ -112,7 +113,7 @@ export function mountCommands({ ask, press }: RowDeps) {
 	list.addEventListener("keydown", (e) => {
 		if (e.isComposing) return;
 		if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), close());
-		else if (e.key === "Enter" && e.target === find) (e.preventDefault(), items.querySelector<HTMLElement>(".cmd-item")?.click());
+		else if (e.key === "Enter" && e.target === find) (e.preventDefault(), listed === find.value && items.querySelector<HTMLElement>(".cmd-item")?.click()); // the list of an earlier word, still drawn, has another first command
 	});
 	return { row, slash, list, /** The row's commands the session offers. */ offered: () => (state.shown ? offered : []), update(next: RowState) { state = next; draw(); if (next.shown && !next.why) void load(); } };
 }

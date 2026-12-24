@@ -43,9 +43,9 @@ const nameOf = (el: InstanceType<typeof El>) => (el.kids[0] as InstanceType<type
 const ALL = [...Object.keys(PI_COMMANDS).map((name) => ({ name, source: "builtin" })), { name: "review", source: "prompt" }];
 type Body = Record<string, unknown>;
 let n = 0;
-function mounted({ offers = ALL, reply = { ok: true, status: 200, body: {} } as unknown, ...unit }: Record<string, unknown> & { offers?: typeof ALL } = {}) {
+function mounted({ offers = ALL, reply = { ok: true, status: 200, body: {} } as unknown, held, ...unit }: Record<string, unknown> & { offers?: typeof ALL; /** What an answer to the list's question waits for. */ held?: (body: Body) => Promise<unknown> | undefined } = {}) {
 	const sent: Body[] = [], shows: string[] = [], root = new El("div"), key = `cmd-${++n}`;
-	const post = async (action: string, body: Body) => (action === "commands" ? { ok: true, status: 200, body: { commands: offers.filter((c) => (body.names ? (body.names as string[]).includes(c.name) : c.name.includes(String(body.prefix)))) } } : (sent.push(body), reply));
+	const post = async (action: string, body: Body) => (action === "commands" ? (await held?.(body), { ok: true, status: 200, body: { commands: offers.filter((c) => (body.names ? (body.names as string[]).includes(c.name) : c.name.includes(String(body.prefix)))) } }) : (sent.push(body), reply));
 	page.body.append(root);
 	const composer = mountComposer(root as never, key, post as never, undefined, { commands: { row: true, terminal: () => void shows.push("terminal") } });
 	const at = (cls: string) => root.find((el) => el.classes.has(cls)), wait = () => new Promise((r) => setTimeout(r, 5));
@@ -151,4 +151,23 @@ test("More lists what the session offers, finds by name, and its star puts a com
 	await w.wait();
 	assert.deepEqual([w.at("cmd-list")[0]!.hidden, w.sent.at(-1)!.text], [true, "/copy"]);
 	store.clear();
+});
+
+test("Enter in More runs a command only from the list of what is typed: before that answer came it does nothing", async () => {
+	let answer = () => {};
+	const w = mounted({ held: (body) => (body.prefix === "copy" ? new Promise<void>((r) => (answer = r)) : undefined) });
+	await w.wait();
+	w.at("cmd-more")[0]!.click();
+	await w.wait();
+	const find = w.at("cmd-find")[0]!, enter = () => find.bubble("keydown", { key: "Enter" });
+	assert.equal(nameOf(w.at("cmd-item")[0]!), "/compact", "the whole list is drawn, and its first is another command");
+	find.type("copy");
+	enter();
+	await w.wait();
+	assert.deepEqual([w.sent, w.at("cmd-list")[0]!.hidden], [[], false]);
+	answer();
+	await w.wait();
+	enter();
+	await w.wait();
+	assert.deepEqual(w.sent.map((b) => b.text), ["/copy"]);
 });
