@@ -536,3 +536,10 @@ test("a rotation: the predecessor's answer holds for the heir and its next one i
 	const again = keep(asked(heir(keep(old(), NOW - 3 * DAY, NOW - 2 * DAY), NOW - 2 * DAY + HOUR), NOW - DAY, NOW - 2 * DAY), NOW - HOUR, NOW + DAY);
 	assert.deepEqual([look(again).rows[0]!.state, look(again).rows[0]!.twice], ["queued", true]);
 });
+
+test("kept twice means nothing changed between the two answers: a commit between them, which the list does not show, is a change", () => {
+	const keep = (b: Branch, t: number, until: number) => b.add(t, { type: "custom", customType: CLAIMS, data: { keep: { [uid(1)]: { until, after: "the release" } } } });
+	const b = keep(keep(new Branch().list(NOW - 9 * DAY, [row(1, { metadata: { boundBranch: { repo: "/r", ref: "b" } } })]), NOW - 5 * DAY, NOW - 4 * DAY), NOW - HOUR, NOW + DAY);
+	const twice = (at: number | null) => ((r) => [r.state, r.twice ?? false])(judge(b.history(), world({ commit: () => at })).rows[0]!);
+	assert.deepEqual([twice(null), twice(NOW - 6 * DAY), twice(NOW - 3 * DAY)], [["queued", true], ["queued", true], ["queued", false]]);
+});
