@@ -36,7 +36,7 @@ export function createBossAuto({ pi, cfg, s, guiDir, me, tell }: Kit, server: Se
 		const yes = await asBoss(() => ctx.ui.confirm("Start auto mode?", [pending.said, "", ...(again ? ["Something changed while this was open. It is now:", ""] : []), ...(before ? [...beforeLines(before), ""] : []), WARNING].join("\n"), terminalOnlyOpts()));
 		if (yes !== true) return tell("Auto mode was not started. The request stays for 10 minutes: /boss auto confirm, or the button on the GUI.");
 		const done = await server!.ask({ cmd: "auto-confirm", id: pending.id, seen: before?.mark ?? "", ...who() }, { start: "never" });
-		if (done.changed === true) return confirmHere(ctx, pending, done.before as Before | undefined, true);
+		if (!done.ok && done.moved === true) return confirmHere(ctx, pending, done.before as Before | undefined, true);
 		if (!done.ok) return tell(`Auto mode did not start: ${String(done.error)}`, "error");
 		const now = autoSummary(guiDir);
 		tell(`Auto mode is on${now.since ? ` since ${clock(now.since)}` : ""}. /boss auto off ends it.`);

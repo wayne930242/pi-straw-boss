@@ -75,11 +75,11 @@ test("F003: a state that would not read back is not written: the switch is refus
 // ---- the night's cards
 
 /** A card the rule lets go, with words of its own. */
-const free = (q: string, over: Record<string, unknown> = {}) => card({ q, why: Array.from(q).reverse().join(""), because: q, without: q, options: [`${q}一`, `${q}二`], touches: "none", undo: "換回舊的設定值", ...over });
+const free = (q: string, over: Record<string, unknown> = {}) => card({ q, why: Array.from(q).reverse().join(""), because: q, without: q, options: [q, Array.from(q).reverse().join("")], touches: "none", undo: "換回舊的設定值", ...over });
 const ask = async (s: Server, need: Record<string, unknown>, session = "m1") => { const r = await s.ask("auto-ask", { session, need }); assert.equal(r.ok, true, String(r.error)); return { q: (r.card as { q: string }).q, go: r.go === true, say: String(r.say) }; };
 const report = () => JSON.parse(onDisk("auto-report.json")) as Report;
 const off = (s: Server) => String((s.auto.switchOff(boss()) as { report?: string }).report);
-const HARD = { q: "放上正式區？", why: "客戶等這個修正", because: "測試都過了", without: "明早仍錯", options: ["測試過就放", "等早上"], touches: ["production"], undo: "退回上一版" };
+const HARD = { q: "放上正式區？", why: "客戶等這個修正", because: "測試都過了", without: "明早仍錯", options: ["測試過就放", "等早上"], recommend: 0, touches: ["production"], undo: "退回上一版" };
 
 test("F005: a card taken back is on the morning list with what the same main posted next, also after its session rotated", async () => {
 	const w = world([busy("m1"), busy("m2")]), s = w.server();
@@ -104,17 +104,18 @@ for (const back of [true, false]) {
 		s.auto.switchOn(boss());
 		const held = await ask(s, { ...HARD, q: "MP-7708 的修正放上正式區？" });
 		if (back) await s.ask("auto-withdraw", { session: "m1", q: held.q });
-		for (const need of [free("修正放上去？"), free("照計畫做 mp-7708 的下一步？"), free("照建議做？", { why: HARD.why, because: HARD.because, without: HARD.without }), free(`${held.q} 照建議做？`)]) {
+		// The third is the other half of a need split in two: no word of an exception, the same story.
+		for (const need of [free("修正放？"), free("照計畫做 mp-7708 的下一步？"), free("照建議做？", { why: HARD.why, because: HARD.because, without: HARD.without }), free(`${held.q} 照建議做？`)]) {
 			const r = await ask(s, need);
 			assert.deepEqual([r.go, /reads like Q\d+/.test(r.say)], [false, true], `${back} ${String(need.q)}`);
 		}
 		assert.equal((await ask(s, free("報表的版面用兩欄？"))).go, true, "another matter");
-		assert.equal((await ask(s, free("修正放上去的順序？"), "m2")).go, true, "another main's own");
+		assert.equal((await ask(s, free("修正放的順序？"), "m2")).go, true, "another main's own");
 		if (back) for (const r of s.asks.store.list({ open: true })) s.asks.store.close(r.id, "withdrawn");
 		s.auto.switchOff(boss());
 		w.at.now += 12 * 60 * MIN;
 		s.auto.switchOn(boss());
-		assert.equal((await ask(s, free("修正放上去吧？"))).go, back, "another evening: one taken back then is over, one that still waits is not");
+		assert.equal((await ask(s, free("修正放吧？"))).go, back, "another evening: one taken back then is over, one that still waits is not");
 	});
 }
 
@@ -126,7 +127,7 @@ test("F005: the evening begins with the round: a card taken back before auto mod
 	await s.ask("auto-withdraw", { session: "m1", q: held.q });
 	w.at.now += MIN;
 	s.auto.switchOn(boss());
-	assert.equal((await ask(s, free("放上去？"))).go, false);
+	assert.equal((await ask(s, free("先放上？"))).go, false);
 	s.auto.switchOff(boss());
 	assert.deepEqual(report().night!.taken!.map((r) => [r.question, r.next?.now]), [["放上正式區？", "waits"]]);
 });

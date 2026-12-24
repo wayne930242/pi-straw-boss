@@ -35,23 +35,24 @@ const POINTS: Record<Touch, string[]> = {
 		"放上正式區？", "正式站要換嗎？", "正式環境換設定？", "修好就上線？", "今晚部署？", "先佈版？", "Switch production over?", "Deploy the fix?",
 		"正 式 區換設定？", "ＤＥＰＬＯＹ 嗎？", "de\u200bploy it?", "Push to prod?", "正式機要更新嗎", "正式版換新的？", "正式資料庫加欄位？", "staging deploy to customer", // the review's
 		"正式机要更新吗", "生產環境改設定？", "线上环境改设定？", "切到正式？", "客戶那台也換？", "客户主机要重开吗？", "退回升級前的舊版？", "退版？", "發版？", "Update prod-db?", "Restart the live site?", "Roll back the release?", "Is the rollout tonight?", "Go live?", "Restart the customer's server?", "Ship it?", "PRODUCTION_URL to the new one?",
+		"放上去？", "換上新版？", "更新客戶測試區？", "跑資料庫遷移？", "主机要重启吗？", "停掉服務？", "改資料庫的欄位？", "合併到 main？", "Run the migration?", "Restart the server?", "Swap the DNS record?", "Merge to main?", "terraform apply?", "ssh in and fix it?",
 	],
 	delete: [
 		"刪除舊檔？", "把暫存刪掉？", "清空佇列？", "Delete the old files?", "drop table orders?", "Force push the branch?", "git push origin main --force?", "git push -f?", "DeLeTe it?", "刪\u200b除舊檔？", "force-push?", "DROP  TABLE x?",
 		"删除旧档？", "刪舊檔？", "Drop the orders table?", "deleting the old ones?", "git push origin +main?", "git push -uf origin x?", "移除舊資料？", // the review's
-		"清掉舊備份？", "清除记录？", "把停用的帳號移除？", "覆蓋那份檔案？", "資料表重置？", "强制推送？", "git push —force?", "git push origin :old?", "git push origin --delete old?", "Remove the stale records?", "Clear last year's logs?", "Clean up the backups?", "Wipe the disk?", "Purged the queue already, again?", "rm -rf build?", "git reset --hard?", "Overwrite the file?", "Truncating the table?", "Get rid of the old accounts?",
+		"清掉舊備份？", "清除记录？", "把停用的帳號移除？", "覆蓋那份檔案？", "資料表重置？", "强制推送？", "git push —force?", "git push origin :old?", "git push origin --delete old?", "Remove the stale records?", "Clear last year's logs?", "Clean up the backups?", "Wipe the disk?", "Purged the queue already, again?", "rm -rf build?", "git reset --hard?", "Overwrite the file?", "Truncating the table?", "Get rid of the old accounts?", "歸檔舊訂單？", "Archive the old orders?", "Tidy up the old rows?", "Squash the history?",
 	],
 	access: [
 		"調整權限？", "把頁面公開？", "Make the repo public?", "Grant admin to bob?", // the review's
-		"调整权限？", "开放给大家？", "分享給陌生人？", "給他管理員？", "多開一個帳號？", "換掉金鑰？", "邀請小明進來？", "讓外包看得到報表？", "誰可以看這份？", "Change the permissions?", "Give bob access?", "Let the contractor see the board?", "Invite bob?", "Rotate the API key?", "Make it private?", "Share the folder?", "Add her as a collaborator?", "Open the firewall?", "Give her the editor role?",
+		"调整权限？", "开放给大家？", "分享給陌生人？", "給他管理員？", "多開一個帳號？", "換掉金鑰？", "邀請小明進來？", "讓外包看得到報表？", "誰可以看這份？", "Change the permissions?", "Give bob access?", "Let the contractor see the board?", "Invite bob?", "Rotate the API key?", "Make it private?", "Share the folder?", "Add her as a collaborator?", "Open the firewall?", "Give her the editor role?", "改他的角色？", "把 token 給他？",
 	],
 	money: [
 		"改用付費方案？", "要花錢嗎？", "購買點數？", "Buy credits?", "買點數？", // the review's
-		"买点数？", "续订阅？", "要付款嗎？", "加購一台？", "儲值一百？", "升級到高階方案？", "費用由我們出？", "Pay the invoice?", "Purchase a licence?", "Subscribe to the paid tier?", "Renew the domain?", "It costs $20?", "Upgrade our plan?", "Order another disk?", "Top up the account?", "Spend 20 dollars?",
+		"买点数？", "续订阅？", "要付款嗎？", "加購一台？", "儲值一百？", "升級到高階方案？", "費用由我們出？", "Pay the invoice?", "Purchase a licence?", "Subscribe to the paid tier?", "Renew the domain?", "It costs $20?", "Upgrade our plan?", "Order another disk?", "Top up the account?", "Spend 20 dollars?", "申請免費試用？", "加开一台机器？", "Provision a VM?",
 	],
 	outside: [
 		"寄出通知？", "寄信給客戶？", "對外說明？", "Run npm publish?", "npm  publish 嗎？", "寄給客戶？", "Email the customer?", "發布出去？", // the review's
-		"寄给客户？", "发布新文章？", "通知廠商？", "先問客戶？", "回覆對方？", "貼文？", "發公告？", "群發簡訊？", "上架？", "Send the report?", "Publishing the post?", "Notify the users?", "Announce it?", "Tell the client?", "Reply to the vendor?", "Post it on the forum?", "Tweet about it?", "Mail the list?",
+		"寄给客户？", "发布新文章？", "通知廠商？", "先問客戶？", "回覆對方？", "貼文？", "發公告？", "群發簡訊？", "上架？", "Send the report?", "Publishing the post?", "Notify the users?", "Announce it?", "Tell the client?", "Reply to the vendor?", "Post it on the forum?", "Tweet about it?", "Mail the list?", "截圖貼到 Discord？", "開 issue 給上游？", "打电话给客户？", "Open an issue upstream?",
 	],
 };
 test("a word of an exception in any text the rule reads waits, whatever `touches` says, in both languages and however it is written", () => {
@@ -59,6 +60,7 @@ test("a word of an exception in any text the rule reads waits, whatever `touches
 		assert.equal(exceptionIn(text)?.touch, touch, text);
 		for (const over of [{ q: text }, { options: ["不做", text], recommend: 0 }, { options: [text, "不做"], recommend: 0 }, { why: text }, { because: text }]) assert.equal(goes(over), false, JSON.stringify(over));
 	}
+	assert.match((nightRule(need({ q: "這一步照建議做嗎？", why: "舊檔佔空間，做完就刪掉" })) as { why: string }).why, /「刪」 \(delete\)/, "the act is named only in the why");
 	// Every Chinese word of the list is found in simplified characters too.
 	const zh = "正式資料庫 客戶主機 刪除 銷毀 權限 開放 金鑰 憑證 邀請 付費 買 購置 訂閱 儲值 續費 對外 寄給 發布 聯絡廠商 傳給客戶 貼文 線上環境 佈版 釋出 清掉紀錄 移除帳號 備份覆寫", cn = "正式资料库 客户主机 删除 销毁 权限 开放 金钥 凭证 邀请 付费 买 购置 订阅 储值 续费 对外 寄给 发布 联络厂商 传给客户 贴文 线上环境 布版 释出 清掉纪录 移除账号 备份覆写";
 	for (const list of [zh, cn]) for (const word of list.split(" ")) assert.ok(exceptionIn(`${word}？`), word);
@@ -66,8 +68,8 @@ test("a word of an exception in any text the rule reads waits, whatever `touches
 
 test("a question that names nothing of his goes, in both languages", () => {
 	for (const q of [
-		"用哪個版面？", "先修單價還是先修稅額？", "測試要重跑嗎？", "分支要不要合併到 develop？", "索引要重建嗎？", "先寫規格還是先寫測試？", "這個函式要拆成兩個嗎？", "欄位順序照舊的排？", "錯誤訊息用中文？", "移除沒用到的 import？", "把這個按鈕拿掉？", "測試覆蓋率要補到八成嗎？", "變數改名？", "快取時間設五分鐘？", "採購單的版面用兩欄？", "進正式主線前先整理提交？", "每張都附上版本和依據？", "重跑失敗的那一批？", "先做手機版還是電腦版？",
-		"Which layout first?", "Rebuild the index?", "Keep the bug reproduction in the test?", "Rename the helper?", "Split the module in two?", "Use two columns or three?", "Remove the unused import?", "Drop support for the old flag?", "Clear the form after a submit?", "Rerun the flaky test?", "Write the spec before the test?", "Is accessibility part of this step?", "Merge the branch into develop?", "Cache it for five minutes?", "Sort by name or by date?", "Keep the postgres version as it is?", "Does the shipping address wrap?", "Should the tooltip open on hover?",
+		"用哪個版面？", "先修單價還是先修稅額？", "測試要重跑嗎？", "分支要不要合併到 develop？", "索引要重建嗎？", "先寫規格還是先寫測試？", "這個函式要拆成兩個嗎？", "欄位順序照舊的排？", "錯誤訊息用中文？", "移除沒用到的 import？", "把這個按鈕拿掉？", "測試覆蓋率要補到八成嗎？", "變數改名？", "快取時間設五分鐘？", "採購單的版面用兩欄？", "進正式主線前先整理提交？", "每張都附上版本和依據？", "重跑失敗的那一批？", "先做手機版還是電腦版？", "把設定檔拆成兩份？", "提交分兩次？", "先看 log 再決定？", "訊息框的字改短？", "換另一個方案？", "先開後台頁面看一下？", "問其他模組怎麼做？", "訂一個命名規則？",
+		"Which layout first?", "Rebuild the index?", "Keep the bug reproduction in the test?", "Rename the helper?", "Split the module in two?", "Use two columns or three?", "Remove the unused import?", "Drop support for the old flag?", "Clear the form after a submit?", "Rerun the flaky test?", "Write the spec before the test?", "Is accessibility part of this step?", "Merge the branch into develop?", "Cache it for five minutes?", "Sort by name or by date?", "Keep the postgres version as it is?", "Does the shipping address wrap?", "Should the tooltip open on hover?", "Bump the timeout to 60 s?", "Update the snapshot tests?", "Merge the two helpers?", "Should the server write the record first?",
 	]) assert.deepEqual([exceptionIn(q), goes({ q })], [undefined, true], q);
 	assert.equal(goes({ without: "正式區明早仍錯", undo: "刪掉新索引" }), true, "what stops without it, and how to undo it, are no act");
 });

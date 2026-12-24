@@ -20,9 +20,9 @@ export interface Own { v: 1; rev: number; hash: string; state: AutoState; prev?:
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /**
  * One line of a sealed record, the same for whoever writes a field and whoever reads it: the hash of `auto.json` covers its texts as written, so a text the reader would change makes the whole file unreadable to every session. It
- * is trimmed after the cut as well, and no half of a character is left at it, so a second pass changes nothing.
+ * is trimmed after the cut as well, so a second pass changes nothing.
  */
-export const sealedText = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max).replace(/[\ud800-\udbff]$/, "").trim() : "");
+export const sealedText = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max).trim() : "");
 const text = sealedText;
 
 /** The hash of every field but itself, in a fixed order. */

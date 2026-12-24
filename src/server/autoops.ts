@@ -46,7 +46,7 @@ export function autoReply(auto: AutoMode | undefined, request: Request, unattend
 		case "auto-confirm": {
 			// What he saw when he said yes (`seen`; an older session sends none): when the round has moved on since, he is shown it as it is now and asked again.
 			const now = before();
-			if (request.seen !== undefined && request.seen !== (now.before?.mark ?? "") && auto.view().pending?.id === request.id) return { ok: false, error: "the round has changed since he was asked", changed: true, ...now };
+			if (request.seen !== undefined && request.seen !== (now.before?.mark ?? "") && auto.view().pending?.id === request.id) return { ok: false, error: "the round has changed since he was asked", moved: true, ...now };
 			return done(auto.confirm(request.id, by));
 		}
 		case "auto-note": return done(auto.note(request));
