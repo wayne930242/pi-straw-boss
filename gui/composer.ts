@@ -1,6 +1,8 @@
 import type { Mark } from "../src/netdata.ts";
+import type { Compact } from "../src/contracts/snapshot.ts";
+import { inAde, nearCompact } from "./adelimits.ts";
 import { goesOn } from "./agent.ts";
-import { type Cmd, endingAsk, mountCommands, offeredBy, stepOf } from "./cmdrow.ts";
+import { type Cmd, compactAsk, endingAsk, mountCommands, offeredBy, stepOf } from "./cmdrow.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import { headLine } from "./headline.ts";
@@ -120,7 +122,7 @@ export const uploading = () => uploads.length > 0;
 export interface Activity { text: string; mark: Mark; kind: "thinking" | "tool" | "monitoring" }
 /** `live`: its channel is open (scene.ts `closed`). `answerable`: its question panel on the page answers it. */
 /** `wakes`: the tower of the sb server's service, which has no pi to type into while it stands by: Send posts a boss event that wakes it (the server's tower route). `held`: the service stopped waking after repeated crashes; a boss event still wakes it. `allyLive`: an ally run is working and no local run is (a message wakes a run of the boss's own). `ally`: the unit is an ally run's comms, which are read and never written to. */
-export interface Unit { /** It has a pi of its own that takes commands: no tower. */ commands?: boolean; /** The tokens in use. */ ctx?: number; /** The head tower: its composer wakes it, and says so (it exists only from the first message). */ head?: boolean; /** Tower runs are headless: the head's composer reads `@<workspace>` (headline.ts). */ headless?: boolean; wakes?: boolean; /** The boss conversation is live (and not ending): a message continues it. */ conversation?: boolean; held?: boolean; allyLive?: boolean; /** The boss is in the live event run: a message goes to it. */ eventRun?: boolean; ally?: boolean; /** The unit is an event run's comms (read only; the boss writes to the tower). */ run?: boolean; name: string; control: boolean; live: boolean; mark: Mark; online: boolean; /** It has just left the net and may go on in a new session (agent.ts `soon`): the box stays open, and sending waits. */ soon?: boolean; /** The unit is a remote base's and its box cannot take typing now (greyed: not live): the notice says so, not that the stream is down. */ away?: boolean; answerable?: boolean; /** Zen's words-only item: it waits with no dialog open, so a reply in words is the answer and the waiting rule does not apply. */ unlocked?: boolean; activity?: Activity }
+export interface Unit { /** It has a pi of its own that takes commands: no tower. */ commands?: boolean; /** The tokens in use. */ ctx?: number; /** When pi compacts, and whether it does now. */ compact?: Compact; /** The head tower: its composer wakes it, and says so (it exists only from the first message). */ head?: boolean; /** Tower runs are headless: the head's composer reads `@<workspace>` (headline.ts). */ headless?: boolean; wakes?: boolean; /** The boss conversation is live (and not ending): a message continues it. */ conversation?: boolean; held?: boolean; allyLive?: boolean; /** The boss is in the live event run: a message goes to it. */ eventRun?: boolean; ally?: boolean; /** The unit is an event run's comms (read only; the boss writes to the tower). */ run?: boolean; name: string; control: boolean; live: boolean; mark: Mark; online: boolean; /** It has just left the net and may go on in a new session (agent.ts `soon`): the box stays open, and sending waits. */ soon?: boolean; /** The unit is a remote base's and its box cannot take typing now (greyed: not live): the notice says so, not that the stream is down. */ away?: boolean; answerable?: boolean; /** Zen's words-only item: it waits with no dialog open, so a reply in words is the answer and the waiting rule does not apply. */ unlocked?: boolean; activity?: Activity }
 
 /** The server's input API for one session. */
 /** A file pasted, dropped, or picked: stored by the server, its path goes into the message (upload.ts). */
@@ -194,7 +196,7 @@ export function blocked(u: Unit): string | undefined {
 	if (u.soon) return m.blocked_soon();
 	if (!u.live) return m.blocked_ended();
 	if (!u.control) return u.run ? m.blocked_run() : u.ally ? m.blocked_ally() : m.blocked_no_pane();
-	if (u.mark === "waiting") return u.answerable ? m.blocked_answer_above() : m.blocked_answer_terminal();
+	if (u.mark === "waiting") return u.answerable ? (inAde() ? m.ade_answer_first() : m.blocked_answer_above()) : m.blocked_answer_terminal();
 }
 
 /** The one line that replaces the whole composer when nothing can ever be typed here: the session has ended, or the unit is an event or ally run, read and never written to. Undefined keeps the composer. */
@@ -231,15 +233,15 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 	const show = (text: string) => (box.value !== text && ((box.value = text), (menu.hidden = true), grow()), draw()); // the menu was for the text it replaces
 	const grow = CSS.supports("field-sizing", "content") ? () => {} : () => ((box.style.height = "auto"), box.scrollHeight && (box.style.height = `${Math.min(box.scrollHeight, 220)}px`)); // none of a box that is not drawn; a browser that sizes the box to its text (style.css) needs no measuring per keystroke
 	/** Writes the note line. It replaces an open confirm, which is off then. */
-	const say = (text: string, tone = "", ...kids: HTMLElement[]) => ((asking = false), (note.dataset.tone = tone), note.replaceChildren(text, ...kids));
-	/** An inline confirm in the note line: the action runs only on its button. */
-	const ask = (question: string, label: string, run: () => void, focus = true) => {
+	const say = (text: string, tone = "", ...kids: HTMLElement[]) => ((asking = false), form.toggleAttribute("data-ask", false), (note.dataset.tone = tone), note.replaceChildren(text, ...kids));
+	/** An inline confirm in the note line: the action runs only on its button. `focus`: the button that takes it, if any. */
+	const ask = (question: string, label: string, run: () => void, focus: "yes" | "no" | "" = "yes") => {
 		const yes = h("button", { type: "button", class: "cmp-yes" }, label), no = h("button", { type: "button", class: "cmp-link" }, m.cancel());
 		yes.onclick = () => ((asking = false), run());
 		no.onclick = () => (say(""), box.focus());
 		say(question, "ask", yes, no);
-		asking = true;
-		if (focus) yes.focus();
+		asking = true, form.toggleAttribute("data-ask", true);
+		if (focus) (focus === "yes" ? yes : no).focus();
 	};
 	function call(action: "input" | "keys", body: Record<string, unknown>, sent?: string) {
 		const flight: Flight = { sent, answer: post(action, body) };
@@ -256,12 +258,14 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		}
 		return land(flight);
 	}
+	/** A command's confirm in ADE has the focus on Cancel: an Enter too many stops nothing. */
+	const first = () => (inAde() ? "no" : "yes");
 	/** A command button: the draft in the box stays as it is, but for a command that needs words, which goes in front of it. */
 	function pressed(c: Cmd) {
-		const why = blocked(unit), step = stepOf(c, unit.mark === "working"), command = `/${c.name}`;
+		const why = blocked(unit), step = stepOf(c, unit.mark === "working", unit.compact?.running), command = `/${c.name}`;
 		if (busy) return;
 		if (why || step.do === "off") return say(why ?? (step as { why: string }).why, "error");
-		if (step.do === "send") return step.ask ? ask(step.ask, m.send_command({ command }), () => void sendCommand(command, step.show, true)) : void sendCommand(command, step.show);
+		if (step.do === "send") return step.ask ? ask(step.ask, step.yes ?? m.send_command({ command }), () => void sendCommand(command, step.show, true), first()) : void sendCommand(command, step.show);
 		let caret = 0;
 		editDraft(key, (now) => {
 			const sent = ahead(key, now), rest = settle(now, sent), front = sent ? `${sent}\n` : "";
@@ -279,11 +283,20 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		const text = r?.ok ? m.cmd_sent({ command }) : (why?.() ?? (!r || r.status === 504 ? m.unsure() : (operateWhy(r) ?? r.body.reason ?? m.refused({ status: r.status })))), tone = r?.ok ? "ok" : "error";
 		if (!form.isConnected) return void (here(key).map((c) => c.say(text, tone)).length || leaveNote(key, [tone, text]), carryDrafts()); // he left the session meanwhile
 		if (r?.ok) return say(text, tone), show && o.commands!.terminal();
-		if (r?.body.error === "confirm") return ask(m.cmd_compact_ask(), m.send_command({ command }), () => void sendCommand(command, show, true), document.activeElement !== box); // it began to work after the page's last look; he may be typing by now
+		if (r?.body.error === "confirm") return ((again) => ask(again.ask, again.yes ?? m.send_command({ command }), () => void sendCommand(command, show, true), document.activeElement !== box ? first() : ""))(compactAsk(true, unit.compact?.running)!); // it began to work after the page's last look; he may be typing by now
 		if (!why) return say(text, tone);
 		const look = h("button", { type: "button", class: "cmp-yes" }, m.cmd_show_terminal());
 		look.onclick = () => (say(""), o.commands!.terminal());
 		say(text, tone, look);
+	}
+	/** Sends a message of the page's own, past the box, whose draft stays; false when it did not go. */
+	async function sendText(text: string): Promise<boolean> {
+		const why = blocked(unit);
+		if (why) say(why, "error");
+		if (why || busy) return false;
+		const flight: Flight = { answer: post("input", { text, as: "send", confirmed: false }) };
+		await land(flight);
+		return flight.answer.then((r) => r.ok, () => false);
 	}
 	/** Waits for a send, this composer's or another's of the session, and says how it went; a detached composer touches nothing. */
 	async function land(flight: Flight, { sent } = flight) {
@@ -323,12 +336,16 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		for (const [name, value] of [["activity", doing?.mark], ["kind", doing?.kind]] as const) value === undefined ? delete form.dataset[name] : (form.dataset[name] = value);
 		if (activity.textContent !== (doing?.text ?? "")) activity.textContent = doing?.text ?? "";
 		const why = blocked(unit), working = unit.mark === "working";
-		box.placeholder = why ?? o.target?.placeholder() ?? placeholderOf(unit);
-		box.disabled = attach.disabled = !typable(unit); // a closed channel (the session left the net, or a finished subagent's pi exited) takes no typing at all, as it takes no sending
+		const ade = inAde(), shut = ade && unit.mark === "waiting" && Boolean(why); // ADE: the question comes first, and the box says so; over a draft the line under it does
+		box.placeholder = shut && matchMedia("(max-width: 640px)").matches ? m.ade_answer_first_short() : why ?? o.target?.placeholder() ?? placeholderOf(unit);
+		shut && box.value ? (form.dataset.why = why) : delete form.dataset.why;
+		box.disabled = attach.disabled = !typable(unit) || shut; // a closed channel (the session left the net, or a finished subagent's pi exited) takes no typing at all, as it takes no sending
 		send.disabled = busy || Boolean(why) || !box.value.trim(); // nothing typed, nothing to send
-		follow.hidden = stop.hidden = !working || Boolean(why) || Boolean(unit.wakes); // a tower's run is woken, not steered or stopped from here
+		stop.hidden = !working || Boolean(why) || Boolean(unit.wakes); // a tower's run is woken, not steered or stopped from here
+		send.hidden = ade && !stop.hidden && !box.value.trim(); // ADE: Stop alone until there is something to send
+		follow.hidden = stop.hidden || send.hidden;
 		[follow.disabled, stop.disabled] = [send.disabled, busy]; // a follow-up needs a message too
-		cmds?.update({ shown: Boolean(unit.commands) && line === undefined, why, working, ctx: unit.ctx });
+		cmds?.update({ shown: Boolean(unit.commands) && line === undefined, why, off: shut, working, ctx: ade ? nearCompact(unit.ctx, unit.compact?.at) : unit.ctx });
 	}
 	/** The note of a take-back that may have taken the messages: it carries the button that asks for them again, since the queue (and its Edit line) is gone once the session took it back. */
 	const unsure = () => {
@@ -454,5 +471,5 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		else if (was && !next.soon && note.textContent === text) say("");
 		draw();
 	}
-	return { box, update, ready: () => !blocked(unit), /** A send, a take-back or an upload is on its way. */ sending: () => busy || uploads.includes(key), takeQueue, /** The starred commands the session offers (Zen's palette). */ commands: () => (cmds?.offered() ?? []).map((c) => ({ ...c, run: () => pressed(c) })), /** Draws again (the target changed). */ redraw: draw };
+	return { box, update, ready: () => !blocked(unit), /** A send, a take-back or an upload is on its way. */ sending: () => busy || uploads.includes(key), takeQueue, sendText, /** The starred commands the session offers (Zen's palette). */ commands: () => (cmds?.offered() ?? []).map((c) => ({ ...c, run: () => pressed(c) })), /** Draws again (the target changed). */ redraw: draw };
 }

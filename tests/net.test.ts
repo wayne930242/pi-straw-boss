@@ -17,7 +17,7 @@ test("outside Herdr nothing registers; a worker registers the bridge, trust rela
 	const worker = world.agent({ id: "worker", pane: "wA:p9", tab: "wA:t1", env: { PI_SUBAGENT_ID: "run-1" } });
 	for (const agent of [outside, worker]) {
 		await agent.start();
-		assert.deepEqual(agent.registered, agent === worker ? ["session_start", "session_shutdown", "before_agent_start", "agent_start", "agent_settled", "input", "message_start", "turn_end", "session_tree", "session_compact", "tool_result", "tool_execution_start", "tool_execution_end", "tool_call", "project_trust", "agent_end"] : [], `${agent.id} registered handlers`);
+		assert.deepEqual(agent.registered, agent === worker ? ["session_start", "session_shutdown", "before_agent_start", "agent_start", "agent_settled", "input", "message_start", "turn_end", "session_tree", "session_compact", "model_select", "session_before_compact", "tool_result", "tool_execution_start", "tool_execution_end", "tool_call", "project_trust", "agent_end"] : [], `${agent.id} registered handlers`);
 		assert.deepEqual([...agent.tools.values()].map((t) => [t.name, (t as { defaultActive?: boolean }).defaultActive]), agent === worker ? [["thread_post", false], ["thread_wait", false], ["pool", undefined]] : []);
 		assert.equal(agent.commands.size, 0);
 		assert.deepEqual(await agent.run(), {});

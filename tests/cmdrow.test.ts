@@ -275,3 +275,52 @@ test("the Enter that ends an IME's composing (key code 229) runs nothing in More
 	await w.wait();
 	assert.deepEqual([w.sent, w.at("cmd-list")[0]!.hidden], [[], false]);
 });
+
+test("in ADE the compact button shows the tokens only near compaction, and asks in words with the focus on Cancel", async (t) => {
+	const root = new El("html");
+	Object.assign(document, { documentElement: root });
+	root.dataset.mode = "ade";
+	t.after(() => void delete root.dataset.mode);
+	const w = mounted({ ctx: 150_000 });
+	await w.wait();
+	assert.equal(w.named("compact").textContent.includes("150k"), false, "the point is not known");
+	w.update({ compact: { at: 183_616 } });
+	assert.equal(w.named("compact").textContent.includes("150k"), false);
+	w.update({ ctx: 170_000, compact: { at: 183_616 } });
+	assert.match(w.named("compact").textContent, /170k$/);
+	const cancel = () => w.at("cmp-note")[0]!.find((el) => el.classes.has("cmp-link"))[0];
+	w.update({ mark: "working" });
+	w.named("compact").click();
+	assert.deepEqual([w.note().startsWith(m.ade_compact_ask()), w.yes()!.textContent, page.focused === cancel(), w.sent.length], [true, m.ade_compact_yes(), true, 0]);
+	w.update({ mark: "commanding", compact: { at: 183_616, running: true } });
+	w.named("compact").click();
+	assert.deepEqual([w.note().startsWith(m.ade_compact_running()), w.yes()!.textContent], [true, m.ade_compact_again()]);
+	w.yes()!.click();
+	await w.wait();
+	assert.deepEqual(w.sent.map((b) => [b.text, b.confirmed]), [["/compact", true]]);
+});
+
+test("in ADE a question closes the box and every command, and says so in the box; a draft stays, with the reason under it", async (t) => {
+	const root = new El("html");
+	Object.assign(document, { documentElement: root });
+	root.dataset.mode = "ade";
+	t.after(() => void delete root.dataset.mode);
+	const w = mounted(), form = w.root.find((el) => el.tag === "form")[0]!;
+	await w.wait();
+	w.update({ mark: "waiting", answerable: true });
+	assert.deepEqual([w.box.disabled, (w.box as unknown as { placeholder: string }).placeholder, (w.at("cmd-more")[0] as InstanceType<typeof El>).disabled, form.dataset.why], [true, m.ade_answer_first(), true, undefined]);
+	w.update();
+	w.box.value = "half a thought";
+	w.update({ mark: "waiting", answerable: true });
+	assert.deepEqual([w.box.value, form.dataset.why], ["half a thought", m.ade_answer_first()]);
+	const wide = globalThis.matchMedia;
+	t.after(() => void (globalThis.matchMedia = wide));
+	globalThis.matchMedia = (() => ({ matches: true })) as never;
+	w.update({ mark: "waiting", answerable: true });
+	assert.equal((w.box as unknown as { placeholder: string }).placeholder, m.ade_answer_first_short(), "a phone's box has room for the short sentence");
+	globalThis.matchMedia = wide;
+	assert.equal(await w.composer.sendText("go on"), false, "nothing goes past a question");
+	w.update();
+	assert.deepEqual([w.box.disabled, form.dataset.why, await w.composer.sendText("go on"), w.box.value], [false, undefined, true, "half a thought"]);
+	assert.deepEqual(w.sent, [{ text: "go on", as: "send", confirmed: false }]);
+});

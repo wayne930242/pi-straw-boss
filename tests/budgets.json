@@ -37,9 +37,9 @@
   },
   "chat": {
     "ceiling": 700000,
-    "raw": 603883,
-    "gz": 224248,
-    "sha": "4016e5b308ce7ba73dad23af41e3d442f04c696e"
+    "raw": 617169,
+    "gz": 229044,
+    "sha": "4b32e29138d1fe4070fd1ad60ddf8fa1031ea4d3"
   },
   "stylesheet": {
     "ceiling": 200000,
@@ -49,8 +49,8 @@
   },
   "ade": {
     "ceiling": 64000,
-    "raw": 23161,
-    "gz": 7219,
-    "sha": "156cb76edc1933113516ec0ae2fd1bf5efec833d"
+    "raw": 35577,
+    "gz": 9931,
+    "sha": "cbfabfcd"
   }
 }

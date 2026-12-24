@@ -7,6 +7,8 @@ import { answerOk, type BlockAnswer, type Doc, type Fields, fieldsOk, listenDocs
 import { type Answer, type Bus, type Dialog, OWNERS, type OwnerAdapter, takesCancel, type Verdict } from "./owners.ts";
 import { type Ask, type Cmd, listCommands, MAX_PREFIX, namesOk } from "./commands.ts";
 import { inPi } from "./picommands.ts";
+import { compactPoint } from "./compactpoint.ts";
+import type { Compact } from "./contracts/snapshot.ts";
 import type { Queued } from "./net.ts";
 import { type Editor, probeEditor } from "./probe.ts";
 import { bindingReport } from "./bindings.ts";
@@ -54,7 +56,7 @@ export type Outcome = "accepted" | "rejected" | "stale" | "busy" | "unknown";
 export interface Ack { version: 1; type: "ack"; bridgeId: string; id: string; answerId: string; outcome: Outcome; reason?: string; by?: string }
 /** `closed`: dialogs closed in the last 2 minutes (at most 16), so an answer that comes late hears who closed it, and a resent one that won, that it won. */
 /** `documents`: what the document owner lists now; `docsCut` when they did not fit the message (they are dropped first). `queued`: the session's queue, oldest first. `monitors`: its background monitors. `todo`: its todo list in short. */
-export interface Dialogs { version: 1; type: "dialogs"; bridgeId: string; pane: string; file: string | null; dialogs: Dialog[]; secretOpen?: boolean; closed: Closed[]; documents?: Doc[]; docsCut?: true; queued?: Queued[]; monitors?: Monitor[]; background?: Background; todo?: TodoSum; /** The verbs this bridge answers beyond the first ones (`park`: /boss park all; `reload`: the reload pass), so a hub tells an older session apart from one that did not answer. */ can?: ("park" | "reload")[]; /** This session's sb: the version it loaded, how its runtime started, and the pass that reloaded it (reloadself.ts). */ sb?: SbFacts }
+export interface Dialogs { version: 1; type: "dialogs"; bridgeId: string; pane: string; file: string | null; dialogs: Dialog[]; secretOpen?: boolean; closed: Closed[]; documents?: Doc[]; docsCut?: true; queued?: Queued[]; monitors?: Monitor[]; background?: Background; todo?: TodoSum; /** From how many tokens pi compacts, and whether it does now. */ compact?: Compact; /** The verbs this bridge answers beyond the first ones (`park`: /boss park all; `reload`: the reload pass), so a hub tells an older session apart from one that did not answer. */ can?: ("park" | "reload")[]; /** This session's sb: the version it loaded, how its runtime started, and the pass that reloaded it (reloadself.ts). */ sb?: SbFacts }
 /** `allow`: the dialog was a gate or an approval and ended with an explicit yes, whoever gave it (the page, the terminal, the sender's device). */
 export interface Closed { id: string; by: string; answerId?: string; allow?: true }
 export interface ProbeResult extends Editor { version: 1; type: "probe-result"; bridgeId: string; probeId: string }
@@ -90,7 +92,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	let g: string | undefined, gpid = 0, seen: number | undefined, poll: ReturnType<typeof setInterval> | undefined, offs: (() => void)[] = [], warned = false;
 	let file: () => string | undefined = () => undefined, tell = (_text: string) => {}, editor = (_nonce?: unknown, _flags?: unknown): Editor => ({ editor: "unknown" }), docs: Doc[] = [];
 	let ticket: { id: string; before: string; expected: string; at: number; take?: string } | undefined, taken: { take: string; text: string; at: number } | undefined, ui: Pick<ExtensionContext, "hasUI" | "ui"> | undefined;
-	let queued: Queued[] = [], waits = () => false, idle = () => true, abort = () => {}, todo: TodoSum | undefined, branch = (): readonly unknown[] => [];
+	let queued: Queued[] = [], waits = () => false, idle = () => true, abort = () => {}, todo: TodoSum | undefined, compact: Compact | undefined, branch = (): readonly unknown[] => [];
 	const open = () => [...recs.values()].filter((r) => r.state !== "closed");
 	const pidAlive = (pid: number) => { try { return pid > 0 && (process.kill(pid, 0), true); } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } };
 	const alive = () => pidAlive(gpid); // a server that died without removing gui.json gets no probe answers
@@ -113,7 +115,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		const closed = final ? [] : [...recs.values()].filter((r) => r.state === "closed" && !r.d.secret).map((r) => ({ id: r.d.id, by: r.by!, ...(r.by === "remote" && (r.won ?? r.answerId) ? { answerId: r.won ?? r.answerId } : {}), ...(r.allow ? { allow: true as const } : {}) }));
 		const queue = final ? [] : queued.slice(0, MAX_QUEUED).map((q) => ({ ...q, text: clipQueued(q.text) }));
 		const mons = final ? [] : (monitors?.list() ?? []);
-		let msg: Dialogs = { version: 1, type: "dialogs", bridgeId, pane: env.HERDR_PANE_ID!, file: file() ?? null, dialogs, secretOpen: !final && open().some(r => r.state === "open" && r.d.secret), closed, documents: final ? [] : docs, ...(queue.length ? { queued: queue } : {}), ...(mons.length ? { monitors: mons } : {}), ...(!final && background?.current() ? { background: background.current() } : {}), ...(todo && !final ? { todo } : {}), ...(park || reload ? { can: [...(park ? ["park" as const] : []), ...(reload ? ["reload" as const] : [])] } : {}), ...(reload ? { sb: reload.facts() } : {}) };
+		let msg: Dialogs = { version: 1, type: "dialogs", bridgeId, pane: env.HERDR_PANE_ID!, file: file() ?? null, dialogs, secretOpen: !final && open().some(r => r.state === "open" && r.d.secret), closed, documents: final ? [] : docs, ...(queue.length ? { queued: queue } : {}), ...(mons.length ? { monitors: mons } : {}), ...(!final && background?.current() ? { background: background.current() } : {}), ...(todo && !final ? { todo } : {}), ...(compact && !final ? { compact } : {}), ...(park || reload ? { can: [...(park ? ["park" as const] : []), ...(reload ? ["reload" as const] : [])] } : {}), ...(reload ? { sb: reload.facts() } : {}) };
 		const big = () => Buffer.byteLength(JSON.stringify(msg)) > MAX_MESSAGE; // in bytes, as the broker counts
 		if (big()) msg = { ...msg, documents: [], docsCut: true }; // the documents go first: they stay in the terminal, and the unit says so
 		if (big()) msg = { ...msg, dialogs: dialogs.map(({ select, questions, ...d }) => ({ ...d, big: true as const })) }; // shown read-only: too long to show
@@ -124,6 +126,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		background?.sweep(); // even an idle session with no next turn can lose a wake in the loop dashboard
 		const at = (statSync(join(dir, "gui.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0) + (statSync(join(dir, "hub.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0);
 		if (queued.length && !waits()) requeue([]); // pi emptied its queue without delivering (Esc, Alt+Up)
+		if (compact?.running && idle()) compacts({ running: undefined }); // it failed or was stopped: pi is not idle while it compacts
 		if (at === seen) return false;
 		seen = at;
 		// gui.json names the server when it has a GUI; hub.json when it has none (`gui: false`, or a fresh state folder where the GUI could not bind) but still keeps the hub for the gates' Allows.
@@ -342,9 +345,16 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		const next = todoOfBranch(branch(), scanTodos);
 		if (JSON.stringify(next) !== JSON.stringify(todo)) ((todo = next), todoChanged?.(), push());
 	};
+	const compacts = (next: { at?: number; running?: true | undefined }) => {
+		const { at, running } = { ...compact, ...next }, now = at === undefined && !running ? undefined : { ...(at !== undefined && { at }), ...(running && { running }) };
+		if (JSON.stringify(now) !== JSON.stringify(compact)) ((compact = now), push());
+	};
 	pi.on("turn_end", retodo);
 	pi.on("session_tree", retodo);
 	pi.on("session_compact", retodo);
+	pi.on("model_select", (_e, ctx) => compacts({ at: compactPoint(ctx) }));
+	pi.on("session_before_compact", () => compacts({ running: true }));
+	for (const over of ["session_compact", "turn_end"] as const) pi.on(over as "session_compact", () => compacts({ running: undefined })); // one that failed ends with the next turn, or when the session is idle (the poll below)
 	pi.on("agent_settled", () => {
 		background?.settled();
 		if (queued.length && !waits()) requeue([]);
@@ -360,6 +370,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		file = () => ctx.sessionManager.getSessionFile();
 		branch = () => { try { return ctx.sessionManager.getBranch(); } catch { return []; } }; // a replaced session's context throws
 		todo = todoOfBranch(branch(), scanTodos);
+		compact = ((at) => (at === undefined ? undefined : { at }))(compactPoint(ctx));
 		tell = (text) => ctx.hasUI && ctx.ui.notify(text, "warning");
 		editor = (nonce, flags) => probeEditor(ctx, nonce, flags, bindingReport);
 		ui = ctx;
