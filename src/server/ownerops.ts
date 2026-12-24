@@ -62,12 +62,13 @@ async function freshReports(o: OwnerOps, ticket: string, pool: unknown): Promise
 	const project = await Promise.race([reservedProject(o.stateDir, pool, ticket), late.then(() => undefined)]);
 	return { ok: true, ...await point(o, ticket, { project, freshUntil })?.done };
 }
-/** The ordinary owner answer never waits for the network. A proactive claim asks `owner-point` for just the fresh peer reports. */
+/** The ordinary owner answer never waits for the network. A proactive claim asks `owner-point` for just the fresh peer reports, and `owner-here` asks no device at all: a command of its own, so that an older server refuses it instead of asking them. */
 export function ownerReply(o: OwnerOps, request: Request): Promise<Reply> | undefined {
-	if (request.cmd !== "owner" && request.cmd !== "owner-point") return undefined;
+	if (request.cmd !== "owner" && request.cmd !== "owner-point" && request.cmd !== "owner-here") return undefined;
 	const q = ownerQuery(request.ticket), fresh = request.cmd === "owner-point";
 	if ("refusal" in q || (fresh && !singleTicket(request.ticket))) return Promise.resolve({ ok: false, error: `Not a ticket id: ${TICKET_FORM}.` });
 	if (fresh) return freshReports(o, q.ticket, request.pool);
+	if (request.cmd === "owner-here") return local(o, q, o.look?.(), {}).then(a => ({ ok: true, ...a }), (error: Error) => ({ ok: false, error: error.message }));
 	// A main can hold tickets from several projects. Its current pane and a subject mention prove no binding.
 	const valid = singleTicket(request.ticket), until = o.now() + DEADLINE_MS;
 	let reports: OwnerPoint | undefined;

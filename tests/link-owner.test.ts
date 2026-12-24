@@ -233,6 +233,27 @@ test("F002/F003: one result per device; a different member, team or stale reply 
 	assert.deepEqual(await fresh.done, { peers: [hit], unknown: [{ device: LABELS.carol, why: "not asked" }] });
 });
 
+test("C3-F002: lookups use at most half of a device's budget, so a claim still gets its answer; a claim may use all of it", async () => {
+	const { a, b } = await pair();
+	const why = async (ticket: string) => ((await a.query(ticket, "owner"))?.unknown as { why: string }[]).map(u => u.why);
+	for (let n = 0; n < 6; n++) assert.deepEqual(await why(`ID-${n}`), ["pending"]);
+	for (let n = 6; n < 9; n++) assert.deepEqual(await why(`ID-${n}`), ["rate limited"]);
+	assert.deepEqual(await a.query("WEB-0"), { ok: true, peers: [hit] });
+	for (let n = 10; n < 15; n++) assert.ok((await a.query(`ID-${n}`))?.peers);
+	assert.deepEqual(await a.query("ID-15"), { ok: true, unknown: [{ device: LABELS.bob, why: "rate limited" }] }, "12 in all, as an older device expects");
+	assert.equal(b.calls.length, 12);
+	clock.advance(60000);
+	assert.deepEqual(await why("ID-16"), ["pending"]);
+});
+
+test("C3-F002: owner-here answers from this computer alone and asks no device", async () => {
+	const { a, b } = await pair(), found = await a.query("WEB-0", "owner-here");
+	assert.deepEqual((found?.owners as OwnerAnswer["owners"]).map(o => o.kind), ["main", "pool"]);
+	assert.ok(!("peers" in found!) && !("unknown" in found!));
+	assert.deepEqual([wire(), b.calls], [[], []]);
+	assert.equal((await a.query(["WEB-0", "WEB-1"], "owner-here"))?.ok, false);
+});
+
 test("per-device rolling budget: at most 12 distinct queries per minute; a fresh window admits again", async () => {
 	const { a, b } = await pair();
 	for (let n = 0; n < 12; n++) assert.ok((await a.query(`ID-${n}`))?.peers);

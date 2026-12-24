@@ -20,12 +20,13 @@ function covers(project: string, pool: string): boolean {
 interface Row { device: string; route?: Route; why: "not asked" | "rate limited" | "pending" | "no answer"; answer?: PeerOwner }
 // One device may be in several teams. A hit settles it; do not report a negative while another answer may yet arrive.
 const priority = (row: Row) => row.answer?.hit ? 6 : row.why === "pending" ? 5 : row.answer ? (row.answer.listed ? 4 : 3) : row.why === "no answer" ? 2 : row.why === "rate limited" ? 1 : 0;
-const PER_MINUTE = 12, COLLECT_MS = 15_000;
+// A lookup may read a whole list; it leaves the other half of the minute to the starts, whose guard an unanswered call would switch off.
+const PER_MINUTE = 12, LOOKUPS = PER_MINUTE / 2, COLLECT_MS = 15_000;
 class Budget {
 	private readonly events = new Map<string, number[]>();
-	take(device: string, now: number): boolean {
+	take(device: string, now: number, limit = PER_MINUTE): boolean {
 		const recent = (this.events.get(device) ?? []).filter(at => now - at < 60_000);
-		if (recent.length >= PER_MINUTE) return false;
+		if (recent.length >= limit) return false;
 		this.events.set(device, [...recent, now]);
 		return true;
 	}
@@ -79,7 +80,7 @@ export class HolderOwner {
 				rows.set(device, [...(rows.get(device) ?? []), row]);
 				const project = this.project(run, device);
 				if (!project || !pool || start >= until || !covers(project, pool)) continue;
-				if (!this.outbound.take(device, start)) { row.why = "rate limited"; continue; }
+				if (!this.outbound.take(device, start, freshUntil === undefined ? LOOKUPS : PER_MINUTE)) { row.why = "rate limited"; continue; }
 				const route = { run, device, project, pool, until }, id = randomBytes(16).toString("hex");
 				row.route = route;
 				row.why = "pending";

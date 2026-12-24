@@ -1240,7 +1240,7 @@ The minute check removes inactive wake and reminder records from `pool/_sent.jso
 
 #### Who owns a ticket
 
-`cli.mjs owner <id> [--json]`, `board_read({ ticket })` and `/boss owner <id>` ask who holds one ticket, through the same sb server op, `owner` (`src/owner.ts`, `src/ownersources.ts`, `src/server/ownerops.ts`, `src/boardowner.ts`; the design is `docs/specs/2026-12-09-owner-lookup.md`). It lists every local hit without waiting for other devices.
+`cli.mjs owner <id> [--here] [--json]`, `board_read({ ticket })` and `/boss owner <id>` ask who holds one ticket, through the same sb server op, `owner` (`src/owner.ts`, `src/ownersources.ts`, `src/server/ownerops.ts`, `src/boardowner.ts`; the design is `docs/specs/2026-12-09-owner-lookup.md`). It lists every local hit without waiting for other devices.
 
 **Who started the ticket?** With the pool enabled, pi-team-work 0.7 and ttt 4.2, `team_work start` reserves the ticket on this computer before ttt claims it at the source.
 The reservation names the pi session, even before it imports a todo, and follows it through a handover.
@@ -1282,6 +1282,8 @@ For a claim, the server checks the reservation in the selected pool.
 If it cannot confirm the project, it sends nothing and lists the devices as `not asked`.
 Even in a matching team, both devices must confirm `dispatch` trust and `status` sharing before the server sends the ticket id.
 Each device accepts and sends at most 12 queries per peer per minute.
+Lookups send at most 6 of them, so that reading a long list never leaves a claim without its answer.
+`cli.mjs owner <id> --here` answers from this computer alone and asks no device.
 A reply in `peers` says whether a live main in the team's project holds that exact ticket and, if so, gives only its scrubbed name and relation (`doing`, `waiting` or `car`).
 The board still carries no ticket ids, and the other device never forwards the query.
 If `unknown` says `pending`, repeat the lookup after five seconds and within 15 seconds of the first call to see late replies.

@@ -106,6 +106,7 @@ test("cli.mjs owner: the lines or --json from the server's answer; with no serve
 	assert.match(out.join(""), new RegExp(`^T-15  forwarded car "${COORD} name" \\(Acme/main, awaiting receipt\\) web@${SHA_A} since \\d\\d:\\d\\d\\n`));
 	out.length = 0;
 	assert.equal(await runOwner(async () => ({ ok: true, reply: answer as never }), "T-15", true, { out: (t) => void out.push(t), err: () => {} }), 0);
+	assert.equal(await runOwner(async (r) => (assert.deepEqual(r, { cmd: "owner-here", ticket: "T-15" }), { ok: true, reply: answer as never }), "T-15", true, { out: () => {}, err: () => {} }, true), 0);
 	assert.equal(JSON.parse(out.join("")).ticket, "T-15");
 	assert.equal(await cli(["owner", "MP-1"], { stateDir: w.stateDir, out: (t) => void out.push(t), err: (t) => void err.push(t) }), 1);
 	assert.match(err.join(""), /no sb server is running.*cli\.mjs up/s);
