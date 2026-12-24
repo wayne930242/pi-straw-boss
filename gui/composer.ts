@@ -87,6 +87,8 @@ export function liftDraft(key: string): string {
 }
 /** The note the session's next composer says; none forgets it. */
 const leaveNote = (key: string, n?: Note) => store(`sb-draft:${key}:note`, n && JSON.stringify(n));
+/** The sessions whose words went on, and it was said. */
+const told = new Set<string>();
 /**
  * Moves the unsent words of a session to the one its agent goes on in, and says so there (`says`: also when there were none). They are only in the box: nothing is sent. Words on their way stay until their answer, and move then if they were
  * refused (`land`), with the reason.
@@ -95,7 +97,8 @@ export function carryDraft(from: string, to: string, says = false) {
 	const kept = flights.has(from) || takes.has(from) ? undefined : recall(stored(`sb-draft:${from}:note`)), words = liftDraft(from);
 	if (words) joinDraft(to, words);
 	if (kept) leaveNote(from);
-	if (!words && !kept && !says) return;
+	if (!words && !kept && (!says || told.has(from))) return; // what came along with the words, a send that was not confirmed too, was said already
+	told.add(from);
 	const [tone, text]: Note = kept ?? ["ok", m.agent_went_on()];
 	if (!here(to).map((c) => c.say(text, tone)).length) leaveNote(to, [tone, text]);
 }
