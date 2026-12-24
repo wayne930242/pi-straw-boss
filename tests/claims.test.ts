@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedInstead, CLAIMS, type ClaimState, claimHistory, DAY, type History, HOUR, inLine, judge, keptOf, type LinkFact, question, ranFor, readClaims, recordOf, sumClaims, ticketOf, type Track, type World } from "../src/claims.ts";
+import { askedInstead, CLAIMS, type ClaimState, claimHistory, DAY, type History, HOUR, inLine, judge, keptOf, leadOf, type LinkFact, question, ranFor, readClaims, recordOf, sumClaims, ticketOf, type Track, type World } from "../src/claims.ts";
 import { ledgerOfBranch } from "../src/todo/replay.ts";
 
 // src/claims.ts (docs/specs/2026-12-24-claims.md): the table R1 to R4, R6, R8 and R9 over a session's own history, the clock that stands still, the causes the audit of 2026-12-24 found, and the one message of a day. No clock and no file: every history is made here.
@@ -377,6 +377,26 @@ function dark(b: Branch, days: number, facts: (at: number) => Partial<World>) {
 	});
 	return { asked, states };
 }
+
+test("claims-return-review-2-F002: a claimed todo behind a link nobody can read reaches the lead a day after its main was asked, is never due, and leaves when the link answers", () => {
+	const run = (facts: (at: number) => Partial<World>) => {
+		const b = long({ waitsOn: "todo:bbbbbbbb#7" }), since = new Map<string, number>(), seen: boolean[] = [];
+		hourly(b, 12, (at) => {
+			const w: Partial<World> = { ...facts(at), dark: since }, out = judge(b.history(at), world({ now: at, ...w }));
+			for (const k of [...since.keys()]) if (!out.dark.includes(k)) since.delete(k);
+			for (const k of out.dark) if (!since.has(k)) since.set(k, at);
+			const listed = leadOf(out.rows);
+			if (listed.length) assert.deepEqual([listed.map((r) => [r.id, r.state]), out.items.map((i) => [i.kind, i.due]), leadOf(readClaims(JSON.parse(JSON.stringify(out.rows)))).length], [[[1, "unknown"]], [["link", undefined]], 1]);
+			seen.push(listed.length > 0);
+			return w;
+		});
+		return seen;
+	};
+	const lost = run(() => links("unknown"));
+	assert.equal(lost.indexOf(true), lost.lastIndexOf(false) + 1); assert.ok(lost.indexOf(true) >= 8 * 24 - 1 && lost.indexOf(true) <= 8 * 24 + 2, String(lost.indexOf(true)));
+	assert.ok(!run((at) => (Math.floor((at - T0) / HOUR) % 30 < 3 ? links("unknown") : links("open"))).includes(true), "a server that starts anew is no news");
+	const back = run((at) => (at - T0 > 10 * DAY ? links("open") : links("unknown"))); assert.deepEqual([back[9 * 24], back.at(-1)], [true, false]);
+});
 
 test("not known ends after a day, and of a link nobody can resolve its main is asked after a week; once", () => {
 	const lost = dark(long({ waitsOn: "todo:bbbbbbbb#7" }), 30, () => links("unknown"));

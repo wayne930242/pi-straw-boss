@@ -47,7 +47,7 @@ export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], 
 		for (const m of mains) {
 			if (m.project !== project || m.id === lead) continue;
 			const claims = caps.get(m.id)?.claims, rows = m.left ? [] : leadOf(claims);
-			const kept = m.left ? [] : claims ? claims.filter(r => r.state === "unknown" || (r.state === "queued" && !r.twice)).flatMap(r => [markOf(m.id, r), markOf(m.id, { ...r, state: "lead" }), markOf(m.id, { ...r, twice: true })]).filter(k => told.has(k)) : marks(m.id);
+			const kept = m.left ? [] : claims ? claims.filter(r => (r.state === "unknown" && !r.lost) || (r.state === "queued" && !r.twice)).flatMap(r => [markOf(m.id, r), markOf(m.id, { ...r, state: "lead" }), markOf(m.id, { ...r, twice: true })]).filter(k => told.has(k)) : marks(m.id);
 			if (kept.length) dark[m.id] = kept;
 			if (rows.length) {
 				const keys = rows.map(r => markOf(m.id, r)), known = keys.filter(k => told.has(k)), member: Member = { id: m.id, name: m.name, group: STILL, pending: known.length < keys.length, todos: known };
@@ -64,7 +64,7 @@ export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], 
 			const rows = idle ? IDLE.map(group => `${group}: ` + (next.members.filter(m => m.group === group).map(who).join(", ") || "none")) : [];
 			const text = [`Project ${project} ${idle ? "wrap-up " : ""}(+ new):`, ...rows, ...(still.size ? [`${STILL}: ${[...still].map(([m, r]) => `${who(m)}: ${stillText(r, now)}`).join("; ")}`] : []),
 				...(idle ? ["Use your judgment: ask a main to wrap (boss_close_wrapped with request: true), leave it open, or give it work. Bring what remains to the boss in one list, not one question per main."] : []),
-				...(still.size ? ["sb asks each of these mains itself which it keeps, and gives back to the pool what gets no answer for a day. Step in where a second wait ran out, or a main keeps work twice without a change: give it to another main, or bring it to the boss."] : [])];
+				...(still.size ? ["sb asks each of these mains itself which it keeps, and gives back to the pool what gets no answer for a day. Step in where a second wait ran out, a link cannot be read, or a main keeps work twice without a change: give it to another main, or bring it to the boss."] : [])];
 			const result = await tell(lead, text.join("\n")).catch(() => undefined);
 			if (result === "delivered" || result === "queued") {
 				next.sent = now;

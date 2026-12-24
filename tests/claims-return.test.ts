@@ -7,7 +7,7 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { openStore, storeDirFor } from "@weihung1017/work-store";
 import { claimOp, releaseOp } from "@weihung1017/work-store/rules";
 import type { ClaimDeps } from "../src/claimlook.ts";
-import { CLAIMS, DAY, HOUR } from "../src/claims.ts";
+import { claimHistory, CLAIMS, DAY, HOUR, judge } from "../src/claims.ts";
 import type { Slip } from "../src/server/carplace.ts";
 import { createPoolWatch } from "../src/server/poolwatch.ts";
 import { poolDir, poolKey, readItems, returnItem } from "../src/pool/store.ts";
@@ -336,6 +336,17 @@ test("claims-return-review-F002: a main that ends or reloads every day is asked 
 	}
 });
 
+test("claims-return-review-2-F003: time away counts for nothing also when the run after it never became a main", async () => {
+	const a = await main("first"); await create(a, { subject: "MP-1 api" }); await set(a, 1, { status: "in_progress" });
+	assert.equal((await pass(a, 24)).length, 1); turn(a); await pass(a, 1);
+	await a.fire("session_shutdown", { reason: "quit" }); wait(48 * HOUR);
+	const other = w.agent({ id: "first", tab: "wA:t9", pane: "wA:p9", deps: { now: () => Date.now(), idleLook: () => () => {} } }); // it never joins the net as a main
+	other.cwd = r.sb; other.entries = a.entries; (other as unknown as { ctx: { sessionManager: SessionManager } }).ctx.sessionManager = a.journal;
+	await other.fire("session_start", { reason: "resume" }); await other.fire("before_agent_start", { prompt: "good morning", systemPromptOptions: { sections: {} } }); a.journal.appendMessage({ role: "user", content: "good morning", timestamp: Date.now() } as never); turn(a); wait(5 * MIN); await other.fire("session_shutdown", { reason: "quit" });
+	wait(5 * MIN); await a.fire("session_start", { reason: "resume" });
+	assert.deepEqual([await look(a), items().length], [[], 0]);
+});
+
 test("claims-return-review-F003: a todo stays while another open todo of its ticket does not go with it, by itself and by an answer; they go together, or once the other is done", async () => {
 	const a = await main("first"), metadata = { ticket: "MP-1", cwd: r.sb };
 	await create(a, { subject: "the api", metadata }, { subject: "the page of MP-1" }); assert.equal(start(a), undefined);
@@ -394,6 +405,20 @@ test("claims-return-review-F006: a closed todo ties nobody: beside a sibling in 
 	await set(a, 2, { removeBlockedBy: [1] }); assert.equal(items().length, 0);
 	await work(6);
 	assert.deepEqual(items().map((i) => i.task.subject), ["MP-12 api"]);
+});
+
+test("claims-return-review-2-F001: a closed blocker whose work still rides holds what it blocks; no call to take the edge off is given until it has landed", async () => {
+	const NOW = Date.parse("2026-12-20T00:00:00Z"), uid = (n: number) => `t_aaaaaaaaa${"abcd"[n]}`, iso = (t: number) => new Date(t).toISOString(), old = NOW - 5 * DAY, car = `car:${"a".repeat(40)}`;
+	const row = (id: number, more: object = {}) => ({ id, uid: uid(id), subject: `MP-${id} work`, status: "in_progress", metadata: {}, ...more }), list = (at: number, tasks: object[]) => ({ type: "custom", customType: "todo/v1", timestamp: iso(at), data: { v: 1, sessionId: "s", tasks, nextId: 9 } });
+	const no = (base: object, flying: object[] = [], free = false) => {
+		const first = row(1, { status: "completed", ...base }), third = row(3, { blockedBy: [1] }), h = claimHistory()([list(old, [first, row(2, { blockedBy: [1] }), third]), list(NOW - HOUR, [first, row(2, { blockedBy: [1] }), free ? third : { ...third, evidence: [{ command: "npm test", result: "pass", at: iso(NOW - HOUR) }] }])], NOW);
+		return judge(h, { now: NOW, session: "aaaaaaaa-1", spans: [], kids: [], asks: [], cars: [], ended: [], flying, armed: new Set(), claims: [], link: () => ({ state: "unknown" }), commit: () => null } as never).go(uid(2), (x) => free || x.id === 2)?.no;
+	};
+	const handedOver = { to: car, at: iso(old) };
+	assert.equal(no({ handedOver }, [{ todos: [uid(1)], tickets: [] }]), "#1, which goes with it: its car waits or rides");
+	for (const free of [false, true]) assert.equal(no({ handedOver }, [], free), `#1, which goes with it: handed over to ${car}, which has not landed`, "the list has not settled it yet");
+	assert.match(no({ handedOver, settled: [{ link: car, at: iso(old) }] })!, /^the closed #1 ties it to #3; take that off/);
+	assert.match(no({})!, /^the closed #1 ties it to #3; take that off/);
 });
 
 test("claims-return-review-F007: what the main does while git is asked for the branch's head counts: the last check comes right before the move", { skip: process.platform === "win32" }, async () => {

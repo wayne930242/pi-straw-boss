@@ -25,7 +25,7 @@ async function tick(took = true) {
 		tellSession: async (id, line) => { if (id === "lead" && line.startsWith("Project")) lead.push(line); return took ? "delivered" : false; }, over: { pool: async () => { done = true; } } });
 	try { await until(() => done, "capacity tick"); } finally { stop?.(); }
 }
-const CLAIMED = (rows: string) => [`Project acme (+ new):`, `claimed, not worked: ${rows}`, "sb asks each of these mains itself which it keeps, and gives back to the pool what gets no answer for a day. Step in where a second wait ran out, or a main keeps work twice without a change: give it to another main, or bring it to the boss."].join("\n");
+const CLAIMED = (rows: string) => [`Project acme (+ new):`, `claimed, not worked: ${rows}`, "sb asks each of these mains itself which it keeps, and gives back to the pool what gets no answer for a day. Step in where a second wait ran out, a link cannot be read, or a main keeps work twice without a change: give it to another main, or bring it to the boss."].join("\n");
 
 test("R4: the lead's list has a fourth group, with each main's claimed todos and their age, also of a standing main and of one that works; not the worked, the waiting, the unknown and the unclaimed", async () => {
 	const { main } = await w.pair();

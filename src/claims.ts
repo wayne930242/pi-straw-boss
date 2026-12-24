@@ -1,6 +1,7 @@
 import { ticketField } from "./boardticket.ts";
 import { parseLinks } from "./pool/links.ts";
 import { untilOf } from "./pool/timeblock.ts";
+import { ridingLinks } from "./todo/handed.ts";
 import { ledgerSteps, TODO_V1 } from "./todo/replay.ts";
 import { slipsInText } from "./train/cars.ts";
 
@@ -47,7 +48,7 @@ const carries = (name: string, ticket: string) => /\d$/.test(ticket) && new RegE
 export interface Track {
 	key: string; id: number; status: string; ticket?: string; /** `metadata.ticket` as it stands: the todo is that ticket's work, and no guess from its subject. */ exact?: string; tickets: string[]; pool?: string; claim?: number; names: string[]; runs: string[]; blockedBy: number[]; commands: string[];
 	wait?: string; until?: number; bound?: { repo: string; ref: string };
-	since: number; touched: boolean; waitAt?: number; freed?: number; rounds: number; fired?: number; closed?: number;
+	since: number; touched: boolean; waitAt?: number; freed?: number; rounds: number; fired?: number; closed?: number; /** Where a closed one was handed over to that has not landed as far as the list knows. */ rides?: string[];
 }
 /** A main's answer that it will do a todo (`pool answer`): the todo is queued behind `after` until `until`. `first`: when this round of answers began, which bounds them; `before`: when the round before it did. */
 export interface Keep { until: number; after: string; first: number; before?: number }
@@ -77,11 +78,11 @@ const signature = (t: Json) => {
 	const child = obj(obj(t.metadata).herdr), evidence = arr(t.evidence);
 	return JSON.stringify([t.status, t.owner ?? "", evidence.length, obj(evidence.at(-1)).at, arr(obj(t.check).recorded).length, child.id, child.older, arr(child.runs).length, obj(child.spend).runs]);
 };
-function facts(t: Json): Pick<Track, "id" | "status" | "ticket" | "exact" | "tickets" | "pool" | "claim" | "names" | "runs" | "blockedBy" | "commands" | "wait" | "until" | "bound"> {
-	const md = obj(t.metadata), child = obj(md.herdr), bound = obj(md.boundBranch), pool = obj(md.pool), runs = [child, ...arr(child.runs).map(obj)], until = untilOf(md.until), wait = str(md.waitsOn), ticket = ticketOf(t as { subject: string });
+function facts(t: Json): Pick<Track, "id" | "status" | "ticket" | "exact" | "tickets" | "pool" | "claim" | "names" | "runs" | "blockedBy" | "commands" | "wait" | "until" | "bound" | "rides"> {
+	const md = obj(t.metadata), child = obj(md.herdr), bound = obj(md.boundBranch), pool = obj(md.pool), runs = [child, ...arr(child.runs).map(obj)], until = untilOf(md.until), wait = str(md.waitsOn), ticket = ticketOf(t as { subject: string }), rides = ridingLinks(t);
 	return {
 		id: t.id as number, status: t.status as string, tickets: ticketsOf(t as { subject: string }), names: [...new Set([t.owner, ...runs.map((r) => r.name)].flatMap((n) => (str(n) ? [fold(n as string)] : [])))], runs: runs.flatMap((r) => (str(r.id) ? [r.id as string] : [])),
-		blockedBy: arr(t.blockedBy).filter((n): n is number => typeof n === "number"), commands: arr(obj(t.check).commands).flatMap((c) => str(c) ?? []), ...(ticket && { ticket }), ...(str(md.ticket) && { exact: str(md.ticket)! }), ...(str(pool.item) && { pool: pool.item as string }), ...(num(pool.claim) !== undefined && { claim: pool.claim as number }), ...(wait && { wait }), ...(until !== undefined && { until }),
+		blockedBy: arr(t.blockedBy).filter((n): n is number => typeof n === "number"), commands: arr(obj(t.check).commands).flatMap((c) => str(c) ?? []), ...(ticket && { ticket }), ...(str(md.ticket) && { exact: str(md.ticket)! }), ...(str(pool.item) && { pool: pool.item as string }), ...(num(pool.claim) !== undefined && { claim: pool.claim as number }), ...(wait && { wait }), ...(until !== undefined && { until }), ...(rides.length && { rides }),
 		...(str(bound.repo) && str(bound.ref) && { bound: { repo: bound.repo as string, ref: bound.ref as string } }),
 	};
 }
@@ -268,7 +269,7 @@ export type Say = "note" | "answer" | "close";
 export interface Taken { id: string; key: string; side: "holder" | "raiser"; label: string; at: number; say?: Say; device?: string }
 export type ClaimState = "worked" | "waiting" | "queued" | "unworked" | "lead" | "unknown";
 /** A row of the capacity file: a todo in progress, or a pending one with a local claim. `claimed`: it names a ticket or came from the pool, so its main is asked; any other only shows its age. `since`: the start of its clock, to the hour. `on`: the todos it still stands on (`todo:…`), when it waits, or is not known, for nothing but them: another main follows them, so that todos that wait on each other do not look alive. */
-export interface ClaimRow { id: number; uid?: string; name?: string; since: number; state: ClaimState; claimed?: true; asked?: number; on?: string[]; /** What it is queued behind: the main's own words, or what sb sees. */ after?: string; /** Its main answered twice in a row that it will do it, and nothing changed between. */ twice?: true }
+export interface ClaimRow { id: number; uid?: string; name?: string; since: number; state: ClaimState; claimed?: true; asked?: number; on?: string[]; /** What it is queued behind: the main's own words, or what sb sees. */ after?: string; /** Its main answered twice in a row that it will do it, and nothing changed between. */ twice?: true; /** Not known because of a link nobody could read for a day, and its main was asked about it a day ago: the lead hears of it. */ lost?: true }
 export type ItemKind = "stray" | "todo" | "pool" | "link" | "ticket" | "holder" | "raiser";
 /** One line of the question. `since` is the start of the stretch it is asked about: a later change starts a new one, and so does a wait that counts, set or taken off. */
 export interface AskItem { kind: ItemKind; key: string; since: number; text: string; /** The pool item or the ticket, and the link wait, as the call for it takes them. */ ref?: string; wait?: Taken; /** Of a todo: its number here. */ id?: number; /** Why it cannot go back to the pool. */ stays?: string; /** The question said that it goes back, nobody answered and nothing changed for a day: these todos go together, by uid. */ due?: string[] }
@@ -392,14 +393,15 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	/** What stands behind it by name. */
 	const bars = (t: Track): string | undefined => {
 		if (w.flying?.some((f) => f.todos.includes(t.key) || f.tickets.some((x) => t.tickets.includes(fold(x))))) return "its car waits or rides";
-		if (t.closed !== undefined) return undefined;
+		if (t.closed !== undefined) return t.rides && `handed over to ${t.rides.join(" ")}, which has not landed`;
 		const kid = w.kids?.find((k) => named(t, k));
 		return kid ? `its child ${kid.name} runs` : w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id)) ? "a question to the boss is open for it" : place(t.key) ? "its heavy command runs, or has a place in a line" : undefined;
 	};
 	/** Whether its work may go back to the pool now, where `goes` says of the others whether they go with it, and if not why. The look and the main's own answer both ask here. */
 	const go = (t: Track, goes: (x: Track) => boolean): { all: Track[]; no?: string } => {
 		const from = tied(t), all = [...from.keys()], others = all.filter((x) => x.closed === undefined && !goes(x)), lost = all.flatMap((x) => x.blockedBy.filter((id) => ((b) => !b || b.status === "deleted")(byId.get(id))).map((id) => [x.id, id] as const))[0], stuck = all.flatMap((x) => { const why = bars(x) ?? (x.closed === undefined ? w.stray?.(x) ?? w.stuck?.(x) : undefined); return why ? [x === t ? why : `#${x.id}, which goes with it: ${why}`] : []; })[0];
-		const no = others.length ? bond(t, from.get(others[0]!)!, others[0]!, others, from) : all.some((x) => !x.key.startsWith("t_")) ? "the list gave it no uid" : lost ? `#${lost[0]} is still blockedBy the deleted #${lost[1]}` : stuck;
+		const held = all.flatMap((x) => { const why = x.closed !== undefined && bars(x); return why ? [`#${x.id}, which goes with it: ${why}`] : []; })[0]; // before what ties it: an edge to work that still rides is no leftover to take off
+		const no = held ?? (others.length ? bond(t, from.get(others[0]!)!, others[0]!, others, from) : all.some((x) => !x.key.startsWith("t_")) ? "the list gave it no uid" : lost ? `#${lost[0]} is still blockedBy the deleted #${lost[1]}` : stuck);
 		return { all, ...(no && { no }) };
 	};
 	/** Whether nothing else that sb cannot tell might speak for it: enough for the main to give it back, not for sb. */
@@ -409,7 +411,10 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		const lost = asksFor(t) ? w.stray?.(t) : undefined, claimed = asksFor(t) && !lost, v = verdict(t);
 		if (!shown(t) && (v.state === "idle" || v.state === "lead")) continue; // not started: a row only where something stands behind it, for a main whose todo waits on it
 		const since = Math.max(t.since, commits.get(t.key) ?? 0), answer = h.keeps.get(t.key), from = Math.max(since, stretch(h, t, w.now)), was = h.asked.get(t.key), name = t.ticket ?? t.pool, state = v.state === "idle" ? "unworked" : v.state, label = `#${t.id}${name ? ` ${name}` : ""}`;
-		rows.push({ id: t.id, ...(t.key.startsWith("t_") && { uid: t.key }), ...(name && { name }), since: Math.floor((w.now - ran(since)) / HOUR) * HOUR, state, ...(claimed && { claimed: true as const }), ...(covers(was, from) && { asked: was!.at }), ...(state === "queued" ? { after: v.after } : state === "waiting" && claimed && behind(t) ? { after: behind(t) } : {}), ...(claimed && answer?.before !== undefined && since <= answer.before && { twice: true as const }), ...(v.on && (state === "waiting" || state === "unknown") && { on: v.on }) });
+		const gone = `lost ${t.key}`, told = h.asked.get(`wait:${t.key}`), unread = claimed && state === "unknown" && v.late !== undefined;
+		if (unread) dark.add(gone);
+		const lostLink = unread && ran(w.dark?.get(gone) ?? w.now) >= DAY && told !== undefined && ran(told.at) >= DAY;
+		rows.push({ id: t.id, ...(t.key.startsWith("t_") && { uid: t.key }), ...(name && { name }), since: Math.floor((w.now - ran(since)) / HOUR) * HOUR, state, ...(claimed && { claimed: true as const }), ...(covers(was, from) && { asked: was!.at }), ...(state === "queued" ? { after: v.after } : state === "waiting" && claimed && behind(t) ? { after: behind(t) } : {}), ...(claimed && answer?.before !== undefined && since <= answer.before && { twice: true as const }), ...(v.on && (state === "waiting" || state === "unknown") && { on: v.on }), ...(lostLink && { lost: true as const }) });
 		if (lost && state !== "worked") items.push({ kind: "stray", key: `stray:${t.key}`, since: from, text: `${label}, ${lost}` });
 		if (claimed && v.late) ((at) => items.push({ kind: "link", key: `wait:${t.key}`, since: state === "waiting" ? at : Math.max(at, from) /* nobody can read it: a change since begins a stretch, as for any other */, text: `${label} (${v.late}, ${days(w.now - at)} d)` }))(v.from ?? t.waitAt ?? since);
 		else if (claimed && state === "unworked") {
@@ -508,9 +513,9 @@ export const inLine = <P extends Work & { session: string }>(places: readonly P[
 
 /** The claimed todos of a main nobody works on, for its lead: `#12 MP-1 (6 d)`, the first five; `lead` is one whose second named wait ran out (R6). */
 export const stillOf = (rows: readonly ClaimRow[] | undefined): ClaimRow[] => (rows ?? []).filter((r) => r.claimed && (r.state === "unworked" || r.state === "lead"));
-/** The same with those its main answered for twice in a row (R6): they are queued, and whoever gives out the work hears of it. */
-export const leadOf = (rows: readonly ClaimRow[] | undefined): ClaimRow[] => (rows ?? []).filter((r) => r.claimed && (r.state === "unworked" || r.state === "lead" || (r.state === "queued" && r.twice)));
-export const stillText = (rows: readonly ClaimRow[], now: number, waited = ", a second wait ran out"): string => [...rows.slice(0, 5).map((r) => `#${r.id}${r.name ? ` ${r.name}` : ""} (${days(now - r.since)} d${r.state === "lead" ? waited : r.twice ? `, kept twice without a change${r.after ? `, after ${r.after}` : ""}` : ""})`), ...(rows.length > 5 ? [`+${rows.length - 5} more`] : [])].join(", ");
+/** The same with those its main answered for twice in a row (R6), which are queued, and those behind a link nobody can read: whoever gives out the work hears of them. */
+export const leadOf = (rows: readonly ClaimRow[] | undefined): ClaimRow[] => (rows ?? []).filter((r) => r.claimed && (r.state === "unworked" || r.state === "lead" || (r.state === "queued" && r.twice) || (r.state === "unknown" && r.lost)));
+export const stillText = (rows: readonly ClaimRow[], now: number, waited = ", a second wait ran out"): string => [...rows.slice(0, 5).map((r) => `#${r.id}${r.name ? ` ${r.name}` : ""} (${days(now - r.since)} d${r.state === "lead" ? waited : r.lost ? ", behind a link nobody can read" : r.twice ? `, kept twice without a change${r.after ? `, after ${r.after}` : ""}` : ""})`), ...(rows.length > 5 ? [`+${rows.length - 5} more`] : [])].join(", ");
 
 const STATES = new Set<string>(["worked", "waiting", "queued", "unworked", "lead", "unknown"]);
 /** The reader's check of a capacity file's `claims`; undefined when a session of an older sb wrote none: not known, never "worked". */
@@ -518,7 +523,7 @@ export function readClaims(raw: unknown): ClaimRow[] | undefined {
 	if (!Array.isArray(raw)) return undefined;
 	return raw.slice(0, ROWS).flatMap((r: unknown): ClaimRow[] => {
 		const x = obj(r), since = num(x.since), asked = num(x.asked), uid = uidOf(x), clean = (v: unknown, n: number) => str(v)?.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, n), name = clean(x.name, 40), after = clean(x.after, 80), on = arr(x.on), todos = on.length > 0 && on.length <= ON && on.every((l) => typeof l === "string" && /^todo:(?:t_[a-z2-7]{10}|[\w-]{8}#\d{1,9})$/.test(l));
-		return Number.isSafeInteger(x.id) && (x.id as number) > 0 && since !== undefined && STATES.has(x.state as string) ? [{ id: x.id as number, ...(uid && { uid }), ...(name && { name }), since, state: x.state as ClaimState, ...(x.claimed === true && { claimed: true as const }), ...(asked !== undefined && { asked }), ...(todos && { on: on as string[] }), ...(after && { after }), ...(x.twice === true && { twice: true as const }) }] : [];
+		return Number.isSafeInteger(x.id) && (x.id as number) > 0 && since !== undefined && STATES.has(x.state as string) ? [{ id: x.id as number, ...(uid && { uid }), ...(name && { name }), since, state: x.state as ClaimState, ...(x.claimed === true && { claimed: true as const }), ...(asked !== undefined && { asked }), ...(todos && { on: on as string[] }), ...(after && { after }), ...(x.twice === true && { twice: true as const }), ...(x.lost === true && { lost: true as const }) }] : [];
 	});
 }
 /** A row's key, as the question and the stale reminder's marks name it. */

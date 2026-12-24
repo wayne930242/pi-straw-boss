@@ -84,15 +84,16 @@ export function registerClaims(kit: Kit, d: ClaimDeps) {
 	const mark = (to: number) => { if (still !== undefined && to - still >= STILL_MIN) pi.appendEntry(CLAIMS, { still: [still, to] }); still = undefined; };
 	/** A predecessor's record comes with its list, before the first turn that could import it. */
 	const inherit = () => { const c = me() ? readCarry(guiDir, me()) : undefined; if (c?.claims && !history(s.branch(), cfg.now()).from.has(c.from)) pi.appendEntry(CLAIMS, { carried: { from: c.from, ...c.claims } }); };
-	/** The time without a pi process stands still too: a main that was away has the rest of its day. A reload ends none. Written once this session is known to be a main. */
-	const settle = () => { if (!away || role() !== "main") return; const from = Math.max(away[0], d.before?.() ?? 0), to = away[1]; away = undefined; if (to - from >= STILL_MIN) pi.appendEntry(CLAIMS, { still: [from, to] }); };
+	/** The time without a pi process stands still too: a main that was away has the rest of its day. A reload ends none. Written once this session is known to be a main, or was one: a run that never joined the net leaves no gap either. */
+	const ours = () => role() === "main" || s.branch().some((e) => (e as { customType?: string }).customType === CLAIMS);
+	const settle = () => { if (!away || !ours()) return; const from = Math.max(away[0], d.before?.() ?? 0), to = away[1]; away = undefined; if (to - from >= STILL_MIN) pi.appendEntry(CLAIMS, { still: [from, to] }); };
 	pi.on("session_start", (event, ctx) => { reset(); const now = cfg.now(), from = event.reason === "reload" ? undefined : lastThere(ctx.sessionManager.getBranch(), now); away = from === undefined ? undefined : [from, now]; });
-	pi.on("before_agent_start", () => { try { inherit(); } catch { /* a record that does not read: the ages start anew */ } });
+	pi.on("before_agent_start", () => { try { inherit(); settle(); } catch { /* a record that does not read: the ages start anew */ } });
 	pi.on("agent_start", () => { busy = true; });
 	pi.on("agent_settled", () => { busy = false; });
 	pi.on("ui_prompt_start", () => { if (++dialogs > 0) dialogAt ??= cfg.now(); }); // an end can precede its start (blocked.ts)
 	pi.on("ui_prompt_end", () => { if (--dialogs <= 0) dialogAt = undefined; });
-	pi.on("session_shutdown", (event) => { try { settle(); mark(cfg.now()); if (heavy) ended(cfg.now()); if (role() === "main" && event.reason !== "reload") pi.appendEntry(CLAIMS, { off: true }); } catch { /* the session is gone */ } });
+	pi.on("session_shutdown", (event) => { try { settle(); mark(cfg.now()); if (heavy) ended(cfg.now()); if (event.reason !== "reload" && ours()) pi.appendEntry(CLAIMS, { off: true }); } catch { /* the session is gone */ } });
 	pi.events?.on(CHANGED_EVENT, () => { due = 0; });
 
 	/** The session hands its work over, waits for the list of the one it took over from, or ends: nothing is asked. The stale reminder still names its todos. */
