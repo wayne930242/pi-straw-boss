@@ -107,12 +107,12 @@ a.pair-btn { display: inline-flex; align-items: center; justify-content: center;
 .prefs-btn { margin-left: auto; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; text-decoration: none; } .prefs-btn svg { width: 18px; height: 18px; fill: currentColor; }
 /* The mode switch (modeswitch.ts), first in the header on every route: one group of buttons, the one that is on filled; a word each, and on a phone or in a short window the glyph alone. What is lit is <html data-mode>, so the first frame is right (boot.js).
    `--modes-w`: the width of the glyphs' switch, one 44 px button for each mode (`--modes`) and the border, which zen.css keeps clear beside it. A mode more is one more in `--modes` and one more selector in the lit rule. */
-html { --modes: 2; --modes-w: calc(var(--modes) * 44px + 2px); }
+html { --modes: 3; --modes-w: calc(var(--modes) * 44px + 2px); }
 .mode-switch { display: flex; flex: none; border: 1px solid var(--line); border-radius: 11px; --lit: color-mix(in srgb, var(--accent) 14%, transparent); --lit-text: var(--text); }
 .mode-switch button { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: none; color: var(--dim); font: 600 14px var(--sans); cursor: pointer; }
 .mode-switch svg { display: none; width: 20px; height: 20px; fill: currentColor; }
 .mode-switch button:hover { color: var(--text); } .mode-switch button:focus-visible { outline: 2px solid var(--gold); outline-offset: -4px; }
-html[data-mode="dashboard"] .mode-switch [data-mode="dashboard"], html[data-mode="zen"] .mode-switch [data-mode="zen"] { forced-color-adjust: none; background: var(--lit); color: var(--lit-text); }
+html[data-mode="ade"] .mode-switch [data-mode="ade"], html[data-mode="dashboard"] .mode-switch [data-mode="dashboard"], html[data-mode="zen"] .mode-switch [data-mode="zen"] { forced-color-adjust: none; background: var(--lit); color: var(--lit-text); }
 @media (max-width: 640px), (max-height: 560px) { .mode-switch button { padding: 0; } .mode-switch svg { display: block; } .mode-switch span { display: none; } }
 @media (forced-colors: active) { .mode-switch { --lit: Highlight; --lit-text: HighlightText; } }
 /* The Zen view's first frame (view.ts sets data-view="zen" on <html> before anything is drawn): ink and the breathing ring from the first paint, Standard's page hidden; the layer's own sheet is zen.css, loaded with its chunk, whose first child replaces the ring (:empty). */

@@ -321,15 +321,15 @@ test("Dashboard comes back where it was scrolled (zen-review-F002): only on the 
 
 test("whichever mode takes over from Zen's look, the page comes back as it was: the snapshot held back, the dialog's focus, the scroll (zen-review-2-F006)", () => {
 	const modes = MODES as Record<string, { own: boolean }>;
-	modes.ade = { own: false };
+	modes.fourth = { own: false };
 	try {
-		const w = world(), ade = "ade" as ModeName;
+		const w = world(), fourth = "fourth" as ModeName;
 		w.core.snapshot(net(unit("a")));
 		w.y = 900;
 		w.core.pickMode("zen");
 		w.core.snapshot(net(unit("a", "waiting")));
 		w.calls.length = 0;
-		w.core.pickMode(ade);
+		w.core.pickMode(fourth);
 		assert.deepEqual([w.core.zenOn(), w.draws.at(-1)!.fresh, w.calls], [false, ["a"], ["dialog", "scroll:900"]]);
 		w.y = 300;
 		w.core.pickMode("dashboard");
@@ -338,7 +338,7 @@ test("whichever mode takes over from Zen's look, the page comes back as it was: 
 		w.core.pickMode("dashboard");
 		assert.equal(w.calls.at(-1), "scroll:300", "where he was last, not where he was then");
 	} finally {
-		delete modes.ade;
+		delete modes.fourth;
 	}
 });
 

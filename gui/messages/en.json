@@ -33,6 +33,8 @@
 	"map_empty_hint": "Add a base to see its sessions here.",
 	"mode_label": "Mode",
 	"mode_now": "Mode: {mode}",
+	"mode_ade": "ADE",
+	"mode_ade_title": "ADE: your agents side by side with one conversation",
 	"mode_dashboard": "Dashboard",
 	"mode_dashboard_title": "Dashboard: the whole page",
 	"mode_zen_title": "Zen: one waiting item at a time",

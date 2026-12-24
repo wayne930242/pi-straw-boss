@@ -6,7 +6,7 @@ export const VIEWS = ["standard", "geek", "raven", "storybook"] as const;
 export type View = (typeof VIEWS)[number];
 /** The page's modes, in the order of the header's switch (gui/modeswitch.ts); a device is in one of them, whatever its theme (docs/specs/2026-11-26-storybook-theme/spec.md Part A). A mode is no view: the server cannot default a page into it.
  * `own`: the mode has a look of its own, built as a theme in its own folder (gui/themes/zen/); without it the page wears the device's theme. Another mode is one more entry here, its button in gui/index.html, and its name in the lit rule and `--modes` of gui/style.css. */
-export const MODES = { dashboard: { own: false }, zen: { own: true } } as const;
+export const MODES = { ade: { own: false }, dashboard: { own: false }, zen: { own: true } } as const;
 export type ModeName = keyof typeof MODES;
 /** The modes with a look of their own. */
 export type ModeFace = { [K in ModeName]: (typeof MODES)[K]["own"] extends true ? K : never }[ModeName];

@@ -45,7 +45,7 @@ test("A2: the storage table: sb.zen says, a legacy sb.view zen with none means o
 		["geek", "0", "geek", false],
 		["1", null, "auto", false], // only zen means on: any other legacy value is off
 		["zen", "zen", "auto", false], // Zen is stored as 1, never by its name; what this build does not know is Dashboard
-		["raven", "ade", "raven", false], // a mode of a newer build
+		["raven", "later", "raven", false], // a mode of a newer build
 		["raven", "toString", "raven", false], // and no name of an object's own parts is a mode
 	];
 	for (const [v, z, choice, on] of rows) {
