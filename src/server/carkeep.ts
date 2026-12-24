@@ -229,7 +229,8 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
 			latest.set(group, recipients);
 		}
 	}
-	for (const f of forwards) {
+	// Newest first: the same head sent again corrects its branch and its todo.
+	for (const f of [...forwards].sort((a, b) => b.at - a.at)) {
 		for (const slip of f.slips) {
 			const recipients = slip.branch ? latest.get(carKey(slip, f.from)) : undefined;
 			for (const to of f.to) {

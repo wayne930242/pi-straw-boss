@@ -47,7 +47,7 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 	const out: Due[] = [], groups = new Map<string, TodoLife[]>(), slips = slipsOf(lives, forwards);
 	const add = (step: Step, event: MoveEvent, of: TodoLife[], fields: Record<string, unknown>, o: { item?: string; holder?: string; over?: Over[]; /** Those the move is done for, when it names more. */ lives?: TodoLife[] } = {}) => {
 		const life = of.at(-1)!, { file } = life, lives = o.lives ?? of, told = step !== "then" && lives.some((l) => noticeStatus(l.notice, step).kind !== "pending");
-		const id = createHash("sha256").update(JSON.stringify([event, o.item ?? "", o.holder ?? "", ...[...of, ...(o.over ?? []).map((x) => x.life)].map((l) => [l.project, l.key, recordOf(l).since, l.file.states.map((s) => s.at)])])).digest("hex").slice(0, 24);
+		const id = createHash("sha256").update(JSON.stringify([event, o.item ?? "", (o.lives ?? []).map((l) => l.key), ...[...of, ...(o.over ?? []).map((x) => x.life)].map((l) => [l.project, l.key, recordOf(l).since, l.file.states.map((s) => s.at)])])).digest("hex").slice(0, 24);
 		out.push({ step, lives, ...(o.over?.length ? { over: o.over } : {}), holder: o.holder ?? holderOf(life), move: { id, event, ...(o.item ? { item: o.item } : step === "then" ? {} : { find: { link: carLinkOf(file), tickets: file.car.tickets } }), ...(told ? { late: true as const } : {}), fields } });
 	};
 	// Several sessions may each have the todo in a list of their own, as when an item went back to the pool while its car was on the way: each that still owes a receipt gets the move, with every link, and answers for its own cars alone.

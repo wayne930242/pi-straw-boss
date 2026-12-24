@@ -89,6 +89,16 @@ test("F002 a head that came back and was sent again before the start: its new sl
 	assert.equal(m.task(n).status, "in_progress");
 	assert.deepEqual((await t.w.integ.restart())?.entries.map((e) => [e.head, e.state]), [[B, "forwarded"]]);
 });
+test("F002 a slip whose branch and todo were corrected before the start holds the todo it named last", async () => {
+	const t = await started(), m = await main(t);
+	for (const subject of ["T-15 the fix", "T-15 the other half"]) await m.call({ action: "create", subject });
+	for (const [head, todo, branch] of [[A, "#1", "typo"], [A, "#2", "one"], [B, "#1", "two"]] as const) m.send(head, { todo, branch });
+	await t.set("received", B);
+	await t.restart(); await settleDown(t, [m]);
+	assert.deepEqual([over(m, 1), m.task(2).status], [["completed", [LB]], "pending"]);
+	m.send(A, { todo: "#2", branch: "one" }); await t.set("received", A); await settleDown(t, [m]);
+	assert.deepEqual(over(m, 2), ["completed", [LA]]);
+});
 test("F002 a book of 0.187.0, whose slips say nothing of the todo, still loads: the slip is on the resend list and holds no todo", async () => {
 	const { t, m, n } = await twoCars(), store = t.w.deps.store!;
 	t.w.cars.book.flush();
@@ -149,6 +159,8 @@ test("F003 a train that took over a head another app has too ends its own app's 
 	await t.set("received", A, "web", { train: "2026-11-20-a" }); t.w.tick(SEC);
 	await t.set("received", A, "api", { train: "2026-11-20-b" });
 	t.w.cars.book.noteTrain({ project: "acme", code: CODE, session: TRAIN, pane: "wA:p2", integrator: INTEG, app: "web", heads: [A] });
-	await t.w.train.set({ car: { head: A }, state: "returned", fields: { reason: "gate red", carrier: CODE } });
-	assert.deepEqual(states(t), ["api received", "web returned"]);
+	const evidence = `${t.w.root}/red`;
+	t.w.freeze(evidence);
+	await t.w.train.set({ car: { head: A }, state: "dropped", fields: { reason: "gate red", round: 1, evidence, carrier: CODE } });
+	assert.deepEqual(states(t), ["api received", "web dropped"]);
 });
