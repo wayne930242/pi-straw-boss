@@ -329,8 +329,9 @@ test("T3: a message of the page's own goes only into an empty editor of a sessio
 	for (const [status, error, says, went] of [[409, "draft", m.cmd_draft(), "refused"], [409, "covered", m.cmd_covered(), "refused"], [409, "unread", m.cmd_unread(), "refused"], [409, "working", m.ade_retry_working(), "refused"], [504, "timeout", m.unsure(), "unsure"]] as const) {
 		const w = mounted({ reply: { ok: false, status, body: { error, reason: "the server's own words" } } });
 		w.box.value = "half a thought";
-		assert.equal(await w.composer.sendText("go on"), went, error);
+		const how = await w.composer.sendText("go on");
 		assert.deepEqual([w.note().startsWith(says), w.note().includes("own words"), w.sent[0]!.clean, w.box.value], [true, false, true, "half a thought"], error);
+		assert.equal(how, went, error);
 	}
 });
 

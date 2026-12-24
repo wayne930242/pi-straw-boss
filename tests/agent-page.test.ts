@@ -339,16 +339,24 @@ test("a session nobody has open, and a page loaded again: the draft is in the su
 const read = (key: string) => ({ key, reset: true, state: "live", items: [] }) as never;
 const pageKey = (key: string) => hotkeyOf({ key, ctrlKey: false, altKey: false, metaKey: false, isComposing: false, defaultPrevented: false, target: page.activeElement }, false);
 
-test("F001: in ADE he goes on typing in the box he was in once the new session's conversation is here; what he types until then is no key of the page's", async () => {
+test("F001: in ADE he goes on typing in the box he was in once the new session's conversation is here", async () => {
 	const v = await views({ view: "agent", agent: "ty1" }, netOf(unit("ty1")), undefined, true);
 	v.focus.history(read("ty1"));
 	v.box().focus();
 	assert.ok(page.activeElement === v.box());
 	await v.snapshot(netOf(next("ty2", "ty1", 1, "ty1")));
-	assert.deepEqual([page.activeElement === v.box(), pageKey(" "), pageKey("f")], [false, undefined, undefined], "the conversation is still on its way");
+	assert.ok(page.activeElement !== v.box(), "the conversation is still on its way");
 	await v.snapshot(netOf(next("ty3", "ty1", 2, "ty2")));
 	v.focus.history(read("ty3"));
 	assert.ok(page.activeElement === v.box(), "through two changes in a row");
+});
+
+test("F001: what he types while the new session's box takes nothing yet is no key of the page's", async () => {
+	const v = await views({ view: "agent", agent: "tq1" }, netOf(unit("tq1")), undefined, true);
+	v.focus.history(read("tq1"));
+	v.box().focus();
+	await v.snapshot(netOf(next("tq2", "tq1", 1, "tq1")));
+	assert.deepEqual([pageKey(" "), pageKey("f")], [undefined, undefined]);
 });
 
 test("F001: a place he chose himself meanwhile keeps the focus, and he who was in no box gets none", async () => {

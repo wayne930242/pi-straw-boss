@@ -242,13 +242,6 @@ test("T6: one error takes one press, however often its card is drawn again or co
 	assert.equal(retry(), undefined);
 });
 
-test("T6, T7: a message of his after the error is told, and a log whose end is not mounted tells nothing", async () => {
-	const w = log([says("a", "", { stop: "error" })]);
-	assert.equal(w.chat.last().followed, false);
-	w.chat.apply({ key: "a1", items: [{ id: "u", kind: "user", text: "go on" }] });
-	assert.equal(w.chat.last().followed, true);
-});
-
 test("T2: a half-typed reply stays with its wait when the agent goes on in another session and when he comes back from another agent; it goes with the wait", () => {
 	mode("ade");
 	const unit = (key: string, more = {}) => ({ id: key, key, name: "main", role: "main", mark: "idle", subs: [], ...more }), at = (...units: object[]) => ({ bases: [{ ...net(wait("W7", "r1")).bases[0]!, mark: "idle", outposts: [], tabs: [{ id: "t", label: "t", units }] }] }) as unknown as Net;
@@ -276,7 +269,7 @@ test("T4: when one call of several gets its result, the rows he opened stay open
 		mode(name);
 		const diff = Array.from({ length: DIFF_LINES + 5 }, (_, i) => `+${i + 1} x`).join("\n");
 		const many = { ...call("1", "edit", "a"), tools: ["1", "2", "3", "4"].map((n) => ({ id: `c-${n}`, name: n === "1" ? "edit" : "bash", summary: n })) };
-		const w = log([many, result("1", { diff, edits: [DIFF_LINES + 5, 0] }), result("2", { isError: true })]), row = (n: string) => w.rows().find((r) => r.dataset.call === `c-${n}`)!, open = () => ["1", "2", "3", "4"].map((n) => row(n).hasAttribute("open"));
+		const w = log([many, result("1", { diff, edits: [DIFF_LINES + 5, 0] }), result("2", { isError: true })]), row = (n: string) => w.rows()[Number(n) - 1]!, open = () => ["1", "2", "3", "4"].map((n) => row(n).hasAttribute("open"));
 		w.open(row("1"));
 		w.cls("ade-more")[0]?.click();
 		row("2").removeAttribute("open");

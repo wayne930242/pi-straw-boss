@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { nextOf, standsFor } from "../src/agentline.ts";
 import { clearHeir, writeHeir } from "../src/carry.ts";
 import { closeoutPath } from "../src/closeout.ts";
-import type { Pane, Session } from "../src/herdr.ts";
+import type { Pane, Session, Workspace } from "../src/herdr.ts";
 import { netSource } from "../src/net.ts";
 import { recordPath, rolesDir } from "../src/roles.ts";
 import { createAgents } from "../src/server/agents.ts";
@@ -208,7 +208,7 @@ test("T1: a wait card follows the agent that raised it: once its session left th
 	let sessions = [...standing, at("s1", "p1")], all = [...panes, pane("p1", "main")];
 	const source = netSource({
 		run: async () => { throw new Error("the world supplies the panes"); }, sessions: async () => sessions, agents, services: (ws) => services.get(ws),
-		world: async () => ({ panes: all, tabs: [], workspaces: [{ workspace_id: "wA", label: "wA", tokens: { tower: "tw" } }, { workspace_id: "wH", label: "head", tokens: { sb_head: "sb-head" } }] }),
+		world: async () => ({ panes: all, tabs: [], workspaces: [{ workspace_id: "wA", label: "wA", tokens: { tower: "tw" } }, { workspace_id: "wH", label: "head", tokens: { sb_head: "sb-head" } }] as Workspace[] }),
 		head: { key: "sb-head", asks: () => [], chapters: () => [], said: () => undefined, line: () => undefined },
 	});
 	const cards = async () => ((net) => [...net.bases.map((b) => b.tower), net.head].flatMap((x) => (x?.service?.memory?.bossWaits ?? []).map((b) => [x!.key, b.id, b.card?.from?.key, b.card?.from?.heir])))(await source.read());
