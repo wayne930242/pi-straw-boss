@@ -15,10 +15,10 @@ export type Touch = (typeof TOUCHES)[number];
 export const PLACES = ["own", "test", "ticket", "elsewhere"] as const;
 export type Place = (typeof PLACES)[number];
 const PLACE: Record<Place, { zh: string; means: string }> = {
-	own: { zh: "自己的檔案和分支", means: "files and branches of your own work, on this computer or on your own unmerged remote branch" },
+	own: { zh: "自己的檔案和分支", means: "files only your own work uses, and your own unmerged branches, here or remote" },
 	test: { zh: "沒有客戶使用的測試環境", means: "a test environment that no customer uses; a customer's test area is elsewhere" },
-	ticket: { zh: "自己團隊的票", means: "a ticket of your own team, its text or its state" },
-	elsewhere: { zh: "其他地方", means: "anything else, such as a shared main line, another main's work, a machine or a service others use, or a person; at night it waits" },
+	ticket: { zh: "只有自己團隊看的票", means: "a ticket only your own team reads, its text or its state" },
+	elsewhere: { zh: "其他地方", means: "anything else, such as any shared branch, another main's work, a machine or a service others use, or a person; at night it waits" },
 };
 /** The four places as every agent is told them. */
 export const WHERE_TEXT = ["`where` lists every place in which the act changes something:", ...PLACES.map((p) => `- ${p}: ${PLACE[p].means}.`), "Unsure: elsewhere."].join("\n");

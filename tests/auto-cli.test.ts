@@ -95,7 +95,7 @@ test("a printed card says first who decided: the boss, the night rule, or nobody
 	assert.match(ruled, /^Q12 NOT ANSWERED BY THE BOSS\. The night rule let it go as recommended/);
 	assert.match(first(card({ state: "closed", closed: { at: 0, why: "withdrawn" } })), /^Q12 CLOSED with no answer at \d\d:\d\d \(withdrawn\)\.$/);
 	assert.match(cardText(card()), /\nTouches: production\nWhere: elsewhere \(其他地方\)\nUndo: /, "the place, in both languages");
-	assert.match(cardText(card({ need: { ...need, where: ["own", "test", "ticket"] } })), /\nWhere: own \(自己的檔案和分支\), test \(沒有客戶使用的測試環境\), ticket \(自己團隊的票\)\n/);
+	assert.match(cardText(card({ need: { ...need, where: ["own", "test", "ticket"] } })), /\nWhere: own \(自己的檔案和分支\), test \(沒有客戶使用的測試環境\), ticket \(只有自己團隊看的票\)\n/);
 	const answered = card({ state: "answered", answer: { by: "terminal", at: 0, answerId: "x", replies: [{ choices: [0] }] } });
 	assert.match(cardText(answered, { auto: true }), /\nIt holds until auto mode ends\.\n/);
 	assert.match(cardText(answered, { over: true }), /\nThis answer is over: ask again before the act\.\n/);
