@@ -1,0 +1,93 @@
+@layer standard, theme;
+/* Keep the layer order statement in minified CSS, as in style.css. */
+@media all {
+@layer standard {
+/* The conversation in ADE (adetalk.ts, adetail.ts): one reading column of 720 px that grows up from the message box. One accent, for what waits for him alone; no shadow, no gradient, no motion.
+   The colours are the theme's; `--off` and `--need-line` are the Quiet theme's own and have a fallback, since ADE can wear any theme. */
+[data-mode="ade"] .comms-in {
+	--ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); --ade-need-line: var(--need-line, color-mix(in srgb, var(--amber) 40%, var(--line)));
+
+	> .chat-root { border-bottom: 0; }
+	.chat-scroll { display: flex; flex-direction: column; } .chat-scroll > * { flex: none; }
+	:is(.chat-list, .ade-tail, .composer) { box-sizing: border-box; width: 100%; max-width: 720px; margin-inline: auto; }
+	.chat-list { gap: 12px; margin-top: auto; } .chat-list > .tx { margin-top: 0; }
+	:is(button, summary, a):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
+
+	/* His message: a raised band. The agent's: prose with no frame; its time and Copy show on it when he points there. */
+	.tx > .ava, .tx.you > header, .thought, .thought-text { display: none; }
+	.tx.you { justify-items: stretch; }
+	.bubble { max-width: none; padding: 8px 14px; border: 0; border-radius: 8px; background: var(--raised); color: var(--text); font-size: 15px; line-height: 26px; }
+	.tx.in { position: relative; grid-template-columns: minmax(0, 1fr); }
+	.tx-body { gap: 12px; padding: 0; border: 0; border-radius: 0; background: none; }
+	.tx-body > header { display: none; position: absolute; z-index: 1; top: 0; right: 0; align-items: center; background: var(--bg); } .tx-body > header :is(b, span) { display: none; }
+	.tx-body:has(> :is(.md, .ade-fold)):is(:hover, :focus-within) > header { display: flex; }
+	.md { font-size: 15px; line-height: 26px; }
+	.fault { margin: 0; color: var(--dim); font-size: 13px; }
+	.chat-list:has(~ .ade-tail .ade-error) > .tx:last-child .fault { display: none; } /* the card below says it */
+	.tx.sys { padding-left: 0; } .tx.note { text-align: left; }
+
+	/* A tool call: one line that opens. */
+	.act { border: 0; border-radius: 6px; background: none; }
+	.act > summary { gap: 8px; min-height: 28px; padding: 0; border-radius: 6px; font-size: 13px; }
+	.act > summary:hover { background: var(--raised); }
+	.act > summary::before { content: ""; flex: none; width: 5px; height: 5px; margin: 0 5px 0 2px; border: solid var(--dim); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); } .act[open] > summary::before { transform: rotate(45deg); }
+	.act .verb { flex: none; color: var(--dim); } .act .sum { overflow: hidden; color: var(--text); font: 13px/20px var(--mono); text-overflow: ellipsis; white-space: nowrap; } .act[open] .sum { white-space: normal; overflow-wrap: anywhere; }
+	.act > summary > small { flex: none; margin-left: auto; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; } .act > summary > .open { margin-left: 0; }
+	:is(.act > pre, .result) { margin: 0 0 4px 20px; } :is(.out, .args) { max-height: 20em; overflow: auto; font: 12px/20px var(--mono); }
+	.dl { display: grid; grid-template-columns: 32px 24px minmax(0, 1fr); font: 13px/20px var(--mono); }
+	.dl > :is(i, b) { color: var(--dim); font-style: normal; font-weight: 400; user-select: none; } .dl > i { font-size: 12px; text-align: right; } .dl > b { text-align: center; }
+	.dl > span { padding-left: 6ch; text-indent: -6ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+	.dl[data-sign="+"] { background: var(--raised); } .dl[data-sign="+"] > b { color: var(--text); } .dl:is([data-sign="-"], [data-sign="gap"]) { color: var(--dim); }
+	.ade-more { min-height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 13px var(--sans); cursor: pointer; } .ade-more:hover { color: var(--text); } .ade-diff > .ade-more { margin-left: 56px; }
+	.tx:not([data-newest], [data-open]) .ade-fold > .md { max-height: calc(var(--lines) * 26px); overflow: hidden; } .tx:is([data-newest], [data-open]) .ade-fold > .ade-more { display: none; }
+
+	/* The cards at the end: what waits for him, and what stopped the agent. */
+	.ade-tail { display: grid; gap: 12px; margin-top: 12px; } .ade-tail > :empty { display: none; } .ade-waits { display: grid; gap: 12px; }
+	:is(.ade-tail > .ask-root, .ade-tail .wait-card, .ade-error) { position: relative; box-sizing: border-box; min-width: 0; padding: 16px; border: 1px solid var(--ade-need-line); border-radius: 8px; background: var(--raised); }
+	.ade-tail > .ask-root > .ask { max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+	.ade-tail > .ask-root::before { content: attr(data-tag); position: absolute; top: 16px; right: 16px; } :is(.ade-tail > .ask-root::before, .ade-tag, .wait-card .wc-tag) { color: var(--amber); font: 600 12px/26px var(--sans); letter-spacing: 0; }
+	.ade-tail :is(.ask-one, .ask-title, .ask-why) { padding-right: 88px; } .ade-tail .ask-one > .ask-opts { margin-right: -88px; } .ade-tail .ask-own { margin-right: -88px; }
+	.ade-tail :is(.ask-q, .ask-title, .wc-do, .ade-error h3) { margin: 0; font: 600 15px/26px var(--sans); } .ade-tail .ask-title { max-height: none; font: 14px/24px var(--sans); } .ade-tail .ask-title::first-line { font-size: 15px; font-weight: 600; }
+	.ade-tail :is(.ask-ctx, .ask-why, .wc-text, .ade-error p) { max-height: none; margin: 0; color: var(--dim); font-size: 14px; line-height: 24px; }
+	.ade-tail .ask-head:not(.wc-head) { padding: 0; background: none; color: var(--dim); font: 12px var(--sans); letter-spacing: 0; text-transform: none; }
+	.ade-tail .ask-opts { gap: 0; max-height: none; }
+	.ade-tail button.ask-opt { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; min-height: 32px; padding: 6px 8px 6px 26px; border: 0; border-radius: 6px; background: none; font-size: 14px; }
+	.ade-tail button.ask-opt:hover:not(:disabled) { background: color-mix(in srgb, var(--line) 50%, transparent); } .ade-tail button.ask-opt:disabled { border: 0; color: var(--ade-off); opacity: 1; }
+	.ade-tail button.ask-opt::before { content: ""; position: absolute; top: 9px; left: 0; box-sizing: border-box; width: 14px; height: 14px; border: 1.5px solid var(--dim); border-radius: 50%; } .ade-tail button.ask-opt[role="checkbox"]::before { border-radius: 3px; }
+	.ade-tail button.ask-opt[aria-checked="true"]::before { border-color: var(--text); background: var(--text); background-clip: content-box; padding: 2.5px; }
+	.ade-tail .ask-opt b { font-weight: 400; } .ade-tail .ask-opt b::before { content: none; } .ade-tail .ask-opt small { font-size: 13px; }
+	.ade-tail .ask-acts { gap: 8px; } .ade-tail .ask-acts > :last-child { margin-left: 0; }
+	.ade-tail :is(.ask-send, .ask-cancel, .ask-acts .cmp-link) { min-height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: 6px; font: 13px var(--sans); }
+	.ade-tail .ask-send { background: var(--amber); color: var(--bg); font-weight: 600; } .ade-tail .ask-send:hover { opacity: .9; } .ade-tail .ask-send:active { opacity: .8; } .ade-tail .ask-send:disabled { border: 1px solid var(--line); background: none; color: var(--ade-off); opacity: 1; }
+	.ade-tail :is(.ask-cancel, .ask-acts .cmp-link) { background: none; color: var(--dim); } .ade-tail :is(.ask-cancel, .ask-acts .cmp-link):hover { background: color-mix(in srgb, var(--line) 50%, transparent); }
+	/* A wait's card: its question is the title, so the part that repeats it and the label above the reason go; set aside, it is one line. */
+	.ade-tail .wc-fold { flex-wrap: nowrap; } .ade-tail .wc-fold .wc-do { order: -1; } .ade-tail .wc-raised, .ade-tail [data-part="do"], .ade-tail [data-part="happened"] > .wc-label { display: none; }
+	.ade-tail .wait-card[data-folded="true"] { padding: 8px 16px; border: 1px solid var(--ade-need-line); }
+	.ade-error { display: grid; gap: 4px; } .ade-error .ade-tag { position: absolute; top: 16px; right: 16px; } .ade-error h3 { padding-right: 56px; } .ade-error .ask-acts { margin-top: 12px; }
+	.ade-error .ade-raw { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 13px; } .ade-raw code { min-width: 0; font: 13px/24px var(--mono); overflow-wrap: anywhere; }
+
+	/* The message box, and the commands under it; a command's confirm takes their line. */
+	.composer { width: calc(100% - 32px); padding: 0 0 8px; border: 0; background: none; }
+	.cmp-row { align-items: center; gap: 4px; min-height: 44px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; } .composer[data-activity] .cmp-row::before { display: none; }
+	.cmp-row:has(textarea:focus-visible) { outline: 2px solid var(--dim); outline-offset: 2px; }
+	.composer textarea, .composer textarea:focus { padding: 11px 8px; border: 0; background: none; box-shadow: none; } .composer textarea::placeholder { color: var(--dim); opacity: 1; }
+	:is(.cmp-send, .cmp-alt) { min-height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: none; box-shadow: none; color: var(--dim); font: 13px var(--sans); } :is(.cmp-send, .cmp-alt, .cmd):hover:not(:disabled, [aria-disabled]) { background: var(--raised); color: var(--text); }
+	.composer button:disabled, .cmd[aria-disabled="true"] { color: var(--ade-off); opacity: 1; }
+	.cmp-foot:has(> .cmp-note:empty), .composer[data-ask] .cmd-row { display: none; } .composer[data-why]::after { content: attr(data-why); color: var(--dim); font-size: 13px; }
+	.cmp-note[data-tone="ask"] { gap: 8px 12px; min-height: 28px; color: var(--text); font-size: 13px; } .cmp-yes { min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--text); font: 13px var(--sans); } .cmp-note .cmp-link { min-height: 28px; padding: 0 8px; color: var(--dim); font-size: 13px; }
+	:is(.cmd-row, .cmd-buttons) { gap: 6px; } .cmd-row { margin-left: -8px; }
+	.cmd { min-height: 28px; padding: 0 8px; border: 0; border-radius: 6px; } .cmd[aria-expanded="true"], .cmd-row:has(~ .cmd-list:not([hidden])) .cmd-more { background: var(--raised); color: var(--text); }
+	:is(.cmd, .cmd-item) b { order: 1; color: inherit; font: 12px var(--mono); } .cmd i { order: 2; font: 12px var(--mono); } .cmd:has(i):not([aria-disabled]) { color: var(--text); }
+	.cmd-list { right: 0; left: auto; bottom: calc(100% + 4px); width: min(360px, 100%); border-radius: 8px; background: var(--raised); box-shadow: none; }
+	.cmd-find { background: none; border-radius: 6px; } .cmd-item { min-height: 32px; align-items: center; border-radius: 6px; font-size: 13px; } .cmd-item span { color: var(--text); } .cmd-star { border-radius: 6px; color: var(--text); font-size: 14px; } :is(.cmd-item, .cmd-star):hover { background: color-mix(in srgb, var(--line) 50%, transparent); }
+}
+@media (max-width: 640px) {
+	[data-mode="ade"] .comms-in {
+		.act > summary { min-height: 44px; } .dl { font-size: 12px; }
+		.ade-tail button.ask-opt { min-height: 44px; padding-top: 10px; font-size: 15px; } .ade-tail button.ask-opt::before { top: 13px; } .ade-tail .ask-opt small { flex: 1 1 100%; }
+		.composer { width: calc(100% - 32px); padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+		.cmd-list { right: 0; left: 0; bottom: 0; width: auto; }
+	}
+}
+}
+}
