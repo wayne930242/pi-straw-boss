@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { openStore, storeDirFor } from "@weihung1017/work-store";
-import { claimOp } from "@weihung1017/work-store/rules";
+import { claimOp, releaseOp } from "@weihung1017/work-store/rules";
 import type { ClaimDeps } from "../src/claimlook.ts";
-import { DAY, HOUR } from "../src/claims.ts";
+import { CLAIMS, DAY, HOUR } from "../src/claims.ts";
 import type { Slip } from "../src/server/carplace.ts";
 import { createPoolWatch } from "../src/server/poolwatch.ts";
 import { poolDir, poolKey, readItems } from "../src/pool/store.ts";
@@ -19,14 +20,14 @@ import { repos } from "./topic-fixture.ts";
 const MIN = 60_000, HOST = Symbol.for("pi-subagents/runtime"), host = globalThis as Record<symbol, unknown>, hosted = host[HOST];
 let w: World, r: ReturnType<typeof repos>, key: string, slips: Slip[], server: { on: boolean; reply?: (r: Record<string, unknown>) => object };
 type Main = Agent & { journal: SessionManager; look(): Promise<void> };
-const mains = new Map<string, Main>();
+const mains = new Map<string, Main>(), uids = new Map<string, string>();
 beforeEach(() => {
 	mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-24T00:00:00Z") });
 	w = new World(); r = repos(); key = poolKey(r.sb).key; slips = []; server = { on: true }; mains.clear();
 	kids();
 	const store = openStore(storeDirFor(r.sb).dir);
 	store.init({ root: r.sb }); store.setBinding({ source: "linear", targets: ["MP"] });
-	for (const id of ["MP-1", "MP-2"]) source(id);
+	for (const id of ["MP-1", "MP-2"]) uids.set(id, source(id));
 });
 afterEach(async () => { host[HOST] = hosted; await w.stopAll(); mock.timers.reset(); rmSync(r.root, { recursive: true, force: true }); });
 /** A ticket in progress at its source. */
@@ -37,7 +38,7 @@ const wait = (ms: number) => mock.timers.setTime(Date.now() + ms);
 async function main(id: string, facts: Partial<ClaimDeps> = {}): Promise<Main> {
 	let look: (() => Promise<void>) | undefined;
 	const n = mains.size + 1, a = w.agent({ id, tab: `wA:t${n}`, pane: `wA:p${n}`, deps: { now: () => Date.now(), idleLook: (fn) => (look = fn, () => {}), claims: { cars: () => [], asks: () => [], loopsDir: join(r.root, "loops"), tip: async () => null, ...facts },
-		ask: async (q) => (q.cmd !== "claim-facts" || !server.on ? { ok: false, error: "unavailable" } : { ok: true, links: {}, taken: [], ended: [], flying: [], ...server.reply?.(q) }) as { ok: boolean } } });
+		ask: async (q) => (q.cmd !== "claim-facts" || !server.on ? { ok: false, error: "unavailable" } : { ok: true, links: {}, taken: [], ended: [], flying: [], ...server.reply?.(q) }) as object as { ok: boolean } } });
 	a.cwd = r.sb;
 	const journal = await attachRealLedger(a, r.sb);
 	await a.start(); await a.promote(); await a.run();
@@ -45,6 +46,18 @@ async function main(id: string, facts: Partial<ClaimDeps> = {}): Promise<Main> {
 	mains.set(id, m);
 	return m;
 }
+/** The main's minute look: what it sent is in the session's file, as pi writes it, and the texts come back. */
+const look = async (a: Main) => {
+	await a.look();
+	return a.sent.splice(0).flatMap((m) => (m.customType === CLAIMS ? [(a.journal.appendCustomMessageEntry(CLAIMS, m.content as string, true, (m as { details?: unknown }).details), m.content as string)] : []));
+};
+/** A turn of the main that says something and changes nothing. */
+const turn = (a: Main, stopReason = "stop") => void a.journal.appendMessage({ role: "assistant", content: [{ type: "text", text: "Still on it." }], api: "x", provider: "x", model: "x", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason, timestamp: Date.now() } as never);
+/** Hour by hour; every message the look sent, with the hour it came in. */
+const pass = async (a: Main, hours: number) => { const out: [number, string][] = []; for (let h = 1; h <= hours; h++) { wait(HOUR); for (const t of await look(a)) out.push([h, t]); } return out; };
+const answer = (a: Agent, params: object) => ok(a, "pool", { action: "answer", ...params });
+const states = (a: Main) => (JSON.parse(readFileSync(join(w.stateDir, "capacity", `${a.id}.json`), "utf8")) as { claims: { id: number; state: string }[] }).claims.map((c) => [c.id, c.state]);
+const live = async (a: Agent) => said(await a.call("todo", { action: "list" }));
 /** What `team_work start` does here once the source has given it the ticket. */
 const start = (a: Agent, ticket = "MP-1") => { const out: { refuse?: string } = {}; a.emit("teamwork:claiming", { v: 1, sessionId: a.id, cwd: r.sb, ticket, out }); return out.refuse; };
 const said = (x: Awaited<ReturnType<Agent["call"]>>) => x.result.content.map((c) => c.text).join("\n");
@@ -137,4 +150,156 @@ test("F207: a ticket left behind by a busy claim file or a crash between the wri
 	await create(a, { subject: "MP-2 api" }); assert.equal(start(a, "MP-2"), undefined); for (let i = 0; i < 2; i++) await minute();
 	await move(a, 2); wait(1000);
 	assert.equal(start(a, "MP-2"), undefined); await minute(); assert.equal(held("MP-2"), "first", "a start after the move is new work, though no todo names it yet");
+});
+
+test("R5: asked, unanswered and unchanged for a day after the turn that took the message, it goes back with its text, evidence, branch and reason; the main hears once, and can claim it again", async () => {
+	const a = await main("first"), code = join(r.root, "code"), git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+	git("init", "-q", "-b", "feat/api", code); git("-C", code, "commit", "-q", "--allow-empty", "-m", "x");
+	const boundBranch = { repo: join(code, ".git"), ref: "feat/api", worktree: code };
+	await create(a, { subject: "MP-1 api", description: "the text", metadata: { ticket: "MP-1", boundBranch } }, { subject: "MP-2 docs" });
+	assert.equal(start(a), undefined);
+	await set(a, 1, { status: "in_progress" }); await set(a, 2, { status: "in_progress" });
+	const [[at, text], ...more] = await pass(a, 26);
+	assert.deepEqual([at, more.length], [24, 0]);
+	assert.match(text!, /^sb: Claimed, and no sign of work for a day: #1 MP-1 \(1 d\), #2 MP-2 \(1 d\)\./);
+	assert.match(text!, /pool \{action: "answer", keep: \[\{id: 1, after: "…"\}, \{id: 2, after: "…"\}\], back: \[\]\}/);
+	assert.match(text!, /no answer and no change a day after this turn, sb gives back to the pool\./);
+	assert.deepEqual(await pass(a, 40), [], "no turn has taken the message yet");
+	turn(a, "error"); assert.deepEqual(await pass(a, 30), [], "a turn that failed took nothing");
+	turn(a); assert.deepEqual(await pass(a, 23), []);
+	assert.deepEqual(items(), []);
+	const [[, told], ...rest] = await pass(a, 5);
+	assert.equal(rest.length, 0);
+	const [one, two] = [items().find((i) => i.task.subject === "MP-1 api")!, items().find((i) => i.task.subject === "MP-2 docs")!];
+	assert.match(told!, new RegExp(`^sb: Back in the pool, .*#1 «MP-1 api» as ${one.id}, #2 «MP-2 docs» as ${two.id}\\..*pool \\{action: "claim", item: "${one.id}"\\}`));
+	assert.equal(one.task.description, "the text");
+	assert.deepEqual(one.task.metadata?.boundBranch, boundBranch);
+	assert.ok(one.history[0]!.why!.endsWith(git("-C", code, "rev-parse", "HEAD").slice(0, 12)));
+	assert.match(one.history[0]!.why!, /^given back by sb: no answer and no change for a day after it asked, last change 2026-12-24T00:0\dZ; feat\/api at [0-9a-f]{12}$/);
+	await minute(); assert.equal(held("MP-1"), undefined);
+	assert.deepEqual(await pass(a, 60), [], "told once, asked no more");
+	await ok(a, "pool", { action: "claim", item: one.id });
+	assert.match(await live(a), /MP-1 api/);
+});
+
+test("the answer: for all, for some, for none, twice, for ids that closed or went back meanwhile; words that say nothing are none", async () => {
+	const a = await main("first");
+	await create(a, ...[1, 2, 3, 4, 5].map((n) => ({ subject: `MP-1${n} work` })));
+	for (const id of [1, 2, 3, 4, 5]) await set(a, id, { status: "in_progress" });
+	assert.equal((await pass(a, 24)).length, 1); turn(a);
+	assert.match(await answer(a, { keep: [{ id: 1, after: "…" }] }), /^Not done: #1: say in after what it is queued behind\.$/);
+	await set(a, 5, { status: "completed" });
+	const first = await answer(a, { keep: [{ id: 1, after: "#2 lands", until: "2d" }, { id: 5, after: "x" }, { id: 9, after: "x" }], back: [2], why: "no room" });
+	assert.match(first, /Kept, queued: #1 until 2026-12-27T00:\d\dZ \(after #2 lands\)/); assert.match(first, /Given back to the pool: #2 as p_/); assert.match(first, /#5 is completed already; #9 is not on your list/);
+	assert.match(items()[0]!.history[0]!.why!, /^given back by its main: no room/);
+	const again = await answer(a, { keep: [{ id: 1, after: "#2 lands", until: "2d" }], back: [2] });
+	assert.match(again, /#1 until 2026-12-27/); assert.match(again, new RegExp(`#2 is in the pool already, as ${items()[0]!.id}; to take it again: pool \\{action: "claim"`));
+	await a.look(); assert.deepEqual(states(a), [[1, "queued"], [3, "unworked"], [4, "unworked"]]);
+	await set(a, 4, { evidence: [{ command: "npm test", result: "pass" }] });
+	const back = await pass(a, 26);
+	assert.match(back[0]![1], /Back in the pool.*#3 «MP-13 work»/); assert.doesNotMatch(back[0]![1], /#1|#4/);
+	assert.match(await answer(a, { keep: [{ id: 3, after: "lunch" }] }), /#3 is in the pool already/, "an answer after the return");
+	assert.equal(items().length, 2);
+});
+
+test("an answer holds for the time it names, three days at most, then the main is asked again; twice in a row without a change is marked for the lead, and nothing answered goes back", async () => {
+	const a = await main("first"), claim = () => (JSON.parse(readFileSync(join(w.stateDir, "capacity", "first.json"), "utf8")) as { claims: { twice?: true; after?: string }[] }).claims[0]!;
+	await create(a, { subject: "MP-1 api" }); await set(a, 1, { status: "in_progress" });
+	assert.equal((await pass(a, 24)).length, 1); turn(a);
+	await answer(a, { keep: [{ id: 1, after: "the release", until: "9d" }] });
+	const again = await pass(a, 80);
+	assert.deepEqual([again.length, again[0]![0]], [1, 72], "three days, whatever it asked for");
+	turn(a); assert.equal(claim().twice, undefined);
+	await answer(a, { keep: [{ id: 1, after: "the release" }] }); await answer(a, { keep: [{ id: 1, after: "the release" }] });
+	await a.look(); assert.deepEqual([claim().twice, claim().after], [true, "the release"]);
+	const third = await pass(a, 30); assert.equal(third.length, 1); turn(a);
+	await set(a, 1, { evidence: [{ command: "npm test", result: "pass" }] }); await a.look();
+	assert.equal(claim().twice, undefined, "a change begins anew");
+	assert.equal(items().length, 0);
+});
+
+test("F202: the order of the work stays: a chain goes back whole, also with what is not started, and a part of it is refused by name", async () => {
+	const a = await main("first"), b = await main("second");
+	await create(a, { subject: "MP-11 base" }, { subject: "MP-12 api" }, { subject: "write it up" }, { subject: "MP-14 alone" }, { subject: "MP-10 before" });
+	await set(a, 5, { status: "in_progress" }); await set(a, 1, { addBlockedBy: [5] }); await set(a, 2, { addBlockedBy: [1] }); await set(a, 3, { addBlockedBy: [2] });
+	await set(a, 5, { status: "completed" });
+	for (const id of [1, 2, 4]) await set(a, id, { status: "in_progress" });
+	const [[, text]] = await pass(a, 24); turn(a);
+	assert.match(text!, /#1 MP-11 \(1 d\), #2 MP-12 \(1 d\), #4 MP-14 \(1 d\), #3 \(1 d\)/);
+	assert.match(await answer(a, { back: [2] }), /^Not done: #2: tied by blockedBy to #1, #3, which would lose its order: name both/);
+	assert.equal(items().length, 0);
+	assert.equal((await pass(a, 26)).length, 1);
+	const of = (s: string) => items().find((i) => i.task.subject === s)!;
+	assert.deepEqual(items().map((i) => i.task.subject).sort(), ["MP-11 base", "MP-12 api", "MP-14 alone", "write it up"], "what was done already is no work");
+	assert.deepEqual([of("MP-11 base").after, of("MP-12 api").after, of("write it up").after], [undefined, [of("MP-11 base").id], [of("MP-12 api").id]]);
+	assert.match(said(await b.call("pool", { action: "claim", item: of("MP-12 api").id })), /wait|depend|block/i);
+	await ok(b, "pool", { action: "claim", item: of("MP-11 base").id });
+});
+
+test("F202: a chain with one part in work stays, all of it", async () => {
+	const a = await main("first");
+	await create(a, { subject: "MP-11 base" }, { subject: "MP-12 api" }); await set(a, 1, { status: "in_progress" }); await set(a, 2, { addBlockedBy: [1] }); await set(a, 2, { status: "in_progress" });
+	for (let i = 0; i < 4; i++) { for (const _ of await pass(a, 20)) turn(a); await set(a, 2, { evidence: [{ command: `npm test ${i}`, result: "pass" }] }); }
+	assert.equal(items().length, 0);
+});
+
+test("F209: a todo whose wait the pool does not know stops no other: it is named, with the reason, and stays", async () => {
+	const a = await main("first");
+	await create(a, { subject: "MP-11 api" }, { subject: "MP-12 page" }); await set(a, 1, { status: "in_progress" }); await set(a, 2, { status: "in_progress" });
+	await set(a, 2, { metadata: { waitsOn: "item:p_zzzzzzzzzz" } });
+	const out = await answer(a, { back: [1, 2] });
+	assert.match(out, /Given back to the pool: #1 as p_/); assert.match(out, /Not done: #2: after or item: link names no item of this project/);
+	assert.match(await live(a), /MP-12 page/);
+});
+
+test("never given back: a car that waits or rides, a question to the boss, a running child, a server that does not say; then it is", async () => {
+	const asks: object[] = [], a = await main("first", { asks: () => asks as never });
+	await create(a, { subject: "MP-1 api" }); await set(a, 1, { status: "in_progress" });
+	assert.equal((await pass(a, 24)).length, 1); turn(a); const uid = JSON.stringify((JSON.parse(readFileSync(join(w.stateDir, "capacity", "first.json"), "utf8")) as { claims: { uid: string }[] }).claims[0]!.uid).slice(1, -1);
+	for (const flying of [[{ todos: [uid], tickets: [] }], [{ todos: [], tickets: ["MP-1"] }], undefined]) { server.reply = () => ({ flying }); await pass(a, 30); assert.equal(items().length, 0, JSON.stringify(flying)); }
+	delete server.reply;
+	asks.push({ id: "A1", subject: "s", asker: "a", where: "w", kind: "boss", since: 0, mine: true, item: { session: "first", id: 1, uid } }); await pass(a, 30); assert.equal(items().length, 0, "the boss is asked");
+	asks[0] = { id: "A2", subject: "s", asker: "a", where: "w", kind: "boss", since: 0, mine: true }; await pass(a, 30); assert.equal(items().length, 0, "asked about nobody knows what");
+	asks.length = 0; server.on = false; await pass(a, 30); assert.equal(items().length, 0, "a dead server"); server.on = true;
+	kids({ id: "r1", name: "w-mp1", startTime: Date.now() }); await pass(a, 3); assert.equal(items().length, 0, "a child"); kids();
+	for (const _ of await pass(a, 30)) turn(a); for (const _ of await pass(a, 30)) turn(a);
+	assert.equal(items().length, 1);
+});
+
+test("a crash after the ledger moved it and before the pool had it: the next look posts it, once, and tells the main once", async () => {
+	const a = await main("first");
+	await create(a, { subject: "MP-1 api" }); await set(a, 1, { status: "in_progress" }); assert.equal((await pass(a, 24)).length, 1); turn(a); await pass(a, 23);
+	const lock = join(w.stateDir, "pool", "move-posts"); mkdirSync(join(lock, ".."), { recursive: true }); writeFileSync(lock, "in the way");
+	await pass(a, 2); assert.equal(items().length, 0); assert.match(await live(a), /\[moved\] #1 MP-1 api/);
+	rmSync(lock);
+	const told = await pass(a, 3);
+	assert.deepEqual([told.length, items().length], [1, 1]);
+	assert.match(items()[0]!.history[0]!.why ?? "", /^given back by sb: no answer/);
+});
+
+test("an item from the pool goes back into its own item, with the evidence of its copy", async () => {
+	const a = await main("first"), b = await main("second");
+	await ok(b, "pool", { action: "post", what: "Port the parser", ticket: "MP-1" });
+	const { id } = items()[0]!;
+	await ok(a, "pool", { action: "claim", item: id }); assert.equal(start(a), undefined);
+	await set(a, 1, { status: "in_progress", evidence: [{ command: "npm test", result: "pass" }] });
+	assert.equal((await pass(a, 24)).length, 1); turn(a);
+	assert.equal((await pass(a, 26)).length, 1);
+	assert.deepEqual(items().map((i) => [i.id, i.state, i.claim]), [[id, "open", undefined]]);
+	assert.equal((items()[0]!.task.evidence as unknown[]).length, 1);
+	assert.match(items()[0]!.history.at(-1)!.why!, /^given back by sb/);
+	await minute(); await ok(b, "pool", { action: "claim", item: id });
+});
+
+test("R7: a todo whose ticket ended at its source closes as settled by it, unchecked, and an answer opens it again for good; one that only names it in its subject is asked about", async () => {
+	const a = await main("first"), end = (id: string) => { openStore(storeDirFor(r.sb).dir).transactSteps(uids.get(id)!, "sync", [(x) => releaseOp(x, { now: Date.now(), outcome: "done", why: "closed at source" })]); };
+	await create(a, { subject: "the api", metadata: { ticket: "MP-1" } }, { subject: "Clean up after MP-2" }, { subject: "next" });
+	await set(a, 1, { status: "in_progress" }); await set(a, 2, { status: "in_progress" }); await set(a, 3, { addBlockedBy: [1] });
+	end("MP-1"); end("MP-2");
+	assert.deepEqual(await pass(a, 23), []);
+	const texts = (await pass(a, 2)).map(([, t]) => t).join("\n");
+	assert.match(texts, /Closed as settled by its ticket, its check not run: #1 \(MP-1 is done at its source\)/); assert.match(texts, /Can go on now: #3/); assert.match(texts, /#2 MP-2 \(1 d; MP-2 is done at its source\)/);
+	assert.match(await answer(a, { keep: [{ id: 1, after: "the docs" }] }), /Kept, queued: #1/);
+	await pass(a, 100);
+	assert.equal(states(a).some(([id]) => id === 1) || items().some((i) => i.task.subject === "the api"), true, "its main said that work is left: the ticket closes it no second time");
 });

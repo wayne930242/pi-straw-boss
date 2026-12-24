@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { MainCap, MainFacts } from "../capacity.ts";
-import { type ClaimRow, keyOf, stillOf, stillText } from "../claims.ts";
+import { type ClaimRow, keyOf, leadOf, stillOf, stillText } from "../claims.ts";
 import { coordinator, currentLead, type LocalNet, projectMains, wrapHeld } from "../factory.ts";
 import { leadSessions } from "../lead.ts";
 import { readJson } from "../netdata.ts";
@@ -23,7 +23,7 @@ function idleGroup(m: MainFacts | undefined, cap: MainCap | undefined, now: numb
 }
 
 /** A claimed todo as a list's mark: a second wait that ran out (R6) is news of its own. Its uid, so that a rotation is none. */
-const markOf = (session: string, r: ClaimRow) => `${r.uid ?? `${session}${keyOf(r)}`}${r.state === "lead" ? "!" : ""}`;
+const markOf = (session: string, r: ClaimRow) => `${r.uid ?? `${session}${keyOf(r)}`}${r.state === "lead" ? "!" : r.twice ? "~" : ""}`;
 
 /** One capacity scan, no sessions polled. Exits retire their marks immediately. A failed send or a throttled entry stays pending only while it still belongs on the list. */
 export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], readings: MainCap[], now: number, tell: (id: string, text: string) => Promise<unknown>) {
@@ -46,8 +46,8 @@ export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], 
 		const next: List = { lead, ...(typeof raw.sent === "number" && { sent: raw.sent }), members: [] };
 		for (const m of mains) {
 			if (m.project !== project || m.id === lead) continue;
-			const claims = caps.get(m.id)?.claims, rows = m.left ? [] : stillOf(claims);
-			const kept = m.left ? [] : claims ? claims.filter(r => r.state === "unknown").flatMap(r => [markOf(m.id, r), markOf(m.id, { ...r, state: "lead" })]).filter(k => told.has(k)) : marks(m.id);
+			const claims = caps.get(m.id)?.claims, rows = m.left ? [] : leadOf(claims);
+			const kept = m.left ? [] : claims ? claims.filter(r => r.state === "unknown" || (r.state === "queued" && !r.twice)).flatMap(r => [markOf(m.id, r), markOf(m.id, { ...r, state: "lead" }), markOf(m.id, { ...r, twice: true })]).filter(k => told.has(k)) : marks(m.id);
 			if (kept.length) dark[m.id] = kept;
 			if (rows.length) {
 				const keys = rows.map(r => markOf(m.id, r)), known = keys.filter(k => told.has(k)), member: Member = { id: m.id, name: m.name, group: STILL, pending: known.length < keys.length, todos: known };
@@ -64,7 +64,7 @@ export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], 
 			const rows = idle ? IDLE.map(group => `${group}: ` + (next.members.filter(m => m.group === group).map(who).join(", ") || "none")) : [];
 			const text = [`Project ${project} ${idle ? "wrap-up " : ""}(+ new):`, ...rows, ...(still.size ? [`${STILL}: ${[...still].map(([m, r]) => `${who(m)}: ${stillText(r, now)}`).join("; ")}`] : []),
 				...(idle ? ["Use your judgment: ask a main to wrap (boss_close_wrapped with request: true), leave it open, or give it work. Bring what remains to the boss in one list, not one question per main."] : []),
-				...(still.size ? ["sb asks each of these mains itself, once. Step in where nothing changes, or a second wait ran out: give the work to another main, or bring it to the boss."] : [])];
+				...(still.size ? ["sb asks each of these mains itself which it keeps, and gives back to the pool what gets no answer for a day. Step in where a second wait ran out, or a main keeps work twice without a change: give it to another main, or bring it to the boss."] : [])];
 			const result = await tell(lead, text.join("\n")).catch(() => undefined);
 			if (result === "delivered" || result === "queued") {
 				next.sent = now;
@@ -82,15 +82,19 @@ export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], 
 export async function waitedOut(dir: string, net: LocalNet, facts: MainFacts[], readings: MainCap[], now: number, tellTower: (workspace: string, text: string, key: string) => Promise<boolean>) {
 	const file = join(dir, "capacity", "_waited.json"), raw = readJson(file).told, told: Record<string, number> = typeof raw === "object" && raw !== null ? { ...raw as Record<string, number> } : {}, was = JSON.stringify(told);
 	const projects = new Map(projectMains(dir, net).map(m => [m.id, m.project])), caps = new Map(readings.map(c => [c.session, c]));
-	for (const m of facts) {
+	const kinds = [
+		{ is: (r: ClaimRow) => r.state === "lead", as: { state: "lead" }, text: "waited twice on a name and both waits ran out, with no change between", then: "sb asks it no more. Decide who goes on with it: that main, another, or the boss." },
+		{ is: (r: ClaimRow) => r.state !== "lead" && r.twice === true, as: { twice: true }, text: "was asked twice, and answered both times that it will do it, with no change between", then: "sb keeps asking it, and gives nothing back that it answers for. Decide whether the work waits there or goes to another main." },
+	] as const;
+	for (const m of facts) for (const kind of kinds) {
 		const claims = caps.get(m.session)?.claims, project = projects.get(m.session), lead = project && currentLead(dir, project, net);
 		if (!claims || m.role !== "main") continue; // a file that says nothing forgets nothing
-		const rows = stillOf(claims).filter(r => r.state === "lead");
-		for (const r of claims) if (r.state !== "lead" && r.state !== "unknown") delete told[markOf(m.session, { ...r, state: "lead" })];
-		const news = rows.filter(r => told[markOf(m.session, r)] === undefined);
+		const rows = leadOf(claims).filter(kind.is), mark = (r: ClaimRow) => markOf(m.session, { ...r, state: "unworked", ...kind.as });
+		for (const r of claims) if (!kind.is(r) && r.state !== "unknown") delete told[mark(r)];
+		const news = rows.filter(r => told[mark(r)] === undefined);
 		if (!news.length || (lead && lead !== m.session)) continue;
-		const text = `sb: claimed work of main ${JSON.stringify(m.name)} (session ${m.session}) waited twice on a name and both waits ran out, with no change between: ${stillText(news, now, "")}. sb asks it no more. Decide who goes on with it: that main, another, or the boss.`;
-		if (await tellTower(m.workspace, text, `claims:${m.session}:${news.map(keyOf).join(",")}:${now}`).catch(() => false)) for (const r of news) told[markOf(m.session, r)] = now;
+		const text = `sb: claimed work of main ${JSON.stringify(m.name)} (session ${m.session}) ${kind.text}: ${stillText(news.map(r => ({ ...r, twice: undefined })), now, "")}. ${kind.then}`;
+		if (await tellTower(m.workspace, text, `claims:${m.session}:${news.map(keyOf).join(",")}:${now}`).catch(() => false)) for (const r of news) told[mark(r)] = now;
 	}
 	for (const [k, at] of Object.entries(told)) if (!(now - at < KEEP_MS)) delete told[k];
 	if (JSON.stringify(told) !== was) writeJson(file, { v: 1, told });

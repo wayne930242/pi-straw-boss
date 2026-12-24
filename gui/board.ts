@@ -31,7 +31,7 @@ type Opts = { locale?: "en" | "zh-TW" };
 const nameOf = (r: BoardViewRow) => r.main || r.session.slice(0, 8);
 const live = (r: BoardViewRow) => r.state !== "ended";
 
-/** The fold's counts: `12 lines (2 idle, 1 ended, 3 not written, 2 claimed, not worked)`. A line is a row that has text; a live main with none is "not written". */
+/** The fold's counts: `12 lines (2 idle, 1 ended, 3 not written, 2 no sign of work)`. A line is a row that has text; a live main with none is "not written". */
 export function boardCounts(rows: BoardViewRow[], o?: Opts) {
 	const idle = rows.filter((r) => r.stale).length, ended = rows.filter((r) => !live(r)).length, bare = rows.filter((r) => live(r) && r.now === undefined).length, lines = rows.length - bare, claimed = rows.reduce((n, r) => n + (live(r) ? r.claims?.todos ?? 0 : 0), 0);
 	const parts = [idle && m.board_part_idle({ count: idle }, o), ended && m.board_part_ended({ count: ended }, o), bare && m.board_part_bare({ count: bare }, o), claimed && m.board_part_claimed({ count: claimed }, o)].filter(Boolean);
@@ -65,9 +65,10 @@ export function rowCapText(r: BoardViewRow, o?: Opts): string {
 /** A row's snoozes of its stale reminder, the reason last (docs/specs/2026-11-28-stale-snooze.md): `snoozed until 14:30: CI runs · #3 snoozed until train-a changes: lands next`. */
 export const snoozeText = (r: BoardViewRow, o?: Opts): string => (r.snoozes ?? []).map((s) => `${s.todo !== undefined ? `#${s.todo} ` : ""}${s.watch !== undefined ? m.board_snoozed_watch({ key: s.watch, why: s.why }, o) : m.board_snoozed({ time: hm(s.until), why: s.why }, o)}`).join(m.board_cap_sep({}, o));
 const DAY = 86_400_000, days = (since: number, now: number) => String(Math.max(1, Math.floor((now - since) / DAY)));
-/** A row's claimed todos nobody works on (docs/specs/2026-12-24-claims.md): `claimed, not worked, 6 d`; the days are counted here, so the snapshot does not move with them. */
+/** A row's claimed todos nobody works on (docs/specs/2026-12-24-claims.md), those without a sign of work apart from those that wait their turn: `no sign of work, 6 d · queued, 2 d (after the release)`; the days are counted here, so the snapshot does not move with them. */
 export const claimText = (c: ClaimSum, now: number, o?: Opts): string => [
 	...(c.todos ? [c.todos === 1 ? m.board_claim_one({ days: days(c.since!, now) }, o) : m.board_claim_many({ count: c.todos, days: days(c.since!, now) }, o)] : []),
+	...(c.queued ? [c.queued > 1 ? m.board_queued_many({ count: c.queued, days: days(c.queuedSince!, now) }, o) : c.after ? m.board_queued_after({ days: days(c.queuedSince!, now), after: c.after === "car" ? m.board_queued_car({}, o) : c.after }, o) : m.board_queued_one({ days: days(c.queuedSince!, now) }, o)] : []),
 	...(c.unknown && c.todos ? [m.board_claim_more({ count: c.unknown }, o)] : c.unknown || c.older ? [m.board_claim_unknown({}, o)] : [])].join(m.board_cap_sep({}, o));
 const claimFacts = new WeakMap<HTMLElement, ClaimSum>();
 function claimChip(c: ClaimSum, now: number) { const el = h("span", { class: "board-claim", ...(c.todos ? { "data-late": "" } : {}) }, claimText(c, now)); claimFacts.set(el, c); return el; }

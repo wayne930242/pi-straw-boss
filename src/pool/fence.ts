@@ -48,7 +48,7 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 		if (change.op === 'move' && change.params.to === 'pool') {
 			const no = poster(); if (no) return `sb: nothing moved to the pool: ${no}`;
 			const ids = new Set(Array.isArray(change.params.ids) ? change.params.ids : []), tasks = change.before.filter(isObject).filter(t => ids.has(t.id));
-			if (tasks.some(poolMark)) return 'sb: a claimed pool task is not moved to the pool: give it back with `pool return` (or delete its copy).';
+			if (tasks.some(t => poolMark(t) && !kit.s.giving?.has(t.id))) return 'sb: a claimed pool task is not moved to the pool: give it back with `pool return` (or delete its copy).';
 			return moveWaitRefusal(guiDir, change.cwd || cfg.cwd(), tasks, cfg.now());
 		}
 		// A clear would drop a claimed copy with no tombstone, leaving its item claimed (review F011).
@@ -77,6 +77,7 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 			try {
 				if (t.status === "deleted" && isObject(t.moved) && typeof t.moved.to === "string") {
 					const to = t.moved.to;
+					if (to === "pool") continue; // sb gives it back: the post ends the claim, with the order of the batch (pool/movejournal.ts)
 					handItem(guiDir, m.key, m.item, m.claim, to, now); // the record's holder moves with the claim (handOp, RV2-F001)
 				} else if (t.status === "deleted" && it.claim!.cars?.length) continue; // tidied away while its work rides: the item ends with the car (server/poolwatch.ts)
 				else if (t.status === "deleted") returnItem(guiDir, m.key, m.item, { n: m.claim, now, why: "its holder deleted its copy", copy: t, ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });

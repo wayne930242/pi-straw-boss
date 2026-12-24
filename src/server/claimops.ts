@@ -4,6 +4,7 @@ import { parseLinks } from "../pool/links.ts";
 import { devicePool } from "../pool/store.ts";
 import { type CarFile, endOf } from "../train/cars.ts";
 import { type LinkWait, readWaits } from "./linkwaits.ts";
+import { inFlight, type Slip, whereOf } from "./carplace.ts";
 import type { Slot } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
 import { listServices } from "./towerstore.ts";
@@ -12,7 +13,7 @@ import { waitResolver } from "./waitresolve.ts";
 // What a main's own look cannot read by itself (claimlook.ts, docs/specs/2026-12-24-claims.md): what stands behind the links its todos wait on, and the link waits that were taken and then left (R9). It reads what the server
 // already holds, on that look's request; it grants nothing and changes nothing.
 
-export interface ClaimOps { slot: Slot; /** The car book's cars; none while the server still starts. */ cars(): readonly CarFile[] | undefined; /** What the device of a teammate can take, none while it is not heard. */ caps?(team: string, device: string): readonly string[] }
+export interface ClaimOps { slot: Slot; /** The car book's cars; none while the server still starts. */ cars(): readonly CarFile[] | undefined; /** Every slip that counts (carplace.ts), what no integrator answered yet included. */ slips?(): readonly Slip[] | undefined; /** What the device of a teammate can take, none while it is not heard. */ caps?(team: string, device: string): readonly string[] }
 const SESSION = /^[\w.:-]{1,128}$/, LINKS = 200;
 
 /** A link as the claimed-work rules read it. A closed row says nothing of a link the server knows nothing of: that is `unknown`, never `open`. */
@@ -45,6 +46,12 @@ export function takenWaits({ slot, caps }: Pick<ClaimOps, "slot" | "caps">, sess
 /** The cars of `sessions` that ended, as long as the book keeps them: a car's row leaves its main half an hour after its end. */
 export const endedCars = (cars: readonly CarFile[], sessions: ReadonlySet<string>) => cars.flatMap((c) => ((at) => (sessions.has(c.coordinator) && Number.isFinite(at) ? [{ tickets: c.car.tickets, at }] : []))(Date.parse(endOf(c)?.at ?? "")));
 
+/** The work that waits to be received or rides, and what nothing says of: by its todo, whoever sent it, and by its tickets where one of `sessions` did. */
+export const flyingWork = (slips: readonly Slip[], sessions: ReadonlySet<string>) => slips.flatMap((s) => {
+	const where = whereOf(s, slips), todos = [s.todo, ...(s.took ?? [])].filter((t) => t !== undefined && t !== "none"), tickets = sessions.has(s.from) ? s.tickets : [];
+	return (where === undefined || inFlight(where)) && (todos.length || tickets.length) ? [{ todos, tickets }] : [];
+});
+
 /** `claim-facts {sessions, links}`: undefined for another command. */
 export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | undefined {
 	if (request.cmd !== "claim-facts") return undefined;
@@ -52,5 +59,5 @@ export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | und
 	if (!Array.isArray(sessions) || !sessions.length || sessions.length > 16 || !sessions.every((x) => typeof x === "string" && SESSION.test(x)) || !Array.isArray(links) || links.length > LINKS || !links.every((x) => typeof x === "string" && x.length <= 300 && ![undefined, "invalid"].includes(parseLinks(x) as never)))
 		return Promise.resolve({ ok: false, error: `sb: claim-facts takes sessions, and at most ${LINKS} links` });
 	const cars = o.cars() ?? [], mine = new Set(sessions as string[]);
-	return linkFacts(o.slot.stateDir, cars, links as string[]).then((facts) => ({ ok: true, links: facts, taken: takenWaits(o, sessions as string[]), ended: endedCars(cars, mine) }), (error: Error) => ({ ok: false, error: error.message }));
+	return linkFacts(o.slot.stateDir, cars, links as string[]).then((facts) => ({ ok: true, links: facts, taken: takenWaits(o, sessions as string[]), ended: endedCars(cars, mine), ...((slips) => slips && { flying: flyingWork(slips, mine) })(o.slips?.()) }), (error: Error) => ({ ok: false, error: error.message }));
 }

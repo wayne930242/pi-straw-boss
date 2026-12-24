@@ -22,6 +22,9 @@ import { promote, promoteParks, recordPoolSlips } from "./promote.ts";
 import { claimable, HISTORY, type Item, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
 import { findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
 import { timeBlocked } from './timeblock.ts';
+import { dropBackNotes, noteBack } from "./backnote.ts";
+import { poolMark } from "./waits.ts";
+import { ledgerOfBranch } from "../todo/replay.ts";
 import { poolTodoResult } from './timehint.ts';
 import { branchProblem } from "../workerslip.ts";
 
@@ -29,13 +32,14 @@ import { branchProblem } from "../workerslip.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release. return: release/decline. offer (held): item,for. list: all adds taken. promote item to ticket on notice/boss request.";
+export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release. return: release/decline. offer (held): item,for. list: all adds taken. promote item to ticket on notice/boss request. answer: sb's question on idle todos: keep, back.";
 export const poolParameters = () => Type.Object({
-	action: Type.String({ enum: ["post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote"] }),
+	action: Type.String({ enum: ["post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote", "answer"] }),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
 	until: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
 	device: Type.Optional(Type.String()), worker: Type.Optional(Type.Object({ branch: Type.String(), base: Type.Optional(Type.String()), model: Type.Optional(Type.String()) })),
+	keep: Type.Optional(Type.Array(Type.Object({ id: Type.Number(), after: Type.String(), until: Type.Optional(Type.String()) }))), back: Type.Optional(Type.Array(Type.Number())),
 });
 
 /** A local tower run's one pool call (it has no `pool` tool): the mark `pool {action: "unplaceable"}` makes in a pi tower, checked and written by the sb server (server/runtools.ts). */
@@ -54,6 +58,7 @@ export interface PoolDeps {
 	ask?: Ask | undefined;
 	pull?(item:string,device:string,approve:boolean):Promise<string>;
 	priorityProof?: TurnProof;
+	/** `answer`: which todos this main keeps and which it gives back (claimback.ts). */ answer?(p: Json, cwd: string): Promise<{ text: string; details: unknown }>;
 	/** This main's kind (mainduty.ts), none for a tower. */ duty(): string | undefined;
 	/** A teammate's turn runs here. */ remote(): boolean;
 	/** This main's topic, none for a session that holds none. */ topic(cwd: string): Topic | undefined;
@@ -161,6 +166,10 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		}
 		if (d.remote()) throw new Error("a teammate's turn takes no pool action here: this computer's pool is its own"); // review F017
 		if (!who() && p.action !== 'wait') throw new Error('this agent may only post or wait; only a tab main claims');
+		if (p.action === 'answer') {
+			if (who() !== 'main' || !d.answer) throw new Error('answer is for a main that sb asked about its todos');
+			return d.answer(p, cwd);
+		}
 		// A dispatched item named explicitly is found across pools when it is the caller's lineage's offer or claim (docs/specs/2026-12-11-tower-dispatch.md §5, RV-F001, RV-F022), or its requester's to withdraw (A2).
 		const named = typeof p.item === "string" && ["claim", "return", "offer", "drop"].includes(String(p.action)) ? findItem(guiDir, p.item) : undefined;
 		const across = named && named.item.dispatch && (dispatchMine(named.item, me(), lineage) || (p.action === "drop" && (named.item.dispatch.requester.id === me() || lineage(named.item.dispatch.requester.id).includes(me())))) ? named : undefined;
@@ -248,7 +257,29 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		}));
 	};
 	pi.on("agent_end", (_event, ctx) => { flushMoves(ctx?.cwd ?? cfg.cwd()); });
-	return { flushMoves,
+	/** The item a todo of this list became, by its uid. */
+	const itemOfTodo = (cwd: string, uid: string) => readItems(guiDir, poolKey(cwd).key).filter((i) => i.movedUid === uid || (i.task.uid === uid && i.posted.by === `session:${me()}`)).at(-1);
+	/** Gives todos of this list back to the pool in one move of the ledger, which refuses the whole of it or none, and posts them. Todos that moved and were not posted (a crash between the two) are posted now. */
+	async function giveBack(cwd: string, uids: readonly string[], why: string): Promise<{ items: Record<string, Item> } | { refusal: string }> {
+		const no = !poolEnabled(guiDir) ? "the pool is off" : refusePoster(), list = ledgerOfBranch(s.branch())?.tasks ?? [], live = (t: Json) => t.status !== "deleted" || (isObject(t.moved) && t.moved.to === "pool");
+		if (no) return { refusal: no };
+		const named = list.filter((t) => typeof t.uid === "string" && uids.includes(t.uid) && live(t)), gone = named.flatMap((t) => (isObject(t.moved) ? [t.moved.moveId] : [])), batch = gone.length ? list.filter((t) => isObject(t.moved) && t.moved.moveId === gone[0]) : named;
+		if (named.length !== new Set(uids).size) return { refusal: "the list changed meanwhile" };
+		const marks = Object.fromEntries(batch.flatMap((t) => ((m) => (m ? [[t.uid as string, m.item]] : []))(poolMark(t)))), req: { v: 1; sessionId: string; ids: number[]; to: string; expected: unknown; out?: Promise<{ ok: boolean; movePath?: string; refusal?: string }> } = { v: 1, sessionId: me(), ids: batch.map((t) => t.id), to: "pool", expected: list };
+		if (!gone.length) noteBack(guiDir, uids, { by: me(), at: cfg.now(), why });
+		s.giving = new Set(req.ids);
+		let moved: { ok: boolean; movePath?: string; refusal?: string } | undefined;
+		try { pi.events.emit("todo:move", req); moved = await req.out; } catch (error) { moved = { ok: false, refusal: (error as Error).message }; } finally { delete s.giving; }
+		if (!moved?.ok || !moved.movePath) {
+			if (!gone.length && !(ledgerOfBranch(s.branch())?.tasks ?? []).some((t) => uids.includes(String(t.uid)) && t.moved)) dropBackNotes(guiDir, uids);
+			return { refusal: moved?.refusal?.slice(0, 300) ?? "the todo list here moves nothing for sb (pi-todo-ledger 0.20 or later does)" };
+		}
+		pending.add(moved.movePath); flushMoves(cwd);
+		const items = Object.fromEntries(uids.flatMap((uid) => ((it) => (it ? [[uid, it]] : []))(marks[uid] ? readItem(guiDir, poolKey(cwd).key, marks[uid]) : itemOfTodo(cwd, uid))));
+		if (Object.keys(items).length) dropBackNotes(guiDir, uids);
+		return { items };
+	}
+	return { flushMoves, giveBack, itemOfTodo,
 		/** Why this session may not post now, or none: the guard sb-pool refuses its move to `pool` on it (fence.ts). */
 		refusal: refusePoster,
 		addTool() {

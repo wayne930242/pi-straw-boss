@@ -356,6 +356,7 @@ test("F201: what a main can neither start nor wait for goes to the project's lea
 	for (const [who, word] of [[undefined, /call_tower \{why: "blocked"/], ["main-1", /call_tower \{why: "blocked"/], ["main-9", /call_peer \{to: "lead"/]] as const) {
 		const m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1)])] }), at = leadProject(r.a.cwd ?? process.cwd());
 		assert.ok(at.ok);
+		writeFileSync(join(m.w.stateDir, "config.json"), JSON.stringify({ pool: { enabled: false } })); // with the pool on it is given back there
 		const seat = who && takeLock(join(m.w.stateDir, "leads", at.project), "main", { train: who, step: 0 });
 		assert.match((await r.look())[0]!, word, who ?? "nobody");
 		if (seat && seat.ok) seat.release();

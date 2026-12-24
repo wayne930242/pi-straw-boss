@@ -66,6 +66,8 @@ export interface State {
 	holdsTower: boolean;
 	/** This main stepped down for boss_rotate's new session (membership.ts `resign`): its guard crowns no one meanwhile; a rotation that fails before pi's teardown clears it and claims again. */
 	rotating?: boolean;
+	/** The todos sb itself gives back to the pool now (pool/tool.ts `giveBack`): the guard sb-pool lets a copy of a pool item go with them. */
+	giving?: ReadonlySet<unknown>;
 	handing?: boolean; // prevents a competing rotation or close while opening the successor
 	/** Why this session cannot join: it sits in a sub workspace, or Herdr could not say whether it does. */
 	barred: string | undefined;

@@ -11,8 +11,8 @@ import { duty, Factory, MIN } from "./factory-world.ts";
 
 // Who else hears of claimed work that stands still (docs/specs/2026-12-24-claims.md, R4 and R6): the project's lead in its list, a fourth group; and where no lead is, the workspace's tower, for a second named wait that ran out.
 
-let w: Factory, lead: string[], tower: string[], mark: string;
-beforeEach(() => { w = new Factory(); lead = []; tower = []; mark = ""; });
+let w: Factory, lead: string[], tower: string[], seen: string[], mark: string;
+beforeEach(() => { w = new Factory(); lead = []; tower = []; seen = []; mark = ""; });
 afterEach(() => w.stopAll());
 const uid = (n: number) => `t_aaaaaaaaa${String.fromCharCode(97 + n)}`;
 const row = (id: number, state: ClaimRow["state"], age: number, more: Partial<ClaimRow> = {}): ClaimRow => ({ id, uid: uid(id), name: `MP-${id}`, since: w.now - age, state, claimed: true, ...more });
@@ -21,11 +21,11 @@ const cap = (session: string, claims: ClaimRow[] | undefined, more: Partial<Main
 async function tick(took = true) {
 	let done = false;
 	const stop = startCap({ stateDir: w.stateDir, now: () => w.now, log: () => {}, run: w.herdr.runFor("wA:p1"), sessions: async () => await w.broker.sessionList() as never, unattended: () => false, monitorPanes: () => new Set(), watches: () => [], allies: () => [],
-		towers: () => ({ status: () => [{ workspace: "wA", id: "tower-wA" }], head: { status: () => undefined }, runs: { notice: (to: string, text: string, key: string) => { if (text.includes("ran out")) (tower.push(`${to}|${text}`), mark = key); return took; } } }) as never,
+		towers: () => ({ status: () => [{ workspace: "wA", id: "tower-wA" }], head: { status: () => undefined }, runs: { notice: (to: string, text: string, key: string) => { if (text.includes("asked twice")) seen.push(`${to}|${text}`); if (text.includes("ran out")) (tower.push(`${to}|${text}`), mark = key); return took; } } }) as never,
 		tellSession: async (id, line) => { if (id === "lead" && line.startsWith("Project")) lead.push(line); return took ? "delivered" : false; }, over: { pool: async () => { done = true; } } });
 	try { await until(() => done, "capacity tick"); } finally { stop?.(); }
 }
-const CLAIMED = (rows: string) => [`Project acme (+ new):`, `claimed, not worked: ${rows}`, "sb asks each of these mains itself, once. Step in where nothing changes, or a second wait ran out: give the work to another main, or bring it to the boss."].join("\n");
+const CLAIMED = (rows: string) => [`Project acme (+ new):`, `claimed, not worked: ${rows}`, "sb asks each of these mains itself which it keeps, and gives back to the pool what gets no answer for a day. Step in where a second wait ran out, or a main keeps work twice without a change: give it to another main, or bring it to the boss."].join("\n");
 
 test("R4: the lead's list has a fourth group, with each main's claimed todos and their age, also of a standing main and of one that works; not the worked, the waiting, the unknown and the unclaimed", async () => {
 	const { main } = await w.pair();
@@ -110,4 +110,14 @@ test("F108: a main that one look does not show, as in a reload, is no news when 
 	delete pane.tokens.sb_role; w.now += 31 * MIN; await tick(); w.now += 25 * HOUR; await tick();
 	pane.tokens.sb_role = role; cap(main.id, [row(1, "unworked", 5 * DAY)]); await tick();
 	assert.equal(lead.length, 3);
+});
+
+test("work its main answers for twice in a row without a change: the lead hears of it once, through every further answer, and the tower where no lead is", async () => {
+	const { main, lead: seat } = await w.pair(), twice = { twice: true as const, after: "the release" };
+	const steps: [ClaimRow, number][] = [[row(1, "unworked", 2 * DAY), 1], [row(1, "queued", 3 * DAY, { after: "the release" }), 1], [row(1, "unworked", 4 * DAY), 1], [row(1, "queued", 5 * DAY, twice), 2], [row(1, "unworked", 6 * DAY, { twice: true }), 2], [row(1, "queued", 7 * DAY, twice), 2]];
+	for (const [claim, told] of steps) { cap(main.id, [claim]); w.now += 31 * MIN; await tick(); assert.equal(lead.length, told, JSON.stringify(claim)); }
+	assert.match(lead[1]!, /\+"main" \(main\): #1 MP-1 \(5 d, kept twice without a change, after the release\)/);
+	assert.deepEqual(tower, []);
+	cap(seat.id, [row(9, "queued", 4 * DAY, twice)]); await tick(false); await tick(); w.now += DAY; await tick();
+	assert.equal(seen.length, 2); assert.equal(seen[1], `wA|sb: claimed work of main "lead" (session lead) was asked twice, and answered both times that it will do it, with no change between: #9 MP-9 (4 d). sb keeps asking it, and gives nothing back that it answers for. Decide whether the work waits there or goes to another main.`);
 });
