@@ -203,12 +203,12 @@ test("a claim whose folder is gone offers no `git worktree add` that git refuses
 	git(code, "worktree", "repair", moved);
 	const d = w.agent({ id: "dddddddd-1", name: "w-old", tab: "wA:t8", pane: "wA:p8" });
 	d.cwd = moved; await d.start();
-	assert.equal(await claimed(bound()), says(`${gone} and the branch is checked out in ${moved}. w-old (dddddddd) works there now.`));
+	assert.equal(await claimed(bound()), says(`${gone} and feat/x is checked out in ${moved}. w-old (dddddddd) works there now.`));
 	renameSync(moved, tree);
 	assert.equal(await claimed(bound({ worktree: join(root, "trees", "old") })), says(`; its folder ${join(root, "trees", "old")} is gone, but git still lists a worktree at ${moved}: git worktree add needs -f. Nobody works there now.`));
 	git(code, "worktree", "add", "-q", "-f", join(root, "trees", "old"), "feat/x"); // as the note says
 	git(join(root, "trees", "old"), "checkout", "-q", "--detach"); renameSync(tree, join(root, "trees", "off")); git(code, "worktree", "prune"); git(code, "checkout", "-q", "feat/x");
-	assert.ok((await claimed(bound()))?.includes(`${gone} and the branch is checked out in ${code}. main c (cccccccc)`), "the main checkout, where the claimers before run");
+	assert.ok((await claimed(bound()))?.includes(`${gone} and feat/x is checked out in ${code}. main c (cccccccc)`), "the main checkout, where the claimers before run");
 });
 
 test("a claim of work in a submodule finds its branch, and the command it names brings the folder back", async () => {
@@ -219,7 +219,7 @@ test("a claim of work in a submodule finds its branch, and the command it names 
 	git(repo, "worktree", "add", "-q", m.tree("one"), "feat/x");
 	assert.equal(git(m.tree("one"), "branch", "--show-current"), "feat/x");
 	git(m.tree("one"), "checkout", "-q", "--detach"); renameSync(m.tree("one"), join(root, "trees", "off")); git(repo, "worktree", "prune"); git(join(m.sup, "apps", "one"), "checkout", "-q", "feat/x");
-	assert.equal(await claimed(m.bound("one")), say(`; its folder ${m.tree("one")} is gone and the branch is checked out in ${join(m.sup, "apps", "one")}. Nobody works there now.`), "the submodule's own folder");
+	assert.equal(await claimed(m.bound("one")), say(`; its folder ${m.tree("one")} is gone and feat/x is checked out in ${join(m.sup, "apps", "one")}. Nobody works there now.`), "the submodule's own folder");
 });
 
 test("a claim says nothing of work without a branch, of a branch that is gone, of a folder that is no worktree, or where git or the sessions do not answer", async () => {

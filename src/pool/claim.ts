@@ -5,7 +5,7 @@ import { ledgerList } from "../forkimport.ts";
 import type { Ask } from "../host.ts";
 import type { Kit } from "../state.ts";
 import { readTickets } from "../ticketindex.ts";
-import { claimNote } from "../samework.ts";
+import { claimNote, lookOf } from "../samework.ts";
 import { claimReservation, deviceRoom } from "../workercap.ts";
 import { boundRefusal, sourceFree } from "./bound.ts";
 import { importClaim } from "./claim-import.ts";
@@ -66,7 +66,11 @@ async function plainClaim(kit: Kit, side: ClaimSide, it: Item) {
 		return { refusal: room };
 	}
 	const { task } = got.item, done = await importClaim(pi.events, by, task.subject, { item: it.id, claim: got.n, path: got.file });
-	const note = await claimNote(kit, task, side.cwd).catch(() => undefined);
+	return withNote(kit, side.cwd, done, task);
+}
+/** The claim's answer, and what `task`, work somebody began, left on its branch. */
+async function withNote<T extends { text: string }>(kit: Kit, cwd: string, done: T, task?: Item["task"]): Promise<T> {
+	const note = task && await claimNote(lookOf(kit), task, cwd);
 	return note ? { ...done, text: `${done.text}\n${note}` } : done;
 }
 
@@ -142,7 +146,9 @@ export async function claimWork(kit: Kit, side: ClaimSide) {
 				return allowed(current) ?? checkTicket(current, source.id);
 			};
 			const result = await startTicket({ ...it, source }, { kit, session, key, cwd, ask: side.ask, attended: side.attended, recheck });
-			if (!("refusal" in result)) return result;
+			// The ticket's own record names no branch; what somebody gave back of its work does.
+			const left = () => items.filter((x) => x.state === "open" && x.task.metadata?.boundBranch && String(x.task.metadata.ticket).toLowerCase() === source.id.toLowerCase()).sort((a, b) => (b.last?.at ?? b.posted.at) - (a.last?.at ?? a.posted.at))[0]?.task;
+			if (!("refusal" in result)) return withNote(kit, cwd, result, left());
 			reason ??= result.refusal;
 			unsupported = !!result.unsupported;
 			if (result.unsupported === "session") side.responder.missing = true;

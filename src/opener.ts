@@ -20,6 +20,7 @@ import { isRoleLabel, TRAIN, type TrainId, trainFromRequest, trainLabel, trainTo
 import { waitPastTrust } from "./trust/wait.ts";
 import { reviveMain } from "./reviver.ts";
 import { ownWork, wantsResult } from "./moments.ts";
+import { claimNote } from "./samework.ts";
 import { type WorkerOpen, workerHandoff } from "./workerhandoff.ts";
 import type { WorkerSpec } from "./workerslip.ts";
 import { readTopic, topicCovers, topicsDir, type TopicInput } from "./topic.ts";
@@ -312,6 +313,7 @@ export function opener(env: OpenerEnv) {
 		const untake = adopted ? takeForAdopt(adopted) : undefined; // `taken` before its pi starts: a reopen after it is refused
 		const departure = door?.kept ? { kept: door.kept, file: undefined } : train ? keepDeparture(env.stateDir, train, dir, request, sender.id, receipts) : undefined;
 		const departed = departure?.file; // drop the snapshot again when the open fails
+		const begun = pool !== undefined && pooledAt ? claimNote({ guiDir: env.stateDir!, now: Date.now(), me: pooledAt.id, sessions: () => env.sessions() }, pooledAt.item.task, dir) : undefined; // read while its pi starts, so the open waits for nothing more
 		if (opening) await opening.beforeTab();
 		const { tabId, paneId } = await createTab(run, workspace.workspace_id, launchDir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label).catch((error) => (untake?.(), unpool(), dropDeparture(departed), Promise.reject(error)));
 		try {
@@ -341,7 +343,7 @@ export function opener(env: OpenerEnv) {
 			if (decision && env.stateDir) try { recorded = openedTopic({ dir: topicsDir(env.stateDir), session: main.id, given: topic ?? prior, label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now(), pick: decision }); } catch { recorded = undefined; }
 			const opened: Opened = { tab: tabId, pane: paneId, main: main.id, sender: sender.id, ...(cwd && { cwd }), ...(line && { modelLine: line }), ...(train && departure ? { train, kept: door?.kept ?? { ...departure.kept, ...remote } } : {}), ...(integ ? { integrator: integ } : {}) };
 			const deliver = async () => {
-				const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? workerHandoff(workspace.label, peer, worker, pooledAt ? poolRequest(request, pooledAt) : request, env.tower()) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : withTopic(adopted ? adoptText(adopted.record, request) : handoff(workspace.label, sender, pooledAt ? poolRequest(request, pooledAt) : request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded, line));
+				const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? workerHandoff(workspace.label, peer, worker, pooledAt ? poolRequest(request, pooledAt) : request, env.tower()) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : withTopic(adopted ? adoptText(adopted.record, request) : handoff(workspace.label, sender, pooledAt ? poolRequest(request, pooledAt, await begun) : request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded, line));
 				if (sent.status !== "sent") throw new Error(`The new ${train ? "train" : integ ? "integrator" : "main"} ${main.name ?? main.id} did not take the ${integ ? "handoff" : "request"}: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
 			};
 			if (retry) await recordRetry(env, dir, manifest, opened, deliver);

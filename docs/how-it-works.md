@@ -1055,16 +1055,20 @@ sb: billing-main (0193ab12) has MP-12 in progress too, by w-api, on branch feat/
 
 It comes once for each main and work, until none of your todos on that work is in progress; the next start may bring it again.
 A ticket that is only named in a subject does not count, nor does one that is pending on the other list, or in progress there with neither a branch nor a running worker: such a todo may only follow or decide the work. A bare number such as `#9` counts only within one project.
-There is no note for a todo that came from another list or came back with its car, between a main and one it opened, or from a main to its successor.
+There is no note for a todo that came back with its car, nor about the main whose list the todo came from or whoever took that list over, nor between a main and one it opened or its successor.
 Each main's capacity file lists its bound todos in progress (`bound`) and those a worker runs for (`worked`) for this. Like its ticket index, they stay on this computer. A main of an older sb writes neither, so there is no note about it.
 
-**When you claim pool work that names a branch**, by its `boundBranch` or by a linked worktree in `metadata.cwd`, the claim's answer names the branch, its last commit, its folder and the sessions that work there:
+**When you claim pool work that names a branch**, by its `boundBranch` or by a linked worktree in `metadata.cwd`, the claim's answer names the branch, its last commit, its folder and the sessions that work there.
+A claim of a ticket says it of the open pool item with that ticket and a branch that came back last, and the first message of a main opened for the item (`boss_open_main {pool}`) says it too:
 
 ```text
 sb: This work was begun before, on branch feat/api (last commit 1a2b3c4, 3 d ago); its folder /work/trees/feat-api is gone and the branch is kept: git worktree add /work/trees/feat-api feat/api. Nobody works there now. Look there first instead of starting anew.
 ```
 
-sb reads git and the session list only when there is something to say, with two seconds for git. If one of them does not answer, there is no note.
+For a folder known from `metadata.cwd` alone it says only which branch the folder is on.
+Where git would refuse the `git worktree add`, the note names what stands in the way instead: the folder that has the branch checked out, or the worktree git still lists.
+
+sb reads git and the session list only when there is something to say, with two seconds for each git read and up to five for the session list. If one of them does not answer, there is no note.
 
 #### The work pool
 
