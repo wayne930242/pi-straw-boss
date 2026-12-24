@@ -229,9 +229,10 @@ test("joining again with --at an entry whose turn was offered books that time: t
 	assert.deepEqual([w.entry(id)!.state, w.entry(id)!.booked, w.entry(id)!.cap], ["waiting", at.booked, 65 * MIN]);
 	assert.equal(w.command("long", { cap: 2 * HOUR }).ticket.try().turn, undefined, "the gap is kept");
 	w.pass(HOUR + MIN);
-	assert.equal(w.entry(id)!.state, "offered");
+	const { state, offeredAt } = w.entry(id)!;
+	assert.equal(state, "offered");
 	duty.join("release", { ...at, booked: at.booked + 24 * HOUR, after: { at: at.booked + 24 * HOUR } });
-	assert.deepEqual([w.entry(id)!.state, w.entry(id)!.booked, duty.start(id)], ["offered", at.booked, true]);
+	assert.deepEqual([w.entry(id)!.offeredAt, w.entry(id)!.booked, duty.start(id)], [offeredAt, at.booked, true], "the same offer, with the minutes it has left");
 	const v = world(), s = v.session("S"), mine = s.join("mine");
 	v.session("other").join("other", booked(v, HOUR));
 	assert.throws(() => s.join("mine", booked(v, HOUR + MIN)), /«other» of other/);

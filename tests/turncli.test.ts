@@ -502,19 +502,25 @@ test("turn run --at inside a turn of its own does not start at once: it is refus
 test("turn run --at says when it books that the running turn may still hold the line then (review F008), and, started again after a missed booking, that it is an ordinary entry now (review F002)", { skip: SKIP }, async (t) => {
 	const w = world(t), c = beforeMinute(20_000);
 	let ahead = 0;
-	const io = { now: () => c.now() + ahead }, run = w.turn("run", "while [ ! -e go ]; do sleep 0.05; done", { io });
-	await until(() => run.progress().some((m) => m.includes("runs")), "the holder");
-	const release = w.turn("release", "echo > release.ran", { args: ["--at", c.hm], io });
-	await until(() => release.progress().length > 0, "its place");
-	assert.match(release.said.join(""), new RegExp(`^sb: «run» \\(cap 30 min, so until \\d\\d:\\d\\d at the latest\\) may still hold box2 at ${c.hm};`, "m"));
-	release.stop();
-	assert.equal(await release.code, 143);
-	ahead = 6 * 60_000;
-	const again = w.turn("release", "echo > release.ran", { args: ["--at", c.hm], io });
-	await until(() => again.progress().length > 0, "its place again");
-	assert.match(again.said.join(""), new RegExp(`back in its earlier place on box2\nsb: its start booked for ${c.hm} is over, so it is an ordinary entry now, and no other day is booked`));
-	writeFileSync(join(w.base, "go"), "");
-	assert.deepEqual([await run.code, await again.code, w.has("release.ran")], [0, 0, true]);
+	const all: ReturnType<typeof w.turn>[] = [], turn = (...a: Parameters<typeof w.turn>) => { const r = w.turn(...a); all.push(r); return r; };
+	const io = { now: () => c.now() + ahead }, run = turn("run", "while [ ! -e go ]; do sleep 0.05; done", { io });
+	try {
+		await until(() => run.progress().some((m) => m.includes("runs")), "the holder");
+		const release = turn("release", "echo > release.ran", { args: ["--at", c.hm], io });
+		await until(() => release.progress().length > 0, "its place");
+		assert.match(release.said.join(""), new RegExp(`^sb: «run» \\(cap 30 min, so until \\d\\d:\\d\\d at the latest\\) may still hold box2 at ${c.hm};`, "m"));
+		release.stop();
+		assert.equal(await release.code, 143);
+		ahead = 6 * 60_000;
+		const again = turn("release", "echo > release.ran", { args: ["--at", c.hm], io });
+		await until(() => again.progress().length > 0, "its place again");
+		assert.match(again.said.join(""), new RegExp(`back in its earlier place on box2\nsb: its start booked for ${c.hm} is over, so it is an ordinary entry now, and no other day is booked`));
+		writeFileSync(join(w.base, "go"), "");
+		assert.deepEqual([await run.code, await again.code, w.has("release.ran")], [0, 0, true]);
+	} finally {
+		for (const r of all) r.stop(); // a failure above leaves nothing that holds the file open
+		await Promise.all(all.map((r) => r.code));
+	}
 });
 
 test("a program that a signal of its own ended (an abort, a crash) ended by itself: what it left running is not stopped", { skip: SKIP }, async (t) => {
