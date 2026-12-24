@@ -49,8 +49,8 @@ export interface Track {
 	wait?: string; until?: number; bound?: { repo: string; ref: string };
 	since: number; touched: boolean; waitAt?: number; freed?: number; rounds: number; fired?: number; closed?: number;
 }
-/** A main's answer that it will do a todo (`pool answer`): the todo is queued behind `after` until `until`. `first`: when this round of answers began, which bounds them; `before`: when the round before it was last answered. */
-export interface Keep { at: number; until: number; after: string; first: number; before?: number }
+/** A main's answer that it will do a todo (`pool answer`): the todo is queued behind `after` until `until`. `first`: when this round of answers began, which bounds them; `before`: when the round before it did. */
+export interface Keep { until: number; after: string; first: number; before?: number }
 /** How long an answer holds when it names no time, and at most. */
 export const KEEP = DAY, KEEP_MAX = 3 * DAY;
 /** What a session keeps of a todo for the one that takes over from it: the import that restores a list dates nothing. */
@@ -118,8 +118,8 @@ function empty() {
 	const keep = (key: string, v: Json, at: number) => {
 		const until = num(v.until), after = str(v.after), had = keeps.get(key), t = tracks.get(key);
 		if (until === undefined || !after) return;
-		const same = had !== undefined && !(t !== undefined && t.since > had.at) && at < had.until && !reasked.has(key), first = same ? had.first : at, before = same ? had.before : had?.at;
-		keeps.set(key, { at, until: Math.min(until, first + KEEP_MAX), after: after.slice(0, 80), first, ...(before !== undefined && { before }) });
+		const same = had !== undefined && !(t !== undefined && t.since > had.first) && at < had.until && !reasked.has(key), first = same ? had.first : at, before = same ? had.before : had?.first;
+		keeps.set(key, { until: Math.min(until, first + KEEP_MAX), after: after.slice(0, 80), first, ...(before !== undefined && { before }) });
 		reasked.delete(key);
 	};
 	/** A todo first seen by an import is as old as the predecessor knew it. Another claim from the pool is a new owner's: its clock is its own. */
@@ -208,10 +208,10 @@ function empty() {
 			ran = Math.max(ran ?? 0, past(mark.ran) ?? 0, past(carried?.ran) ?? 0) || undefined;
 			if (!carried) return;
 			for (const [k, raw] of Object.entries(obj(carried.rows))) { const v = obj(raw), row: Kept = Object.fromEntries((["since", "waitAt", "freed", "rounds", "asked", "about", "closed", "fired"] as const).flatMap((f) => (num(v[f]) !== undefined ? [[f, f === "rounds" ? v[f] : past(v[f])]] : []))); kept[k] = { ...row, ...(str(v.pool) && { pool: v.pool as string }) }; }
-			for (const [k, raw] of Object.entries(obj(carried.rows))) { const v = obj(obj(raw).keep), [a, until, first, before] = [past(v.at), num(v.until), past(v.first), past(v.before)], after = str(v.after); if (a !== undefined && until !== undefined && first !== undefined && after && !((keeps.get(k)?.at ?? -1) >= a)) keeps.set(k, { at: a, until: Math.min(until, first + KEEP_MAX), after: after.slice(0, 80), first, ...(before !== undefined && { before }) }); }
+			for (const [k, raw] of Object.entries(obj(carried.rows))) { const v = obj(obj(raw).keep), [until, first, before] = [num(v.until), past(v.first), past(v.before)], after = str(v.after); if (until !== undefined && first !== undefined && after && !((keeps.get(k)?.first ?? -1) >= first)) keeps.set(k, { until: Math.min(until, first + KEEP_MAX), after: after.slice(0, 80), first, ...(before !== undefined && { before }) }); }
 			from.add(carried.from);
 			last = Math.max(last ?? 0, past(carried.last) ?? 0) || undefined;
-			for (const [k, v] of Object.entries(kept)) if (v.asked !== undefined && v.about !== undefined && !((asked.get(k)?.at ?? -1) >= v.asked)) { asked.set(k, { at: v.asked, about: v.about }); if (v.asked > (keeps.get(k)?.at ?? -1)) reasked.add(k); }
+			for (const [k, v] of Object.entries(kept)) if (v.asked !== undefined && v.about !== undefined && !((asked.get(k)?.at ?? -1) >= v.asked)) { asked.set(k, { at: v.asked, about: v.about }); if (v.asked > (keeps.get(k)?.first ?? -1)) reasked.add(k); }
 			for (const t of tracks.values()) inherit(t);
 		}
 	}
