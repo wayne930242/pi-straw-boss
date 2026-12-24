@@ -167,6 +167,7 @@ function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 	moreNews();
 	roster?.net(net);
 	drawer?.net(net);
+	if (core.current.view === "agent") drawer?.route(core.drawn()); // its session can be another one now
 	yard?.net(net);
 	if (fresh.length || panels) withPanels((p) => p.alerts(fresh, now, net));
 	timeline.net(net);
