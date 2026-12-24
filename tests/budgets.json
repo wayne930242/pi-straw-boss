@@ -31,14 +31,20 @@
   },
   "chat": {
     "ceiling": 700000,
-    "raw": 603883,
-    "gz": 224248,
-    "sha": "4016e5b308ce7ba73dad23af41e3d442f04c696e"
+    "raw": 617169,
+    "gz": 229044,
+    "sha": "4b32e29138d1fe4070fd1ad60ddf8fa1031ea4d3"
   },
   "stylesheet": {
     "ceiling": 200000,
     "raw": 187738,
     "gz": 37547,
     "sha": "4016e5b308ce7ba73dad23af41e3d442f04c696e"
+  },
+  "ade": {
+    "ceiling": 64000,
+    "raw": 12416,
+    "gz": 2712,
+    "sha": "4b32e29138d1fe4070fd1ad60ddf8fa1031ea4d3"
   }
 }
