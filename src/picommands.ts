@@ -7,7 +7,5 @@ export const PI_COMMANDS: Record<string, Press> = {
 	compact: "run", reload: "run", model: "show", new: "run", tree: "show", thinking: "show", copy: "run", resume: "show", fork: "show", clone: "run", name: "words", session: "show", settings: "show",
 	"scoped-models": "show", login: "show", logout: "show", trust: "show", hotkeys: "show", changelog: "show", quit: "run",
 };
-/** They take a path or send data out. */
-export const LEFT_OUT = ["import", "export", "share", "bug"];
 /** The table's commands that a pi has, by the source of its own list: one it does not know would go to the model as a message. */
 export const inPi = (source: string) => Object.keys(PI_COMMANDS).filter((name) => source.includes(`name: "${name}"`));

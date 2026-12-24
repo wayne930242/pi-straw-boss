@@ -5,12 +5,14 @@ import { test } from "node:test";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
 import { checkCommands, listCommands, MAX_COMMANDS } from "../src/commands.ts";
 import { ENDING } from "../src/ending.ts";
-import { inPi, LEFT_OUT, PI_COMMANDS } from "../src/picommands.ts";
+import { inPi, PI_COMMANDS } from "../src/picommands.ts";
 import { checkProbe, cleanRefusal, probeEditor } from "../src/probe.ts";
 
 // pi's own commands on the page (docs/specs/2026-12-24-ade.md, "2. Command buttons"): the table, what a bridge lists, and the empty-editor check of a press.
 
 const pi = (list: unknown[]) => ({ getCommands: () => list }) as never;
+/** They take a path or send data out. */
+const LEFT_OUT = ["import", "export", "share", "bug"];
 const source = readFileSync(join(getPackageDir(), "dist/core/slash-commands.js"), "utf8");
 
 test("the table and what is left out are the installed pi's built-in commands, each once", () => {

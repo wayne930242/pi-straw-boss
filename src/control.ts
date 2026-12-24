@@ -359,14 +359,14 @@ export function createControl({ stateDir, auto, asks, board, line, bridge, lan, 
 			if (ENDING.test(text) && json.confirmed !== true) return no(409, "confirm", "This command ends or replaces the session; confirm to send it.");
 			job = async () => {
 				let pane = await live(found);
+				const e = json.clean === true || operate ? await answers?.probe(key, undefined, true) : undefined;
 				if (json.clean === true) {
-					const barred = cleanRefusal(await answers?.probe(key, undefined, true));
+					const barred = cleanRefusal(e);
 					if (barred) throw no(409, barred.error, barred.reason);
 					pane = await live(found); // the check took up to 4 s (dialogs.ts)
 					if (text.trim() === "/compact" && pane.agent_status === "working" && json.confirmed !== true) throw no(409, "confirm", "It is working now, and /compact stops that turn; confirm to send it."); // the page may have seen it at rest
 				}
 				if (operate) { // the text joins whatever draft the editor holds (pasted at the cursor, then Enter), so it goes only into an empty one (probe.ts)
-					const e = await answers?.probe(key, undefined, true);
 					// and the Enter it ends with (agent.prompt's, or the Alt+Enter of a follow-up while it works) is a key write like the pad's: its binding must be the editor's
 					const barred = operateTextRefusal(e) ?? operateKeyRefusal(e, json.as === "followUp" && pane.agent_status === "working" ? "alt+enter" : "enter");
 					if (barred) throw no(403, OPERATE_REFUSED, barred.reason, { why: barred.why });
