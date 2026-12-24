@@ -1,0 +1,327 @@
+# Auto mode in two stages: one round of questions, then rest (2026-12-25)
+
+Status: design, nothing built. Base `rc/0.188.0` (`12cc0c7f`). It extends [auto mode](2026-11-09-auto-mode.md) as amended by [auto return](2026-11-21-auto-return.md), and stores its questions as [Asks](2026-11-28-boss-asks.md). [Wait cards](2026-11-07-wait-cards.md) keep their own owner.
+
+## Boss words (binding, 2026-12-25)
+
+> 「auto on 以後，很多工作都會因此卡住，因為所有問題都會被擋住。我認為 auto on 應該分兩個階段：auto alert，然後讓 agent 把今晚要做的事情、何時休眠，回報到我打 auto alert 的那個 agent，然後有什麼授權、要確認的，都先直接問我一輪，然後 auto on 的時候，就以該休眠時間為目標通知大家我要休息了才對」
+
+> 「這應該是 auto alert 之後可以帶 prompt 吧？不用把時間寫死」
+
+> 「未來api你通知他們以後你不要阻塞，然後他們回報是直接用決策卡片給你，然後你這邊提出來讓我確認之後決策直接送回原本的發問者（可以允許你調整我們的 ask 套件）」
+
+For new questions after auto on, he picked **能復原的照建議做，早上列給你**: "代理有明確建議、做錯可以改回來的，就先做，早上列清單讓你看、可以改回。正式區、刪除資料、誰能看或改資料、花錢、對外發送，除非睡前你已經同意，否則一律等你。" It holds for all projects.
+
+## The design in short
+
+1. `/boss auto alert [words]` returns at once. The server tells the mains, and the session he typed it in is the **collector**.
+2. A main answers with one CLI command: its plan for tonight, and its needs as **need cards**. No session gets a new tool.
+3. A need card is an Ask of a new kind, `need`, in the Ask store. The collector never words one.
+4. He opens the **sheet** when he likes: every open card by project, "all as recommended" for a group, single ones taken out, the rest left open.
+5. His answer goes from the card to the session that asked, written by the server. The stored record is the proof.
+6. `/boss auto on [words]` tells everyone he rests, until when, and who owns sleep.
+7. After that, a new question is posted with the same command. The server, not the agent, says "go on as recommended" or "this waits".
+8. `/boss auto off` lists what went by the rule with how to undo it, what waited, and what each project reached of its plan.
+
+## What the first rounds showed
+
+Read from the state folder and the round's files as counts, kinds and times only.
+
+| Fact | What it asks of the design |
+|---|---|
+| The shell loop that sent the alert was cut off after 23 of 36 mains | The server sends, and records who took it |
+| 35 of 36 reports were in by 00:42, five minutes after the first send; the collector had set 01:00 | No deadline; he starts with what is there |
+| 37 report files: 32 needs in words, 2 that name an open wait card, at most 4 from one main; 2 files had nothing at all | One command takes a plan and several cards |
+| Needs by kind: production 13, product 5, other 5, who may see 4, outside 3, delete 2 | 22 of 32 fall under his five exceptions, so the round matters more than the rule |
+| Options: 24 needs have two, 8 have three. Longest option 41 characters, longest question 160 | Fits an Ask (120 and 500). A wait card's label holds 24, and 4 options are longer |
+| He changed the time after the alert was out | New words amend the round |
+| Night of 12/23 to 12/24: 19 blocked calls answered by towers, 16 with basis `none` | The rule cannot depend on a tower's memory |
+
+## Where a need lives
+
+**An Ask, not a wait card.** Tower memory takes 12 open waits per tower, a press queues an event that starts a tower run, and only a tower run writes a card. Thirty answers in a round would start up to thirty runs. The Ask store has the parts needed: one file per question, first valid answer wins, a digest, replay of a resent answer, survival of a restart. This is also the direction of the earlier ask design: one question, one store, one answer path.
+
+New on `AskRecord` (`src/server/askstore.ts`), with `kind: "need"`, `blocking: false` and exactly one question:
+
+```ts
+need?: {
+  round?: string;            // the round it joined
+  why: string;               // ≤160
+  recommend: number;         // index of the recommended option
+  because: string;           // ≤160, why that one
+  touches: Touch[];          // [] is written as "none"; production | delete | access | money | outside
+  undo: string | false;      // how to undo it, ≤160; false: it cannot be undone
+  without: string;           // ≤160, what stops with no answer
+};
+ruled?: { option: number; at: number; undone?: number }; // the night rule let it go; never an answer of the boss
+told?: { status: "delivered" | "queued" | "failed" | "gone"; at: number };
+```
+
+- **A card never changes.** Other words are another card, so what he approved is what was stored. The asker may withdraw an open one.
+- **`ruled` is not `answer`.** The record closes with `closed.why: "rule"`. A reader of answers can then never take the rule for his word.
+- **A gone asker.** A card follows a rotation (`rotatedTo`). Otherwise it closes as `asker-ended` after `GONE_MS`, as a blocking Ask does today, and the lists count it.
+- **Secrets.** Every text field passes `secretShaped`; a hit refuses the whole command and names the field.
+- **Wait cards stay where they are.** The sheet shows open ones in the same list and presses them through the existing `tower-memory` press. A main does not post a card for a wait that is open already.
+
+## Our ask package
+
+`ask_user_question` is served by `@juicesharp/rpiv-ask-user-question` 2.16.0: a third-party package (MIT), installed from npm, not ours and not a fork.
+
+| Needed | rpiv 2.16.0 |
+|---|---|
+| Many cards in one sitting | At most 4 questions a call |
+| One answer for a group, with single ones taken out | No |
+| Leave some open and return to them | A partial submit ends the call; the blanks are only named in the result |
+| Send each answer to another session | No: the result goes to the calling tool |
+| Cards that arrive while it is open | No: the questions are fixed at the call |
+
+**Decision: no fork.** Four of the five are about where a question lives, which is the store's job. sb already draws its own question panel (`src/waitquestion.ts`), and the sheet is built beside it. `ask_user_question` stays the way to ask him in one's own tab while he is there.
+
+## Stage one: the alert
+
+### The command
+
+`/boss auto alert [words]` in pi, under the same conditions as `/boss auto on`: a screen, no tower run, no teammate's turn, an attended device. It grants nothing and switches nothing, so it needs no confirm. The handler sends `auto-alert { words }`, prints whom the server is telling, and hands the collector's agent one message with his words and its duties. The words are free text of at most 1,000 characters, kept verbatim.
+
+The primary server writes the round to `auto-round.json` beside `auto.json`:
+
+```ts
+interface Round {
+  v: 1; id: string; state: "collecting" | "night" | "ended";
+  collector: { session: string; name: string };
+  words: { text: string; at: string }[];      // the last one counts, all are kept
+  until?: string;                              // the target, ISO
+  asked: { session: string; name: string; workspace: string; told: string }[];
+  skipped: { name: string; why: string }[];
+  plans: Record<string, { tonight: string[]; until?: string; safeStop?: string; reached?: string[]; at: string }>;
+}
+```
+
+It is a separate file on purpose. A session on an older build checks the hash of the fields it knows in `auto.json`; a new hashed field there would read as a broken file, and that session would miss auto on.
+
+### Who is asked
+
+Live local mains on the net, standing ones included, that have an open todo, a running turn, background work, an armed loop or an open wait. Trains, subagents and members go through their main. Towers, mains opened for a teammate's device, and other Herdr slots are not asked. Mains with nothing open are listed as skipped; the on notice still reaches them.
+
+The filter will not save much: on 12/24 there were 36 mains and 447 open todos. The price is one model turn per main, so the server sends four at a time, five seconds apart, which reaches 36 mains in under a minute.
+
+### The message and the answer
+
+The message is written by code and sent by the server (`tellVia`, kind `auto_notice`). It holds his words verbatim, "this is not auto mode yet and grants nothing", the command below with its absolute path, and the night rule in three lines. Everything a main needs is in it, so **a session on the older build can take part without a reload**.
+
+```sh
+node <package>/dist/server/cli.mjs auto report <<'JSON'
+{ "tonight": ["…"], "until": "05:30", "safeStop": "…",
+  "needs": [{ "q": "…", "why": "…", "options": ["…", "…"], "recommend": 0, "because": "…",
+              "touches": ["production"], "undo": "…", "without": "…" }] }
+JSON
+```
+
+- The caller is the session in `PI_INTERCOM_SESSION_ID`; a shell with `PI_SUBAGENT_ID` is refused, as in `cli.mjs reload`.
+- All failing fields come back in one refusal. A pass returns the `Q<n>` of each card.
+- A second report replaces the plan and adds only cards whose digest is new.
+- `auto ask` posts one card, `auto withdraw Q12` takes one back, `auto show Q12` prints a record. **There is no command that answers a card.**
+- The message tells the main to think ahead to conditional needs ("if the tests pass, deploy X to Y?") and to leave out what his words, a standing instruction or an answered card already settle.
+
+### Who is woken
+
+The server gathers. It wakes the collector's agent once: when every asked main has reported, or three minutes after the last send if a card is open, whichever comes first. The message says how many cards wait and to call `boss_wait_ask`. Nothing waits for the last main. Later cards raise only the count in the collector's status line: `今晚 23/36 已回 · 14 張待決 · /boss auto ask`.
+
+### Changed words
+
+A second `/boss auto alert <words>` while a round is collecting **amends** it. Cards, answers and plans stay. The new words go to everybody asked, with "report again only if this changes your plan or your needs". Typed in another session, it also moves the collector there.
+
+### The target time
+
+No code reads a time out of his words. The collector sets it with `cli.mjs auto until 11:00`, accepted only from the collector's session. If his words name none, it proposes the latest `until` of the plans. The sheet's head and the confirm of auto on both show it, so he sees it before it counts.
+
+## The sheet
+
+It opens in the collector's terminal in two ways: he types `/boss auto ask` (which works in any local pane), or the agent calls `boss_wait_ask` with no ids. The tool exists and is the collector's only step: it names no card and words nothing.
+
+```text
+今晚 · 做到 11:00 · 23/36 已回 · 14 張待決
+MP Center（6）
+ ✓ Q12 把修正版放上正式區？            → 測試通過就放（建議）   正式區 · 可退回
+ ✓ Q13 舊草稿要不要留到下週？          → 保留（建議）           可復原
+ · Q17 這批舊檔可以刪掉嗎？            → 先不刪（建議）         刪除 · 不能復原
+Skald（5）
+ …
+原有等待卡（3）
+空白 勾選 · a 整組照建議 · A 全部照建議 · Enter 看內容或改答案 · s 送出已勾選 · Esc 離開
+```
+
+- **Enter** opens the card: question, why, options with the recommended one first, undo, what stops without it. He may pick another option, add a condition to it, write his own answer, or decline.
+- **`a` and `A`** mark the cards listed at that moment. A card that arrives later is never marked by them.
+- **`s`** shows one confirm with the count by kind, such as "送出 13 張：正式區 5、對外 2、刪除 0，其餘 6", then sends. An unmarked card stays open.
+- **Esc** leaves with nothing sent. Marks last as long as the session, so he can come back.
+- New cards join their group while the sheet is open and never move the row he is on.
+- Doubles are not merged. Merging needs someone to reword two cards, and that is the copy he ruled out. Cards of one project stand together, which is where doubles meet.
+- The sheet ends itself after ten minutes without a key, so the collector's turn is not held for ever.
+
+## The answer
+
+The sheet sends one `auto-answer` with a list of `{ id, digest, answerId, replies }`. Each is judged alone by the store's present `answer`, so one that was answered elsewhere fails alone.
+
+The server then sends **one message per asker** with all its answers of that submit:
+
+```text
+The boss answered at 00:41 (his own answer, sent by sb from the card):
+Q12 「把修正版放上正式區？」 → 「測試通過就放（建議）」 His words: 「只放測試公司那一台」
+Valid until auto mode ends. Check: node <cli> auto show Q12
+```
+
+- Question, option and note are quoted from the record. No model touches them.
+- A message that did not go is tried again on the server's tick while the asker lives. The same Q id twice does no harm: it names one answer.
+- **A condition is part of the answer.** If it is not met, the answer does not cover the act, and the card's question is open again: the main posts it anew.
+- **How long it holds.** An answer to a card with `touches` ends when auto mode ends, or 24 hours after it if auto mode never starts, unless his note says otherwise. An answer about the product itself (which layout, which wording) is a decision and stays.
+- **At the towers.** A brief gains a section written by code: his answers of this night for the workspace's sessions, by Q id. `basisOf` accepts such an id when the record holds *his* answer, is still valid, and the asker is in that workspace. An agent that writes "he agreed" is still no proof; the record is.
+- Existing gates stay. Where a release needs his approval of the current plan page, a card does not replace it.
+
+## Stage two: auto on
+
+`/boss auto on [words]` stages and draws its terminal confirm as today. With a round, the confirm also shows the target, how many cards stay open, and who did not report. The page's two taps and the head's `boss_auto` still switch; they take the round along.
+
+- The round becomes `night`. The reply to a session's `auto-check` carries `night: { until, words, collector }`, and the session's on notice adds: he rests now, the target, his words, how to post a new question, and to post `reached` before the target. An older session shows today's notice; it has the rest from the alert.
+- At the target the server sends the collector one message. The collector tells the others to stop at their safe point, lets a running deployment or database change finish, and follows the sleep steps of the skill.
+- Without a round everything works as today, and the night rule below applies too.
+
+| Event | What happens |
+|---|---|
+| `auto off` | The round ends. Open cards stay open and are listed; valid answers with `touches` expire |
+| `auto off` while still collecting | The round ends; answered cards keep their 24 hours |
+| A second alert while collecting | Amends the round |
+| An alert while auto mode is on | Refused: end auto mode first |
+| The collector rotates | Its successor collects |
+| The collector closes | The round stands. `/boss auto ask` works anywhere, and whoever he types `auto on` in becomes collector. If it closes at night, the target message goes to the head tower |
+| The server restarts | Round, cards and answers are files; the sends still marked untold go on |
+
+## The night rule
+
+While auto mode is on, a main posts its question with `auto ask`. The server answers in the same call. (While a round collects, `auto ask` adds a card to it. With neither, it is refused: he is there, so the main asks him itself.)
+
+**Go as recommended**, only if all of these hold:
+
+1. `touches` is `none`, written out;
+2. `undo` says how;
+3. no word of the card points at one of the five exceptions (below);
+4. the same session has not posted the same question this night (it gets the first result again).
+
+**Otherwise it waits**: the card stays open for the morning, and the reply says to go on with other work.
+
+- **Who decides.** Nobody by argument: the agent states facts, the server applies the rule. It is offered to mains only. A subagent calls `caller_ping`, a train calls `call_tower`, both as today. A tower still answers from its memory or a boss event, and now from a Q id; for anything else it tells the main to post the card. So the rule needs no entry in any tower's memory.
+- **Logged before the act.** `ruled` is written before the reply, so a decision that is not on the morning list was never allowed.
+- **The refusal text** of `ask_user_question` and the others names this command, in place of "park it with `call_tower`", for mains.
+
+**The word check.** The question and options are searched for words of the five exceptions (listed below). A hit makes the card wait whatever `touches` says. A deployment word beside a named test environment, with no production word, is no hit, since he listed only 正式區.
+
+Tried on the 32 needs of the first round, this list hit 19 of the 22 exceptions and none of the 10 others: 正式區, 正式站, 正式環境, 上線, 部署, 佈版, 刪除, 刪掉, 清空, 權限, 公開, 寄出, 寄信, 對外, 付費, 花錢, 購買, production, deploy, npm publish, delete, drop table, force push. A wider one (with 發布, 開放, 移除, release, grant) hit 20 and also 3 of the 10 others. Both were chosen on those same 32, and the allowance for test environments was not tried, so expect worse in the field. The three misses show its place: `touches` is the first line, the words are the second, the morning list is the third.
+
+**What it does not stop.** A main that calls a deletion "tidying up" and claims an undo gets a go. The rule adds no power, though: Safety Net, release gates, hook grants and trust levels hold as before, and the false claim stands on his list under the main's name.
+
+## The morning list
+
+`/boss auto off` prints it, and `auto-report.json` gains optional fields for it. In order:
+
+1. **Decided by the rule**: question, what was done, how to undo it, by whom.
+2. **Waiting for him**: open need cards and wait cards.
+3. **Each project**: `tonight` against `reached`. A main with a plan and no `reached` is named as "no word", not as failed.
+4. Today's list: refusals, tower decisions with their basis, the watch.
+
+The sheet opens on the same data with `/boss auto ask`: decided ones first, where `u` sends the asker "the boss wants Q31 undone: <undo>; do it and report", then the open ones to answer.
+
+## Security
+
+- **No self-grant.** The CLI has no answer verb. `auto-answer`, `auto-alert` and `auto until` refuse run tokens, subagents and remote turns. The sheet draws only under the boss mark and the here mark, terminal-only, as `boss_wait_ask` does.
+- **What remains.** A process of the same user that holds the server's secret can speak to the control socket and forge an answer, as it can forge a wait-card press today. This design neither widens nor closes that. Every answer is logged with its door.
+- **An alert can be forged the same way** and gains nothing: mains report, no permission changes.
+- **Who may switch auto mode** is unchanged: the staged `on` with its confirm, the page's two taps, the head's word match.
+- Card text is agents' text. It is cleaned as wait cards are, drawn as text, and quoted as data to any model.
+
+## What stays the skill's
+
+`going-to-sleep` (in weihung-basic-agent) keeps what is about the Mac and the mandate:
+
+| Step | After this |
+|---|---|
+| 1 record the mandate | Stays; the round's words and target are its source |
+| 2 tell the others (the CLI loop) | **Goes**: `/boss auto alert`, then the on notice. Asking for blockers and stop times goes too: they are in the plans |
+| 3 turn on auto mode | Becomes `/boss auto on`, after the sheet |
+| 4 watchdog, 5 safety deadline | Stay |
+| 6 finish the round | Stays; its line on questions names `auto ask` |
+| 7 system dialog, 8 sleep | Stay; the target message starts them |
+| Waking 1 to 3 | `/boss auto off` prints the list; the broadcast goes, since the off notice already wakes the mains |
+| Waking 4 clean-up | Stays |
+
+## The first version
+
+**What he can use first (V1):** alert, report, cards, sheet, answers to the askers, auto on with target, the night rule, the printed morning list. All of it in the terminal.
+
+V1 needs the new build only in the server and in the pane he types in. Other sessions take part through the message and the CLI.
+
+**Left out of V1, in this order:**
+
+1. The page and phone: an alert field, the cards, the sheet. Until then the page lists no need cards, so the net snapshot and the probe rows of pi-todo-ledger do not change.
+2. The head tower's door ("auto alert" in his words to it), and the on notice's new lines in older sessions, which come with their next reload.
+3. The tower brief section and Q ids as `basis`. Until then his answer reaches the asker only, and a tower that needs proof records a wait.
+4. `u` for undo in the sheet; in V1 the list prints how, and he tells the main.
+5. The server gathering "stopped safely" at the target.
+
+If V1 must be smaller still, drop the night rule's go and let every new question wait: the round alone covers the 22 of 32 needs that the rule would never let through. It should be the last thing to drop, since the rest is what gets stuck at 3 a.m.
+
+## Tasks
+
+In order; each is one commit with its tests. Every anchor also runs `npm run check:fast`.
+
+| # | Task | Files | Check |
+|---|---|---|---|
+| T1 | Need cards in the Ask store: the record, limits, withdraw, `closed.why: "rule"`, kept out of `viewsOf` and `rowsFor` | `askstore.ts`, `asktypes.ts`, `askmirror.ts`, new `needcard.ts` | `tests/need-card.test.ts`, `tests/ask-store.test.ts` |
+| T2 | The round: file, who is asked, paced sends, amend, plans, the one wake, the target | new `autoround.ts`, wired in `autoops.ts` and `main.ts` | `tests/auto-round.test.ts` |
+| T3 | CLI `auto report / ask / withdraw / show / until` | new `autocli.ts`, `cli.ts`, `cliusage.ts` | `tests/auto-cli.test.ts` |
+| T4 | Batch answer, and one message per asker with retry | `autoround.ts`, `askops.ts` | `tests/auto-answer.test.ts` |
+| T5 | The sheet; `/boss auto alert` and `ask`; `boss_wait_ask` in the collector; the status line | new `autosheet.ts`, `bossauto.ts`, `waitask.ts` | `tests/auto-sheet.test.ts`, `tests/wait-ask.test.ts` |
+| T6 | Auto on with a round, the notices, the night rule, refusal text | `automode.ts`, `auto.ts`, `autotext.ts`, new `nightrule.ts` | `tests/night-rule.test.ts`, `tests/auto-state.test.ts`, `tests/auto-cancel.test.ts` |
+| T7 | The morning list, and the docs | `autotower.ts`, `docs/how-it-works.md`, site pages in both languages | `tests/auto-towers.test.ts`, `npm --prefix site run check` |
+| T8 | The skill's lines | `weihung-basic-agent/skills/going-to-sleep/SKILL.md` | read once against the table above |
+
+T1 comes first. T2 and T3 can then run beside T5, whose drawing needs only T1's record. T4 needs T2; T6 needs T2 and T3; T7 needs T6.
+
+### Tests and the fault each catches
+
+| Test | Fault it catches |
+|---|---|
+| An alert with a target that never takes its message returns at once, and that main is listed as untold | The collector blocks, or a main is missed in silence |
+| A restart in the middle of the sends reaches each remaining main once | The 23 of 36 case |
+| `A`, then a new card, then `s`: the new card stays open | He approves something he never saw |
+| `s` with one card answered elsewhere: that one is refused, the others count | One late card voids the round |
+| The asker's message equals the record's question, option and note, character for character | A copy that changes what he approved |
+| An amended alert keeps cards, answers and plans | A changed time costs a second round |
+| The collector is woken once with 36 reports, and at three minutes with one missing | One wake per main, or a wait for the last one |
+| The rule: each exception alone, no undo, an exception word with `touches: none`, a repeated question: all wait. A test deployment with an undo goes | An agent talks its way past; or the rule stops what he allowed |
+| Later, with the tower part: `basisOf` with a `ruled` Q id, an expired one, and one of another workspace gives `none` | The rule or an old answer passes for his word |
+| CLI calls with a subagent id or a run token are refused, and no verb answers a card | A self-grant |
+| `auto.json` written with a round still parses in the previous build's `parseAuto` | Older sessions miss auto on |
+| A secret-shaped field refuses the report and is not echoed | A secret in the store |
+
+### Budgets
+
+- **Tools:** no new tool. `boss_wait_ask`'s description gains one clause, about 60 characters, on every main; `tests/tools-budget.test.ts` records it.
+- **Files:** `main.ts` stands at 932 of 1,100 lines and gets wiring only. `cli.ts` is at 539.
+- **GUI:** nothing in V1. The later page work loads on demand; the eager bundle is at 165,342 of 180,000 bytes.
+- **Snapshot:** nothing in V1. Later, 30 or more cards must go through a limit such as `CARD_TEXTS`.
+- **Model turns:** one per asked main, one per asker and submit, one for the collector.
+
+## For the boss
+
+One question; his words and the earlier specs settle the rest.
+
+**A card he left unanswered in the round that could be undone: does it go by the rule once auto mode is on?** His rule speaks of new questions; his other words say that what is left stays open.
+Recommendation: **it waits**. He may have left it on purpose, and the sheet cannot tell. If he wants the others to go, `A` and `s` do that in two keys.
+
+## Risks
+
+- **The honest-facts assumption.** The rule rests on what the agent states. The word check and the morning list catch part of a wrong statement, not all of it.
+- **Mains that skip the command.** A main may still write its need as prose or call `call_tower`. The first real round should count cards against mains that reported none.
+- **Thirty turns at once** on a Mac short of memory. Pacing spreads the start, not the work that follows.
+- **A gone asker** loses its open card. In the morning list it is a count, not a question.
+- **Other Herdr slots and boxes** are outside the round, as an unattended box has no auto mode.
