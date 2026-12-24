@@ -251,7 +251,7 @@ test("todo #155: a `ps` that ignores SIGTERM does not hold the start-time readin
 	process.env.PATH = `${fake.dir}:${before ?? ""}`;
 	try {
 		const began = Date.now();
-		assert.equal(createStartOf().startOf(process.pid), undefined, "a reading cut off is no reading");
+		assert.equal(createStartOf({ platform: "darwin" }).startOf(process.pid), undefined, "a reading cut off is no reading");
 		const took = Date.now() - began;
 		stalls.stop();
 		assert.ok(fake.has("pid"), "the stand-in was the ps that ran");

@@ -1,6 +1,7 @@
 import { readlinkSync } from "node:fs";
 import { basename } from "node:path";
 import { execFileExe } from "../exe.mjs";
+import { type LinuxStarts, withStarts } from "../procstart.ts";
 
 // The process table of the account: what `ps` tells about each process, and the relations the reaper decides on. A process is known by (pid, start time), never by pid alone: a pid is reused.
 // Nothing here reads or returns a command line or an environment; `comm` is the program's name only (on Linux, where it is a thread name a program may set for itself, `exe` names the program).
@@ -46,10 +47,10 @@ export function exeName(link: string): string | undefined {
 	return name && !/[\u0000-\u001f\u007f-\u009f]/.test(name) ? name : undefined;
 }
 
-/** The account's own processes, now (`all`: every account's, which the kill sequence reads so a group with a foreign member is not signalled whole). Undefined on a platform without `ps`; a failed `ps` throws (the caller must not decide on a table it did not get). */
-export async function readTable(ask: Run = run, { uid = process.getuid?.(), platform = process.platform, all = false }: { uid?: number; platform?: NodeJS.Platform; all?: boolean } = {}): Promise<Proc[] | undefined> {
+/** The account's own processes, now (`all`: every account's, which the kill sequence reads so a group with a foreign member is not signalled whole). Undefined on a platform without `ps`; a failed `ps`, or a /proc that cannot be read, throws (the caller must not decide on a table it did not get). */
+export async function readTable(ask: Run = run, { uid = process.getuid?.(), platform = process.platform, all = false, starts }: { uid?: number; platform?: NodeJS.Platform; all?: boolean; /** Where a Linux row's start comes from. */ starts?: Pick<LinuxStarts, "boot" | "start"> } = {}): Promise<Proc[] | undefined> {
 	if (platform === "win32") return undefined;
-	return parsePs(await ask("ps", PS_ARGS)).filter((p) => all || uid === undefined || p.uid === uid);
+	return withStarts(parsePs(await ask("ps", PS_ARGS)).filter((p) => all || uid === undefined || p.uid === uid), platform, starts);
 }
 
 /** The row with its `exe` on Linux, for a process whose name is about to be shown (the removal guard's refusal, a kill report's `left`). Lazy on purpose: the 10 s tick reads the table for owners and never shows a name, so it must not pay a `readlink` per row. Only the account's own live rows are looked up; a link that cannot be read (gone, EACCES) leaves the row as it is, and this never throws. */

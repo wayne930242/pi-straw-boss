@@ -1,4 +1,5 @@
 import { type Active, type ClaimRequest, type Peer, type ClaimReply } from "./runtypes.ts";
+import { sameStart } from "../procstart.ts";
 import { iso, phrase } from "./phrase.ts";
 import { randomBytes } from "node:crypto";
 import { noteEvent } from "./headasks.ts";
@@ -34,7 +35,7 @@ export function createRunCalls(c: RunCore) {
 			} else {
 				if (c.n.pendingTakeovers > 0) return "wait";
 				if (a.rec.pid === undefined) return a.rec.claimed ? "this run cannot be matched" : "wait";
-				if (a.rec.pane !== pane || a.rec.pid !== pid || (a.rec.started !== undefined && started !== undefined && started !== a.rec.started)) return "the pane, PID, or start time are not the ones the server recorded for this run";
+				if (a.rec.pane !== pane || a.rec.pid !== pid || (a.rec.started !== undefined && started !== undefined && !sameStart(started, a.rec.started))) return "the pane, PID, or start time are not the ones the server recorded for this run";
 			}
 			if (a.token) return "this run was claimed already";
 			// A restarting server or a tower whose identity is not registered yet: ask again (B5R-F002).
@@ -46,7 +47,7 @@ export function createRunCalls(c: RunCore) {
 			if (!a.recovering) return false;
 			if (!c.alive(pid)) return true;
 			const current = a.rec.started === undefined ? undefined : c.startOf(pid);
-			return current !== undefined && current !== a.rec.started;
+			return current !== undefined && !sameStart(current, a.rec.started);
 		};
 		const reply = (reason: string) => reason === "wait" ? heldReply() : refuse(reason);
 		const before = blocked();

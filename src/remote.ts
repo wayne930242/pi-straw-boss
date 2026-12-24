@@ -7,6 +7,7 @@ import { createDevices, SESSION_MS, labelOf, type Listed } from "./devices.ts";
 import { APP, createLanAccess, type LanAccessDeps, type LanAt } from "./lan/access.ts";
 import { createTypedCodes, typedText } from "./paircode.ts";
 import { qr, qrLines } from "./qr.ts";
+import { sameStart, startMs } from "./procstart.ts";
 import { forgetStart, startedLater, startOf } from "./startof.ts";
 
 // Remote access over Tailscale, tailnet only (never Funnel). `/boss gui remote` adds one `tailscale serve` entry, HTTPS on 8443 to the server's
@@ -231,7 +232,7 @@ export function runs({ pid, started }: { pid?: unknown; started?: string }, wrot
 	if (!alive(pid)) return false;
 	const now = start(pid as number);
 	if (!now) return true;
-	return started ? now === started : !(Date.parse(/Z$/.test(now) ? now : `${now} UTC`) > wrote);
+	return started ? sameStart(now, started) : !(startMs(now) > wrote);
 }
 /** The session cookie, good for 90 days from now: issued at pairing and again each time a use renews the pairing. */
 export const cookieFor = (token: string, value: string) => `sb_remote=${value}; Path=/${token}/; Max-Age=${SESSION_MS / 1000}; HttpOnly; Secure; SameSite=Strict`;

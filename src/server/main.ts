@@ -8,6 +8,7 @@ import { type HeadlessDeps, headlessConfig, serverWorld } from "./headless.ts";
 import { createHeadlessKit, type IntercomLike } from "./kit.ts";
 import { herdrEvents, herdrWatch, type HerdrWatch } from "../server-watch.ts";
 import { alive as pidAlive, type Run } from "../remote.ts";
+import { sameStart } from "../procstart.ts";
 import { rememberStart, startedLater, startOf as processStartOf } from "../startof.ts";
 import { AclError, applyAcl, awaitAclMarker } from "./acl.ts";
 import { createGuiLink, elsewhereLink, type GuiLink, inProcessLink, NO_LINK } from "../link/guiport.ts";
@@ -249,7 +250,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// Another server's record is left alone only on positive evidence that it is a server: its hello answers, or its start time is known and is the one the record names. A process that merely
 	// runs under the recorded pid is not enough (a pid a crashed server left is reused by an unrelated process, and `startOf` cannot tell on Windows until a background read is in).
 	const changed = (found: ServerRecord) => found.pid !== prior?.pid || found.secret !== prior?.secret || found.socket !== prior?.socket;
-	const knownRunning = (found: ServerRecord) => alive(found.pid) && Boolean(found.started) && startOf(found.pid) === found.started;
+	const knownRunning = (found: ServerRecord) => alive(found.pid) && Boolean(found.started) && sameStart(startOf(found.pid), found.started);
 	/**
 	 * The record, when it is another server's that is known to run (without a hello): its start time is known and equal to the record's (a live server whose hello was slow keeps its record, though
 	 * nothing about it changed), or the record was taken since the first look by a process that runs (its start time cannot be told yet, and its hello may not answer yet either).

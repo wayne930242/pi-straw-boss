@@ -5,6 +5,7 @@ import { availableParallelism, homedir, loadavg } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { sendSignal } from "../procs/kill.ts";
+import { isTicks, startMs } from "../procstart.ts";
 import { startOf as realStartOf } from "../startof.ts";
 import { factsOf, readJsonFile, type ReadBudget, readTrainboards, type Writer } from "../train/board.ts";
 import { departedApp } from "../train/departure.ts";
@@ -58,17 +59,17 @@ export interface GateDeps {
 	threads?: (stateDir: string) => number;
 }
 
-/** A start time as an instant: the text `ps` prints is read in UTC and carries no zone (Date.parse would take it as local time), and the ISO text Windows gives carries its own. */
-export const startMs = (text: string) => (/Z$/.test(text) ? Date.parse(text) : Date.parse(`${text} GMT`));
-
+/** How far the clock may have been set forward since a board was written before its writer reads as a process that started later. */
+const CLOCK_SET_MS = 60_000;
 /**
  * Whether a board's writer still runs: its pid answers and the process is not one that started after the writer did (a reused pid). The writer's `started` is an ISO time and `startOf` answers in the platform's text, so both go through
  * `startMs` and `Date.parse`, with 2 s for the seconds that `ps` rounds off and for the time the session took to say it started.
+ * On Linux the start is computed from the clock as it is set now, and the board keeps the time by the clock of when it was written, so a clock set forward in between makes the writer itself look later: a minute is allowed for that.
  */
 export function writerAlive(writer: Writer, startOf: (pid: number) => string | undefined = realStartOf): boolean {
 	if (!holderAlive({ pid: writer.pid })) return false;
-	const process = startMs(startOf(writer.pid) ?? ""), said = Date.parse(writer.started);
-	return Number.isNaN(process) || Number.isNaN(said) || process <= said + 2000;
+	const text = startOf(writer.pid) ?? "", process = startMs(text), said = Date.parse(writer.started);
+	return Number.isNaN(process) || Number.isNaN(said) || process <= said + (isTicks(text) ? CLOCK_SET_MS : 2000);
 }
 
 export const gateDeps = (env: NodeJS.ProcessEnv = process.env, over: Partial<GateDeps> = {}): GateDeps => ({

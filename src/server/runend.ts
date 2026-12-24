@@ -1,5 +1,6 @@
 import { type Active } from "./runtypes.ts";
 import { metered } from "./costmeter.ts";
+import { sameStart } from "../procstart.ts";
 import { iso, phrase } from "./phrase.ts";
 import { panes } from "../herdr.ts";
 import { herdrOperations } from "../terminal/herdr.ts";
@@ -43,7 +44,7 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 			// pi has not exited: Escape and /quit through Herdr, into a pane proven to be the run's: an ally's own terminal, a local run's tower seat. After a lost session the id may name a pane of the boss's own (RVSEAT6-F004); the signal below ends the run.
 			const held = a.rec.kind === "ally" ? await c.hub.allyPaneHeld(a) : await a.svc.ref.proven().catch(() => false);
 			const present = a.lostAtLoad === undefined || (await c.foreground(pane))?.some(p => p.pid === a.rec.pid || (p.pid !== undefined && a.rec.via?.includes(p.pid)));
-			if (!held || !present || (a.lostAtLoad !== undefined && (a.rec.pid === undefined || !alive(a.rec.pid) || (a.rec.started !== undefined && startOf(a.rec.pid) !== a.rec.started)))) return void log.line("run-quit-keys-skipped", { run: a.rec.id, pane });
+			if (!held || !present || (a.lostAtLoad !== undefined && (a.rec.pid === undefined || !alive(a.rec.pid) || (a.rec.started !== undefined && !sameStart(startOf(a.rec.pid), a.rec.started))))) return void log.line("run-quit-keys-skipped", { run: a.rec.id, pane });
 			for (const args of [["pane", "send-keys", pane, "esc"], ["pane", "send-text", pane, "/quit"], ["pane", "send-keys", pane, "enter"]]) {
 				if (a.ended || c.n.retired) return;
 				await c.o.run(args).catch(() => {});
@@ -65,7 +66,7 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 		if (a.rec.started === undefined || (!a.goneSeen && a.startChecked !== undefined && now() - a.startChecked < t.lost)) return false;
 		a.startChecked = now();
 		const current = startOf(pid);
-		return current !== undefined && current !== a.rec.started;
+		return current !== undefined && !sameStart(current, a.rec.started);
 	};
 
 	/**

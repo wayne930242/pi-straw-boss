@@ -1,5 +1,6 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { sameStart } from "../procstart.ts";
 import { holdFault, validRun } from "./queuehold.ts";
 import { directory, pending, quarantineCount } from "./queuejournal.ts";
 import type { RunCore } from "./runcore.ts";
@@ -74,7 +75,7 @@ export function recoverQueue(c: RunCore, svc: Svc, trigger: "attach" | "release"
 		};
 		if (last.pid !== undefined && c.alive(last.pid)) {
 			const current = last.started && c.startOf(last.pid);
-			if (!current || current === last.started) return wait();
+			if (!current || sameStart(current, last.started)) return wait();
 		}
 		// No backlog at exit: an untaken row is an ordinary return or a later arrival.
 		// Neither belongs in a snapshot. A claim still needs the run's evidence.

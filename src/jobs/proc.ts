@@ -4,6 +4,7 @@ import { reap } from "../procs/kill.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { OWNER_KEY, readOwners } from "../procs/marker.ts";
 import { type Proc, readTable, type Ref, refOf } from "../procs/table.ts";
+import { sameStart } from "../procstart.ts";
 import { startedLater } from "../startof.ts";
 
 // The process of a link job or an evidence query (docs/specs/2026-12-06-straw-link-later.md §1 "Run", §2 "Who runs it"), one lifecycle for both runners, built on sb's process identity: a process is
@@ -61,7 +62,7 @@ export function createProcs(s: ProcSeams = {}): Procs {
 			return recs.map((r): Look => {
 				if (r.pid !== undefined && r.started !== undefined) {
 					const p = live.find((x) => x.pid === r.pid);
-					return p && p.started === r.started ? { state: "live", ref: refOf(p) } : { state: "gone" };
+					return p && sameStart(p.started, r.started) ? { state: "live", ref: refOf(p) } : { state: "gone" };
 				}
 				if (!marks) return { state: "unknown" };
 				// The marker is inherited: heavy run puts the program in a group of its own, which carries it too. The process found is the root carrier, the one with no carrier above it.
@@ -73,7 +74,7 @@ export function createProcs(s: ProcSeams = {}): Procs {
 		},
 		async stop(ref, graceMs = KILL_AFTER_MS) {
 			const first = await table();
-			if (!first?.some((p) => p.pid === ref.pid && p.started === ref.started && !p.zombie)) return; // gone, or the pid is another process's now: nothing is signalled
+			if (!first?.some((p) => p.pid === ref.pid && sameStart(p.started, ref.started) && !p.zombie)) return; // gone, or the pid is another process's now: nothing is signalled
 			let last: Proc[] | undefined = first;
 			const read = async () => (last = await table());
 			await kill(first.filter((p) => p.pgid === ref.pid && !p.zombie).map(refOf), { read, probe: (pid) => last?.find((p) => p.pid === pid)?.started, graceMs });

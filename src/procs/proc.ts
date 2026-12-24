@@ -1,11 +1,12 @@
 import { basename } from "node:path";
+import { sameStart } from "../procstart.ts";
 
 export interface Proc {
 	pid: number;
 	ppid: number;
 	pgid: number;
 	uid: number;
-	/** `ps` lstart text in the C locale and UTC, the same text `startOf` (src/startof.ts) returns, so records from both compare. */
+	/** The same text `startOf` (src/startof.ts) returns, so records from both compare: the kernel's ticks on Linux, `ps` lstart in the C locale and UTC on macOS (src/procstart.ts). */
 	started: string;
 	/** Cpu time used so far, in seconds. */
 	cpu: number;
@@ -23,7 +24,7 @@ export interface Proc {
 export interface Ref { pid: number; started: string }
 
 export const refOf = (p: Proc): Ref => ({ pid: p.pid, started: p.started });
-export const sameProc = (a: Ref, b: Ref) => a.pid === b.pid && a.started === b.started;
+export const sameProc = (a: Ref, b: Ref) => a.pid === b.pid && sameStart(a.started, b.started);
 export const baseName = (comm: string) => (comm.includes("/") ? basename(comm) : comm);
 /** The name to show for a process: its executable's file name where Linux tells it, else `comm`. Rules that name a program (shells, herdr, systemd) read `comm`, which a program's own name for itself never replaces. */
 export const programOf = (p: Pick<Proc, "comm" | "exe">) => p.exe ?? baseName(p.comm);

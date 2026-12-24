@@ -6,6 +6,7 @@ import { killSet, type Owned, type Place, type Protect } from "../procs/killset.
 import { type Marks, readMarks } from "../procs/marker.ts";
 import { baseName, descendants, isOrphan, readTable, refOf, sameProc, type Proc, type Ref } from "../procs/table.ts";
 import { type Checkout, checkoutOf, physical, under } from "../procs/worktree.ts";
+import { sameStart, startMs } from "../procstart.ts";
 import { startOf } from "../startof.ts";
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { writeJson } from "./record.ts";
@@ -29,8 +30,6 @@ const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh
 const SNAPSHOT_MAX = 2000;
 /** A process read this soon after its start may have been read between its fork and its exec (the parent's environment): its "no marker" is not kept. */
 const MARKER_SETTLE_MS = 2000;
-/** `ps` prints `lstart` in UTC (the table's reader sets TZ=UTC); NaN for text that is no such time. */
-const startMs = (started: string) => Date.parse(`${started} UTC`);
 
 /** What a worker's pi says about itself. */
 export interface Hello { pid: number; started?: string; id?: string; subagentId?: string; /** "train": the pi of a train, an owner like a worker's (docs/specs/2026-11-07-train-workers.md §3.3). */ role?: "train"; sessionFile?: string; pane?: string; terminal?: string; cwd?: string }
@@ -184,7 +183,8 @@ export function createProcs(d: ProcsDeps): Procs {
 		}
 	};
 	const owned = (r: OwnerRecord): Owned => ({ id: r.id, pid: r.pid, started: r.started, roots: r.roots, snapshot: r.snapshot });
-	const alive = (table: readonly Proc[], r: Pick<OwnerRecord, "pid" | "started">) => table.some((p) => !p.zombie && sameProc(refOf(p), r));
+	const rowOf = (table: readonly Proc[], r: Ref) => table.find((p) => !p.zombie && sameProc(p, r));
+	const alive = (table: readonly Proc[], r: Ref) => rowOf(table, r) !== undefined;
 	const rootsOf = (cwd: string | undefined): string[] => {
 		// Only a linked worktree has roots: a worker in the parent checkout gets no cwd rule (a main's long-lived processes live there). The root is physical, as lsof reports a working folder.
 		const c = cwd ? checkout(cwd) : undefined;
@@ -234,7 +234,7 @@ export function createProcs(d: ProcsDeps): Procs {
 		if (self.includes(pid)) throw no("this server");
 		const all = (await d.protect?.(table)) ?? [];
 		const named = all.filter((p) => p.why !== "pane-foreground");
-		const hit = named.find((p) => p.pid === pid && (p.started === undefined || p.started === proc.started));
+		const hit = named.find((p) => p.pid === pid && (p.started === undefined || sameStart(p.started, proc.started)));
 		if (hit) throw no(`protected (${hit.why})`);
 		// The foreground of another pane than the one the hello names is that pane's pi.
 		if (pane && all.some((p) => p.why === "pane-foreground" && p.pid === pid && p.pane !== undefined && p.pane !== pane)) throw no("the foreground of another pane");
@@ -356,16 +356,19 @@ export function createProcs(d: ProcsDeps): Procs {
 		let changed = false, adopted = false;
 		for (const r of [...owners.values()]) {
 			if (r.ended) continue;
-			if (!alive(table, r)) {
+			const here = rowOf(table, r);
+			if (!here) {
 				void end(r, "pid gone");
 				continue;
 			}
+			// A record an older sb wrote is kept from now on by the start this one reads: on Linux the older text stops matching when the clock is set.
+			if (here.started !== r.started) (r.started = here.started, changed = true);
 			// What the owner has started: everything below it now, plus what an earlier tick saw that is still alive with the same identity (it may have been adopted by init since).
 			const below = descendants(table, [r.pid]).filter((p) => !p.zombie).map(refOf);
-			const kept = r.snapshot.filter((s) => table.some((p) => !p.zombie && sameProc(refOf(p), s)) && !below.some((b) => sameProc(b, s)));
+			const kept = r.snapshot.flatMap((s) => { const row = rowOf(table, s); return row && !below.some((b) => sameProc(b, s)) ? [refOf(row)] : []; });
 			// The adopted orphans (kept) go first: they are what the snapshot exists for, and the cap drops the tail.
 			const next = [...kept, ...below].slice(0, SNAPSHOT_MAX);
-			if (next.length !== r.snapshot.length || next.some((s, i) => !sameProc(s, r.snapshot[i] ?? { pid: -1, started: "" }))) (r.snapshot = next, changed = true);
+			if (next.length !== r.snapshot.length || next.some((s, i) => s.pid !== r.snapshot[i]?.pid || s.started !== r.snapshot[i]?.started)) (r.snapshot = next, changed = true);
 			// An orphan the owner's tree no longer shows is known only by the snapshot: one adopted since the last tick is written at once (a server that stops within the minute would lose it).
 			const was = orphans.get(r), now = new Set(kept.map((k) => `${k.pid}/${k.started}`));
 			if ([...now].some((k) => !was?.has(k))) adopted = true;
@@ -411,19 +414,19 @@ export function createProcs(d: ProcsDeps): Procs {
 			// a newer one gets a fresh table. The hello of the live owner it already is was checked against the protected set at its first hello (and every reap still spares that set).
 			const known = owners.get(id), row = lastTable?.find((p) => p.pid === h.pid && !p.zombie);
 			// Only a hello that names its start time is taken from the last table: one without could be a pid reused since that table was read.
-			const again = Boolean(h.started !== undefined && known && !known.ended && known.pid === h.pid && row?.started === known.started && h.started === known.started);
-			const table = again || (row && h.started !== undefined && row.started === h.started) ? lastTable : await readNow();
+			const again = Boolean(h.started !== undefined && known && !known.ended && known.pid === h.pid && row?.started === known.started && sameStart(h.started, known.started));
+			const table = again || (row && h.started !== undefined && sameStart(row.started, h.started)) ? lastTable : await readNow();
 			const started = table ? table.find((p) => p.pid === h.pid && !p.zombie)?.started : probe(h.pid);
-			if (!started || (h.started !== undefined && h.started !== started)) throw new ProcsRefusal("procs-hello: that pid is not a process of this account with that start time");
+			if (!started || (h.started !== undefined && !sameStart(h.started, started))) throw new ProcsRefusal("procs-hello: that pid is not a process of this account with that start time");
 			if (table && !again) await refuseProtected(h.pid, table, h.pane);
-			if (known && !known.ended && (known.pid !== h.pid || known.started !== started)) {
+			if (known && !known.ended && (known.pid !== h.pid || !sameStart(known.started, started))) {
 				// Another pi under the id of a live one: an id collision (a nested pi inherits its parent's subagent id) must not end the live owner and kill its tree.
-				if (table ? alive(table, known) : probe(known.pid) === known.started) throw new ProcsRefusal(`procs-hello: the owner id ${id} is in use by pid ${known.pid}; an id needs the pid or the session in it`);
+				if (table ? alive(table, known) : sameStart(probe(known.pid), known.started)) throw new ProcsRefusal(`procs-hello: the owner id ${id} is in use by pid ${known.pid}; an id needs the pid or the session in it`);
 				void end(known, "replaced by a new hello");
 			}
 			const cwd = typeof h.cwd === "string" && h.cwd.length <= 4096 ? h.cwd : undefined;
 			const text = (v: unknown, max = 200) => (typeof v === "string" && v.length > 0 && v.length <= max ? v : undefined);
-			const keep = known && !known.ended && known.pid === h.pid && known.started === started ? known : undefined;
+			const keep = known && !known.ended && known.pid === h.pid && sameStart(known.started, started) ? known : undefined;
 			const record: OwnerRecord = {
 				id, pid: h.pid, started, roots: rootsOf(cwd), snapshot: keep?.snapshot ?? [], helloAt: keep?.helloAt ?? d.now(), seenAt: d.now(),
 				...(text(h.subagentId) ? { subagentId: text(h.subagentId)! } : {}), ...(h.role === "train" ? { role: "train" as const } : {}), ...(text(h.pane) ? { pane: text(h.pane)! } : {}), ...(text(h.terminal) ? { terminal: text(h.terminal)! } : {}), ...(cwd ? { cwd } : {}),
@@ -499,7 +502,7 @@ export function createProcs(d: ProcsDeps): Procs {
 				const c = exists(physicalPath) ? checkout(physicalPath) : undefined;
 				if (c?.kind !== "linked" || c.root !== physicalPath) throw new ProcsRefusal(`${path} is not the root of a linked worktree: a pane close reaps a checkout by its root only`);
 				const at = (pid: number) => table?.find((p) => p.pid === pid && !p.zombie);
-				if (!table || at(bounded.caller.pid)?.started !== bounded.caller.started) throw new ProcsRefusal(`the caller (pid ${bounded.caller.pid}) is not in the process table with the start time it gave; nothing was signalled`);
+				if (!table || !sameStart(at(bounded.caller.pid)?.started, bounded.caller.started)) throw new ProcsRefusal(`the caller (pid ${bounded.caller.pid}) is not in the process table with the start time it gave; nothing was signalled`);
 				for (let p = at(bounded.caller.pid); p && p.pid > 1 && !spare.includes(p.pid); p = at(p.ppid)) spare.push(p.pid);
 				root = c.root;
 			} else if (exists(physicalPath)) {

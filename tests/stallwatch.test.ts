@@ -6,6 +6,8 @@ import { afterEach, beforeEach, test } from "node:test";
 import { createProcs } from "../src/server/procs.ts";
 import { ADMIT_MAX, createStallWatch, type Flag, type PaneFact, type PaneProcs, piOf, readStallWatch, type SessionFact, STALL_DEFAULTS, STALL_FILE, type StallConfig, type StallDeps, stallText } from "../src/server/stallwatch.ts";
 import { stallTarget, startStall, tellTower } from "../src/server/stallops.ts";
+import { startMs } from "../src/procstart.ts";
+import { startOf } from "../src/startof.ts";
 import type { Session } from "../src/herdr.ts";
 import type { Proc } from "../src/procs/table.ts";
 import { fakeClock } from "./fake-clock.ts";
@@ -313,6 +315,19 @@ test("missing: a session listed in another pane under a watched pi's pid does no
 	w.sessions = [{ id: "s-main", name: "main api", pid: 101 }];
 	await minutes(3);
 	assert.deepEqual(kinds(), ["flag:missing", "clear:missing"]);
+});
+
+test("an incident an older sb kept under the lstart text of a Linux process is that process's after the update, and is not told again", { skip: process.platform !== "linux" }, async () => {
+	const { w, minute, minutes, proc, restart } = world(), now = startOf(process.pid)!, old = new Date(startMs(now)).toUTCString().replace(/^(\w{3}), (\d\d) (\w{3}) (\d{4}) (\S+) GMT$/, (_, day, date, month, year, time) => `${day} ${month} ${String(Number(date)).padStart(2)} ${time} ${year}`);
+	proc(101).started = old;
+	await minute();
+	await minutes(5, { 101: 59 });
+	assert.deepEqual(w.told.map((f) => f.started), [old]);
+	restart();
+	proc(101).started = now;
+	await minutes(8, { 101: 59 });
+	assert.equal(w.told.length, 1);
+	assert.deepEqual(w.log.filter((l) => l.event === "stall-ended"), []);
 });
 
 test("missing after a server restart: a session known before the restart that is not listed after the grace is told; one that is listed again is not, and an incident told before is not told again", async () => {

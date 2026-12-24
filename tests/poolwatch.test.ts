@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { openStore, storeDirFor, type WorkRecord } from "@weihung1017/work-store";
@@ -414,9 +415,10 @@ test("R2-F004: an item stuck behind a live lock is skipped at once, and the look
 	claimItem(w.dir, w.key, stuck.id, { by: "gone", now: w.now() });
 	updateItem(w.dir, w.key, stuck.id, undefined, (x) => ({ ...x, state: "dropped" }));
 	const other = postItem(w.dir, { project: w.r.sb, task: w.at("other"), by: "boss", now: w.now() });
+	const own = process.platform === "win32" ? startOf(process.pid) : execFileSync("ps", ["-o", "lstart=", "-p", String(process.pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }).trim(); // the store reads `ps` itself
 	const lock = join(storeDirFor(w.r.sb).dir, "locks", `${stuck.id}.lock`); // the work store's record lock (docs/specs/2026-12-11-work-store.md §5)
 	mkdirSync(lock, { recursive: true });
-	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "busy", host: hostname(), start: { kind: "ps-lstart-utc", value: startOf(process.pid) } }));
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "busy", host: hostname(), start: { kind: "ps-lstart-utc", value: own } }));
 	const t0 = Date.now();
 	await watch.tick(w.facts, w.caps);
 	assert.ok(Date.now() - t0 < 1000, "no spin");

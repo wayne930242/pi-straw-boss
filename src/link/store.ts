@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
+import { sameStart } from "../procstart.ts";
 import { startOf } from "../startof.ts";
 import { deviceFromSeeds, type DeviceKeys } from "./device.ts";
 
@@ -363,7 +364,7 @@ export class LinkStore {
 		if (typeof info.pid === "number" && !this.alive(info.pid)) return raw;
 		if (age <= this.staleMs) return undefined;
 		// Old: the owner is still in it when it is the process that took the lock (a suspended laptop, a long section). Only when that cannot be told is age enough.
-		return typeof info.pid === "number" && typeof info.started === "string" && this.start(info.pid) === info.started ? undefined : raw;
+		return typeof info.pid === "number" && typeof info.started === "string" && sameStart(this.start(info.pid), info.started) ? undefined : raw;
 	}
 	/** Of several processes that find the same stale lock, the one that makes `holder.lock.stale` looks again and removes it, so none removes the fresh lock another has just taken. */
 	private breakStale(raw: string): void {

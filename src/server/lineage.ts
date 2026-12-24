@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { execFileExe } from "../exe.mjs";
 import { POWERSHELL_FLAGS, PROGRESS_OFF, START_FORMAT, dmtfUtcPs } from "./acl.ts";
+import { startMs, withStarts } from "../procstart.ts";
 import { powershellEnv, powershellPath, system32 } from "../winpath.ts";
 
 // Which process is pi. `herdr pane process-info` lists what runs in a pane's foreground, and when pi is started through a wrapper (`cmd.exe /c pi.cmd` on Windows, a `sh -c` or Volta shim elsewhere)
@@ -9,7 +10,7 @@ import { powershellEnv, powershellPath, system32 } from "../winpath.ts";
 // only, and it started no earlier than its parent.
 
 /**
- * One process of the table: its parent, start time (UTC ISO on Windows, `ps` lstart text elsewhere), program name, and whether its command line carries the run's `--sb-run <id>`. `prompt`: its command line is the
+ * One process of the table: its parent, start (the text `startOf` gives for the pid, src/procstart.ts), program name, and whether its command line carries the run's `--sb-run <id>`. `prompt`: its command line is the
  * tower prompt's (`... prompt --workspace ...`), the one program of the server's own that stands in the standing pane between runs; the table carries no command line, so this is the mark.
  */
 export interface Proc { pid: number; ppid: number; started?: string; name: string; carries: boolean; prompt?: true }
@@ -26,7 +27,7 @@ const READ_MS = 15_000, MAX_DEPTH = 8;
 const WRAPPER = /^(cmd|sh|bash|dash|zsh|fish|env|npm|npx|pnpm|yarn|volta|powershell|pwsh)(\.exe)?$/i;
 export const isWrapper = (name: string) => WRAPPER.test(name);
 
-const ms = (text: string | undefined) => (text === undefined ? NaN : Date.parse(text));
+const ms = (text: string | undefined) => (text === undefined ? NaN : startMs(text));
 /** Whether `child` can be a child of `parent`: it did not start before it (a PID is reused, and a ppid outlives its process). Unknown times pass. */
 const after = (child: Proc, parent: Proc) => {
 	const a = ms(child.started), b = ms(parent.started);
@@ -95,7 +96,7 @@ export function parseCim(text: string): Proc[] {
 	});
 }
 const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4})\s+(.*)$/;
-/** `ps -A -ww -o pid=,ppid=,lstart=,command=` (C locale, UTC: the same text `startOf` reads for one PID). */
+/** `ps -A -ww -o pid=,ppid=,lstart=,command=` (C locale, UTC). On Linux `readProcs` puts the kernel's start in the place of `lstart`. */
 export function parsePs(text: string, runId: string): Proc[] {
 	return text.split("\n").flatMap((line) => {
 		const m = PS_LINE.exec(line);
@@ -114,7 +115,9 @@ export const readProcs = (platform: NodeJS.Platform = process.platform): Procs =
 				const { file, args, options } = cimCommand(runId);
 				execFile(file, args, options, (error, stdout) => done(error ? undefined : parseCim(String(stdout))));
 			} else {
-				execFileExe("ps", ["-A", "-ww", "-o", "pid=,ppid=,lstart=,command="], { encoding: "utf8", deadline: 5000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }, (error, stdout) => done(error ? undefined : parsePs(String(stdout), runId)));
+				execFileExe("ps", ["-A", "-ww", "-o", "pid=,ppid=,lstart=,command="], { encoding: "utf8", deadline: 5000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }, (error, stdout) => {
+					try { done(error ? undefined : withStarts(parsePs(String(stdout), runId), platform)); } catch { done(undefined); }
+				});
 			}
 		} catch {
 			done(undefined);

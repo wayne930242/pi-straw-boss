@@ -1,4 +1,5 @@
 import type { Sleep } from "../herdr.ts";
+import { sameStart } from "../procstart.ts";
 import { rememberStart } from "../startof.ts";
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import type { ProcessFacts } from "../terminal/process-facts.ts";
@@ -96,8 +97,8 @@ export function createRunProcs(d: RunProcsDeps) {
 		if (known !== undefined && root !== undefined) {
 			if (table) {
 				const row = table.find((p) => p.pid === known), up = chain(table, known, root);
-				if (row && up && (a.rec.started === undefined || row.started === undefined || row.started === a.rec.started)) pids = up;
-			} else if (root === known && alive(known) && (a.rec.started === undefined || startOf(known) === a.rec.started)) {
+				if (row && up && (a.rec.started === undefined || row.started === undefined || sameStart(row.started, a.rec.started))) pids = up;
+			} else if (root === known && alive(known) && (a.rec.started === undefined || sameStart(startOf(known), a.rec.started))) {
 				// The table cannot be read: a pi Herdr lists itself is checked against its start time alone, one a wrapper started is not signalled.
 				pids = [known];
 			}

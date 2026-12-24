@@ -3,6 +3,7 @@ import { chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstat
 import { dirname, join, sep } from "node:path";
 import { herdrSocket } from "../endpoint.ts";
 import { alive as pidAlive } from "../remote.ts";
+import { sameStart } from "../procstart.ts";
 import { startedOrWait, startOf } from "../startof.ts";
 import { protectFolder, refuseLink, resetFileAcl, type RunNative } from "./winprep.ts";
 
@@ -369,7 +370,7 @@ export function holderAlive(info: LockInfo, deps: Pick<LockDeps, "alive" | "star
 	if (!(deps.alive ?? pidAlive)(info.pid)) return false;
 	if (!info.started) return true;
 	const now = (deps.startOf ?? startOf)(info.pid);
-	return now === undefined || now === info.started;
+	return now === undefined || sameStart(now, info.started);
 }
 
 const SELF_START_GRACE_MS = 20_000;

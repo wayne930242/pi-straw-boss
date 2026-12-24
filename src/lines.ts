@@ -10,6 +10,7 @@ import { groupRuns } from "./procs/group.ts";
 import type { Stamp } from "./server/awake.ts";
 import { LOCK_NAME, lockDirOf, takeLock } from "./server/trainlock.ts";
 import { beatWatch, HEARTBEAT_MS, hex, lookInWake, lookWatch, mtimeOf, pidAlive, type SlotLog, slotFiles, WAKE_ROW_MS } from "./slotfiles.ts";
+import { sameStart } from "./procstart.ts";
 import { startOf as realStartOf } from "./startof.ts";
 export { ANSWER_MS, able } from "./lineforecast.ts";
 
@@ -171,7 +172,7 @@ export function openLine(d: LineDeps) {
 		if (process.platform === "win32") return pidAlive(p.pid);
 		if (!groupRuns(p.pid)) return false;
 		const started = p.started === undefined ? undefined : startOf(p.pid); // the group's id is another process's by now when that one started at another time
-		return started === undefined || started === p.started;
+		return started === undefined || sameStart(started, p.started);
 	});
 	const publish = (file: string, folder: string, name: string, value: unknown) => finished(folder, name, JSON.stringify(value), (temp) => renameSync(temp, file));
 	const remove = (file: string) => { try { unlinkSync(file); } catch { /* gone */ } };

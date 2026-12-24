@@ -10,6 +10,7 @@ import type { Reply as HttpReply } from "../control.ts";
 import { createDeploys } from "../deploy.ts";
 import { type AllowNote, createHub, type Hub } from "../dialogs.ts";
 import { BUNDLE, type Gui, type GuiOptions, startGui } from "../gui.ts";
+import { sameStart } from "../procstart.ts";
 import { alive } from "../remote.ts";
 import { answers, boundedWait, type GuiRecord, listening, postServer, readRecord as readGuiJson, writeRecordFile } from "../handover.ts";
 import type { Session } from "../intercom/session.ts";
@@ -234,14 +235,14 @@ export function createGuiHost(o: GuiHostOptions) {
 	 */
 	const reclaim = async (): Promise<boolean> => {
 		const seen = readGuiJson(dir);
-		if (!seen || (seen.pid === pid && (!seen.started || !o.started() || seen.started === o.started()))) return false;
+		if (!seen || (seen.pid === pid && (!seen.started || !o.started() || sameStart(seen.started, o.started())))) return false;
 		// Nothing is sent to a port whose recorded process is gone: another process that took it has not earned the token and CSRF secret (B2 re-check N1).
 		if (!(o.runs ?? ((r) => alive(r.pid)))(seen)) return false;
 		// An alive pid is not the process: on Windows another account's process may hold the number a crashed host left, and it may have bound the recorded port first. The token and the CSRF secret go
 		// only to a process whose start time is KNOWN and the record's own, so an unknown time (the Windows cache is cold, the read is slow or failed) or a record without one skips the hand-over; the cost is a moved
 		// port, or a second GUI beside a 0.45 host, and no secret is sent (sec-F001).
 		const told = seen.started ? await startOfLater(seen.pid) : undefined;
-		if (!seen.started || told !== seen.started) {
+		if (!seen.started || !sameStart(told, seen.started)) {
 			log.line("gui-reclaim-skipped", { pid: seen.pid, why: !seen.started ? "no-start-recorded" : told === undefined ? "start-unknown" : "start-differs" });
 			return false;
 		}

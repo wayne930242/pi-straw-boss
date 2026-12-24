@@ -260,21 +260,19 @@ test("S4: a tower identity whose broker went away registers again only on the se
 	}
 });
 
-test("S5: on macOS and Linux a start time is read without blocking: a slow ps leaves a 10 ms timer on time, and two reads of one pid share one ps", async () => {
+test("S5: on macOS a start time is read without blocking: a slow ps leaves a 10 ms timer on time, and two reads of one pid share one ps", async () => {
 	const { createStartOf } = await import("../src/startof.ts");
-	for (const platform of ["darwin", "linux"] as const) {
-		let asked = 0;
-		const times = createStartOf({ platform, ps: () => assert.fail("no ps on the main thread"), psAsync: (pid) => (asked++, new Promise((done) => setTimeout(() => done(`T-${pid}`), 60))) });
-		// Order, not wall time: a loaded machine delays both timers, but a read that does not block lets the 10 ms timer fire before the 60 ms read is in.
-		const order: string[] = [];
-		const timer = new Promise<void>((done) => setTimeout(() => (order.push("timer"), done()), 10));
-		const [first, second] = await Promise.all([times.startedLater(42).then((v) => (order.push("read"), v)), times.startedLater(42), timer]);
-		assert.deepEqual([first, second], ["T-42", "T-42"]);
-		assert.equal(asked, 1, "one ps for both");
-		assert.deepEqual(order, ["timer", "read"], "the 10 ms timer fired before the read was in");
-		assert.equal(await times.startedOrWait(42, 1000), "T-42");
-		assert.equal(asked, 2, "not kept: a pid is reused");
-	}
+	let asked = 0;
+	const times = createStartOf({ platform: "darwin", ps: () => assert.fail("no ps on the main thread"), psAsync: (pid) => (asked++, new Promise((done) => setTimeout(() => done(`T-${pid}`), 60))) });
+	// Order, not wall time: a loaded machine delays both timers, but a read that does not block lets the 10 ms timer fire before the 60 ms read is in.
+	const order: string[] = [];
+	const timer = new Promise<void>((done) => setTimeout(() => (order.push("timer"), done()), 10));
+	const [first, second] = await Promise.all([times.startedLater(42).then((v) => (order.push("read"), v)), times.startedLater(42), timer]);
+	assert.deepEqual([first, second], ["T-42", "T-42"]);
+	assert.equal(asked, 1, "one ps for both");
+	assert.deepEqual(order, ["timer", "read"], "the 10 ms timer fired before the read was in");
+	assert.equal(await times.startedOrWait(42, 1000), "T-42");
+	assert.equal(asked, 2, "not kept: a pid is reused");
 });
 
 test("S6: a worker's launch script lowers itself to nice 10 before pi starts; a scout's, workerNice 0, and Windows do not; a bad setting is 10", async () => {

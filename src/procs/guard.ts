@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
+import { startMs } from "../procstart.ts";
 import { programOf, type Proc } from "./proc.ts";
 
 // The words of the removal guard (src/hygiene.ts): which worktrees a bash command removes, what `git worktree list --porcelain` says, and the lines of the refusal. Pure text work, so a table test needs no disk.
@@ -175,9 +176,9 @@ export interface Holder { proc: Proc; owner?: { id: string; state: "live" | "end
 
 const clean = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim().slice(0, 64);
 export const cpuText = (seconds: number) => (seconds < 60 ? `${Math.round(seconds)}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m${String(Math.round(seconds % 60)).padStart(2, "0")}s` : `${Math.floor(seconds / 3600)}h${String(Math.floor((seconds % 3600) / 60)).padStart(2, "0")}m`);
-/** The age of a process from its `ps` start time (UTC text), "?" when the text is not a date. */
+/** The age of a process from its start, "?" when the text tells no time. */
 export function ageText(started: string, now: number): string {
-	const began = Date.parse(`${started} UTC`);
+	const began = startMs(started);
 	if (!Number.isFinite(began) || now < began) return "?";
 	const minutes = Math.floor((now - began) / 60_000);
 	return minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m` : `${Math.floor(minutes / 1440)}d${Math.floor((minutes % 1440) / 60)}h`;

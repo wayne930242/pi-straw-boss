@@ -8,7 +8,7 @@ import { MESSAGE_TYPE } from "../src/link/turn.ts";
 import { RESTART_EVERY_MS } from "../src/server-look.ts";
 import { fileOf, writeRecord } from "../src/server/record.ts";
 import { forgetSid, ownerGate } from "../src/server/winprep.ts";
-import { startMs } from "../src/server/traingate.ts";
+import { startMs } from "../src/procstart.ts";
 import { startOf } from "../src/startof.ts";
 import { writeBoard } from "../src/train/board.ts";
 import { type Agent, until, World } from "./fakes.ts";

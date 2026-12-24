@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { sameStart } from "../procstart.ts";
 import { startOf as realStartOf } from "../startof.ts";
 
 // The named machine-wide lock of the train gate wrapper (docs/specs/2026-11-07-train-workers.md §9.1): `<state dir>/locks/<name>.lock` (one folder for every slot of the computer), held by the wrapper process for the child's life. Node has no flock, so the
@@ -54,7 +55,7 @@ export function holderAlive(holder: Pick<LockHolder, "pid" | "started">, deps: L
 	if (!(deps.alive ?? pidAlive)(holder.pid)) return false;
 	if (holder.started === undefined) return true;
 	const now = (deps.startOf ?? realStartOf)(holder.pid);
-	return now === undefined || now === holder.started;
+	return now === undefined || sameStart(now, holder.started);
 }
 
 const isHolder = (value: unknown): value is LockHolder => {
