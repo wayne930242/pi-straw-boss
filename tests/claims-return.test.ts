@@ -226,7 +226,7 @@ test("F202: the order of the work stays: a chain goes back whole, also with what
 	for (const id of [1, 2, 4]) await set(a, id, { status: "in_progress" });
 	const [[, text]] = await pass(a, 24); turn(a);
 	assert.match(text!, /#1 MP-11 \(1 d\), #2 MP-12 \(1 d\), #4 MP-14 \(1 d\), #3 \(1 d\)/);
-	assert.match(await answer(a, { back: [2] }), /^Not done: #2: tied by blockedBy to #1, #3, which would lose its order: name both/);
+	assert.match(await answer(a, { back: [2] }), /^Not done: #2: it goes back only together with #1, #3: blockedBy ties #1 to #2\.$/);
 	assert.equal(items().length, 0);
 	assert.equal((await pass(a, 26)).length, 1);
 	const of = (s: string) => items().find((i) => i.task.subject === s)!;
@@ -336,6 +336,24 @@ test("claims-return-review-F002: a main that ends or reloads every day is asked 
 	}
 });
 
+test("claims-return-review-F003: a todo stays while another open todo of its ticket does not go with it, by itself and by an answer; they go together, or once the other is done", async () => {
+	const a = await main("first"), metadata = { ticket: "MP-1", cwd: r.sb };
+	await create(a, { subject: "the api", metadata }, { subject: "the page of MP-1" }); assert.equal(start(a), undefined);
+	await set(a, 1, { status: "in_progress" }); await set(a, 2, { status: "in_progress" });
+	const texts: string[] = [];
+	for (let i = 0; i < 6; i++) { for (const [, t] of await pass(a, 13)) (texts.push(t), turn(a)); await set(a, 2, { evidence: [{ command: `npm test ${i}`, result: "pass" }] }); }
+	assert.deepEqual([items().length, texts.length], [0, 1]);
+	assert.match(texts[0]!, /Not given back as it stands: #1 \(it goes back only together with #2: #1 and #2 are both on MP-1\)/);
+	assert.match(await answer(a, { back: [1] }), /^Not done: #1: it goes back only together with #2: #1 and #2 are both on MP-1\.$/);
+	assert.equal(items().length, 0);
+	await set(a, 2, { status: "completed" });
+	for (let i = 0; i < 3; i++) for (const _ of await pass(a, 26)) turn(a);
+	assert.deepEqual(items().map((i) => i.task.subject), ["the api"], "nothing else of the ticket is open");
+	await minute(); assert.equal(start(await main("second")), undefined, "and another main can take the ticket");
+	const c = await main("third"); await create(c, { subject: "MP-2 api" }, { subject: "MP-2 page" });
+	assert.match(await answer(c, { back: [1, 2] }), /^Given back to the pool: #1 as p_\w+, #2 as p_/);
+});
+
 test("claims-return-review-F004: back is refused by name for what is never given back: a running child, a question to the boss, a car by its todo or its ticket, a place in a line, and what cannot be read", async () => {
 	const asks: object[] = [], down = { asks: false }, a = await main("first", { asks: () => (down.asks ? undefined : asks as never) });
 	await create(a, { subject: "MP-11 a" }); await set(a, 1, { status: "in_progress" }); await a.look();
@@ -347,4 +365,17 @@ test("claims-return-review-F004: back is refused by name for what is never given
 	for (const flying of [[{ todos: [uid], tickets: [] }], [{ todos: [], tickets: ["MP-11"] }]]) { server.reply = () => ({ flying }); await no(/^Not done: #1: its car waits or rides/); }
 	server.reply = undefined; server.on = false; await no(/^Not done: #1: sb cannot read which cars wait or ride now: try again later/); server.on = true;
 	assert.match(await answer(a, { back: [1] }), /^Given back to the pool: #1 as p_/);
+});
+
+test("claims-return-review-F006: a closed todo ties nobody: beside a sibling in work the answer names the one edge the ledger holds, and without it the todo goes alone", async () => {
+	const a = await main("first");
+	await create(a, { subject: "the base" }, { subject: "MP-12 api" }, { subject: "MP-13 page" }); for (const id of [2, 3]) await set(a, id, { addBlockedBy: [1] });
+	await set(a, 1, { status: "in_progress" }); await set(a, 1, { status: "completed" }); for (const id of [2, 3]) await set(a, id, { status: "in_progress" });
+	const work = async (n: number) => { const out: string[] = []; for (let i = 0; i < n; i++) { for (const [, t] of await pass(a, 13)) (out.push(t), turn(a)); await set(a, 3, { evidence: [{ command: `npm test ${i} ${out.length}`, result: "pass" }] }); } return out; };
+	const texts = await work(6), why = "the closed #1 ties it to #3; take that off, todo {action: \"update\", id: 2, removeBlockedBy: [1]}, and it goes alone";
+	assert.ok(texts[0]!.includes(`Not given back as it stands: #2 (${why})`), texts[0]);
+	assert.equal(await answer(a, { back: [2] }), `Not done: #2: ${why}.`);
+	await set(a, 2, { removeBlockedBy: [1] }); assert.equal(items().length, 0);
+	await work(6);
+	assert.deepEqual(items().map((i) => i.task.subject), ["MP-12 api"]);
 });

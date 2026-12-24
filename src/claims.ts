@@ -338,7 +338,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	const asksFor = (t: Track) => (t.ticket !== undefined || t.pool !== undefined) && (t.status === "in_progress" || t.tickets.some((x) => held.has(x))), shown = (t: Track) => t.status === "in_progress" || asksFor(t);
 	/** The main's answer that it will do it, while that holds. */
 	const kept = (t: Track) => ((k) => (k && w.now < k.until ? k : undefined))(h.keeps.get(t.key));
-	/** Those not started that `blockedBy` ties to a todo that is asked about. */
+	/** Those not started that are tied to a todo that is asked about. */
 	const along = new Set<string>();
 	const verdict = (t: Track, from: ReadonlySet<string> = new Set()): Verdict => {
 		const had = known.get(t.key);
@@ -372,11 +372,22 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	const rows: ClaimRow[] = [], items: AskItem[] = [], ended: Ended[] = [], asked = new Map<string, { item: AskItem; from: number; t: Track }>();
 	/** What it stands behind, for the board. */
 	const behind = (t: Track): string | undefined => (riding(t) !== undefined ? "car" : ((b) => (b.length ? b.map((x) => `#${x.id}`).join(" ") : t.wait))(t.blockedBy.flatMap((id) => byId.get(id) ?? []).filter((b) => b.closed === undefined)))?.slice(0, 60);
-	/** The todos `blockedBy` ties to it, itself among them: they keep their order only together, and the ledger moves no edge apart, not even a settled one. */
-	const tied = (t: Track): Track[] => {
-		const all = new Set([t]);
-		for (const x of all) for (const y of byId.values()) if (y.status !== "deleted" && (x.blockedBy.includes(y.id) || y.blockedBy.includes(x.id))) all.add(y);
-		return [...all];
+	/**
+	 * What goes back only together, each with the one it was reached from: what `blockedBy` ties, for the order of the work, and the open todos of one ticket, for nobody else can claim a part of it while this main works on the rest.
+	 * A closed todo ties nobody of its own, but the ledger parts no edge, not even a settled one, so it goes along or has to be taken off first.
+	 */
+	const tied = (t: Track): Map<Track, Track> => {
+		const all = new Map([[t, t]]);
+		for (const x of all.keys()) for (const y of byId.values()) if (!all.has(y) && y.status !== "deleted" && (x.blockedBy.includes(y.id) || y.blockedBy.includes(x.id) || shared(x, y))) all.set(y, x);
+		return all;
+	};
+	/** The ticket two open todos are both on. */
+	const shared = (x: Track, y: Track) => (x.closed === undefined && y.closed === undefined ? x.tickets.find((k) => y.tickets.includes(k)) : undefined);
+	/** Why `y`, reached from `x`, holds `t` here. */
+	const bond = (t: Track, x: Track, y: Track, others: readonly Track[], from: ReadonlyMap<Track, Track>): string => {
+		if (x.closed !== undefined) { const z = from.get(x)!, [a, b] = z.blockedBy.includes(x.id) ? [z, x] : [x, z]; return `the closed #${x.id} ties it to #${y.id}; take that off, ${call("todo", { action: "update", id: a.id, removeBlockedBy: [b.id] })}, and it goes alone`; }
+		const ticket = shared(x, y);
+		return `it goes back only together with ${others.slice(0, 5).map((o) => `#${o.id}`).join(", ")}: ${ticket ? `#${x.id} and #${y.id} are both on ${ticket.toUpperCase()}` : `blockedBy ties #${y.id} to #${x.id}`}`;
 	};
 	/** A list without which nothing goes back, neither by sb nor by its main. */
 	const blind = (([list]) => list && `sb cannot read ${list} now: try again later`)([...(w.flying ? [] : ["which cars wait or ride"]), ...(w.kids ? [] : ["its children"]), ...(w.asks ? [] : ["the questions to the boss"])]);
@@ -389,8 +400,8 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	};
 	/** Whether its work may go back to the pool now, where `goes` says of the others whether they go with it, and if not why. The look and the main's own answer both ask here. */
 	const go = (t: Track, goes: (x: Track) => boolean): { all: Track[]; no?: string } => {
-		const all = tied(t), open = all.filter((x) => x.closed === undefined), other = open.find((x) => !goes(x)), lost = all.flatMap((x) => x.blockedBy.filter((id) => ((b) => !b || b.status === "deleted")(byId.get(id))).map((id) => [x.id, id] as const))[0], stuck = all.flatMap((x) => { const why = bars(x); return why ? [x === t ? why : `#${x.id}, tied to it by blockedBy: ${why}`] : []; })[0];
-		const no = other ? `#${other.id}, tied to it by blockedBy, is not idle` : all.some((x) => !x.key.startsWith("t_")) ? "the list gave it no uid" : lost ? `#${lost[0]} is still blockedBy the deleted #${lost[1]}` : stuck;
+		const from = tied(t), all = [...from.keys()], others = all.filter((x) => x.closed === undefined && !goes(x)), lost = all.flatMap((x) => x.blockedBy.filter((id) => ((b) => !b || b.status === "deleted")(byId.get(id))).map((id) => [x.id, id] as const))[0], stuck = all.flatMap((x) => { const why = bars(x); return why ? [x === t ? why : `#${x.id}, which goes with it: ${why}`] : []; })[0];
+		const no = others.length ? bond(t, from.get(others[0]!)!, others[0]!, others, from) : all.some((x) => !x.key.startsWith("t_")) ? "the list gave it no uid" : lost ? `#${lost[0]} is still blockedBy the deleted #${lost[1]}` : stuck;
 		return { all, ...(no && { no }) };
 	};
 	/** Whether nothing else that sb cannot tell might speak for it: enough for the main to give it back, not for sb. */
@@ -408,8 +419,8 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 			put(t, from, label, { text: `${label} (${days(ran(since))} d${done.length ? `; ${done.map((d) => `${d.x.toUpperCase()} is ${d.how} at its source`).join(", ")}` : ""})`, ...(t.pool && { ref: t.pool }) });
 		}
 	}
-	// R5. What `blockedBy` ties to such a todo is part of the same work: it is asked about with it, and they go back together or not at all.
-	for (const { t } of [...asked.values()]) for (const x of tied(t)) {
+	// R5. What is tied to such a todo is part of the same work: it is asked about with it, and they go back together or not at all.
+	for (const { t } of [...asked.values()]) for (const x of tied(t).keys()) {
 		if (x.closed !== undefined || asked.has(x.key) || asksFor(x)) continue;
 		along.add(x.key); known.delete(x.key);
 		if (verdict(x).state === "idle") put(x, Math.max(stretch(h, x, w.now), commits.get(x.key) ?? 0), `#${x.id}${x.ticket ? ` ${x.ticket}` : ""}`);

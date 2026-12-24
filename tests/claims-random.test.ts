@@ -34,8 +34,8 @@ function month(seed: number, turns = false) {
 	const stretch = (r: Real) => Math.max(r.began, r.keep && now >= r.keep.until ? r.keep.until : 0), queued = (r: Real) => r.keep !== undefined && now < r.keep.until;
 	/** An answer to the last question: it holds for three days at most. */
 	const answered = (r: Real, until: number) => { r.keep = { nr: r.nr!, first: now, until: Math.min(until, now + KEEP_MAX) }; };
-	/** What `blockedBy` ties to it, itself among them. */
-	const tied = (r: Real) => { const all = new Set([r]); for (const x of all) for (const y of reals) if (!y.gone && (x.blockedBy.includes(y.id) || y.blockedBy.includes(x.id))) all.add(y); return [...all]; };
+	/** What goes back only with it, itself among them: what `blockedBy` ties, and the open todos of its ticket. */
+	const tied = (r: Real) => { const all = new Set([r]); for (const x of all) for (const y of reals) if (!y.gone && (x.blockedBy.includes(y.id) || y.blockedBy.includes(x.id) || (!x.closed && !y.closed && x.ticket === y.ticket))) all.add(y); return [...all]; };
 	const ran = (from: number) => ranFor(spans, from, now), dark = (s: Source) => { const o = out.get(s); return o && now < o[1] ? o : undefined; };
 	const md = (r: Real, wait?: object) => ({ metadata: { ...((r.row.metadata as { boundBranch?: object }).boundBranch ? { boundBranch: (r.row.metadata as { boundBranch?: object }).boundBranch } : {}), ...(r.pool && { pool: { key: "k", item: "p_aaaaaaaaaa", claim: 1 } }), ...wait } });
 	const wait = (r: Real, w: Real["waits"], meta: object) => { const had = r.waits; put(r, md(r, meta)); r.waits = w; r.owed = 0; if (had && !w) r.over = now; if (w || had) r.began = now; if (w?.until !== undefined) r.rounds++; };
@@ -132,7 +132,7 @@ function month(seed: number, turns = false) {
 		for (const item of due) for (const x of item.due!.map((uid) => reals.find((e) => e.uid === uid)!)) {
 			const what = at(`#${x.id} goes back: ${JSON.stringify({ ...x, row: x.row.metadata })}`);
 			assert.ok(!x.gone, `${what}, a second time`);
-			assert.deepEqual(new Set(item.due), new Set(tied(x).map((y) => y.uid)), `${what}, without what blockedBy ties to it`);
+			assert.deepEqual(new Set(item.due), new Set(tied(x).map((y) => y.uid)), `${what}, without what is tied to it`);
 			assert.ok(!riding(x), `${what}, and its car rides`);
 			if (x.closed) continue;
 			assert.ok(!queued(x), `${what}, and its main answered for it`);

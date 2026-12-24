@@ -557,7 +557,7 @@ test("one not started that would go back with an idle todo is looked at like it:
 	const b = new Branch().list(NOW - 5 * DAY, [row(1), row(2, { status: "pending", blockedBy: [1], metadata: { boundBranch: { repo: "/r", ref: "b" } } })]);
 	const of = (at: number | null | undefined) => judge(b.history(), world({ flying: [], commit: (t) => (t.id === 2 ? at : null) })).items.map((i) => [i.id, i.stays]);
 	assert.deepEqual(of(null), [[1, undefined], [2, undefined]]);
-	for (const at of [NOW - HOUR, undefined]) assert.deepEqual(of(at), [[1, "#2, tied to it by blockedBy, is not idle"]]);
+	for (const at of [NOW - HOUR, undefined]) assert.deepEqual(of(at), [[1, "it goes back only together with #2: blockedBy ties #2 to #1"]]);
 });
 
 test("another link nobody can read has a week of its own, not what the one before it left", () => {
