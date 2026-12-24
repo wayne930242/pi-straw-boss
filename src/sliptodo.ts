@@ -5,6 +5,8 @@ import { type ParsedSlip, withoutSenderKeys, withSlipTodos } from "./train/accep
 // The todo a car carries (docs/specs/2026-12-23-car-settle.md, "The rule"): a sender may name it on the slip as it knows it (`todo: #12`), and sb writes the one in progress when it names none. The slip leaves with the todo's uid,
 // since a list number means nothing to the train, and in the sender's own list `clear` gives it to another todo.
 
+/** A car as its sender knows it: one head sent for two apps is two cars. */
+export const rideOf = (app: string, head: string) => `${app} ${head}`;
 export type SlipTodo = Pick<CapTask, "id" | "subject" | "status" | "uid" | "ticket" | "riding" | "handed">;
 const isOpen = (t: SlipTodo) => t.status === "pending" || t.status === "in_progress";
 
@@ -22,7 +24,7 @@ function ownTodo({ tickets }: ParsedSlip, todos: readonly SlipTodo[]): SlipTodo 
 	return only && !more.length && only.ticket === undefined && !namesOther(only.subject, tickets) && !todos.some((t) => t !== only && isOpen(t) && isWorkOf(t, tickets)) ? only : undefined;
 }
 
-/** How a session's slips go out. A server that has not shown it takes the sender's own lines (0.186.0, which stays while a train runs, refuses a slip for them) gets none, and what they say stays the sender's to do. `rides`: the heads of this session's cars that ride or landed, from a server that takes them. */
+/** How a session's slips go out. A server that has not shown it takes the sender's own lines (0.186.0, which stays while a train runs, refuses a slip for them) gets none, and what they say stays the sender's to do. `rides`: this session's cars that ride or landed (`rideOf`), from a server that takes them. */
 export const slipsOf = (o: { rides(): Promise<ReadonlySet<string> | undefined>; todos(): readonly SlipTodo[]; me(): string }) => async (message: string): Promise<{ message: string; note?: string }> => {
 	const rides = await o.rides();
 	if (rides) return slipTodos(message, o.todos(), o.me(), rides);
@@ -32,10 +34,12 @@ export const slipsOf = (o: { rides(): Promise<ReadonlySet<string> | undefined>; 
 /** The message with the todo of each of its slips, and what the sender is told of it. A car that rides has its todo: a slip of it sent again changes that only by naming one. */
 export function slipTodos(message: string, todos: readonly SlipTodo[], me: string, rides: ReadonlySet<string> = new Set()): { message: string; note?: string } {
 	const notes: string[] = [];
+	/** A slip that names no app goes by its head alone. */
+	const isRiding = ({ car, head = "" }: ParsedSlip["fields"]) => (car ? rides.has(rideOf(car, head)) : [...rides].some((r) => r.endsWith(` ${head}`)));
 	const out = withSlipTodos(message, (slip) => {
 		const car = slip.tickets[0] ?? slip.fields.branch ?? "?", word = slip.fields.todo?.trim();
 		if (word?.toLowerCase() === "none") return "none";
-		if (!word && rides.has(slip.fields.head ?? "")) return undefined;
+		if (!word && isRiding(slip.fields)) return undefined;
 		const row = word ? rowOf(word, todos, me) : ownTodo(slip, todos);
 		if (row?.uid && (isOpen(row) || row.riding)) {
 			notes.push(`Car ${car} carries todo #${row.id} "${row.subject.slice(0, 80)}"${word ? "" : " (if that is wrong, send the slip again with todo: #<n> or todo: none)"}.`);

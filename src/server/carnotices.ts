@@ -48,8 +48,8 @@ export interface NoticeDeps {
 	post?(file: CarFile, entry: StateEntry, steps: Steps): Promise<boolean>;
 	/** Whether the sender's own list has them already. */
 	listed?(file: CarFile, steps: Steps): boolean;
-	/** The pool item that brings a returned car's work up again, when its sender claimed one for it. */
-	item?(file: CarFile): string | undefined;
+	/** The pool item that brings a returned car's work up again, when its sender claimed one for it; `by`: the session whose list has it now. */
+	item?(file: CarFile): { id: string; by?: string } | undefined;
 	/** Whether the direct path takes car slips and their notices (`towerRuns.direct`, docs/specs/2026-12-02-tower-direct.md): off, a coordinator that cannot be told goes to the tower as before. */
 	direct?(): boolean;
 }
@@ -161,7 +161,7 @@ export class CarNotices {
 	private async lapsed(u: Unconfirmed): Promise<void> {
 		const { file } = u, { by, train } = file.states[0]!, intercom = this.d.intercom(), pooled = this.d.item?.(file);
 		if (!by.workspace || !intercom) return;
-		const to = this.d.tower(by.workspace), text = `${u.project}/${file.app} ${file.car.tickets[0]} at ${file.car.head} was received by ${by.session} for train ${String(train)}, and for a day, since a start of the sb server, nobody has taken it back or given it an end. sb cannot tell whether it landed. Have its slip sent again, so that the integrator receives it and sets its end.${pooled ? ` Until then its pool item ${pooled} stays claimed.` : ""}`;
+		const to = this.d.tower(by.workspace), text = `${u.project}/${file.app} ${file.car.tickets[0]} at ${file.car.head} was received by ${by.session} for train ${String(train)}, and for a day, since a start of the sb server, nobody has taken it back or given it an end. sb cannot tell whether it landed. Have its slip sent again, so that the integrator receives it and sets its end.${pooled ? ` Until then its pool item ${pooled.id} stays claimed.` : ""}`;
 		const sent = await intercom.send(to, { text: stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "call_tower", scope: "tower", to: [{ name: "tower", id: to, role: "tower" }], reply: false, why: "blocked" }, text), messageId: `${idStem({ project: u.project, file, entry: file.states[0]! })}-unclaimed` }).catch(() => undefined);
 		if (sent?.delivered === true) this.d.book.noteLapsed(u, to);
 	}
@@ -201,8 +201,12 @@ export class CarNotices {
 	private async heir(coordinator: string): Promise<string | undefined | null> {
 		const next = this.d.direct?.() !== false ? await this.d.successor?.(coordinator) : undefined;
 		if (next === undefined || next === coordinator) return undefined;
+		return this.ifLive(next);
+	}
+	/** The session when it is live; null when the broker cannot be asked. */
+	private async ifLive(id: string): Promise<string | undefined | null> {
 		const all = await this.d.intercom()?.listSessions().catch(() => undefined);
-		return !all ? null : all.some((x) => x.id === next) ? next : undefined;
+		return !all ? null : all.some((x) => x.id === id) ? id : undefined;
 	}
 
 	private async send(intercom: Intercom, item: Item, messageId: string, voice?: Voice, to = item.file.coordinator): Promise<{ delivered: boolean; attempt: Pick<Attempt, "outcome" | "answer"> }> {
@@ -223,7 +227,7 @@ export class CarNotices {
 	/** `whole`: with the steps of the head's other apps, which nobody else is told of. The notice line of a state, with the train it concerns (the received state of the same car names it), and the coordinator's next step: the same words when the tower relays it (RV-F002). */
 	private line(item: Item, voice?: Voice, whole = false): string {
 		const { file, entry } = item, line = stateLine(file, entry), steps = entry.state !== "landed" ? undefined : file.then?.length && !whole ? file.then.join("; ") : this.steps(item)?.lines.slice(1).join("; ");
-		const by = this.d.todos?.replaced(entry), next = voice && "next" in voice ? voice.next : by && replacedWord(by.head);
+		const by = this.d.todos?.replaced(entry), next = voice && "next" in voice ? voice.next : by && replacedWord(by, by.from === file.coordinator);
 		return next ? `${line.replace(/[\s.]+$/, "")}. ${next}` : `${withNext(entry.state, line)}${steps ? ` You still do: ${steps}` : ""}`;
 	}
 
@@ -250,8 +254,10 @@ export class CarNotices {
 			why = `${why}; its successor ${next} did not take it (${done.attempt.answer ?? done.attempt.outcome})`;
 		}
 		const to = this.d.tower(workspace), by = entry.by;
-		// A later slip that waits for its answer has nobody left to ask for it.
-		const later = this.d.todos?.replaced(entry), pooled = absent && state !== "landed" ? this.d.item?.(file) : undefined, route = later ? `Its later slip for this branch (head ${later.head}) has no answer yet: see that the integrator answers it. There is nothing to rework.` : pooled ? `Its pool item ${pooled} opens again with the reason: place that one, no second copy.` : ROUTE_REWORK;
+		// A later slip that waits for its answer has nobody left to ask for it. An item stays with a live main that has it, and nobody else tells that main.
+		const later = this.d.todos?.replaced(entry), pooled = absent && state !== "landed" ? this.d.item?.(file) : undefined, keeper = pooled?.by && !(await this.d.wrap?.ended(pooled.by)) ? await this.ifLive(pooled.by) : undefined;
+		if (keeper === null) return;
+		const route = later ? `Its later slip for this branch (${later.app}, head ${later.head}) ${later.held ? "was sent before the sb server started and has to be sent again: see that this is done" : "has no answer yet: see that the integrator answers it"}. There is nothing to rework.` : keeper ? `Its pool item ${pooled!.id} is with main ${keeper}, which is live, so it does not open again now: tell that main (intercom send) that this car came back and why, since the rework is its own. No second copy.` : pooled ? `Its pool item ${pooled.id} opens again with the reason: place that one, no second copy.` : ROUTE_REWORK;
 		const rework = absent === "gone" && (state === "returned" || state === "dropped") ? ` Head: ${file.car.head}. ${route}` : "";
 		const text = absent === "wrapped"
 			? state === "landed" ? `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head}: ${this.line(item, undefined, true)}. Its coordinator ${file.coordinator} wrapped and the pool did not take these steps: route them.`

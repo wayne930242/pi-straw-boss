@@ -132,6 +132,8 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 		// Its sender's own word can take the work out of a car again: the claim names it no more, and the car carries another todo or none.
 		for (const s of riding()) if (it?.claim?.cars?.some((c) => c.endsWith(s.head))) s.item = true; else if (it?.state === "claimed" && s.todo !== uid) s.item = false;
 		if (what) say(`+${((t.w.now() - T0) / HOUR).toFixed(2)}h ${what}: ${cur.tasks().map((x) => `#${x.id} ${x.status}${x.handedOver ? " ->" : ""}`).join(", ")}${it ? `; item ${it.state}` : ""}`);
+		// Also over a server start, which holds the slip until it is sent again.
+		for (const x of here() ? cur.tasks() : []) if (x.handedOver && waiting().some((s) => s.todo === x.uid && s.at < Date.parse(x.handedOver!.at) && !hist.some((o) => o.at > s.at && o.app === s.app && (o.branch === s.branch || o.head === s.head)))) bad.add("a todo went though a slip of it had no answer");
 		if (it?.state === "open" && riding().some((s) => s.item)) bad.add("the item is offered while its car rides");
 		if (it?.state === "open" && [...riding(), ...waiting().filter(counts)].some(carries)) bad.add("the item is offered while a slip of its todo waits or rides");
 	};

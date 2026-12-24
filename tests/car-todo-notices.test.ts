@@ -372,7 +372,7 @@ test("F004 a return whose place a later slip has taken tells nobody to rework it
 		assert.deepEqual(t.sent.map((s) => [s.to, s.noWake]), o.answered ? [] : [o.wrapped ? ["sb-tower-wa", undefined] : [COORD, true]]);
 		const { file, notice } = w.cars.book.read("acme").find((c) => c.file.car.head === SHA_A)!;
 		assert.deepEqual(trainSettled([{ ticket: "T-15", life: { file, notice } }], w.now()), [], "and no train waits for it");
-		if (!o.answered) assert.match(t.sent[0]!.text, o.wrapped ? /gate red\. Its coordinator \S+ wrapped\. Its later slip for this branch \(head b{40}\) has no answer yet: see that the integrator answers it\. There is nothing to rework\.$/ : /gate red\. Your later slip for this branch \(head b{12}\) takes its place: there is nothing to rework\.$/);
+		if (!o.answered) assert.match(t.sent[0]!.text, o.wrapped ? /gate red\. Its coordinator \S+ wrapped\. Its later slip for this branch \(web, head b{40}\) has no answer yet: see that the integrator answers it\. There is nothing to rework\.$/ : /gate red\. Your later slip for this branch \(web, head b{12}\) takes its place: there is nothing to rework\.$/);
 	}
 });
 
