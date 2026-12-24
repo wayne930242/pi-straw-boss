@@ -311,12 +311,9 @@ T1 comes first. T2 and T3 can then run beside T5, whose drawing needs only T1's 
 - **Snapshot:** nothing in V1. Later, 30 or more cards must go through a limit such as `CARD_TEXTS`.
 - **Model turns:** one per asked main, one per asker and submit, one for the collector.
 
-## For the boss
+## A card he left open
 
-One question; his words and the earlier specs settle the rest.
-
-**A card he left unanswered in the round that could be undone: does it go by the rule once auto mode is on?** His rule speaks of new questions; his other words say that what is left stays open.
-Recommendation: **it waits**. He may have left it on purpose, and the sheet cannot tell. If he wants the others to go, `A` and `s` do that in two keys.
+A card he left unanswered in the round waits after auto on, also when it could be undone: his rule speaks of new questions, and he may have left it on purpose. Decided by the coordinator on 2026-12-25 while he slept; `A` and `s` let the others go in two keys.
 
 ## Risks
 
