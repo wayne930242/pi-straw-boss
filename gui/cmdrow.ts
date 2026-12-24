@@ -38,10 +38,10 @@ export function star(name: string): boolean {
 export interface RowDeps { ask(body: Record<string, unknown>): Promise<Answer>; press(c: Cmd): void }
 /** `why`: nothing can be sent now, and why. `ctx`: the tokens in use. */
 export interface RowState { shown: boolean; why?: string; working: boolean; ctx?: number }
-const RETRY_MS = 5000;
+const RETRY_MS = 5000, RETRY_MAX_MS = 300_000;
 
 export function mountCommands({ ask, press }: RowDeps) {
-	let state: RowState = { shown: false, working: false }, offered: Cmd[] = [], got = "", asked = 0, drawn = "", listed: string | undefined, turn = 0, opener: HTMLElement | undefined;
+	let state: RowState = { shown: false, working: false }, offered: Cmd[] = [], got = "", asked = 0, wait = RETRY_MS, drawn = "", listed: string | undefined, turn = 0, opener: HTMLElement | undefined;
 	const button = (cls: string, ...kids: (Node | string)[]) => h("button", { type: "button", class: cls, "aria-haspopup": "dialog" }, ...kids);
 	const buttons = h("div", { class: "cmd-buttons" }), more = button("cmd cmd-more", m.menu_more()), row = h("div", { class: "cmd-row", role: "group", "aria-label": m.commands() }, buttons, more);
 	const slash = button("cmp-alt cmd-slash", "/"), find = h("input", { type: "search", class: "cmd-find", placeholder: m.cmd_find(), "aria-label": m.cmd_find(), autocomplete: "off", spellcheck: "false" });
@@ -51,15 +51,16 @@ export function mountCommands({ ask, press }: RowDeps) {
 	const label = (c: Cmd) => [h("b", null, `/${c.name}`), h("span", null, saidOf(c))];
 	const offOf = (c: Cmd) => state.why ?? ((s) => (s.do === "off" ? s.why : undefined))(stepOf(c, state.working));
 
-	/** Asks the session which of the row's commands it offers: once for a row, and again after a while when it did not say. */
+	/** Asks the session which of the row's commands it offers: once for a row, and again when it did not say, each time after twice the wait. */
 	async function load() {
 		const names = starred(), want = names.join(" ");
-		if (got === want || Date.now() - asked < RETRY_MS) return;
+		if (got === want || Date.now() - asked < wait) return;
+		if (asked) wait = Math.min(wait * 2, RETRY_MAX_MS);
 		asked = Date.now();
 		const r = await ask({ prefix: "", builtins: true, names }).catch(() => undefined);
 		if (!r?.ok || !Array.isArray(r.body?.commands)) return;
 		const has = r.body.commands as Cmd[];
-		[got, offered] = [want, names.flatMap((n) => has.find((c) => c.name === n) ?? [])];
+		[got, wait, offered] = [want, RETRY_MS, names.flatMap((n) => has.find((c) => c.name === n) ?? [])];
 		draw();
 	}
 	function draw() {
@@ -89,7 +90,7 @@ export function mountCommands({ ask, press }: RowDeps) {
 				if (!star(c.name)) return void (said.textContent = m.cmd_full({ count: MAX_ROW }));
 				const now = starred().includes(c.name);
 				(s.textContent = now ? "★" : "☆"), s.setAttribute("aria-pressed", String(now)), (said.textContent = "");
-				(asked = 0), void load();
+				([asked, wait] = [0, RETRY_MS]), void load();
 			};
 			return h("li", null, go, s);
 		}));

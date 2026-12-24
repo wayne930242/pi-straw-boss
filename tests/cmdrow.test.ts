@@ -56,6 +56,22 @@ function mounted({ offers = ALL, reply = { ok: true, status: 200, body: {} } as 
 	return { root, composer, sent, shows, at, wait, update, buttons, named, box: composer.box, note: () => at("cmp-note")[0]!.textContent, yes: () => at("cmp-yes")[0] };
 }
 
+test("a session that does not say which commands it offers is asked less and less often, never less than every five minutes", async (t) => {
+	let now = 1_000_000, asks = 0;
+	t.mock.method(Date, "now", () => now);
+	const w = mounted({ held: () => (asks++, Promise.reject(new Error("no answer"))) }), count = async (seconds: number) => {
+		const before = asks;
+		for (let s = 0; s < seconds; s += 2) (now += 2000), w.update(), await null;
+		await w.wait();
+		return asks - before;
+	};
+	await w.wait();
+	assert.equal(asks, 1);
+	assert.equal(await count(60), 3, "after 5, 10 and 20 s");
+	assert.ok((await count(3600)) <= 15);
+	assert.ok((await count(400)) >= 1, "a session that comes back is found within minutes");
+});
+
 test("the row draws the starred commands the session offers; an old bridge that names no built-in gives none, and a tower has no row", async () => {
 	const w = mounted({ ctx: 123_456, offers: ALL.filter((c) => c.name !== "tree") });
 	assert.equal(w.at("cmd-row")[0]!.hidden, false, "its room is kept before the session answered");
