@@ -32,6 +32,7 @@ interface Act { ctx: ExtensionContext; items: readonly AskItem[]; ended: readonl
 
 export function claimBack(kit: Kit, d: Pick<ClaimDeps, "pool" | "ask" | "cars">, seams: Seams) {
 	const { pi, cfg, s, me, guiDir } = kit;
+	const unsettled = new Set<string>();
 	const tasks = () => (ledgerOfBranch(s.branch())?.tasks ?? []) as unknown as Task[];
 	const mark = (data: Mark) => pi.appendEntry(CLAIMS, data);
 	/** Whether the ledger here moves todos for sb: it says so without writing anything. */
@@ -55,12 +56,14 @@ export function claimBack(kit: Kit, d: Pick<ClaimDeps, "pool" | "ask" | "cars">,
 		return moveWaitRefusal(guiDir, cwd, [t as unknown as Json], now)?.replace(/^sb: /, "");
 	};
 	/** What `judge` asks of the list and of the ticket records here, read once per judging. */
-	const reader = (now: number, cwd: string): Pick<World, "stuck" | "ticketEnd"> => {
+	const reader = (now: number, cwd: string): Pick<World, "stuck" | "ticketEnd" | "settles"> => {
 		if (!poolEnabled(guiDir)) return {};
 		const list = new Map(tasks().filter((t) => t.uid).map((t) => [t.uid!, t]));
 		let ends: ((token: string) => unknown) | undefined;
 		return {
 			stuck: (t: Track) => { const task = list.get(t.key); return task && stuckTask(task, now, cwd); },
+			// Not one its main opened again, nor one the ledger here did not close.
+			settles: (t) => !unsettled.has(t.key) && !list.get(t.key)?.returned?.some((x) => x.link?.startsWith("ticket:")),
 			ticketEnd: (ticket) => { try { ends ??= storeOf(poolKey(cwd).project).linkStates(); const id = ticket.toUpperCase(), state = ends(`ticket:${ticket}`) ?? ends(`ticket:${id}`); return state === "landed" ? "done" : state === "dropped" ? "dropped" : undefined; } catch { return undefined; } },
 		};
 	};
@@ -93,7 +96,7 @@ export function claimBack(kit: Kit, d: Pick<ClaimDeps, "pool" | "ask" | "cars">,
 			const task = tasks().find((t) => t.uid === e.key);
 			if (!task || !open(task) || task.returned?.some((x) => x.link === `ticket:${e.ticket}`)) { refused.set(e.key, now); continue; }
 			const r = await settle(e.ticket, e.key, e.how).catch(() => undefined);
-			if (!r) { refused.set(e.key, now); continue; }
+			if (!r) { refused.set(e.key, now); unsettled.add(e.key); continue; }
 			closed.push(`#${e.id} (${e.ticket} is ${e.how} at its source)`);
 			for (const id of r.released) if (id !== e.id) released.add(id);
 		}

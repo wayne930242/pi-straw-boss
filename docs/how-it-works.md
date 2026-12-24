@@ -812,7 +812,7 @@ Its text, evidence and branch go along, and the item's history says when and why
 Todos tied by `blockedBy` go back together or not at all. sb gives nothing back while a child runs on it, its car waits or rides, a question to the boss is open for it, or one of these cannot be read. The same holds while the session hands over.
 Once the holder has given back its work on a ticket and has none left, the server frees the ticket's local claim, so that another main can start it.
 
-A todo whose own `metadata.ticket` is done or dropped at its source, by the local work store, closes as settled by the ticket once nothing has changed on it for a day. Its check is not marked as passed, and `pool answer` with `keep` opens it again. A ticket that is only named in the subject is mentioned in the question instead.
+A todo whose own `metadata.ticket` is done or dropped at its source, by the local work store, closes as settled by the ticket once nothing has changed on it for a day. Its check is not marked as passed, and `pool answer` with `keep` opens it again. One that was opened again, or that the ledger here cannot close, is asked about like any other. A ticket that is only named in the subject is mentioned in the question instead.
 
 A later change, or a wait that counts being set or taken off, starts a new stretch, which is asked about anew. The stale reminder leaves out a todo only for the day after its main was asked about it; a main that cannot be asked still gets that reminder. Children are never asked.
 

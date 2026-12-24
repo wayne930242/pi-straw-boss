@@ -552,3 +552,42 @@ test("a link nobody can read is not known for a week, whatever holds the todo me
 	const later = NOW + 2 * HOUR, seen = (since: number) => judge(b.history(later), world({ now: later, dark: new Map([[key, since]]) })).rows[0]!.state;
 	assert.deepEqual([seen(later - 6 * DAY), seen(later - 8 * DAY)], ["unknown", "unworked"]);
 });
+
+test("one not started that would go back with an idle todo is looked at like it: a commit an hour old, or a git that does not say, keeps both", () => {
+	const b = new Branch().list(NOW - 5 * DAY, [row(1), row(2, { status: "pending", blockedBy: [1], metadata: { boundBranch: { repo: "/r", ref: "b" } } })]);
+	const of = (at: number | null | undefined) => judge(b.history(), world({ flying: [], commit: (t) => (t.id === 2 ? at : null) })).items.map((i) => [i.id, i.stays]);
+	assert.deepEqual(of(null), [[1, undefined], [2, undefined]]);
+	for (const at of [NOW - HOUR, undefined]) assert.deepEqual(of(at), [[1, "#2, tied to it by blockedBy, is not idle"]]);
+});
+
+test("another link nobody can read has a week of its own, not what the one before it left", () => {
+	const link = (l: string) => row(1, { metadata: { waitsOn: `car:${l}` } }), b = new Branch().list(NOW - 20 * DAY, [link("abcdef6")]).delta(NOW - 4 * DAY, link("abcdef7"));
+	const dark = new Map([[`link ${uid(1)}`, NOW - 10 * DAY]]);
+	assert.equal(stateOf(b, { dark }), "unknown");
+	assert.equal(stateOf(b, { dark, now: NOW + 4 * DAY }), "unworked");
+});
+
+test("a todo that waits on one of its own list is not known for as long as that one is, and no longer: it has no week of its own", () => {
+	const b = new Branch().list(NOW - 20 * DAY, [row(1, { blockedBy: [2] }), row(2, { metadata: { waitsOn: "car:abcdef6" } })]).delta(NOW - DAY - HOUR, row(2, { metadata: { waitsOn: "car:abcdef7" } }));
+	const dark = new Map([[`link ${uid(1)}`, NOW - 10 * DAY], [`link ${uid(2)}`, NOW - 10 * DAY]]), of = (now: number) => judge(b.history(now), world({ now, dark })).rows.map((r) => r.state);
+	assert.deepEqual([of(NOW), of(NOW + 7 * DAY)], [["unknown", "unknown"], ["unworked", "unworked"]]);
+});
+
+test("R7: a todo whose own ticket ended is closed, not asked about; where the ledger cannot close it, it is asked about, so that it is never hidden", () => {
+	const b = new Branch().list(NOW - 5 * DAY, [row(1, { subject: "the api", metadata: { ticket: "MP-1" } })]), of = (more: Partial<World>) => ((r) => [r.items.map((i) => i.text), r.ended.map((e) => e.how)])(judge(b.history(), world({ flying: [], ticketEnd: () => "done", ...more })));
+	assert.deepEqual(of({}), [[], ["done"]]);
+	assert.deepEqual(of({ settles: () => false }), [["#1 MP-1 (5 d; MP-1 is done at its source)"], []]);
+});
+
+test("a todo behind a link nobody could read for a week is asked about again after a commit and another idle day", () => {
+	const b = new Branch().list(NOW - 20 * DAY, [row(1, { metadata: { waitsOn: "car:abcdef6", boundBranch: { repo: "/r", ref: "b" } } })]).add(NOW - 9 * DAY, { type: "custom_message", customType: CLAIMS, details: { asked: { [`wait:${uid(1)}`]: NOW - 20 * DAY } } });
+	const of = (at: number | null) => { const { items } = judge(b.history(), world({ dark: new Map([[`link ${uid(1)}`, NOW - 20 * DAY]]), commit: () => at })); return [items.map((i) => i.key), Boolean(question(items, b.history(), NOW))]; };
+	assert.deepEqual([of(null), of(NOW - 2 * DAY)], [[[`wait:${uid(1)}`], false], [[`wait:${uid(1)}`], true]]);
+});
+
+test("a question and a change of one moment, as a clock that was turned back leaves them: nothing goes back, and the main is asked once more", () => {
+	const at = NOW - 3 * DAY, b = new Branch().list(NOW - 6 * DAY, [row(1)]).add(at, { type: "custom_message", customType: CLAIMS, details: { asked: { [uid(1)]: NOW - 6 * DAY }, back: [uid(1)] } }).say(at, "ok").delta(at, row(1, { evidence: [{ command: "t", result: "pass", at: "x" }] }));
+	const { items } = judge(b.history(), world({ flying: [] }));
+	assert.deepEqual([items.length, items[0]!.due], [1, undefined]);
+	assert.deepEqual(question(items, b.history(), NOW, { back: true })!.details.back, [uid(1)]);
+});

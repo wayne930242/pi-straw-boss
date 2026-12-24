@@ -300,6 +300,6 @@ test("R7: a todo whose ticket ended at its source closes as settled by it, unche
 	const texts = (await pass(a, 2)).map(([, t]) => t).join("\n");
 	assert.match(texts, /Closed as settled by its ticket, its check not run: #1 \(MP-1 is done at its source\)/); assert.match(texts, /Can go on now: #3/); assert.match(texts, /#2 MP-2 \(1 d; MP-2 is done at its source\)/);
 	assert.match(await answer(a, { keep: [{ id: 1, after: "the docs" }] }), /Kept, queued: #1/);
-	await pass(a, 100);
-	assert.equal(states(a).some(([id]) => id === 1) || items().some((i) => i.task.subject === "the api"), true, "its main said that work is left: the ticket closes it no second time");
+	const later = (await pass(a, 100)).map(([, t]) => t).join("\n");
+	assert.match(later, /#1 MP-1 \(\d d; MP-1 is done at its source\)/, "its main said that work is left: the ticket closes it no second time, and it is asked about like any other"); assert.doesNotMatch(later, /Closed as settled/);
 });
