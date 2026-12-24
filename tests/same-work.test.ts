@@ -120,7 +120,7 @@ function modules() {
 		git(sup, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, `apps/${name}`);
 		git(join(sup, "apps", name), "worktree", "add", "-q", "-b", "feat/x", tree(name));
 	}
-	const bound = (name: string) => ({ boundBranch: { repo: git(tree(name), "rev-parse", "--path-format=absolute", "--git-common-dir"), ref: "feat/x", worktree: tree(name) } });
+	const bound = (name: string) => ({ boundBranch: { repo: git(join(sup, "apps", name), "rev-parse", "--path-format=absolute", "--git-common-dir"), ref: "feat/x", worktree: tree(name) } });
 	return { sup, tree, bound, sha: git(tree("one"), "rev-parse", "--short", "HEAD") };
 }
 
@@ -176,7 +176,7 @@ async function claimed(metadata: object, before?: () => void): Promise<string | 
 	const r = await a.call("pool", { action: "claim", item: it.id });
 	const text = r.result.content.map((c) => c.text).join("");
 	assert.equal(r.isError, false, text); assert.match(text, /^Claimed p_/);
-	return /^sb: This work .*$/m.exec(text)?.[0];
+	return /^sb: (?:This work|Its folder) .*$/m.exec(text)?.[0];
 }
 const says = (rest: string) => `sb: This work was begun before, on branch feat/x (last commit ${sha}, 3 h ago)${rest} Look there first instead of starting anew.`;
 
