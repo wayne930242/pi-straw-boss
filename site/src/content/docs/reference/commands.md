@@ -127,8 +127,8 @@ On an attended computer at full load (`red`), a `worker` launch that is not urge
 | `/boss memory add standing\|decision <text>`, `edit S1 <text>`, `delete D1`, `resolve W1` | Change the memory yourself. |
 | `/boss memory done\|choose\|decline W<n>` | Act on a wait, a card auto mode parked included once it ends. |
 | `/boss wait [-w workspace \| label \| head]` | List the wait cards open for you, and press one: done, an option, skip, reply to the tower, or start entering a secret. With rpiv's `ask_user_question` installed, Tab switches cards and the free-text row replies to the tower. Without it, the usual dialogs open. After a press, a skip, or a reply, sb opens the next card that still waits (**Next card** and **All cards** are among a card's acts). The tower's standing pane shows the cards by itself, one after another: ↑↓ or a digit marks a row, Enter presses it, ←→ go to another card, Esc gives the keys back to the message line, and `/wait` brings the cards back; no tower run starts while you answer (until about a minute after your last card key, 5 minutes at most). Where keys are not reported (a pipe, `TERM=dumb`, Windows) `/wait` is the numbered picker. |
-| `/boss auto` | Show the auto mode state and the last return list. |
-| `/boss auto on`, `/boss auto confirm`, `/boss auto off` | Ask for auto mode and confirm it in the terminal; confirm a request that waits for your confirm; end it, show you every card that still waits as one list (still open, for you to answer), and print the return list. |
+| `/boss auto` | Show the auto mode state and a summary of the last return list, with the questions the night rule decided and those that wait for you. |
+| `/boss auto on [words]`, `/boss auto confirm`, `/boss auto off` | Ask for auto mode and confirm it in the terminal; confirm a request that waits for your confirm; end it, show you every card that still waits as one list (still open, for you to answer), and print the return list. |
 
 The GUI's Memory panel does the same as `/boss memory`. See [Tower memory](/pi-straw-boss/docs/reference/how-it-works/the-sb-server/#tower-memory).
 

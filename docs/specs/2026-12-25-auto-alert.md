@@ -1,6 +1,6 @@
 # Auto mode in two stages: one round of questions, then rest (2026-12-25)
 
-Status: design, nothing built. Base `rc/0.188.0` (`12cc0c7f`). It extends [auto mode](2026-11-09-auto-mode.md) as amended by [auto return](2026-11-21-auto-return.md), and stores its questions as [Asks](2026-11-28-boss-asks.md). [Wait cards](2026-11-07-wait-cards.md) keep their own owner.
+Status: T1 to T4, T6 and T7 are built on `feat/auto-alert`; T5 (the sheet and the two commands that open it) and T8 are not. Base `rc/0.188.0` (`12cc0c7f`). It extends [auto mode](2026-11-09-auto-mode.md) as amended by [auto return](2026-11-21-auto-return.md), and stores its questions as [Asks](2026-11-28-boss-asks.md). [Wait cards](2026-11-07-wait-cards.md) keep their own owner.
 
 ## Boss words (binding, 2026-12-25)
 
@@ -55,12 +55,14 @@ need?: {
 };
 ruled?: { option: number; at: number; undone?: number }; // the night rule let it go; never an answer of the boss
 told?: { status: "waiting" | "delivered" | "gone"; batch: string; at: number; fails?: number }; // whether the asker heard his answer; `batch`: the submit it came in
+over?: number; // when his answer that covers an act ended
 ```
 
 - **A card never changes.** Other words are another card, so what he approved is what was stored. The asker may withdraw an open one.
 - **`ruled` is not `answer`.** The record closes with `closed.why: "rule"`. A reader of answers can then never take the rule for his word.
 - **A gone asker.** A card follows a rotation (`rotatedTo`). Otherwise it closes as `asker-ended` after `GONE_MS`, as a blocking Ask does today, and the lists count it.
 - **Secrets.** Every text field passes `secretShaped`; a hit refuses the whole command and names the field.
+- **How long a card is kept.** Other questions push none out. His answer about the product itself is kept 90 days, his answer that covers an act 14 days after it ended, and a card with no answer of his 14 days. One whose asker has yet to hear his answer is kept until it has. The end of an answer is written on its card, so a later night or a lost return list brings no permission back.
 - **Wait cards stay where they are.** The sheet shows open ones in the same list and presses them through the existing `tower-memory` press. A main does not post a card for a wait that is open already.
 
 ## Our ask package
@@ -178,7 +180,8 @@ Act on it. It covers what the card says and nothing more, and replaces no releas
 ```
 
 - Question, option and note are quoted from the record. No model touches them.
-- Which answers an asker has yet to hear is written with the answer (`told`). A message that did not go is tried again on the server's tick while the asker lives, under the same message id when its end is unknown, so it arrives once. An asker that is off the net for `GONE_MS` with no rotation is marked `gone`. Four askers are told at a time, five seconds apart, as at the alert.
+- Which answers an asker has yet to hear is written with the answer (`told`). A message that did not go is tried again on the server's tick while the asker lives, under the same message id when its end is unknown, so it arrives once. An asker that is off the net for `GONE_MS` with no rotation is marked `gone`; when it returns it hears what still holds. Four askers are told at a time, five seconds apart, as at the alert.
+- An answer with words that look like a secret is refused, that card alone: they would be stored and sent.
 - **A condition is part of the answer.** If it is not met, the answer does not cover the act, and the card's question is open again: the main posts it anew.
 - **How long it holds.** An answer to a card with `touches` ends when auto mode ends, or 24 hours after it if auto mode never starts, unless his note says otherwise. An answer about the product itself (which layout, which wording) is a decision and stays.
 - **At the towers.** A brief gains a section written by code: his answers of this night for the workspace's sessions, by Q id. `basisOf` accepts such an id when the record holds *his* answer, is still valid, and the asker is in that workspace. An agent that writes "he agreed" is still no proof; the record is.
@@ -188,7 +191,7 @@ Act on it. It covers what the card says and nothing more, and replaces no releas
 
 `/boss auto on [words]` stages and draws its terminal confirm as today. With a round, the confirm also shows the target, how many cards stay open, and who did not report. The page's two taps and the head's `boss_auto` still switch; they take the round along.
 
-- The round becomes `night`. The reply to a session's `auto-check` carries `night: { until, words, collector }`, and the session's on notice adds: he rests now, the target, his words, how to post a new question, and to post `reached` before the target. An older session shows today's notice; it has the rest from the alert.
+- The round becomes `night`. The reply to a session's `auto-check` carries `night: { until, words, collector }` (not for a main opened for a teammate's device, whose text may reach that device), and the session's on notice adds: he rests now, the target, his words, how to post a new question, and to post `reached` before the target. An older session shows today's notice; it has the rest from the alert.
 - At the target the server sends the collector one message. The collector tells the others to stop at their safe point, lets a running deployment or database change finish, and follows the sleep steps of the skill.
 - Without a round everything works as today, and the night rule below applies too.
 
@@ -196,9 +199,10 @@ Act on it. It covers what the card says and nothing more, and replaces no releas
 |---|---|
 | `auto off` | The round ends. Open cards stay open and are listed; valid answers with `touches` expire |
 | `auto off` while still collecting | The round ends; answered cards keep their 24 hours |
-| A day with no new words while collecting | The round ends |
+| The target passes while collecting, or 12 hours go by after his last words | The round ends; the next alert starts a new one, and the old plans do not count |
 | A second alert while collecting | Amends the round |
 | An alert while auto mode is on | Refused: end auto mode first |
+| Auto mode is started in another pane of his | That pane collects from then on; the page and the head tower move nothing |
 | The collector rotates | Its successor collects |
 | The collector closes | The round stands. `/boss auto ask` works anywhere, and whoever he types `auto on` in becomes collector. If it closes at night, the target message goes to the head tower |
 | The server restarts | Round, cards and answers are files; the sends still marked untold go on |
@@ -212,15 +216,16 @@ While auto mode is on, a main posts its question with `auto ask`. The server ans
 1. `touches` is `none`, written out;
 2. `undo` says how;
 3. no word of the card points at one of the five exceptions (below);
-4. the same session has not posted the same question this night (it gets the first result again).
+4. the question is new. The same card gets its first result again. The same question waits when the session put it before with other facts (a card it took back counts), when it is open with another main, or when he has answered or declined it.
 
 **Otherwise it waits**: the card stays open for the morning, and the reply says to go on with other work.
 
+- **At night a report carries no cards.** `auto report` with `needs` is refused while auto mode is on, so every question of the night goes through the rule, one by one.
 - **Who decides.** Nobody by argument: the agent states facts, the server applies the rule. It is offered to mains only. A subagent calls `caller_ping`, a train calls `call_tower`, both as today. A tower still answers from its memory or a boss event, and now from a Q id; for anything else it tells the main to post the card. So the rule needs no entry in any tower's memory.
 - **Logged before the act.** `ruled` is written before the reply, so a decision that is not on the morning list was never allowed.
 - **The refusal text** of `ask_user_question` and the others names this command, in place of "park it with `call_tower`", for mains.
 
-**The word check.** The question and options are searched for words of the five exceptions (listed below). A hit makes the card wait whatever `touches` says. A deployment word beside a named test environment, with no production word, is no hit, since he listed only 正式區.
+**The word check.** The question and options are searched for words of the five exceptions (listed below). A hit makes the card wait whatever `touches` says. A deployment word is no hit when a named test environment is its place (「部署到測試區」, 「測試區重新部署」), since he listed only 正式區. A condition, an order or a second place between them (「測試區通過就部署」, 「部署到測試區再上線」) is a hit. An `undo` that names no way back counts as none.
 
 Tried on the 32 needs of the first round, this list hit 19 of the 22 exceptions and none of the 10 others: 正式區, 正式站, 正式環境, 上線, 部署, 佈版, 刪除, 刪掉, 清空, 權限, 公開, 寄出, 寄信, 對外, 付費, 花錢, 購買, production, deploy, npm publish, delete, drop table, force push. A wider one (with 發布, 開放, 移除, release, grant) hit 20 and also 3 of the 10 others. Both were chosen on those same 32, and the allowance for test environments was not tried, so expect worse in the field. The three misses show its place: `touches` is the first line, the words are the second, the morning list is the third.
 
@@ -235,12 +240,14 @@ Tried on the 32 needs of the first round, this list hit 19 of the 22 exceptions 
 3. **Each project**: `tonight` against `reached`. A main with a plan and no `reached` is named as "no word", not as failed.
 4. Today's list: refusals, tower decisions with their basis, the watch.
 
+`/boss auto` prints parts 1 to 3 of the last list again in any pi, for a night that ended on the page or at the head tower. Until the sheet exists he answers a card in its main's pane, and the main takes the card back.
+
 The sheet opens on the same data with `/boss auto ask`: decided ones first, where `u` sends the asker "the boss wants Q31 undone: <undo>; do it and report", then the open ones to answer.
 
 ## Security
 
-- **No self-grant.** The CLI has no answer verb. `auto-answer`, `auto-alert` and `auto until` refuse run tokens, subagents and remote turns. A shell does not know whose turn it runs in, so the pi process marks the environment (`SB_TURN_REMOTE`) while a call of a teammate's turn that names `auto` runs, as it does for the boss's turn (`turnmark.ts`). The sheet draws only under the boss mark and the here mark, terminal-only, as `boss_wait_ask` does.
-- **What remains.** A process of the same user that holds the server's secret can speak to the control socket and forge an answer, as it can forge a wait-card press today. This design neither widens nor closes that. Every answer is logged with its door.
+- **No self-grant.** The CLI has no answer verb. `auto-answer`, `auto-alert` and `auto until` refuse run tokens, subagents and remote turns. A shell does not know whose turn it runs in, so the pi process marks the environment (`SB_TURN_REMOTE`) while any shell call of a teammate's turn runs (`turnmark.ts`): a script, a quoted word or a line break would hide a name. With the mark every verb but `show` is refused, since a card posted there would read as the main's own question. The sheet draws only under the boss mark and the here mark, terminal-only, as `boss_wait_ask` does.
+- **What remains.** A command of a teammate's turn that unsets the mark (`env -u SB_TURN_REMOTE`) can post in the main's name or set the target. It can answer no card, and the link's gate asks about the shell call first. A process of the same user that holds the server's secret can speak to the control socket and forge an answer, as it can forge a wait-card press today. This design neither widens nor closes that. Every answer is logged with its door.
 - **An alert can be forged the same way** and gains nothing: mains report, no permission changes.
 - **Who may switch auto mode** is unchanged: the staged `on` with its confirm, the page's two taps, the head's word match.
 - Card text is agents' text. It is cleaned as wait cards are, drawn as text, and quoted as data to any model.
