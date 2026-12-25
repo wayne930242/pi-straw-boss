@@ -32,6 +32,13 @@ test("F003: the words that come later bring the target with them", () => {
 	assert.match(wordsNotice({ words: "晚安", collector: "boss-main" }), /^sb: of this night: boss-main collects it\. His words/);
 });
 
+test("F004: a failed pane lookup never ends the session's requests for the night", async () => {
+	const w = world([busy("m1")]), s = w.server(); await s.alert("十一點"); s.auto.switchOn(boss);
+	w.at.foreign = async () => () => { throw new Error("no pane reading"); };
+	const reply = await s.round.withNight({ ok: true, on: true, own: true }, { session: "m1" });
+	assert.deepEqual(reply.night, {}, "without an empty night the receiver would stop asking");
+});
+
 test("F005: the acts promise no git command that waits", () => {
 	assert.match(ACTS_TEXT, /git revert, reset, checkout, switch or restore; or another command than git's in backticks$/);
 	assert.deepEqual([undoes("`git stash pop`"), undoes("`rm src/list-new.ts`"), undoes("`git revert abc1234`")], [false, true, true]);

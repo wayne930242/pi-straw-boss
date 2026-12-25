@@ -575,7 +575,8 @@ export function createRound(d: RoundDeps) {
 				if (!foreign) return { ...reply, night: {} };
 				return { ...reply, night: foreign(session) ? { none: true } : night };
 			} catch {
-				return reply;
+				// An incomplete lookup is not proof that there is no night. Leave the session asking, without sharing the target.
+				return { ...reply, night: {} };
 			}
 		},
 		/** What he sees before he confirms auto mode; none without a round that collects. */
