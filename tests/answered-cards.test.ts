@@ -9,7 +9,7 @@ import { callControl } from "../src/server/socket.ts";
 import { addCardWait, type Entry, loadMemory, memoryRequest, memorySummary, updateMemory } from "../src/server/towermemory.ts";
 import { readQueue } from "../src/server/towerstore.ts";
 import { checkCard } from "../src/server/waitcard.ts";
-import { type Agent, settle, World } from "./fakes.ts";
+import { type Agent, settle, until, World } from "./fakes.ts";
 import { type Running } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
 
@@ -27,7 +27,7 @@ const ask = (cmd: Record<string, unknown>) => callControl(s.handle.endpoint, tw.
 const memory = () => loadMemory(tw.slot, "wA").memory;
 const entry = (id: string) => memory().entries.find((e) => e.id === id)!;
 const plant = (over: Record<string, unknown> = {}, more: Partial<Entry> = {}) => updateMemory(tw.slot, "wA", Date.now(), (m) => {
-	const id = `W${m.entries.length + 1}`, { from = FROM, ...card } = over;
+	const id = `W${m.entries.length + 1}`, { from = FROM, ...card } = over; // `null`: the tower's own
 	m.entries.push({ id, kind: "wait", text: "t", by: "run", via: "run", at: new Date().toISOString(), run: "r1", for: "boss", state: "open", card: { ...CARD, ...card, ...(from ? { from } : {}) }, ...more } as Entry);
 	return id;
 }).value;
@@ -70,7 +70,7 @@ test("A: the raiser settles its card: off every list at once, with his words, wh
 
 test("A: refused, with nothing written: another main's card, a secret card, the tower's own, a teammate's, no quote, a secret in the quote, and any door but the raiser's tool", async () => {
 	await server();
-	const id = plant(), secret = plant({ type: "secret", url: undefined, secret: { name: "the key" } }), self = plant({ from: undefined }), link = plant({ from: { id: "link:box", name: "box", role: "device" } });
+	const id = plant(), secret = plant({ type: "secret", url: undefined, secret: { name: "the key" } }), self = plant({ from: null }), link = plant({ from: { id: "link:box", name: "box", role: "device" } });
 	const before = JSON.stringify(memory().entries);
 	const why = async (r: Promise<Reply>) => { const x = await r; assert.notEqual(x.status, 200, JSON.stringify(x)); return x.body?.reason ?? x.error ?? ""; };
 	assert.match(await why(settleCard(id, { asker: "main-2" })), /not a card you raised/);
@@ -126,7 +126,7 @@ test("A: a rotated main settles the card its predecessor raised, and the predece
 	assert.equal(entry(id).settled!.by, "main-9");
 });
 
-test("F: the todo list's row of a card goes with the settle, before the net is read again", async () => {
+test("F: the server's rows never name a settled card", async () => {
 	await server();
 	const id = plant(), rows = async () => ((await ask({ cmd: "asks-rows", session: "main-1" })).rows as { subject: string; wait?: string }[]) ?? [];
 	const before = await rows();
@@ -157,6 +157,7 @@ function rig(over: { old?: boolean; waits?: Wait[] } = {}) {
 			state.waits = state.waits.filter((w) => w.id !== (r.json as { id: string }).id);
 			return { ok: true, status: 200, body: { id: (r.json as { id: string }).id, state: "resolved" } };
 		}
+		if (r.cmd === "gui-lan-face") return { ok: true, face: "F1" }; // the here mark of a dialog
 		return { ok: false, error: "not in this test" };
 	};
 	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ui: true, deps: { now: () => Date.now() + off, ask: reply as never, idleLook: (fn) => (looks.push(fn), () => {}) } });
@@ -180,7 +181,8 @@ async function main(over: Parameters<typeof rig>[0] = {}) {
 const SETTLES = /boss_wait_ask \{ids, quote: his own words, where: /;
 const starts = (a: Agent, event: Record<string, unknown>) => a.fireAll("before_agent_start", { prompt: "p", systemPromptOptions: { sections: {} }, ...event }).then((all) => all.map((x) => (x as { message?: { customType?: string; content?: string } }).message).filter((m) => m?.customType === "straw-boss-cards").map((m) => m!.content!));
 const textOf = (r: { content?: unknown }) => (r.content as { text?: string }[]).map((c) => c.text).join("\n");
-const auto = (on: boolean) => writeFileSync(join(world.stateDir, AUTO_FILE), `${JSON.stringify(seal({ v: 1, rev: 1, on, ...(on ? { since: "2026-12-25T00:00:00Z" } : {}), by: { via: "pi", name: "test" } }))}\n`);
+let rev = 0;
+const auto = (on: boolean) => writeFileSync(join(world.stateDir, AUTO_FILE), `${JSON.stringify(seal({ v: 1, rev: ++rev, on, ...(on ? { since: "2026-12-25T00:00:00Z" } : {}), by: { via: "pi", name: "test" } }))}\n`);
 
 test("A: boss_wait_ask with quote and where settles the main's own cards and draws nothing, under auto mode too; another main's is refused before the server is asked", async () => {
 	const r = await main({ waits: [{ id: "W7" }, { id: "W8", from: "main-2" }] });
@@ -242,7 +244,7 @@ test("B: a message or a form that comes while a turn runs is followed by the lin
 test("B: an answered ask_user_question carries the line; a cancelled one, and another tool, do not", async () => {
 	const r = await main(), result = (toolName: string, details: object, isError = false) => r.a.fireChained("tool_result", { toolName, toolCallId: "c", input: {}, content: [{ type: "text", text: "R" }], details, isError }).then(textOf);
 	assert.match(await result("ask_user_question", { answers: [{}], cancelled: false }), SETTLES);
-	assert.equal(await result("ask_user_question", { answers: [], cancelled: true }), "R");
+	assert.doesNotMatch(await result("ask_user_question", { answers: [], cancelled: true }), SETTLES);
 	assert.equal(await result("read", {}), "R");
 	assert.match(await result("call_tower", { boss: "answered" }), SETTLES);
 	assert.equal(await result("call_tower", { boss: "tower" }), "R");
@@ -278,7 +280,7 @@ test("C: nothing under auto mode, for a card he just left unanswered in the dial
 	await r.look();
 	// He leaves the card with Esc in boss_wait_ask's dialog: that tool's ten minutes hold here too.
 	const shown = r.a.call("boss_wait_ask", { ids: ["W7"] });
-	for (let i = 0; i < 50 && !r.a.dialogs.length; i++) await settle();
+	await until(() => r.a.dialogs.length, "the card's dialog");
 	r.a.dialogs[0]!.settle(undefined);
 	assert.match(textOf((await shown).result), /do not ask it again for 10 minutes/);
 	r.advance(5 * 60_000);

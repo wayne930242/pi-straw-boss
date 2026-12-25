@@ -97,9 +97,9 @@ function harness(over: { scope?: Scope; lang?: "en" | "zh-TW"; hasUI?: boolean; 
 	};
 }
 
-test("the model names cards and nothing else: the schema takes only ids, and an act, an option, or a reason in the arguments chooses nothing; the press is the row the boss picked", async () => {
+test("the model names cards and nothing else: the schema takes ids and the two words of a settle, and an act, an option, or a reason in the arguments chooses nothing; the press is the row the boss picked", async () => {
 	const schema = waitAskParameters() as unknown as { properties: Record<string, { maxItems?: number; minItems?: number; items?: { pattern?: string } }>; required?: string[] };
-	assert.deepEqual(Object.keys(schema.properties), ["ids"], "ids is the only parameter");
+	assert.deepEqual(Object.keys(schema.properties), ["ids", "quote", "where"], "quote and where write down what he said elsewhere (tests/answered-cards.test.ts); nothing here is a choice");
 	assert.deepEqual([schema.properties.ids!.minItems, schema.properties.ids!.maxItems, schema.properties.ids!.items?.pattern, schema.required ?? []], [1, 4, "^W[0-9]+$", []]);
 	const h = harness();
 	h.plant("wA", { id: "W1", card: card(CHOICE) as never });
