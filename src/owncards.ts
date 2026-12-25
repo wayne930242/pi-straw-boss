@@ -96,7 +96,7 @@ export function createOwnCards(kit: Kit, d: OwnCardsDeps) {
 		const his = ANSWER_TOOLS.has(e.toolName) ? (e.details as { cancelled?: boolean } | undefined)?.cancelled !== true : e.toolName === "call_tower" && (e.details as { boss?: unknown } | undefined)?.boss === "answered";
 		// The card on the todo whose wait changes: the rows name it by the todo's id here.
 		const card = e.toolName === "todo" && input.action === "update" && (Object.hasOwn(input, "waitsOn") || Object.hasOwn((input.metadata ?? {}) as object, "waitsOn")) ? d.rows().find((r) => r.wait !== undefined && r.item?.session === me() && r.item.id === input.id)?.wait : undefined;
-		if (!his && card === undefined) return;
+		if (!his) return;
 		const text = await answered(card);
 		return text ? { content: [...e.content, { type: "text" as const, text }] } : undefined;
 	});
