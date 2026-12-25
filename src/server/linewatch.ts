@@ -6,6 +6,7 @@ import { forecast, ranOf, spanText } from "../linetext.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { nameOf } from "../reach.ts";
 import { pidAlive } from "../slotfiles.ts";
+import { sameStart } from "../procstart.ts";
 import { startedLater } from "../startof.ts";
 import type { Told } from "./boardpanel.ts";
 import { stallTarget } from "./stallops.ts";
@@ -75,7 +76,7 @@ export function createLineWatch(d: LineWatchDeps) {
 		const list = () => sessions().catch((): LiveSession[] => []);
 		for (const e of [...s.look.holders.flatMap((h) => (h.entry && !h.gone ? [h.entry] : [])), ...s.look.waiters.map((w) => w.entry)]) if (e.kind === "join" && e.left === undefined) {
 			const there = (await list()).filter((x) => x.pid === e.pid), started = there.length || !e.started ? undefined : await d.startOf(e.pid);
-			if (there.length ? !there.some((x) => x.id === (e.to ?? e.session)) && !there.some((x) => x.id === reachOf(e)) : started !== undefined && started !== e.started)
+			if (there.length ? !there.some((x) => x.id === (e.to ?? e.session)) && !there.some((x) => x.id === reachOf(e)) : started !== undefined && !sameStart(started, e.started))
 				await again(() => mark(e.id, (x) => ({ ...x, left: d.now() }))), d.log("line-session-gone", { line: line.name, id: e.id, pid: e.pid });
 		}
 		// The entries whose pi is gone: the session is back in another process, or the one it handed over to has them now.

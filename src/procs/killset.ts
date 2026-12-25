@@ -1,3 +1,4 @@
+import { sameStart } from "../procstart.ts";
 import { descendants, isOrphan, refOf, sameProc, type Proc, type Ref } from "./proc.ts";
 import { rootOfRemoved, under } from "./paths.ts";
 
@@ -49,13 +50,13 @@ export function killSet({ owner, live, table, places, markers, protect, reapers,
 	for (const r of reapers) hold(byPid.get(r), "reaper");
 	for (const p of protect) {
 		const proc = byPid.get(p.pid);
-		if (!proc || (p.started !== undefined && p.started !== proc.started)) continue;
+		if (!proc || (p.started !== undefined && !sameStart(p.started, proc.started))) continue;
 		hold(proc, p.why);
 		if (p.tree) for (const kid of descendants(table, [p.pid])) hold(kid, p.why);
 	}
 	for (const other of live) {
 		const proc = byPid.get(other.pid);
-		if (proc && proc.started === other.started) {
+		if (proc && sameStart(proc.started, other.started)) {
 			hold(proc, "live-owner");
 			for (const kid of descendants(table, [other.pid])) hold(kid, "live-owner");
 		}

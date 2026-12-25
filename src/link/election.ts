@@ -1,5 +1,6 @@
 import { newer } from "../semver.ts";
 import { alive as pidAlive } from "../remote.ts";
+import { sameStart } from "../procstart.ts";
 import { startOf } from "../startof.ts";
 import type { HolderRecord, LinkStore } from "./store.ts";
 
@@ -33,7 +34,7 @@ export const holderAlive = (alive: (pid: number) => boolean = pidAlive as (pid: 
 		if (!record.started) return true;
 		let seen = known.get(record.pid);
 		if (!seen || now() - seen.at > (seen.start === undefined ? UNKNOWN_TTL_MS : START_TTL_MS)) known.set(record.pid, (seen = { at: now(), start: start(record.pid) }));
-		return seen.start === undefined || seen.start === record.started;
+		return seen.start === undefined || sameStart(seen.start, record.started);
 	};
 };
 const START_TTL_MS = 30_000, UNKNOWN_TTL_MS = 2000;

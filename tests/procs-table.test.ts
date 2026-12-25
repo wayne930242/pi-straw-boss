@@ -132,7 +132,7 @@ test("on Linux ps names a node process after its main thread: `named` gives a ro
 	const links = new Map([[7, "/usr/local/bin/node"], [8, "/usr/bin/node (deleted)"], [9, "/usr/local/bin/node"], [11, "/usr/local/bin/node"], [12, "/usr/bin/bad\nname"]]);
 	const asked: number[] = [];
 	const readlink = (pid: number) => { asked.push(pid); const v = links.get(pid); if (!v) throw Object.assign(new Error("x"), { code: "ENOENT" }); return v; };
-	const table = (await readTable(ask, { uid: 501, platform: "linux", all: true }))!;
+	const table = (await readTable(ask, { uid: 501, platform: "linux", all: true, starts: { boot: () => "b", start: (pid) => `linux:b:${pid}` } }))!;
 	assert.ok(table.every((p) => p.exe === undefined), "the table read names nothing: the tick pays no readlink");
 	const by = new Map(table.map((p) => [p.pid, p]));
 	const show = (pid: number) => named(by.get(pid)!, { uid: 501, platform: "linux", readlink });

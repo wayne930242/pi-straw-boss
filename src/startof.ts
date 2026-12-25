@@ -2,8 +2,11 @@ import { execFile } from "node:child_process";
 import { execFileExe, execFileSyncExe } from "./exe.mjs";
 import { POWERSHELL_FLAGS, PROGRESS_OFF, START_OF_PS } from "./server/acl.ts";
 import { powershellEnv, powershellPath, system32 } from "./winpath.ts";
+import { linux } from "./procread.ts";
+import { type LinuxStarts } from "./procstart.ts";
 
-// A process's start time, which tells a PID another process now holds from the process that wrote a record (remote.ts `runs`, the GUI and link records).
+// A process's start, which tells a PID another process now holds from the process that wrote a record (remote.ts `runs`, the GUI and link records). Two of them are compared with `sameStart`, and one is read as a time
+// with `startMs` (procstart.ts, which says what the text is on each platform).
 
 /** How long one read of a start time may take before its PowerShell is ended (a caller that waits for a read waits no longer than this). */
 export const READ_MS = 15_000;
@@ -34,7 +37,7 @@ export const spawnQuietly: Launch = (file, args, { timeout, ...options }, done) 
 const laterBy = (ms: number) => new Promise<void>((done) => setTimeout(done, ms).unref());
 
 /**
- * Process start times. On macOS and Linux `ps` answers at once, in the C locale and UTC (so two pi processes with other LANG or TZ write and read the same text).
+ * Process starts. On Linux the kernel's ticks and boot id, read from /proc: the `lstart` of `ps` moves there when the clock is set. On macOS (and a Linux without that /proc) `ps` answers at once, in the C locale and UTC (so two pi processes with other LANG or TZ write and read the same text).
  * Windows has no `ps`: one PowerShell call took 2 to 3 s, and the CIM query 3.5 to 4 s (5 s and more under load) in a Windows 11 ARM VM, so there the answer comes from a cache that a background call fills, and nothing waits on PowerShell. `startOf`
  * is undefined until the answer is in (callers already treat undefined as "cannot be told"); `startedLater` is the same answer as a promise, for a caller that
  * wrote a record meanwhile and writes it again when it arrives. This process's own start time is kept for its life and read patiently (a long timeout, retried with
@@ -50,9 +53,14 @@ const psLater = (pid: number) => new Promise<string | undefined>((done) => {
 		done(undefined);
 	}
 });
-export function createStartOf({ platform = process.platform, ps = (pid: number) => String(execFileSyncExe("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"], env: PS_ENV() })), psAsync = psLater, launch = spawnQuietly, now = Date.now, wait = laterBy } = {}) {
+interface StartDeps {
+	platform?: NodeJS.Platform; ps?: (pid: number) => string; psAsync?: (pid: number) => Promise<string | undefined>; launch?: Launch; now?: () => number; wait?: (ms: number) => Promise<void>;
+	/** Linux: where the ticks and the boot id come from. */ starts?: Pick<LinuxStarts, "boot" | "start">;
+}
+export function createStartOf({ platform = process.platform, ps = (pid: number) => String(execFileSyncExe("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"], env: PS_ENV() })), psAsync = psLater, launch = spawnQuietly, now = Date.now, wait = laterBy, starts = linux }: StartDeps = {}) {
 	const known = new Map<number, { value: string | undefined; at: number; fails: number }>(), asking = new Map<number, Promise<string | undefined>>();
 	const valid = (pid: number) => Number.isSafeInteger(pid) && pid > 0;
+	const ticks = () => platform === "linux" && starts.boot() !== undefined;
 	const failedFor = (pid: number, fails: number) => (pid === process.pid ? MAX_FAIL_MS : Math.min(FIRST_FAIL_MS * 2 ** (fails - 1), MAX_FAIL_MS));
 	const fresh = (pid: number) => {
 		const seen = known.get(pid);
@@ -91,15 +99,16 @@ export function createStartOf({ platform = process.platform, ps = (pid: number) 
 			return seen?.value;
 		}
 		try {
-			return ps(pid).trim() || undefined;
+			return ticks() ? starts.start(pid) : ps(pid).trim() || undefined;
 		} catch {
 			return undefined;
 		}
 	};
-	/** macOS and Linux: one `ps` at a time per pid, never on the main thread, and not kept (a pid is reused). */
+	/** macOS: one `ps` at a time per pid, never on the main thread, and not kept (a pid is reused). Linux: a read of /proc, which starts no program. */
 	const reading = new Map<number, Promise<string | undefined>>();
 	const psRead = (pid: number) => {
 		if (!valid(pid)) return Promise.resolve(undefined);
+		if (ticks()) return Promise.resolve(startOf(pid));
 		let pending = reading.get(pid);
 		if (!pending) (pending = psAsync(pid).finally(() => reading.delete(pid))), reading.set(pid, pending);
 		return pending;
@@ -126,7 +135,7 @@ export function createStartOf({ platform = process.platform, ps = (pid: number) 
 	/**
 	 * `startedLater`, but a start time that is about to be told some other way is waited for first: a Windows start through the launch PowerShell reads the starter's own start time in its one
 	 * PowerShell start (`remember`), and asking for it here at once would be a second PowerShell start (VM pass 4, F2). Only when nothing tells it within `graceMs` is it asked for.
-	 * On macOS and Linux it is `ps`, read without blocking.
+	 * On macOS it is `ps`, read without blocking, and on Linux /proc.
 	 */
 	const startedOrWait = (pid: number, graceMs: number): Promise<string | undefined> => {
 		if (platform !== "win32") return psRead(pid);

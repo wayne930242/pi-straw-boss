@@ -89,8 +89,8 @@ test("F2: startedOrWait takes a start time that is remembered meanwhile without 
 	assert.equal(launched, 1);
 });
 
-test("F2: off Windows startedOrWait is `ps` at once, read without blocking (S5)", async () => {
-	const { startedOrWait } = createStartOf({ platform: "linux", ps: () => assert.fail("no blocking ps"), psAsync: async () => "Mon Oct 26 08:00:00 2026" });
+test("F2: on macOS startedOrWait is `ps` at once, read without blocking (S5)", async () => {
+	const { startedOrWait } = createStartOf({ platform: "darwin", ps: () => assert.fail("no blocking ps"), psAsync: async () => "Mon Oct 26 08:00:00 2026" });
 	assert.equal(await startedOrWait(5, 60_000), "Mon Oct 26 08:00:00 2026");
 });
 

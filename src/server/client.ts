@@ -6,6 +6,7 @@ import { dirname } from "node:path";
 import { localEndpoint } from "../endpoint.ts";
 import { alive as pidAlive } from "../remote.ts";
 import { newer } from "../semver.ts";
+import { olderStart, sameStart } from "../procstart.ts";
 import { forgetStart, READ_MS, rememberStart, startedLater, startOf } from "../startof.ts";
 import { spawnBreakaway } from "./breakaway.ts";
 import { createLog, type Log } from "./log.ts";
@@ -198,7 +199,7 @@ export function runsAs(ctx: Pick<Ctx, "alive" | "startOf">, record: Pick<ServerR
 	// second PowerShell start, and the launch answer remembers it in a moment (VM pass 4, F2).
 	if (!record.started || startKnownElsewhere) return true;
 	const now = ctx.startOf(record.pid);
-	return now === undefined || now === record.started;
+	return now === undefined || sameStart(now, record.started);
 }
 const DENIED_START_MS = 3000;
 /** A pid's start time once it is known, or undefined when it is not within `ms` (cut to what is left before `deadline`). The wait's timer is ref'd, so it is aborted when the read answers first. */
@@ -224,7 +225,7 @@ export async function probe(ctx: Ctx, deadline?: number, startKnownElsewhere = f
 	// `runs` pins the broker scope for a server that is slow to answer: only on positive evidence that this is that server (the start time the record names is the one the pid has now), so a pid
 	// reused after a crash, or a record with no start time, pins nothing. A refusal for lack of permission is a running server that cannot be reached: it is told as that, never as gone.
 	const waitStart = () => startWithin(ctx, record.pid, DENIED_START_MS, deadline);
-	let confirmed = Boolean(record.started) && ctx.startOf(record.pid) === record.started, read = false;
+	let confirmed = Boolean(record.started) && sameStart(ctx.startOf(record.pid), record.started), read = false;
 	// A running server of an older package closes the hello it does not know, or says it speaks another protocol: it is not gone, and nothing can be asked of it. This package never falls back to the older handshake, which sent the secret in clear.
 	if (!denied) {
 		const older = failure === "refused" || failure === "protocol";
@@ -234,7 +235,7 @@ export async function probe(ctx: Ctx, deadline?: number, startKnownElsewhere = f
 		if (!confirmed && (older || failure === "timeout") && record.started && ctx.startOf(record.pid) === undefined) {
 			const when = await waitStart();
 			if (when === undefined) unknown = true;
-			else (confirmed = when === record.started, read = true);
+			else (confirmed = sameStart(when, record.started), read = true);
 		}
 		// R13b-F003: legacy is a server of protocol 1 (a record without `proto`); an older package that speaks protocol 2 and closed after its challenge (a stalled loop) gets the graceful upgrade, not a signal.
 		const legacy = confirmed && older && (record.proto ?? 1) < PROTOCOL && newer(ctx.version, record.version) && record.herdr === ctx.slot.herdr && sameBroker(record.intercom, intercomOf(ctx.env, ctx.platform));
@@ -243,7 +244,7 @@ export async function probe(ctx: Ctx, deadline?: number, startKnownElsewhere = f
 			ctx.forgetStart(record.pid);
 			const when = await waitStart();
 			if (when === undefined) (unknown = true, confirmed = false);
-			else (confirmed = when === record.started, read = true);
+			else (confirmed = sameStart(when, record.started), read = true);
 		}
 		return { record, live: false, runs: confirmed || unknown, hello: undefined, ...(legacy ? { legacy: true } : {}), ...(unknown ? { unread: true } : {}), ...(read && confirmed ? { startRead: true } : {}), ...(failure === "timeout" && (confirmed || unknown) ? { slow: true as const } : {}) };
 	}
@@ -251,7 +252,7 @@ export async function probe(ctx: Ctx, deadline?: number, startKnownElsewhere = f
 	// makes it gone (R8-F004: a pipe name is free when its server is gone, and something else can refuse there): a start time that is known and different. The time is waited for, a few seconds at most;
 	// one that is unknown (the read is slower than the wait, which on Windows it is: the CIM read takes 3.5 s and more; it failed; the record has none) stays denied (R9-F001). The wait's timer is ref'd, so it is aborted when the read answers first.
 	const when = confirmed || !record.started ? record.started : await waitStart();
-	const other = Boolean(record.started) && when !== undefined && when !== record.started;
+	const other = Boolean(record.started) && when !== undefined && !sameStart(when, record.started);
 	return other ? { record, live: false, runs: false, hello: undefined } : { record, live: false, runs: true, denied: true, hello: undefined };
 }
 
@@ -517,7 +518,7 @@ async function endLegacy(ctx: Ctx, old: ServerRecord, deadline: number | undefin
 	if (ctx.platform === "win32" && !fresh) {
 		ctx.forgetStart(old.pid);
 		const when = await startWithin(ctx, old.pid, READ_MS, deadline);
-		if (when !== old.started) {
+		if (!sameStart(when, old.started)) {
 			ctx.log.line("legacy-skip", { pid: old.pid, by: ctx.by, read: when === undefined ? "none" : "other" });
 			return false;
 		}
@@ -809,7 +810,7 @@ export async function describe(ctx: Ctx, { url = false } = {}): Promise<Record<s
 	return {
 		state, package: ctx.version, primary: ctx.slot.primary, herdr: ctx.slot.herdr, log: fileOf(ctx.slot, "log"),
 		...(record ? {
-			pid: record.pid, ...(record.started ? { started: record.started } : {}), version: record.version, mode: record.mode, desk: record.desk,
+			pid: record.pid, ...(record.started ? { started: olderStart(record.started) } : {}), version: record.version, mode: record.mode, desk: record.desk,
 			...(record.stopped ? { stopped: true } : {}), ...(record.restarting ? { restarting: record.restarting } : {}), ...(record.lastError ? { lastError: record.lastError } : {}),
 			...(record.lastRestart ? { lastRestart: record.lastRestart } : {}), ...(record.gui ? { gui: { port: record.gui.port, ...(record.gui.stopped === undefined ? {} : { stopped: record.gui.stopped }) }, ...(url ? { url: guiUrl(record) } : {}) } : {}),
 			...(record.detach ? { detach: record.detach, ...(record.detachFailure ? { detachFailure: record.detachFailure } : {}) } : {}), ...(detachWarning(record) ? { warning: detachWarning(record) } : {}),

@@ -4,6 +4,7 @@ import type { HerdrRun } from "../herdr.ts";
 import type { ReadProcesses } from "../terminal/process-facts.ts";
 import { panes as herdrPanes, workspaces as herdrWorkspaces } from "../herdr.ts";
 import type { HerdrEvents } from "../server-watch.ts";
+import { olderStart } from "../procstart.ts";
 import { inTestRun } from "./testguard.ts";
 import { createProcs, type Procs, type ProcsDeps, ProcsRefusal, protectedSet, SLOW_TICK_MS } from "./procs.ts";
 import { slotUseWatch } from "./slotuse.ts";
@@ -30,7 +31,7 @@ export function procsReply(reg: Procs | undefined, request: Request): Promise<Re
 		case "procs-bye":
 			return Promise.resolve({ ok: true, known: reg.bye(String(request.id)) });
 		case "procs-list":
-			return Promise.resolve({ ok: true, owners: reg.list() });
+			return Promise.resolve({ ok: true, owners: reg.list().map((o) => ({ ...o, started: olderStart(o.started) })) });
 		case "procs-reap": {
 			const owner = str(request.owner, 64), checkout = str(request.checkout);
 			if ((owner === undefined) === (checkout === undefined) || request.caller !== undefined) return Promise.resolve({ ok: false, error: "procs-reap needs an owner or a checkout, not both, and no caller (a pane close's reap is procs-reap-bounded)" });

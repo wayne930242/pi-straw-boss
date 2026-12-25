@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { olderStart } from "../procstart.ts";
 import { stateDirOf } from "./paths.ts";
 import { readAttention } from "./attentionfile.ts";
 import { legacyInventory } from "./towerhistory.ts";
@@ -420,7 +421,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 			unlock();
 			const url = await stepOf("gui", async () => ({ value: await guiStep(record, warnings, deadline) }));
 			json({
-				url, pid: record.pid, started: record.started, version: record.version, package: version, mode: record.mode, desk: record.desk, server: how, log: record.log, steps, warnings,
+				url, pid: record.pid, started: record.started && olderStart(record.started), version: record.version, package: version, mode: record.mode, desk: record.desk, server: how, log: record.log, steps, warnings,
 				...(base ? { workspace: base.workspace, pane: base.pane ?? null, tower: base.tower, created: base.created, integration } : {}),
 			});
 			return 0;

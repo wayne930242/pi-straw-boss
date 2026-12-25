@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Setter } from "../train/cars.ts";
+import { sameStart } from "../procstart.ts";
 import { FORWARD_KEEP_MS as KEEP_MS } from "./carkeep.ts";
 import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontext.ts";
 import { iso } from "./phrase.ts";
@@ -33,15 +34,15 @@ export class CarRegistration {
 		if (!look.foreground.includes(pid as number)) throw refusal(`sb: pid ${pid} is not a foreground process of pane ${pane}; only the pi of the pane registers`);
 		const real = await this.d.startOf(pid as number);
 		if (real === undefined) throw refusal(`sb: the start time of pid ${pid} cannot be read, so it cannot register`);
-		if (real !== started) throw refusal(`sb: pid ${pid} started at ${real}, not ${started}`);
+		if (!sameStart(real, started)) throw refusal(`sb: pid ${pid} started at ${real}, not ${started}`);
 		const known = this.bySession.get(session), old = known ? this.regs.get(known) : undefined;
-		const oldRuns = Boolean(old && look.foreground.includes(old.pid) && (await this.d.startOf(old.pid)) === old.started);
+		const oldRuns = Boolean(old && look.foreground.includes(old.pid) && sameStart(await this.d.startOf(old.pid), old.started));
 		// The read of the old start time is the one wait between the check and the replace: a registration of the same session that landed meanwhile is not overwritten.
 		if (this.bySession.get(session) !== known) throw refusal(`sb: session ${session} registered meanwhile; try again`);
 		if (old && oldRuns) throw refusal(`sb: session ${session} is already registered to a live process (pid ${old.pid}); a registration is not replaced while that process runs`);
 		if (known) this.regs.delete(known);
 		const secret = this.d.secret?.() ?? randomBytes(32).toString("hex");
-		this.regs.set(secret, { session, pid: pid as number, started, pane, at: this.d.now() });
+		this.regs.set(secret, { session, pid: pid as number, started: real, pane, at: this.d.now() });
 		this.bySession.set(session, secret);
 		this.d.log?.("cars-register", { session: session.slice(0, 40), pid: pid as number, pane });
 		return { secret };
@@ -80,7 +81,7 @@ export class CarRegistration {
 		const started = (await this.d.startOf(reg.pid)) ?? await this.d.pendingStart?.(reg.pid);
 		if (this.regs.get(secret) !== reg) throw refusal(unregistered);
 		if (started === undefined) throw deny("no-start", `cannot verify when pid ${reg.pid} started; try again in a minute`);
-		if (started !== reg.started) throw deny("start", changed);
+		if (!sameStart(started, reg.started)) throw deny("start", changed);
 		const role = look.role === "train" ? "train" : look.role === "main" ? "main" : undefined;
 		if (!role) throw refusal(`sb: session ${look.name} is neither a train nor a main (its role is ${look.role ?? "none"})`);
 		if (role === "train" && !look.train) throw refusal(`sb: session ${look.name} is a train with no train token`);

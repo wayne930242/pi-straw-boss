@@ -1,6 +1,7 @@
 import { phrase } from "./phrase.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { isTicks, knownStart, sameStart, startMs } from "../procstart.ts";
 import { baseName, descendants, type Proc } from "../procs/table.ts";
 import { writeJson } from "./record.ts";
 
@@ -119,7 +120,8 @@ const SEEN: Record<Signal, (cfg: StallConfig) => string> = {
 export function stallText(f: Omit<Flag, "text">, cfg: StallConfig): string {
 	// Every word here that a session wrote (its name and id, its pane's role token) is cleaned, cut, and kept from closing a quote or a code span or opening a header line.
 	const word = (value: unknown, max: number) => phrase(value, max).replace(/["`\[\]]/g, "'");
-	const name = word(f.name, 60), pane = word(f.pane, 40), started = word(f.started, 40);
+	const name = word(f.name, 60), pane = word(f.pane, 40), at = startMs(f.started), started = isTicks(f.started) ? (Number.isNaN(at) ? "at an unknown time" : new Date(at).toISOString().slice(0, 19).replace("T", " ")) : word(f.started, 40);
+	const same = isTicks(f.started) ? `\`sed 's/.*) //' /proc/${f.pid}/stat | cut -d ' ' -f 20\` prints ${f.started.split(":")[2]}` : `\`TZ=UTC LC_ALL=C ps -o lstart= -p ${f.pid}\` prints ${started}`;
 	// The id is quoted like the name and keeps an id's characters only: with no space in it, it cannot read as a sentence of the server's beside the runbook (SW-F006).
 	const id = String(f.session ?? "").replace(/[^A-Za-z0-9._:-]+/g, "").slice(0, 80) || "unknown";
 	const who = `session "${id}"${name ? ` ("${name}")` : ""}${f.role ? `, role ${word(f.role, 20)}` : ""}, pid ${f.pid} (started ${started} UTC)${f.workspace ? `, workspace ${word(f.workspace, 40)}` : ""}`;
@@ -133,7 +135,7 @@ export function stallText(f: Omit<Flag, "text">, cfg: StallConfig): string {
 		"The sb server sent no signal and no key to it, and never does. The steps need a shell, and a tower run has none: hand them, with this message, to a main of the workspace that is not this session (open one when there is none), or to the boss.",
 		`1. Read the pane twice, a few seconds apart: \`herdr pane read ${pane} --lines 40\`. A screen that moves is a session at work: leave it and stop here.`,
 		`2. A screen that stands still: \`herdr pane send-keys ${pane} esc\`, then read it again. If it answers, have it write a handoff note and quit.`,
-		`3. If it takes no key: only when it left a handoff file, or the boss approves (record a wait for the boss, and wait), check that pid ${f.pid} is still that process (\`TZ=UTC LC_ALL=C ps -o lstart= -p ${f.pid}\` prints ${started}), stop it with \`kill ${f.pid}\`, and start a fresh session in its folder with the handoff.`,
+		`3. If it takes no key: only when it left a handoff file, or the boss approves (record a wait for the boss, and wait), check that pid ${f.pid} is still that process (${same}), stop it with \`kill ${f.pid}\`, and start a fresh session in its folder with the handoff.`,
 		`This incident is told once. A further signal or a recovery is told${cfg.remindMinutes ? `, and a reminder comes after ${minutes(cfg.remindMinutes)} and then at twice the wait each time` : ""}.`,
 	].join("\n");
 }
@@ -180,7 +182,7 @@ export function createStallWatch(d: StallDeps): StallWatch {
 	const load = () => {
 		loaded = true;
 		try {
-			const parsed = JSON.parse(readFileSync(file, "utf8")) as { watched?: unknown };
+			const parsed = JSON.parse(readFileSync(file, "utf8"), knownStart) as { watched?: unknown };
 			for (const r of Array.isArray(parsed.watched) ? parsed.watched : []) {
 				const o = r as Partial<Watched>, i = o?.incident as Partial<Incident> | undefined;
 				if (!Number.isSafeInteger(o?.pid) || typeof o.started !== "string" || typeof o.pane !== "string") continue;
@@ -212,6 +214,11 @@ export function createStallWatch(d: StallDeps): StallWatch {
 		const live = new Map(table.filter((p) => !p.zombie).map((p) => [keyOf(p), p]));
 		// A pi that ended, or whose pane closed (its id gone, or reused for another terminal), is no longer watched: its incident goes without a word (whoever stopped it knows).
 		const still = (w: Watched) => !panes || panes.some((p) => p.pane === w.pane && (p.terminal === undefined || w.terminal === undefined || p.terminal === w.terminal));
+		// A record an older sb wrote is kept from now on by the start this one reads (procstart.ts), with its incident.
+		for (const [key, w] of [...watched]) {
+			const row = live.has(key) ? undefined : table.find((p) => p.pid === w.pid && !p.zombie && sameStart(p.started, w.started));
+			if (row) (watched.delete(key), w.started = row.started, watched.set(keyOf(w), w));
+		}
 		for (const [key, w] of watched) {
 			if (live.has(key) && still(w)) continue;
 			if (w.incident) d.log("stall-ended", { pid: w.pid, pane: w.pane, signals: w.incident.signals.join("+"), told: w.incident.told });

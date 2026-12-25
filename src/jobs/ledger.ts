@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { knownStart, storedStart } from "../procstart.ts";
 import { type JobKind, type JobRun, type JobWait, type JobWire, jobIdOk, NAME, type Outcome } from "../link/jobwire.ts";
 
 // The ledgers of the job wire (docs/specs/2026-12-06-straw-link-later.md §0): one JSON file per job on each side, under `<state dir>/jobs/`, outside `link/` so a local session can `read` them (a remote
@@ -51,9 +52,9 @@ export const inDir = (stateDir: string, id: string) => join(jobsDir(stateDir), "
 function put(file: string, value: unknown): void {
 	mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 });
 	const temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-	try { writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 }); renameSync(temp, file); } catch (error) { rmSync(temp, { force: true }); throw error; }
+	try { writeFileSync(temp, `${JSON.stringify(value, storedStart)}\n`, { mode: 0o600 }); renameSync(temp, file); } catch (error) { rmSync(temp, { force: true }); throw error; }
 }
-const readJson = <T>(file: string): T | undefined => { try { return JSON.parse(readFileSync(file, "utf8")) as T; } catch { return undefined; } };
+const readJson = <T>(file: string): T | undefined => { try { return JSON.parse(readFileSync(file, "utf8"), knownStart) as T; } catch { return undefined; } };
 const ids = (dir: string) => { try { return readdirSync(dir).filter((n) => /^[0-9a-f]{32}\.json$/.test(n)).map((n) => n.slice(0, 32)); } catch { return []; } };
 
 export const writeRun = (stateDir: string, r: RunRecord) => put(runFile(stateDir, r.id), r);

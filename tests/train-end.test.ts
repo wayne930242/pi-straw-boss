@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { run } from "../src/server/cli.ts";
 import { runningTrains, trainsRefusal } from "../src/server/restartguard.ts";
-import { startMs } from "../src/server/traingate.ts";
+import { startMs } from "../src/procstart.ts";
 import { startOf } from "../src/startof.ts";
 import { type Board, boardPath, boardState, endOf, endPath, expired, factsOf, readBoard, readEnd, readTrainboards, validateBoard, validateEnd, writeBoard, writeEnd } from "../src/train/board.ts";
 import { holding } from "../src/train/waits.ts";

@@ -26,6 +26,7 @@ import { systemLoadPerCore, underLoad } from "./server/load.ts";
 import { markRun } from "./runmark.ts";
 import { registerBossAuto, registerHeadSend, registerLedgerSweep, registerWorkspaceOpen } from "./runhead.ts";
 import { refusedForRun } from "./runallow.ts";
+import { olderStart } from "./procstart.ts";
 import { startOf as processStart } from "./startof.ts";
 import { promptSet } from "./trainswitch.ts";
 import { ALLY_ENTRY, ENTRY, type Kit } from "./state.ts";
@@ -192,7 +193,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		const cutoff = !claim && Number(env.STRAW_BOSS_CLAIM_UNTIL), end = Math.min(cfg.now() + underLoad(claimWaitMs, loadPerCore()), cutoff && Number.isFinite(cutoff) ? cutoff : Infinity), started = startOf(process.pid);
 		let reason = "the sb server did not settle the claim in time";
 		while (cfg.now() < end) {
-			const answer = await ask({ cmd: "claim", runId, pane: env.HERDR_PANE_ID ?? "", pid: process.pid, liveBrief: true, ...(started ? { started } : {}), ...(env.STRAW_BOSS_RUN_NONCE ? { nonce: env.STRAW_BOSS_RUN_NONCE } : {}) }, end); // `liveBrief`: this build takes a brief in two texts; an older server ignores the word and answers one
+			const answer = await ask({ cmd: "claim", runId, pane: env.HERDR_PANE_ID ?? "", pid: process.pid, liveBrief: true, ...(started ? { started: olderStart(started) } : {}), ...(env.STRAW_BOSS_RUN_NONCE ? { nonce: env.STRAW_BOSS_RUN_NONCE } : {}) }, end); // `liveBrief`: this build takes a brief in two texts; an older server ignores the word and answers one
 			if (!answer.ok) {
 				reason = String(answer.error ?? "the claim was refused");
 				if (!answer.retryHello) throw new Error(reason);

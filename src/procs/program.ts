@@ -3,6 +3,7 @@ import { constants } from "node:os";
 import type { Writable } from "node:stream";
 import { resolveExe } from "../exe.mjs";
 import { noteOwned } from "./killguard.ts";
+import { linux } from "../procread.ts";
 import type { Ref } from "./proc.ts";
 
 // The program a wrapper runs for its caller (`heavy run`, server/heavycli.ts; `turn run`, server/turncli.ts): found through exe.mjs, with the wrapper's own stdio, in a process group of its own where there
@@ -20,14 +21,22 @@ export interface ProgramIo { cwd: string; env: NodeJS.ProcessEnv; platform?: Nod
 
 const SH = "/bin/sh"; // a literal absolute path: both run only where there are process groups
 const GATE = 'read -r go <&3 || exit 143; exec 3<&-; [ -e "$1" ] || { echo "$1 was not found" >&2; exit 127; }; exec "$@"'; // the sh of macOS says 126 for a file that is not there
-// The guard does in `sh` what family.ts does here, and says there why a group is the program's. It reads what the wrapper knew at its last look (`known <pid>@<start time> …`), and once the pipe closes with no `ended` it looks itself: `ps`,
+// The guard does in `sh` what family.ts does here, and says there why a group is the program's. It reads what the wrapper knew at its last look (`known <pid>@<start> …`; on Linux the start is the one of procstart.ts, which the walk reads from /proc when it is given the boot id), and once the pipe closes with no `ended` it looks itself: `ps`,
 // and `awk` for the walk, whose answer is `=<groups that run, inner ones first>|<all that is known>`. A table counts only when `ps` ended well (`end`) and the guard itself is in it: a part of one would read as processes that are gone. Without a table it goes by the
 // groups of its last good look that still answer, and before the first by the program's own group, only while the program is among what the wrapper knew. A look without a table never says that all is gone: the program may have ended while a group below it, which only a table shows, runs on. It signals neither number 1 or below nor its own group.
 const WALK = `
+function ticks(p,   file, line, text, part) {
+	file = "/proc/" p "/stat"
+	while ((getline line < file) > 0) text = text line " "
+	close(file)
+	return sub(/^.*[)] /, "", text) && split(text, part, " ") > 19 ? part[20] : ""
+}
 NR == 1 { for (i = 1; i <= NF; i++) was[$i] = 1; next }
 NR == 2 { for (i = 1; i <= NF; i++) held[$i] = 1; next }
 $1 == "end" { whole = 1; next }
-{ n++; pid[n] = $1; up[n] = $2; grp[n] = $3; dead[n] = $4 ~ /^Z/; id[n] = $1 "@" $5 "_" $6 "_" $7 "_" $8 "_" $9; at[$1] = id[n] }
+{ began = $5 "_" $6 "_" $7 "_" $8 "_" $9 }
+boot != "" { began = ticks($1); if (began == "") next; began = "linux:" boot ":" began }
+{ n++; pid[n] = $1; up[n] = $2; grp[n] = $3; dead[n] = $4 ~ /^Z/; id[n] = $1 "@" began; at[$1] = id[n] }
 END {
 	if (!whole || !(me in at)) exit 1
 	for (p in at) if (at[p] in was) mine[p] = 1
@@ -48,12 +57,12 @@ END {
 	print "=" live "|" all
 }`;
 const GUARD = `
-program=$1 known=$2 walk=$3 groups=
+program=$1 known=$2 walk=$3 boot=$4 groups=
 while read -r word rest; do [ "$word" = ended ] && exit 0; known=$rest; done
 proof=$known
 look() {
 	seen=
-	[ -n "$proof" ] && seen=$({ printf '%s\n%s\n' "$known" "$groups"; ps -A -o pid=,ppid=,pgid=,stat=,lstart= && echo end; } | awk -v me=$$ "$walk")
+	[ -n "$proof" ] && seen=$({ printf '%s\n%s\n' "$known" "$groups"; ps -A -o pid=,ppid=,pgid=,stat=,lstart= && echo end; } | awk -v me=$$ -v boot="$boot" "$walk")
 	case $seen in
 	=*) groups=\${seen%%|*} groups=\${groups#=} known=\${seen#*|} ;;
 	*)
@@ -102,7 +111,7 @@ export interface Guard { pid?: number; /** What of the program was seen, for the
 /** Starts the guard of `program`, which leads a group of its own: when this process dies, it ends all the program started (SIGTERM, then SIGKILL after 4 s), and ends itself once that is gone. */
 export function guardProgram(program: { pid: number; started?: string }): Guard {
 	const word = (r: { pid: number; started?: string }) => (r.started ? `${r.pid}@${r.started.trim().replace(/\s+/g, "_")}` : ""); // as WALK writes it
-	const guard = spawn(SH, ["-c", GUARD, "sh", String(program.pid), word(program), WALK], { cwd: "/", detached: true, stdio: ["pipe", "ignore", "ignore"], env: { ...process.env, LC_ALL: "C", TZ: "UTC" } });
+	const guard = spawn(SH, ["-c", GUARD, "sh", String(program.pid), word(program), WALK, (process.platform === "linux" && linux.boot()) || ""], { cwd: "/", detached: true, stdio: ["pipe", "ignore", "ignore"], env: { ...process.env, LC_ALL: "C", TZ: "UTC" } });
 	guard.on("error", () => { /* no guard: the line still holds the turn until the program is gone */ });
 	guard.stdin.on("error", () => { /* it is gone */ });
 	guard.unref();

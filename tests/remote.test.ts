@@ -11,6 +11,7 @@ import type { Found } from "../src/net.ts";
 import { labelOf } from "../src/devices.ts";
 import { alive, createAccess, identity, PORT, type Run, runs, serveOff, serveOn, switchRemote } from "../src/remote.ts";
 import { START_OF_PS } from "../src/server/acl.ts";
+import { knownStart } from "../src/procstart.ts";
 import { createStartOf, startCommand, startOf } from "../src/startof.ts";
 import { copyText } from "../src/pairing.ts";
 import { until } from "./fakes.ts";
@@ -329,7 +330,7 @@ test("switchRemote turns the entry on with a QR and records it, and off removes 
 	const at = on.lines!.findIndex((l) => /installed app, type these 8 characters/.test(l));
 	assert.match(on.lines![at + 1]!, /^[0-9A-HJKMNP-TV-Z]{4} [0-9A-HJKMNP-TV-Z]{4}$/, "the code to type, beside the QR");
 	assert.ok(!on.text.includes(on.lines![at + 1]!) && !on.plain.includes(on.lines![at + 1]!), "and not in the text the conversation shows");
-	assert.deepEqual(JSON.parse(readFileSync(join(dir, "remote.json"), "utf8")), { target: "http://127.0.0.1:6000", pid: process.pid, started: startOf(process.pid) });
+	assert.deepEqual(JSON.parse(readFileSync(join(dir, "remote.json"), "utf8"), knownStart), { target: "http://127.0.0.1:6000", pid: process.pid, started: startOf(process.pid) });
 	assert.deepEqual(gui.access.remote, { host: HOST, login: LOGIN });
 	const off = await switchRemote(gui, false, dir, ts.run);
 	assert.deepEqual([off.changed, gui.access.remote, existsSync(join(dir, "remote.json"))], [true, undefined, false]);
@@ -381,7 +382,7 @@ test("a recorded server counts as running only when its PID is alive and that pr
 	assert.equal(runs({ pid: process.pid }, at, () => "Sat Oct 17 21:00:00 2026"), true, "an entry from before start times: the process is older than the file");
 	assert.equal(runs({ pid: process.pid }, at, () => "Sat Oct 17 22:30:00 2026"), false, "an entry from before start times: the process started after the file was written, so it did not write it");
 	assert.equal(runs({ pid: process.pid, started: "x" }, at, () => undefined), true, "ps cannot say: another live server's entry is not taken for stale");
-	assert.match(startOf(process.pid) ?? "", /\d{4}$/, "ps names this process's start time");
+	assert.match(startOf(process.pid) ?? "", process.platform === "linux" ? /^linux:[0-9a-f-]{36}:\d+$/ : /\d{4}$/, "this process's start is told");
 	// Two pi processes with another LANG or TZ write and read the same text, so a live server's entry is not taken for a crashed one's.
 	const [lc, tz] = [process.env.LC_ALL, process.env.TZ], here = startOf(process.pid);
 	try {

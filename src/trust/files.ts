@@ -1,6 +1,7 @@
 import { chmodSync, lstatSync, realpathSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, isAbsolute } from "node:path";
+import { knownStart, storedStart } from "../procstart.ts";
 import { alive as signalled, runs } from "../remote.ts";
 import { digestOf, MAX_FOUND, MAX_ITEM, MAX_ITEMS } from "./found.ts";
 import { CHOICES, type TrustAnswer, type TrustGroup, type TrustRequest, type TrustResult } from "./types.ts";
@@ -51,7 +52,7 @@ let temps = 0;
 export function writeAtomic(dir: string, name: string, value: TrustRequest | TrustAnswer | TrustResult) {
 	const temp = join(dir, `${name}.${process.pid}.${temps++}.tmp`);
 	try {
-		writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
+		writeFileSync(temp, JSON.stringify(value, storedStart), { mode: 0o600, flag: "wx" });
 		for (let tries = 0; ; tries++) {
 			try {
 				return renameSync(temp, join(dir, name));
@@ -71,7 +72,7 @@ export function readJson(file: string, max = MAX_FILE): { value: unknown; mtime:
 	try {
 		const st = lstatSync(file);
 		if (!st.isFile() || st.size > max || (uid() !== undefined && st.uid !== uid())) return undefined;
-		return { value: JSON.parse(readFileSync(file, "utf8")), mtime: st.mtimeMs };
+		return { value: JSON.parse(readFileSync(file, "utf8"), knownStart), mtime: st.mtimeMs };
 	} catch {
 		return undefined;
 	}
