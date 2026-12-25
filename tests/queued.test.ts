@@ -46,6 +46,7 @@ for (const d of DEVICES) {
 	test(`${nameOf(d)}: turn run in a monitor waits 3 hours for its turn, past the monitor's 60 minutes`, async () => {
 		const { w, make, pass, rowOf } = idleMain(d), line = w.line(), other = line.join("s-other"), run = line.run("s-a"), watch = make();
 		w.cap("s-a", [{ id: 7, uid: "t_aaaaaaaaaa" }], { background: { kind: "monitor", label: "turn run", at: w.clock.now() } });
+		assert.equal(other.start(), true);
 		await pass(watch, 180, () => run.look());
 		assert.deepEqual([w.of("s-a").length, rowOf("s-a").hold, rowOf("s-a").line], [0, "line", "1st in line box2"]);
 		other.end();
