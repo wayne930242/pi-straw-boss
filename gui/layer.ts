@@ -9,7 +9,7 @@ import { mountTerminals } from "./mirror.ts";
 import { rankOf, unitOf } from "./alerts.ts";
 import { iconRef } from "./icons.ts"; import { prefs } from "./prefs.ts";
 import { type Alert, createStack, tally } from "./overlay.ts";
-import { m } from "./sentences.ts";
+import { m } from "./sentences.ts"; import { inAde } from "./adelimits.ts"; import { dialogsAside } from "./aside.ts";
 import { aim, byId, fillPlate, hang, html, mark, PLATE, say, sync, text } from "./render.ts";
 import { doing, roleWord } from "./unitwords.ts";
 import { roleName } from "./nouns.ts";
@@ -162,7 +162,7 @@ export function mountPanels(deps: PanelDeps) {
 	};
 	const asks = new WeakMap<HTMLElement, ReturnType<typeof mountAnswer>>(), to = (key: string) => answerPost(key, deps.post);
 	const places = new WeakMap<HTMLElement, () => boolean>(), madeDialog = () => ((el) => (places.set(el, placeIn(el.querySelector(".ask-root")!)), el))(dialogEl());
-	const stack = createStack<HTMLElement>({
+	const aside = dialogsAside<HTMLElement>(), stack = createStack<HTMLElement>({
 		render(open, queue) {
 			sync(dock, open.map((a) => ({ ...a, id: a.key })), madeDialog, (el, a) => fill(el, a, open.length - 1 - open.findIndex((o) => o.key === a.key), queue));
 			// The HUD alert holds what needs the user; finished units are in their own list.
@@ -265,8 +265,10 @@ export function mountPanels(deps: PanelDeps) {
 		/** A snapshot's alerts: the new ones queue, and the queue drops the ones whose unit moved on. */
 		alerts(fresh: Alert[], now: Map<string, Alert>, net?: Net) {
 			if (net) slot.follow(net);
+			if (inAde()) stack.swap(aside.only((a) => Boolean(a.trust))); // `now` holds the trust questions alone there (pagecore.ts), which says nothing of the other units
 			for (const alert of fresh) void (alert.trust || alert.wait || learn(alert), stack.arrive(alert));
 			stack.prune((key) => now.get(key));
+			if (!inAde()) stack.swap(aside.again);
 			if (net) (terminal.refresh(), stack.redraw()); // the pads follow the box too; a remote base's box going unreachable (or back) greys (or frees) the open dialogs
 		},
 	};

@@ -32,7 +32,7 @@ after(async () => {
 const FILE = "/s/2026_sess-1.jsonl";
 interface Pane { pane_id: string; agent?: string; agent_status?: string; agent_session?: { value: string } }
 /** A server with one live session (sess-1 in pane wA:p1) and a fake Herdr socket that records every call. */
-async function setup({ pane = {}, found = {}, fail, link }: { pane?: Partial<Pane>; found?: Partial<Found>; fail?: (method: string) => Error | undefined; link?: import("../src/control.ts").LinkPort } = {}) {
+async function setup({ pane = {}, found = {}, fail, link, plain }: { plain?: (id: string) => { pane: string; terminal: string } | undefined; pane?: Partial<Pane>; found?: Partial<Found>; fail?: (method: string) => Error | undefined; link?: import("../src/control.ts").LinkPort } = {}) {
 	const calls: [string, Record<string, unknown>][] = [];
 	let hold: Promise<void> | undefined;
 	const state: Pane = { pane_id: "wA:p1", agent: "pi", agent_status: "idle", agent_session: { value: FILE }, ...pane };
@@ -45,7 +45,7 @@ async function setup({ pane = {}, found = {}, fail, link }: { pane?: Partial<Pan
 		return {};
 	};
 	const lookup = (key: string): Found | undefined => (key === "sess-1" ? { key, base: "wA", name: "billing", role: "main", file: FILE, pane: "wA:p1", live: true, ...found } : undefined);
-	const gui = await startGui({ read: async () => ({ bases: [] }), net: { lookup, workspace: () => [] }, call, link, dir: join(scratch, "bundle"), pollMs: 50 });
+	const gui = await startGui({ read: async () => ({ bases: [] }), net: { lookup, workspace: () => [], ...(plain && { plain }) }, call, link, dir: join(scratch, "bundle"), pollMs: 50 });
 	running.push(gui);
 	return { gui, calls, state, typed: () => calls.filter(([m]) => m !== "pane.get"), holdWith: (p: Promise<void>) => (hold = p) };
 }
@@ -354,7 +354,10 @@ async function answering({ reply = { status: 200, body: { outcome: "accepted" } 
 		replay: (id: string, key: string) => (key === "sess-1" ? stored.get(id) : undefined),
 		ended: (key: string, dialog: string) => (key === "sess-1" && dialog === "d-closed" ? { status: 200, body: { outcome: "stale", by: "local" } } : undefined),
 		send: async (_key: string, t: Target, a: { answerId: string }) => (sent.push({ to: t.bridgeId, ...a }), stored.set(a.answerId, await reply), reply),
-		commands: async (_key: string, prefix: string) => (prefix === "silent" ? undefined : [{ name: `${prefix}x`, source: "skill" }]),
+		/** What a test's session says to the editor probe, and every such question. */
+		editor: undefined as Editor | undefined, asked: [] as unknown[],
+		probe: async (...a: unknown[]) => (hub.asked.push(a), hub.editor),
+		commands: async (...a: [string, string, unknown?]) => (hub.asked.push(a), a[1] === "silent" ? undefined : [{ name: `${a[1]}x`, source: "skill" }]),
 		pull: async (_key: string, step: string) => (step === "begin" ? { pending: true, ticket: "T", key: "alt+up" } : { text: "queued text" }),
 	};
 	const lookup = (key: string): Found | undefined => (key === "sess-1" ? { key, base: "wA", name: "billing", role: "main", file: FILE, pane: "wA:p1", live: true } : undefined);
@@ -1022,4 +1025,86 @@ test("link/unit-stop (an admin's remote stop of one main): this computer's page 
 	assert.deepEqual([remote.status, (remote.body as Record<string, unknown>).status], [200, "sent"], "a paired phone may stop a main, as it may quit a unit and answer a forwarded dialog (decision 10)");
 	assert.deepEqual(seen.map(([n]) => n), ["unit-stop", "unit-stop", "unit-stop", "unit-stop"]);
 	assert.deepEqual(seen[0]![1], body, "the holder is asked with the request as posted");
+});
+
+test("clean: a command button's text goes only into an empty editor; any other answer of the probe, or none, writes nothing", async () => {
+	const { gui, hub, typed, state } = await answering();
+	state.agent_status = "working";
+	const press = (extra = {}) => input(gui, "/tree", "send", { clean: true, ...extra });
+	for (const [e, code] of [[{ editor: "text" }, "draft"], [{ editor: "command" }, "draft"], [{ editor: "unknown" }, "unread"], [undefined, "unread"], [{ editor: "empty" }, "unread"], [{ editor: "empty", covered: true }, "covered"]] as [Editor | undefined, string][]) {
+		hub.editor = e;
+		const r = await press();
+		assert.deepEqual([r.status, r.body.error], [409, code], JSON.stringify(e));
+	}
+	assert.deepEqual(typed(), []);
+	assert.deepEqual(hub.asked[0], ["sess-1", undefined, true], "with the flags, which say what has the keyboard");
+	assert.equal((await input(gui, "/tree")).status, 200, "typed text still joins what is there");
+	hub.editor = { editor: "empty", covered: false };
+	assert.equal((await press()).status, 200);
+	assert.equal(typed().length, 2);
+	state.agent_status = "blocked";
+	assert.equal((await press()).body.error, "blocked");
+	assert.equal((await input(gui, "/new", "send", { clean: true })).body.error, "confirm", "and an ending one still asks");
+});
+
+test("clean from a paired device: the same buttons, and nothing it may not send today", async () => {
+	const { gui, hub, typed, state } = await answering();
+	state.agent_status = "idle";
+	hub.editor = { editor: "empty", covered: false };
+	const { post } = await paired(gui);
+	assert.equal((await post("sessions/sess-1/input", { text: "/compact", as: "send", clean: true })).status, 200);
+	assert.equal((await post("sessions/sess-1/input", { text: "/boss gui remote", as: "send", clean: true })).body.error, "local_only");
+	assert.equal(typed().length, 1);
+});
+
+test("commands: the page's question for the built-ins and its row's names reaches the bridge, in shape", async () => {
+	const { gui, hub } = await answering();
+	await send(gui, "sessions/sess-1/commands", { prefix: "", builtins: true, names: ["new"] });
+	await send(gui, "sessions/sess-1/commands", { prefix: "" });
+	assert.deepEqual(hub.asked, [["sess-1", "", { builtins: true, names: ["new"] }], ["sess-1", "", {}]]);
+	for (const names of ["new", [3], Array(9).fill("a")]) assert.equal((await send(gui, "sessions/sess-1/commands", { prefix: "", names })).status, 400);
+});
+
+test("clean: /compact to a session that began to work after the page's last look asks first, and says so before anything is written", async () => {
+	const { gui, hub, typed, state } = await answering();
+	hub.editor = { editor: "empty", covered: false };
+	const press = (extra = {}) => input(gui, "/compact", "send", { clean: true, ...extra });
+	state.agent_status = "working";
+	const r = await press();
+	assert.deepEqual([r.status, r.body.error, typed()], [409, "confirm", []]);
+	assert.equal((await press({ confirmed: true })).status, 200);
+	state.agent_status = "idle";
+	assert.equal((await press()).status, 200, "at rest it needs no question");
+	assert.equal(typed().length, 2);
+});
+
+test("clean: /compact during a compaction, which Herdr may show as rest, asks first; other commands go", async () => {
+	const { gui, hub, typed, state } = await answering();
+	state.agent_status = "idle";
+	hub.editor = { editor: "empty", covered: false, busy: true };
+	const r = await input(gui, "/compact", "send", { clean: true });
+	assert.deepEqual([r.status, r.body.error, typed()], [409, "confirm", []]);
+	assert.equal((await input(gui, "/tree", "send", { clean: true })).status, 200);
+	assert.equal((await input(gui, "/compact", "send", { clean: true, confirmed: true })).status, 200);
+});
+
+test("F004: a plain terminal is shown to read: the server takes no key for one, from this computer or a phone", async () => {
+	const { gui, typed } = await setup({ plain: (id) => (id === "plain1" ? { pane: "p1", terminal: "term-p1" } : undefined) }), { post } = await paired(gui);
+	const key = { stream: "s", key: "enter" };
+	for (const r of [await send(gui, "panes/plain1/keys", key), await post("panes/plain1/keys", key)]) assert.deepEqual([r.status, r.body.error], [403, "view_only"]);
+	assert.equal((await send(gui, "panes/plain2/keys", key)).status, 404);
+	assert.deepEqual(typed(), []);
+});
+
+test("T3: words sent `clean` go only to a session at rest: one that works, or compacts while Herdr shows rest, gets nothing", async () => {
+	const { gui, hub, typed, state } = await answering(), press = () => input(gui, "go on", "send", { clean: true });
+	for (const [status, busy] of [["working", undefined], ["idle", true]] as const) {
+		state.agent_status = status;
+		hub.editor = { editor: "empty", covered: false, ...(busy && { busy }) };
+		const r = await press();
+		assert.deepEqual([r.status, r.body.error, typed()], [409, "working", []], status);
+	}
+	hub.editor = { editor: "empty", covered: false };
+	assert.equal((await press()).status, 200);
+	assert.equal(typed().length, 1);
 });

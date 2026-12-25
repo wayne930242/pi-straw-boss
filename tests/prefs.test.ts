@@ -11,6 +11,7 @@ const refusing = { getItem: () => { throw new Error("refused"); }, setItem: () =
 // name, default, a value to set, what it is stored as
 const TABLE: [Name, unknown, unknown, string][] = [
 	["view", "auto", "raven", "raven"],
+	["viewAde", null, "raven", "raven"],
 	["mode", "dashboard", "zen", "1"],
 	["locale", null, "zh-TW", "zh-TW"],
 	["effects", false, true, "1"],
@@ -22,10 +23,13 @@ const TABLE: [Name, unknown, unknown, string][] = [
 	["zenHint", false, true, "1"],
 	["zenMusic", false, true, "1"],
 	["zenTrack", null, "zen-rain.mp3", "zen-rain.mp3"],
+	["commands", "compact reload model new tree", "copy", "copy"],
+	["adeAgent", null, "s1", "s1"],
+	["adeFolds", "", "p:w a:s1", "p:w a:s1"],
 ];
 
 test("every key has its own storage key (the old single Sound and Volume are the legacy of the two classes, sound-split.test.ts)", () => {
-	assert.deepEqual(Object.values(KEYS), ["sb.view", "sb.zen", "sb-locale", "sb.effects", "sb.effects.volume", "sb.background", "sb.background.volume", "sb.remind", "sb.dialog-wide", "sb.zen.homehint", "sb.zen.music", "sb.zen.track"]);
+	assert.deepEqual(Object.values(KEYS), ["sb.view", "sb.view.ade", "sb.zen", "sb-locale", "sb.effects", "sb.effects.volume", "sb.background", "sb.background.volume", "sb.remind", "sb.dialog-wide", "sb.zen.homehint", "sb.zen.music", "sb.zen.track", "sb.commands", "sb.ade.agent", "sb.ade.folds"]);
 	assert.deepEqual(TABLE.map((r) => r[0]), Object.keys(KEYS));
 });
 

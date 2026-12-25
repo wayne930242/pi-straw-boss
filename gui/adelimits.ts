@@ -1,0 +1,19 @@
+// ADE's few numbers and fixed words, in one place so that a change of mind is one line (docs/specs/2026-12-24-ade.md, section 4), and the one question the shared parts ask: whether the page is in ADE.
+
+/** The tokens show beside the compact button from this part of the point where pi compacts by itself. */
+export const COMPACT_NEAR = 0.9;
+/** A longer answer folds to this many lines, except the newest. */
+export const ANSWER_LINES = 12;
+/** A subagent whose run is over leaves the list this long after its end. */
+export const GONE_MS = 2 * 60_000;
+/** An agent that finished says so for this long, unless he opens it before. */
+export const DONE_MS = 10 * 60_000;
+/** A longer diff folds to this many lines. */
+export const DIFF_LINES = 20;
+/** What "try again" sends after an error, as a message of his: the agent reads it, so it is not translated. */
+export const RETRY_TEXT = "請接著做";
+
+/** `data-mode` on <html> says the page's mode (boot.js, then modeswitch.ts). */
+export const inAde = () => globalThis.document?.documentElement?.dataset.mode === "ade";
+/** The tokens in use, only when pi is near compacting (`at`, from the bridge); an unknown point says nothing. */
+export const nearCompact = (ctx?: number, at?: number) => (ctx && at && ctx >= COMPACT_NEAR * at ? ctx : undefined);

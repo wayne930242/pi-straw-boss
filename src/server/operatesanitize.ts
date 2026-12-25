@@ -263,7 +263,7 @@ const bodyOf: Record<ReplyKind, P<unknown>> = {
 		return { ...base, ...(kept ? { then: kept } : {}) };
 	},
 	dequeue: (v, rw) => shape({ text: str(1 << 16, true) })(v, rw) ?? shape({ empty: yes })(v, rw),
-	commands: shape({ commands: (v, rw) => (v === null ? (null as unknown as undefined) : list(shape({ name: str(100), source: lit("extension", "prompt", "skill") }, { description: str(500) }), 200)(v, rw)) }),
+	commands: shape({ commands: (v, rw) => (v === null ? (null as unknown as undefined) : list(shape({ name: str(100), source: lit("extension", "prompt", "skill", "builtin") }, { description: str(500) }), 200)(v, rw)) }),
 	upload: shape({ path: str(1024) }),
 	mirror: shape({ attached: bool }),
 	plain: shape({}, { closed: int(0, 1e6), closing: bool, left: bool, fresh: bool, dismissed: int(0, 1e6) }),

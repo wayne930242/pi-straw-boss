@@ -8,6 +8,8 @@ export const mapTotals = (bases: number, sessions: number) => bases
 export function mapFrame(el: (id: string) => HTMLElement) {
 	const hud = el("hud"), pop = el("bar-pop"), head = el("head-btn"), prefs = el("prefs"), more = el("bar-more");
 	const tab = el("map-tab"), acts = pop.querySelector<HTMLElement>(".bar-acts")!, dismiss = el("dismiss-all"), auto = el("auto-sw"), roster = el("roster-open");
+	/** What stands before the notices: in ADE they are at the foot of its list (ade.ts), and their place in the header is the one before the popovers. */
+	const beforeNotices = (node: HTMLElement) => hud.insertBefore(node, hud.contains(el("alert-row")) ? el("alert-row") : el("done-pop"));
 	let previous: "map" | "settings" | "detail" | undefined, compact = false;
 	return (route: Route["view"], phone: boolean) => {
 		const view = route === "settings" || route === "map" ? route : "detail", tabs = view !== "detail";
@@ -20,10 +22,10 @@ export function mapFrame(el: (id: string) => HTMLElement) {
 			view === "settings" ? prefs.setAttribute("aria-current", "page") : prefs.removeAttribute("aria-current");
 			if (tabs) {
 				el("map-key").append(el("stats"), el("legend"));
-				hud.insertBefore(el("link"), el("alert-row"));
+				beforeNotices(el("link"));
 				hud.insertBefore(more, el("map-last"));
 			} else {
-				hud.insertBefore(el("stats"), el("alert-row"));
+				beforeNotices(el("stats"));
 				el("bar").append(el("legend"));
 				hud.insertBefore(el("link"), el("map-last"));
 				hud.insertBefore(more, el("link"));

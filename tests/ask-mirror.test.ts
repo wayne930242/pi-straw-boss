@@ -103,3 +103,10 @@ test("the head tower's own waits are mirrored too, opened on the head's card, a 
 	store.sync(asksOfNet(net(), { now: 9500 }).entries, asksOfNet(net(), { now: 9500 }).live);
 	assert.equal(store.list({ open: true }).some((r) => r.mirror?.startsWith("wait:@head:")), false, "gone with the head's waits");
 });
+
+test("a card whose raiser left the net stays its tower's Ask, though the card names the session that goes on for it (T1)", () => {
+	const n = net(), wait = n.bases[0]!.tower!.service!.memory!.bossWaits[0]!;
+	wait.card!.from = { ...wait.card!.from!, key: "main-1", heir: true };
+	const { entries } = asksOfNet(n, { now: 9000 });
+	assert.equal(entries.find((e) => e.mirror === "wait:wA:W3")!.asker.session, "tower-wA");
+});

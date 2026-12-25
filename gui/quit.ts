@@ -90,7 +90,7 @@ export interface QuitDeps { route(): NetRoute; net(): Net | undefined; go(route:
 /** A view of what was just closed goes up to what is left: a closed base to the map, a closed squad or unit to its base. */
 export function leave(d: DOMStringMap, { route, net, go }: QuitDeps) {
 	const current = route();
-	if (current.view === "map" || current.view === "head") return;
+	if (!("ws" in current)) return;
 	if (d.close === "base") return void (current.ws === d.ws && go({ view: "map" }));
 	const keys = (units: Unit[]): string[] => units.flatMap((u) => [u.key, ...keys(u.subs)]);
 	const tab = d.close === "tab" && current.ws === d.ws ? net()?.bases.find((x) => x.id === d.ws)?.tabs.find((t) => t.id === d.tab) : undefined;

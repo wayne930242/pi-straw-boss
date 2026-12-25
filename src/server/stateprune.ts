@@ -20,6 +20,7 @@ import { writerAlive } from "./traingate.ts";
 
 // Retention: roles need 14d of inactivity, no holder, and no live/revivable successor; towers need 14d missing and no pending work or archive;
 // trainboards and trains share the authoritative train end + 30d rule (train/board.ts), with live/open trains and indexed ledgers protected;
+// agents.json, which outlives the role records, drops its own old lines (agents.ts);
 // revive ledgers need 7d of inactivity, no role, and no lock. Head, link and procs use their own lifecycle or carry durable user state.
 const DAY = 86_400_000, ROLE_AGE = 14 * DAY, MISSING_AGE = 14 * DAY, REVIVE_AGE = 7 * DAY;
 const MISSING = ".missing-since.json", ROLE_GAP = 3_600_000;

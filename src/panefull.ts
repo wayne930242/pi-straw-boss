@@ -93,7 +93,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		let parking: Parking | undefined, lookAsk: Ask | undefined, runKind: (() => string | undefined) | undefined;
 		const reload = createReloadSelf(kit, { refusal: () => (runMode.active() ? "a tower run loads the new code with its next run" : undefined), changed: () => bridge.sync() });
 		const { bridge, auto, retry, priorityProof } = registerPane(kit, {
-			reload, close: keep => closeSelf ? closeSelf(keep) : "A subagent is closed by the session that launched it.",
+			reload, rotating: () => rotate.pending(), close: keep => closeSelf ? closeSelf(keep) : "A subagent is closed by the session that launched it.",
 			park: op => parking ? parking.run(op) : Promise.reject(new Error("this session parks no subagents")),
 			silent: () => runKind?.() === "ally", ask: (request, options) => (lookAsk ?? serverAsk(kit))(request, options),
 		});

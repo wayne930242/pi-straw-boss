@@ -85,12 +85,15 @@ async function jobs(dir: string, key: string): Promise<Hit[]> {
 }
 type Memo = NonNullable<Parameters<typeof lineageOf>[2]>;
 const KEYED = (n: string) => /^[0-9a-f]{32}\.json$/.test(n);
+/** The heir marks of the handovers under way: the session that hands over, and its successor (carry.ts). */
+export async function heirMarks(s: string): Promise<Map<string, string>> {
+	return new Map((await Promise.all((await list(heirsDir(s))).map(async (n) => ((from, to) => (from && typeof to === "string" ? [[from, to] as const] : []))((() => { try { return decodeURIComponent(n.slice(0, -5)); } catch { return ""; } })(), (await json(join(heirsDir(s), n)))?.to)))).flat());
+}
 /** The role records, close-outs and heir marks the lineage follows (pool/lineage.ts), read once per request with fs/promises and checked as their sync readers check them (review R-F003, RR-F001). */
 export async function lineageFiles(s: string): Promise<Required<Memo>> {
 	const outs = closeoutsDir(s), records = await roleFiles(s);
 	const closeouts = (await Promise.all((await list(outs, KEYED)).map(async (n) => ((path, r) => (r?.v === 1 && typeof r.at === "number" && typeof r.main?.session === "string" && typeof r.main.file === "string" && Array.isArray(r.runs) && path === closeoutPath(s, r.main.file) ? [{ path, record: r }] : []))(join(outs, n), (await json(join(outs, n))) as CloseoutRecord | undefined)))).flat();
-	const heirs = new Map((await Promise.all((await list(heirsDir(s))).map(async (n) => ((from, to) => (from && typeof to === "string" ? [[from, to] as const] : []))((() => { try { return decodeURIComponent(n.slice(0, -5)); } catch { return ""; } })(), (await json(join(heirsDir(s), n)))?.to)))).flat());
-	return { records, closeouts, heirs };
+	return { records, closeouts, heirs: await heirMarks(s) };
 }
 /** The car book alone, without trainboard observations. */
 export function carHits(c: CarRead, key: string, now = Date.now()): Hit[] {

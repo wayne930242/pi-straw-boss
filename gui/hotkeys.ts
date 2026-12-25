@@ -13,7 +13,7 @@ export type Keys = "dialogs" | "zen";
 /** The few fields of a keydown the routing reads. */
 export interface Pressed { key: string; ctrlKey: boolean; altKey: boolean; metaKey: boolean; isComposing: boolean; defaultPrevented: boolean; target: unknown }
 interface Reach { isContentEditable?: boolean; closest?(selector: string): object | null }
-const TYPING = "input, textarea, select, [role=textbox], [role=combobox], [role=listbox], .term-scroll";
+const TYPING = "input, textarea, select, [role=textbox], [role=combobox], [role=listbox], .term-scroll, [data-hush]";
 const NATIVE = "button, a, summary, [role=button], [role=link]";
 const OPTION = ".ask-opt, [role=radio], [role=checkbox]";
 /** What owns the keyboard while it is open. */

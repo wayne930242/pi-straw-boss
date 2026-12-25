@@ -78,7 +78,7 @@ test("Head opens in a new tab under the token; Back and Forward restore Teams an
 	const move = (step: number) => { at += step; pop(); };
 	const globals = {
 		location: initial,
-		history: { state: null, pushState(_: unknown, _title: string, path: string) { entries.push(new URL(path, base)); at++; }, back: () => move(-1), forward: () => move(1) },
+		history: { state: null, pushState(_: unknown, _title: string, path: string) { entries.push(new URL(path, base)); at++; }, replaceState(_: unknown, _title: string, path: string) { entries[at] = new URL(path, base); }, back: () => move(-1), forward: () => move(1) },
 		document: { baseURI: base, addEventListener(_name: string, run: typeof click) { click = run; } },
 		addEventListener(_name: string, run: typeof pop) { pop = run; },
 	};
@@ -96,6 +96,9 @@ test("Head opens in a new tab under the token; Back and Forward restore Teams an
 	router.go(session);
 	history.back(); history.back(); history.forward(); history.forward();
 	assert.deepEqual(seen, [teams, session, teams, head, teams, session]);
+	const n = entries.length, on = { view: "session", ws: "base", key: "after" } as const;
+	router.go(on, true);
+	assert.deepEqual([entries.length, router.route(), seen.at(-1)], [n, on, on], "a page that goes on by itself takes the place of the entry it was on");
 });
 
 test("the head page is the route `head`: it formats back, a session link to the head's stand-in workspace is the same address, going up leaves for the map, and the stream watches the key the net gives", () => {
@@ -112,4 +115,12 @@ test("the head page is the route `head`: it formats back, a session link to the 
 	assert.deepEqual(netOf({ view: "head" }), { view: "head" }, "the focus views draw it");
 	assert.deepEqual(parseRoute("headx"), { view: "map" });
 	assert.deepEqual(parseRoute("head/extra"), { view: "map" }, "the head page has no sub route");
+});
+
+test("an agent's route is `a/<agent id>`: it formats back, watches the session the net gives, and goes up to the map while none is known", () => {
+	const route: Route = { view: "agent", agent: "s/1" };
+	assert.equal(formatRoute(route), "a/s%2F1");
+	assert.deepEqual(parseRoute("a/s%2F1"), route);
+	assert.deepEqual([parseRoute("a"), parseRoute("a/x/y")], [{ view: "map" }, { view: "map" }]);
+	assert.deepEqual([watchOf(route), watchOf(route, "s2"), upOf(route), upOf({ view: "session", ws: "", key: "s1" })], [null, "s2", { view: "map" }, { view: "map" }]);
 });

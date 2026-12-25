@@ -22,8 +22,8 @@ test("the switch shows the mode that is on, a press asks for that mode, and a ch
 	const g = group(), root = { dataset: {} as Record<string, string> }, asked: ModeName[] = [];
 	let now: ModeName = "dashboard";
 	const modes = mountModes(g as unknown as HTMLElement, { root: root as unknown as HTMLElement, now: () => now, said: { textContent: "" }, pick: (name) => void asked.push(name) });
-	const [dashboard, zenButton] = g.all((el) => el.tagName === "button");
-	assert.deepEqual([dashboard!.dataset.mode, zenButton!.dataset.mode], ["dashboard", "zen"]);
+	const [ade, dashboard, zenButton] = g.all((el) => el.tagName === "button");
+	assert.deepEqual([ade!.dataset.mode, dashboard!.dataset.mode, zenButton!.dataset.mode], ["ade", "dashboard", "zen"]);
 	assert.deepEqual([pressed(g), root.dataset.mode], [["dashboard"], "dashboard"]);
 	zenButton!.focus();
 	zenButton!.click();
@@ -34,6 +34,10 @@ test("the switch shows the mode that is on, a press asks for that mode, and a ch
 	assert.deepEqual([pressed(g), root.dataset.mode], [["zen"], "zen"]);
 	dashboard!.click();
 	assert.deepEqual(asked, ["zen", "dashboard"]);
+	ade!.click();
+	now = "ade";
+	modes.sync();
+	assert.deepEqual([asked.at(-1), pressed(g), root.dataset.mode], ["ade", ["ade"], "ade"]);
 });
 
 test("a reader hears the new mode, whoever moved it, and nothing on opening; the region is outside what either mode hides (zen-review-F004)", () => {
@@ -66,7 +70,7 @@ test("an Enter held on the switch presses nothing where the focus lands: only a 
 		for (const on of page.on.keydown ?? []) on(e);
 		return [e.defaultPrevented, e.stopped];
 	};
-	const [, zenButton] = g.all((el) => el.tagName === "button");
+	const zenButton = g.all((el) => el.dataset.mode === "zen")[0];
 	assert.deepEqual(key(zenButton!, "Enter"), [false, false], "the press itself is the button's");
 	zenButton!.click();
 	assert.equal(page.activeElement, into);
@@ -103,7 +107,7 @@ test("a second quick Enter or Space on the switch presses nothing where the focu
 		for (const on of page.on.keydown ?? []) on(e);
 		return e.stopped;
 	};
-	const zenButton = g.all((el) => el.tagName === "button")[1]!;
+	const zenButton = g.all((el) => el.dataset.mode === "zen")[0]!;
 	zenButton.bubble("click", { detail: 0, timeStamp: 1000 }); // a key's press has no detail
 	assert.deepEqual([key(into, "Enter", 1090), key(into, " ", 1200), key(into, "Tab", 1200), key(into, "Enter", 1450)], [true, true, false, false]);
 	zenButton.bubble("click", { detail: 1, timeStamp: 3000 });
@@ -131,13 +135,13 @@ test("Zen keeps the header's box and shows the switch alone in it, so it stays o
 });
 
 test("the first frame lights the right mode, before any script of the page runs", () => {
-	assert.deepEqual([boot("raven", false, null, { zen: "1" }).mode, boot("raven", false, null, { zen: "0" }).mode, boot("zen", false, null).mode, boot("zen", false, null, { zen: "0" }).mode, boot(null, false, null).mode], ["zen", "dashboard", "zen", "dashboard", "dashboard"]);
+	assert.deepEqual([boot("raven", false, null, { zen: "1" }).mode, boot("raven", false, null, { zen: "0" }).mode, boot("zen", false, null).mode, boot("zen", false, null, { zen: "0" }).mode, boot(null, false, null).mode, boot(null, false, null, { zen: "ade" }).mode], ["zen", "dashboard", "zen", "dashboard", "dashboard", "ade"], "a device that never chose opens in Dashboard");
 });
 
 test("the switch stands where it stays from the first frame: the body has its route before anything is painted, as main.ts writes it later (zen-review-F005)", () => {
-	assert.match(read("main.ts"), /const slot = next\.view === "head" \? "session" : next\.view;[^\n]*\n\tdocument\.body\.dataset\.route = slot;/);
-	const slot = (rel: string) => ((r: Route) => (r.view === "head" ? "session" : r.view))(parseRoute(rel));
-	const paths = ["", ...([{ view: "workspace", ws: "w1" }, { view: "session", ws: "w1", key: "a/1" }, { view: "session", ws: "..", key: "s" }, { view: "head" }, { view: "settings" }, { view: "settings", section: "teams" }] as Route[]).map(formatRoute), "w", "w/", "w/w1/", "w/w1/s", "w/w1/x/y", "head/x", "settings/none", "nowhere"];
+	assert.match(read("main.ts"), /const slot = next\.view === "head" \|\| next\.view === "agent" \? "session" : next\.view;[^\n]*\n\tdocument\.body\.dataset\.route = slot;/);
+	const slot = (rel: string) => ((r: Route) => (r.view === "head" || r.view === "agent" ? "session" : r.view))(parseRoute(rel));
+	const paths = ["", ...([{ view: "workspace", ws: "w1" }, { view: "session", ws: "w1", key: "a/1" }, { view: "session", ws: "..", key: "s" }, { view: "head" }, { view: "agent", agent: "s/1" }, { view: "settings" }, { view: "settings", section: "teams" }] as Route[]).map(formatRoute), "a", "a/x/y", "w", "w/", "w/w1/", "w/w1/s", "w/w1/x/y", "head/x", "settings/none", "nowhere"];
 	for (const path of paths) assert.equal(boot(null, false, null, { zen: "1", path }).route, slot(path), `/${path}`);
 	assert.equal(boot(null, false, null, { refuse: true, path: "w/w1" }).route, "workspace", "a refused storage changes nothing here");
 });

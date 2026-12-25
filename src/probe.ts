@@ -13,6 +13,8 @@ export { ENDING };
  *  runs the result at once, so it may become any command, an ending one included. A `!` draft is one too: Enter runs it as a shell
  *  command, and `up` recalls earlier ones from history. */
 export interface Editor { editor: "empty" | "text" | "command" | "unknown"; ending?: string; mac?: string; /** Only when the probe asked for the flags (an operate session's, docs/specs/2026-11-07-link-operate.md §7), and only on a `command` draft: it is a `!` shell line, or a `/boss` command. */ shell?: boolean; boss?: boolean;
+	/** Only when the probe asked for the flags: whether a selector or dialog of pi has the keyboard, so what is typed goes there and not into the editor; none when it cannot tell. */ covered?: boolean;
+	/** Only when the probe asked for the flags: a turn, a compaction or a branch summary runs (pi's `isIdle`), which `/compact` would stop. */ busy?: true;
 	/** Only when the probe asked for the flags, and all three together (bindings.ts): the pad keys (as Herdr names them) that pi's live keybindings bind, by the bytes the pad sends, to an action outside the editor; the pad keys that hold submit, follow-up, clear and interrupt; and whether pi has the terminal in raw mode. Absent when the bridge could not tell, which refuses every operate key. */
 	keys?: string[]; holds?: Holds; raw?: boolean }
 const EDITORS = ["empty", "text", "command", "unknown"];
@@ -21,8 +23,8 @@ const EDITORS = ["empty", "text", "command", "unknown"];
 const SHELL = /^\s*!/, BOSS = /^\s*\/boss(\s|$)/;
 
 /** The session's editor as a class: empty, an ending command (by name), another slash command, other text, or unknown without a UI. With `flags`, a `command` draft also says which kind (`shell`, `boss`); without them nothing of the kind is told, so an older bridge's answer has none and the server then cannot tell. */
-export function probeEditor(ctx: Pick<ExtensionContext, "hasUI" | "ui"> | undefined, nonce?: unknown, flags?: unknown, report?: () => Report | undefined): Editor {
-	const bound = flags === true ? report?.() : undefined, keys = bound ? { keys: bound.keys, holds: bound.holds, raw: bound.raw } : {};
+export function probeEditor(ctx: (Pick<ExtensionContext, "hasUI" | "ui"> & Partial<Pick<ExtensionContext, "isIdle">>) | undefined, nonce?: unknown, flags?: unknown, report?: () => Report | undefined): Editor {
+	const bound = flags === true ? report?.() : undefined, over = flags === true ? covered(ctx) : undefined, keys = { ...(bound && { keys: bound.keys, holds: bound.holds, raw: bound.raw }), ...(over !== undefined && { covered: over }), ...(flags === true && busy(ctx) && { busy: true as const }) };
 	let text: unknown;
 	try {
 		text = ctx?.hasUI ? ctx.ui.getEditorText() : undefined;
@@ -30,6 +32,27 @@ export function probeEditor(ctx: Pick<ExtensionContext, "hasUI" | "ui"> | undefi
 	if (typeof text !== "string") return { editor: "unknown", ...keys };
 	const ending = ENDING.exec(text)?.[1];
 	return !text.trim() ? { editor: "empty", ...keys } : ending ? { editor: "text", ending, ...keys } : /^\s*[/!]/.test(text) ? { editor: "command", ...(typeof nonce === "string" && NONCE.test(nonce) && { mac: lineMac(nonce, text) }), ...(flags === true && { shell: SHELL.test(text), boss: BOSS.test(text) }), ...keys } : { editor: "text", ...keys };
+}
+
+/** Whether pi says that something runs; a replaced session's context throws. */
+function busy(ctx: Parameters<typeof probeEditor>[0]): boolean {
+	try {
+		return ctx?.isIdle?.() === false;
+	} catch {
+		return false;
+	}
+}
+
+/** Whether pi's keyboard focus is on something that is no editor; undefined when pi cannot say. pi hands its screen only to a widget's maker, so one is made and taken away before anything is drawn. */
+function covered(ctx: Parameters<typeof probeEditor>[0]): boolean | undefined {
+	try {
+		let at: { getText?: unknown } | null | undefined;
+		ctx?.ui.setWidget("sb-focus", (tui) => ((at = (tui as unknown as { getFocusedComponent?(): typeof at }).getFocusedComponent?.()), { render: () => [], invalidate() {} }));
+		ctx?.ui.setWidget("sb-focus", undefined);
+		return at ? typeof at.getText !== "function" : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** A bridge's answer as the server takes it: one of the classes, and an ending only when it names one of the commands above. */
@@ -40,9 +63,9 @@ export function checkProbe(p: Record<string, unknown> | undefined): Editor | und
 	const names = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 400 && v.every((k) => typeof k === "string" && /^[A-Za-z0-9+]{1,40}$/.test(k));
 	const holds = p.holds && typeof p.holds === "object" && !Array.isArray(p.holds) && Object.entries(p.holds).every(([a, v]) => a in HOME && names(v)) ? { holds: p.holds as Holds } : {};
 	// The three travel together: one that is missing or malformed leaves the others out, so the server refuses (an older bridge says none).
-	const keys = names(p.keys) && "holds" in holds && typeof p.raw === "boolean" ? { keys: p.keys, ...holds, raw: p.raw } : {};
-	if (p.ending === undefined) return { editor: p.editor as Editor["editor"], ...mac, ...kind, ...keys };
-	return p.editor === "text" && typeof p.ending === "string" && ENDING.test(`/${p.ending}`) && /^[a-z]+$/.test(p.ending) ? { editor: "text", ending: p.ending, ...keys } : undefined;
+	const keys = names(p.keys) && "holds" in holds && typeof p.raw === "boolean" ? { keys: p.keys, ...holds, raw: p.raw } : {}, over = { ...(typeof p.covered === "boolean" && { covered: p.covered }), ...(p.busy === true && { busy: true as const }) };
+	if (p.ending === undefined) return { editor: p.editor as Editor["editor"], ...mac, ...kind, ...keys, ...over };
+	return p.editor === "text" && typeof p.ending === "string" && ENDING.test(`/${p.ending}`) && /^[a-z]+$/.test(p.ending) ? { editor: "text", ending: p.ending, ...keys, ...over } : undefined;
 }
 
 /** The home of each action the pad's keys may hold only where its guard is written for it (keys.ts): submit and follow-up on Enter and Alt+Enter, which are probed for the draft, the clear key on Ctrl+C, whose double press is counted, and the interrupt on Escape, whose double press is. On any other pad key they would act with no guard. */
@@ -95,4 +118,12 @@ export function operateRefusal(e: Editor | undefined): { why: OperateWhy; reason
  */
 export function operateTextRefusal(e: Editor | undefined): { why: OperateWhy | "terminal"; reason: string } | undefined {
 	return operateRefusal(e) ?? operateRawRefusal(e) ?? (e?.editor === "empty" ? undefined : { why: "draft", reason: "The session's editor holds a draft, and the text would join it; clear the draft first, or send from an empty editor." });
+}
+
+/** Why a command button's text may not be sent (`clean`): it is pasted where the keyboard is and submitted with what stands there, so it goes only into an empty editor that has the keyboard. */
+export function cleanRefusal(e: Editor | undefined): { error: "unread" | "covered" | "draft"; reason: string } | undefined {
+	if (!e || e.editor === "unknown") return { error: "unread", reason: "The session did not say what its editor holds, so nothing was sent." };
+	if (e.covered || e.raw === false) return { error: "covered", reason: "A menu or another program is open in the terminal, so nothing was sent. Close it first." };
+	if (e.editor !== "empty") return { error: "draft", reason: "The terminal's editor holds unsent text, so nothing was sent. Send or clear it first." };
+	return e.covered === false ? undefined : { error: "unread", reason: "The session could not tell what has the keyboard in its terminal, so nothing was sent." };
 }

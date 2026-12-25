@@ -71,13 +71,17 @@ export function trackMonitors(bus: Bus, changed: () => void, { now = Date.now, t
 			changed();
 		}),
 		bus.on("monitor:output", (d) => {
-			const m = all.get(id(d) ?? ""), e = d as { line?: unknown; outputLines?: unknown };
-			if (!m || m.status !== "running") return;
+			const k = id(d), e = d as { line?: unknown; outputLines?: unknown };
+			if (!k || !text(k) || !text(`#${k}`)) return;
+			// pi-todo-monitor restores jobs without a start event. First output proves it runs, not when it began.
+			const known = all.get(k), m: Monitor = known ?? { id: k, what: `#${k}`, status: "running", lines: 0, at: now() };
+			if (m.status !== "running") return;
+			if (!known) all.set(k, m);
 			const progress = progressOf(e.line);
 			[m.last, m.lines] = [progress?.message ?? clean(e.line), count(e.outputLines) ? (e.outputLines as number) : m.lines];
 			if (progress?.load) m.load = progress.load;
 			else delete m.load;
-			if (throttleMs) soon();
+			if (known && throttleMs) soon();
 			else changed();
 		}),
 		bus.on("monitor:finished", (d) => {

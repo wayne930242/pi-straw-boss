@@ -100,16 +100,17 @@ export const unanswered = ({ entry: e }: { entry?: { kind: "command" | "join"; s
 	e?.kind === "join" && e.state === "held" && e.startedAt !== undefined && now - e.startedAt >= e.cap && now - (e.asked ?? e.startedAt + e.cap) >= ANSWER_MS;
 
 /** Where a session stands in a line: it has the turn, its turn is offered to it, or its place among those who can take one; no `place` for an entry that others pass (it waits for a time or another entry, it would run into a booking, its place is kept, or another run carries it). */
-export interface Place { line: string; at: "using" | "offered" | "waiting"; place?: number }
-interface PlaceLine { line: string; holders: readonly { entry?: { session: string; state: string } }[]; waiters: readonly (Passed & { entry: { session: string } })[] }
+export interface Place { line: string; at: "using" | "offered" | "waiting"; place?: number; entry?: string }
+interface PlaceLine { line: string; holders: readonly { entry?: { session: string; state: string } }[]; waiters: readonly (Passed & { entry: { session: string; id?: string } })[] }
 /** The places of every session that is in a line, by its id: the turns it has first, then the nearest place. */
-export function placesOf(lines: readonly PlaceLine[]): Map<string, Place[]> {
+export function placesOf(lines: readonly PlaceLine[], withEntry = false): Map<string, Place[]> {
 	const by = new Map<string, Place[]>(), rank = (p: Place) => (p.at === "using" ? -2 : p.at === "offered" ? -1 : p.place ?? Infinity);
 	for (const l of lines) {
 		const seen = new Set<string>(), add = (session: string, p: Omit<Place, "line">) => { if (!seen.has(session)) (seen.add(session), by.set(session, [...(by.get(session) ?? []), { line: l.line, ...p }])); };
 		for (const { entry: e } of l.holders) if (e) add(e.session, { at: e.state === "offered" ? "offered" : "using" });
-		l.waiters.filter(able).forEach((w, i) => add(w.entry.session, { at: "waiting", place: i + 1 }));
-		for (const w of l.waiters) if (!w.parted) add(w.entry.session, { at: "waiting" });
+		const waiting = ({ entry }: PlaceLine["waiters"][number], place?: number) => add(entry.session, { at: "waiting", ...(place && { place }), ...(withEntry && entry.id ? { entry: entry.id } : {}) });
+		l.waiters.filter(able).forEach((w, i) => waiting(w, i + 1));
+		for (const w of l.waiters) if (!w.parted) waiting(w);
 	}
 	for (const list of by.values()) list.sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)));
 	return by;

@@ -5,6 +5,8 @@ import { createPoolReader } from "./pool/reader.ts";
 import { type PoolRow, poolRows } from "./pool/view.ts";
 import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, type Src } from "./board.ts";
 import { cachedWaits, queueFacts } from "./heavy/waits.ts";
+import { launchOrder, QUEUE, queueDir, readTickets } from "./capqueue.ts";
+import type { Place } from "./lineforecast.ts";
 import { type Background, backgroundText } from "./background.ts";
 import { lineEntries } from "./boardline.ts";
 import type { Plan } from "./boardplan.ts";
@@ -119,7 +121,26 @@ export function cachedEntries(read: (dir: string) => Entry[] = lineEntries) {
 /** What the net reads the board through (`netSource`'s `board`): nothing when there is no row, so an empty computer's snapshot has no `board`. A failed read leaves the board out and the net up. `entries`: how the folder is parsed (a test counts it). */
 export function boardSeam(o: { dir: string; now(): number; entries?: (dir: string) => Entry[] }) {
 	const entries = cachedEntries(o.entries), waits = cachedWaits(dirname(o.dir), queueFacts), begin = displayJson(), pool = createPoolReader(dirname(o.dir));
+	// Non-mains have no capacity row. Launch files are replaced by rename: one directory stamp per reading.
+	const queue = queueDir(capDir(o.dir));
+	let sign: string | undefined, launches = new Map<string, Place>(), expires = Infinity;
 	return { begin, waits: () => waits(o.now()),
+		launches(): ReadonlyMap<string, Place> | null {
+			try {
+				const stat = statSync(queue, { bigint: true, throwIfNoEntry: false }), next = stat && stamp(stat), now = o.now();
+				if (next !== sign || now >= expires) {
+					const list = stat ? launchOrder(readTickets(queue, now), now) : [];
+					launches = new Map();
+					expires = Infinity;
+					for (const [i, { ticket: t }] of list.entries()) {
+						if (!launches.has(t.session)) launches.set(t.session, { line: t.name, at: "waiting", place: i + 1 });
+						if (t.granted && t.granted.at + QUEUE.grantMs > now) expires = Math.min(expires, t.granted.at + QUEUE.grantMs);
+					}
+					sign = next;
+				}
+				return launches;
+			} catch { return null; }
+		},
 		/** `live`: the session ids the broker lists now; a session it lists is open even when Herdr's reading has no pane for it (BV2-F002, the rule `/boss board` uses). */
 		rows(net: Pick<Net, "bases">, live: readonly string[] = [], read = begin()): BoardViewRow[] | undefined {
 			try {
@@ -146,7 +167,7 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 		},
 	};
 }
-export type BoardSeam = ReturnType<typeof boardSeam>;
+export type BoardSeam = Omit<ReturnType<typeof boardSeam>, "launches"> & Partial<Pick<ReturnType<typeof boardSeam>, "launches">>;
 
 const MIN = 60_000;
 /** `12 min ago`, `3 h ago`, `2 d ago`. */

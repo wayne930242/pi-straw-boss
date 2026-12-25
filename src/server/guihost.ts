@@ -18,6 +18,7 @@ import type { OperateHost } from "./operatehost.ts";
 import type { AskOps } from "./askops.ts";
 import { leadSessions } from "../lead.ts";
 import { type Found, type Net, netSource, type Ref, type TowerView } from "../net.ts";
+import { createPlainPanes } from "../plainpanes.ts";
 import type { TowerPanel } from "../control.ts";
 import type { HeadSeam } from "../nethead.ts";
 import type { TowerEnd } from "./towerpanel.ts";
@@ -31,6 +32,7 @@ import { createTrustServe } from "../trust/serve.ts";
 import type { Kit } from "../state.ts";
 import { type Log, tailLog } from "./log.ts";
 import { createAnswered } from "../answered.ts";
+import { createAgents } from "./agents.ts";
 import { answeredFileDeps } from "./answeredfile.ts";
 import { createLanHost, type LanHost, type LanSeams } from "./lanhost.ts";
 import { CHOICES, said } from "../views.ts";
@@ -46,6 +48,7 @@ import { createLinePanel } from "./linepanel.ts";
 import type { createLineWatch } from "./linewatch.ts";
 import { heavyLook } from "../heavyslots.ts";
 import { linesView } from "../lineview.ts";
+import type { WatchBook } from "../restnet.ts";
 import { parkAll } from "./parkall.ts";
 
 // The GUI inside the sb server (docs/specs/2026-10-26-sb-backend.md, What moves out of pi sessions, GUI, `gui.json` and its successor): the page's server (gui.ts), the dialog hub, trust questions,
@@ -64,7 +67,7 @@ import { parkAll } from "./parkall.ts";
 //   gui-remote {on}       turns remote access on (answers the lines of the pairing QR) or off; the boss's own, so it starts a stopped GUI
 //   gui-pair              a new one-time pairing link while remote access is on
 //   gui-rotate            a new token and CSRF secret, every paired device unpaired; the boss's own, so it starts a stopped GUI (answers like `gui`)
-//   gui-view {view?}      the server's default view (`/boss gui view`): tells it, or stores `auto`, `standard`, `geek`, `raven`, or `storybook` in gui-prefs.json (`zen` is a mode and refused) and tells the open pages; it does not start a stopped GUI. Only this request writes it (the page has no route for it)
+//   gui-view {view?}      the server's default view (`/boss gui view`): tells it, or stores `auto`, `standard`, `geek`, `raven`, `storybook`, or `quiet` in gui-prefs.json (`zen` is a mode and refused) and tells the open pages; it does not start a stopped GUI. Only this request writes it (the page has no route for it)
 // and what the page asks of the server panel (this computer's page only): status, restart, and the log (control.ts `server`).
 
 /** Binding the recorded ports: a restart's old server is still letting go of them for a moment. */
@@ -120,6 +123,9 @@ export interface GuiHostOptions {
 	asks?: () => Pick<AskOps, "view" | "answer"> | undefined;
 	/** The server's watch of the resource lines, once it exists (main.ts builds it after the GUI host): the net's `lines` and the boss's acts on them. Only the primary server has one. */
 	lines?: () => ReturnType<typeof createLineWatch> | undefined;
+	/** The server's watches, once they exist (main.ts builds them after the GUI host): why a unit rests (restnet.ts). */
+	watches?: () => WatchBook | undefined;
+	waking?: () => ReadonlySet<string>;
 	/** The server's book of cars, once it exists (main.ts builds it after the GUI host): the yard tells a car's notice from it (trainyard.ts). */
 	trainCars?: TrainyardOptions["book"];
 	/** One message to a live session from the server (the work board's Clear tells a stale line's writer, boardpanel.ts); whether the broker took it. Without it a clear tells nobody. */
@@ -258,7 +264,7 @@ export function createGuiHost(o: GuiHostOptions) {
 		if (current) return current;
 		const board = boardSeam({ dir: boardDir, now: () => cfg.now() });
 		const trainyard = trainyardSeam({ env: cfg.env, stateDir: slot.stateDir, ...(o.trainCars ? { book: o.trainCars } : {}), ...o.trainyard });
-		return current = netSource({ ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.lines ? { lines: () => ((rows) => rows && linesView(rows, () => heavyLook(slot.stateDir, cfg.now())))(o.lines!()?.reading()) } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), hub: theHub(),
+		return current = netSource({ plain: createPlainPanes(), ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.watches ? { watches: o.watches } : {}), ...(o.waking ? { waking: o.waking } : {}), ...(o.lines ? { lines: () => ((rows) => rows && linesView(rows, () => heavyLook(slot.stateDir, cfg.now())))(o.lines!()?.reading()) } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), hub: theHub(), agents: createAgents({ stateDir: slot.stateDir, primary: slot.primary, now: () => cfg.now(), log: (event, facts) => log.line(event, facts) }),
 			board: { ...board, pool: metered(o.meter, "gui-pool", board.pool) },
 			trainyard: { ...trainyard, yards: metered(o.meter, "gui-trains", trainyard.yards), load: metered(o.meter, "gui-load", trainyard.load) },
 		});

@@ -25,7 +25,7 @@ const DIGEST = selectDigest(SELECT);
 type Reg = { namespace: string; ownerEligible: boolean; onEvent(e: Record<string, unknown>): void };
 
 /** One session in Herdr with the bridge, a synchronous event bus, pi-intercom's register event, and a robot_hand-like owner the test drives. */
-function session({ me = "S", gui = "G" as string | undefined, env = {} as Record<string, string>, intercom = true, park = undefined as ((op: "park" | "unpark") => Promise<ParkReport>) | undefined } = {}) {
+function session({ me = "S", gui = "G" as string | undefined, env = {} as Record<string, string>, intercom = true, park = undefined as ((op: "park" | "unpark") => Promise<ParkReport>) | undefined, rest = undefined as { loopsDir: string; gone(): boolean } | undefined } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "psb-bridge-test-"));
 	dirs.push(dir);
 	const handlers = new Map<string, ((e: unknown, ctx: unknown) => void)[]>(), bus = new Map<string, ((d: unknown) => void)[]>();
@@ -45,7 +45,7 @@ function session({ me = "S", gui = "G" as string | undefined, env = {} as Record
 	const hub: { current?: LocalHub & { got: [string, ToHub][] } } = {};
 	const closes: boolean[] = [];
 	let closeWhy: string | undefined;
-	const bridge = startBridge(pi, { env: { HERDR_PANE_ID: "wA:p1", PI_INTERCOM_SESSION_ID: me, ...env }, dir, local: () => hub.current, close: (keepPane) => (closes.push(keepPane), closeWhy), ...(park ? { park } : {}) });
+	const bridge = startBridge(pi, { env: { HERDR_PANE_ID: "wA:p1", PI_INTERCOM_SESSION_ID: me, ...env }, dir, local: () => hub.current, close: (keepPane) => (closes.push(keepPane), closeWhy), ...(park ? { park } : {}), ...(rest ? { rest } : {}) });
 	const ctx = { hasUI: true, ui: { notify: (t: string) => notices.push(t) }, sessionManager: { getSessionFile: () => "/s/2026_S.jsonl" }, signal: undefined as AbortSignal | undefined };
 	const fire = (type: string, e: Record<string, unknown> = {}) => (handlers.get(type) ?? []).forEach((h) => h({ type, ...e }, ctx));
 	const record = (ownerSession?: string, pid = process.pid) => writeFileSync(join(dir, "gui.json"), JSON.stringify({ pid, port: 1, token: "t", owner: "x", ...(ownerSession ? { ownerSession } : {}) }));
@@ -534,6 +534,22 @@ test("a commands request from G for this bridge is answered with the session's c
 	s.message({ version: 1, type: "commands", to, reqId: "x".repeat(65), prefix: "" });
 	assert.equal(results().length, 2, "another sender, another bridge, a prefix too long or missing, an id too long");
 	assert.deepEqual(s.bridge.commands("bo").map((c) => c.name), ["boss"], "the hub of this session asks in-process");
+	s.message({ version: 1, type: "commands", to, reqId: "p", prefix: "re", builtins: true });
+	assert.deepEqual(results().at(-1)!.commands.map((c) => c.name), ["reload", "resume", "review", "tree", "skill:release"], "pi's own when the server asks for them");
+	s.message({ version: 1, type: "commands", to, reqId: "q", prefix: "", builtins: true, names: ["new", "boss", "gone"] });
+	assert.deepEqual(results().at(-1)!.commands.map((c) => c.name), ["new", "boss"]);
+});
+
+test("a pi whose own command list cannot be read (a single binary) offers none of its built-ins: one it does not know would go to the model", () => {
+	const kept = process.env.PI_PACKAGE_DIR;
+	process.env.PI_PACKAGE_DIR = join(tmpdir(), "no-such-pi");
+	try {
+		const s = session();
+		s.cmds.push({ name: "review", source: "prompt" });
+		assert.deepEqual(s.bridge.commands("", { builtins: true }).map((c) => c.name), ["review"]);
+	} finally {
+		kept === undefined ? delete process.env.PI_PACKAGE_DIR : (process.env.PI_PACKAGE_DIR = kept);
+	}
 });
 
 test("a close check from G for this bridge says what closing would lose, quits nothing, and only answers G", () => {
@@ -637,6 +653,41 @@ test("a bridge follows gui.json from the start: a server that starts later is jo
 		assert.equal(s.lists().length, n + 1);
 		assert.equal((s.published.at(-1)!.payload as Dialogs).file, "/s/2026_new.jsonl");
 		s.fire("session_shutdown");
+	} finally {
+		mock.timers.reset();
+	}
+});
+
+test("why the session rests goes with the dialogs: the end of its turn at once, a loop file that changed at the next look, and nothing while nothing changed", () => {
+	const loopsDir = mkdtempSync(join(tmpdir(), "psb-bridge-loops-"));
+	dirs.push(loopsDir);
+	mock.timers.enable({ apis: ["setInterval"] });
+	try {
+		const s = session({ rest: { loopsDir, gone: () => false } }), branch = [{ type: "custom", customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "Refund page", status: "pending" }], nextId: 2 } }];
+		Object.assign(s.ctx, { isIdle: () => true });
+		const timestamp = "2026-01-01T09:30:00.000Z";
+		Object.assign(s.ctx.sessionManager, { getHeader: () => ({ timestamp }), getSessionId: () => "S1", getBranch: () => branch });
+		s.fire("session_start");
+		s.own();
+		const rest = () => (s.published.filter((p) => p.payload.type === "dialogs").at(-1)!.payload as Dialogs).rest;
+		assert.equal(rest()?.started, Date.parse(timestamp), "the session header, not the time this bridge started");
+		assert.deepEqual(rest(), { started: Date.parse(timestamp), replyUntil: 0, loops: { n: 0 }, todo: { open: 1, free: 1 } });
+		s.fire("agent_start");
+		assert.equal(rest()?.turn, true);
+		s.fire("agent_settled");
+		assert.deepEqual([rest()?.turn, typeof rest()?.end], [undefined, "number"]);
+		const n = s.lists().length;
+		mock.timers.tick(6000);
+		assert.equal(s.lists().length, n, "three looks, nothing to say");
+		writeFileSync(join(loopsDir, "loops-S1.json"), JSON.stringify({ loops: [{ id: "1", status: "active", expiresAt: 8e15, trigger: { type: "event" } }] }));
+		mock.timers.tick(2000);
+		assert.deepEqual([s.lists().length, rest()?.loops], [n + 1, { n: 1 }]);
+		s.open("big", "c-big", { select: { ...SELECT, title: "x".repeat(16_000) } });
+		const told = s.published.filter((p) => p.payload.type === "dialogs").at(-1)!.payload as Dialogs;
+		assert.deepEqual(told.dialogs.map((d) => [d.id, d.big]), [["big", true]], "over the cap");
+		assert.deepEqual(told.rest, { started: Date.parse(timestamp), replyUntil: 0, uncertain: true }, "a message at the cap keeps when a reply may still come: without it the server would go on with what it heard last");
+		s.fire("session_shutdown");
+		assert.equal(rest(), undefined);
 	} finally {
 		mock.timers.reset();
 	}
@@ -944,4 +995,23 @@ test("boss question: Escape reads back the phone's winner while the page's answe
 		ops.stop();
 		s.fire("session_shutdown");
 	}
+});
+
+test("a session tells that it compacts, and that it no longer does, whether pi finished, failed, or said nothing", () => {
+	const s = session();
+	let idle = false;
+	Object.assign(s.ctx, { isIdle: () => idle });
+	s.own();
+	const compact = () => (s.published.filter((p) => p.payload.type === "dialogs").at(-1)!.payload as Dialogs).compact;
+	assert.equal(compact(), undefined, "a pi that cannot say when it compacts tells nothing");
+	for (const over of ["session_compact", "turn_end"]) {
+		s.fire("session_before_compact");
+		assert.deepEqual(compact(), { running: true });
+		s.fire(over);
+		assert.equal(compact(), undefined, over);
+	}
+	s.fire("session_before_compact");
+	idle = true;
+	s.bridge.sync();
+	assert.equal(compact(), undefined, "an idle pi compacts nothing");
 });
