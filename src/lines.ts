@@ -2,7 +2,7 @@ import { mkdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { capDir, clock, readDevice } from "./capacity.ts";
 import { heavyLog, serverLives } from "./heavyslots.ts";
-import { ANSWER_MS, able, barrier, bookedAt, byHand, SHORT_MS, shortFirst } from "./lineforecast.ts";
+import { ANSWER_MS, able, barrier, bookedAt, SHORT_MS, shortFirst } from "./lineforecast.ts";
 import { barredText, clashText, passedText, twinText } from "./linetext.ts";
 import { lineageHead } from "./pool/lineage.ts";
 import { compareRank, type Edge, isTier, orderKey, type OrderItem, type Tier } from "./priority.ts";
@@ -54,15 +54,15 @@ export interface TurnRequest {
 	/** The heavy slot this command itself runs in, idle while it waits here. */ slot?: { k: number; id?: string };
 	/** The attached entries whose work its session says this run does too: only for these does its `done` count. */ carries?: string[];
 }
-/** Put directly before or behind another entry, for as long as that one waits. */
-export interface Pin { at: number; before?: string; behind?: string; /** The boss did, from the roster; `sb`, after a missed turn or one that made way; `short`: a short one keeps the place it had when somebody placed another. None: the tower or a lead. */ by?: "boss" | "sb" | "short" }
+/** Put directly before or behind another entry that waits. When one of the line leaves it, the places that stand are written anew beside those who stay (`settle`). */
+export interface Pin { at: number; before?: string; behind?: string; /** Nobody it could stand behind waits: it goes before all but a booking that came due and an urgent entry that came since; `before` is what an older version reads. */ first?: true; /** The boss did, from the roster; `sb`, after a missed turn or one that made way; `short`: a short one keeps the place it had when somebody placed another. None: the tower or a lead. */ by?: "boss" | "sb" | "short" }
 export interface Entry extends TurnRequest {
 	v: 1; id: string; line: string; kind: "command" | "join"; state: "waiting" | "offered" | "held"; pid: number; /** When a joined entry's pi started: another process may have its pid later. */ started?: string; queuedAt: number;
 	/** When its process left the line, or was told to by `turn attach`, or when a joined entry's session was found gone; the place is kept for 15 minutes. */ left?: number;
 	takenAt?: number; program?: Leader; /** The process that ends the program when the wrapper dies. */ guard?: Leader; /** The groups that what the program started leads, where they are not the program's own. */ groups?: Leader[];
 	/** When the program or the joined turn started: elapsed time and the cap count from it. The server moves it on by the hours the computer slept. */ startedAt?: number; /** How the program ended, and after how long, while something it started still runs. */ end?: End; ran?: number;
 	/** What that is, and when the turn passes on whether it runs or not (server/turncli.ts). */ behind?: Left[]; passBy?: number;
-	pin?: Pin; /** Somebody placed it, and the entry beside it has had its turn since: no short one goes before it. */ placed?: true; /** The command's process that puts short entries first (its pid): an older version's waits for its place by age, so nobody may wait for it to go first. */ sorts?: number; /** Its session ended for good: once its process is gone, no place is kept. */ final?: true;
+	pin?: Pin; /** An older version's: somebody placed it, and the entry beside it has had its turn since. No short one goes before it. */ placed?: true; /** The command's process that puts short entries first (its pid): an older version's waits for its place by age, so nobody may wait for it to go first. */ sorts?: number; /** Its session ended for good: once its process is gone, no place is kept. */ final?: true;
 	/** The entry whose run is to carry this one's work too: it stands aside until that ended, a command's without its process, and is back in its old place unless that ended `done` and `carries` it. */ with?: string;
 	/** A joined entry's offer, and how many it missed. */ offeredAt?: number; misses?: number;
 	/** A word for its session, sent by the sb server (server/linewatch.ts): `told` when it went out last, `unread` when it could not be delivered. */ news?: string; told?: number; unread?: true;
@@ -114,12 +114,19 @@ export interface LineDeps {
 export interface Table {
 	look(): LineLook; past(): Past[]; /** An entry that waits, or has the turn `k`. */ find(id: string): { entry: Entry; k?: number } | undefined;
 	/** Rewrites an entry where it is. */ put(entry: Entry, k?: number): void; /** Puts the holder of `k` back into the line. */ back(entry: Entry, k: number, over?: Partial<Entry>): void;
+	/** The same for one that makes way: it stands right behind `next`, and is next once that one has the turn. */ makeWay(entry: Entry, k: number, next: Waiter | undefined, over?: Partial<Entry>): void;
+	/** Writes the places that somebody gave so that they read as the line in the order `ids`, the new ones in `given` with them. An entry that is not named keeps what it has. */ settle(ids: readonly string[], given?: Given): void;
+	/** For when `id` goes, or stands aside: settles the order of those who stay as they stand now. Undefined when nobody's place hangs on it. */ without(id: string): (() => void) | undefined;
 	/** Takes an entry off the line: its word, when it has one, stays for the server to send. */ out(entry: Entry, k?: number): void;
 	/** Enters, or takes the session's own place for this key back. */ place(req: TurnRequest, kind: Entry["kind"], by: Pick<Entry, "pid" | "started">): { entry: Entry; back: boolean };
 	/** Keeps the time a turn took. */ keep(entry: Entry, end: End, ms: number): void; configure(over: { width?: number; pause?: Pause | undefined }): void;
 	/** Whether an entry's process is there. */ here(entry: Entry): boolean;
 	/** Removes the line's files; false when somebody is in it. */ remove(): boolean;
 }
+/** New places by the entry: beside whom it was put, and who did. */
+export type Given = ReadonlyMap<string, Pick<Pin, "before" | "behind" | "by">>;
+/** The line's order before the short ones go ahead: what places are given in. */
+export const baseOf = (look: LineLook): Waiter[] => look.waiters.map((w, i) => ({ w, at: w.base ?? i })).sort((a, b) => a.at - b.at).map((x) => x.w);
 /** A call the line turns down, which is no fault of its files. */
 export class Refused extends Error {}
 export type Line = ReturnType<typeof openLine>;
@@ -146,6 +153,8 @@ const condition = (e: Entry) => e.after as { at?: unknown; entry?: unknown } | u
 const prerequisite = (e: Entry) => { const other = condition(e)?.entry; return str(other) ? other : undefined; };
 /** All that keeps a dead wrapper's turn: its program and the groups below it. */
 const programsOf = (e: Entry) => [e.program, ...(Array.isArray(e.groups) ? e.groups : [])].filter((p): p is Leader => object(p) && Number.isSafeInteger(p.pid) && (p.pid as number) > 1);
+/** The entry that a place names. */
+const besideOf = (pin: Pin) => pin.before ?? pin.behind;
 /** An entry as it waits: what only a turn has is gone. */
 const waiting = ({ takenAt: _t, program: _p, guard: _g, groups: _gs, startedAt: _s, end: _e, ran: _r, behind: _b, passBy: _pb, offeredAt: _o, told: _to, unread: _u, yield: _y, stop: _st, extended: _x, asked: _a, raised: _ra, news, left: _l, pin: _pi, placed: _pl, ...e }: Entry, over: Partial<Entry>): Entry => ({ ...e, ...(e.state !== "held" && news !== undefined ? { news } : {}), state: "waiting", ...over }); // a word to a holder was about its turn
 /** What an entry loses with its booking: its lateness counted from that time, so it is measured anew. */
@@ -212,7 +221,7 @@ export function openLine(d: LineDeps) {
 	interface Dead { k: number; entry?: Entry; at: number }
 	/** What a line's folder holds, unordered: its turns, the dead ones among them, the waiters, and the files of the places kept long enough. In a wake nobody is judged by a file's age. */
 	function scan(folder: string, wake = false) {
-		const pass = wake ? "wake" : "read", waiters: Waiter[] = [], holders: Holder[] = [], dead: Dead[] = [], expired: string[] = [], waits = join(folder, "wait");
+		const pass = wake ? "wake" : "read", waiters: Waiter[] = [], holders: Holder[] = [], dead: Dead[] = [], expired: string[] = [], /** The entries among `expired`: whoever has a place beside one keeps it until `clear` writes it anew. */ lost: Entry[] = [], waits = join(folder, "wait");
 		/** Entries off the line whose session or process is still to hear of it, and joined ones whose session was just found gone. */
 		const over: Entry[] = [], away: { entry: Entry; k?: number }[] = [];
 		// The waiters first: a waiter that took its turn made its lock before it removed its waiter's file, so no look misses it in both.
@@ -225,9 +234,9 @@ export function openLine(d: LineDeps) {
 			if (entry.end) { if (kept) over.push(entry); else expired.push(file); }
 			else if (entry.kind === "command" && entry.with !== undefined) waiters.push({ entry }); // it has no process any more, and stands for as long as the run that is to carry it
 			else if (joined ? alive(entry.pid) : entry.left === undefined && live(entry.pid, file, pass)) waiters.push({ entry });
-			else if (entry.final) expired.push(file);
+			else if (entry.final) (expired.push(file), lost.push(entry));
 			else if (kept || joined) { waiters.push({ entry, kept: true, ...(parted(entry) ? { parted: true } : {}) }); if (joined) away.push({ entry }); }
-			else expired.push(file);
+			else (expired.push(file), lost.push(entry));
 		}
 		for (const name of list(folder)) {
 			const m = LOCK.exec(name), file = join(folder, name), at = m ? mtimeOf(file) : undefined;
@@ -244,7 +253,7 @@ export function openLine(d: LineDeps) {
 			else if ((!(num(entry.passBy) && now() >= entry.passBy) && programsOf(entry).some(runs)) || (object(entry.guard) && !alive(entry.pid) && runs(entry.guard))) holders.push({ k, entry, gone: true }); // a guard watches a wrapper that merely stood still for as long as that lives
 			else dead.push({ k, entry, at });
 		}
-		return { waiters, holders: holders.map(({ k, entry, gone, lapsed }): Holder => ({ k, ...(entry ? { entry } : {}), ...(gone ? { gone } : {}), ...(lapsed ? { lapsed } : {}) })).sort((a, b) => a.k - b.k), dead, expired, over, away };
+		return { waiters, holders: holders.map(({ k, entry, gone, lapsed }): Holder => ({ k, ...(entry ? { entry } : {}), ...(gone ? { gone } : {}), ...(lapsed ? { lapsed } : {}) })).sort((a, b) => a.k - b.k), dead, expired, lost, over, away };
 	}
 	/** Whether an entry whose process is gone had its 15 minutes: it stays only for a word to its session, and nobody waits for it. */
 	const parted = (e: Entry) => e.with === undefined && e.left !== undefined && now() - e.left > KEEP_MS;
@@ -263,34 +272,47 @@ export function openLine(d: LineDeps) {
 		const overran = overranBy(ran(), e.key);
 		return overran ? { overran } : { short: true };
 	}
-	/** The waiters in the line's order, with who is passed over: short ones first (`shortFirst`), else by age and tier. A prerequisite takes the place of what waits on it (`orderKey`'s inheritance), and so does an entry that carries others. */
-	function ordered(waiters: Waiter[]): Waiter[] {
-		const by = new Map(waiters.map((w) => [w.entry.id, w])), edges = waiters.flatMap(({ entry: e }): Edge[] => [prerequisite(e), e.with].flatMap((other): Edge[] => (other === undefined ? [] : [[e.id, other]])));
-		const items = waiters.map(({ entry: e }) => ({ id: e.id, queuedAt: e.queuedAt, tier: lineTier(e) })), { ranks } = orderKey(items, edges, LINE_STEP_MIN), firm = firmOf(items, edges);
+	/** The waiters by age and tier and by the places somebody gave, with who is passed over, before the short ones go ahead. A prerequisite takes the place of what waits on it (`orderKey`'s inheritance), and so does an entry that carries others.
+	 * `lost`: entries just gone, whose neighbours stand where they stood. `beside`: whose given place counts. */
+	function based(waiters: readonly Waiter[], lost: readonly Entry[]) {
+		const by = new Map(waiters.map((w) => [w.entry.id, w])), left = new Map(lost.map((e) => [e.id, e])), edges = waiters.flatMap(({ entry: e }): Edge[] => [prerequisite(e), e.with].flatMap((other): Edge[] => (other === undefined || left.has(other) ? [] : [[e.id, other]])));
+		const items = [...waiters.map((w) => w.entry), ...lost].map((e) => ({ id: e.id, queuedAt: e.queuedAt, tier: lineTier(e) })), { ranks } = orderKey(items, edges, LINE_STEP_MIN), firm = firmOf(items, edges);
 		const unmet = (e: Entry) => {
 			const booked = bookedAt(e), other = prerequisite(e), { at } = condition(e) ?? {};
 			if (booked !== undefined) return booked > now();
 			return other !== undefined ? (by.has(other) ? !parted(by.get(other)!.entry) && ranks.get(e.id)!.blocked : stands(other)) : Boolean(e.after) && !(num(at) && at <= now()); // a condition this version does not know holds the entry back
 		};
-		const ranked = [...ranks.values()].sort(compareRank).map(({ id }) => ((w) => ({ ...w, ...(unmet(w.entry) ? { unmet: true as const } : {}), ...(w.entry.with !== undefined ? { carried: true as const } : {}) }))(by.get(id)!));
+		const ranked = [...ranks.values()].sort(compareRank).map(({ id }): Waiter => (left.has(id) ? { entry: left.get(id)! } : ((w) => ({ ...w, ...(unmet(w.entry) ? { unmet: true as const } : {}), ...(w.entry.with !== undefined ? { carried: true as const } : {}) }))(by.get(id)!)));
 		// From its time on a booked entry stands first; only a place that somebody gives another before it goes ahead.
 		const due = ranked.filter((w) => (bookedAt(w.entry) ?? Infinity) <= now()).sort((a, b) => a.entry.booked! - b.entry.booked!), list = [...due, ...ranked.filter((w) => !due.includes(w))];
 		/** Whether a place given at `at` still counts for this entry: not one from before the time it had booked, once that has come, or it would lose the start it was promised. */
 		const holds = (w: Waiter | undefined, at: number) => !w || !due.includes(w) || at >= w.entry.booked!;
-		// The places somebody gave, in the order they were given.
-		for (const { entry: { id, pin } } of list.filter((w) => w.entry.pin && holds(w, w.entry.pin.at)).sort((a, b) => a.entry.pin!.at - b.entry.pin!.at)) {
-			const target = pin!.before ?? pin!.behind, at = list.findIndex((w) => w.entry.id === id);
-			if (!holds(list.find((w) => w.entry.id === target), pin!.at)) continue;
-			if (target === id || !list.some((w) => w.entry.id === target)) continue;
-			const [w] = list.splice(at, 1);
-			list.splice(list.findIndex((x) => x.entry.id === target) + (pin!.before === undefined ? 1 : 0), 0, w!);
+		/** Who goes before one that was put first at `at`. */
+		const passes = (w: Waiter, at: number) => !holds(w, at) || ((r) => r.tier === "urgent" && r.key.queuedAt > at)(ranks.get(w.entry.id)!);
+		const beside = new Map<string, string | undefined>();
+		for (const w of list) if (w.entry.pin && holds(w, w.entry.pin.at)) {
+			const { at, first } = w.entry.pin, target = besideOf(w.entry.pin), other = list.find((x) => x.entry.id === target);
+			if (first || (other && holds(other, at))) beside.set(w.entry.id, first ? undefined : target);
 		}
+		// Places that lead round, which older versions could write, count for nothing: nobody can say who of them was meant to go first.
+		const round = [...beside.keys()].filter((id) => { let at = beside.get(id); for (let n = 0; at !== undefined && at !== id && n < beside.size; n++) at = beside.get(at); return at === id; });
+		for (const id of round) beside.delete(id);
+		// The places somebody gave, in the order they were given.
+		for (const { entry: { id, pin } } of list.filter((w) => beside.has(w.entry.id)).sort((a, b) => a.entry.pin!.at - b.entry.pin!.at)) {
+			const [w] = list.splice(list.findIndex((x) => x.entry.id === id), 1), target = beside.get(id), front = list.findIndex((x) => !passes(x, pin!.at));
+			list.splice(target === undefined ? (front < 0 ? list.length : front) : list.findIndex((x) => x.entry.id === target) + (pin!.before === undefined ? 1 : 0), 0, w!);
+		}
+		return { list: list.filter((w) => !left.has(w.entry.id)), beside, round, firm };
+	}
+	/** The waiters in the line's order: the short ones first (`shortFirst`), else as `based` has them. */
+	function ordered(waiters: readonly Waiter[], lost: readonly Entry[]): Waiter[] {
+		const { list, firm } = based(waiters, lost);
 		let runs: Past[] | undefined;
 		const marked = list.map((w) => ({ ...w, ...firm(w.entry.id), ...shortOf(w.entry, () => (runs ??= past())) }));
 		return marked.some((w) => w.short) ? shortFirst(marked.map((w, base) => ({ ...w, base })), now()) : marked;
 	}
 	const lookOf = (s: ReturnType<typeof scan>): LineLook => {
-		const l: LineLook = { line: d.line, ...config(), holders: s.holders, waiters: ordered(s.waiters) }, room = free(l), next: Entry[] = [];
+		const l: LineLook = { line: d.line, ...config(), holders: s.holders, waiters: ordered(s.waiters, s.lost) }, room = free(l), next: Entry[] = [];
 		return {
 			...l,
 			holders: l.holders.map((h) => ((b) => (b ? { ...h, barred: b.id } : h))(h.entry && h.entry.startedAt === undefined ? barrier({ ...l, holders: l.holders.filter((x) => x !== h) }, h.entry, now()) : undefined)),
@@ -330,17 +352,50 @@ export function openLine(d: LineDeps) {
 	const waitFile = (id: string) => join(waitDir, `${id}.json`);
 	const lockFile = (k: number) => join(dir, `${k}.lock`);
 	const put = (e: Entry, k?: number) => { if (k !== undefined) return publish(lockFile(k), dir, e.id, e); mkdirSync(waitDir, { recursive: true, mode: 0o700 }); publish(waitFile(e.id), waitDir, e.id, e); };
-	/** Puts an entry back in its place. A command's process is gone or goes: the place is kept from now. Its waiter's file is there before its lock goes, so no look misses it in both. */
-	const putBack = (e: Entry, over: Partial<Entry> = {}) => put(waiting(e, { ...(e.kind === "join" ? {} : { left: now() }), ...over }));
+	/** Puts an entry back in its place: first, when somebody had placed it and its turn never began. A command's process is gone or goes: the place is kept from now. Its waiter's file is there before its lock goes, so no look misses it in both. */
+	const putBack = (e: Entry, over: Partial<Entry> = {}) => put(waiting(e, { ...(e.kind === "join" ? {} : { left: now() }), ...(e.pin && e.startedAt === undefined && bookedAt(e) === undefined ? { pin: { at: now(), first: true, ...(e.pin.by ? { by: e.pin.by } : {}) } } : {}), ...over }));
 	const back = (e: Entry, k: number, over?: Partial<Entry>) => { putBack(e, over); remove(lockFile(k)); };
 	/** Takes an entry off the line. What its session has to hear stays as a waiter's file that says `end`, for a day at most. */
-	const out = (e: Entry, k?: number) => { if (e.end && e.news !== undefined) put({ ...waiting(e, {}), left: now(), end: e.end, news: e.news }); else remove(waitFile(e.id)); if (k !== undefined) remove(lockFile(k)); };
-	/** Links an entry into the first free number within the width; its waiter's file goes after. Places given beside it are spent: when it comes back into the line, nobody stands with it any more. */
+	const out = (e: Entry, k?: number) => { const stay = k === undefined ? without(e.id) : undefined; drops(e, k); stay?.(); };
+	const drops = (e: Entry, k?: number) => { if (e.end && e.news !== undefined) put({ ...waiting(e, {}), left: now(), end: e.end, news: e.news }); else remove(waitFile(e.id)); if (k !== undefined) remove(lockFile(k)); };
+	/** Table.settle. Beside a neighbour that is there: before it when that is what somebody said and it stands there by itself, else behind the one ahead. The later in the line, the later its place counts, so each finds its neighbour where it stays. */
+	function settle(ids: readonly string[], given: Given = new Map(), was = standing()) {
+		const { list, beside, round } = was, by = new Map(list.map((w) => [w.entry.id, w.entry])), order = ids.flatMap((id) => by.get(id) ?? []);
+		/** Whether one may stand beside it: not when it stands aside, or goes first at a time to come. */
+		const firm = (e: Entry | undefined): e is Entry => e !== undefined && e.with === undefined && !((bookedAt(e) ?? 0) > now());
+		order.forEach((e, i) => {
+			const said = given.get(e.id) ?? (beside.has(e.id) ? e.pin : undefined), next = order[i + 1];
+			if (!said) { if (round.includes(e.id)) put((({ pin: _p, ...rest }) => rest)(e)); return; }
+			const behind = order.slice(0, i).findLast(firm)?.id, before = said.before !== undefined && said.before === next?.id && firm(next) && !beside.has(next.id) && !given.has(next.id);
+			const alone = order.slice(i + 1).find((x) => firm(x) && !beside.has(x.id) && !given.has(x.id))?.id; // it keeps its place while the later ones find theirs
+			put({ ...e, pin: { at: now() + i / 1000, ...(before ? { before: next.id } : behind !== undefined ? { behind } : { ...(alone === undefined ? {} : { before: alone }), first: true }), ...(said.by ? { by: said.by } : {}) } });
+		});
+	}
+	const standing = () => { const { waiters, lost } = scan(dir); return based(waiters, lost); };
+	/** Table.without. */
+	function without(...ids: string[]): (() => void) | undefined {
+		const { waiters, lost } = scan(dir);
+		if (!waiters.some((w) => w.entry.pin && ids.includes(besideOf(w.entry.pin)!))) return undefined;
+		const was = based(waiters, lost);
+		return () => settle(was.list.map((w) => w.entry.id).filter((x) => !ids.includes(x)), undefined, was);
+	}
+	/** Table.makeWay. A short one it lets pass that went ahead of others takes its place before them for good, or whoever stands behind it would stand behind them too. */
+	function makeWay(e: Entry, k: number, next: Waiter | undefined, over: Partial<Entry> = {}) {
+		const line = standing().list; // before it is back among them, at a place by age and tier that it does not get
+		back(e, k, { ...spent(e), ...over, pin: next && { at: now(), behind: next.entry.id, by: "sb" } });
+		if (!next) return;
+		const ids = line.map((w) => w.entry.id), to = next.entry.id;
+		if (next.jumped) (ids.splice(ids.indexOf(to), 1), ids.splice(Math.max(0, line.filter((w) => w.entry.id !== to).findIndex(able)), 0, to));
+		ids.splice(ids.indexOf(to) + 1, 0, e.id);
+		settle(ids, new Map([...(next.jumped ? [[to, { by: "short" as const }] as const] : []), [e.id, { behind: to, by: "sb" as const }]]));
+	}
+	/** Links an entry into the first free number within the width; its waiter's file goes after. Whoever has a place beside it keeps its own among those who stay. */
 	function take(e: Entry, width: number): number | undefined {
+		const stay = without(e.id);
 		const k = finished(dir, e.id, JSON.stringify(e), (temp) => { for (let n = 1; n <= width; n++) if (link(temp, n)) return n; return undefined; });
 		if (k === undefined) return undefined;
 		remove(waitFile(e.id));
-		for (const { entry: { pin, ...other } } of scan(dir).waiters) if (pin && (pin.before ?? pin.behind) === e.id) put({ ...other, ...(byHand(pin) ? { placed: true } : {}) });
+		stay?.();
 		return k;
 	}
 	/** Puts the entries back whose process is gone (not one that stood still: it comes back by itself) and whose program never started. Only inside the step. */
@@ -356,6 +411,7 @@ export function openLine(d: LineDeps) {
 			remove(join(dir, `${k}.lock`));
 			log("turn-freed", { id: e?.id, slot: k, pid: e?.pid, end: e?.end ?? "dead", why: !e ? "unreadable" : alive(e.pid) ? "stale" : "gone" });
 		}
+		without(...s.lost.map((e) => e.id))?.();
 		for (const file of s.expired) remove(file);
 		for (const folder of [dir, waitDir]) for (const name of list(folder)) if (name.endsWith(".tmp")) sweep(join(folder, name));
 	}
@@ -382,7 +438,7 @@ export function openLine(d: LineDeps) {
 			if (!h.lapsed || !next) continue;
 			const misses = (e.misses ?? 0) + (e.told !== undefined || e.unread ? 1 : 0);
 			if (misses > 1) out({ ...e, end: "dropped", news: `«${e.what}» left the line ${d.line}: its turn came twice and nobody started it. Join again when the work is ready: \`cli.mjs turn join --line ${d.line} …\`.` }, h.k);
-			else back(e, h.k, { ...spent(e), ...(misses ? { misses } : {}), pin: { at: now(), behind: next.entry.id, by: "sb" } });
+			else makeWay(e, h.k, next, misses ? { misses } : {});
 			log("turn-missed", { id: e.id, misses, next: next.entry.id });
 		}
 		look = lookOf(scan(dir));
@@ -439,7 +495,7 @@ export function openLine(d: LineDeps) {
 			end(how, ms, behind) {
 				const s = step(() => {
 					const e = current(), yields = e?.yield && e.stop === undefined && how === "stopped", next = yields ? lookOf(scan(dir)).waiters.find(able) : undefined;
-					if (yields) return back(e, k, { ...spent(e), ...(next ? { pin: { at: now(), behind: next.entry.id, by: "sb" } } : {}) }); // it made way: its place stands
+					if (yields) return makeWay(e, k, next); // it made way: its place stands
 					if (ms !== undefined) keep(body, how, ms, behind);
 					if (e) remove(file);
 				});
@@ -531,7 +587,7 @@ export function openLine(d: LineDeps) {
 
 	let removed = false;
 	const table: Table = {
-		past, put, back, out, place, keep, look: () => lookOf(scan(dir, waking())),
+		past, put, back, makeWay, settle, without, out, place, keep, look: () => lookOf(scan(dir, waking())),
 		find(id) { const s = scan(dir, waking()), h = s.holders.find((x) => x.entry?.id === id), entry = h?.entry ?? s.waiters.find((w) => w.entry.id === id)?.entry; return entry && { entry, ...(h ? { k: h.k } : {}) }; },
 		configure(over) {
 			const c = parse(read(join(dir, "line.json"))), next = { v: 1, ...(object(c) ? c : {}), ...over };

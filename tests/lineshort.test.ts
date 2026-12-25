@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { forecast, PASS_MS, SHORT_MS, shortFirst } from "../src/lineforecast.ts";
+import { byHand, forecast, PASS_MS, SHORT_MS, shortFirst } from "../src/lineforecast.ts";
 import { leaveForGood, order } from "../src/lineops.ts";
 import { type Entry, firmOf, KEEP_MS, type LineLook, type Past, overranBy, type TurnRequest, type Waiter } from "../src/lines.ts";
 import { lineText } from "../src/linetext.ts";
@@ -97,7 +97,7 @@ test("a place given by hand is not passed: neither the entry nor what it was put
 	v.gone.add(z.pid); // the placed one's process is gone, so x has its turn first
 	assert.ok(x.ticket.try().turn);
 	v.gone.delete(z.pid);
-	assert.equal(v.entry(z.id)!.placed, true);
+	assert.ok(byHand(v.entry(z.id)!.pin!), "its place is still one by hand");
 	v.command("short", short);
 	assert.deepEqual(v.names(), ["short", "y", "z"].sort((p, q) => v.names().indexOf(p) - v.names().indexOf(q)));
 	assert.ok(v.names().indexOf("short") > v.names().indexOf("z"));
