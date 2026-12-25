@@ -2964,6 +2964,12 @@ A pi started in a folder with project resources (`.pi/settings.json`, `mcp.json`
 
 #### The ADE toolbox
 
+Opening **Toolbox** loads its own page chunk and leaves the conversation mounted, with its draft intact.
+While visible, the toolbox checks the settings again ten seconds after each reply.
+The starter choice appears only on a local desktop’s first visit with no packages or skills beyond this page’s own, no rules, no personal roles or role assignments, and no task models.
+The browser remembers that the starter is past, not a copy of the settings.
+The editor button uses the `vscode:` URL handler and also shows the original path.
+
 `POST /<token>/api/toolbox/read` returns the packages in settings order, their disabled parts, individual skills, rule files, roles and model choices.
 The request body is `{}` for personal settings or `{ "project": "…" }` for a folder from the reply's `projects` list.
 A project change goes to that folder's `.pi/settings.json`, which colleagues may share.

@@ -189,6 +189,17 @@ Pick it with the switch at the start of the header. It has a view of its own, wh
 
 On a phone the button beside the switch opens the list, and a swipe to the right does too.
 
+### Toolbox
+
+Open **Toolbox** above **Settings** in the agent list. **Back to chat** takes you back to your draft.
+Choose **All projects** or one project under **Use in** before you change a package, skill or role’s model.
+A project’s settings file may be shared with the people you work with.
+On your computer, search for a package or paste its name to check the author and version before installing it.
+A paired device can update or remove packages, but it can’t install new ones or open files in an editor.
+
+Changes are saved as you make them. **Undo** reverses the last change.
+Choose **Switch now** to reload idle agents right away. Busy agents finish their turn first.
+
 ## Zen
 
 Zen is for the hours when you are answering the net rather than steering it.
