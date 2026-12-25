@@ -35,8 +35,8 @@ html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-turn { order: 1; }
 html[data-mode="ade"] .ade-row[data-kind="project"][data-fold="open"]:not(:hover) > .ade-turn { visibility: hidden; }
 html[data-mode="ade"] .ade-row:has(> [aria-current]) { background: var(--raised); }
 html[data-mode="ade"] .ade-row > [aria-current] { color: var(--text); font-weight: 600; }
-html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-below, .ade-set):hover { background: var(--raised); }
-html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-below, .ade-set):active { background: var(--line); }
+html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-below, .ade-set, .ade-list > .roster-btn):hover { background: var(--raised); }
+html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-below, .ade-set, .ade-list > .roster-btn):active { background: var(--line); }
 html[data-mode="ade"] .ade-none { margin: 10px 16px; color: var(--dim); font: 13px/20px var(--sans); }
 html[data-mode="ade"] .ade-below { flex: none; height: 28px; margin: 4px 8px 0; padding: 0 0 0 24px; border: 0; border-radius: 6px; background: none; color: var(--amber); font: 600 12px var(--sans); text-align: left; cursor: pointer; }
 html[data-mode="ade"] .ade-set { flex: none; align-self: flex-start; margin: 4px 8px 0; padding: 0 10px; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); text-decoration: none; }
@@ -44,6 +44,9 @@ html[data-mode="ade"] .ade-below[data-word="stopped"] { color: var(--text); }
 html[data-mode="ade"] :is(.ade-list, .ade-start, .ade-plain, .comms-head, .dossier) :is(a, button, input):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
 html[data-mode="ade"] .ade-rows :is(a, button):focus-visible { outline-offset: -2px; }
 html[data-mode="ade"] .ade-list .ade-search:focus-visible { outline-offset: -1px; } /* on its border: one ring */
+/* The button of the lines' roster (排隊清冊), moved there with the notices: a quiet line like the settings; the number of turns that wait for him is loud. */
+html[data-mode="ade"] .ade-list > .roster-btn { flex: none; align-self: flex-start; min-height: 0; margin: 4px 8px 0; padding: 0 10px; border: 0; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); letter-spacing: normal; text-transform: none; }
+html[data-mode="ade"] .ade-list > .roster-btn .roster-need { padding: 0; background: none; color: var(--amber); font: 600 12px/28px var(--sans); }
 /* The notices that stand nowhere else (a phone that asks to pair, a team's alert) are at the list's foot, moved there from the header (ade.ts). */
 html[data-mode="ade"] .ade-list > .alert-row { order: 0; flex: none; flex-wrap: wrap; margin: 0 8px; }
 html[data-mode="ade"] .ade-list > .alert-row:has(> :is(#lan-wait, #link-alerts):not([hidden])) { margin-block: 8px 4px; }
@@ -189,7 +192,7 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .ade-go { font-size: 15px; line-height: 44px; }
 	html[data-mode="ade"] .ade-word { max-width: 168px; }
 	html[data-mode="ade"] .d-go > .ade-act { min-height: 44px; }
-	html[data-mode="ade"] .ade-set { padding: 0 14px; font-size: 14px; line-height: 44px; }
+	html[data-mode="ade"] :is(.ade-set, .ade-list > .roster-btn) { padding: 0 14px; font-size: 14px; line-height: 44px; }
 	html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { padding-left: 200px; }
 	html[data-mode="ade"] .head-id > p { display: none; }
 	html[data-mode="ade"] .comms-head [data-mode="term"] { min-height: 44px; }

@@ -49,10 +49,11 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 	};
 
 	phoned(list.el);
-	/** The notices of the header (a phone that asks to pair, a team's alert) stand at the foot of the list, where the Tab key finds them too; in the other modes they are back in the header, before its popovers. */
-	const notices = shell.querySelector("#alert-row"), popovers = shell.querySelector("#done-pop");
+	/** The notices of the header (a phone that asks to pair, a team's alert) stand at the foot of the list, where the Tab key finds them too; in the other modes they are back in the header, before its popovers. So does the button of the lines' roster, whose own place is behind auto mode's switch. */
+	const notices = shell.querySelector("#alert-row"), popovers = shell.querySelector("#done-pop"), roster = shell.querySelector("#roster-open"), auto = shell.querySelector("#auto-sw");
 	const footed = (on: boolean) => {
 		if (notices && popovers && list.el.contains(notices) !== on) on ? list.settings.before(notices) : popovers.before(notices);
+		if (roster && auto && list.el.contains(roster) !== on) on ? list.settings.before(roster) : auto.after(roster);
 	};
 
 	function close() {
