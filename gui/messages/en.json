@@ -1810,7 +1810,7 @@
 	"roster_kept_join": "its session is gone; its place is kept for a while",
 	"roster_quote": "“{what}”",
 	"roster_list_sep": ", ",
-	"roster_pair_job": "“{a}” and “{b}” are the same job of one project; one run could do both. Their sessions or the tower decide.",
+	"roster_pair_job": "“{a}” and “{b}” are the same job of one repository; one run could do both. Their sessions or the tower decide.",
 	"roster_pair_names": "“{a}” and “{b}” both name {names}; one run could do both. Their sessions or the tower decide.",
 	"roster_paused": "Paused",
 	"roster_colon": ": ",

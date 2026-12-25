@@ -995,7 +995,7 @@ The tower owns the lines and in the normal case does nothing. It changes an orde
 
 - No short one goes before an entry at the front, a booking whose time has come, or an entry that the tower, a lead or the boss put in its place. Short ones that stand ahead of such a place keep theirs.
 - The estimate has to be honest: when more than half of the last five runs of its `--key` took over 3 minutes, the entry counts as long, and `turn list` says `counts as long: its last runs took 4–6 min`. One that went ahead says `short, so before longer ones`.
-- The forecasts follow this order, also where a long entry reaches its 30 minutes meanwhile. A short one listed before it then says `«…» will have waited 30 min by then and goes first`.
+- The forecasts follow this order, also where a long entry reaches its 30 minutes meanwhile. A short one listed before it then says `«…» is forecast to go first`.
 - A waiting command of a session with an older sb is not taken as short, since its process waits for the place its age gives it.
 
 **A booked start.** `turn run --at 08:00` and `turn join --at 08:00` book the next 08:00 of this machine's clock: today's, or tomorrow's once that is more than 4 hours past. Sooner after it the call is refused, since a release that a `/reload` ended would come a day late: leave `--at` out to start now, or name the date. A date and time within a day works too (`2026-12-24T08:00`, with `Z` or `+08:00` for another clock). A time that is unclear, past, more than a day away, or that does not come or comes twice when the clock is changed that night, is refused with the reason.
@@ -1018,7 +1018,7 @@ The booking is a field of the entry's file (`booked`), so it outlives a server r
 
 **A joined turn.** At its turn the session gets one message (`kind=line_notice`) from the sb server, which looks at the lines every 5 seconds (`src/server/linewatch.ts`). `turn start` takes the turn.
 
-- No start within 5 minutes: the next one that can use the turn gets it, and the entry stands right behind that one. After a second miss it leaves the line, and its session is told. A miss counts only when the server tried to tell the session, and an offer nobody else can use stays open.
+- No start within 5 minutes: the next one that can use the turn gets it, and the entry stands right behind that one, where a short one may still pass it. After a second miss it leaves the line, and its session is told. A miss counts only when the server tried to tell the session, and an offer nobody else can use stays open.
 - `turn end` passes the turn on; `--failed` says how it went, and `--yield` goes back in line right behind the next one, where a short one may still pass it. Before `turn start`, `turn end` leaves the line.
 - `turn extend --by 10m` adds time once, up to half the cap. At the cap sb asks the session. Without `end` or `extend` in 5 minutes, or when the session cannot be reached for that long, it wakes the tower, once, with the holder, the time over and who waits. The hours the computer slept count for none of this.
 - A started turn never passes by itself while its session lives, since two users of one database are worse than a wait. A session is alive while its pi process is and still has that session.

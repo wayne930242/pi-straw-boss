@@ -149,14 +149,14 @@ export function holderText(h: LineLook["holders"][number], ran: (e: Entry) => nu
 /** The lines `turn list` prints for one line. */
 export function lineText(l: LineLook, past: readonly Past[], now: number, ran: (e: Entry) => number | undefined): string {
 	const times = forecast(l, now, ran), whose = (e: Entry) => [e.name ?? e.session.slice(0, 8), ...(e.title ? [`todo «${e.title}»`] : e.todo ? [`todo ${e.todo}`] : []), e.id].join(", ");
-	/** A longer one listed behind a short one whose turn comes first all the same: by then it has waited its time. */
+	/** A longer one listed behind a short one whose turn comes first all the same. */
 	const sooner = (w: Waiter) => ((at) => (w.jumped && at ? l.waiters.slice(l.waiters.indexOf(w) + 1).find((x) => !x.short && able(x) && (times.get(x.entry.id)?.low ?? Infinity) < at.low) : undefined))(times.get(w.entry.id));
 	let place = 0;
 	const last = past.slice(-3).reverse();
 	return [
 		`${l.line}${l.width > 1 ? ` (${l.width} at once)` : ""}: ${[...(l.holders.length ? [] : ["free"]), ...(l.pause ? [pauseText(l, now)] : []), ...(l.waiters.length ? [`${l.waiters.length} in line`] : [])].join(", ") || "in use"}`,
 		...l.holders.map((h) => `  now: ${holderText(h, ran)}${h.entry ? ` (${whose(h.entry)})` : ""}`),
-		...listed(l.waiters).map((w) => ((e) => `  ${w.kept ? "kept" : w.unmet || w.carried || w.barred !== undefined ? "–" : `${++place}.`} «${e.what}» · ${rangeText(e.est)}, cap ${spanText(e.cap)} · ${[...whyText(w, l, now), ...(w.carried ? [] : [forecastText(times.get(e.id))])].join(" · ")}${((x) => (x ? `; «${x.entry.what}» will have waited 30 min by then and goes first` : ""))(sooner(w))} (${whose(e)})`)(w.entry)),
+		...listed(l.waiters).map((w) => ((e) => `  ${w.kept ? "kept" : w.unmet || w.carried || w.barred !== undefined ? "–" : `${++place}.`} «${e.what}» · ${rangeText(e.est)}, cap ${spanText(e.cap)} · ${[...whyText(w, l, now), ...(w.carried ? [] : [forecastText(times.get(e.id))])].join(" · ")}${((x) => (x ? `; «${x.entry.what}» is forecast to go first` : ""))(sooner(w))} (${whose(e)})`)(w.entry)),
 		...last.map((r) => `  last: «${r.what}» ${END[r.end] ?? r.end}, ${spanText(r.ms)}; said ${rangeText(r.est)}${Array.isArray(r.behind) && r.behind.length ? `; left running then: ${leftText(r.behind)}` : ""}`),
 	].join("\n") + "\n";
 }

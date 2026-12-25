@@ -400,7 +400,7 @@ test("a holder asked to make way decides; the joined one that yields and the com
 	assert.match(w.entry(id)!.news!, /asks «uat» \([0-9a-f]+\) to make way on box2: ws02 is down[^]*turn end [0-9a-f]+ --yield[^]*right behind «urgent», and a short one may still pass it/);
 	w.pass(HOUR, () => urgent.ticket.try(), () => older.ticket.try());
 	assert.deepEqual(w.seen().slice(0, 1), ["held uat"], "no answer changes nothing");
-	assert.match(a.end("yielded"), /passed on to «urgent»; «uat» \([0-9a-f]+\) stands right behind it/);
+	assert.match(a.end("yielded"), /passed on to «urgent»; «uat» \([0-9a-f]+\) stands right behind it, and a short one may still pass it/);
 	const turn = urgent.ticket.try().turn!;
 	assert.ok(turn);
 	assert.deepEqual([w.seen(), w.line.past()], [["held urgent", "uat", "older"], []]);
@@ -443,7 +443,7 @@ test("a cap the tower moves holds for a running command too", () => {
 	assert.equal(turn.cap(), HOUR, "a note of the running program keeps it");
 });
 
-test("related entries are named as pairs: the same project and key, or a branch both name", () => {
+test("related entries are named as pairs: the same key in one repository, or a branch both name", () => {
 	const w = world();
 	w.command("hold").ticket.try();
 	w.command("gate 1", { project: "web", key: "gate" });

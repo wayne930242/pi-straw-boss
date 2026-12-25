@@ -256,10 +256,9 @@ test("LSR-F001: a run that is to carry an urgent entry's work is not passed by a
 });
 
 test("LSR-F002: after an order by hand 0.188.0 reads the line in the same order, so no two wait for each other", { skip: noOldSb("0.188.0") }, async () => {
-	const { openLine } = await oldSb<typeof import("../src/lines.ts")>("src/lines.ts", "0.188.0"), w = busy(), l1 = w.command("long 1");
+	const { openLine } = await oldSb<typeof import("../src/lines.ts")>("src/lines.ts", "0.188.0"), w = busy(), l1 = w.command("long 1"), l3 = w.command("long 3"); // older than the short ones, so only the time of their places tells 0.188.0 that they go first
 	w.command("short 1", short);
 	w.command("short 2", short);
-	const l3 = w.command("long 3");
 	w.put(l3.id, l1.id);
 	const old = openLine({ root: w.root, line: LINE, now: w.wall.now, mono: w.wall.now, pid: 7001, alive: (p) => !w.gone.has(p), startOf: () => "start", runs: (p) => w.programs.has(p.pid), heartbeatMs: 2 ** 30 });
 	assert.deepEqual(w.names(), ["short 1", "short 2", "long 3", "long 1"]);
@@ -272,7 +271,7 @@ test("LSR-F006: a short one whose turn is forecast after a longer one listed beh
 	w.wall.advance(PASS_MS - 5 * MIN);
 	w.command("short", short);
 	const text = lineText(w.line.look(), [], w.wall.now(), () => 0);
-	assert.match(text, /1\. «short» .*short, so before longer ones · forecast: [^·]*; «long» will have waited 30 min by then and goes first/);
+	assert.match(text, /1\. «short» .*short, so before longer ones · forecast: [^·]*; «long» is forecast to go first/);
 	assert.doesNotMatch(lineText({ ...w.line.look(), holders: [] }, [], w.wall.now(), () => 0), /goes first/);
 });
 

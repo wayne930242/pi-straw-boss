@@ -116,7 +116,7 @@ export function end(t: Table, line: string, by: Caller, id: string | undefined, 
 	if (how === "yielded") {
 		const next = t.look().waiters.find(able)?.entry;
 		t.back(e, k, { ...spent(e), ...(next ? { pin: { at: now, behind: next.id, by: "sb" } } : {}) });
-		return `${line} passed on${next ? ` to ${quoted(next)}; ${quoted(e)} (${e.id}) stands right behind it` : `; ${quoted(e)} (${e.id}) is back in the line`}, and sb wakes you at its turn`;
+		return `${line} passed on${next ? ` to ${quoted(next)}; ${quoted(e)} (${e.id}) stands right behind it, and a short one may still pass it` : `; ${quoted(e)} (${e.id}) is back in the line`}, and sb wakes you at its turn`;
 	}
 	const ms = now - (e.startedAt ?? now);
 	t.keep(e, how, ms);

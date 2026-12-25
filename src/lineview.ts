@@ -13,7 +13,7 @@ export type EntryView = Pick<Entry, (typeof SHOWN)[number]>;
 export type HolderView = Omit<Holder, "entry" | "lapsed" | "barred"> & { entry?: EntryView };
 export type WaiterView = Omit<Waiter, "entry"> & { entry: EntryView };
 export type PastView = Pick<Past, "id" | "what" | "est" | "end" | "ms" | "at">;
-/** Two waiting entries one run could serve: the same job of one project, or what they both name (`names`). */
+/** Two waiting entries one run could serve: the same job of one repository, or what they both name (`names`). */
 export interface PairView { a: string; b: string; names?: string[] }
 export interface LineView extends Omit<LineLook, "holders" | "waiters" | "pause"> { pause?: Pick<Pause, "why" | "until" | "at" | "boss">; holders: HolderView[]; waiters: WaiterView[]; related: PairView[]; /** The last ended ones, newest first. */ past: PastView[] }
 /** A job in the heavy slots, which has no estimate and no cap; `since`: when it got its slot, or came into line. */
