@@ -416,7 +416,7 @@ export function createProcs(d: ProcsDeps): Procs {
 			// a newer one gets a fresh table. The hello of the live owner it already is was checked against the protected set at its first hello (and every reap still spares that set).
 			const known = owners.get(id), row = lastTable?.find((p) => p.pid === h.pid && !p.zombie);
 			// Only a hello that names its start time is taken from the last table: one without could be a pid reused since that table was read.
-			const again = Boolean(h.started !== undefined && known && !known.ended && known.pid === h.pid && row?.started === known.started && h.started === known.started);
+			const again = Boolean(h.started !== undefined && known && !known.ended && known.pid === h.pid && row && sameProc(refOf(row), known) && h.started === row.started);
 			const table = again || (row && h.started !== undefined && row.started === h.started) ? lastTable : await readNow();
 			const now = table?.find((p) => p.pid === h.pid && !p.zombie), started = table ? now?.started : probe(h.pid);
 			if (!started || (h.started !== undefined && h.started !== started)) throw new ProcsRefusal("procs-hello: that pid is not a process of this account with that start time");
@@ -561,8 +561,10 @@ export interface ProtectSources extends Partial<ProcessSource> {
 export async function protectedSet(table: readonly Proc[], { run, readProcesses, stateDir, agentDir, self }: ProtectSources): Promise<Protect[]> {
 	const out: Protect[] = [{ pid: self, why: "sb-server", tree: true }];
 	for (const p of table) if (baseName(p.comm) === "herdr") out.push({ pid: p.pid, started: p.started, why: "herdr" });
-	// The start time the record names limits the protection to that process: a pid reused since is not spared.
-	for (const server of serverPids(stateDir)) out.push({ ...server, why: "sb-server", tree: true });
+	// The start time the record names limits the protection to that process: a pid reused since is not spared. Not where the table has births (Linux): the text of a live server changes there with the clock, and
+	// server.json has no birth, so its pid is spared as it is; a reused one spared by mistake is only left running.
+	const born = new Set(table.filter((p) => p.birth).map((p) => p.pid));
+	for (const { pid, started } of serverPids(stateDir)) out.push({ pid, ...(started && !born.has(pid) ? { started } : {}), why: "sb-server", tree: true });
 	try {
 		const pid = Number(readFileSync(join(agentDir, "intercom", "broker.pid"), "utf8").trim());
 		if (Number.isSafeInteger(pid) && pid > 1) out.push({ pid, why: "intercom-broker", tree: true });

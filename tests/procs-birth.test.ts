@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { killSet } from "../src/procs/killset.ts";
 import { type Proc, readTable, refOf, sameProc } from "../src/procs/table.ts";
-import { createProcs } from "../src/server/procs.ts";
+import { createProcs, protectedSet } from "../src/server/procs.ts";
 import { fakeClock } from "./fake-clock.ts";
 
 // On Linux `ps` makes `lstart` from the boot time in /proc/stat, which moves whenever the wall clock is corrected (WSL2 does it every minute or so): the start time text of a live process then changes by a second or
@@ -118,4 +118,13 @@ test("readTable reads the birth on Linux only, past a program name with spaces a
 	assert.deepEqual(await read("linux"), ["boot-1:182350", undefined]);
 	assert.deepEqual(await read("darwin"), [undefined, undefined]);
 	if (process.platform === "linux") assert.match((await readTable())!.find((p) => p.pid === process.pid)!.birth ?? "", /^[0-9a-f-]{36}:\d+$/);
+});
+
+test("another slot's sb server that a worker started is spared after a step: its server.json names only the start time text", async () => {
+	mkdirSync(join(dir, "servers", "aa"), { recursive: true });
+	writeFileSync(join(dir, "servers", "aa", "server.json"), JSON.stringify({ pid: 300, started: at(33) }));
+	const table = [P(300, 1, "b:3", 35), P(301, 300, "b:4", 35)];
+	const protect = await protectedSet(table, { stateDir: dir, agentDir: dir, self: 9000 });
+	const owner = { id: "w1", pid: 100, started: at(33), birth: "b:1", roots: [], snapshot: table.map(refOf) };
+	assert.deepEqual(killSet({ owner, live: [], table, places: new Map(), markers: new Map(), protect, reapers: [], self: [] }).targets, []);
 });
