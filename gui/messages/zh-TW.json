@@ -79,7 +79,7 @@
 	"ade_why_stopped_more": "{time} 做完一輪就停下來，已經 {span}。沒有東西會叫醒它，還有 {n} 件可以接著做。",
 	"ade_why_kid_more": "停住的是它派出的「{name}」，{time} 停下來。它還有 {n} 件可以接著做。",
 	"ade_why_go": "請它接著做",
-	"ade_why_go_kid": "請{name}接著做",
+	"ade_why_go_kid": "請 {name} 接著做",
 	"ade_why_hint": "會傳一句「{text}」",
 	"ade_why_sent": "{time} 已經請它接著做，還沒開始動。",
 	"ade_why_dt_watch": "監看",
