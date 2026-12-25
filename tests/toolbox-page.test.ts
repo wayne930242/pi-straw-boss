@@ -28,6 +28,7 @@ async function open(t: TestContext, send: Send) {
 }
 const flip = (v: ToolboxView, id: string) => ({ ...v, revision: "two", undo: "undo-this", changed: [id], packages: v.packages.map(p => p.id === id ? { ...p, state: "off" as const } : p) });
 const entry = (id: string) => `[data-entry="${id}"]`;
+const rowHit = (id: string) => `${entry(id)} .tb-hit`;
 
 test("the agent list gives way to the toolbox, not the draft or its route", async t => {
 	const w = await open(t, async () => demoToolbox());
@@ -80,6 +81,41 @@ test("only a fresh local inventory offers the minimal start; it writes no settin
 	assert.equal(w.part('[name=starter]').hasAttribute("checked"), true); await w.click(".tb-begin");
 	assert.deepEqual(asked, ["read"]); assert.ok(!w.shell.querySelector(".tb-first"));
 });
+test("the latest search wins, and installing a match by topic keeps its row and focus", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const old = Promise.withResolvers<{ results: typeof demoPreview[] }>(), v = demoToolbox();
+	v.packages = v.packages.filter(p => p.id !== "charts");
+	const w = await open(t, async a => {
+		if (a.op === "search") return a.query === "old" ? old.promise : { results: [demoPreview] };
+		if (a.op === "install") return { ...demoToolbox(), changed: [demoPreview.name], undo: "one" };
+		return v;
+	});
+	for (const term of ["old", "graphics"]) { w.part(".tb-search").type(term); t.mock.timers.tick(300); await tick(); }
+	old.resolve({ results: [] }); await tick();
+	await w.click(".tb-install"); assert.ok(w.part(".tb-undo"));
+	assert.equal(page.activeElement, w.part(`${entry("charts")} .tb-hit`));
+});
+test("an open toolbox sees a change elsewhere, then names a local change to that entry", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const v = demoToolbox(), next = { ...flip(v, "pi-code"), elsewhere: ["pi-code"], changed: [], undo: undefined };
+	const w = await open(t, async a => !a.revision ? v : a.op === "switch" ? { ...v, changed: ["pi-code"], elsewhere: ["pi-code"], undo: "next" } : next);
+	const sw = `${entry("pi-code")} [role=switch]`;
+	w.part(sw).focus(); t.mock.timers.tick(10000); await tick();
+	assert.equal(page.activeElement, w.part(sw)); assert.equal(w.part(sw).getAttribute("aria-checked"), "false");
+	assert.match(w.part(".tb-bar").textContent, /elsewhere: pi-code/);
+	await w.click(sw); assert.match(w.part(".tb-bar").textContent, /applied to the latest/);
+});
+test("update, model and reload act on server identities, not presentation labels", async t => {
+	const asked: ToolboxRequest[] = [], v = demoToolbox();
+	const w = await open(t, async a => { asked.push(a); return "id" in a ? { ...v, changed: [a.id] } : v; });
+	await w.click('.tb-kind[data-kind=updates]'); await w.click('.tb-update');
+	assert.deepEqual(asked.at(-1), { op: "update", id: "pi-web-access", revision: v.revision });
+	await w.click('.tb-kind[data-kind=roles]'); await w.click(rowHit("worker"));
+	await w.click('.tb-read .tb-pick'); await w.click('[data-focus="model:sample/precise"]');
+	assert.deepEqual(asked.at(-1), { op: "model", id: "worker", model: "sample/precise", revision: v.revision });
+	await w.click('.tb-reload'); assert.equal(asked.at(-1)?.op, "reload");
+	assert.match(w.part('.tb-bar').textContent, /main, review.*images/);
+});
 test("a slow save shows the requested state, then restores it and explains a failed write", async t => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const answer = Promise.withResolvers<typeof demoInstallFailure>(), sw = `${entry("pi-web-access")} [role=switch]`;
@@ -117,7 +153,7 @@ test("a failed first read can be retried and cannot be dismissed into a blank pa
 });
 test("keyboard navigation keeps the search, opens the selected row and takes one step back at a time", async t => {
 	const w = await open(t, async () => demoToolbox()), press = (key: string) => page.activeElement.bubble("keydown", { key });
-	const order = w.part(".toolbox").querySelectorAll("button,input,a").map(e => e.dataset.focus).filter(Boolean);
+	const order = w.part(".toolbox").querySelectorAll("button,input,a").map(e => e.dataset.focus ?? e.className);
 	assert.deepEqual(order.slice(0, 8), ["scope", "tb-back", "kind:packages", "kind:skills", "kind:rules", "kind:roles", "kind:updates", "search"]);
 	press("/"); assert.equal(page.activeElement, w.part(".tb-search"));
 	page.activeElement.type("pi"); press("ArrowDown"); press("ArrowDown");

@@ -35,7 +35,7 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 	const clear = button("tb-clear", "×", clearSearch); clear.setAttribute("aria-label", m.tb_clear());
 	const find = h("div", { class: "tb-find" }, box, clear), settings = h("a", { class: "ade-set" }, m.settings());
 	aim(settings, { view: "settings" });
-	el.replaceChildren(head, nav, mid, read, foot);
+	el.replaceChildren(head, nav, mid, read, foot, settings);
 	mid.append(top, rows);
 	const local = () => !!view?.canInstall && !phone.matches;
 	function list() {
@@ -117,6 +117,7 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 		if (!searching) return;
 		const exact = pasted || /^(npm:|@)|@\d+\./.test(query); pasted = false;
 		debounce = setTimeout(async () => {
+			if (!local() || mine !== looking) return;
 			const ask: ToolboxRequest = exact ? { op: "lookup", source: query } : { op: "search", query };
 			const answer = await send(ask).catch(unavailable);
 			if (mine !== looking || !local()) return;
@@ -215,7 +216,7 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 		const single = compact.matches && detail && !!row;
 		el.toggleAttribute("data-detail", single); el.toggleAttribute("data-first", first);
 		if (first && v) {
-			head.replaceChildren(); nav.replaceChildren(settings); mid.hidden = true; foot.replaceChildren();
+			head.replaceChildren(); nav.replaceChildren(); mid.hidden = true; foot.replaceChildren();
 			read.replaceChildren(starter(full, workflow, x => { if (!pending) { full = x; draw(`start:${x}`); } }, () => { if (!pending) { workflow = !workflow; draw(); } }, () => {
 				if (pending) return;
 				if (full) void change({ op: "full", workflow }); else { markStarted(); first = false; draw("search"); }
@@ -229,9 +230,9 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 			nav.replaceChildren(back, label(m.tb_title()), ...opts.map(k => {
 				const b = button("tb-kind", kinds[k](), () => choose(k), `kind:${k}`); b.dataset.kind = k; b.append(label(count(k)));
 				if (k === kind) b.setAttribute("aria-current", "true"); return b;
-			}), settings);
+			}));
 			const placeholder = kind === "skills" ? m.tb_find_skill() : kind === "roles" ? m.tb_find_role() : kind === "rules" ? m.tb_find_rule() : local() ? m.tb_find() : m.tb_search();
-			box.placeholder = placeholder; box.setAttribute("aria-label", placeholder); clear.hidden = !box.value;
+			box.disabled = !v; box.placeholder = placeholder; box.setAttribute("aria-label", placeholder); clear.hidden = !box.value;
 			const controls = compact.matches && group(picker("kinds", `${kinds[kind]()}  ${count(kind)}`, kind, opts.map(k => [k, `${kinds[k]()}  ${count(k)}`]), menu === "kinds", () => flip("kinds"), k => choose(k as Kind)), scope);
 			const checkingRow = kind === "updates" && group(checking ? note(m.tb_checking()) : button("tb-quiet tb-check", m.tb_check(), () => void refresh(true), "tb-check"),
 				!!all.length && label(m.tb_count({ n: String(all.length) })), !!all.length && button("tb-btn tb-all", m.tb_all(), () => change({ op: "updateAll" })));
