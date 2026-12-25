@@ -440,6 +440,59 @@ test("the list says where somebody put an entry only while it stands there", () 
 	assert.deepEqual([why("c"), why("a")], ["", "put before «c»"]);
 });
 
+const book = (w: World, what: string, inMs: number, project: string) => { const at = w.wall.now() + inMs; return w.session(what).join(what, { booked: at, after: { at }, cap: 5 * MIN, project }); };
+
+test("an urgent one that comes while others stand aside stands before them when they come back, and one that falls stands behind an older one that stood aside", () => {
+	const { w, end, s, ids } = joined("xabcd");
+	put(w, ids.d!, ids.c!);
+	s.a!.attach(ids.a!, ids.x!);
+	s.b!.attach(ids.b!, ids.x!);
+	end();
+	s.x!.start(ids.x!);
+	w.session("u").join("u", { urgent: "1", project: "q" });
+	s.x!.end("failed", ids.x!);
+	assert.deepEqual([w.line.look().holders[0]!.entry!.what, names(w)], ["u", "a b d c"]);
+	const o = joined("aoxcd");
+	put(o.w, o.ids.d!, o.ids.c!);
+	o.s.a!.attach(o.ids.a!, o.ids.x!);
+	o.s.o!.join("o", { urgent: "1", project: "p" });
+	o.s.o!.join("o", { project: "p" });
+	o.s.a!.join("a", { project: "p" });
+	assert.equal(names(o.w), "a o x d c");
+});
+
+test("a due booking that a lead put back holds up nobody else: an urgent one and the next due booking still go to the front", () => {
+	for (const [what, come] of [["u", (w: World) => void w.session("u").join("u", { urgent: "1", project: "q" })], ["E", (w: World) => { w.wall.advance(30 * MIN); w.change(() => undefined); }]] as const) {
+		const { w, ids } = joined("abcd"), D = book(w, "D", 10 * MIN, "p");
+		if (what === "E") book(w, "E", 40 * MIN, "q");
+		w.wall.advance(11 * MIN);
+		put(w, ids.c!, D, lead("p"));
+		come(w);
+		assert.equal(names(w), `${what} a b c D d`);
+	}
+});
+
+test("one that rises in the step that first sees a booking due stays behind the booking", () => {
+	const { w, s, ids } = joined("oabc");
+	put(w, ids.c!, ids.b!);
+	book(w, "D", 10 * MIN, "p");
+	w.wall.advance(11 * MIN);
+	s.o!.join("o", { tier: "high", project: "p" });
+	assert.equal(names(w), "D o a c b");
+});
+
+test("with two turns, a command of an older sb placed behind one that has its turn and did not start holds up nobody", () => {
+	const w = world(), g1 = w.command("g1"), g2 = (w.change((t) => width(t, LINE, 2)), w.command("g2")), t1 = g1.ticket.try().turn!, t2 = g2.ticket.try().turn!;
+	t1.starts({ pid: 9 }); t2.starts({ pid: 10 });
+	const x = w.command("x"), n = w.command("n"), o = w.command("o"), file = path(w.root, LINE, "wait", `${o.id}.json`);
+	const { sorts: _s, ...e } = JSON.parse(readFileSync(file, "utf8"));
+	writeFileSync(file, JSON.stringify({ ...e, pin: { at: w.wall.now(), behind: x.id, by: "sb" } }));
+	t1.end("done", MIN);
+	assert.ok(x.ticket.try().turn, "x has its turn and does not start yet");
+	t2.end("done", MIN);
+	assert.ok(n.ticket.try().turn, "the turn that is free goes to n, as the older one reads it too");
+});
+
 const RUNS = Number(process.env.SB_LINE_RUNS ?? 6);
 test(`${RUNS} random lines of 200 steps: who stays keeps the order, a lead puts no other project back, and who makes way is next`, () => {
 	const sum: Record<string, number> = {};
