@@ -7,6 +7,23 @@ Auto mode is for when you are away, asleep or out.
 While it is on, nothing may wait for you: agents keep working, and what needed you is parked until you are back.
 It covers this computer; Straw Link teammates are not told.
 
+## Answer tonight’s questions first
+
+Type `/boss auto alert I’ll be back at 11` in a local pi terminal.
+You can keep typing while the mains report their plans and questions. The status line counts replies and open cards.
+The alert grants nothing and leaves auto mode off. Send another alert to change your instructions.
+
+Open `/boss auto ask` whenever you like, even before everyone replies.
+
+- Move with ↑↓. Press Space to mark or unmark one card, `a` for the project’s recommendations, or `A` for all recommendations. Existing answers stay as you chose them. New or changed cards start unmarked.
+- Press Enter for the full question and its consequences. Pick an option, press `n` to add a condition, write your own answer or decline. Existing wait cards have no recommendation, so choose their buttons individually.
+- Press `s` to review counts by kind, then Enter to send. The server delivers your words directly to each asker. If someone already answered a card, the other answers still go through.
+- Escape from the list or confirmation sends nothing. Reopen the sheet in the same session to resume. It also closes after ten minutes without a key.
+
+Check the target time and outstanding cards when you start `/boss auto on`.
+Unanswered cards wait for you, even for reversible changes. After `/boss auto off`, use `/boss auto ask` to answer them.
+The sheet is available only in the terminal.
+
 ## Turning it on and off
 
 ```mermaid

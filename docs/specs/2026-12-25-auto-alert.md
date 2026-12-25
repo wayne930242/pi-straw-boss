@@ -1,6 +1,6 @@
 # Auto mode in two stages: one round of questions, then rest (2026-12-25)
 
-Status: T1 to T4, T6 and T7 are built on `feat/auto-alert`; T5 (the sheet and the two commands that open it) and T8 are not. Base `rc/0.188.0` (`12cc0c7f`). It extends [auto mode](2026-11-09-auto-mode.md) as amended by [auto return](2026-11-21-auto-return.md), and stores its questions as [Asks](2026-11-28-boss-asks.md). [Wait cards](2026-11-07-wait-cards.md) keep their own owner.
+Status: T1 to T7 are built on `feat/auto-alert`; T8 is in the separate skills project. Base `rc/0.188.0` (`12cc0c7f`). It extends [auto mode](2026-11-09-auto-mode.md) as amended by [auto return](2026-11-21-auto-return.md), and stores its questions as [Asks](2026-11-28-boss-asks.md). [Wait cards](2026-11-07-wait-cards.md) keep their own owner.
 
 ## Boss words (binding, 2026-12-25)
 
@@ -275,9 +275,9 @@ Measured a third time with the form of the undo: none of the 32 undos has it, so
 3. **Each project**: `tonight` against `reached`. A main with a plan and no `reached` is named as "no word", not as failed.
 4. Today's list: refusals, tower decisions with their basis, the watch.
 
-`/boss auto` prints parts 1 to 3 of the last list again in any pi, for a night that ended on the page or at the head tower, and so does `/boss auto off` when auto mode is off already. Until a terminal has printed a list, the next one carries its decisions, its closed cards and its plans, so a second short period loses none of them. A card that closed between the two periods is on it as well. Until the sheet exists he answers a card in its main's pane, and the main takes the card back.
+`/boss auto` prints parts 1 to 3 of the last list again in any pi, for a night that ended on the page or at the head tower, and so does `/boss auto off` when auto mode is off already. Until a terminal has printed a list, the next one carries its decisions, its closed cards and its plans, so a second short period loses none of them. A card that closed between the two periods is on it as well. He answers open cards with `/boss auto ask`; the server tells each asker directly.
 
-The sheet opens on the same data with `/boss auto ask`: decided ones first, where `u` sends the asker "the boss wants Q31 undone: <undo>; do it and report", then the open ones to answer.
+In V1 the sheet shows open cards only. A later version can add the decisions and `u` for undo.
 
 ## Security
 
@@ -362,7 +362,7 @@ T1 comes first. T2 and T3 can then run beside T5, whose drawing needs only T1's 
 
 ## A card he left open
 
-A card he left unanswered in the round waits after auto on, also when it could be undone: his rule speaks of new questions, and he may have left it on purpose. Decided by the coordinator on 2026-12-25 while he slept; `A` and `s` let the others go in two keys.
+A card he left unanswered in the round waits after auto on, also when it could be undone: his rule speaks of new questions, and he may have left it on purpose. Confirmed by the boss on 2026-12-25. `A` marks the recommendations, `s` shows the counts, and Enter sends the marked answers.
 
 ## Risks
 
