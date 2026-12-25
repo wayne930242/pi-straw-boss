@@ -6,6 +6,7 @@ import { execFileExe } from "./exe.mjs";
 import { hostRows } from "./host/launch-proof.ts";
 import { integratorOf } from "./integrator.ts";
 import { MESSAGE_TYPE } from "./link/turn.ts";
+import { waitsInQueue } from "./queued.ts";
 import type { Kit } from "./state.ts";
 import type { Probe } from "./stillruns.ts";
 import { snapshotOfBranch } from "./todo.ts";
@@ -108,7 +109,7 @@ export function registerLongRun(kit: Kit, d: Checks, state: LongRunProcess = clo
 			state.sample = { ...(reading ?? state.sample ?? resident()), at: cfg.now() };
 		}
 		const idle = () => start === epoch && !busy && dialogs <= 0 && ctx.isIdle() && !ctx.hasPendingMessages();
-		if (!due() || !idle() || !d.canAdvise() || d.snoozed()) return false;
+		if (!due() || !idle() || !d.canAdvise() || d.snoozed() || waitsInQueue(guiDir, me(), s.file, cfg.now())) return false;
 		const facts = await d.probe.gather();
 		if (!idle() || !ready(facts) || d.probe.verdict(facts).length || hostRows()?.size || d.parked()) return false;
 		try { if (monitorSource(pi, "handover", me()).active()) return false; } catch { return false; } // uncertain custody: skip this reminder, not the other idle wakes

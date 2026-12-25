@@ -88,6 +88,8 @@ export function settleRests(net: Net, sources: RestSources): void {
 		const launch = launches?.get(session) ?? launches?.get(u.key) ?? queued.get(session) ?? queued.get(u.key);
 		const all = [...heavy, ...(places?.get(u.key) ?? []), ...(session === u.key ? [] : places?.get(session) ?? [])];
 		if (launch) all.push(launch);
+		// The one judge of who stands in a queue (queued.ts) also knows a predecessor's place: what it shows on the unit is never called a stop.
+		if (!all.length && u.background?.kind === "line") all.push({ line: u.background.label, at: u.background.state === "running" ? "using" : u.background.state, ...(u.background.place ? { place: u.background.place } : {}) });
 		const woken = u.background?.kind === "wake" || waking?.has(session) || promises.has(u.agent ?? u.key);
 		const missing = inherited(u, rest.started, sources) ? "inherited" : unreadable.has(u.agent ?? u.key) ? "memory" : undefined;
 		const found = restOf({

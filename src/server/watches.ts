@@ -61,7 +61,7 @@ export function lineOf(key: string, r: Reply, w?: Pick<WatchAdd, "quietMs" | "id
 	if (typeof r.ward === "string") return plain(r.ward, MAX_LINE);
 	const u = (r.unit ?? {}) as Record<string, unknown>, state = String(r.state);
 	const head = state === "stalled" && w?.quietMs ? `stalled (quiet ${span(w.quietMs)})` : state === "idle" && w?.idleMs ? `idle (for ${span(w.idleMs)})` : state === "gone" && r.successor ? `gone (successor ${plain(r.successor)})` : state;
-	const background = backgroundOf(u.background), queued = background?.kind === "heavy";
+	const background = backgroundOf(u.background), queued = background?.kind === "heavy" || (background?.kind === "line" && background.state !== "running");
 	const parts = queued && state === "changed" ? [] : [head];
 	if (u.asking) parts.push('asking');
 	if (u.finished) parts.push('finished');

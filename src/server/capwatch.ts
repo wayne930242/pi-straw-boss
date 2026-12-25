@@ -1,9 +1,10 @@
-import { heavyMainFacts, heavyMark } from "./capheavy.ts";
+import { queueMainFacts, queueMark } from "./capheavy.ts";
 import { SNOOZE_END, snoozeId } from "../snooze.ts";
 import type { CapAdjust } from "../capadjust.ts";
 import { createQueueWatch, queueDir, queueSummary } from "../capqueue.ts";
-import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, type Pressure, inDialog, joinCaps, LOAD_SHARE, type MainCap, type MainFacts, type MainRow, pauseText, purgeCaps, readCaps, type SnoozeEnds, readDevice, readSent, roomFor, SILENT_MS, STALE_DEFAULTS, type StaleMs, THROTTLE_MS, UNDER_HOLD_MS, underFor, writeDevice, writeSent } from "../capacity.ts";
+import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, type Pressure, inDialog, joinCaps, LOAD_SHARE, type MainCap, type MainFacts, type MainRow, pauseText, purgeCaps, readCaps, type SnoozeEnds, readDevice, readSent, roomFor, SILENT_MS, STALE_DEFAULTS, type StaleMs, stuckWorking, THROTTLE_MS, UNDER_HOLD_MS, underFor, writeDevice, writeSent } from "../capacity.ts";
 import { endOf, type HeldBy, holderName, holdOf, readHold, readIgnored, shortOf, writeHold } from "../hold.ts";
+import type { LineLook } from "../lines.ts";
 import type { EndedHold, Hold } from "../link/holds.ts";
 import type { Item, Links } from "../pool/rule.ts";
 import type { PoolRound } from "../pool/round.ts";
@@ -12,13 +13,14 @@ import { freshPressure } from "./loadstate.ts";
 import { addSlept, asleepStep, awakeBetween, LATE_MS, readSlept, type Slept, SLEPT_MIN_MS, writeSlept } from "./awake.ts";
 import type { LoadSample } from "./loadsampler.ts";
 import { recovered, recoveryEvents, recoveryMark, RED_SEEN } from "./caprecovery.ts";
+import { type BoxDeps, openBox } from "./boxnotice.ts";
 import { heldRoomText, heldText, holdEndedText, holdEndedThereText, HOLDER_CAP_HINT } from "../moments.ts";
 
 // The capacity watch (docs/specs/2026-11-24-capacity.md): once a minute the sb server, with no model, joins the mains' capacity files with what runs, writes the device row, and raises the flags. A flag
 // that is entered is one event to the tower of the main's workspace and to this device's standing main (`under` and `stale` to the main itself too, unless its Herdr pane is working); the same flag of the same main (or ally device) at
 // most once per 30 minutes, and nothing when it clears except a quota that resumed. A main still under 30 minutes after its own notice, and an ally still silent 2 hours after its first, is escalated
 // once. The reads of the machine and the sending are capops.ts's. A stale episode (docs/specs/2026-11-28-stale-snooze.md) is the main's last move and its open todos: while they stay, it is told again to the main alone each
-// interval; a snooze that ended starts a new one, once (r2-F002).
+// interval; a snooze that ended starts a new one, once (r2-F002). On an unattended device each main's notice goes on to the controller's side too (boxnotice.ts).
 
 const MIN = 60_000;
 /** An ally device as the link holder last heard of it: how old its last board is, whether it is online now, and whether that board had open work. */
@@ -33,7 +35,7 @@ export interface AllySeen {
 	linkUp?: number | null;
 }
 export interface HoldClaim { by: string; since: number; until?: number; ts: number; attended: boolean; level: string }
-export type CapKind = "heavy-wait" | "recovered" | "under" | "under-30m" | "stale" | "quota" | "resumed" | "silent" | "silent-2h" | "held" | "hold-ended" | "held-room";
+export type CapKind = "heavy-wait" | "recovered" | "under" | "under-30m" | "stale" | "quota" | "resumed" | "silent" | "silent-2h" | "waits" | "model" | "held" | "hold-ended" | "held-room";
 /** A device still silent this long after its first notice is escalated once, for the boss (`silent-2h`): the 2 hours are sb's, not a tower's or a standing main's own timer. */
 export const SILENT_ESCALATE_MS = 2 * 3600_000;
 /**
@@ -58,11 +60,13 @@ const WAKE = "wake:", NOTICE = "notice:", NOTICE_MOVED = "notice-moved:", NOTICE
  *  when it overrides the usual hint (`subjectStanding` rules out a local question); `held`, a `stale` of a held box, whose copies end with the held hints. */
 /** `every`: the flag's own throttle in place of the 30 minutes (a stale reminder's interval). */
 export interface CapEvent { kind: CapKind; key: string; text: string; subject?: string; subjectStanding?: true; workspace?: string; standing?: string; main?: string; tag?: string; also?: string[]; mainOnly?: true; mainText?: string; held?: true; every?: number }
-export interface CapDeps {
+export interface CapDeps extends Pick<BoxDeps, "toDelegate" | "delegateHears" | "cars" | "leftOpen"> {
 	/** The capacity folder (`<state dir>/capacity`). */
 	dir: string;
 	/** The heavy queue lives in the machine's state folder, not the capacity folder. */
 	stateDir?: string;
+	/** The sb server's own look at the resource lines (linewatch.ts); without it the files are read. */
+	lines?(): readonly LineLook[] | undefined;
 	now(): number;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** `capacity.budget` of config.json; none when unset. */
@@ -110,7 +114,7 @@ export function capText(kind: CapKind, d: DeviceCap, now: number, row?: MainRow,
 	switch (kind) {
 		case "under": return `capacity under · main ${q(row!.name)} · ${row!.ready} ready (smallest ${row!.minReady} pt) · ${capLine(d, now)} · held ${Math.floor((underFor(d, now) ?? 0) / MIN)} min`;
 		case "under-30m": return `capacity under-30m · main ${q(row!.name)} · still under 30 min after its notice at ${clock(since ?? now, now)} · ${row!.ready} ready (smallest ${row!.minReady} pt) · ${capLine(d, now)} · ${main?.paneStatus === "working" ? "its pane is working now: ask it nothing" : inDialog(main) ? "its pane has an open dialog: ask it nothing" : "ask it to dispatch or say why"}`;
-		case "stale": return `capacity stale · main ${q(row!.name)} · ${row!.woke ? `its snooze ended at ${clock(row!.woke.at, now)} (${q(row!.woke.why)}) · ` : ""}${todosText(row!)} · ${main?.heavyEnded !== undefined && row!.moved === main.heavyEnded ? "time since leaving the heavy-slot queue:" : !d.unattended && main?.entryUpdated !== undefined ? "work board line unchanged for" : "no recorded session or board activity for"} ${row!.moved !== undefined ? Math.floor((now - row!.moved) / MIN) : d.unattended ? "30+" : "120+"} min · state of the device: ${capLine(d, now)}`;
+		case "stale": return `capacity stale · main ${q(row!.name)} · ${row!.woke ? `its snooze ended at ${clock(row!.woke.at, now)} (${q(row!.woke.why)}) · ` : ""}${row!.line ? besideText(row!) : todosText(row!)} · ${main?.queueLeft !== undefined && row!.moved === main.queueLeft ? "time since it left its queue:" : !d.unattended && main?.entryUpdated !== undefined ? "work board line unchanged for" : "no recorded session or board activity for"} ${row!.moved !== undefined ? Math.floor((now - row!.moved) / MIN) : d.unattended ? "30+" : "120+"} min${main && d.unattended && stuckWorking(main, now) ? ` · its pane has said working for ${Math.floor((now - main.fileMtime!) / (60 * MIN))} h with no new entry: ask it nothing, look at it` : ""} · state of the device: ${capLine(d, now)}`;
 		case "quota": return `capacity quota · main ${q(row!.name)}${on(ally)} · ${pauseText(row!.paused ?? {}, now)}${row!.paused?.detail ? ` · ${row!.paused.detail}` : ""}`;
 		case "resumed": return `capacity quota resumed · main ${q(row!.name)}${on(ally)}`;
 		case "silent": return `capacity device-silent · device ${q(ally!.label)} (${ally!.short}) · last board ${Math.floor(ally!.boardAgeMs / MIN)} min ago · ${ally!.online ? "online" : "offline"} · its last board had open work`;
@@ -124,6 +128,12 @@ function todosText(r: MainRow): string {
 	const t = r.todos, n = r.unanswered ?? t?.length ?? 0;
 	if (!t) return `${r.open} open todos`;
 	return `${n} open todo${n === 1 ? "" : "s"} unanswered: ${t.slice(0, 3).map((x) => `#${x.id} ${q(x.subject.slice(0, 60))}`).join(", ")}${n > 3 ? `, +${n - 3} more` : ""}`;
+}
+
+/** A main that waits in a queue and has a todo no place of it was taken for (boss 2026-12-25): `waits 2nd in line mac; #7 "Fix the filter" does not need it`. */
+function besideText(r: MainRow): string {
+	const n = r.unanswered ?? r.todos?.length ?? 0;
+	return `it ${/^\d/.test(r.line!) || r.line!.startsWith("in ") ? "waits " : ""}${r.line!}; ${(r.todos ?? []).slice(0, 3).map((x) => `#${x.id} ${q(x.subject.slice(0, 60))}`).join(", ")}${n > 3 ? `, +${n - 3} more` : ""} do${n === 1 ? "es" : ""} not need it`;
 }
 
 /** A main whose last move is unknown (it lies before the session file's readable tail) keeps the move its stale episode was told with, persisted in `sent` across a restart; a recognised reminder never stands in for one (r3-F002). */
@@ -148,6 +158,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 	// A cold sampler starts a new pressure history: its first green is not a drop from an old red mark.
 	if (initialPressure === null) delete sent[RED_SEEN];
 	else if (initialPressure === "red" || prior?.pressure === "red") sent[RED_SEEN] ??= prior?.at ?? d.now();
+	let box: ReturnType<typeof openBox> | undefined; // what an unattended device keeps of its mains
 	const woken = new Set<string>(); // this look's successful main dispatch hints and grants: neither needs a second wake on a red drop
 	const holds = new Map<string, string>(); // why each main with open todos is not stale, last logged (field 2026-12-05: a silent box main had to be explained from its log)
 	const queue = createQueueWatch(queueDir(d.dir)); // the red gate's launch queue (capqueue.ts): its grants and drops each look
@@ -192,7 +203,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 		async look(): Promise<DeviceCap | undefined> {
 			const now = d.now(), monoAt = d.mono?.(), mains = await d.mains().catch(() => undefined); // both clocks read together, before the awaits
 			if (!mains) return undefined;
-			const facts = await heavyMainFacts(d, knownMoves(mains, sent), sent, now);
+			const own = d.unattended() ? (box ??= openBox(d)) : undefined, facts = await queueMainFacts(d, own ? own.moves(mains) : knownMoves(mains, sent), sent, now);
 			// B3: a wake (the wall clock past the monotonic one) or a long stand-still breaks the watch; no spawn, two clock reads.
 			if (d.mono) {
 				const mono = monoAt ?? d.mono(), wall = now - (lastLook?.wall ?? now), still = mono - (lastLook?.mono ?? mono);
@@ -220,7 +231,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			for (const r of dev.mains) if (sum.names.has(r.session)) r.queued = sum.names.get(r.session)!;
 			writeDevice(d.dir, (prior = dev));
 			// Observability only: on an unattended device, each main with open todos that is not stale has its reason logged once, and again only when it changes; the rule itself is staleFacts'.
-			if (dev.unattended) for (const r of dev.mains) ((why) => why !== holds.get(r.session) && (why ? (holds.set(r.session, why), d.log("capacity-not-stale", { main: r.name, session: r.session, why, open: r.open })) : holds.delete(r.session)))(r.open > 0 && !r.stale ? r.hold : undefined);
+			if (dev.unattended) for (const r of dev.mains) ((why) => why !== holds.get(r.session) && (why ? (holds.set(r.session, why), d.log("capacity-not-stale", { main: r.name, session: r.session, why, ...(r.line ? { line: r.line } : {}), open: r.open })) : holds.delete(r.session)))(r.open > 0 && !r.stale ? r.hold : undefined);
 			for (const k of holds.keys()) if (!dev.mains.some((r) => r.session === k)) holds.delete(k);
 			for (const n of q.notices) { if (n.kind === "grant" && !queue.active(n.id)) continue; const ok = Boolean(await d.grant?.(n.session, n.text, n.kind).catch(() => false)); if (ok && n.kind === "grant") woken.add(n.session); if (!ok) d.log("admit-untold", { kind: n.kind, session: n.session }); if (n.kind === "grant") try { queue.told(n.id, ok); } catch { /* sent again next look, or counted unused */ } }
 			await d.wrapLists?.(facts, caps, now).catch(error => d.log("wrap-list-error", { text: String(error).slice(0, 200) }));
@@ -243,7 +254,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			const ally = (kind: CapKind, a: AllySeen, since?: number): CapEvent => ((text, main) => ({ kind, key: a.key, text, ...(standing() ? { standing: standing()! } : {}), ...(main && kind === "silent" ? { main, mainText: `${text}${HOLDER_CAP_HINT}` } : {}) }))(capText(kind, dev, now, undefined, a, since), holderOf(a));
 			const of = (kind: CapKind, row: MainRow, since?: number): CapEvent => ({
 				kind, key: row.session, text: capText(kind, dev, now, row, undefined, since, bySession.get(row.session)), subject: row.session, workspace: row.workspace, ...(standing(row.session) ? { standing: standing(row.session)! } : {}),
-				...((kind === "under" || kind === "stale") && bySession.get(row.session)?.paneStatus !== "working" && !inDialog(bySession.get(row.session)) ? { main: row.session, ...(row.standing && { subjectStanding: true as const }) } : {}),
+				...((kind === "under" || kind === "stale" || kind === "waits") && bySession.get(row.session)?.paneStatus !== "working" && !inDialog(bySession.get(row.session)) ? { main: row.session, ...(row.standing && { subjectStanding: true as const }) } : {}),
 			});
 			// A teammate device's paused main (its board's capacity row) is told to this device's standing main and its holding main, and to the head tower only when neither took it (capops.ts `tellCap`), as a local one is, its key the device's and the entry id: not the team's, so a box in two
 			// teams is told of once (T4 review F003; `key` is `<team>:<device>`, and an entry id is the device's own).
@@ -251,7 +262,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			const allyOf = (kind: CapKind, a: AllySeen, row: MainRow): CapEvent => ((text, main) => ({ kind, key: row.session, text, ...(standing() ? { standing: standing()! } : {}), ...(main && kind === "quota" ? { main, mainText: `${text}${HOLDER_CAP_HINT}` } : {}) }))(capText(kind, dev, now, row, a), holderOf(a));
 			const allyPaused = [...new Map(allies.flatMap((a) => (a.paused ?? []).map((p) => ({ a, row: allyRow(a, p.id, p.until) }))).map((x) => [x.row.session, x])).values()];
 			// A held box raises no `under` for its own mains: its free room is the holder's, told there as `held-room` (D5).
-			const under = !held && underFor(dev, now) !== undefined ? dev.mains.filter((r) => r.minReady !== undefined && dev.points + r.minReady <= dev.budget!) : [], underKeys = new Set(under.map((r) => r.session));
+			const under = !held && underFor(dev, now) !== undefined ? dev.mains.filter((r) => !r.line && r.minReady !== undefined && dev.points + r.minReady <= dev.budget!) : [], underKeys = new Set(under.map((r) => r.session));
 			const flagged: CapEvent[] = [
 				...dev.mains.filter((r) => r.stale && r.open > 0).map((r): CapEvent => ({ ...of("stale", r), ...(held ? { held: true as const } : {}), every })),
 				...under.map((r) => of("under", r)),
@@ -281,7 +292,8 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				const r = dev.mains.find((x) => x.session === e.key)!, s = r.session, last = sent[NOTICE + s], wake = r.woke && sent[WAKE + r.woke.id] === undefined ? WAKE + r.woke.id : undefined;
 				const same = last !== undefined && sent[NOTICE_MOVED + s] === (r.basis ?? 0) && sent[NOTICE_TODOS + s] === (r.todosKey ?? 0);
 				next.add(mark);
-				if (!wake && ((last !== undefined && now - last < every) || (same && e.main === undefined))) continue;
+				if (!wake && ((last !== undefined && now - last < every) || (same && (e.main === undefined || r.line !== undefined)))) continue; // one that waits in a queue hears once per episode
+				if (!same || wake) own?.raise("stale", r, `${r.basis}:${r.todosKey}${wake ? `:${wake}` : ""}`, e.text, bySession.get(s)?.openedFor);
 				if (await send({ ...e, ...(wake ? { tag: wake } : same ? { mainOnly: true as const } : {}) }, now)) (noted(r), wake && (sent[wake] = now));
 			}
 			// A silence is escalated once, 2 hours after its first notice was told (2 hours this device watched, B3), and routed as that notice; it ends when the device is heard again.
@@ -294,8 +306,17 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			for (const r of under) {
 				if (next.has(`under:${r.session}`)) sent[UFIRST + r.session] ??= now;
 				const first = sent[UFIRST + r.session];
-				if (first !== undefined && sent[UESCALATED + r.session] === undefined && now - first >= UNDER_ESCALATE_MS && (await send(of("under-30m", r, first), now))) sent[UESCALATED + r.session] = now;
+				if (first === undefined || sent[UESCALATED + r.session] !== undefined || now - first < UNDER_ESCALATE_MS) continue;
+				const e = of("under-30m", r, first);
+				own?.raise("under-30m", r, String(first), e.text, bySession.get(r.session)?.openedFor);
+				if (await send(e, now)) sent[UESCALATED + r.session] = now;
 			}
+			// An unattended device's mains: waits nobody was asked about for a day, and a model a main could not get; then all that is new goes to the controller's side.
+			for (const f of own?.look(dev.mains, bySession, caps, underKeys) ?? []) {
+				own!.raise(f.kind, f.row, f.episode, f.text, bySession.get(f.row.session)?.openedFor);
+				if (await send({ ...of(f.kind, f.row), text: f.text, ...(f.kind === "waits" ? { mainText: f.text } : {}) }, now)) own!.told(f);
+			}
+			await own?.flush();
 			// A box's hold is told once to its head tower, standing main, and coordinators, and its end once, with the reason; the marks say what they were told, so a restart repeats neither.
 			// Ends first, so a new holder's notice follows the old one's end (R-F003); an end clears the marks and throttles of its own hold only, so a hold that comes back is told again (R-F001).
 			const readers = { ...(standing() ? { standing: standing()! } : {}), also: facts.filter((m) => m.role === "main" && (m.duty === undefined || m.duty === "coordinator")).map((m) => m.session) };
@@ -333,7 +354,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			const spell = (k: string) => [FIRST, ESCALATED].find((p) => k.startsWith(p)), episode = (k: string) => [UFIRST, UESCALATED].find((p) => k.startsWith(p));
 			// A snooze's marks last while a main's file still holds it; a main's notice while the main is live, or a day.
 			const live = new Set(facts.map((m) => m.session)), snoozed = new Set(caps.flatMap((c) => (c.snoozes ?? []).map((s) => snoozeId(c.session, s)))), ofSnooze = (k: string) => [SNOOZE_END, WAKE].find((p) => k.startsWith(p)), notice = (k: string) => [NOTICE_MOVED, NOTICE_TODOS, NOTICE].find((p) => k.startsWith(p));
-			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (heavyMark(k) || recoveryMark(k) || k === LOOK_AT || k === WATCHED || k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) || k.startsWith("quota-open:") ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? ((key) => silentKeys.has(key) || unsureKeys.has(key))(k.slice(spell(k)!.length)) : now < heldUntil(k, at, k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
+			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (queueMark(k) || recoveryMark(k) || k === LOOK_AT || k === WATCHED || k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) || k.startsWith("quota-open:") ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? ((key) => silentKeys.has(key) || unsureKeys.has(key))(k.slice(spell(k)!.length)) : now < heldUntil(k, at, k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
 			try { writeSent(d.dir, sent); } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 			return dev;
 		},

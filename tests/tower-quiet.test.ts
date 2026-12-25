@@ -251,6 +251,24 @@ test("an old main's call (Straw Boss 0.99.0, the same header) goes through the s
 	assert.deepEqual(sortCall("plain text", "main-1", { opened: () => false, expects: () => false }), { book: false });
 });
 
+test("a main's answer to a device's link wait is recorded and wakes no run, whoever opened that main; an escalation, or a session the tower asked, still does", () => {
+	const of = (wait: string, why: Why) => stamp({ from: { name: "a", id: "main-1", role: "main", workspace: "Alpha" }, kind: "call_tower", scope: "tower", to: [tower0], reply: false, why, wait }, "GO, your turn");
+	const opened = { opened: () => true, expects: () => false };
+	assert.deepEqual(sortCall(of("L3", "milestone"), "main-1", opened), { book: "milestone", wake: false, answered: true });
+	assert.deepEqual(sortCall(of("L3", "blocked"), "main-1", opened), { book: false }, "escalated: the tower asks the boss");
+	assert.deepEqual(sortCall(of("L3", "milestone"), "main-1", { opened: () => false, expects: () => true }), { book: "milestone", wake: true });
+	assert.deepEqual(sortCall(of("W3", "milestone"), "main-1", opened), { book: "milestone", wake: true }, "a card's id is no link wait");
+});
+
+test("the answer of a main a tower opened (its pane says so) goes to the logbook with no run", async () => {
+	await setup();
+	const m = main("main-1", "duty", "wA:p1", { sb_opened_by: "main-0" });
+	tower().incoming(m, { id: "m1", content: { text: stamp({ from: { name: "duty", id: "main-1", role: "main", workspace: "Alpha" }, kind: "call_tower", scope: "tower", to: [tower0], reply: false, why: "milestone", wait: "L3" }, "GO, your turn") } });
+	await until(() => quiet() === 1, "the gate to end the call");
+	assert.deepEqual(book().map((e) => [e.kind, e.woke ?? false]), [["milestone", false]]);
+	assert.equal(readQueue(world.slot, "wA").length, 0, "nothing queued, so no run");
+});
+
 test("a woken run's brief lists the logbook entries no run read, oldest first; a run that ended well marks them read", async () => {
 	const s = await setup();
 	const a = main("main-1", "docs-main", "wA:p1"), b = main("main-2", "web-main", "wA:p2");

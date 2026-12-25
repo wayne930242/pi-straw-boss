@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { deadline, untilOf } from './todo/deadline.ts';
 export {untilOf};
+import { parseLinks } from './pool/links.ts';
 import { isTier } from "./priority.ts";
 import { fromJournal } from "./todo/journal.ts";
 export { isSnapshotV1, TODO_V1, v1Of } from "./todo/replay.ts";
@@ -93,6 +94,16 @@ export function todoDeadlines(snapshot: unknown): Map<number, number> {
 		if (at !== undefined) dates.set(t.id, at);
 	}
 	return dates;
+}
+
+/** What a todo waits for in words sb cannot follow: a `waitsOn` that is no link list, no loop and no monitor, with no date beside it (boss 2026-12-25). */
+export function waitWords(snapshot: unknown): Map<number, string> {
+	const words = new Map<number, string>();
+	if (isObject(snapshot) && Array.isArray(snapshot.tasks)) for (const t of snapshot.tasks) {
+		const on = t?.metadata?.waitsOn, links = parseLinks(on);
+		if (typeof on === "string" && on.trim() && untilOf(t.metadata.until) === undefined && (links === undefined || links === "invalid") && !/^(?:loop|monitor):\S+$/.test(on.trim())) words.set(t.id, on.trim());
+	}
+	return words;
 }
 
 /** A todo's run spend as the page shows it: tokens, cost in US dollars, wall time, the runs that ended, and up to 8 `provider/model` ids. */

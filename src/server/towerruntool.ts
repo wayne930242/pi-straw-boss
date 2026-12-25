@@ -30,7 +30,7 @@ import { type Entry, memoryTool, readMemory } from "./towermemory.ts";
 import { appendQuiet, readQueue } from "./towerstore.ts";
 import type { TowersCore } from "./towercore.ts";
 
-export function createTowerRunTool(core: TowersCore, terminal?: WorkspaceOperations) {
+export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, event: string) => boolean, terminal?: WorkspaceOperations) {
 	const { now, slot, error, log, run, services, headless, headLive } = core;
 	const answered = answeredAsks(now); // run id → asks it answered: kept out of a route, as the Mac closes an answered ask
 	/** The tools a run calls, done as the workspace's tower identity (runtools.ts). A failure that comes after the run has gone is told to the next run as a notice. */
@@ -163,7 +163,7 @@ export function createTowerRunTool(core: TowersCore, terminal?: WorkspaceOperati
 			// What a tower did in the turn the head's message started is noted on the head's ask (headasks.ts `noteToolCall`).
 			if (who.kind === "local" && isAct(name) && typeof request.turn === "string") noteToolCall(slot, now(), ws, readQueue(slot, ws).find((e) => e.id === request.turn), { name, args, details: done.details });
 			// What the call says it settled of the events the run took: the run's end hands none of it to another run (runtools.ts `ToolResult.settles`, runend.ts `finish`). A reply answers, for the guard too, the waits-on calls it settled.
-			if (who.kind === "local" && name === "tower_reply") ev.replied(done.settles ?? []);
+			if (who.kind === "local" && name === "tower_reply") for (const event of ev.replied(done.settles ?? [], args.event)) answeredWait(ws, event);
 			core.hub.runs.acted(who.id, done.settles ?? []);
 			// An ask the run escalated is the wait router's to answer (BMWR-F006): the run's end sends no receipt for it.
 			if (peer && name === "ally_escalate" && typeof (done.details as { ask?: unknown })?.ask === "string") answered.add(who.id, (done.details as { ask: string }).ask);

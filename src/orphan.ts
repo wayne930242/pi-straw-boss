@@ -23,6 +23,8 @@ export interface Orphans extends ProcessSource {
 	type: string;
 	remember(key: string): void;
 	me(): string;
+	/** Whether that child waits in a queue (queued.ts): it is not finished. */
+	queued?(id: string): boolean;
 	tell(text: string, level?: "info" | "warning"): void;
 }
 
@@ -83,7 +85,7 @@ export function orphans(d: Orphans) {
 				const pane = ps.find((p) => p.agent === "pi" && ownFile(p.agent_session?.value, id));
 				if (!pane) miss(id);
 				// Working or asking a question is not finished; a pane someone has looked at is idle, not done.
-				else if (["done", "idle"].includes(pane.agent_status ?? "")) found.push({ id, pane: pane.pane_id, name: pane.label ?? id.slice(0, 8) });
+				else if (["done", "idle"].includes(pane.agent_status ?? "") && !d.queued?.(id)) found.push({ id, pane: pane.pane_id, name: pane.label ?? id.slice(0, 8) });
 			}
 			// A child has to be found finished twice in a row, so that a delivery that is just going out is not mistaken for a lost one.
 			const ripe = found.filter((c) => before.has(c.id));

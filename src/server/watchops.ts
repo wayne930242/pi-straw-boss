@@ -4,6 +4,7 @@ import { rotatedTo } from "../rotationmarks.ts";
 import { createStrays, towerOf } from "./straycards.ts";
 import { boardSeam } from "../boardview.ts";
 import { type HerdrRun, type HerdrWorld, panes, type Session } from "../herdr.ts";
+import type { LineReading } from "../lineboard.ts";
 import { netSource } from "../net.ts";
 import type { AutoMode, Period } from "./automode.ts";
 import { type AutoWatch, createAutoWatch, type NoticeWhere, type WatchDeps, type WatchReport, WATCH_KEY, WATCH_TICK_MS, factsOf, watchSection, workingOf } from "./autowatch.ts";
@@ -31,6 +32,8 @@ export interface StartWatch {
 	towers(): Towers | undefined;
 	/** The stall watch's open incidents (none where it does not run). */
 	stalls(): StallRow[];
+	/** The server's reading of the resource lines (linewatch.ts). */
+	lines?(): readonly LineReading[] | undefined;
 	/** The server's book of cars, for the yards (trainyard.ts). */
 	book?: () => YardDeps["book"] | undefined;
 	/** A person sits at this device: only then is a tower told of a card whose raiser is gone. */
@@ -75,7 +78,7 @@ export function startAutoWatch(o: StartWatch): (() => void) | undefined {
 	const offSwitch = o.auto.onSwitch(watchSwitch(o));
 	const net = netSource({
 		services: (workspace) => towerPanel(o.towers).view(workspace), head: headSeam(o.slot, o.now), run: o.run, ...(o.world ? { world: o.world } : {}), sessions: o.sessions,
-		board: boardSeam({ dir: join(o.slot.stateDir, "board"), now: o.now }), trainyard: trainyardSeam({ env: o.env, stateDir: o.slot.stateDir, now: o.now, ...(o.book ? { book: o.book } : {}) }),
+		board: boardSeam({ dir: join(o.slot.stateDir, "board"), now: o.now, ...(o.lines ? { lines: o.lines } : {}) }), trainyard: trainyardSeam({ env: o.env, stateDir: o.slot.stateDir, now: o.now, ...(o.book ? { book: o.book } : {}) }),
 	});
 	let stopped = false;
 	const waits = { slot: o.slot, keys: () => o.towers()?.waitWorkspaces().keys ?? [], next: new Map<string, number>() };

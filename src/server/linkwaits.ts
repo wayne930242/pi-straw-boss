@@ -21,6 +21,7 @@ import { noteLedger } from "./ledger.ts";
 import { type Card, CARD, type Delivery, type Raiser } from "./waitcard.ts";
 
 import { waitAcks } from "./waitacks.ts";
+import { waitOnce } from "./waitonce.ts";
 import { cardedOf } from "./waitreach.ts";
 
 // The wait router (docs/specs/2026-11-21-box-mac-waits.md §2): one ledger per workspace (`tower/<ws>/linkwaits.json`) of the link waits between this computer and its teammates' devices, both ways. A wait is the record; a
@@ -835,7 +836,7 @@ export function createLinkWaits(d: WaitsDeps) {
 			}
 			close(ws, w, state, `${state} by ${who.name}`);
 			if (queued) return `L${w.n} is ${state}. Your answer is queued for ${restrictLabel(w.label)}; the server retries it.`;
-			return w.kind === "reply" || w.kind === "notice" ? `L${w.n} is closed; the device expects nothing back.` : `L${w.n} is ${state}. ${message?.trim() ? "Your message leaves this computer as written" : "A code-written line"} went to ${restrictLabel(w.label)}.`;
+			return w.kind === "reply" || w.kind === "notice" ? `L${w.n} is closed; the device expects nothing back.` : `L${w.n} is ${state}. ${message?.trim() ? "Your message leaves this computer as written" : "A code-written line"} went to ${restrictLabel(w.label)}. Whoever waits there reads it when its turn ends.`;
 		}),
 		/** The boss pressed a link card: the router tells the device, since a `link:` raiser has no session to send it to. */
 		pressed: (ws: string, card: string, act: string): Promise<Delivery | undefined> => serial(async () => {
@@ -896,6 +897,8 @@ export function createLinkWaits(d: WaitsDeps) {
 		 * to the boss's list, or undefined when this device names no delegate. The caller keeps boss-only cards out.
 		 */
 		delegateCard: (ws: string, c: { run: string; card: Omit<Card, "from">; from?: Raiser; dueMin?: number }) => serial(() => delegateFor(ws, { origin: "tower", run: c.run, card: c.card, ...(c.from ? { from: c.from } : {}), ...(c.dueMin !== undefined ? { dueMin: c.dueMin } : {}) }, { what: c.card.do, text: approvalText(d.selfLabel(), c.card, c.from, "tower") }, c.card.lang)),
+		// Which wait events went, and one send of each at a time (waitonce.ts).
+		...waitOnce((ws, event) => { const e = readWaits(d.slot, ws).entries.find((x) => x.dir === "out" && x.event === event); return e && `L${e.n}`; }),
 		/** A new id for a wait this computer sends. */
 		newId: () => randomBytes(16).toString("hex"),
 	};

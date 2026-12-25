@@ -10,6 +10,7 @@ import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/
 import { cleanup, forwardEntry, slipBlock } from "./train-guard-rig.ts";
 import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
 import { carWorld, type CarWorld, COORD, git, INTEG, repo, startOf, TRAIN } from "./train-car-rig.ts";
+import { createCarClient } from "../src/traincar.ts";
 
 // What the car book trusts (docs/specs/2026-11-07-train-workers.md §24; todo #125 task 5a fix round, CR-F001 to CR-F003). The train's shell is the same user as pi and the server: it can open the control socket, name any session, pid and pane, and write any file of
 // the state folder. These tests play that shell as a raw client of the socket handler, and assert that nothing the guard or the integrator relies on follows from what it says.
@@ -461,4 +462,34 @@ test("the open's facts are read before the train exists: a checkout or manifest 
 	const other = new CarBook({ ...w.deps } as never);
 	await noteTrains(open as never, { cars: other, checkout: async () => w.checkout, error: () => undefined })({ request: manifest, sender: INTEG });
 	assert.equal(other.trainOf("acme", CODE), undefined);
+});
+
+test("a registration outlasts a clock step: it is taken though the text the pi read differs, its secret goes on, and a live one is not replaced; another birth is another process", async () => {
+	const w = world(), texts = new Map([[111, "t1"]]), births = new Map([[111, "b:1"]]);
+	const book = new CarBook({ ...w.deps, startOf: (pid: number) => texts.get(pid), birthOf: (pid: number) => births.get(pid) } as never), who = { session: INTEG, pid: 111, pane: "wA:p1" };
+	await assert.rejects(book.register({ ...who, started: "t0" }), /started at t1, not t0/, "a pi of an older version says its text alone");
+	await assert.rejects(book.register({ ...who, started: "t1", birth: "b:9" }), /is not the process/);
+	const { secret } = await book.register({ ...who, started: "t0", birth: "b:1" });
+	texts.set(111, "t2");
+	const who111 = async () => { const got = await book.sessionOf(secret); return typeof got === "string" ? got : got.session; };
+	assert.equal(await who111(), INTEG);
+	await assert.rejects(book.register({ ...who, started: "t2", birth: "b:1" }), /already registered to a live process/);
+	births.set(111, "b:2");
+	assert.match(await who111(), /not the process that registered/);
+	texts.set(111, "t0");
+	assert.match(await who111(), /not the process that registered/);
+	assert.ok((await book.register({ ...who, started: "t0", birth: "b:2" })).secret, "the next process in the pane");
+	texts.set(111, "t3");
+	const old = await book.register({ ...who, pid: 111, started: "t3" }).catch((e: Error) => e.message);
+	assert.match(String(old), /already registered to a live process/, "an older pi's registration got its birth from the server");
+});
+test("the pi's own client says its birth when it registers, and the socket's handler passes it on", async () => {
+	const w = world(), said: Record<string, unknown>[] = [];
+	const client = createCarClient({ call: async (request) => (said.push(request), { ok: true, secret: "s" }) as never, session: () => INTEG, pane: () => "wA:p1", pid: 111, started: () => "t1", birth: () => "b:1", held: new Map() });
+	await client.ensure();
+	assert.deepEqual(said.filter((r) => r.cmd === "cars-register").map((r) => [r.started, r.birth]), [["t1", "b:1"]]);
+	const reply = await w.call({ cmd: "cars-register", session: INTEG, pid: 111, pane: "wA:p1", started: "t0", birth: "b:1" });
+	assert.match(String(reply?.error), /started at start-111, not t0/, "this world's book reads no birth");
+	(w.deps as { birthOf?: unknown }).birthOf = () => "b:1";
+	assert.equal((await w.call({ cmd: "cars-register", session: INTEG, pid: 111, pane: "wA:p1", started: "t0", birth: "b:1" }))?.ok, true);
 });

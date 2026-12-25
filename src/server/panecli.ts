@@ -106,13 +106,13 @@ export async function closePane(pane: string, { checkout, force = false }: { che
 		const p = (await panes(d.run)).find((x) => x.pane_id === pane);
 		return !p ? "gone" : p.workspace_id !== target.workspace_id || p.terminal_id !== target.terminal_id ? "other" : "ours";
 	};
-	// Before a retry the target is read again: the same terminal in the same workspace (else it is gone), running the same shell (pid and start time), and, without --force, still closable. What cannot be read stops the retries.
+	// Before a retry the target is read again: the same terminal in the same workspace (else it is gone), running the same shell (pid and start time, on Linux its birth), and, without --force, still closable. What cannot be read stops the retries.
 	const again = async (): Promise<string | undefined> => {
 		const listed = await panes(d.run).catch(() => undefined), now = listed?.find((x) => x.pane_id === pane);
 		if (!listed) return `Herdr's pane list could not be read before a retry, so pane ${pane} was not closed again`;
 		if (!now || now.workspace_id !== target.workspace_id || now.terminal_id !== target.terminal_id) return "gone";
 		const fg = await info().catch(() => undefined), row = (await d.read().catch(() => undefined))?.find((p) => p.pid === shell.pid && !p.zombie);
-		if (fg?.shell_pid !== shell.pid || row?.started !== shell.started) return `pane ${pane} no longer runs the shell it ran (pid ${shell.pid}), so it was not closed again`;
+		if (fg?.shell_pid !== shell.pid || !row || !sameProc(row, shell)) return `pane ${pane} no longer runs the shell it ran (pid ${shell.pid}), so it was not closed again`;
 		const why = force ? undefined : denied(now, fg, row);
 		return why && `${why}, so it was not closed again (--force, the boss's, closes it anyway)`;
 	};

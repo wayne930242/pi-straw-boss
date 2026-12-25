@@ -6,6 +6,7 @@ import { afterEach, test } from "node:test";
 import { type CarView, coordinatorWord } from "../src/train/cars.ts";
 import { serverCli } from "../src/server/version.ts";
 import { acceptanceWord } from "../src/train/spec.ts";
+import { birthOf } from "../src/procs/birth.ts";
 import { boardPath, boardState, readBoard, validateBoard, writeBoard } from "../src/train/board.ts";
 import { frozenText, gateCommand, specHash } from "../src/trainguard.ts";
 import { cleanup, forwardEntry, git, MANIFEST_HEADER, type Reply, rig, type Rig, run, SESSION_ID, sha, slipBlock } from "./train-guard-rig.ts";
@@ -986,6 +987,7 @@ test("every todo call rewrites the train's board from the list: steps, round, ca
 	assert.equal(board.writer.session, "sess-train-1");
 	assert.equal(board.writer.pane, "wA:p2");
 	assert.equal(board.writer.pid, process.pid);
+	assert.equal(board.writer.birth, birthOf(process.pid), "on Linux, read from beside the board");
 	assert.deepEqual(validateBoard(board), []);
 	assert.equal((await r.create(run(r, { name: "early" }))).ok, true);
 	assert.equal((await r.update(2, "in_progress")).ok, false, "a step of the round waits for its assemble");

@@ -9,6 +9,7 @@ import { jobsDir, readRun, readRuns, type RunRecord, runWork, writeRun } from ".
 import type { JobWire } from "../src/link/jobwire.ts";
 import { createApproval } from "../src/server/evidenceapprove.ts";
 import { createProcs } from "../src/jobs/proc.ts";
+import { birthOf } from "../src/procs/birth.ts";
 import { createEvidence, evidenceOwner, fitGzip, type EvidenceDeps } from "../src/server/evidencerun.ts";
 import { until } from "./link/fakes.ts";
 
@@ -163,4 +164,15 @@ test("a standing approval is not put on the boss's list while its standing main 
 	await until(() => told.length === 1, 2000, "the standing main told");
 	await ev.tick();
 	assert.deepEqual([raised.length, readRun(stateDir, rec.id)!.state], [0, "approval"]);
+});
+
+test("the record of a running query names its process's birth, and the look of a server started meanwhile is given it", { skip: process.platform === "linux" ? false : "the birth is read on Linux only" }, async () => {
+	const looked: (string | undefined)[] = [], rec = ask(rig(), "slow");
+	await until(() => Boolean(readRun(stateDir, rec.id)?.started), 5000, "the start time");
+	const { pid, birth } = readRun(stateDir, rec.id)!;
+	assert.equal(birth, birthOf(pid!));
+	await rig({ procs: { ...createProcs(), look: async (recs) => recs.map((r) => (looked.push(r.birth), { state: "unknown" })) } }).tick();
+	assert.ok(birth);
+	assert.deepEqual(looked, [birth]);
+	await resultOf(rec.id);
 });

@@ -13,6 +13,7 @@ import { promotionOffer } from "./chatter.ts";
 import { dutyOfAgent, isLongLived, isMainKind, type MainKind } from "./duty.ts";
 import type { MainDuty } from "./mainduty.ts";
 import { orphans } from "./orphan.ts";
+import { waitsInQueue } from "./queued.ts";
 import { registerWithdrawal } from "./queue/withdraw-bus.ts";
 import { createWorkerCap, deviceRoom } from "./workercap.ts";
 import { leavesForGood } from "./lineend.ts";
@@ -41,6 +42,8 @@ import { ENTRY, type Kit } from "./state.ts";
 import { ARM_MESSAGE } from "./idlewake.ts";
 import { isSessionRole, TRAIN, TRAIN_EVENT, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
 import { herdrAfterExit, type ExitClose } from "./terminal/herdr.ts";
+/** The custom message that tells a new main it runs on another model than was wanted. */
+const MODEL_MESSAGE = "straw-boss-model";
 /** The custom message that asks the launcher to resume the subagents a Herdr restore brought back plain. */
 const RESUME = "straw-boss-resume";
 const KID_MARK_MS = [3_000, 15_000];
@@ -49,7 +52,7 @@ const CHECKING = "Straw Boss is still asking Herdr whether this is a sub workspa
 const UNPLACED = (why: string) => `Straw Boss could not tell whether this is a sub workspace: ${why}; it asks again`;
 
 /** What the session does at its start, around each run, and at its end. */
-export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, integration, startTower, attended, bossTurn, terminal }: { terminal?: ExitClose; mainDuty: MainDuty; runMode: RunMode; briefing: Briefing; roles: Roles; presence: Presence; membership: Membership; guard: Guard; host: ReturnType<typeof createHost>; reach: Reach; digest: Digest; control: Control; integration: IntegrationWatch; startTower(): Promise<void>; /** Whether a person is at this device (the link's policy): the points cap holds only on an unattended one, the red gate only on an attended one. */ attended(): boolean; /** The current turn was started by the boss's input (todoledger.ts): a launch it queues is `high` at least. */ bossTurn?(): boolean }) {
+export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, integration, startTower, attended, checkModel, bossTurn, terminal }: { /** What a new main reads when it runs on another model than was wanted (modelcheck.ts). */ checkModel?(): string | undefined; terminal?: ExitClose; mainDuty: MainDuty; runMode: RunMode; briefing: Briefing; roles: Roles; presence: Presence; membership: Membership; guard: Guard; host: ReturnType<typeof createHost>; reach: Reach; digest: Digest; control: Control; integration: IntegrationWatch; startTower(): Promise<void>; /** Whether a person is at this device (the link's policy): the points cap holds only on an unattended one, the red gate only on an attended one. */ attended(): boolean; /** The current turn was started by the boss's input (todoledger.ts): a launch it queues is `high` at least. */ bossTurn?(): boolean }) {
 	const { pi, cfg, s, guiDir, me, role, tell } = kit;
 	const { run, env, version } = cfg;
 	const who = () => pi.getSessionName() || s.ownName || me().slice(0, 8);
@@ -163,7 +166,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		// file without the variable: the saved entry or the role record then claims the role, and the claim is proven against Herdr with the workspace check below (`towerProof`), never taken from the file.
 		const log = ctx.sessionManager;
 		stopWatching();
-		nudges = orphans({ run, file: () => log.getSessionFile(), entries: () => log.getEntries(), sessions: host.sessions, send: reach.send, type: ENTRY, remember: (key) => pi.appendEntry(ENTRY, { nudged: key }), me, tell });
+		const queued = (id: string) => waitsInQueue(guiDir, id, undefined, cfg.now());
+		nudges = orphans({ run, file: () => log.getSessionFile(), entries: () => log.getEntries(), sessions: host.sessions, send: reach.send, type: ENTRY, remember: (key) => pi.appendEntry(ENTRY, { nudged: key }), me, tell, queued });
 		// Subagents a Herdr restart brought back as plain pi sessions are closed, and this session is asked to resume them (restored.ts).
 		restores = restored({ run, sleep: cfg.sleep, file: () => log.getSessionFile(), entries: () => log.getEntries(), active: () => !s.isTower, launcher: () => (me() ? { id: me(), name: who() } : undefined), sessions: host.sessions, send: reach.send, type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), resume: (text, details) => steerKept(pi, { customType: RESUME, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell });
 		// A subagent whose own pi died while this session lives is revived from its session file, and its result brought here (childrevive.ts).
@@ -172,7 +176,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		startInherit = () => {
 			if (inherits || s.isTower || hostOwnsRuns()) return;
 			if (hostState()?.state === "pending") return void (inheritLater = true); // the host decides at its own session_start, after this one; the timer asks again
-			inherits = inherited({ run, file: () => log.getSessionFile(), entries: () => log.getEntries(), type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), deliver: (text, details) => steerKept(pi, { customType: RESULT, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell });
+			inherits = inherited({ run, file: () => log.getSessionFile(), entries: () => log.getEntries(), type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), deliver: (text, details) => steerKept(pi, { customType: RESULT, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell, queued });
 			void inherits.poll();
 		};
 		if (typeof s.saved.revived === "number") startInherit();
@@ -274,6 +278,9 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			const rotated = rotationOf(s.saved, event, s.at, cfg.now());
 			if (!rotated && event.reason === 'new' && s.saved.rotation?.transferId && !s.saved.rotation.live) tell(recovery(s.saved.rotation.from, s.saved.rotation.transferId, s.saved.rotation.to), 'error');
 			if (!claimed && !resumed && !rotated) return;
+			const missed = claimed || rotated ? checkModel?.() : undefined;
+			if (missed && rotated) rotated.prompt = `${missed}\n${rotated.prompt}`;
+			else if (missed) pi.sendMessage({ customType: MODEL_MESSAGE, content: missed, display: true }, { triggerTurn: false }); // what its opener sends next starts the turn
 			// A retry needs a fresh tab lookup, not another join: the opener's one-time token is already spent.
 			promotion = async () => {
 				const taken = await membership.promote(false, true).catch((error: StartError) => {

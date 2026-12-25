@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { lineOf } from "../src/lines.ts";
+import { birthOf } from "../src/procs/birth.ts";
 import { callerPid, TURN_USAGE } from "../src/server/turnargs.ts";
 import { takeLock } from "../src/server/trainlock.ts";
 import { runTurn } from "../src/server/turncli.ts";
@@ -116,4 +117,10 @@ test("join --at books a time and says so; a second booking of that time is refus
 	assert.match((await w.as("C")("start")).said, /it is not your turn on box2 yet: «long» .* waiting for a booking/);
 	for (const bad of ["8", "soon", "2026-01-01T08:00"]) assert.equal((await w.as("C")(...JOIN, "x", "--at", bad)).code, 2, bad);
 	assert.deepEqual(w.line().look().waiters.map((x) => x.entry.what), ["release", "long"]);
+});
+
+test("on Linux a joined entry names the birth of the caller's pi, with its pid", { skip: process.platform === "linux" ? false : "the birth is read on Linux only" }, async (t) => {
+	const w = world(t);
+	assert.equal((await w.as("A")(...JOIN, "UAT")).code, 0);
+	assert.equal(w.line().look().holders[0]!.entry!.born, `${process.pid}/${birthOf(process.pid)}`);
 });

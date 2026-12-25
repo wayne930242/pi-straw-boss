@@ -58,10 +58,12 @@ const stepOf = (train: YardTrainRow) => train.steps.find((s) => s.status === "in
 /** A wait without its load reading, which changes with every reading. */
 const waitFact = (w: YardTrainRow["steps"][number]["waits"][number]) => ("load" in w ? "load" : JSON.stringify(w));
 
+/** What a background wakes a hold by: a place in a resource line without its number, which changes with every turn that ends before it. */
+const stands = (b: Holder["background"]) => (b?.kind === "line" ? { ...b, place: undefined } : b);
 /** The facts that wake a hold, as one hash. */
 function factsOf({ unit, train }: Seen): string {
 	return short(JSON.stringify([
-		unit.mark, unit.asks, unit.pending?.callId, unit.ended, unit.background, (unit.monitors ?? []).map((m) => [m.id, m.status, m.exit ?? null]), unit.todo ? [unit.todo.done, unit.todo.total, unit.todo.now ?? null] : null,
+		unit.mark, unit.asks, unit.pending?.callId, unit.ended, stands(unit.background), (unit.monitors ?? []).map((m) => [m.id, m.status, m.exit ?? null]), unit.todo ? [unit.todo.done, unit.todo.total, unit.todo.now ?? null] : null,
 		train ? [train.state, train.round ?? null, train.steps.map((s) => [s.id, s.status, s.round, s.outcome ?? null, s.status === "in_progress" ? s.waits.map(waitFact) : null])] : null,
 		(unit.subs ?? []).map((s) => [s.key, s.mark, s.asks, s.pending?.callId, s.ended]),
 	]), 16);

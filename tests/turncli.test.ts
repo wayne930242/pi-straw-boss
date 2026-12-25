@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { constants } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { birthOf } from "../src/procs/birth.ts";
 import { heavyOf } from "../src/heavy.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { type Line, lineOf } from "../src/lines.ts";
@@ -598,4 +599,14 @@ test("a program is told of before its cap: once for each cap, in its output and 
 	w.line().change((x) => x.put({ ...holder(), cap: 5000, news: undefined }, 1));
 	assert.equal(await a.code, 124);
 	assert.deepEqual(told().map((l) => /cap of (\d s)/.exec(l)![1]), ["3 s", "5 s"]);
+});
+
+test("on Linux the entry of a running program names its birth and its guard's", { skip: process.platform === "linux" ? false : "the birth is read on Linux only" }, async (t) => {
+	const w = world(t), a = w.turn("a", "echo $$ > began; while [ ! -e go ]; do sleep 0.05; done");
+	await until(() => w.line().look().holders[0]?.entry?.program, "the program");
+	const { program, guard } = w.line().look().holders[0]!.entry!;
+	assert.deepEqual([program!.birth, guard!.birth], [birthOf(program!.pid), birthOf(guard!.pid)]);
+	assert.ok(program!.birth && guard!.birth);
+	writeFileSync(join(w.base, "go"), "");
+	assert.equal(await a.code, 0);
 });

@@ -128,15 +128,15 @@ export async function withPending(net: Net, fileOf: (key: string) => string | Re
 	const jobs: Promise<unknown>[] = [];
 	for (const b of net.bases)
 		for (const u of unitsOf(b)) {
-			const { dialogs, background, monitoring } = attachRelay(u, relayed, queue);
+			const { dialogs, background, monitoring, waits } = attachRelay(u, relayed, queue);
 			const activity = relayedActivity({
 				mark: u.mark, base: b.mark, live: u.control, ended: Boolean(u.ended), tower: u === b.tower,
-				background: Boolean(background), monitoring, question: Boolean(dialogs?.length),
+				background: Boolean(background) || waits, monitoring, question: Boolean(dialogs?.length),
 			});
 			if (activity.revived) u.ended = undefined;
 			u.mark = activity.mark;
 			b.mark = activity.base;
-			if (activity.reason === "watching") u.note = background ? backgroundText(background) : "watching a monitor";
+			if (activity.reason === "watching") u.note = waits || background ? backgroundText(u.background!) : "watching a monitor";
 			if (activity.reason === "question") u.note = "waiting on a question";
 			const ref = u.mark === "waiting" ? fileOf(u.key) : undefined, file = typeof ref === "string" ? ref : ref?.file, guard = typeof ref === "object" ? ref.guard : undefined;
 			const join = (p?: Pending, calls?: OpenCall[]) => (dialogs?.length ? relayed!.merge(u.key, p, dialogs, Boolean(file), calls) : p);

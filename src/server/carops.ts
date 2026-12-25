@@ -68,7 +68,7 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 	if (!cars) return Promise.resolve({ ok: false, error: "the server is still starting" });
 	switch (request.cmd) {
 		case "cars-register":
-			return cars.book.register({ session: request.session, pid: request.pid, started: request.started, pane: request.pane }).then((r) => ({ ok: true, ...r }), reply);
+			return cars.book.register({ session: request.session, pid: request.pid, started: request.started, birth: request.birth, pane: request.pane }).then((r) => ({ ok: true, ...r }), reply);
 		case "cars-check":
 			return Promise.resolve(cars.book.check(request.secret) ? { ok: true } : { ok: false, error: "sb: this request is not from a registered session" });
 		// Stacked trains §3: the base train's code and a head, with the secret; the server resolves that train's base and remote from its open, never from the caller.
@@ -104,6 +104,7 @@ export interface StartCars extends ProcessSource {
 	/** The server's own intercom connection, when it is connected. */
 	client(): IntercomLike | undefined;
 	startOf(pid: number): string | undefined | Promise<string | undefined>;
+	birthOf?(pid: number): string | undefined;
 	pendingStart?(pid: number): Promise<string | undefined>;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** The merge train is off or the server is leaving: no finished train is moved. */
@@ -155,7 +156,7 @@ export function startCars(o: StartCars): Cars {
 	const book = new CarBook({
 		stateDir: o.slot.stateDir, dir: o.slot.dir, now: o.now, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), look: (session) => look(o, session), paneOf: (pane) => paneOf(o, pane), openOf: (project, code) => trainOpenOf(o.slot, project, code, o.now()) ?? archivedOpen(o.slot.stateDir, project, code), joinOpen: (project, code, head, deployment) => joinTrainOpen(o.slot, project, code, head, o.now(), deployment), keepTrain: (project, code) => archiver.keep(project, code), tellTrain: tellVia(o.client, serverId(o.slot), "car_notice"), trainPanes: async (project, code) => (await panes(o.run)).filter((p) => ((t) => t?.project === project && t.code === code)(trainFromToken(p.tokens?.sb_train))).map((p) => p.pane_id), git: runGit, knownHosts: knownHostsOfUser(), exists: existsSync, log: o.log,
 		checkoutOf, acceptance: receiptAcceptance,
-		startOf: o.startOf, pendingStart: o.pendingStart, onChange: () => notices?.kick(),
+		startOf: o.startOf, birthOf: o.birthOf, pendingStart: o.pendingStart, onChange: () => notices?.kick(),
 		// Restart restores a private resend list, rechecks open receipts and resumes outstanding terminal notices without restoring car authority.
 		store: carStore(o.slot.dir), ...o.over,
 	});

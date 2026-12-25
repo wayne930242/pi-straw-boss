@@ -137,7 +137,7 @@ test("D10: a told main holds the wait, with no card at any age; when it is gone 
 	await k.router.tick();
 	assert.equal(cards().length, 0, "a taken wait raises no card");
 	await assert.rejects(k.router.act("s-other", "L1", "done", "x"), /Only a main of this computer answers a link wait/);
-	assert.match(await k.router.act("s-work", "L1", "done", "merged as 4d2a1f"), /L1 is done\. Your message leaves this computer as written/);
+	assert.match(await k.router.act("s-work", "L1", "done", "merged as 4d2a1f"), /L1 is done\. Your message leaves this computer as written.*reads it when its turn ends/);
 	const [answer, state] = k.sends.slice(-2).map((x) => x.req);
 	assert.deepEqual([answer!.inReplyTo, answer!.text, answer!.wait], [ASK, "merged as 4d2a1f", undefined], "a tower-reply to the sender's ask");
 	assert.deepEqual([state!.inReplyTo, state!.wait?.state, state!.text], [undefined, "done", "done on mac"], "then the wait's state, which closes it there after the ask's 24 hours too (BMWR-F008)");
@@ -639,7 +639,7 @@ test("D13: a question for the standing main: a wake that says it asks you with n
 	assert.match(w.posts[0]!.text, /waydosoft asks you, a standing main of this workspace, a question \(L1\)\. Read it with board_read \{only:"waits", wait:"L1"\}/);
 	assert.doesNotMatch(w.posts[0]!.text, /merge|please|!13|train/, "no word of the teammate's (D1)");
 	assert.deepEqual(w.router.view({ workspaces: ["w15X"] }).map((r) => [r.id, r.kind, r.owner, r.text, r.state, r.toldTo]), [["L1", "question", "", SECRET_TEXT, "told", ["work-on"]]]);
-	assert.match(await w.router.act("s-work", "L1", "done", "Yes, merge it; the train waits."), /L1 is done\. Your message leaves this computer as written/);
+	assert.match(await w.router.act("s-work", "L1", "done", "Yes, merge it; the train waits."), /L1 is done\. Your message leaves this computer as written.*reads it when its turn ends/);
 	const [answer, state] = w.sends.slice(-2).map((x) => x.req);
 	assert.deepEqual([answer!.inReplyTo, answer!.text], [ASK, "Yes, merge it; the train waits."]);
 	assert.deepEqual([state!.wait?.state, state!.wait?.kind], ["done", undefined]);

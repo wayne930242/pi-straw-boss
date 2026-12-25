@@ -75,9 +75,9 @@ test("an until beside a waitsOn ends the deferral (docs/specs/2026-12-24-claims.
 	assert.equal(hold({ waitsOn: "alice" }), "deferred");
 });
 
-test("background work clears stale in both modes without reserving capacity", () => {
+test("background work clears stale in both modes without reserving capacity; on an unattended device a monitor in its first hour or a wake not handled, no armed loop (boss 2026-12-25)", () => {
 	for (const unattended of [false, true]) {
-		const d = join_([main("a", { background: true, state: "idle", fileMtime: 1, entryUpdated: 1 })], [cap("a", { open: 1 })], { unattended });
+		const d = join_([main("a", { background: true, state: "idle", fileMtime: 1, entryUpdated: 1 })], [cap("a", { open: 1, ...(unattended && { background: { kind: "monitor" as const, label: "gate", at: NOW - 60_000 } }) })], { unattended });
 		assert.deepEqual([d.mains[0]?.stale, d.points], [undefined, 0]);
 	}
 });

@@ -1,6 +1,6 @@
 {
   "name": "pi-straw-boss",
-  "version": "0.188.1",
+  "version": "0.188.3",
   "description": "Straw Boss coordination for pi in Herdr: sessions join a tab's net by choice, the first joiner is its main agent, a workspace tower opens on demand with a live monitoring dashboard, and boss_broadcast reaches the rest",
   "type": "module",
   "license": "MIT",
@@ -86,7 +86,7 @@
   },
   "dependencies": {
     "@weihung1017/maestro": "0.5.10",
-    "@weihung1017/work-store": "0.2.1",
+    "@weihung1017/work-store": "0.2.3",
     "pi-jev-picks": "0.1.0",
     "tsx": "^4.23.15",
     "unbash": "6.0.6"

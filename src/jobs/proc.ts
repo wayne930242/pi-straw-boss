@@ -1,13 +1,14 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { sameBegan } from "../procs/proc.ts";
 import { endGroup } from "../procs/group.ts";
 import { reap } from "../procs/kill.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { OWNER_KEY, readOwners } from "../procs/marker.ts";
-import { type Proc, readTable, type Ref, refOf } from "../procs/table.ts";
-import { startedLater } from "../startof.ts";
+import { type Proc, readTable, type Ref, refOf, sameProc } from "../procs/table.ts";
+import { birthsFor, startedLater } from "../startof.ts";
 
 // The process of a link job or an evidence query (docs/specs/2026-12-06-straw-link-later.md §1 "Run", §2 "Who runs it"), one lifecycle for both runners, built on sb's process identity: a process is
-// known by (pid, start time), never by pid alone (src/procs/table.ts, src/startof.ts).
+// known by (pid, start time), on Linux by (pid, birth), never by pid alone (src/procs/table.ts, src/procs/birth.ts, src/startof.ts).
 //   start  the record is marked `starting` first, then gets the pid at once and its start time when `ps` tells it (read off the main loop); the process runs detached in a group of its own, no shell,
 //          with the owner marker `STRAW_BOSS_OWNER=<owner>` in its environment, so a record that lost its pid (the server stopped between the start and the write) still finds it.
 //   look   one read of the process table for every record: live (its pid with the recorded start time, or a group leader carrying its owner marker), gone, or unknown (the table could not be read).
@@ -17,10 +18,10 @@ import { startedLater } from "../startof.ts";
 export const KILL_AFTER_MS = 10_000;
 export interface StartSpec { file: string; args: string[]; cwd?: string; env: NodeJS.ProcessEnv; /** Pipes for a query's stdin, stdout and stderr; none for a job, whose `job exec` writes its own log. */ pipes: boolean; /** The owner marker's id. */ owner: string }
 /** What a record keeps of its process. */
-export interface Tracked { pid?: number; started?: string; owner: string }
+export interface Tracked { pid?: number; started?: string; birth?: string | undefined; owner: string }
 export type Look = { state: "live"; ref: Ref } | { state: "gone" } | { state: "unknown" };
-/** The record's writes around a start: before the spawn, with the pid, and with the start time. */
-export interface StartHooks { mark(): void; pid(pid: number): void; started(started: string): void }
+/** The record's writes around a start: before the spawn, with the pid, and with the start time (on Linux also the birth). */
+export interface StartHooks { mark(): void; pid(pid: number): void; started(started: string, birth?: string): void }
 export interface Procs {
 	start(spec: StartSpec, on: StartHooks): ChildProcess;
 	look(recs: readonly Tracked[]): Promise<Look[]>;
@@ -47,7 +48,8 @@ export function createProcs(s: ProcSeams = {}): Procs {
 			noteOwned(pid); // a test run's kill guard lets its own children be signalled; a no-op otherwise
 			child.once("exit", () => forgetOwned(pid));
 			on.pid(pid);
-			void started(pid).then((t) => t && on.started(t), () => undefined);
+			const birth = birthsFor({ startOf: s.started && (() => undefined) })(pid);
+			void started(pid).then((t) => t && on.started(t, birth), () => undefined);
 			if (!spec.pipes) child.unref();
 			return child;
 		},
@@ -61,7 +63,7 @@ export function createProcs(s: ProcSeams = {}): Procs {
 			return recs.map((r): Look => {
 				if (r.pid !== undefined && r.started !== undefined) {
 					const p = live.find((x) => x.pid === r.pid);
-					return p && p.started === r.started ? { state: "live", ref: refOf(p) } : { state: "gone" };
+					return p && sameBegan(r, p) === true ? { state: "live", ref: refOf(p) } : { state: "gone" };
 				}
 				if (!marks) return { state: "unknown" };
 				// The marker is inherited: heavy run puts the program in a group of its own, which carries it too. The process found is the root carrier, the one with no carrier above it.
@@ -73,10 +75,10 @@ export function createProcs(s: ProcSeams = {}): Procs {
 		},
 		async stop(ref, graceMs = KILL_AFTER_MS) {
 			const first = await table();
-			if (!first?.some((p) => p.pid === ref.pid && p.started === ref.started && !p.zombie)) return; // gone, or the pid is another process's now: nothing is signalled
+			if (!first?.some((p) => !p.zombie && sameProc(p, ref))) return; // gone, or the pid is another process's now: nothing is signalled
 			let last: Proc[] | undefined = first;
 			const read = async () => (last = await table());
-			await kill(first.filter((p) => p.pgid === ref.pid && !p.zombie).map(refOf), { read, probe: (pid) => last?.find((p) => p.pid === pid)?.started, graceMs });
+			await kill(first.filter((p) => p.pgid === ref.pid && !p.zombie).map(refOf), { read, probe: (pid) => last?.find((p) => p.pid === pid)?.started, birth: (pid) => last?.find((p) => p.pid === pid)?.birth, graceMs });
 		},
 		stopChild(child, graceMs = KILL_AFTER_MS) {
 			if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;

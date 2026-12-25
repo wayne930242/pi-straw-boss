@@ -111,7 +111,8 @@ async function linkWaitMode({ callTower, link }: Modes, { message, why, workspac
 	if (linkWait.state === "escalated" && why !== "blocked") throw new Error("linkWait escalated goes with why blocked: you leave the decision to the boss");
 	const acted = await link.waitOp({ op: "wait-act", id: linkWait.id, state: linkWait.state, ...(linkWait.state !== "taken" ? { message } : {}) });
 	if (!message.trim()) return { text: String(acted.text), details: { linkWait } }; // a wait closed without a word: the tower has nothing to read
-	const sent = await callTower(message, workspace, reply ?? false, why, { wait: /^L\d{1,6}$/.test(linkWait.id) ? linkWait.id : undefined }).catch((error: Error) => ({ text: `The local tower heads-up failed (${error.message}); do not resend the answer.`, details: {} }));
+	// Whatever `why` the main gave: its tower only records an answer (towergate.ts), and acts on an escalation alone.
+	const sent = await callTower(message, workspace, reply ?? false, linkWait.state === "escalated" ? why : "milestone", { wait: /^L\d{1,6}$/.test(linkWait.id) ? linkWait.id : undefined }).catch((error: Error) => ({ text: `The local tower heads-up failed (${error.message}); do not resend the answer.`, details: {} }));
 	return { text: `${String(acted.text)} ${sent.text}`, details: { ...sent.details, linkWait } };
 }
 

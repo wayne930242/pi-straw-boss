@@ -320,12 +320,13 @@ test("crash recovery keeps the queue above the configured load, retries at the t
 });
 
 test("a registered main retries only its own held tower from a verified local turn; a remote turn cannot retry", async () => {
-	const { s } = await setup({ startOf: p => `T-${p}` });
+	const { s } = await setup({ startOf: p => `T-${p}`, birthOf: p => `b:${p}` });
 	const pane = world.herdr.addPane("wA:p71", "wA:t1");
 	pane.tokens.sb_role = "main";
 	pane.processes = [{ pid: 271, name: "pi" }];
 	world.sessions.push({ ...from, herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "work" }, paneId: pane.pane_id } });
-	const reg = await ask(s, { cmd: "cars-register", session: from.id, pid: 271, started: "T-271", pane: pane.pane_id });
+	assert.match(String((await ask(s, { cmd: "cars-register", session: from.id, pid: 271, started: "T-271", birth: "b:9", pane: pane.pane_id })).error), /its birth is b:271, not b:9/, "the server reads births for the registrations");
+	const reg = await ask(s, { cmd: "cars-register", session: from.id, pid: 271, started: "T-stepped", birth: "b:271", pane: pane.pane_id });
 	assert.equal(reg.ok, true, String(reg.error));
 	const req = { cmd: "main-tower-retry", secret: reg.secret, turn: crypto.randomUUID() };
 	await crashLoop(s);

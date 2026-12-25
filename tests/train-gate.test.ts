@@ -7,6 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { birthOf } from "../src/procs/birth.ts";
 import { KILLS_DIR } from "../src/procs/killguard.ts";
 import { run } from "../src/server/cli.ts";
 import { slotOf } from "../src/server/record.ts";
@@ -1763,4 +1764,25 @@ test("G-F013 (D5): every slot of the computer uses one lock folder, the primary 
 	const status = trainStatus({ stateDir: w.stateDir, now: () => Date.parse("2026-11-07T08:00:00Z"), alive: () => true, load: () => undefined });
 	assert.deepEqual(status.locks.map((l) => l.name), ["heavy"], "status reads the same folder whichever slot asks");
 	a.ok && a.release();
+});
+
+test("a step whose start time text stepped with the clock still runs to train clear; one of another birth does not, and the gate writes both", { skip: process.platform === "linux" ? false : "the birth is read on Linux only" }, async () => {
+	const w = world(), NOW = Date.parse("2026-11-07T08:00:00Z"), old = new Date(NOW - 20 * 60_000), dir = codeDir(w, CODE), gate = join(dir, "gate-1.json"), departure = departureFile(w.stateDir, PROJECT, CODE), err: string[] = [];
+	const clear = async (birth: string) => {
+		mkdirSync(dir, { recursive: true });
+		mkdirSync(dirname(departure), { recursive: true });
+		writeFileSync(gate, JSON.stringify({ v: 1, project: PROJECT, app: "web", train: CODE, step: 1, kind: "assemble", name: "assemble", state: "running", since: old.toISOString(), updated: old.toISOString(), message: "", waits: [], pid: process.pid, started: birth === birthOf(process.pid) ? "stepped" : startOf(process.pid), birth, spec: "x" }));
+		writeFileSync(departure, JSON.stringify({ v: 1, project: PROJECT, code: CODE, app: "web", file: "/repo/.straw-boss/apps.json", revision: 1, apps: { web: { targets: { "target-a": { mode: "auto" } } } } }));
+		for (const file of [gate, departure]) utimesSync(file, old, old);
+		return run(["train", "clear", "--project", PROJECT, "--train", CODE, "--reason", "its session died", "--lane", "web"], { out: () => {}, err: (t) => err.push(t), stateDir: w.stateDir, train: { now: () => NOW, alive: () => false, panes: async () => [], openOf: () => ({ pane: "w1:p3", main: "sess-train-9" }), user: "tester" } });
+	};
+	assert.equal(await clear(birthOf(process.pid)!), 1);
+	assert.match(err.join(""), /step 1 of train .* still runs/);
+	assert.equal(await clear("boot:1"), 0, err.join(""));
+	const v = world(), first = start(v, step(v, 1, { run: `echo one > '${join(v.work, "one")}'; ${waitFor(v.flag)}` }));
+	await until(() => existsSync(join(v.work, "one")), "the command");
+	const written = JSON.parse(readFileSync(join(codeDir(v, CODE), "gate-1.json"), "utf8"));
+	assert.equal(written.birth, birthOf(written.pid));
+	writeFileSync(v.flag, "");
+	await first.done;
 });

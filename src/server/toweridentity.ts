@@ -4,6 +4,9 @@ import type { Live } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
 import { dropReason } from "./intercom.ts";
 import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { readCaps } from "../capacity.ts";
+import { owesCarry } from "../carry.ts";
 import { createHeadlessKit, type Incoming, type IntercomLike } from "./kit.ts";
 import { createCloseMain } from "../closemain.ts";
 import { report, type Session, workspaces } from "../herdr.ts";
@@ -20,6 +23,7 @@ import { forwardOpenedWait, forwardWait, raisedWait } from "./allywait.ts";
 import { workerPanes, workerReport } from "./workerwire.ts";
 import { addAnswer, ALLY_LEDGER, openedFor, routeOf, spendRoute } from "./allyroute.ts";
 import type { RouteDeps, SlipDeps, WaitDeps } from "./towerdirect.ts";
+import { unsentWaits } from "./waitunsent.ts";
 import type { TrainDeps } from "./towertrain.ts";
 import type { NoticeDeps } from "./towernotice.ts";
 import { handovers, successorOf } from "../peertargets.ts";
@@ -71,7 +75,20 @@ export function createTowerIdentity(core: TowersCore) {
 			tell: (to, line, wait, quiet) => l.reach!.post(to, line, "link_wait_state", "session", false, undefined, undefined, { ...(wait ? { wait } : {}) }, false, false, quiet === true),
 			...(core.o.link ? { link: core.o.link } : {}), ...(core.o.asks ? { asks: core.o.asks } : {}), ...(core.o.waits ? { waits: core.o.waits } : {}),
 		}, from, event, text),
+		keep: (from, event, text) => unsent.keep(l.record.workspace, { event, from, short: raisedWait(text)!.short, text, at: now() }),
+		drop: (from, short) => void unsent.drop(l.record.workspace, from, short),
+		withdraw: async (from, short, wait) => core.o.waits?.cancel(from, short, wait),
 	});
+	const unsent = unsentWaits({
+		slot, now, log: (e, facts) => log.line(e, facts), heir: (id) => successorOf(id, handovers(slot.stateDir), ""),
+		went: (ws, event) => core.o.waits?.eventSent(ws, event) !== undefined,
+		open: (id) => owesCarry(slot.stateDir, id, now()) ? undefined : readCaps(join(slot.stateDir, "capacity"), now(), true).find((c) => c.session === id)?.open,
+	});
+	const dropWaits = (from: string, short: string): number => [...services.values()].reduce((n, l) => n + (isHeadL(l) ? 0 : unsent.drop(l.record.workspace, from, short)), 0);
+	/** The kept waits of every live tower, tried again (linkwaitsops.ts, once a minute). */
+	const retryWaits = async (): Promise<void> => {
+		for (const l of services.values()) if (l.reach && l.state === "live" && !l.stopped && !isHeadL(l)) await unsent.retry(l.record.workspace, waitDeps(l), (to, text) => l.reach!.post(to, text, "link_wait_state", "session", false)).catch((cause: Error) => error("wait-unsent", cause.message));
+	};
 	/** What a route's direct path reads (towerdirect.ts `directRoute`): the topics, the net, the hand-off as a `tower_reply` its target confirms, and the logbook, where the hand-off is recorded for the next run's brief. */
 	const routeDeps = (l: Live): RouteDeps => ({
 		stateDir: slot.stateDir,
@@ -249,5 +266,5 @@ export function createTowerIdentity(core: TowersCore) {
 		await release(l);
 		services.set(l.record.workspace, core.hub.adopt(l.record));
 	};
-	return { release, publish, register };
+	return { release, publish, register, retryWaits, dropWaits, answeredWait: unsent.answered, keptWait: unsent.has };
 }

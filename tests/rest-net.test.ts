@@ -145,6 +145,14 @@ test("queued launches follow the requester, even under a different session id", 
 	}
 });
 
+test("a place that only the queues know, such as a predecessor's kept for its successor, is a reason to rest, never a stop", () => {
+	const at = (over: object) => rest(unit("a", { background: { kind: "line", label: "mac", at: 1, state: "waiting", ...over } as Unit["background"] }));
+	assert.deepEqual(at({ place: 3 }), { why: "line", who: "mac", n: 3 });
+	assert.deepEqual(at({ label: "launch", queue: "launch", place: 2 }), { why: "line", who: "launch", n: 2 });
+	assert.deepEqual(at({ state: "running" }), { why: "using", who: "mac" });
+	assert.deepEqual(rest(unit("a", { background: { kind: "line", label: "mac", at: 1, state: "waiting", place: 3 } }), STOPPED, { net: { lines: { lines: [line("a") as never] } } }), { why: "line", who: "box", n: 2 }, "what the line's reading says comes first");
+});
+
 test("a heavy slot itself is visible even without a background event", () => {
 	const job = { id: "j", session: "pi", label: "build", since: NOW };
 	for (const held of [false, true]) {
