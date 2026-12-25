@@ -189,7 +189,12 @@ export async function drawSheet(d: Screen): Promise<End> {
 					const frame = (title: string, body: string[], keys: string) => [accent(cut(title)), ...body, ...wrap(keys).map(dim)].slice(-height);
 					if (confirm) {
 						const [title, ...rest] = counts();
-						return frame(title!, rest.flatMap(wrap), zh ? "Enter 確認送出 · ← 修改 · Esc 離開不送" : "Enter confirm · ← edit · Esc leave without sending");
+						const body = rest.flatMap(wrap), keys = zh ? "Enter 確認送出 · ← 修改 · Esc 離開不送" : "Enter confirm · ← edit · Esc leave without sending";
+						if (visibleWidth(title!) > cols || 1 + body.length + wrap(keys).length > height) {
+							drawn = false;
+							return frame(zh ? "請放大終端機以核對張數" : "Enlarge the terminal to see all counts", [], zh ? "← 修改 · Esc 離開不送" : "← edit · Esc leave without sending");
+						}
+						return frame(title!, body, keys);
 					}
 					const r = current();
 					if (detail && r) {
@@ -207,7 +212,9 @@ export async function drawSheet(d: Screen): Promise<End> {
 						const title = detail.editing ? detail.editing === "note" ? `${zh ? "條件" : "Condition"}: ${opt.label}` : zh ? "自己寫" : "Your answer" : `${r.name} · ${r.label}${c ? ` · ${c.asker.name}` : ""}`;
 						return frame(plain(title), [...body.slice(detail.scroll, detail.scroll + room), ...field], keys);
 					}
-					const keys = zh ? "↑↓ 移動 · 空白 勾選 · a 整組照建議 · A 全部照建議 · Enter 看內容或改答案 · s 送出 · Esc 離開" : "↑↓ move · Space mark · a group · A all recommended · Enter view/edit · s send · Esc leave";
+					const actions = zh ? "↑↓ 移動 · 空白 勾選 · a 整組照建議 · A 全部照建議" : "↑↓ move · Space mark · a group · A all recommended";
+					const submit = zh ? "Enter 看內容或改答案 · s 送出 · Esc 離開" : "Enter view/edit · s send · Esc leave";
+					const keys = [actions, submit].join(visibleWidth(`${actions} · ${submit}`) > cols ? "\n" : " · ");
 					const room = Math.max(1, height - wrap(keys).length - 1), line = lineOf(list, at);
 					top = Math.min(line, Math.max(top, line - room + 1));
 					const body: string[] = Array(Math.max(0, -top)).fill(""), sizes = new Map<string, number>();
