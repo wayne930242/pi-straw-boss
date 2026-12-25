@@ -169,6 +169,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 	});
 	const available = () => !torn && !underWay && !scheduled;
 	return {
+		pending: () => Boolean(scheduled || underWay),
 		canAdvise: () => available() && canAdvise(),
 		canAdviseHandover: () => available() && canAdviseHandover(),
 		addTool() {

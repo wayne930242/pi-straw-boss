@@ -49,8 +49,8 @@
   },
   "ade": {
     "ceiling": 64000,
-    "raw": 41801,
-    "gz": 11534,
-    "sha": "8173f8855ad81eb609e1b8ca1c5ea957d09d3d06"
+    "raw": 57387,
+    "gz": 17789,
+    "sha": "cca1c5a2d7f28f379c24d2cbf65d91e6682af47c"
   }
 }

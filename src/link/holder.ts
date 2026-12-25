@@ -638,6 +638,7 @@ export class LinkHolder {
 	list(only?: readonly string[]): AllyTeam[] { return this.board.list(only); }
 	private sendBoards(): Promise<void> { return this.board.sendBoards(); }
 	allySeen() { return this.board.allySeen(); }
+	lastPresence(team: string, device: string): number | undefined { return this.runs.get(team)?.presences.get(device)?.at; }
 	poolTargets() { return this.board.poolTargets(); }
 	/** The pool items a teammate's last board names (the items it received, Phase C). */
 	poolBoard(team: string, device: string) { return this.runs.get(team)?.boards.get(device)?.board.pool; }

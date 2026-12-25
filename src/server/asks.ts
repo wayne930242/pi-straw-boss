@@ -39,11 +39,24 @@ function read(slot: Slot, workspace: string): AskEntry[] {
 }
 
 export function createAsks(slot: Slot, now: () => number = Date.now) {
+	// Only addresses and deadlines for the net. Seed once after restart; writes below keep it current.
+	const due = new Map<string, { for: string; expires: number }[]>();
+	const remember = (ws: string, entries: AskEntry[]) => due.set(ws, entries.filter((a) => !a.used).map((a) => ({ for: a.for, expires: a.expires })));
+	let seeded = false;
 	const write = (workspace: string, entries: AskEntry[]) => {
 		ensureDir(towerDir(slot, workspace));
 		writeDurable(file(slot, workspace), { entries });
+		remember(workspace, entries);
 	};
 	return {
+		waking(): Set<string> {
+			if (!seeded) {
+				for (const { workspace } of listServices(slot)) if (!due.has(workspace)) remember(workspace, read(slot, workspace));
+				seeded = true;
+			}
+			const at = now();
+			return new Set([...due.values()].flatMap((rows) => rows.filter((r) => r.expires > at).map((r) => r.for)));
+		},
 		/** An ask went out: it waits for its answer for 24 hours. */
 		open(entry: AskEntry): void {
 			const live = read(slot, entry.workspace).filter((e) => e.expires > now() && !e.used);

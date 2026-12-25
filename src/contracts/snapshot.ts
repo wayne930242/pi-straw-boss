@@ -1,3 +1,4 @@
+import type { restRaisers } from "../waitlapse.ts";
 import type { Background } from "../activity/facts.ts";
 import type { NetEvent, Tick } from "../activity.ts";
 import type { Pending } from "../ask.ts";
@@ -10,6 +11,7 @@ import type { LinesView } from "../lineview.ts";
 import type { LinkSummary } from "../link/holdertypes.ts";
 import type { Monitor } from "../monitors.ts";
 import type { PoolRow } from "../pool/view.ts";
+import type { Rest } from "../rest.ts";
 import type { TodoSum } from "../todo.ts";
 import type { NetLoad, Yards } from "../train/yardview.ts";
 import type { TrainId } from "../trainrole.ts";
@@ -27,7 +29,7 @@ export interface Queued { text: string; as: "steer" | "followUp" | "start"; /** 
 /** What pi says of a session's compaction: `at`, the tokens from which it compacts by itself (none: it does not, or that is not known), and whether one runs now. */
 export interface Compact { at?: number; running?: true }
 /** `ended`: a subagent whose run is over (Row.ended); the page clears its finished alert. */
-export interface Unit extends Shelf, Lately { steeredAt?: string; queued?: Queued[]; monitors?: Monitor[]; compact?: Compact; id: string; key: string; /** The agent this session is part of, by the id of its first session, how many of its sessions came before, and the one right before: a rotation or a handover goes on as the same agent (server/agents.ts). All absent: the session is the first of an agent of its own, `key`. */ agent?: string; step?: number; from?: string; control: boolean; name: string; /** A subagent's full name when its row shows another (Row.alias): a todo's owner and `/boss send` name it so. */ alias?: string; role: "main" | "member" | "train" | "subagent" | "outside"; /** A main's kind, from its pane's `sb_duty` token (docs/specs/2026-11-09-agent-kinds.md §2); a launched subagent's, from the agent role its launch script names (D16). */ duty?: Duty; /** A standing main that holds its project's lead seat (src/lead.ts). */ lead?: true; /** A train's project and code (its pane's `sb_train` token). */ train?: TrainId; mark: Mark; note?: string; subs: Unit[]; pending?: Pending; ended?: boolean; /** When that run ended (Row.endedAt). */ endedAt?: number; /** How many open questions to the boss this unit asks (docs/specs/2026-11-28-boss-asks.md); the server counts them into the page's reading. */ asks?: number }
+export interface Unit extends Shelf, Lately { steeredAt?: string; queued?: Queued[]; monitors?: Monitor[]; compact?: Compact; /** Why it rests (rest.ts); none while it works without a question for the boss, or when that is not known. */ rest?: Rest; id: string; key: string; /** The agent this session is part of, by the id of its first session, how many of its sessions came before, and the one right before: a rotation or a handover goes on as the same agent (server/agents.ts). All absent: the session is the first of an agent of its own, `key`. */ agent?: string; step?: number; from?: string; control: boolean; name: string; /** A subagent's full name when its row shows another (Row.alias): a todo's owner and `/boss send` name it so. */ alias?: string; role: "main" | "member" | "train" | "subagent" | "outside"; /** A main's kind, from its pane's `sb_duty` token (docs/specs/2026-11-09-agent-kinds.md §2); a launched subagent's, from the agent role its launch script names (D16). */ duty?: Duty; /** A standing main that holds its project's lead seat (src/lead.ts). */ lead?: true; /** A train's project and code (its pane's `sb_train` token). */ train?: TrainId; mark: Mark; note?: string; subs: Unit[]; pending?: Pending; ended?: boolean; /** When that run ended (Row.endedAt). */ endedAt?: number; /** How many open questions to the boss this unit asks (docs/specs/2026-11-28-boss-asks.md); the server counts them into the page's reading. */ asks?: number }
 export interface Tab { id: string; label: string; units: Unit[] }
 export interface Outpost extends Lately { id: string; label: string; mark: Mark }
 /** A run's proposal the boss has not answered; `cites` is the boss message it comes from. */ export interface MemoryProposal { id: string; op: "add" | "retire"; kind: "standing" | "decision"; text: string; target?: string; cites?: string }
@@ -41,7 +43,7 @@ export interface WaitCardView {
 	from?: { /** On the server; the net swaps it for `key`. */ id?: string; name: string; role: string; workspace?: string; tab?: string; gone?: true; key?: string; /** `key` is not the raiser's: it left the net, and its agent goes on in this session. */ heir?: true };
 }
 export interface WaitPressView { act: "done" | "choose" | "secret" | "decline" | "restate"; option?: number; reason?: string; at: string; main?: { status: "delivered" | "queued" | "gone" | "failed" | "asked"; at: string }; secretAsked?: string }
-export interface MemorySummary { rev: number; standing: number; decisions: number; waits: number; /** The open waits for the boss, with their text; `answered`: when the boss answered it (their message named it) and the tower has not resolved it yet. */ bossWaits: BossWait[]; /** What runs proposed and the boss has neither confirmed nor rejected. */ proposals: MemoryProposal[]; /** The memory file cannot be read: nothing in it can be changed until it is fixed. */ problem?: string }
+export interface MemorySummary { [restRaisers]?: { id: string; lapsed: boolean }[]; rev: number; standing: number; decisions: number; waits: number; /** The open waits for the boss, with their text; `answered`: when the boss answered it (their message named it) and the tower has not resolved it yet. */ bossWaits: BossWait[]; /** What runs proposed and the boss has neither confirmed nor rejected. */ proposals: MemoryProposal[]; /** The memory file cannot be read: nothing in it can be changed until it is fixed. */ problem?: string }
 /** A workspace tower as the page sees it. The queue becomes `queued` rows; file paths and event readers stay in the server's registry. */
 export interface TowerService {
 	/** The tower's memory in counts (src/server/towermemory.ts): the standing instructions, decisions, and waits the panel opens. */

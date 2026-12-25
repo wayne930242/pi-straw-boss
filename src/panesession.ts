@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { retryTurns } from "./retryturn.ts";
@@ -46,14 +48,14 @@ export function sessionConfig({ rotation, run: given, world: reading, api = herd
 	return { rotation, run, world, api, call, copy, env, sleep, promptDir, openUrl, watch, stateDir, autoTower, nudgeMs, version, guardMs, couple, events, detectMs, now, later, adoptMs, restoreMs, integrationMs, joinRetryMs, link, server, ask, startRead, runSide, face, cwd, idleLook, leadAskMs };
 }
 
-type Parent = Pick<Parameters<typeof startBridge>[1], "close" | "park" | "reload"> & { silent(): boolean; ask: Ask };
+type Parent = Pick<Parameters<typeof startBridge>[1], "close" | "park" | "reload"> & { silent(): boolean; ask: Ask; rotating(): boolean };
 
 /** Common to every pane. The parent's train sign and rotation fence must precede even the bridge. */
 export function registerPane(kit: Kit, parent?: Parent) {
 	const { pi, cfg, guiDir, s } = kit, { env } = cfg;
 	const retry = retryTurns();
 	const bridge = startBridge(pi, {
-		todoChanged: () => progress.changed(), verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined,
+		rest: { loopsDir: join(homedir(), ".pi", "loops"), gone: () => Boolean(s.saved.successor), moving: () => Boolean(s.rotating || s.fence || s.saved.pendingTransfer || s.saved.pendingRotation || parent?.rotating() || parent?.reload?.pending?.()) }, todoChanged: () => progress.changed(), verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined,
 		close: parent?.close ?? (() => "A subagent is closed by the session that launched it."), park: parent?.park, reload: parent?.reload,
 	});
 	const progress = registerProgress(kit);

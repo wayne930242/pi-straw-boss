@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { capDir, PAUSE_EVENT, readCaps } from "../src/capacity.ts";
 import { World } from "./fakes.ts";
+import { HELD_EVENT } from "../src/snooze.ts";
 import { ENTRY } from "../src/state.ts";
 
 // A main's capacity file (src/capfill.ts): written from its todo list and the pause seam, the pause cleared by `resumed` or a new turn and kept across a /reload, the file gone at the quit.
@@ -66,6 +67,8 @@ test("boss_snooze: the open todos and the snoozes reach the capacity file; refus
 	const a = world.agent({ id: "a1", name: "api-main", pane: "wA:p1", tab: "wA:t1", deps: { now, ask } });
 	await a.start();
 	await a.promote();
+	const heard: unknown[] = [];
+	a.on(HELD_EVENT, (v) => heard.push(v));
 	setTodos(a, [{ id: 1, subject: "done", status: "completed" }, { id: 3, subject: "deploy the api", status: "pending" }, { id: 5, subject: "review", status: "in_progress", metadata: { waitsOn: "boss" } }]);
 	await a.fire("turn_end");
 	assert.deepEqual(capOf("a1")!.todos, [{ id: 3, subject: "deploy the api" }, { id: 5, subject: "review", until: 8.64e15 }]);
@@ -75,13 +78,19 @@ test("boss_snooze: the open todos and the snoozes reach the capacity file; refus
 	assert.deepEqual(s.map((x) => [x.why, x.until - x.at]), [["CI runs", 30 * 60_000]]);
 	await a.tool("boss_snooze", { why: "lands next", watch: "train-a", todo: 3 });
 	assert.deepEqual(capOf("a1")!.snoozes!.map((x) => [x.why, x.todo, x.watch]), [["CI runs", undefined, undefined], ["lands next", 3, "train-a"]]);
+	assert.deepEqual(heard.at(-1), { snoozes: capOf("a1")!.snoozes }, "its bridge hears of them (restfacts.ts)");
 	for (const [input, error] of [[{ for: "30m" }, /why/], [{ why: "x", for: "1h", todo: 1 }, /no open todo #1/], [{ why: "x", watch: "other" }, /start boss_watch on it first/]] as const)
 		await assert.rejects(a.tool("boss_snooze", input as never), error, JSON.stringify(input));
 	const carry = [...a.entries];
 	await a.stop("reload");
-	const b = await main(carry);
+	const b = world.agent({ id: "a1", name: "api-main", pane: "wA:p1", tab: "wA:t1", deps: { now } }), again: { snoozes?: unknown[] }[] = [];
+	b.on(HELD_EVENT, (v) => again.push(v as { snoozes?: unknown[] }));
+	b.entries.push(...(carry as never[]));
+	await b.start();
+	await b.promote();
 	await b.fire("turn_end");
 	assert.equal(capOf("a1")!.snoozes?.length, 2, "a /reload keeps the snoozes");
+	assert.equal(again.at(-1)?.snoozes?.length, 2, "and tells the new bridge");
 	setTodos(b, [{ id: 3, subject: "deploy the api", status: "completed" }]);
 	await b.fire("turn_end");
 	assert.deepEqual(capOf("a1")!.snoozes!.map((x) => x.why), ["CI runs"], "a todo's snooze goes with the todo");

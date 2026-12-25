@@ -16,6 +16,7 @@ import { type Monitor, monitorsOk } from "./monitors.ts";
 import type { Compact } from "./contracts/snapshot.ts";
 import { todoOk, type TodoSum } from "./todo.ts";
 import type { SbFacts } from "./reloadself.ts";
+import { type RestWire, wireOf } from "./rest.ts";
 
 // The hub, in the session that runs the GUI server: it takes the dialog lists bridges relay (bridge.ts), binds each to the unit on the
 // bridge's pane, decides whether the page may answer it, and carries an answer to that bridge. A list counts only from the session intercom
@@ -164,7 +165,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		const queued = msg.type === "dialogs" && Array.isArray(msg.queued) && msg.queued.length <= MAX_QUEUED && msg.queued.every((q) => typeof q?.text === "string" && q.text.length <= QUEUED_TEXT && (q.as === "steer" || q.as === "followUp")) ? msg.queued.map(({ text, as }) => ({ text, as })) : undefined;
 		const monitors = msg.type === "dialogs" && monitorsOk(msg.monitors) ? msg.monitors.map(({ id, what, status, exit, last, load, lines, at, ended }) => ({ id, what, status, exit, last, load, lines, at, ended })) : undefined;
 		const todo = msg.type === "dialogs" && todoOk(msg.todo) ? { done: msg.todo.done, total: msg.todo.total, ...(msg.todo.now && { now: msg.todo.now }), ...(msg.todo.graph && { graph: msg.todo.graph }), ...(msg.todo.doing !== undefined && { doing: msg.todo.doing }), ...(msg.todo.doingUid && { doingUid: msg.todo.doingUid }), ...(msg.todo.runs && { runs: msg.todo.runs.map(({ id, run, uid }) => ({ id, run, ...(uid && { uid }) })) }), ...(msg.todo.steps && { steps: msg.todo.steps.map(({ id, kind, status, name, round, outcome }) => ({ id, kind, status, ...(name !== undefined && { name }), ...(round !== undefined && { round }), ...(outcome && { outcome }) })) }) } : undefined;
-		if (closed && str(msg.pane) && (msg.file === null || str(msg.file)) && Array.isArray(msg.dialogs) && msg.dialogs.every(valid)) (noteAllows(from, msg), bridges.set(from, { ...msg, seenEpoch: channel?.snapshot().owner?.epoch, ...(docs ? { documents: docs } : { documents: [], docsCut: true as const }), queued, monitors, background: backgroundOf(msg.background), compact: compactOf(msg.compact), todo, can: Array.isArray(msg.can) ? (["park", "reload"] as const).filter((c) => msg.can!.includes(c)) : undefined, sb: sbOk(msg.sb) }), changed());
+		if (closed && str(msg.pane) && (msg.file === null || str(msg.file)) && Array.isArray(msg.dialogs) && msg.dialogs.every(valid)) (noteAllows(from, msg), bridges.set(from, { ...msg, seenEpoch: channel?.snapshot().owner?.epoch, ...(docs ? { documents: docs } : { documents: [], docsCut: true as const }), queued, monitors, background: backgroundOf(msg.background), compact: compactOf(msg.compact), todo, rest: wireOf(msg.rest), can: Array.isArray(msg.can) ? (["park", "reload"] as const).filter((c) => msg.can!.includes(c)) : undefined, sb: sbOk(msg.sb) }), changed());
 		else if (msg.type === "dialogs" && bridges.has(from)) delete bridges.get(from)!.seenEpoch;
 		if (msg.type === "ack") waiting.get([from, msg.bridgeId, msg.id, msg.answerId].join("\n"))?.(msg);
 		if (msg.type === "retry-turn-result") retries.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(msg.local === true);
@@ -292,7 +293,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		/** Binds each relayed list to a unit, from this net reading's sessions and registry. */
 		relayed(sessions, refs) {
 			[bound, targets, reach, placed] = [new Map(), new Map(), new Map(), new Map()];
-			const shelved: { key: string; from: string; bridgeId: string; docs: Doc[] }[] = [], cut = new Set<string>(), queues = new Map<string, Queued[]>(), mons = new Map<string, Monitor[]>(), backgrounds = new Map<string, Background>(), todos = new Map<string, TodoSum>(), compacts = new Map<string, Compact>();
+			const shelved: { key: string; from: string; bridgeId: string; docs: Doc[] }[] = [], cut = new Set<string>(), queues = new Map<string, Queued[]>(), mons = new Map<string, Monitor[]>(), backgrounds = new Map<string, Background>(), todos = new Map<string, TodoSum>(), compacts = new Map<string, Compact>(), rests = new Map<string, { session: string; rest: RestWire }>();
 			for (const [from, b] of bridges) {
 				const pane = sessions.find((s) => s.id === from)?.herdrLocation?.paneId, file = pane ? canonical(b.file ?? undefined) : undefined;
 				if (pane) placed.set(from, pane);
@@ -303,11 +304,12 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 				if (ref && b.monitors?.length) mons.set(ref.key, b.monitors);
 				if (ref && b.todo) todos.set(ref.key, b.todo);
 				if (ref && b.compact) compacts.set(ref.key, b.compact);
+				if (ref && b.rest) rests.set(ref.key, { session: from, rest: b.rest });
 				if (ref && (b.dialogs.length || b.closed.length)) bound.set(ref.key, { from, b });
 			}
 			const cards = caps.bind(shelved, new Set([...bridges].flatMap(([from, b]) => (b.documents ?? []).map((d) => `${from}\n${b.bridgeId}\n${d.id}`))));
 			shelves = new Map([...cards].flatMap(([key, docs]): [string, Shelf][] => (docs.length || cut.has(key) ? [[key, { ...(docs.length ? { docs } : {}), ...(cut.has(key) ? { docsCut: true as const } : {}) }]] : [])));
-			return { dialogsOf: (key) => bound.get(key)?.b.dialogs, merge, docsOf: (key) => shelves.get(key), queuedOf: (key) => queues.get(key), monitorsOf: (key) => mons.get(key), backgroundOf: key => backgrounds.get(key), todoOf: (key) => todos.get(key), compactOf: (key) => compacts.get(key) };
+			return { dialogsOf: (key) => bound.get(key)?.b.dialogs, merge, docsOf: (key) => shelves.get(key), queuedOf: (key) => queues.get(key), monitorsOf: (key) => mons.get(key), backgroundOf: key => backgrounds.get(key), todoOf: (key) => todos.get(key), compactOf: (key) => compacts.get(key), restOf: (key) => rests.get(key) };
 		},
 		/** How a dialog that is no longer open here ended: `accepted` for the answer that won it, else `stale` with who closed it. */
 		ended(key, dialog, answerId) {

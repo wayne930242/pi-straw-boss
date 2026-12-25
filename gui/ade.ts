@@ -1,4 +1,5 @@
 import type { Net } from "../src/contracts/snapshot.ts";
+import { mountRest } from "./aderest.ts";
 import { mountList, opener, startAt } from "./adelist.ts";
 import { agentOf } from "./agent.ts";
 import { h } from "./dom.ts";
@@ -84,6 +85,7 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 		if (net) list.draw(net, term ? term.id : "key" in at ? at.key : at.view === "head" ? net.head?.key : undefined);
 	}
 	return {
+		mountRest,
 		/** `on`: the page is in ADE, and not on the settings page. `shown`: the session the route stands for (pagecore.ts `drawn`). */
 		draw(on: boolean, snap: Net | undefined, to: Route, shown: Route) {
 			list.el.hidden = menu.hidden = !on;

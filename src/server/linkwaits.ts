@@ -207,6 +207,10 @@ const excerptOf = (text: string) => clean(text.replace(/^\[waits on you: [^\]\n]
 
 export function createLinkWaits(d: WaitsDeps) {
 	const words = () => WORDS[d.locale()];
+	// A closing state wakes the raiser. Keep the ids here, not the peer's text or a second ledger.
+	const due = new Map<string, string[]>();
+	const remember = (ws: string, ledger: Ledger) => due.set(ws, ledger.entries.flatMap((w) => w.dir === "out" && w.raiser && (isOpen(w) || w.pendingLine) ? [w.raiser.id] : []));
+	let seeded = false;
 	/**
 	 * One change of a workspace's ledger, read and written whole; the router is the only writer. A file it cannot read is never written over. Every change goes through here, so here the event ledger (ledger.ts) hears a wait
 	 * opened (`link_wait_open`) and one that closed (`link_wait_done`), with the raiser of an out wait or the main that holds an in wait.
@@ -220,6 +224,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		const was = new Map(ledger.entries.map((w) => [w.n, isOpen(w)]));
 		const value = fn(ledger);
 		writeWaits(d.slot, ws, ledger);
+		remember(ws, ledger);
 		for (const w of ledger.entries) {
 			const open = was.get(w.n), session = w.dir === "out" ? w.raiser?.id : (w.claimedBy ?? w.toldTo?.[0])?.id;
 			if (open === undefined) noteLedger(d.slot.stateDir, { kind: "link_wait_open", id: `L${w.n}`, session, workspace: ws }, d.now());
@@ -844,6 +849,13 @@ export function createLinkWaits(d: WaitsDeps) {
 			change(ws, (l) => l.entries.filter((e) => e.card === card && e.folded).forEach((e) => (delete e.card, delete e.folded)));
 			return sent.ok ? sent.queued ? "queued" : "delivered" : "failed";
 		}),
+		waking(): Set<string> {
+			if (!seeded) {
+				for (const ws of d.workspaces()) if (!due.has(ws)) remember(ws, readWaits(d.slot, ws));
+				seeded = true;
+			}
+			return new Set([...due.values()].flat());
+		},
 		/** The `waits` section of `board_read`: the open waits of the workspaces given (a local reader's own), or of the teams given (a remote turn's or an ally run's senders). */
 		view(scope: { workspaces?: readonly string[]; teams?: readonly string[]; device?: string; wait?: string }): Record<string, unknown>[] {
 			const wss = scope.workspaces ?? d.workspaces();

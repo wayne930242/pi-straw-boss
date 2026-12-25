@@ -26,9 +26,10 @@ html[data-mode="ade"] .ade-row[data-fold] > .ade-turn { visibility: visible; }
 html[data-mode="ade"] .ade-turn::before { content: "›"; display: block; color: var(--dim); font: 16px/1 var(--sans); }
 html[data-mode="ade"] .ade-row[data-fold="open"] > .ade-turn::before { transform: rotate(90deg); }
 html[data-mode="ade"] .ade-go { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--dim); font: 13px/28px var(--sans); text-align: left; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-html[data-mode="ade"] .ade-row:is([data-word="need"], [data-word="error"], [data-word="busy"]) > .ade-go { color: var(--text); }
-html[data-mode="ade"] .ade-word { flex: none; padding: 0 10px 0 8px; color: var(--dim); font: 12px var(--sans); }
+html[data-mode="ade"] .ade-row:is([data-word="need"], [data-word="error"], [data-word="busy"], [data-word="stopped"]) > .ade-go { color: var(--text); }
+html[data-mode="ade"] .ade-word { flex: none; max-width: 112px; padding: 0 10px 0 8px; overflow: hidden; color: var(--dim); font: 12px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
 html[data-mode="ade"] .ade-row:is([data-word="need"], [data-word="error"]) > .ade-word { color: var(--amber); font-weight: 600; }
+html[data-mode="ade"] .ade-row[data-word="stopped"] > .ade-word { color: var(--text); font-weight: 600; } /* bold, with no colour: that is for what waits for him */
 html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-go { padding-left: 8px; color: var(--dim); font-size: 12px; font-weight: 600; }
 html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-turn { order: 1; }
 html[data-mode="ade"] .ade-row[data-kind="project"][data-fold="open"]:not(:hover) > .ade-turn { visibility: hidden; }
@@ -39,6 +40,7 @@ html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-below, .ade-set):active { bac
 html[data-mode="ade"] .ade-none { margin: 10px 16px; color: var(--dim); font: 13px/20px var(--sans); }
 html[data-mode="ade"] .ade-below { flex: none; height: 28px; margin: 4px 8px 0; padding: 0 0 0 24px; border: 0; border-radius: 6px; background: none; color: var(--amber); font: 600 12px var(--sans); text-align: left; cursor: pointer; }
 html[data-mode="ade"] .ade-set { flex: none; align-self: flex-start; margin: 4px 8px 0; padding: 0 10px; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); text-decoration: none; }
+html[data-mode="ade"] .ade-below[data-word="stopped"] { color: var(--text); }
 html[data-mode="ade"] :is(.ade-list, .ade-start, .ade-plain, .comms-head, .dossier) :is(a, button, input):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
 html[data-mode="ade"] .ade-rows :is(a, button):focus-visible { outline-offset: -2px; }
 html[data-mode="ade"] .ade-list .ade-search:focus-visible { outline-offset: -1px; } /* on its border: one ring */
@@ -114,9 +116,27 @@ html[data-mode="ade"] .dossier-in > :is(.portrait, h3, .d-line) { display: none;
 html[data-mode="ade"] .dossier-in > .tag { color: var(--text); font: 600 15px/28px var(--sans); letter-spacing: 0; text-transform: none; }
 html[data-mode="ade"] .dossier.full .d-x { display: block; position: absolute; top: 0; right: -8px; width: 28px; height: 28px; min-height: 0; padding: 0; }
 html[data-mode="ade"] .dossier-in h4 { margin: 0; text-align: left; color: var(--dim); font: 600 12px/28px var(--sans); letter-spacing: 0; text-transform: none; }
-html[data-mode="ade"] .specs { gap: 0; font-size: 13px; }
-html[data-mode="ade"] .specs > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); min-height: 28px; padding: 4px 0; border: 0; background: none; text-align: left; }
-html[data-mode="ade"] .specs dt { color: var(--dim); font: 13px/20px var(--sans); letter-spacing: 0; text-transform: none; }
+html[data-mode="ade"] :is(.specs, .d-facts) { gap: 0; font-size: 13px; }
+html[data-mode="ade"] :is(.specs, .d-facts) > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); min-height: 28px; padding: 4px 0; border: 0; background: none; text-align: left; }
+html[data-mode="ade"] :is(.specs, .d-facts) dt { color: var(--dim); font: 13px/20px var(--sans); letter-spacing: 0; text-transform: none; }
+/* Why it rests, and what it could go on with. */
+html[data-mode="ade"] .d-rest { font: 13px/20px var(--sans); }
+html[data-mode="ade"] .d-rest[hidden] { display: none; }
+html[data-mode="ade"] .d-rest h3 { margin: 0 0 4px; color: var(--text); font: 600 15px/28px var(--sans); letter-spacing: 0; text-shadow: none; }
+html[data-mode="ade"] .d-rest p { margin: 0 0 8px; color: var(--dim); }
+html[data-mode="ade"] .d-rest h4 { margin-top: 12px; }
+html[data-mode="ade"] .d-rest small { color: var(--dim); font: 12px/20px var(--sans); }
+html[data-mode="ade"] .d-rest dd { overflow-wrap: anywhere; }
+html[data-mode="ade"] .d-rest dd small { display: block; }
+html[data-mode="ade"] .d-rest a { color: var(--text); text-decoration: underline; }
+html[data-mode="ade"] .d-go { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+html[data-mode="ade"] .d-go > .ade-act { flex: 0 1 auto; min-width: 0; min-height: 32px; margin: 0; padding: 0 12px; font-size: 13px; }
+html[data-mode="ade"] .d-go > .ade-act:disabled { border-color: var(--line); background: none; color: var(--ade-off); cursor: default; }
+html[data-mode="ade"] .d-rest ul { margin: 0; padding: 0; list-style: none; }
+html[data-mode="ade"] .d-rest li { display: flex; align-items: baseline; gap: 12px; padding: 4px 0; }
+html[data-mode="ade"] .d-rest li > span { flex: 1 1 60%; min-width: 0; overflow-wrap: anywhere; }
+html[data-mode="ade"] .d-rest li > small { flex: 0 1 auto; max-width: 50%; text-align: right; overflow-wrap: anywhere; }
+html[data-mode="ade"] .d-rest li.off > span { color: var(--dim); }
 /* The agents under this one: a row each, so that a name has the sheet's width. */
 html[data-mode="ade"] .dossier .formation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 html[data-mode="ade"] .dossier .token { grid-template-columns: 28px minmax(0, 1fr) fit-content(40%); align-items: center; justify-items: start; gap: 12px; box-sizing: border-box; width: calc(100% + 16px); margin-inline: -8px; min-height: 40px; padding: 4px 8px; border-radius: 6px; text-align: left; }
@@ -167,6 +187,8 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .ade-row { height: 44px; }
 	html[data-mode="ade"] .ade-row[data-kind="project"] { height: 36px; }
 	html[data-mode="ade"] .ade-go { font-size: 15px; line-height: 44px; }
+	html[data-mode="ade"] .ade-word { max-width: 168px; }
+	html[data-mode="ade"] .d-go > .ade-act { min-height: 44px; }
 	html[data-mode="ade"] .ade-set { padding: 0 14px; font-size: 14px; line-height: 44px; }
 	html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { padding-left: 200px; }
 	html[data-mode="ade"] .head-id > p { display: none; }
