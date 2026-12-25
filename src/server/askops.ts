@@ -110,7 +110,7 @@ export function startAsks(d: AskOpsDeps) {
 				case "asks-rows": {
 					const session = str(r.session, 128);
 					if (!session) return Promise.resolve({ ok: false, error: "asks-rows needs a session" });
-					return fresh().then((net) => ({ ok: true, rows: rowsFor(store.list({ open: true }).filter((r) => ((card) => !card || true)(cardOf(r))), net, session) }));
+					return fresh().then((net) => ({ ok: true, rows: rowsFor(store.list({ open: true }).filter((r) => ((card) => !card || (d.cardOpen?.(card) ?? true))(cardOf(r))), net, session) }));
 				}
 				default:
 					return undefined;
