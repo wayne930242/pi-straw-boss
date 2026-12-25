@@ -136,7 +136,7 @@ test("add, edit, delete and resolve are the boss's own writes, each with the rev
 
 test("R-F001: a settled card is listed with his whole words, where, when and who wrote them down, off the count, and reopen asks again; a session without a screen may not", async () => {
 	const h = harness(), quote = "好".repeat(300), at = new Date(NOW).toISOString();
-	updateMemory(h.slot, "wA", NOW, (m) => void m.entries.push({ id: "W1", kind: "wait", text: "Look", by: "run", via: "run", at, run: "r", for: "boss", state: "resolved", ended: at, outcome: "cut", settled: { by: "main-1", name: "app12-print", quote, where: "a form", at }, card: { type: "action", lang: "en", happened: "h", do: "Look at the preview", from: { id: "main-1", name: "app12-print", role: "main" } } } as never));
+	updateMemory(h.slot, "wA", NOW, (m) => void m.entries.push({ id: "W1", kind: "wait", text: "Look at the preview", by: "run", via: "run", at, run: "r", for: "boss", state: "resolved", ended: at, outcome: "cut", settled: { by: "main-1", name: "app12-print", quote, where: "a form", at }, card: { type: "action", lang: "en", happened: "h", do: "Look at the preview", from: { id: "main-1", name: "app12-print", role: "main" } } } as never));
 	await h.run("");
 	assert.match(h.last().text, /^Memory \(wA\): 0 standing · 0 decisions · 0 waits$/m);
 	assert.match(h.last().text, new RegExp(`W1  .*Look at the preview \\(you answered elsewhere: "${quote}" — a form, \\d+/\\d+ \\d\\d:\\d\\d, noted by app12-print; /boss memory reopen W1 asks you again\\)`));

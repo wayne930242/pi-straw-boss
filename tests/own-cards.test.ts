@@ -24,7 +24,7 @@ function rig(t: { after(fn: () => void): void }, server: () => Promise<Record<st
 }
 const card = (id: string) => ({ id, text: "t", at: new Date().toISOString(), state: "open", card: { type: "action", lang: "en", happened: "h", do: `Look at ${id}`, from: { id: "main-1", name: "m", role: "main" } } });
 const waits = (...ids: string[]) => async () => ({ ok: true, auto: { on: false }, towers: [{ workspace: "wA", label: "Alpha", waits: ids.map(card) }] });
-const row = (wait: string, id: number, session = "main-1") => ({ wait, item: { session, id, uid: "t_aaaaaaaaaa" } });
+const row = (wait: string, id: number, session = "main-1") => ({ wait, mine: session === "main-1", item: { session, id, uid: "t_aaaaaaaaaa" } });
 
 test("changing the waitsOn of a todo with an open card names that card and how to end it; another change, another todo, or a card that ended says nothing", async (t) => {
 	const { result } = rig(t, waits("W7", "W8"), [row("W7", 3), row("W8", 4, "main-2")]);

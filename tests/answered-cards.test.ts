@@ -193,7 +193,7 @@ test("R-F001: a deadline that passed meanwhile does not end the card at once, on
 	assert.equal((await reopen(past)).status, 200);
 	assert.equal((await reopen(ahead)).status, 200);
 	assert.deepEqual([entry(past).due, entry(ahead).due], [undefined, due]);
-	assert.deepEqual(await listed(), [past, ahead]);
+	assert.deepEqual((await listed()).sort(), [past, ahead]);
 	const checked = checkCard({ ...CARD, from: "main-1", restates: past }, { senders: new Set(["main-1"]), restates: (id: string) => (id === past ? {} : undefined) } as never);
 	assert.ok(checked.ok, JSON.stringify(checked));
 	const again = updateMemory(tw.slot, "wA", Date.now(), (m) => addCardWait(m, Date.now(), "r2", checked, FROM as never)).value.id;

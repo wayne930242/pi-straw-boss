@@ -4,12 +4,13 @@ import type { Mark } from "../src/netdata.ts";
 import { m } from "./sentences.ts";
 import { LABEL } from "./unitwords.ts";
 import type { Answer } from "./post.ts";
-import { clock as dated } from "./rosterwords.ts";
 import { waitLine } from "./waits.ts";
 import { lastOutcome, towerRows, towerStatus, type Subject, type TowerRow } from "./towerstate.ts";
 export type { Act } from "./towerstate.ts";
 export interface Row extends TowerRow<string> {}
 type Opts = { locale?: "en" | "zh-TW" };
+/** A clock time, with its date when that is not today. Its own line, since rosterwords.ts would bring its module into the page's first load. */
+const dated = (at: Date) => at.toLocaleString(undefined, { ...(at.toDateString() === new Date().toDateString() ? {} : { month: "numeric", day: "numeric" }), hour: "2-digit", minute: "2-digit", hour12: false });
 /** The path of a tower's buttons below `api/`: `tower/<workspace>`, or `head` for the head tower's stand-in (`api/tower/@head/…` answers 404, since the head has the one route family `api/head/…`). */
 export const towerRoute = (ws: string) => (ws === HEAD_KEY ? "head" : `tower/${encodeURIComponent(ws)}`);
 export type Word = (mk: Mark) => string;
@@ -115,7 +116,7 @@ export const proposalText = (p: Pick<MemoryProposal, "op" | "kind" | "text" | "t
 export const memoryChip = (s: MemorySummary, o?: Opts) => (s.proposals.length ? m.memory_counts_pending({ standing: s.standing, decisions: s.decisions, waits: s.waits, proposals: s.proposals.length }, o) : m.memory_counts({ standing: s.standing, decisions: s.decisions, waits: s.waits }, o));
 /** Where an entry came from, and for a wait its state: an entry is the boss's words or a proposal the boss confirmed, a wait is the tower's own note. */
 export function memoryMeta(e: MemoryEntry, o?: Opts): string {
-	if (e.settled) return m.memory_wait_settled({ quote: e.settled.quote, where: e.settled.where, name: e.settled.name, time: dated(Date.parse(e.settled.at), Date.now()) }, o);
+	if (e.settled) return m.memory_wait_settled({ quote: e.settled.quote, where: e.settled.where, name: e.settled.name, time: dated(new Date(e.settled.at)) }, o);
 	const from = e.kind === "wait" ? m.memory_by_run_note({}, o) : e.via === "proposal" ? m.memory_by_proposal({}, o) : m.memory_by_boss({}, o);
 	const who = e.kind !== "wait" ? undefined : e.for === "boss" ? m.memory_wait_boss({}, o) : m.memory_wait_agent({ who: e.on ?? "" }, o);
 	const state = e.state === "answered" ? (e.for === "boss" ? m.memory_wait_answered_boss({}, o) : m.memory_wait_answered({ who: e.on ?? "" }, o)) : e.state === "resolved" ? m.memory_wait_resolved({ outcome: e.outcome ?? "" }, o) : e.state === "expired" ? m.memory_wait_expired({}, o) : undefined;
