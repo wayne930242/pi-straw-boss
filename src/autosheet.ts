@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { decodeKittyPrintable, Editor, isKeyRelease, isKeyRepeat, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { decodeKittyPrintable, Editor, isKeyRelease, isKeyRepeat, matchesKey, parseKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { clock } from "./autostate.ts";
 import type { Locale } from "./locale.ts";
 import { digestOf, type Reply } from "./owners.ts";
@@ -48,9 +48,9 @@ export function sheetTitle(s: Snapshot, zh: boolean, status = false): string {
 	return [zh ? "今晚" : "Tonight", ...(!status && target ? [`${zh ? "做到" : "until"} ${clock(target)}`] : []), ...(current ? [`${s.reported ?? 0}/${s.asked ?? 0} ${zh ? "已回" : "reported"}`] : []), zh ? `${count} 張待決` : `${count} open`, ...(status ? ["/boss auto ask"] : [])].join(" · ");
 }
 interface Option { label: string; answer?: Mark["answer"]; index?: number }
-interface Detail { options: Option[]; index: number; scroll: number; follow: boolean; editing?: "note" | "text" }
+interface Detail { row: Row; closed?: boolean; options: Option[]; index: number; scroll: number; follow: boolean; editing?: "note" | "text" }
 interface Screen {
-	lang: Locale; ui: Pick<ExtensionContext["ui"], "custom">; marks: Marks; first: Snapshot;
+	tool: boolean; lang: Locale; ui: Pick<ExtensionContext["ui"], "custom">; marks: Marks; first: Snapshot;
 	signal: AbortSignal; stopped(): string | undefined; now(): number;
 	every(fn: () => void, ms: number): () => void; refresh(): Promise<Snapshot>;
 }
@@ -91,7 +91,10 @@ export async function drawSheet(d: Screen): Promise<End> {
 	const update = (s: Snapshot) => {
 		const before = current(), next = rows(s, zh), same = next.findIndex(r => r.key === before?.key), invalid = [];
 		for (const [key, m] of marks) if (!next.some(r => r.key === key && r.digest === m.digest)) { marks.delete(key); invalid.push(m.name); }
-		if (before && before.digest !== next[same]?.digest) { detail = undefined; if (!invalid.includes(before.name)) invalid.push(before.name); }
+		if (before && before.digest !== next[same]?.digest) {
+			if (detail?.editing) detail.closed = true; else detail = undefined;
+			if (!invalid.includes(before.name)) invalid.push(before.name);
+		}
 		if (invalid.length) {
 			confirm = undefined;
 			hint = `${invalid.join(", ")}: ${zh ? "已變更或關閉，未勾選" : "changed or closed; unmarked"}`;
@@ -102,7 +105,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 		at = to; list = next; snapshot = s;
 	};
 	update(snapshot);
-	let stop = () => {}, close = () => {}, result: End = { changed, reason: left };
+	let stop = () => {}, stopReady = () => {}, stopKey = () => {}, close = () => {}, result: End = { changed, reason: left };
 	const abort = () => close();
 	const mount = { overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%", maxHeight: "100%" }, blocked: { kind: "question", message: zh ? "今晚的決策清單" : "Tonight’s decisions" } } as const;
 	try {
@@ -111,6 +114,12 @@ export async function drawSheet(d: Screen): Promise<End> {
 			const finish = (reason?: string, batch?: Marks) => { if (!settled) { settled = true; result = { changed, reason, batch }; done(); } };
 			close = () => finish(zh ? "已中止" : "Stopped");
 			signal.addEventListener("abort", abort, { once: true }); if (signal.aborted) queueMicrotask(close);
+			let readyAt = 0, lastKey = -Infinity;
+			const shield = () => {
+				stopReady(); readyAt = d.now() + 1000;
+				stopReady = d.every(() => { if (d.now() >= readyAt) { stopReady(); if (!settled) tui.requestRender(); } }, 1000);
+			};
+			if (d.tool) shield();
 			const refresh = async () => {
 				if (settled) return;
 				const no = d.stopped(); if (no) return finish(no);
@@ -121,7 +130,10 @@ export async function drawSheet(d: Screen): Promise<End> {
 					const next = await d.refresh(); if (settled) return;
 					if (next.waits.auto || next.round?.state === "night") return finish(zh ? "自動模式已開啟" : "Auto mode started");
 					if (snapshot.round?.id !== next.round?.id || snapshot.round?.state !== next.round?.state) return finish(zh ? "本輪已結束或換輪" : "The round ended or changed");
-					update(next); if (!confirm) drawn = false; tui.requestRender();
+					const hadDetail = !!detail, hadConfirm = !!confirm;
+					stopKey(); update(next);
+					if ((hadDetail && !detail) || (hadConfirm && !confirm)) shield();
+					if (!confirm) drawn = false; tui.requestRender();
 				} catch (e) { finish(String(e)); } finally { checking = false; }
 			};
 			stop = d.every(() => void refresh(), 2000);
@@ -133,18 +145,19 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (prev && "replies" in prev) editor.setText(prev.replies[0][type] ?? "");
 			};
 			const key = (data: string) => {
-				const r = current(), back = matchesKey(data, "escape"), enter = matchesKey(data, "enter"), step = matchesKey(data, "down") ? 1 : matchesKey(data, "up") ? -1 : 0;
+				const r = detail?.row ?? current(), back = matchesKey(data, "escape"), enter = matchesKey(data, "enter"), step = matchesKey(data, "down") ? 1 : matchesKey(data, "up") ? -1 : 0;
 				if (confirm) {
 					if (back) return finish(left);
-					if (matchesKey(data, "left")) confirm = undefined;
-					else if (enter && drawn) finish(undefined, confirm);
+					if (!enter) confirm = undefined;
+					else if (drawn) finish(undefined, confirm);
 					return;
 				}
 				if (detail && r) {
 					const o = detail.options[detail.index]!;
 					if (detail.editing && editor) {
-						if (back) { detail.editing = undefined; editor = undefined; return; }
+						if (back) { if (detail.closed) detail = undefined; else detail.editing = undefined; editor = undefined; return; }
 						if (enter) {
+							if (detail.closed) return;
 							const text = editor.getExpandedText(); if (!text.trim()) return;
 							if (detail.editing === "note") mark(r, `${o.label} + ${text}`, { replies: [{ choices: [o.index!], note: text }] });
 							else mark(r, text, { replies: [{ text }] });
@@ -168,8 +181,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (!r || !drawn) return;
 				hint = "";
 				if (step) at = Math.max(0, Math.min(list.length - 1, at + step));
-				else if (enter) detail = { options: choices(r), index: 0, scroll: 0, follow: false };
-				else if (matchesKey(data, "space")) { if (!marks.delete(r.key)) { if (r.wait) detail = { options: choices(r), index: 0, scroll: 0, follow: false }; else recommend(r); } }
+				else if (enter) detail = { row: r, options: choices(r), index: 0, scroll: 0, follow: false };
+				else if (matchesKey(data, "space")) { if (!marks.delete(r.key)) { if (r.wait) detail = { row: r, options: choices(r), index: 0, scroll: 0, follow: false }; else recommend(r); } }
 				else if (data === "A" || matchesKey(data, "shift+a")) list.forEach(recommend);
 				else if (matchesKey(data, "a")) list.filter(x => x.group === r.group).forEach(recommend);
 				else if (matchesKey(data, "s") && marks.size) { confirm = new Map(marks); drawn = false; }
@@ -178,9 +191,27 @@ export async function drawSheet(d: Screen): Promise<End> {
 				get focused() { return focused; }, set focused(v: boolean) { focused = v; if (editor) editor.focused = v; },
 				invalidate: () => editor?.invalidate(),
 				handleInput(data) {
-					if (settled || signal.aborted || isKeyRelease(data) || (isKeyRepeat(data) && !matchesKey(data, "up") && !matchesKey(data, "down"))) return;
+					if (settled || signal.aborted || isKeyRelease(data)) return;
 					const no = d.stopped(); if (no) return finish(no);
-					active = d.now(); key(data); if (!settled) tui.requestRender();
+					active = d.now(); stopKey();
+					if (active < readyAt) { shield(); tui.requestRender(); return; }
+					const repeat = isKeyRepeat(data), arrow = matchesKey(data, "up") || matchesKey(data, "down");
+					const burst = active - lastKey < 30 || (data.length > 1 && !parseKey(data));
+					lastKey = active;
+					if (detail?.editing) {
+						if (!repeat) key(data);
+					} else if ((repeat || burst) && (!arrow || confirm)) {
+						confirm = undefined;
+					} else if (drawn && (confirm ? matchesKey(data, "enter") : !detail && (matchesKey(data, "space") || matchesKey(data, "a") || matchesKey(data, "shift+a") || data === "A"))) {
+						// Wait for the trailing edge too: the first key of a burst must not act on its own.
+						stopKey = d.every(() => {
+							if (d.now() - lastKey < 30) return;
+							stopKey(); if (settled || signal.aborted) return;
+							const why = d.stopped(); if (why) return finish(why);
+							if (drawn) key(data); if (!settled) tui.requestRender();
+						}, 30);
+					} else key(data);
+					if (!settled) tui.requestRender();
 				},
 				render(width) {
 					drawn = true;
@@ -196,7 +227,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 						}
 						return frame(title!, body, keys);
 					}
-					const r = current();
+					const r = detail?.row ?? current();
 					if (detail && r) {
 						const c = r.card, n = c?.need, prior = marks.get(r.key)?.answer;
 						const lines = r.wait ? cardTitle(lang, false, r.wait.tower, r.wait.wait).split("\n") : [r.question, risks(r), `${zh ? "影響範圍" : "Where"}: ${placesText(n!.where)}`, `${zh ? "原因" : "Why"}: ${n!.why}`, `${zh ? "建議理由" : "Because"}: ${n!.because}`, `${zh ? "復原" : "Undo"}: ${n!.undo || (zh ? "不能復原" : "irreversible")}`, `${zh ? "未答" : "If unanswered"}: ${n!.without}`];
@@ -204,7 +235,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 						if (prior) body.push(...wrap(`${zh ? "已勾選" : "Marked"}: ${plain(marks.get(r.key)!.label)}`));
 						for (const [i, o] of detail.options.entries()) { starts.push(body.length); body.push(...wrap(`${i === detail.index ? "❯" : " "} ${plain(o.label)}`)); }
 						const opt = detail.options[detail.index]!, note = opt.index !== undefined;
-						const keys = detail.editing ? zh ? "Enter 勾選 · Shift+Enter 換行 · ←→ 移動 · Backspace 刪字 · Esc 返回" : "Enter mark · Shift+Enter newline · ←→ move · Backspace erase · Esc back" : zh ? `↑↓ 選擇 · Enter 勾選${note ? " · n 加條件" : ""} · PgUp/PgDn 捲動 · Esc 返回` : `↑↓ pick · Enter mark${note ? " · n add condition" : ""} · PgUp/PgDn scroll · Esc back`;
+						const keys = detail.closed ? zh ? "這張卡已回答或撤回，未送出。可複製文字 · Esc 返回" : "Already answered or withdrawn. Not sent. Copy your text · Esc back" : detail.editing ? zh ? "Enter 勾選 · Shift+Enter 換行 · ←→ 移動 · Backspace 刪字 · Esc 返回" : "Enter mark · Shift+Enter newline · ←→ move · Backspace erase · Esc back" : zh ? `↑↓ 選擇 · Enter 勾選${note ? " · n 加條件" : ""} · PgUp/PgDn 捲動 · Esc 返回` : `↑↓ pick · Enter mark${note ? " · n add condition" : ""} · PgUp/PgDn scroll · Esc back`;
 						const field = detail.editing ? editor!.render(Math.max(3, cols)).map(s => cut(s)) : [];
 						const room = Math.max(1, height - wrap(keys).length - 1 - field.length);
 						if (detail.follow) detail.scroll = Math.min(starts[detail.index]!, Math.max(detail.scroll, (starts[detail.index + 1] ?? body.length) - room));
@@ -214,7 +245,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 					}
 					const actions = zh ? "↑↓ 移動 · 空白 勾選 · a 整組照建議 · A 全部照建議" : "↑↓ move · Space mark · a group · A all recommended";
 					const submit = zh ? "Enter 看內容或改答案 · s 送出 · Esc 離開" : "Enter view/edit · s send · Esc leave";
-					const keys = [actions, submit].join(visibleWidth(`${actions} · ${submit}`) > cols ? "\n" : " · ");
+					const keys = d.now() < readyAt ? zh ? "暫不接受按鍵，請停 1 秒" : "Keys ignored until you pause for 1 second" : [actions, submit, ...(readyAt ? [zh ? "可以操作" : "Ready"] : [])].join(visibleWidth(`${actions} · ${submit}`) > cols ? "\n" : " · ");
 					const room = Math.max(1, height - wrap(keys).length - 1), line = lineOf(list, at);
 					top = Math.min(line, Math.max(top, line - room + 1));
 					const body: string[] = Array(Math.max(0, -top)).fill(""), sizes = new Map<string, number>();
@@ -236,6 +267,6 @@ export async function drawSheet(d: Screen): Promise<End> {
 				},
 			};
 		}, mount);
-	} finally { stop(); signal.removeEventListener("abort", abort); }
+	} finally { stopKey(); stopReady(); stop(); signal.removeEventListener("abort", abort); }
 	return result;
 }

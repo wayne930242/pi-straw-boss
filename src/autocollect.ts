@@ -114,7 +114,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			if (first.waits.auto || first.round?.state === "night" || stopped() || ac.signal.aborted) throw new Error(stopped() ?? "Sheet stopped");
 			if (collecting(first.round)) watch();
 			message = await asBoss(() => d.here(async () => {
-				const out = await drawSheet({ ui: ctx.ui, lang: lang(), marks, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
+				const out = await drawSheet({ tool, ui: ctx.ui, lang: lang(), marks, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
 				const result = out.batch ? await send(out.batch, ac.signal, zh, first) : out.reason;
 				return [...out.changed, result, ...(!out.batch || marks.size ? [kept()] : [])].join("\n");
 			}));
