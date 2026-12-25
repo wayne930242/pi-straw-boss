@@ -60,6 +60,27 @@ for (const [hours, due, state, expected] of [[1, false, "open", "you"], [25, fal
 	assert.equal(rest(unit("a"), STOPPED, { net: { head: { service: { memory } } as never } })?.why, expected);
 });
 
+for (const hours of [1, 25]) test(`a subagent's own card at ${hours}h names its intercom session, not its run`, () => {
+	const entry = { kind: "wait", for: "boss", state: "open", id: "W1", text: "Port?", at: new Date(NOW - hours * 3600_000).toISOString(), card: { happened: "Choose", do: "Port?", from: { id: "pi", name: "worker", role: "session" } } };
+	const memory = memorySummary({ rev: 1, entries: [entry], proposals: [] } as never, NOW);
+	const kid = unit("run", { role: "subagent" }), top = unit("main", { subs: [kid] });
+	settleRests(netOf([top], { head: { service: { memory } } as never }), { said: (key) => ({ session: key === "run" ? "pi" : key, rest: STOPPED }), watches: book(), now: NOW });
+	assert.deepEqual([top.rest?.why, kid.rest?.why], ["wait", hours === 1 ? "you" : "lapsed"]);
+});
+
+for (const head of [false, true]) test(`unreadable ${head ? "head" : "workspace"} memory cannot rule out a card`, () => {
+	const kid = unit("kid", { role: "subagent" }), a = unit("a"), b = unit("b"), outside = unit("p", { role: "outside" }), asking = unit("q", { mark: "waiting" });
+	const net = netOf([a, asking]), base = net.bases[0]!;
+	base.outside.push(outside);
+	net.bases.push({ ...netOf([b]).bases[0]!, id: "w2" });
+	base.tower = { key: "local", subs: [kid] } as never;
+	const bad = { service: { memory: { problem: "unreadable", bossWaits: [] } } };
+	if (head) net.head = bad as never;
+	else Object.assign(base.tower!, bad);
+	settleRests(net, { said: (session) => ({ session, rest: STOPPED }), watches: book(), now: NOW });
+	assert.deepEqual([a, outside, kid, b, asking].map(u => u.rest?.why), ["memory", "memory", "memory", head ? "memory" : "stopped", "you"]);
+});
+
 test("a terminal dialog or an open boss ask outranks work and all rests", () => {
 	assert.deepEqual(rest(unit("a", { mark: "waiting" })), { why: "you", answer: "terminal" });
 	assert.deepEqual(rest(unit("a", { mark: "working", pending: { tool: "ask_user_question", callId: "1", answer: {} } as never })), { why: "you", answer: "conversation" });
@@ -183,8 +204,18 @@ test("a reload or rotation in flight is not a stop", (t) => {
 for (const toolName of ["call_peer", "call_tower"]) test(`an expected ${toolName} reply until the sender answers`, (t) => {
 	const entries: unknown[] = [{ type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: toolName, id: "c", arguments: { ask: true, reply: true } }] } }, { type: "message", timestamp: new Date(NOW - 8 * MIN).toISOString(), message: { role: "toolResult", toolCallId: "c", toolName, details: { status: "sent", ...(toolName === "call_peer" ? { id: "other", ask: true } : { towerId: "other" }) } } }];
 	const s = fromSession(entries); t.after(s.close); s.track.start(); assert.equal(s.look(), undefined);
+	assert.equal(wireOf(s.track.wire())?.replyUntil, NOW - 8 * MIN + 864e5);
 	entries.push({ type: "custom_message", customType: "intercom_message", details: { from: { id: "other" }, message: { id: "answer" } } });
 	s.track.touched(); assert.equal(s.look(), "stopped");
+	assert.equal(wireOf(s.track.wire())?.replyUntil, 0);
+	assert.equal(wireOf({ replyUntil: -1 }), undefined);
+});
+
+test("of two calls in a turn, the last reply deadline counts even if the earlier result is a peer's", () => {
+	const calls = [{ type: "message", message: { role: "assistant", content: [{ id: "t", name: "call_tower", arguments: { reply: true } }] } },
+		{ type: "message", timestamp: new Date(NOW - MIN).toISOString(), message: { role: "toolResult", toolName: "call_peer", details: { status: "sent", id: "peer", ask: true } } },
+		{ type: "message", timestamp: new Date(NOW).toISOString(), message: { role: "toolResult", toolName: "call_tower", toolCallId: "t", details: { status: "sent", towerId: "tower" } } }];
+	assert.equal(replyDue(calls, NOW), NOW + 864e5);
 });
 
 test("server wakes follow even an intermediate predecessor", () => {
@@ -195,7 +226,7 @@ test("server wakes follow even an intermediate predecessor", () => {
 
 test("an inherited peer ask cannot be ruled out for the successor's first day", () => {
 	const result = (age: number) => rest(unit("b", { agent: "a", from: "a", step: 1 }), wireOf({ ...STOPPED, started: NOW - age }))?.why;
-	assert.equal(result(6 * MIN), undefined); assert.equal(result(864e5), "stopped");
+	assert.equal(result(6 * MIN), "inherited"); assert.equal(result(864e5), "stopped");
 });
 
 test("a queued request stops promising a wake after a day without news, without changing the ledger", (t) => {
@@ -209,6 +240,18 @@ test("a queued request stops promising a wake after a day without news, without 
 	now += 864e5; presence = now; assert.ok(asks.waking().has("a"));
 	now += 864e5; assert.ok(!asks.waking().has("a")); assert.ok(!open().waking().has("a"));
 	assert.equal(readAsk(stateDir, id)?.states.at(-1)?.op, "queued");
+});
+
+test("a queued job older than a day counts silence from server start until the device is heard", (t) => {
+	const stateDir = mkdtempSync(join(tmpdir(), "sb-rest-restart-")), id = "b".repeat(32);
+	t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+	writeAsk(stateDir, { v: 1, id, session: "a", at: NOW - 3 * 864e5, states: [{ op: "queued", at: NOW - 2 * 864e5 }] } as never);
+	let now = NOW, presence: number | undefined;
+	const asks = createAsk({ stateDir, now: () => now, holder: () => ({ lastPresence: () => presence }) } as never);
+	now += 864e5 - 1; assert.ok(asks.waking().has("a"));
+	now++; assert.ok(!asks.waking().has("a"), "not a day after the first reading");
+	presence = now; assert.ok(asks.waking().has("a"));
+	now += 864e5; assert.ok(!asks.waking().has("a"));
 });
 
 test("shared needs an explicit reply; other tower modes follow their defaults", () => {

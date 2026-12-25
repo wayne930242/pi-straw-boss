@@ -28,7 +28,7 @@ export type TowerView = TowerService & { queue: Queued[]; file?: string; /** A s
 export interface Ref { key: string; base: string; name: string; role: string; file?: string; guard?: EventReader; pane?: string; /** The head tower's chapters, oldest first (the last is `file`): the history chains through them (watch.ts). */ chapters?: HeadChapter[] }
 export interface Found extends Ref { live: boolean; successor?: string }
 /** Which sessions are one agent (server/agents.ts). `look` takes the sessions of a reading; `of` gives a session's agent, its step and the session before it, and nothing for one that is the first of its agent; `heir` is the live session that goes on for one that left. */
-export interface Agents { look(live: ReadonlySet<string>): Promise<void>; of(id: string): Pick<Unit, "agent" | "step" | "from">; heir(id: string): string | undefined }
+export interface Agents { look(live: ReadonlySet<string>): Promise<void>; of(id: string): Pick<Unit, "agent" | "step" | "from">; /** Just one link, without rebuilding the whole line at every step. */ before?(id: string): string | undefined; heir(id: string): string | undefined }
 export interface NetInput { /** The tower service of a workspace, when the sb server runs towers there. */ services?(workspace: string): TowerView | undefined; /** The head tower: its key, asks, and chapters. */ head?: HeadSeam; sessions: Session[]; panes: Pane[]; workspaces: Workspace[]; children(pane: Pane | undefined): Row[]; sessionDir?: string; /** The sessions that hold a project's lead seat (lead.ts). */ leads?: ReadonlySet<string> }
 
 const RECENT_MS = 10 * 60_000;
@@ -165,7 +165,7 @@ export function netSource(env: { agents?: Agents; /** The plain terminals, for a
 		follow(seen, env.agents);
 		const files = env.board?.begin?.();
 		const board = env.board?.rows(seen, live.map((x) => x.id), files), cap = board && env.board?.capacity?.(files), pool = board && env.board?.pool?.(), boarded = board ? { ...seen, board, ...(cap ? { capacity: cap } : {}), ...(pool ? { pool } : {}) } : seen, snap = env.auto?.(), lines = env.lines?.(), lined = lines ? { ...boarded, lines } : boarded, able = env.autoable?.() ? { ...lined, autoable: true as const } : lined, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
-		settleRests(shown, { agentOf: (id) => env.agents?.of(id).agent ?? id, said: (key) => relayed?.restOf?.(key), watches: env.watches?.(), waking: env.waking?.(), launches: env.board?.launches?.(), now: at }); // after the marks, the lines and the pool
+		settleRests(shown, { agentOf: (id) => env.agents?.of(id).agent ?? id, before: env.agents?.before ?? ((id) => env.agents?.of(id).from), replyOf: relayed?.replyOf, said: (key) => relayed?.restOf?.(key), watches: env.watches?.(), waking: env.waking?.(), launches: env.board?.launches?.(), now: at }); // after the marks, the lines and the pool
 		if (!yards) return shown;
 		const load = env.trainyard!.load();
 		return { ...shown, yards, ...(load ? { load } : {}) };

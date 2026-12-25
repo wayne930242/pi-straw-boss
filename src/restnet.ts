@@ -1,6 +1,6 @@
 import type { Net, Unit } from "./contracts/snapshot.ts";
 import { type Place, placesOf } from "./lineforecast.ts";
-import { type Named, type Names, named, type RestWire, restOf } from "./rest.ts";
+import { type Named, type Names, named, type ReplyWindow, type RestWire, restOf } from "./rest.ts";
 import { snoozeEnd, type WatchFact } from "./snooze.ts";
 import { OWED_MS } from "./owed.ts";
 import { restRaisers } from "./waitlapse.ts";
@@ -10,19 +10,56 @@ import { openBossWait } from "./server/askmirror.ts";
 
 /** The server's watches (server/watches.ts), as the rule reads them. */
 export interface WatchBook { facts(session: string): WatchFact[]; list(session: string): object }
-export interface RestSources { agentOf?(id: string): string; /** A unit's session and what it said; none for a session of an older sb. */ said(key: string): { session: string; rest: RestWire } | undefined; watches?: WatchBook | undefined; now: number; waking?: ReadonlySet<string> | undefined; launches?: ReadonlyMap<string, Place> | null | undefined }
+export interface RestSources {
+	agentOf?(id: string): string;
+	before?(id: string): string | undefined;
+	replyOf?(session: string): ReplyWindow | undefined;
+	/** A unit's session and what it said; none for a session of an older sb. */
+	said(key: string): { session: string; rest: RestWire } | undefined;
+	watches?: WatchBook | undefined; now: number; waking?: ReadonlySet<string> | undefined; launches?: ReadonlyMap<string, Place> | null | undefined;
+}
+
+/** Each branch can speak only for itself. Stop at the first unknown predecessor: even its
+ * latest possible ask lapses one day after its immediate successor began, not one day per handover. */
+function inherited(u: Unit, started: number | undefined, { now, before, replyOf }: RestSources): boolean {
+	if (!u.agent || u.agent === u.key) return false;
+	const seen = new Set([u.key]);
+	let previous = u.from;
+	while (previous && !seen.has(previous)) {
+		const report = replyOf?.(previous);
+		if (!report) break;
+		if (report.replyUntil > now) return true;
+		if (previous === u.agent) return false;
+		seen.add(previous);
+		started = report.started ?? started;
+		previous = before?.(previous);
+	}
+	return started === undefined || now - started < OWED_MS;
+}
 
 const AT_REST = new Set(["idle", "commanding", "done"]), WARD = "ward:";
 /** Puts `rest` on every unit of this computer whose reason to rest is known. */
-export function settleRests(net: Net, { said, watches, now, waking, launches, agentOf }: RestSources): void {
-	const units: Unit[] = net.bases.filter((b) => !b.box).flatMap((b) => [...(b.tower?.subs ?? []), ...[...b.tabs.flatMap((t) => t.units), ...b.outside].flatMap((u) => [u, ...u.subs])]);
+export function settleRests(net: Net, sources: RestSources): void {
+	const { said, watches, now, waking, launches, agentOf } = sources;
+	const unreadable = new Set<string>(), local = net.bases.filter((b) => !b.box);
+	const units: Unit[] = local.flatMap((b) => {
+		const here = [...(b.tower?.subs ?? []), ...[...b.tabs.flatMap((t) => t.units), ...b.outside].flatMap((u) => [u, ...u.subs])];
+		if (b.tower?.service?.memory?.problem || net.head?.service?.memory?.problem) for (const u of here) unreadable.add(u.agent ?? u.key);
+		return here;
+	});
 	const names: Names = { units: units.filter((u) => !u.ended).map((u) => ({ key: u.key, name: u.name, ...(u.todo?.doingUid ? { doing: u.todo.doingUid } : {}) })), ...(net.pool ? { items: net.pool } : {}) };
 	const byKey = new Map(names.units.map((u) => [u.key, u.name])), places = net.lines && placesOf(net.lines.lines, true);
 	// A card belongs to the agent that raised it, even when its old session and successor overlap.
-	const agents = new Map(units.flatMap((u) => [u.key, u.id].map((key) => [key, u.agent ?? u.key] as const)));
+	const reports = new Map(units.map((u) => [u.key, said(u.key)]));
+	const agents = new Map<string, string>();
+	for (const u of units) {
+		const id = u.agent ?? u.key, session = reports.get(u.key)?.session;
+		agents.set(u.key, id).set(u.id, id);
+		if (session) agents.set(session, id); // a subagent's unit key is its run, not its intercom session
+	}
 	const agent = (key: string) => agents.get(key) ?? agentOf?.(key) ?? key;
 	const cards = new Set<string>(), lapsed = new Set<string>(), promises = new Set(Array.from(waking ?? [], agent));
-	for (const tower of [...net.bases.filter((b) => !b.box).map((b) => b.tower), net.head]) {
+	for (const tower of [...local.map((b) => b.tower), net.head]) {
 		for (const r of tower?.service?.memory?.[restRaisers] ?? []) (r.lapsed ? lapsed : cards).add(agent(r.id));
 		for (const w of tower?.service?.memory?.bossWaits ?? []) {
 			const key = w.card?.from?.key;
@@ -38,7 +75,7 @@ export function settleRests(net: Net, { said, watches, now, waking, launches, ag
 	};
 	for (const u of units) {
 		const answer = u.pending || u.mark === "waiting" ? (u.pending?.answer ? "conversation" : "terminal") : cards.has(u.agent ?? u.key) ? "card" : u.asks ? "conversation" : undefined;
-		const from = u.ended || !u.control || (!answer && !AT_REST.has(u.mark)) ? undefined : said(u.key);
+		const from = u.ended || !u.control || (!answer && !AT_REST.has(u.mark)) ? undefined : reports.get(u.key);
 		if (!from) continue;
 		const { session, rest } = from, facts = watches?.facts(session), holds = (rest.held ?? []).filter((h) => snoozeEnd({ ...h, why: "" }, facts, now) === undefined), off = holds.flatMap((h) => h.todo ?? []);
 		const free = rest.todo ? (holds.some((h) => h.todo === undefined) ? 0 : Math.max(0, rest.todo.free - off.length)) : 0;
@@ -52,10 +89,9 @@ export function settleRests(net: Net, { said, watches, now, waking, launches, ag
 		const all = [...heavy, ...(places?.get(u.key) ?? []), ...(session === u.key ? [] : places?.get(session) ?? [])];
 		if (launch) all.push(launch);
 		const woken = u.background?.kind === "wake" || waking?.has(session) || promises.has(u.agent ?? u.key);
-		// A successor's branch cannot rule out a peer ask made just before the handoff.
-		const inherited = u.agent && u.agent !== u.key && (rest.started === undefined || now - rest.started < OWED_MS);
+		const missing = inherited(u, rest.started, sources) ? "inherited" : unreadable.has(u.agent ?? u.key) ? "memory" : undefined;
 		const found = restOf({
-			you: Boolean(answer), lapsed: lapsed.has(u.agent ?? u.key), uncertain: Boolean(inherited || rest.uncertain || launches === null || !places || u.queued?.length),
+			you: Boolean(answer), lapsed: lapsed.has(u.agent ?? u.key), ...(missing ? { missing } : {}), uncertain: Boolean(rest.uncertain || launches === null || !places || u.queued?.length),
 			turn: rest.turn === true || u.compact?.running === true, ...(rest.end !== undefined ? { end: rest.end } : {}), ...(rest.paused !== undefined ? { paused: rest.paused } : {}),
 			...(rest.todo ? { todo: { open: rest.todo.open, free, ...(wait && Object.keys(wait).length ? { wait } : {}) } } : {}),
 			monitor: u.monitors?.some((m) => m.status === "running") ?? false, ...(facts ? { watches: facts.filter((w) => w.ended === undefined).map((w) => watched(session, w)) } : {}),
