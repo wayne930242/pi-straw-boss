@@ -37,7 +37,7 @@ export function mountDocSheet(host: HTMLElement, fullScreen: (on: boolean) => vo
 		fullScreen(false);
 		if (go && to?.isConnected) to.focus({ preventScroll: true });
 	};
-	/** What is no longer listed takes no answer: it goes. */
+	/** What is no longer listed takes no answer: it goes, once he moves on. Not at once: an agent that loads again lists its documents again a moment later, and what he typed is still in them. */
 	const prune = () => {
 		for (const [cap, t] of tiles) if (t !== tile && docGone(cap)) (t.closed?.(), t.body().remove(), tiles.delete(cap));
 	};
@@ -69,7 +69,7 @@ export function mountDocSheet(host: HTMLElement, fullScreen: (on: boolean) => vo
 		step(): boolean {
 			if (!host.dataset.doc) return false;
 			if (typing(view)) back.focus({ preventScroll: true });
-			else if (host.dataset.doc === "wide") wide(false);
+			else if (host.dataset.doc === "wide" && size.offsetWidth !== 0) wide(false); // a window made narrow since then has one size
 			else from ? close() : facts();
 			return true;
 		},

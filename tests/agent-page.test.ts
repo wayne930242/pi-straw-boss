@@ -494,8 +494,13 @@ test("in ADE a document opens in the sheet beside the conversation, covers it on
 	assert.ok((await redrawn([...docs])) === on, "a snapshot that changes no row draws none");
 	assert.ok((await redrawn([card("new", "docs/new.md"), ...docs])) === row(2) && row(2).textContent.includes("notes.md"), "one that does keeps his place");
 	await redrawn([docs[1]!]);
+	assert.equal(v.sheet.all((x) => x.classes.has("doc-tile")).length, 2, "an agent that loads again lists its documents again: nothing goes yet");
 	row(0).click();
 	assert.equal(v.sheet.all((x) => x.classes.has("doc-tile")).length, 1, "a document that is no longer listed goes");
+	part("ds-size").click();
+	Object.assign(part("ds-size"), { offsetWidth: 0 });
+	assert.deepEqual(step(), [undefined, true], "in a window made narrow the larger size is no step of its own");
+	row(0).click();
 	part("ds-x").click();
 	v.focus.history({ key: "ds2", items: [{ id: "sd", kind: "assistant", text: "", at: "2026-12-25T06:00:00.000Z", tools: [{ id: "t-sd", name: "show_doc", summary: "docs/notes.md", args: "{}" }] }] } as never);
 	const link = v.view.querySelector("button.open")!;
