@@ -51,7 +51,8 @@ export function sayHolder(l: LineView, h: HolderView, now: number): HolderSay {
 
 /** Why an entry stands further ahead, or behind, than its age would put it. */
 function jumped(l: LineView, e: EntryView): Fact[] {
-	const other = e.pin && e.pin.by !== "short" && named(l, (e.pin.before ?? e.pin.behind)!);
+	const place = (id?: string) => l.waiters.findIndex((w) => w.entry.id === id), beside = e.pin && place(e.pin.before ?? e.pin.behind);
+	const other = e.pin && e.pin.by !== "short" && (place(e.id) < beside!) === (e.pin.before !== undefined) && named(l, (e.pin.before ?? e.pin.behind)!);
 	return [
 		...(e.urgent ? [m.roster_front({ why: e.urgent })] : e.boss ? [m.roster_front_boss()] : e.tier === "urgent" ? [m.roster_front_todo()] : e.tier === "high" ? [m.roster_high()] : []),
 		...(other ? [e.pin!.by === "boss" ? m.roster_put_boss({ what: other.what }) : e.pin!.before ? m.roster_put_before({ what: other.what }) : m.roster_put_behind({ what: other.what })] : []),

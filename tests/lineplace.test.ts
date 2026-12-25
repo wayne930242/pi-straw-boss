@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join as path } from "node:path";
 import { test } from "node:test";
+import { sayWaiters } from "../gui/rosterwords.ts";
 import { askYield, drop, order, pause, resume, width } from "../src/lineops.ts";
 import { able, type Entry, KEEP_MS, type LineLook, type Pin, type Waiter } from "../src/lines.ts";
 import { whyText } from "../src/linetext.ts";
@@ -357,6 +358,79 @@ test("a line.json that cannot be read is left as it is, and an order nobody's pl
 	w.change((t) => drop(t, LINE, ids.b!, "x", w.wall.now()));
 	const now = JSON.parse(readFileSync(file, "utf8"));
 	assert.deepEqual([now.order, now.width, now.pause.why], [undefined, 3, "down"]);
+});
+/** a b c d as given, behind whoever stands before them. */
+const given = (w: World, ids: Record<string, string>, xs = "abcd") => { for (let i = 0; i < xs.length - 1; i++) put(w, ids[xs[i]!]!, ids[xs[i + 1]!]!); };
+const paused = (w: World) => (w.change((t) => pause(t, LINE, { why: "x", at: w.wall.now() })), names(w));
+
+for (const wide of [1, 2]) test(`an offer that is withdrawn is first again when the line got its first places meanwhile (width ${wide})`, () => {
+	const { w, end, ids } = joined("abcdef");
+	end(); w.change((t) => width(t, LINE, wide));
+	for (const x of "fed") put(w, ids[x]!, wide === 1 ? ids.b! : ids.c!);
+	assert.equal(paused(w), wide === 1 ? "a f e d b c" : "a b f e d c");
+});
+test("one that falls back stays before those it ranks before, whoever placed them", () => {
+	const wait = joined("oabcd"); given(wait.w, wait.ids);
+	const u = wait.w.session("u").join("u", { urgent: "x", after: { entry: wait.ids.o! } });
+	wait.w.change((t) => drop(t, LINE, u, "x", wait.w.wall.now()));
+	assert.equal(names(wait.w), "o a b c d");
+	const own = joined("oabcd"); given(own.w, own.ids);
+	own.s.o!.join("o", { urgent: "x", project: "p" }); own.s.o!.join("o", { project: "p" });
+	assert.equal(names(own.w), "o a b c d");
+	const two = joined("abcdx"), U = two.w.session("u"), V = two.w.session("v"); given(two.w, two.ids);
+	const uu = U.join("u", { urgent: "1" }), v = V.join("v", { urgent: "2" });
+	U.attach(uu, two.ids.x!); V.attach(v, two.ids.x!);
+	two.w.change((t) => drop(t, LINE, uu, "x", two.w.wall.now()));
+	assert.equal(names(two.w).split(" ").filter((x) => x !== "v").join(" "), "x a b c d", "v still makes it urgent");
+});
+for (const on of ["y", "a"]) test(`a new urgent one passes the places given although another urgent one stands aside for ${on}`, () => {
+	const { w, ids } = joined("abcdy"), C = w.session("c0"), c0 = C.join("c0", { urgent: "1" });
+	given(w, ids);
+	C.attach(c0, ids[on]!);
+	w.session("u").join("u", { urgent: "2" });
+	assert.equal(names(w).split(" ").filter((x) => x !== "c0").join(" "), on === "y" ? "y u a b c d" : "u a b c d y");
+});
+test("an older sb's command that waits for a while leaves the order as it was, for when it has left", () => {
+	const { w, ids } = joined("abcny");
+	put(w, ids.y!, ids.a!); put(w, ids.n!, ids.y!); put(w, ids.y!, ids.n!);
+	w.change((t) => drop(t, LINE, ids.n!, "x", w.wall.now()));
+	assert.equal(names(w), "y a b c");
+	const x = w.command("x"), file = path(w.root, LINE, "wait", `${x.id}.json`), { sorts: _s, ...e } = JSON.parse(readFileSync(file, "utf8"));
+	writeFileSync(file, JSON.stringify(e));
+	w.change(() => undefined);
+	assert.equal(names(w), "a b c y x", "as the older one reads it");
+	w.change((t) => drop(t, LINE, x.id, "x", w.wall.now()));
+	assert.equal(names(w), "y a b c");
+});
+test("two that stand aside for one run come back in their order, and a step with nothing to do writes nothing", () => {
+	const { w, ids, s } = joined("abcdx"), file = path(w.root, LINE, "line.json");
+	given(w, ids, "abc");
+	s.a!.attach(ids.a!, ids.x!); s.b!.attach(ids.b!, ids.x!);
+	for (let i = 0; i < 3; i++) { const was = statSync(file).ino; w.wall.advance(1); w.change(() => undefined); assert.equal(statSync(file).ino, was); }
+	s.x!.end("done", ids.x!);
+	assert.equal(names(w), "a b c d");
+});
+test("a booking changed or given up before its time leaves the place that age gives", () => {
+	const { w, end, ids } = joined(""), K = w.session("K"), at = w.wall.now() + HOUR, D = (over = {}) => K.join("D", { cap: 5 * MIN, project: "p", ...over });
+	D({ booked: at, after: { at } });
+	for (const x of "abcd") ids[x] = w.session(x).join(x);
+	given(w, ids);
+	D({ booked: at + 10 * MIN, after: { at: at + 10 * MIN } });
+	assert.equal(names(w), "D a b c d");
+	void end;
+});
+test("one that turns urgent passes one that has the offer, for when that is withdrawn", () => {
+	const { w, end, ids, s } = joined("abc");
+	put(w, ids.a!, ids.b!); end();
+	s.c!.join("c", { urgent: "1", project: "p" });
+	assert.equal(paused(w), "c a b");
+});
+test("the roster says where somebody put an entry only while it stands there", () => {
+	const { w, ids } = joined("abc");
+	put(w, ids.c!, ids.a!); put(w, ids.a!, ids.c!);
+	const l = w.line.look();
+	assert.deepEqual(l.waiters.map((x) => x.entry.what), ["a", "c", "b"]);
+	assert.deepEqual([...sayWaiters(l as never, w.wall.now()).values()].map((x) => x.notes.length), [1, 0, 0]);
 });
 test("the list says where somebody put an entry only while it stands there", () => {
 	const { w, ids } = joined("abc"), why = (x: string) => { const l = w.line.look(); return whyText(l.waiters.find((q) => q.entry.what === x)!, l, w.wall.now()).join("; "); };
