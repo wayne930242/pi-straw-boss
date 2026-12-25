@@ -25,7 +25,7 @@ const DIGEST = selectDigest(SELECT);
 type Reg = { namespace: string; ownerEligible: boolean; onEvent(e: Record<string, unknown>): void };
 
 /** One session in Herdr with the bridge, a synchronous event bus, pi-intercom's register event, and a robot_hand-like owner the test drives. */
-function session({ me = "S", gui = "G" as string | undefined, env = {} as Record<string, string>, intercom = true, park = undefined as ((op: "park" | "unpark") => Promise<ParkReport>) | undefined } = {}) {
+function session({ me = "S", gui = "G" as string | undefined, env = {} as Record<string, string>, intercom = true, park = undefined as ((op: "park" | "unpark") => Promise<ParkReport>) | undefined, rest = undefined as { loopsDir: string; gone(): boolean } | undefined } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "psb-bridge-test-"));
 	dirs.push(dir);
 	const handlers = new Map<string, ((e: unknown, ctx: unknown) => void)[]>(), bus = new Map<string, ((d: unknown) => void)[]>();
@@ -45,7 +45,7 @@ function session({ me = "S", gui = "G" as string | undefined, env = {} as Record
 	const hub: { current?: LocalHub & { got: [string, ToHub][] } } = {};
 	const closes: boolean[] = [];
 	let closeWhy: string | undefined;
-	const bridge = startBridge(pi, { env: { HERDR_PANE_ID: "wA:p1", PI_INTERCOM_SESSION_ID: me, ...env }, dir, local: () => hub.current, close: (keepPane) => (closes.push(keepPane), closeWhy), ...(park ? { park } : {}) });
+	const bridge = startBridge(pi, { env: { HERDR_PANE_ID: "wA:p1", PI_INTERCOM_SESSION_ID: me, ...env }, dir, local: () => hub.current, close: (keepPane) => (closes.push(keepPane), closeWhy), ...(park ? { park } : {}), ...(rest ? { rest } : {}) });
 	const ctx = { hasUI: true, ui: { notify: (t: string) => notices.push(t) }, sessionManager: { getSessionFile: () => "/s/2026_S.jsonl" }, signal: undefined as AbortSignal | undefined };
 	const fire = (type: string, e: Record<string, unknown> = {}) => (handlers.get(type) ?? []).forEach((h) => h({ type, ...e }, ctx));
 	const record = (ownerSession?: string, pid = process.pid) => writeFileSync(join(dir, "gui.json"), JSON.stringify({ pid, port: 1, token: "t", owner: "x", ...(ownerSession ? { ownerSession } : {}) }));
@@ -653,6 +653,35 @@ test("a bridge follows gui.json from the start: a server that starts later is jo
 		assert.equal(s.lists().length, n + 1);
 		assert.equal((s.published.at(-1)!.payload as Dialogs).file, "/s/2026_new.jsonl");
 		s.fire("session_shutdown");
+	} finally {
+		mock.timers.reset();
+	}
+});
+
+test("why the session rests goes with the dialogs: the end of its turn at once, a loop file that changed at the next look, and nothing while nothing changed", () => {
+	const loopsDir = mkdtempSync(join(tmpdir(), "psb-bridge-loops-"));
+	dirs.push(loopsDir);
+	mock.timers.enable({ apis: ["setInterval"] });
+	try {
+		const s = session({ rest: { loopsDir, gone: () => false } }), branch = [{ type: "custom", customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "Refund page", status: "pending" }], nextId: 2 } }];
+		Object.assign(s.ctx, { isIdle: () => true });
+		Object.assign(s.ctx.sessionManager, { getSessionId: () => "S1", getBranch: () => branch });
+		s.fire("session_start");
+		s.own();
+		const rest = () => (s.published.filter((p) => p.payload.type === "dialogs").at(-1)!.payload as Dialogs).rest;
+		assert.deepEqual(rest(), { loops: { n: 0 }, todo: { open: 1, free: 1 } });
+		s.fire("agent_start");
+		assert.equal(rest()?.turn, true);
+		s.fire("agent_settled");
+		assert.deepEqual([rest()?.turn, typeof rest()?.end], [undefined, "number"]);
+		const n = s.lists().length;
+		mock.timers.tick(6000);
+		assert.equal(s.lists().length, n, "three looks, nothing to say");
+		writeFileSync(join(loopsDir, "loops-S1.json"), JSON.stringify({ loops: [{ id: "1", status: "active", expiresAt: 8e15, trigger: { type: "event" } }] }));
+		mock.timers.tick(2000);
+		assert.deepEqual([s.lists().length, rest()?.loops], [n + 1, { n: 1 }]);
+		s.fire("session_shutdown");
+		assert.equal(rest(), undefined);
 	} finally {
 		mock.timers.reset();
 	}

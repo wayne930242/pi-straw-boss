@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { retryTurns } from "./retryturn.ts";
@@ -53,7 +55,7 @@ export function registerPane(kit: Kit, parent?: Parent) {
 	const { pi, cfg, guiDir, s } = kit, { env } = cfg;
 	const retry = retryTurns();
 	const bridge = startBridge(pi, {
-		todoChanged: () => progress.changed(), verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined,
+		rest: { loopsDir: join(homedir(), ".pi", "loops"), gone: () => Boolean(s.saved.successor) }, todoChanged: () => progress.changed(), verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined,
 		close: parent?.close ?? (() => "A subagent is closed by the session that launched it."), park: parent?.park, reload: parent?.reload,
 	});
 	const progress = registerProgress(kit);

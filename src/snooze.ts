@@ -9,6 +9,8 @@ export interface Snooze { at: number; why: string; until: number; todo?: number;
 export interface WatchFact { key: string; added: number; toldAt: number; ended?: number }
 /** The first end recorded by the capacity watch in _sent.json, keyed by snoozeId. */
 export const SNOOZE_END = "snooze-end:";
+/** `pi.events`: a main's snoozes and the end of its quota pause, `{ snoozes, paused? }`, whenever they change and after a /reload (capfill.ts); its bridge sends them on (restfacts.ts). */
+export const HELD_EVENT = "straw-boss:held";
 /** A snooze's identity, which its wake is told by once (review F001): its main, its scope, and when it was set. */
 export const snoozeId = (session: string, s: Pick<Snooze, "at" | "todo">) => `${session}:${s.todo ?? "main"}@${s.at}`;
 

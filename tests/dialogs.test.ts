@@ -67,6 +67,17 @@ test("a relayed dialog binds to the unit on its pane with its file: it waits at 
 	assert.equal((await read(x, path)).unit.pending, undefined, "a list naming another file is not this unit's");
 });
 
+test("why a session rests is bound to its unit with the session that said it; an older bridge says nothing, and a word out of shape is none", async () => {
+	const x = hub(), path = file([]), refs = new Map<string, Ref>([["S", { key: "S", base: "wA", name: "s", role: "main", file: path, pane: "wA:p1" }]]);
+	const said = () => x.h.relayed([{ id: "S", herdrLocation: { status: "current", paneId: "wA:p1" } }], refs).restOf!("S");
+	x.h.receive("S", x.list([], { file: path }));
+	assert.equal(said(), undefined);
+	x.h.receive("S", x.list([], { file: path, rest: { end: 5, loops: { n: 0 }, todo: { open: 1, free: 1 } } }));
+	assert.deepEqual(said(), { session: "S", rest: { end: 5, loops: { n: 0 }, todo: { open: 1, free: 1 } } });
+	x.h.receive("S", x.list([], { file: path, rest: { end: "5" } as never }));
+	assert.equal(said(), undefined);
+});
+
 test("a relayed queue goes to its unit, oldest first; one out of shape is left out while the dialogs still go", async () => {
 	const x = hub(), path = file([]);
 	const queued = [{ text: "also check refunds", as: "steer" as const }, { text: "then summarize", as: "followUp" as const }];
