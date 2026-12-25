@@ -32,21 +32,36 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 	const waits = () => read({ ask: req => ask(req), own: undefined }, undefined, { ask: true });
 	const snapshot = async (): Promise<Snapshot> => ({ ...await get(), waits: await waits() });
 	let stopStatus: (() => void) | undefined, checking = false, active: AbortController | undefined;
-	const clear = () => { stopStatus?.(); stopStatus = undefined; s.ui?.setStatus(STATUS, undefined); };
+	const hide = () => s.ui?.setStatus(STATUS, undefined);
+	const clear = () => { stopStatus?.(); stopStatus = undefined; hide(); };
+	let following = false;
 	const watching = () => !!stopStatus;
 	async function status() {
 		if (checking || !stopStatus || active) return;
 		checking = true;
 		try {
-			if (stopped()) return clear();
+			if (s.autoOn()) return clear();
+			if (stopped()) return hide();
+			// A successor starts before the server records the rotation. Only the collector polls the socket.
+			if (!following) {
+				const local = readRound(guiDir);
+				if (local?.state !== "collecting") return clear();
+				if (!collecting(local)) return;
+			}
 			const current = await get();
-			if (!collecting(current.round)) return clear();
+			if (current.round?.state !== "collecting") return clear();
+			following = collecting(current.round);
+			if (!following || stopped()) return hide();
 			const list = await waits();
-			if (watching() && !active) s.ui?.setStatus(STATUS, sheetTitle({ ...current, waits: list }, lang() === "zh-TW", true));
-		} catch { if (watching()) s.ui?.setStatus(STATUS, "sb: ? · /boss auto ask"); } finally { checking = false; }
+			if (watching() && !active && !stopped()) s.ui?.setStatus(STATUS, sheetTitle({ ...current, waits: list }, lang() === "zh-TW", true));
+		} catch { if (watching() && !active && !stopped()) s.ui?.setStatus(STATUS, "sb: ? · /boss auto ask"); } finally { checking = false; }
 	}
-	const watch = () => { stopStatus ??= timer(() => void status(), 2000); void status(); };
-	pi.on("session_start", (_event, ctx) => { if (ctx.mode === "tui" && collecting(readRound(guiDir))) watch(); });
+	const watch = (owner = true) => { following = owner; stopStatus ??= timer(() => void status(), 2000); void status(); };
+	pi.on("session_start", (_event, ctx) => {
+		if (ctx.mode !== "tui") return;
+		const local = readRound(guiDir);
+		if (local?.state === "collecting") watch(collecting(local));
+	});
 	pi.on("session_shutdown", () => { active?.abort(); clear(); marks.clear(); });
 
 	async function alert(ctx: ExtensionContext, words: string) {
