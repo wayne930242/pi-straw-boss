@@ -11,6 +11,8 @@ import { createDeploys } from "../deploy.ts";
 import { type AllowNote, createHub, type Hub } from "../dialogs.ts";
 import { BUNDLE, type Gui, type GuiOptions, startGui } from "../gui.ts";
 import { alive } from "../remote.ts";
+import { sameBegan } from "../procs/proc.ts";
+import { sameLater } from "../startof.ts";
 import { answers, boundedWait, type GuiRecord, listening, postServer, readRecord as readGuiJson, writeRecordFile } from "../handover.ts";
 import type { Session } from "../intercom/session.ts";
 import { type GuiLink, homeLink } from "../link/guiport.ts";
@@ -18,6 +20,7 @@ import type { OperateHost } from "./operatehost.ts";
 import type { AskOps } from "./askops.ts";
 import { leadSessions } from "../lead.ts";
 import { type Found, type Net, netSource, type Ref, type TowerView } from "../net.ts";
+import { createPlainPanes } from "../plainpanes.ts";
 import type { TowerPanel } from "../control.ts";
 import type { HeadSeam } from "../nethead.ts";
 import type { TowerEnd } from "./towerpanel.ts";
@@ -31,6 +34,7 @@ import { createTrustServe } from "../trust/serve.ts";
 import type { Kit } from "../state.ts";
 import { type Log, tailLog } from "./log.ts";
 import { createAnswered } from "../answered.ts";
+import { createAgents } from "./agents.ts";
 import { answeredFileDeps } from "./answeredfile.ts";
 import { createLanHost, type LanHost, type LanSeams } from "./lanhost.ts";
 import { CHOICES, said } from "../views.ts";
@@ -46,6 +50,7 @@ import { createLinePanel } from "./linepanel.ts";
 import type { createLineWatch } from "./linewatch.ts";
 import { heavyLook } from "../heavyslots.ts";
 import { linesView } from "../lineview.ts";
+import type { WatchBook } from "../restnet.ts";
 import { parkAll } from "./parkall.ts";
 
 // The GUI inside the sb server (docs/specs/2026-10-26-sb-backend.md, What moves out of pi sessions, GUI, `gui.json` and its successor): the page's server (gui.ts), the dialog hub, trust questions,
@@ -64,7 +69,7 @@ import { parkAll } from "./parkall.ts";
 //   gui-remote {on}       turns remote access on (answers the lines of the pairing QR) or off; the boss's own, so it starts a stopped GUI
 //   gui-pair              a new one-time pairing link while remote access is on
 //   gui-rotate            a new token and CSRF secret, every paired device unpaired; the boss's own, so it starts a stopped GUI (answers like `gui`)
-//   gui-view {view?}      the server's default view (`/boss gui view`): tells it, or stores `auto`, `standard`, `geek`, `raven`, or `storybook` in gui-prefs.json (`zen` is a mode and refused) and tells the open pages; it does not start a stopped GUI. Only this request writes it (the page has no route for it)
+//   gui-view {view?}      the server's default view (`/boss gui view`): tells it, or stores `auto`, `standard`, `geek`, `raven`, `storybook`, or `quiet` in gui-prefs.json (`zen` is a mode and refused) and tells the open pages; it does not start a stopped GUI. Only this request writes it (the page has no route for it)
 // and what the page asks of the server panel (this computer's page only): status, restart, and the log (control.ts `server`).
 
 /** Binding the recorded ports: a restart's old server is still letting go of them for a moment. */
@@ -90,6 +95,8 @@ export interface GuiHostOptions {
 	version: string;
 	/** This server's start time, once it is known (on Windows it comes late). */
 	started(): string | undefined;
+	/** The birth of a process (procs/birth.ts), this server's among them: gui.json carries it beside the start time, and the hand-over compares it. */
+	birthOf?(pid: number): string | undefined;
 	/** The server's intercom session, listed sessions included. */
 	sessions(): Promise<Session[]>;
 	/** A gate or an approval that closed with an explicit yes, as the dialog hub saw it (allows.ts): the tower service takes an ally run's gated tool call only against one. */
@@ -97,7 +104,7 @@ export interface GuiHostOptions {
 	/** Called each time a GUI request starts waiting for a rotation in flight (a test orders its asks by it). */
 	waiting?(): void;
 	/** Whether the process a gui.json names still runs as that process (pid alive, started when the record says): only then is it asked for anything. */
-	runs?(record: Pick<GuiRecord, "pid" | "started">): boolean;
+	runs?(record: Pick<GuiRecord, "pid" | "started" | "birth">): boolean;
 	/** A process's start time once it is known (Windows: a background read; `startOf` is undefined until it is in); undefined when it cannot be told. */
 	startedLater?(pid: number): Promise<string | undefined>;
 	/** How long the hand-over waits for it; `RECLAIM_START_WAIT_MS` by default. */
@@ -120,6 +127,9 @@ export interface GuiHostOptions {
 	asks?: () => Pick<AskOps, "view" | "answer"> | undefined;
 	/** The server's watch of the resource lines, once it exists (main.ts builds it after the GUI host): the net's `lines` and the boss's acts on them. Only the primary server has one. */
 	lines?: () => ReturnType<typeof createLineWatch> | undefined;
+	/** The server's watches, once they exist (main.ts builds them after the GUI host): why a unit rests (restnet.ts). */
+	watches?: () => WatchBook | undefined;
+	waking?: () => ReadonlySet<string>;
 	/** The server's book of cars, once it exists (main.ts builds it after the GUI host): the yard tells a car's notice from it (trainyard.ts). */
 	trainCars?: TrainyardOptions["book"];
 	/** One message to a live session from the server (the work board's Clear tells a stale line's writer, boardpanel.ts); whether the broker took it. Without it a clear tells nobody. */
@@ -181,14 +191,16 @@ export function createGuiHost(o: GuiHostOptions) {
 		const next = r.gui && change(r.gui);
 		return next ? { ...r, gui: next } : undefined;
 	});
+	/** This server's start as gui.json carries it. */
+	const began = () => ((started, birth) => ({ ...(started ? { started } : {}), ...(birth ? { birth } : {}) }))(o.started(), o.birthOf?.(pid));
 	/** gui.json under the unchanged contract: pid and start time name this server. */
 	const writeGuiJson = (running: Pick<Gui, "port" | "remotePort" | "token" | "csrf">, stopped = false) => {
-		const started = o.started(), record: GuiRecord = { pid, ...(started ? { started } : {}), port: running.port, remotePort: running.remotePort, token: running.token, csrf: running.csrf, owner, ownerSession: id, version: o.version, herdr: slot.herdr, trust: 1, ...(view !== "auto" ? { view } : {}), ...(stopped ? { stopped: true } : {}) };
+		const record: GuiRecord = { pid, ...began(), port: running.port, remotePort: running.remotePort, token: running.token, csrf: running.csrf, owner, ownerSession: id, version: o.version, herdr: slot.herdr, trust: 1, ...(view !== "auto" ? { view } : {}), ...(stopped ? { stopped: true } : {}) };
 		writeRecordFile(dir, record);
 	};
 	const guiJsonStopped = (on: boolean) => {
 		const seen = readGuiJson(dir);
-		if (seen) writeRecordFile(dir, (({ view: _was, ...rest }) => ({ ...rest, ...(view !== "auto" ? { view } : {}) }))({ ...seen, pid, ...(o.started() ? { started: o.started() } : {}), owner, ownerSession: id, version: o.version, ...(on ? { stopped: true } : { stopped: undefined }) }));
+		if (seen) writeRecordFile(dir, (({ view: _was, ...rest }) => ({ ...rest, ...(view !== "auto" ? { view } : {}) }))({ ...seen, pid, birth: undefined, ...began(), owner, ownerSession: id, version: o.version, ...(on ? { stopped: true } : { stopped: undefined }) }));
 	};
 
 	/** gui.json says the default view too, while this server owns the record (a record of another process is not ours to change). */
@@ -198,7 +210,7 @@ export function createGuiHost(o: GuiHostOptions) {
 	};
 	const unstarted = () => {
 		const seen = readGuiJson(dir);
-		if (seen?.pid === pid && seen.started) writeRecordFile(dir, (({ started: _started, ...rest }) => rest)(seen));
+		if (seen?.pid === pid && seen.started) writeRecordFile(dir, (({ started: _started, birth: _birth, ...rest }) => rest)(seen));
 	};
 
 	const sessions = () => o.sessions();
@@ -234,15 +246,15 @@ export function createGuiHost(o: GuiHostOptions) {
 	 */
 	const reclaim = async (): Promise<boolean> => {
 		const seen = readGuiJson(dir);
-		if (!seen || (seen.pid === pid && (!seen.started || !o.started() || seen.started === o.started()))) return false;
+		if (!seen || (seen.pid === pid && sameBegan(seen, began()) !== false)) return false;
 		// Nothing is sent to a port whose recorded process is gone: another process that took it has not earned the token and CSRF secret (B2 re-check N1).
 		if (!(o.runs ?? ((r) => alive(r.pid)))(seen)) return false;
 		// An alive pid is not the process: on Windows another account's process may hold the number a crashed host left, and it may have bound the recorded port first. The token and the CSRF secret go
 		// only to a process whose start time is KNOWN and the record's own, so an unknown time (the Windows cache is cold, the read is slow or failed) or a record without one skips the hand-over; the cost is a moved
 		// port, or a second GUI beside a 0.45 host, and no secret is sent (sec-F001).
-		const told = seen.started ? await startOfLater(seen.pid) : undefined;
-		if (!seen.started || told !== seen.started) {
-			log.line("gui-reclaim-skipped", { pid: seen.pid, why: !seen.started ? "no-start-recorded" : told === undefined ? "start-unknown" : "start-differs" });
+		const same = seen.started ? await sameLater(seen, { startedLater: startOfLater, birthOf: o.birthOf }) : undefined;
+		if (same !== true) {
+			log.line("gui-reclaim-skipped", { pid: seen.pid, why: !seen.started ? "no-start-recorded" : same === undefined ? "start-unknown" : "start-differs" });
 			return false;
 		}
 		if (!(await answers(seen))) return false;
@@ -256,9 +268,9 @@ export function createGuiHost(o: GuiHostOptions) {
 	/** One source (and read queue) for the GUI and watchdog, even if the watchdog reads before the GUI starts. */
 	const sharedNet = () => {
 		if (current) return current;
-		const board = boardSeam({ dir: boardDir, now: () => cfg.now() });
+		const board = boardSeam({ dir: boardDir, now: () => cfg.now(), ...(o.lines ? { lines: () => o.lines!()?.reading() } : {}) });
 		const trainyard = trainyardSeam({ env: cfg.env, stateDir: slot.stateDir, ...(o.trainCars ? { book: o.trainCars } : {}), ...o.trainyard });
-		return current = netSource({ ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.lines ? { lines: () => ((rows) => rows && linesView(rows, () => heavyLook(slot.stateDir, cfg.now())))(o.lines!()?.reading()) } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), hub: theHub(),
+		return current = netSource({ plain: createPlainPanes(), ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.watches ? { watches: o.watches } : {}), ...(o.waking ? { waking: o.waking } : {}), ...(o.lines ? { lines: () => ((rows) => rows && linesView(rows, () => heavyLook(slot.stateDir, cfg.now())))(o.lines!()?.reading()) } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), hub: theHub(), agents: createAgents({ stateDir: slot.stateDir, primary: slot.primary, now: () => cfg.now(), log: (event, facts) => log.line(event, facts) }),
 			board: { ...board, pool: metered(o.meter, "gui-pool", board.pool) },
 			trainyard: { ...trainyard, yards: metered(o.meter, "gui-trains", trainyard.yards), load: metered(o.meter, "gui-load", trainyard.load) },
 		});

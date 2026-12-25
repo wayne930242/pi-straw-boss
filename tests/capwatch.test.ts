@@ -49,10 +49,11 @@ test("only the main whose own command is queued trades stale reminders for 50-mi
 	// The holder beats and the waiter looks each minute, as live ones do: a waiter's look 50 minutes after its last is a wake, which takes nothing for a minute (heavyslots.ts).
 	const tick = async (min: number) => { for (let i = 0; i < min; i++) (w.clock.advance(MIN), held.beat(), ticket.try()); held.beat(); ticket.try(); return watch.tick(); };
 	await tick(0); await tick(31);
-	assert.deepEqual(w.told.map(e => [e.kind, e.key]), [["stale", "s-st"]], "a holder, even with the same display name, gets its normal reminder");
+	assert.deepEqual(w.told.map(e => [e.kind, e.key]), [], "a holder runs, so it gets no reminder either (boss 2026-12-25)");
 	await tick(19); watch = make(); await tick(1); await tick(49);
 	assert.deepEqual(w.told.filter(e => e.key === main.session).map(e => [e.main, e.mainOnly, e.mainText]), [[main.session, true, "api still queued for a heavy slot, 1st, 50 min; no action needed"], [main.session, true, "api still queued for a heavy slot, 1st, 100 min; no action needed"]]);
-	held.release(); const mine = ticket.try().held!; t.after(() => mine.release());
+	held.release(); const mine = ticket.try().held!;
+	await watch.tick(); mine.release();
 	await watch.tick(); w.clock.advance(30 * MIN); await watch.tick();
 	assert.equal(w.told.filter(e => e.key === main.session).length, 2);
 	w.clock.advance(MIN); await watch.tick();
@@ -85,7 +86,7 @@ for (const gap of ["stale heartbeat", "absent main", "absent on release", "busy 
 	if (gap !== "stale heartbeat") w.mains.unshift(main);
 	if (gap === "absent on release") {
 		await tick(30, false); assert.equal(w.told.filter(e => e.kind === "stale").length, 0, "release observed even without the main");
-		await tick(1, false); assert.match(w.told.at(-1)!.text, /time since leaving the heavy-slot queue: 31 min/); return;
+		await tick(1, false); assert.match(w.told.at(-1)!.text, /time since it left its queue: 31 min/); return;
 	}
 	await tick(1); assert.equal(warms(), 1, "same ticket keeps its delivered wake across a gap and restart");
 	await tick(45); assert.equal(warms(), 2);

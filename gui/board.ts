@@ -74,6 +74,11 @@ const claimFacts = new WeakMap<HTMLElement, ClaimSum>();
 function claimChip(c: ClaimSum, now: number) { const el = h("span", { class: "board-claim", ...(c.todos ? { "data-late": "" } : {}) }, claimText(c, now)); claimFacts.set(el, c); return el; }
 // Keep the wait and its clock separate from the main's own board line; refresh the words in place like the line's age below.
 const activityFacts = new WeakMap<HTMLElement, NonNullable<BoardViewRow["background"]>>();
+/** A place in a queue in words (src/activity/facts.ts `lineText`, in the page's language). */
+function lineWords(b: Extract<NonNullable<BoardViewRow["background"]>, { kind: "line" }>): string {
+	const line = b.queue === "heavy" ? m.board_queue_heavy() : b.queue === "launch" ? m.board_queue_launch() : b.label;
+	return b.state === "running" ? m.turn_using({ line }) : b.state === "offered" ? m.turn_offered({ line }) : b.place ? m.turn_place({ line, n: b.place }) : m.turn_waiting({ line });
+}
 function activityLine(b: NonNullable<BoardViewRow["background"]>) { const el = h("p", { class: "board-activity" }); activityFacts.set(el, b); return el; }
 const stateWord = (r: BoardViewRow) => (!live(r) ? (r.open ? m.board_open_word() : m.board_ended_word()) : r.stale ? m.board_idle_word() : (LABEL[r.state as Mark] ?? LABEL.unknown)());
 
@@ -175,7 +180,7 @@ export function fillBoard(box: HTMLElement, net: Net | undefined, force = false,
 	}
 	for (const el of box.querySelectorAll<HTMLElement>(".board-activity")) {
 		const b = activityFacts.get(el)!, words = b.kind === "monitor" ? m.board_monitor_wait : b.target === "loop" ? m.board_loop_wake : b.target === "monitor" ? m.board_monitor_wake : m.board_pending_wake;
-		const text = b.kind === "heavy" ? m.board_heavy_queue({ label: b.label, place: b.place, waiting: b.waiting }) : words({ label: b.label, minutes: Math.max(0, Math.floor((now - b.at) / 60_000)) }); if (el.textContent !== text) el.textContent = text;
+		const text = b.kind === "line" ? lineWords(b) : b.kind === "heavy" ? m.board_heavy_queue({ label: b.label, place: b.place, waiting: b.waiting }) : words({ label: b.label, minutes: Math.max(0, Math.floor((now - b.at) / 60_000)) }); if (el.textContent !== text) el.textContent = text;
 	}
 	for (const el of box.querySelectorAll<HTMLElement>(".board-claim")) { const text = claimText(claimFacts.get(el)!, now); if (el.textContent !== text) el.textContent = text; }
 	for (const age of box.querySelectorAll<HTMLElement>("[data-updated]")) age.textContent = ageText(now - Number(age.dataset.updated));

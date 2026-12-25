@@ -3,6 +3,8 @@ import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
 import { autoSlots, heavySlots } from "../heavy.ts";
 import { CAP_VARS, MIN_OF } from "../heavycaps.ts";
+import { isName } from "../train/spec.ts";
+import { SESSION_PROJECT } from "../turnmark.ts";
 
 interface Capacity { heavySlots?: unknown; jobThreads?: unknown }
 const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
@@ -36,6 +38,9 @@ export function admittedExports(command: string, now = Date.now()): string | und
 	if (!a || now - a.at > KEEP_MS || !TIER.test(a.tier)) return undefined;
 	return [`export SB_TIER=${a.tier}`, ...(a.todo && UID.test(a.todo) ? [`export SB_TODO='${a.todo}'`] : [])].join("\n");
 }
+
+/** The launching session's project, for the resource lines: a subagent's entries are of its main's project, wherever it works. */
+export const projectExports = (env: NodeJS.ProcessEnv = process.env): string | undefined => (isName(env[SESSION_PROJECT]) ? `export ${SESSION_PROJECT}='${env[SESSION_PROJECT]}'` : undefined);
 
 export function jobExports(threads: number): string | undefined {
 	if (!whole(threads) || threads === 0) return undefined;

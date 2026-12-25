@@ -103,8 +103,8 @@ test("the trimmed descriptions keep the sentences that carry a rule: boss_snooze
 	const wait = a.tools.get("boss_wait_ask")!;
 	assert.match(wait.description, /never ask_user_question/);
 	assert.match(wait.description, /auto alert collector.*sheet/);
-	// Auto alert (2026-12-25): only this clause on the existing tool, 556 → 614 (+58). Both aggregate caps stay put.
-	assert.ok(size(wait) <= 614, `boss_wait_ask: ${size(wait)} characters`);
+	// Auto alert (2026-12-25): only this clause on the existing tool, +58 over 0.189.0's 738 (quote and where, answered cards). Both aggregate caps stay put.
+	assert.ok(size(wait) <= 796, `boss_wait_ask: ${size(wait)} characters`);
 	assert.match(a.tools.get("board_read")!.description, /never the boss's instruction/);
 	// The sender's half of the standing main's relay rule (docs/specs/2026-11-26-standing-prompt.md, items 6 and 8), said where a notice to a device's standing main is sent.
 	assert.ok(JSON.stringify(a.tools.get("call_tower")!.parameters).includes("A notice on a wait you hold from that device: linkWait note."));

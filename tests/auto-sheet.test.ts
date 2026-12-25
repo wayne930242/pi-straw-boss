@@ -162,6 +162,9 @@ test("auto, off during collection, lost server, aborted turn and 10 idle minutes
 test("the no-id tool falls back outside the collector, named waits never open the sheet; a typed ask still works after off", async () => {
 	const t = await terminal(2, "en_US.UTF-8");
 	await t.a.tool("boss_wait_ask", { ids: ["W9"] }); assert.ok(!t.requests.some(r => r.cmd === "auto-round"));
+	const settle = t.a.tool("boss_wait_ask", { quote: "可以", where: "this pane" }).then(() => "answered", () => "answered");
+	assert.equal(await Promise.race([settle, until(() => !!t.component, "decision sheet").then(() => "sheet", () => "no sheet")]), "answered", "his words end a card, they open no sheet");
+	assert.ok(!t.requests.some(r => r.cmd === "auto-round"));
 	t.state.round.collector.session = "different";
 	assert.match(JSON.stringify(await t.a.tool("boss_wait_ask")), /No open wait/);
 	t.state.round.state = "ended";

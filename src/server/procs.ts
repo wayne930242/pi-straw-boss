@@ -4,9 +4,10 @@ import { classifyCwd, inodeOnDisk, readCwds, type Cwd } from "../procs/cwd.ts";
 import { reap as realReap, type KillReport } from "../procs/kill.ts";
 import { killSet, type Owned, type Place, type Protect } from "../procs/killset.ts";
 import { type Marks, readMarks } from "../procs/marker.ts";
-import { baseName, descendants, isOrphan, readTable, refOf, sameProc, type Proc, type Ref } from "../procs/table.ts";
+import { type Began, sameBegan } from "../procs/proc.ts";
+import { baseName, descendants, identOf, isOrphan, readTable, refOf, sameProc, type Proc, type Ref } from "../procs/table.ts";
 import { type Checkout, checkoutOf, physical, under } from "../procs/worktree.ts";
-import { startOf } from "../startof.ts";
+import { beganOf, birthsFor, sameNow, startOf, type StartReads } from "../startof.ts";
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { writeJson } from "./record.ts";
 
@@ -33,9 +34,9 @@ const MARKER_SETTLE_MS = 2000;
 const startMs = (started: string) => Date.parse(`${started} UTC`);
 
 /** What a worker's pi says about itself. */
-export interface Hello { pid: number; started?: string; id?: string; subagentId?: string; /** "train": the pi of a train, an owner like a worker's (docs/specs/2026-11-07-train-workers.md §3.3). */ role?: "train"; sessionFile?: string; pane?: string; terminal?: string; cwd?: string }
+export interface Hello { pid: number; started?: string; /** Linux (procs/birth.ts); a worker of 0.188.1 and older says none. */ birth?: string; id?: string; subagentId?: string; /** "train": the pi of a train, an owner like a worker's (docs/specs/2026-11-07-train-workers.md §3.3). */ role?: "train"; sessionFile?: string; pane?: string; terminal?: string; cwd?: string }
 export interface OwnerRecord {
-	id: string; pid: number; started: string; roots: string[]; snapshot: Ref[]; subagentId?: string; role?: "train"; pane?: string; terminal?: string; cwd?: string; helloAt: number; seenAt: number;
+	id: string; pid: number; started: string; birth?: string; roots: string[]; snapshot: Ref[]; subagentId?: string; role?: "train"; pane?: string; terminal?: string; cwd?: string; helloAt: number; seenAt: number;
 	/** Set when the owner ends. `left`: the reap ran and something stayed alive, so the record stays for `reap`; without it the reap has not finished (a restart resumes it). */
 	ended?: { at: number; reason: string; left?: boolean; /** The cwd rule was left out of the reap because the live panes were not known: tries so far; the next ticks try again until `DEFER_MAX`. */ retry?: number };
 }
@@ -55,6 +56,8 @@ export interface ProcsDeps {
 	checkout?: (cwd: string) => Checkout;
 	/** The start time of a pid now (the identity of an owner). */
 	startOf?: (pid: number) => string | undefined;
+	/** Its birth (procs/birth.ts); not read by default when `startOf` is replaced. */
+	birthOf?: (pid: number) => string | undefined;
 	/** What is never signalled besides the other live owners: the Herdr server, live panes' shells and foregrounds, sb servers, the intercom broker. Read at each reap. */
 	protect?: (table: readonly Proc[]) => Promise<Protect[]>;
 	/** The panes Herdr lists now with their terminal and working folder: how a pane event without a terminal is told from a reused id, and which linked worktrees a live session (not an owner) works in. Throwing means unknown. */
@@ -106,7 +109,7 @@ export function createProcs(d: ProcsDeps): Procs {
 	const folder = join(d.dir, "procs"), file = join(folder, OWNERS_FILE);
 	const read = d.read ?? (() => readTable()), cwdsOf = d.cwds ?? ((pids) => readCwds(pids)), markers = d.markers;
 	const marksOf = d.marks ?? (markers ? async (pids: readonly number[]) => new Map([...(await markers(pids))].map(([pid, owner]): [number, Marks] => [pid, { owner }])) : (pids: readonly number[]) => readMarks(pids));
-	const inode = d.inode ?? inodeOnDisk, checkout = d.checkout ?? checkoutOf, probe = d.startOf ?? startOf, reap = d.reap ?? ((refs, options) => realReap(refs, options));
+	const inode = d.inode ?? inodeOnDisk, checkout = d.checkout ?? checkoutOf, probe: StartReads = { startOf: d.startOf ?? startOf, birthOf: birthsFor(d) }, reap = d.reap ?? ((refs, options) => realReap(refs, options));
 	const platform = d.platform ?? process.platform, self = d.self ?? [process.pid], real = d.real ?? physical, exists = d.exists ?? existsSync;
 	const owners = new Map<string, OwnerRecord>();
 	const pending = new Set<Promise<unknown>>();
@@ -130,12 +133,12 @@ export function createProcs(d: ProcsDeps): Procs {
 	 * The markers each process carried when it was read, by (pid, start time, program): a process's starting environment does not change, so a reap reads only the processes it has not
 	 * seen (S1 of docs/specs/2026-12-03-priority-load.md). A new program name under the same pid and start time is an exec and is read again; a pid that left `table` is dropped.
 	 */
-	const markerSeen = new Map<number, { started: string; comm: string; marks: Marks | undefined }>();
+	const markerSeen = new Map<number, { ident: string; comm: string; marks: Marks | undefined }>();
 	async function markersCached(procs: readonly Proc[], table: readonly Proc[] = procs): Promise<Map<number, Marks>> {
 		const out = new Map<number, Marks>(), ask: Proc[] = [], here = new Set(table.map((p) => p.pid));
 		for (const p of procs) {
 			const seen = markerSeen.get(p.pid);
-			if (seen && seen.started === p.started && seen.comm === p.comm) (seen.marks && out.set(p.pid, seen.marks));
+			if (seen && seen.ident === identOf(p) && seen.comm === p.comm) (seen.marks && out.set(p.pid, seen.marks));
 			else ask.push(p);
 		}
 		for (const pid of markerSeen.keys()) if (!here.has(pid)) markerSeen.delete(pid);
@@ -145,7 +148,7 @@ export function createProcs(d: ProcsDeps): Procs {
 			const marks = got.get(p.pid);
 			if (marks) out.set(p.pid, marks);
 			// A marker is kept at once; "none" only for a process that was read well after it started (and whose start time reads as one).
-			if (marks || at - startMs(p.started) >= MARKER_SETTLE_MS) markerSeen.set(p.pid, { started: p.started, comm: p.comm, marks });
+			if (marks || at - startMs(p.started) >= MARKER_SETTLE_MS) markerSeen.set(p.pid, { ident: identOf(p), comm: p.comm, marks });
 		}
 		return out;
 	}
@@ -183,8 +186,9 @@ export function createProcs(d: ProcsDeps): Procs {
 			try { renameSync(file, `${file}.bad`); } catch { /* the save below replaces it */ }
 		}
 	};
-	const owned = (r: OwnerRecord): Owned => ({ id: r.id, pid: r.pid, started: r.started, roots: r.roots, snapshot: r.snapshot });
-	const alive = (table: readonly Proc[], r: Pick<OwnerRecord, "pid" | "started">) => table.some((p) => !p.zombie && sameProc(refOf(p), r));
+	const owned = (r: OwnerRecord): Owned => ({ id: r.id, pid: r.pid, started: r.started, ...(r.birth ? { birth: r.birth } : {}), roots: r.roots, snapshot: r.snapshot });
+	const rowOf = (table: readonly Proc[], r: Ref) => table.find((p) => !p.zombie && sameProc(refOf(p), r));
+	const alive = (table: readonly Proc[], r: Ref) => rowOf(table, r) !== undefined;
 	const rootsOf = (cwd: string | undefined): string[] => {
 		// Only a linked worktree has roots: a worker in the parent checkout gets no cwd rule (a main's long-lived processes live there). The root is physical, as lsof reports a working folder.
 		const c = cwd ? checkout(cwd) : undefined;
@@ -234,7 +238,7 @@ export function createProcs(d: ProcsDeps): Procs {
 		if (self.includes(pid)) throw no("this server");
 		const all = (await d.protect?.(table)) ?? [];
 		const named = all.filter((p) => p.why !== "pane-foreground");
-		const hit = named.find((p) => p.pid === pid && (p.started === undefined || p.started === proc.started));
+		const hit = named.find((p) => p.pid === pid && sameBegan(p, proc) !== false);
 		if (hit) throw no(`protected (${hit.why})`);
 		// The foreground of another pane than the one the hello names is that pane's pi.
 		if (pane && all.some((p) => p.why === "pane-foreground" && p.pid === pid && p.pane !== undefined && p.pane !== pane)) throw no("the foreground of another pane");
@@ -356,18 +360,22 @@ export function createProcs(d: ProcsDeps): Procs {
 		let changed = false, adopted = false;
 		for (const r of [...owners.values()]) {
 			if (r.ended) continue;
-			if (!alive(table, r)) {
+			const row = rowOf(table, r);
+			if (!row) {
 				void end(r, "pid gone");
 				continue;
 			}
+			// A record of an older version has no birth: it takes it while its start time text still matches.
+			if (!r.birth && row.birth) (r.birth = row.birth, changed = true);
 			// What the owner has started: everything below it now, plus what an earlier tick saw that is still alive with the same identity (it may have been adopted by init since).
 			const below = descendants(table, [r.pid]).filter((p) => !p.zombie).map(refOf);
-			const kept = r.snapshot.filter((s) => table.some((p) => !p.zombie && sameProc(refOf(p), s)) && !below.some((b) => sameProc(b, s)));
+			const kept = r.snapshot.flatMap((s) => rowOf(table, s) ?? []).map(refOf).filter((s) => !below.some((b) => sameProc(b, s)));
 			// The adopted orphans (kept) go first: they are what the snapshot exists for, and the cap drops the tail.
 			const next = [...kept, ...below].slice(0, SNAPSHOT_MAX);
-			if (next.length !== r.snapshot.length || next.some((s, i) => !sameProc(s, r.snapshot[i] ?? { pid: -1, started: "" }))) (r.snapshot = next, changed = true);
+			if (next.length !== r.snapshot.length || next.some((s, i) => !sameProc(s, r.snapshot[i] ?? { pid: -1, started: "" }))) changed = true;
+			r.snapshot = next;
 			// An orphan the owner's tree no longer shows is known only by the snapshot: one adopted since the last tick is written at once (a server that stops within the minute would lose it).
-			const was = orphans.get(r), now = new Set(kept.map((k) => `${k.pid}/${k.started}`));
+			const was = orphans.get(r), now = new Set(kept.map((k) => `${k.pid}/${k.birth ?? k.started}`));
 			if ([...now].some((k) => !was?.has(k))) adopted = true;
 			orphans.set(r, now);
 			r.seenAt = d.now();
@@ -406,26 +414,29 @@ export function createProcs(d: ProcsDeps): Procs {
 			if (!Number.isSafeInteger(h.pid) || h.pid <= 1) throw new ProcsRefusal("procs-hello needs the pid of the pi");
 			const id = h.id ?? `p${h.pid}`;
 			if (!ID.test(id)) throw new ProcsRefusal("procs-hello: the owner id is 1 to 64 letters, digits, and . _ -");
-			// The pid must be a process of this account that has the start time the pi gave (or, without one, the one it has now). Where there is no table (Windows) the start time is asked of the pid.
-			// A pid in the last table with the start time the pi gave is taken from it (a pi says hello again when a beat fails, so a slow server would read more tables exactly when it is slow);
+			// The pid must be a process of this account that has the birth or the start time the pi gave (or, without one, the one it has now). Where there is no table (Windows) the start time is asked of the pid.
+			// A pid in the last table with the start the pi gave is taken from it (a pi says hello again when a beat fails, so a slow server would read more tables exactly when it is slow);
 			// a newer one gets a fresh table. The hello of the live owner it already is was checked against the protected set at its first hello (and every reap still spares that set).
 			const known = owners.get(id), row = lastTable?.find((p) => p.pid === h.pid && !p.zombie);
 			// Only a hello that names its start time is taken from the last table: one without could be a pid reused since that table was read.
-			const again = Boolean(h.started !== undefined && known && !known.ended && known.pid === h.pid && row?.started === known.started && h.started === known.started);
-			const table = again || (row && h.started !== undefined && row.started === h.started) ? lastTable : await readNow();
-			const started = table ? table.find((p) => p.pid === h.pid && !p.zombie)?.started : probe(h.pid);
-			if (!started || (h.started !== undefined && h.started !== started)) throw new ProcsRefusal("procs-hello: that pid is not a process of this account with that start time");
+			const again = Boolean(known && !known.ended && known.pid === h.pid && row && sameProc(refOf(row), known) && sameBegan(h, row));
+			const table = again || (row && sameBegan(h, row)) ? lastTable : await readNow();
+			const now = table?.find((p) => p.pid === h.pid && !p.zombie), is: Began = table ? (now ?? {}) : beganOf(h.pid, probe), { started } = is;
+			// A worker that says no birth read its text before the clock was corrected, or names another process: that is not known, so it is not refused for good, and its next hello reads the text again.
+			if (started && is.birth && !h.birth && sameBegan(h, is) === false) throw new Error("procs-hello: that pid has another start time now than the one given; say hello again");
+			if (!started || sameBegan(h, is) === false) throw new ProcsRefusal("procs-hello: that pid is not a process of this account with that start time");
 			if (table && !again) await refuseProtected(h.pid, table, h.pane);
-			if (known && !known.ended && (known.pid !== h.pid || known.started !== started)) {
+			const me: Ref = { pid: h.pid, started, ...(is.birth ? { birth: is.birth } : {}) }, same = known !== undefined && !known.ended && sameProc(known, me);
+			if (known && !known.ended && !same) {
 				// Another pi under the id of a live one: an id collision (a nested pi inherits its parent's subagent id) must not end the live owner and kill its tree.
-				if (table ? alive(table, known) : probe(known.pid) === known.started) throw new ProcsRefusal(`procs-hello: the owner id ${id} is in use by pid ${known.pid}; an id needs the pid or the session in it`);
+				if (table ? alive(table, known) : sameNow(known, probe) === true) throw new ProcsRefusal(`procs-hello: the owner id ${id} is in use by pid ${known.pid}; an id needs the pid or the session in it`);
 				void end(known, "replaced by a new hello");
 			}
 			const cwd = typeof h.cwd === "string" && h.cwd.length <= 4096 ? h.cwd : undefined;
 			const text = (v: unknown, max = 200) => (typeof v === "string" && v.length > 0 && v.length <= max ? v : undefined);
-			const keep = known && !known.ended && known.pid === h.pid && known.started === started ? known : undefined;
+			const keep = same ? known : undefined;
 			const record: OwnerRecord = {
-				id, pid: h.pid, started, roots: rootsOf(cwd), snapshot: keep?.snapshot ?? [], helloAt: keep?.helloAt ?? d.now(), seenAt: d.now(),
+				id, ...me, roots: rootsOf(cwd), snapshot: keep?.snapshot ?? [], helloAt: keep?.helloAt ?? d.now(), seenAt: d.now(),
 				...(text(h.subagentId) ? { subagentId: text(h.subagentId)! } : {}), ...(h.role === "train" ? { role: "train" as const } : {}), ...(text(h.pane) ? { pane: text(h.pane)! } : {}), ...(text(h.terminal) ? { terminal: text(h.terminal)! } : {}), ...(cwd ? { cwd } : {}),
 			};
 			owners.set(id, record);
@@ -499,7 +510,7 @@ export function createProcs(d: ProcsDeps): Procs {
 				const c = exists(physicalPath) ? checkout(physicalPath) : undefined;
 				if (c?.kind !== "linked" || c.root !== physicalPath) throw new ProcsRefusal(`${path} is not the root of a linked worktree: a pane close reaps a checkout by its root only`);
 				const at = (pid: number) => table?.find((p) => p.pid === pid && !p.zombie);
-				if (!table || at(bounded.caller.pid)?.started !== bounded.caller.started) throw new ProcsRefusal(`the caller (pid ${bounded.caller.pid}) is not in the process table with the start time it gave; nothing was signalled`);
+				if (!table || sameBegan(bounded.caller, at(bounded.caller.pid) ?? {}) !== true) throw new ProcsRefusal(`the caller (pid ${bounded.caller.pid}) is not in the process table with the start time it gave; nothing was signalled`);
 				for (let p = at(bounded.caller.pid); p && p.pid > 1 && !spare.includes(p.pid); p = at(p.ppid)) spare.push(p.pid);
 				root = c.root;
 			} else if (exists(physicalPath)) {
@@ -525,17 +536,17 @@ export function createProcs(d: ProcsDeps): Procs {
 	};
 }
 
-/** The pids (with the start time the record gives, when it has one) of the sb servers that `server.json` files under a state folder name (this slot's and the secondary slots'). */
-export function serverPids(stateDir: string): { pid: number; started?: string }[] {
+/** The pids (with the start time and the birth the record gives, when it has them) of the sb servers that `server.json` files under a state folder name (this slot's and the secondary slots'). */
+export function serverPids(stateDir: string): { pid: number; started?: string; birth?: string }[] {
 	const files = [join(stateDir, "server.json")];
 	try {
 		for (const hash of readdirSync(join(stateDir, "servers"))) files.push(join(stateDir, "servers", hash, "server.json"));
 	} catch { /* no secondary slots */ }
-	const found: { pid: number; started?: string }[] = [];
+	const found: { pid: number; started?: string; birth?: string }[] = [];
 	for (const f of files) {
 		try {
-			const { pid, started } = JSON.parse(readFileSync(f, "utf8")) as { pid?: unknown; started?: unknown };
-			if (typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1) found.push({ pid, ...(typeof started === "string" && started ? { started } : {}) });
+			const { pid, started, birth } = JSON.parse(readFileSync(f, "utf8")) as { pid?: unknown; started?: unknown; birth?: unknown };
+			if (typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1) found.push({ pid, ...(typeof started === "string" && started ? { started } : {}), ...(typeof birth === "string" && birth ? { birth } : {}) });
 		} catch { /* none, or not a record */ }
 	}
 	return found;
@@ -554,9 +565,11 @@ export interface ProtectSources extends Partial<ProcessSource> {
  */
 export async function protectedSet(table: readonly Proc[], { run, readProcesses, stateDir, agentDir, self }: ProtectSources): Promise<Protect[]> {
 	const out: Protect[] = [{ pid: self, why: "sb-server", tree: true }];
-	for (const p of table) if (baseName(p.comm) === "herdr") out.push({ pid: p.pid, started: p.started, why: "herdr" });
-	// The start time the record names limits the protection to that process: a pid reused since is not spared.
-	for (const server of serverPids(stateDir)) out.push({ ...server, why: "sb-server", tree: true });
+	for (const p of table) if (baseName(p.comm) === "herdr") out.push({ ...refOf(p), why: "herdr" });
+	// The birth, else the start time, that the record names limits the protection to that process: a pid reused since is not spared. The text does not count where the table has births (Linux), as that of a live server
+	// changes there with the clock: the pid of a server.json without a birth (0.188.1 and older) is spared as it is; a reused one spared by mistake is only left running.
+	const born = new Set(table.filter((p) => p.birth).map((p) => p.pid));
+	for (const { pid, started, birth } of serverPids(stateDir)) out.push({ pid, ...(birth ? { birth } : started && !born.has(pid) ? { started } : {}), why: "sb-server", tree: true });
 	try {
 		const pid = Number(readFileSync(join(agentDir, "intercom", "broker.pid"), "utf8").trim());
 		if (Number.isSafeInteger(pid) && pid > 1) out.push({ pid, why: "intercom-broker", tree: true });

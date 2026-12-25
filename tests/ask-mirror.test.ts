@@ -57,7 +57,10 @@ test("rows for a session: every open Ask, the oldest first, `mine` for its own a
 	store.open({ kind: "boss", asker: { session: "main-4", name: "boss-main", workspace: "wA", workspaceLabel: "Alpha", tabLabel: "api" }, subject: "Go?", questions: [{ question: "Go?", options: [] }] });
 	const rows = rowsFor(store.list({ open: true }), n, "main-1");
 	assert.deepEqual(rows.map((r) => [r.id, r.kind, r.mine, r.where]), [["Q1", "wait", true, "Alpha › docs"], ["Q2", "link", false, "box-2"], ["Q3", "dialog", true, "Alpha › docs"], ["Q4", "dialog", false, "Alpha › api"], ["Q5", "boss", false, "Alpha › api"]]);
-	assert.deepEqual(Object.keys(rows[0]!).sort(), ["asker", "id", "item", "kind", "mine", "since", "subject", "where"]);
+	assert.deepEqual(Object.keys(rows[0]!).sort(), ["asker", "id", "item", "kind", "mine", "since", "subject", "wait", "where"]);
+	// The todo list draws the subject alone, cut at 48 columns: the card and how he answers it come first (answered cards, 2026-12-25).
+	assert.deepEqual([rows[0]!.wait, rows[0]!.subject.startsWith("W3 (/boss wait): ")], ["W3", true]);
+	assert.ok(rows.every((r) => r.kind !== "dialog" && r.kind !== "boss" || (r.wait === undefined && !r.subject.includes("/boss wait"))), "only a card is answered there");
 	const views = viewsOf(store.list({ open: true }), n);
 	const w = views.find((v) => v.kind === "wait")!, link = views.find((v) => v.kind === "link")!, d = views.find((v) => v.subject.startsWith("Use"))!;
 	assert.deepEqual([w.unit, w.wait, w.ws], ["main-1", "W3", "wA"]);
@@ -99,4 +102,11 @@ test("the head tower's own waits are mirrored too, opened on the head's card, a 
 	assert.deepEqual([head.unit, head.ws, head.wait], ["sb-head", "@head", "W1"], "its card is the head's");
 	store.sync(asksOfNet(net(), { now: 9500 }).entries, asksOfNet(net(), { now: 9500 }).live);
 	assert.equal(store.list({ open: true }).some((r) => r.mirror?.startsWith("wait:@head:")), false, "gone with the head's waits");
+});
+
+test("a card whose raiser left the net stays its tower's Ask, though the card names the session that goes on for it (T1)", () => {
+	const n = net(), wait = n.bases[0]!.tower!.service!.memory!.bossWaits[0]!;
+	wait.card!.from = { ...wait.card!.from!, key: "main-1", heir: true };
+	const { entries } = asksOfNet(n, { now: 9000 });
+	assert.equal(entries.find((e) => e.mirror === "wait:wA:W3")!.asker.session, "tower-wA");
 });

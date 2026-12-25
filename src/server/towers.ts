@@ -2,6 +2,8 @@ import type { Live, Towers, TowerRow, TowersOptions } from "./towertypes.ts";
 import { headModel, isHead, isSub, towerModel, workspaces } from "../herdr.ts";
 import { herdrOperations } from "../terminal/herdr.ts";
 import type { ClosePane } from "../terminal/operations.ts";
+import { subagentsOfAll } from "../netdata.ts";
+import { inQueue } from "../queued.ts";
 import { nameOf } from "../reach.ts";
 import { trustDir } from "../trust/files.ts";
 import { leadOpen } from "./leadopen.ts";
@@ -23,6 +25,7 @@ import { namedOnly, unforwardedSlip, unforwardedWait } from "./runevents.ts";
 import { allyReceipts } from "./linkreceipts.ts";
 import { localeOf } from "../locale.ts";
 import { lateNotice, pressRequest } from "./waitpress.ts";
+import { reopenRequest, settleRequest } from "./waitsettle.ts";
 import { type Entry, memoryRequest } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { createGate } from "./towergate.ts";
@@ -75,7 +78,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 	});
 	const { slot, run, sleep, now, log, services, headLive, cfg, headless, noteHead, isHeadL, error, tabless, opening, timers } = core;
 	const { allyPort, refOf } = createTowerRef(core);
-	const runs: Runs = createRuns({ meter: o.meter, slot, run, sleep, now, log, sessions: sessionsRoot(core.o.env), enabled: core.o.enabled, max: () => readTowerRuns(slot.stateDir).max, retryLoadLimit: () => readTowerRuns(slot.stateDir).retryLoadPerCore, trustDir: trustDir(slot.stateDir), model: () => towerModel(slot.stateDir), headModel: () => headModel(slot.stateDir), ...(allyPort ? { ally: allyPort } : {}), unforwarded: async (run, ws) => unforwardedWait(slot, ws, run, await core.o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), (event, facts) => log.line(event, facts)), unforwardedSlip: async (run, ws) => unforwardedSlip(slot, ws, run, { live: await core.o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), startedAt: core.o.startedAt, log: (event, facts) => log.line(event, facts) }), namedOnly,
+	const runs: Runs = createRuns({ meter: o.meter, slot, run, sleep, now, log, sessions: sessionsRoot(core.o.env), enabled: core.o.enabled, max: () => readTowerRuns(slot.stateDir).max, retryLoadLimit: () => readTowerRuns(slot.stateDir).retryLoadPerCore, trustDir: trustDir(slot.stateDir), model: () => towerModel(slot.stateDir), headModel: () => headModel(slot.stateDir), ...(allyPort ? { ally: allyPort } : {}), unforwarded: async (run, ws) => unforwardedWait(slot, ws, run, await core.o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), (event, facts) => log.line(event, facts), keptWait), unforwardedSlip: async (run, ws) => unforwardedSlip(slot, ws, run, { live: await core.o.sessions().then((x) => new Set(x.map((s) => s.id)), () => undefined), startedAt: core.o.startedAt, log: (event, facts) => log.line(event, facts) }), namedOnly,
 		kids: createKids({ port: { on: () => readTowerRuns(slot.stateDir).headless, pi: () => resolvePi(core.o.env, readTowerRuns(slot.stateDir).pi), env: core.o.env, herdr: slot.herdr, dir: (ws) => towerDir(slot, ws), ...core.o.kidsPort }, log, now }),
 		towerHealth: async (ws, runId, state) => {
 			const l = services.get(ws), h = headLive(), key = `tower-health:${runId}:${state}`;
@@ -94,7 +97,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		allyEnded: (end) => allyReceipts({ slot, now, unattended: () => core.o.unattended?.() === true, answered: (run, ask) => answered.has(run, ask), label: () => core.o.ally?.selfLabel?.() ?? "the box", log: (event, facts) => log.line(event, facts), send: (ws, device, text, inReplyTo) => core.o.link ? core.o.link({ op: "send", device, text, reply: false, inReplyTo }, services.get(ws)?.record.id ?? "", true) : Promise.reject(new Error("no link holder")) })(end), ...core.o.runs }, terminal);
 	const gate = createGate({ slot, now, sleep, lines: core.lines, log: (event, facts) => log.line(event, facts), notice: (workspace, text, key) => runs.notice(workspace, text, key) });
 	const standing = createStanding({ meter: o.meter, run, api: cfg.api, world: cfg.world, sleep, now, log, command: core.o.promptCommand ?? (() => undefined), timers: core.o.standing, ...(core.o.standingWait ? { wait: core.o.standingWait } : {}), ...(core.o.runs?.platform ? { platform: core.o.runs.platform } : {}), ...(core.o.runs?.alive ? { alive: core.o.runs.alive } : {}), locale: () => localeOf(core.o.env, slot.stateDir), attended: () => !core.o.unattended?.(), once: () => headless() });
-	const { release, publish, register } = createTowerIdentity(core);
+	const { release, publish, register, retryWaits, dropWaits, answeredWait, keptWait } = createTowerIdentity(core);
 	const { proven, renew, stow, unstow, holds, locate, lose, prove, herdrChanged, look, reseat, unseat } = createTowerSeat(core, closePane);
 	const { residentOf, adopt, activate, answer, ensure, openHeadless } = createTowerStart(core, closePane);
 
@@ -150,15 +153,17 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		const out: MainFact[] = [], rows = openedRows();
 		// The read is of the whole computer (the broker's sessions and Herdr's panes), so one serves every row.
 		const net = rows[0] ? await need(rows[0].workspace).reach!.read().catch(() => undefined) : undefined;
+		const kids = net && subagentsOfAll(net.ps, now()), waits = net ? inQueue(slot.stateDir, now()) : () => false;
 		for (const row of rows) {
 			const session = net?.sessions.find((x) => x.id === row.main);
 			const pane = net?.ps.find((p) => p.pane_id === (session?.herdrLocation?.paneId ?? row.pane));
 			const kind = kindOfPane(pane?.tokens);
-			out.push({ row, name: session ? nameOf(session) : row.name, state: pane?.agent_status ?? "unknown", ...(kind !== undefined ? { kind } : {}) });
+			const rests = ["idle", "done"].includes(pane?.agent_status ?? "") && waits([row.main, ...kids!(pane).map((r) => r.id)]); // a controller reads idle from the state, and one that waits in a queue is not (queued.ts)
+			out.push({ row, name: session ? nameOf(session) : row.name, state: rests ? "working" : pane?.agent_status ?? "unknown", ...(kind !== undefined ? { kind } : {}) });
 		}
 		return out;
 	};
-	const { answered, runToolFor, runApproveFor } = createTowerRunTool(core, terminal);
+	const { answered, runToolFor, runApproveFor } = createTowerRunTool(core, answeredWait, terminal);
 
 	// Auto mode and the towers (§6): the waits open when it turns on are parked, and a raiser is told once under `wait_parked`. The head's memory is read under its constant key while no head service stands, as the list reads it, so its parked cards go back (as `gone`) with the rest (AR-F002).
 	const targets = (): Target[] => ((ts) => (ts.some((t) => t.head) ? ts : [...ts, { workspace: HEAD_KEY, label: headLabel(localeOf(core.o.env, slot.stateDir)), head: true as const }]))([...services.values()].map((l) => ({ workspace: l.record.workspace, label: l.record.label, ...(isHeadL(l) ? { head: true as const } : {}) })));
@@ -194,15 +199,17 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		leadOpen: (ws, session, args) => leadOpen(slot, core.hub.need(ws, false), now, session, args),
 		runTool: runToolFor,
 		runApprove: runApproveFor,
-		servedTowers: () => !readTowerRuns(slot.stateDir).headless ? [] : [...services.values()].flatMap((l) => (l.stopped || isHeadL(l) || l.record.pane || !l.record.cwd ? [] : [{ id: l.record.id, workspace: l.record.workspace, cwd: l.record.cwd }])),
+		servedTowers: () => { const headless = readTowerRuns(slot.stateDir).headless; return [...services.values()].flatMap((l) => (l.stopped || isHeadL(l) || !l.record.cwd ? [] : [{ id: l.record.id, workspace: l.record.workspace, cwd: l.record.cwd, ...(headless && !l.record.pane ? {} : { sends: true as const }) }])); },
+		retryWaits: () => retryWaits(), dropWaits,
 		confirmed: (dialogId, allow) => runs.confirmed(dialogId, allow, (n) => core.o.allows?.noteRun(n)),
 		memory: (workspace, json, via) => {
 			// The head's constant key reaches head/ whether or not a head service stands (towerstore.ts `HEAD_KEY`).
 			if (workspace !== HEAD_KEY && !services.has(workspace)) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
-			if (json.op === "press" || json.op === "wait-notice") {
+			if (json.op === "settle") return settleRequest({ slot, now, log, successor: (id) => rotatedTo(slot.stateDir, id), away: autoView }, workspace, json, via);
+			if (json.op === "press" || json.op === "wait-notice" || json.op === "reopen") {
 				const l = workspace === HEAD_KEY ? headLive() : services.get(workspace);
 				if (!l) return Promise.resolve({ status: 409, body: { error: "refused", reason: "The tower service is not running, so nothing can be pressed" } });
-				return (json.op === "press" ? pressRequest : lateNotice)({
+				return (json.op === "press" ? pressRequest : json.op === "reopen" ? reopenRequest : lateNotice)({
 					slot, now, log, locale: localeOf(core.o.env, slot.stateDir), autoOn: () => core.o.auto?.view().on === true,
 					live: async (id) => (await l.reach!.read()).sessions.some((x) => x.id === id),
 					send: (to, text, wait) => l.reach!.post(to, text, "wait_card", "session", false, undefined, undefined, { wait }),

@@ -79,6 +79,7 @@ belong to another user than the one the server runs as, neither is a symlink, an
 }
 ```
 
+- `delegate` is optional: `{ "device": "<controller device id>", "owner": "<a main's name>" }`, `owner` optional too. That device's main decides this device's approval cards for you, and its standing main hears what this device's mains need: open work that rests, waits nobody asks about, a main on the wrong model, and mains that can be closed ([how](how-it-works.md#device-capacity)). Without it these notices stay on this device.
 - A controller set to `true` instead of a level is at `dispatch`. `reply` is the default for anyone not listed.
 - `project` is absolute and must pass the same check as `link.teams` (not the home folder, not a pi folder). `share` defaults to `status`.
 - `config.json`'s `link` section is **ignored** on an unattended device, relay included: the relay comes from the invite.

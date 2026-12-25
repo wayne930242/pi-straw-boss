@@ -9,7 +9,7 @@ import { cut } from "./phrase.ts";
 import type { Locale } from "../locale.ts";
 import { checkCard, type Card, DONE_LABEL, isCard, isPress, type Press, type Raiser, refusalText } from "./waitcard.ts";
 import { waitSubject } from "../waitbudget.ts";
-import { lapsedWait } from "../waitlapse.ts";
+import { lapsedWait, restRaisers } from "../waitlapse.ts";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
 import { ageOf } from "./towerbrief.ts";
@@ -17,6 +17,7 @@ import { ensureDir, towerDir, towersDir, writeDurable } from "./towerstore.ts";
 import { secretDir } from "./record.ts";
 import { BOSS_ONLY_KINDS } from "./delegate.ts";
 import { type AnsweredBy, noteLedger } from "./ledger.ts";
+import type { Settled } from "./waitsettle.ts";
 
 // The tower's memory (docs/specs/2026-10-26-sb-backend.md, Tower memory): `tower/<workspace id>/memory.json`, mode 600, written by rename. It holds the boss's standing instructions and decisions and the waits the tower keeps.
 // Standing and decision text is the boss's: typed by the boss (the GUI, or `/boss memory` in pi), or a run's proposal that the boss confirmed there. A run can only PROPOSE one (or the retiring of one): a proposal
@@ -62,6 +63,14 @@ export interface Entry {
 	reminded?: true;
 	/** A parked card that auto mode's end gave back and closed (docs/specs/2026-11-21-auto-return.md, AR-D3, AR-D4): to its raiser, to the tower's own event, or closed because nobody could take it (`gone`). */
 	returned?: "raiser" | "tower" | "gone";
+	/** The raiser wrote down that the boss answered it elsewhere (waitsettle.ts): the wait is resolved, and only a press of his own takes its place. */
+	settled?: Settled;
+	/** When its words were last changed by a card that restates it: `at` keeps the first one's time, and words from after he left cannot have been answered. */
+	restated?: string;
+	/** The quotes of settles he took back (waitsettle.ts `reopenWait`): none of them settles this card again. */
+	takenBack?: string[];
+	/** Its tower was told once that the raiser is gone (straycards.ts). */
+	strayTold?: true;
 }
 /** What a run asks of the boss: to keep a standing instruction or a decision (`add`, `text`), or to retire one (`retire`, `target` and the entry's `text` as it was). `event` and `cites`: the boss message it came from, shown to the boss as context. */
 export interface Proposal { id: string; op: "add" | "retire"; kind: "standing" | "decision"; text: string; target?: string; run: string; event?: string; cites?: string; at: string }
@@ -156,9 +165,9 @@ export function updateMemory<T>(slot: Slot, workspace: string, now: number, chan
 	return { value, memory };
 }
 /** What the ledger compares across a write: each wait's state, last press, park, and return. */
-const marks = (m: Memory) => new Map(m.entries.filter((e) => e.kind === "wait").map((e) => [e.id, { state: e.state, press: e.press?.at, parked: e.parked === true, returned: e.returned, session: sessionOf(e) }]));
+const marks = (m: Memory) => new Map(m.entries.filter((e) => e.kind === "wait").map((e) => [e.id, { state: e.state, press: e.press?.at, parked: e.parked === true, returned: e.returned, settled: e.settled?.at, session: sessionOf(e) }]));
 /**
- * The ledger's wait events of one write: `wait_raised` for a new wait, `wait_parked` when auto mode parked it, `wait_answered` for a press (a secret card's first step is none) or an open wait that became answered,
+ * The ledger's wait events of one write: `wait_raised` for a new wait and for one he opened again (waitsettle.ts `reopenWait`), `wait_parked` when auto mode parked it, `wait_answered` for a press (a secret card's first step is none) or an open wait that became answered,
  * `wait_returned` when auto mode's end gave it back (a card written under AR-D3, 2026-11-21 to 2026-12-06; since A1 none is), and `wait_closed` for one that ended with no answer: resolved while open (`resolved`), or gone from the file while open or answered (`dropped`: a drop, a delete, a
  * restatement). The session is a card's raiser (a teammate device's card names none), or the session an agent wait is on.
  */
@@ -167,9 +176,9 @@ function noteWaits(slot: Slot, workspace: string, now: number, was: ReturnType<t
 	for (const e of m.entries) {
 		if (e.kind !== "wait") continue;
 		const old = was.get(e.id), session = sessionOf(e);
-		if (!old) note("wait_raised", e.id, session);
+		if (!old || (old.state === "resolved" && e.state === "open")) note("wait_raised", e.id, session);
 		if (e.parked && !old?.parked) note("wait_parked", e.id, session);
-		const answered = old && ((e.press && e.press.at !== old.press && e.press.act !== "secret") || (old.state === "open" && e.state === "answered"));
+		const answered = old && ((e.press && e.press.at !== old.press && e.press.act !== "secret") || (old.state === "open" && e.state === "answered") || (e.settled && e.settled.at !== old.settled));
 		if (answered) note("wait_answered", e.id, session, { by });
 		if (e.returned && !old?.returned) note("wait_returned", e.id, session);
 		else if (old?.state === "open" && e.state === "resolved" && !answered) note("wait_closed", e.id, session, { why: "resolved" });
@@ -253,7 +262,7 @@ export function addCardWait(m: Memory, now: number, run: string, checked: Extrac
 	const pending = old?.state === "open" ? old : undefined;
 	const due = Math.min(pending?.due ? Date.parse(pending.due) : Infinity, checked.dueMin === undefined ? Infinity : now + checked.dueMin * 60_000);
 	const entry: Entry = { id: idFor(m, "wait"), kind: "wait", text: card.do, by: "run", via: "run", at: pending?.at ?? iso(now), run, for: "boss", state: "open", card,
-		...(Number.isFinite(due) ? { due: iso(due) } : {}), ...(pending?.listed || pending?.reminded ? { listed: true } : {}), ...(pending?.reminded ? { reminded: true } : {}),
+		...(Number.isFinite(due) ? { due: iso(due) } : {}), ...(pending?.listed || pending?.reminded ? { listed: true } : {}), ...(pending?.reminded ? { reminded: true } : {}), ...(pending?.strayTold ? { strayTold: true } : {}), ...(pending?.takenBack ? { takenBack: pending.takenBack } : {}), ...(pending ? { restated: iso(now) } : {}),
 		...(parked ? { parked: true, ...(from && !from.gone ? { parkedTold: true } : {}) } : {}) };
 	m.entries.push(entry);
 	return entry;
@@ -470,10 +479,13 @@ export const lapsed = (e: Entry, now: number): boolean => isOpen(e) && lapsedWai
  */
 export function memorySummary(m: Memory, now: number): MemorySummary {
 	const shown = (e: Entry) => isOpen(e) && !(e.for === "boss" && lapsed(e, now));
+	// Before the day limit and the net's card text budget remove the raiser.
+	const raisers = m.entries.flatMap((e) => e.for === "boss" && e.kind === "wait" && e.state === "open" && !e.returned && !e.answered && e.card?.from?.id ? [{ id: e.card.from.id, lapsed: lapsed(e, now) }] : []);
 	return {
+		...(raisers.length ? { [restRaisers]: raisers } : {}),
 		rev: m.rev, standing: m.entries.filter((e) => e.kind === "standing").length, decisions: m.entries.filter((e) => e.kind === "decision").length, waits: m.entries.filter(shown).length,
 		// A boss wait that was resolved or declined stays until the sweep drops it (24 h): the page draws it struck through, with what became of it.
-		bossWaits: m.entries.filter((e) => e.for === "boss" && (shown(e) || (e.kind === "wait" && e.state === "resolved"))).map((e) => ({ id: e.id, text: waitSubject(e), at: e.at, ...(e.state === "answered" && e.answered ? { answered: e.answered } : {}), ...(e.state === "resolved" ? { state: "resolved" as const, ...(e.outcome ? { outcome: e.outcome } : {}), ...(e.ended ? { ended: e.ended } : {}) } : {}), ...(e.card ? { card: e.card } : {}), ...(e.press ? { press: e.press } : {}), ...(e.parked ? { parked: true as const } : {}), ...(e.listed ? { listed: true as const } : {}), ...(e.returned ? { returned: e.returned } : {}) })), proposals: m.proposals.map(proposalView),
+		bossWaits: m.entries.filter((e) => e.for === "boss" && (shown(e) || (e.kind === "wait" && e.state === "resolved"))).map((e) => ({ id: e.id, text: waitSubject(e), at: e.at, ...(e.state === "answered" && e.answered ? { answered: e.answered } : {}), ...(e.state === "resolved" ? { state: "resolved" as const, ...(e.outcome ? { outcome: e.outcome } : {}), ...(e.ended ? { ended: e.ended } : {}), ...(e.settled ? { settled: settledView(e.settled) } : {}) } : {}), ...(e.card ? { card: e.card } : {}), ...(e.press ? { press: e.press } : {}), ...(e.parked ? { parked: true as const } : {}), ...(e.listed ? { listed: true as const } : {}), ...(e.returned ? { returned: e.returned } : {}) })), proposals: m.proposals.map(proposalView),
 	};
 }
 /** The memory as the panel reads it, swept as of `now`. */
@@ -482,10 +494,12 @@ export function readMemory(slot: Slot, workspace: string, now: number): { memory
 	sweep(found.memory, now);
 	return found;
 }
+/** Without the session id: it is this server's alone. */
+const settledView = ({ name, quote, where, at }: Settled) => ({ name, quote, where, at });
 const proposalView = ({ id, op, kind, text, target, cites }: Proposal) => ({ id, op, kind, text, ...(target ? { target } : {}), ...(cites ? { cites } : {}) });
 export const memoryView = (m: Memory) => ({
 	rev: m.rev, proposals: m.proposals.map((p) => ({ ...proposalView(p), at: p.at })),
-	entries: m.entries.map((e) => ({ id: e.id, kind: e.kind, text: waitSubject(e), by: e.by, via: e.via, at: e.at, ...(e.for ? { for: e.for } : {}), ...(e.on ? { on: e.on.name } : {}), ...(e.state ? { state: e.state } : {}), ...(e.due ? { due: e.due } : {}), ...(e.answered ? { answered: e.answered } : {}), ...(e.outcome ? { outcome: e.outcome } : {}), ...(e.ended ? { ended: e.ended } : {}), ...(e.card ? { card: e.card } : {}), ...(e.press ? { press: e.press } : {}), ...(e.parked ? { parked: true as const } : {}), ...(e.listed ? { listed: true as const } : {}), ...(e.returned ? { returned: e.returned } : {}) })),
+	entries: m.entries.map((e) => ({ id: e.id, kind: e.kind, text: waitSubject(e), by: e.by, via: e.via, at: e.at, ...(e.for ? { for: e.for } : {}), ...(e.on ? { on: e.on.name } : {}), ...(e.state ? { state: e.state } : {}), ...(e.due ? { due: e.due } : {}), ...(e.answered ? { answered: e.answered } : {}), ...(e.outcome ? { outcome: e.outcome } : {}), ...(e.ended ? { ended: e.ended } : {}), ...(e.settled ? { settled: settledView(e.settled) } : {}), ...(e.card ? { card: e.card } : {}), ...(e.press ? { press: e.press } : {}), ...(e.parked ? { parked: true as const } : {}), ...(e.listed ? { listed: true as const } : {}), ...(e.returned ? { returned: e.returned } : {}) })),
 });
 
 /**

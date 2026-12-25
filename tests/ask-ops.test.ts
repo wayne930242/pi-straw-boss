@@ -127,3 +127,19 @@ test("each Herdr server keeps the Asks in its own slot's folder: an answer one t
 	assert.equal(again.store.get(rec.id)?.state, "answered", "the primary's restart reads its own answer");
 	assert.equal(startAsks({ slot: second, now: () => 2000, watch: () => undefined, log: () => {} }).store.get(rec.id), undefined);
 });
+
+test("a wait card that ended since the last reading of the net gives no row, so the todo's line goes at once; the store still waits for the next reading", async () => {
+	let open = true;
+	const waiting = { ...net(["main-1"]) } as Net, card = { type: "action", lang: "en", happened: "h", do: "Look at it", from: { key: "main-1", name: "m", role: "main" } };
+	(waiting.bases[0] as { tower: unknown }).tower = { id: "tw", key: "tw", name: "tower", mark: "idle", subs: [], service: { memory: { bossWaits: [{ id: "W7", text: "t", at: new Date(500).toISOString(), card }] } } };
+	const listeners = new Set<(n: Net) => void>(), asked: unknown[] = [];
+	const ops = startAsks({ slot: { dir: root }, now: () => 1000, watch: () => ({ onRead: (cb) => (listeners.add(cb), () => void listeners.delete(cb)), read: async () => waiting, lookup: () => undefined }), log: () => {}, cardOpen: (c) => (asked.push(c), open) });
+	stops.push(ops.stop);
+	for (const cb of listeners) cb(waiting);
+	const rows = async () => ((await ops.reply({ cmd: "asks-rows", session: "main-1" } as unknown as Request))!.rows as { wait?: string; subject: string; mine: boolean }[]).map((r) => [r.wait, r.subject, r.mine]);
+	assert.deepEqual(await rows(), [["W7", "W7 (/boss wait): Look at it", true]]);
+	assert.deepEqual(asked[0], { workspace: "wA", id: "W7" });
+	open = false;
+	assert.deepEqual(await rows(), []);
+	assert.equal(ops.store.list({ open: true }).length, 1);
+});

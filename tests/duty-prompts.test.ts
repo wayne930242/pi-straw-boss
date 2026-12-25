@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { CLAIMS_LINE } from "../src/teamwork.ts";
 import { strip } from "../src/trainswitch.ts";
 import { PROMPT_DIR } from "./fakes.ts";
 
@@ -41,7 +42,7 @@ test("size caps: standing.md renders within 2,800 characters and 13 lines, integ
 test("lead.md names opening, wrap and handoff choices and the seat's limits", () => {
 	const lead = strip(read("lead"), false).trim(), off = strip(read("lead"), true);
 	// Slices 2 and 3 joined, measured 1,338: opening a coordinator, the wrap list, and stepping down.
-	assert.ok(lead.length <= 1338, `${lead.length} characters`);
+	assert.ok(lead.replace("{{claims}}", CLAIMS_LINE).length <= 1338, `${lead.length} characters without the claims line`);
 	for (const term of ["nobody needs your go", "Leave alone what runs well", "`call_peer`", "`integrator`", "`releaser`", "panes, revival, load, ports, databases", "no delegate of the boss", "merges, deploys, acceptance and access to data need his words as before"]) assert.ok(lead.includes(term), term);
 	for (const term of ["boss_close_wrapped {main, request: true}", "one list", "lead: false, to", "one coordinator", "does not become lead"]) assert.ok(lead.includes(term), term);
 	for (const term of ["boss_open_main", "coordinator", "this project", "pool", "offer", "tower"]) assert.ok(off.includes(term), term);

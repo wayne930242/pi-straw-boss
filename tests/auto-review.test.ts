@@ -120,7 +120,7 @@ test("F003: a round whose target has passed is over", async () => {
 
 test("F004: every shell call of a teammate's turn is marked, however its command is written, by the session's own guard", async () => {
 	const handlers = new Map<string, ((event: Record<string, unknown>, ctx: unknown) => unknown)[]>(), env: NodeJS.ProcessEnv = {}, s: { remoteOrigin?: string } = { remoteOrigin: "mate" };
-	registerHeavy({ pi: { on: (e: string, h: never) => void handlers.set(e, [...(handlers.get(e) ?? []), h]) }, cfg: { env }, guiDir: root(), s } as never);
+	registerHeavy({ pi: { on: (e: string, h: never) => void handlers.set(e, [...(handlers.get(e) ?? []), h]) }, cfg: { env, cwd: root }, guiDir: root(), s } as never);
 	const fire = async (e: string, event: Record<string, unknown>) => { for (const h of handlers.get(e) ?? []) await h(event, { sessionManager: { getSessionId: () => "s", getBranch: () => [] } }); };
 	const marked = async (toolName: string, command: string) => { await fire("tool_call", { toolName, toolCallId: "c", input: { command } }); const at = env[TURN_REMOTE]; await fire("tool_execution_end", { toolName, toolCallId: "c" }); assert.equal(env[TURN_REMOTE], undefined, "the mark ends with the call"); return at; };
 	for (const command of ["node cli.mjs auto --json until 11:00", "node cli.mjs auto 'until' 11:00", "node cli.mjs auto \\\n until 11:00", "sh ./x.sh"]) for (const tool of ["bash", "MonitorCreate"]) assert.equal(await marked(tool, command), "1", `${tool}: ${command}`);

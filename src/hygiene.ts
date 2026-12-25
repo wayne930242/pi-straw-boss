@@ -16,7 +16,7 @@ import { cliCommand } from "./server/version.ts";
 import { slotOf } from "./server/record.ts";
 import { TRAIN_EVENT } from "./trainrole.ts";
 import { callControl, type Reply } from "./server/socket.ts";
-import { startOf } from "./startof.ts";
+import { beganOf } from "./startof.ts";
 
 // Process hygiene in every pi (docs/specs/2026-11-04-procs.md; plan sb-procs-plan.md A, B, D). Three jobs:
 //  1. The owner marker: STRAW_BOSS_OWNER=<id> in this process's environment at load, so everything its bash starts carries it (src/procs/marker.ts).
@@ -38,6 +38,8 @@ export interface HygieneDeps {
 	argv?: readonly string[];
 	pid?: number;
 	startOf?: (pid: number) => string | undefined;
+	/** The birth of a process (procs/birth.ts); not read by default when `startOf` is replaced. */
+	birthOf?: (pid: number) => string | undefined;
 	/** One request to the live sb server; undefined when none runs or it does not answer. */
 	call?: (request: Record<string, unknown>) => Promise<Reply | undefined>;
 	table?: () => Promise<Proc[] | undefined>;
@@ -221,11 +223,11 @@ export function createHygiene(deps: HygieneDeps = {}) {
 		const background = (step: Promise<unknown>) => void track(step.catch(() => undefined));
 		/** What this pi says about itself; the server checks the pid against its own table. */
 		const hello = async (self: Self, pane: string | undefined) => {
-			const started = deps.startOf ? deps.startOf(pid) : startOf(pid);
+			const began = beganOf(pid, deps);
 			// The terminal of the pane is asked of Herdr once per session start: a server that is not running leaves the hello to be repeated at every beat.
 			self.terminal ??= pane ? terminalOf(pane).catch(() => undefined) : Promise.resolve(undefined);
 			const terminal = await self.terminal;
-			const reply = await call({ cmd: "procs-hello", pid, id, ...(started ? { started } : {}), ...(subagentId ? { subagentId } : {}), ...(isTrain ? { role: "train" } : {}), ...(self.file ? { sessionFile: self.file } : {}), ...(pane ? { pane } : {}), ...(terminal ? { terminal } : {}), cwd: self.cwd });
+			const reply = await call({ cmd: "procs-hello", pid, id, ...began, ...(subagentId ? { subagentId } : {}), ...(isTrain ? { role: "train" } : {}), ...(self.file ? { sessionFile: self.file } : {}), ...(pane ? { pane } : {}), ...(terminal ? { terminal } : {}), cwd: self.cwd });
 			if (reply?.ok) return void (registered = true);
 			registered = false;
 			// The server turned this pi down (an id in use, a pid it does not know): that does not change on its own, so it is said once and not asked again. No server, a restarting one, or any other failed reply is tried again at the next beat.

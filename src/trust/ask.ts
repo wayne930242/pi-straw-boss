@@ -6,7 +6,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { herdrSocket } from "../endpoint.ts";
 import { answersLive, readRecord, type GuiRecord, type StartRead } from "../handover.ts";
 import { alive } from "../remote.ts";
-import { startedLater, startOf } from "../startof.ts";
+import { beganOf, startedLater, startOf } from "../startof.ts";
 import { callServer } from "../server-call.ts";
 import type { Kit } from "../state.ts";
 import { answerFile, answerOf, ensureDir, MAX_FILE, readJson, remove, requestFile, resultFile, sweep, trustDir, writeAtomic } from "./files.ts";
@@ -105,9 +105,9 @@ export function createAsk(d: AskDeps) {
 
 	async function ask(from: string): Promise<Decision> {
 		sweep(d.dir, d.now());
-		const cwd = canonical(from), id = d.uuid(), started = d.startOf(d.proc.pid);
+		const cwd = canonical(from), id = d.uuid();
 		const role = d.env.PI_SUBAGENT_ID ? "subagent" : ["member", "main", "tower"].find((r) => r === d.env.STRAW_BOSS_ROLE) ?? "none";
-		const head = { version: 1, id, pid: d.proc.pid, ...(started && { started }), herdr: herdrSocket(d.env), pane: d.env.HERDR_PANE_ID!, role, cwd, at: d.now() } as const;
+		const head = { version: 1, id, pid: d.proc.pid, ...beganOf(d.proc.pid, d), herdr: herdrSocket(d.env), pane: d.env.HERDR_PANE_ID!, role, cwd, at: d.now() } as const;
 		// What is found is capped against the whole request, so the file stays within what a reader accepts.
 		const read = (): TrustRequest => { const found = foundIn(cwd, undefined, { from, max: MAX_FILE - Buffer.byteLength(JSON.stringify({ ...head, found: [], digest: "0".repeat(64) })) - 64 }); return { ...head, found, digest: digestOf(cwd, found) }; };
 		let request = read();

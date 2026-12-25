@@ -107,12 +107,12 @@ a.pair-btn { display: inline-flex; align-items: center; justify-content: center;
 .prefs-btn { margin-left: auto; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; text-decoration: none; } .prefs-btn svg { width: 18px; height: 18px; fill: currentColor; }
 /* The mode switch (modeswitch.ts), first in the header on every route: one group of buttons, the one that is on filled; a word each, and on a phone or in a short window the glyph alone. What is lit is <html data-mode>, so the first frame is right (boot.js).
    `--modes-w`: the width of the glyphs' switch, one 44 px button for each mode (`--modes`) and the border, which zen.css keeps clear beside it. A mode more is one more in `--modes` and one more selector in the lit rule. */
-html { --modes: 2; --modes-w: calc(var(--modes) * 44px + 2px); }
+html { --modes: 3; --modes-w: calc(var(--modes) * 44px + 2px); }
 .mode-switch { display: flex; flex: none; border: 1px solid var(--line); border-radius: 11px; --lit: color-mix(in srgb, var(--accent) 14%, transparent); --lit-text: var(--text); }
 .mode-switch button { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: none; color: var(--dim); font: 600 14px var(--sans); cursor: pointer; }
 .mode-switch svg { display: none; width: 20px; height: 20px; fill: currentColor; }
 .mode-switch button:hover { color: var(--text); } .mode-switch button:focus-visible { outline: 2px solid var(--gold); outline-offset: -4px; }
-html[data-mode="dashboard"] .mode-switch [data-mode="dashboard"], html[data-mode="zen"] .mode-switch [data-mode="zen"] { forced-color-adjust: none; background: var(--lit); color: var(--lit-text); }
+html[data-mode="ade"] .mode-switch [data-mode="ade"], html[data-mode="dashboard"] .mode-switch [data-mode="dashboard"], html[data-mode="zen"] .mode-switch [data-mode="zen"] { forced-color-adjust: none; background: var(--lit); color: var(--lit-text); }
 @media (max-width: 640px), (max-height: 560px) { .mode-switch button { padding: 0; } .mode-switch svg { display: block; } .mode-switch span { display: none; } }
 @media (forced-colors: active) { .mode-switch { --lit: Highlight; --lit-text: HighlightText; } }
 /* The Zen view's first frame (view.ts sets data-view="zen" on <html> before anything is drawn): ink and the breathing ring from the first paint, Standard's page hidden; the layer's own sheet is zen.css, loaded with its chunk, whose first child replaces the ring (:empty). */
@@ -124,6 +124,10 @@ html[data-view="zen"] #mode-switch { border-color: transparent; pointer-events: 
 html[data-view="zen"] #mode-switch button { color: color-mix(in srgb, currentColor 72%, transparent); font-weight: 400; outline-color: currentColor; }
 html[data-view="zen"] #mode-switch button:is([data-mode="zen"], :hover, :focus-visible) { color: inherit; }
 html[data-view="zen"] #mode-switch [data-mode="zen"] { background: color-mix(in srgb, currentColor 8%, transparent); }
+/* ADE keeps the header's box in the same way, for the switch alone (and the notices that stand nowhere else); its page is ade.css, which comes with its chunk (ade.ts). Until then, and under it, nothing of the other modes' page shows. */
+[data-mode="ade"] body:not([data-route="settings"]) #hud { position: relative; top: 0; border-color: transparent; background: none; box-shadow: none; backdrop-filter: none; pointer-events: none; }
+[data-mode="ade"] body:not([data-route="settings"]) :is(#mode-switch, .alert-row, #hud > .hud-pop) { pointer-events: auto; }
+[data-mode="ade"] body:not([data-route="settings"]) #hud > :not(#mode-switch, .alert-row, .hud-pop), [data-mode="ade"] body:not([data-route="settings"]) :is(#link-home, #bar, #map, #ws-view, .foot, .stage > .deco, #alerts, #done, #yard-loose) { display: none; }
 html[data-view="zen"] #zen:empty:not([hidden]) { position: fixed; inset: 0; display: grid; place-items: center; } html[data-view="zen"] #zen:empty:not([hidden])::after { content: ""; width: min(48vmin, 320px); aspect-ratio: 1; box-sizing: border-box; border: 1px solid #857a6b; border-radius: 50%; background: radial-gradient(circle, rgba(150, 136, 116, 0.14), transparent 70%); transform: scale(0.72); opacity: 0.55; animation: zen-breath 10s infinite; }
 [data-view="zen"][data-calm] #zen:empty:not([hidden])::after { animation: none; }
 @keyframes zen-breath { 0% { transform: scale(0.72); opacity: 0.55; animation-timing-function: ease-in-out; } 40% { transform: scale(1); opacity: 1; animation-timing-function: ease-in-out; } 100% { transform: scale(0.72); opacity: 0.55; } } /* 4 s in, 6 s out */
@@ -194,6 +198,7 @@ body:has(#remind[data-state="blocked"]) .prefs-btn { color: var(--err-soft); } /
 .modes { display: flex; flex: none; gap: 4px; }
 .modes button { white-space: nowrap; padding: 4px 14px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--dim); font: 600 12px var(--sans); cursor: pointer; }
 .modes button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+[data-hush] { outline: none; }
 .term-root { min-height: 0; padding: 10px 16px 14px; } .term-root .term-tile { height: 100%; }
 /* Images in the chat as thumbnails; the lightbox shows one over the whole page, fitted, or at its own size when tapped. */
 .pics { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin-top: 8px; }
@@ -773,6 +778,19 @@ a.tower:hover::before { border-color: var(--c); }
 .slash li[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .slash b { color: var(--accent); font: 600 13px var(--mono); white-space: nowrap; }
 .slash span { min-width: 0; overflow: hidden; color: var(--dim); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+/* The command buttons (cmdrow.ts): one line that keeps its height before its buttons are here, scrolls sideways when they do not fit, and keeps More in view. A phone has the `/` button instead. */
+.cmd-row, .cmd-buttons { display: flex; gap: 6px; min-width: 0; } .cmd-row { min-height: 28px; } .cmd-buttons { overflow-x: auto; scrollbar-width: none; }
+.cmd { flex: none; display: inline-flex; gap: 6px; align-items: center; padding: 4px 9px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--dim); font: 12px var(--sans); white-space: nowrap; cursor: pointer; }
+.cmd span { max-width: 14em; overflow: hidden; text-overflow: ellipsis; } .cmd i { font: 11px var(--mono); font-variant-numeric: tabular-nums; }
+.cmd b, .cmd-item b { color: var(--accent); font: 600 12px var(--mono); }
+.cmd:hover, .cmd[aria-expanded="true"] { border-color: var(--accent); color: var(--text); } .cmd[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.cmd-list { position: absolute; left: 18px; bottom: calc(100% - 6px); width: min(480px, 100% - 36px); box-sizing: border-box; z-index: 6; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 6px; max-height: min(420px, 60vh); padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-0); box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow) 53%, transparent); }
+.cmd-find { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); color: var(--text); font: 13px var(--sans); }
+.cmd-list ul { overflow-y: auto; margin: 0; padding: 0; list-style: none; } .cmd-list li { display: flex; }
+.cmd-item { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: baseline; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--dim); font: 12px var(--sans); text-align: left; cursor: pointer; }
+.cmd-item b { white-space: nowrap; } .cmd-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } :is(.cmd-item, .cmd-star):hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.cmd-star { flex: none; width: 34px; border: 0; border-radius: 8px; background: none; color: var(--gold); font-size: 15px; cursor: pointer; }
+.cmd-said { margin: 0; padding: 0 10px; color: var(--dim); font-size: 12px; } .cmd-said:empty, .cmd-slash, :is(.cmd-row, .cmd-list)[hidden] { display: none; }
 .cmp-yes { padding: 3px 10px; border: 0; border-radius: 8px; background: var(--gold); color: var(--ink); font: 600 12px var(--sans); cursor: pointer; }
 /* Entries off the screen are not rendered (content-visibility) and stand in with a height until they are, then keep the one they had (`auto`). The stand-ins are about what each kind measures, so a fast fling
    past unrendered entries moves the log less: an assistant's entry holds its tool cards and text, a user's one bubble, the rest a line. */
@@ -1102,7 +1120,10 @@ html.paused *, html.paused *::before, html.paused *::after { animation-play-stat
 	.specs a, .d-squad a { display: inline-block; padding-block: 12px; line-height: 20px; } .specs a { margin-block: -7px; } /* the 44 px tap box reaches into the row's own padding: the Base row is as tall as the others */
 	.dbase h3 { align-items: center; } .dbase h3 a { padding-block: 12px; line-height: 20px; }
 	.cmp-link { display: inline-flex; align-items: center; padding-inline: 8px; } :is(.ask, .term-bar, .doc-acts, .composer) :is(button, .cmp-link) { min-height: 44px; } /* above the touch rule's .ask button and the like */
-	.slash li { align-items: center; min-height: 44px; }
+	.slash li, .cmd-item { align-items: center; min-height: 44px; }
+	/* The commands come up from the foot, over the composer. */
+	.cmd-row { display: none; } .cmd-slash:not([hidden]) { display: block; } .cmd-star { width: 48px; } .cmd-find { font-size: 16px; }
+	.cmd-list { inset: auto 0 0; width: auto; max-height: calc(var(--vvh, 100dvh) * 0.7); padding-bottom: calc(8px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; }
 	/* Boxes and rows in a dialog: the folder picker, the questions, the spawn form. */
 	:where(input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), select, textarea) { min-height: 44px; box-sizing: border-box; } /* every box and menu, the ones above them in specificity aside */
 	.picker-crumbs button, .picker-places button, .pitem { min-height: 44px; }
@@ -1300,7 +1321,7 @@ html.paused *, html.paused *::before, html.paused *::after { animation-play-stat
 .tower-memory .tmem > summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; font-size: 0.85em; } .tower-memory .tmem-counts { opacity: 0.7; }
 .tmem-body { display: grid; gap: 10px; margin-top: 6px; font-size: 0.85em; min-width: 0; } .tmem-body h4 { margin: 0 0 4px; font-size: 1em; } .tmem-body h4 small { margin-left: 6px; opacity: 0.6; }
 .tmem-body ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; } .tmem-body li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.tmem-body .tmem-text { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; } .tmem-body li small { opacity: 0.65; } .tmem-ended .tmem-text { text-decoration: line-through; opacity: 0.6; }
+.tmem-body .tmem-text { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; } .tmem-body li small { opacity: 0.65; min-width: 0; overflow-wrap: anywhere; } .tmem-ended .tmem-text { text-decoration: line-through; opacity: 0.6; }
 .tmem-body input { flex: 1 1 12em; min-width: 0; } .tmem-add { display: flex; gap: 6px; margin-top: 4px; } .tmem-empty, .tmem-note { margin: 0; opacity: 0.7; } .tmem-body .tnote-fail { color: var(--err-soft); } .tmem-body .tnote-fail:empty { display: none; }
 /* Tap slop (todo 141, RGV-F005): two rows a finger found under 44 px, raised on a coarse pointer (the timeline's marks are no target: phone rule above). The base name link is 23 px
    tall, but its ::after covers its header (.enter-base::after, inset 0), so the header is the hit area and stays at 44 px or more (64 px today). The Memory summary is 17 px tall
@@ -1820,7 +1841,7 @@ summary.yard-chip { display: inline-block; cursor: pointer; list-style: none; } 
 /* Home and Settings share navigation. The detailed totals and legend stay under the map. */
 #map-nav, .map-title, #map-empty, .prefs-btn span, #link-alerts .link-wide { display: none; }
 body:is([data-route="map"], [data-route="settings"]) :is(.brand p, .prefs-btn svg, .alerts:disabled, .crumbs) { display: none; }
-body:is([data-route="map"], [data-route="settings"]) .hud { min-height: 68px; padding: 10px 18px; gap: 8px 12px; }
+body:is([data-route="map"], [data-route="settings"]) .hud, [data-mode="ade"] body .hud { min-height: 68px; padding: 10px 18px; gap: 8px 12px; }
 body:is([data-route="map"], [data-route="settings"]) .brand { min-height: 44px; margin: 0; }
 body:is([data-route="map"], [data-route="settings"]) .logo { background: none; border: 0; width: 30px; }
 body:is([data-route="map"], [data-route="settings"]) .logo svg { width: 30px; height: 30px; filter: none; }
@@ -1834,6 +1855,7 @@ body:is([data-route="map"], [data-route="settings"]) .prefs-btn span { display: 
 #map-nav a { color: var(--text); border-color: transparent; }
 body:is([data-route="map"], [data-route="settings"]) #link-alerts { background: color-mix(in srgb, currentColor 9%, transparent); border-color: color-mix(in srgb, currentColor 35%, transparent); }
 body:is([data-route="map"], [data-route="settings"]) #link-alerts[data-state="error"] { color: var(--err-soft); }
+html[data-view="standard"] body:is([data-route="map"], [data-route="settings"]) #link-alerts[data-state="waiting"] { color: color-mix(in srgb, var(--dim) 60%, var(--text)); } /* dim is 4.3:1 on the button's own tint */
 body:is([data-route="map"], [data-route="settings"]) #link-alerts::before { display: none; }
 body:is([data-route="map"], [data-route="settings"]) .hud .pair-btn:hover { background-color: color-mix(in srgb, var(--tint) 12%, transparent); }
 body:is([data-route="map"], [data-route="settings"]) .hud .pair-btn:active { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }
@@ -1862,7 +1884,7 @@ html:not([data-view="standard"]) :is(.map-title, #map-empty) { padding: 4px 10px
 	body[data-route="map"] .bar-acts { flex-wrap: wrap; }
 }
 @media (min-width: 1100px) {
-	body:is([data-route="map"], [data-route="settings"]):not([data-recorded]) .shell { padding: 20px 32px 28px; }
+	body:is([data-route="map"], [data-route="settings"]):not([data-recorded]) .shell, [data-mode="ade"] body:not([data-recorded]) .shell { padding: 20px 32px 28px; }
 	body:is([data-route="map"], [data-route="settings"]) .hud :is(#map-nav a, .prefs-btn) { min-width: 104px; }
 	body:is([data-route="map"], [data-route="settings"]) .link { margin-right: clamp(0px, 100vw - 1280px, 100px); }
 	#link-home:not(:empty) { margin-top: 24px; }
@@ -1872,8 +1894,8 @@ html:not([data-view="standard"]) :is(.map-title, #map-empty) { padding: 4px 10px
 	#link-home .link-entry { min-width: 148px; font-size: 15px; }
 }
 @media (max-width: 640px) {
-	body:is([data-route="map"], [data-route="settings"]):not([data-recorded]) .shell { padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
-	body:is([data-route="map"], [data-route="settings"]) .hud { min-height: 58px; padding: 6px 8px; gap: 6px; }
+	body:is([data-route="map"], [data-route="settings"]):not([data-recorded]) .shell, [data-mode="ade"] body:not([data-recorded]) .shell { padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+	body:is([data-route="map"], [data-route="settings"]) .hud, [data-mode="ade"] body .hud { min-height: 58px; padding: 6px 8px; gap: 6px; }
 	/* The brand takes what the mode switch and the buttons leave on the first row; with no room for the name it is the logo alone (its link keeps its label), so the row does not wrap. */
 	.brand, body:is([data-route="map"], [data-route="settings"]) .brand { flex: 1 1 0; min-width: 24px; margin: 0; gap: 6px; container-type: inline-size; }
 	.brand h1, body:is([data-route="map"], [data-route="settings"]) .brand h1 { font-size: 14px; }

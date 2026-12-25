@@ -455,6 +455,22 @@ test("the lead's section reaches the holder alone, when it takes the seat and at
 	assert.ok(text.includes("wrap list") && text.includes("boss_close_wrapped"));
 });
 
+test("C3-F011: the daily claims line reaches a lead whose team_work knows the action, and no other", async () => {
+	const section = async (id: string, n: number, actions?: string[]) => {
+		const a = await tab(id, n, { project: id });
+		if (actions) a.tools.set("team_work", { name: "team_work", description: "Work a ticket", parameters: { properties: { action: { type: "string", enum: actions } } } } as never);
+		await duty(a);
+		await a.run();
+		const before = a.sent.length;
+		await take(a);
+		return a.sent.slice(before).find((m) => /## Lead/.test(m.content))!.content;
+	};
+	const without = await section("none", 1), old = await section("old", 2, ["start", "pickup", "close"]), now = await section("now", 3, ["start", "pickup", "close", "claims"]);
+	for (const text of [without, old]) assert.doesNotMatch(text, /`claims`|\{\{/);
+	assert.match(without, /list of what remains\.\n- Stepping down/);
+	assert.match(now, /list of what remains\.\n- Once a day read `team_work` `claims`, [^\n]+\n- Stepping down/);
+});
+
 test("the releaser is long-lived too: the nothing-armed wake and the re-arm text reach it; train and car actions stay refused", async () => {
 	let off = 0;
 	const looks: (() => Promise<void>)[] = [];

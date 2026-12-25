@@ -7,13 +7,13 @@ import { resourcesOf } from "./server/logbook.ts";
 // The resource lines as the page gets them (docs/specs/2026-12-23-baton.md, "The roster in the GUI"): facts only, which stay the same between two changes of a line, so the snapshot does not move because time passes. The page works out
 // the elapsed times, the forecasts and the places itself (lineforecast.ts) and says them in its own language (gui/roster.ts). Like the board it is this computer's own: no link, remote turn, or operate slice carries it.
 
-const SHOWN = ["id", "what", "session", "name", "title", "kind", "state", "tier", "urgent", "boss", "est", "cap", "after", "booked", "startedAt", "passBy", "pin", "with", "carries", "misses", "yield", "asked", "stop"] as const;
+const SHOWN = ["id", "what", "session", "name", "title", "kind", "state", "tier", "urgent", "boss", "est", "cap", "queuedAt", "after", "booked", "startedAt", "passBy", "pin", "placed", "with", "carries", "misses", "yield", "asked", "stop"] as const;
 /** What the page shows of an entry. Its command line, processes and folders stay on the server. */
 export type EntryView = Pick<Entry, (typeof SHOWN)[number]>;
-export type HolderView = Omit<Holder, "entry" | "lapsed" | "barred"> & { entry?: EntryView };
+export type HolderView = Omit<Holder, "entry" | "barred"> & { entry?: EntryView };
 export type WaiterView = Omit<Waiter, "entry"> & { entry: EntryView };
 export type PastView = Pick<Past, "id" | "what" | "est" | "end" | "ms" | "at">;
-/** Two waiting entries one run could serve: the same job of one project, or what they both name (`names`). */
+/** Two waiting entries one run could serve: the same job of one repository, or what they both name (`names`). */
 export interface PairView { a: string; b: string; names?: string[] }
 export interface LineView extends Omit<LineLook, "holders" | "waiters" | "pause"> { pause?: Pick<Pause, "why" | "until" | "at" | "boss">; holders: HolderView[]; waiters: WaiterView[]; related: PairView[]; /** The last ended ones, newest first. */ past: PastView[] }
 /** A job in the heavy slots, which has no estimate and no cap; `since`: when it got its slot, or came into line. */
@@ -26,7 +26,7 @@ const entryOf = (e: Entry): EntryView => pick(e, SHOWN);
 function lineView({ look: { holders, waiters, pause, ...look }, past }: LineReading): LineView {
 	return {
 		...look, ...(pause ? { pause: pick(pause, ["why", "until", "at", "boss"]) } : {}),
-		holders: holders.map(({ entry, lapsed: _l, barred: _b, ...h }) => ({ ...h, ...(entry ? { entry: entryOf(entry) } : {}) })), waiters: waiters.map((w) => ({ ...w, entry: entryOf(w.entry) })),
+		holders: holders.map(({ entry, barred: _b, ...h }) => ({ ...h, ...(entry ? { entry: entryOf(entry) } : {}) })), waiters: waiters.map((w) => ({ ...w, entry: entryOf(w.entry) })),
 		related: pairsOf({ ...look, holders, waiters }, resourcesOf).map(({ a, b, names }) => ({ a: a.id, b: b.id, ...(names ? { names } : {}) })),
 		past: past().slice(-PAST).reverse().map((r) => pick(r, ["id", "what", "est", "end", "ms", "at"])),
 	};

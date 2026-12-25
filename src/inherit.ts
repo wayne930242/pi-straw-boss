@@ -32,6 +32,8 @@ export interface Inherit {
 	/** Hands the model one message; throws when the session cannot take it. */
 	deliver(text: string, details: unknown): void;
 	tell(text: string, level?: "info" | "warning"): void;
+	/** Whether that child waits in a queue (queued.ts): it is not idle. */
+	queued?(id: string): boolean;
 }
 type Kind = "finished" | "ping" | "cut" | "running" | "idle" | "worktree" | "persistent";
 export interface Run { id: string; name: string; session: string; kind: Kind; pane?: string; worktree?: { path?: string; branch?: string }; exit?: { type: string; message?: string; errorMessage?: string; staleReport?: true }; cut?: Cut }
@@ -63,7 +65,7 @@ export { encoded };
 export const reportLabel = (stale: unknown) => stale === true ? "Older text, written before the child's last work, not a final report:" : "Its last message, which is its report:";
 
 /** The runs of `file`'s artifacts folder that are this session's own first launches, sorted. `skip`: ids already handled, tracked, or reported. */
-export function sortRuns(file: string, ps: Pane[], skip: (id: string) => boolean): Run[] {
+export function sortRuns(file: string, ps: Pane[], skip: (id: string) => boolean, queued: (id: string) => boolean = () => false): Run[] {
 	const base = artifacts(file);
 	let ids: string[] = [], scripts: string[] = [];
 	try { ids = readdirSync(join(base, "subagent-activity")).filter((n) => n.endsWith(".json")).map((n) => n.slice(0, -5)); } catch { return []; }
@@ -96,7 +98,7 @@ export function sortRuns(file: string, ps: Pane[], skip: (id: string) => boolean
 			continue;
 		}
 		if (pane) {
-			out.push({ id, name, session, kind: ["working", "blocked"].includes(pane.agent_status ?? "") ? "running" : "idle", pane: pane.pane_id });
+			out.push({ id, name, session, kind: ["working", "blocked"].includes(pane.agent_status ?? "") || queued(id) ? "running" : "idle", pane: pane.pane_id });
 			continue;
 		}
 		const cut = cutOf(session);
@@ -137,7 +139,7 @@ export function inherited(d: Inherit) {
 			const reported = d.entries().flatMap((e) => (e.type === "custom_message" && FINAL.includes(e.customType ?? "") ? [String((e.details as { sessionFile?: unknown } | undefined)?.sessionFile ?? "")] : []));
 			const ps = await panes(d.run).catch(() => undefined);
 			if (!ps) return;
-			const runs = sortRuns(file, ps, (id) => done.has(id) || live.has(id) || reported.some((f) => ownFile(f, id)));
+			const runs = sortRuns(file, ps, (id) => done.has(id) || live.has(id) || reported.some((f) => ownFile(f, id)), d.queued);
 			// What is told now: everything but a run that still works, or one orphan.ts asks (idle); those are told once, in the first message, and the running ones again when they finish.
 			const told = runs.filter((r) => first || (r.kind !== "running" && r.kind !== "idle"));
 			const settled = told.filter((r) => r.kind !== "running" && r.kind !== "idle");

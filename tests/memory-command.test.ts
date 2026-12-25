@@ -48,6 +48,7 @@ test("the arguments: nothing or list shows the memory; confirm and reject name a
 	assert.deepEqual(parseMemoryArgs("edit S2 new words here"), { op: "edit", id: "S2", text: "new words here" });
 	assert.deepEqual(parseMemoryArgs("delete d4"), { op: "delete", id: "D4" });
 	assert.deepEqual(parseMemoryArgs("resolve W1"), { op: "resolve", id: "W1" });
+	assert.deepEqual(parseMemoryArgs("-w Beta reopen w1"), { workspace: "Beta", op: "reopen", id: "W1" });
 	assert.deepEqual(parseMemoryArgs("resolve W1 boss said go"), { op: "resolve", id: "W1", outcome: "boss said go" });
 	assert.deepEqual(parseMemoryArgs("-w Beta confirm P1"), { workspace: "Beta", op: "confirm", id: "P1" });
 	assert.deepEqual(parseMemoryArgs("-w Beta"), { workspace: "Beta", op: "list" });
@@ -131,6 +132,25 @@ test("add, edit, delete and resolve are the boss's own writes, each with the rev
 	assert.match(h.last().text, /12 standing instructions are kept already: delete one first/);
 	await h.run("edit S1 x", { ...h.deps, lang: "zh-TW" });
 	assert.equal(h.last().text, "S1 已改。");
+});
+
+test("R-F001: a settled card is listed with his whole words, where, when and who wrote them down, off the count, and reopen asks again; a session without a screen may not", async () => {
+	const h = harness(), quote = "好".repeat(300), at = new Date(NOW).toISOString();
+	updateMemory(h.slot, "wA", NOW, (m) => void m.entries.push({ id: "W1", kind: "wait", text: "Look at the preview", by: "run", via: "run", at, run: "r", for: "boss", state: "resolved", ended: at, outcome: "cut", settled: { by: "main-1", name: "app12-print", quote, where: "a form", at }, card: { type: "action", lang: "en", happened: "h", do: "Look at the preview", from: { id: "main-1", name: "app12-print", role: "main" } } } as never));
+	await h.run("");
+	assert.match(h.last().text, /^Memory \(wA\): 0 standing · 0 decisions · 0 waits$/m);
+	assert.match(h.last().text, new RegExp(`W1  .*Look at the preview \\(you answered elsewhere: "${quote}" — a form, \\d+/\\d+ \\d\\d:\\d\\d, noted by app12-print; /boss memory reopen W1 asks you again\\)`));
+	await h.run("", { ...h.deps, lang: "zh-TW" });
+	assert.match(h.last().text, new RegExp(`（你在別處回答過：「${quote}」，a form，\\d+/\\d+ \\d\\d:\\d\\d，app12-print 記下；/boss memory reopen W1 會再問你一次）`));
+	const before = h.sent.length;
+	await h.run("reopen W1", { ...h.deps, interactive: false });
+	assert.equal(h.last().level, "error");
+	assert.equal(h.sent.length, before);
+	const asked: Record<string, unknown>[] = [], ask = (delivery: string): MemoryCmdDeps["ask"] => async (workspace, json) => (json.op === "reopen" ? (asked.push(json), { ok: true, status: 200, body: { id: "W1", delivery } }) : h.deps.ask(workspace, json));
+	await h.run("reopen W1", { ...h.deps, ask: ask("delivered") });
+	assert.deepEqual([asked, h.last().text], [[{ op: "reopen", id: "W1" }], "W1 is open again and waits for you. app12-print was told."]);
+	await h.run("reopen W1", { ...h.deps, lang: "zh-TW", ask: ask("gone") });
+	assert.equal(h.last().text, "W1 已重新打開，等你回答。沒通知到 app12-print（gone）：請自己告訴它。");
 });
 
 test("a bad command prints the usage as a warning and asks the server nothing; an unknown workspace, an ambiguous one, a missing own workspace, and a server with no tower are told plainly", async () => {
@@ -265,7 +285,7 @@ test("a wait for the boss that their own message answered reads as answered by t
 
 // --- the acts on a wait card: done, choose, decline, restate (docs/specs/2026-11-07-wait-cards.md, The press) ------------------------------------------------------------------------
 
-const raiser = { id: "main-1", name: "mp3946-print", role: "main", workspace: "Alpha", tab: "MP-3946" };
+const raiser = { id: "main-1", name: "app12-print", role: "main", workspace: "Alpha", tab: "APP-12" };
 const cardWait = (h: ReturnType<typeof harness>, extra: Record<string, unknown> = {}) => updateMemory(h.slot, "wA", NOW, (m) => {
 	const checked = checkCard({ type: "action", from: "main-1", happened: "The key expired.", do: "Re-authorize the machine in the admin page.", url: "https://example.org/admin", after: "The main tests again.", ...extra }, { senders: new Set(["main-1"]), restates: () => undefined, lang: "en" });
 	if (!checked.ok) throw new Error(checked.lines.join("\n"));
@@ -286,13 +306,13 @@ test("done presses the card: one request, the raiser told, and the command says 
 	const h = harness();
 	cardWait(h);
 	await h.run("list");
-	assert.match(h.last().text, /W1 {2}for you \(action, from mp3946-print\): Re-authorize the machine in the admin page\./);
+	assert.match(h.last().text, /W1 {2}for you \(action, from app12-print\): Re-authorize the machine in the admin page\./);
 	assert.match(h.last().text, /where: https:\/\/example\.org\/admin/);
 	assert.match(h.last().text, /after: The main tests again\./);
 	await h.run("done W1");
 	assert.deepEqual(h.sent.at(-1), { op: "press", id: "W1", act: "done" });
 	assert.equal(h.last().level, "info");
-	assert.match(h.last().text, /^W1 done: mp3946-print got it\.$|^W1 done/);
+	assert.match(h.last().text, /^W1 done: app12-print got it\.$|^W1 done/);
 	assert.equal(h.notices.length, 1);
 	assert.equal(h.notices[0]!.to, "main-1");
 	assert.equal(h.events.length, 1);

@@ -15,6 +15,7 @@ import { sendStanding } from "./standingsend.ts";
 import { standingReach } from "./waitreach.ts";
 import { listServices } from "./towerstore.ts";
 import { nameOf } from "../reach.ts";
+import { handovers, successorOf } from "../peertargets.ts";
 import {pullOp} from './poolpull.ts';
 import { placeOf, pushOp } from "./poolwire.ts";
 import { createCapAdjust } from "./capadjustops.ts";
@@ -63,6 +64,10 @@ export interface WaitsHub {
 	holder: NonNullable<HolderOptions["waits"]>;
 	/** The holder ops of a session or a run. */
 	op(body: Record<string, unknown>, from: string): Promise<Answer>;
+	/** A notice of this device's own to the standing main of its delegate device (boxnotice.ts), as the tower identity of one of `workspaces`, else of any the server runs; answers why it did not go. */
+	toDelegate(text: string, what: string, workspaces: readonly string[]): Promise<string | undefined>;
+	/** Whether the delegate device may read of a main of this device: not when another device opened it, or the main whose work it took over (allywait.ts `raiserRefusal`; `openedFor`, what its pane says). Undefined when no delegate is named. */
+	delegateHears(session: string, openedFor?: string): boolean | undefined;
 	/** A box's worker cap moved by a standing main (capadjustops.ts): the holder's sink (HolderOptions `capAdjust`). */
 	capAdjust: AdjustSink;
 	/** The job wire (jobops.ts): the holder's sink (HolderOptions `jobs`) and the minute's look. */
@@ -97,7 +102,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		unitMains: (team, device) => ((u) => (u && !u.stale ? u.mains : undefined))(o.link()?.holder?.unitsSeen().find((x) => x.team === team && x.device === device)),
 	});
 	if (o.tickMs !== false) {
-		const timer = setInterval(() => void router.tick().catch((e: Error) => o.log("link-wait-tick-failed", { error: e.message.slice(0, 160) })), o.tickMs ?? WAIT_TICK_MS);
+		const timer = setInterval(() => void router.tick().then(() => o.towers()?.retryWaits()).catch((e: Error) => o.log("link-wait-tick-failed", { error: e.message.slice(0, 160) })), o.tickMs ?? WAIT_TICK_MS);
 		timer.unref?.();
 		o.stops.push(() => clearInterval(timer));
 	}
@@ -118,7 +123,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		return stillAllowed(held ? { heldBy: held } : {}, { member: Boolean(m), senderAttended: m?.attended === true, level: o.link()?.levelOf(rec.from) ?? "none", from: rec.from });
 	};
 	let jobs: Jobs | undefined;
-	const owner = { hello: (h: { pid: number; started: string; id: string; cwd: string }) => void o.owners?.()?.hello(h).catch((e: Error) => o.log("job-owner-refused", { id: h.id, error: e.message.slice(0, 120) })), bye: (id: string) => void o.owners?.()?.bye(id) };
+	const owner = { hello: (h: { pid: number; started: string; birth?: string; id: string; cwd: string }) => void o.owners?.()?.hello(h).catch((e: Error) => o.log("job-owner-refused", { id: h.id, error: e.message.slice(0, 120) })), bye: (id: string) => void o.owners?.()?.bye(id) };
 	const runner = createJobRunner({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send: (rec, m) => jobs?.send(rec, m), project: (team) => o.link()?.holder?.policyOf(team)?.project, allowed, env: o.env, owner });
 	// The device that serves evidence (evidenceapprove.ts, evidencerun.ts): its standing mains approve each query, else the boss's list; a requester that left the team gets nothing more.
 	const send = (rec: Parameters<Jobs["send"]>[0], m: Parameters<Jobs["send"]>[1]) => jobs?.send(rec, m), sessions = { sessions: o.sessions, panes: () => panes(o.run) };
@@ -153,6 +158,31 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 				void o.towers()?.post(ask.workspace, [ask.for], `${restrictLabel(n.label)} could not take your message yet: ${why}. Your ask stays open; its answer still comes to you.`, "link_notice", { peer: { label: restrictLabel(n.label), short: n.device.slice(0, 6) } });
 			},
 		},
+		delegateHears(session, openedFor) {
+			const link = o.link(), device = link?.config().delegate?.device;
+			if (!device) return undefined;
+			if (openedFor !== undefined && openedFor !== device && openedFor !== link!.holder?.deviceId) return false;
+			const handed = handovers(o.slot.stateDir), line = [session, ...[...handed.keys()].filter((id) => successorOf(id, handed, "") === session)];
+			return line.every((id) => raiserRefusal(o.slot, id, { id: device, short: device.slice(0, 6), label: "the delegate" }, o.now()) === undefined);
+		},
+		async toDelegate(text, what, workspaces) {
+			const link = o.link(), holder = link?.holder, device = link?.config().delegate?.device;
+			if (!link || !holder) return "no link holder runs";
+			if (!device) return "the policy names no delegate";
+			const target = holder.resolveTeammate(device);
+			if (!target.ok) return target.error;
+			if (!holder.deviceOnline(target.team, target.id)) return `${restrictLabel(target.label)} is offline`;
+			let why = "the sb server runs no tower here";
+			for (const ws of new Set([...workspaces, ...listServices(o.slot).map((s) => s.workspace)])) {
+				const identity = o.towers()?.identityOf(ws);
+				if (!identity) continue;
+				try {
+					await sendStanding({ now: o.now, ws, identity, link: (b) => link.request(b, identity, true), asks: { open: () => { throw new Error("a notice asks nothing"); } }, waits: router, log: o.log }, target, "notice", text, what);
+					return undefined;
+				} catch (error) { why = (error as Error).message; }
+			}
+			return why;
+		},
 		async op(body, from) {
 			try {
 				switch (body.op) {
@@ -177,7 +207,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 							if (!count) throw new Error(`No open wait ${id} of yours to ${target.label}`);
 							return { ok: true, count, text: `Withdrew ${id} to ${target.label}.` };
 						}
-						const count = await router.cancel(from, target.id);
+						const count = (o.towers()?.dropWaits(from, target.short) ?? 0) + await router.cancel(from, target.id);
 						return { ok: true, count, text: count ? `Withdrew ${count} open wait${count > 1 ? "s" : ""} to ${target.label}; it is told.` : `You have no open wait to ${target.label}.` };
 					}
 					case "waits-read": {

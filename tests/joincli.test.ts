@@ -4,11 +4,12 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { lineOf } from "../src/lines.ts";
+import { birthOf } from "../src/procs/birth.ts";
 import { callerPid, TURN_USAGE } from "../src/server/turnargs.ts";
 import { takeLock } from "../src/server/trainlock.ts";
 import { runTurn } from "../src/server/turncli.ts";
 import { cliCommand } from "../src/server/version.ts";
-import { SESSION_PID, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
+import { SESSION_PID, SESSION_PROJECT, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
 
 // `cli.mjs turn join | start | end | extend | attach | order`, as a session calls them; what they do to a line is in tests/lineops.test.ts.
 
@@ -16,7 +17,7 @@ function world(t: TestContext) {
 	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "join-")), state = join(base, "state");
 	mkdirSync(state);
 	t.after(() => rmSync(base, { recursive: true, force: true }));
-	const clean = Object.fromEntries(["SB_TIER", "SB_TODO", SESSION_PID, TURN_BOSS, TURN_TODO, "PI_SUBAGENT_ID", "PI_SUBAGENT_NAME", "PI_INTERCOM_SESSION_ID", "PI_SESSION_ID"].map((k) => [k, undefined]));
+	const clean = Object.fromEntries(["SB_TIER", "SB_TODO", SESSION_PID, SESSION_PROJECT, TURN_BOSS, TURN_TODO, "PI_SUBAGENT_ID", "PI_SUBAGENT_NAME", "PI_INTERCOM_SESSION_ID", "PI_SESSION_ID"].map((k) => [k, undefined]));
 	/** A checkout of a project, by its folder name. */
 	const checkout = (name: string) => { const dir = join(base, name); mkdirSync(dir); execFileSync("git", ["init", "-q", dir]); return dir; };
 	const as = (session: string, cwd = base, over: NodeJS.ProcessEnv = {}) => async (...argv: string[]) => {
@@ -77,6 +78,14 @@ test("order is the project lead's, between entries of its own project; anybody e
 	assert.equal((await order(lead, "three", "two")).code, 1);
 	assert.equal((await order(w.as("B", web), "one", "two")).code, 1);
 	assert.deepEqual(names(), ["two", "one", "three"]);
+	// Its own project's entries in a clone and a worktree are its to order; an entry of another project's session in this repository is not.
+	const own = { [SESSION_PROJECT]: "web" }, at = w.checkout("ai-eval-wt");
+	await w.as("E", at, own)(...JOIN, "four");
+	await w.as("F", web, { [SESSION_PROJECT]: "api" })(...JOIN, "five");
+	assert.equal((await order(lead, "four", "two")).code, 0);
+	assert.deepEqual(names(), ["one", "three", "four", "two", "five"].sort((x, y) => names().indexOf(x) - names().indexOf(y)));
+	assert.ok(names().indexOf("four") < names().indexOf("two"));
+	assert.match((await order(lead, "five", "one")).said, /«five» is of project api/);
 	seat.release();
 });
 
@@ -108,4 +117,10 @@ test("join --at books a time and says so; a second booking of that time is refus
 	assert.match((await w.as("C")("start")).said, /it is not your turn on box2 yet: «long» .* waiting for a booking/);
 	for (const bad of ["8", "soon", "2026-01-01T08:00"]) assert.equal((await w.as("C")(...JOIN, "x", "--at", bad)).code, 2, bad);
 	assert.deepEqual(w.line().look().waiters.map((x) => x.entry.what), ["release", "long"]);
+});
+
+test("on Linux a joined entry names the birth of the caller's pi, with its pid", { skip: process.platform === "linux" ? false : "the birth is read on Linux only" }, async (t) => {
+	const w = world(t);
+	assert.equal((await w.as("A")(...JOIN, "UAT")).code, 0);
+	assert.equal(w.line().look().holders[0]!.entry!.born, `${process.pid}/${birthOf(process.pid)}`);
 });

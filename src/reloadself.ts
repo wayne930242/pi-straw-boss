@@ -23,7 +23,7 @@ export interface InProcess { busy: boolean; queued: boolean; dialog: boolean; /*
 /** What the bridge tells the hub of this session's sb, with every list it relays. */
 export interface SbFacts { version: string; start: string; reloaded?: { pass: string; from: string } }
 /** `register` adds its pi event handlers: the composition root calls it after the train's sign, which must be the first `session_start` handler (trainguard.ts `registerTrainSigns`). */
-export interface ReloadSelf { ask(a: ReloadAsk, f: InProcess): Promise<{ accepted: boolean; reason?: string }>; facts(): SbFacts; register(): void }
+export interface ReloadSelf { pending?(): boolean; ask(a: ReloadAsk, f: InProcess): Promise<{ accepted: boolean; reason?: string }>; facts(): SbFacts; register(): void }
 
 /**
  * `refusal`: why this session never reloads this way (a tower run), or undefined. `changed`: told when its facts change at a start (the bridge relays them again). `subagents` and `loops` replace the reads of
@@ -32,6 +32,7 @@ export interface ReloadSelf { ask(a: ReloadAsk, f: InProcess): Promise<{ accepte
 export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; changed?(): void; subagents?(): Promise<number>; loops?(): boolean } = {}): ReloadSelf {
 	const { pi, cfg, s, me, guiDir } = kit, file = () => join(guiDir, "reload-self", `${me().replace(/[^\w-]/g, "_")}.json`);
 	let scheduled: { token: string; sent: boolean } | undefined, settled = true, start = "startup", reloaded: SbFacts["reloaded"];
+	let reloading = false;
 	const kids = d.subagents ?? (async () => { const all = await panes(cfg.run); return subagents(all.find((p) => p.pane_id === s.at?.paneId), all, cfg.now()).filter((r) => !r.ended).length; });
 	const loops = d.loops ?? (() => armedLoop(join(homedir(), ".pi", "loops"), me(), cfg.now()));
 	const fire = () => {
@@ -62,7 +63,9 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 			if (!scheduled || args.trim() !== scheduled.token) return void ctx.ui?.notify?.("sb: no reload of this session is scheduled here; the command center's reload pass schedules one.", "info");
 			scheduled = undefined;
 			if (s.fence) return kit.tell(s.fence.reason, 'warning');
-			await (ctx as ExtensionCommandContext).reload(); // the old runtime ends here: nothing after it runs on its state
+			reloading = true;
+			try { await (ctx as ExtensionCommandContext).reload(); }
+			finally { reloading = false; }
 		},
 	});
 	async function ask(a: ReloadAsk, f: InProcess): Promise<{ accepted: boolean; reason?: string }> {
@@ -82,8 +85,9 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		}
 		if (a.note) kit.tell(a.note);
 		scheduled = { token: randomUUID(), sent: false };
+		d.changed?.();
 		if (settled) fire();
 		return { accepted: true };
 	}
-	return { ask, register, facts: () => ({ version: cfg.version, start, ...(reloaded ? { reloaded } : {}) }) };
+	return { ask, register, pending: () => Boolean(scheduled || reloading), facts: () => ({ version: cfg.version, start, ...(reloaded ? { reloaded } : {}) }) };
 }

@@ -32,8 +32,8 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      # tests/old-sb.test.ts runs against the source of the release before the car's own todo, tests/car-orders.test.ts against 0.187.0; a checkout has no tags.
-      - run: git fetch --depth=1 origin refs/tags/v0.186.0:refs/tags/v0.186.0 refs/tags/v0.187.0:refs/tags/v0.187.0
+      # tests/old-sb.test.ts runs against the source of the release before the car's own todo, tests/car-orders.test.ts against 0.187.0, tests/lineshort.test.ts against 0.188.0; a checkout has no tags.
+      - run: git fetch --depth=1 origin refs/tags/v0.186.0:refs/tags/v0.186.0 refs/tags/v0.187.0:refs/tags/v0.187.0 refs/tags/v0.188.0:refs/tags/v0.188.0
       - name: Build the browser view
         run: npm run gui:build
       - name: Test shard ${{ matrix.shard }} of 4

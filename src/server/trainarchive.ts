@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate as yieldNow, setTimeout as sleep } from "node:timers/promises";
 import { addLine, type ArchivedOpen, type ArchivedTrain, archivedCar, archiveDir, archivedRead, archiveOff, archivePath, departurePath, folderText, headsOf, lineOf, leavingDir, liveFolder, noticeFile, readArchived, readText, restoreTrain, stayLive, there, writeArchived } from "../train/archive.ts";
-import { type Board, type BoardRead, boardReadOf, carsDir, endOf as boardEnd, hasEnded, readYard, trainboardDir, trainFiles, type Writer, yardPath } from "../train/board.ts";
+import { type Board, boardPath, type BoardRead, boardReadOf, born, carsDir, endOf as boardEnd, hasEnded, readYard, trainboardDir, trainFiles, type Writer, yardPath } from "../train/board.ts";
 import { type CarFile, carFileName, type CarView, endOf as carEnd } from "../train/cars.ts";
 import { compareCodes, FOLDER_CODE_RE, isCode, isName } from "../train/spec.ts";
 import { carsFolderOk } from "../trainboard.ts";
@@ -80,6 +80,7 @@ export function trainArchiver(d: ArchiverDeps) {
 		if (folder.files["board.json"] === undefined) return undefined;
 		const read = archivedRead(stateDir, { project, code, files: folder.files });
 		if (!read.ok) return undefined;
+		read.board.writer = born(boardPath(stateDir, project, code), read.board.writer); // the archived text has no birth, and this train's writer may still run
 		const out: Snapshot = { files: folder.files, cars: {}, read };
 		if (carsFolderOk(stateDir, project)) for (const name of carNames(read.board)) for (const file of [name, noticeFile(name)]) {
 			const text = readText(join(carsDir(stateDir, project), file));

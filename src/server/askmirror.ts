@@ -43,10 +43,10 @@ export const openBossWait = (w: BossWait) => !w.state && !w.answered && !w.retur
 
 export function asksOfNet(net: Pick<Net, "bases" | "head">, { now, paneOf }: { now: number; paneOf?: (key: string) => string | undefined }): { entries: MirrorEntry[]; live: Set<string>; place(session: string): Partial<Asker> | undefined } {
 	const all = places(net), entries: MirrorEntry[] = [], byKey = new Map(all.map((p) => [p.u.key, p]));
-	/** One tower's open waits for the boss: the asker is the card's raiser, a teammate's device, else the tower (`self`). */
+	/** One tower's open waits for the boss: the asker is the card's raiser while it is in the net, a teammate's device, else the tower (`self`). */
 	const waits = (ws: string, list: BossWait[] | undefined, self: Asker | undefined) => {
 		for (const w of (list ?? []).filter(openBossWait)) {
-			const from = w.card?.from, raiser = from?.key ? byKey.get(from.key) : undefined, device = from?.role === "device";
+			const from = w.card?.from, raiser = from?.key && !from.heir ? byKey.get(from.key) : undefined, device = from?.role === "device";
 			const asker: Asker | undefined = device ? { session: `device:${from!.id ?? from!.name}`, name: from!.name, device: from!.name } : raiser ? askerOf(raiser, paneOf) : self;
 			if (!asker) continue;
 			const since = Date.parse(w.at);
@@ -78,10 +78,12 @@ function ownKeys(net: Pick<Net, "bases">, session: string): Set<string> {
 	for (const p of places(net)) if (p.launcher && own.has(p.launcher.key)) own.add(p.u.key);
 	return own;
 }
-/** `straw-boss:ask-rows:v1` for a session: every open Ask but the need cards, the oldest first. */
+/** The wait card an Ask mirrors: `wait:<workspace>:<W>`. */
+export const cardOf = (r: Pick<AskRecord, "mirror">) => ((m) => (m ? { workspace: m[1]!, id: m[2]! } : undefined))(/^wait:(.+):(W\d+)$/.exec(r.mirror ?? ""));
+/** `straw-boss:ask-rows:v1` for a session: every open Ask but the need cards, the oldest first. A wait card's row says which card it is and how he answers it there: pi-todo-ledger draws the subject alone under the todo. */
 export function rowsFor(open: AskRecord[], net: Pick<Net, "bases"> | undefined, session: string): AskRowV1[] {
 	const own = net ? ownKeys(net, session) : new Set([session]);
-	return shown(open).map((r) => ({ id: `Q${r.n}`, subject: r.subject, asker: r.asker.name, where: whereOf(r.asker), kind: r.kind, since: r.since, mine: own.has(r.asker.session), ...(r.item ? { item: r.item } : {}) }));
+	return shown(open).map((r) => ((wait) => ({ id: `Q${r.n}`, subject: wait ? `${wait} (/boss wait): ${r.subject}` : r.subject, asker: r.asker.name, where: whereOf(r.asker), kind: r.kind, since: r.since, mine: own.has(r.asker.session), ...(r.item ? { item: r.item } : {}), ...(wait ? { wait } : {}) }))(cardOf(r)?.id));
 }
 /** The page's `asks`: each open Ask with the unit whose plate counts it, its workspace, and the card a wait is. */
 export function viewsOf(open: AskRecord[], net: Pick<Net, "bases" | "head">): AskView[] {
@@ -96,7 +98,13 @@ export function viewsOf(open: AskRecord[], net: Pick<Net, "bases" | "head">): As
 export function countOn(net: Pick<Net, "bases">, views: AskView[]): void {
 	const n = new Map<string, number>();
 	for (const v of views) if (v.unit) n.set(v.unit, (n.get(v.unit) ?? 0) + 1);
-	const put = (u: { key: string; subs: Unit[]; asks?: number }) => { if (n.has(u.key)) u.asks = n.get(u.key); u.subs.forEach(put); };
+	// Direct boss Asks arrive after the net's reading. Mirrors already have their card or dialog there.
+	const direct = new Set(views.flatMap((v) => v.kind === "boss" && v.unit ? [v.unit] : []));
+	const put = (u: { key: string; subs: Unit[]; asks?: number; rest?: Unit["rest"] }) => {
+		if (n.has(u.key)) u.asks = n.get(u.key);
+		if (direct.has(u.key) && u.rest && u.rest.why !== "you") u.rest = { why: "you", answer: "conversation" };
+		u.subs.forEach(put);
+	};
 	for (const b of net.bases) {
 		if (b.box) continue;
 		if (b.tower) put(b.tower);

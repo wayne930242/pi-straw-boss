@@ -309,3 +309,16 @@ test("a booking says its time, in one line, and what would run into it says afte
 	locale = "en";
 	assert.deepEqual(waits(desk(lines))[4], ["–", "booked for 15:30"]);
 });
+
+test("the roster says why a short entry goes first and why one counts as long, and lists a kept place last with no one earlier or later to choose", async () => {
+	const lines = demoLines("busy", NOW), l = lines.lines.find((x) => x.line === "box2")!, [first] = l.waiters, like = (id: string, what: string) => ({ ...first!.entry, id, what, urgent: undefined, pin: undefined, est: { low: MIN, high: 3 * MIN } });
+	l.waiters = [{ entry: like("k", "停下的檢查"), kept: true, base: 0 }, { entry: like("s", "短檢查"), short: true, jumped: true, base: 2 }, { entry: like("o", "說短其實長"), overran: { low: 4 * MIN, high: 6 * MIN }, base: 1 }];
+	const d = desk(lines), waits = d.has("ln-wait", d.section("box2")), names = waits.map((x) => x.find((y) => y.tag === "h4")[0]!.textContent);
+	assert.deepEqual(names, ["短檢查", "說短其實長", "停下的檢查"]);
+	assert.match(waits[0]!.textContent, /時間短，排在較長的前面/);
+	assert.match(waits[1]!.textContent, /算作較長的：最近幾次用了 4 到 6 分鐘/);
+	assert.match(waits[2]!.textContent, /位置先保留一陣子/);
+	d.button("調整「停下的檢查」").click();
+	await later();
+	assert.ok(!d.offered[0]!.some((x) => x === "earlier" || x === "later"), String(d.offered[0]));
+});

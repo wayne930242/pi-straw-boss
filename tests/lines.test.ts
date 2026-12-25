@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -350,7 +351,7 @@ function simulate(seed: number) {
 	};
 	const enter = (key: string, was?: number) => {
 		const others = procs.filter((p) => p.phase === "wait"), cap = int(20, 90) * 1000;
-		const at = was === undefined && chance(0.25) ? t() + int(30, 500) * 1000 : undefined, ask = { key, session: key, est: { low: 10_000, high: 40_000 }, cap, tier: tiers[int(0, 4)]!, ...(chance(0.15) ? { boss: true as const } : {}), ...(at !== undefined ? {} : chance(0.15) && was === undefined ? { after: { at: t() + int(0, 60) * 1000 } } : chance(0.15) && others.length && was === undefined ? { after: { entry: others[int(0, others.length - 1)]!.ticket.entry.id } } : {}) };
+		const at = was === undefined && chance(0.25) ? t() + int(30, 500) * 1000 : undefined, ask = { key, session: key, est: { low: 10_000, high: Number(/\d+/.exec(key)![0]) % 2 ? 400_000 : 40_000 }, cap, tier: tiers[int(0, 4)]!, ...(chance(0.15) ? { boss: true as const } : {}), ...(at !== undefined ? {} : chance(0.15) && was === undefined ? { after: { at: t() + int(0, 60) * 1000 } } : chance(0.15) && others.length && was === undefined ? { after: { entry: others[int(0, others.length - 1)]!.ticket.entry.id } } : {}) };
 		const p = (() => { try { return w.join(key, at === undefined ? ask : { ...ask, booked: at, after: { at } }); } catch (error) { assert.match((error as Error).message, /has booked box2 for/); count.clash++; return w.join(key, { ...ask, cap: 20_000, key: `${key}'` }); } })(), booked = p.ticket.entry.booked;
 		if (p.ticket.back) count.back++;
 		procs.push({ ...p, key, phase: "wait", still: 0, begun: 0, cap: p.ticket.entry.cap, beatAt: t(), ...(booked === undefined ? {} : { booked }) });
@@ -440,4 +441,18 @@ test("a turn whose program ended is held by what that left running until its las
 	assert.deepEqual(b.line.past().map((r) => [r.what, r.end, r.ms]), [["a", "done", 5000]]);
 	assert.equal(next.end("done", 1000, behind.slice(0, 1)), true);
 	assert.match(text(), /last: «b» done, 1 s; said 60 s; left running then: 4711 node\n/);
+});
+
+test("a dead wrapper's turn stands while its program runs, though the program's start time text stepped; a pid of another birth holds nothing", { skip: process.platform === "win32" ? "process groups" : false }, async () => {
+	const program = spawn("/bin/sh", ["-c", "sleep 60; :"], { detached: true, stdio: "ignore" });
+	try {
+		for (const [birth, holds] of [["b:1", true], ["b:9", false]] as const) {
+			const root = mkdtempSync(join(process.env.SB_TEST_ROOT!, "lines-step-")), gone = new Set<number>();
+			const open = (pid: number) => openLine({ root, line: "box2", pid, alive: (p) => !gone.has(p), startOf: () => (birth === "b:1" ? "stepped" : "start"), birthOf: () => birth });
+			const req = { what: "a", key: "a", session: "s", est: { low: 60_000, high: 60_000 }, cap: 3_600_000, tier: "normal" as const, head: "x" };
+			assert.equal(open(1001).enter(req)!.try().turn!.starts({ pid: program.pid!, started: "start", birth: "b:1" }), "ok");
+			gone.add(1001);
+			assert.equal(open(1002).enter({ ...req, what: "b", key: "b" })!.try().turn === undefined, holds, birth);
+		}
+	} finally { process.kill(-program.pid!, "SIGKILL"); }
 });

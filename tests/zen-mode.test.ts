@@ -45,7 +45,7 @@ test("A2: the storage table: sb.zen says, a legacy sb.view zen with none means o
 		["geek", "0", "geek", false],
 		["1", null, "auto", false], // only zen means on: any other legacy value is off
 		["zen", "zen", "auto", false], // Zen is stored as 1, never by its name; what this build does not know is Dashboard
-		["raven", "ade", "raven", false], // a mode of a newer build
+		["raven", "later", "raven", false], // a mode of a newer build
 		["raven", "toString", "raven", false], // and no name of an object's own parts is a mode
 	];
 	for (const [v, z, choice, on] of rows) {
@@ -148,7 +148,7 @@ test("the lists: Zen is a mode, not a view; the completions and the build's them
 	assert.ok(!(VIEWS as readonly string[]).includes("zen"));
 	assert.deepEqual([...MODE_FACES], ["zen"]);
 	assert.ok(!("gui view zen" in VIEW_ARGUMENTS), "no completion for gui view zen");
-	assert.deepEqual(Object.keys(VIEW_ARGUMENTS), ["gui view auto", "gui view standard", "gui view geek", "gui view raven", "gui view storybook"]);
+	assert.deepEqual(Object.keys(VIEW_ARGUMENTS), ["gui view auto", "gui view standard", "gui view geek", "gui view raven", "gui view storybook", "gui view quiet"]);
 });
 
 let world = new World();
@@ -163,14 +163,14 @@ test("the server cannot put a page into Zen: gui-view zen is refused with the wa
 	const h = await startHosted(world);
 	await h.ask("gui-view", { view: "raven" });
 	const reply = await h.ask("gui-view", { view: "zen" });
-	assert.deepEqual(reply, { ok: false, error: "Zen is a mode now: switch to it in the page's header. The default view is auto, standard, geek, raven, or storybook" });
+	assert.deepEqual(reply, { ok: false, error: "Zen is a mode now: switch to it in the page's header. The default view is auto, standard, geek, raven, storybook, or quiet" });
 	assert.deepEqual(JSON.parse(readFileSync(prefs(h.slot.dir), "utf8")), { v: 1, view: "raven" }, "the file is untouched");
 	assert.equal(h.gui().view, "raven", "gui.json keeps the theme");
 	const viewer = world.agent({ id: "viewer", pane: "wA:p1", tab: "wA:t1", deps: { openUrl: async () => {} } });
 	await viewer.start();
 	await viewer.command("gui view zen");
 	assert.equal(viewer.notices.at(-1)!.level, "error");
-	assert.equal(viewer.notices.at(-1)!.text, "Straw net GUI: Zen is a mode now: switch to it in the page's header. The default view is auto, standard, geek, raven, or storybook");
+	assert.equal(viewer.notices.at(-1)!.text, "Straw net GUI: Zen is a mode now: switch to it in the page's header. The default view is auto, standard, geek, raven, storybook, or quiet");
 });
 
 test("a gui-prefs.json that still says zen reads as auto, the tell adds one line, and nothing rewrites the file until the boss sets a default", async () => {

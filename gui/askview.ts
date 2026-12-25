@@ -21,8 +21,8 @@ export function option(role: string, title: string, small: (string | undefined)[
 export const choices = (role: "radiogroup" | "group", label: string, ...rows: HTMLElement[]) => h("div", { class: "ask-opts", role, "aria-label": label }, ...rows);
 /** The row of Send (and whatever is quiet beside it). */
 export const actions = (...kids: (HTMLElement | false | undefined)[]) => h("div", { class: "ask-acts" }, ...kids);
-/** Send, a button that stays off until something is picked. */
-export const sendButton = (label: string = m.send_answer()) => h("button", { type: "button", class: "ask-send" }, label);
+/** Send, a button that stays off until something is picked. (With a `tabindex` Safari focuses it when it is clicked, as other browsers do; without, the focus goes to the log around the card.) */
+export const sendButton = (label: string = m.send_answer()) => h("button", { type: "button", class: "ask-send", tabindex: "0" }, label);
 /** The status line under the panel, read aloud as it changes. */
 export const statusLine = () => h("p", { class: "ask-note", role: "status", "aria-live": "polite" });
 /** Writes the status line: its tone (`ok`, `error`, or none), its text, and any control that follows it (Check again). */

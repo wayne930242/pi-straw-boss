@@ -43,3 +43,10 @@ export async function releaseReached(dir: string, link: string) {
 	if (!valid(link)) return false;
 	const [target, wanted] = parts(link); return (await readdir(join(root(dir), hash(target))).catch(() => [])).some(v => valid(`${target}@${v}`) && order(v,wanted) >= 0);
 }
+/** Whether a main recorded that this release, or a later one, is reached: its receipt counts before the server has filed it. */
+export async function releaseRecorded(dir: string, link: string) {
+	if (await releaseReached(dir, link)) return true;
+	const pending = join(root(dir), 'pending');
+	for (const id of await readdir(pending).catch(() => [])) if (!/\.(?:tmp|bad)$/.test(id)) try { if ((JSON.parse(await readFile(join(pending, id), 'utf8')) as Receipt).link === link) return true; } catch { /* filed meanwhile, or unreadable */ }
+	return false;
+}

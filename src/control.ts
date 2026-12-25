@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import { MAX_PREFIX } from "./commands.ts";
+import { MAX_PREFIX, namesOk } from "./commands.ts";
 import { type Grants, panes, thenOf } from "./answerpane.ts";
 import { ANSWER_ID, checkAnswer, CONTROL, type Hub, type Sent, type Target } from "./dialogs.ts";
 import { HerdrError, type HerdrCall, type Pane } from "./herdr.ts";
@@ -16,7 +16,7 @@ import { no, runRoute, type Reply, type TowerPanel } from "./towerroute.ts";
 export { runRoute, type Reply, type TowerPanel } from "./towerroute.ts";
 import type { Found } from "./net.ts";
 import { upload } from "./upload.ts";
-import { ENDING, operateKeyRefusal, operateRawRefusal, operateTextRefusal } from "./probe.ts";
+import { cleanRefusal, ENDING, operateKeyRefusal, operateRawRefusal, operateTextRefusal } from "./probe.ts";
 import { OPERATE_REFUSED } from "./operateroutes.ts";
 import { qr } from "./qr.ts";
 import { parseOpen } from "./bossopen.ts";
@@ -26,10 +26,10 @@ import type { RemoteBridge } from "./server/operatehost.ts";
 import { type Answered, recordBlock } from "./answered.ts";
 
 // Typing into a session from the page, through Herdr's own input path only, as if typed in the terminal:
-//   POST /<token>/api/sessions/<key>/input {text, as: "send" | "followUp", confirmed?, answers?, block?}   the text, then Enter (or Alt+Enter while it works); to a tower, a boss event, and `answers: "W3"` names the wait for the boss it answers (the memory marks it answered once the tower took the message)
+//   POST /<token>/api/sessions/<key>/input {text, as: "send" | "followUp", confirmed?, clean?, answers?, block?}   the text, then Enter (or Alt+Enter while it works); to a tower, a boss event, and `answers: "W3"` names the wait for the boss it answers (the memory marks it answered once the tower took the message); `clean` (a command button, ADE's "Try again") sends it only into an empty editor, and words that are no command only to a session at rest
 //   POST /<token>/api/sessions/<key>/keys  {key, stream, confirmed?}                     one key pad key under its mirror (keys.ts), or Stop's {keys: ["esc"]}
 //   POST /<token>/api/sessions/<key>/focus                                               brings the session's pane forward in Herdr
-//   POST /<token>/api/sessions/<key>/commands {prefix}                                   its commands that match a typed `/prefix`, from its bridge (commands.ts); null when it did not say
+//   POST /<token>/api/sessions/<key>/commands {prefix, builtins?, names?}                its commands that match a typed `/prefix`, from its bridge (commands.ts), pi's own with `builtins`, only those of `names`; null when it did not say
 //   POST /<token>/api/sessions/<key>/dequeue {take}                                      takes the queue back: pi's dequeue key (Alt+Up, Alt+Q on Windows and WSL, or the user's binding: dequeuekey.ts), then the pulled messages' text for the composer (pull.ts); {empty: true} when nothing was queued; the same `take` asked again gets the text the session kept
 //   POST /<token>/api/sessions/<key>/answer {dialog, digest, answerId, choice | answers}  answers its dialog through its bridge (dialogs.ts); no keys; a `value` (a secret) is refused from every page (SB-F001)
 //   POST /<token>/api/sessions/<key>/upload (the file's bytes)                            stores a pasted, dropped, or picked file, answers its path (upload.ts)
@@ -44,7 +44,7 @@ import { type Answered, recordBlock } from "./answered.ts";
 //   POST /<token>/api/dirs, open/base, open/member, open/main                            a folder picker, a new base with a member, a new member, a new main (spawn.ts)
 //   POST /<token>/api/doc/<capability>/answer {answerId, answer, rev}                   one answer from a block of a Markdown document the page draws (docs.ts `answer`): a v2 owner takes the Answer, a v1 owner the form answer of an HTML document (this computer's page and a paired device alike; an operate session never)
 //   POST /<token>/api/trust/answer {id, digest, choice, answerId}                       answers a project trust question (trust/serve.ts); a paired device may, as it may answer a relayed confirm
-//   POST /<token>/api/tower/<workspace>/memory {op, …}                                   the tower's memory panel (towermemory.ts `memoryRequest`, the very function `/boss memory` reaches over the control socket's `tower-memory`): read, add, edit, delete, resolve, confirm or reject a run's proposal; a write carries the rev it read (409 `rev` when the file moved on); a paired device may, as it may use the composer
+//   POST /<token>/api/tower/<workspace>/memory {op, …}                                   the tower's memory panel (towermemory.ts `memoryRequest`, the very function `/boss memory` reaches over the control socket's `tower-memory`): read, add, edit, delete, resolve, confirm or reject a run's proposal, press a card, reopen one its raiser settled (waitsettle.ts); a write carries the rev it read (409 `rev` when the file moved on); a paired device may, as it may use the composer
 //   POST /<token>/api/tower/<workspace>/leave, /new                                    leaves the boss conversation, or starts over (the next one is a new session): runs.ts `leave` and `fresh`, the functions `/boss tower leave|new` and the tower prompt's `/new` reach over the control socket; exactly `/quit` and `/new` typed in the tower's composer do the same; a paired device may, as it may use the composer
 //   POST /<token>/api/link/<name> {…}                                                    Straw Link's team settings, through the link holder (link.ts of the page): state, create, invite, decide, join-start, trust, …
 //                                                                                        This computer's page only, except `state` (without a pending invite's text), `confirm-answer`, and `dialog-answer`, which a paired device may do like it answers any confirm
@@ -342,9 +342,10 @@ export function createControl({ stateDir, auto, asks, board, line, bridge, lan, 
 		if (!found) return no(404, "not_found", "No such session.");
 		if (!found.live || !found.pane || !found.file) return no(409, "not_live", "This session is no longer live in a pane.");
 		if (action === "commands") { // a read: no Herdr call, and it never waits for or blocks a send
-			const { prefix } = json;
+			const { prefix, names } = json;
 			if (typeof prefix !== "string" || prefix.length > MAX_PREFIX || /\s/.test(prefix)) return no(400, "bad_request", "A prefix is the start of a command name.");
-			return { status: 200, body: { commands: (await answers?.commands(key, prefix)) ?? null } };
+			if (names !== undefined && !namesOk(names)) return no(400, "bad_request", "Name at most 8 commands.");
+			return { status: 200, body: { commands: (await answers?.commands(key, prefix, { ...(json.builtins === true && { builtins: true }), ...(names && { names }) })) ?? null } };
 		}
 		if (!call) return no(503, "unavailable", "This server cannot reach Herdr.");
 		let job: () => Promise<unknown>, direct: Reply | undefined;
@@ -357,9 +358,17 @@ export function createControl({ stateDir, auto, asks, board, line, bridge, lan, 
 			if (guarded && localOnlyText(text)) return no(403, "local_only", remote ? LOCAL_ONLY : GUARDED);
 			if (ENDING.test(text) && json.confirmed !== true) return no(409, "confirm", "This command ends or replaces the session; confirm to send it.");
 			job = async () => {
-				const pane = await live(found);
+				let pane = await live(found);
+				const e = json.clean === true || operate ? await answers?.probe(key, undefined, true) : undefined;
+				if (json.clean === true) {
+					const barred = cleanRefusal(e);
+					if (barred) throw no(409, barred.error, barred.reason);
+					pane = await live(found); // the check took up to 4 s (dialogs.ts)
+					const works = pane.agent_status === "working" || e?.busy;
+					if (works && !text.trim().startsWith("/")) throw no(409, "working", "It is working again, so nothing was sent."); // the page's own words to one that stopped (ADE's "Try again") are no steering message
+					if (text.trim() === "/compact" && works && json.confirmed !== true) throw no(409, "confirm", "It is working now, and /compact stops that turn; confirm to send it."); // the page may have seen it at rest, and Herdr may show a compaction as rest
+				}
 				if (operate) { // the text joins whatever draft the editor holds (pasted at the cursor, then Enter), so it goes only into an empty one (probe.ts)
-					const e = await answers?.probe(key, undefined, true);
 					// and the Enter it ends with (agent.prompt's, or the Alt+Enter of a follow-up while it works) is a key write like the pad's: its binding must be the editor's
 					const barred = operateTextRefusal(e) ?? operateKeyRefusal(e, json.as === "followUp" && pane.agent_status === "working" ? "alt+enter" : "enter");
 					if (barred) throw no(403, OPERATE_REFUSED, barred.reason, { why: barred.why });

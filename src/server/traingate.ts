@@ -5,7 +5,7 @@ import { availableParallelism, homedir, loadavg } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { sendSignal } from "../procs/kill.ts";
-import { startOf as realStartOf } from "../startof.ts";
+import { birthsFor, startOf as realStartOf } from "../startof.ts";
 import { factsOf, readJsonFile, type ReadBudget, readTrainboards, type Writer } from "../train/board.ts";
 import { departedApp } from "../train/departure.ts";
 import { type Json, isObject, validateStep } from "../train/spec.ts";
@@ -62,11 +62,13 @@ export interface GateDeps {
 export const startMs = (text: string) => (/Z$/.test(text) ? Date.parse(text) : Date.parse(`${text} GMT`));
 
 /**
- * Whether a board's writer still runs: its pid answers and the process is not one that started after the writer did (a reused pid). The writer's `started` is an ISO time and `startOf` answers in the platform's text, so both go through
+ * Whether a board's writer still runs: its pid answers and has the writer's birth (Linux, procs/birth.ts), or, where there is none to compare, the process is not one that started after the writer did (a reused pid). The writer's `started` is an ISO time and `startOf` answers in the platform's text, so both go through
  * `startMs` and `Date.parse`, with 2 s for the seconds that `ps` rounds off and for the time the session took to say it started.
  */
-export function writerAlive(writer: Writer, startOf: (pid: number) => string | undefined = realStartOf): boolean {
+export function writerAlive(writer: Writer, startOf: (pid: number) => string | undefined = realStartOf, birthOf = birthsFor({ startOf })): boolean {
 	if (!holderAlive({ pid: writer.pid })) return false;
+	const birth = writer.birth ? birthOf(writer.pid) : undefined;
+	if (birth) return birth === writer.birth;
 	const process = startMs(startOf(writer.pid) ?? ""), said = Date.parse(writer.started);
 	return Number.isNaN(process) || Number.isNaN(said) || process <= said + 2000;
 }
@@ -194,7 +196,7 @@ export function fit(line: Json): string {
 
 export interface GateFile {
 	v: 1; project: string; app: string; train: string; step: number; kind: string; name: string; state: GateState; since: string; updated: string; message: string;
-	load?: { max: number; now: number; cores: number }; waits: Wait[]; holder?: string; pid: number; started?: string; spec: string; exit?: number;
+	load?: { max: number; now: number; cores: number }; waits: Wait[]; holder?: string; pid: number; started?: string; /** Linux (procs/birth.ts). */ birth?: string; spec: string; exit?: number;
 }
 const STATES: readonly string[] = ["waiting", "running", "verifying", "passed", "failed", "refused", "stopped"];
 
@@ -267,6 +269,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 	const home = d.home, cwd = resolve(expand(String(check.cwd), home)), logFile = resolve(cwd, expand(String(check.log), home));
 	const gateFile = join(dirname(frozen.file), `gate-${id}.json`);
 	let started = d.startOf(d.pid);
+	const birth = birthsFor(d)(d.pid);
 	const began = clock.now();
 	// What the guard binds a run to (trainguard.ts): the hash of the step file this process read and a nonce only this process knows. Every line carries both, the first before the command exists, so nothing the command prints or runs can
 	// put a line into the monitor's stream that the guard takes for this wrapper's (the command's output goes to the log, not to this stdout).
@@ -294,7 +297,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 		try {
 			writeGate(gateFile, {
 				v: 1, project, app: String(sb.app), train: code, step: id, kind: String(sb.kind), name: String(sb.name), state, since, updated: new Date(clock.now()).toISOString(), message: cut(message, 400),
-				...(loadNow ? { load: loadNow } : {}), waits, ...(holder ? { holder } : {}), pid: d.pid, ...(started ? { started } : {}), spec: frozen.hash, ...(extra.exit !== undefined ? { exit: extra.exit } : {}),
+				...(loadNow ? { load: loadNow } : {}), waits, ...(holder ? { holder } : {}), pid: d.pid, ...(started ? { started } : {}), ...(birth ? { birth } : {}), spec: frozen.hash, ...(extra.exit !== undefined ? { exit: extra.exit } : {}),
 			});
 		} catch (error) {
 			failure = error as Error;

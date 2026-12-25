@@ -51,28 +51,39 @@ export function sayHolder(l: LineView, h: HolderView, now: number): HolderSay {
 
 /** Why an entry stands further ahead, or behind, than its age would put it. */
 function jumped(l: LineView, e: EntryView): Fact[] {
-	const other = e.pin && named(l, (e.pin.before ?? e.pin.behind)!);
+	const place = (id?: string) => l.waiters.findIndex((w) => w.entry.id === id), beside = e.pin && place(e.pin.before ?? e.pin.behind);
+	const other = e.pin && e.pin.by !== "short" && (place(e.id) < beside!) === (e.pin.before !== undefined) && named(l, (e.pin.before ?? e.pin.behind)!);
 	return [
 		...(e.urgent ? [m.roster_front({ why: e.urgent })] : e.boss ? [m.roster_front_boss()] : e.tier === "urgent" ? [m.roster_front_todo()] : e.tier === "high" ? [m.roster_high()] : []),
 		...(other ? [e.pin!.by === "boss" ? m.roster_put_boss({ what: other.what }) : e.pin!.before ? m.roster_put_before({ what: other.what }) : m.roster_put_behind({ what: other.what })] : []),
 	].map((text) => ({ text }));
 }
 
-export interface WaiterSay { /** Its place among those who may take a turn; none for one the others pass. */ place?: number; facts: Fact[]; notes: Fact[] }
-/** The waiters of a line in its order: the place, the forecast, and why each stands where it does or is passed over. */
-export function sayWaiters(l: LineView, now: number): WaiterSay[] {
+/** The same forecast in the roster and the open agent's details. */
+export function forecasts(l: LineView, now: number) {
 	// A turn over its cap that nobody answers for passes on only once somebody ends it: no time can be told for what waits for it.
 	const stuck = l.holders.filter((h) => unanswered(h, now)), width = l.width - stuck.length, when = width > 0 ? forecast({ ...l, width, holders: l.holders.filter((h) => !stuck.includes(h)) }, now, ranOf(now)) : new Map<string, Est>();
 	const behind = ({ after: a }: EntryView) => width <= 0 || Boolean(a && "entry" in a && stuck.some((h) => h.entry?.id === a.entry));
+	return (w: WaiterView) => {
+		const at = when.get(w.entry.id);
+		return w.carried ? undefined : l.pause && l.pause.until === undefined ? m.roster_no_forecast() : !at || behind(w.entry) ? m.roster_behind_over() : span(at.high) === m.roster_under_min() ? m.roster_soon() : span(at.low) === m.roster_under_min() ? m.roster_within({ time: span(at.high) }) : m.roster_forecast({ range: range(at) });
+	};
+}
+
+export interface WaiterSay { /** Its place among those who may take a turn; none for one the others pass. */ place?: number; facts: Fact[]; notes: Fact[] }
+/** The waiters of a line in its order: the place, the forecast, and why each stands where it does or is passed over. */
+export function sayWaiters(l: LineView, now: number): WaiterSay[] {
+	const forecastOf = forecasts(l, now);
 	let place = 0;
 	return l.waiters.map((w: WaiterView) => {
-		const e = w.entry, at = when.get(e.id), agreed = e.with !== undefined && named(l, e.with)?.carries?.includes(e.id), carrier = e.with === undefined ? undefined : named(l, e.with);
+		const e = w.entry, estimate = forecastOf(w), agreed = e.with !== undefined && named(l, e.with)?.carries?.includes(e.id), carrier = e.with === undefined ? undefined : named(l, e.with);
 		const facts: Fact[] = [
-			...(w.carried ? [] : [{ text: l.pause && l.pause.until === undefined ? m.roster_no_forecast() : !at || behind(e) ? m.roster_behind_over() : span(at.high) === m.roster_under_min() ? m.roster_soon() : span(at.low) === m.roster_under_min() ? m.roster_within({ time: span(at.high) }) : m.roster_forecast({ range: range(at) }) }]),
+			...(estimate === undefined ? [] : [{ text: estimate }]),
 			{ text: m.roster_expected({ range: range(e.est) }) }, { text: m.roster_cap({ time: span(e.cap) }) },
 		];
 		const notes: Fact[] = [
 			...jumped(l, e),
+			...(w.jumped || (w.short && e.pin?.by === "short") ? [{ text: m.roster_short() }] : w.overran ? [{ text: m.roster_overran({ range: range(w.overran) }) }] : []),
 			...(carrier ? [{ text: agreed ? m.roster_joined({ what: carrier.what }) : m.roster_joining({ what: carrier.what }) }] : []),
 			...carried(l, e),
 			...(bookedAt(e) !== undefined ? [{ text: m.roster_booked({ time: clock(bookedAt(e)!, now) }), tone: "calm" as const }] : w.barred !== undefined ? [{ text: ((x) => (x ? m.roster_after({ what: x.what }) : m.roster_after_other()))(named(l, w.barred)), tone: "calm" as const }] : w.unmet && e.after ? [{ text: "at" in e.after ? m.roster_not_before({ time: clock(e.after.at, now) }) : ((x) => (x ? m.roster_after({ what: x.what }) : m.roster_after_other()))(named(l, e.after.entry)), tone: "calm" as const }] : []),

@@ -5,6 +5,7 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { birthOf } from "../src/procs/birth.ts";
 import { spawnDetached } from "../src/server/client.ts";
 import { consumeRefusals, guarded, guardHome, guardSpawn, inside, inTestRun, noteStarted, PIDS_DIR, stateDirFor, TEST_ROOT } from "../src/server/testguard.ts";
 import { startOf } from "../src/startof.ts";
@@ -242,9 +243,17 @@ test("a noted pid is killed only while it is the process that was noted: its sta
 	child.unref();
 	cleanup.push(() => void child.kill("SIGKILL"));
 	noteStarted(child.pid, { [TEST_ROOT]: dir });
-	const [by, start] = readFileSync(join(dir, PIDS_DIR, String(child.pid)), "utf8").split("\n");
+	const [by, start, noted] = readFileSync(join(dir, PIDS_DIR, String(child.pid)), "utf8").split("\n");
 	assert.equal(by, String(process.pid));
 	assert.equal(start, startOf(child.pid!), "the start time is stored with the pid");
+	const birth = birthOf(child.pid!);
+	assert.equal(noted, birth ?? "", "on Linux its birth too");
+	if (birth) {
+		writeFileSync(join(dir, PIDS_DIR, String(child.pid)), `${process.pid}\nstepped with the clock\n${birth}\n`);
+		assert.deepEqual(leftover(dir), [child.pid], "the same process");
+		writeFileSync(join(dir, PIDS_DIR, String(child.pid)), `${process.pid}\n${start}\n${birth}0\n`);
+		assert.deepEqual(leftover(dir), [], "another birth, the same text");
+	}
 	// The pid now belongs to another process (reused): same number, other start time.
 	writeFileSync(join(dir, PIDS_DIR, String(child.pid)), `${process.pid}\nsome other start\n`);
 	assert.deepEqual(leftover(dir), [], "not the noted process");

@@ -72,6 +72,7 @@ WantedBy=default.target
 }
 ```
 
+- `delegate` 是選填的：`{ "device": "<controller device id>", "owner": "<主智慧體的名稱>" }`，`owner` 也可以不寫。那台裝置的主智慧體替你決定這台裝置的核准卡片；它的值守主智慧體也會聽到這台裝置的主智慧體需要什麼：擱著沒動的工作、沒人追問的等待、跑在別的模型上的主智慧體，以及可以關閉的主智慧體（[說明](how-it-works.zh-TW.md#裝置產能)）。沒有設定時，這些通知只留在這台裝置上。
 - 控制端的值寫 `true` 而不是等級，就是 `dispatch`。沒列出來的人預設是 `reply`。
 - `project` 要是絕對路徑，並通過和 `link.teams` 同一套檢查（不能是家目錄，也不能是 pi 的資料夾）。`share` 預設 `status`。
 - 無人值守裝置會**忽略** `config.json` 的 `link` 區段，連中繼站（relay）也是：中繼站來自邀請。

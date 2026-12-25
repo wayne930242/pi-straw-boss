@@ -336,3 +336,13 @@ test("kit2-F001: before each retry the pane is read again and must still be clos
 	assert.equal(forced.closes(), 2);
 	assert.equal(f.result!.closed, true);
 });
+
+test("a clock step between the closes does not make the pane's shell another one; a shell of another birth is", async () => {
+	for (const [birth, closes] of [["b:100", 2], ["b:other", 1]] as const) {
+		const w = world({ closesNeeded: 2 }), shell = w.table.find((p) => p.pid === 100)!;
+		shell.birth = "b:100";
+		w.onClose = () => void Object.assign(shell, { started: birth === "b:100" ? "stepped" : shell.started, birth });
+		const { result } = await close(w, [PANE]);
+		assert.deepEqual([w.closes(), result!.closed], [closes, closes === 2], birth);
+	}
+});

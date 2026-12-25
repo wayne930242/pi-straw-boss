@@ -251,3 +251,20 @@ test("a bash call's slot is a marked holder and its command exports SB_HEAVY_ID;
 	assert.deepEqual(heavyLines(look, T0 + 50 * MIN, use), ["heavy 1/3: web npm test (sess-1, 42 min awake, 6.3 cores, 7.1 GB, 31 procs)"]);
 	assert.deepEqual(heavyLines(look, T0 + 50 * MIN), ["heavy 1/3: web npm test (sess-1, 50 min)"], "without a measurement, as before");
 });
+
+test("a clock step gives a live process another start time text: its cpu is counted once, and its holder stays the same one", async () => {
+	const born = (pid: number, ppid: number, s: number, cpu: number) => P(pid, ppid, { started: `t${pid}+${s}`, birth: `b:${pid}`, cpu }), { w, use, tick, measured } = world();
+	for (let s = 0; s < 4; s++) {
+		w.table = [born(200, 1, s, 1), born(201, 200, s, 10 + s)];
+		await tick();
+	}
+	assert.equal(use.list()[0]!.cpuS, 13);
+	w.holders = [];
+	w.still.add(holder().id); // its slot file is stale, as after a sleep, and it still holds the slot
+	w.table = [born(200, 1, 5, 1), born(201, 200, 5, 14)];
+	await tick();
+	assert.deepEqual([measured().length, use.list().length], [0, 1]);
+	w.table = [{ ...born(200, 1, 5, 1), birth: "b:other" }];
+	await tick();
+	assert.equal(measured().length, 1, "another process has the pid");
+});

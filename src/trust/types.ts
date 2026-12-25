@@ -3,7 +3,7 @@
 /** One resource of the folder that trusting would load; `unreadable` marks a file that could not be read or parsed (its items are then empty). */
 export interface TrustGroup { kind: string; path: string; items: string[]; more: number; unreadable?: true }
 /** The asking pi's request file (`<id>.json`); the server lists it only while the process lives and Herdr lists its pane. */
-export interface TrustRequest { version: 1; id: string; pid: number; started?: string; herdr: string; pane: string; role: string; cwd: string; at: number; found: TrustGroup[]; digest: string }
+export interface TrustRequest { version: 1; id: string; pid: number; started?: string; /** Linux: the start as /proc tells it (procs/birth.ts). */ birth?: string; herdr: string; pane: string; role: string; cwd: string; at: number; found: TrustGroup[]; digest: string }
 /** The three choices of the alert, and what the asking pi answers pi with. */
 export type TrustChoice = "trust" | "once" | "no";
 export const CHOICES: readonly TrustChoice[] = ["trust", "once", "no"];

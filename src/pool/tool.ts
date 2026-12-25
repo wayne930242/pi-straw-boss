@@ -27,12 +27,13 @@ import { poolMark } from "./waits.ts";
 import { ledgerOfBranch } from "../todo/replay.ts";
 import { poolTodoResult } from './timehint.ts';
 import { branchProblem } from "../workerslip.ts";
+import type { CarRowV1 } from "../carline.ts";
 
 // The pool tool (docs/specs/2026-12-11-shared-pool.md §1): only a local claim imports the move into the caller's ledger.
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release. return: release/decline. offer (held): item,for. list: all adds taken. promote item to ticket on notice/boss request. answer: sb's question on idle todos: keep, back.";
+export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release (item with an imported todo: why = commit or release, and why its gate cannot pass). return: release/decline. offer (held): item,for. list: all adds taken. promote item to ticket on notice/boss request. answer: sb's question on idle todos: keep, back.";
 export const poolParameters = () => Type.Object({
 	action: Type.String({ enum: ["post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote", "answer"] }),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
@@ -63,6 +64,7 @@ export interface PoolDeps {
 	/** A teammate's turn runs here. */ remote(): boolean;
 	/** This main's topic, none for a session that holds none. */ topic(cwd: string): Topic | undefined;
 	/** Whether a person is at this device: on an unattended one with a budget, a claim holds its points in a reservation (§7). */ attended(): boolean;
+	/** This main's cars as the sb server has them now (carrows.ts); undefined when it does not say. */ cars?(): Promise<readonly CarRowV1[] | undefined>;
 	/** Phase C (§3): the sb server pushes this main's item to the teammate's device it names (the `pool-push` holder op); its answer, or a throw with the refusal. */ push?(item: string): Promise<string>;
 }
 
@@ -186,7 +188,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			return claimWork(kit, { key, project, cwd, id, responder, main: () => self(cwd), as, attended: d.attended, remote: d.remote, ask: d.ask ?? cfg.ask });
 		}
 		if (!id) throw new Error(`${String(p.action)} needs item`);
-		if (p.action === 'done') return done(kit, key, id, who() === 'main', mine);
+		if (p.action === 'done') return done(kit, key, id, who() === 'main', mine, why, d.cars);
 		if (p.action === "promote") {
 			if (Object.keys(p).some(k => !["action", "item", "project"].includes(k))) throw new Error("promote takes only an item id and project");
 			const target = projectOf(cwd, p.project as string | undefined);

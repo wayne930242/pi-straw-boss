@@ -41,7 +41,7 @@ const told = (a: Agent) => a.sent.filter((m) => m.customType === "straw-boss-rot
  * pi's runtime behind ctx.newSession (dist/core/agent-session-runtime.js): an extension's session_before_switch may cancel; the old session is torn down (session_shutdown, reason new); a new session manager names
  * the new id; `setup` writes into it before anything is flushed; and the new session starts (session_start, reason new, previousSessionFile). `fail` throws before the teardown, as a runtime that cannot be built does.
  */
-function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: string; between?: () => Promise<void>; linger?: boolean; atCall?: () => void; afterStart?: (next: Agent) => void } = {}) {
+function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: string; between?: () => Promise<void>; linger?: boolean; atCall?: () => void; afterStart?: (next: Agent) => void; /** Of the new session: its options, and what pi set up before it starts. */ options?: Partial<Parameters<World["agent"]>[0]>; ctx?: object } = {}) {
 	const calls: (string | undefined)[] = [];
 	let next: Agent | undefined;
 	Object.assign(ctxOf(old), {
@@ -56,7 +56,8 @@ function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: st
 			// The broker still lists the old id (its connection not yet closed): a peer that answers nothing, owns nothing, and is registered nowhere.
 			if (o.linger) world.broker.sessions.set(old.id, Object.assign(Object.create(old) as Agent, { regs: new Map() }));
 			await o.between?.();
-			const n = (next = world.agent({ id: NEXT, name: "", pane: old.pane }));
+			const n = (next = world.agent({ id: NEXT, name: "", pane: old.pane, ...o.options }));
+			Object.assign(ctxOf(n), o.ctx);
 			n.file = join(dirname(previous!), `2026-11-30T01-00-00-000Z_${NEXT}.jsonl`);
 			n.cwd = old.cwd;
 			if (o.moves) attachLedger(n, o.moves);
@@ -721,4 +722,20 @@ test("R4-F009: a step-down that throws before the switch is rolled back as any s
 	assert.deepEqual(runtime.calls, [], "pi was never asked for a new session");
 	assert.equal(m.tokens.sb_role, "main");
 	assert.match(told(m).at(-1)!.content, /did not happen: this main could not step down.*stays the tab's main/s);
+});
+
+test("on an unattended device a successor that pi started on another model than settings.json names reads it in its first message; the old pi process knows only the models of its start (boss 2026-12-25)", async () => {
+	for (const unattended of [true, false]) {
+		const { m, handoff } = await main(), agentDir = mkdtempSync(join(tmpdir(), "psb-rotate-a-"));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "acme", defaultModel: "big-2" }));
+		const link = { home: "/", policy: { path: "/etc/straw-link/policy.json", uid: 1000, stat: () => ({ uid: 0, symlink: false }), writable: () => false, read: () => JSON.stringify({ unattended }) } } as never;
+		const runtime = piRuntime(m, { options: { env: { PI_CODING_AGENT_DIR: agentDir }, deps: { link } }, ctx: { model: { provider: "acme", id: "small-1" }, modelRegistry: { find: () => undefined, hasConfiguredAuth: () => true } } });
+		await rotate(m, { handoff, reason: "the topic ended" });
+		const [first, ...more] = told(runtime.next()!);
+		assert.deepEqual(more, []);
+		if (unattended) assert.match(first!.content, /^[^\n]*\nsb: you run on acme\/small-1, not on acme\/big-2, the model this main should have: the pi of this pane does not know that model\. Your tower is told\..*\nStraw Boss: box watch/);
+		else assert.doesNotMatch(first!.content, /you run on/);
+		await world.stopAll();
+		world = new World();
+	}
 });

@@ -6,6 +6,7 @@ import { type Pane, type Session, START_MS } from "./herdr.ts";
 import { ownFile } from "./netdata.ts";
 import { MAIN_WAIT_MS } from "./openlimits.ts";
 import { alive, runs } from "./remote.ts";
+import { birthOf } from "./procs/birth.ts";
 import { startedLater, startOf } from "./startof.ts";
 import { moveId } from "./todo/fields.ts";
 import type { LedgerChange } from "./todoledger.ts";
@@ -56,7 +57,8 @@ export function checkTombs(f: Fork, tasks: Row[]): void {
 /** Never steal a live opener's claim on age. Probe before taking the file lock; compare its token under the lock. */
 export async function forkClaim(): Promise<ForkClaim> {
 	const pid = process.pid, started = process.platform === "win32" ? startOf(pid) : await startedLater(pid);
-	return { pid, started, at: Date.now(), token: randomUUID() };
+	const birth = birthOf(pid);
+	return { pid, started, ...(birth ? { birth } : {}), at: Date.now(), token: randomUUID() };
 }
 export function claimHeld(c: Fork["opening"]) {
 	if (c === undefined) return false;

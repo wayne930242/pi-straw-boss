@@ -64,7 +64,8 @@ const ON_BUDGETS: Record<string, number> = { "main.md": 375 /* 2026-12-11: board
 // 2026-11-08 (todo #125 task 5, TP-F004): `{{cli}}` is the command that runs cli.mjs.
 // pool: the main's pool line, rendered only while the work pool is on (review F018).
 // ticketClose: the integrator's close line, rendered at session start only when this session has the team_work tool.
-const PLACEHOLDERS = new Set(["tab", "workspace", "main", "tower", "head", "dir", "state", "cli", "duty", "ticketClose", "pool"]);
+// claims: the lead's daily line, only when that tool has the action.
+const PLACEHOLDERS = new Set(["tab", "workspace", "main", "tower", "head", "dir", "state", "cli", "duty", "ticketClose", "claims", "pool"]);
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
 test("towers decide a main's own topic request instead of handing it off", () => {
@@ -85,8 +86,9 @@ test("towers hand work as pool items by scope and never widen a topic to fit wor
 	assert.ok(!read("main.md").includes("kind=dispatch"), "only through {{pool}}, which renders while the pool is on");
 });
 
-test("the three prompts that keep clock times out of the resource lines name the one exception, a start the clock fixes (review F009)", () => {
-	for (const file of ["planning.md", "tower.md", "tower-run.md"]) assert.match(readFileSync(`${PROMPT_DIR}/${file}`, "utf8").split("\n").find((l) => /resource lines|Shared machine or database/.test(l))!, /clock.*`turn run\|join --at/, file);
+test("the three prompts that keep clock times out of the resource lines name the one exception, a limit from outside (review F009)", () => {
+	for (const file of ["planning.md", "tower.md", "tower-run.md"]) assert.match(readFileSync(`${PROMPT_DIR}/${file}`, "utf8").split("\n").find((l) => /resource lines|Shared machine or database/.test(l))!, /outside.*--at|--at.*outside/, file);
+	for (const file of ["planning.md", "tower-run.md"]) assert.match(readFileSync(`${PROMPT_DIR}/${file}`, "utf8"), /ready.*`--after <entry>`/, file);
 });
 
 test("every role prompt stays within its word budget", () => {
@@ -297,7 +299,7 @@ test("wait cards asked again: main.md, tower-run.md, and head-run.md name boss_w
 	const main = read("main.md"), run = read("tower-run.md"), head = read("head-run.md");
 	// A1 (boss 2026-12-06, replacing AR-D3 of docs/specs/2026-11-21-auto-return.md): a parked wait stays open for the boss when auto mode ends, shown with the others as one list; nobody asks it again.
 	assert.ok(!main.includes("boss_wait_ask") && BLOCKED_NOTE.includes("Ask him again about it only with boss_wait_ask."), "main.md: call_tower's blocked result since 0.92.0"); // 0.91.0 review F003: one way to ask again (wait_returned's own text names call_tower boss)
-	assert.ok(run.includes("- Never ask the boss yourself (no questions, robot_hand, focus changes), except `boss_wait_ask` for cards in your memory while the boss is at this pane: sb draws the card, you never word it. Its press also reaches you as an event: act once, then resolve the wait. A wait of yours parked under auto mode stays open for him when it ends: do not record it again. A decision only the boss can make goes in the handoff note as above."), "tower-run.md");
+	assert.ok(run.includes("- Never ask the boss yourself (no questions, robot_hand, focus changes), except `boss_wait_ask` for cards in your memory while the boss is at this pane: sb draws the card, you never word it. Its press also reaches you as an event: act once, then resolve the wait. A wait of yours parked under auto mode stays open for him when it ends: do not record it again. A card is settled by the main that raised it when he answered elsewhere; you read that in a notice. Finished pool work is closed by its holder (`pool done` with `why`), never by a card for the boss. A decision only the boss can make goes in the handoff note as above."), "tower-run.md");
 	assert.ok(head.includes("call `boss_auto` with `on: true`; it switches at once, so tell the boss it is on.") && head.includes("Its end shows him every parked card again, open, as one list (the page's return panel, `/boss wait`): tell him once that they wait there, never card by card."), "head-run.md (AR-D1, A1)");
 	assert.ok(head.includes("When he is at this pane and says he is back, or asks what waits, show the open cards with `boss_wait_ask` (no ids: every card) instead of listing them in text."), "head-run.md");
 	assert.ok(!read("tower.md").includes("boss_wait_ask") && read("tower.md").includes("Never ask the boss (no questions, robot_hand, focus changes)"), "the resident tower has no such tool");

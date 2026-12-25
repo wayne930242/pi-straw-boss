@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { CreateSurfaceOptions, SurfaceProvider } from "@weihung1017/maestro/core/surface-provider";
 import { checkReview } from "../review/start.ts";
-import { admittedExports, jobExports, readJobThreads } from "./jobenv.ts";
+import { admittedExports, jobExports, projectExports, readJobThreads } from "./jobenv.ts";
 import { parentExports } from "./parentlink.ts";
 import { agentOf, niceLine, readWorkerNice } from "./workernice.ts";
 
@@ -56,6 +56,7 @@ export abstract class LaunchPolicy implements Pick<SurfaceProvider, "createSurfa
 			jobExports(this.#jobThreads()),
 			admittedExports(command),
 			parentExports(command),
+			projectExports(),
 		].filter(Boolean).join("\n") || undefined;
 	}
 

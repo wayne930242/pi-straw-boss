@@ -1,4 +1,4 @@
-import { descendants, isOrphan, refOf, sameProc, type Proc, type Ref } from "./proc.ts";
+import { descendants, isOrphan, type Proc, type Ref, refOf, sameBegan, sameProc } from "./proc.ts";
 import { rootOfRemoved, under } from "./paths.ts";
 
 // What dies when an owner ends, and what never does. Pure: the caller gathers the table, the working folder and marker of each process, and the protected processes; this decides.
@@ -6,11 +6,11 @@ import { rootOfRemoved, under } from "./paths.ts";
 // plus whatever those started that is still below them, minus the protected set.
 
 /** A registered owner (a worker's pi): its identity, the worktree roots it worked in, and the descendants a tick last saw. */
-export interface Owned { id: string; pid: number; started: string; roots: string[]; snapshot: Ref[] }
+export interface Owned extends Ref { id: string; roots: string[]; snapshot: Ref[] }
 /** Where a process works: the path, and whether that folder is gone. */
 export interface Place { path: string; removed: boolean }
-/** A process that is never signalled: the Herdr server, a live pane's shell or foreground, an sb server, the intercom broker. `tree` spares what it started too. `started` limits it to that process (a reused pid is not spared). */
-export interface Protect { pid: number; started?: string; why: string; tree?: boolean; /** The pane a `pane-foreground` entry is the foreground of. */ pane?: string }
+/** A process that is never signalled: the Herdr server, a live pane's shell or foreground, an sb server, the intercom broker. `tree` spares what it started too. `started` or `birth` limits it to that process (a reused pid is not spared). */
+export interface Protect { pid: number; started?: string; birth?: string; why: string; tree?: boolean; /** The pane a `pane-foreground` entry is the foreground of. */ pane?: string }
 
 export interface KillInput {
 	owner: Owned;
@@ -49,13 +49,13 @@ export function killSet({ owner, live, table, places, markers, protect, reapers,
 	for (const r of reapers) hold(byPid.get(r), "reaper");
 	for (const p of protect) {
 		const proc = byPid.get(p.pid);
-		if (!proc || (p.started !== undefined && p.started !== proc.started)) continue;
+		if (!proc || sameBegan(p, proc) === false) continue;
 		hold(proc, p.why);
 		if (p.tree) for (const kid of descendants(table, [p.pid])) hold(kid, p.why);
 	}
 	for (const other of live) {
 		const proc = byPid.get(other.pid);
-		if (proc && proc.started === other.started) {
+		if (proc && sameProc(refOf(proc), other)) {
 			hold(proc, "live-owner");
 			for (const kid of descendants(table, [other.pid])) hold(kid, "live-owner");
 		}

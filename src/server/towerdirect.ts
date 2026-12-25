@@ -149,19 +149,34 @@ export async function directSlip(d: SlipDeps, c: DirectCall): Promise<boolean> {
 export interface WaitDeps {
 	read(): Promise<{ sessions: Session[]; ps: Pane[] }>;
 	forward(from: { id: string; name: string }, event: string, text: string): Promise<{ delivered: string } | { refused: string } | { fallback: string }>;
+	/** Keeps a wait that did not go, to be tried again each minute (waitunsent.ts): false when it could not be kept. */
+	keep?(from: { id: string; name: string }, event: string, text: string): boolean;
+	/** The main withdrew its waits on a device: the kept ones go too. */
+	drop?(from: string, short: string): void;
+	/** Withdraws a wait at its device: one that was dropped here while it was being sent. */
+	withdraw?(from: string, short: string, wait: string): Promise<unknown>;
 }
 
 /**
  * A main's device wait delivered by code (§2): the device, owner and what are the header's, the main's words go as they came (the boss's decision of 2026-12-02), the out wait is recorded under the call's derived id, and the raiser is
- * told in `link_wait_state`. A device that does not resolve, no link holder, or a failed send goes to the tower once with sb's note; a main whose pane says it was opened for a device goes to the tower as before.
+ * told in `link_wait_state`. A device that does not resolve, no link holder, or a failed send goes to the tower once with sb's note, is kept to be tried again each minute, and its raiser hears that it waits; a main whose pane says it
+ * was opened for a device goes to the tower as before.
  */
 export async function directWait(d: WaitDeps, c: DirectCall): Promise<boolean> {
-	const fallback = (why: string) => (c.queue(`sb could not send this wait itself: ${why}. Forward it with tower_send waitsOn.event, or answer its raiser.`), directLine(c, "wait", "fallback", why), true);
+	const from = { id: c.from.id, name: cut(c.from.name ?? c.from.id, 40) }, event = derivedId(c.message.id);
+	const fallback = (why: string, again = true) => {
+		const kept = again && d.keep?.(from, event, c.message.text) === true;
+		const next = kept ? "sb tries it again each minute for a day. While sb keeps it, tower_done can end your run without a forward or an answer. You can still forward it with tower_send waitsOn.event. To answer it and stop retries, use tower_reply {to: the raiser, event: the event id, message}. Other replies do not stop retries." : "Forward it with tower_send waitsOn.event, or answer its raiser.";
+		c.queue(`sb could not send this wait itself: ${why}. ${next}`, kept ? event : undefined);
+		directLine(c, "wait", "fallback", why);
+		if (kept) void c.reply(`sb: your wait has not gone yet: ${why}. sb tries it again each minute for a day and tells you when it went; your tower has it too.`).catch(() => undefined);
+		return true;
+	};
 	const net = await d.read().catch((cause: Error) => cause);
 	if (net instanceof Error) return fallback(`the net could not be read (${cut(net.message, 80)})`);
 	const token = net.ps.find((p) => p.pane_id === net.sessions.find((s) => s.id === c.from.id)?.herdrLocation?.paneId)?.tokens?.sb_opened_by;
-	if (typeof token === "string" && token.startsWith("link:")) return fallback("its sender was opened for a teammate's device");
-	const sent = await d.forward({ id: c.from.id, name: cut(c.from.name ?? c.from.id, 40) }, derivedId(c.message.id), c.message.text).catch((cause: Error) => ({ fallback: cut(cause.message, 200) }));
+	if (typeof token === "string" && token.startsWith("link:")) return fallback("its sender was opened for a teammate's device", false);
+	const sent = await d.forward(from, event, c.message.text).catch((cause: Error) => ({ fallback: cut(cause.message, 200) }));
 	if ("fallback" in sent) return fallback(sent.fallback);
 	c.seen();
 	directLine(c, "wait", "delivered" in sent ? "delivered" : "refused", "delivered" in sent ? sent.delivered : sent.refused);

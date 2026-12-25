@@ -31,12 +31,17 @@ If #4 is waiting for a reply and nothing is running, the board skips #4 and the 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-plan-board.png" width="57%" alt="A main's plan on the head page's work board: its open todos in steps by dependency, each with its state in words, its owner with a link and Focus, what it comes after, and what it waits on until when"> <img src="/pi-straw-boss/docs/img/gui-plan-session.png" width="41%" alt="The same plan in the session page's todo box, with the whole checklist folded under it"></p>
 
 Type into the session from its composer; a file pasted, dropped, or picked with **+** (20 MB at most) is stored in a private temp folder and its path goes into the message.
+Under the box is a row of command buttons: `/compact`, `/reload`, `/model`, `/new`, `/tree`, and **More**, which lists every command the session offers.
+Star a command in that list to keep it in the row; on a phone, the `/` button opens the list.
+A button never touches the draft in the box, except for a command that may need words, which goes in front of it. It sends nothing while the terminal holds unsent text or an open menu.
 On a desktop, click into a unit's terminal and it takes your keyboard.
 Each message has a **Copy** button that copies the whole message (an agent's message as the markdown it wrote), also over plain http on your Wi-Fi, where the browser has no clipboard API; if even that is refused, the message is selected, the button says Selected, and you use the browser's own Copy.
 Text you select stays selected while new messages and tool results arrive: the log waits for you to let go before it follows its end or redraws that message.
 
 A review in chat or in a Markdown document can ask you to choose one item from each group or tick as many items as you like, including none.
 You can change your picks and add comments until you press **Send**; the answered review shows which items you chose.
+
+A main that rotates or hands over stays the same agent. Its page goes on to the new session by itself, and what you had typed moves along, unsent.
 
 ### Alerts
 A unit that waits on you raises an alert, and the alerts queue up.
@@ -120,6 +125,9 @@ A main's unit card shows where its train cars stand, including which check a car
 **Lines**, in the strip above the map (behind **⋯** on a phone), shows who uses each shared machine or database now, for how long, who is next, and why somebody jumped the line. It also lists the computer's heavy jobs.
 Each agent's card says its own place, such as `box2: no. 2`.
 
+Work joins the line when it is ready, and the next one starts when the one before ends. Work of 3 minutes at most goes before longer work, and says so. Work that has waited 30 minutes, or that you or a tower put in its place, is not passed that way.
+A place kept for an agent whose command was stopped is listed last.
+
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-lines.png" width="80%" alt="The Lines view: the turn in use on box2, then the waiting entries with their order, forecast, and limit"></p>
 
 You can act on a line yourself:
@@ -130,7 +138,7 @@ You can act on a line yourself:
 
 The button shows a number only when a turn is over its limit and its agent does not answer. Open that agent, or stop its turn.
 
-**Booking a start.** For work the clock decides, such as a release at 08:00, ask the agent to book it: it adds `--at 08:00` to `turn run` or `turn join`. A booking is for at most a day ahead.
+**Booking a start.** For a time set from outside, such as a deployment window at 08:00, ask the agent to book it: it adds `--at 08:00` to `turn run` or `turn join`. A booking is for at most a day ahead.
 Before that time, nothing starts whose limit reaches into the booking. From that time on the booked work stands first, and a turn still running is not stopped.
 A second booking that overlaps the first is refused. The view shows the booked time.
 An agent whose command reaches its limit is also warned five minutes before it stops, or a fifth of the limit before when that is shorter.
@@ -148,13 +156,14 @@ The same operations are typed commands too: `/boss open`, `/boss close`, `/boss 
 
 ## Views
 
-Each device picks its view on the settings page: Auto, Standard, Geek, Raven Keep, or Storybook. The view is how **Dashboard**, the whole page, looks; Zen is the page's other mode (below).
+Each device picks its view on the settings page: Auto, Standard, Geek, Raven Keep, Storybook, or Quiet. **Dashboard**, the whole page, and **ADE** each keep their own; Zen has its own look (below).
 `/boss gui view <name>` sets the default for devices on Auto; no page, paired phones included, can change it.
 
 - **Standard** is the map above.
 - **Geek** is a terminal: black, monospace, high contrast, no motion, and each state also as a text tag such as `[WORK]`, `[WAIT?]`, or `[ERR!]`.
 - **Raven Keep** is a gothic skin of Standard: the same layout, its own icons, role names, and sounds. Each unit kind has its own Raven Keep icon.
 - **Storybook** is a cute, soothing picture-book skin of Standard with the same words (below).
+- **Quiet** is flat and still: greys on a dark ground, and one colour for what waits for you. ADE starts in it.
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-geek.png" width="70%" alt="The Geek view of the map: black, monospace, high contrast, with each unit's state as a tag"></p>
 
@@ -167,13 +176,26 @@ Look beside the animal icons to read a unit’s state: pencil for work, envelope
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-storybook-day.png" width="49%" alt="The Storybook view by day: cream paper cards held by washi tape, hand-drawn outlines, plum text"> <img src="/pi-straw-boss/docs/img/gui-storybook-night.png" width="49%" alt="The Storybook view at night: grey-violet cards held by grey-green tape on a night-blue ground"></p>
 
+## ADE
+
+ADE is for a day of development: your agents in a list at the left, and one conversation beside it.
+Pick it with the switch at the start of the header. It has a view of its own, which starts as Quiet.
+
+- The list shows each project with its agents. A word stands beside those that need you, work, or are done. Subagents are folded under the agent that launched them.
+- An agent at rest says why: it watches something, looks again at a set time, stands in a line, or waits for somebody. **Stopped** means that it has work it could go on with and nothing will wake it. Open **Details** and press **Ask it to go on**.
+- Press an agent to read its conversation. Its question is at the end of it, with the answers to choose from.
+- **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.
+- Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself.
+
+On a phone the button beside the switch opens the list, and a swipe to the right does too.
+
 ## Zen
 
 Zen is for the hours when you are answering the net rather than steering it.
-The switch at the start of the header picks the mode, **Dashboard** or **Zen**, and stays in the same place in both (on a phone it shows two icons: a grid and a circle).
+The switch at the start of the header picks the mode, **ADE**, **Dashboard** or **Zen**, and stays in the same place in all of them (on a phone it shows three icons).
 This device stays in Zen across reloads until you switch back; another open tab is never switched.
 Switching keeps what you were doing: the card with your unsent answer, the message to the head tower, the session beside you, and how far you had scrolled in Dashboard.
-**Dashboard** shows your own view again: Standard, Geek, Raven Keep, or Storybook. The settings page sets Zen aside while it is open.
+**Dashboard** shows your own view again: Standard, Geek, Raven Keep, Storybook, or Quiet. The settings page sets Zen aside while it is open.
 
 When something waits for you, Zen shows that one thing alone: no map.
 A card never takes the screen by itself: one quiet line says how many wait, and **Enter**, or a tap on the line, takes the next, blocking questions first.

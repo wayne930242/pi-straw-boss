@@ -14,7 +14,7 @@ import type { Next, Then } from "./owners.ts";
 export const isPiPane = (pane: Pick<Pane, "agent" | "tokens">): boolean => Boolean(pane.agent) || Boolean(pane.tokens?.sb_role);
 const MAX_TAGGED_LOOK = 16;
 export const MAX_GRANTS = 8, GRANT_MS = 6 * 3_600_000, CLAIM_MS = 3000, CLAIM_STEP_MS = 250;
-export interface Grant { id: string; session: string; pane: string; terminal?: string; at: number }
+export interface Grant { id: string; session: string; pane: string; terminal?: string; at: number; /** A plain terminal (plainpanes.ts): shown live, typed into by no page. */ view?: true }
 export interface GrantDeps { call: HerdrCall; now?(): number; sleep?(ms: number): Promise<void>; id?(): string }
 export type Grants = ReturnType<typeof createGrants>;
 const no = (status: number, error: string, reason: string) => ({ status, body: { error, reason } });
@@ -102,6 +102,7 @@ export async function panes(
 		return g ? mirrors.toggle(id, json, { pane: g.pane, ...(g.terminal ? { terminal: g.terminal } : {}), drop: () => grants.drop(grant) }) : no(404, "not_found", "That pane is not open here any more.");
 	}
 	if (!g) return no(404, "not_found", "That pane is not open here any more.");
+	if (g.view) return no(403, "view_only", "This terminal is shown to read; type into it in Herdr.");
 	if (!call) return no(503, "unavailable", "This server cannot reach Herdr.");
 	if (busy.has(id)) return no(429, "busy", "Another key to this pane is still on its way.");
 	const asked = pad.check(id, json, remote);

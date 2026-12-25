@@ -118,7 +118,7 @@ test("the detached spawn: detached, no stdio, windowsHide; the starter's own ide
 	assert.equal(spec.cwd, slot.dir);
 	for (const gone of ["PI_INTERCOM_SESSION_ID", "PI_INTERCOM_STABLE_ID", "PI_SUBAGENT_ID", "PI_SUBAGENT_X", "STRAW_BOSS_ROLE", "STRAW_BOSS_OWNER", "HERDR_PANE_ID", "HERDR_TAB_ID", "HERDR_WORKSPACE_ID"]) assert.ok(!(gone in spec.env), gone);
 	for (const kept of ["PI_INTERCOM_SCOPE_ID", "PI_INTERCOM_TRANSPORT", "PI_INTERCOM_TCP", "PI_CODING_AGENT_DIR", "HERDR_SOCKET_PATH", "STRAW_BOSS_DESK"]) assert.ok(kept in spec.env, kept);
-	assert.deepEqual(serverEnv({ A: "1", PI_INTERCOM_SESSION_ID: "x" }), { A: "1" });
+	assert.deepEqual(serverEnv({ A: "1", PI_INTERCOM_SESSION_ID: "x", SB_SESSION_PROJECT: "web", SB_SESSION_PID: "42" }), { A: "1" });
 });
 
 test("two starts at once start one server: the lock turns the second away, which finds the first's server on its next look", async () => {
@@ -1042,4 +1042,22 @@ test("R13-F001: a session of an older package (the old hello, the secret in it) 
 	});
 	assert.match(text, /protocol mismatch.*standing main for a reload pass/);
 	assert.equal((await probe(world.ctx())).live, true, "the new client still reaches it");
+});
+
+test("a server whose start time text stepped with the clock and whose hello is slow, or refused, still runs: nothing is started beside it; a pid of another birth is not it", async () => {
+	const s = await deniedServer(), mute = createServer(() => {}), socket = join(world.slot.dir, "mute.sock");
+	await new Promise<void>((resolve) => mute.listen(socket, resolve));
+	try {
+		const denied = { ...readRecord(world.slot)!, birth: "b:1" } as ServerRecord, slow = { ...denied, socket };
+		const at = async (record: ServerRecord, started: string, birth: string) => {
+			writeRecord(world.slot, record);
+			const seen = await probe(world.ctx({ alive: () => true, startOf: () => started, birthOf: () => birth }), undefined, false, 50);
+			return [seen.runs, Boolean(seen.denied), Boolean(seen.slow)];
+		};
+		assert.deepEqual([await at(slow, "T-stepped", "b:1"), await at(denied, "T-stepped", "b:1")], [[true, false, true], [true, true, false]]);
+		assert.deepEqual([await at(slow, "T-RUN", "b:9"), await at(denied, "T-RUN", "b:9")], [[false, false, false], [false, false, false]]);
+	} finally {
+		mute.close();
+		await s.close();
+	}
 });

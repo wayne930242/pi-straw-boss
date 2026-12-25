@@ -18,7 +18,7 @@ import { parseWaitArgs, runWaitCommand, type WaitCmdDeps } from "../src/waitcmd.
 
 const NOW = Date.parse("2026-11-10T10:00:00Z");
 const NO_RELAY = Symbol.for("pi-straw-boss.no-relay");
-const FROM = { id: "main-1", name: "mp3946-print", role: "main", workspace: "Alpha", tab: "MP-3946" };
+const FROM = { id: "main-1", name: "app12-print", role: "main", workspace: "Alpha", tab: "APP-12" };
 const card = (over: Record<string, unknown> = {}) => ({ type: "action", lang: "en", happened: "The key expired.", do: "Re-authorize the machine.", url: "https://login.example/admin", after: "The tower asks the main to test.", from: FROM, ...over });
 const CHOICE = { type: "choice", do: "Deploy the build now?", options: [{ label: "Deploy", then: "The main deploys." }, { label: "Hold", then: "The main waits." }] };
 const SECRET = { type: "secret", do: "Create a key and enter it.", secret: { name: "the auth key" } };
@@ -71,7 +71,7 @@ function harness(over: { lang?: "en" | "zh-TW"; interactive?: boolean; auto?: bo
 			? { ok: true, ...(await pressRequest({ slot, now: () => NOW, log: { line() {}, hide() {} }, locale: "en", live: async () => true, send: async (to, text) => (notices.push(`${to}: ${text}`), { status: "sent" }), boss: (text) => void events.push(text), autoOn: () => auto }, workspace, json)) }
 			: { ok: true, ...memoryRequest(slot, workspace, NOW, json) }),
 		workspaces: async () => [{ workspace_id: "wA", label: "Alpha" }, { workspace_id: "wB", label: "Beta" }, { workspace_id: "wH", label: "Head ws", tokens: { sb_head: "sb-head" } }],
-		tabs: async (ws) => (ws === "wA" ? [{ tab_id: "wA:t1", label: "MP-3946" }, { tab_id: "wA:t2", label: "other" }] : ws === "wB" ? [{ tab_id: "wB:t1", label: "MP-3946" }] : []),
+		tabs: async (ws) => (ws === "wA" ? [{ tab_id: "wA:t1", label: "APP-12" }, { tab_id: "wA:t2", label: "other" }] : ws === "wB" ? [{ tab_id: "wB:t1", label: "APP-12" }] : []),
 		focus: async (tab) => void focused.push(tab),
 	};
 	const plant = (key: string, e: Partial<Entry> & { id: string }) => updateMemory(slot, key, NOW, (m) => void m.entries.push({ kind: "wait", text: String(e.card?.do ?? "a wait"), by: "run", via: "run", at: iso(NOW - 12 * 60_000), run: "r1", for: "boss", state: "open", ...e } as Entry));
@@ -114,10 +114,10 @@ test("the list: one row per card across the towers and the head, the pane's own 
 	const list = h.dialogs[0]!;
 	assert.equal(list.title, "Waits for you (4)");
 	assert.deepEqual(list.options, [
-		"1. [Beta] Needs you: Beta thing · from mp3946-print · 12 min ago (you replied)",
-		"2. [head tower] Needs you: Head thing · from mp3946-print · 12 min ago",
-		"3. [Alpha] [parked] Needs you: Second thing · from mp3946-print · 12 min ago",
-		"4. [Alpha] Needs you: Re-authorize the machine. · from mp3946-print · 12 min ago",
+		"1. [Beta] Needs you: Beta thing · from app12-print · 12 min ago (you replied)",
+		"2. [head tower] Needs you: Head thing · from app12-print · 12 min ago",
+		"3. [Alpha] [parked] Needs you: Second thing · from app12-print · 12 min ago",
+		"4. [Alpha] Needs you: Re-authorize the machine. · from app12-print · 12 min ago",
 	]);
 	assert.equal(h.told.length, 0, "Escape on the list leaves with nothing said or sent");
 	assert.equal(h.sent.length, 0);
@@ -144,7 +144,7 @@ test("the card is the title of the second dialog: what happened, what you do, wh
 	const h = harness();
 	h.plant("wA", { id: "W1", card: card({ command: "cd /srv\nmake deploy" }) as never });
 	await h.run("", undefined);
-	assert.equal(h.dialogs[0]!.title, ["[Alpha] W1", "What happened: The key expired.", "What you do: Re-authorize the machine.", "Where: https://login.example/admin", "Run:", "  cd /srv", "  make deploy", "After that: The tower asks the main to test.", "Raised by: mp3946-print"].join("\n"));
+	assert.equal(h.dialogs[0]!.title, ["[Alpha] W1", "What happened: The key expired.", "What you do: Re-authorize the machine.", "Where: https://login.example/admin", "Run:", "  cd /srv", "  make deploy", "After that: The tower asks the main to test.", "Raised by: app12-print"].join("\n"));
 });
 
 test("the acts follow the card's kind and state; a card already pressed keeps only the reply, the switch, and the way back", async () => {
@@ -154,15 +154,15 @@ test("the acts follow the card's kind and state; a card already pressed keeps on
 		await h.run("", undefined);
 		return h.dialogs[0]!.options!;
 	};
-	const tail = ["Skip", "Reply to the tower", "Switch to mp3946-print's tab", "Back"];
+	const tail = ["Skip", "Reply to the tower", "Switch to app12-print's tab", "Back"];
 	assert.deepEqual(await acts({ id: "W1", card: card() as never }), ["I'm done", ...tail]);
 	assert.deepEqual(await acts({ id: "W1", card: card(CHOICE) as never }), ["1) Deploy — The main deploys.", "2) Hold — The main waits.", ...tail]);
-	assert.deepEqual(await acts({ id: "W1", card: card(SECRET) as never }), ["Start entering (asks mp3946-print to open the entry box)", ...tail]);
+	assert.deepEqual(await acts({ id: "W1", card: card(SECRET) as never }), ["Start entering (asks app12-print to open the entry box)", ...tail]);
 	assert.deepEqual(await acts({ id: "W1", card: card(SECRET) as never, press: { act: "secret", at: iso(NOW), secretAsked: iso(NOW) } as never }), ["I entered it", ...tail]);
 	assert.deepEqual(await acts({ id: "W1", text: "old words" }), ["Ask the tower to rewrite it as a card", "Skip", "Reply to the tower", "Back"], "a legacy wait has no raiser to switch to");
 	assert.deepEqual(await acts({ id: "W1", card: card() as never, state: "answered", press: { act: "done", at: iso(NOW) } as never }), tail.slice(1), "pressed: reply, switch, back");
 	assert.deepEqual(await acts({ id: "W1", card: card({ from: { ...FROM, gone: true } }) as never }), ["I'm done", "Skip", "Reply to the tower", "Back"], "a raiser that is gone has no tab");
-	assert.deepEqual((await acts({ id: "W1", card: card() as never }, { lang: "zh-TW" })), ["我做完了", "略過", "回覆塔台", "切到 mp3946-print 的分頁", "返回"]);
+	assert.deepEqual((await acts({ id: "W1", card: card() as never }, { lang: "zh-TW" })), ["我做完了", "略過", "回覆塔台", "切到 app12-print 的分頁", "返回"]);
 });
 
 test("the questionnaire shows the recorded card and maps the selected choice to its press", async () => {
@@ -216,7 +216,7 @@ test("done presses the card with one request as /boss memory does, says who was 
 	h.plant("wA", { id: "W1", card: card() as never });
 	await h.run("", "I'm done");
 	assert.deepEqual(h.sent, [{ workspace: "wA", op: "press", id: "W1", act: "done" }]);
-	assert.equal(h.last().text, "W1 done: mp3946-print was told.");
+	assert.equal(h.last().text, "W1 done: app12-print was told.");
 	assert.equal(h.wait("wA", "W1").state, "answered");
 	assert.equal(h.dialogs.length, 1);
 });
@@ -234,7 +234,7 @@ test("the secret's first step and its end: start entering presses `secret`, I en
 	h.plant("wA", { id: "W1", card: card(SECRET) as never });
 	await h.run("", /^Start entering/);
 	assert.deepEqual(h.sent, [{ workspace: "wA", op: "press", id: "W1", act: "secret" }]);
-	assert.match(h.last().text, /^W1 asked mp3946-print to open the entry box/);
+	assert.match(h.last().text, /^W1 asked app12-print to open the entry box/);
 	await h.run("", "I entered it");
 	assert.deepEqual(h.sent.at(-1), { workspace: "wA", op: "press", id: "W1", act: "done" });
 });
@@ -295,7 +295,7 @@ test("reply goes to the tower as the boss's words with `answers`; the head's goe
 test("switch focuses the raiser's tab and writes nothing", async () => {
 	const h = harness();
 	h.plant("wA", { id: "W1", card: card() as never });
-	await h.run("", /^Switch to mp3946-print/);
+	await h.run("", /^Switch to app12-print/);
 	assert.deepEqual(h.focused, ["wA:t1"], "the tab of that name in the raiser's workspace");
 	assert.equal(h.sent.length, 0);
 	assert.equal(h.asked.filter((r) => r.cmd !== "boss-waits").length, 0);
@@ -329,7 +329,7 @@ test("after a press the next card's dialog opens with no list between: three car
 	await h.run("", /second/, "I'm done", "I'm done", "I'm done");
 	assert.deepEqual(h.dialogs.map((d) => cardOf(d) ?? d.title), ["Waits for you (3)", "W2", "W1", "W3"], "the list once, then each card's own dialog");
 	assert.deepEqual(h.sent.map((s) => s.id), ["W2", "W1", "W3"]);
-	assert.deepEqual(h.told.map((t) => t.text), ["W2 done: mp3946-print was told.", "W1 done: mp3946-print was told.", "W3 done: mp3946-print was told."], "each press says its own line, and nothing is said when none is left");
+	assert.deepEqual(h.told.map((t) => t.text), ["W2 done: app12-print was told.", "W1 done: app12-print was told.", "W3 done: app12-print was told."], "each press says its own line, and nothing is said when none is left");
 	for (const id of ["W1", "W2", "W3"]) assert.equal(h.wait("wA", id).state, "answered");
 });
 
@@ -347,13 +347,13 @@ test("a card among others offers Next card and All cards: Next moves on with not
 	const h = three();
 	await h.run("", /third/, "Next card", "Next card", "All cards", undefined);
 	assert.deepEqual(h.dialogs.map((d) => cardOf(d) ?? d.title), ["Waits for you (3)", "W3", "W2", "W1", "Waits for you (3)"]);
-	assert.deepEqual(h.dialogs[1]!.options, ["I'm done", "Skip", "Reply to the tower", "Switch to mp3946-print's tab", "Next card", "All cards"]);
+	assert.deepEqual(h.dialogs[1]!.options, ["I'm done", "Skip", "Reply to the tower", "Switch to app12-print's tab", "Next card", "All cards"]);
 	assert.equal(h.sent.length, 0, "moving between cards presses nothing");
 	assert.equal(h.told.length, 0);
 	// the last card that still waits has no next: only the way to the list
 	const last = three();
 	await last.run("", /third/, "I'm done", "I'm done", undefined, undefined);
-	assert.deepEqual(last.dialogs[3]!.options, ["I'm done", "Skip", "Reply to the tower", "Switch to mp3946-print's tab", "All cards"]);
+	assert.deepEqual(last.dialogs[3]!.options, ["I'm done", "Skip", "Reply to the tower", "Switch to app12-print's tab", "All cards"]);
 	const zh = three({ lang: "zh-TW" });
 	await zh.run("", /third/, "下一張", "全部卡片", undefined);
 	assert.deepEqual(zh.dialogs[1]!.options!.slice(-2), ["下一張", "全部卡片"]);
@@ -381,7 +381,7 @@ test("auto mode: parked cards are listed and pressable; start entering is left o
 	const h = harness({ auto: true });
 	h.plant("wA", { id: "W1", card: card(SECRET) as never, parked: true });
 	await h.run("", undefined);
-	assert.deepEqual(h.dialogs[0]!.options, ["Skip", "Reply to the tower", "Switch to mp3946-print's tab", "Back"]);
+	assert.deepEqual(h.dialogs[0]!.options, ["Skip", "Reply to the tower", "Switch to app12-print's tab", "Back"]);
 	assert.match(h.dialogs[0]!.title, /Parked for your return\./);
 	assert.match(h.dialogs[0]!.title, /Start entering is off while auto mode is on: \/boss auto off first\.$/);
 	const zh = harness({ auto: true, lang: "zh-TW" });

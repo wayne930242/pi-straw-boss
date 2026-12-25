@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { holdsTopic, readTopics, type Topic, topicScoped, topicsDir } from "../topic.ts";
 import type { TopicWrite } from "../topichistory.ts";
 import { owedDir, readOwed } from "../owed.ts";
+import { inQueue } from "../queued.ts";
 import { capDir } from "../capacity.ts";
 import { holderName, readHold } from "../hold.ts";
 import { leadOf as projectLead, leadProject } from "../lead.ts";
@@ -213,8 +214,10 @@ export async function gatherMains(d: GatherDeps): Promise<{ rows: MainRow[]; ope
 	const paneOf = (s: Session): Pane | undefined => ps.find((p) => p.pane_id === s.herdrLocation?.paneId);
 	// For an ally run every label goes through the one gate (scrubbed from the raw text, cut last).
 	const label = (t: string) => (d.within ? allyLabel(t) : clean(t, 40));
-	const children = subagentsOfAll(ps, d.now());
-	const live: LiveMain[] = here.filter((m) => m.role === "main" || m.role === "train").map((m) => ({ session: m.s.id, ...(m.role === "train" ? { role: "train" as const } : {}), name: label(nameOf(m.s)), workspaceId: ws, workspace: label(d.workspace.label), tab: label(m.tab.label), state: sessionMark(m.s, paneOf(m.s)), commanding: commanding(sessionMark(m.s, paneOf(m.s)), children(paneOf(m.s)).map((r) => r.mark)) === "commanding", ...(m.duty ? { duty: m.duty } : {}), ...(paneOf(m.s)?.agent_status === "working" ? { paneWorking: true } : {}) }));
+	const children = subagentsOfAll(ps, d.now()), waits = inQueue(dirname(d.boardDir), d.now());
+	/** Its state in words of the net: one that rests while it or a child of it waits in a queue commands (queued.ts). */
+	const stateOf = (s: Session) => { const own = sessionMark(s, paneOf(s)), kids = children(paneOf(s)), mark = commanding(own, [], own === "idle" && waits([s.id, ...kids.map((r) => r.id)])); return { mark, commands: commanding(mark, kids.map((r) => r.mark)) === "commanding" }; };
+	const live: LiveMain[] = here.filter((m) => m.role === "main" || m.role === "train").map((m) => ({ session: m.s.id, ...(m.role === "train" ? { role: "train" as const } : {}), name: label(nameOf(m.s)), workspaceId: ws, workspace: label(d.workspace.label), tab: label(m.tab.label), state: stateOf(m.s).mark, commanding: stateOf(m.s).commands, ...(m.duty ? { duty: m.duty } : {}), ...(paneOf(m.s)?.agent_status === "working" ? { paneWorking: true } : {}) }));
 	const board = joinLocal(lineEntries(d.boardDir, d.now()), live, d.now());
 	// A main's topic (docs/specs/2026-11-30-topic-mains.md) is this computer's own: a local brief shows it, never an ally run's.
 	const topics = d.within ? new Map<string, Topic>() : readTopics(topicsDir(dirname(d.boardDir)), d.history), owed = d.within ? new Map<string, unknown[]>() : readOwed(owedDir(dirname(d.boardDir)), d.now());
@@ -227,7 +230,7 @@ export async function gatherMains(d: GatherDeps): Promise<{ rows: MainRow[]; ope
 		// An ally run sees what the sender's tower would be sent: an auto-filled entry as the main's name and done count only.
 		const entry = row && d.within && row.now !== undefined ? { ...row, ...forAllies({ now: row.now, items: row.items, src: row.src ?? "set", count: row.count, who: row.who }) } : row;
 		const pane = lead && paneOf(lead.s);
-		const shown = lead && { ...(facts?.has(lead.s.id) && { project: facts.get(lead.s.id) }), name: label(nameOf(lead.s)), id: lead.s.id, state: sessionMark(lead.s, pane), ...(lead.duty ? { kind: lead.duty } : {}), ...(pane?.tokens?.sb_opened_by ? { openedBy: label(pane.tokens.sb_opened_by) } : {}), ...(main && holdsTopic(main) && topics.has(lead.s.id) ? { topic: topicScoped(topics.get(lead.s.id)!) } : {}), ...(main && owed.get(lead.s.id)?.length ? { owes: owed.get(lead.s.id)!.length } : {}), ...(entry?.now ? { now: entry.now } : {}), ...(entry ? { open: entry.items.filter((x) => !x.done).length } : {}), ...(entry?.stale ? { stale: true as const } : {}) };
+		const shown = lead && { ...(facts?.has(lead.s.id) && { project: facts.get(lead.s.id) }), name: label(nameOf(lead.s)), id: lead.s.id, state: stateOf(lead.s).mark, ...(lead.duty ? { kind: lead.duty } : {}), ...(pane?.tokens?.sb_opened_by ? { openedBy: label(pane.tokens.sb_opened_by) } : {}), ...(main && holdsTopic(main) && topics.has(lead.s.id) ? { topic: topicScoped(topics.get(lead.s.id)!) } : {}), ...(main && owed.get(lead.s.id)?.length ? { owes: owed.get(lead.s.id)!.length } : {}), ...(entry?.now ? { now: entry.now } : {}), ...(entry ? { open: entry.items.filter((x) => !x.done).length } : {}), ...(entry?.stale ? { stale: true as const } : {}) };
 		return {
 			tab: label(group[0]!.tab.label),
 			...(main ? { main: shown } : train ? { train: shown } : {}),

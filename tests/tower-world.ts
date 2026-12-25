@@ -139,6 +139,9 @@ export class TowerWorld extends ServerWorld {
 	procReads = 0;
 	/** While set, the process table read for that run id waits for it. */
 	procGate: ((runId: string) => Promise<void> | undefined) | undefined;
+	/** The births of processes (procs/birth.ts); none by default, as off Linux. */
+	birthOf: (pid: number) => string | undefined = () => undefined;
+	startOf: (pid: number) => string | undefined = (pid) => `T-${pid}`;
 	/** How often the server asked for a process start time. */
 	startCalls = 0;
 	nextPi = 7000;
@@ -254,7 +257,7 @@ export class TowerWorld extends ServerWorld {
 					...(this.kidPlatform ? { platform: this.kidPlatform } : {}),
 				},
 				runs: {
-					loadPerCore: () => this.loadPerCore, timers: { ...FAST_RUNS, ...this.runTimers }, ...(this.runClock ? { now: this.runClock.now } : {}), alive: (pid) => (this.aliveCalls++, this.aliveHook?.(pid), this.live.has(pid)), procs: async (runId) => (this.procReads++, await this.procGate?.(runId), this.procTable), startOf: (pid) => (this.startCalls++, `T-${pid}`), kill: (pid, signal) => void this.kills.push([pid, signal]),
+					loadPerCore: () => this.loadPerCore, timers: { ...FAST_RUNS, ...this.runTimers }, ...(this.runClock ? { now: this.runClock.now } : {}), alive: (pid) => (this.aliveCalls++, this.aliveHook?.(pid), this.live.has(pid)), procs: async (runId) => (this.procReads++, await this.procGate?.(runId), this.procTable), startOf: (pid) => (this.startCalls++, this.startOf(pid)), birthOf: (pid) => this.birthOf(pid), kill: (pid, signal) => void this.kills.push([pid, signal]),
 					signal: (sig) => void this.signals.push(sig),
 					settings: async () => { this.settingsCalls++; await this.settingsHold; if (this.settingsError) throw this.settingsError; },
 					...(this.runMax ? { max: () => this.runMax! } : {}),

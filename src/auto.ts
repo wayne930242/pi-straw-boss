@@ -23,7 +23,9 @@ const MCP_LOGIN = new Set(["auth-start", "auth-complete"]);
 const POLL_MS = 2000;
 /** A session that has yet to hear his words, since the server could not say in time whether it may, asks again at each of this many looks (a minute); after that once in as many, for as long as auto mode is on. */
 const ASK_AGAIN = 30;
-const waits = (tool: string, input: unknown) => WAITING.has(tool) || (tool === "mcp" && typeof input === "object" && input !== null && MCP_LOGIN.has(String((input as { action?: unknown }).action)));
+/** `boss_wait_ask` with his words only writes them down (waitask.ts `settleCards`): it draws nothing and waits for nobody. */
+const settles = (tool: string, input: unknown) => tool === "boss_wait_ask" && typeof (input as { quote?: unknown } | undefined)?.quote === "string";
+const waits = (tool: string, input: unknown) => (WAITING.has(tool) && !settles(tool, input)) || (tool === "mcp" && typeof input === "object" && input !== null && MCP_LOGIN.has(String((input as { action?: unknown }).action)));
 const GIST_MAX = 120;
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 /** A gist of what was asked, at most 120 characters, withheld when it looks like a secret (§5): a question's header, a command's first line, a secret's label. Never an answer. */

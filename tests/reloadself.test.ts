@@ -78,6 +78,7 @@ test("a taken ask tells its note, queues sb's own command once pi settled, and t
 	w.fire("session_start", { reason: "startup" });
 	w.fire("agent_start");
 	assert.deepEqual(await self.ask({ ...ask, note: "reload r3 ended · 2 reloaded" }, calm), { accepted: true });
+	assert.equal(self.pending?.(), true, "the reload holds off a stopped verdict");
 	assert.deepEqual(w.notices, ["reload r3 ended · 2 reloaded"]);
 	assert.deepEqual(w.sent, [], "pi has not settled");
 	assert.deepEqual(await self.ask(ask, calm), { accepted: true }, "asked again while it is scheduled");
@@ -90,6 +91,7 @@ test("a taken ask tells its note, queues sb's own command once pi settled, and t
 	assert.equal(w.w.reloads, 1);
 	await w.run(w.sent[0]!);
 	assert.equal(w.w.reloads, 1, "a token is spent once");
+	assert.equal(self.pending?.(), false);
 });
 
 test("an idle settled session queues at once; the reloaded runtime reports the pass and the version it came from, and leaves one line in the context", async () => {

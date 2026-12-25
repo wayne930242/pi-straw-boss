@@ -114,7 +114,7 @@ const waitFrom = shape({ name: str(200), role: str(40) }, { workspace: str(200),
 const waitCard = shape({ type: lit("action", "choice", "secret"), lang: lit("zh-TW", "en"), happened: str(160), do: str(160) }, { url: waitUrl, command: waitCommand, after: str(160), options: list(waitOption, 4), secret: shape({ name: str(60) }), from: waitFrom });
 const waitPress = shape({ act: lit("done", "choose", "secret", "decline", "restate"), at: str(64) }, { option: int(0, 3), reason: str(600, true), main: shape({ status: lit("delivered", "queued", "gone", "failed"), at: str(64) }), secretAsked: str(64) });
 /** A wait for the boss as the net shows it (net.ts `BossWait`): the card, the press, and the end of a resolved one cross like any other field, so a box's resolved wait is not shown open and a card is not shown as a wait written before cards. */
-const bossWait = shape({ id: str(64), text: str(2000, true), at: str(64) }, { answered: str(64), state: lit("resolved"), outcome: str(200), ended: str(64), card: waitCard, press: waitPress, cut: yes });
+const bossWait = shape({ id: str(64), text: str(2000, true), at: str(64) }, { answered: str(64), state: lit("resolved"), outcome: str(200), ended: str(64), settled: shape({ name: str(200), quote: str(300), where: str(80), at: str(64) }), card: waitCard, press: waitPress, cut: yes });
 
 const memory = shape({ rev: int(0, 1e9), standing: int(0, 1e6), decisions: int(0, 1e6), waits: int(0, 1e6), bossWaits: list(bossWait, 50), proposals: list(shape({ id: str(64), op: lit("add", "retire"), kind: lit("standing", "decision"), text: str(2000, true) }, { target: str(64), cites: str(200) }), 50) }, { problem: str(600, true) });
 const conversation = shape({ since: str(64), resumed: bool, turns: int(0, 1e9), idle: bool, idleMs: num, capAt: num }, { why: str(200), idleAt: num, closing: yes });
@@ -263,7 +263,7 @@ const bodyOf: Record<ReplyKind, P<unknown>> = {
 		return { ...base, ...(kept ? { then: kept } : {}) };
 	},
 	dequeue: (v, rw) => shape({ text: str(1 << 16, true) })(v, rw) ?? shape({ empty: yes })(v, rw),
-	commands: shape({ commands: (v, rw) => (v === null ? (null as unknown as undefined) : list(shape({ name: str(100), source: lit("extension", "prompt", "skill") }, { description: str(500) }), 200)(v, rw)) }),
+	commands: shape({ commands: (v, rw) => (v === null ? (null as unknown as undefined) : list(shape({ name: str(100), source: lit("extension", "prompt", "skill", "builtin") }, { description: str(500) }), 200)(v, rw)) }),
 	upload: shape({ path: str(1024) }),
 	mirror: shape({ attached: bool }),
 	plain: shape({}, { closed: int(0, 1e6), closing: bool, left: bool, fresh: bool, dismissed: int(0, 1e6) }),

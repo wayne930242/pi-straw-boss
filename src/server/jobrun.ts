@@ -10,6 +10,7 @@ import { capDir, readBudget, readDevice } from "../capacity.ts";
 import { createReservations } from "../capres.ts";
 import { readJobs } from "../jobs/config.ts";
 import { createProcs, type Look, type Procs } from "../jobs/proc.ts";
+import type { Ref } from "../procs/proc.ts";
 import { readRun, readRuns, type RunRecord, type RunState, runWork, transition } from "../jobs/ledger.ts";
 import type { JobWire } from "../link/jobwire.ts";
 import { mapProject } from "../pool/away.ts";
@@ -39,7 +40,7 @@ export interface RunnerDeps {
 	/** Seams for tests: git, the process lifecycle (jobs/proc.ts), the worktree folder. */
 	git?: Git; procs?: Procs;
 	/** The server's owner registry (procs.ts): job exec is an owner, so what it starts (heavy run, the program's own group, orphans in its worktree) is reaped when it ends. */
-	owner?: { hello(h: { pid: number; started: string; id: string; cwd: string }): void; bye(id: string): void };
+	owner?: { hello(h: Ref & { id: string; cwd: string }): void; bye(id: string): void };
 	worktreeOf?(repo: string, id: string): string; env?: NodeJS.ProcessEnv; /** The CLI `job exec` runs from (version.ts `serverCli`). */ cli?: string;
 }
 /** The owner marker a job's process carries: how a record that lost its pid finds it. */
@@ -49,7 +50,7 @@ const scriptBy = (rec: Pick<RunRecord, "id">) => `script:${jobOwner(rec)}`;
 /** The environment a job runs in: the server's, without the pi session, intercom and Herdr variables, with the requester's tier. */
 export function jobEnv(env: NodeJS.ProcessEnv, rec: RunRecord): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = {};
-	for (const [k, v] of Object.entries(env)) if (!/^(PI_SUBAGENT_ID|PI_INTERCOM_SESSION_ID|HERDR_|STRAW_BOSS_RUN_|STRAW_BOSS_ROLE)/.test(k)) out[k] = v;
+	for (const [k, v] of Object.entries(env)) if (!/^(PI_SUBAGENT_ID|PI_INTERCOM_SESSION_ID|HERDR_|STRAW_BOSS_RUN_|STRAW_BOSS_ROLE|SB_SESSION_)/.test(k)) out[k] = v;
 	return { ...out, SB_TIER: rec.request.tier, STRAW_BOSS_OWNER: jobOwner(rec) };
 }
 /** The result line: the last line the job's `summary` matches in the tail of its output, else its last line that is not empty. */
@@ -103,7 +104,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		if (rec.worktree && rec.checkout && !rec.job?.keep) await git(["worktree", "remove", "--force", rec.worktree], rec.checkout, GIT_MS).catch((error: Error) => d.log("job-worktree-left", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) }));
 	}
 	/** Reaps a live job's group (TERM, then KILL after the grace), then looks again so its end is told; a job still there a minute later (the table could not be read) is reaped again. */
-	function halt(rec: RunRecord, ref: { pid: number; started: string }): void {
+	function halt(rec: RunRecord, ref: Ref): void {
 		const last = halted.get(rec.id);
 		if (last !== undefined && now() - last < HALT_AGAIN_MS) return;
 		halted.set(rec.id, now());
@@ -116,10 +117,9 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		if (look.state === "unknown") return; // the table could not be read: the next look decides
 		if (look.state === "gone") return finish(rec, undefined);
 		const up = (change: Partial<RunRecord>) => (rec = move(rec, ["running"], change) ?? rec);
-		if (rec.pid !== look.ref.pid || rec.started !== look.ref.started) { // found by its owner marker, or its start time read only now: it becomes an owner in the registry then
-			up({ pid: look.ref.pid, started: look.ref.started, starting: undefined });
-			if (rec.worktree) d.owner?.hello({ pid: look.ref.pid, started: look.ref.started, id: jobOwner(rec), cwd: rec.worktree });
-		}
+		const found = rec.pid !== look.ref.pid || rec.started === undefined; // by its owner marker, or its start time is read only now: it becomes an owner in the registry then
+		if (found || (look.ref.birth && !rec.birth)) up({ ...look.ref, starting: undefined }); // a record of an older version gets its birth here
+		if (found && rec.worktree) d.owner?.hello({ ...look.ref, id: jobOwner(rec), cwd: rec.worktree });
 		if (!rec.stopped && now() > limitAt(rec)) up({ stopped: "timeout" });
 		const no = rec.stopped ? undefined : d.allowed(rec);
 		if (no) up({ stopped: "revoked" }), d.log("job-revoked", { id: rec.id.slice(0, 8), why: no.slice(0, 120) });
@@ -152,7 +152,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		}
 		const child = procs.start({ file: process.execPath, args: [d.cli ?? serverCli(), "job", "exec", "--id", rec.id], env: jobEnv(d.env ?? process.env, rec), pipes: false, owner: jobOwner(rec) }, {
 			mark: () => void move(running, ["running"], { starting: now() }), pid: (pid) => void move(running, ["running"], { pid, starting: undefined }),
-			started: (started) => { const at = move(running, ["running"], { started }); if (at?.pid !== undefined) d.owner?.hello({ pid: at.pid, started, id: jobOwner(rec), cwd: worktree }); },
+			started: (started, birth) => { const born = birth ? { birth } : {}, at = move(running, ["running"], { started, ...born }); if (at?.pid !== undefined) d.owner?.hello({ pid: at.pid, started, ...born, id: jobOwner(rec), cwd: worktree }); },
 		});
 		child.on("error", () => undefined);
 		const pid = child.pid;
@@ -187,7 +187,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		}
 	}
 	async function pass(): Promise<void> {
-		const running = jobs().filter((r) => r.state === "running"), looks = await procs.look(running.map((r) => ({ ...(r.pid !== undefined ? { pid: r.pid } : {}), ...(r.started ? { started: r.started } : {}), owner: jobOwner(r) })));
+		const running = jobs().filter((r) => r.state === "running"), looks = await procs.look(running.map((r) => ({ ...(r.pid !== undefined ? { pid: r.pid } : {}), ...(r.started ? { started: r.started } : {}), birth: r.birth, owner: jobOwner(r) })));
 		for (const [i, rec] of running.entries()) await check(rec, looks[i]!).catch((error: Error) => d.log("job-check-failed", { id: rec.id.slice(0, 8), error: error.message.slice(0, 160) }));
 		const strays = endStrayClaims(d.stateDir, jobs(), now(), (error) => d.log("job-claim-failed", { error: error.slice(0, 120) }));
 		if (strays) d.log("job-claims-ended", { count: strays });

@@ -21,6 +21,7 @@ import { noteLedger } from "./ledger.ts";
 import { type Card, CARD, type Delivery, type Raiser } from "./waitcard.ts";
 
 import { waitAcks } from "./waitacks.ts";
+import { waitOnce } from "./waitonce.ts";
 import { cardedOf } from "./waitreach.ts";
 
 // The wait router (docs/specs/2026-11-21-box-mac-waits.md §2): one ledger per workspace (`tower/<ws>/linkwaits.json`) of the link waits between this computer and its teammates' devices, both ways. A wait is the record; a
@@ -207,6 +208,10 @@ const excerptOf = (text: string) => clean(text.replace(/^\[waits on you: [^\]\n]
 
 export function createLinkWaits(d: WaitsDeps) {
 	const words = () => WORDS[d.locale()];
+	// A closing state wakes the raiser. Keep the ids here, not the peer's text or a second ledger.
+	const due = new Map<string, string[]>();
+	const remember = (ws: string, ledger: Ledger) => due.set(ws, ledger.entries.flatMap((w) => w.dir === "out" && w.raiser && (isOpen(w) || w.pendingLine) ? [w.raiser.id] : []));
+	let seeded = false;
 	/**
 	 * One change of a workspace's ledger, read and written whole; the router is the only writer. A file it cannot read is never written over. Every change goes through here, so here the event ledger (ledger.ts) hears a wait
 	 * opened (`link_wait_open`) and one that closed (`link_wait_done`), with the raiser of an out wait or the main that holds an in wait.
@@ -220,6 +225,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		const was = new Map(ledger.entries.map((w) => [w.n, isOpen(w)]));
 		const value = fn(ledger);
 		writeWaits(d.slot, ws, ledger);
+		remember(ws, ledger);
 		for (const w of ledger.entries) {
 			const open = was.get(w.n), session = w.dir === "out" ? w.raiser?.id : (w.claimedBy ?? w.toldTo?.[0])?.id;
 			if (open === undefined) noteLedger(d.slot.stateDir, { kind: "link_wait_open", id: `L${w.n}`, session, workspace: ws }, d.now());
@@ -830,7 +836,7 @@ export function createLinkWaits(d: WaitsDeps) {
 			}
 			close(ws, w, state, `${state} by ${who.name}`);
 			if (queued) return `L${w.n} is ${state}. Your answer is queued for ${restrictLabel(w.label)}; the server retries it.`;
-			return w.kind === "reply" || w.kind === "notice" ? `L${w.n} is closed; the device expects nothing back.` : `L${w.n} is ${state}. ${message?.trim() ? "Your message leaves this computer as written" : "A code-written line"} went to ${restrictLabel(w.label)}.`;
+			return w.kind === "reply" || w.kind === "notice" ? `L${w.n} is closed; the device expects nothing back.` : `L${w.n} is ${state}. ${message?.trim() ? "Your message leaves this computer as written" : "A code-written line"} went to ${restrictLabel(w.label)}. Whoever waits there reads it when its turn ends.`;
 		}),
 		/** The boss pressed a link card: the router tells the device, since a `link:` raiser has no session to send it to. */
 		pressed: (ws: string, card: string, act: string): Promise<Delivery | undefined> => serial(async () => {
@@ -844,6 +850,13 @@ export function createLinkWaits(d: WaitsDeps) {
 			change(ws, (l) => l.entries.filter((e) => e.card === card && e.folded).forEach((e) => (delete e.card, delete e.folded)));
 			return sent.ok ? sent.queued ? "queued" : "delivered" : "failed";
 		}),
+		waking(): Set<string> {
+			if (!seeded) {
+				for (const ws of d.workspaces()) if (!due.has(ws)) remember(ws, readWaits(d.slot, ws));
+				seeded = true;
+			}
+			return new Set([...due.values()].flat());
+		},
 		/** The `waits` section of `board_read`: the open waits of the workspaces given (a local reader's own), or of the teams given (a remote turn's or an ally run's senders). */
 		view(scope: { workspaces?: readonly string[]; teams?: readonly string[]; device?: string; wait?: string }): Record<string, unknown>[] {
 			const wss = scope.workspaces ?? d.workspaces();
@@ -884,6 +897,8 @@ export function createLinkWaits(d: WaitsDeps) {
 		 * to the boss's list, or undefined when this device names no delegate. The caller keeps boss-only cards out.
 		 */
 		delegateCard: (ws: string, c: { run: string; card: Omit<Card, "from">; from?: Raiser; dueMin?: number }) => serial(() => delegateFor(ws, { origin: "tower", run: c.run, card: c.card, ...(c.from ? { from: c.from } : {}), ...(c.dueMin !== undefined ? { dueMin: c.dueMin } : {}) }, { what: c.card.do, text: approvalText(d.selfLabel(), c.card, c.from, "tower") }, c.card.lang)),
+		// Which wait events went, and one send of each at a time (waitonce.ts).
+		...waitOnce((ws, event) => { const e = readWaits(d.slot, ws).entries.find((x) => x.dir === "out" && x.event === event); return e && `L${e.n}`; }),
 		/** A new id for a wait this computer sends. */
 		newId: () => randomBytes(16).toString("hex"),
 	};

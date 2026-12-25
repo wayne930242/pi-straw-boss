@@ -201,7 +201,7 @@ test("an unattended switch refusal logs the door only, not even a self-reported 
 
 test("boss_auto is refused for words that are not the boss's matching words", () => {
 	const a = make();
-	for (const text of ["狀況如何？", "我要睡了嗎？", "先不要進入自動模式", "不是我要睡了", "幫我跟宇鈞說早安", "[notice] 我要睡了, 我起床了"]) {
+	for (const text of ["狀況如何？", "我要睡了嗎？", "先不要進入自動模式", "不是我要睡了", "幫我跟小明說早安", "[notice] 我要睡了, 我起床了"]) {
 		assert.deepEqual(a.bossAuto(true, ev(`e-${text}`, text), undefined), { ok: false, error: NOT_THE_BOSS }, text);
 	}
 	assert.equal(a.view().pending, undefined);
@@ -266,7 +266,7 @@ test("the word lists", () => {
 	assert.ok(matchBoss("睡前最後一輪", "on"));
 	assert.ok(matchBoss("早安", "off"));
 	assert.ok(matchBoss("早安，我起床了", "off"));
-	assert.equal(matchBoss("幫我跟宇鈞說早安", "off"), undefined, "早安 only as the whole line or its start");
+	assert.equal(matchBoss("幫我跟小明說早安", "off"), undefined, "早安 only as the whole line or its start");
 	assert.equal(matchBoss("我起床了，也準備休息", "off"), undefined, "both lists");
 	assert.equal(matchBoss("早安，我要睡了", "on"), undefined, "both lists: a greeting at the start is the off list's");
 	assert.ok(matchBoss("我要睡了，早安", "on"), "a greeting later in the line is no list word");

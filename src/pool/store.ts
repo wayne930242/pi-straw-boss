@@ -314,11 +314,11 @@ export function purgeItems(stateDir: string, now: number): void {
 	}
 }
 /** The claim's task completed (§4, "Done"): `done`, or for a standing item open again at its next due; `last` names who and the newest passing sha. Nothing when the claim is no longer `n`. */
-export function finishItem(stateDir: string, key: string, id: string, o: { n: number; now: number; sha?: string; /** The holder's evidence, kept on the item (a pushed item's done carries it home). */ evidence?: unknown }): Item | undefined {
+export function finishItem(stateDir: string, key: string, id: string, o: { n: number; now: number; sha?: string; /** The holder's words for an end past its todo's own gate (done.ts). */ why?: string; /** The holder's evidence, kept on the item (a pushed item's done carries it home). */ evidence?: unknown }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (x) => {
 		const it = Array.isArray(o.evidence) && o.evidence.length ? { ...x, task: { ...x.task, evidence: o.evidence as Evidence[] } } : x;
 		const { claim: _c, ...rest } = it, last = { at: o.now, outcome: "done" as const, by: it.claim?.by, ...(o.sha ? { sha: o.sha } : {}) };
-		const line = withHistory(it, { at: o.now, what: "done", n: o.n, by: it.claim?.by });
+		const line = withHistory(it, { at: o.now, what: "done", n: o.n, by: it.claim?.by, ...(o.why ? { why: o.why } : {}) });
 		return it.kind === "standing" ? { ...rest, state: "open", due: o.now + (it.every ?? 0), returns: 0, runs: it.runs + 1, last, history: line } : { ...rest, state: "done", runs: it.runs + 1, last, history: line };
 	});
 }

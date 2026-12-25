@@ -46,6 +46,19 @@ test("what is not the session's never travels: link, trust, head, other units' e
 	assert.equal(JSON.stringify(out).includes('"cap"'), false, "no capability anywhere");
 });
 
+test("the ids of a unit's agent and of the session before it never cross: either may be a session out of scope", () => {
+	const input = net();
+	Object.assign(input.bases[0]!.tabs[0]!.units[0]!, { agent: "b-old", step: 2, from: "b-1" });
+	const a1 = sliceNet(input, scopeOf(A)).bases[0]!.tabs[0]!.units[0]!;
+	assert.deepEqual([a1.key, "agent" in a1, "step" in a1, "from" in a1], ["a-1", false, false, false]);
+});
+
+test("why a unit rests never crosses: it may name an agent out of scope", () => {
+	const input = net();
+	input.bases[0]!.tabs[0]!.units[0]!.rest = { why: "wait", who: "b-1", key: "b-1" };
+	assert.equal("rest" in sliceNet(input, scopeOf(A)).bases[0]!.tabs[0]!.units[0]!, false);
+});
+
 test("the Asks never cross: neither the net's list nor a unit's, a subagent's or a tower's count (asks-r3-F002)", () => {
 	const input = net(), b = input.bases[0]!;
 	input.asks = [{ id: "k1", n: 1, kind: "boss", subject: "Deploy?", asker: "a-1", where: "work", since: 1, ws: "w1", unit: "a-1" }] as Net["asks"];
@@ -96,4 +109,18 @@ test("the snapshot of a running server is the sliced net: gui.operate.snapshot(s
 	const off = x.operate.changed(() => void heard.push(1));
 	assert.equal(typeof off, "function");
 	off();
+});
+
+test("when a session compacts never crosses: an operate session gets what it got before", () => {
+	const input = net();
+	input.bases[0]!.tabs[0]!.units[0]!.compact = { at: 180_000, running: true };
+	assert.equal(JSON.stringify(sliceNet(input, scopeOf(A))).includes("compact"), false);
+});
+
+test("T1: a tower's card never tells an operate session which session goes on for a raiser that left; one of a raiser in the net is as before", () => {
+	const input = net(), card = (from: object) => ({ type: "action", lang: "en", happened: "h", do: "d", from: { name: "main", role: "main", ...from } });
+	Object.assign(input.bases[0]!.tower!.service!, { memory: { rev: 1, standing: 0, decisions: 0, waits: 2, proposals: [], bossWaits: [{ id: "W1", text: "t", at: "a", card: card({ key: "b-1", heir: true }) }, { id: "W2", text: "t", at: "a", card: card({ key: "box-1" }) }] } });
+	const waits = () => sliceNet(input, scopeOf(["tw", "box-1"], true)).bases[0]!.tower!.service!.memory!.bossWaits.map((w) => w.card!.from);
+	assert.deepEqual(waits(), [{ name: "main", role: "main" }, { name: "main", role: "main", key: "box-1" }]);
+	assert.equal(input.bases[0]!.tower!.service!.memory!.bossWaits[0]!.card!.from!.key, "b-1", "the page's own net keeps it");
 });

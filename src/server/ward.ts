@@ -132,6 +132,8 @@ export interface WardDeps {
 	loopsDir: string;
 	/** Whether the server holds a watch of the session (its boss_watch or its own wards): a worker that waits on one still runs. */
 	watching?(session: string): boolean;
+	/** Its place in a queue (queued.ts), in words: a worker that waits there is not finished. */
+	queued?(session: string): string | undefined;
 }
 /** `workspace` and `here`: the main's workspace and pane as the server reads them, never as a request says (ward-review F003). */
 export interface WardAsk { pane: string; session: string; workspace: string; item?: string; here?: string }
@@ -169,6 +171,8 @@ export function createWardRead(d: WardDeps) {
 		if (armedLoop(d.loopsDir, rec.worker, d.now())) runs.push("a loop of it is active");
 		else if (existsSync(loops) && !((): boolean => { try { return Array.isArray(JSON.parse(readFileSync(loops, "utf8"))?.loops); } catch { return false; } })()) runs.push("its loops file does not read");
 		if (d.watching?.(rec.worker)) runs.push("a boss_watch of it runs");
+		const place = d.queued?.(rec.worker);
+		if (place) runs.push(`it waits: ${place}`);
 		const kids = subagents(pane, all, d.now()).filter((r) => !r.ended).length;
 		if (kids) runs.push(`${kids} subagent${kids > 1 ? "s" : ""} of it run${kids > 1 ? "" : "s"}`);
 		// The file at the path must still be the worker's: another session's file there is not read as its (ward-review F006).

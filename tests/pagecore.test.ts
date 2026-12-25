@@ -321,15 +321,15 @@ test("Dashboard comes back where it was scrolled (zen-review-F002): only on the 
 
 test("whichever mode takes over from Zen's look, the page comes back as it was: the snapshot held back, the dialog's focus, the scroll (zen-review-2-F006)", () => {
 	const modes = MODES as Record<string, { own: boolean }>;
-	modes.ade = { own: false };
+	modes.fourth = { own: false };
 	try {
-		const w = world(), ade = "ade" as ModeName;
+		const w = world(), fourth = "fourth" as ModeName;
 		w.core.snapshot(net(unit("a")));
 		w.y = 900;
 		w.core.pickMode("zen");
 		w.core.snapshot(net(unit("a", "waiting")));
 		w.calls.length = 0;
-		w.core.pickMode(ade);
+		w.core.pickMode(fourth);
 		assert.deepEqual([w.core.zenOn(), w.draws.at(-1)!.fresh, w.calls], [false, ["a"], ["dialog", "scroll:900"]]);
 		w.y = 300;
 		w.core.pickMode("dashboard");
@@ -338,7 +338,7 @@ test("whichever mode takes over from Zen's look, the page comes back as it was: 
 		w.core.pickMode("dashboard");
 		assert.equal(w.calls.at(-1), "scroll:300", "where he was last, not where he was then");
 	} finally {
-		delete modes.ade;
+		delete modes.fourth;
 	}
 });
 
@@ -525,4 +525,15 @@ test("ZNR upgrade: a new build reloads Standard and Geek at once; a page showing
 	let loadingReloads = 0;
 	loading.core.upgrade(() => void loadingReloads++);
 	assert.equal(loadingReloads, 1, "Zen's chunk not even fetched: nothing to interrupt");
+});
+
+test("on an agent's route the stream watches the session that stands for the agent, the successor from its first snapshot on, and Escape goes up to its workspace", () => {
+	const w = world({ route: { view: "agent", agent: "p1" } });
+	w.core.snapshot(net(unit("p1")));
+	assert.deepEqual(w.core.drawn(), { view: "session", ws: "w", key: "p1" });
+	const before = w.restarts;
+	w.core.snapshot(net(unit("p1"), unit("p2", "idle", { agent: "p1", step: 1, from: "p1" })));
+	assert.deepEqual([w.core.drawn(), w.restarts - before], [{ view: "session", ws: "w", key: "p2" }, 1]);
+	w.core.escape({ key: "Escape", defaultPrevented: false, isComposing: false, preventDefault() {}, stopPropagation() {} } as Esc, false);
+	assert.equal(w.calls.at(-1), `go:${JSON.stringify({ view: "workspace", ws: "w" })}`);
 });

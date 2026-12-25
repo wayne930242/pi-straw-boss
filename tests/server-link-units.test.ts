@@ -145,7 +145,7 @@ test("a unit's report comes from the workspace inside the team's project, not an
 test("R-F003: an unattended device has no boss at its prompt: a poll that says the boss is answering holds no wake there", async () => {
 	const u = unattended("status");
 	const s = await towers(u);
-	const MAIN = { id: "main-1", name: "mp3946-print" };
+	const MAIN = { id: "main-1", name: "app12-print" };
 	world.client("sb-tower-wa")!.incoming(MAIN, { id: "m1", content: { text: "the build is green" } });
 	await until(() => world.client("sb-tower-wa") !== undefined, "the tower identity");
 	const polled = await ask(s, { cmd: "prompt-poll", workspace: "wA", pid: 4321, answering: true });
