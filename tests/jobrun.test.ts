@@ -32,10 +32,13 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 function config(budget: number | undefined, job: Record<string, unknown> = {}) {
 	writeFileSync(join(stateDir, "config.json"), JSON.stringify({ ...(budget !== undefined ? { capacity: { budget } } : {}), jobs: { "v3-unit": { repo: "rest-api-v3", argv: ["scripts/agent/gate.sh", "unit"], class: "test", timeoutMin: 1, summary: "^(Passed|Failed)!.*", ...job } } }));
 }
+/** The records that were looked at. */
+const asked: Tracked[] = [];
 /** The process table of the test: each live pid with its start time, and the processes carrying an owner marker. */
 function fakeProcs(live: Map<number, string>, owned: Map<string, number>, starts: string[][], vars: NodeJS.ProcessEnv[], atStart: (RunRecord | undefined)[], stops: { pid: number; started: string }[]): Procs {
 	let pid = 4000;
 	const lookOne = (r: Tracked): Look => {
+		asked.push(r);
 		if (r.pid !== undefined && r.started !== undefined) return live.get(r.pid) === r.started ? { state: "live", ref: { pid: r.pid, started: r.started } } : { state: "gone" };
 		const p = owned.get(r.owner);
 		return p !== undefined && live.has(p) && (r.pid === undefined || r.pid === p) ? { state: "live", ref: { pid: p, started: live.get(p)! } } : { state: "gone" };
@@ -344,4 +347,19 @@ test("job exec runs the program through heavy run in the worktree, logs its outp
 	assert.equal(findItem(stateDir, item.id)!.item.state, "done", "job exec finishes its own pool claim right after exit.json (review RV2-F001)");
 	assert.equal(await runJobExec(["exec", "--id", "0".repeat(32)], { stateDir, env: {}, err: (t) => void errs.push(t) }), 1);
 	assert.equal(await runJobExec(["run"], { stateDir, env: {}, err: (t) => void errs.push(t) }), 2);
+});
+
+test("a job's record keeps its birth, a look is given it, and a start time text that stepped is no new process to the owner registry", async () => {
+	const owners = { hellos: [] as unknown[], byes: [] as string[] }, r = rig({ owners }), rec = queue(r);
+	await r.runner.tick();
+	writeRun(stateDir, { ...readRun(stateDir, rec.id)!, birth: "b:1" });
+	asked.length = 0;
+	const hellos = owners.hellos.length, stepped: Procs["look"] = async (recs) => recs.map((x) => (asked.push(x), { state: "live", ref: { pid: 4001, started: "stepped", birth: "b:1" } }));
+	const runner = createJobRunner({ stateDir, now: Date.now, log: () => {}, send: () => {}, project: () => project, allowed: () => undefined, cli: "cli.mjs", env: {}, git: async () => "", procs: { start: () => assert.fail("no start"), look: stepped, stop: async () => {}, stopChild: () => {} }, owner: { hello: (h) => void owners.hellos.push(h), bye: () => {} } });
+	await runner.tick();
+	assert.deepEqual(asked.map((x) => [x.pid, x.started, x.birth]), [[4001, "start-4001", "b:1"]]);
+	assert.deepEqual([owners.hellos.length, readRun(stateDir, rec.id)!.started], [hellos, "start-4001"]);
+	writeRun(stateDir, { ...readRun(stateDir, rec.id)!, started: undefined, birth: undefined });
+	await runner.tick();
+	assert.deepEqual([(owners.hellos.at(-1) as { birth?: string }).birth, readRun(stateDir, rec.id)!.birth], ["b:1", "b:1"], "found by its marker: the record and the registry get the birth");
 });

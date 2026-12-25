@@ -11,7 +11,7 @@ import { createWorked } from "../src/server/worked.ts";
 import { boxWorld, HOUR, MIN, NEVER, standingReader } from "./box-world.ts";
 import { until } from "./fakes.ts";
 
-// What the controller's standing main can read of a box's mains, and when a notice is still true (docs/specs/2026-11-24-capacity.md "A box main is heard on the controller's side", review of 0.188.2). Red on 880008a8.
+// What the controller's standing main can read of a box's mains, and when a notice is still true (docs/specs/2026-11-24-capacity.md "A box main is heard on the controller's side", review of 0.188.3). Red on 880008a8.
 
 type World = ReturnType<typeof boxWorld>;
 type Sent = { text: string; what: string; at: number };

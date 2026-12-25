@@ -7,7 +7,7 @@ import { createDevices, SESSION_MS, labelOf, type Listed } from "./devices.ts";
 import { APP, createLanAccess, type LanAccessDeps, type LanAt } from "./lan/access.ts";
 import { createTypedCodes, typedText } from "./paircode.ts";
 import { qr, qrLines } from "./qr.ts";
-import { forgetStart, startedLater, startOf } from "./startof.ts";
+import { beganOf, birthsFor, forgetStart, sameNow, startedLater, startOf } from "./startof.ts";
 
 // Remote access over Tailscale, tailnet only (never Funnel). `/boss gui remote` adds one `tailscale serve` entry, HTTPS on 8443 to the server's
 // remote listener (a second loopback port, see gui.ts), only when 8443 is free or already ours (remote.json in the state directory remembers our target, the server's PID, and when that
@@ -224,14 +224,14 @@ export const alive = (pid: unknown) => {
 };
 /**
  * Whether the server that recorded an entry still runs: its PID is alive and that process is the one that wrote the entry (same start
- * time; an entry from before start times were recorded: a process that started after the file was written is not its writer). When ps
+ * time, or on Linux the same birth, which a corrected wall clock does not move; an entry from before start times were recorded: a process that started after the file was written is not its writer). When ps
  * cannot say, the entry counts as live, so another live server's entry is never taken for stale.
  */
-export function runs({ pid, started }: { pid?: unknown; started?: string }, wrote: number, start: (pid: number) => string | undefined = startOf) {
+export function runs({ pid, started, birth }: { pid?: unknown; started?: string; birth?: string }, wrote: number, start: (pid: number) => string | undefined = startOf, births = birthsFor({ startOf: start })) {
 	if (!alive(pid)) return false;
+	if (started || birth) return sameNow({ pid: pid as number, started, birth }, { startOf: start, birthOf: births }) !== false;
 	const now = start(pid as number);
-	if (!now) return true;
-	return started ? now === started : !(Date.parse(/Z$/.test(now) ? now : `${now} UTC`) > wrote);
+	return !now || !(Date.parse(/Z$/.test(now) ? now : `${now} UTC`) > wrote);
 }
 /** The session cookie, good for 90 days from now: issued at pairing and again each time a use renews the pairing. */
 export const cookieFor = (token: string, value: string) => `sb_remote=${value}; Path=/${token}/; Max-Age=${SESSION_MS / 1000}; HttpOnly; Secure; SameSite=Strict`;
@@ -265,9 +265,9 @@ export async function switchRemote(gui: { port: number; remotePort: number; toke
 	}
 	const id = await identity(run);
 	await serveOn(run, id.host, target, [stale, old]);
-	const started = startOf(process.pid);
-	writeFileSync(file, JSON.stringify({ target, pid: process.pid, started }), { mode: 0o600 });
-	if (!started) void startedLater(process.pid, { hold: false }).then((known) => { // Windows reads its own start time in the background: the entry is written again with it, if it is still this one
+	const began = beganOf(process.pid);
+	writeFileSync(file, JSON.stringify({ target, pid: process.pid, ...began }), { mode: 0o600 });
+	if (!began.started) void startedLater(process.pid, { hold: false }).then((known) => { // Windows reads its own start time in the background: the entry is written again with it, if it is still this one
 		try {
 			const now = JSON.parse(readFileSync(file, "utf8")) as { target?: string; pid?: number; started?: string };
 			if (known && now.pid === process.pid && now.target === target && !now.started) writeFileSync(file, JSON.stringify({ ...now, started: known }), { mode: 0o600 });

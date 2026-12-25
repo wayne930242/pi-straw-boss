@@ -24,7 +24,7 @@ export function procsReply(reg: Procs | undefined, request: Request): Promise<Re
 	if (!reg) return Promise.resolve({ ok: false, error: "the server is still starting" });
 	switch (request.cmd) {
 		case "procs-hello":
-			return reg.hello({ pid: Number(request.pid), id: str(request.id, 64), started: str(request.started, 64), subagentId: str(request.subagentId), role: request.role === "train" ? "train" : undefined, sessionFile: str(request.sessionFile), pane: str(request.pane), terminal: str(request.terminal), cwd: str(request.cwd) }).then((r) => ({ ok: true, ...r }), (error: unknown) => (error instanceof ProcsRefusal ? { ok: false, error: error.message, refused: true } : refusal(error)));
+			return reg.hello({ pid: Number(request.pid), id: str(request.id, 64), started: str(request.started, 64), birth: str(request.birth, 64), subagentId: str(request.subagentId), role: request.role === "train" ? "train" : undefined, sessionFile: str(request.sessionFile), pane: str(request.pane), terminal: str(request.terminal), cwd: str(request.cwd) }).then((r) => ({ ok: true, ...r }), (error: unknown) => (error instanceof ProcsRefusal ? { ok: false, error: error.message, refused: true } : refusal(error)));
 		case "procs-beat":
 			return Promise.resolve({ ok: true, known: reg.beat(String(request.id)) });
 		case "procs-bye":
@@ -38,9 +38,9 @@ export function procsReply(reg: Procs | undefined, request: Request): Promise<Re
 		}
 		case "procs-reap-bounded": {
 			// A pane close's bounded checkout reap (procs.ts `reapCheckout`), which spares the caller it names. A command of its own: a server older than it answers `unknown command` and never runs the unbounded reap in its place (kit2-F003).
-			const checkout = str(request.checkout), caller = request.caller as { pid?: unknown; started?: unknown } | undefined, started = str(caller?.started, 64);
+			const checkout = str(request.checkout), caller = request.caller as { pid?: unknown; started?: unknown; birth?: unknown } | undefined, started = str(caller?.started, 64), birth = str(caller?.birth, 64);
 			if (!checkout || typeof caller?.pid !== "number" || !Number.isSafeInteger(caller.pid) || caller.pid <= 1 || !started || request.owner !== undefined) return Promise.resolve({ ok: false, error: "procs-reap-bounded needs a checkout and its caller { pid, started }" });
-			return reg.reapCheckout(checkout, { caller: { pid: caller.pid, started } }).then((r) => ({ ok: true, ...r }), (error: unknown) => (error instanceof ProcsRefusal ? { ok: false, error: error.message, refused: true } : refusal(error)));
+			return reg.reapCheckout(checkout, { caller: { pid: caller.pid, started, ...(birth ? { birth } : {}) } }).then((r) => ({ ok: true, ...r }), (error: unknown) => (error instanceof ProcsRefusal ? { ok: false, error: error.message, refused: true } : refusal(error)));
 		}
 		default:
 			return Promise.resolve({ ok: false, error: `unknown command ${request.cmd}` });

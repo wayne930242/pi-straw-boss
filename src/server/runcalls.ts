@@ -7,6 +7,8 @@ import { dropParked, readQueue, updateEvent } from "./towerstore.ts";
 import { DIALOG_MS } from "./runkids.ts";
 import { BOOK_KEY } from "./logbook.ts";
 import { type RunCore } from "./runcore.ts";
+import { sameBegan } from "../procs/proc.ts";
+import { sameNow } from "../startof.ts";
 
 export function createRunCalls(c: RunCore) {
 	const { itemsOf, threadOf, waitingOf, now, slot, byToken, releaseRecovery, log, headRun, byRun, services, restored, error, of, unknown, allyEvents, ledger, standingOf, liveById, heldRuns, t } = c;
@@ -16,9 +18,11 @@ export function createRunCalls(c: RunCore) {
 	const ownsRun = (a: Active) => !a.ended && byRun.get(a.rec.id) === a && services.get(a.rec.workspace) === a.svc &&
 		(a.rec.kind === "ally" ? a.svc.allies.get(a.rec.device ?? "") : a.svc.run) === a;
 
+	/** A pi of 0.188.1 or older says the text of its start time alone, which steps with the clock (procs/birth.ts): the process that has the recorded PID and birth now is the run's, whatever text it says. */
+	const ours = (a: Active, pid: number, said: string | undefined) => said === undefined && a.rec.birth !== undefined && c.birthOf(pid) === a.rec.birth;
 	/** `--sb-run`: the pi the server started claims its run. */
 	async function claim(req: ClaimRequest): Promise<ClaimReply> {
-		const runId = phrase(req.runId, 64), pane = phrase(req.pane, 64), pid = req.pid, started = typeof req.started === "string" ? req.started : undefined;
+		const runId = phrase(req.runId, 64), pane = phrase(req.pane, 64), pid = req.pid, said = { started: typeof req.started === "string" ? req.started : undefined, birth: typeof req.birth === "string" ? req.birth : undefined };
 		const a = byRun.get(runId), gone = "this run is not one the server has live (it ended, or it never started)";
 		const refuse = (error: string): ClaimReply => { log.line("claim-refused", { run: a?.rec.id ?? "unknown", reason: error }); return { ok: false, error }; };
 		if (!runId || typeof pid !== "number" || !Number.isInteger(pid) || (!a?.headless && !pane)) return refuse("a claim needs the run id, the pane, and the PID");
@@ -34,7 +38,7 @@ export function createRunCalls(c: RunCore) {
 			} else {
 				if (c.n.pendingTakeovers > 0) return "wait";
 				if (a.rec.pid === undefined) return a.rec.claimed ? "this run cannot be matched" : "wait";
-				if (a.rec.pane !== pane || a.rec.pid !== pid || (a.rec.started !== undefined && started !== undefined && started !== a.rec.started)) return "the pane, PID, or start time are not the ones the server recorded for this run";
+				if (a.rec.pane !== pane || a.rec.pid !== pid || (sameBegan(a.rec, said) === false && !ours(a, pid, said.birth))) return "the pane, PID, or start time are not the ones the server recorded for this run";
 			}
 			if (a.token) return "this run was claimed already";
 			// A restarting server or a tower whose identity is not registered yet: ask again (B5R-F002).
@@ -45,8 +49,7 @@ export function createRunCalls(c: RunCore) {
 		const replaced = () => {
 			if (!a.recovering) return false;
 			if (!c.alive(pid)) return true;
-			const current = a.rec.started === undefined ? undefined : c.startOf(pid);
-			return current !== undefined && current !== a.rec.started;
+			return sameNow({ ...a.rec, pid }, c) === false;
 		};
 		const reply = (reason: string) => reason === "wait" ? heldReply() : refuse(reason);
 		const before = blocked();

@@ -531,9 +531,43 @@ test("the tower that hears: the workspace's own, the parent's for a sub workspac
 	const as = (t: ReturnType<typeof towers>) => t as unknown as Parameters<typeof tellTower>[2];
 	assert.equal(await tellTower(flag, run, as(towers(["w1"], "wh"))), true);
 	assert.deepEqual(sent, [["w1", "the text", "stall:101:t101:flag:0"]], "one notice event, keyed by the incident's process, kind and count");
+	for (const started of ["t102", "t103"]) assert.equal(await tellTower({ ...flag, started, birth: "b:1" }, run, as(towers(["w1"], "wh"))), true);
+	assert.deepEqual(sent.splice(1).map((s) => s[2]), ["stall:101:b:1:flag:0", "stall:101:b:1:flag:0"], "one key while the start time text steps");
 	assert.equal(await tellTower(flag, run, as(towers([], undefined))), false, "no tower and no head");
 	assert.equal(await tellTower(flag, run, as(towers(["w1"], "wh", false))), false, "the service went meanwhile");
 	assert.equal(await tellTower(flag, run, undefined), false, "the tower service is not up yet");
 	assert.equal(await tellTower({ ...flag, workspace: "w3" }, async () => { throw new Error("Herdr does not answer"); }, as(towers(["w3"], "wh"))), true, "the workspaces unknown: the head tower");
 	assert.equal(sent.at(-1)![0], "wh");
+});
+
+test("a clock step gives a live pi another start time text: its counts and its incident go on, also over a restart, and the message tells how to check a process that has a birth", async () => {
+	const { w, minute, kinds, restart, proc } = world();
+	let s = 0;
+	const step = () => { for (const p of w.table) (p.started = `t${p.pid}+${++s}`, p.birth = `boot:${p.pid}7`); };
+	step();
+	await minute();
+	for (let i = 0; i < 5; i++) (step(), await minute({ 101: 59 }));
+	assert.deepEqual(kinds(), ["flag:cpu"]);
+	assert.match(w.told[0]!.text, /check that pid 101 is still that process \(`sed 's\/\.\*\) \/\/' \/proc\/101\/stat \| cut -d' ' -f20` prints 1017\)/);
+	restart();
+	step();
+	await minute({ 101: 59 });
+	step();
+	for (let i = 0; i < 4; i++) await minute({ 101: 0 });
+	assert.deepEqual(kinds(), ["flag:cpu", "clear:cpu"], "the incident the last server told, and its end");
+	assert.deepEqual(w.log.filter((l) => l.event === "stall-ended"), []);
+	proc(101).birth = "boot:9";
+	for (let i = 0; i < 4; i++) await minute({ 101: 59 });
+	assert.equal(w.told.length, 2, "another process under the pid starts from nothing");
+});
+test("a row that an older version kept, without a birth, is the same pi while its text is", async () => {
+	const { w, minutes, minute, kinds, restart } = world();
+	await minute();
+	await minutes(5, { 101: 59 });
+	for (const p of w.table) p.birth = `boot:${p.pid}`;
+	restart();
+	await minute();
+	w.table.find((p) => p.pid === 101)!.started = "stepped";
+	await minutes(4);
+	assert.deepEqual(kinds(), ["flag:cpu", "clear:cpu"]);
 });

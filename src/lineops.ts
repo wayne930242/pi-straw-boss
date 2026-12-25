@@ -2,13 +2,14 @@ import { able, bookedAt, type Entry, type Line, type LineLook, type Pause, saidA
 import { clock } from "./capacity.ts";
 import { agreed, barredText, forecast, forecastText, heldText, missedText, overrunText, pauseText, rangeText, ranOf, spanText } from "./linetext.ts";
 import { ordinal } from "./slotfiles.ts";
+import { bornAs } from "./procs/proc.ts";
 
 // What a session does with its joined entries (`cli.mjs turn join`, `start`, `end`, `extend`, `attach`) and what the tower does with a line (`tower_line`, linetool.ts; `turn order` for a project lead), as changes of one line's table inside
 // its step (lines.ts `change`). Each returns the words for its caller and throws the refusal. A word for another session is written into its entry (`news`), and the sb server sends it (server/linewatch.ts), so nothing here needs a connection.
 // `cli.mjs turn …` in these texts stands for the whole command: `withCli` puts it in where a text leaves for an agent.
 
 /** Who calls: the session, the pi process it lives in, where it is reached, and whether what another session entered is its own now (a predecessor's). */
-export interface Caller { session: string; pid: number; started?: string; to?: string; name?: string; owns(holder: string): boolean }
+export interface Caller { session: string; pid: number; started?: string; birth?: string; to?: string; name?: string; owns(holder: string): boolean }
 export const withCli = (text: string, cli: string) => text.replaceAll("cli.mjs turn ", `${cli} turn `);
 const quoted = (e: Pick<Entry, "what">) => `«${e.what}»`;
 const add = (e: Entry, news: string): Entry => ({ ...e, news: e.news === undefined ? news : `${e.news}\n${news}` });
@@ -16,8 +17,8 @@ const entriesOf = (look: LineLook) => [...look.holders.flatMap((h) => h.entry ??
 
 /** An entry in its session's hands as it is now: the pi it lives in after a revival, or the successor after a handover. */
 export function adopted(e: Entry, by: Omit<Caller, "owns">): Entry {
-	const { left: _l, to: _t, started: _s, ...rest } = e;
-	return { ...rest, session: by.session, pid: by.pid, ...(by.started ? { started: by.started } : {}), ...(by.to ? { to: by.to } : {}), ...(by.name ? { name: by.name } : {}) };
+	const { left: _l, to: _t, started: _s, born: _b, ...rest } = e;
+	return { ...rest, session: by.session, pid: by.pid, ...(by.started ? { started: by.started } : {}), ...bornAs(by.pid, by.birth), ...(by.to ? { to: by.to } : {}), ...(by.name ? { name: by.name } : {}) };
 }
 /** How long a change waits for other processes to leave the line's step, which lasts a few file calls. */
 const STEP_MS = 3000;

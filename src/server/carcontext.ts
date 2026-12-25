@@ -26,6 +26,8 @@ export interface BookDeps {
 	checkoutOf?(look: Look): Promise<string | undefined>;
 	/** The start time of a process, in the form `register` is given; undefined when it cannot be told. The server reads it without blocking (S5): a promise. */
 	startOf(pid: number): string | undefined | Promise<string | undefined>;
+	/** The birth of a process (procs/birth.ts), as `register` is given it; undefined off Linux. */
+	birthOf?(pid: number): string | undefined;
 	/** Windows: when the start-time cache is cold, wait for the read already in flight before refusing a registered pi. */
 	pendingStart?(pid: number): Promise<string | undefined>;
 	/** git in a folder, with the folder's own configuration kept out of it (carops.ts `runGit`), and `env` added to the environment the server scrubbed; rejects when git exits non-zero. */

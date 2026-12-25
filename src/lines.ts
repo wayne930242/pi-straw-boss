@@ -11,7 +11,8 @@ import { groupRuns } from "./procs/group.ts";
 import type { Stamp } from "./server/awake.ts";
 import { LOCK_NAME, lockDirOf, takeLock } from "./server/trainlock.ts";
 import { beatWatch, HEARTBEAT_MS, hex, lookInWake, lookWatch, mtimeOf, pidAlive, type SlotLog, slotFiles, WAKE_ROW_MS } from "./slotfiles.ts";
-import { startOf as realStartOf } from "./startof.ts";
+import { bornAs } from "./procs/proc.ts";
+import { birthsFor, sameNow, startOf as realStartOf } from "./startof.ts";
 export { ANSWER_MS, able, bookedAt } from "./lineforecast.ts";
 
 // Resource lines (docs/specs/2026-12-23-baton.md): who uses a shared machine or database next. One folder per line, `<state dir>/locks/lines/<line>/`, beside the heavy-job slots and with their file steps,
@@ -44,7 +45,7 @@ export interface Est { low: number; high: number }
 export type After = { at: number } | { entry: string };
 export type End = "done" | "failed" | "cap" | "stopped" | "dead" | "dropped";
 /** The process that leads (or led) a process group, and its start time where it could be read. */
-export interface Leader { pid: number; started?: string }
+export interface Leader { pid: number; started?: string; /** Linux (procs/birth.ts). */ birth?: string }
 /** What `turn run` and `turn join` ask for. */
 export interface TurnRequest {
 	what: string; /** Names a repeated job, for its history and its kept place. */ key: string; session: string; name?: string; est: Est; cap: number; after?: After; /** The time it has booked; `after` says the same. */ booked?: number; /** `booked` was said with its date, so it is no other day's; no entry keeps this. */ dated?: true;
@@ -56,7 +57,7 @@ export interface TurnRequest {
 /** Put directly before or behind another entry, for as long as that one waits. */
 export interface Pin { at: number; before?: string; behind?: string; /** The boss did, from the roster. */ by?: "boss" }
 export interface Entry extends TurnRequest {
-	v: 1; id: string; line: string; kind: "command" | "join"; state: "waiting" | "offered" | "held"; pid: number; /** When a joined entry's pi started: another process may have its pid later. */ started?: string; queuedAt: number;
+	v: 1; id: string; line: string; kind: "command" | "join"; state: "waiting" | "offered" | "held"; pid: number; /** When a joined entry's pi started: another process may have its pid later. */ started?: string; /** Linux: that pi's birth, with its pid (procs/proc.ts `bornAs`). */ born?: string; queuedAt: number;
 	/** When its process left the line, or was told to by `turn attach`, or when a joined entry's session was found gone; the place is kept for 15 minutes. */ left?: number;
 	takenAt?: number; program?: Leader; /** The process that ends the program when the wrapper dies. */ guard?: Leader; /** The groups that what the program started leads, where they are not the program's own. */ groups?: Leader[];
 	/** When the program or the joined turn started: elapsed time and the cap count from it. The server moves it on by the hours the computer slept. */ startedAt?: number; /** How the program ended, and after how long, while something it started still runs. */ end?: End; ran?: number;
@@ -102,7 +103,7 @@ export interface Ticket { entry: Entry; /** Its earlier place was taken back. */
 
 export interface LineDeps {
 	/** The folder of the lines. */ root: string; line: string;
-	now?(): number; mono?(): number; pid?: number; alive?(pid: number): boolean; startOf?(pid: number): string | undefined;
+	now?(): number; mono?(): number; pid?: number; alive?(pid: number): boolean; startOf?(pid: number): string | undefined; birthOf?(pid: number): string | undefined;
 	/** Whether a program is still there whose wrapper is dead. */ runs?(program: Leader): boolean;
 	/** When the sb server wrote its last device row, and whether it lives: the wake rule. */ rowAt?(): number | undefined; writer?(): boolean;
 	log?: SlotLog; heartbeatMs?: number;
@@ -113,7 +114,7 @@ export interface Table {
 	look(): LineLook; past(): Past[]; /** An entry that waits, or has the turn `k`. */ find(id: string): { entry: Entry; k?: number } | undefined;
 	/** Rewrites an entry where it is. */ put(entry: Entry, k?: number): void; /** Puts the holder of `k` back into the line. */ back(entry: Entry, k: number, over?: Partial<Entry>): void;
 	/** Takes an entry off the line: its word, when it has one, stays for the server to send. */ out(entry: Entry, k?: number): void;
-	/** Enters, or takes the session's own place for this key back. */ place(req: TurnRequest, kind: Entry["kind"], by: Pick<Entry, "pid" | "started">): { entry: Entry; back: boolean };
+	/** Enters, or takes the session's own place for this key back. */ place(req: TurnRequest, kind: Entry["kind"], by: Leader): { entry: Entry; back: boolean };
 	/** Keeps the time a turn took. */ keep(entry: Entry, end: End, ms: number): void; configure(over: { width?: number; pause?: Pause | undefined }): void;
 	/** Whether an entry's process is there. */ here(entry: Entry): boolean;
 	/** Removes the line's files; false when somebody is in it. */ remove(): boolean;
@@ -173,7 +174,7 @@ export function trimPast(rows: readonly Past[]): Past[] {
 
 export function openLine(d: LineDeps) {
 	if (!LOCK_NAME.test(d.line)) throw new Error(`a line's name is 1 to 32 of a-z, 0-9 and -, not "${d.line}"`);
-	const now = d.now ?? Date.now, mono = d.mono ?? (() => performance.now()), alive = d.alive ?? pidAlive, startOf = d.startOf ?? realStartOf, pid = d.pid ?? process.pid;
+	const now = d.now ?? Date.now, mono = d.mono ?? (() => performance.now()), alive = d.alive ?? pidAlive, startOf = d.startOf ?? realStartOf, birthOf = birthsFor(d), pid = d.pid ?? process.pid;
 	const dir = join(d.root, d.line), waitDir = join(dir, "wait"), pastFile = join(dir, "history.json"), every = d.heartbeatMs ?? HEARTBEAT_MS;
 	const { read, parse, list, touch, live, sweep, link, finished } = slotFiles(dir, now, alive), stamp = (): Stamp => ({ wall: now(), mono: mono() });
 	const log: SlotLog = (event, facts) => d.log?.(event, { line: d.line, ...facts });
@@ -181,8 +182,7 @@ export function openLine(d: LineDeps) {
 	const runs = d.runs ?? ((p: Leader) => {
 		if (process.platform === "win32") return pidAlive(p.pid);
 		if (!groupRuns(p.pid)) return false;
-		const started = p.started === undefined ? undefined : startOf(p.pid); // the group's id is another process's by now when that one started at another time
-		return started === undefined || started === p.started;
+		return sameNow(p, { startOf, birthOf }) !== false; // the group's id is another process's by now when that one started at another time
 	});
 	const publish = (file: string, folder: string, name: string, value: unknown) => finished(folder, name, JSON.stringify(value), (temp) => renameSync(temp, file));
 	const remove = (file: string) => { try { unlinkSync(file); } catch { /* gone */ } };
@@ -191,7 +191,7 @@ export function openLine(d: LineDeps) {
 	/** Runs `change` while no other process changes this line; undefined when one is at it now. Everything in it is a few file calls. */
 	function step<T>(change: () => T): { done: T } | undefined {
 		mine ??= startOf(process.pid);
-		const lock = takeLock(dir, "step", { train: d.line, step: 0, pid: process.pid, ...(mine ? { started: mine } : {}) }, { startOf, alive: pidAlive });
+		const lock = takeLock(dir, "step", { train: d.line, step: 0, pid: process.pid, ...(mine ? { started: mine } : {}) }, { startOf, birthOf, alive: pidAlive });
 		if (!lock.ok) return undefined;
 		try { return { done: change() }; } finally { lock.release(); }
 	}
@@ -448,7 +448,7 @@ export function openLine(d: LineDeps) {
 	}
 	/** Enters the line, taking back the place the session (or the one it took over from) has for the same key: a command's once its process is gone, since one that merely stood still comes back by itself, and a joined entry's at any
 	 * time, with the new estimate and cap. Whoever joins again runs its own work, so nobody carries it any more. Only inside the step. */
-	function place(req: TurnRequest, kind: Entry["kind"], by: Pick<Entry, "pid" | "started">): { entry: Entry; back: boolean } {
+	function place(req: TurnRequest, kind: Entry["kind"], by: Leader): { entry: Entry; back: boolean } {
 		unstarted(scan(dir).dead);
 		const old = scan(dir).waiters.filter(({ entry: e }) => (d.owns ?? ((a, b) => a === b))(e.session, req.session) && e.key === req.key && (e.left !== undefined || !alive(e.pid) || (kind === "join" && e.kind === "join"))).sort((a, b) => a.entry.queuedAt - b.entry.queuedAt)[0]?.entry;
 		if (old && req.after && "entry" in req.after && waitsFor(lookOf(scan(dir)), req.after.entry, old.id)) throw new Refused(`--after ${req.after.entry} waits for «${old.what}» itself, so neither would ever run`);
@@ -463,8 +463,8 @@ export function openLine(d: LineDeps) {
 		}
 		const other = req.booked === undefined || (req.booked === was && req.cap <= old!.cap) ? undefined : clash(req.booked, req.cap, old?.id);
 		if (other) throw new Refused(clashText(other, d.line, now()));
-		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, with: _w, carries: _c, started: _st, booked: _bk, toldOf: _tf, unbooked, ...rest } = old ?? ({} as Partial<Entry>), { dated: _d, ...asks } = req, had = _bk ?? unbooked, { lateAt: _la, late: _lt, ...anew } = rest, kept = req.booked === _bk ? rest : anew;
-		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...asks, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), queuedAt: old?.queuedAt ?? now(), ...(req.booked === undefined && had !== undefined ? { unbooked: had } : {}) };
+		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, with: _w, carries: _c, started: _st, born: _bo, booked: _bk, toldOf: _tf, unbooked, ...rest } = old ?? ({} as Partial<Entry>), { dated: _d, ...asks } = req, had = _bk ?? unbooked, { lateAt: _la, late: _lt, ...anew } = rest, kept = req.booked === _bk ? rest : anew;
+		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...asks, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), ...bornAs(by.pid, by.birth), queuedAt: old?.queuedAt ?? now(), ...(req.booked === undefined && had !== undefined ? { unbooked: had } : {}) };
 		put(unasked(entry));
 		log(old ? "turn-back" : "turn-joined", { id: entry.id, kind, tier: lineTier(entry), key: entry.key, lowMs: entry.est.low, highMs: entry.est.high, capMs: entry.cap });
 		return { entry, back: Boolean(old) };

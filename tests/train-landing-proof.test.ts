@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { gateDeps, type GateFile, runGate } from "../src/server/traingate.ts";
-import { writeBoard, writeEnd } from "../src/train/board.ts";
+import { writeBoard, writeEnd, type Writer } from "../src/train/board.ts";
 import { stateLine, validateCarFile } from "../src/train/cars.ts";
 import { validateStep } from "../src/train/spec.ts";
 import { buildBoard, freezeStep, type Row } from "../src/trainboard.ts";
@@ -46,8 +46,8 @@ function verify(id: number, target: string, v = version, over: Json = {}): Row {
 	return { id, status: "completed", metadata: { sb: sb({ kind: "deploy-verify", name: target, result: result(), ...over }, spec) } };
 }
 const both = () => [verify(1, "ws01"), verify(2, "ws04")];
-function publish(w: CarWorld, rows: Row[], session = TRAIN) {
-	const writer = { session, pid: 222, started: when(w, -1000) };
+function publish(w: CarWorld, rows: Row[], session = TRAIN, over: Partial<Writer> = {}) {
+	const writer = { session, pid: 222, started: when(w, -1000), ...over };
 	const board = buildBoard({ project, app, code: CODE, writer, now: w.now(), rows, cars: [] });
 	writeBoard(w.stateDir, board);
 	for (const row of rows) {
@@ -179,4 +179,14 @@ test("reject an uncheckable deploy-verify at creation and tell the train how to 
 	}
 	const prompt = readFileSync("prompts/train.md", "utf8");
 	for (const term of ["spec.on", "expect", "verify", "reason", "no release", "rerun after restart", "Rollback verification never lands"]) assert.ok(prompt.includes(term), term);
+});
+
+test("a wall clock that stepped forward since the read-back does not make the train's writer a later process; another process's old proof still does not count", async () => {
+	const { w, land, untouched } = await riding(["ws01"]), row = verify(1, "ws01"), birth = "boot:93";
+	publish(w, [row], TRAIN, { birth });
+	publish(w, [row], TRAIN, { birth: "boot:4711", started: when(w, 60_000) });
+	await assert.rejects(land(), /rerun deploy-verify/); untouched();
+	publish(w, [row], TRAIN, { birth });
+	publish(w, [row], TRAIN, { birth, started: when(w, 60_000) }); // the same process, as `ps` tells its start after the step
+	await land();
 });

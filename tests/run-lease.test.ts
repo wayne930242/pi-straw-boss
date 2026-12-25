@@ -35,13 +35,13 @@ function rig(t: TestContext, pidless = false) {
 		yieldPane: async () => {}, freed: () => {}, brief: async () => ({ text: "brief", digestKeys: [] }), clearDigest: async () => {}, allyBrief: async () => ({ text: "ally" }), allyLine: item => item.text,
 	};
 	const wait = Promise.withResolvers<void>(), starts: string[] = [], keys: string[] = [];
-	const state = { pid: owner.pid, load: 0, enabled: false, readable: true, start: owner.started };
+	const state = { pid: owner.pid, load: 0, enabled: false, readable: true, start: owner.started, birth: undefined as string | undefined };
 	world.live.add(owner.pid);
 	const options: RunsOptions = {
 		slot, now: clock.now, log: { line: () => {}, hide: () => {} }, enabled: () => state.enabled, max: () => 1, model: () => undefined, loadPerCore: () => state.load,
 		timers: { wake: 1, watch: 60_000, lost }, sleep: () => wait.promise, settings: async () => {}, newId: () => next.runId,
 		startPi: async (_run, _sleep, _name, _pane, args) => { starts.push(args[args.indexOf("--sb-run") + 1]!); state.pid = next.pid; world.live.add(next.pid); },
-		alive: pid => world.live.has(pid), startOf: pid => pid === owner.pid ? state.start : `T-${pid}`, kill: () => {}, procs: async () => undefined,
+		alive: pid => world.live.has(pid), startOf: pid => pid === owner.pid ? state.start : `T-${pid}`, birthOf: () => state.birth, kill: () => {}, procs: async () => undefined,
 		run: async args => {
 			if (args[1] !== "process-info") { keys.push(args.join(" ")); return "{}"; }
 			if (!state.readable) throw new Error("Herdr is not answering");
@@ -357,4 +357,49 @@ test("the load allowance and a measured sleep survive a restart; attaching itsel
 	const reconnected = await claim(again);
 	await again.tick();
 	assert.deepEqual(await again.poll({ token: reconnected }), { ok: true }, "sleep did not consume the run cap");
+});
+
+test("a run whose pi's start time text stepped with the clock is not lost: it keeps its slot, its claim again is taken, from an older pi too, and its quit keys go out", async t => {
+	const r = rig(t);
+	writeRun(r.slot, { ...r.row(), birth: "b:1" });
+	r.state.birth = "b:1";
+	const step = async () => (r.state.start = `stepped ${r.state.start}`, r.restart());
+	let runs = await step();
+	r.clock.advance(1);
+	await runs.tick();
+	await runs.tick();
+	assert.equal(runs.running(), 1);
+	await claim(runs, { ...owner, started: r.state.start, birth: "b:1" } as never);
+	runs = await step();
+	await claim(runs, { ...owner, started: r.state.start }); // a pi of 0.188.1 or older says its text alone; the pid in the record has its birth
+	runs = await step();
+	assert.equal((await runs.claim({ ...owner, birth: "b:9" } as never)).ok, false, "a claim that says another birth is another process's");
+	r.clock.advance(lost + 1);
+	await runs.tick();
+	await until(() => r.keys.some((k) => k.endsWith("/quit")), "the quit keys: it did not come back, so it is asked to leave");
+	assert.equal(r.row().outcome, undefined);
+});
+
+test("a PID of another birth is not the run's, though its start time text is the same", async t => {
+	const r = rig(t);
+	writeRun(r.slot, { ...r.row(), birth: "b:1" });
+	r.state.birth = "b:9";
+	const runs = await r.restart();
+	assert.equal((await runs.claim(owner)).ok, false);
+	r.clock.advance(lost + 1);
+	await runs.tick();
+	await runs.tick();
+	assert.equal(r.row().outcome, "crashed");
+	assert.deepEqual(r.keys, []);
+});
+
+test("the record of a new run names its pi's birth beside the PID and the start time", async t => {
+	const r = rig(t);
+	r.state.birth = "b:2";
+	r.exit();
+	await r.runs.tick();
+	await r.runs.tick();
+	r.send("next");
+	await r.successor();
+	assert.deepEqual((({ pid, started, birth }) => ({ pid, started, birth }))(readRun(r.slot, ws, next.runId)!), { pid: next.pid, started: next.started, birth: "b:2" });
 });

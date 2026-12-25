@@ -2,7 +2,8 @@ import { mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSyn
 import { join } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
 import { inside, inTestRun, refuse, TEST_ROOT } from "../server/testguard.ts";
-import { startOf } from "../startof.ts";
+import { sameBegan } from "./proc.ts";
+import { beganOf, birthsFor, sameNow, startOf } from "../startof.ts";
 import { parseLsofCwd } from "./cwd.ts";
 
 // The kill guard of a test run (the pattern of src/server/testguard.ts): a signal goes only to a process the test itself started, which it noted by pid and start time (`noteOwned`), and only while that
@@ -17,6 +18,8 @@ export interface GuardDeps {
 	argv?: string[];
 	/** The start time of the process now, undefined when it is gone. */
 	startOf?: (pid: number) => string | undefined;
+	/** Its birth (procs/birth.ts), which decides where the note has one. */
+	birthOf?: (pid: number) => string | undefined;
 	/** Its working folder now, undefined when it cannot be read. */
 	cwdOf?: (pid: number) => string | undefined;
 }
@@ -44,16 +47,21 @@ const cwdOfSync = (pid: number): string | undefined => {
 	}
 };
 
+/** What a note says: who wrote it, and the start time and birth of the process. */
+function noteAt(root: string, pid: number): { owner?: string | undefined; started?: string | undefined; birth?: string | undefined } {
+	const [owner, started, birth] = readFileSync(join(root, KILLS_DIR, String(pid)), "utf8").split("\n").map((line) => line.trim());
+	return { owner, started: started || undefined, birth: birth || undefined };
+}
 /**
- * Records that this test run started `pid`, with the start time it has now (undefined when it cannot be told: the note is then not written, and the pid is not signallable). The note holds the pid of the
+ * Records that this test run started `pid`, with the start time (and birth) it has now (undefined when it cannot be told: the note is then not written, and the pid is not signallable). The note holds the pid of the
  * process that wrote it, so the end-of-run check of a process reaps only its own. Returns the start time noted.
  */
-export function noteOwned(pid: number | undefined, { proc = process.env, argv = process.argv, startOf: read = startOf }: GuardDeps = {}): string | undefined {
+export function noteOwned(pid: number | undefined, { proc = process.env, argv = process.argv, startOf: read = startOf, birthOf }: GuardDeps = {}): string | undefined {
 	if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 1 || !inTestRun(proc, argv) || !proc[TEST_ROOT]) return undefined;
-	const time = read(pid);
+	const { started: time, birth = "" } = beganOf(pid, { startOf: read, birthOf });
 	if (!time) return undefined;
 	mkdirSync(join(proc[TEST_ROOT], KILLS_DIR), { recursive: true });
-	writeFileSync(join(proc[TEST_ROOT], KILLS_DIR, String(pid)), `${process.pid}\n${time}\n`);
+	writeFileSync(join(proc[TEST_ROOT], KILLS_DIR, String(pid)), `${process.pid}\n${time}\n${birth}\n`);
 	return time;
 }
 
@@ -63,16 +71,16 @@ export function forgetOwned(pid: number, proc: NodeJS.ProcessEnv = process.env):
 }
 
 /** Throws unless a signal to `target` (a pid, or `-pgid` for a group) may go out. Does nothing outside a test run. A pid already gone is an ESRCH, not a refusal. */
-export function guardSignal(target: number, signal: string, { proc = process.env, argv = process.argv, startOf: read = startOf, cwdOf = cwdOfSync }: GuardDeps = {}): void {
+export function guardSignal(target: number, signal: string, { proc = process.env, argv = process.argv, startOf: read = startOf, birthOf, cwdOf = cwdOfSync }: GuardDeps = {}): void {
 	if (!inTestRun(proc, argv)) return;
 	const root = proc[TEST_ROOT], pid = Math.abs(target), what = `${signal} to ${target < 0 ? "group" : "pid"} ${pid}`;
 	if (!root) return refuse(`a test run without tests/setup.ts would send ${what}: run the tests with \`npm test\` or \`npm run test:one -- <file>\``, proc);
 	if (!Number.isSafeInteger(pid) || pid <= 1) return refuse(`a test run would send ${what}`, proc);
-	let noted: string | undefined;
+	let noted: ReturnType<typeof noteAt> = {};
 	try {
-		noted = readFileSync(join(root, KILLS_DIR, String(pid)), "utf8").split("\n")[1]?.trim();
+		noted = noteAt(root, pid);
 	} catch { /* not noted */ }
-	if (!noted) return refuse(`a test run would send ${what}, a process this test did not start (note it with noteOwned when it does)`, proc);
+	if (!noted.started) return refuse(`a test run would send ${what}, a process this test did not start (note it with noteOwned when it does)`, proc);
 	const now = read(pid);
 	if (now === undefined) {
 		if (target < 0) return refuse(`a test run would send ${what}: the group leader is gone, so the other members of the group are not known to be this test's`, proc);
@@ -81,25 +89,25 @@ export function guardSignal(target: number, signal: string, { proc = process.env
 		try { process.kill(pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") throw error; }
 		return refuse(`a test run would send ${what}: the start time is not readable`, proc);
 	}
-	if (now !== noted) return refuse(`a test run would send ${what}: the pid is another process now than the one this test started (start time differs)`, proc);
+	if (sameBegan(noted, { started: now, birth: birthsFor({ startOf: read, birthOf })(pid) }) !== true) return refuse(`a test run would send ${what}: the pid is another process now than the one this test started (start time differs)`, proc);
 	const cwd = cwdOf(pid);
 	if (cwd === undefined || !inside(cwd, root)) return refuse(`a test run would send ${what}, a process whose working folder is ${cwd === undefined ? "not readable" : "outside the run's temp root"} (${cwd ?? "?"} vs ${root})`, proc);
 }
 
 /** The noted processes that still run with the start time noted; `by` limits it to those one process noted. */
-export function leftoverOwned(root: string, by?: number, read: (pid: number) => string | undefined = startOf): number[] {
+export function leftoverOwned(root: string, by?: number, read: (pid: number) => string | undefined = startOf, births = birthsFor({ startOf: read })): number[] {
 	let names: string[] = [];
 	try {
 		names = readdirSync(join(root, KILLS_DIR));
 	} catch { /* none */ }
 	return names.filter((name) => /^\d+$/.test(name)).map(Number).filter((pid) => {
-		let owner: string | undefined, noted: string | undefined;
+		let noted: ReturnType<typeof noteAt>;
 		try {
-			[owner, noted] = readFileSync(join(root, KILLS_DIR, String(pid)), "utf8").split("\n");
+			noted = noteAt(root, pid);
 		} catch {
 			return false; // forgotten between the listing and the read (a child that shares the root)
 		}
-		return (by === undefined || Number(owner) === by) && Boolean(noted?.trim()) && read(pid) === noted!.trim();
+		return (by === undefined || Number(noted.owner) === by) && Boolean(noted.started) && sameNow({ ...noted, pid }, { startOf: read, birthOf: births }) === true;
 	});
 }
 

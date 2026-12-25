@@ -4,7 +4,7 @@ import { createReturnWatch, type ReturnWatch } from "./carwait.ts";
 import { bodyOf, fieldsOf } from "./headerfields.ts";
 import type { Reply } from "./server/socket.ts";
 import { callServer, type ServerCall } from "./server-call.ts";
-import { startOf } from "./startof.ts";
+import { birthsFor, startOf } from "./startof.ts";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { parseSlip, slipLines } from "./train/accept.ts";
@@ -40,6 +40,8 @@ export interface CarClientDeps {
 	pane(): string | undefined;
 	pid?: number;
 	started?(pid: number): string | undefined;
+	/** The birth of a process (procs/birth.ts); not read by default when a test gives `started`. */
+	birth?(pid: number): string | undefined;
 	/** Where the secret is kept (a test gives its own). */
 	held?: Map<string, string>;
 }
@@ -63,8 +65,8 @@ export function createCarClient(d: CarClientDeps) {
 		const run = (async () => {
 			const session = d.session(), pane = d.pane();
 			if (!session || !pane) throw new Error("sb: this session has not joined the net yet; try again in a moment");
-			const started = d.started?.(pid) ?? startOf(pid);
-			const reply = await d.call({ cmd: "cars-register", session, pid, ...(started ? { started } : {}), pane });
+			const started = d.started?.(pid) ?? startOf(pid), birth = birthsFor({ startOf: d.started, birthOf: d.birth })(pid);
+			const reply = await d.call({ cmd: "cars-register", session, pid, ...(started ? { started } : {}), ...(birth ? { birth } : {}), pane });
 			if (!reply?.ok || typeof reply.secret !== "string") throw failure(reply, "registering");
 			held.set(key, reply.secret);
 			return reply.secret;

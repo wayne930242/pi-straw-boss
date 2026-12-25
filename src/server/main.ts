@@ -8,7 +8,7 @@ import { type HeadlessDeps, headlessConfig, serverWorld } from "./headless.ts";
 import { createHeadlessKit, type IntercomLike } from "./kit.ts";
 import { herdrEvents, herdrWatch, type HerdrWatch } from "../server-watch.ts";
 import { alive as pidAlive, type Run } from "../remote.ts";
-import { rememberStart, startedLater, startOf as processStartOf } from "../startof.ts";
+import { birthsFor, rememberStart, sameNow, startedLater, startOf as processStartOf } from "../startof.ts";
 import { AclError, applyAcl, awaitAclMarker } from "./acl.ts";
 import { createGuiLink, elsewhereLink, type GuiLink, inProcessLink, NO_LINK } from "../link/guiport.ts";
 import { herdrListens, intercomOf, RESTART_EVERY_MS, runsAs, serverEnv } from "./client.ts";
@@ -112,6 +112,8 @@ export interface ServerOptions {
 	sleep?: (ms: number) => Promise<void>;
 	alive?: (pid: number) => boolean;
 	startOf?: (pid: number) => string | undefined;
+	/** The birth of a process (procs/birth.ts); not read by default when a test replaces `startOf`. */
+	birthOf?: (pid: number) => string | undefined;
 	/** This process's start time, as the record carries it. */
 	started?: () => Promise<string | undefined>;
 	/** Checks that tsx and pi-intercom are there and returns the way to the broker; throws a LoaderError. */
@@ -175,7 +177,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	const now = o.now ?? Date.now, sleep = o.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 	const platform = o.platform ?? process.platform, pid = o.pid ?? process.pid, version = o.version ?? VERSION;
 	// Liveness is judged the way requesters judge it: an injected check is for tests, and a server never takes a record of another pid for a live one by default.
-	const touchMs = o.touchMs ?? TOUCH_MS, alive = o.alive ?? pidAlive, startOf = o.startOf ?? processStartOf;
+	const touchMs = o.touchMs ?? TOUCH_MS, alive = o.alive ?? pidAlive, startOf = o.startOf ?? processStartOf, birthOf = birthsFor(o);
 	const log = createLog(fileOf(slot, "log"), { now });
 	// What the server spends its time on (costmeter.ts, S7): its timers and control requests, one `server-cost` line every 10 minutes.
 	const lag = loopLag(), meter = createCostMeter({ now, log: (event, facts) => log.line(event, facts), ...(lag ? { lag: lag.read } : {}) });
@@ -240,24 +242,24 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 
 	// One server per slot: a record whose process runs and answers is the server. (A requester holds server.lock, so this is a guard against a start that no one asked for.)
 	const prior = readRecord(slot);
-	if (prior && prior.pid !== pid && prior.socket && runsAs({ alive, startOf }, prior) && (await helloOf(prior.socket, prior.secret, 1000))) {
+	if (prior && prior.pid !== pid && prior.socket && runsAs({ alive, startOf, birthOf }, prior) && (await helloOf(prior.socket, prior.secret, 1000))) {
 		log.line("already-running", { pid: prior.pid });
 		markReady(true);
 		finish(0);
 		return handle;
 	}
 
-	// Another server's record is left alone only on positive evidence that it is a server: its hello answers, or its start time is known and is the one the record names. A process that merely
+	// Another server's record is left alone only on positive evidence that it is a server: its hello answers, or its start is known and is the one the record names. A process that merely
 	// runs under the recorded pid is not enough (a pid a crashed server left is reused by an unrelated process, and `startOf` cannot tell on Windows until a background read is in).
 	const changed = (found: ServerRecord) => found.pid !== prior?.pid || found.secret !== prior?.secret || found.socket !== prior?.socket;
-	const knownRunning = (found: ServerRecord) => alive(found.pid) && Boolean(found.started) && startOf(found.pid) === found.started;
+	const knownRunning = (found: ServerRecord) => alive(found.pid) && sameNow(found, { startOf, birthOf }) === true;
 	/**
 	 * The record, when it is another server's that is known to run (without a hello): its start time is known and equal to the record's (a live server whose hello was slow keeps its record, though
 	 * nothing about it changed), or the record was taken since the first look by a process that runs (its start time cannot be told yet, and its hello may not answer yet either).
 	 */
 	const rival = () => {
 		const found = readRecord(slot);
-		return found && found.pid !== pid && found.socket && (knownRunning(found) || (changed(found) && runsAs({ alive, startOf }, found))) ? found : undefined;
+		return found && found.pid !== pid && found.socket && (knownRunning(found) || (changed(found) && runsAs({ alive, startOf, birthOf }, found))) ? found : undefined;
 	};
 
 	// From the first moment the record says this server is starting, and its `since` moves every touchMs: the ACL call and the code load below take seconds on Windows, and a look
@@ -321,7 +323,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		pid, version, proto: PROTOCOL, herdr: slot.herdr, mode, desk, intercom: intercomOf(env, platform),
 		// What the new server keeps from the one before it: the GUI's port and whether it was stopped on purpose, and the last error. The GUI's token comes from gui-secrets.json, not from this record: the new listener keeps it when it binds the stored ports and draws a new one when it does not (guihost.ts writes the token to both records before `restarting` is cleared).
 		...(prior?.gui ? { gui: prior.gui } : {}), ...(prior?.lastError ? { lastError: prior.lastError } : {}), ...(prior?.lastRestart ? { lastRestart: prior.lastRestart } : {}),
-		...(aclStarted ? { started: aclStarted } : {}), ...detachOf, log: fileOf(slot, "log"), socket: endpoint, secret, intercomId: serverId(slot),
+		...(aclStarted ? { started: aclStarted } : {}), ...((birth) => (birth ? { birth } : {}))(birthOf(pid)), ...detachOf, log: fileOf(slot, "log"), socket: endpoint, secret, intercomId: serverId(slot),
 	};
 	let phase: "starting" | "ready" | "restarting" | "stopping" = "starting", client: IntercomLike | undefined, leaving: Promise<void> | undefined, guiHost: ReturnType<typeof createGuiHost> | undefined, towers: Towers | undefined;
 	const at = () => new Date(now()).toISOString();
@@ -624,7 +626,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// The check of the prior record at the top was one look, long ago on a cold start: a server that has taken the record since keeps it, and this one, which listens at an endpoint of its
 	// own on Windows (a pipe with a random name), is not a second server for the slot.
 	const found = readRecord(slot);
-	const taken = found && found.pid !== pid && found.socket && runsAs({ alive, startOf }, found) && (rival() !== undefined || (await helloOf(found.socket, found.secret, 1000))?.pid === found.pid) ? found : undefined;
+	const taken = found && found.pid !== pid && found.socket && runsAs({ alive, startOf, birthOf }, found) && (rival() !== undefined || (await helloOf(found.socket, found.secret, 1000))?.pid === found.pid) ? found : undefined;
 	if (taken) {
 		await control.close();
 		return abort("start", `the sb server of pid ${taken.pid} runs and holds this slot's record`);
@@ -652,7 +654,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			if (phase === "starting") return writeOwn();
 			if (current?.pid === pid && current.secret === secret && current.socket === endpoint) return;
 			// Another server that runs wrote it (a takeover is under way): not ours to fight over.
-			if (current && current.pid !== pid && runsAs({ alive, startOf }, current)) return;
+			if (current && current.pid !== pid && runsAs({ alive, startOf, birthOf }, current)) return;
 			log.line("record-restored");
 			writeOwn();
 		} catch (error) {
@@ -678,7 +680,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		meter,
 		...(auto ? { auto: autoPanel(auto, unattended) } : {}),
 		listen: o.gui !== false, onAllow: (note) => allows.note(note),
-		slot, kit, log, pid, version, started: () => own.started, runs: (record) => runsAs({ alive, startOf }, record), startedLater: gui.startedLater ?? (o.startOf ? async (other) => o.startOf!(other) : (other) => startedLater(other, { hold: false })), startWaitMs: gui.startWaitMs, waiting: gui.waiting,
+		slot, kit, log, pid, version, started: () => own.started, birthOf, runs: (record) => runsAs({ alive, startOf, birthOf }, record), startedLater: gui.startedLater ?? (o.startOf ? async (other) => o.startOf!(other) : (other) => startedLater(other, { hold: false })), startWaitMs: gui.startWaitMs, waiting: gui.waiting,
 		sessions: async () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))),
 		// The board panel's tell (boardpanel.ts): one intercom message from the server; its Clear, the one user, went in todo pool B3, and the header kind stays for an older reader.
 		tell: tellVia(() => client, serverId(slot)),
@@ -732,7 +734,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	threads = startThreads({ slot, env, now, client: () => client, log: (event, facts) => log.line(event, facts), stops, ...(o.threads ? { over: o.threads } : {}) }); // the review threads (threadsops.ts, docs/specs/2026-11-23-lite-b2-d-e-f.md §2)
 	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), log: (event, facts) => log.line(event, facts) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
 	stops.push(() => bossAsks?.stop());
-	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), keepTrains: () => maintenanceLeaving() || integrationOff(env, slot.stateDir), stops });
+	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), birthOf, pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), keepTrains: () => maintenanceLeaving() || integrationOff(env, slot.stateDir), stops });
 	waitsHub = startLinkWaits({ slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, link: () => link, stops, asks, autoOn: () => auto?.view().on === true, client: () => client, serverId: serverId(slot), owners: () => procs, ...(o.waits !== undefined ? { tickMs: o.waits } : {}) });
 	// The resource lines (linewatch.ts, docs/specs/2026-12-23-baton.md): one look at the table on Herdr's 5 s tick below, whose reading the towers get too; the primary server's, as the lines are the computer's.
 	const listed = () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected")));

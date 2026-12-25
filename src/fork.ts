@@ -14,7 +14,7 @@ const STEPS: readonly ForkStep[] = ["reserved", "moved", "asked", "opened", "imp
 /** A reply the source owed that moves with the work: its asker, when it came, its first words, and whether a tower asked it (a call_tower answers that one). */
 export interface ForkReply { id: string; from: { id: string; name?: string }; at: number; text: string; tower: boolean }
 /** A process can die while it owns an asynchronous send or open. Older claims recorded only the pid. */
-export interface ForkClaim { pid: number; started?: string; at: number; token: string }
+export interface ForkClaim { pid: number; started?: string; /** Linux: the start as /proc tells it (procs/birth.ts). */ birth?: string; at: number; token: string }
 export interface Fork {
 	v: 1;
 	id: string; // The new main's reserved session id names the record.

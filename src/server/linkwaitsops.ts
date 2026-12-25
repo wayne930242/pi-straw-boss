@@ -123,7 +123,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		return stillAllowed(held ? { heldBy: held } : {}, { member: Boolean(m), senderAttended: m?.attended === true, level: o.link()?.levelOf(rec.from) ?? "none", from: rec.from });
 	};
 	let jobs: Jobs | undefined;
-	const owner = { hello: (h: { pid: number; started: string; id: string; cwd: string }) => void o.owners?.()?.hello(h).catch((e: Error) => o.log("job-owner-refused", { id: h.id, error: e.message.slice(0, 120) })), bye: (id: string) => void o.owners?.()?.bye(id) };
+	const owner = { hello: (h: { pid: number; started: string; birth?: string; id: string; cwd: string }) => void o.owners?.()?.hello(h).catch((e: Error) => o.log("job-owner-refused", { id: h.id, error: e.message.slice(0, 120) })), bye: (id: string) => void o.owners?.()?.bye(id) };
 	const runner = createJobRunner({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send: (rec, m) => jobs?.send(rec, m), project: (team) => o.link()?.holder?.policyOf(team)?.project, allowed, env: o.env, owner });
 	// The device that serves evidence (evidenceapprove.ts, evidencerun.ts): its standing mains approve each query, else the boss's list; a requester that left the team gets nothing more.
 	const send = (rec: Parameters<Jobs["send"]>[0], m: Parameters<Jobs["send"]>[1]) => jobs?.send(rec, m), sessions = { sessions: o.sessions, panes: () => panes(o.run) };

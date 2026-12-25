@@ -7,7 +7,7 @@ import type { WaitDeps } from "../src/server/towerdirect.ts";
 import { ensureDir, towerDir } from "../src/server/towerstore.ts";
 import { type Unsent, UNSENT_KEEP_MS, unsentWaits } from "../src/server/waitunsent.ts";
 
-// The queue of the waits that code could not send, alone (docs/specs/2026-11-24-capacity.md, box mains; second review of 0.188.2).
+// The queue of the waits that code could not send, alone (docs/specs/2026-11-24-capacity.md, box mains; second review of 0.188.3).
 
 const WS = "wA", MAIN = { id: "m1", name: "api" };
 function queue() {

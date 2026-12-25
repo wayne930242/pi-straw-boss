@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { reapOwned } from "../src/procs/killguard.ts";
 import { consumeRefusals, PIDS_DIR, TEST_ROOT } from "../src/server/testguard.ts";
-import { startOf } from "../src/startof.ts";
+import { sameNow } from "../src/startof.ts";
 
 // A test process never touches the developer's machine (tests/setup.ts installs this before any module loads; a test file is a process of its own, so each has a root): HOME, USERPROFILE, the agent folder, and the temp folder point into a root made for the
 // run (the temp folder too, so the folders a test makes go with it and a socket path in one stays short), nothing of the session the run was started from (its Herdr pane, its intercom identity, its subagent role) is inherited, and the Herdr socket is a path nobody listens on. The root is
@@ -86,7 +86,7 @@ export function strays(before: Map<string, Set<string>>): string[] {
 	return found;
 }
 
-/** Whether the process noted for `pid` still runs: the pid answers, it is one this account may signal (EPERM is another account's process), and its start time is the one noted when it is known. */
+/** Whether the process noted for `pid` still runs: the pid answers, it is one this account may signal (EPERM is another account's process), and its birth, else its start time, is the one noted when it is known. */
 const alive = (pid: number, root: string, platform: NodeJS.Platform = process.platform) => {
 	try {
 		process.kill(pid, 0);
@@ -94,10 +94,10 @@ const alive = (pid: number, root: string, platform: NodeJS.Platform = process.pl
 		return false;
 	}
 	try {
-		const noted = readFileSync(join(root, PIDS_DIR, String(pid)), "utf8").split("\n")[1]?.trim();
+		const [, noted, birth] = readFileSync(join(root, PIDS_DIR, String(pid)), "utf8").split("\n").map((line) => line.trim());
 		// Windows answers from a cache that a background call fills, and it can still hold the time of a server that ended before another process took the pid: a timed note is never judged against it, so nothing is killed on it.
 		if (noted && platform === "win32") return false;
-		return !noted || startOf(pid) === noted;
+		return !noted || sameNow({ pid, started: noted, birth }) === true;
 	} catch {
 		return false; // forgotten meanwhile: the process ended
 	}

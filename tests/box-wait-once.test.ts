@@ -18,7 +18,7 @@ import { type Unsent, UNSENT_KEEP_MS } from "../src/server/waitunsent.ts";
 import { type Running, until } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
 
-// A main's wait that sb keeps and tries again (docs/specs/2026-11-24-capacity.md, box mains; review of 0.188.2): it goes once, whoever sends it and whatever the ledger does, for whoever has its raiser's work now, and not at all
+// A main's wait that sb keeps and tries again (docs/specs/2026-11-24-capacity.md, box mains; review of 0.188.3): it goes once, whoever sends it and whatever the ledger does, for whoever has its raiser's work now, and not at all
 // when it is answered or withdrawn. A missing main or a list still to come is not proof that the work is done.
 
 type Reply = Record<string, unknown> & { ok: boolean; error?: string; text?: string };
