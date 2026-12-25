@@ -265,7 +265,7 @@ test("a wait for the boss that their own message answered reads as answered by t
 
 // --- the acts on a wait card: done, choose, decline, restate (docs/specs/2026-11-07-wait-cards.md, The press) ------------------------------------------------------------------------
 
-const raiser = { id: "main-1", name: "mp3946-print", role: "main", workspace: "Alpha", tab: "MP-3946" };
+const raiser = { id: "main-1", name: "app12-print", role: "main", workspace: "Alpha", tab: "APP-12" };
 const cardWait = (h: ReturnType<typeof harness>, extra: Record<string, unknown> = {}) => updateMemory(h.slot, "wA", NOW, (m) => {
 	const checked = checkCard({ type: "action", from: "main-1", happened: "The key expired.", do: "Re-authorize the machine in the admin page.", url: "https://example.org/admin", after: "The main tests again.", ...extra }, { senders: new Set(["main-1"]), restates: () => undefined, lang: "en" });
 	if (!checked.ok) throw new Error(checked.lines.join("\n"));
@@ -286,13 +286,13 @@ test("done presses the card: one request, the raiser told, and the command says 
 	const h = harness();
 	cardWait(h);
 	await h.run("list");
-	assert.match(h.last().text, /W1 {2}for you \(action, from mp3946-print\): Re-authorize the machine in the admin page\./);
+	assert.match(h.last().text, /W1 {2}for you \(action, from app12-print\): Re-authorize the machine in the admin page\./);
 	assert.match(h.last().text, /where: https:\/\/example\.org\/admin/);
 	assert.match(h.last().text, /after: The main tests again\./);
 	await h.run("done W1");
 	assert.deepEqual(h.sent.at(-1), { op: "press", id: "W1", act: "done" });
 	assert.equal(h.last().level, "info");
-	assert.match(h.last().text, /^W1 done: mp3946-print got it\.$|^W1 done/);
+	assert.match(h.last().text, /^W1 done: app12-print got it\.$|^W1 done/);
 	assert.equal(h.notices.length, 1);
 	assert.equal(h.notices[0]!.to, "main-1");
 	assert.equal(h.events.length, 1);

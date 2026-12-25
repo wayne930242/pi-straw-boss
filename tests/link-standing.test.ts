@@ -63,7 +63,7 @@ function macRouter() {
 	const root = mkdtempSync(join(tmpdir(), "psb-link-standing-"));
 	dirs.push(root);
 	const slot = slotOf(join(root, "state"), { HOME: join(root, "home"), PI_CODING_AGENT_DIR: join(root, "agent") });
-	const mains = [{ id: "s-gma", name: "GMA" }, { id: "s-work", name: "work-on", standing: true }];
+	const mains = [{ id: "s-acme", name: "Acme" }, { id: "s-work", name: "work-on", standing: true }];
 	const posts: { to: string[]; text: string; kind: string }[] = [], sends: Parameters<WaitsDeps["send"]>[1][] = [];
 	const router = createLinkWaits({
 		slot, now: Date.now, log: () => {}, locale: () => "en",

@@ -19,25 +19,25 @@ const slotIn = () => ({ dir: mkdtempSync(join(tmpdir(), "psb-wc-")) }) as Slot;
 const NOW = Date.parse("2026-11-07T10:41:00Z");
 const SENDER = "4f1c9a20-1111-4222-8333-444455556666";
 const OTHER = "9b2e0000-aaaa-4bbb-8ccc-ddddeeeeffff";
-const raiser: Raiser = { id: SENDER, name: "mp3946-print", role: "main", workspace: "MP Center", tab: "MP-3946" };
+const raiser: Raiser = { id: SENDER, name: "app12-print", role: "main", workspace: "MP Center", tab: "APP-12" };
 
-const FONSTAR_ZH = {
+const ACME_ZH = {
 	op: "add", kind: "wait", for: "boss", type: "action", from: SENDER,
-	happened: "fonstar-staging 這台機器的 Tailscale 登入金鑰約 10:30 過期，它現在離線。MP-3946 的列印功能已經部署到那台，但連不上，沒辦法測。",
-	do: "到 Tailscale 管理頁重新授權 fonstar-staging，或把它的金鑰設成不會過期。",
+	happened: "acme-staging 這台機器的 Tailscale 登入金鑰約 10:30 過期，它現在離線。APP-12 的列印功能已經部署到那台，但連不上，沒辦法測。",
+	do: "到 Tailscale 管理頁重新授權 acme-staging，或把它的金鑰設成不會過期。",
 	url: "https://login.tailscale.com/admin/machines",
-	after: "機器連回來後，塔台會請 MP-3946 的 main 驗證列印功能。",
+	after: "機器連回來後，塔台會請 APP-12 的 main 驗證列印功能。",
 };
-const FONSTAR_EN = {
+const ACME_EN = {
 	op: "add", kind: "wait", for: "boss", type: "action", from: SENDER,
-	happened: "The Tailscale login key of fonstar-staging expired about 10:30, so that machine is offline. The print feature of MP-3946 is deployed there but unreachable.",
-	do: "Open the Tailscale admin page and re-authorize fonstar-staging, or set its key to never expire.",
+	happened: "The Tailscale login key of acme-staging expired about 10:30, so that machine is offline. The print feature of APP-12 is deployed there but unreachable.",
+	do: "Open the Tailscale admin page and re-authorize acme-staging, or set its key to never expire.",
 	url: "https://login.tailscale.com/admin/machines",
-	after: "Once the machine is back, the tower asks the main of MP-3946 to check the print feature.",
+	after: "Once the machine is back, the tower asks the main of APP-12 to check the print feature.",
 };
 const toolEnv = (slot: Slot, over: Partial<Parameters<typeof memoryTool>[0]> = {}) => ({
 	slot, workspace: "wA", run: "r1", now: () => NOW, bossEvents: () => [], session: async (q: string) => ({ id: `id-${q}`, name: q }), log: { line() {}, hide() {} },
-	intercomEvents: () => [{ id: "e1", from: { id: SENDER, name: "mp3946-print" } }],
+	intercomEvents: () => [{ id: "e1", from: { id: SENDER, name: "app12-print" } }],
 	raiser: async (id: string): Promise<Raiser | undefined> => (id === SENDER ? raiser : undefined),
 	locale: () => "zh-TW" as const, ...over,
 });
@@ -56,7 +56,7 @@ const lines = (args: Record<string, unknown>, over = {}) => {
 const without = (...names: string[]) => Object.fromEntries(Object.entries(base).filter(([k]) => !names.includes(k)));
 
 test("a good card passes, in Chinese or English, whatever the locale: sb never judges the language", () => {
-	for (const args of [FONSTAR_ZH, FONSTAR_EN]) for (const lang of ["zh-TW", "en"] as const) {
+	for (const args of [ACME_ZH, ACME_EN]) for (const lang of ["zh-TW", "en"] as const) {
 		const got = checkCard(args, ctx({ lang }));
 		assert.equal(got.ok, true, JSON.stringify(got));
 		if (got.ok) assert.equal(got.card.lang, lang, "lang is the locale the brief named, for display only");
@@ -119,7 +119,7 @@ test("choice cards: 2 to 4 options with unique labels, a label of 24 and a then 
 });
 
 test("secret cards: secret.name is required and capped, after is required, self is refused", () => {
-	const secret = { ...without("url"), type: "secret", secret: { name: "the Tailscale auth key for fonstar-staging" } };
+	const secret = { ...without("url"), type: "secret", secret: { name: "the Tailscale auth key for acme-staging" } };
 	assert.equal(checkCard(secret, ctx()).ok, true, "url is optional on a secret");
 	const text = (patch: Record<string, unknown>) => ((checkCard({ ...secret, ...patch }, ctx()) as { lines: string[] }).lines ?? []).join("\n");
 	assert.match(text({ secret: undefined }), /^- secret: missing\. /m);
@@ -140,52 +140,52 @@ test("restates carries from; every failing field is listed in one refusal with t
 	assert.match(message, /^Not recorded: a wait for the boss is a card they act on, and 6 fields need a fix \(nothing was kept; call tower_memory again with every field\)\.\n- /);
 	for (const field of ["happened", "do", "url", "text", "from"]) assert.match(message, new RegExp(`^- ${field}: `, "m"));
 	assert.deepEqual(live(slot), [], "nothing was kept");
-	const one = await refusal(slot, { ...FONSTAR_ZH, happened: undefined });
+	const one = await refusal(slot, { ...ACME_ZH, happened: undefined });
 	assert.match(one, /and 1 field needs a fix/);
 });
 
 // --- the tool: stored entry, from against the run's events, restates ------------------------------------------------------------------------------------------------------
 
-test("the fonstar card is stored with text = do, the card, lang, and the raiser the net named; the brief row and read show it", async () => {
+test("the acme card is stored with text = do, the card, lang, and the raiser the net named; the brief row and read show it", async () => {
 	const slot = slotIn();
-	const got = await tool(slot, FONSTAR_ZH);
+	const got = await tool(slot, ACME_ZH);
 	assert.match(got.text, /Noted \[W1\]/);
 	const [w] = live(slot);
-	assert.equal(w!.text, FONSTAR_ZH.do, "text is do, so every reader of text keeps working");
-	assert.deepEqual(w!.card, { type: "action", lang: "zh-TW", happened: FONSTAR_ZH.happened, do: FONSTAR_ZH.do, url: FONSTAR_ZH.url, after: FONSTAR_ZH.after, from: raiser });
+	assert.equal(w!.text, ACME_ZH.do, "text is do, so every reader of text keeps working");
+	assert.deepEqual(w!.card, { type: "action", lang: "zh-TW", happened: ACME_ZH.happened, do: ACME_ZH.do, url: ACME_ZH.url, after: ACME_ZH.after, from: raiser });
 	const section = memorySection(loadMemory(slot, "wA").memory, NOW).text;
-	assert.match(section, /^- \[W1\] for boss \(action, from mp3946-print\): 到 Tailscale 管理頁重新授權/m);
+	assert.match(section, /^- \[W1\] for boss \(action, from app12-print\): 到 Tailscale 管理頁重新授權/m);
 	for (const line of section.split("\n")) assert.ok(line.length <= 360, `${line.length}`);
-	assert.match((await tool(slot, { op: "read" })).text, /\[W1\] for boss \(action, from mp3946-print\)/);
+	assert.match((await tool(slot, { op: "read" })).text, /\[W1\] for boss \(action, from app12-print\)/);
 });
 
 test("an English card under the zh-TW locale and a Chinese card under en are both accepted; lang is the brief's locale", async () => {
 	const slot = slotIn();
-	await tool(slot, FONSTAR_EN, { locale: () => "zh-TW" });
-	await tool(slot, FONSTAR_ZH, { locale: () => "en" });
+	await tool(slot, ACME_EN, { locale: () => "zh-TW" });
+	await tool(slot, ACME_ZH, { locale: () => "en" });
 	assert.deepEqual(live(slot).map((e) => e.card?.lang), ["zh-TW", "en"]);
 });
 
 test("self stores no raiser; a raiser that left the net is stored gone with the event's name; a session id the run was not sent is refused", async () => {
 	const slot = slotIn();
-	await tool(slot, { ...FONSTAR_ZH, from: "self" });
+	await tool(slot, { ...ACME_ZH, from: "self" });
 	assert.equal(live(slot)[0]!.card!.from, undefined);
-	await tool(slot, FONSTAR_ZH, { raiser: async () => undefined });
-	assert.deepEqual(live(slot)[1]!.card!.from, { id: SENDER, name: "mp3946-print", role: "session", gone: true });
-	assert.match(await refusal(slot, { ...FONSTAR_ZH, from: OTHER }), /sent you nothing in this run/);
-	assert.match(await refusal(slot, { ...FONSTAR_ZH, from: OTHER }, { intercomEvents: () => [{ id: "e9", from: { id: OTHER } }, { id: "e1", from: { id: SENDER } }] }).catch(() => "accepted"), /accepted/, "an event of this run makes the id good");
+	await tool(slot, ACME_ZH, { raiser: async () => undefined });
+	assert.deepEqual(live(slot)[1]!.card!.from, { id: SENDER, name: "app12-print", role: "session", gone: true });
+	assert.match(await refusal(slot, { ...ACME_ZH, from: OTHER }), /sent you nothing in this run/);
+	assert.match(await refusal(slot, { ...ACME_ZH, from: OTHER }, { intercomEvents: () => [{ id: "e9", from: { id: OTHER } }, { id: "e1", from: { id: SENDER } }] }).catch(() => "accepted"), /accepted/, "an event of this run makes the id good");
 });
 
 test("restates drops the old wait (legacy or card) in the same write and carries its from", async () => {
 	const slot = slotIn();
-	updateMemory(slot, "wA", NOW, (m) => addWait(m, NOW, "r0", { text: "Re-auth fonstar-staging (old text)", for: "boss" }));
-	await tool(slot, { ...FONSTAR_ZH, from: undefined, restates: "W1" }).catch((e) => assert.match(e.message, /from: missing/));
+	updateMemory(slot, "wA", NOW, (m) => addWait(m, NOW, "r0", { text: "Re-auth acme-staging (old text)", for: "boss" }));
+	await tool(slot, { ...ACME_ZH, from: undefined, restates: "W1" }).catch((e) => assert.match(e.message, /from: missing/));
 	assert.equal(live(slot).length, 1, "a legacy wait has no from to carry: from is still needed");
-	await tool(slot, { ...FONSTAR_ZH, restates: "W1" });
+	await tool(slot, { ...ACME_ZH, restates: "W1" });
 	assert.deepEqual(live(slot).map((e) => [e.id, e.card?.type]), [["W2", "action"]], "the old one went in the same write");
-	await tool(slot, { ...FONSTAR_ZH, from: undefined, restates: "W2", url: "https://example.org/other" });
+	await tool(slot, { ...ACME_ZH, from: undefined, restates: "W2", url: "https://example.org/other" });
 	assert.deepEqual(live(slot).map((e) => [e.id, e.card?.from?.id]), [["W3", SENDER]], "the card's from is carried");
-	assert.match(await refusal(slot, { ...FONSTAR_ZH, restates: "W99" }), /No such wait W99 to restate/);
+	assert.match(await refusal(slot, { ...ACME_ZH, restates: "W99" }), /No such wait W99 to restate/);
 	assert.equal(live(slot).length, 1);
 });
 
@@ -193,12 +193,12 @@ for (const answered of [false, true]) test(`restating a ${answered ? "previously
 	const minute = 60_000, now = NOW + 25 * 60 * minute, env = { now: () => now };
 	for (const due of [undefined, 20, 2880]) {
 		const slot = slotIn();
-		await tool(slot, { ...FONSTAR_EN, due: 30 });
+		await tool(slot, { ...ACME_EN, due: 30 });
 		updateMemory(slot, "wA", NOW + 20 * minute, m => {
 			Object.assign(m.entries[0]!, { listed: true, reminded: true });
 			if (answered) answerBossWait(m, "W1", NOW + 20 * minute);
 		});
-		const next = { ...FONSTAR_EN, restates: "W1", from: undefined, due };
+		const next = { ...ACME_EN, restates: "W1", from: undefined, due };
 		assert.match(await refusal(slot, { ...next, from: OTHER }, env), /sent you nothing in this run/);
 		const result = await tool(slot, next, env);
 		const m = loadMemory(slot, "wA").memory, [w] = m.entries;
@@ -218,13 +218,13 @@ test("repeated new ids for an open wait, even past lapse, can shorten but never 
 	const next = (max: number) => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % max;
 	for (const due of [undefined, 30, 2880]) {
 		const slot = slotIn();
-		await tool(slot, { ...FONSTAR_EN, due });
+		await tool(slot, { ...ACME_EN, due });
 		let end = NOW + Math.min(1440, due ?? 1440) * 60_000;
 		for (let i = 1; i <= 12; i++) {
 			const now = NOW + (i === 1 ? 15 : i * 180) * 60_000;
 			const shorter = i % 3 ? undefined : 5 + next(2880);
 			if (shorter) end = Math.min(end, now + shorter * 60_000);
-			await tool(slot, { ...FONSTAR_EN, restates: `W${i}`, due: shorter }, { now: () => now });
+			await tool(slot, { ...ACME_EN, restates: `W${i}`, due: shorter }, { now: () => now });
 			const m = loadMemory(slot, "wA").memory;
 			assert.equal(m.entries[0]!.id, `W${i + 1}`);
 			assert.equal(memorySummary(m, end - 1).waits, 1);
@@ -237,8 +237,8 @@ test("a wait for an agent keeps text, on, and due; the cap of 12 open waits is u
 	const slot = slotIn();
 	await tool(slot, { op: "add", kind: "wait", for: "agent", text: "docs to answer", on: "docs-main", due: 30 });
 	assert.equal(live(slot)[0]!.card, undefined);
-	for (let n = 0; n < 11; n++) await tool(slot, FONSTAR_ZH);
-	await assert.rejects(tool(slot, FONSTAR_ZH), /12 open waits/);
+	for (let n = 0; n < 11; n++) await tool(slot, ACME_ZH);
+	await assert.rejects(tool(slot, ACME_ZH), /12 open waits/);
 });
 
 // --- reading the file -----------------------------------------------------------------------------------------------------------------------------------------------
@@ -309,7 +309,7 @@ test("memorySummary: a card wait carries its card and, after a press, the press;
 	m.entries[0]!.answered = new Date(NOW).toISOString();
 	const [card, legacy] = memorySummary(m, NOW).bossWaits;
 	assert.equal(card!.card!.type, "action");
-	assert.deepEqual(card!.card!.from, { id: SENDER, name: "mp3946-print", role: "main", workspace: "MP Center", tab: "MP-3946" });
+	assert.deepEqual(card!.card!.from, { id: SENDER, name: "app12-print", role: "main", workspace: "MP Center", tab: "APP-12" });
 	assert.equal(card!.press!.act, "done");
 	assert.deepEqual([legacy!.card, legacy!.press, legacy!.cut], [undefined, undefined, undefined]);
 });
@@ -358,7 +358,7 @@ test("a card that fits is not cut, and a legacy wait is never counted against th
 test("buildNet: the raiser's unit key is set on a card whose raiser is a unit of the net, and the session id does not reach the page", () => {
 	const SESSIONS = [
 		{ id: "sb-tower-wa", name: "tower · Alpha", herdrLocation: { status: "ok", paneId: "wA:p1", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "T" } } },
-		{ id: SENDER, name: "mp3946-print", herdrLocation: { status: "ok", paneId: "wA:p2", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t2", label: "MP-3946" } } },
+		{ id: SENDER, name: "app12-print", herdrLocation: { status: "ok", paneId: "wA:p2", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t2", label: "APP-12" } } },
 	];
 	const view = (): TowerView => ({ state: "standing", queued: 0, allyRuns: [], notices: [], parked: [], queue: [], memory: memorySummary(memWith(2, (i) => ({ ...base, from: i ? "self" : SENDER })), NOW) });
 	const net = buildNet({

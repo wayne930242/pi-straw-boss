@@ -23,41 +23,41 @@ const { waitCard, safeHref } = await import("../gui/waitcard.ts");
 const { waitActions } = await import("../gui/asks.ts");
 
 const NOW = Date.parse("2026-11-07T11:00:00Z"), AT = "2026-11-07T10:48:00Z"; // 12 minutes before
-const FROM = { name: "mp3946-print", role: "main", workspace: "MP Center", tab: "MP-3946", key: "sb-main-3946" };
-const fonstar = (over: Partial<WaitCardView> = {}): WaitCardView => ({
+const FROM = { name: "app12-print", role: "main", workspace: "MP Center", tab: "APP-12", key: "sb-main-3946" };
+const acme = (over: Partial<WaitCardView> = {}): WaitCardView => ({
 	type: "action", lang: "en",
-	happened: "The Tailscale login key of fonstar-staging expired at about 10:30, so it is offline. The print feature of MP-3946 is deployed there, but nobody can reach it to test it.",
-	do: "Open the Tailscale admin page and re-authorize fonstar-staging, or set its key to never expire.",
-	url: "https://login.tailscale.com/admin/machines", after: "Once the machine is back, the tower asks the MP-3946 main to verify the print feature.", from: { ...FROM }, ...over,
+	happened: "The Tailscale login key of acme-staging expired at about 10:30, so it is offline. The print feature of APP-12 is deployed there, but nobody can reach it to test it.",
+	do: "Open the Tailscale admin page and re-authorize acme-staging, or set its key to never expire.",
+	url: "https://login.tailscale.com/admin/machines", after: "Once the machine is back, the tower asks the APP-12 main to verify the print feature.", from: { ...FROM }, ...over,
 });
 const wait = (card: WaitCardView | undefined, extra: Partial<BossWait> = {}): BossWait => ({ id: "W9", text: card?.do ?? "api-fix asks: deploy ws01?", at: AT, ...(card ? { card } : {}), ...extra });
-const choice = () => fonstar({ type: "choice", do: "Roll the ledger fix out tonight, or wait for Friday?", url: undefined, after: undefined, options: [{ label: "Tonight", then: "The tower asks the main to deploy now." }, { label: "Friday", then: "The tower holds the fix until Friday." }] });
-const secret = (over: Partial<WaitCardView> = {}) => fonstar({ type: "secret", do: "Create a key in the Tailscale admin page and enter it when the entry box opens.", secret: { name: "fonstar-staging Tailscale auth key" }, ...over });
+const choice = () => acme({ type: "choice", do: "Roll the ledger fix out tonight, or wait for Friday?", url: undefined, after: undefined, options: [{ label: "Tonight", then: "The tower asks the main to deploy now." }, { label: "Friday", then: "The tower holds the fix until Friday." }] });
+const secret = (over: Partial<WaitCardView> = {}) => acme({ type: "secret", do: "Create a key in the Tailscale admin page and enter it when the entry box opens.", secret: { name: "acme-staging Tailscale auth key" }, ...over });
 const press = (act: WaitPressView["act"], extra: Partial<WaitPressView> = {}): WaitPressView => ({ act, at: "2026-11-07T10:58:00Z", ...extra });
 const base = { phase: "open" as const, remote: false, open: true, now: NOW };
 const ids = (w: BossWait, extra: Partial<Parameters<typeof cardModel>[0]> = {}, o?: { locale: "en" | "zh-TW" }) => cardModel({ ...base, wait: w, ...extra }, o).buttons.map((b) => b.id);
 
 test("the model: each kind has its buttons in order, the primary first, then the raiser, the reply box, and Skip", () => {
-	assert.deepEqual(ids(wait(fonstar())), ["done", "main", "reply", "skip"]);
+	assert.deepEqual(ids(wait(acme())), ["done", "main", "reply", "skip"]);
 	assert.deepEqual(ids(wait(choice())), ["choose", "choose", "main", "reply", "skip"]);
 	assert.deepEqual(ids(wait(secret())), ["secret", "main", "reply", "skip"]);
 	assert.deepEqual(ids(wait(undefined)), ["restate", "reply", "skip"]);
-	assert.equal(cardModel({ ...base, wait: wait(fonstar()) }).buttons[0]!.primary, true);
+	assert.equal(cardModel({ ...base, wait: wait(acme()) }).buttons[0]!.primary, true);
 	const choose = cardModel({ ...base, wait: wait(choice()) }).buttons.filter((b) => b.id === "choose");
 	assert.deepEqual(choose.map((b) => [b.label, b.then, b.option]), [["Tonight", "The tower asks the main to deploy now.", 0], ["Friday", "The tower holds the fix until Friday.", 1]]);
 	assert.equal(choose.some((b) => b.primary), false, "a choice has no primary: every option is the same width and weight");
 });
 
 test("the model: no Open <raiser> for a tower's own wait, a raiser that left, a raiser the net has no unit for, or a page that cannot open it", () => {
-	assert.equal(ids(wait(fonstar({ from: undefined }))).includes("main"), false, "self");
-	assert.equal(ids(wait(fonstar({ from: { ...FROM, gone: true } }))).includes("main"), false, "gone");
-	assert.equal(ids(wait(fonstar({ from: { name: "x", role: "main" } }))).includes("main"), false, "no unit key");
-	assert.equal(ids(wait(fonstar()), { open: false }).includes("main"), false, "the host has no route");
-	assert.equal(cardModel({ ...base, wait: wait(fonstar()) }).buttons.find((b) => b.id === "main")!.label, m.wc_b_main({ name: "mp3946-print" }));
+	assert.equal(ids(wait(acme({ from: undefined }))).includes("main"), false, "self");
+	assert.equal(ids(wait(acme({ from: { ...FROM, gone: true } }))).includes("main"), false, "gone");
+	assert.equal(ids(wait(acme({ from: { name: "x", role: "main" } }))).includes("main"), false, "no unit key");
+	assert.equal(ids(wait(acme()), { open: false }).includes("main"), false, "the host has no route");
+	assert.equal(cardModel({ ...base, wait: wait(acme()) }).buttons.find((b) => b.id === "main")!.label, m.wc_b_main({ name: "app12-print" }));
 });
 
 test("the model: the parts of a card, in order, with the labels of the kind (a choice says Your call, and its options carry their own after)", () => {
-	const a = cardModel({ ...base, wait: wait(fonstar({ command: "tailscale up" })) });
+	const a = cardModel({ ...base, wait: wait(acme({ command: "tailscale up" })) });
 	assert.deepEqual(a.parts.map((p) => [p.id, p.label]), [["happened", m.wc_p_happened()], ["do", m.wc_p_do()], ["where", m.wc_p_where()], ["after", m.wc_p_after()]]);
 	assert.deepEqual([a.parts[2]!.url, a.parts[2]!.command], ["https://login.tailscale.com/admin/machines", "tailscale up"]);
 	const c = cardModel({ ...base, wait: wait(choice()) });
@@ -69,34 +69,34 @@ test("the model: the parts of a card, in order, with the labels of the kind (a c
 });
 
 test("the model: who raised it, where, and how long ago, in the page's language; a tower's own wait and a raiser that left say so", () => {
-	assert.equal(raisedLine(wait(fonstar()), NOW, { locale: "zh-TW" }), "由 mp3946-print 提出 · MP Center › MP-3946 · 12 分鐘前");
-	assert.equal(raisedLine(wait(fonstar()), NOW, { locale: "en" }), "Raised by mp3946-print · MP Center › MP-3946 · 12m ago");
-	assert.equal(raisedLine(wait(fonstar({ from: undefined })), NOW, { locale: "zh-TW" }), "塔台自己提出 · 12 分鐘前");
-	assert.match(raisedLine(wait(fonstar({ from: { ...FROM, gone: true } })), NOW, { locale: "zh-TW" }), /^由 mp3946-print （已離開） 提出/);
+	assert.equal(raisedLine(wait(acme()), NOW, { locale: "zh-TW" }), "由 app12-print 提出 · MP Center › APP-12 · 12 分鐘前");
+	assert.equal(raisedLine(wait(acme()), NOW, { locale: "en" }), "Raised by app12-print · MP Center › APP-12 · 12m ago");
+	assert.equal(raisedLine(wait(acme({ from: undefined })), NOW, { locale: "zh-TW" }), "塔台自己提出 · 12 分鐘前");
+	assert.match(raisedLine(wait(acme({ from: { ...FROM, gone: true } })), NOW, { locale: "zh-TW" }), /^由 app12-print （已離開） 提出/);
 	assert.equal(ago(AT, NOW + 3 * 3600_000, { locale: "en" }), "3h ago", "hours once an hour has passed");
 	assert.equal(ago(AT, Date.parse(AT) - 5000, { locale: "en" }), "0s ago", "a time in the future reads as 0 s");
 });
 
-test("the model: the boss's words in both languages for the fonstar case", () => {
-	const zh = cardModel({ ...base, wait: wait(fonstar({ lang: "zh-TW" })) }, { locale: "zh-TW" });
-	assert.deepEqual(zh.buttons.map((b) => b.label), ["我做完了", "打開 mp3946-print", "回覆塔台", "略過"]);
+test("the model: the boss's words in both languages for the acme case", () => {
+	const zh = cardModel({ ...base, wait: wait(acme({ lang: "zh-TW" })) }, { locale: "zh-TW" });
+	assert.deepEqual(zh.buttons.map((b) => b.label), ["我做完了", "打開 app12-print", "回覆塔台", "略過"]);
 	assert.deepEqual([zh.tag, zh.parts[0]!.label, zh.parts[1]!.label, zh.parts[2]!.label, zh.parts[3]!.label], ["需要你處理", "發生什麼事", "你要做的事", "在哪裡", "做完之後"]);
-	const en = cardModel({ ...base, wait: wait(fonstar()) }, { locale: "en" });
-	assert.deepEqual(en.buttons.map((b) => b.label), ["I'm done", "Open mp3946-print", "Reply to the tower", "Skip"]);
+	const en = cardModel({ ...base, wait: wait(acme()) }, { locale: "en" });
+	assert.deepEqual(en.buttons.map((b) => b.label), ["I'm done", "Open app12-print", "Reply to the tower", "Skip"]);
 });
 
 test("the model: after a press the line says what was pressed and who was told, and the buttons are off but Skip and the reply box", () => {
-	const done = wait(fonstar(), { answered: "x", press: press("done", { main: { status: "delivered", at: AT } }) });
+	const done = wait(acme(), { answered: "x", press: press("done", { main: { status: "delivered", at: AT } }) });
 	const md = cardModel({ ...base, wait: done }, { locale: "zh-TW" });
-	assert.equal(md.line, "你按了「我做完了」・已通知塔台和 mp3946-print，等塔台確認");
+	assert.equal(md.line, "你按了「我做完了」・已通知塔台和 app12-print，等塔台確認");
 	assert.deepEqual(md.buttons.map((b) => b.id), ["main", "reply", "skip"], "the primary is gone: the line says it");
 	assert.equal(md.buttons.find((b) => b.id === "main")!.disabled, undefined, "the link to the raiser is a way to look, so it stays");
 	assert.equal(md.buttons.find((b) => b.id === "skip")!.disabled, undefined, "Skip stays");
 	const cases: [string, BossWait, RegExp][] = [
-		["queued is told like delivered", wait(fonstar(), { press: press("done", { main: { status: "queued", at: AT } }) }), /tower and mp3946-print were told/],
-		["gone", wait(fonstar(), { press: press("done", { main: { status: "gone", at: AT } }) }), /mp3946-print has left/],
-		["failed", wait(fonstar(), { press: press("done", { main: { status: "failed", at: AT } }) }), /mp3946-print was not reached/],
-		["self", wait(fonstar({ from: undefined }), { press: press("done") }), /^You pressed “I'm done”.*the tower was told/],
+		["queued is told like delivered", wait(acme(), { press: press("done", { main: { status: "queued", at: AT } }) }), /tower and app12-print were told/],
+		["gone", wait(acme(), { press: press("done", { main: { status: "gone", at: AT } }) }), /app12-print has left/],
+		["failed", wait(acme(), { press: press("done", { main: { status: "failed", at: AT } }) }), /app12-print was not reached/],
+		["self", wait(acme({ from: undefined }), { press: press("done") }), /^You pressed “I'm done”.*the tower was told/],
 		["restate", wait(undefined, { press: press("restate") }), /^The tower was asked to rewrite it$/],
 	];
 	for (const [name, w, re] of cases) assert.match(pressedLine(w, { locale: "en" }), re, name);
@@ -107,7 +107,7 @@ test("the model: a pressed choice keeps the picked option marked and turns the r
 	const md = cardModel({ ...base, wait: w }, { locale: "en" });
 	const options = md.buttons.filter((b) => b.id === "choose");
 	assert.deepEqual(options.map((b) => [b.picked ?? false, b.disabled]), [[false, true], [true, true]]);
-	assert.match(md.line, /^You chose: Friday · the tower and mp3946-print were told/);
+	assert.match(md.line, /^You chose: Friday · the tower and app12-print were told/);
 });
 
 test("the model: a secret card has two steps, the start button only on this computer, and the second says where to enter it", () => {
@@ -120,25 +120,25 @@ test("the model: a secret card has two steps, the start button only on this comp
 	const two = cardModel({ ...base, wait: step2 }, { locale: "zh-TW" });
 	assert.equal(two.step, 2);
 	assert.deepEqual(two.buttons.map((b) => [b.id, b.primary ?? false]), [["entered", true], ["main", false], ["reply", false], ["skip", false]]);
-	assert.equal(two.line, "已請 mp3946-print 開啟輸入框。到電腦上 Herdr 的 MP-3946 分頁輸入。");
+	assert.equal(two.line, "已請 app12-print 開啟輸入框。到電腦上 Herdr 的 APP-12 分頁輸入。");
 	assert.equal(cardModel({ ...base, wait: step2, secretOpen: true }, { locale: "zh-TW" }).line, "輸入框已開啟，請到終端機輸入。");
 	assert.equal(cardModel({ ...base, wait: wait(secret({ from: { ...FROM, tab: undefined } }), { press: press("secret") }) }, { locale: "en" }).line.includes("in its terminal"), true, "no tab: its terminal");
 });
 
 test("the model: sending turns the pressed button into Sending… and every button off; a stale stream and an ended wait say so", () => {
-	const sending = cardModel({ ...base, phase: "sending", sending: { id: "done" }, wait: wait(fonstar()) });
+	const sending = cardModel({ ...base, phase: "sending", sending: { id: "done" }, wait: wait(acme()) });
 	assert.deepEqual(sending.buttons.map((b) => [b.id, b.label === m.wc_sending(), b.disabled ?? false]), [["done", true, true], ["main", false, true], ["reply", false, false], ["skip", false, true]]);
 	const choosing = cardModel({ ...base, phase: "sending", sending: { id: "choose", option: 1 }, wait: wait(choice()) });
 	assert.deepEqual(choosing.buttons.filter((b) => b.id === "choose").map((b) => b.label === m.wc_sending()), [false, true], "only the option pressed says it");
-	const stale = cardModel({ ...base, phase: "stale", wait: wait(fonstar()) });
+	const stale = cardModel({ ...base, phase: "stale", wait: wait(acme()) });
 	assert.equal(stale.line, m.wc_stale());
 	assert.equal(stale.buttons.filter((b) => b.id !== "reply").every((b) => b.disabled), true, "the reply fold keeps its own state: an offline page keeps it and says so in the box");
-	const ended = cardModel({ ...base, phase: "ended", wait: wait(fonstar(), { state: "resolved", outcome: "declared done by the tower" }) });
+	const ended = cardModel({ ...base, phase: "ended", wait: wait(acme(), { state: "resolved", outcome: "declared done by the tower" }) });
 	assert.equal(ended.line, m.wc_ended({ outcome: "declared done by the tower" }));
 	assert.deepEqual(ended.buttons, [], "nothing answers an ended wait");
-	assert.equal(cardModel({ ...base, phase: "ended", wait: wait(fonstar(), { state: "resolved" }) }).line, m.wc_ended_plain());
-	const settled = { name: "mp3946-print", quote: "可以", where: "表單", at: "2026-12-25T04:00:00Z" };
-	assert.equal(cardModel({ ...base, phase: "ended", wait: wait(fonstar(), { state: "resolved", outcome: "x", settled }) }, { locale: "zh-TW" }).line, "你已在別處回答（表單），mp3946-print 記下你的話：「可以」", "who wrote his words down, not that the tower confirmed it");
+	assert.equal(cardModel({ ...base, phase: "ended", wait: wait(acme(), { state: "resolved" }) }).line, m.wc_ended_plain());
+	const settled = { name: "app12-print", quote: "可以", where: "表單", at: "2026-12-25T04:00:00Z" };
+	assert.equal(cardModel({ ...base, phase: "ended", wait: wait(acme(), { state: "resolved", outcome: "x", settled }) }, { locale: "zh-TW" }).line, "你已在別處回答（表單），app12-print 記下你的話：「可以」", "who wrote his words down, not that the tower confirmed it");
 });
 
 test("the model: a card the snapshot cut has only its words and no rewrite button until it is read", () => {
@@ -175,19 +175,19 @@ beforeEach(() => {
 afterEach(() => setNavigator(undefined));
 
 test("a box's wait card shows its URL as plain text only: no Open link, no anchor, no href (spec: no URL comes from a box); a local card keeps Open link", () => {
-	const box = rig(wait(fonstar()), { box: true });
+	const box = rig(wait(acme()), { box: true });
 	assert.ok(text(box).includes("https://login.tailscale.com/admin/machines"), "the URL is still readable text");
 	assert.equal(byClass(box, "wc-open").length, 0, "no Open link control");
 	assert.equal((box.el as unknown as El).find((el) => el.tag === "a" && el.getAttribute("href") !== undefined && el.classes.has("wc-open")).length, 0);
 	assert.equal(byClass(box, "wc-url")[0]!.tag, "span");
 	page.body.replaceChildren();
-	assert.equal(byClass(rig(wait(fonstar())), "wc-open").length, 1, "a local card still offers it");
+	assert.equal(byClass(rig(wait(acme())), "wc-open").length, 1, "a local card still offers it");
 });
 
-test("the fonstar card: every part is drawn whole as text, the URL is text with a link that only a click opens, nothing is fetched or opened at mount", () => {
-	const card = rig(wait(fonstar()));
+test("the acme card: every part is drawn whole as text, the URL is text with a link that only a click opens, nothing is fetched or opened at mount", () => {
+	const card = rig(wait(acme()));
 	const t = text(card);
-	for (const part of [fonstar().happened, fonstar().do, "https://login.tailscale.com/admin/machines", fonstar().after!, m.wc_b_done(), m.wc_b_reply(), m.wc_b_skip()]) assert.ok(t.includes(part), `the card says ${part}`);
+	for (const part of [acme().happened, acme().do, "https://login.tailscale.com/admin/machines", acme().after!, m.wc_b_done(), m.wc_b_reply(), m.wc_b_skip()]) assert.ok(t.includes(part), `the card says ${part}`);
 	assert.equal(sent.length, 0, "no request at mount");
 	assert.equal(opened.length, 0, "no window.open at mount: a URL is text opened only by a click");
 	const link = byClass(card, "wc-open")[0]!;
@@ -203,7 +203,7 @@ test("the fonstar card: every part is drawn whole as text, the URL is text with 
 
 test("the card's fields are text: markup in them stays characters, and a URL that is not http(s) is shown but never linked", () => {
 	const bad = "<img src=x onerror=alert(1)> and <b>bold</b>";
-	const card = rig(wait(fonstar({ happened: bad, url: "javascript:alert(1)" })));
+	const card = rig(wait(acme({ happened: bad, url: "javascript:alert(1)" })));
 	assert.equal((card.el as unknown as El).find((el) => el.tag === "img").length, 0, "no element is made from a field");
 	assert.ok(text(card).includes(bad));
 	assert.equal(byClass(card, "wc-open").length, 0, "no link for javascript:");
@@ -214,7 +214,7 @@ test("the card's fields are text: markup in them stays characters, and a URL tha
 });
 
 test("a press posts to the memory route by the wait's id; picking the act only marks it, Send presses, and the host is told what happened", async () => {
-	const card = rig(wait(fonstar()));
+	const card = rig(wait(acme()));
 	pick(card, "done");
 	await settle();
 	assert.equal(sent.length, 0, "a tap on the row only picks it (Q1)");
@@ -227,13 +227,13 @@ test("a press posts to the memory route by the wait's id; picking the act only m
 	assert.equal(pressed.length, 1);
 	assert.match(pressed[0]!, /^You pressed “I'm done”/);
 	assert.equal(card.sending(), false);
-	assert.match(text(card), /mp3946-print were told/, "the pressed line stays on the card until the snapshot brings it");
+	assert.match(text(card), /app12-print were told/, "the pressed line stays on the card until the snapshot brings it");
 	assert.equal(act(card, "done"), undefined, "and the primary is gone");
 });
 
 test("a refused press says why under the buttons and turns them on again", async () => {
 	reply = { ok: false, status: 409, body: { error: "refused", reason: "W9 was pressed already: I'm done at 10:58" } };
-	const card = rig(wait(fonstar()));
+	const card = rig(wait(acme()));
 	go(card, "done");
 	await settle();
 	assert.equal(pressed.length, 0);
@@ -278,7 +278,7 @@ test("a secret card on this computer starts with one press that leaves the card 
 
 test("a secret card's second step says where to enter it and finishes with done", async () => {
 	const card = rig(wait(secret(), { press: press("secret", { secretAsked: "2026-11-07T10:58:00Z" }) }));
-	assert.ok(text(card).includes(m.wc_secret_asked({ name: "mp3946-print", tab: "MP-3946" })));
+	assert.ok(text(card).includes(m.wc_secret_asked({ name: "app12-print", tab: "APP-12" })));
 	card.secretWhen(() => true);
 	card.update(wait(secret(), { press: press("secret", { secretAsked: "2026-11-07T10:58:00Z" }) }));
 	assert.ok(text(card).includes(m.wc_secret_open()), "the raiser's dialog is pending: enter it in the terminal");
@@ -288,14 +288,14 @@ test("a secret card's second step says where to enter it and finishes with done"
 });
 
 test("Skip is two taps: picking it shows the tells line and the reason box and sends nothing; Send declines with the reason; picking another act folds them (WC-D1 on the panel)", async () => {
-	const card = rig(wait(fonstar()));
+	const card = rig(wait(acme()));
 	const box = byClass(card, "wc-reveal")[0]!;
 	assert.equal(box.hidden, true);
 	pick(card, "skip");
 	await settle();
 	assert.equal(sent.length, 0, "the first tap sends nothing");
 	assert.equal(box.hidden, false);
-	assert.equal(byClass(card, "wc-skip-tells")[0]!.textContent, m.wc_skip_tells({ name: "mp3946-print" }));
+	assert.equal(byClass(card, "wc-skip-tells")[0]!.textContent, m.wc_skip_tells({ name: "app12-print" }));
 	assert.equal(card.confirming(), true);
 	pick(card, "done");
 	assert.equal(box.hidden, true, "another act folds the reason box");
@@ -312,7 +312,7 @@ test("Skip is two taps: picking it shows the tells line and the reason box and s
 });
 
 test("Skip without a reason sends none, and for a tower's own wait it tells only the tower", async () => {
-	const card = rig(wait(fonstar({ from: undefined })));
+	const card = rig(wait(acme({ from: undefined })));
 	pick(card, "skip");
 	assert.equal(byClass(card, "wc-skip-tells")[0]!.textContent, m.wc_skip_tells_tower());
 	send(card).click();
@@ -321,7 +321,7 @@ test("Skip without a reason sends none, and for a tower's own wait it tells only
 });
 
 test("Reply picked shows the answer box; Send is off until it holds words, and sends them to the tower's input with the wait's id; the box empties and the host hears it", async () => {
-	const card = rig(wait(fonstar()));
+	const card = rig(wait(acme()));
 	const reveal = byClass(card, "wc-reveal")[0]!, box = byClass(card, "wait-box")[0]!;
 	assert.equal(reveal.hidden, true);
 	pick(card, "reply");
@@ -341,7 +341,7 @@ test("Reply picked shows the answer box; Send is off until it holds words, and s
 });
 
 test("foldReply puts the reply row back unpicked and keeps the draft: Escape's step for the dialog and Zen", () => {
-	const card = rig(wait(fonstar()));
+	const card = rig(wait(acme()));
 	assert.equal(card.foldReply(), false, "nothing to fold");
 	pick(card, "reply");
 	byClass(card, "wait-box")[0]!.value = "draft";
@@ -369,10 +369,10 @@ test("the card is the question panel: a section.ask with the head, the context, 
 });
 
 test("a pick whose row is gone (the wait was pressed elsewhere meanwhile) is dropped: Send is off and no row is marked", () => {
-	const card = rig(wait(fonstar()));
+	const card = rig(wait(acme()));
 	pick(card, "done");
 	assert.equal(send(card).disabled, false);
-	card.update(wait(fonstar(), { answered: AT, press: press("done", { main: { status: "delivered", at: AT } }) }));
+	card.update(wait(acme(), { answered: AT, press: press("done", { main: { status: "delivered", at: AT } }) }));
 	assert.equal(act(card, "done"), undefined, "the act is gone");
 	assert.equal(send(card).disabled, true, "nothing picked, nothing to send");
 	assert.equal(card.confirming(), false);
@@ -380,7 +380,7 @@ test("a pick whose row is gone (the wait was pressed elsewhere meanwhile) is dro
 });
 
 test("the raiser's link is a quiet link beside Send, not an act row; a parked card says so in the head and keeps its acts (auto mode §7)", () => {
-	const card = rig(wait(fonstar(), { parked: true }));
+	const card = rig(wait(acme(), { parked: true }));
 	const link = byClass(card, "wc-main")[0]!;
 	assert.ok(link.classes.has("cmp-link"));
 	assert.equal(link.parent, send(card).parent, "in the same row as Send");
@@ -398,23 +398,23 @@ test("a parked secret card has no start row and says to end auto mode in the sta
 });
 
 test("a head wait's card names the head tower in its own words (Q3), a workspace's keeps the tower", () => {
-	const head = rig(wait(fonstar()), { head: true });
+	const head = rig(wait(acme()), { head: true });
 	assert.equal(act(head, "reply")!.textContent, m.wc_b_reply_head());
 	pick(head, "skip");
-	assert.equal(byClass(head, "wc-skip-tells")[0]!.textContent, m.wc_skip_tells_head({ name: "mp3946-print" }));
+	assert.equal(byClass(head, "wc-skip-tells")[0]!.textContent, m.wc_skip_tells_head({ name: "app12-print" }));
 	assert.notEqual(m.wc_b_reply_head(), m.wc_b_reply());
 	page.body.replaceChildren();
-	assert.equal(act(rig(wait(fonstar())), "reply")!.textContent, m.wc_b_reply());
-	assert.equal(cardModel({ ...base, head: true, wait: wait(fonstar({ from: undefined })) }).raised.startsWith(m.wc_raised_self_head()), true);
+	assert.equal(act(rig(wait(acme())), "reply")!.textContent, m.wc_b_reply());
+	assert.equal(cardModel({ ...base, head: true, wait: wait(acme({ from: undefined })) }).raised.startsWith(m.wc_raised_self_head()), true);
 	assert.equal(cardModel({ ...base, head: true, wait: wait(undefined) }).tag, m.wc_tag_legacy_head());
 	assert.equal(cardModel({ ...base, head: true, wait: wait(undefined, { press: press("restate") }) }).line, m.wc_pressed_restate_head());
-	assert.equal(cardModel({ ...base, head: true, phase: "ended", wait: wait(fonstar(), { state: "resolved", outcome: "ok" }) }).line, m.wc_ended_head({ outcome: "ok" }));
-	const done = cardModel({ ...base, head: true, wait: wait(fonstar(), { press: press("done", { main: { status: "delivered", at: AT } }) }) });
-	assert.equal(done.line.endsWith(m.wc_told_both_head({ name: "mp3946-print" })), true);
+	assert.equal(cardModel({ ...base, head: true, phase: "ended", wait: wait(acme(), { state: "resolved", outcome: "ok" }) }).line, m.wc_ended_head({ outcome: "ok" }));
+	const done = cardModel({ ...base, head: true, wait: wait(acme(), { press: press("done", { main: { status: "delivered", at: AT } }) }) });
+	assert.equal(done.line.endsWith(m.wc_told_both_head({ name: "app12-print" })), true);
 });
 
 test("copying a command puts it on the clipboard and posts nothing; where the clipboard is not allowed the text is selected and the card says to long-press", async () => {
-	const card = rig(wait(fonstar({ url: undefined, command: "tailscale up --force-reauth\nsudo systemctl restart tailscaled" })));
+	const card = rig(wait(acme({ url: undefined, command: "tailscale up --force-reauth\nsudo systemctl restart tailscaled" })));
 	const pre = byClass(card, "wc-cmd")[0]!;
 	assert.equal(pre.tag, "pre");
 	assert.equal(pre.textContent, "tailscale up --force-reauth\nsudo systemctl restart tailscaled");
@@ -441,16 +441,16 @@ test("copying a command puts it on the clipboard and posts nothing; where the cl
 });
 
 test("a folded device wait shows the subject even from a peer whose text is the action hint", () => {
-	const body = { ...fonstar(), from: { name: "box", role: "device" } };
+	const body = { ...acme(), from: { name: "box", role: "device" } };
 	const card = rig(wait(body, { text: body.do }), { host: "row" });
 	assert.equal(byClass(card, "wc-do")[0]!.textContent, body.happened);
 });
 
 test("a row folds the card to one line with no press beside it; a tap on the line unfolds the panel, and an update keeps it unfolded (Q1)", () => {
-	const card = rig(wait(fonstar()), { host: "row" });
+	const card = rig(wait(acme()), { host: "row" });
 	const fold = byClass(card, "wc-fold")[0]!;
 	assert.equal(card.el.getAttribute("data-folded"), "true");
-	assert.ok(fold.textContent.includes(m.wc_tag_action()) && fold.textContent.includes(fonstar().do) && fold.textContent.includes("mp3946-print"), "tag, what to do, who raised it");
+	assert.ok(fold.textContent.includes(m.wc_tag_action()) && fold.textContent.includes(acme().do) && fold.textContent.includes("app12-print"), "tag, what to do, who raised it");
 	assert.equal(byClass(card, "wc-parts")[0]!.hidden, true);
 	assert.equal(byClass(card, "ask-opts")[0]!.hidden, true, "no inline act: a folded row loses its button");
 	assert.equal(send(card).parent!.hidden, true);
@@ -458,13 +458,13 @@ test("a row folds the card to one line with no press beside it; a tap on the lin
 	assert.equal(card.el.getAttribute("data-folded"), "false");
 	assert.equal(byClass(card, "wc-parts")[0]!.hidden, false);
 	assert.equal(byClass(card, "ask-opts")[0]!.hidden, false);
-	card.update(wait(fonstar(), { at: AT }), true);
+	card.update(wait(acme(), { at: AT }), true);
 	assert.equal(card.el.getAttribute("data-folded"), "false", "unfolded across a redraw");
 	assert.ok(text(card).includes(m.wc_b_reply()));
 });
 
 test("a successful press folds the row before its snapshot arrives; opening it again survives that snapshot", async () => {
-	const card = rig(wait(fonstar()), { host: "row" });
+	const card = rig(wait(acme()), { host: "row" });
 	byClass(card, "wc-fold")[0]!.click();
 	go(card, "done");
 	await settle();
@@ -472,14 +472,14 @@ test("a successful press folds the row before its snapshot arrives; opening it a
 	assert.match(byClass(card, "wc-fold")[0]!.textContent, /I'm done.*confirm/);
 	assert.equal(note(card).hidden, true);
 	byClass(card, "wc-fold")[0]!.click();
-	card.update(wait(fonstar(), { press: reply.body.press } as Partial<BossWait>));
+	card.update(wait(acme(), { press: reply.body.press } as Partial<BossWait>));
 	assert.equal(card.el.dataset.folded, "false");
 	for (const id of ["reply", "skip"]) assert.equal(act(card, id)!.disabled, false);
 });
 
 test("outside the dock's dialog a long part is clamped to three lines with a More toggle", () => {
 	const long = "x".repeat(150);
-	const card = rig(wait(fonstar({ happened: long, do: "Re-authorize it.", after: "Then it goes on." })), { host: "row" });
+	const card = rig(wait(acme({ happened: long, do: "Re-authorize it.", after: "Then it goes on." })), { host: "row" });
 	(card.el as unknown as El).find((el) => el.classes.has("wc-fold"))[0]!.click();
 	assert.equal(byClass(card, "wc-clamp").length, 1, "the long part is clamped, the short ones are not");
 	const more = byClass(card, "wc-more")[0]!;
@@ -490,33 +490,33 @@ test("outside the dock's dialog a long part is clamped to three lines with a Mor
 });
 
 test("a stale stream turns the buttons off and says so; an ended wait is struck with the tower's outcome", () => {
-	const card = rig(wait(fonstar()));
-	card.update(wait(fonstar()), false);
+	const card = rig(wait(acme()));
+	card.update(wait(acme()), false);
 	assert.ok(text(card).includes(m.wc_stale()));
 	assert.equal(act(card, "done")!.disabled, true);
 	assert.equal(send(card).disabled, true, "Send is off with the stream");
-	card.update(wait(fonstar(), { state: "resolved", outcome: "done, verified" }), true, true);
+	card.update(wait(acme(), { state: "resolved", outcome: "done, verified" }), true, true);
 	assert.equal(card.el.getAttribute("data-phase"), "ended");
 	assert.ok(text(card).includes(m.wc_ended({ outcome: "done, verified" })));
 	assert.equal(act(card, "done"), undefined);
 });
 
 test("a card the snapshot cut is read whole from the memory route once, and drawn from it", async () => {
-	reply = { ok: true, status: 200, body: { rev: 2, proposals: [], entries: [{ ...wait(fonstar()), card: { ...fonstar(), from: { id: "raw-session-id", name: "mp3946-print", role: "main" } } }] } };
+	reply = { ok: true, status: 200, body: { rev: 2, proposals: [], entries: [{ ...wait(acme()), card: { ...acme(), from: { id: "raw-session-id", name: "app12-print", role: "main" } } }] } };
 	const card = rig(wait(undefined, { cut: true }));
-	assert.equal(text(card).includes(fonstar().happened), false);
+	assert.equal(text(card).includes(acme().happened), false);
 	await settle();
 	assert.deepEqual(sent.map((s) => s.body), [{ op: "read" }]);
 	card.update(wait(undefined, { cut: true }));
 	await settle();
 	assert.equal(sent.length, 1, "read once");
-	assert.ok(text(card).includes(fonstar().happened));
+	assert.ok(text(card).includes(acme().happened));
 	assert.equal(card.el.dataset.kind, "action");
 	assert.equal((card.el as unknown as El).dump().includes("raw-session-id"), false, "a raw session id never reaches the page");
 });
 
 test("Enter on a card takes the chosen act, else the first row", () => {
-	const a = rig(wait(fonstar()));
+	const a = rig(wait(acme()));
 	assert.equal(a.enter(), true);
 	assert.equal(page.activeElement, act(a, "done"));
 	page.body.replaceChildren();
@@ -565,15 +565,15 @@ test("Raven's ticks stay off a card nested in the tower card, the tower's notice
 
 // RR-F002 (todo #121 task 7): a wait card turned off because its unit's box is away says box_answer_blocked in the status line (role=status) and in the reply box's note; the stale-connection words are for a stream that is the cause.
 test("RR-F002 the model: a stale card with a box reason shows the reason in place of the connection words", () => {
-	const stale = cardModel({ ...base, phase: "stale", wait: wait(fonstar()), blocked: m.box_answer_blocked() });
+	const stale = cardModel({ ...base, phase: "stale", wait: wait(acme()), blocked: m.box_answer_blocked() });
 	assert.equal(stale.line, m.box_answer_blocked());
 	assert.equal(stale.buttons.filter((b) => b.id !== "reply").every((b) => b.disabled), true, "the buttons are off as for a stale stream");
-	assert.equal(cardModel({ ...base, phase: "stale", wait: wait(fonstar()) }).line, m.wc_stale(), "no reason: the stream is the cause");
+	assert.equal(cardModel({ ...base, phase: "stale", wait: wait(acme()) }).line, m.wc_stale(), "no reason: the stream is the cause");
 });
 
 test("RR-F002 the card: a card off for an away box says box_answer_blocked in its status (not the stale words), and the box's return clears it", () => {
-	const card = rig(wait(fonstar()));
-	card.update(wait(fonstar()), false, false, m.box_answer_blocked());
+	const card = rig(wait(acme()));
+	card.update(wait(acme()), false, false, m.box_answer_blocked());
 	const status = note(card);
 	assert.equal(status.getAttribute("role"), "status");
 	assert.equal(status.textContent, m.box_answer_blocked());
@@ -582,9 +582,9 @@ test("RR-F002 the card: a card off for an away box says box_answer_blocked in it
 	pick(card, "reply");
 	assert.equal(send(card).disabled, true, "nothing is sent while the box is away");
 	assert.equal(status.textContent, m.box_answer_blocked(), "the same line, with the reply picked");
-	card.update(wait(fonstar()), false);
+	card.update(wait(acme()), false);
 	assert.equal(status.textContent, m.wc_stale(), "a dropped stream alone: the connection words");
-	card.update(wait(fonstar()), true);
+	card.update(wait(acme()), true);
 	assert.equal(status.textContent, "");
 	assert.equal(act(card, "done")!.disabled, false);
 });
@@ -600,7 +600,7 @@ test("wg-F003: what you do is the panel's question: read whole at any length out
 	assert.ok(long.length > 90);
 	for (const host of ["row", "zen"] as const) {
 		page.body.replaceChildren();
-		const card = rig(wait(fonstar({ do: long, happened: "It expired." })), { host });
+		const card = rig(wait(acme({ do: long, happened: "It expired." })), { host });
 		if (host === "row") unfold(card);
 		const q = byClass(card, "ask-q")[0]!;
 		assert.equal(q.classes.has("wc-clamp"), false, `${host}: the question is not clamped`);
@@ -633,9 +633,9 @@ test("wg-F005: after a choice is pressed the group's tab stop is the first row t
 });
 
 test("wg-F006: a wait that ended keeps no Send", () => {
-	const card = rig(wait(fonstar()));
+	const card = rig(wait(acme()));
 	assert.equal(send(card).parent!.hidden, false);
-	card.update(wait(fonstar(), { state: "resolved", outcome: "declared done by the tower" }));
+	card.update(wait(acme(), { state: "resolved", outcome: "declared done by the tower" }));
 	assert.equal(send(card).parent!.hidden, true, "no dead button under the outcome");
 	assert.ok(note(card).textContent.includes("declared done by the tower"));
 });
@@ -644,7 +644,7 @@ test("wg-F007: a reply on a head card says the head tower took it, a workspace c
 	for (const [head, said] of [[true, m.wait_sent_head()], [false, m.wait_sent()]] as const) {
 		page.body.replaceChildren();
 		pressed.length = 0;
-		const card = rig(wait(fonstar()), head ? { head: true } : {});
+		const card = rig(wait(acme()), head ? { head: true } : {});
 		pick(card, "reply");
 		byClass(card, "wait-box")[0]!.value = "later";
 		byClass(card, "wait-box")[0]!.dispatchEvent(new Event("input"));
@@ -656,7 +656,7 @@ test("wg-F007: a reply on a head card says the head tower took it, a workspace c
 });
 
 test("wg-F008: Enter in Skip's reason box moves on to Send and declines nothing; a second Enter on Send is the press. Enter in the reply box still sends it", async () => {
-	const card = rig(wait(fonstar()));
+	const card = rig(wait(acme()));
 	pick(card, "skip");
 	const why = byClass(card, "wc-skip-reason")[0]!;
 	why.value = "no";
@@ -668,7 +668,7 @@ test("wg-F008: Enter in Skip's reason box moves on to Send and declines nothing;
 	await settle();
 	assert.deepEqual(sent.map((s) => s.body), [{ op: "press", id: "W9", act: "decline", reason: "no" }]);
 	page.body.replaceChildren();
-	const r = rig(wait(fonstar()));
+	const r = rig(wait(acme()));
 	pick(r, "reply");
 	const box = byClass(r, "wait-box")[0]!;
 	box.value = "ok";
@@ -681,7 +681,7 @@ test("wg-F008: Enter in Skip's reason box moves on to Send and declines nothing;
 });
 
 test("wg-F009: folding a row drops its pick, so an unfolded card never opens with Skip marked", () => {
-	const card = rig(wait(fonstar()), { host: "row" });
+	const card = rig(wait(acme()), { host: "row" });
 	unfold(card);
 	pick(card, "skip");
 	assert.equal(send(card).disabled, false);
@@ -693,7 +693,7 @@ test("wg-F009: folding a row drops its pick, so an unfolded card never opens wit
 });
 
 test("wg-F010: a reason typed under Skip goes with no other act, and an accepted press clears the pick (Send is off, nothing is marked)", async () => {
-	const card = rig(wait(fonstar()));
+	const card = rig(wait(acme()));
 	pick(card, "skip");
 	byClass(card, "wc-skip-reason")[0]!.value = "not needed";
 	go(card, "done");

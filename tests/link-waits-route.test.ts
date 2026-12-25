@@ -70,7 +70,7 @@ test("a wait that names a live main by name is told to that main alone, in a cod
 });
 
 test("D9: no owner it names: the workspace's standing mains are told, never every main; with no standing main, a card at once and no wake", async () => {
-	const w = world({ mains: [{ id: "s-gma", name: "GMA" }, { id: "s-work", name: "work-on", standing: true }, { id: "s-docs", name: "docs" }] });
+	const w = world({ mains: [{ id: "s-acme", name: "Acme" }, { id: "s-work", name: "work-on", standing: true }, { id: "s-docs", name: "docs" }] });
 	await w.router.take(item({ owner: "" }), "w15X");
 	await w.router.take(item({ owner: "integ moldplan-center" }), "w15X");
 	assert.deepEqual(w.posts.map((p) => p.to), [["s-work"], ["s-work"]], "the standing main only, also for an owner that matches nobody");
@@ -159,7 +159,7 @@ test("D12: a notice (no ask, no reply expected, no [waits on you] line) opens no
 	await none.router.tick();
 	assert.deepEqual(ledger().map((e) => [e.kind, e.state]), [["notice", "expired"], ["notice", "expired"]], "it lapses after a day");
 	rmSync(join(root, "state"), { recursive: true, force: true });
-	const s = world({ mains: [{ id: "s-gma", name: "GMA" }, { id: "s-work", name: "work-on", standing: true }] });
+	const s = world({ mains: [{ id: "s-acme", name: "Acme" }, { id: "s-work", name: "work-on", standing: true }] });
 	await esc(s, "incident", "FYI: the box train is held.");
 	assert.deepEqual(s.posts.map((p) => [p.to, p.kind]), [[["s-work"], "link_wait"]]);
 	assert.match(s.posts[0]!.text, /sent a notice that touches work in this workspace \(L1, .*\): information only, with nothing to answer and no card for the boss/);
@@ -631,8 +631,8 @@ test("WR3B-F002: a card's excerpt of the teammate's message carries no control o
 
 // D13 (0.81.3): a teammate's question or notice for this computer's standing main comes as a wait with a `kind`; the router tells the standing main in a code-written line, never the main a stray owner names, and the text stays in board_read.
 test("D13: a question for the standing main: a wake that says it asks you with no peer text, a board_read row, and done sends the answer as written to the asker's ask, then the state; with no standing main, a card that says it asks", async () => {
-	const w = world({ mains: [{ id: "s-gma", name: "GMA" }, { id: "s-work", name: "work-on", standing: true }] });
-	assert.equal(await w.router.take(item({ kind: "question", owner: "GMA", what: "merge !13 before the train?" }), "w15X"), true);
+	const w = world({ mains: [{ id: "s-acme", name: "Acme" }, { id: "s-work", name: "work-on", standing: true }] });
+	assert.equal(await w.router.take(item({ kind: "question", owner: "Acme", what: "merge !13 before the train?" }), "w15X"), true);
 	assert.deepEqual(w.posts.map((p) => [p.to, p.kind, p.wait]), [[["s-work"], "link_wait", "L1"]], "the standing main, not the main the owner names");
 	assert.match(w.posts[0]!.text, /waydosoft asks you, a standing main of this workspace, a question \(L1\)\. Read it with board_read \{only:"waits", wait:"L1"\}/);
 	assert.doesNotMatch(w.posts[0]!.text, /merge|please|!13|train/, "no word of the teammate's (D1)");
@@ -642,7 +642,7 @@ test("D13: a question for the standing main: a wake that says it asks you with n
 	assert.deepEqual([answer!.inReplyTo, answer!.text], [ASK, "Yes, merge it; the train waits."]);
 	assert.deepEqual([state!.wait?.state, state!.wait?.kind], ["done", undefined]);
 	rmSync(join(root, "state"), { recursive: true, force: true });
-	const none = world({ mains: [{ id: "s-gma", name: "GMA" }] });
+	const none = world({ mains: [{ id: "s-acme", name: "Acme" }] });
 	await none.router.take(item({ kind: "question" }), "w15X");
 	assert.deepEqual(none.posts, [], "a coordinator is not told");
 	assert.match(cards()[0]!.card!.happened, /^waydosoft \(teammate device\) asks this computer's standing main: «merge !13»\./);

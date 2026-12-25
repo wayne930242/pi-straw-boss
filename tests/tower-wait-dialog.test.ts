@@ -197,7 +197,7 @@ test("an empty box, Shift+Enter, and a stream that is not live send nothing", as
 
 // --- a wait card (docs/specs/2026-11-07-wait-cards.md): the dialog draws the card whole, its primary presses at the memory route, the secret card stays for its second step ---------------------------------------------------------
 
-const CARD = { type: "action" as const, lang: "en" as const, happened: "The Tailscale login key of fonstar-staging expired, so it is offline.", do: "Open the Tailscale admin page and re-authorize fonstar-staging.", url: "https://login.tailscale.com/admin/machines", after: "The tower asks the MP-3946 main to verify the print feature.", from: { name: "mp3946-print", role: "main", workspace: "MP Center", tab: "MP-3946", key: "sb-main-3946" } };
+const CARD = { type: "action" as const, lang: "en" as const, happened: "The Tailscale login key of acme-staging expired, so it is offline.", do: "Open the Tailscale admin page and re-authorize acme-staging.", url: "https://login.tailscale.com/admin/machines", after: "The tower asks the APP-12 main to verify the print feature.", from: { name: "app12-print", role: "main", workspace: "MP Center", tab: "APP-12", key: "sb-main-3946" } };
 const cardAlert = (card: typeof CARD | Record<string, unknown>, press?: Record<string, unknown>) => {
 	const entry = { id: "W9", text: String((card as typeof CARD).do), at: new Date().toISOString(), card, ...(press ? { press } : {}) };
 	return { ...wait, key: "wait\u001fw\u001fW9", wait: { id: "W9", text: entry.text, entry } };
@@ -208,7 +208,7 @@ test("a card wait's dialog draws the whole card and the footer row, and I'm done
 	const a = cardAlert(CARD);
 	layer.alerts([a as never], new Map([[a.key, a as never]]));
 	layer.stack.show(a as never);
-	for (const part of [CARD.happened, CARD.do, CARD.url, CARD.after, m.wc_tag_action(), m.wc_b_done(), m.wc_b_main({ name: "mp3946-print" })]) assert.ok(dock.textContent.includes(part), part);
+	for (const part of [CARD.happened, CARD.do, CARD.url, CARD.after, m.wc_tag_action(), m.wc_b_done(), m.wc_b_main({ name: "app12-print" })]) assert.ok(dock.textContent.includes(part), part);
 	assert.equal(dock.all((el) => Boolean(el.getAttribute("class")?.includes("wc-clamp"))).length, 0, "the dialog shows every part whole");
 	const footer = dock.all((el) => el.tagName === "footer")[0]!;
 	assert.deepEqual(footer.children.filter((el) => el.tagName === "a" || el.tagName === "button").map((el) => el.textContent), [m.wait_goto(), m.later()]);
@@ -233,7 +233,7 @@ test("a head wait's dialog says the head tower in the card's words, a workspace 
 
 test("a secret card's start press leaves the dialog open; its second step says where to enter the secret, and the terminal once the raiser's secret_drop dialog is pending", async () => {
 	const layer = mount();
-	const secret = { ...CARD, type: "secret" as const, secret: { name: "fonstar-staging Tailscale auth key" } };
+	const secret = { ...CARD, type: "secret" as const, secret: { name: "acme-staging Tailscale auth key" } };
 	reply = { ok: true, status: 200, body: { ...MEMORY, press: { act: "secret", at: new Date().toISOString(), secretAsked: new Date().toISOString() } } };
 	const a = cardAlert(secret);
 	layer.alerts([a as never], new Map([[a.key, a as never]]));
@@ -243,10 +243,10 @@ test("a secret card's start press leaves the dialog open; its second step says w
 	await settle();
 	assert.deepEqual(sent.map((s) => s.body), [{ op: "press", id: "W9", act: "secret" }]);
 	assert.equal(layer.stack.open.length, 1, "the first step ends nothing");
-	assert.ok(dock.textContent.includes(m.wc_secret_asked({ name: "mp3946-print", tab: "MP-3946" })));
+	assert.ok(dock.textContent.includes(m.wc_secret_asked({ name: "app12-print", tab: "APP-12" })));
 	assert.ok(button(m.wc_b_entered()), "I've entered it takes the place of Start");
 	const asked = cardAlert(secret, { act: "secret", at: new Date().toISOString(), secretAsked: new Date().toISOString() });
-	const raiser = { key: "sb-main-3946", ws: "w", name: "mp3946-print", role: "main", mark: "waiting" as const, at: 1, since: 1, pending: { callId: "c1", tool: "secret_drop", why: "It waits for a secret." } };
+	const raiser = { key: "sb-main-3946", ws: "w", name: "app12-print", role: "main", mark: "waiting" as const, at: 1, since: 1, pending: { callId: "c1", tool: "secret_drop", why: "It waits for a secret." } };
 	layer.alerts([asked as never, raiser as never], new Map([[asked.key, asked as never], [raiser.key, raiser as never]]));
 	assert.ok(dock.textContent.includes(m.wc_secret_open()), "the dialog is pending in the raiser's terminal");
 });

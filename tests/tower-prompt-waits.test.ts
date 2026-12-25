@@ -109,7 +109,7 @@ class FakeSource implements PromptSource {
 }
 const card = (id: string, over: Partial<NonNullable<ViewEntry["card"]>> = {}, extra: Partial<ViewEntry> = {}): ViewEntry => ({
 	id, kind: "wait", text: `do ${id}`, at: new Date(NOW - 12 * 60_000).toISOString(), state: "open",
-	card: { type: "action", lang: "en", happened: `${id} happened`, do: `do ${id}`, from: { id: "m1", name: "mp3946-print", role: "main" }, ...over }, ...extra,
+	card: { type: "action", lang: "en", happened: `${id} happened`, do: `do ${id}`, from: { id: "m1", name: "app12-print", role: "main" }, ...over }, ...extra,
 });
 const tower = (waits: ViewEntry[], over: Partial<Tower> = {}): Tower => ({ workspace: "wA", label: "Alpha", own: true, waits, ...over });
 
@@ -141,12 +141,12 @@ const count = (text: string, part: string) => text.split(part).length - 1;
 
 test("the block of waiting cards is printed under the state line when the digest changes, once, with the tag, what you do, the raiser, and parked; five lines and a count; empty says so; no bell", async () => {
 	const source = new FakeSource();
-	source.digest([{ id: "W2", type: "choice", do: "Deploy now?", from: "mp3946-print", parked: true }, { id: "W1", type: "action", do: "Re-authorize" }]);
+	source.digest([{ id: "W2", type: "choice", do: "Deploy now?", from: "app12-print", parked: true }, { id: "W1", type: "action", do: "Re-authorize" }]);
 	const p = screen(source);
 	await until(() => p.text().includes("waits for you (2)"), "the block");
 	const text = p.text();
 	assert.ok(text.indexOf("standing by") < text.indexOf("waits for you (2)"), "under the state line");
-	assert.match(text, /\? waits for you \(2\)\n {2}W2 choice · Deploy now\? · from mp3946-print · parked\n {2}W1 action · Re-authorize\n/);
+	assert.match(text, /\? waits for you \(2\)\n {2}W2 choice · Deploy now\? · from app12-print · parked\n {2}W1 action · Re-authorize\n/);
 	await until(() => count(p.text(), "standing by") >= 1, "a poll");
 	await new Promise((r) => setTimeout(r, 80)); // several polls with the same digest
 	assert.equal(count(p.text(), "waits for you (2)"), 1, "the same digest is not printed again");
@@ -166,10 +166,10 @@ test("the block of waiting cards is printed under the state line when the digest
 
 test("the block speaks Traditional Chinese for a zh-TW boss, and a prompt of an older server (no digest) shows none", async () => {
 	const source = new FakeSource();
-	source.digest([{ id: "W1", type: "action", do: "重新授權", from: "mp3946-print", parked: true }, ...Array.from({ length: 5 }, (_, i) => ({ id: `W${i + 2}`, type: "secret", do: `卡片 ${i + 2}` }))]);
+	source.digest([{ id: "W1", type: "action", do: "重新授權", from: "app12-print", parked: true }, ...Array.from({ length: 5 }, (_, i) => ({ id: `W${i + 2}`, type: "secret", do: `卡片 ${i + 2}` }))]);
 	const p = screen(source, { locale: "zh-TW" });
 	await until(() => p.text().includes("等你處理（6）"), "the block");
-	assert.match(p.text(), /W1 動作 · 重新授權 · 由 mp3946-print · 已暫放/);
+	assert.match(p.text(), /W1 動作 · 重新授權 · 由 app12-print · 已暫放/);
 	assert.match(p.text(), /還有 1 張：\/wait/);
 	assert.match(p.text(), /\/wait\s+處理等你的卡片/, "the hint row");
 	source.waking();
@@ -207,7 +207,7 @@ test("/wait and /boss wait take the keyboard: the cards are listed (this tower's
 		assert.equal(pick.opened, 1, "the mark opens before the cards are asked");
 		assert.equal(pick.closed, 0, "and stays");
 		const text = p.text();
-		assert.match(text, /1\. \[Alpha\] Needs you: do W1 · from mp3946-print · 12 min ago/);
+		assert.match(text, /1\. \[Alpha\] Needs you: do W1 · from app12-print · 12 min ago/);
 		assert.match(text, /3\. \[Beta\] Needs you: Beta thing/);
 		assert.ok(text.slice(text.lastIndexOf("Waits for you (3)")).includes("wait> "), "the prompt becomes wait>");
 		await typed(p as Screen, "9");
@@ -215,12 +215,12 @@ test("/wait and /boss wait take the keyboard: the cards are listed (this tower's
 		await typed(p as Screen, "1");
 		await until(() => p.text().includes("1. I'm done"), "the card's acts");
 		const card1 = p.text().slice(p.text().lastIndexOf("[Alpha] W1")).replace(/^wait> /gm, "");
-		assert.match(card1, /What happened: W1 happened\nWhat you do: do W1\nRaised by: mp3946-print/);
+		assert.match(card1, /What happened: W1 happened\nWhat you do: do W1\nRaised by: app12-print/);
 		assert.match(card1, /1\. I'm done\n {2}2\. Skip\n {2}3\. Reply to the tower\n {2}4\. Back/, "no switch of tabs in the prompt: it has no Herdr to focus with");
 		await typed(p as Screen, "1");
 		await until(() => pick.pressed.length === 1, "the press");
 		assert.deepEqual(pick.pressed, [{ workspace: "wA", json: { op: "press", id: "W1", act: "done" } }]);
-		await until(() => p.text().includes("W1 done: mp3946-print was told."), "the result line");
+		await until(() => p.text().includes("W1 done: app12-print was told."), "the result line");
 		await until(() => pick.reads === 2, "the list is read again after a press");
 		await typed(p as Screen, "");
 		await until(() => pick.closed === 1, "an empty line at the list leaves the mode and drops the mark");
@@ -253,7 +253,7 @@ test("a choice card presses the option by its index, a legacy wait asks the towe
 	// a secret
 	pick.towers = [tower([card("W3", { type: "secret", secret: { name: "the auth key" } })])];
 	await typed(p, "/wait");
-	await until(() => p.text().includes("Start entering (asks mp3946-print"), "start entering");
+	await until(() => p.text().includes("Start entering (asks app12-print"), "start entering");
 	await typed(p, "1");
 	await until(() => pick.pressed.length === 3, "the first step");
 	assert.deepEqual(pick.pressed[2]!.json, { op: "press", id: "W3", act: "secret" });
@@ -278,7 +278,7 @@ test("skip asks a reason line, then y/N; only a y presses, with the reason; anyt
 	await typed(p, "2");
 	await until(() => p.text().includes("Reason (optional; Enter for none):"), "the reason line");
 	await typed(p, "no time this week");
-	await until(() => p.text().includes("Skip this? the tower and mp3946-print will know you will not do this. (y/N)"), "the confirm");
+	await until(() => p.text().includes("Skip this? the tower and app12-print will know you will not do this. (y/N)"), "the confirm");
 	await typed(p, "n");
 	await until(() => count(p.text(), "1. I'm done") === 2, "back to the card");
 	assert.equal(pick.pressed.length, 0, "an N presses nothing");
@@ -449,7 +449,7 @@ test("a press already sent is answered first: its result line is printed before 
 	release();
 	assert.equal(await ended(p.done), 0);
 	const text = p.text();
-	assert.ok(text.indexOf("W1 done: mp3946-print was told.") > 0 && text.indexOf("W1 done: mp3946-print was told.") < text.indexOf(textsFor("en").pickWoke), "the result comes before the leave");
+	assert.ok(text.indexOf("W1 done: app12-print was told.") > 0 && text.indexOf("W1 done: app12-print was told.") < text.indexOf(textsFor("en").pickWoke), "the result comes before the leave");
 	assert.deepEqual(source.posted, []);
 });
 
@@ -576,7 +576,7 @@ test("auto-focus: open cards of this tower are drawn with no command typed, one 
 	const p = keyboard(source);
 	await until(() => p.text().includes(HINT), "the card");
 	const text = p.text();
-	assert.match(text, /\? Waits for you 1\/3 · \[Alpha\] W1 action · from mp3946-print · 12 min ago\n {2}What happened: W1 happened\n {2}What you do: do W1\n {4}1\. I'm done\n {4}2\. Skip\n {4}3\. Reply to the tower\n {2}Up\/Down or 1-9 marks, Enter sends, Left\/Right other card, Esc: message line\n/);
+	assert.match(text, /\? Waits for you 1\/3 · \[Alpha\] W1 action · from app12-print · 12 min ago\n {2}What happened: W1 happened\n {2}What you do: do W1\n {4}1\. I'm done\n {4}2\. Skip\n {4}3\. Reply to the tower\n {2}Up\/Down or 1-9 marks, Enter sends, Left\/Right other card, Esc: message line\n/);
 	assert.equal(text.includes("waits for you (2)"), false, "the block is not printed beside the card");
 	assert.equal(text.includes("> 1."), false, "no row is marked at first");
 	assert.ok(text.indexOf("standing by") < text.indexOf("Waits for you 1/3") && text.indexOf("/wait") < text.indexOf("Waits for you 1/3"), "under the state line and the hints");
@@ -605,7 +605,7 @@ test("the arrows and a digit mark a row and press nothing; the mark of the pane 
 	assert.equal(pick.pressed.length, 0, "marking presses nothing");
 	await until(() => source.answerings.at(-1) === true, "the polls say the boss is answering");
 	p.input.write(KEY.enter);
-	await until(() => p.text().includes("W1 done: mp3946-print was told."), "the result of the press");
+	await until(() => p.text().includes("W1 done: app12-print was told."), "the result of the press");
 	assert.deepEqual(pick.pressed, [{ workspace: "wA", json: { op: "press", id: "W1", act: "done" } }]);
 	await until(() => p.text().includes("Waits for you 1/2 · [Alpha] W2 choice"), "the next card, with no command typed");
 	assert.equal(/> \d\./.test(since(p, "Waits for you 1/2")), false, "nothing is marked on the new card");
@@ -637,7 +637,7 @@ test("left and right go to another card without pressing; a secret's first step 
 	await until(() => p.text().includes("Waits for you 1/3 · [Alpha] W1"), "card 1");
 	p.input.write(KEY.right);
 	await until(() => p.text().includes("Waits for you 2/3 · [Alpha] W2 secret"), "card 2");
-	assert.match(since(p, "Waits for you 2/3"), / {2}Secret: the auth key\n {4}1\. Start entering \(asks mp3946-print to open the entry box\)\n {4}2\. Skip/);
+	assert.match(since(p, "Waits for you 2/3"), / {2}Secret: the auth key\n {4}1\. Start entering \(asks app12-print to open the entry box\)\n {4}2\. Skip/);
 	p.input.write(KEY.left);
 	await until(() => count(p.text(), "Waits for you 1/3 · [Alpha] W1") === 2, "back to card 1");
 	p.input.write(KEY.left);
@@ -649,8 +649,8 @@ test("left and right go to another card without pressing; a secret's first step 
 	p.input.write(KEY.enter);
 	await until(() => pick.pressed.length === 1, "the first step");
 	assert.deepEqual(pick.pressed[0]!.json, { op: "press", id: "W2", act: "secret" });
-	await until(() => since(p, "asked mp3946-print to open the entry box").includes("1. I entered it"), "the same card, with the act that ends it");
-	assert.match(since(p, "asked mp3946-print to open the entry box"), /Waits for you 2\/3 · \[Alpha\] W2 secret/);
+	await until(() => since(p, "asked app12-print to open the entry box").includes("1. I entered it"), "the same card, with the act that ends it");
+	assert.match(since(p, "asked app12-print to open the entry box"), /Waits for you 2\/3 · \[Alpha\] W2 secret/);
 	await marks(p, "1", "1. I entered it");
 	p.input.write(KEY.enter);
 	await until(() => pick.pressed.length === 2, "the end of the secret");
@@ -661,7 +661,7 @@ test("left and right go to another card without pressing; a secret's first step 
 	const auto = live([tower([card("W1", { type: "secret", secret: { name: "the key" } }, { parked: true })])], true);
 	const q = keyboard(auto.source);
 	await until(() => q.text().includes(HINT), "the parked card");
-	assert.match(q.text(), /W1 secret · from mp3946-print · 12 min ago · parked\n/);
+	assert.match(q.text(), /W1 secret · from app12-print · 12 min ago · parked\n/);
 	assert.match(q.text(), /Start entering is off while auto mode is on: \/boss auto off first\.\n {4}1\. Skip\n {4}2\. Reply to the tower\n/);
 	auto.source.waking();
 	await ended(q.done);
@@ -685,7 +685,7 @@ test("skip opens a reason field, then Enter confirms and Esc cancels: only the c
 	await until(() => count(p.text(), "Reason for skipping (optional)") === 2, "the reason field again");
 	p.input.write(KEY.paste("no time\nthis week"));
 	p.input.write(KEY.enter);
-	await until(() => p.text().includes("Skip this? the tower and mp3946-print will know you will not do this. Enter confirms, Esc cancels"), "the confirm");
+	await until(() => p.text().includes("Skip this? the tower and app12-print will know you will not do this. Enter confirms, Esc cancels"), "the confirm");
 	assert.equal(pick.pressed.length, 0, "the reason's Enter presses nothing");
 	p.input.write(KEY.esc);
 	await until(() => since(p, "Skip this?").includes(HINT), "Esc at the confirm cancels");
@@ -874,7 +874,7 @@ test("a run that starts while the boss answers drops the view: a press already s
 	release();
 	assert.equal(await ended(p.done), 0);
 	const text = p.text();
-	assert.ok(text.indexOf("W1 done: mp3946-print was told.") > 0 && text.indexOf("W1 done: mp3946-print was told.") < text.indexOf(textsFor("en").pickWoke), "the result comes before the leave");
+	assert.ok(text.indexOf("W1 done: app12-print was told.") > 0 && text.indexOf("W1 done: app12-print was told.") < text.indexOf(textsFor("en").pickWoke), "the result comes before the leave");
 	assert.deepEqual(source.posted, [], "the second Enter woke nothing and posted nothing");
 	assert.equal(pick.closed, 1);
 	// in a field: the reason typed is not the boss's words to the tower
@@ -1078,7 +1078,7 @@ test("the view speaks Traditional Chinese, draws the glyphs of a look that has t
 	const p = keyboard(source, { locale: "zh-TW", env: { STRAW_BOSS_ASCII: "0", NO_COLOR: "1" }, columns: 40 });
 	await until(() => p.text().includes("↑↓ 或數字選擇"), "the card");
 	const text = p.text();
-	assert.match(text, /等你處理 1\/1 · ［Alpha］ W1 選擇 · 由 mp3946-print · 12 分前 · 已暫放\n {2}發生了什麼: W1 happened\n {2}你要做的: 選一個部署方式\n/);
+	assert.match(text, /等你處理 1\/1 · ［Alpha］ W1 選擇 · 由 app12-print · 12 分前 · 已暫放\n {2}發生了什麼: W1 happened\n {2}你要做的: 選一個部署方式\n/);
 	assert.match(text, /\n {4}3\. 略過\n {4}4\. 回覆塔台\n {2}↑↓ 或數字選擇 · Enter 送出 · Esc 回…\n/, "one card: no ←→; the hint is cut too, at 38 columns");
 	const row = /\n( {4}1\. .*)\n/.exec(text)![1]!;
 	const cells = [...row].reduce((n, ch) => n + (ch.codePointAt(0)! >= 0x2e80 ? 2 : 1), 0);

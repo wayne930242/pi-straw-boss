@@ -11,7 +11,7 @@ const { fillNotices } = await import("../gui/towernotes.ts");
 const { m } = await import("../gui/paraglide/messages.js");
 
 const LEGACY: BossWait = { id: "W1", text: "Decide the release", at: new Date().toISOString() };
-const CARD: BossWait = { id: "W2", text: "Open the Tailscale admin page.", at: new Date().toISOString(), card: { type: "action", lang: "en", happened: "A key expired.", do: "Open the Tailscale admin page.", url: "https://login.tailscale.com/admin/machines", after: "The tower checks the machine.", from: { name: "mp3946-print", role: "main", key: "sb-main-3946" } } };
+const CARD: BossWait = { id: "W2", text: "Open the Tailscale admin page.", at: new Date().toISOString(), card: { type: "action", lang: "en", happened: "A key expired.", do: "Open the Tailscale admin page.", url: "https://login.tailscale.com/admin/machines", after: "The tower checks the machine.", from: { name: "app12-print", role: "main", key: "sb-main-3946" } } };
 const service = (waits: BossWait[] = [LEGACY], rev = 1): TowerService => ({ state: "standing", queued: 0, allyRuns: [], notices: [], parked: [], memory: { rev, standing: 0, decisions: 0, waits: waits.length, bossWaits: waits, proposals: [] } });
 let status = 200;
 const PRESS = { act: "decline", at: new Date().toISOString(), main: { status: "delivered", at: new Date().toISOString() } };
@@ -78,7 +78,7 @@ test("a row has no link to the tower's comms; a card wait whose raiser the net h
 	const links = withMain.box.find((el) => el.tag === "a").filter((a) => a.classes.has("wc-main"));
 	assert.equal(links.length, 1);
 	assert.equal(links[0]!.attrs.get("data-route"), "w/wA/s/sb-main-3946");
-	assert.equal(links[0]!.textContent, m.wc_b_main({ name: "mp3946-print" }));
+	assert.equal(links[0]!.textContent, m.wc_b_main({ name: "app12-print" }));
 });
 
 test("a Skip the server took (a second tap, the confirm) says so once in the flash under the rows, which outlives the row; one it refused says why and keeps the buttons", async () => {
