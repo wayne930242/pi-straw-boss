@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { clock, REPORT_FILE } from "../autostate.ts";
 import type { AskRecord } from "./askstore.ts";
 import type { Plan, Round } from "./autoround.ts";
-import { type Place, placesText, type Touch } from "./needcard.ts";
+import { type Place, placesText, sansUndo, type Touch } from "./needcard.ts";
 
 // The morning list's part of the need cards and the round (docs/specs/2026-12-25-auto-alert.md, The morning list): what the night rule let go and how to undo it, the cards that wait for the boss, and what each main reached of its
 // plan. It stands in the return list of the period (`auto-report.json`, autotower.ts) as one optional field, so a reader that does not know it reads the list as before. Every word is the record's.
@@ -29,7 +29,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 /** The list of one period; undefined when there is nothing to say. `moved`: the session a session's work is in now; `unread`: when the last list ended that no terminal has printed, whose waiting cards may have closed since then. */
 export function nightList(cards: Card[], round: Round | undefined, since: number, until: number, moved: (session: string) => string = (id) => id, unread?: number): NightList | undefined {
-	const within = (ms: number | undefined) => ms !== undefined && ms >= since && ms <= until, q = (r: Card) => `Q${r.n}`, by = (r: Card) => r.asker.name, one = (r: Card) => r.questions![0]!;
+	const within = (ms: number | undefined) => ms !== undefined && ms >= since && ms <= until, q = (r: Card) => `Q${r.n}`, by = (r: Card) => r.asker.name, one = (r: Card) => r.questions![0]!, same = (r: Card) => sansUndo({ ...one(r), need: r.need });
 	const mine = round && round.state !== "collecting" && (!round.ended || Date.parse(round.ended) >= since) && Date.parse(round.words[0]!.at) <= until ? round : undefined;
 	const list: NightList = {
 		ruled: cards.filter((r) => within(r.ruled?.at)).map((r) => ({ q: q(r), at: iso(r.ruled!.at), by: by(r), question: one(r).question, option: one(r).options[r.ruled!.option]!, undo: r.need.undo || "", where: r.need.where })),
@@ -39,7 +39,7 @@ export function nightList(cards: Card[], round: Round | undefined, since: number
 	const from = Math.min(since, mine ? Date.parse(mine.words[0]!.at) : since, unread ?? since), ended = (why: "withdrawn" | "asker-ended") => cards.filter((r) => r.closed?.why === why && r.closed.at >= from && r.closed.at <= until);
 	const row = (r: Card): GoneRow => ({ q: q(r), at: iso(r.closed!.at), by: by(r), question: one(r).question, where: r.need.where });
 	const taken = ended("withdrawn").map((r): TakenRow => {
-		const next = cards.filter((x) => moved(x.asker.session) === moved(r.asker.session) && x.n > r.n && x.since <= until).sort((a, b) => a.n - b.n)[0];
+		const later = cards.filter((x) => moved(x.asker.session) === moved(r.asker.session) && x.n > r.n && x.since <= until).sort((a, b) => a.n - b.n), next = later.find((x) => same(x) === same(r)) ?? later[0]; // the same card posted again before any other
 		return { ...row(r), touches: r.need.touches, ...(next ? { next: { q: q(next), question: one(next).question, now: next.ruled ? "went" : next.state === "open" ? "waits" : next.answer ? "answered" : "closed" } } : {}) };
 	});
 	const gone = ended("asker-ended").map(row), unheard = cards.filter((r) => r.told && r.told.status !== "delivered" && r.over === undefined).map((r) => ({ q: q(r), by: by(r) }));

@@ -482,6 +482,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			return leaveAfterReply("restarting", mode === "serve" ? SERVE_RESTART_CODE : 0);
 		}
 		const followed = follower?.reply(request); if (followed) return followed;
+		if (auto && !round && request.cmd === "auto-check") return { ok: false, error: "the server is still starting" }; // a reply without the night would end the session's asking
 		const autoAnswer = autoReply(auto, request, unattended, round) ?? roundReply(round, request, slot.primary); if (autoAnswer) return round && request.cmd === "auto-check" ? round.withNight(autoAnswer as Reply, request) : autoAnswer;
 		const owners = procsReply(procs, request) ?? watchReply(dog, request, () => towerRuns().enabled) ?? threadReply(threads?.threads, request, threads?.sessionsDir ?? "") ?? reloadReply(reloads, request); if (owners) return owners;
 		const carsAnswer = carsReply(cars, request); if (carsAnswer) return carsAnswer;

@@ -6,7 +6,7 @@ import { fold } from "./nightwords.ts";
 const ACTS_ZH = ["還原", "改回", "換回", "切回", "退回", "撤回", "撤掉", "刪掉", "刪除", "移除", "關掉", "重新打開", "重裝"], ACTS_EN = ["revert", "restore", "reset", "remove", "delete", "close", "reopen", "reinstall", "check out"], BACK = ["switch", "set", "put"];
 const GIT = "git (?:revert|reset|checkout|switch|restore)";
 /** The acts as a refused undo's asker is told them. */
-export const ACTS_TEXT = `${ACTS_EN.join(", ")}, ${BACK.map((v) => `${v} … back`).join(", ")}; ${ACTS_ZH.join(", ")}; git revert, reset, checkout, switch or restore; or another command in backticks`;
+export const ACTS_TEXT = `${ACTS_EN.join(", ")}, ${BACK.map((v) => `${v} … back`).join(", ")}; ${ACTS_ZH.join(", ")}; git revert, reset, checkout, switch or restore; or another command than git's in backticks`;
 
 /** What an act is done to, by how it begins. A name is quoted, or holds a digit or a sign that joins its parts (`config.ts`, `MP-12`, `<commit>`, `--hard`). */
 const QUOTED = "[\"'「『<]\\s*[^\\s\\p{P}]", NAME = "(?:[./~#_-]*[a-z]*\\d|[./~#_-]+[a-z]|[a-z]+[./_~#=-]+[a-z0-9])";

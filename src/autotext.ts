@@ -32,7 +32,7 @@ export function onNotice(since: string | undefined, kind: AgentKind = "main", ni
 /** To the session that collects: no code reads a time out of his words, so the target is still the one set before them. */
 const retarget = (night: Night) => (night.retarget ? ` You collect this night, and these words came with his switch: the target is ${night.until ? `still ${clock(night.until)}` : "not set"}. If they name another time, set it now: \`${cliCommand()} auto until 10:00\`.` : "");
 /** What a session hears when the server could not tell it his words with the notice, and can now. */
-export const wordsNotice = (night: Night): string => `sb: of this night: ${night.collector} collects it.${night.words ? ` His words: 「${night.words}」` : ""}${retarget(night)}`;
+export const wordsNotice = (night: Night): string => `sb: of this night: ${night.collector} collects it${night.until ? `, and he rests until about ${clock(night.until)}` : ""}.${night.words ? ` His words: 「${night.words}」` : ""}${retarget(night)}`;
 /** The night of a server's reply, or none: an older server sends none, and nothing else of the reply hangs on it. */
 export function nightOf(value: unknown): Night | undefined {
 	const n = value as Partial<Night> | null | undefined;

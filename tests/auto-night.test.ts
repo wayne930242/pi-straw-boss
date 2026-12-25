@@ -38,7 +38,7 @@ test("a session's check carries the night only with a round, for the server's ow
 	assert.equal("night" in (await check(s)), false, "not on yet");
 	s.auto.switchOn(boss());
 	assert.deepEqual(await check(s), { ok: true, own: true, on: true, night: { until: w.file().until, words: "睡到十一點", collector: "boss-main" } });
-	for (const [session, night] of [["ally", { none: true }], ["nobody", { until: w.file().until }], [undefined, undefined]] as const) assert.deepEqual(await check(s, { session }), { ok: true, own: true, on: true, ...(night ? { night } : {}) }, `${session}: his words go to no teammate, nor to one nobody knows`);
+	for (const [session, night] of [["ally", { none: true }], ["nobody", {}], [undefined, undefined]] as const) assert.deepEqual(await check(s, { session }), { ok: true, own: true, on: true, ...(night ? { night } : {}) }, `${session}: his words go to no teammate, nor to one nobody knows`);
 	assert.deepEqual(await check(s, { hash: "x" }), { ok: true, own: false, on: true });
 	s.auto.switchOff(boss());
 	assert.deepEqual(await check(s), { ok: true, own: true, on: false });

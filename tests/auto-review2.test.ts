@@ -249,7 +249,7 @@ test("F008: the notice names the old target and the command, and wakes an idle s
 	assert.equal(x.a.sent.find((m) => m.customType === "straw-auto")!.triggerTurn, true);
 });
 
-test("F009: when Herdr is slow the session hears the target and the command at once, without his words, and is told to ask again", async () => {
+test("F009: when Herdr is slow the session gets its answer at once, without the target or his words, and is told to ask again", async () => {
 	const w = world([busy("m1")]), s = w.server();
 	await s.alert("睡到十一點");
 	await s.ask("auto-until", { session: "boss", until: "11:00" });
@@ -258,7 +258,7 @@ test("F009: when Herdr is slow the session hears the target and the command at o
 	const answer = w.at.foreign;
 	w.at.foreign = () => new Promise(() => {});
 	const began = check(s, "m1");
-	assert.deepEqual((await began).night, { until: w.file().until });
+	assert.deepEqual((await began).night, {});
 	assert.doesNotMatch(JSON.stringify(await began), /睡到十一點/);
 	w.at.foreign = answer;
 });
