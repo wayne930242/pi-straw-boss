@@ -665,11 +665,13 @@ test("why the session rests goes with the dialogs: the end of its turn at once, 
 	try {
 		const s = session({ rest: { loopsDir, gone: () => false } }), branch = [{ type: "custom", customType: "rpiv-todo-state", data: { tasks: [{ id: 1, subject: "Refund page", status: "pending" }], nextId: 2 } }];
 		Object.assign(s.ctx, { isIdle: () => true });
-		Object.assign(s.ctx.sessionManager, { getSessionId: () => "S1", getBranch: () => branch });
+		const timestamp = "2026-01-01T09:30:00.000Z";
+		Object.assign(s.ctx.sessionManager, { getHeader: () => ({ timestamp }), getSessionId: () => "S1", getBranch: () => branch });
 		s.fire("session_start");
 		s.own();
 		const rest = () => (s.published.filter((p) => p.payload.type === "dialogs").at(-1)!.payload as Dialogs).rest;
-		assert.deepEqual(rest(), { loops: { n: 0 }, todo: { open: 1, free: 1 } });
+		assert.equal(rest()?.started, Date.parse(timestamp), "the session header, not the time this bridge started");
+		assert.deepEqual(rest(), { started: Date.parse(timestamp), replyUntil: 0, loops: { n: 0 }, todo: { open: 1, free: 1 } });
 		s.fire("agent_start");
 		assert.equal(rest()?.turn, true);
 		s.fire("agent_settled");

@@ -34,6 +34,12 @@ function sheet(u: Unit, { todos = [] as Todo[], others = [] as Unit[], live = tr
 }
 const todo = (id: number, o: Partial<Todo> = {}): Todo => ({ id, subject: `todo ${id}`, status: "pending", ...o });
 
+for (const [why, text] of [["inherited", "It has just taken over from an earlier session, so it is not yet certain whether a reply is due."], ["memory", "The tower’s memory could not be read, so it is not clear whether this agent has a question for you."]] as const) test(`${why}: the blank line has its own explanation, not a reload suggestion`, () => {
+	const rest = { why }, s = sheet(unit("a", { rest }), { todos: [todo(1)] });
+	assert.equal(restWords(rest, undefined, NOW), undefined);
+	assert.deepEqual([s.title(), s.texts("p"), s.buttons(), s.texts("li")], [m.ade_why_unknown(), [text], [], []]);
+});
+
 test("a lapsed question has only a sheet explanation, no list label or button", () => {
 	const rest: Rest = { why: "lapsed" }, s = sheet(unit("a", { rest }));
 	assert.equal(restWords(rest, undefined, NOW), undefined);

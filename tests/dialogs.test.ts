@@ -9,7 +9,7 @@ import { type Ack, type AnswerMessage, type Dialogs, type FormMessage, type Form
 import type { Doc } from "../src/documents.ts";
 import { checkAnswer, createHub, PROBE_AGAIN_MS, PROBE_MS, PULL_BUDGET_MS, PULL_MS } from "../src/dialogs.ts";
 import { canonical } from "../src/history.ts";
-import type { Net, Ref } from "../src/net.ts";
+import { type Net, netSource, type Ref } from "../src/net.ts";
 import { type Dialog, secretDigest, selectDigest } from "../src/owners.ts";
 import type { Pull } from "../src/pull.ts";
 import { newKeys } from "../src/seal.ts";
@@ -76,6 +76,49 @@ test("why a session rests is bound to its unit with the session that said it; an
 	assert.deepEqual(said(), { session: "S", rest: { end: 5, loops: { n: 0 }, todo: { open: 1, free: 1 } } });
 	x.h.receive("S", x.list([], { file: path, rest: { end: "5" } as never }));
 	assert.equal(said(), undefined);
+});
+
+// Only S is on the net. A handed over to B, then B to S. Their last reports can arrive between readings.
+function successor() {
+	const x = hub(), path = file([]), now = Date.now(), waking = new Set<string>();
+	const source = netSource({
+		run: async () => { throw new Error("the world supplies the panes"); }, hub: x.h, sessionDir: canonical(scratch),
+		world: async () => ({ workspaces: [{ workspace_id: "wA", label: "Alpha" }], tabs: [], panes: [{ pane_id: "wA:p1", tab_id: "wA:t1", tokens: { sb_role: "main" }, agent: "pi", agent_status: "idle", agent_session: { value: path } }] }),
+		sessions: async () => [{ id: "S", status: "idle", herdrLocation: { status: "current", paneId: "wA:p1", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "work" } } }],
+		agents: { look: async () => {}, of: (id) => id === "S" ? { agent: "A", from: "B", step: 2 } : id === "B" ? { agent: "A", from: "A", step: 1 } : {}, heir: () => undefined },
+		watches: () => ({ facts: () => [], list: () => ({}) }), lines: () => ({ lines: [] }), waking: () => waking,
+	});
+	x.h.receive("S", x.list([], { file: path, rest: { started: now - 600_000, end: now - 360_000, todo: { open: 1, free: 1 }, loops: { n: 0 } } }));
+	const last = (id: string, replyUntil?: number, started = now - 720_000) => {
+		x.h.receive(id, x.list([], { rest: { started, replyUntil } }));
+		x.h.receive(id, x.list([])); // final list on shutdown
+		x.event({ type: "session_left", sessionId: id });
+	};
+	return { last, now, waking, why: async () => (await source.read()).bases[0]!.tabs[0]!.units[0]!.rest?.why };
+}
+
+test("netSource follows a wake even from an intermediate session no longer listed", async () => {
+	const s = successor();
+	s.waking.add("B");
+	assert.equal(await s.why(), "watch");
+});
+
+test("netSource carries only outstanding replies down the agent's line, even between net readings", async () => {
+	const s = successor();
+	s.last("A", 0); s.last("B", 0);
+	assert.equal(await s.why(), "stopped", "neither waits");
+	s.last("A", s.now + 60_000); s.last("B", s.now - 1);
+	assert.equal(await s.why(), "inherited", "the earlier session still waits");
+	s.last("A", 0); s.last("B", s.now + 60_000);
+	assert.equal(await s.why(), "inherited", "the later session still waits");
+	s.last("B", 0);
+	assert.equal(await s.why(), "stopped", "the later session heard back");
+	s.last("B");
+	assert.equal(await s.why(), "inherited", "an older bridge");
+	const fresh = successor();
+	assert.equal(await fresh.why(), "inherited", "another server has heard neither");
+	fresh.last("B", 0, fresh.now - 2 * 864e5);
+	assert.equal(await fresh.why(), "stopped", "the unknown A's day runs from B, not S");
 });
 
 test("a relayed queue goes to its unit, oldest first; one out of shape is left out while the dialogs still go", async () => {
