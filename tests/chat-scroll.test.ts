@@ -403,40 +403,89 @@ test("a return to the very end drops the count of entries seen from above, and t
 	assert.equal(f.button(false), m.jump_latest(), "no count carried over");
 });
 
-test("an older page that pushes the newest entries out (past the cap) leaves the entry he reads where it is, in both modes, as one that pushes none out does", async () => {
-	const PAGE = 150, history = Array.from({ length: 7 * PAGE }, (_, i) => user(i)), tall = (id: string) => 40 + (Number(id.slice(1)) % 7) * 30, shape = El.prototype.getBoundingClientRect, root = new El("html");
-	const saved = (globalThis as { document?: { documentElement?: unknown } }).document?.documentElement;
+/** A log with real heights (each entry its own, from 40 to 220 px) and no clamping, in one mode; `older` answers when the test says, or at once. */
+function tall(mode: string, history: Item[], page1: number, hold = false) {
+	const PAGE = 150, high = (id: string) => 40 + (Number(id.slice(1)) % 7) * 30, shape = El.prototype.getBoundingClientRect, root = new El("html");
+	const saved = (globalThis as { document?: { documentElement?: unknown } }).document?.documentElement, slice = (end: number, size = PAGE) => ({ items: history.slice(Math.max(0, end - size), end), ...(end > size && { before: history[end - size]!.id }) });
 	Object.assign(document, { documentElement: root });
-	try {
-		for (const mode of ["dashboard", "ade"]) {
-			root.dataset.mode = mode;
-			const slice = (end: number) => ({ items: history.slice(Math.max(0, end - PAGE), end), ...(end > PAGE && { before: history[end - PAGE]!.id }) });
-			const host = new El("div");
-			page.body.append(host);
-			let pages = 0, wants: (() => void) | undefined;
-			class Watch { constructor(on: (seen: { isIntersecting: boolean }[]) => void) { wants ??= () => on([{ isIntersecting: true }]); } observe() {} disconnect() {} }
-			const g = globalThis as unknown as Record<string, unknown>, was = g.IntersectionObserver;
-			g.IntersectionObserver = Watch;
-			const chat = mountChat(host as never, { older: async (before) => (pages++, slice(history.findIndex((it) => it.id === before))), latest: async () => slice(history.length), entry: async () => undefined }, { page: true, who: () => ({ key: "a1", name: "main", role: "main", mark: "idle" as const }), link: () => undefined });
-			g.IntersectionObserver = was;
-			const log = chat.log as unknown as El, entries = () => log.all((el) => /^u\d+$/.test(el.dataset.key ?? "")), list = () => entries().map((el) => el.dataset.key!);
-			Object.defineProperty(log, "scrollHeight", { get: () => list().reduce((sum, id) => sum + tall(id), 0) });
-			Object.defineProperty(log, "clientHeight", { get: () => VIEW });
-			const y = (id: string) => { const all = list(); return all.slice(0, all.indexOf(id)).reduce((sum, x) => sum + tall(x), 0) - log.scrollTop; };
-			El.prototype.getBoundingClientRect = function (this: El) { const key = this.dataset.key ?? "", id = /^u\d+$/.test(key) ? key : "", top = id ? y(id) : this === log ? 0 : -1000; return { top, bottom: top + (id ? tall(id) : 0), left: 0, right: 0, width: 0, height: 0 } as never; };
-			chat.apply({ key: "a1", reset: true, ...slice(history.length) });
+	root.dataset.mode = mode;
+	const host = new El("div"), held: (() => void)[] = [];
+	page.body.append(host);
+	let pages = 0, top: (() => void) | undefined;
+	class Watch { constructor(on: (seen: { isIntersecting: boolean }[]) => void) { top ??= () => on([{ isIntersecting: true }]); } observe() {} disconnect() {} }
+	const g = globalThis as unknown as Record<string, unknown>, was = g.IntersectionObserver;
+	g.IntersectionObserver = Watch;
+	const chat = mountChat(host as never, { older: async (before) => (pages++, hold && (await new Promise<void>((done) => held.push(done))), slice(history.findIndex((it) => it.id === before))), latest: async () => slice(history.length), entry: async () => undefined }, { page: true, who: () => ({ key: "a1", name: "main", role: "main", mark: "idle" as const }), link: () => undefined });
+	g.IntersectionObserver = was;
+	const log = chat.log as unknown as El, list = () => log.all((el) => /^u\d+$/.test(el.dataset.key ?? "")).map((el) => el.dataset.key!);
+	Object.defineProperty(log, "scrollHeight", { get: () => list().reduce((sum, id) => sum + high(id), 0) });
+	Object.defineProperty(log, "clientHeight", { get: () => VIEW });
+	const y = (id: string) => { const all = list(); return all.slice(0, all.indexOf(id)).reduce((sum, x) => sum + high(x), 0) - log.scrollTop; };
+	El.prototype.getBoundingClientRect = function (this: El) { const key = this.dataset.key ?? "", id = /^u\d+$/.test(key) ? key : "", at = id ? y(id) : this === log ? 0 : -1000; return { top: at, bottom: at + (id ? high(id) : 0), left: 0, right: 0, width: 0, height: 0 } as never; };
+	chat.apply({ key: "a1", reset: true, ...slice(history.length, page1) });
+	const settled = () => new Promise((done) => setImmediate(done));
+	return {
+		chat, log, list, y, settled, pages: () => pages,
+		/** The top of the log comes into view: the page before is asked for. */
+		atTop: () => top!(), /** That page arrives. */ arrives: () => (held.shift()!(), settled()),
+		/** His own scroll. */
+		scroll(to: number) { log.scrollTop = to; log.bubble("scroll"); },
+		done: () => void ((El.prototype.getBoundingClientRect = shape), Object.assign(document, { documentElement: saved })),
+	};
+}
+const users = (n: number) => Array.from({ length: n }, (_, i) => user(i));
+
+test("an older page that pushes the newest entries out (past the cap) leaves the entry he reads where it is, in both modes, as one that pushes none out does", async () => {
+	for (const mode of ["dashboard", "ade"]) {
+		const history = users(1050), w = tall(mode, history, 150);
+		try {
 			for (let n = 1; n <= 6; n++) {
-				log.scrollTop = 25;
-				const reads = list()[0]!, stood = y(reads);
-				wants!();
-				await new Promise((done) => setImmediate(done));
-				assert.deepEqual([pages, y(reads)], [n, stood], `${mode}, page ${n}: ${list().length} entries`);
+				w.log.scrollTop = 25;
+				const reads = w.list()[0]!, stood = w.y(reads);
+				w.atTop();
+				await w.settled();
+				assert.deepEqual([w.pages(), w.y(reads)], [n, stood], `${mode}, page ${n}: ${w.list().length} entries`);
 			}
-			assert.equal(list().length, 600);
-			assert.ok(!list().includes(history.at(-1)!.id), "the newest went");
+			assert.equal(w.list().length, 600);
+			assert.ok(!w.list().includes(history.at(-1)!.id), "the newest went");
+		} finally {
+			w.done();
 		}
+	}
+});
+
+test("F002: with the log at its cap, an entry that arrives drops the oldest, and what he reads further up stays where it is, in both modes; at the end the log follows", () => {
+	for (const mode of ["dashboard", "ade"]) {
+		const w = tall(mode, users(700), 600);
+		try {
+			w.scroll(20_000);
+			const reads = w.list().find((id) => w.y(id) >= 0)!, stood = w.y(reads);
+			for (let n = 700; n < 703; n++) {
+				w.chat.apply({ key: "a1", items: [user(n)] });
+				assert.deepEqual([w.list().length, w.list().at(-1), w.y(reads)], [600, `u${n}`, stood], mode);
+			}
+			w.scroll(w.log.scrollHeight - VIEW);
+			w.chat.apply({ key: "a1", items: [user(703)] });
+			assert.equal(w.log.scrollTop, w.log.scrollHeight, `${mode}: following, it goes to the end`);
+		} finally {
+			w.done();
+		}
+	}
+});
+
+test("F005: he goes to the end while an older page is on its way: the page is let go, and the end stays mounted", async () => {
+	const w = tall("ade", users(900), 600, true);
+	try {
+		w.scroll(0);
+		w.atTop();
+		w.scroll(w.log.scrollHeight - VIEW);
+		await w.arrives();
+		assert.deepEqual([w.pages(), w.list().length, w.list().at(-1)], [1, 600, "u899"]);
+		w.scroll(0);
+		w.atTop();
+		await w.arrives();
+		assert.deepEqual([w.pages(), w.list()[0]], [2, "u150"], "back at the top it is asked for again");
 	} finally {
-		El.prototype.getBoundingClientRect = shape;
-		Object.assign(document, { documentElement: saved });
+		w.done();
 	}
 });

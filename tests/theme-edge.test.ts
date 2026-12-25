@@ -5,16 +5,16 @@ import { test } from "node:test";
 import { preprocessCSS, resolveConfig } from "vite";
 import { EDGE } from "../scripts/theme-edge.ts";
 import { VIEWS } from "../src/views.ts";
-import { contrast, declarations, rulesOf } from "./css-rules.ts";
+import { contrast, declarations, mix, rulesOf, scopedRulesOf } from "./css-rules.ts";
 
 // A theme dresses the Dashboard's parts, and its rules end at ADE's page (scripts/theme-edge.ts): Storybook's columns for the conversation left ADE's text 42 px wide, and its header's paper lay over the agent's name. The sheets are read as the page's own build makes them.
 const file = (path: string) => fileURLToPath(new URL(`../gui/${path}`, import.meta.url)), sheet = (view: string) => file(`themes/${view}/${view}.css`), source = (view: string) => readFileSync(sheet(view), "utf8");
 const config = await resolveConfig({ configFile: file("vite.config.ts"), logLevel: "silent" }, "build"), built = async (css: string, view: string) => (await preprocessCSS(css, sheet(view), config)).code;
 const THEMES = VIEWS.filter((view) => view !== "standard");
-/** What may go on into ADE: the theme's tokens, what it stops, and the page itself with what lies behind it. */
+/** What may go on into ADE: the theme's tokens, what it stops, and the page itself. */
 const carried = (body: string) => declarations(body).every(([name, value]) => name.startsWith("--") || (/^(animation|transition|box-shadow|text-shadow|backdrop-filter|scroll-behavior)$/.test(name) && /^(none|auto)( !important)?$/.test(value)));
-const page = (part: string) => /(^|\s)(html(\[[^\s]*)?|body|\[data-view=[^\s]*|::selection)$/.test(part) || part.includes('[data-slot="backdrop"]');
-const inside = (css: string) => rulesOf(css).filter((r) => !carried(r.body)).flatMap((r) => r.parts).filter((part) => !page(part) && !part.includes(EDGE));
+const page = (part: string) => /^\[data-view=[^\s]*$|(^|\s)(html(\[[^\s]*)?|body|::selection)$/.test(part);
+const inside = (css: string) => scopedRulesOf(css).filter((r) => !carried(r.body)).flatMap((r) => r.parts).filter((part) => !page(part) && !part.includes(EDGE));
 
 test("no rule of any theme lays out or paints a part of ADE's page", async () => {
 	for (const view of THEMES) assert.deepEqual(inside(await built(source(view), view)), [], view);
@@ -27,8 +27,25 @@ test("the next theme has the same edge without a word of its own for it", async 
 	assert.match(out, /from \{ color: red; \} to \{ color: blue; \}/);
 });
 
+test("F004: what a rule holds in a nested condition counts, and no part of the page is let through for its name", async () => {
+	const parts = async (css: string) => rulesOf(await built(css, "next")).flatMap((r) => r.parts), hud = '[data-view="next"] .hud';
+	assert.deepEqual(await parts(`${hud} { @media (max-width: 640px) { padding: 0; } }`), [hud + EDGE]);
+	assert.deepEqual(await parts(`${hud} { @media (max-width: 640px) { @supports (gap: 0) { padding: 0; } } }`), [hud + EDGE]);
+	assert.deepEqual(await parts(`${hud} { @media (max-width: 640px) { animation: none; } }`), [hud], "a stop is a stop there too");
+	for (const at of ['[data-view="next"] [data-view="map"]', '[data-view="next"] .tx:not([data-slot="backdrop"] *)', '[data-view="next"] [data-slot="backdrop"]']) assert.deepEqual(await parts(`${at} { padding: 0; }`), [at + EDGE]);
+});
+
+test("P3-8: in Standard the header's Link notice can be read on its own tint, on the map and the settings page", () => {
+	const rules = rulesOf(readFileSync(file("style.css"), "utf8")), root = new Map(rules.filter((r) => r.parts.includes(":root")).flatMap((r) => declarations(r.body))), of = (part: string, name: string) => rules.filter((r) => r.parts.includes(part)).flatMap((r) => declarations(r.body)).filter(([k]) => k === name).at(-1)?.[1];
+	const at = 'body:is([data-route="map"], [data-route="settings"]) #link-alerts', said = of(`html[data-view="standard"] ${at}[data-state="waiting"]`, "color") ?? of(".pair-btn", "color")!;
+	const color = (v: string): string => ((mixed) => (mixed ? mix(root.get(mixed[1]!)!, Number(mixed[2]) / 100, root.get(mixed[3]!)!) : root.get(/^var\((--[\w-]+)\)$/.exec(v)![1]!)!))(/^color-mix\(in srgb, var\((--[\w-]+)\) (\d+)%, var\((--[\w-]+)\)\)$/.exec(v));
+	const tint = Number(/currentColor (\d+)%/.exec(of(at, "background")!)![1]) / 100, [r, g, b, a] = /rgba\(([^)]*)\)/.exec(root.get("--panel")!)![1]!.split(",").map(Number) as [number, number, number, number];
+	const ground = mix(`#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`, a, root.get("--bg")!), text = color(said);
+	assert.ok(contrast(text, mix(text, tint, ground)) >= 4.5, `${said}: ${contrast(text, mix(text, tint, ground)).toFixed(2)}`);
+});
+
 test("everywhere else a theme is what it was: the edge weighs nothing, and without it each sheet is the one that was written; the settings page and other sheets have none", async () => {
-	const shape = (css: string) => rulesOf(css).map((r) => [r.parts, r.body]);
+	const shape = (css: string) => scopedRulesOf(css).map((r) => [r.conditions, r.parts, r.body]);
 	for (const view of THEMES) assert.deepEqual(shape((await built(source(view), view)).replaceAll(EDGE, "")), shape(source(view)), view);
 	assert.match(EDGE, /^:not\(:where\(\[data-mode=ade\] body:not\(\[data-route=settings\]\) .*\)\)$/);
 	for (const name of ["style.css", "zen.css", "ade.css", "adetalk.css"]) assert.ok(!(await preprocessCSS(readFileSync(file(name), "utf8"), file(name), config)).code.includes(EDGE), name);

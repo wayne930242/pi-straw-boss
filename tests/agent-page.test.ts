@@ -47,11 +47,11 @@ beforeEach(() => {
 });
 
 /** The focus views as main.ts mounts them; `writes` are the requests the page sent, by session. */
-async function views(route: NetRoute, first: Net, answer: Answer = { ok: true, status: 200, body: {} }, ade = false, more: { /** The page before the first. */ older?: object[]; commands?: object[] } = {}) {
+async function views(route: NetRoute, first: Net, answer: Answer = { ok: true, status: 200, body: {} }, ade = false, more: { /** The page before the first. */ older?: object[]; commands?: object[]; /** Answers in place of `answer`, when the test says. */ reply?(): Promise<Answer> } = {}) {
 	const ids = ["ws-view", "session-view", "dossier", "crumbs", "stage"].map((id) => { const el = new El("div"); el.setAttribute("id", id); return el; });
 	page.body.replaceChildren(...ids); // one page at a time
 	const writes: string[] = [], followed: NetRoute[] = [], terminals: string[] = [];
-	const data = (key: string) => ({ older: async () => ({ items: more.older ?? [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async (action: string) => (action === "commands" ? { ok: true, status: 200, body: more.commands ? { commands: more.commands } : {} } : (writes.push(`${key} ${action}`), answer)) });
+	const data = (key: string) => ({ older: async () => ({ items: more.older ?? [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async (action: string) => (action === "commands" ? { ok: true, status: 200, body: more.commands ? { commands: more.commands } : {} } : (writes.push(`${key} ${action}`), more.reply?.() ?? answer)) });
 	let now = route;
 	const focus = mountFocus({ follow: (next) => { followed.push(next); const before = now; focus.show((now = next), before); }, data: data as never, restart() {}, openTile() {}, embedTerminal: async (key, _name, host) => {
 		const sink = new El("textarea");
@@ -430,6 +430,91 @@ test("F005: in ADE the details sheet takes the focus, and gives it back to its b
 	assert.ok(page.activeElement === page.body, "the other modes' dossier is as before");
 });
 
+/** He types: each key goes to what has the focus, as a browser sends it. Those that nothing takes are given back. */
+const keys = (text: string) => [...text].filter((ch) => {
+	const at = page.activeElement;
+	if (at.tagName !== "textarea" || at.disabled || at.closest("[inert]")) return true;
+	at.value = at.value.slice(0, at.selectionStart) + ch + at.value.slice(at.selectionEnd);
+	at.selectionStart = at.selectionEnd = at.selectionStart + 1;
+	at.bubble("input");
+	return false;
+}).join("");
+/** ADE on `key`, with the focus in its box. */
+async function typing(key: string, more?: Parameters<typeof views>[4]) {
+	const v = await views({ view: "agent", agent: key }, netOf(unit(key)), undefined, true, more), pages = () => v.view.querySelectorAll(".comms-in").length;
+	v.focus.history(read(key));
+	v.box().focus();
+	return { ...v, pages, /** A snapshot, and nothing of what follows from it. */ told: (net: Net) => (learn(net), v.focus.net(net)), here: () => page.activeElement === v.box() && pages() === 1 };
+}
+
+test("P2-1: every key he presses while the agent goes on in a new session is in its box, in order, and none is sent", async () => {
+	const v = await typing("kl1");
+	let lost = keys("of th");
+	v.told(netOf(next("kl2", "kl1", 1, "kl1")));
+	lost += keys("e");
+	await settle();
+	lost += keys(" ses");
+	page.activeElement.bubble("keydown", { key: "Enter" });
+	v.focus.history(read("kl2"));
+	lost += keys("sio");
+	await settle();
+	lost += keys("n");
+	assert.deepEqual([lost, v.box().value, v.writes, v.here(), draftOf("kl1"), draftOf("kl2")], ["", "of the session", [], true, "", "of the session"]);
+});
+
+test("P2-1: the caret stays where it was in his words, through two changes in a row", async () => {
+	const v = await typing("km1");
+	keys("abcd");
+	v.box().selectionStart = v.box().selectionEnd = 2;
+	v.told(netOf(next("km2", "km1", 1, "km1")));
+	let lost = keys("1");
+	await settle();
+	lost += keys("2");
+	v.told(netOf(next("km3", "km1", 2, "km2")));
+	lost += keys("3");
+	await settle();
+	v.focus.history(read("km3"));
+	lost += keys("4");
+	assert.deepEqual([lost, v.box().value, v.here(), v.note()], ["", "ab1234cd", true, m.agent_went_on()]);
+});
+
+test("P2-1: a composition that is open while the agent goes on ends in the box it began in, which nothing touches, and its words come along", async () => {
+	const v = await typing("kn1");
+	keys("先看");
+	const was = page.activeElement, now = netOf(next("kn2", "kn1", 1, "kn1"));
+	was.bubble("compositionstart");
+	was.value = "先看退";
+	await v.snapshot(now);
+	v.focus.history(read("kn2"));
+	await v.snapshot(now);
+	assert.deepEqual([page.activeElement === was, was.isConnected, was.value], [true, true, "先看退"]);
+	[was.value, was.selectionStart, was.selectionEnd] = ["先看退款", 4, 4];
+	was.bubble("compositionend");
+	await settle();
+	assert.deepEqual([v.here(), page.activeElement === was, keys("吧"), v.box().value], [true, false, "", "先看退款吧"]);
+});
+
+test("P2-1: he goes to another agent before the new session is here: his words are in the one his agent went on in", async () => {
+	const v = await typing("ko1"), both = netOf(next("ko2", "ko1", 1, "ko1"), unit("kp1"));
+	keys("for ko");
+	await v.snapshot(both);
+	await v.open({ view: "session", ws: "w", key: "kp1" });
+	v.focus.history(read("kp1"));
+	assert.deepEqual([draftOf("ko2"), v.box().value, v.pages(), v.writes], ["for ko", "", 1, []]);
+});
+
+test("P2-1: a send that is refused while the agent goes on is told in the new session's box, with its words", async () => {
+	let reply!: (a: Answer) => void;
+	const v = await typing("kq1", { reply: () => new Promise((done) => (reply = done)) });
+	keys("deploy it");
+	v.enter();
+	await v.snapshot(netOf(next("kq2", "kq1", 1, "kq1")));
+	reply({ ok: false, status: 409, body: { reason: "The pane moved to another session." } });
+	await settle();
+	v.focus.history(read("kq2"));
+	assert.deepEqual([v.box().value, v.note(), v.writes, v.here()], ["deploy it", "The pane moved to another session.", ["kq1 input"], true]);
+});
+
 /** The page in ADE on one agent whose last answer is `items`' last: its error card, and what the /compact button says. */
 async function stopped(t: { after(fn: () => void): void }, key: string, items: object[], more: { older?: object[]; commands?: object[] } = {}) {
 	const html = new El("html");
@@ -505,9 +590,28 @@ test("in ADE a question that shuts the box he types in gives it back once it is 
 		await v.snapshot(netOf(unit(key, { mark: "working" })));
 		return box();
 	};
-	const falls = () => void (page.focused = undefined); // a browser takes the focus off a disabled box
+	const falls = () => assert.ok(page.activeElement === page.body, "a browser takes the focus off the box it was shut in, a moment later");
 	assert.equal(await asked("cu1", "ade", falls), true);
 	assert.equal(await asked("cu2", "ade", (v) => v.view.querySelector(".ask-root")!.querySelector("button")!.focus()), true);
 	assert.equal(await asked("cu3", "ade", () => other.focus()), false);
 	assert.equal(await asked("cu4", "dashboard", falls), false);
+});
+
+test("P3-1, P3-7: he types, a question comes, he answers it with the mouse: the card is no longer one that waits for him at once, and the focus is in his box again once the agent works", async (t) => {
+	const html = new El("html");
+	Object.assign(page, { documentElement: html });
+	t.after(() => void Object.assign(page, { documentElement: undefined }));
+	html.dataset.mode = "ade";
+	const v = await views({ view: "agent", agent: "cv1" }, netOf(unit("cv1")), { ok: true, status: 200, body: { outcome: "accepted" } }, true), card = () => v.view.querySelector(".ask-root")!.querySelector(".ask");
+	v.focus.history(read("cv1"));
+	v.box().focus();
+	keys("draft");
+	await v.snapshot(netOf(unit("cv1", { mark: "waiting", pending: { callId: "q", tool: "robot_hand", answer: { dialog: "d", digest: "0".repeat(64), select: { title: "Go?", choices: [{ label: "No, thanks" }] } } } as never })));
+	const press = async (el: El) => { el.focus(); el.click(); await settle(); };
+	await press(card()!.all((el) => el.getAttribute("role") === "radio")[0]!);
+	assert.equal(card()!.hasAttribute("data-over"), false);
+	await press(card()!.querySelector(".ask-send")!);
+	assert.deepEqual([card()!.hasAttribute("data-over"), page.activeElement === page.body], [true, true], "Send is off now, and lets go of the focus");
+	await v.snapshot(netOf(unit("cv1", { mark: "working" })));
+	assert.deepEqual([page.activeElement === v.box(), keys("ed"), v.box().value], [true, "", "drafted"]);
 });

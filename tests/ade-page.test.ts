@@ -181,8 +181,22 @@ test("a low window: the conversation keeps six lines, and the page under the hea
 	assert.match(of(".comms-in > *"), /flex: none/);
 });
 
+test("P3-4: at its end the conversation hands the wheel on to the page under it, which keeps it from the browser; the commands under the box go on to a second line, so none is cut", () => {
+	const talk = css("adetalk.css"), rules = rulesOf(css("ade.css"));
+	assert.match(talk, /^\t\.chat-scroll \{[^}]*overscroll-behavior: auto;/m, "style.css contains it, for the other modes");
+	assert.match(rules.find((r) => r.parts.includes('html[data-mode="ade"]:has(> body:not([data-route="settings"]))'))?.body ?? "", /overscroll-behavior: none/);
+	assert.match(talk, /^\t\.cmd-buttons \{[^}]*flex-wrap: wrap;[^}]*overflow: visible;/m);
+});
+
+test("P3-3: the search field has one ring: it lies on the field's own border", () => {
+	const ring = rulesOf(css("ade.css")).find((r) => r.parts.includes('html[data-mode="ade"] .ade-list .ade-search:focus-visible'))?.body ?? "", field = rulesOf(css("ade.css")).find((r) => r.parts.includes('html[data-mode="ade"] .ade-search'))!.body;
+	assert.match(field, /border: 1px solid/);
+	assert.match(ring, /outline-offset: -1px/, "2 px wide, from 1 px inside the edge to 1 px outside it");
+});
+
 test("in the details each agent under this one is a row as wide as the sheet, so its name is cut in the row and never runs out of it", () => {
 	const row = rulesOf(css("ade.css")).find((r) => r.parts.includes('html[data-mode="ade"] .dossier .token'))!;
 	assert.match(row.body, /grid-template-columns: 28px minmax\(0, 1fr\)/);
-	assert.match(row.body, /width: 100%/);
+	assert.match(row.body, /width: calc\(100% \+ 16px\); margin-inline: -8px;[^}]*padding: 4px 8px/, "its words start where the other rows' do, its ground 8 px before");
+	assert.match(rulesOf(css("ade.css")).find((r) => r.parts.includes('html[data-mode="ade"] .dossier .formation'))!.body, /grid-template-columns: minmax\(0, 1fr\)/, "one column of the sheet's width: style.css centres the row's content, which made it as narrow as its words");
 });

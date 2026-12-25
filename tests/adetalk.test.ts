@@ -329,3 +329,8 @@ test("on a phone the conversation starts 16 px in, as the bars and the box do; a
 	assert.match(phone, /\.chat-scroll \{ padding-inline: 16px; \}/);
 	assert.match(wide, /\.wait-card \.wc-tag \{ flex: none; white-space: nowrap; \}/);
 });
+
+test("P3-7: a card he has answered is quiet: neither its mark nor its border says that it waits for him", () => {
+	assert.match(wide, /\.ade-tail > \.ask-root:has\(> \.ask\[data-over\]\) \{ border-color: var\(--line\); \} \.ade-tail > \.ask-root:has\(> \.ask\[data-over\]\)::before \{ content: none; \}/);
+	assert.match(wide, /\.ade-tail \.wait-card\[data-pressed="true"\] \.wc-tag \{ display: none; \}/);
+});

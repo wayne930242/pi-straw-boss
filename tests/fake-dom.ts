@@ -177,13 +177,13 @@ export class El {
 	bubble(type: string, extra: object = {}) {
 		for (let at: El | undefined = this; at; at = at.parent) for (const on of at.handlers[type] ?? []) on({ target: this, preventDefault() {}, ...extra });
 	}
-	/** A browser drops the focus from a control that becomes disabled (to the body). */
+	/** A browser drops the focus from a control that becomes disabled (to the body), but only when it next draws: until then the control is still `document.activeElement`, and one enabled again by then keeps it. */
 	get disabled() {
 		return this.off;
 	}
 	set disabled(v: boolean) {
 		this.off = v;
-		if (v && page.focused === this) page.focused = undefined;
+		if (v && page.focused === this) setImmediate(() => this.off && page.focused === this && (page.focused = undefined));
 	}
 	scrollIntoView() {}
 	scrollTo(o: { top?: number; behavior?: string }) {
