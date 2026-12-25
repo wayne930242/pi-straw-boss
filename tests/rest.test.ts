@@ -14,16 +14,24 @@ test("the reasons in their order: each one hides those after it", () => {
 	assert.equal(why(all), "you");
 	assert.equal(why({ ...all, you: false }), "turn");
 	const rest = { ...all, you: false, turn: false };
-	assert.deepEqual(restOf(rest, NOW), { why: "watch", at: NOW + MIN }, "what it watches, with the next look");
-	assert.deepEqual(restOf({ ...rest, monitor: false }, NOW), { why: "wake", at: NOW + MIN });
+	assert.deepEqual(restOf(rest, NOW), { why: "line", who: "box", n: 3 });
+	assert.deepEqual(restOf({ ...rest, places: [] }, NOW), { why: "watch", at: NOW + MIN }, "what it watches, with the next look");
+	assert.deepEqual(restOf({ ...rest, places: [], monitor: false }, NOW), { why: "wake", at: NOW + MIN });
 	assert.deepEqual(restOf({ ...rest, monitor: false, loops: { n: 0 } }, NOW), { why: "line", who: "box", n: 3 });
 	assert.deepEqual(restOf({ ...rest, monitor: false, loops: { n: 0 }, places: [] }, NOW), { why: "wait", who: "worker" });
 	assert.deepEqual(restOf(stopped(), NOW), { why: "stopped", end: NOW - 6 * MIN, n: 3 });
 });
 
+test("turn run inside a monitor: waiting outranks watching, using and offered do not", () => {
+	for (const at of ["using", "offered", "waiting"] as const) {
+		const f = stopped({ monitor: true, places: [{ line: "box", at }], watches: [{ who: "CI" }], loops: { n: 1 } });
+		assert.equal(why(f), at === "waiting" ? "line" : "watch");
+	}
+});
+
 test("every two reasons that can hold at once: the higher one is said", () => {
 	const holds: [string, Partial<Facts>][] = [
-		["you", { you: true }], ["turn", { turn: true }], ["watch", { monitor: true }], ["wake", { loops: { n: 1, at: NOW + MIN } }], ["line", { places: [{ line: "box", at: "waiting", place: 3 }] }], ["wait", { todo: { open: 2, free: 0, wait: { who: "vendor" } } }],
+		["you", { you: true }], ["turn", { turn: true }], ["line", { places: [{ line: "box", at: "waiting", place: 3 }] }], ["watch", { monitor: true }], ["wake", { loops: { n: 1, at: NOW + MIN } }], ["wait", { todo: { open: 2, free: 0, wait: { who: "vendor" } } }],
 	];
 	let pairs = 0;
 	for (const [i, [high, a]] of holds.entries()) for (const [low, b] of holds.slice(i + 1)) (assert.equal(why(stopped({ ...b, ...a })), high, `${high} over ${low}`), pairs++);

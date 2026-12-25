@@ -94,6 +94,16 @@ test("a place in a line, by the unit's key or its session's id; the heavy slot; 
 	assert.deepEqual(rest(unit("a", { background: { kind: "heavy", label: "vitest", at: 1, place: 2, waiting: 3 } })), { why: "line", who: "vitest", n: 2 });
 });
 
+test("a monitor does not hide a queued resource, heavy slot or launch", () => {
+	const u = () => unit("kid", { role: "subagent", mark: "commanding", monitors: [{ id: "1", what: "build", status: "running", at: NOW, lines: 0 }] });
+	const l = line("pi"); Object.assign(l.waiters[1]!.entry, { id: "next" });
+	const read = (net: Partial<Net>) => rest(u(), STOPPED, { net, session: "pi" });
+	assert.deepEqual(read({ lines: { lines: [l as never] } }), { why: "line", who: "box", n: 2, entry: "next" });
+	assert.equal(read({ lines: { lines: [line("pi", "held") as never] } })?.why, "watch");
+	assert.equal(read({ lines: { lines: [], heavy: { holders: [], inForce: 1, waiters: [{ session: "pi", id: "j", label: "build", since: NOW }] } } })?.why, "line");
+	assert.equal(read({ board: [{ session: "pi", queued: ["test"] } as never] })?.why, "line");
+});
+
 test("queued launches follow the requester, even under a different session id", () => {
 	for (const role of ["main", "member", "subagent"] as const) {
 		const got = rest(unit("a", { role }), STOPPED, { session: "pi", net: { board: [{ session: "pi", queued: ["web-test"] } as never] } });

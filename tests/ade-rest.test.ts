@@ -27,7 +27,7 @@ function sheet(u: Unit, { todos = [] as Todo[], others = [] as Unit[], live = tr
 	const rest = mountRest({ post: (key) => async (action, body) => { sent.push([key, action, body]); if (reply instanceof Error) throw reply; return reply as never; }, now: () => clock.at });
 	page.body.replaceChildren(rest.el as never);
 	const net = (x: Unit): Net => ({ bases: [{ id: "w", label: "W", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units: [x, ...others] }] }] });
-	const show = (x: Unit) => rest.update({ net: net(x), u: x, todos, live, away });
+	const show = (x: Unit, lines?: Net["lines"]) => rest.update({ net: { ...net(x), ...(lines && { lines }) }, u: x, todos, live, away });
 	show(u);
 	const el = rest.el as unknown as El, texts = (tag: string) => el.all((x) => x.tag === tag).map((x) => x.textContent);
 	return { el, sent, clock, show, texts, title: () => texts("h3")[0], buttons: () => el.all((x) => x.tag === "button"), links: () => el.all((x) => x.tag === "a").map((a) => [a.textContent, a.getAttribute("data-route")]) };
@@ -92,6 +92,16 @@ test("watching: what, since when, the next look; a watched agent is a link; anot
 	assert.equal(sheet(unit("a", { rest: { why: "watch" } })).texts("p")[0], m.ade_why_event());
 	assert.deepEqual(sheet(unit("a", { rest: { why: "line", who: "box", n: 3 } })).texts("dd"), [`box${m.ade_why_place({ n: "3" })}`]);
 	assert.deepEqual(sheet(unit("a", { rest: { why: "wait", who: "gone", key: "gone" } })).links(), [], "one that left is no link");
+});
+
+test("a turn run sheet shows the line and place, the roster's forecast and the live monitor", () => {
+	const agent = unit("a", { rest: { why: "line", n: 2, who: "box", entry: "next" } as Rest, monitors: [{ id: "1", what: "check build", status: "running", at: NOW, lines: 1 }] });
+	const s = sheet(agent), job = (id: string, session: string) => ({ entry: { id, session, est: { low: 2 * MIN, high: 4 * MIN }, cap: 5 * MIN } });
+	s.show(agent, { lines: [{ line: "box", width: 1, holders: [], waiters: [job("first", "b"), job("next", "pi-id")] } as never] });
+	assert.equal(s.title(), m.ade_why_line({ n: "2" }));
+	assert.ok(s.el.textContent.includes(`box${m.ade_why_place({ n: "2" })}`));
+	assert.ok(s.el.textContent.includes(m.roster_forecast({ range: m.roster_min_range({ a: 2, b: 4 }) })));
+	assert.ok(s.el.textContent.includes("check build"));
 });
 
 test("the three the list leaves blank are told apart, and another computer's is said to be there", () => {
