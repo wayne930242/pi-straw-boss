@@ -5,6 +5,7 @@ import { RETRY_TEXT } from "./adelimits.ts";
 import type { SessionPost } from "./answer.ts";
 import { h, type Kid } from "./dom.ts";
 import { locate } from "./scene.ts";
+import { forecasts } from "./rosterwords.ts";
 import { m } from "./sentences.ts";
 import { linkTo } from "./tokens.ts";
 
@@ -26,6 +27,7 @@ export function restWords(r: Rest | undefined, watching: string | undefined, now
 	const why = restNow(r, now), same = (say: string) => ({ say, full: say });
 	if (!r) return undefined;
 	switch (why) {
+		case "you": return same(m.ade_word_need());
 		case "stopped": return { stopped: true, say: m.ade_why_stopped(), full: m.ade_why_stopped_full({ n: String(r.n ?? 0) }) };
 		case "watch": return ((what) => ({ say: m.ade_why_watch(), full: what ? m.ade_why_watch_full({ what }) : m.ade_why_watch() }))(watching ?? r.who);
 		case "wake": return ((time) => ({ say: m.ade_why_wake({ time }), full: (r.quota ? m.ade_why_quota : m.ade_why_wake_full)({ time }) }))(whenOf(r.at!, now));
@@ -53,7 +55,14 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 	let state: RestState | undefined, drawn = "", clock: ReturnType<typeof setTimeout> | undefined;
 	el.hidden = true;
 	const link = (who: string, key: string | undefined): Node | string => ((hit) => (hit ? linkTo({ view: "session", ws: hit.base.id, key: key! }, who) : who))(key ? locate(state?.net, key) : undefined);
-	const row = (name: string, value: Kid, more?: string) => h("div", null, h("dt", null, name), h("dd", null, value, more && h("small", null, more)));
+	// Leave ticking pieces out of the signature. A tick changes their text, not the surrounding selection or focus.
+	const times: string[] = [];
+	const tick = (text: string) => h("span", { "data-minute": String(times.push(text) - 1) }, "\u0000");
+	const elapsed = (say: (span: string) => string, ms: number) => {
+		const [before, after] = say("\u0000").split("\u0000");
+		return h("span", null, before, tick(spanOf(ms)), after);
+	};
+	const row = (name: string, value: Kid, more?: Kid) => h("div", null, h("dt", null, name), h("dd", null, value, more && h("small", null, more)));
 	const list = (title: string, items: Element[]): Element[] => (items.length ? [h("h4", null, title), h("ul", null, ...items.slice(0, TODOS), items.length > TODOS && h("li", null, m.ade_why_more({ n: String(items.length - TODOS) })))] : []);
 
 	async function press(key: string, id: string) {
@@ -73,7 +82,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 		const go = h("button", { type: "button", class: "ade-act", "data-rest": id }, kid ? m.ade_why_go_kid({ name: u.name }) : m.ade_why_go());
 		go.disabled = Boolean(waits) || !state!.live;
 		go.onclick = () => void (go.disabled || press(u.key, id));
-		const more = sent ? (sent.unsure ? m.unsure() : m.ade_why_sent({ time: whenOf(sent.at, at) })) : kid ? m.ade_why_kid_more({ name: u.name, time, n }) : m.ade_why_stopped_more({ time, span: spanOf(at - r.end!), n });
+		const more = sent ? (sent.unsure ? m.unsure() : m.ade_why_sent({ time: whenOf(sent.at, at) })) : kid ? m.ade_why_kid_more({ name: u.name, time, n }) : elapsed((span) => m.ade_why_stopped_more({ time, span, n }), at - r.end!);
 		return [h("p", null, more), h("div", { class: "d-go" }, go, !sent && !kid && h("small", null, m.ade_why_hint({ text: RETRY_TEXT }))), ...(note ? [h("p", { role: "status" }, note)] : [])];
 	}
 	/** The title and the lines of its own reason. */
@@ -81,18 +90,25 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 		const r = u.rest, why = restNow(r, at), say = (title: string, more: string): [string, Element[]] => [title, [h("p", null, more)]], words = restWords(r, watchedBy(u), at), again = r?.at !== undefined && row(m.ade_why_dt_again(), whenOf(r.at, at));
 		const facts = (...rows: (Element | false)[]): [string, Element[]] => [words!.say, rows.some(Boolean) ? [h("dl", { class: "d-facts" }, ...rows)] : []];
 		switch (why) {
+			case "you": return say(m.ade_word_need(), r!.answer === "card" ? m.ade_answer_card() : r!.answer === "terminal" ? m.ade_answer_terminal() : m.ade_answer_conversation());
 			case "stopped": return [m.ade_why_stopped(), stop(u, false, at)];
 			case "just": return say(m.ade_why_just(), m.ade_why_just_more({ time: whenOf(r!.end!, at), n: String(STOP_MS / 60_000) }));
 			case "none": return say(m.ade_why_none(), m.ade_why_none_more());
 			case "using": return say(m.ade_why_using(), m.ade_why_using_more({ line: r!.who ?? "" }));
 			case "unknown": return say(m.ade_why_unknown(), state!.away ? m.ade_why_away() : m.ade_why_unknown_more());
 			case "watch": {
-				const mon = u.monitors?.filter((x) => x.status === "running") ?? [], since = (t: number) => m.ade_why_since({ time: whenOf(t, at), span: spanOf(at - t) });
+				const mon = u.monitors?.filter((x) => x.status === "running") ?? [], since = (t: number) => elapsed((span) => m.ade_why_since({ time: whenOf(t, at), span }), at - t);
 				const seen = mon.length ? mon.map((x) => row(m.ade_why_dt_watch(), x.what, since(x.at))) : r!.who ? [row(m.ade_why_dt_watch(), link(r!.who, r!.key), r!.since === undefined ? undefined : since(r!.since))] : [];
 				return seen.length || again ? facts(...seen, again) : say(words!.say, m.ade_why_event());
 			}
 			case "wake": return r!.quota ? say(words!.say, words!.full) : facts(again);
-			case "line": return facts(row(m.ade_why_dt_line(), r!.who ?? "", r!.n === undefined ? undefined : m.ade_why_place({ n: String(r!.n) })));
+			case "line": {
+				const line = r!.entry ? state?.net?.lines?.lines.find((l) => l.line === r!.who) : undefined;
+				const job = line?.waiters.find((w) => w.entry.id === r!.entry), estimate = line && job && forecasts(line, at)(job);
+				return facts(row(m.ade_why_dt_line(), r!.who ?? "", r!.n === undefined ? undefined : m.ade_why_place({ n: String(r!.n) })),
+					!!estimate && row(m.ade_why_estimate(), tick(estimate)),
+					...(u.monitors ?? []).filter((x) => x.status === "running").map((x) => row(m.ade_why_dt_watch(), x.what)));
+			}
 			case "wait": return facts(Boolean(r!.who) && row(m.ade_why_dt_wait(), link(r!.who!, r!.key)), r!.at !== undefined && row(m.ade_why_dt_until(), whenOf(r!.at, at)));
 		}
 	}
@@ -115,7 +131,8 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 	}
 	function draw() {
 		clearTimeout(clock);
-		const u = state?.u, at = now(), rests = u && !u.ended && u.role !== "tower" && (u.rest || u.mark === "idle" || u.mark === "done"), kids = (u?.subs ?? []).filter((c) => stoppedNow(c, at)), self = u && rests && stoppedNow(u, at);
+		times.length = 0;
+		const u = state?.u, at = now(), rests = u && !u.ended && u.role !== "tower" && (u.rest || u.mark === "idle" || u.mark === "done"), kids = u?.rest?.why === "you" ? [] : (u?.subs ?? []).filter((c) => stoppedNow(c, at)), self = u && rests && stoppedNow(u, at);
 		el.hidden = !u || !(rests || kids.length);
 		if (el.hidden) return void ((drawn = ""), el.replaceChildren());
 		const [title, lines] = rests ? own(u!, at) : ["", []];
@@ -126,14 +143,20 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 		parts.push(...(rests ? todos(u!, at) : []));
 		clock = setTimeout(draw, 60_000); // the minutes it has rested, and a press that nothing came of
 		const sig = JSON.stringify(parts.map((p) => [p.textContent, ...[...(p as HTMLElement).querySelectorAll<HTMLElement>("a, button")].map((x) => [x.getAttribute("href"), x.dataset.rest, (x as HTMLButtonElement).disabled])]));
-		if (sig === drawn) return; // what he is on, or has selected, stays
-		drawn = sig;
-		const on = document.activeElement as HTMLElement | null, held = on && el.contains(on) ? on.dataset.rest : undefined;
-		el.replaceChildren(...parts);
-		if (held) [...el.querySelectorAll<HTMLElement>("button")].find((b) => b.dataset.rest === held)?.focus({ preventScroll: true });
+		if (sig !== drawn) {
+			drawn = sig;
+			const on = document.activeElement as HTMLElement | null, held = on && el.contains(on) ? on.dataset.rest : undefined;
+			el.replaceChildren(...parts);
+			if (held) [...el.querySelectorAll<HTMLElement>("button")].find((b) => b.dataset.rest === held)?.focus({ preventScroll: true });
+		}
+		for (const node of el.querySelectorAll<HTMLElement>("[data-minute]")) {
+			const value = times[Number(node.dataset.minute)]!;
+			if (node.textContent !== value) node.textContent = value;
+		}
 	}
 	return {
 		el,
+		word: (u: Unit) => u.ended ? undefined : restWords(u.rest, watchedBy(u), now())?.say,
 		update(next: RestState | undefined) {
 			if (next?.u?.key !== state?.u?.key) notes.clear();
 			state = next;

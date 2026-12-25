@@ -23,11 +23,13 @@ const PLAINS = 3;
 
 /** The units that wait for him: a question, a dialog, or a card a tower holds. The card is the agent's that raised it, whose conversation it stands in (adetail.ts), and the tower's only once that agent is gone. */
 function waitsOf(net: Net, at: number) {
-	const here = new Set(unitsOf(net).map((r) => r.unit.key));
-	return new Set([...alertsOf(net, at).values()].filter((a) => !a.trust && rankOf(a) === 0).map((a) => {
+	const rows = unitsOf(net), here = new Set(rows.map((r) => r.unit.key));
+	const waits = new Set([...alertsOf(net, at).values()].filter((a) => !a.trust && rankOf(a) === 0).map((a) => {
 		const from = a.wait?.entry?.card?.from?.key, raiser = from && sessionOf(agentOf(from))?.key;
 		return raiser && here.has(raiser) ? raiser : unitOf(a);
 	}));
+	for (const { unit } of rows) if ("rest" in unit && unit.rest?.why === "you") waits.add(unit.key);
+	return waits;
 }
 /** When what is finished stops being shown; undefined for what is not, for a run that ended without finishing, and for one whose end nobody knows (a server of before). */
 const over = (r: State) => (r.ended ? r.endedAt && r.endedAt + GONE_MS : r.mark === "done" && r.since !== undefined ? r.since + DONE_MS : undefined);

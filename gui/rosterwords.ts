@@ -58,17 +58,26 @@ function jumped(l: LineView, e: EntryView): Fact[] {
 	].map((text) => ({ text }));
 }
 
-export interface WaiterSay { /** Its place among those who may take a turn; none for one the others pass. */ place?: number; facts: Fact[]; notes: Fact[] }
-/** The waiters of a line in its order: the place, the forecast, and why each stands where it does or is passed over. */
-export function sayWaiters(l: LineView, now: number): WaiterSay[] {
+/** The same forecast in the roster and the open agent's details. */
+export function forecasts(l: LineView, now: number) {
 	// A turn over its cap that nobody answers for passes on only once somebody ends it: no time can be told for what waits for it.
 	const stuck = l.holders.filter((h) => unanswered(h, now)), width = l.width - stuck.length, when = width > 0 ? forecast({ ...l, width, holders: l.holders.filter((h) => !stuck.includes(h)) }, now, ranOf(now)) : new Map<string, Est>();
 	const behind = ({ after: a }: EntryView) => width <= 0 || Boolean(a && "entry" in a && stuck.some((h) => h.entry?.id === a.entry));
+	return (w: WaiterView) => {
+		const at = when.get(w.entry.id);
+		return w.carried ? undefined : l.pause && l.pause.until === undefined ? m.roster_no_forecast() : !at || behind(w.entry) ? m.roster_behind_over() : span(at.high) === m.roster_under_min() ? m.roster_soon() : span(at.low) === m.roster_under_min() ? m.roster_within({ time: span(at.high) }) : m.roster_forecast({ range: range(at) });
+	};
+}
+
+export interface WaiterSay { /** Its place among those who may take a turn; none for one the others pass. */ place?: number; facts: Fact[]; notes: Fact[] }
+/** The waiters of a line in its order: the place, the forecast, and why each stands where it does or is passed over. */
+export function sayWaiters(l: LineView, now: number): WaiterSay[] {
+	const forecastOf = forecasts(l, now);
 	let place = 0;
 	return l.waiters.map((w: WaiterView) => {
-		const e = w.entry, at = when.get(e.id), agreed = e.with !== undefined && named(l, e.with)?.carries?.includes(e.id), carrier = e.with === undefined ? undefined : named(l, e.with);
+		const e = w.entry, estimate = forecastOf(w), agreed = e.with !== undefined && named(l, e.with)?.carries?.includes(e.id), carrier = e.with === undefined ? undefined : named(l, e.with);
 		const facts: Fact[] = [
-			...(w.carried ? [] : [{ text: l.pause && l.pause.until === undefined ? m.roster_no_forecast() : !at || behind(e) ? m.roster_behind_over() : span(at.high) === m.roster_under_min() ? m.roster_soon() : span(at.low) === m.roster_under_min() ? m.roster_within({ time: span(at.high) }) : m.roster_forecast({ range: range(at) }) }]),
+			...(estimate === undefined ? [] : [{ text: estimate }]),
 			{ text: m.roster_expected({ range: range(e.est) }) }, { text: m.roster_cap({ time: span(e.cap) }) },
 		];
 		const notes: Fact[] = [
