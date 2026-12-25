@@ -10,7 +10,7 @@ import { resourcesOf } from "./server/logbook.ts";
 const SHOWN = ["id", "what", "session", "name", "title", "kind", "state", "tier", "urgent", "boss", "est", "cap", "queuedAt", "after", "booked", "startedAt", "passBy", "pin", "placed", "with", "carries", "misses", "yield", "asked", "stop"] as const;
 /** What the page shows of an entry. Its command line, processes and folders stay on the server. */
 export type EntryView = Pick<Entry, (typeof SHOWN)[number]>;
-export type HolderView = Omit<Holder, "entry" | "lapsed" | "barred"> & { entry?: EntryView };
+export type HolderView = Omit<Holder, "entry" | "barred"> & { entry?: EntryView };
 export type WaiterView = Omit<Waiter, "entry"> & { entry: EntryView };
 export type PastView = Pick<Past, "id" | "what" | "est" | "end" | "ms" | "at">;
 /** Two waiting entries one run could serve: the same job of one repository, or what they both name (`names`). */
@@ -26,7 +26,7 @@ const entryOf = (e: Entry): EntryView => pick(e, SHOWN);
 function lineView({ look: { holders, waiters, pause, ...look }, past }: LineReading): LineView {
 	return {
 		...look, ...(pause ? { pause: pick(pause, ["why", "until", "at", "boss"]) } : {}),
-		holders: holders.map(({ entry, lapsed: _l, barred: _b, ...h }) => ({ ...h, ...(entry ? { entry: entryOf(entry) } : {}) })), waiters: waiters.map((w) => ({ ...w, entry: entryOf(w.entry) })),
+		holders: holders.map(({ entry, barred: _b, ...h }) => ({ ...h, ...(entry ? { entry: entryOf(entry) } : {}) })), waiters: waiters.map((w) => ({ ...w, entry: entryOf(w.entry) })),
 		related: pairsOf({ ...look, holders, waiters }, resourcesOf).map(({ a, b, names }) => ({ a: a.id, b: b.id, ...(names ? { names } : {}) })),
 		past: past().slice(-PAST).reverse().map((r) => pick(r, ["id", "what", "est", "end", "ms", "at"])),
 	};

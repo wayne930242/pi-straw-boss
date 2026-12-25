@@ -9,7 +9,10 @@ import { createQueue, queueDir } from "../src/capqueue.ts";
 import { collect } from "../src/dashboard.ts";
 import type { Pane, Session, Workspace } from "../src/herdr.ts";
 import { idleWake, idleWakes } from "../src/idlewake.ts";
+import { readLines } from "../src/lineboard.ts";
+import { linesView } from "../src/lineview.ts";
 import type { Net, Unit } from "../src/net.ts";
+import { createOwnCards } from "../src/owncards.ts";
 import { factsOf } from "../src/server/autowatch.ts";
 import { gatherMains } from "../src/server/towerbrief.ts";
 import { createWardRead } from "../src/server/ward.ts";
@@ -200,4 +203,27 @@ test("a ward does not call a worker that waits in a queue finished", async () =>
 	assert.deepEqual([await look(), await look(), await look()], ["unchanged", "unchanged", "unchanged"]);
 	waits.on = false;
 	assert.deepEqual([await look(), await look()], ["unchanged", "finished"]);
+});
+
+test("the page's view of a line says which offer nobody took", () => {
+	const { w } = idleMain({ unattended: false }), line = w.line(), mine = line.join("s-a");
+	line.tend(); line.said(mine.id);
+	const seen = () => linesView(readLines(w.root, process.env, w.clock.now)).lines[0]!.holders.map((h) => h.lapsed ?? false);
+	assert.deepEqual(seen(), [false]);
+	w.clock.advance(6 * MIN);
+	assert.deepEqual(seen(), [true]);
+});
+
+test("a main that waits in a queue is not idle, so its open cards wait until it does", async () => {
+	const { w } = idleMain({ unattended: false }), line = w.line(), sent: unknown[] = [];
+	const card = { id: "W7", text: "t", at: new Date(w.clock.now()).toISOString(), state: "open", card: { type: "action", lang: "en", happened: "h", do: "Look", from: { id: "s-a", name: "m", role: "main" } } };
+	const kit = { pi: { on() {}, sendMessage: (m: unknown) => void sent.push(m) }, cfg: { now: w.clock.now }, s: { hasUI: true, autoOn: () => false }, me: () => "s-a", role: () => "main", guiDir: w.root };
+	const cards = createOwnCards(kit as never, { ask: async () => ({ ok: true, auto: { on: false }, towers: [{ workspace: "wA", label: "A", waits: [card] }] }), attended: () => true, remote: () => false, rows: () => undefined, dialogs: { open: () => false }, refresh: async () => {}, ownWake() {} } as never);
+	const idle = () => cards.idle({ isIdle: () => true, hasPendingMessages: () => false } as never);
+	const other = line.join("s-other"), mine = line.join("s-a");
+	other.start();
+	w.clock.advance(4 * MIN);
+	assert.deepEqual([await idle(), sent.length], [false, 0]);
+	other.end(); mine.start(); mine.end();
+	assert.deepEqual([await idle(), sent.length], [true, 1]);
 });

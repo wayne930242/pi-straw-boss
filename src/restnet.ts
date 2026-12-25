@@ -48,7 +48,7 @@ export function settleRests(net: Net, sources: RestSources): void {
 		return here;
 	});
 	const names: Names = { units: units.filter((u) => !u.ended).map((u) => ({ key: u.key, name: u.name, ...(u.todo?.doingUid ? { doing: u.todo.doingUid } : {}) })), ...(net.pool ? { items: net.pool } : {}) };
-	const byKey = new Map(names.units.map((u) => [u.key, u.name])), places = net.lines && placesOf(net.lines.lines, true);
+	const byKey = new Map(names.units.map((u) => [u.key, u.name])), places = net.lines && placesOf(net.lines.lines.map((l) => ({ ...l, holders: l.holders.filter((h) => !h.gone && !h.lapsed), waiters: l.waiters.filter((w) => !w.kept) })), true); // who stands in a line is what queued.ts says
 	// A card belongs to the agent that raised it, even when its old session and successor overlap.
 	const reports = new Map(units.map((u) => [u.key, said(u.key)]));
 	const agents = new Map<string, string>();

@@ -4,6 +4,7 @@ import type { Dialogs } from "./opendialogs.ts";
 import type { Ask } from "./host.ts";
 import { ARM_MESSAGE, idleClock } from "./idlewake.ts";
 import { OWN_CARDS_ANSWERED, OWN_CARDS_IDLE } from "./moments.ts";
+import { waitsInQueue } from "./queued.ts";
 import { rotatedFrom } from "./rotationmarks.ts";
 import type { Kit } from "./state.ts";
 import { keyOf, read } from "./waitcmd.ts";
@@ -128,7 +129,7 @@ export function createOwnCards(kit: Kit, d: OwnCardsDeps) {
 		/** The minute's look: one message per idle period while he is here and a card of this session waits. */
 		async idle(ctx: ExtensionContext): Promise<boolean> {
 			const free = () => clock.due(s.autoOn()) && mine() && s.hasUI && d.attended() && !s.closing && ctx.isIdle() && !ctx.hasPendingMessages() && !drafting() && !d.dialogs.open();
-			if (!free()) return false;
+			if (!free() || waitsInQueue(guiDir, me(), s.file, cfg.now())) return false; // it waits in a queue, so it is not idle (queued.ts)
 			if (before?.me !== me()) before = { me: me(), ids: rotatedFrom(guiDir, me()) };
 			const rows = (await open()).filter((r) => cfg.now() - (left.get(keyOf(r)) ?? Number.NEGATIVE_INFINITY) >= LEFT_MS);
 			if (!rows.length || !free()) return false;

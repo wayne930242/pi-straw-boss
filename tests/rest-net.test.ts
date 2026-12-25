@@ -153,6 +153,12 @@ test("a place that only the queues know, such as a predecessor's kept for its su
 	assert.deepEqual(rest(unit("a", { background: { kind: "line", label: "mac", at: 1, state: "waiting", place: 3 } }), STOPPED, { net: { lines: { lines: [line("a") as never] } } }), { why: "line", who: "box", n: 2 }, "what the line's reading says comes first");
 });
 
+test("an offer nobody took, a place kept for a process that is gone, and the turn of a dead one hold nobody: the agent stopped", () => {
+	const at = (l: object) => rest(unit("a"), STOPPED, { net: { lines: { lines: [{ line: "box", width: 1, holders: [], waiters: [], ...l } as never] } } })?.why, e = (state: string) => ({ session: "a", state });
+	assert.deepEqual([at({ holders: [{ entry: e("offered") }] }), at({ holders: [{ entry: e("offered"), lapsed: true }] }), at({ holders: [{ entry: e("held"), gone: true }] })], ["using", "stopped", "stopped"]);
+	assert.deepEqual([at({ waiters: [{ entry: e("waiting") }] }), at({ waiters: [{ entry: e("waiting"), kept: true }] })], ["line", "stopped"]);
+});
+
 test("a heavy slot itself is visible even without a background event", () => {
 	const job = { id: "j", session: "pi", label: "build", since: NOW };
 	for (const held of [false, true]) {
