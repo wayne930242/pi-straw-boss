@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { StoreBusy, type WorkRecord } from "@weihung1017/work-store";
 import { safeSession } from "../board.ts";
+import { ticketsOf } from "../claims.ts";
 import { lineageFiles } from "../ownersources.ts";
 import { lineageOf } from "../pool/lineage.ts";
 import { DEAD_HOLD_MS, type Item } from "../pool/rule.ts";
@@ -22,6 +23,23 @@ async function completed(stateDir: string, head: string, ticket: string) {
 		const file = JSON.parse(await readFile(join(stateDir, "capacity", `${head}.json`), "utf8"));
 		const rows = readTickets(file.tickets).filter(r => r.id.toLowerCase() === ticket.toLowerCase());
 		return file.session === head && rows.length > 0 && rows.every(r => r.status === "completed");
+	} catch { return false; }
+}
+
+const GONE = new Set<string>(["open", "claimed", "sending", "sent"]);
+/**
+ * Whether the holder gave its work on the ticket back and has none left: then the ticket goes the same way, or nobody could take the work (docs/specs/2026-12-24-claims.md, "What giving back must hold"). This is the only place that frees one
+ * for that, by what is on disk, so a busy file, a crash between two writes or a move by hand are all put right at a later look. Anything that does not read keeps the ticket: the item, the holder's list (`works`), its cars.
+ */
+async function givenUp(d: PoolWatchDeps, c: TicketClaim, head: string, items: readonly Item[], riding: boolean, own: (session: string) => boolean): Promise<boolean> {
+	if (!d.slips || riding || !safeSession(head)) return false;
+	const ticket = c.ticket.toLowerCase(), of = items.filter((it) => GONE.has(it.state) && ticketsOf(it.task).includes(ticket)), by = (x: string | undefined) => x !== undefined && own(x.replace(/^session:/, ""));
+	if (of.some((it) => it.state === "claimed" && by(it.claim?.by))) return false;
+	const at = Math.max(0, ...of.flatMap((it) => it.history.flatMap((h) => ((h.what === "returned" || (h.what === "posted" && it.movedUid !== undefined)) && by(h.by) ? [h.at] : []))));
+	if (!at || at < c.at) return false;
+	try {
+		const file = JSON.parse(await readFile(join(d.stateDir, "capacity", `${head}.json`), "utf8"));
+		return file.session === head && typeof file.updated === "number" && file.updated >= at && Array.isArray(file.works) && file.works.every((x: unknown) => typeof x === "string") && !file.works.includes(ticket);
 	} catch { return false; }
 }
 
@@ -52,10 +70,16 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 	let snapshot: ReturnType<typeof store.list> | undefined;
 	for (const claim of claims) try {
 		const head = lineageOf(d.stateDir, claim.session, memo).at(-1)!, live = d.live().has(head);
+		const slips = d.slips?.() ?? [], where = whereIs(slips.filter(s => s.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase()) && (!s.life || flying(s) || Date.parse(endOf(s.life.file)?.at ?? "") >= claim.at) && lineageOf(d.stateDir, s.from, memo).at(-1) === head), slips);
+		// An adopter's list may still lack what it adopted, so only what it gave back itself counts.
+		if (live && await givenUp(d, claim, head, items, inFlight(where) || slips.some(s => s.unread && s.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase())), s => s === head || lineageOf(d.stateDir, s, { ...memo, closeouts: [] }).at(-1) === head)) {
+			if (changeTicket(d.stateDir, key, claim)) d.log("ticket-freed", { ticket: claim.ticket, by: head.slice(0, 8) });
+			continue;
+		}
 		if (live && !claim.dead && claim.uid && items.some(it => it.id === claim.uid && it.state === "claimed")) continue;
 		const change = (next?: TicketClaim) => changeTicket(d.stateDir, key, claim, next);
 		const uid = claim.uid ?? (snapshot ??= store.list()).records.find(r => inProject(r, claim))?.uid;
-		const slips = d.slips?.() ?? [], where = whereIs(slips.filter(s => s.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase()) && (flying(s) || Date.parse(endOf(s.life!.file)?.at ?? "") >= claim.at) && lineageOf(d.stateDir, s.from, memo).at(-1) === head), slips), closed = !memo.records.some(x => idOfFile(x.record.file) === head) && !memo.closeouts.some(x => x.record.main.session === head);
+		const closed = !memo.records.some(x => idOfFile(x.record.file) === head) && !memo.closeouts.some(x => x.record.main.session === head);
 		let notice: Notice | undefined, found = false;
 		if (uid) store.transact(uid, "pool", r => {
 			if (inProject(r, claim)) {

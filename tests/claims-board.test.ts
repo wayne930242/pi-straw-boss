@@ -7,7 +7,7 @@ import { boardCommand } from "../src/boardcmd.ts";
 import { readBoard } from "../src/boardread.ts";
 import { boardSeam, type BoardViewRow } from "../src/boardview.ts";
 import { capDir, type MainCap, readCaps, staleFacts, writeCap } from "../src/capacity.ts";
-import type { ClaimRow } from "../src/claims.ts";
+import { type ClaimRow, claimsText } from "../src/claims.ts";
 import type { Pane, Session } from "../src/herdr.ts";
 import { El, sessionGlobals } from "./fake-dom.ts";
 import { writeLine } from "./lines.ts";
@@ -34,26 +34,28 @@ function board() {
 	const bases = { bases: [{ id: "wA", label: "Alpha", mark: "idle", tower: null, tabs: [{ id: "t", label: "t", units: ids.map((id) => ({ id, key: id, control: true, name: id, role: "main", mark: "idle", subs: [] })) }], outposts: [], outside: [] }] } as never;
 	return { d, net, bases, rows: () => boardSeam({ dir: d, now: () => NOW }).rows(bases)! };
 }
-const LINE = "3 claimed, not worked, up to 6 d · 1 more claimed, not known";
+const LINE = "3 with no sign of work, up to 6 d · queued, 30 d · 1 more claimed, not known";
 
 test("board_read and /boss board say how many claimed todos stand still and for how long; an older session's are not known, and worked ones say nothing; none in a remote turn", async () => {
 	const { d, net } = board(), read = async (scope?: { teams: string[]; project: string }) => ((await readBoard({ dir: d, now: NOW, net, link: { boards: async () => [], remoteScope: () => scope }, scope: "local" })) as { local: { claims?: string }[] }).local.map((r) => r.claims);
-	assert.deepEqual(await read(), [LINE, "claimed work: not known", undefined]);
+	assert.deepEqual(await read(), [LINE, "claimed work: not known", "queued, 30 d"]);
 	assert.deepEqual(await read({ teams: ["t"], project: dirname(d) }), [undefined, undefined, undefined], "what a teammate's devices get does not grow");
 	const text = boardCommand({ dir: d, now: NOW, net });
 	assert.match(text, new RegExp(`· m1 works · 5 min ago · ${LINE}$`, "m"));
 	assert.match(text, /m2 works · 5 min ago · claimed work: not known$/m);
-	assert.match(text, /m3 works · 5 min ago$/m);
+	assert.match(text, /m3 works · 5 min ago · queued, 30 d$/m);
 });
 
-test("the head page's row reads 領了，沒在做，N 天, the fold counts them, and the days move without a new snapshot", () => {
+test("the head page's row says 沒動靜，N 天 apart from 排隊中，N 天, the fold counts them, and the days move without a new snapshot", () => {
 	const rows = board().rows(), of = (id: string) => rows.find((r) => r.session === id)!.claims;
-	assert.deepEqual([of("m1"), of("m2"), of("m3")], [{ todos: 3, since: NOW - 6 * DAY - HOUR, unknown: 1 }, { older: true }, undefined]);
+	assert.deepEqual([of("m1"), of("m2"), of("m3")], [{ queued: 1, queuedSince: NOW - 30 * DAY, todos: 3, since: NOW - 6 * DAY - HOUR, unknown: 1 }, { older: true }, { queued: 1, queuedSince: NOW - 30 * DAY }]);
 	const one = { todos: 1, since: NOW - 6 * DAY };
-	assert.deepEqual([claimText(one, NOW), claimText(one, NOW, zh)], ["claimed, not worked, 6 d", "領了，沒在做，6 天"]);
-	assert.deepEqual([claimText(of("m1")!, NOW), claimText(of("m1")!, NOW, zh)], [LINE, "3 件領了，沒在做，最久 6 天 · 另有 1 件領了，還不知道有沒有在做"]);
+	assert.deepEqual([claimText(one, NOW), claimText(one, NOW, zh)], ["no sign of work, 6 d", "沒動靜，6 天"]);
+	const queue = { queued: 1, queuedSince: NOW - 2 * DAY };
+	for (const [c, en, tw] of [[queue, "queued, 2 d", "排隊中，2 天"], [{ ...queue, after: "the release" }, "queued, 2 d (after the release)", "排隊中，2 天（等the release）"], [{ ...queue, after: "car" }, "queued, 2 d (after its car)", "排隊中，2 天（等車到站）"], [{ ...queue, queued: 3 }, "3 queued, up to 2 d", "3 件排隊中，最久 2 天"]] as const) assert.deepEqual([claimText(c, NOW), claimsText(c, NOW), claimText(c, NOW, zh)], [en, en, tw]);
+	assert.deepEqual([claimText(of("m1")!, NOW), claimText(of("m1")!, NOW, zh)], [LINE, "3 件沒動靜，最久 6 天 · 排隊中，30 天 · 另有 1 件領了，還不知道有沒有在做"]);
 	assert.deepEqual([claimText({ unknown: 2 }, NOW), claimText({ unknown: 2 }, NOW, zh)], ["claimed work: not known", "領的工作有沒有在做，還不知道"], "nothing stands beside it, so no \"more\"");
-	assert.deepEqual([boardCounts(rows).text, boardCounts(rows, zh).text], ["3 lines (3 claimed, not worked)", "3 條（領了沒在做 3）"]);
+	assert.deepEqual([boardCounts(rows).text, boardCounts(rows, zh).text], ["3 lines (3 no sign of work)", "3 條（沒動靜 3）"]);
 	const ended: BoardViewRow = { session: "gone", workspace: "", tab: "", main: "gone", state: "ended", now: "left", items: [], claims: one };
 	assert.equal(boardCounts([ended]).text, "1 line (1 ended)", "an ended row counts none");
 
@@ -62,9 +64,9 @@ test("the head page's row reads 領了，沒在做，N 天, the fold counts them
 	io.now = () => NOW;
 	const chips = () => box.querySelectorAll(".board-claim").map((c) => [c.textContent, c.getAttribute("data-late") !== null]);
 	fillBoard(box as never, { bases: [], board: [...rows, ended] } as never);
-	assert.deepEqual(chips(), [[LINE, true], ["claimed work: not known", false]]);
+	assert.deepEqual(chips(), [[LINE, true], ["claimed work: not known", false], ["queued, 30 d", false]]);
 	fillBoard(box as never, { bases: [], board: [...rows, ended] } as never, false, NOW + DAY);
-	assert.match(chips()[0]![0] as string, /up to 7 d · 1 more/);
+	assert.match(chips()[0]![0] as string, /up to 7 d · queued, 31 d · 1 more/);
 });
 
 test("the stale reminder leaves out a claimed todo its main was asked about within the day; one that is only due it still names, for that main may be one that cannot be asked", () => {

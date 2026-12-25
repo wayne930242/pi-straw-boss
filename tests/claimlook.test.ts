@@ -35,7 +35,7 @@ function machine(facts: Partial<ClaimDeps> = {}) {
 	const caps = () => capDir(join(w.stateDir, "board"));
 	async function load(o: { id?: string; entries?: Agent["entries"]; transcript?: Agent["transcript"]; duty?: string; tab?: number } = {}) {
 		let look: (() => Promise<void>) | undefined;
-		const a = w.agent({ id: o.id ?? "main-1", tab: `wA:t${o.tab ?? 1}`, pane: `wA:p${o.tab ?? 1}`, ui: true, entries: o.entries ?? [], deps: {
+		const a = w.agent({ id: o.id ?? "main-1", tab: `wA:t${o.tab ?? 1}`, pane: `wA:p${o.tab ?? 1}`, ui: true, entries: o.entries?.length ? [...o.entries, { customType: CLAIMS, data: { off: true }, ...stamped() }] /* pi was there until now */ : [], deps: {
 			now: () => now, idleLook: (fn) => (look = fn, () => {}), claims: { cars: () => [], asks: () => [], loopsDir, ...facts },
 			ask: async (r) => { if (r.cmd !== "claim-facts") return r.cmd === "watch-list" ? { ok: true, watches: [], snoozes: true } : { ok: false, error: "unavailable" }; asked.push(r); await server.during?.(); return (server.reply ?? { ok: false, error: "no server" }) as { ok: boolean }; },
 		} });
@@ -104,7 +104,7 @@ test("the clock stands still in a pause, a hold and an open dialog, and the span
 		m.advance(20 * HOUR); await r.look();
 		assert.equal(r.cap().claims![0]!.state, "worked", `${name}: 30 hours by the wall, 10 by its clock`);
 		await end(m, r.a); assert.deepEqual(await r.look(), []);
-		assert.equal(r.a.entries.filter((e) => e.customType === CLAIMS).length, 1, `${name}: one mark`);
+		assert.equal(r.a.entries.filter((e) => e.customType === CLAIMS && "still" in (e.data as object)).length, 1, `${name}: one mark`);
 		const again = await m.load({ entries: [...r.a.entries] });
 		m.advance(13 * HOUR); assert.deepEqual(await again.look(), [], name);
 		m.advance(HOUR); assert.equal((await again.look()).length, 1, `${name}: 24 hours by its clock`);
@@ -356,6 +356,7 @@ test("F201: what a main can neither start nor wait for goes to the project's lea
 	for (const [who, word] of [[undefined, /call_tower \{why: "blocked"/], ["main-1", /call_tower \{why: "blocked"/], ["main-9", /call_peer \{to: "lead"/]] as const) {
 		const m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1)])] }), at = leadProject(r.a.cwd ?? process.cwd());
 		assert.ok(at.ok);
+		writeFileSync(join(m.w.stateDir, "config.json"), JSON.stringify({ pool: { enabled: false } })); // with the pool on it is given back there
 		const seat = who && takeLock(join(m.w.stateDir, "leads", at.project), "main", { train: who, step: 0 });
 		assert.match((await r.look())[0]!, word, who ?? "nobody");
 		if (seat && seat.ok) seat.release();
@@ -431,5 +432,5 @@ test("F205: the end of a heavy command gives a day, over a reload and to a succe
 		n.advance(HOUR - MIN);
 	}
 	assert.equal(first, 7 * 24 + 1, "a week after its last change");
-	assert.ok(q.a.entries.filter((e) => e.customType === CLAIMS).length <= 7 * 24 + 1, "one word an hour at most in the session's file");
+	assert.ok(q.a.entries.filter((e) => e.customType === CLAIMS && "ran" in (e.data as object)).length <= 7 * 24 + 1, "one word an hour at most in the session's file");
 });

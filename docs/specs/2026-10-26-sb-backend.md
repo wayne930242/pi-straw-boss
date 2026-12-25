@@ -1208,9 +1208,9 @@ operation drawn on the page (D23); every local run sees it in its brief beside t
 { "v": 1, "rev": 17, "next": { "S": 4, "D": 8, "W": 3, "P": 5 }, "entries": [
   { "id": "S3", "kind": "standing", "text": "部署發版都授權", "by": "boss", "via": "gui", "at": "2026-10-28T09:10:00Z" },
   { "id": "D7", "kind": "decision", "text": "ws01 先上 beta.67", "by": "boss", "via": "proposal", "at": "…" },
-  { "id": "W2", "kind": "wait", "text": "Re-authorize fonstar-staging in Tailscale, or set its key to never expire.", "for": "boss", "state": "open", "by": "run", "via": "run", "run": "c0ffee12…", "at": "…",
-    "card": { "type": "action", "lang": "en", "happened": "The Tailscale login key of fonstar-staging expired at about 10:30, so it is offline.", "do": "Re-authorize fonstar-staging in the Tailscale admin page, or set its key to never expire.",
-      "url": "https://login.tailscale.com/admin/machines", "after": "The tower asks the MP-3946 main to verify the print feature.", "from": { "id": "4f1c…", "name": "mp3946-print", "role": "main", "workspace": "MP Center", "tab": "MP-3946" } } }
+  { "id": "W2", "kind": "wait", "text": "Re-authorize acme-staging in Tailscale, or set its key to never expire.", "for": "boss", "state": "open", "by": "run", "via": "run", "run": "c0ffee12…", "at": "…",
+    "card": { "type": "action", "lang": "en", "happened": "The Tailscale login key of acme-staging expired at about 10:30, so it is offline.", "do": "Re-authorize acme-staging in the Tailscale admin page, or set its key to never expire.",
+      "url": "https://login.tailscale.com/admin/machines", "after": "The tower asks the APP-12 main to verify the print feature.", "from": { "id": "4f1c…", "name": "app12-print", "role": "main", "workspace": "MP Center", "tab": "APP-12" } } }
 ], "proposals": [
   { "id": "P4", "op": "add", "kind": "standing", "text": "Always run the tests first.", "run": "a1b2c3d4…", "event": "e91…", "cites": "…the boss message, as context…", "at": "…" },
   { "id": "P3", "op": "retire", "kind": "decision", "target": "D2", "text": "the entry as it was", "run": "a1b2c3d4…", "at": "…" }

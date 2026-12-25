@@ -76,7 +76,8 @@ for (const child of [false, true]) test(`${child ? 'child' : 'main'} post and wa
 	const { a, dir, key } = await session(t, child);
 	const post = await a.call('pool', { action: 'post', what: 'check', waitsOn: [...links, CAR.toUpperCase().replace('CAR', 'car')] });
 	assert.equal(post.isError, false, post.result.content[0]!.text ?? 'post failed');
-	assert.doesNotMatch(JSON.stringify(a.tools.get('pool')!.parameters), /"after"/);
+	// `after` inside `keep` is the words of an answer (docs/specs/2026-12-24-claims.md); post and wait take links only.
+	assert.ok(!('after' in (a.tools.get('pool')!.parameters as unknown as { properties: object }).properties));
 	const item = readItems(dir, key)[0]!.id, store = openStore(storeDirFor(dir).dir);
 	assert.deepEqual(store.get(item)!.local.waits, links);
 	const second = await a.call('pool', { action: 'post', what: 'next', waitsOn: [`item:${item}`] });

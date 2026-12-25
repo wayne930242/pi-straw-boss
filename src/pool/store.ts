@@ -182,7 +182,7 @@ export function openPool(stateDir: string, project: string): string {
 	return key;
 }
 
-export interface PostInput { waitsOn?: string[]; until?:number; movedUid?: string; priorityProof?: Item["priorityProof"]; project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
+export interface PostInput { waitsOn?: string[]; until?:number; movedUid?: string; /** Why it came to the pool. */ why?: string; priorityProof?: Item["priorityProof"]; project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
 /** A new item, open, with a uid minted when its task has none; a standing one is due at once. */
 export function postItem(stateDir: string, o: PostInput): Item {
 	const it = preparePost(o, newItemId());
@@ -192,7 +192,7 @@ export function preparePost(o: PostInput, id: string): Item {
 	const project = poolKey(o.project).project, kind = o.every !== undefined ? "standing" : (o.kind ?? "once");
 	const carried = taskWaits(o.task), until = Math.max(o.until ?? -Infinity, carried.until ?? -Infinity);
 	const waits = [...new Set([...(carried.waitsOn ?? []), ...(o.waitsOn ?? []), ...(o.after ?? []).map(a => `item:${a}`)])];
-	return { v: 1, id, project, kind, ...(o.movedUid && { movedUid: o.movedUid }), ...(timeBlocked(until, o.now) && { until }), ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...carried.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(waits.length && waitFields(waits)), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
+	return { v: 1, id, project, kind, ...(o.movedUid && { movedUid: o.movedUid }), ...(timeBlocked(until, o.now) && { until }), ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...carried.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(waits.length && waitFields(waits)), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by, ...(o.why && { why: o.why.slice(0, 200) }) }] };
 }
 /** A move or dispatch (docs/specs/2026-12-11-tower-dispatch.md §3) written under its own id only where none is (D2): the item that stands, and whether this call made it. A direct try, a run's forward and a retry name one item. */
 export function postItemOnce(stateDir: string, it: Item): { item: Item; created: boolean } {
@@ -214,14 +214,14 @@ export function claimSource(state: string, file: string, recipient: string): Poo
 	if (it?.state !== "claimed" || !claim?.uid || claim.by !== recipient || claim.n !== n || !(it.priorityProof === "boss-turn" || it.priorityProof === "ticket" || it.priorityProof === "ledger")) return [];
 	return [{ ...it.task, uid: claim.uid }];
 }
-const holderName = (it: Item) => it.claim?.by ?? (it.holder ? (it.holder.kind === "session" ? it.holder.session : it.holder.kind === "user" ? `user ${it.holder.user}` : `device ${it.holder.label}`) : "another");
+export const holderName = (it: Item) => it.claim?.by ?? (it.holder ? (it.holder.kind === "session" ? it.holder.session : it.holder.kind === "user" ? `user ${it.holder.user}` : `device ${it.holder.label}`) : "another");
 export interface ClaimInput { checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; launch?: MainLaunch; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
 /** The claim (§4, "The call"): under the item's lock it must be claimable; the claim file is written first, then the sidecar, then the record `claimed`. */
 export function claimItem(stateDir: string, key: string, id: string, o: ClaimInput): { item: Item; file: string; n: number } | { refusal: string } {
 	let refusal = `no pool item ${id}`, file = "", n = 0;
 	const next = mutate(stateDir, key, id, (it) => {
 		if (!it) return undefined;
-		if (it.state === "claimed") return void (refusal = `pool item ${id} is claimed by ${holderName(it)} (claim ${it.claim?.n ?? "?"})`);
+		if (it.state === "claimed") return void (refusal = `pool item ${id} is claimed by ${holderName(it)} (claim ${it.claim?.n ?? "?"}). Leave it to that holder: sb offers it again if it comes back`);
 		if (it.source) return void (refusal = boundRefusal({ ...it, source: it.source })); // a ticket is claimed at its source first, through pi-team-work (docs/specs/2026-12-11-work-store.md §13.2)
 		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by, poolLinks(stateDir, key), o.opening !== undefined)) return void (refusal = `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : it.dispatch ? (it.dispatch.withdrawn ? "withdrawn by its requester" : it.dispatch.held ? "held for the boss" : "a tower's dispatched item: only the main it was offered to, or a main the tower opens, claims it") : timeBlocked(it.until,o.now) ? `blocked until ${new Date(it.until!).toISOString()}` : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.forUser !== undefined ? `assigned to ${it.forUser}` : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its waits are not done"})`);
 		let rejected: Item | undefined;
@@ -269,13 +269,14 @@ export function handItem(stateDir: string, key: string, id: string, n: number, t
 	return out;
 }
 /** A claim given back (`pool return`, the lease, a delete of the holder's copy): open again with the latest copy; a standing item due as `nextDue` says. `drop` drops it instead. */
-export function returnItem(stateDir: string, key: string, id: string, o: { /** Place this give-back under the same claim lock, or throw to leave the claim intact. */ place?: (next: Dispatched, holder: string) => Dispatched; returner?: string; n: number; now: number; why: string; copy?: Record<string, unknown>; closeout?: true; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
+export function returnItem(stateDir: string, key: string, id: string, o: { /** Place this give-back under the same claim lock, or throw to leave the claim intact. */ place?: (next: Dispatched, holder: string) => Dispatched; returner?: string; /** Pool items it waits for from now on. */ after?: readonly string[]; n: number; now: number; why: string; copy?: Record<string, unknown>; closeout?: true; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (it) => {
 		if (o.place && (!it.dispatch || o.drop || o.release || !it.claim)) return undefined;
 		if (o.unlessImported && it.claim?.imported !== undefined) return undefined;
 		const ticket = it.task.metadata?.ticket;
 		if (!o.drop) it = { ...it, ...queueStamp(it, o.now) };
 		if (o.copy && !o.drop) it = returnedCopy(it, o.copy);
+		if (o.after?.length) it = { ...it, ...waitFields([...new Set([...itemWaits(it), ...o.after.map((a) => `item:${a}`)])], it.reached) };
 		if (!o.drop && it.kind === "once" && (o.closeout || it.claim?.imported !== undefined)) it = { ...it, promotion: { ...it.promotion, returned: true } };
 		if (it.dispatch && !o.drop) { // a give-back of a dispatched item (M8): round + 1, or held for the boss after round 3; the holder's copy kept apart (RV-F004)
 			const { claim: _c, priorityProof: _p, ...r } = o.release ? withRelease(it as Dispatched, o.now, o.why.slice(0, 200)) : withGiveBack(it as Dispatched, o.now, o.why.slice(0, 200), typeof o.copy?.description === "string" ? o.copy.description : undefined, o.returner);

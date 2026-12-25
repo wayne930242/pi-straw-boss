@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join as path } from "node:path";
 import { test } from "node:test";
 import { askClosed, askYield, attach, cap, drop, join, order, pairsOf, pause, placeText, resume, start, suggest } from "../src/lineops.ts";
-import { ANSWER_MS, type Entry, KEEP_MS, type Ticket, type Turn, WORD_MS } from "../src/lines.ts";
+import { ANSWER_MS, able, type Entry, KEEP_MS, type Ticket, type Turn, WORD_MS } from "../src/lines.ts";
 import { lineText } from "../src/linetext.ts";
 import { resourcesOf } from "../src/server/logbook.ts";
 import { HOUR, LINE, MIN, taker, world } from "./line-world.ts";
@@ -470,17 +470,25 @@ function simulate(seed: number) {
 	let state = seed >>> 0;
 	const rnd = () => (state = (Math.imul(1664525, state) + 1013904223) >>> 0) / 2 ** 32, int = (low: number, high: number) => low + Math.floor(rnd() * (high - low + 1)), chance = (p: number) => rnd() < p;
 	interface Actor { name: string; join: boolean; id: string; s?: ReturnType<ReturnType<typeof world>["session"]>; ticket?: Ticket; turn?: Turn; pid: number; phase: "wait" | "run" | "dead" | "over"; ends: number; back: number; beatAt: number }
-	const w = world(), using = new Set<string>(), actors: Actor[] = [], count = { joined: 0, commands: 0, started: 0, dropped: 0, revived: 0, lost: 0, carried: 0, attached: 0, yields: 0, sleeps: 0, down: 0 }, width = chance(0.2) ? 2 : 1, total = int(3, 6);
+	const w = world(), using = new Set<string>(), actors: Actor[] = [], count = { joined: 0, commands: 0, started: 0, dropped: 0, revived: 0, lost: 0, carried: 0, attached: 0, yields: 0, sleeps: 0, down: 0, booked: 0, clash: 0, barred: 0 }, width = chance(0.2) ? 2 : 1, total = int(3, 6);
 	if (width > 1) w.change((t) => void t.configure({ width }));
 	const now = () => w.wall.now(), seen = (id: string) => { const look = w.line.look(); return look.holders.find((h) => h.entry?.id === id)?.entry ?? look.waiters.find((x) => x.entry.id === id)?.entry; };
-	let up = true, live = true, made = 0, idle = now();
+	let up = true, live = true, made = 0, idle = now(), stuck = now();
 	const check = (when: string) => assert.ok(using.size <= width, `seed ${seed}: ${[...using]} at once on a line of ${width} ${when}`);
 	const make = () => {
-		const name = `a${made++}`, join = chance(0.6), est = { low: 10_000, high: 60_000 }, over = { est, cap: int(60, 300) * 1000, tier: (["low", "normal", "high", "urgent"] as const)[int(0, 3)]! };
-		if (join) { const s = w.session(name); count.joined++; actors.push({ name, join, id: s.join(name, over), s, pid: s.pid, phase: "wait", ends: 0, back: 0, beatAt: now() }); }
-		else { const c = w.command(name, { session: name, ...over }); count.commands++; actors.push({ name, join, id: c.id, ticket: c.ticket, pid: c.pid, phase: "wait", ends: 0, back: 0, beatAt: now() }); }
+		const name = `a${made++}`, join = chance(0.6), est = { low: 10_000, high: 60_000 }, over = { est, cap: int(60, 300) * 1000, tier: (["low", "normal", "high", "urgent"] as const)[int(0, 3)]!, ...(chance(0.25) ? ((at) => ({ booked: at, after: { at } }))(now() + int(1, 20) * MIN) : {}) };
+		try {
+			if (join) { const s = w.session(name); count.joined++; actors.push({ name, join, id: s.join(name, over), s, pid: s.pid, phase: "wait", ends: 0, back: 0, beatAt: now() }); }
+			else { const c = w.command(name, { session: name, ...over }); count.commands++; actors.push({ name, join, id: c.id, ticket: c.ticket, pid: c.pid, phase: "wait", ends: 0, back: 0, beatAt: now() }); }
+		} catch (error) { assert.match((error as Error).message, /has booked box2 for/); count.clash++; }
 	};
-	const begin = (a: Actor) => { using.add(a.name); count.started++; a.phase = "run"; a.ends = now() + int(5, 600) * 1000; check(`after ${a.name} started`); };
+	/** On a line for one nobody begins with a cap that reaches into the booking of another that waits. */
+	const books = (a: Actor) => {
+		const me = seen(a.id)!;
+		if (width > 1 || me.booked !== undefined) return void (me.booked !== undefined && count.booked++);
+		for (const b of actors) { const e = b.phase === "wait" ? seen(b.id) : undefined; if (e?.booked !== undefined && e.booked > now()) assert.ok(now() + me.cap <= e.booked, `seed ${seed}: ${a.name} began with a cap of ${me.cap}, ${e.booked - now()} before the booking of ${b.name}`); }
+	};
+	const begin = (a: Actor) => { books(a); using.add(a.name); count.started++; a.phase = "run"; a.ends = now() + int(5, 600) * 1000; check(`after ${a.name} started`); };
 	const act = (a: Actor) => {
 		if (a.phase === "dead") {
 			if (now() < a.back) return;
@@ -503,7 +511,8 @@ function simulate(seed: number) {
 			if (!got.turn) return;
 			a.turn = got.turn;
 			w.programs.add(a.pid);
-			if (got.turn.starts({ pid: a.pid }) === "ok") begin(a);
+			const r = got.turn.starts({ pid: a.pid });
+			if (r === "ok") begin(a); else if (r === "barred") got.turn.aside();
 		} else if (a.phase === "run") {
 			if (a.turn && now() - a.beatAt >= 30_000) (a.turn.beat(), a.beatAt = now());
 			const asked = seen(a.id)?.yield && chance(0.3);
@@ -524,7 +533,7 @@ function simulate(seed: number) {
 	for (let steps = 0; live; steps++) {
 		assert.ok(steps < 8000, `seed ${seed}: the line stands still: ${JSON.stringify([w.seen(), actors.filter((a) => a.phase !== "over").map((a) => [a.name, a.phase])])}`);
 		w.wall.advance(int(1, 20) * 1000);
-		if (chance(0.004)) { const slept = int(1, 300) * MIN; count.sleeps++; idle += slept; w.wall.advance(slept); for (const a of actors) (a.ends += slept, a.back += slept); }
+		if (chance(0.004)) { const slept = int(1, 300) * MIN; count.sleeps++; idle += slept; stuck += slept; w.wall.advance(slept); for (const a of actors) (a.ends += slept, a.back += slept); }
 		if (chance(0.01)) (up = !up, count.down += up ? 0 : 1);
 		if (made < total && chance(0.3)) make();
 		if (up) {
@@ -542,7 +551,11 @@ function simulate(seed: number) {
 		}
 		// Nobody uses the line, and somebody whose process lives waits for it: that ends within the 15 minutes a place is kept, and an offer's 5.
 		const look = w.line.look(), waits = actors.some((a) => a.phase === "wait") && (up || actors.some((a) => a.phase === "wait" && !a.join));
-		if (look.pause || look.holders.length || !waits) idle = now();
+		if (look.waiters.some((x) => x.barred !== undefined)) count.barred++;
+		if (look.pause || look.holders.length || !waits || look.waiters.some((x) => (x.entry.booked ?? 0) > now())) idle = now(); // a gap before a booking may stand empty
+		// Whoever may go now goes within a few looks, or a wake's minute, however many bookings are ahead: one that never did would be kept back by the clock itself soon, and nobody would see it.
+		if (look.pause || look.holders.length >= width || !look.waiters.some((x) => able(x) && (up || x.entry.kind === "command"))) stuck = now();
+		assert.ok(now() - stuck < 3 * MIN, `seed ${seed}: the line is free, one may go, and does not: ${w.seen()}`);
 		assert.ok(now() - idle < 25 * MIN, `seed ${seed}: the line is free and nobody goes: ${w.seen()}`);
 		live = made < total || actors.some((a) => a.phase !== "over");
 	}
@@ -550,9 +563,9 @@ function simulate(seed: number) {
 	return count;
 }
 
-test(`${RUNS} random runs of commands and joined entries: never more at once than the width, and nobody stands in line for ever`, () => {
+test(`${RUNS} random runs of commands and joined entries: never more at once than the width, nobody begins that could run into a booking, and nobody stands in line for ever`, () => {
 	const sum: Record<string, number> = {};
 	for (let seed = FIRST; seed < FIRST + RUNS; seed++) for (const [k, n] of Object.entries(simulate(seed))) sum[k] = (sum[k] ?? 0) + n;
-	if (RUNS >= 60) for (const k of ["joined", "commands", "started", "dropped", "revived", "lost", "carried", "attached", "yields", "sleeps", "down"]) assert.ok(sum[k]! >= 5, `the runs met too few of ${k}: ${JSON.stringify(sum)}`);
+	if (RUNS >= 60) for (const k of ["joined", "commands", "started", "dropped", "revived", "lost", "carried", "attached", "yields", "sleeps", "down", "booked", "clash", "barred"]) assert.ok(sum[k]! >= 5, `the runs met too few of ${k}: ${JSON.stringify(sum)}`);
 	console.log(JSON.stringify(sum));
 });

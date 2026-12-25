@@ -5,10 +5,30 @@ import type { After, Est, Pause } from "./lines.ts";
 
 /** How long a joined entry has to start its turn, and a holder to answer at its cap. */
 export const ANSWER_MS = 5 * 60_000;
-export interface ForecastEntry { id: string; est: Est; cap: number; startedAt?: number; passBy?: number; after?: After }
-/** `kept`, `unmet`, `carried`: why others pass a waiter (lines.ts `Waiter`). */
-interface Passed { kept?: true; /** It left, and holds back nobody. */ parted?: true; unmet?: true; carried?: true }
+export interface ForecastEntry { id: string; est: Est; cap: number; startedAt?: number; passBy?: number; after?: After; booked?: number }
+/** `kept`, `unmet`, `carried`, `barred`: why others pass a waiter (lines.ts `Waiter`). */
+interface Passed { kept?: true; /** It left, and holds back nobody. */ parted?: true; unmet?: true; carried?: true; /** The booking it would run into. */ barred?: string }
 export interface ForecastLine<E extends ForecastEntry = ForecastEntry> { width: number; pause?: Partial<Pause>; holders: readonly { entry?: E }[]; waiters: readonly (Passed & { entry: E })[] }
+
+/** The time an entry has booked (`--at`). A value another version wrote in a form of its own is none. */
+export const bookedAt = (e: { booked?: unknown }): number | undefined => (typeof e.booked === "number" && Number.isFinite(e.booked) ? e.booked : undefined);
+interface Runs { cap: number; startedAt?: number; passBy?: number }
+/** Whether a turn may still stand at `t`; over its cap nobody knows until when. */
+const past = (x: Runs | undefined, t: number, now: number) => !x || (x.passBy !== undefined ? x.passBy > t : x.startedAt === undefined ? now + x.cap > t : x.startedAt + x.cap > t || x.startedAt + x.cap <= now);
+/** The turns that may still hold the whole line at `at` by their caps; none when one is free by then. */
+export function heldAt<E extends Runs>(l: { width: number; holders: readonly { entry?: E; lapsed?: true }[] }, at: number, now: number): (E | undefined)[] {
+	const held = l.holders.filter((h) => !h.lapsed && past(h.entry, at, now)).map((h) => h.entry);
+	return held.length >= l.width ? held : [];
+}
+/** The first booking whose time is still to come. */
+export const aheadOf = <E extends { booked?: number }>(waiters: readonly (Passed & { entry: E })[], now: number): E | undefined => waiters.filter((w) => !w.parted && !w.carried && (bookedAt(w.entry) ?? 0) > now).map((w) => w.entry).sort((a, b) => a.booked! - b.booked!)[0];
+/** The booking that `e` would run into if it began now and ran to its cap: from the booking's time on fewer turns than the line has would be free for it. `beside`: waiters ahead of `e` that begin now too. A booking whose process or session is gone
+ * stands like its place, until 5 minutes after its time; from its time on one that is there stands first anyway. No booking is held back for another: they do not overlap (lines.ts `place`), so only one that started late reaches into the next. */
+export function barrier<E extends ForecastEntry>(l: { width: number; holders: readonly { entry?: E; lapsed?: true }[]; waiters: readonly (Passed & { entry: E })[] }, e: E, now: number, beside: readonly E[] = []): E | undefined {
+	if (bookedAt(e) !== undefined) return undefined;
+	const booked = l.waiters.flatMap(({ entry: b, kept, parted, carried }) => ((at) => (at === undefined || parted || carried || (at <= now && !(kept && now < at + ANSWER_MS)) ? [] : [{ b, at, to: Math.max(at, now) + b.cap }]))(bookedAt(b))).sort((x, y) => x.at - y.at);
+	return booked.find(({ at }) => now + e.cap > at && l.holders.filter((h) => !h.lapsed && past(h.entry, at, now)).length + beside.filter((x) => past(x, at, now)).length + booked.filter((x) => x.at <= at && at < x.to).length >= l.width)?.b;
+}
 
 /** When each waiter's turn comes, in ms from now, by the low ends and by the high ends: a forecast, never a promise. Nothing while a pause has no end. `ran`: how long a turn's program has run, nothing before it started. */
 export function forecast<E extends ForecastEntry>(l: ForecastLine<E>, now: number, ran: (e: E) => number | undefined): Map<string, Est> {
@@ -25,10 +45,13 @@ export function forecast<E extends ForecastEntry>(l: ForecastLine<E>, now: numbe
 		}).sort(asc);
 		const free = left.length >= l.width ? left.slice(left.length - l.width) : [...Array<number>(l.width - left.length).fill(0), ...left]; // a narrowed line passes on only once enough turns ended
 		const queue = l.waiters.filter((w) => !w.carried && !w.parted && (side === "high" || !w.kept)); // a kept place may come back or not; a carried entry has no turn of its own
-		const ready = ({ entry: { after: a } }: ForecastLine<E>["waiters"][number]) => (!a ? 0 : "at" in a ? a.at - now : ends.get(a.entry) ?? (queue.some((q) => q.entry.id === a.entry) ? Infinity : 0));
+		const ready = ({ entry: { after: a, ...e } }: ForecastLine<E>["waiters"][number]) => (bookedAt(e) !== undefined ? e.booked! - now : !a ? 0 : "at" in a ? a.at - now : ends.get(a.entry) ?? (queue.some((q) => q.entry.id === a.entry) ? Infinity : 0));
 		while (queue.length) {
 			free.sort(asc);
-			const soon = queue.map(ready), next = Math.max(from, free[0]!), able = soon.findIndex((t) => t <= next), first = able >= 0 ? able : soon.indexOf(Math.min(...soon));
+			const next = Math.max(from, free[0]!), due = queue.filter(({ entry: e }) => (bookedAt(e) ?? Infinity) - now <= next).sort((a, b) => a.entry.booked! - b.entry.booked!)[0]; // a booked one goes first from its time on
+			/** Whether it would run into a booking, as `barrier` judges it. */
+			const bars = (e: E) => bookedAt(e) === undefined && queue.some(({ entry: b }) => ((at) => at > next && next + e.cap > at && free.slice(1).filter((end) => end > at).length + 1 >= l.width)((bookedAt(b) ?? -Infinity) - now));
+			const soon = queue.map((w) => (w === due ? -Infinity : bars(w.entry) ? Infinity : ready(w))), able = due ? queue.indexOf(due) : soon.findIndex((t) => t <= next), first = able >= 0 ? able : soon.indexOf(Math.min(...soon));
 			const at = Math.max(next, Number.isFinite(soon[first]!) ? soon[first]! : 0), [w] = queue.splice(first, 1), end = at + w!.entry.est[side];
 			start.set(w!.entry.id, at);
 			ends.set(w!.entry.id, end);
@@ -46,12 +69,12 @@ export function forecast<E extends ForecastEntry>(l: ForecastLine<E>, now: numbe
 /** How long a turn has run, by the wall clock. */
 export const ranOf = (now: number) => (e: { startedAt?: number }) => (e.startedAt === undefined ? undefined : Math.max(0, now - e.startedAt));
 /** Whether a waiter may take a turn when it is the first. */
-export const able = (w: Passed) => !w.kept && !w.unmet && !w.carried;
+export const able = (w: Passed) => !w.kept && !w.unmet && !w.carried && w.barred === undefined;
 /** A joined turn over its cap whose session did not answer sb's question in 5 minutes, or could not be asked: nobody but a person or the tower ends it. A command is stopped at its cap by itself. */
 export const unanswered = ({ entry: e }: { entry?: { kind: "command" | "join"; state: string; cap: number; startedAt?: number; asked?: number } }, now: number): boolean =>
 	e?.kind === "join" && e.state === "held" && e.startedAt !== undefined && now - e.startedAt >= e.cap && now - (e.asked ?? e.startedAt + e.cap) >= ANSWER_MS;
 
-/** Where a session stands in a line: it has the turn, its turn is offered to it, or its place among those who can take one; no `place` for an entry that others pass (it waits for a time or another entry, its place is kept, or another run carries it). */
+/** Where a session stands in a line: it has the turn, its turn is offered to it, or its place among those who can take one; no `place` for an entry that others pass (it waits for a time or another entry, it would run into a booking, its place is kept, or another run carries it). */
 export interface Place { line: string; at: "using" | "offered" | "waiting"; place?: number }
 interface PlaceLine { line: string; holders: readonly { entry?: { session: string; state: string } }[]; waiters: readonly (Passed & { entry: { session: string } })[] }
 /** The places of every session that is in a line, by its id: the turns it has first, then the nearest place. */

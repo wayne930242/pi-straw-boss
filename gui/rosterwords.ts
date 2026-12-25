@@ -1,4 +1,4 @@
-import { able, forecast, ranOf, unanswered } from "../src/lineforecast.ts";
+import { able, bookedAt, forecast, ranOf, unanswered } from "../src/lineforecast.ts";
 import type { Est } from "../src/lines.ts";
 import type { EntryView, HolderView, LineView, PastView, WaiterView } from "../src/lineview.ts";
 import { m } from "./sentences.ts";
@@ -75,7 +75,7 @@ export function sayWaiters(l: LineView, now: number): WaiterSay[] {
 			...jumped(l, e),
 			...(carrier ? [{ text: agreed ? m.roster_joined({ what: carrier.what }) : m.roster_joining({ what: carrier.what }) }] : []),
 			...carried(l, e),
-			...(w.unmet && e.after ? [{ text: "at" in e.after ? m.roster_not_before({ time: clock(e.after.at, now) }) : ((x) => (x ? m.roster_after({ what: x.what }) : m.roster_after_other()))(named(l, e.after.entry)), tone: "calm" as const }] : []),
+			...(bookedAt(e) !== undefined ? [{ text: m.roster_booked({ time: clock(bookedAt(e)!, now) }), tone: "calm" as const }] : w.barred !== undefined ? [{ text: ((x) => (x ? m.roster_after({ what: x.what }) : m.roster_after_other()))(named(l, w.barred)), tone: "calm" as const }] : w.unmet && e.after ? [{ text: "at" in e.after ? m.roster_not_before({ time: clock(e.after.at, now) }) : ((x) => (x ? m.roster_after({ what: x.what }) : m.roster_after_other()))(named(l, e.after.entry)), tone: "calm" as const }] : []),
 			...(w.kept ? [{ text: e.kind === "join" ? m.roster_kept_join() : m.roster_kept(), tone: "warn" as const }] : []),
 			...(e.misses ? [{ text: m.roster_missed() }] : []),
 		];

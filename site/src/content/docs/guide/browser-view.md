@@ -109,7 +109,8 @@ The page reads in English or Traditional Chinese, following your browser, with a
 ## Situation board
 
 On the head tower's work board, the device tray shows its capacity in points, the work using those points, and the free slots. The barracks lists work ready to start. The board also marks mains paused on a quota or stale with open todos.
-A main that claimed a ticket and changed nothing on it for a day shows *claimed, not worked* with the number of days. Straw Boss asks that main once and takes no work back.
+A main that claimed a ticket and changed nothing on it for a day shows *no sign of work* with the number of days. Straw Boss asks that main which of its work it will do.
+Work it answers for shows *queued*, with what it waits for. Work with no answer and no change for another day goes back to the [work pool](/pi-straw-boss/docs/guide/work-pool/#work-that-comes-back).
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-board-capacity.png" width="49%" alt="Standard: device capacity, occupied slots, and ready work"> <img src="/pi-straw-boss/docs/img/gui-board-raven.png" width="49%" alt="Raven Keep: deployed bats, empty graves, and waiting bats at the gate"></p>
 
@@ -133,6 +134,11 @@ You can act on a line yourself:
 - **Stop** ends a turn after you confirm. A command is stopped unfinished. An agent that works there by hand is told to stop, but sb does not end what it started there.
 
 The button shows a number only when a turn is over its limit and its agent does not answer. Open that agent, or stop its turn.
+
+**Booking a start.** For work the clock decides, such as a release at 08:00, ask the agent to book it: it adds `--at 08:00` to `turn run` or `turn join`. A booking is for at most a day ahead.
+Before that time, nothing starts whose limit reaches into the booking. From that time on the booked work stands first, and a turn still running is not stopped.
+A second booking that overlaps the first is refused. The view shows the booked time.
+An agent whose command reaches its limit is also warned five minutes before it stops, or a fifth of the limit before when that is shorter.
 [Resource lines](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#resource-lines) has the rules.
 
 ## Opening and closing

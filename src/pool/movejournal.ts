@@ -7,7 +7,8 @@ import { planBatch } from './movewaits.ts';
 import type { PostOpts } from './post.ts';
 import { everyOf, type Item } from './rule.ts';
 import { sideLock } from './side.ts';
-import { isItemId, lockWait, newItemId, poolDir, poolKey, poolsDir, postItemOnce, storeBound } from './store.ts';
+import { isItemId, lockWait, newItemId, poolDir, poolKey, poolsDir, postItemOnce, readItem, returnItem, storeBound } from './store.ts';
+import { poolMark } from './waits.ts';
 import { movePhase, untilOf } from './timeblock.ts';
 import { edgeRefusal, moveWaitRefusal } from './waitguard.ts';
 
@@ -136,7 +137,10 @@ export function ingestMove(state: string, m: Move, o: Attempt, prepare: (task: T
 			post.until = Math.max(previous.post.until!, post.until!);
 		}
 		if (long && !o.verified) throw new Error('A long move needs the original batch in the posting session ledger. No ticket was created.');
-		const ids = previous?.ids ?? tasks.map(() => newItemId());
+		// A copy of a pool item goes back into its item, never into a second one.
+		const marks = tasks.map(poolMark);
+		if (marks.some(m => m && m.key !== key)) throw new Error('a claimed pool task goes back to the pool it came from');
+		const ids = previous?.ids ?? tasks.map((_, i) => marks[i]?.item ?? newItemId());
 		const options = { ...o, ...post, project, aim: o.aim && previous ? project : o.aim };
 		const items = tasks.map((task, i) => {
 			const it = prepare(task, after[i].map(j => ids[j]), ids[i], options);
@@ -148,7 +152,12 @@ export function ingestMove(state: string, m: Move, o: Attempt, prepare: (task: T
 			return it;
 		});
 		writeJson(holds, name, { ...attempt, ids });
-		for (const i of order) items[i] = postItemOnce(state, items[i]).item;
+		for (const i of order) {
+			const mark = marks[i], t = tasks[i];
+			if (!mark) { items[i] = postItemOnce(state, items[i]).item; continue; }
+			const was = (t.moved as Task | undefined)?.status ?? t.status;
+			items[i] = returnItem(state, key, mark.item, { n: mark.claim, now: o.now, returner: m.from, why: items[i].history[0]?.why ?? 'given back', copy: { ...t, status: was }, after: after[i].map(j => ids[j]) }) ?? readItem(state, key, mark.item) ?? items[i];
+		}
 		writeJson(done, name, { at: o.now, key, items: ids });
 		rmSync(file, { force: true });
 		return items;

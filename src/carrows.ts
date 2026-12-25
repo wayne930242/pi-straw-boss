@@ -4,9 +4,11 @@ import { localeOf, type Locale } from "./locale.ts";
 import type { Kit } from "./state.ts";
 import { todosOf } from "./items.ts";
 import { snapshotScan } from "./todo.ts";
+import { rideOf } from "./sliptodo.ts";
 import { SENDER_KEYS } from "./train/accept.ts";
 import type { CarFact } from "./train/carfacts.ts";
 import { slipsInText } from "./train/cars.ts";
+import { strayWord } from "./pool/stray.ts";
 import { owesCarry } from "./carry.ts";
 import { createCarTodos, type SessionCarTodos } from "./cartodo.ts";
 import { callServer, type ServerCall } from "./server-call.ts";
@@ -111,11 +113,11 @@ export function registerCarRows(d: CarRowsDeps) {
 		/** `/boss cars`: asks the server first, so the text is the newest. */
 		async text(): Promise<string> { await refresh(); return carsText(rows(), todos(), d.me(), d.lang(), d.now()); },
 		answered: () => answered,
-		/** The heads of this session's cars that ride or landed, when the server that answers now takes the sender's own lines of a slip; asked at each slip, since an update waits for a train to end and a rollback does not. */
+		/** This session's cars that ride or landed (`rideOf`), when the server that answers now takes the sender's own lines of a slip; asked at each slip, since an update waits for a train to end and a rollback does not. */
 		async rides(): Promise<ReadonlySet<string> | undefined> {
 			const reply = d.me() ? await d.call({ cmd: "cars-rows", session: d.me() }).catch(() => undefined) : undefined, takes = reply?.ok ? reply.takes : undefined;
 			if (!Array.isArray(takes) || !SENDER_KEYS.every((k) => takes.includes(k))) return undefined;
-			return new Set((Array.isArray(reply!.cars) ? (reply!.cars as CarFact[]) : []).filter((f) => f.phase !== "returned" && f.phase !== "dropped").map((f) => f.head));
+			return new Set((Array.isArray(reply!.cars) ? (reply!.cars as CarFact[]) : []).filter((f) => f.phase !== "returned" && f.phase !== "dropped").map((f) => rideOf(f.app, f.head)));
 		},
 	};
 }
@@ -126,7 +128,7 @@ export function carRowsOf(kit: Kit, enabled: () => boolean): CarRows {
 	const { pi, cfg } = kit;
 	let lang: { at: number; value: Locale } | undefined;
 	const call: ServerCall = cfg.server ? callServer(cfg.env, kit.guiDir) : async () => undefined, scan = snapshotScan();
-	const todos = createCarTodos({ pi, me: kit.me, call, importing: () => owesCarry(kit.guiDir, kit.me(), cfg.now()), snapshot: () => { try { return scan(kit.s.branch()); } catch { return undefined; } }, say: (text) => kit.tell(text, "warning") });
+	const todos = createCarTodos({ pi, me: kit.me, call, importing: () => owesCarry(kit.guiDir, kit.me(), cfg.now()), stray: (uid) => strayWord(kit.guiDir, uid, kit.me(), cfg.now()), snapshot: () => { try { return scan(kit.s.branch()); } catch { return undefined; } }, say: (text) => kit.tell(text, "warning") });
 	return registerCarRows({
 		pi, me: kit.me, enabled: () => !kit.s.isTower && enabled(), call, todos, branch: () => kit.s.branch(), now: cfg.now,
 		lang: () => (lang && cfg.now() - lang.at < 30_000 ? lang.value : (lang = { at: cfg.now(), value: localeOf(cfg.env, kit.guiDir) }).value),

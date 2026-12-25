@@ -4,7 +4,9 @@ import { capTasksOf } from "../src/capacity.ts";
 import { endCarry, owesCarry } from "../src/carry.ts";
 import { createCarTodos } from "../src/cartodo.ts";
 import { keepCars, registerPoolFence } from "../src/pool/fence.ts";
+import { holdsFor } from "../src/pool/lineage.ts";
 import { claimItem, poolKey, postItem, readItem, readItems } from "../src/pool/store.ts";
+import { strayWord } from "../src/pool/stray.ts";
 import { recordPath } from "../src/roles.ts";
 import { CarBook } from "../src/server/carbook.ts";
 import { diskFate } from "../src/server/carfate.ts";
@@ -14,7 +16,7 @@ import { postSteps, ridingItem, stepsListed } from "../src/server/carsteps.ts";
 import { CarTodos } from "../src/server/cartodos.ts";
 import { linkEnds } from "../src/server/linkends.ts";
 import { createPoolWatch } from "../src/server/poolwatch.ts";
-import { slipTodos } from "../src/sliptodo.ts";
+import { rideOf, slipTodos } from "../src/sliptodo.ts";
 import { snapshotScan } from "../src/todo.ts";
 import { endOf } from "../src/train/cars.ts";
 import { attachLedger, type Task } from "./ledger-fake.ts";
@@ -26,13 +28,13 @@ import { slipBlock } from "./train-guard-rig.ts";
 // broker and the ledger are fakes, and the ledger is held to the real one (ledger-contract.test.ts).
 
 export const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, TOWER = "sb-tower-wa";
-export interface Said { to: string; text: string; id: string; at: number; pool?: true }
+export interface Said { to: string; text: string; id: string; at: number; pool?: true; /** It is told to leave alone an item that it holds. */ own?: true; /** It wakes nobody. */ note?: true }
 const trainCode = (n: number) => `2026-11-${String(7 + Math.floor(n / 26)).padStart(2, "0")}-${String.fromCharCode(97 + (n % 26))}`;
 
 export async function scene(o: { pool?: boolean } = {}) {
 	const w = carWorld({ store: true }), sent: Said[] = [], wrapped = new Set<string>(), live = new Set([COORD, INTEG, TOWER]), heirs: Record<string, string> = {}, net = { off: false };
 	w.deps.git = async () => "";
-	const intercom = { listSessions: async () => [...live].map((id) => ({ id })), send: async (to: string, m: { text: string; messageId: string }) => (live.has(to) ? (sent.push({ to, text: m.text.replace(/^\[[^\n]*?\] /, ""), id: m.messageId, at: w.now() }), { id: "m", delivered: true, delivery: "socket_delivered" }) : { id: "m", delivered: false, reason: "not live" }) } as unknown as Intercom;
+	const intercom = { listSessions: async () => [...live].map((id) => ({ id })), send: async (to: string, m: { text: string; messageId: string; noWake?: boolean }) => (live.has(to) ? (sent.push({ to, text: m.text.replace(/^\[[^\n]*?\] /, ""), id: m.messageId, at: w.now(), ...(m.noWake ? { note: true as const } : {}), ...(/do not rework/.test(m.text) && readItems(w.stateDir, key).some((it) => it.state === "claimed" && it.claim && m.text.includes(it.id) && holdsFor(w.stateDir, it.claim.by, to)) ? { own: true as const } : {}) }), { id: "m", delivered: true, delivery: "socket_delivered" }) : { id: "m", delivered: false, reason: "not live" }) } as unknown as Intercom;
 	const project = join(w.root, "project"), key = (mkdirSync(project, { recursive: true }), poolKey(project).key);
 	const successor = (id: string) => { while (heirs[id]) id = heirs[id]!; return id; };
 	const say = (to: string, text: string) => (sent.push({ to, text, id: "", at: w.now(), pool: true }), true);
@@ -40,11 +42,13 @@ export async function scene(o: { pool?: boolean } = {}) {
 		w.cars.book = book;
 		Object.assign((book as unknown as { landing: object }).landing, { unlanded: async () => ({}), endsReceived: async () => {}, landed: async () => {} });
 		Object.assign(book, { deploymentFor: () => ({ targets: [] }) });
-		const todos = (w.cars.todos = new CarTodos({ book, now: w.now, successor, departures: () => book.departures(), over: linkEnds(w.stateDir, () => book.waitCars(), w.now) }));
+		const todos = (w.cars.todos = new CarTodos({ book, now: w.now, successor, departures: () => book.departures(), over: linkEnds(w.stateDir, () => book.waitCars(), w.now), stray: (uid, session, copy) => strayWord(w.stateDir, uid, session, w.now(), copy) }));
+		const watch = createPoolWatch({ stateDir: w.stateDir, now: w.now, log: () => {}, tell: async (to, text) => live.has(to) && say(to, text), tellTower: async (_w, text) => say(TOWER, text), tellHead: async () => true, cwdOf: () => project, live: () => live, waitCars: () => book.waitCars(), slips: () => book.slips(), fate: (l) => book.fate(l) ?? diskFate(w.stateDir, l), todoFate: (r) => book.todoFate(r), settles: (s) => todos.settles(s), waitDelivery: async () => ({ live, tell: async (to, text) => say(to, text), tower: async (_w, text) => say(TOWER, text) }) });
+		book.onState(() => void watch.kick()); // as capops.ts has it
 		return {
 			todos, back: rehydrator({ book, now: w.now, sessions: async () => [...live], successor: async (id) => successor(id), integrator: async () => INTEG, checkout: async () => project, check: () => [] }), whole: false,
 			notices: new CarNotices({ book, todos, successor, now: w.now, intercom: () => (net.off ? undefined : intercom), tower: () => TOWER, wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(w.stateDir, file, steps), post: async (file, entry, steps) => o.pool !== false && postSteps(w.stateDir, project, file, entry, steps, `session:${file.coordinator}`, w.now()) }),
-			watch: createPoolWatch({ stateDir: w.stateDir, now: w.now, log: () => {}, tell: async (to, text) => live.has(to) && say(to, text), tellTower: async (_w, text) => say(TOWER, text), tellHead: async () => true, cwdOf: () => project, live: () => live, waitCars: () => book.waitCars(), slips: () => book.slips(), fate: (l) => book.fate(l) ?? diskFate(w.stateDir, l), todoFate: (r) => book.todoFate(r), settles: (s) => todos.settles(s), waitDelivery: async () => ({ live, tell: async (to, text) => say(to, text), tower: async (_w, text) => say(TOWER, text) }) }),
+			watch,
 		};
 	};
 	let server = start(w.book), forwards = 0, trains = 0;
@@ -80,7 +84,7 @@ export async function main(t: Scene, id = COORD) {
 	mkdirSync(dirname(file), { recursive: true });
 	const call = async (params: object): Promise<void> => { const r = await tools.get("todo").execute("c", params, undefined, undefined, { cwd: t.project }); if (r.isError) throw new Error(r.content[0].text); if ("session" in params) endCarry(w.stateDir, id); };
 	const net = { lose: 0 };
-	const todos = createCarTodos({ me: () => id, snapshot, importing: () => owesCarry(w.stateDir, id, w.now()), say: () => {}, call: (r) => (r.cmd === "cars-moved" && net.lose-- > 0 ? Promise.resolve(undefined) : w.call(r)) as never, pi: { events, sendMessage: (m: { content: string }) => void msgs.push(m.content) } as never });
+	const todos = createCarTodos({ me: () => id, snapshot, importing: () => owesCarry(w.stateDir, id, w.now()), stray: (uid) => strayWord(w.stateDir, uid, id, w.now()), say: () => {}, call: (r) => (r.cmd === "cars-moved" && net.lose-- > 0 ? Promise.resolve(undefined) : w.call(r)) as never, pi: { events, sendMessage: (m: { content: string }) => void msgs.push(m.content) } as never });
 	const tasks = () => ((snapshot() as { tasks?: Task[] } | undefined)?.tasks ?? []), task = (n: number) => tasks().find((x) => x.id === n)!;
 	/** Its file and its role record, as a session that is there, or ended without a wrap, has them. */
 	const record = (over: object = {}) => {
@@ -93,7 +97,7 @@ export async function main(t: Scene, id = COORD) {
 		id, file, call, tasks, task, msgs, record, todos, net,
 		look: async () => { await todos.answered((await w.call({ cmd: "cars-rows", session: id, ...todos.question() })) as never); },
 		send: (head: string, x: { app?: string; todo?: string; then?: string; branch?: string } = {}): string => {
-			const rides = new Set(t.lives().filter((l) => l.file.coordinator === id && !["returned", "dropped"].includes(endOf(l.file)?.state ?? "")).map((l) => l.file.car.head));
+			const rides = new Set(t.lives().filter((l) => l.file.coordinator === id && !["returned", "dropped"].includes(endOf(l.file)?.state ?? "")).map((l) => rideOf(l.file.app, l.file.car.head)));
 			const text = [slipBlock({ head, coordinator: id, ...(x.app ? { car: x.app } : {}), ...(x.branch ? { branch: x.branch } : {}) }), ...(x.todo ? [`todo: ${x.todo}`] : []), ...(x.then ? [`then: ${x.then}`] : [])].join("\n");
 			w.tick(SEC);
 			const { message } = slipTodos(text, capTasksOf(snapshot() as never), id, rides);

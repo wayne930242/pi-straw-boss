@@ -19,7 +19,7 @@ import { TowerWorld } from "./tower-world.ts";
 // (docs/specs/2026-11-16-wait-cards-flow.md, C; tests/wait-ask.test.ts): it only has sb draw a card's dialog in the terminal, and the boss's keys press.
 
 const NO_RELAY = Symbol.for("pi-straw-boss.no-relay");
-const CARD = { type: "action", lang: "en", happened: "The key expired.", do: "Re-authorize the machine.", from: { id: "main-1", name: "mp3946-print", role: "main" } };
+const CARD = { type: "action", lang: "en", happened: "The key expired.", do: "Re-authorize the machine.", from: { id: "main-1", name: "app12-print", role: "main" } };
 const BRIEF = "You are a run of the tower of workspace Alpha (wA); head tower: Alpha. BRIEF-MARK";
 
 type Digest = { id: string; type: string; do: string; from?: string; parked?: true }[];
@@ -81,7 +81,7 @@ test("local and head runs press a card from their own pane through token-less re
 		assert.ok(srv.withToken().includes("run-poll"), "the run's own requests carry its token");
 		assert.deepEqual([...new Set(srv.withToken())].filter((c) => !["claim", "run-poll", "run-file"].includes(c)), [], "no other request carries it");
 		assert.equal(srv.requests.find((r) => r.cmd === "boss-waits")!.own, over.workspace ?? "wA", "the list names this run's workspace as its own");
-		assert.match(agent.notices.at(-1)!.text, /^W1 done: mp3946-print was told\./);
+		assert.match(agent.notices.at(-1)!.text, /^W1 done: app12-print was told\./);
 		for (const d of agent.dialogs) assert.ok(d.opts && Object.getOwnPropertySymbols(d.opts).includes(NO_RELAY), "terminal-only");
 		const open = srv.requests.filter((r) => r.cmd === "gui-lan-face");
 		assert.deepEqual(open.map((r) => r.open), [true, false], "the here mark opened for the picker and dropped after it");
@@ -163,10 +163,10 @@ test("an ally run refuses /boss wait: the boss is not its sender", async () => {
 
 test("the widget above the editor follows the poll's digest, shows the cards with their raiser and the hint, never in the model's context, and clears when the list is empty", async () => {
 	const srv = fakeServer();
-	srv.digest([{ id: "W2", type: "choice", do: "Deploy now?\x1b[2J", from: "mp3946-print", parked: true }, { id: "W1", type: "action", do: "Re-authorize" }]);
+	srv.digest([{ id: "W2", type: "choice", do: "Deploy now?\x1b[2J", from: "app12-print", parked: true }, { id: "W1", type: "action", do: "Re-authorize" }]);
 	const agent = await runAgent(srv);
 	await until(() => agent.components.has("straw-waits"), "the widget");
-	assert.deepEqual(agent.components.get("straw-waits")!.render(80), ["waits for you (2)", "  W2 choice · Deploy now?[2J · from mp3946-print · parked", "  W1 action · Re-authorize", "  /boss wait press a wait card"]);
+	assert.deepEqual(agent.components.get("straw-waits")!.render(80), ["waits for you (2)", "  W2 choice · Deploy now?[2J · from app12-print · parked", "  W1 action · Re-authorize", "  /boss wait press a wait card"]);
 	assert.equal(agent.sent.some((m) => /Re-authorize|waits for you/.test(m.content)), false, "a widget is screen only: the model is sent none of it");
 	srv.digest([]);
 	await until(() => !agent.components.has("straw-waits"), "the widget to clear");

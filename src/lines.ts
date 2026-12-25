@@ -1,8 +1,9 @@
 import { mkdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { capDir, readDevice } from "./capacity.ts";
+import { capDir, clock, readDevice } from "./capacity.ts";
 import { heavyLog, serverLives } from "./heavyslots.ts";
-import { ANSWER_MS, able } from "./lineforecast.ts";
+import { ANSWER_MS, able, barrier, bookedAt } from "./lineforecast.ts";
+import { barredText, clashText, passedText, twinText } from "./linetext.ts";
 import { lineageHead } from "./pool/lineage.ts";
 import { compareRank, type Edge, isTier, orderKey, type Tier } from "./priority.ts";
 import type { Left } from "./procs/family.ts";
@@ -11,7 +12,7 @@ import type { Stamp } from "./server/awake.ts";
 import { LOCK_NAME, lockDirOf, takeLock } from "./server/trainlock.ts";
 import { beatWatch, HEARTBEAT_MS, hex, lookInWake, lookWatch, mtimeOf, pidAlive, type SlotLog, slotFiles, WAKE_ROW_MS } from "./slotfiles.ts";
 import { startOf as realStartOf } from "./startof.ts";
-export { ANSWER_MS, able } from "./lineforecast.ts";
+export { ANSWER_MS, able, bookedAt } from "./lineforecast.ts";
 
 // Resource lines (docs/specs/2026-12-23-baton.md): who uses a shared machine or database next. One folder per line, `<state dir>/locks/lines/<line>/`, beside the heavy-job slots and with their file steps,
 // heartbeats and wake rule (slotfiles.ts): `<k>.lock` is a turn, `wait/<id>.json` a waiter, `line.json` the tower's width and pause, `history.json` the actual times. Unlike a heavy slot a turn is a promise
@@ -27,6 +28,8 @@ export { ANSWER_MS, able } from "./lineforecast.ts";
 // - A turn taken with `turn start` never passes by itself while its session lives. A session that is gone keeps it for 15 minutes, for a revival or a successor to take it back (`adopt`).
 // An entry whose process is gone before its program started (it waited in line, or for a heavy slot inside its turn) keeps its place for 15 minutes, is passed over meanwhile, and the same session's next `turn run`
 // with the same key takes it back. When its session has a word to hear first, that entry stays for the word, a day at most, and has its 15 minutes from then; past them it holds back nobody (`parted`). An entry names its todo and never touches it.
+// An entry may book a time (`booked`, docs/specs/2026-12-23-baton.md "Booked starts"): from it on the entry stands first, and before it no turn begins whose cap reaches into it (`barrier`, lineforecast.ts), which is judged again when a program or a joined turn starts. A booking also
+// carries `after` with its time, so a version that knows no bookings starts it no earlier either. It is spent once its turn ran or was missed, or 5 minutes after its time when nobody was there to take it; `unbooked` keeps its time, so the same command started again is an ordinary entry and does not book the next day.
 // Fields this version does not know are kept when an entry moves on, and a lock it cannot read as an entry counts as held: a newer sb may share the folder.
 
 /** The aging step of a line, in minutes (heavy slots: 10): turns run 10 to 45 minutes, so a `high` entry stands 30 minutes before a `normal` one that came at the same time, and `normal` 30 before `low`. */
@@ -44,7 +47,7 @@ export type End = "done" | "failed" | "cap" | "stopped" | "dead" | "dropped";
 export interface Leader { pid: number; started?: string }
 /** What `turn run` and `turn join` ask for. */
 export interface TurnRequest {
-	what: string; /** Names a repeated job, for its history and its kept place. */ key: string; session: string; name?: string; est: Est; cap: number; after?: After;
+	what: string; /** Names a repeated job, for its history and its kept place. */ key: string; session: string; name?: string; est: Est; cap: number; after?: After; /** The time it has booked; `after` says the same. */ booked?: number; /** `booked` was said with its date, so it is no other day's; no entry keeps this. */ dated?: true;
 	tier: Tier; /** Why it asks for the front. */ urgent?: string; /** A turn the boss started. */ boss?: true; /** The todo's uid and title; lines never write to it. */ todo?: string; title?: string; head: string;
 	/** Where its session is reached, when `session` is not its intercom id (a subagent's run id). */ to?: string; /** The project of the folder it was called in (lead.ts `leadProject`). */ project?: string;
 	/** The heavy slot this command itself runs in, idle while it waits here. */ slot?: { k: number; id?: string };
@@ -64,11 +67,13 @@ export interface Entry extends TurnRequest {
 	/** The tower asked the holder to stop at a safe point. */ yield?: { at: number; why: string }; /** How much `turn extend` added. */ extended?: number; /** When the boss stopped its turn: `turn run` ends its program within a second. */ stop?: number;
 	/** A joined holder at its cap: when it was asked, and when the tower was told. */ asked?: number; raised?: number; /** When its wait is twice the high end of its first forecast, and when the tower was told so. */ lateAt?: number; late?: number;
 	/** Its session was asked whether to drop it, since its todo is closed. */ closed?: true;
+	/** The time of the booking its session was told it waits for. */ toldOf?: number;
+	/** The time of a booking it had: spent, missed or given up. The same `--at` said again means that one, never the next day's. */ unbooked?: number;
 }
-/** `gone`: its wrapper is dead and the program still runs, or its session is gone and its turn stands for 15 minutes. `lapsed`: an offer nobody took in time, so the turn is the next one's. No `entry`: a lock this version cannot read. */
-export interface Holder { k: number; entry?: Entry; gone?: true; lapsed?: true }
-/** `kept`: its process is gone and its place stands; `parted`: its 15 minutes are over too, and it stays only for a word to its session, so it waits for nothing. `unmet`: its `after` does not hold yet. `carried`: it stands aside for the entry in `with`. All three let others pass. */
-export interface Waiter { entry: Entry; kept?: true; parted?: true; unmet?: true; carried?: true }
+/** `gone`: its wrapper is dead and the program still runs, or its session is gone and its turn stands for 15 minutes. `lapsed`: an offer nobody took in time, so the turn is the next one's. `barred`: a turn that did not start yet and would run into this booking by now. No `entry`: a lock this version cannot read. */
+export interface Holder { k: number; entry?: Entry; gone?: true; lapsed?: true; barred?: string }
+/** `kept`: its process is gone and its place stands; `parted`: its 15 minutes are over too, and it stays only for a word to its session, so it waits for nothing. `unmet`: its `after` does not hold yet. `carried`: it stands aside for the entry in `with`. `barred`: it would run into this booking. All four let others pass. */
+export interface Waiter { entry: Entry; kept?: true; parted?: true; unmet?: true; carried?: true; barred?: string }
 /** `at`, `by`: when it was set, and the workspace of the tower that did; `boss`: he did, from the roster, and no tower is asked about it. `told`: when the tower was last asked about a pause without an end. */
 export interface Pause { why: string; until?: number; at: number; by?: string; boss?: true; told?: number }
 /** Whether the entry `id` waits for `other`: by its `after`, behind the run it counts on, or through an entry in between. */
@@ -84,7 +89,9 @@ export interface Past { id: string; key: string; what: string; session: string; 
 export interface Turn {
 	id: string; k: number; waitedMs: number;
 	/** Refreshes the lock; the timer runs it every 30 s. */ beat(): void; /** The cap as it stands: the tower may move it. */ cap(): number; /** Whether the boss stopped it. */ stopped(): boolean;
-	/** Writes the program and its guard into the turn before it may start. `lost`: the turn went to another while this process stood still. Undefined, here and below: another process is in the line's step. */ starts(program: Leader, guard?: Leader): "ok" | "lost" | undefined;
+	/** Writes the program and its guard into the turn before it may start. `lost`: the turn went to another while this process stood still. Undefined, here and below: another process is in the line's step. */ starts(program: Leader, guard?: Leader): "ok" | "lost" | "barred" | undefined;
+	/** Whether it would run into a booking if its program started now. */ barred(): boolean; /** Puts the entry back in the line, still waiting: its program did not start. */ aside(): true | undefined;
+	/** A word for its session, which the sb server sends. */ say(news: string): "ok" | "lost" | undefined;
 	/** Keeps facts of the running program in the turn, for the looks of others once this process is gone. */ note(facts: Pick<Entry, "groups" | "end" | "ran" | "behind" | "passBy">): "ok" | "lost" | undefined;
 	/** Passes the turn on, keeping the time it took and what the program left running. */ end(how: End, ms?: number, behind?: readonly Left[]): true | undefined;
 	/** Gives the turn up before its program started; the place is kept. */ back(): true | undefined;
@@ -139,6 +146,10 @@ const prerequisite = (e: Entry) => { const other = condition(e)?.entry; return s
 const programsOf = (e: Entry) => [e.program, ...(Array.isArray(e.groups) ? e.groups : [])].filter((p): p is Leader => object(p) && Number.isSafeInteger(p.pid) && (p.pid as number) > 1);
 /** An entry as it waits: what only a turn has is gone. */
 const waiting = ({ takenAt: _t, program: _p, guard: _g, groups: _gs, startedAt: _s, end: _e, ran: _r, behind: _b, passBy: _pb, offeredAt: _o, told: _to, unread: _u, yield: _y, stop: _st, extended: _x, asked: _a, raised: _ra, news, left: _l, pin: _pi, ...e }: Entry, over: Partial<Entry>): Entry => ({ ...e, ...(e.state !== "held" && news !== undefined ? { news } : {}), state: "waiting", ...over }); // a word to a holder was about its turn
+/** What an entry loses with its booking: its lateness counted from that time, so it is measured anew. */
+export const spent = (e: Entry): Partial<Entry> => (e.booked === undefined ? {} : { booked: undefined, after: undefined, unbooked: bookedAt(e), lateAt: undefined, late: undefined });
+/** Whether an `--at` read as `booked` says again the time that this entry has or had booked and that is past: `08:00` in a command started again at 08:06 is today's, though it reads as tomorrow's. One said with its date is that day's, and an entry that stands since yesterday had yesterday's. */
+export const saidAgain = (e: Entry, { booked, dated }: Pick<TurnRequest, "booked" | "dated">, now: number): boolean => ((was) => booked !== undefined && !dated && was !== undefined && was <= now && now - was < 12 * 3600_000 && clock(booked, booked) === clock(was, was))(bookedAt(e) ?? bookedAt({ booked: e.unbooked }));
 /** The tier an entry stands at: a reason given with `--urgent` and the boss's own turn go to the front as an urgent todo does, by arrival among themselves. */
 export const lineTier = (e: Pick<Entry, "tier" | "urgent" | "boss">): Tier => (e.urgent || e.boss ? "urgent" : e.tier);
 
@@ -237,20 +248,41 @@ export function openLine(d: LineDeps) {
 		const by = new Map(waiters.map((w) => [w.entry.id, w])), edges = waiters.flatMap(({ entry: e }): Edge[] => [prerequisite(e), e.with].flatMap((other): Edge[] => (other === undefined ? [] : [[e.id, other]])));
 		const { ranks } = orderKey(waiters.map(({ entry: e }) => ({ id: e.id, queuedAt: e.queuedAt, tier: lineTier(e) })), edges, LINE_STEP_MIN);
 		const unmet = (e: Entry) => {
-			const other = prerequisite(e), { at } = condition(e) ?? {};
+			const booked = bookedAt(e), other = prerequisite(e), { at } = condition(e) ?? {};
+			if (booked !== undefined) return booked > now();
 			return other !== undefined ? (by.has(other) ? !parted(by.get(other)!.entry) && ranks.get(e.id)!.blocked : stands(other)) : Boolean(e.after) && !(num(at) && at <= now()); // a condition this version does not know holds the entry back
 		};
-		const list = [...ranks.values()].sort(compareRank).map(({ id }) => ((w) => ({ ...w, ...(unmet(w.entry) ? { unmet: true as const } : {}), ...(w.entry.with !== undefined ? { carried: true as const } : {}) }))(by.get(id)!));
+		const ranked = [...ranks.values()].sort(compareRank).map(({ id }) => ((w) => ({ ...w, ...(unmet(w.entry) ? { unmet: true as const } : {}), ...(w.entry.with !== undefined ? { carried: true as const } : {}) }))(by.get(id)!));
+		// From its time on a booked entry stands first; only a place that somebody gives another before it goes ahead.
+		const due = ranked.filter((w) => (bookedAt(w.entry) ?? Infinity) <= now()).sort((a, b) => a.entry.booked! - b.entry.booked!), list = [...due, ...ranked.filter((w) => !due.includes(w))];
+		/** Whether a place given at `at` still counts for this entry: not one from before the time it had booked, once that has come, or it would lose the start it was promised. */
+		const holds = (w: Waiter | undefined, at: number) => !w || !due.includes(w) || at >= w.entry.booked!;
 		// The places somebody gave, in the order they were given.
-		for (const { entry: { id, pin } } of list.filter((w) => w.entry.pin).sort((a, b) => a.entry.pin!.at - b.entry.pin!.at)) {
+		for (const { entry: { id, pin } } of list.filter((w) => w.entry.pin && holds(w, w.entry.pin.at)).sort((a, b) => a.entry.pin!.at - b.entry.pin!.at)) {
 			const target = pin!.before ?? pin!.behind, at = list.findIndex((w) => w.entry.id === id);
+			if (!holds(list.find((w) => w.entry.id === target), pin!.at)) continue;
 			if (target === id || !list.some((w) => w.entry.id === target)) continue;
 			const [w] = list.splice(at, 1);
 			list.splice(list.findIndex((x) => x.entry.id === target) + (pin!.before === undefined ? 1 : 0), 0, w!);
 		}
 		return list;
 	}
-	const lookOf = (s: ReturnType<typeof scan>): LineLook => ({ line: d.line, ...config(), holders: s.holders, waiters: ordered(s.waiters) });
+	const lookOf = (s: ReturnType<typeof scan>): LineLook => {
+		const l: LineLook = { line: d.line, ...config(), holders: s.holders, waiters: ordered(s.waiters) }, room = free(l), next: Entry[] = [];
+		return {
+			...l,
+			holders: l.holders.map((h) => ((b) => (b ? { ...h, barred: b.id } : h))(h.entry && h.entry.startedAt === undefined ? barrier({ ...l, holders: l.holders.filter((x) => x !== h) }, h.entry, now()) : undefined)),
+			waiters: l.waiters.map((w) => {
+				const b = able(w) ? barrier(l, w.entry, now(), next) : undefined;
+				if (able(w) && !b && next.length < room) next.push(w.entry);
+				return b ? { ...w, barred: b.id } : w;
+			}),
+		};
+	};
+	/** The waiters whose session has not heard yet that they wait for a booking: a joined entry's, since a command says it itself. */
+	const untold = (look: LineLook) => look.waiters.flatMap((w) => ((at) => (w.entry.kind === "join" && at !== undefined && w.entry.toldOf !== at ? [{ ...w, at }] : []))(w.barred === undefined ? undefined : bookedAt(look.waiters.find((x) => x.entry.id === w.barred)!.entry)));
+	/** The bookings nobody came for: 5 minutes past their time without their process or session. A process that merely stands still has its own again when it looks. */
+	const missed = (look: LineLook) => look.waiters.filter((w) => w.kept && (w.entry.left !== undefined || !alive(w.entry.pid)) && now() >= (bookedAt(w.entry) ?? Infinity) + ANSWER_MS);
 	/** The turns nobody has: a lapsed offer's among them, once somebody can use it. */
 	const free = (look: LineLook) => (look.pause ? 0 : Math.max(0, look.width - look.holders.filter((h) => !h.lapsed).length));
 	/** Where `id` stands in a look, and whether its turn has come. */
@@ -261,9 +293,9 @@ export function openLine(d: LineDeps) {
 	}
 	/** Whether the entry `id` still carries others: not once its process is gone while the line is free or for 15 minutes, or they would wait for nobody. */
 	const carrying = (look: LineLook, id: string) => look.holders.some((h) => h.entry?.id === id) || look.waiters.some((w) => w.entry.id === id && !(w.kept && (free(look) > 0 || parted(w.entry))));
-	/** Whether `tend` has something to do: a dead turn or an old place to clear, a session just found gone, a carried entry whose run is over, a joined entry to offer to, an offer to withdraw. */
-	const due = (s: ReturnType<typeof scan>, look: LineLook) => s.away.length > 0 || s.dead.length > 0 || s.expired.length > 0 || look.waiters.some((w) => w.entry.with !== undefined && !carrying(look, w.entry.with)) || look.waiters.filter(able).slice(0, free(look)).some((w) => w.entry.kind === "join")
-		|| look.holders.some((h) => h.entry?.state === "offered" && (look.pause || (h.lapsed && (!alive(h.entry.pid) || look.waiters.some(able)))));
+	/** Whether `tend` has something to do: a dead turn or an old place to clear, a session just found gone, a carried entry whose run is over, a joined entry to offer to, an offer to withdraw, a booking nobody came for, a session to tell of one. */
+	const due = (s: ReturnType<typeof scan>, look: LineLook) => s.away.length > 0 || missed(look).length > 0 || untold(look).length > 0 || s.dead.length > 0 || s.expired.length > 0 || look.waiters.some((w) => w.entry.with !== undefined && !carrying(look, w.entry.with)) || look.waiters.filter(able).slice(0, free(look)).some((w) => w.entry.kind === "join")
+		|| look.holders.some((h) => h.entry?.state === "offered" && (look.pause || h.barred !== undefined || (h.lapsed && (!alive(h.entry.pid) || look.waiters.some(able)))));
 
 	const past = (): Past[] => ((h) => (object(h) && Array.isArray(h.ran) ? h.ran.filter(isPast) : []))(parse(read(pastFile)));
 	/** Keeps a run's time; a run already there (its turn was freed as dead while it stood still) gets its own word. Only inside the step. */
@@ -320,18 +352,21 @@ export function openLine(d: LineDeps) {
 			else put({ ...e, ...(e.kind === "command" ? { left: now() } : {}), news: `${e.news === undefined ? "" : `${e.news}\n`}The run of ${name}, which was to carry your «${e.what}» on ${d.line}, ${done ? "ended done, but its session never said that it did your work too" : `did not end done${run ? ` (${run.end})` : ""}`}: «${e.what}» is back in its old place for a run of its own. ${e.kind === "join" ? `\`cli.mjs turn end ${e.id}\` drops it` : "Start its turn run again with the same --key within 15 minutes, or it leaves the line"}.` });
 			log("turn-uncarried", { id: e.id, by: carrier, end: run?.end ?? "gone" });
 		}
+		for (const { entry: e } of missed(lookOf(scan(dir)))) (put({ ...e, ...spent(e), left: e.left ?? mtimeOf(waitFile(e.id)) ?? now() }), log("turn-unbooked", { id: e.id }));
 		look = lookOf(scan(dir));
 		for (const h of look.holders) if (h.entry?.state === "offered") {
 			const e = h.entry, next = look.waiters.find(able), here = e.left === undefined && alive(e.pid);
-			if (look.pause || !here) { back(e, h.k, here ? {} : { left: now() }); continue; }
+			if (look.pause || !here || h.barred !== undefined) { back(e, h.k, here ? {} : { left: now() }); continue; }
 			if (!h.lapsed || !next) continue;
 			const misses = (e.misses ?? 0) + (e.told !== undefined || e.unread ? 1 : 0);
 			if (misses > 1) out({ ...e, end: "dropped", news: `«${e.what}» left the line ${d.line}: its turn came twice and nobody started it. Join again when the work is ready: \`cli.mjs turn join --line ${d.line} …\`.` }, h.k);
-			else back(e, h.k, { ...(misses ? { misses } : {}), pin: { at: now(), behind: next.entry.id } });
+			else back(e, h.k, { ...spent(e), ...(misses ? { misses } : {}), pin: { at: now(), behind: next.entry.id } });
 			log("turn-missed", { id: e.id, misses, next: next.entry.id });
 		}
 		look = lookOf(scan(dir));
 		for (const { entry: { told: _t, unread: _u, left: _l, ...e } } of look.waiters.filter(able).slice(0, free(look))) if (e.kind === "join" && take({ ...e, state: "offered", takenAt: now(), offeredAt: now() }, look.width) !== undefined) log("turn-offered", { id: e.id });
+		look = lookOf(scan(dir));
+		for (const w of untold(look)) put({ ...w.entry, toldOf: w.at, news: `${w.entry.news === undefined ? "" : `${w.entry.news}\n`}${barredText(w, look, now())!}` });
 	}
 
 	function hold(k: number, first: Entry, waitedAwake: number): Turn {
@@ -350,25 +385,39 @@ export function openLine(d: LineDeps) {
 		timer.unref?.();
 		const stop = () => { over = true; clearInterval(timer); };
 		/** Rewrites the turn's file with `over`, inside the step: by then another may have it, and its file is never touched. */
-		const change = (over: Partial<Entry>) => step((): "ok" | "lost" => {
+		const write = (over: (e: Entry) => Partial<Entry>): "ok" | "lost" => {
 			const e = current();
 			if (!e) return "lost";
-			publish(file, dir, first.id, (body = { ...e, ...over }));
+			publish(file, dir, first.id, (body = { ...e, ...over(e) }));
 			return "ok";
-		})?.done;
+		};
+		const change = (over: (e: Entry) => Partial<Entry>) => step(() => write(over))?.done;
+		const barred = () => lookOf(scan(dir)).holders.some((h) => h.entry?.id === first.id && h.barred !== undefined);
+		/** Puts the entry back into the line before its program started, and passes the turn on. */
+		const unstart = (event: string, over: Partial<Entry>) => {
+			const s = step(() => {
+				const e = current();
+				putBack(e ?? body, over);
+				if (e) remove(file);
+			});
+			if (!s) return undefined;
+			stop();
+			log(event, { id: first.id, slot: k });
+			return true as const;
+		};
 		log("turn-taken", { id: first.id, slot: k, tier: lineTier(first), waitedMs: took - first.queuedAt, awakeMs: Math.round(waitedAwake) });
 		return {
 			id: first.id, k, waitedMs: took - first.queuedAt, beat, cap: () => current()?.cap ?? body.cap, stopped: () => current()?.stop !== undefined,
 			starts(program, guard) {
-				const done = change({ program, ...(guard ? { guard } : {}), startedAt: now() });
+				const done = step(() => (current() && barred() ? "barred" as const : write(() => ({ program, ...(guard ? { guard } : {}), startedAt: now() }))))?.done;
 				if (done === "lost") (stop(), log("turn-lost", { id: first.id, slot: k }));
 				return done;
 			},
-			note: change,
+			barred, note: (facts) => change(() => facts), say: (news) => change((e) => ({ news: e.news === undefined ? news : `${e.news}\n${news}` })),
 			end(how, ms, behind) {
 				const s = step(() => {
 					const e = current(), yields = e?.yield && e.stop === undefined && how === "stopped", next = yields ? lookOf(scan(dir)).waiters.find(able) : undefined;
-					if (yields) return back(e, k, next ? { pin: { at: now(), behind: next.entry.id } } : {}); // it made way: its place stands
+					if (yields) return back(e, k, { ...spent(e), ...(next ? { pin: { at: now(), behind: next.entry.id } } : {}) }); // it made way: its place stands
 					if (ms !== undefined) keep(body, how, ms, behind);
 					if (e) remove(file);
 				});
@@ -377,34 +426,45 @@ export function openLine(d: LineDeps) {
 				log("turn-ended", { id: first.id, slot: k, end: how, ...(ms !== undefined ? { ranMs: Math.round(ms), lowMs: body.est.low, highMs: body.est.high, capMs: body.cap } : {}) });
 				return true;
 			},
-			back() {
-				const s = step(() => {
-					const e = current();
-					putBack(e ?? body);
-					if (e) remove(file);
-				});
-				if (!s) return undefined;
-				stop();
-				log("turn-back", { id: first.id, slot: k });
-				return true;
-			},
+			back: () => unstart("turn-back", {}), aside: () => unstart("turn-aside", { left: undefined }),
 			leave(how, ms) {
 				stop();
-				if (!change({ end: how, ...(ms !== undefined ? { ran: Math.round(ms) } : {}) })) return undefined;
+				if (!change(() => ({ end: how, ...(ms !== undefined ? { ran: Math.round(ms) } : {}) }))) return undefined;
 				log("turn-left", { id: first.id, slot: k, end: how });
 				return true;
 			},
 		};
 	}
 
+	/** The first booking that one from `at` for `cap` would overlap, where the line has no turn left beside it; `mine`: the entry that books again. */
+	function clash(at: number, cap: number, mine?: string): Entry | undefined {
+		const look = lookOf(scan(dir)), over = missed(look), all = [...look.holders.flatMap((h) => h.entry ?? []), ...look.waiters.flatMap((w) => (w.parted || over.includes(w) ? [] : [w.entry]))]
+			.flatMap((e) => ((from) => (from === undefined || e.id === mine ? [] : [{ e, from, to: Math.max((e.startedAt ?? Math.max(from, now())) + e.cap, now() + 1) }]))(bookedAt(e))).sort((a, b) => a.from - b.from);
+		for (const t of [at, ...all.map((x) => x.from).filter((from) => from > at && from < at + cap)]) {
+			const then = all.filter((x) => x.from <= t && t < x.to);
+			if (then.length >= look.width) return then[0]!.e;
+		}
+		return undefined;
+	}
 	/** Enters the line, taking back the place the session (or the one it took over from) has for the same key: a command's once its process is gone, since one that merely stood still comes back by itself, and a joined entry's at any
 	 * time, with the new estimate and cap. Whoever joins again runs its own work, so nobody carries it any more. Only inside the step. */
 	function place(req: TurnRequest, kind: Entry["kind"], by: Pick<Entry, "pid" | "started">): { entry: Entry; back: boolean } {
 		unstarted(scan(dir).dead);
 		const old = scan(dir).waiters.filter(({ entry: e }) => (d.owns ?? ((a, b) => a === b))(e.session, req.session) && e.key === req.key && (e.left !== undefined || !alive(e.pid) || (kind === "join" && e.kind === "join"))).sort((a, b) => a.entry.queuedAt - b.entry.queuedAt)[0]?.entry;
 		if (old && req.after && "entry" in req.after && waitsFor(lookOf(scan(dir)), req.after.entry, old.id)) throw new Refused(`--after ${req.after.entry} waits for «${old.what}» itself, so neither would ever run`);
-		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, with: _w, carries: _c, started: _st, ...kept } = old ?? ({} as Partial<Entry>);
-		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...req, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), queuedAt: old?.queuedAt ?? now() };
+		// A booking stays the entry's own until another time or an --after is said; and one started again past its time, as after a /reload, means the same 08:00, not tomorrow's: once that was missed, it is an ordinary entry.
+		const was = old && !missed(lookOf(scan(dir))).some((w) => w.entry.id === old.id) ? bookedAt(old) : undefined, same = old !== undefined && saidAgain(old, req, now());
+		if (was !== undefined && (req.booked === undefined ? !req.after : same)) req = { ...req, booked: was, after: { at: was } };
+		else if (same) { const { booked: _b, after: _a, ...plain } = req; req = plain; }
+		else if (req.booked !== undefined) { // the same command by hand, while its first process or its turn still stands
+			const s = scan(dir), twin = [...s.holders, ...s.waiters].find(({ entry: e }) => e && e.id !== old?.id && !parted(e) && e.key === req.key && (d.owns ?? ((a, b) => a === b))(e.session, req.session) && saidAgain(e, req, now()))?.entry, passed = req.dated || req.booked === was ? undefined : passedText(req.booked, now());
+			if (twin) throw new Refused(twinText(twin, d.line));
+			if (passed) throw new Refused(passed); // its own booking of today may have run already, as before a /reload
+		}
+		const other = req.booked === undefined || (req.booked === was && req.cap <= old!.cap) ? undefined : clash(req.booked, req.cap, old?.id);
+		if (other) throw new Refused(clashText(other, d.line, now()));
+		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, with: _w, carries: _c, started: _st, booked: _bk, toldOf: _tf, unbooked, ...rest } = old ?? ({} as Partial<Entry>), { dated: _d, ...asks } = req, had = _bk ?? unbooked, { lateAt: _la, late: _lt, ...anew } = rest, kept = req.booked === _bk ? rest : anew;
+		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...asks, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), queuedAt: old?.queuedAt ?? now(), ...(req.booked === undefined && had !== undefined ? { unbooked: had } : {}) };
 		put(unasked(entry));
 		log(old ? "turn-back" : "turn-joined", { id: entry.id, kind, tier: lineTier(entry), key: entry.key, lowMs: entry.est.low, highMs: entry.est.high, capMs: entry.cap });
 		return { entry, back: Boolean(old) };
@@ -414,7 +474,8 @@ export function openLine(d: LineDeps) {
 		mkdirSync(waitDir, { recursive: true, mode: 0o700 });
 		const entered = step(() => place(req, "command", { pid }))?.done;
 		if (!entered) return undefined;
-		const { entry, back } = entered, { id } = entry, file = waitFile(id), looks = lookWatch(wakes, id);
+		const { entry, back } = entered, { id } = entry, file = waitFile(id);
+		let looks = lookWatch(wakes, id);
 		return {
 			entry, back,
 			try(): Attempt {
@@ -431,7 +492,10 @@ export function openLine(d: LineDeps) {
 					const disk = parse(read(file));
 					if (!judge(sure, id).come || (isEntry(disk) && disk.pid !== pid)) return undefined;
 					const { news: _n, ...rest } = isEntry(disk) && disk.id === id ? disk : entry, body: Entry = { ...rest, state: "held", pid, takenAt: now() }, k = take(body, sure.width); // a word to one that waits asks nothing of a program that runs
-					return k === undefined ? undefined : hold(k, body, looks.awake());
+					if (k === undefined) return undefined;
+					const waited = looks.awake();
+					looks = lookWatch(wakes, id); // one that comes back into the line did not look meanwhile, which is no sleep
+					return hold(k, body, waited);
 				});
 				return { ...at, look, ...(!took ? { busy: true as const } : took.done ? { turn: took.done } : {}) };
 			},

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { Taken } from "../src/claims.ts";
+import { slipsOf } from "../src/server/carplace.ts";
 import { claimsReply } from "../src/server/claimops.ts";
 import type { LinkWait } from "../src/server/linkwaits.ts";
 import { slotOf, type Slot } from "../src/server/record.ts";
@@ -72,6 +73,16 @@ test("the sb server answers it over its control socket", async () => {
 	try {
 		await w.start();
 		const r = w.record()!;
-		assert.deepEqual((await callControl(r.socket, r.secret, { cmd: "claim-facts", sessions: ["s-1"], links: ["ticket:T-1"] }, 5000)).reply, { ok: true, links: { "ticket:T-1": { state: "open" } }, taken: [], ended: [] });
+		assert.deepEqual((await callControl(r.socket, r.secret, { cmd: "claim-facts", sessions: ["s-1"], links: ["ticket:T-1"] }, 5000)).reply, { ok: true, links: { "ticket:T-1": { state: "open" } }, taken: [], ended: [], flying: [] });
 	} finally { await w.close(); }
+});
+
+test("what flies: a slip nobody answered and a car that rides, by the todo whoever sent it and by the ticket of the asking main's own; not one that landed or came back; a start that cannot say says so", async () => {
+	const lives = (...c: CarFile[]) => c.map((file) => ({ project: "acme", key: "", file })), todo = (n: string) => `t_aaaaaaaaa${n}`;
+	const slips = (files: CarFile[], forwards: object[] = []) => slipsOf(lives(...files), forwards as never), of = async (list: ReturnType<typeof slips> | undefined, sessions = ["coord"]) => (await (claimsReply({ slot, cars: () => [], slips: () => list }, { cmd: "claim-facts", sessions, links: [] } as never) as Promise<{ flying?: unknown }>)).flying;
+	const waits = { from: "coord", at: T, slips: [{ app: "web", branch: "x", head: head("e"), tickets: ["T-9"], todo: todo("b") }] };
+	assert.deepEqual(await of(slips([{ ...car("a", {}), todo: todo("a") } as CarFile, car("b", {}, { state: "landed", at: iso(T) }), { ...car("c", {}, { state: "returned", at: iso(T + 5), reason: "red" }), app: "api" }], [waits])), [{ todos: [todo("a")], tickets: ["T-1"] }, { todos: [todo("b")], tickets: ["T-9"] }]);
+	assert.deepEqual(await of(slips([{ ...car("a", {}), todo: todo("a") } as CarFile]), ["another"]), [{ todos: [todo("a")], tickets: [] }]);
+	assert.equal(await of(undefined), undefined);
+	assert.deepEqual(await of([{ from: "coord", app: "web", branch: "x", head: head("e"), tickets: ["T-1"], at: T, unread: true }]), [{ todos: [], tickets: ["T-1"] }], "how it ended is not known: it may still ride");
 });

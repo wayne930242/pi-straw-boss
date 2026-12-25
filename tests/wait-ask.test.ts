@@ -30,7 +30,7 @@ import { TowerWorld } from "./tower-world.ts";
 
 const NOW = Date.parse("2026-11-16T10:00:00Z");
 const NO_RELAY = Symbol.for("pi-straw-boss.no-relay");
-const FROM = { id: "main-1", name: "mp3946-print", role: "main", workspace: "Alpha", tab: "MP-3946" };
+const FROM = { id: "main-1", name: "app12-print", role: "main", workspace: "Alpha", tab: "APP-12" };
 const card = (over: Record<string, unknown> = {}) => ({ type: "action", lang: "en", happened: "The key expired.", do: "Re-authorize the machine.", after: "The tower asks the main to test.", from: FROM, ...over });
 const CHOICE = { type: "choice", do: "Deploy the build now?", options: [{ label: "Deploy", then: "The main deploys." }, { label: "Hold", then: "The main waits." }] };
 const STAYS = "it stays open for the GUI and /boss wait; do not ask it again for 10 minutes.";
@@ -262,9 +262,9 @@ test("the asker is the raiser: its own result is its notice, so no wait_card is 
 	assert.deepEqual(main.sent, [{ cmd: "tower-memory", workspace: "wA", json: { op: "press", id: "W1", act: "choose", option: 0, asker: "main-1" }, via: "ask" }]);
 	assert.deepEqual(main.notices, [], "no wait_card intercom to the session that asked");
 	assert.equal(main.wait("wA", "W1").press!.main!.status, "asked");
-	assert.deepEqual(main.events, ['The boss chose "Deploy" on wait W1 (Deploy the build now?): The main deploys. Act on it, then resolve W1. mp3946-print got it.'], "the tower is told as for every press");
+	assert.deepEqual(main.events, ['The boss chose "Deploy" on wait W1 (Deploy the build now?): The main deploys. Act on it, then resolve W1. app12-print got it.'], "the tower is told as for every press");
 	assert.equal(out, 'W1: the boss chose "Deploy" (then: The main deploys.); the tower was told.\nThis is the boss\'s answer: no wait_card message follows.');
-	assert.match(main.told.at(-1)!, /^W1 chose "Deploy": mp3946-print was told\.$/);
+	assert.match(main.told.at(-1)!, /^W1 chose "Deploy": app12-print was told\.$/);
 	// an asker that is not the raiser (another session's id, or a tower run, which names none) is told nothing less
 	const other = harness({ scope: { kind: "raised", by: "main-9" } });
 	other.plant("wA", { id: "W1", card: card({ from: { ...FROM, id: "main-9" } }) as never });
@@ -392,7 +392,7 @@ test("the lists: a local and a head run's --tools name it, sb's parent-only tool
 	assert.ok(PARENT_ONLY.includes(WAIT_ASK));
 });
 
-const CARD = { type: "action", lang: "en", happened: "The key expired.", do: "Re-authorize the machine.", from: { id: "main-1", name: "mp3946-print", role: "main" } };
+const CARD = { type: "action", lang: "en", happened: "The key expired.", do: "Re-authorize the machine.", from: { id: "main-1", name: "app12-print", role: "main" } };
 type Event = { id: string; kind: string; text: string; door?: string; press?: true };
 /** The server a session or a run talks to: scripted, every request kept. */
 function fakeServer(over: { kind?: "local" | "head"; hand?: boolean } = {}) {

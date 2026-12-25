@@ -26,7 +26,7 @@ afterEach(() => world.close());
 type Reply = Record<string, unknown> & { ok: boolean; error?: string };
 const ask = (r: Running, cmd: Record<string, unknown>) => callControl(r.handle.endpoint, world.record()!.secret, cmd as { cmd: string }).then((x) => x.reply as Reply);
 const NOW = Date.now();
-const FROM = { id: "main-1", name: "mp3946-print", role: "main" };
+const FROM = { id: "main-1", name: "app12-print", role: "main" };
 const card = (over: Record<string, unknown> = {}) => ({ type: "action", lang: "en", happened: "The key expired.", do: "Re-authorize the machine.", from: FROM, ...over });
 let at = NOW;
 /** A wait of the memory written as the file holds it (the card shapes a run could never write, such as an escape in a field, are what the reader must clean). */
@@ -120,7 +120,7 @@ test("the standing prompt's poll carries its own tower's digest (do cut to 120, 
 	const waits = polled.waits as { id: string; type: string; do: string; from?: string; parked?: true; pressed?: string }[];
 	assert.deepEqual(waits.map((w) => w.id), ["W2", "W1"], "this tower's cards only, newest first");
 	assert.equal(Array.from(waits[1]!.do).length, 120);
-	assert.deepEqual([waits[1]!.type, waits[1]!.from, waits[1]!.parked, waits[1]!.pressed], ["action", "mp3946-print", true, "secret"]);
+	assert.deepEqual([waits[1]!.type, waits[1]!.from, waits[1]!.parked, waits[1]!.pressed], ["action", "app12-print", true, "secret"]);
 	assert.deepEqual([waits[0]!.type, waits[0]!.from], ["legacy", undefined]);
 });
 
