@@ -1,4 +1,4 @@
-import { able, bookedAt, type Entry, type Line, type LineLook, type Pause, saidAgain, spent, type Table, type TurnRequest, unasked, waitsFor } from "./lines.ts";
+import { able, bookedAt, type Entry, type Line, type LineLook, type Pause, type Pin, saidAgain, spent, type Table, type TurnRequest, unasked, waitsFor } from "./lines.ts";
 import { clock } from "./capacity.ts";
 import { agreed, barredText, forecast, forecastText, heldText, missedText, overrunText, pauseText, rangeText, ranOf, spanText } from "./linetext.ts";
 import { ordinal } from "./slotfiles.ts";
@@ -115,9 +115,10 @@ export function end(t: Table, line: string, by: Caller, id: string | undefined, 
 		return `${quoted(e)} (${e.id}) left the line ${line}`;
 	}
 	if (how === "yielded") {
-		const next = t.look().waiters.find(able)?.entry;
-		t.back(e, k, { ...spent(e), ...(next ? { pin: { at: now, behind: next.id, by: "sb" } } : {}) });
-		return `${line} passed on${next ? ` to ${quoted(next)}; ${quoted(e)} (${e.id}) stands right behind it, and a short one may still pass it` : `; ${quoted(e)} (${e.id}) is back in the line`}, and sb wakes you at its turn`;
+		const first = t.look().waiters.find(able), next = first?.entry;
+		t.makeWay(e, k, first);
+		const after = t.look(), can = after.waiters.filter(able).map((w) => w.entry.id), near = next !== undefined && can.indexOf(e.id) === can.indexOf(next.id) + 1;
+		return `${line} passed on${next ? ` to ${quoted(next)}; ${quoted(e)} (${e.id}) ${near ? "stands right behind it" : `is ${placeText(after, e.id, now)}`}, and a short one may still pass it` : `; ${quoted(e)} (${e.id}) is back in the line`}, and sb wakes you at its turn`;
 	}
 	const ms = now - (e.startedAt ?? now);
 	t.keep(e, how, ms);
@@ -149,8 +150,7 @@ export function attach(t: Table, line: string, by: Caller, id: string | undefine
 	if (carrier.entry.state === "held") throw new Error(`${to} ${quoted(carrier.entry)} runs already, without your work in it`);
 	if (waitsFor(t.look(), to, e.id)) throw new Error(`${to} ${quoted(carrier.entry)} waits for ${quoted(e)} itself, so its run cannot come first`);
 	if (t.look().waiters.some((w) => w.entry.with === e.id)) throw new Error(`${e.id} carries others itself`);
-	const { pin: _p, placed: _pl, ...rest } = { ...e, ...spent(e) };
-	t.put({ ...rest, with: to, ...(e.kind === "command" ? { left: now } : {}) });
+	t.put({ ...e, ...spent(e), with: to, ...(e.kind === "command" ? { left: now } : {}) });
 	const said = carrier.entry.carries ?? [];
 	if (!said.includes(e.id)) t.put(add(carrier.entry, `${quoted(e)} of ${e.name ?? e.session} (${e.id}) now counts on your ${quoted(carrier.entry)} (${to}) on ${line}. If you do its work too, ${agreeHow(carrier.entry, [...new Set([...said, ...t.look().waiters.filter((w) => w.entry.with === to).map((w) => w.entry.id)])])}. No answer changes nothing: it gets a run of its own after yours.`), carrier.k);
 	return `${quoted(e)} (${e.id}) stands aside for ${quoted(carrier.entry)}. When that session ${said.includes(e.id) ? "ends its run done" : "agrees and its run ends done"}, both are done; else ${quoted(e)} is back in its old place, and sb tells you. ${e.kind === "join" ? "Joining" : "Its turn run ends now; starting it"} again with the same --key takes it out${bookedAt(e) === undefined ? "" : "; its booking is given up"}`;
@@ -187,8 +187,13 @@ export function order(t: Table, line: string, id: string, before: string, now: n
 	if (may && at(e) < at(other)) return `${quoted(e)} stands before ${quoted(other)} on ${line} already`;
 	// The short ones that went ahead of that place keep theirs, given just before this one, so every version puts them in the same order: neither what is placed here nor the clock puts them behind what they stood before.
 	const seen = t.look().waiters, moves = may ? other : e;
-	seen.slice(0, at(may ? e : other) + 1).forEach((w, i) => { if (w.jumped && w.entry.id !== moves.id) t.put({ ...w.entry, pin: { at: now - 1, before: seen.slice(i + 1).find((x) => !x.jumped)!.entry.id, by: "short" } }); });
-	if (may) t.put({ ...other, pin: { at: now, behind: e.id } }); else t.put({ ...e, pin: { at: now, before: other.id, ...(by ? { by } : {}) } });
+	const give = (x: Entry, place: Omit<Pin, "at">) => t.put({ ...x, pin: { at: t.stamp(), ...place } });
+	seen.slice(0, at(may ? e : other) + 1).forEach((w, i) => { if (w.jumped && w.entry.id !== moves.id) give(w.entry, { before: seen.slice(i + 1).find((x) => !x.jumped)!.entry.id, by: "short" }); });
+	give(moves, may ? { behind: e.id } : { before: other.id, ...(by ? { by } : {}) });
+	if (may) for (const w of seen) if (!w.carried && !may(w.entry)) { // the places given may keep a short one of another project from passing: it goes before the first one it had stood before
+		const was = seen.map((x) => x.entry.id), is = t.look().waiters.map((x) => x.entry.id), late = is.slice(0, is.indexOf(w.entry.id)).find((x) => x !== other.id && was.indexOf(x) > was.indexOf(w.entry.id));
+		if (late !== undefined) give(t.find(w.entry.id)!.entry, { before: late, by: "short" });
+	}
 	const until = [e, other].flatMap((x) => ((time) => (time !== undefined && time > now ? [`. Until ${clock(time, now)} only: from then on ${quoted(x)}, which booked it, stands first, and nothing starts before that could run into it`] : []))(bookedAt(x)));
 	return `${quoted(e)} goes before ${quoted(other)} on ${line}: ${t.look().waiters.map((w) => quoted(w.entry)).join(", ")}${until[0] ?? ""}`;
 }

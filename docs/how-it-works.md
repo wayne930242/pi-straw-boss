@@ -1028,8 +1028,8 @@ The booking is a field of the entry's file (`booked`), so it outlives a server r
 
 **A joined turn.** At its turn the session gets one message (`kind=line_notice`) from the sb server, which looks at the lines every 5 seconds (`src/server/linewatch.ts`). `turn start` takes the turn.
 
-- No start within 5 minutes: the next one that can use the turn gets it, and the entry stands right behind that one, where a short one may still pass it. After a second miss it leaves the line, and its session is told. A miss counts only when the server tried to tell the session, and an offer nobody else can use stays open.
-- `turn end` passes the turn on; `--failed` says how it went, and `--yield` goes back in line right behind the next one, where a short one may still pass it. Before `turn start`, `turn end` leaves the line.
+- No start within 5 minutes: the next one that can use the turn gets it, and the entry stands right behind that one: it is next once that one has the turn, and a short one may still pass it. After a second miss it leaves the line, and its session is told. A miss counts only when the server tried to tell the session, and an offer nobody else can use stays open.
+- `turn end` passes the turn on; `--failed` says how it went, and `--yield` goes back in line right behind the next one: it is next once that one has the turn, and only a short one, an urgent one that comes later or a booking that is due goes before it. Before `turn start`, `turn end` leaves the line.
 - `turn extend --by 10m` adds time once, up to half the cap. At the cap sb asks the session. Without `end` or `extend` in 5 minutes, or when the session cannot be reached for that long, it wakes the tower, once, with the holder, the time over and who waits. The hours the computer slept count for none of this.
 - A started turn never passes by itself while its session lives, since two users of one database are worse than a wait. A session is alive while its pi process is and still has that session.
 - `turn join` again with the same `--key` changes the range and the cap in place; once the turn has started, the cap stays and only `extend` or the tower moves it. Name the entry (`turn start 1a2b3c4d`) when a session has several on a line; `--line` is needed only when it has entries on several lines.
@@ -1042,7 +1042,7 @@ The booking is a field of the entry's file (`booked`), so it outlives a server r
 
 | `op` | What it does |
 |---|---|
-| `order` | Puts `entry` directly before the entry `before`. It stops nobody. A project lead orders the entries of its own project's sessions with `cli.mjs turn order <entry> --before <entry>`: the later one moves back, right behind the other, so no other project's entry stands later than before. Across projects only the tower decides. |
+| `order` | Puts `entry` directly before the entry `before`. It stops nobody, and the order stands when one of the line has its turn, is dropped or leaves: those who stay keep it. A new order replaces what contradicts it. An entry nobody placed that turns urgent or rises otherwise goes up alone. While a command of an older sb waits in the line, places whose neighbour has left do not count, so that both versions read one order. A project lead orders the entries of its own project's sessions with `cli.mjs turn order <entry> --before <entry>`: the later one moves back, right behind the other, so no other project's entry stands later than before. Across projects only the tower decides. |
 | `pause`, `resume` | No next turn starts, for `why` and until `until` (`45m`, `08:00`); the running one goes on. Without `until` the tower is asked again every 30 minutes. |
 | `width` | How many turns run at once, 1 unless set. |
 | `cap` | Another cap for `entry`, counted from its start. A running `turn run` follows it. |

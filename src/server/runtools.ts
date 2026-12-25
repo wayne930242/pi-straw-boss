@@ -26,7 +26,7 @@ import type { TakeResult } from "./allows.ts";
 import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import { checkRepos, topicsDir, type TopicInput } from "../topic.ts";
-import type { LineReading } from "../lineboard.ts";
+import { readLines } from "../lineboard.ts";
 import { lineNames, lineOf } from "../lines.ts";
 import { type TowerLineArgs, towerLine } from "../linetool.ts";
 import { towerTopic, type TowerTopicArgs } from "../topictower.ts";
@@ -79,7 +79,7 @@ export interface ToolHost {
 	/** A request to the link holder as this tower's identity. */
 	link(body: Record<string, unknown>): Promise<Answer>;
 	/** The work board's folder, and the folder of the server's Herdr slot (its logbook, server/logbook.ts). */
-	boardDir: string; slotDir?: string; /** The resource lines (lineboard.ts). */ lines?(): LineReading[];
+	boardDir: string; slotDir?: string;
 	/** Tower dispatch (TD-F005): the logbook entry of an offer the run makes, and the server log's line. */
 	book?: RunSide["book"]; log?(event: string, facts: Record<string, string | number | boolean>): void;
 	now(): number;
@@ -608,7 +608,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 					return answer.boards as AllyBoard[];
 				},
 			};
-			return boardResult({ dir: host.boardDir, now: host.now(), ...(host.lines ? { lines: host.lines } : {}), net: await reach.read(), link, scope, reader: host.identity, readerTower: true /* a run is a tower: it sees dispatched items (the boss, A1: 「維持現在的範圍」) */, towerLog:args.only==='logbook', workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) }, args, { towers: () => reach.status() });
+			return boardResult({ dir: host.boardDir, now: host.now(), lines: () => readLines(dirname(host.boardDir), process.env, host.now), /* fresh: the server's own look can be 5 s old, and a tower reads this right after its `tower_line` */ net: await reach.read(), link, scope, reader: host.identity, readerTower: true /* a run is a tower: it sees dispatched items (the boss, A1: 「維持現在的範圍」) */, towerLog:args.only==='logbook', workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) }, args, { towers: () => reach.status() });
 		}
 		case "call_tower": {
 			if ("worker" in args) throw new Error("Use pool post with for (a main) or device (a teammate's box).");

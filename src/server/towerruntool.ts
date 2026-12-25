@@ -54,7 +54,7 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 			link: async (body: Record<string, unknown>) => ((await core.o.link?.(body, l.record.id, true)) ?? { ok: false, code: "no_holder", error: "The link holder is not running in the sb server" }) as { ok: boolean; error?: string },
 			server: core.o.server ?? { status: () => ({}), logs: () => [], restart: () => Promise.reject(new Error("The server cannot restart itself here")) },
 			expect: (to: string, name: string, text: string) => { if (peer) return route(to, phrase(name, 40), "expect"); try { addExpect(slot, ws, { to, name, at: now(), first: phrase(text, 80) }, now()); } catch (cause) { error("expects", (cause as Error).message); } },
-			who, lines: core.lines, identity: l.record.id, requests: l.requests, startedAt: core.o.startedAt,
+			who, identity: l.record.id, requests: l.requests, startedAt: core.o.startedAt,
 			// A headless run's approvals are the server's own dialogs (`runApprove`), bound to the run and the call; a run in a pane has the hub's, relayed by the bridge on its pane.
 			allow: (q: { toolCallId: string; tool: string; args: unknown }) => (!core.o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(core.o.allows.takeRun({ run: who.id, ...q })) : core.o.allows.take({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),
 			allowRequest: (q: { toolCallId: string; lines: string[] }) => (!core.o.allows ? Promise.resolve({ ok: false as const, reason: "this server holds no Allows" }) : who.headless ? Promise.resolve(core.o.allows.takeRunRequest({ run: who.id, ...q })) : core.o.allows.takeRequest({ pane: who.pane, ...q, sessions: () => l.client!.listSessions() })),

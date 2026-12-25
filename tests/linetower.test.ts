@@ -8,6 +8,7 @@ import { boardResult } from "../src/boardlevels.ts";
 import { briefLines, type LineReading, linesIn, readLines } from "../src/lineboard.ts";
 import { askClosed, attach, join, start } from "../src/lineops.ts";
 import { lineOf, type Table, type TurnRequest } from "../src/lines.ts";
+import { runTool, type ToolHost } from "../src/server/runtools.ts";
 import { towerLine, type TowerLineArgs } from "../src/linetool.ts";
 import { BRIEF_MAX, type BriefInput, buildBrief, LOCAL_TOOLS } from "../src/server/towerbrief.ts";
 import { createGate, type Intake } from "../src/server/towergate.ts";
@@ -65,6 +66,16 @@ test("board_read only lines shows every line as turn list does, with ids and rel
 	assert.match(related!.join("\n"), /^box2: «gate 2» \([0-9a-f]+, s-gate 2\) and «gate 3» \([0-9a-f]+, s-gate 3\) both run gate of web$/);
 	assert.equal((await read({ link: { boards: async () => [], remoteScope: () => ({ teams: ["t"] }) } })).lines, undefined);
 	assert.equal((await read({}, "remote")).lines, undefined);
+});
+
+test("a tower run's board_read shows a line as its own tower_line just left it, not as the server's last look had it", async () => {
+	const w = world(), held = w.add("hold"), [a, b] = [w.add("a"), w.add("b")];
+	w.begin("s-hold", held);
+	const host = { boardDir: path(w.state, "board"), now: Date.now, identity: "sb-tower-wa", who: { id: "r1", workspace: "wA", kind: "local" }, reach: { read: async () => ({ sessions: [], ps: [] }) }, requests: new Map(), lines: ((stale) => () => stale)(w.rows()) } as unknown as ToolHost;
+	const shown = async () => (JSON.parse((await runTool(host, "local", "board_read", { only: "lines", scope: "local" })).text) as { lines: string[] }).lines.filter((l) => /^ +\d\./.test(l)).map((l) => /«(.)»/.exec(l)![1]).join(" ");
+	assert.equal(await shown(), "a b");
+	await w.tool({ line: "box2", op: "order", entry: b, before: a });
+	assert.equal(await shown(), "b a");
 });
 
 test("the tower's brief names the lines in use and the pairs one run could serve, and leaves out the idle ones", () => {
