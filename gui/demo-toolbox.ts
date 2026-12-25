@@ -84,7 +84,7 @@ export function toolboxDemo(mount: typeof mountToolbox, deps: ToolDeps, sample: 
 			}
 			case "default": case "model": {
 				const r = data.roles.find(r => r.id === a.id)!;
-				r.model = a.op === "default" ? r.fallback : a.model; r.from = a.op === "default" ? "default" : "agents"; changed.push(r.name); break;
+				r.model = a.op === "model" ? a.model : r.fallback; r.from = a.op === "model" ? "agents" : "default"; changed.push(r.name); break;
 			}
 			case "skill": { const s = data.skills.find(s => s.id === a.id)!; s.on = a.on; changed.push(s.name); break; }
 			case "update": case "updateAll":
