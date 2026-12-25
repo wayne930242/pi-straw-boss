@@ -11,6 +11,7 @@ import type { Found } from "../src/net.ts";
 import { labelOf } from "../src/devices.ts";
 import { alive, createAccess, identity, PORT, type Run, runs, serveOff, serveOn, switchRemote } from "../src/remote.ts";
 import { START_OF_PS } from "../src/server/acl.ts";
+import { knownStart } from "../src/procstart.ts";
 import { createStartOf, startCommand, startOf } from "../src/startof.ts";
 import { copyText } from "../src/pairing.ts";
 import { until } from "./fakes.ts";
@@ -329,7 +330,7 @@ test("switchRemote turns the entry on with a QR and records it, and off removes 
 	const at = on.lines!.findIndex((l) => /installed app, type these 8 characters/.test(l));
 	assert.match(on.lines![at + 1]!, /^[0-9A-HJKMNP-TV-Z]{4} [0-9A-HJKMNP-TV-Z]{4}$/, "the code to type, beside the QR");
 	assert.ok(!on.text.includes(on.lines![at + 1]!) && !on.plain.includes(on.lines![at + 1]!), "and not in the text the conversation shows");
-	assert.deepEqual(JSON.parse(readFileSync(join(dir, "remote.json"), "utf8")), { target: "http://127.0.0.1:6000", pid: process.pid, started: startOf(process.pid) });
+	assert.deepEqual(JSON.parse(readFileSync(join(dir, "remote.json"), "utf8"), knownStart), { target: "http://127.0.0.1:6000", pid: process.pid, started: startOf(process.pid) });
 	assert.deepEqual(gui.access.remote, { host: HOST, login: LOGIN });
 	const off = await switchRemote(gui, false, dir, ts.run);
 	assert.deepEqual([off.changed, gui.access.remote, existsSync(join(dir, "remote.json"))], [true, undefined, false]);

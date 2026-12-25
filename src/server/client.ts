@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 import { localEndpoint } from "../endpoint.ts";
 import { alive as pidAlive } from "../remote.ts";
 import { newer } from "../semver.ts";
-import { sameStart } from "../procstart.ts";
+import { olderStart, sameStart } from "../procstart.ts";
 import { forgetStart, READ_MS, rememberStart, startedLater, startOf } from "../startof.ts";
 import { spawnBreakaway } from "./breakaway.ts";
 import { createLog, type Log } from "./log.ts";
@@ -810,7 +810,7 @@ export async function describe(ctx: Ctx, { url = false } = {}): Promise<Record<s
 	return {
 		state, package: ctx.version, primary: ctx.slot.primary, herdr: ctx.slot.herdr, log: fileOf(ctx.slot, "log"),
 		...(record ? {
-			pid: record.pid, ...(record.started ? { started: record.started } : {}), version: record.version, mode: record.mode, desk: record.desk,
+			pid: record.pid, ...(record.started ? { started: olderStart(record.started) } : {}), version: record.version, mode: record.mode, desk: record.desk,
 			...(record.stopped ? { stopped: true } : {}), ...(record.restarting ? { restarting: record.restarting } : {}), ...(record.lastError ? { lastError: record.lastError } : {}),
 			...(record.lastRestart ? { lastRestart: record.lastRestart } : {}), ...(record.gui ? { gui: { port: record.gui.port, ...(record.gui.stopped === undefined ? {} : { stopped: record.gui.stopped }) }, ...(url ? { url: guiUrl(record) } : {}) } : {}),
 			...(record.detach ? { detach: record.detach, ...(record.detachFailure ? { detachFailure: record.detachFailure } : {}) } : {}), ...(detachWarning(record) ? { warning: detachWarning(record) } : {}),

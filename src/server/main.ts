@@ -8,7 +8,7 @@ import { type HeadlessDeps, headlessConfig, serverWorld } from "./headless.ts";
 import { createHeadlessKit, type IntercomLike } from "./kit.ts";
 import { herdrEvents, herdrWatch, type HerdrWatch } from "../server-watch.ts";
 import { alive as pidAlive, type Run } from "../remote.ts";
-import { sameStart } from "../procstart.ts";
+import { olderStart, sameStart } from "../procstart.ts";
 import { rememberStart, startedLater, startOf as processStartOf } from "../startof.ts";
 import { AclError, applyAcl, awaitAclMarker } from "./acl.ts";
 import { createGuiLink, elsewhereLink, type GuiLink, inProcessLink, NO_LINK } from "../link/guiport.ts";
@@ -340,7 +340,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		log.line("error", { code, text: own.lastError.text });
 		if (phase !== "stopping") updateRecord(slot, (r) => (r.pid === pid ? { ...r, lastError: own.lastError } : undefined));
 	};
-	const facts = () => ({ pid, ...(own.started ? { started: own.started } : {}), version, mode, desk, phase, ready: phase === "ready" });
+	const facts = () => ({ pid, ...(own.started ? { started: olderStart(own.started) } : {}), version, mode, desk, phase, ready: phase === "ready" });
 
 	// The dialog forwarder (src/link/dialogs-out.ts) and the unit reporter (src/link/unitstatus.ts) are built later, with the link; they are declared here so a start that gives up early can shut down before either exists.
 	let attention: ReturnType<typeof serverAttention> | undefined;
