@@ -124,8 +124,8 @@ export function heldText({ entry: e, unmet, barred }: Waiter, l: LineLook, now: 
 }
 /** Who asked for the front, and why. */
 export const frontText = (e: Entry) => (e.urgent ? `urgent: ${e.urgent}` : e.boss ? "front: a turn the boss started" : e.tier === "urgent" ? "urgent, by its todo" : undefined);
-/** Who was put where, while the other one still waits. */
-const pinText = (e: Entry, l: LineLook) => { const at = e.pin?.before ?? e.pin?.behind, other = e.pin?.by === "short" ? undefined : l.waiters.find((w) => w.entry.id === at)?.entry; return other && `${e.pin!.by === "boss" ? "the boss put it" : "put"} ${e.pin!.before === undefined ? "behind" : "before"} «${other.what}»`; };
+/** Who was put where, while the other one still waits and it stands so. */
+const pinText = (e: Entry, l: LineLook) => { const place = (id?: string) => l.waiters.findIndex((w) => w.entry.id === id), at = place(e.pin?.before ?? e.pin?.behind), other = e.pin?.by === "short" || (place(e.id) < at) !== (e.pin?.before !== undefined) ? undefined : l.waiters[at]?.entry; return other && `${e.pin!.by === "boss" ? "the boss put it" : "put"} ${e.pin!.before === undefined ? "behind" : "before"} «${other.what}»`; };
 /** Whether the session of the run an entry counts on said that it does this work too. */
 export const agreed = (l: LineLook, e: Entry) => [...l.holders, ...l.waiters].some((x) => x.entry?.id === e.with && x.entry?.carries?.includes(e.id));
 /** Why a waiter does not stand where its age and tier put it, or is passed over. */

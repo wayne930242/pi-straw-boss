@@ -4,6 +4,7 @@ import { join as path } from "node:path";
 import { test } from "node:test";
 import { askYield, drop, order, pause, resume, width } from "../src/lineops.ts";
 import { able, type Entry, KEEP_MS, type LineLook, type Pin, type Waiter } from "../src/lines.ts";
+import { whyText } from "../src/linetext.ts";
 import { HOUR, LINE, MIN, world } from "./line-world.ts";
 
 // A place somebody gave stands when a neighbour leaves the line (docs/specs/2026-12-23-baton.md, "A given place stands"; the duty main, 2026-12-25: a holder that made way fell to 6th, and an ordered chain from 3rd to 14th).
@@ -143,14 +144,14 @@ test("the one that carries another keeps its own place when that one stands asid
 	s.e!.attach(ids.e!, ids.c!);
 	assert.deepEqual(names(w).split(" ").filter((x) => x !== "e"), ["c", "m", "n", "o"]);
 });
-test("those that somebody put before an entry stay before it when it comes to carry the first", () => {
+test("an entry that comes to carry the first one goes there alone; a place given before it from then on stands", () => {
 	const { w, ids, s } = joined("abcde");
 	put(w, ids.c!, ids.e!); put(w, ids.d!, ids.c!);
 	assert.equal(names(w), "a b d c e");
 	s.a!.attach(ids.a!, ids.e!);
-	assert.deepEqual(names(w).split(" ").filter((x) => x !== "a"), ["d", "c", "e", "b"]);
+	assert.deepEqual(names(w).split(" ").filter((x) => x !== "a"), ["e", "b", "d", "c"], "nobody else passes b");
 	put(w, ids.b!, ids.e!);
-	assert.deepEqual(names(w).split(" ").filter((x) => x !== "a"), ["d", "c", "b", "e"]);
+	assert.deepEqual(names(w).split(" ").filter((x) => x !== "a"), ["b", "e", "d", "c"]);
 });
 test("an entry whose taker crashed before it left the waiting list is not offered twice", () => {
 	const { w, end, ids } = joined("ab"), file = path(w.root, LINE, "wait", `${ids.a!}.json`), waits = readFileSync(file);
@@ -229,6 +230,140 @@ test("a place that an older version gives, which keeps no order, counts beside t
 	w.wall.advance(1);
 	w.change((t) => t.put({ ...t.find(ids.c!)!.entry, pin: { at: w.wall.now(), before: ids.a! } }));
 	assert.equal(names(w), "c a d b");
+});
+
+/** o1..o3 of project q, then w4 w3 w1 w2 as the lead of p ordered them, then x of q, whom nobody placed. */
+const ledLine = () => {
+	const { w, end, ids, s } = ((xs: string[]) => { const { w, end } = busy(), ids: Record<string, string> = {}, s: Record<string, ReturnType<World["session"]>> = {}; for (const x of xs) ids[x] = (s[x] = w.session(x)).join(x, { project: /^[ox]/.test(x) ? "q" : "p" }); return { w, end, ids, s }; })(["o1", "o2", "o3", "w4", "w3", "w2", "w1", "x"]);
+	for (const [a, b] of [["w3", "w4"], ["w2", "w3"], ["w1", "w2"]] as const) (w.wall.advance(1), put(w, ids[a]!, ids[b]!, lead("p")));
+	assert.equal(names(w), "o1 o2 o3 w4 w3 w1 w2 x");
+	return { w, end, ids, s };
+};
+test("one that waited and turns urgent goes to the front alone, and a new urgent one stands right behind it", () => {
+	const { w, s } = ledLine();
+	s.x!.join("x", { urgent: "a customer waits", project: "q" });
+	assert.equal(names(w), "x o1 o2 o3 w4 w3 w1 w2");
+	w.wall.advance(1);
+	w.session("u").join("u", { urgent: "another", project: "q" });
+	assert.equal(names(w), "x u o1 o2 o3 w4 w3 w1 w2");
+});
+test("what a new urgent one waits for goes to the front alone, and falls back alone when that one leaves", () => {
+	const { w, ids } = ledLine();
+	const u = w.session("u").join("u", { urgent: "another", project: "q", after: { entry: ids.x! } });
+	assert.equal(names(w), "x u o1 o2 o3 w4 w3 w1 w2");
+	w.session("v").join("v", { urgent: "a third", project: "q" });
+	assert.equal(names(w), "x u v o1 o2 o3 w4 w3 w1 w2");
+	w.change((t) => drop(t, LINE, u, "x", w.wall.now()));
+	assert.equal(names(w), "v o1 o2 o3 w4 w3 w1 w2 x");
+});
+test("one whose tier rises, or that comes to carry an older one, moves alone", () => {
+	const a = ledLine();
+	a.s.x!.join("x", { tier: "high", project: "q" });
+	assert.equal(names(a.w), "x o1 o2 o3 w4 w3 w1 w2");
+	const b = ledLine();
+	b.s.o1!.attach(b.ids.o1!, b.ids.x!);
+	assert.equal(names(b.w).split(" ").filter((x) => x !== "o1").join(" "), "x o2 o3 w4 w3 w1 w2");
+});
+test("one that somebody placed keeps its place when it turns urgent", () => {
+	const { w, ids, s } = joined("abcx");
+	put(w, ids.x!, ids.c!);
+	s.x!.join("x", { urgent: "customer", project: "p" });
+	assert.equal(names(w), "a b x c");
+});
+
+/** y made way and stands first, then b c d; `quick` is a short one that goes before them all. */
+const madeWay = (over = {}) => {
+	const w = world(), a = w.session("A"), y = a.join("y", { tier: "low", ...over }), ids: Record<string, string> = { y };
+	a.start(y);
+	const n = w.session("N"), first = n.join("first", over);
+	for (const x of ["b", "c", "d"]) ids[x] = w.session(x).join(x, over);
+	a.end("yielded"); n.start(first);
+	ids.quick = w.session("quick").join("quick", { est: { low: MIN, high: 2 * MIN }, cap: 3 * MIN, ...over });
+	assert.equal(names(w), "quick y b c d");
+	return { w, ids };
+};
+test("one that made way is put elsewhere from where it stands, and moves nobody but itself", () => {
+	const a = madeWay(); put(a.w, a.ids.y!, a.ids.quick!); assert.equal(names(a.w), "y quick b c d");
+	const b = madeWay(); put(b.w, b.ids.y!, b.ids.c!); assert.equal(names(b.w), "quick b y c d");
+	const c = madeWay({ project: "p" }); put(c.w, c.ids.b!, c.ids.y!, lead("p")); assert.equal(names(c.w), "quick b y c d");
+});
+
+test("an offer that is withdrawn is back behind one that it had only passed", () => {
+	const { w, end, ids } = joined("bcd"), k = w.command("k", { urgent: "customer" });
+	put(w, ids.b!, ids.c!);
+	assert.equal(names(w), "k b c d");
+	k.ticket.leave(); w.gone.add(k.pid); end(); w.change(() => undefined);
+	assert.deepEqual(w.seen(), ["offered b", "kept k", "c", "d"]);
+	w.change((t) => pause(t, LINE, { why: "x", at: w.wall.now() }));
+	w.command("k", { urgent: "customer" });
+	assert.equal(names(w), "k b c d");
+});
+test("an offer that is withdrawn stands before a later urgent one that its lead put last, and before who came since", () => {
+	const { w, end, ids } = joined("abcd");
+	put(w, ids.a!, ids.b!); end(); w.change(() => undefined);
+	assert.deepEqual(w.seen(), ["offered a", "b", "c", "d"]);
+	w.wall.advance(MIN);
+	const u = w.session("u").join("u", { urgent: "x", project: "p" });
+	put(w, ids.d!, u, lead("p"));
+	w.session("n").join("n");
+	w.change((t) => pause(t, LINE, { why: "x", at: w.wall.now() }));
+	assert.equal(names(w), "a b c d u n");
+});
+
+for (const how of ["missed", "attached", "attached and back"] as const) test(`a booking that is given up (${how}) gives the first place up with it`, () => {
+	const { w, end, ids, s } = joined("abc"), at = w.wall.now() + 10 * MIN, k = w.session("K");
+	ids.D = k.join("D", { booked: at, after: { at }, cap: 5 * MIN, project: "p" });
+	put(w, ids.D, ids.a!); put(w, ids.c!, ids.D, lead("p"));
+	assert.equal(names(w), "a b c D");
+	w.wall.advance(11 * MIN); w.change(() => undefined);
+	assert.equal(names(w), "D a b c");
+	if (how === "missed") {
+		w.gone.add(k.pid); w.change(() => undefined); w.wall.advance(6 * MIN); w.change(() => undefined);
+		w.session("K").join("D", { project: "p" });
+		assert.equal(names(w), "a b c D");
+	} else {
+		k.attach(ids.D, ids.a!);
+		if (how === "attached") return assert.equal(names(w).split(" ").filter((x) => x !== "D").join(" "), "a b c");
+		end(); s.a!.start(ids.a!); s.a!.end("failed", ids.a!);
+		assert.deepEqual(w.seen().map((x) => x.replace("offered ", "")), ["b", "c", "D"]);
+	}
+});
+
+test("beside a waiting command of an older sb the line is read as that one reads it, so somebody's turn comes; the order is back once it left", () => {
+	const { w, end, ids } = joined("t"), a = w.command("a"), x = w.command("x");
+	/** What 0.187.0 wrote: no `sorts`. */
+	const older = (on: boolean) => { const file = path(w.root, LINE, "wait", `${x.id}.json`), { sorts, ...e } = JSON.parse(readFileSync(file, "utf8")); writeFileSync(file, JSON.stringify(on ? e : { ...e, sorts: sorts ?? x.pid })); };
+	put(w, ids.t!, a.id); put(w, x.id, ids.t!);
+	older(true);
+	w.change((t) => drop(t, LINE, ids.t!, "x", w.wall.now()));
+	assert.equal(names(w), "a x", "by age, as 0.187.0 reads it");
+	end();
+	assert.ok(a.ticket.try().turn);
+	const b = joined("ta"), y = b.w.command("y");
+	put(b.w, b.ids.t!, b.ids.a!); put(b.w, y.id, b.ids.t!);
+	b.w.change((t) => drop(t, LINE, b.ids.t!, "x", b.w.wall.now()));
+	assert.equal(names(b.w), "y a", "none of an older sb waits: the order stands");
+});
+test("a line.json that cannot be read is left as it is, and an order nobody's place hangs on goes", () => {
+	const { w, ids, s } = joined("abc"), file = path(w.root, LINE, "line.json");
+	w.change((t) => width(t, LINE, 3)); w.change((t) => pause(t, LINE, { why: "down", at: w.wall.now() }));
+	put(w, ids.b!, ids.a!);
+	const was = readFileSync(file, "utf8");
+	assert.ok(JSON.parse(was).order);
+	writeFileSync(file, was.slice(0, 20));
+	s.c!.join("c", { tier: "high" });
+	assert.equal(readFileSync(file, "utf8"), was.slice(0, 20));
+	writeFileSync(file, was);
+	w.change((t) => drop(t, LINE, ids.b!, "x", w.wall.now()));
+	const now = JSON.parse(readFileSync(file, "utf8"));
+	assert.deepEqual([now.order, now.width, now.pause.why], [undefined, 3, "down"]);
+});
+test("the list says where somebody put an entry only while it stands there", () => {
+	const { w, ids } = joined("abc"), why = (x: string) => { const l = w.line.look(); return whyText(l.waiters.find((q) => q.entry.what === x)!, l, w.wall.now()).join("; "); };
+	put(w, ids.c!, ids.a!);
+	assert.equal(why("c"), "put before «a»");
+	put(w, ids.a!, ids.c!);
+	assert.deepEqual([why("c"), why("a")], ["", "put before «c»"]);
 });
 
 const RUNS = Number(process.env.SB_LINE_RUNS ?? 6);
