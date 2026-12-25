@@ -1,5 +1,6 @@
 import { BASE64_RUN, SECRET } from "../boardauto.ts";
 import { clean } from "../boardtext.ts";
+import { asksDrop } from "./dropask.ts";
 
 // The card of a wait for the boss (docs/specs/2026-11-07-wait-cards.md, The tool): pure checks of the fields a tower run gives `tower_memory`, and the shapes the stored entry keeps. The checks look at shape, length, URL form, command form, secret shape, and
 // `from`; they never judge or refuse on language (WC-D3). Every failing field is listed in one refusal, so a single retry can fix them all.
@@ -151,8 +152,9 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 	}
 	if (type === "action" && !url && !command && !lines.some((l) => /^- (url|command): /.test(l))) fail("url", "missing. An action says where the boss does it: give url (an https address) or command (a command they run themselves).");
 
-	// Finished pool work never waits for him (AC7): the holder, the poster or a tower ends an item.
-	const drop = ([["do", doing], ["command", command]] as const).find(([, text]) => text && /\bpool\s+drop\b/i.test(text));
+	// Finished pool work never waits for him (AC7): the holder, the poster or a tower ends an item. What tells him to is refused, in what to do, in the command and on a button (dropask.ts).
+	const labels = Array.isArray(args.options) ? args.options.map((o: unknown) => ((label) => (typeof label === "string" ? label : ""))((o as { label?: unknown } | null)?.label)) : [];
+	const drop = ([["do", [doing ?? ""]], ["command", (command ?? "").split("\n")], ["options", type === "choice" ? labels : []]] as const).find(([, texts]) => texts.some(asksDrop));
 	if (drop) fail(drop[0], "never asks the boss to drop a pool item. Finished work: its holder ends it with pool done and why (the commit or release, and why the todo's gate cannot pass). Work nobody needs: the main that posted it drops it");
 
 	let options: Option[] | undefined;

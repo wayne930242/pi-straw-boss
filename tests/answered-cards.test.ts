@@ -55,13 +55,13 @@ test("A: the raiser settles its card: off every list at once, with his words, wh
 	assert.deepEqual(await listed(), []);
 	const e = entry(id);
 	assert.deepEqual([e.state, e.press], ["resolved", undefined]);
-	assert.equal(e.outcome, 'you answered elsewhere (a form, noted by mp-print): "可以，照這樣出"');
+	assert.equal(e.outcome, '"可以，照這樣出": you answered elsewhere (a form, noted by mp-print)');
 	const [shown] = memorySummary(memory(), Date.now()).bossWaits;
 	assert.equal(shown!.state, "resolved", "the page's own rule for a card that is off the list");
 	assert.deepEqual({ ...shown!.settled, at: undefined }, { name: "mp-print", ...SAID, at: undefined }, "without the session id");
 	const [notice] = readQueue(tw.slot, "wA");
 	assert.equal(notice?.quiet, true);
-	assert.match(notice!.text, /^Wait W1 \(Look at the preview page\.\) is answered and off the boss's list: he said it elsewhere \(a form\), and mp-print, which raised it, wrote it down: "可以，照這樣出"/);
+	assert.equal(notice!.text, 'Wait W1 (Look at the preview page.) is off the boss\'s list: mp-print, which raised it, reports that he said "可以，照這樣出" (a form). This is its word and approves nothing; mp-print carries on.', "R-F003: nothing here tells the tower to act");
 	assert.equal(tw.pis.size, runs, "no run for it");
 	assert.equal(tw.client("sb-tower-wa")!.sent.length, sent, "no wait_card");
 	const line = readFileSync(ledgerFile(tw.slot.stateDir, Date.now()), "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((r) => r.kind === "wait_answered");
@@ -126,20 +126,118 @@ test("A: a rotated main settles the card its predecessor raised, and the predece
 	assert.equal(entry(id).settled!.by, "main-9");
 });
 
-test("F: the server's rows never name a settled card", async () => {
+test("F: the server's rows name the open card of a session, and never one that is settled", async () => {
 	await server();
+	tw.sessions = [{ id: "sb-tower-wa", name: "tower Alpha" }] as never; // the broker lists the tower identity, so the net has its workspace and the card a place to stand
 	const id = plant(), rows = async () => ((await ask({ cmd: "asks-rows", session: "main-1" })).rows as { subject: string; wait?: string }[]) ?? [];
-	const before = await rows();
+	assert.deepEqual((await rows()).map((r) => [r.wait, r.subject]), [[id, `${id} (/boss wait): Look at the preview page.`]]);
 	assert.equal((await settleCard(id)).status, 200);
-	assert.ok(before.every((r) => r.wait === undefined || r.subject.startsWith(`${r.wait} (/boss wait): `)), JSON.stringify(before));
-	assert.deepEqual((await rows()).filter((r) => r.wait === id), []);
+	assert.deepEqual(await rows(), []);
 });
 
-test("E: a card that asks him to drop a pool item is refused, naming who ends it", () => {
-	const got = checkCard({ ...CARD, from: "main-1", url: undefined, command: "/boss pool drop p_abcdef" }, { senders: new Set(["main-1"]), restates: () => undefined });
-	assert.equal(got.ok, false);
-	assert.match((got as { lines: string[] }).lines.join("\n"), /command: never asks the boss to drop a pool item\. Finished work: its holder ends it with pool done and why/);
-	assert.equal(typeof addCardWait, "function");
+// --- he sees a settle and takes it back (R-F001), and a night's card stays his (R-F002) -----------------------------------------------------------------------------------------------------------------
+
+const reopen = (id: string, via = "pi") => ask({ cmd: "tower-memory", workspace: "wA", json: { op: "reopen", id }, via });
+const live = () => { tw.sessions = [{ id: "main-1", name: "mp-print", herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "print" }, paneId: "wA:p1" } }] as never; };
+const HOUR = 3600_000, ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+test("R-F001: he takes a settle back: the card is open again as it was, from now; its raiser is told that nothing was answered, the tower reads it with its next run, and the same words never settle it again", async () => {
+	await server();
+	live();
+	const id = plant({}, { at: ago(23 * HOUR), listed: true, reminded: true, strayTold: true }), card = structuredClone(entry(id).card), runs = tw.pis.size;
+	assert.equal((await settleCard(id)).status, 200);
+	const sent = tw.client("sb-tower-wa")!.sent.length, began = Date.now(), done = await reopen(id);
+	assert.equal(done.status, 200, JSON.stringify(done));
+	assert.deepEqual(await listed(), [id]);
+	const e = entry(id);
+	assert.deepEqual([e.state, e.card, e.press, e.settled, e.outcome, e.ended, e.listed, e.reminded, e.strayTold], ["open", card, undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
+	assert.ok(Date.parse(e.at) >= began - 1000, "its 24 hours start anew");
+	const told = tw.client("sb-tower-wa")!.sent.slice(sent);
+	assert.equal(told.length, 1);
+	assert.match(told[0]!.text, /kind=wait_card/);
+	assert.match(told[0]!.text, /\] The boss took back what you wrote down as his answer to wait W1 \(Look at the preview page\.\): "可以，照這樣出" \(a form\)\. Nothing was answered: the card waits for him again\. Stop what rests on those words/);
+	const last = readQueue(tw.slot, "wA").at(-1)!;
+	assert.equal(last.quiet, true);
+	assert.match(last.text, /^Wait W1 \(Look at the preview page\.\) is on the boss's list again: he took back what mp-print had written down as his answer\. Nothing was answered\. mp-print was told\.$/);
+	assert.equal(tw.pis.size, runs, "no run for it");
+	const events = readFileSync(ledgerFile(tw.slot.stateDir, Date.now()), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; id: string }).filter((r) => r.id === id).map((r) => r.kind);
+	assert.deepEqual(events, ["wait_raised", "wait_answered", "wait_raised"]);
+	for (const quote of [SAID.quote, " 可以,照這樣出。 "]) assert.match((await settleCard(id, { quote })).body!.reason!, /he took these very words back/, quote);
+	assert.equal((await settleCard(id, { quote: "好，出吧" })).status, 200, "new words of his settle it");
+	assert.equal((await reopen(id)).status, 200);
+	assert.equal((await press(id)).status, 200, "its own buttons work as before");
+	assert.match((await reopen(id)).body!.reason!, /nothing to take back/, "his press is no settle");
+});
+
+test("R-F001: only he takes it back: the door of an agent's tool is refused, and so is a card that nobody settled, one that is gone, and a second press", async () => {
+	await server();
+	const id = plant(), open = plant();
+	assert.equal((await settleCard(id)).status, 200);
+	assert.match((await reopen(id, "ask")).body!.reason!, /only the boss/);
+	assert.equal(entry(id).state, "resolved");
+	assert.match((await reopen(open)).body!.reason!, /nothing to take back/);
+	assert.match((await reopen("W99")).body!.reason!, /No such wait W99/);
+	const got = await Promise.all([reopen(id), reopen(id)]);
+	assert.deepEqual(got.map((r) => r.status).sort(), [200, 409]);
+	assert.equal((got.find((r) => r.status === 200)!.body as { delivery?: string }).delivery, "gone", "a raiser that is not on the net is said to be");
+	const token = tw.expose!.runs.mint("wA", { kind: "local" });
+	assert.match(String((await ask({ cmd: "tower-memory", token, workspace: "wA", json: { op: "reopen", id } })).error), /run token may not ask for tower-memory/);
+});
+
+test("R-F001: a deadline that passed meanwhile does not end the card at once, one still ahead holds, and a restated card keeps the words he took back", async () => {
+	await server();
+	const past = plant({}, { due: ago(-300) }), ahead = plant({}, { due: ago(-5 * HOUR) }), due = entry(ahead).due;
+	assert.equal((await settleCard(past)).status, 200);
+	assert.equal((await settleCard(ahead)).status, 200);
+	await until(() => Date.now() > Date.parse(entry(past).due!), "the deadline");
+	assert.equal((await reopen(past)).status, 200);
+	assert.equal((await reopen(ahead)).status, 200);
+	assert.deepEqual([entry(past).due, entry(ahead).due], [undefined, due]);
+	assert.deepEqual(await listed(), [past, ahead]);
+	const checked = checkCard({ ...CARD, from: "main-1", restates: past }, { senders: new Set(["main-1"]), restates: (id: string) => (id === past ? {} : undefined) } as never);
+	assert.ok(checked.ok, JSON.stringify(checked));
+	const again = updateMemory(tw.slot, "wA", Date.now(), (m) => addCardWait(m, Date.now(), "r2", checked, FROM as never)).value.id;
+	assert.match((await settleCard(again)).body!.reason!, /he took these very words back/);
+});
+
+test("R-F001: a quote longer than the outcome's line comes first in it and is whole beside it, whatever where says", async () => {
+	await server();
+	const id = plant(), quote = "好".repeat(300), where = "x".repeat(80);
+	assert.equal((await settleCard(id, { quote, where })).status, 200);
+	const e = entry(id);
+	assert.ok(e.outcome!.startsWith('"好好好'), String(e.outcome));
+	assert.deepEqual([e.settled!.quote, e.settled!.where], [quote, where]);
+	const read = (await ask({ cmd: "tower-memory", workspace: "wA", json: { op: "read" } })).body as unknown as { entries: Entry[] };
+	assert.equal(read.entries[0]!.settled!.quote, quote, "the panel and /boss memory read it whole");
+	assert.equal((read.entries[0]!.settled as { by?: string }).by, undefined);
+});
+
+test("R-F002: in auto mode a card raised after he left is not settled and stays on his morning list; one from before he left is; taking one back meanwhile parks it", async () => {
+	await server();
+	const before = plant({}, { at: ago(HOUR) }), who = { name: "a pi", session: "s1", pane: "p1", pid: 42 };
+	const staged = await ask({ cmd: "auto-on", ...who });
+	assert.equal((await ask({ cmd: "auto-confirm", id: (staged.pending as { id: string }).id, ...who })).ok, true);
+	const night = plant({}, { at: new Date(Date.now() + 1000).toISOString() });
+	const no = await settleCard(night);
+	assert.equal(no.status, 409);
+	assert.match(no.body!.reason!, /was raised at \d\d:\d\d, after he had left \(auto mode is on since \d\d:\d\d\).*It stays on his list/);
+	assert.equal(entry(night).state, "open");
+	assert.equal((await settleCard(before)).status, 200);
+	assert.equal((await reopen(before)).status, 200);
+	assert.equal(entry(before).parked, true, "as every open card is while he is away");
+	assert.equal((await ask({ cmd: "auto-off", ...who })).ok, true);
+	assert.deepEqual([entry(before).parked, entry(night).state], [undefined, "open"]);
+	assert.equal((await settleCard(night)).status, 200, "back at his desk he may have answered it");
+});
+
+test("E: a card that tells him to drop a pool item is refused, naming who ends it: in what to do, the command, an option, and in Chinese; one that only speaks of it is not", () => {
+	const check = (over: Record<string, unknown>) => ((r) => (r.ok ? "" : (r as { lines: string[] }).lines.join("\n")))(checkCard({ ...CARD, from: "main-1", ...over }, { senders: new Set(["main-1"]), restates: () => undefined }));
+	const options = (label: string) => ({ type: "choice", url: undefined, options: [{ label, then: "It goes." }, { label: "Keep", then: "It stays." }] });
+	assert.match(check({ url: undefined, command: "/boss pool drop p_abcdefghij" }), /command: never asks the boss to drop a pool item\. Finished work: its holder ends it with pool done and why/);
+	for (const text of ["Type /boss pool drop p_abcdefghij.", "The work is merged. Please run `pool drop` on it.", "Drop p_abcdefghij from the pool.", "Remove the pool item once you have seen it.", "請執行 /boss pool drop p_abcdefghij", "工作已經合併，請把 p_abcdefghij 從工作池撤掉", "請手動撤掉工作池項目 p_abcdefghij", "到工作池刪除這個項目"]) assert.match(check({ do: text }), /do: never asks the boss to drop a pool item/, text);
+	for (const label of ["Drop p_abcdefghij", "撤掉 p_abcdefghij", "Run pool drop"]) assert.match(check(options(label)), /options: never asks the boss to drop a pool item/, label);
+	for (const text of ["Read why the pool drop refusal fires too often.", "Look at the page of the work pool.", "Decide what the button for pool drop is called.", "看一下工作池撤掉項目時的訊息", "Drop the old logo from the page?", "確認工作池頁面的文字"]) assert.equal(check({ do: text }), "", text);
+	assert.equal(check(options("Drop the logo")), "");
 });
 
 // --- the session's part (AC4 to AC6) ------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -293,6 +391,21 @@ test("C: nothing under auto mode, for a card he just left unanswered in the dial
 	r.state.waits = [{ id: "W7" }];
 	await r.look();
 	assert.equal(r.idles().length, 1, "then it is brought up");
+});
+
+test("R-F004: the idle message waits while a dialog is open or a draft stands in the input box, and comes once both are gone", async () => {
+	const r = await main(), draft = r.a.terminalEditor();
+	r.advance(4 * 60_000);
+	await r.a.fire("ui_prompt_start", { kind: "custom" });
+	await r.look();
+	assert.equal(r.idles().length, 0, "he is in a dialog");
+	await r.a.fire("ui_prompt_end", { kind: "custom" });
+	draft.key("a", "half a sent");
+	await r.look();
+	assert.equal(r.idles().length, 0, "he is writing");
+	draft.key("b", "");
+	await r.look();
+	assert.equal(r.idles().length, 1);
 });
 
 test("D: board_read {only: \"waits\"} lists the session's own open cards", async () => {

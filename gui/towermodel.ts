@@ -4,6 +4,7 @@ import type { Mark } from "../src/netdata.ts";
 import { m } from "./sentences.ts";
 import { LABEL } from "./unitwords.ts";
 import type { Answer } from "./post.ts";
+import { clock as dated } from "./rosterwords.ts";
 import { waitLine } from "./waits.ts";
 import { lastOutcome, towerRows, towerStatus, type Subject, type TowerRow } from "./towerstate.ts";
 export type { Act } from "./towerstate.ts";
@@ -98,7 +99,7 @@ export async function guarded(button: { disabled: boolean; textContent: string |
 }
 
 // Tower memory panel: `view` and caps in src/server/towermemory.ts.
-export interface MemoryEntry { id: string; kind: "standing" | "decision" | "wait"; text: string; by: "boss" | "run"; via: "gui" | "proposal" | "run"; at: string; for?: "boss" | "agent"; on?: string; state?: "open" | "answered" | "resolved" | "expired"; due?: string; answered?: string; outcome?: string; ended?: string }
+export interface MemoryEntry { id: string; kind: "standing" | "decision" | "wait"; text: string; by: "boss" | "run"; via: "gui" | "proposal" | "run"; at: string; for?: "boss" | "agent"; on?: string; state?: "open" | "answered" | "resolved" | "expired"; due?: string; answered?: string; outcome?: string; ended?: string; /** Its raiser wrote down that he answered it elsewhere (src/server/waitsettle.ts). */ settled?: { name: string; quote: string; where: string; at: string } }
 export interface MemoryView { rev: number; entries: MemoryEntry[]; proposals: (MemoryProposal & { at: string })[] }
 export const MEMORY_CAP = { standing: 12, decision: 24 } as const;
 /** The memory in its three lists: standing in the order kept, decisions newest first, waits with the live ones before the ended. */
@@ -114,6 +115,7 @@ export const proposalText = (p: Pick<MemoryProposal, "op" | "kind" | "text" | "t
 export const memoryChip = (s: MemorySummary, o?: Opts) => (s.proposals.length ? m.memory_counts_pending({ standing: s.standing, decisions: s.decisions, waits: s.waits, proposals: s.proposals.length }, o) : m.memory_counts({ standing: s.standing, decisions: s.decisions, waits: s.waits }, o));
 /** Where an entry came from, and for a wait its state: an entry is the boss's words or a proposal the boss confirmed, a wait is the tower's own note. */
 export function memoryMeta(e: MemoryEntry, o?: Opts): string {
+	if (e.settled) return m.memory_wait_settled({ quote: e.settled.quote, where: e.settled.where, name: e.settled.name, time: dated(Date.parse(e.settled.at), Date.now()) }, o);
 	const from = e.kind === "wait" ? m.memory_by_run_note({}, o) : e.via === "proposal" ? m.memory_by_proposal({}, o) : m.memory_by_boss({}, o);
 	const who = e.kind !== "wait" ? undefined : e.for === "boss" ? m.memory_wait_boss({}, o) : m.memory_wait_agent({ who: e.on ?? "" }, o);
 	const state = e.state === "answered" ? (e.for === "boss" ? m.memory_wait_answered_boss({}, o) : m.memory_wait_answered({ who: e.on ?? "" }, o)) : e.state === "resolved" ? m.memory_wait_resolved({ outcome: e.outcome ?? "" }, o) : e.state === "expired" ? m.memory_wait_expired({}, o) : undefined;

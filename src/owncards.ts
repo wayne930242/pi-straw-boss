@@ -1,5 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AskRowV1 } from "./asktypes.ts";
+import type { Dialogs } from "./opendialogs.ts";
 import type { Ask } from "./host.ts";
 import { ARM_MESSAGE, idleClock } from "./idlewake.ts";
 import { OWN_CARDS_ANSWERED, OWN_CARDS_IDLE } from "./moments.ts";
@@ -31,8 +32,10 @@ export interface OwnCardsDeps {
 	attended(): boolean;
 	/** The turn is a teammate's. */
 	remote(): boolean;
-	/** The open questions of this computer as the last look had them (askrows.ts), which name the todo a card blocks. */
-	rows(): AskRowV1[];
+	/** The open questions of this computer as the last look had them (askrows.ts), which name the todo a card blocks; undefined when no server answered lately. */
+	rows(): AskRowV1[] | undefined;
+	/** The dialogs open in this session (opendialogs.ts): the idle message waits for them. */
+	dialogs: Pick<Dialogs, "open">;
 	/** The rows are read again now, so a line that ended goes at once. */
 	refresh(): Promise<void>;
 	/** The idle clocks of the other wakes: the turn this one starts is no new work. */
@@ -53,8 +56,17 @@ export function createOwnCards(kit: Kit, d: OwnCardsDeps) {
 		const who = scope();
 		return (await read({ ask, own: undefined }, undefined)).rows.filter((r) => raisedBy(who, r) && pending(r.wait));
 	};
+	/** The sessions that rotated into this one, read once: their marks are written before it first stands idle. */
+	let before: { me: string; ids: string[] } | undefined;
+	/** Whether the last rows rule out a card of this session, so the server need not be asked. A predecessor's card stands under its tower there, since no session of the net raised it. */
+	const none = (): boolean => {
+		const cards = d.rows()?.filter((r) => r.wait !== undefined);
+		if (!cards || cards.some((r) => r.mine)) return false;
+		return !cards.length || !(before?.me === me() ? before.ids : rotatedFrom(guiDir, me())).length;
+	};
 	/** Those he has not answered in the card's own box either; bounded, since a turn waits for it. */
 	const open = async (): Promise<Row[]> => {
+		if (none()) return [];
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const late = new Promise<Row[]>((done) => void ((timer = setTimeout(() => done([]), READ_MS)), timer.unref?.()));
 		try { return (await Promise.race([list(), late])).filter((r) => r.wait.state === "open"); } catch { return []; } finally { clearTimeout(timer); }
@@ -95,7 +107,7 @@ export function createOwnCards(kit: Kit, d: OwnCardsDeps) {
 		const input = (e.input ?? {}) as Record<string, unknown>;
 		const his = ANSWER_TOOLS.has(e.toolName) ? (e.details as { cancelled?: boolean } | undefined)?.cancelled !== true : e.toolName === "call_tower" && (e.details as { boss?: unknown } | undefined)?.boss === "answered";
 		// The card on the todo whose wait changes: the rows name it by the todo's id here.
-		const card = e.toolName === "todo" && input.action === "update" && (Object.hasOwn(input, "waitsOn") || Object.hasOwn((input.metadata ?? {}) as object, "waitsOn")) ? d.rows().find((r) => r.wait !== undefined && r.item?.session === me() && r.item.id === input.id)?.wait : undefined;
+		const card = e.toolName === "todo" && input.action === "update" && (Object.hasOwn(input, "waitsOn") || Object.hasOwn((input.metadata ?? {}) as object, "waitsOn")) ? d.rows()?.find((r) => r.wait !== undefined && r.item?.session === me() && r.item.id === input.id)?.wait : undefined;
 		if (!his && card === undefined) return;
 		const text = await answered(card);
 		return text ? { content: [...e.content, { type: "text" as const, text }] } : undefined;
@@ -115,8 +127,9 @@ export function createOwnCards(kit: Kit, d: OwnCardsDeps) {
 		},
 		/** The minute's look: one message per idle period while he is here and a card of this session waits. */
 		async idle(ctx: ExtensionContext): Promise<boolean> {
-			const free = () => clock.due(s.autoOn()) && mine() && s.hasUI && d.attended() && !s.closing && ctx.isIdle() && !ctx.hasPendingMessages() && !drafting();
+			const free = () => clock.due(s.autoOn()) && mine() && s.hasUI && d.attended() && !s.closing && ctx.isIdle() && !ctx.hasPendingMessages() && !drafting() && !d.dialogs.open();
 			if (!free()) return false;
+			if (before?.me !== me()) before = { me: me(), ids: rotatedFrom(guiDir, me()) };
 			const rows = (await open()).filter((r) => cfg.now() - (left.get(keyOf(r)) ?? Number.NEGATIVE_INFINITY) >= LEFT_MS);
 			if (!rows.length || !free()) return false;
 			clock.sent();

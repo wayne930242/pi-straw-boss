@@ -55,6 +55,20 @@ export interface PressDeps {
 /** The session a card's notice goes to: its raiser, or the session the raiser rotated to; a teammate device's card stays the device's. */
 export const raiserOf = (d: Pick<PressDeps, "successor">, id: string | undefined) => (id && !id.startsWith("link:") && d.successor ? d.successor(id) : id);
 
+/** One `wait_card` message to a session by its id, given up on after `waitMs`: what became of it. */
+export async function deliver(d: Pick<PressDeps, "live" | "send" | "waitMs">, to: string, text: string, wait: string): Promise<Delivery> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		if (!(await d.live(to))) return "gone";
+		const cutOff = new Promise<{ status?: string }>((resolve) => { timer = setTimeout(() => resolve({ status: "failed" }), d.waitMs ?? NOTICE_WAIT_MS); timer.unref?.(); });
+		return deliveryOf((await Promise.race([d.send(to, text, wait), cutOff])).status);
+	} catch {
+		return "failed";
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /** The `wait_card` message a raiser is sent: the notice, and for a done or a choice, that it is the boss's answer to act on (a secret's notice names its step, a decline leaves the next step to the tower) (main.md no longer says so: docs/specs/2026-11-26-just-in-time-prompts.md). */
 const cardNotice = (plan: Pick<Plan, "act" | "notice">) => (plan.act === "done" || plan.act === "choose" ? `${plan.notice!} ${ACT_ON_IT}` : plan.notice!);
 /** What a press decided: the notice for the raiser and how the event reads once the delivery is known. */
@@ -181,9 +195,7 @@ export async function lateNotice(d: PressDeps, workspace: string, json: Record<s
 	if (json.clear === true) return (mine && (hold.cleared = true), { status: 200, body: { cleared: mine } });
 	if (!hold || !mine || (hold.cleared && json.recover !== true) || d.now() - hold.at > HELD_MS) return (!hold || d.now() - hold.at > HELD_MS ? held.delete(key) : false, { status: 409, body: { error: "refused", reason: "no notice is held for that session" } });
 	held.delete(key);
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const cutOff = new Promise<{ status?: string }>((resolve) => { timer = setTimeout(() => resolve({ status: "failed" }), d.waitMs ?? NOTICE_WAIT_MS); timer.unref?.(); });
-	const status = await d.live(raiser).then(async (live) => (live ? deliveryOf((await Promise.race([d.send(raiser, hold.text, String(json.id)), cutOff])).status) : "gone"), () => "failed" as const).finally(() => clearTimeout(timer));
+	const status = await deliver(d, raiser, hold.text, String(json.id));
 	try {
 		updateMemory(d.slot, workspace, d.now(), (m) => {
 			const e = m.entries.find((x) => x.id === json.id);
@@ -213,21 +225,11 @@ export async function pressRequest(d: PressDeps, workspace: string, json: Record
 	if (raiser?.startsWith("link:") && d.linkPress) status = await d.linkPress(plan.entry.id, plan.act).catch((): Delivery => "failed");
 	else if (plan.notice && raiser) {
 		const asked = via === "ask" && json.asker === raiser;
-		status = await (async (): Promise<Delivery> => {
-			try {
-				if (asked) return (held.set(`${workspace}\n${plan.entry.id}`, { text: plan.notice!, at: d.now(), act: plan.act, pressAt: plan.entry.press?.at }), [...held.keys()].slice(0, -64).forEach((k) => held.delete(k)), "asked");
-				if (!(await d.live(raiser))) return "gone";
-				let timer: ReturnType<typeof setTimeout> | undefined;
-				const cutOff = new Promise<{ status?: string }>((resolve) => { timer = setTimeout(() => resolve({ status: "failed" }), d.waitMs ?? NOTICE_WAIT_MS); timer.unref?.(); });
-				try {
-					return deliveryOf((await Promise.race([d.send(raiser, cardNotice(plan), plan.entry.id), cutOff])).status);
-				} finally {
-					clearTimeout(timer);
-				}
-			} catch {
-				return "failed";
-			}
-		})();
+		if (asked) {
+			held.set(`${workspace}\n${plan.entry.id}`, { text: plan.notice, at: d.now(), act: plan.act, pressAt: plan.entry.press?.at });
+			for (const k of [...held.keys()].slice(0, -64)) held.delete(k);
+		}
+		status = asked ? "asked" : await deliver(d, raiser, cardNotice(plan), plan.entry.id);
 		try {
 			updateMemory(d.slot, workspace, d.now(), (m) => {
 				const e = m.entries.find((x) => x.id === plan.entry.id);

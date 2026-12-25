@@ -211,6 +211,7 @@ A copy left behind after its claim went back cannot be updated or completed, so 
 
 Sometimes a todo's own check can never pass, for example because it names a machine that is gone.
 The holder then ends the item with `pool done` and `why`: the commit or release that holds the work, and why the check cannot pass.
+sb checks that the commit is in the project or that the release was recorded, and refuses while the work is still on a merge train.
 The item's history keeps that line, the todo closes with it, and nothing goes back to the pool.
 You do not have to drop it yourself: sb refuses a card that asks you to.
 

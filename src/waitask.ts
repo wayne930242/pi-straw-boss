@@ -18,7 +18,7 @@ import { type Listed, pending, pressedWord } from "./waitview.ts";
 // neither words it nor presses it. The first answer wins everywhere: while a dialog is open the list is read again every 2 s, and a card pressed or resolved elsewhere, or auto mode starting, aborts the dialog through its signal.
 
 export const WAIT_ASK = "boss_wait_ask";
-export const WAIT_ASK_DESCRIPTION = "Re-ask open wait cards in this terminal, never ask_user_question. ids: W<n>, 1–4; omit for all in scope (main: its own; tower run: its tower's; head: all). sb draws fixed wording/buttons; only the boss acts. First answer anywhere wins; returns each action. Requires a screen, attended mode, auto off, and for tower runs the boss's last words from this pane. Unanswered cards (60 s untouched or kept 5 min) cool down for 10 min. quote + where settle a main's own cards he answered elsewhere, no dialog: his words, and where he said them.";
+export const WAIT_ASK_DESCRIPTION = "Re-ask open wait cards in this terminal, never ask_user_question. ids: W<n>, 1–4; omit for all in scope (main: its own; tower run: its tower's; head: all). sb draws fixed wording/buttons; only the boss acts. First answer anywhere wins; returns each action. Requires a screen, attended mode, auto off, and for tower runs the boss's last words from this pane. Unanswered cards (60 s untouched or kept 5 min) cool down for 10 min. quote + where settle a main's own cards he answered elsewhere, no dialog: only words he actually said about this card, and where.";
 export const waitAskParameters = () => Type.Object({
 	ids: Type.Optional(Type.Array(Type.String({ pattern: "^W[0-9]+$" }), { minItems: 1, maxItems: 4 })),
 	quote: Type.Optional(Type.String()), where: Type.Optional(Type.String()),

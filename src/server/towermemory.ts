@@ -65,6 +65,8 @@ export interface Entry {
 	returned?: "raiser" | "tower" | "gone";
 	/** The raiser wrote down that the boss answered it elsewhere (waitsettle.ts): the wait is resolved, and only a press of his own takes its place. */
 	settled?: Settled;
+	/** The quotes of settles he took back (waitsettle.ts `reopenWait`): none of them settles this card again. */
+	takenBack?: string[];
 	/** Its tower was told once that the raiser is gone (straycards.ts). */
 	strayTold?: true;
 }
@@ -163,7 +165,7 @@ export function updateMemory<T>(slot: Slot, workspace: string, now: number, chan
 /** What the ledger compares across a write: each wait's state, last press, park, and return. */
 const marks = (m: Memory) => new Map(m.entries.filter((e) => e.kind === "wait").map((e) => [e.id, { state: e.state, press: e.press?.at, parked: e.parked === true, returned: e.returned, settled: e.settled?.at, session: sessionOf(e) }]));
 /**
- * The ledger's wait events of one write: `wait_raised` for a new wait, `wait_parked` when auto mode parked it, `wait_answered` for a press (a secret card's first step is none) or an open wait that became answered,
+ * The ledger's wait events of one write: `wait_raised` for a new wait and for one he opened again (waitsettle.ts `reopenWait`), `wait_parked` when auto mode parked it, `wait_answered` for a press (a secret card's first step is none) or an open wait that became answered,
  * `wait_returned` when auto mode's end gave it back (a card written under AR-D3, 2026-11-21 to 2026-12-06; since A1 none is), and `wait_closed` for one that ended with no answer: resolved while open (`resolved`), or gone from the file while open or answered (`dropped`: a drop, a delete, a
  * restatement). The session is a card's raiser (a teammate device's card names none), or the session an agent wait is on.
  */
@@ -172,7 +174,7 @@ function noteWaits(slot: Slot, workspace: string, now: number, was: ReturnType<t
 	for (const e of m.entries) {
 		if (e.kind !== "wait") continue;
 		const old = was.get(e.id), session = sessionOf(e);
-		if (!old) note("wait_raised", e.id, session);
+		if (!old || (old.state === "resolved" && e.state === "open")) note("wait_raised", e.id, session);
 		if (e.parked && !old?.parked) note("wait_parked", e.id, session);
 		const answered = old && ((e.press && e.press.at !== old.press && e.press.act !== "secret") || (old.state === "open" && e.state === "answered") || (e.settled && e.settled.at !== old.settled));
 		if (answered) note("wait_answered", e.id, session, { by });
@@ -258,7 +260,7 @@ export function addCardWait(m: Memory, now: number, run: string, checked: Extrac
 	const pending = old?.state === "open" ? old : undefined;
 	const due = Math.min(pending?.due ? Date.parse(pending.due) : Infinity, checked.dueMin === undefined ? Infinity : now + checked.dueMin * 60_000);
 	const entry: Entry = { id: idFor(m, "wait"), kind: "wait", text: card.do, by: "run", via: "run", at: pending?.at ?? iso(now), run, for: "boss", state: "open", card,
-		...(Number.isFinite(due) ? { due: iso(due) } : {}), ...(pending?.listed || pending?.reminded ? { listed: true } : {}), ...(pending?.reminded ? { reminded: true } : {}), ...(pending?.strayTold ? { strayTold: true } : {}),
+		...(Number.isFinite(due) ? { due: iso(due) } : {}), ...(pending?.listed || pending?.reminded ? { listed: true } : {}), ...(pending?.reminded ? { reminded: true } : {}), ...(pending?.strayTold ? { strayTold: true } : {}), ...(pending?.takenBack ? { takenBack: pending.takenBack } : {}),
 		...(parked ? { parked: true, ...(from && !from.gone ? { parkedTold: true } : {}) } : {}) };
 	m.entries.push(entry);
 	return entry;

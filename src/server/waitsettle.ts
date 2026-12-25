@@ -1,13 +1,13 @@
 import { clean } from "../board.ts";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
-import { cut, type Entry, findWait, hhmm, iso, MEM, type Memory, Refused, updateMemory } from "./towermemory.ts";
+import { cut, type Entry, findWait, hhmm, iso, MEM, type Memory, memoryView, Refused, updateMemory } from "./towermemory.ts";
 import { appendQuiet } from "./towerstore.ts";
 import { type Card, secretShaped } from "./waitcard.ts";
-import { failure, type PressDoor, raiserOf } from "./waitpress.ts";
+import { deliver, failure, type PressDeps, type PressDoor, raiserOf } from "./waitpress.ts";
 
 // A card the boss answered somewhere else (docs/specs/2026-11-07-wait-cards.md, Amendment 2026-12-25): the session that raised it ends it with his words and where he said them. It decides nothing for him: no button is pressed, no
-// `wait_card` is sent, and a press of his that comes after it takes its place (waitpress.ts).
+// `wait_card` is sent, and a press of his that comes after it takes its place (waitpress.ts). He reads it for a day in the tower's memory, and takes it back there: then the card asks him again.
 
 /** What the raiser wrote down; `by` is its session id and stays on this computer's server, `name` is what the page shows. */
 export interface Settled { by: string; name: string; quote: string; where: string; at: string }
@@ -20,39 +20,76 @@ function line(what: string, value: unknown, max: number): string {
 	if (secretShaped(text)) throw new Refused(`${what} never carries a secret`);
 	return text;
 }
-/** The outcome every older reader shows, in the card's language. */
-const outcomeOf = (card: Card, s: Settled) => cut(card.lang === "zh-TW" ? `你已在別處回答（${s.where}，${s.name} 記下）：「${s.quote}」` : `you answered elsewhere (${s.where}, noted by ${s.name}): "${s.quote}"`, MEM.outcome);
+/** The outcome every older reader shows, in the card's language: his words first, since the line is cut. The panel and `/boss memory` show `settled` itself, whole. */
+const outcomeOf = (card: Card, s: Settled) => cut(card.lang === "zh-TW" ? `「${s.quote}」：你在別處回答過（${s.where}，${s.name} 記下）` : `"${s.quote}": you answered elsewhere (${s.where}, noted by ${s.name})`, MEM.outcome);
+/** A quote without its spaces and marks: the same words written another way are the same words. */
+const wordsOf = (quote: string) => quote.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "") || quote;
+/** Auto mode as the server has it: he has been away since `since`. */
+export interface Away { on: boolean; since?: string }
 
-/** The memory change of one settle, run inside `updateMemory`: a refusal writes nothing. `head` is the session a raiser's cards are now (rotationmarks.ts). */
-export function settleWait(m: Memory, now: number, json: Record<string, unknown>, head: (id: string) => string | undefined): Entry {
+/** The memory change of one settle, run inside `updateMemory`: a refusal writes nothing. `head` is the session a raiser's cards are now (rotationmarks.ts); a card raised while he is `away` cannot have been answered yet. */
+export function settleWait(m: Memory, now: number, json: Record<string, unknown>, head: (id: string) => string | undefined, away: Away = { on: false }): Entry {
 	const e = findWait(m, json.id), card = e.card, from = card?.from;
 	if (e.for !== "boss" || !card || !from || from.id.startsWith("link:") || typeof json.asker !== "string" || head(from.id) !== json.asker) throw new Refused(`${e.id} is not a card you raised: only its raiser, or the session the raiser rotated into, settles it`);
 	if (card.type === "secret") throw new Refused(`${e.id} asks for a secret: only the boss answers it`);
 	if (e.settled) throw new Refused(`${e.id} was settled already at ${hhmm(e.settled.at)}`);
 	if (e.press) throw new Refused(`${e.id} was pressed by the boss at ${hhmm(e.press.at)}: his press is the answer`);
 	if (e.state !== "open" && e.state !== "answered") throw new Refused(`${e.id} is ${e.state} already`);
+	if (away.on && !(Date.parse(e.at) <= Date.parse(away.since ?? ""))) throw new Refused(`${e.id} was raised at ${hhmm(e.at)}, after he had left (auto mode is on${away.since ? ` since ${hhmm(away.since)}` : ""}), so he cannot have answered it. It stays on his list for his return`);
 	const at = iso(now), settled: Settled = { by: json.asker, name: from.name, quote: line("quote", json.quote, SETTLE.quote), where: line("where", json.where, SETTLE.where), at };
+	if (e.takenBack?.some((quote) => wordsOf(quote) === wordsOf(settled.quote))) throw new Refused(`${e.id}: he took these very words back and wants to be asked: only new words of his about this card settle it`);
 	Object.assign(e, { state: "resolved", ended: at, settled, outcome: outcomeOf(card, settled) });
 	delete e.shown;
 	return e;
 }
 
-export interface SettleDeps { slot: Slot; now(): number; log: Log; successor?(id: string): string }
+/** He takes a settle back: the card is open again as it was, for a day from now. A deadline that has passed goes, or the card would lapse at once; while he is away it is parked, as every open card is. Answers what was settled. */
+export function reopenWait(m: Memory, now: number, id: unknown, away: boolean): { entry: Entry; was: Settled } {
+	const e = findWait(m, id), was = e.settled;
+	if (!was || e.state !== "resolved") throw new Refused(`${e.id} was not ended by its raiser with words of his: there is nothing to take back`);
+	Object.assign(e, { state: "open", at: iso(now), takenBack: [...(e.takenBack ?? []), was.quote] });
+	for (const key of ["settled", "outcome", "ended", "answered", "listed", "reminded", "strayTold", "parked", "parkedTold"] as const) delete e[key];
+	if (e.due !== undefined && !(Date.parse(e.due) > now)) delete e.due;
+	if (away) e.parked = true;
+	return { entry: e, was };
+}
+
+export interface SettleDeps { slot: Slot; now(): number; log: Log; successor?(id: string): string; /** Auto mode now. */ away?(): Away }
+/** A line for the tower's next run; none is woken for it. A line that cannot be kept fails nothing: the memory has it. */
+const note = (d: Pick<SettleDeps, "slot" | "log">, workspace: string, code: string, at: string, id: string, text: string) => {
+	try { appendQuiet(d.slot, workspace, { kind: "notice", at, messageId: `${code}:${id}:${at}`, text }); } catch (cause) { d.log.line("error", { code, text: (cause as Error).message.slice(0, 200) }); }
+};
 /** `{op: "settle", id, quote, where, asker}` at the `ask` door. The tower reads of it with its next run; none is woken for it. */
 export function settleRequest(d: SettleDeps, workspace: string, json: Record<string, unknown>, via: PressDoor = "pi"): { status: number; body: Record<string, unknown> } {
 	if (via !== "ask") return { status: 409, body: { error: "refused", reason: "only the session that raised a card settles it (boss_wait_ask)" } };
 	let e: Entry;
 	try {
-		e = updateMemory(d.slot, workspace, d.now(), (m) => settleWait(m, d.now(), json, (id) => raiserOf(d, id)), undefined, "elsewhere").value;
+		e = updateMemory(d.slot, workspace, d.now(), (m) => settleWait(m, d.now(), json, (id) => raiserOf(d, id), d.away?.()), undefined, "elsewhere").value;
 	} catch (cause) {
 		return failure(cause);
 	}
 	const s = e.settled!;
-	try {
-		appendQuiet(d.slot, workspace, { kind: "notice", at: s.at, messageId: `wait-settled:${e.id}:${s.at}`, text: `Wait ${e.id} (${e.card!.do}) is answered and off the boss's list: he said it elsewhere (${s.where}), and ${s.name}, which raised it, wrote it down: "${s.quote}". Do not ask him again; go on with what waited for it.` });
-	} catch (cause) {
-		d.log.line("error", { code: "wait-settled", text: (cause as Error).message.slice(0, 200) }); // the card is settled all the same: the memory says so
-	}
+	note(d, workspace, "wait-settled", s.at, e.id, `Wait ${e.id} (${e.card!.do}) is off the boss's list: ${s.name}, which raised it, reports that he said "${s.quote}" (${s.where}). This is its word and approves nothing; ${s.name} carries on.`);
 	d.log.line("tower-memory", { workspace, op: "settle", id: e.id, by: "raiser", via });
 	return { status: 200, body: { id: e.id, state: "resolved" } };
+}
+
+/**
+ * `{op: "reopen", id}`: his press on the memory panel or his typed `/boss memory reopen`, at the doors of his other presses; an agent's tool has none of them. The raiser is told that nothing was answered, and the tower reads of it with
+ * its next run.
+ */
+export async function reopenRequest(d: Pick<PressDeps, "slot" | "now" | "log" | "live" | "send" | "waitMs" | "successor" | "autoOn">, workspace: string, json: Record<string, unknown>, via: PressDoor = "pi"): Promise<{ status: number; body: Record<string, unknown> }> {
+	if (via === "ask") return { status: 409, body: { error: "refused", reason: "only the boss takes back what was written down as his answer" } };
+	let entry: Entry, was: Settled;
+	try {
+		({ entry, was } = updateMemory(d.slot, workspace, d.now(), (m) => reopenWait(m, d.now(), json.id, d.autoOn?.() === true)).value);
+	} catch (cause) {
+		return failure(cause);
+	}
+	const { id, at } = entry, what = `${id} (${entry.card?.do ?? entry.text})`;
+	const delivery = await deliver(d, raiserOf(d, was.by)!, `The boss took back what you wrote down as his answer to wait ${what}: "${was.quote}" (${was.where}). Nothing was answered: the card waits for him again. Stop what rests on those words, and end the card only with new words of his about it.`, id);
+	const told = delivery === "delivered" || delivery === "queued";
+	note(d, workspace, "wait-reopened", at, id, `Wait ${what} is on the boss's list again: he took back what ${was.name} had written down as his answer. Nothing was answered. ${told ? `${was.name} was told.` : `${was.name} was not reached (${delivery}).`}`);
+	d.log.line("tower-memory", { workspace, op: "reopen", id, by: "boss", via, delivery });
+	return { status: 200, body: { ...memoryView(updateMemory(d.slot, workspace, d.now(), () => undefined).memory), id, delivery } };
 }
