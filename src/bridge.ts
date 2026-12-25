@@ -121,7 +121,10 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		let msg: Dialogs = { version: 1, type: "dialogs", bridgeId, pane: env.HERDR_PANE_ID!, file: file() ?? null, dialogs, secretOpen: !final && open().some(r => r.state === "open" && r.d.secret), closed, documents: final ? [] : docs, ...(queue.length ? { queued: queue } : {}), ...(mons.length ? { monitors: mons } : {}), ...(!final && background?.current() ? { background: background.current() } : {}), ...(todo && !final ? { todo } : {}), ...(rest && !final ? { rest: rest.wire() } : {}), ...(compact && !final ? { compact } : {}), ...(park || reload ? { can: [...(park ? ["park" as const] : []), ...(reload ? ["reload" as const] : [])] } : {}), ...(reload ? { sb: reload.facts() } : {}) };
 		const big = () => Buffer.byteLength(JSON.stringify(msg)) > MAX_MESSAGE; // in bytes, as the broker counts
 		if (big()) msg = { ...msg, documents: [], docsCut: true }; // the documents go first: they stay in the terminal, and the unit says so
-		if (big() && msg.rest) msg = (({ rest: _rest, ...m }) => m)(msg); // then why it rests: not known, as from an older session
+		if (big() && msg.rest) { // then why it rests: not known. The two times stay: without them the server would go on with the last ones it heard, and a successor could count as stopped while a reply is due
+			const { started, replyUntil } = msg.rest;
+			msg = { ...msg, rest: { ...(started !== undefined ? { started } : {}), ...(replyUntil !== undefined ? { replyUntil } : {}), uncertain: true } };
+		}
 		if (big()) msg = { ...msg, dialogs: dialogs.map(({ select, questions, ...d }) => ({ ...d, big: true as const })) }; // shown read-only: too long to show
 		send(target(), msg);
 	};
