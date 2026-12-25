@@ -182,7 +182,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 				const r = detail?.row ?? current(), back = matchesKey(data, "escape"), enter = matchesKey(data, "enter"), step = matchesKey(data, "down") ? 1 : matchesKey(data, "up") ? -1 : 0;
 				if (confirm) {
 					if (back) return finish(left);
-					if (!enter) confirm = undefined;
+					if (!enter) { confirm = undefined; drawn = false; }
 					else if (drawn && failedSince === undefined) void refresh(confirm);
 					return;
 				}
@@ -200,8 +200,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 						} else editor.input(data);
 						return;
 					}
-					if (back) detail = undefined;
-					else if (step) { detail.index = Math.max(0, Math.min(detail.options.length - 1, detail.index + step)); detail.follow = true; }
+					if (back) { detail = undefined; drawn = false; }
+					else if (step) { detail.index = Math.max(0, Math.min(detail.options.length - 1, detail.index + step)); detail.follow = true; drawn = false; }
 					else if (matchesKey(data, "pageUp") || matchesKey(data, "pageDown")) { detail.follow = false; detail.scroll += (matchesKey(data, "pageUp") ? -1 : 1) * Math.max(1, Math.floor(tui.terminal.rows / 2)); }
 					else if ((enter || matchesKey(data, "n")) && (!drawn || detail.unseen !== undefined)) {
 						if (detail.unseen !== undefined) { detail.scroll = detail.unseen; detail.follow = false; }
@@ -212,9 +212,10 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (back) return finish(left);
 				if (!r || !drawn) return;
 				hint = "";
-				if (step) at = Math.max(0, Math.min(list.length - 1, at + step));
-				else if (enter) detail = { row: r, options: choices(r), index: 0, scroll: 0, follow: false };
-				else if (matchesKey(data, "space")) { if (!marks.delete(r.key)) { if (r.wait) detail = { row: r, options: choices(r), index: 0, scroll: 0, follow: false }; else recommend(r); } }
+				if (step) { at = Math.max(0, Math.min(list.length - 1, at + step)); drawn = false; }
+				else if (enter || (matchesKey(data, "space") && r.wait && !marks.has(r.key))) {
+					detail = { row: r, options: choices(r), index: 0, scroll: 0, follow: false }; drawn = false;
+				} else if (matchesKey(data, "space")) { if (!marks.delete(r.key)) recommend(r); }
 				else if (data === "A" || matchesKey(data, "shift+a")) list.forEach(recommend);
 				else if (matchesKey(data, "a")) list.filter(x => x.group === r.group).forEach(recommend);
 				else if (matchesKey(data, "s") && marks.size) { confirm = new Map(marks); drawn = false; }
@@ -233,7 +234,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 					if (detail?.editing) {
 						if (!repeat) key(data);
 					} else if ((repeat || burst) && (!arrow || confirm)) {
-						confirm = undefined;
+						if (confirm) { confirm = undefined; drawn = false; }
 					} else if (drawn && (confirm ? matchesKey(data, "enter") : !detail && (matchesKey(data, "space") || matchesKey(data, "a") || matchesKey(data, "shift+a") || data === "A"))) {
 						// Wait for the trailing edge too: the first key of a burst must not act on its own.
 						stopKey = d.every(() => {
