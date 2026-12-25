@@ -697,7 +697,7 @@ test("registerHeavy: a tower run of its own passes the line, an ally run waits i
 	writeFileSync(join(w.base, "config.json"), JSON.stringify({ capacity: { heavySlots: 1 } }));
 	const x = w.table({ now: Date.now }).ticket(req("x")).try().held!;
 	assert.deepEqual([towerRun({ active: () => true, kind: "local" }), towerRun({ active: () => true, kind: "head" }), towerRun({ active: () => true, kind: "ally" }), towerRun({ active: () => false }), towerRun(undefined)], [true, true, false, false, false]);
-	const kitOf = () => { const pi = fakePi(); return { pi, kit: { pi, cfg: { env: {} }, guiDir: w.base, s: {} } as never }; };
+	const kitOf = () => { const pi = fakePi(); return { pi, kit: { pi, cfg: { env: {}, cwd: () => w.base }, guiDir: w.base, s: {} } as never }; };
 	const tower = kitOf();
 	registerHeavy(tower.kit, undefined, { active: () => true, kind: "local" });
 	await tower.pi.fire("tool_call", { toolName: "bash", toolCallId: "r1", input: { command: "npm test" } }, ctxOf());

@@ -1,4 +1,5 @@
 import type { Net } from "../src/contracts/snapshot.ts";
+import { listed } from "../src/lineforecast.ts";
 import type { EntryView, HeavyJob, HolderView, LineView, LinesView, WaiterView } from "../src/lineview.ts";
 import { h, type Kid } from "./dom.ts";
 import type { Answer } from "./post.ts";
@@ -85,11 +86,12 @@ export function mountRoster(io: RosterIo): Roster {
 	const stop = (l: LineView, e: EntryView) => run(`stop ${e.id}`, l.line, async () => (await io.choose(e.kind === "join" ? m.roster_stop_ask_join({ what: e.what, line: l.line }) : m.roster_stop_ask_command({ what: e.what, line: l.line }), [{ label: m.roster_stop(), value: "stop", tone: "danger" }]))
 		? { op: "stop", body: { line: l.line, entry: e.id }, said: m.roster_did_stop({ what: e.what }) } : undefined);
 	const adjust = (l: LineView, i: number) => {
-		const ids = l.waiters.map((w) => w.entry.id), e = l.waiters[i]!.entry, line = l.line;
+		// A kept place is listed last and counts where it stood: beside it there is no one earlier or later to choose.
+		const { entry: e, kept } = l.waiters[i]!, ids = l.waiters.filter((w) => !w.kept).map((w) => w.entry.id), { line } = l;
 		return run(`adjust ${e.id}`, line, async () => {
 			const pick = await io.choose(m.roster_adjust_ask({ what: e.what, line }), [
-				...(i > 0 ? [{ label: m.roster_first(), value: "first" as const, tone: "plain" as const }] : []), ...(i > 1 ? [{ label: m.roster_earlier(), value: "earlier" as const, tone: "plain" as const }] : []),
-				...(i < ids.length - 1 ? [{ label: m.roster_later(), value: "later" as const, tone: "plain" as const }] : []), { label: m.roster_drop(), value: "drop" as const, tone: "danger" as const },
+				...(i > 0 ? [{ label: m.roster_first(), value: "first" as const, tone: "plain" as const }] : []), ...(!kept && i > 1 ? [{ label: m.roster_earlier(), value: "earlier" as const, tone: "plain" as const }] : []),
+				...(!kept && i < ids.length - 1 ? [{ label: m.roster_later(), value: "later" as const, tone: "plain" as const }] : []), { label: m.roster_drop(), value: "drop" as const, tone: "danger" as const },
 			]);
 			if (!pick) return undefined;
 			if (pick === "drop") return (await io.choose(m.roster_drop_ask({ what: e.what, line }), [{ label: m.roster_drop(), value: "drop", tone: "danger" }])) ? { op: "drop", body: { line, entry: e.id }, said: m.roster_did_drop({ what: e.what }) } : undefined;
@@ -113,8 +115,8 @@ export function mountRoster(io: RosterIo): Roster {
 		return d;
 	};
 	function section(all: LineView, find: (session: string) => Who | undefined, at: number) {
-		const left = all.waiters.filter((w) => w.parted), l = left.length ? { ...all, waiters: all.waiters.filter((w) => !w.parted) } : all; // one that left waits for nothing: it has no place, no count and no way to move it
-		const p = sayPause(l, at), turns = l.holders.map((x) => sayHolder(l, x, at)), waits = sayWaiters(l, at), related = sayRelated(l);
+		const left = all.waiters.filter((w) => w.parted), line = left.length ? { ...all, waiters: all.waiters.filter((w) => !w.parted) } : all, says = new Map(sayWaiters(line, at).map((s, i) => [line.waiters[i], s])), l = { ...line, waiters: listed(line.waiters) }; // one that left waits for nothing: it has no place, no count and no way to move it
+		const p = sayPause(l, at), turns = l.holders.map((x) => sayHolder(l, x, at)), waits = l.waiters.map((w) => says.get(w)!), related = sayRelated(l);
 		return h("section", { class: "ln", "data-line": l.line, "aria-label": l.line, ...(p ? { "data-paused": "" } : {}), ...(turns.some((t) => t.needs) ? { "data-needs": "" } : {}) },
 			h("header", { class: "ln-head" }, h("h3", null, l.line), h("p", { class: "ln-count" }, l.waiters.length ? h("span", null, m.roster_waiting({ count: l.waiters.length })) : null, l.width > 1 ? h("span", null, m.roster_at_once({ count: l.width })) : null),
 				p ? act(m.roster_resume(), m.roster_resume_label({ line: l.line }), `pause ${l.line}`, () => void resume(l), "ln-go") : act(m.roster_pause(), m.roster_pause_label({ line: l.line }), `pause ${l.line}`, () => void pause(l))),

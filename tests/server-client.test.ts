@@ -118,7 +118,7 @@ test("the detached spawn: detached, no stdio, windowsHide; the starter's own ide
 	assert.equal(spec.cwd, slot.dir);
 	for (const gone of ["PI_INTERCOM_SESSION_ID", "PI_INTERCOM_STABLE_ID", "PI_SUBAGENT_ID", "PI_SUBAGENT_X", "STRAW_BOSS_ROLE", "STRAW_BOSS_OWNER", "HERDR_PANE_ID", "HERDR_TAB_ID", "HERDR_WORKSPACE_ID"]) assert.ok(!(gone in spec.env), gone);
 	for (const kept of ["PI_INTERCOM_SCOPE_ID", "PI_INTERCOM_TRANSPORT", "PI_INTERCOM_TCP", "PI_CODING_AGENT_DIR", "HERDR_SOCKET_PATH", "STRAW_BOSS_DESK"]) assert.ok(kept in spec.env, kept);
-	assert.deepEqual(serverEnv({ A: "1", PI_INTERCOM_SESSION_ID: "x" }), { A: "1" });
+	assert.deepEqual(serverEnv({ A: "1", PI_INTERCOM_SESSION_ID: "x", SB_SESSION_PROJECT: "web", SB_SESSION_PID: "42" }), { A: "1" });
 });
 
 test("two starts at once start one server: the lock turns the second away, which finds the first's server on its next look", async () => {

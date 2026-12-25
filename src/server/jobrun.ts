@@ -49,7 +49,7 @@ const scriptBy = (rec: Pick<RunRecord, "id">) => `script:${jobOwner(rec)}`;
 /** The environment a job runs in: the server's, without the pi session, intercom and Herdr variables, with the requester's tier. */
 export function jobEnv(env: NodeJS.ProcessEnv, rec: RunRecord): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = {};
-	for (const [k, v] of Object.entries(env)) if (!/^(PI_SUBAGENT_ID|PI_INTERCOM_SESSION_ID|HERDR_|STRAW_BOSS_RUN_|STRAW_BOSS_ROLE)/.test(k)) out[k] = v;
+	for (const [k, v] of Object.entries(env)) if (!/^(PI_SUBAGENT_ID|PI_INTERCOM_SESSION_ID|HERDR_|STRAW_BOSS_RUN_|STRAW_BOSS_ROLE|SB_SESSION_)/.test(k)) out[k] = v;
 	return { ...out, SB_TIER: rec.request.tier, STRAW_BOSS_OWNER: jobOwner(rec) };
 }
 /** The result line: the last line the job's `summary` matches in the tail of its output, else its last line that is not empty. */

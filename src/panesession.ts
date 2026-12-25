@@ -31,6 +31,7 @@ import { registerChildPool } from "./pool/waittool.ts";
 import { registerChildPoolGuard } from "./pool/fence.ts";
 import { registerTicketClaims } from "./pool/teamwork.ts";
 import { registerHeavy } from "./heavyguard.ts";
+import { registerLineEnd } from "./lineend.ts";
 import { registerHookGuard } from "./hookgrants.ts";
 import { linkSetUp, registerJobTool, viaServer } from "./link/jobtool.ts";
 
@@ -85,4 +86,5 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 	auto.attach();
 	registerHookGuard(kit);
 	registerHeavy(kit, priorityProof);
+	registerLineEnd(pi, { run: id, stateDir: guiDir, env });
 }

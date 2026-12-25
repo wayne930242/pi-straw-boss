@@ -11,7 +11,7 @@ const UNITS = [["a1", "billing-main"], ["a3", "ops-main"], ["b1", "checkout-main
 let n = 0;
 const entry = (now: number, unit: number, what: string, low: number, high: number, over: Partial<EntryView> = {}): EntryView => {
 	const [session, name] = UNITS[unit % UNITS.length]!;
-	return { id: (0xd3300000 + n++).toString(16), what, session, name, kind: "command", state: "waiting", tier: "normal", est: { low: low * MIN, high: high * MIN }, cap: high * 1.5 * MIN, ...over };
+	return { id: (0xd3300000 + n++).toString(16), what, session, name, kind: "command", state: "waiting", tier: "normal", est: { low: low * MIN, high: high * MIN }, cap: high * 1.5 * MIN, queuedAt: now - 5 * MIN, ...over };
 };
 const line = (name: string, over: Partial<LineView> = {}): LineView => ({ line: name, width: 1, holders: [], waiters: [], related: [], past: [], ...over });
 const held = (e: EntryView, now: number, ago: number): LineView["holders"][number] => ({ k: 1, entry: { ...e, state: "held", startedAt: now - ago * MIN } });

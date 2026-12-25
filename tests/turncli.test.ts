@@ -8,7 +8,7 @@ import { heavyOf } from "../src/heavy.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { type Line, lineOf } from "../src/lines.ts";
 import { stop as stopTurn } from "../src/lineops.ts";
-import { ownTodo, SESSION_PID, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
+import { ownTodo, SESSION_PID, SESSION_PROJECT, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
 import { sendSignal } from "../src/procs/kill.ts";
 import { run } from "../src/server/cli.ts";
 import { parseTurn } from "../src/server/turnargs.ts";
@@ -20,7 +20,7 @@ import { sleep, until } from "./server-world.ts";
 const SKIP = process.platform === "win32" ? "process groups" : false, fast = (ms: number) => sleep(Math.min(ms, 20));
 /** The test guard asks for each group by its leader, which the SIGTERM before a SIGCONT may have ended: the SIGCONT goes where that SIGTERM was let through. */
 const guardedSend: TurnIo["send"] = (target, signal) => void (signal === "SIGCONT" ? process.kill(target, signal) : sendSignal(target, signal as "SIGTERM"));
-const CLEAN = ["SB_HEAVY_HELD", "SB_HEAVY_ID", "SB_HEAVY_SLOT_FILE", "SB_TIER", "SB_TODO", "SB_TURN_HELD", SESSION_PID, TURN_BOSS, TURN_TODO, "PI_SUBAGENT_ID", "PI_SUBAGENT_NAME", "PI_INTERCOM_SESSION_ID", "PI_SESSION_ID"];
+const CLEAN = ["SB_HEAVY_HELD", "SB_HEAVY_ID", "SB_HEAVY_SLOT_FILE", "SB_TIER", "SB_TODO", "SB_TURN_HELD", SESSION_PID, SESSION_PROJECT, TURN_BOSS, TURN_TODO, "PI_SUBAGENT_ID", "PI_SUBAGENT_NAME", "PI_INTERCOM_SESSION_ID", "PI_SESSION_ID"];
 function world(t: TestContext) {
 	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "turn-")), state = join(base, "state");
 	mkdirSync(state);

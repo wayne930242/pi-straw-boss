@@ -397,10 +397,10 @@ test("a holder asked to make way decides; the joined one that yields and the com
 	a.start();
 	const urgent = w.command("urgent", { urgent: "ws02 is down" }), older = w.command("older", { tier: "low" });
 	w.change((t) => askYield(t, LINE, undefined, "ws02 is down", w.wall.now()));
-	assert.match(w.entry(id)!.news!, /asks «uat» \([0-9a-f]+\) to make way on box2: ws02 is down[^]*turn end [0-9a-f]+ --yield[^]*right behind «urgent»/);
+	assert.match(w.entry(id)!.news!, /asks «uat» \([0-9a-f]+\) to make way on box2: ws02 is down[^]*turn end [0-9a-f]+ --yield[^]*right behind «urgent», and a short one may still pass it/);
 	w.pass(HOUR, () => urgent.ticket.try(), () => older.ticket.try());
 	assert.deepEqual(w.seen().slice(0, 1), ["held uat"], "no answer changes nothing");
-	assert.match(a.end("yielded"), /passed on to «urgent»; «uat» \([0-9a-f]+\) stands right behind it/);
+	assert.match(a.end("yielded"), /passed on to «urgent»; «uat» \([0-9a-f]+\) stands right behind it, and a short one may still pass it/);
 	const turn = urgent.ticket.try().turn!;
 	assert.ok(turn);
 	assert.deepEqual([w.seen(), w.line.past()], [["held urgent", "uat", "older"], []]);
@@ -443,15 +443,19 @@ test("a cap the tower moves holds for a running command too", () => {
 	assert.equal(turn.cap(), HOUR, "a note of the running program keeps it");
 });
 
-test("related entries are named as pairs: the same project and key, or a branch both name", () => {
+test("related entries are named as pairs: the same key in one repository, or a branch both name", () => {
 	const w = world();
 	w.command("hold").ticket.try();
 	w.command("gate 1", { project: "web", key: "gate" });
 	w.command("gate 2", { project: "web", key: "gate" });
 	w.command("gate 3", { project: "api", key: "gate" });
+	w.command("lint 1", { project: "web", folder: "tools", key: "lint" });
+	w.command("lint 2", { project: "api", folder: "tools", key: "lint" });
+	w.command("lint 3", { project: "web", folder: "web", key: "lint" });
+	w.command("lint 4", { project: "web", folder: "", key: "lint" });
 	w.command("smoke feat/MP-7737-recalc");
 	w.command("uat of feat/MP-7737-recalc");
-	assert.deepEqual(pairsOf(w.line.look(), resourcesOf).map((p) => [p.a.what, p.b.what, p.why]), [["gate 1", "gate 2", "both run gate of web"], ["smoke feat/MP-7737-recalc", "uat of feat/MP-7737-recalc", "both name feat/mp-7737-recalc"]]);
+	assert.deepEqual(pairsOf(w.line.look(), resourcesOf).map((p) => [p.a.what, p.b.what, p.why]), [["gate 1", "gate 2", "both run gate of web"], ["lint 1", "lint 2", "both run lint of tools"], ["smoke feat/MP-7737-recalc", "uat of feat/MP-7737-recalc", "both name feat/mp-7737-recalc"]]);
 });
 
 test("nothing here writes a field of a todo: an entry only names it", () => {
@@ -476,7 +480,7 @@ function simulate(seed: number) {
 	let up = true, live = true, made = 0, idle = now(), stuck = now();
 	const check = (when: string) => assert.ok(using.size <= width, `seed ${seed}: ${[...using]} at once on a line of ${width} ${when}`);
 	const make = () => {
-		const name = `a${made++}`, join = chance(0.6), est = { low: 10_000, high: 60_000 }, over = { est, cap: int(60, 300) * 1000, tier: (["low", "normal", "high", "urgent"] as const)[int(0, 3)]!, ...(chance(0.25) ? ((at) => ({ booked: at, after: { at } }))(now() + int(1, 20) * MIN) : {}) };
+		const name = `a${made++}`, join = chance(0.6), est = { low: 10_000, high: made % 2 ? 60_000 : 600_000 }, over = { est, cap: int(60, 300) * 1000, tier: (["low", "normal", "high", "urgent"] as const)[int(0, 3)]!, ...(chance(0.25) ? ((at) => ({ booked: at, after: { at } }))(now() + int(1, 20) * MIN) : {}) };
 		try {
 			if (join) { const s = w.session(name); count.joined++; actors.push({ name, join, id: s.join(name, over), s, pid: s.pid, phase: "wait", ends: 0, back: 0, beatAt: now() }); }
 			else { const c = w.command(name, { session: name, ...over }); count.commands++; actors.push({ name, join, id: c.id, ticket: c.ticket, pid: c.pid, phase: "wait", ends: 0, back: 0, beatAt: now() }); }

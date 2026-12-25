@@ -2,10 +2,10 @@ import { mkdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { capDir, clock, readDevice } from "./capacity.ts";
 import { heavyLog, serverLives } from "./heavyslots.ts";
-import { ANSWER_MS, able, barrier, bookedAt } from "./lineforecast.ts";
+import { ANSWER_MS, able, barrier, bookedAt, byHand, SHORT_MS, shortFirst } from "./lineforecast.ts";
 import { barredText, clashText, passedText, twinText } from "./linetext.ts";
 import { lineageHead } from "./pool/lineage.ts";
-import { compareRank, type Edge, isTier, orderKey, type Tier } from "./priority.ts";
+import { compareRank, type Edge, isTier, orderKey, type OrderItem, type Tier } from "./priority.ts";
 import type { Left } from "./procs/family.ts";
 import { groupRuns } from "./procs/group.ts";
 import type { Stamp } from "./server/awake.ts";
@@ -30,6 +30,7 @@ export { ANSWER_MS, able, bookedAt } from "./lineforecast.ts";
 // with the same key takes it back. When its session has a word to hear first, that entry stays for the word, a day at most, and has its 15 minutes from then; past them it holds back nobody (`parted`). An entry names its todo and never touches it.
 // An entry may book a time (`booked`, docs/specs/2026-12-23-baton.md "Booked starts"): from it on the entry stands first, and before it no turn begins whose cap reaches into it (`barrier`, lineforecast.ts), which is judged again when a program or a joined turn starts. A booking also
 // carries `after` with its time, so a version that knows no bookings starts it no earlier either. It is spent once its turn ran or was missed, or 5 minutes after its time when nobody was there to take it; `unbooked` keeps its time, so the same command started again is an ordinary entry and does not book the next day.
+// A short entry goes before longer ones by default (`shortFirst`, lineforecast.ts): an older version orders by age alone, so a command is short only when its own process knows this (`sorts`).
 // Fields this version does not know are kept when an entry moves on, and a lock it cannot read as an entry counts as held: a newer sb may share the folder.
 
 /** The aging step of a line, in minutes (heavy slots: 10): turns run 10 to 45 minutes, so a `high` entry stands 30 minutes before a `normal` one that came at the same time, and `normal` 30 before `low`. */
@@ -49,19 +50,20 @@ export interface Leader { pid: number; started?: string }
 export interface TurnRequest {
 	what: string; /** Names a repeated job, for its history and its kept place. */ key: string; session: string; name?: string; est: Est; cap: number; after?: After; /** The time it has booked; `after` says the same. */ booked?: number; /** `booked` was said with its date, so it is no other day's; no entry keeps this. */ dated?: true;
 	tier: Tier; /** Why it asks for the front. */ urgent?: string; /** A turn the boss started. */ boss?: true; /** The todo's uid and title; lines never write to it. */ todo?: string; title?: string; head: string;
-	/** Where its session is reached, when `session` is not its intercom id (a subagent's run id). */ to?: string; /** The project of the folder it was called in (lead.ts `leadProject`). */ project?: string;
+	/** Where its session is reached, when `session` is not its intercom id (a subagent's run id). */ to?: string; /** The project of its session, whose lead may order it (server/turnargs.ts). */ project?: string; /** The project of the folder it was called in, where that is another; "" where that is none. */ folder?: string;
 	/** The heavy slot this command itself runs in, idle while it waits here. */ slot?: { k: number; id?: string };
 	/** The attached entries whose work its session says this run does too: only for these does its `done` count. */ carries?: string[];
 }
 /** Put directly before or behind another entry, for as long as that one waits. */
-export interface Pin { at: number; before?: string; behind?: string; /** The boss did, from the roster. */ by?: "boss" }
+export interface Pin { at: number; before?: string; behind?: string; /** The boss did, from the roster; `sb`, after a missed turn or one that made way; `short`: a short one keeps the place it had when somebody placed another. None: the tower or a lead. */ by?: "boss" | "sb" | "short" }
 export interface Entry extends TurnRequest {
 	v: 1; id: string; line: string; kind: "command" | "join"; state: "waiting" | "offered" | "held"; pid: number; /** When a joined entry's pi started: another process may have its pid later. */ started?: string; queuedAt: number;
 	/** When its process left the line, or was told to by `turn attach`, or when a joined entry's session was found gone; the place is kept for 15 minutes. */ left?: number;
 	takenAt?: number; program?: Leader; /** The process that ends the program when the wrapper dies. */ guard?: Leader; /** The groups that what the program started leads, where they are not the program's own. */ groups?: Leader[];
 	/** When the program or the joined turn started: elapsed time and the cap count from it. The server moves it on by the hours the computer slept. */ startedAt?: number; /** How the program ended, and after how long, while something it started still runs. */ end?: End; ran?: number;
 	/** What that is, and when the turn passes on whether it runs or not (server/turncli.ts). */ behind?: Left[]; passBy?: number;
-	pin?: Pin; /** The entry whose run is to carry this one's work too: it stands aside until that ended, a command's without its process, and is back in its old place unless that ended `done` and `carries` it. */ with?: string;
+	pin?: Pin; /** Somebody placed it, and the entry beside it has had its turn since: no short one goes before it. */ placed?: true; /** The command's process that puts short entries first (its pid): an older version's waits for its place by age, so nobody may wait for it to go first. */ sorts?: number; /** Its session ended for good: once its process is gone, no place is kept. */ final?: true;
+	/** The entry whose run is to carry this one's work too: it stands aside until that ended, a command's without its process, and is back in its old place unless that ended `done` and `carries` it. */ with?: string;
 	/** A joined entry's offer, and how many it missed. */ offeredAt?: number; misses?: number;
 	/** A word for its session, sent by the sb server (server/linewatch.ts): `told` when it went out last, `unread` when it could not be delivered. */ news?: string; told?: number; unread?: true;
 	/** The tower asked the holder to stop at a safe point. */ yield?: { at: number; why: string }; /** How much `turn extend` added. */ extended?: number; /** When the boss stopped its turn: `turn run` ends its program within a second. */ stop?: number;
@@ -73,7 +75,7 @@ export interface Entry extends TurnRequest {
 /** `gone`: its wrapper is dead and the program still runs, or its session is gone and its turn stands for 15 minutes. `lapsed`: an offer nobody took in time, so the turn is the next one's. `barred`: a turn that did not start yet and would run into this booking by now. No `entry`: a lock this version cannot read. */
 export interface Holder { k: number; entry?: Entry; gone?: true; lapsed?: true; barred?: string }
 /** `kept`: its process is gone and its place stands; `parted`: its 15 minutes are over too, and it stays only for a word to its session, so it waits for nothing. `unmet`: its `after` does not hold yet. `carried`: it stands aside for the entry in `with`. `barred`: it would run into this booking. All four let others pass. */
-export interface Waiter { entry: Entry; kept?: true; parted?: true; unmet?: true; carried?: true; barred?: string }
+export interface Waiter { entry: Entry; kept?: true; parted?: true; unmet?: true; carried?: true; barred?: string; /** It counts as short, and goes before longer ones (lineforecast.ts `shortFirst`). */ short?: true; /** What waits for it stands at the front, or waits since then: it stands as firmly (`firmOf`). */ front?: true; since?: number; /** Its estimate is short and its last runs were not: how long they took. */ overran?: Est; /** Its number in the order before the short ones went ahead, where any is short. */ base?: number; /** It stands before a longer one that would go first by age and tier. */ jumped?: true }
 /** `at`, `by`: when it was set, and the workspace of the tower that did; `boss`: he did, from the roster, and no tower is asked about it. `told`: when the tower was last asked about a pause without an end. */
 export interface Pause { why: string; until?: number; at: number; by?: string; boss?: true; told?: number }
 /** Whether the entry `id` waits for `other`: by its `after`, behind the run it counts on, or through an entry in between. */
@@ -145,7 +147,7 @@ const prerequisite = (e: Entry) => { const other = condition(e)?.entry; return s
 /** All that keeps a dead wrapper's turn: its program and the groups below it. */
 const programsOf = (e: Entry) => [e.program, ...(Array.isArray(e.groups) ? e.groups : [])].filter((p): p is Leader => object(p) && Number.isSafeInteger(p.pid) && (p.pid as number) > 1);
 /** An entry as it waits: what only a turn has is gone. */
-const waiting = ({ takenAt: _t, program: _p, guard: _g, groups: _gs, startedAt: _s, end: _e, ran: _r, behind: _b, passBy: _pb, offeredAt: _o, told: _to, unread: _u, yield: _y, stop: _st, extended: _x, asked: _a, raised: _ra, news, left: _l, pin: _pi, ...e }: Entry, over: Partial<Entry>): Entry => ({ ...e, ...(e.state !== "held" && news !== undefined ? { news } : {}), state: "waiting", ...over }); // a word to a holder was about its turn
+const waiting = ({ takenAt: _t, program: _p, guard: _g, groups: _gs, startedAt: _s, end: _e, ran: _r, behind: _b, passBy: _pb, offeredAt: _o, told: _to, unread: _u, yield: _y, stop: _st, extended: _x, asked: _a, raised: _ra, news, left: _l, pin: _pi, placed: _pl, ...e }: Entry, over: Partial<Entry>): Entry => ({ ...e, ...(e.state !== "held" && news !== undefined ? { news } : {}), state: "waiting", ...over }); // a word to a holder was about its turn
 /** What an entry loses with its booking: its lateness counted from that time, so it is measured anew. */
 export const spent = (e: Entry): Partial<Entry> => (e.booked === undefined ? {} : { booked: undefined, after: undefined, unbooked: bookedAt(e), lateAt: undefined, late: undefined });
 /** Whether an `--at` read as `booked` says again the time that this entry has or had booked and that is past: `08:00` in a command started again at 08:06 is today's, though it reads as tomorrow's. One said with its date is that day's, and an entry that stands since yesterday had yesterday's. */
@@ -159,6 +161,17 @@ export function unasked({ news, ...e }: Entry): Entry {
 	return { ...e, ...(left?.length ? { news: left.join("\n") } : {}) };
 }
 
+/** What an entry has from those that wait for it, directly or through others: the front, and the earliest time one of them came. */
+export function firmOf(items: readonly OrderItem[], edges: readonly Edge[]): (id: string) => Pick<Waiter, "front" | "since"> {
+	if (!edges.length) return () => ({});
+	const { ranks } = orderKey(items, edges, 0), own = new Map(items.map((x) => [x.id, x])); // with no step for a tier the key is the age alone
+	return (id) => ((r, x) => ({ ...(r.tier === "urgent" && x.tier !== "urgent" ? { front: true as const } : {}), ...(r.key.queuedAt < x.queuedAt ? { since: r.key.queuedAt } : {}) }))(ranks.get(id)!, own.get(id)!);
+}
+/** How long the last runs of a key took, when more than half of the last five took longer than a short entry may. One that failed early says nothing of how long the job takes; one that ran longer does, however it ended. */
+export function overranBy(past: readonly Past[], key: string): Est | undefined {
+	const last = past.filter((r) => r.key === key && (r.end === "done" || r.end === "cap" || r.ms > SHORT_MS)).slice(-5).map((r) => r.ms);
+	return last.filter((ms) => ms > SHORT_MS).length * 2 > last.length ? { low: Math.min(...last), high: Math.max(...last) } : undefined;
+}
 /** The last runs a line keeps: 20 per key, of the 50 keys that ran last. */
 export function trimPast(rows: readonly Past[]): Past[] {
 	const seen = new Map<string, number>(), kept: Past[] = [];
@@ -212,6 +225,7 @@ export function openLine(d: LineDeps) {
 			if (entry.end) { if (kept) over.push(entry); else expired.push(file); }
 			else if (entry.kind === "command" && entry.with !== undefined) waiters.push({ entry }); // it has no process any more, and stands for as long as the run that is to carry it
 			else if (joined ? alive(entry.pid) : entry.left === undefined && live(entry.pid, file, pass)) waiters.push({ entry });
+			else if (entry.final) expired.push(file);
 			else if (kept || joined) { waiters.push({ entry, kept: true, ...(parted(entry) ? { parted: true } : {}) }); if (joined) away.push({ entry }); }
 			else expired.push(file);
 		}
@@ -243,10 +257,16 @@ export function openLine(d: LineDeps) {
 		const until = typeof p?.until === "string" ? Date.parse(p.until) : p?.until, ends = num(until) ? until : undefined;
 		return { width, ...(p && !(ends !== undefined && ends <= now()) ? { pause: { why: str(p.why) ? p.why : "", ...(ends !== undefined ? { until: ends } : {}), at: num(p.at) ? p.at : now(), ...(str(p.by) ? { by: p.by } : {}), ...(p.boss === true ? { boss: true as const } : {}), ...(num(p.told) ? { told: p.told } : {}) } } : {}) };
 	}
-	/** The waiters in the line's order, with who is passed over. A prerequisite takes the place of what waits on it (`orderKey`'s inheritance), and so does an entry that carries others. */
+	/** Whether a waiter counts as short, and what its last runs say against it. */
+	function shortOf(e: Entry, ran: () => readonly Past[]): Pick<Waiter, "short" | "overran"> {
+		if (e.est.high > SHORT_MS || (e.kind === "command" && e.sorts !== e.pid)) return {};
+		const overran = overranBy(ran(), e.key);
+		return overran ? { overran } : { short: true };
+	}
+	/** The waiters in the line's order, with who is passed over: short ones first (`shortFirst`), else by age and tier. A prerequisite takes the place of what waits on it (`orderKey`'s inheritance), and so does an entry that carries others. */
 	function ordered(waiters: Waiter[]): Waiter[] {
 		const by = new Map(waiters.map((w) => [w.entry.id, w])), edges = waiters.flatMap(({ entry: e }): Edge[] => [prerequisite(e), e.with].flatMap((other): Edge[] => (other === undefined ? [] : [[e.id, other]])));
-		const { ranks } = orderKey(waiters.map(({ entry: e }) => ({ id: e.id, queuedAt: e.queuedAt, tier: lineTier(e) })), edges, LINE_STEP_MIN);
+		const items = waiters.map(({ entry: e }) => ({ id: e.id, queuedAt: e.queuedAt, tier: lineTier(e) })), { ranks } = orderKey(items, edges, LINE_STEP_MIN), firm = firmOf(items, edges);
 		const unmet = (e: Entry) => {
 			const booked = bookedAt(e), other = prerequisite(e), { at } = condition(e) ?? {};
 			if (booked !== undefined) return booked > now();
@@ -265,7 +285,9 @@ export function openLine(d: LineDeps) {
 			const [w] = list.splice(at, 1);
 			list.splice(list.findIndex((x) => x.entry.id === target) + (pin!.before === undefined ? 1 : 0), 0, w!);
 		}
-		return list;
+		let runs: Past[] | undefined;
+		const marked = list.map((w) => ({ ...w, ...firm(w.entry.id), ...shortOf(w.entry, () => (runs ??= past())) }));
+		return marked.some((w) => w.short) ? shortFirst(marked.map((w, base) => ({ ...w, base })), now()) : marked;
 	}
 	const lookOf = (s: ReturnType<typeof scan>): LineLook => {
 		const l: LineLook = { line: d.line, ...config(), holders: s.holders, waiters: ordered(s.waiters) }, room = free(l), next: Entry[] = [];
@@ -318,7 +340,7 @@ export function openLine(d: LineDeps) {
 		const k = finished(dir, e.id, JSON.stringify(e), (temp) => { for (let n = 1; n <= width; n++) if (link(temp, n)) return n; return undefined; });
 		if (k === undefined) return undefined;
 		remove(waitFile(e.id));
-		for (const { entry: { pin, ...other } } of scan(dir).waiters) if (pin && (pin.before ?? pin.behind) === e.id) put(other);
+		for (const { entry: { pin, ...other } } of scan(dir).waiters) if (pin && (pin.before ?? pin.behind) === e.id) put({ ...other, ...(byHand(pin) ? { placed: true } : {}) });
 		return k;
 	}
 	/** Puts the entries back whose process is gone (not one that stood still: it comes back by itself) and whose program never started. Only inside the step. */
@@ -360,7 +382,7 @@ export function openLine(d: LineDeps) {
 			if (!h.lapsed || !next) continue;
 			const misses = (e.misses ?? 0) + (e.told !== undefined || e.unread ? 1 : 0);
 			if (misses > 1) out({ ...e, end: "dropped", news: `«${e.what}» left the line ${d.line}: its turn came twice and nobody started it. Join again when the work is ready: \`cli.mjs turn join --line ${d.line} …\`.` }, h.k);
-			else back(e, h.k, { ...spent(e), ...(misses ? { misses } : {}), pin: { at: now(), behind: next.entry.id } });
+			else back(e, h.k, { ...spent(e), ...(misses ? { misses } : {}), pin: { at: now(), behind: next.entry.id, by: "sb" } });
 			log("turn-missed", { id: e.id, misses, next: next.entry.id });
 		}
 		look = lookOf(scan(dir));
@@ -417,7 +439,7 @@ export function openLine(d: LineDeps) {
 			end(how, ms, behind) {
 				const s = step(() => {
 					const e = current(), yields = e?.yield && e.stop === undefined && how === "stopped", next = yields ? lookOf(scan(dir)).waiters.find(able) : undefined;
-					if (yields) return back(e, k, { ...spent(e), ...(next ? { pin: { at: now(), behind: next.entry.id } } : {}) }); // it made way: its place stands
+					if (yields) return back(e, k, { ...spent(e), ...(next ? { pin: { at: now(), behind: next.entry.id, by: "sb" } } : {}) }); // it made way: its place stands
 					if (ms !== undefined) keep(body, how, ms, behind);
 					if (e) remove(file);
 				});
@@ -463,8 +485,8 @@ export function openLine(d: LineDeps) {
 		}
 		const other = req.booked === undefined || (req.booked === was && req.cap <= old!.cap) ? undefined : clash(req.booked, req.cap, old?.id);
 		if (other) throw new Refused(clashText(other, d.line, now()));
-		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, with: _w, carries: _c, started: _st, booked: _bk, toldOf: _tf, unbooked, ...rest } = old ?? ({} as Partial<Entry>), { dated: _d, ...asks } = req, had = _bk ?? unbooked, { lateAt: _la, late: _lt, ...anew } = rest, kept = req.booked === _bk ? rest : anew;
-		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...asks, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), queuedAt: old?.queuedAt ?? now(), ...(req.booked === undefined && had !== undefined ? { unbooked: had } : {}) };
+		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, folder: _fo, with: _w, carries: _c, started: _st, booked: _bk, toldOf: _tf, final: _f, unbooked, ...rest } = old ?? ({} as Partial<Entry>), { dated: _d, ...asks } = req, had = _bk ?? unbooked, { lateAt: _la, late: _lt, ...anew } = rest, kept = req.booked === _bk ? rest : anew;
+		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...asks, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), ...(kind === "command" ? { sorts: by.pid } : {}), queuedAt: old?.queuedAt ?? now(), ...(req.booked === undefined && had !== undefined ? { unbooked: had } : {}) };
 		put(unasked(entry));
 		log(old ? "turn-back" : "turn-joined", { id: entry.id, kind, tier: lineTier(entry), key: entry.key, lowMs: entry.est.low, highMs: entry.est.high, capMs: entry.cap });
 		return { entry, back: Boolean(old) };

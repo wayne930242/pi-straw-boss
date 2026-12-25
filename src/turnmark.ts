@@ -14,6 +14,8 @@ export const TURN_HELD = "SB_TURN_HELD";
 export const heldTurns = (env: NodeJS.ProcessEnv) => (env[TURN_HELD] ?? "").split(" ").filter(Boolean);
 /** The pi process of the session, for the entries that live as long as it does (`turn join`). A pi started below it sets its own. */
 export const SESSION_PID = "SB_SESSION_PID";
+/** The project of the session, whose lead may order its entries: that of the folder its main runs in. Its subagents have their main's (host/jobenv.ts `projectExports`), wherever they work. */
+export const SESSION_PROJECT = "SB_SESSION_PROJECT";
 const CALLS = /\bturn\s+(?:run|join)\b/;
 
 /** What an entry takes from a todo. */
@@ -38,11 +40,12 @@ const closedOf = (data: unknown): string[] => {
 	const tasks = (data as { tasks?: unknown } | undefined)?.tasks;
 	return Array.isArray(tasks) ? tasks.flatMap((t: { uid?: unknown; status?: unknown; moved?: unknown } | null) => (typeof t?.uid === "string" && (t.status === "completed" || (t.status === "deleted" && !t.moved)) ? [t.uid] : [])) : [];
 };
-export interface MarkDeps { /** Hears of the todos that were closed: an entry of theirs may still wait (lineops.ts `askClosed`). */ closed?(uids: ReadonlySet<string>): void; env: NodeJS.ProcessEnv; bossTurn(): boolean; /** The session's own todo in progress. None in a subagent, whose entry names the todo of its launch (`SB_TODO`, `SB_TIER`). */ todo?(ctx: ExtensionContext): TodoMark | undefined }
+export interface MarkDeps { /** Hears of the todos that were closed: an entry of theirs may still wait (lineops.ts `askClosed`). */ closed?(uids: ReadonlySet<string>): void; env: NodeJS.ProcessEnv; bossTurn(): boolean; /** The project of a main. None in a subagent, which has it from its launch. */ project?(): string | undefined; /** The session's own todo in progress. None in a subagent, whose entry names the todo of its launch (`SB_TODO`, `SB_TIER`). */ todo?(ctx: ExtensionContext): TodoMark | undefined }
 export function turnMark(pi: Pick<ExtensionAPI, "on"> & Partial<Pick<ExtensionAPI, "events">>, d: MarkDeps): void {
 	const open = new Set<string>(), clear = () => { open.clear(); delete d.env[TURN_BOSS]; delete d.env[TURN_TODO]; };
 	clear(); // a pi started from a marked command
 	d.env[SESSION_PID] = String(process.pid);
+	if (d.project) { const project = d.project(); if (project) d.env[SESSION_PROJECT] = project; else delete d.env[SESSION_PROJECT]; }
 	pi.on("tool_call", (event, ctx) => {
 		const command = (event.input as { command?: unknown } | undefined)?.command;
 		if ((event.toolName !== "bash" && event.toolName !== "MonitorCreate") || typeof command !== "string" || !CALLS.test(command)) return;

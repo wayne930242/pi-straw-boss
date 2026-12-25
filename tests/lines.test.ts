@@ -350,7 +350,7 @@ function simulate(seed: number) {
 	};
 	const enter = (key: string, was?: number) => {
 		const others = procs.filter((p) => p.phase === "wait"), cap = int(20, 90) * 1000;
-		const at = was === undefined && chance(0.25) ? t() + int(30, 500) * 1000 : undefined, ask = { key, session: key, est: { low: 10_000, high: 40_000 }, cap, tier: tiers[int(0, 4)]!, ...(chance(0.15) ? { boss: true as const } : {}), ...(at !== undefined ? {} : chance(0.15) && was === undefined ? { after: { at: t() + int(0, 60) * 1000 } } : chance(0.15) && others.length && was === undefined ? { after: { entry: others[int(0, others.length - 1)]!.ticket.entry.id } } : {}) };
+		const at = was === undefined && chance(0.25) ? t() + int(30, 500) * 1000 : undefined, ask = { key, session: key, est: { low: 10_000, high: Number(/\d+/.exec(key)![0]) % 2 ? 400_000 : 40_000 }, cap, tier: tiers[int(0, 4)]!, ...(chance(0.15) ? { boss: true as const } : {}), ...(at !== undefined ? {} : chance(0.15) && was === undefined ? { after: { at: t() + int(0, 60) * 1000 } } : chance(0.15) && others.length && was === undefined ? { after: { entry: others[int(0, others.length - 1)]!.ticket.entry.id } } : {}) };
 		const p = (() => { try { return w.join(key, at === undefined ? ask : { ...ask, booked: at, after: { at } }); } catch (error) { assert.match((error as Error).message, /has booked box2 for/); count.clash++; return w.join(key, { ...ask, cap: 20_000, key: `${key}'` }); } })(), booked = p.ticket.entry.booked;
 		if (p.ticket.back) count.back++;
 		procs.push({ ...p, key, phase: "wait", still: 0, begun: 0, cap: p.ticket.entry.cap, beatAt: t(), ...(booked === undefined ? {} : { booked }) });

@@ -15,6 +15,7 @@ import type { MainDuty } from "./mainduty.ts";
 import { orphans } from "./orphan.ts";
 import { registerWithdrawal } from "./queue/withdraw-bus.ts";
 import { createWorkerCap, deviceRoom } from "./workercap.ts";
+import { leavesForGood } from "./lineend.ts";
 import { keepCars } from "./pool/fence.ts";
 import { handOnClaims } from "./pool/lineage.ts";
 import { createPreflight } from "./preflight.ts";
@@ -421,6 +422,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		if (s.closing && !s.closing.keepRole && s.saved.successor?.main) try { handOnClaims(guiDir, self, s.saved.successor.main, cfg.now()); } catch { /* the lineage head still names the successor until the record goes */ } // pool claims follow a handover (pool/lineage.ts)
 		if (s.closing?.wrapSession && event.reason === "quit" && !signalSeen()) await setWrapEnd(guiDir, s.closing.wrapSession, true).catch(e => tell(`Could not record wrap: ${e.message}`, "warning"));
 		if (s.closing && !s.closing.keepRole) try { keepCars(guiDir, self, s.branch()); } catch (e) { tell(`Could not note which cars this session's pool items ride in: ${(e as Error).message}`, "warning"); }
+		if (s.closing && !s.closing.keepRole && !s.saved.successor?.main && !s.isTower && event.reason === "quit") await leavesForGood(guiDir, env, self); // nobody comes back for its places in the resource lines
 		if (s.closing && !s.closing.keepRole) roles.forget(Boolean(s.saved.successor?.main)); // closed on purpose: a Herdr restore does not bring it back (roles.ts)
 		// Ended without a close: how is kept on the record, so a tower's revive tells a quit from a death (dead.ts). A crash or a pane Herdr closed runs none of this, and leaves no mark.
 		else if (!s.closing && event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit");

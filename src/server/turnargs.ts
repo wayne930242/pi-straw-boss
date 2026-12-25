@@ -1,13 +1,14 @@
 import { basename } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
-import { leadProject } from "../lead.ts";
+import { projectOf } from "../lead.ts";
 import type { Caller } from "../lineops.ts";
 import { ownsIn, type TurnRequest } from "../lines.ts";
 import { parseAfter, parseAt, parseRange, parseSpan, rangeText, spanText } from "../linetext.ts";
 import { tierOf } from "../priority.ts";
 import { pidAlive } from "../slotfiles.ts";
 import { startOf } from "../startof.ts";
-import { SESSION_PID, TURN_BOSS, todoMark } from "../turnmark.ts";
+import { SESSION_PID, SESSION_PROJECT, TURN_BOSS, todoMark } from "../turnmark.ts";
+import { isName } from "../train/spec.ts";
 import { LOCK_NAME } from "./trainlock.ts";
 
 // The words of `cli.mjs turn …` (turncli.ts, joincli.ts): the usage, the options a turn is asked for with, and who calls.
@@ -19,6 +20,10 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
        cli.mjs turn extend [ENTRY] --by 10m [--line NAME]
        cli.mjs turn attach [ENTRY] --to ENTRY [--line NAME]
        cli.mjs turn order ENTRY --before ENTRY [--line NAME]
+  Enter the line when the work is ready, whatever the hour: who is next starts when the one before ends. Work that needs other work
+  waits for it with --after ENTRY. A time (--at, --after 08:00) is only for a limit from outside: the boss or a customer set it, or a
+  deployment window. An entry of 3 minutes at most, by the high end of --est, goes before longer ones, but before none that has
+  waited 30 minutes, was put in its place by hand, or is at the front; when the last runs of its --key took longer, it counts as long.
   run        for a command: waits for the turn, runs the program and passes the turn on; put it in MonitorCreate
   join       for work that is not one command (a UAT, a dev server, steps with a decision between them): enters the line, and sb wakes
              this session at its turn; start takes it within 5 minutes, end passes it on, and before its start end leaves the line;
@@ -26,7 +31,7 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
   extend     more time for a joined turn, once, up to half its cap; at the cap sb asks you, and never takes the turn itself
   attach     asks another entry to do this one's work in its run. When that session agrees (--carries) and its run ends done, both are done;
              else you get your old place back. A waiting turn run that is attached ends with 125, and sb tells its session how it went
-  order      for the project's lead, between entries of its own project; for any other order: call_tower why shared, first line "line: NAME"
+  order      for the project's lead, between entries of its own project, which is that of the session they belong to; for any other order: call_tower why shared, first line "line: NAME"
   --line     the resource: 1 to 32 of a-z, 0-9 and -; the first turn makes the line
   --est      how long the program takes, as a range (10-20m, 90s-5m, 1-2h) or one figure
   --cap      where the program and all it started are stopped, counted from its start (default: 1.5 times the high end);
@@ -36,9 +41,9 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
   --at       books a start, at most a day ahead (08:00, or 2026-12-24T08:00): from then on the entry stands first, and before it no turn
              starts whose cap reaches into it; a turn that still runs then is not stopped, and a joined entry that is not started within
              5 minutes gives the slot up. Run again over 5 minutes late, it is an ordinary entry, not tomorrow's booking; a time that
-             went by within 4 hours and is no entry's of yours is refused: leave --at out, or name the date. For a start the clock
-             decides, such as a release; refused inside a turn this session holds
-  --after    not before a time of day or a date and time, or after another entry (its id in turn list); others pass meanwhile
+             went by within 4 hours and is no entry's of yours is refused: leave --at out, or name the date. For a start that somebody
+             outside set, such as a release window; refused inside a turn this session holds
+  --after    after another entry (its id in turn list), or not before a time of day or a date and time; others pass meanwhile
   --urgent   goes to the front, behind the running turn; the reason is shown in turn list
   --carries  the attached entries whose work this run does too, by id: say it only when it is true. To say it later, join again with the
              same --key, or, while it still waits, stop its monitor and run again
@@ -70,7 +75,7 @@ export function sessionOf(env: NodeJS.ProcessEnv, given?: string): { session: st
 }
 const ENTRY_ID = /^[0-9a-f]{8,32}$/;
 export interface Asked { line: string; program: string[]; req: TurnRequest }
-/** The words after `turn run` or `turn join`; or what is wrong with them. `cwd` names the project. */
+/** The words after `turn run` or `turn join`; or what is wrong with them. `cwd` names the project where no session does. */
 export function parseTurn(sub: "run" | "join", argv: readonly string[], env: NodeJS.ProcessEnv, now: number, cwd?: string): Asked | string {
 	const read = readOptions(argv, ["line", "what", "est", "cap", "key", "at", "after", "urgent", "carries", ...(sub === "run" ? ["session", "name"] : [])]);
 	if (typeof read === "string") return read;
@@ -94,17 +99,17 @@ export function parseTurn(sub: "run" | "join", argv: readonly string[], env: Nod
 	if (sub === "run" && !program.length) return "turn run needs a program after --";
 	if (sub === "join" && program.length) return "turn join takes no program: turn run runs one";
 	const mark = todoMark(env), todo = mark?.uid ?? (mark ? undefined : env.SB_TODO), title = oneLine(mark?.title ?? "", 120); // a main's todo in progress, or the one a subagent was launched for
-	const name = oneLine(flags.name ?? env.PI_SUBAGENT_NAME ?? "", 80), slot = Number(env.SB_HEAVY_HELD), project = cwd === undefined ? undefined : projectOf(cwd);
+	const name = oneLine(flags.name ?? env.PI_SUBAGENT_NAME ?? "", 80), slot = Number(env.SB_HEAVY_HELD), project = cwd === undefined ? undefined : projectFor(env, cwd), folder = cwd === undefined ? undefined : projectOf(cwd) ?? "";
 	return {
 		line, program,
 		req: {
 			what, key, ...sessionOf(env, flags.session), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(booked ? { booked: booked.at, after: booked, ...(flags.at!.includes("T") ? { dated: true as const } : {}) } : after ? { after } : {}), ...(urgent ? { urgent } : {}), ...(carries ? { carries } : {}),
-			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(todo ? { todo: todo.slice(0, 100) } : {}), ...(title ? { title } : {}), ...(project ? { project } : {}), ...(sub === "run" && Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
+			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(todo ? { todo: todo.slice(0, 100) } : {}), ...(title ? { title } : {}), ...(project ? { project, ...(folder !== undefined && folder !== project ? { folder } : {}) } : {}), ...(sub === "run" && Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
 		},
 	};
 }
-/** The project whose lead may order this entry; none when the folder does not say. */
-const projectOf = (cwd: string) => { try { const at = leadProject(cwd); return at.ok ? at.project : undefined; } catch { return undefined; } };
+/** The project whose lead may order this entry: its session's, wherever the command runs. A shell of no living session has its folder's; none when that does not say. */
+const projectFor = (env: NodeJS.ProcessEnv, cwd: string) => ((project, pid) => (isName(project) && pid > 1 && pidAlive(pid) ? project : projectOf(cwd)))(env[SESSION_PROJECT], Number(env[SESSION_PID]));
 
 const SHELL = /^-?(?:ba|z|da|k|c|tc|fi)?sh$|^(?:env|sudo|timeout|login)$/;
 /** The pi process this command was called from: the one its session's sb names, else (a session whose sb is older) the nearest process above that is no shell. */

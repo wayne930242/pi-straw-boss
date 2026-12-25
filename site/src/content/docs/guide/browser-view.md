@@ -120,6 +120,9 @@ A main's unit card shows where its train cars stand, including which check a car
 **Lines**, in the strip above the map (behind **⋯** on a phone), shows who uses each shared machine or database now, for how long, who is next, and why somebody jumped the line. It also lists the computer's heavy jobs.
 Each agent's card says its own place, such as `box2: no. 2`.
 
+Work joins the line when it is ready, and the next one starts when the one before ends. Work of 3 minutes at most goes before longer work, and says so. Work that has waited 30 minutes, or that you or a tower put in its place, is not passed that way.
+A place kept for an agent whose command was stopped is listed last.
+
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-lines.png" width="80%" alt="The Lines view: the turn in use on box2, then the waiting entries with their order, forecast, and limit"></p>
 
 You can act on a line yourself:
@@ -130,7 +133,7 @@ You can act on a line yourself:
 
 The button shows a number only when a turn is over its limit and its agent does not answer. Open that agent, or stop its turn.
 
-**Booking a start.** For work the clock decides, such as a release at 08:00, ask the agent to book it: it adds `--at 08:00` to `turn run` or `turn join`. A booking is for at most a day ahead.
+**Booking a start.** For a time set from outside, such as a deployment window at 08:00, ask the agent to book it: it adds `--at 08:00` to `turn run` or `turn join`. A booking is for at most a day ahead.
 Before that time, nothing starts whose limit reaches into the booking. From that time on the booked work stands first, and a turn still running is not stopped.
 A second booking that overlaps the first is refused. The view shows the booked time.
 An agent whose command reaches its limit is also warned five minutes before it stops, or a fifth of the limit before when that is shorter.
