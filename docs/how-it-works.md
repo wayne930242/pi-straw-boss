@@ -2976,7 +2976,24 @@ A project change goes to that folder's `.pi/settings.json`, which colleagues may
 Send the last `revision` with a read or a change to get the names of entries that changed elsewhere in `elsewhere`.
 The server reads pi's files again and keeps only names and hashes for comparison.
 `check` asks npm which installed packages have newer versions.
+For a package whose manifest names a GitHub repository, the server looks for the author's release notes after the installed version through the offered one, first in GitHub releases and then in `CHANGELOG.md`.
+`skip` takes the package `id` and offered `version` and records that choice under `<state dir>/toolbox/` for this scope.
+Neither the list nor `updateAll` offers that version again, but the next version appears as usual.
 The request and reply types are in `src/contracts/toolbox.ts`.
+
+**Optional descriptions.** The toolbox ships English and Traditional Chinese descriptions for common packages and the roles it supplies.
+For other entries it shows the author's own words unless you set `toolbox.model` in `<state dir>/config.json`, for example `"toolbox": { "model": "provider/model-id" }` with a small model available to pi without extensions.
+This uses that model's quota and sends text to its provider, including potentially private rules.
+Opening the toolbox on this computer sends up to 800 characters per entry: the package description, skill introduction or personal role description (the opening lines if there is no description), or the opening lines of a rule.
+Checking for updates here can also send up to 2,400 characters of a package's release notes.
+A paired device can read saved descriptions but never starts a model run.
+
+The server runs one `pi --print` at a time in a temporary directory, with up to ten entries per request and a 45-second timeout.
+It uses the configured provider and model, without tools, MCP, extensions, skills, prompt templates, project context or a saved session.
+Both languages come back together as plain text, alongside the author's original in the reading pane.
+The server saves the result by text hash in `<state dir>/toolbox/words/`, not in pi's settings or in the project.
+It waits a day before trying a failed entry again and reuses a successful answer until the source text changes.
+Remove `toolbox.model` to go back to the author's text; this does not erase the cache.
 
 Every call uses the page's origin and CSRF checks, including `read`.
 Only this computer's page can `search` npm, `lookup` a name or `npm:` source, `install` it, or ask `edit` for an original file to open in an editor.
@@ -2988,7 +3005,7 @@ If the command fails, the real settings stay as they were and the reply gives th
 The minimal starter makes no request.
 Only this computer can choose `full`, which skips packages already configured and leaves out `pi-anchorloop` when `workflow` is false.
 
-A paired device can also `read`, `check`, `switch` a package, switch a `skill`, set a role's `model`, `update` one npm package or `updateAll`, `remove`, `inherit`, `undo` and `reload`.
+A paired device can also `read`, `check`, `skip` a version, `switch` a package, switch a `skill`, set a role's `model` or restore its `default`, `update` one npm package or `updateAll`, `remove`, `inherit`, `undo` and `reload`.
 It names installed packages by id and cannot supply a source.
 An operate session or a teammate's device cannot even read the toolbox.
 Neither page can switch off or remove `pi-straw-boss`.
@@ -3002,6 +3019,8 @@ Switching back on restores the earlier filter; `inherit` deletes the project's e
 
 An explicit `task:` choice uses `models.tasks` ahead of the role default.
 The role text takes precedence over `models.agents` in `herdr-agents/config.json`.
+**Use the default** removes only the current assignment, either the role's frontmatter `model` or its entry in `models.agents`.
+The menu shows the model that would take its place, or the caller's model if neither the role nor `models.default` specifies one.
 The host reads the text at launch but reads that configuration when the extension loads.
 After a change, `question` counts the idle and busy sessions still on the old setup.
 `reload` starts or joins the existing reload pass for those sessions only, so a busy one waits for its turn to end and the usual reload checks still apply.

@@ -197,7 +197,17 @@ A project’s settings file may be shared with the people you work with.
 On your computer, search for a package or paste its name to check the author and version before installing it.
 A paired device can update or remove packages, but it can’t install new ones or open files in an editor.
 
-Changes are saved as you make them. **Undo** reverses the last change.
+Under **Updates**, open a package to see what changed and read the author’s notes.
+**Skip this version** leaves it out of **Update all** until a newer version appears.
+Under **Roles and models**, **Use the default** shows which model takes over if you remove the role’s own setting.
+Open a rule to see where its original lives, or a skill to see what turning it off does.
+
+For entries without a built-in description, the toolbox shows the author’s words.
+To get short descriptions in English and Traditional Chinese, set `toolbox.model` to `provider/model-id` in the sb state folder’s `config.json`.
+Opening the toolbox on this computer then sends descriptions and excerpts, including rule text, to that model’s provider and uses some quota.
+The toolbox saves the answers on this computer and reuses them on paired devices.
+
+Changes to your settings are saved as you make them. **Undo** reverses the last change.
 Choose **Switch now** to reload idle agents right away. Busy agents finish their turn first.
 
 ## Zen
