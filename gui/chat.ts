@@ -351,14 +351,30 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 	};
 	const touch = (d: Delta) => d.touched.forEach(redraw);
 	onSelectionEnd(scroller, () => ([...later].forEach(redraw), follow.pinned && !model.detached && !touching() && toBottom()));
+	/** Changes the log and leaves the entry he reads where it is on the screen. Past the cap entries come in front and go at the end at once, so how much the log grew does not say how far that entry moved. */
+	function still(change: () => void) {
+		const edge = scroller.getBoundingClientRect().top, y = (el: HTMLElement) => el.getBoundingClientRect().top;
+		let at: HTMLElement | undefined;
+		for (const it of model.items) {
+			const el = els.get(it.id);
+			if (!el || el.hidden) continue;
+			if (at && y(el) > edge) break;
+			at = el;
+		}
+		const was = at ? y(at) : 0;
+		change();
+		if (at?.isConnected) scroller.scrollTop += y(at) - was;
+	}
 	const older = async () => {
 		if (loading || !model.before || !loaded) return;
 		loading = true;
 		try {
-			const height = scroller.scrollHeight, d = model.prepend(await data.older(model.before));
-			paint(d);
-			touch(d);
-			scroller.scrollTop += scroller.scrollHeight - height;
+			const page = await data.older(model.before);
+			still(() => {
+				const d = model.prepend(page);
+				paint(d);
+				touch(d);
+			});
 		} finally {
 			loading = false;
 		}
