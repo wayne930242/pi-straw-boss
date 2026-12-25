@@ -21,7 +21,7 @@ const put = (path: string, value: unknown) => {
 const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const filtered = { source: "npm:pi-code@1.0.0", extensions: ["!**", "+extensions/a.ts"], prompts: [] };
 const disabled = { extensions: [], skills: [], prompts: [], themes: [] };
-function world(seen: Seen[] = [], runWords?: (model: string, inputs: { id: string; text: string }[]) => Promise<string>) {
+function world(seen: Seen[] = [], runWords?: (model: string, inputs: { id: string; text: string; notes: boolean }[]) => Promise<string>, notes?: typeof releaseNotes) {
 	const home = realpathSync(mkdtempSync(join(homedir(), "box-"))), agent = join(home, ".pi/agent"), stateDir = join(agent, "straw-boss");
 	const project = join(home, "work"), settings = join(agent, "settings.json"), local = join(project, ".pi/settings.json");
 	const config = join(agent, "herdr-agents/config.json"), calls: string[] = [];
@@ -41,7 +41,7 @@ function world(seen: Seen[] = [], runWords?: (model: string, inputs: { id: strin
 	});
 	const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: agent };
 	let latest = "2.0.0";
-	const toolbox = createToolbox({ env, stateDir, runWords, sessions: async () => [{ id: "session", cwd: project }], reloads: () => passes,
+	const toolbox = createToolbox({ env, stateDir, runWords, notes, sessions: async () => [{ id: "session", cwd: project }], reloads: () => passes,
 		registry: {
 			async lookup(name, version) { calls.push(`lookup ${name}@${version}`); return { name, version: version ?? latest, downloads: 15, purpose: { by: "author", text: "Test." } }; },
 			async search() { return []; },
@@ -99,6 +99,26 @@ test("only opening locally with an explicit model starts a batch; paired reads s
 	await w.ok("read", {}, true); await w.ok("check", {}, true); assert.equal(w.calls.length, 0);
 	await w.ok("read"); const paired = await w.ok("read", {}, true);
 	assert.deepEqual(paired.rules[0].words, phrase); assert.equal(w.calls.length, 1); assert.ok(w.calls[0]!.length > 1);
+});
+test("a paired update check gets the original, and the local page can add a cached bilingual release summary", async () => {
+	const calls: string[][] = [], repo = "github:sample/code";
+	const w = world([], async (_model, inputs) => {
+		calls.push(inputs.filter(i => i.notes).map(i => i.text));
+		return JSON.stringify(inputs.map(({ id }) => ({ id, ...phrase })));
+	}, async (source, old, next) => source === repo ? `Changes from ${old} to ${next}.` : "");
+	const file = join(w.agent, "npm/node_modules/pi-code/package.json"); put(file, { ...read(file), repository: repo });
+	put(join(w.stateDir, "config.json"), { toolbox: { model: "test/small" } });
+	const first = await w.ok("check", {}, true), original = "Changes from 1.0.0 to 2.0.0.";
+	assert.deepEqual(first.packages[0].notes, { text: original }); assert.equal(calls.length, 0);
+	await w.ok("read"); const next = await w.ok("check", {}, true);
+	assert.deepEqual(next.packages[0].notes, { text: original, words: phrase }); assert.deepEqual(calls, [[original]]);
+});
+test("a failed hash is retried only after a full day and never by a background read", async t => {
+	t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+	const w = wordsWorld(() => null); w.enable(); const first = await w.ok("read");
+	t.mock.timers.tick(86_399_999); await w.ok("read"); assert.equal(w.calls.length, 1);
+	t.mock.timers.tick(1); await w.ok("read", { revision: first.revision }); assert.equal(w.calls.length, 1);
+	await w.ok("read"); assert.equal(w.calls.length, 2);
 });
 test("the same text is asked once, even in two files and after another open", async () => {
 	const w = wordsWorld(); w.enable(); put(join(w.agent, "rules/again.md"), "Checks a draft.");
