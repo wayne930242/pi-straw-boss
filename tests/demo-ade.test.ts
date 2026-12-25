@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { plainError } from "../gui/adeerror.ts";
+import { DIFF_LINES, nearCompact } from "../gui/adelimits.ts";
+import { learn, sessionOf } from "../gui/agent.ts";
+import { adeFromUrl, adeHistory } from "../gui/demo-ade.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
+import { m } from "../gui/paraglide/messages.js";
+
+// The demo's `?ade`: what a pass over ADE could not see before. The rest of the demo is untouched without it.
+const mains = (net: Net) => net.bases.flatMap((b) => b.tabs.flatMap((t) => t.units));
+
+test("?ade adds an agent an error stopped, a full one with an edit's diff, and one that goes on in a new session; without it nothing", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	let net: Net = { bases: [] };
+	const change = (edit: (n: Net) => void) => ((net = structuredClone(net)), edit(net), learn(net));
+	adeFromUrl(net, change, "?kinds");
+	assert.deepEqual([net.bases, adeHistory("a1")], [[], undefined]);
+	adeFromUrl(net, change, "?ade=5");
+	learn(net);
+	assert.notEqual(plainError(adeHistory("ade/error")!.at(-1)!.error).title, m.ade_err_other());
+	const near = adeHistory("ade/near")!, full = mains(net).find((u) => u.key === "ade/near")!;
+	assert.equal(nearCompact(near.at(-1)!.ctx, full.compact?.at), 170_000);
+	const edit = near.find((it) => it.diff)!, signs = (sign: string) => edit.diff!.split("\n").filter((l) => l.startsWith(sign)).length;
+	assert.ok(edit.diff!.split("\n").length > DIFF_LINES);
+	assert.deepEqual(edit.edits, [signs("+"), signs("-")]);
+	for (const n of [1, 2]) {
+		t.mock.timers.tick(n === 1 ? 5000 : 3000);
+		assert.equal(mains(net).length, 2, "the one before has left");
+		t.mock.timers.tick(2000);
+		assert.equal(sessionOf("ade/hand")?.key, `ade/hand-${n}`);
+		assert.ok(adeHistory(`ade/hand-${n}`)!.at(-1)!.text!.includes(`session ${n + 1} `));
+	}
+});

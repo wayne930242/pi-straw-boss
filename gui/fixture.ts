@@ -19,6 +19,7 @@ import type { Answer } from "./post.ts";
 import { type Source, WATCHDOG_MS } from "./stream.ts";
 import { openThen } from "./terminalthen.ts";
 import { kindsFromUrl } from "./demo-kinds.ts";
+import { adeFromUrl, adeHistory, isAde } from "./demo-ade.ts";
 import { asksFromUrl } from "./demo-asks.ts";
 import { trainsFromUrl } from "./demo-trains.ts";
 import { linesFromUrl } from "./demo-lines.ts";
@@ -167,6 +168,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	boardFromUrl(net, Date.now(), (change) => ((net = structuredClone(net)), change(net), current?.send("message", net))); // `?board` (demo-board.ts)
 	trainsFromUrl(net, Date.now()); // `?trains=<state>` (demo-trains.ts)
 	linesFromUrl(net, Date.now(), (change) => ((net = structuredClone(net)), change(net), current?.send("message", net))); // `?lines=<state>` (demo-lines.ts)
+	adeFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?ade`: an error, a full session, one that goes on in another (demo-ade.ts)
 	kindsFromUrl(net); // `?kinds`: one unit of every kind (demo-kinds.ts)
 	asksFromUrl(net, Date.now()); // `?asks`: the open questions to the boss (demo-asks.ts)
 	const allyParam = new URLSearchParams(location.search).get("ally"), allyScenes = (allyParam ?? "").split(","); allyDemo(net.link!, allyParam, Date.now(), (ms, change) => void setTimeout(() => ((net = structuredClone(net)), change(net.link!), (net.link!.units[0]!.at = Date.now() - 5_000), current?.send("message", net)), ms)); // `?ally=idle|crashed|trust|held|closing|rerun|stale|long|gone|mate|units|teams`, a comma list (`ask,teams`): the states of the ci-box ally base's unit card (demo-ally.ts)
@@ -174,7 +176,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	if (allyScenes.includes("ask")) Object.assign(net.link!.alerts.find((x) => x.id === "dialog/d1/D1")!.data, { answered: undefined, closed: undefined, dialog: JSON.stringify({ cancel: true, questions: [{ question: "Deploy to staging?", header: "Deploy", multiple: false, options: [{ title: "Yes" }, { title: "No" }] }, { question: "Which region?", header: "Region", multiple: false, options: [{ title: "eu-west" }, { title: "us-east" }] }] }) });
 	/** The page of the chat that ends before `before` (the end of the history when absent), the way the server pages; the head's key has its own conversation. */
 	const page = (before?: string, key?: string): Page => {
-		const history = (key === "sb-head" || key === "@head") && headNow ? headHistory(headNow) : demoHistory0;
+		const history = (key === "sb-head" || key === "@head") && headNow ? headHistory(headNow) : (adeHistory(key ?? "") ?? demoHistory0);
 		const end = before ? history.findIndex((i) => i.id === before) : history.length, start = Math.max(0, end - 150);
 		return { items: history.slice(start, end), before: start > 0 ? history[start]!.id : undefined };
 	};
@@ -194,7 +196,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 			else if (watch) {
 				this.timers.push(setTimeout(() => this.send("history", { key: watch, state: "live", reset: true, ...page(undefined, watch), ...(watch.startsWith("run-") ? { role: "run", name: watch.slice(4, 12) } : {}), ...boxes.info(watch), header: { id: watch, ...(watch === "sb-head" ? {} : { cwd: "/work/harbor-api" }) }, unreadable: 0, todos: watch === "sb-head" ? undefined : demoTodos() ?? [{ id: 1, subject: "Find where the rounding happens", status: "completed" }, { id: 2, subject: "Fix the ledger rounding before tax", status: "in_progress", activeForm: "fixing the ledger rounding", points: 2, anchor: "Credit notes round before tax", evidence: { command: "npm test -- rounding", result: "pass", sha: "a13b21c", at: "2026-11-24T09:40:00Z" } }, { id: 3, subject: "Add a regression test for credit notes", status: "pending" }] }), 250));
 				// A new reply every few seconds, so the page shows a live chat.
-				if (watch !== "sb-head") this.timers.push(setInterval(() => {
+				if (watch !== "sb-head" && !isAde(watch)) this.timers.push(setInterval(() => {
 					const n = ++live, call = `live-c${n}`;
 					this.send("history", { key: watch, reset: false, items: [{ id: `live-a${n}`, kind: "assistant", model: "harbor-1", at: new Date().toISOString(), text: `Live message ${n}`, tools: [{ id: call, name: "bash", summary: "date", args: "{}" }] }, { id: `live-r${n}`, kind: "result", callId: call, name: "bash", text: new Date().toString(), isError: false, bytes: 30 }] });
 				}, 5000));
@@ -221,7 +223,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	const advance = () => {
 		const all = units(net);
 		const pick = all[step % all.length]!;
-		if (pick.role === "train" || pick.pending?.answer || pick.ended || (pick.key === "a3" && zen === "words")) return void step++; // a dialog the page can answer stays until it is answered; a unit whose run is over stays done (src/netdata.ts)
+		if (isAde(pick.key) || pick.role === "train" || pick.pending?.answer || pick.ended || (pick.key === "a3" && zen === "words")) return void step++; // a dialog the page can answer stays until it is answered; a unit whose run is over stays done (src/netdata.ts)
 		const options = NEXT[pick.mark];
 		pick.mark = step % 17 === 16 ? "error" : options[step % options.length]!;
 		if (pick.mark === "waiting" && Date.now() < quietUntil) pick.mark = "working"; // ?zen=idle|alone
