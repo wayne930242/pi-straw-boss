@@ -162,6 +162,14 @@ test("an entry whose taker crashed before it left the waiting list is not offere
 	assert.deepEqual(w.seen(), ["offered b", "offered a"]);
 	assert.equal(existsSync(file), false);
 });
+test("the tower puts one of a chain that the duty main set further ahead: that one alone moves (box-2, 2026-12-25 23:26)", () => {
+	const { w, ids } = joined("abcdefgh"), chain = [..."habcdefg"];
+	for (const [n, x] of chain.entries()) if (n) w.change((t) => t.put({ ...t.find(ids[x]!)!.entry, pin: { at: w.wall.now() + n, behind: ids[chain[n - 1]!]! } }));
+	w.wall.advance(MIN);
+	assert.equal(names(w), "h a b c d e f g");
+	put(w, ids.d!, ids.b!);
+	assert.equal(names(w), "h a d b c e f g");
+});
 test("a place stands when a neighbour loses its own: what waited for it leaves, what it carried joins again, its booking is missed", () => {
 	const a = joined("abx"), pre = a.w.session("p").join("p"), urgent = a.w.session("u").join("u", { urgent: "c", after: { entry: pre } });
 	put(a.w, a.ids.x!, a.ids.a!); put(a.w, a.ids.b!, a.ids.a!);
