@@ -453,9 +453,9 @@ test("related entries are named as pairs: the same key in one repository, or a b
 	w.command("lint 2", { project: "api", folder: "tools", key: "lint" });
 	w.command("lint 3", { project: "web", folder: "web", key: "lint" });
 	w.command("lint 4", { project: "web", folder: "", key: "lint" });
-	w.command("smoke feat/MP-7737-recalc");
-	w.command("uat of feat/MP-7737-recalc");
-	assert.deepEqual(pairsOf(w.line.look(), resourcesOf).map((p) => [p.a.what, p.b.what, p.why]), [["gate 1", "gate 2", "both run gate of web"], ["lint 1", "lint 2", "both run lint of tools"], ["smoke feat/MP-7737-recalc", "uat of feat/MP-7737-recalc", "both name feat/mp-7737-recalc"]]);
+	w.command("smoke feat/APP-12-recalc");
+	w.command("uat of feat/APP-12-recalc");
+	assert.deepEqual(pairsOf(w.line.look(), resourcesOf).map((p) => [p.a.what, p.b.what, p.why]), [["gate 1", "gate 2", "both run gate of web"], ["lint 1", "lint 2", "both run lint of tools"], ["smoke feat/APP-12-recalc", "uat of feat/APP-12-recalc", "both name feat/app-12-recalc"]]);
 });
 
 test("nothing here writes a field of a todo: an entry only names it", () => {
