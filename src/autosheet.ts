@@ -21,6 +21,8 @@ export interface Mark {
 	answer: { replies: [Reply] } | { cancel: true } | { workspace: string; press: Record<string, unknown> };
 }
 export type Marks = Map<string, Mark>;
+/** What he typed himself inside a mark. */
+export const wordsOf = ({ answer }: Pick<Mark, "answer">) => "replies" in answer ? answer.replies[0].note ?? answer.replies[0].text : undefined;
 const risk = { production: "正式區", delete: "刪除", access: "權限", money: "花錢", outside: "對外" };
 const english = { production: "production", delete: "delete", access: "access", money: "money", outside: "external" };
 const plain = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, " ");
@@ -52,12 +54,12 @@ interface Option { label: string; answer?: Mark["answer"]; index?: number }
 interface Detail { row: Row; closed?: boolean; width?: number; shown?: Set<number>; unseen?: number; options: Option[]; index: number; scroll: number; follow: boolean; editing?: "note" | "text" }
 export interface SheetMemory {
 	marks: Marks;
-	draft?: { key: string; digest: string; index: number; field: "note" | "text"; text: string };
+	draft?: { key: string; name: string; digest: string; index: number; field: "note" | "text"; text: string };
 }
 interface Screen {
 	memory: SheetMemory; tool: boolean; lang: Locale; ui: Pick<ExtensionContext["ui"], "custom">; first: Snapshot;
 	blocked(active: boolean, label: string): void;
-	showDraft(text: string): void;
+	showDraft(name: string, text: string): void;
 	signal: AbortSignal; stopped(): string | undefined; now(): number;
 	every(fn: () => void, ms: number): () => void; refresh(): Promise<Snapshot>;
 }
@@ -68,6 +70,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 	const changed: string[] = [], seen = new Map<string, string>();
 	let snapshot = d.first, list = rows(snapshot, zh), at = 0, top = 0, detail: Detail | undefined, confirm: Marks | undefined, hint = "";
 	let locked = d.tool || !!memory.draft, unlocking = false;
+	// The confirmation: whether the cursor is on its send row, and when its frame was first on screen.
+	let sendRow = false, confirmAt = 0;
 	const current = () => list[at], choices = (r: Row): Option[] => {
 		if (r.wait) {
 			const { wait, tower } = r.wait;
@@ -81,12 +85,25 @@ export async function drawSheet(d: Screen): Promise<End> {
 		const picks = order.map((index): Option => ({ index, label: options[index]! + (index !== n.recommend ? "" : zh ? "（建議）" : " (recommended)"), answer: { replies: [{ choices: [index] }] } }));
 		return [...picks, { label: zh ? "自己寫" : "Write my answer" }, { label: zh ? "拒絕" : "Decline", answer: { cancel: true } }];
 	};
-	const mark = (r: Row, label: string, answer: Mark["answer"]) => marks.set(r.key, { name: r.name, digest: r.digest, answerId: randomUUID(), label, answer });
+	const lose = (key: string) => { const m = marks.get(key), words = m && wordsOf(m); if (words) d.showDraft(m.name, words); };
+	const unmark = (key: string) => { lose(key); return marks.delete(key); };
+	const mark = (r: Row, label: string, answer: Mark["answer"]) => {
+		if (!wordsOf({ answer })) lose(r.key);
+		marks.set(r.key, { name: r.name, digest: r.digest, answerId: randomUUID(), label, answer });
+	};
 	const recommend = (r: Row) => { if (r.card && seen.get(r.key) === r.digest && !marks.has(r.key)) { const o = choices(r)[0]!; mark(r, o.label, o.answer!); } };
 	const risks = (r: Row) => {
 		const n = r.card?.need;
 		return n ? [...n.touches.map(k => kinds[k]), n.undo === false ? zh ? "不能復原" : "irreversible" : zh ? "可復原" : "reversible"].join(zh ? " · " : ", ") : "";
 	};
+	/** The card versions a key of the list acts on. One never shown is not among them. */
+	const actsOn = (data: string) => {
+		const r = current(), all = data === "A" || matchesKey(data, "shift+a");
+		if (confirm || !r) return "";
+		if (matchesKey(data, "space")) return versions([r]);
+		return versions(list.filter(x => (all || x.group === r.group) && seen.get(x.key) === x.digest));
+	};
+	const versions = (items: Row[]) => items.map(r => `${r.key} ${r.digest}`).join("\n");
 	const counts = () => {
 		const picked = list.filter(r => confirm!.has(r.key)), many = (test: (r: Row) => boolean) => picked.filter(test).length;
 		const declined = many(r => { const a = confirm!.get(r.key)!.answer; return "cancel" in a || ("press" in a && a.press.act === "decline"); });
@@ -98,14 +115,15 @@ export async function drawSheet(d: Screen): Promise<End> {
 	const lineOf = (items: Row[], i: number) => i + new Set(items.slice(0, i + 1).map(r => r.group)).size;
 	const update = (s: Snapshot) => {
 		const before = current(), next = rows(s, zh), same = next.findIndex(r => r.key === before?.key), invalid = [];
-		for (const [key, m] of marks) if (!next.some(r => r.key === key && r.digest === m.digest)) { marks.delete(key); invalid.push(m.name); }
-		const displaced = before && before.digest !== next[same]?.digest;
+		for (const [key, m] of marks) if (!next.some(r => r.key === key && r.digest === m.digest)) { unmark(key); invalid.push(m.name); }
+		// Cards in a list that was empty are new under his fingers as well.
+		const displaced = before ? before.digest !== next[same]?.digest : next.length > 0;
 		if (displaced) {
 			if (detail?.editing) detail.closed = true; else detail = undefined;
-			if (!invalid.includes(before.name)) invalid.push(before.name);
+			if (before && !invalid.includes(before.name)) invalid.push(before.name);
 		}
+		if (!detail?.editing && (displaced || (confirm && invalid.length))) { locked = true; unlocking = false; }
 		if (invalid.length) {
-			if (!detail?.editing && (displaced || confirm)) { locked = true; unlocking = false; }
 			confirm = undefined;
 			hint = `${invalid.join(", ")}: ${zh ? "已變更或關閉，未勾選" : "changed or closed; unmarked"}`;
 			changed.push(hint);
@@ -122,15 +140,15 @@ export async function drawSheet(d: Screen): Promise<End> {
 	try {
 		await d.ui.custom<void>((tui, theme, _keys, done) => {
 			let settled = false, checking = false, active = d.now(), drawn = false, editor: ReturnType<typeof sheetField> | undefined, focused = true;
-			let failedSince: number | undefined, pendingSend: Marks | undefined;
+			let failedSince: number | undefined, pendingSend: Marks | undefined, waiting: { data: string; on: string } | undefined;
 			const offline = zh ? "伺服器沒有回應，暫停送出" : "Server not responding. Sending paused";
 			const finish = (reason?: string, batch?: Marks) => {
 				if (settled) return;
 				settled = true;
 				if (editor && detail?.editing && editor.words()) {
 					const { row, index, editing } = detail;
-					if (detail.closed) d.showDraft(editor.words());
-					else memory.draft = { key: row.key, digest: row.digest, index, field: editing, text: editor.words() };
+					if (detail.closed) d.showDraft(row.name, editor.words());
+					else memory.draft = { key: row.key, name: row.name, digest: row.digest, index, field: editing, text: editor.words() };
 				}
 				result = { changed, reason, batch }; done();
 			};
@@ -151,9 +169,13 @@ export async function drawSheet(d: Screen): Promise<End> {
 					if (next.waits.auto || next.round?.state === "night") return finish(zh ? "自動模式已開啟" : "Auto mode started");
 					if (snapshot.round?.id !== next.round?.id || snapshot.round?.state !== next.round?.state) return finish(zh ? "本輪已結束或換輪" : "The round ended or changed");
 					// An Enter can join this look. Validate the marks before accepting it, even for a dedicated final look.
-					update(next);
+					const shown = versions(list); update(next);
+					if (waiting && (locked || waiting.on !== actsOn(waiting.data))) {
+						stopKey(); waiting = undefined;
+						if (!locked) hint = zh ? "清單剛更新，請再按一次" : "The list just changed. Press the key again";
+					}
 					if (pendingSend && confirm === pendingSend && drawn && !d.stopped() && !signal.aborted) return finish(undefined, pendingSend);
-					if (!confirm) { stopKey(); drawn = false; }
+					if (!confirm && versions(list) !== shown) drawn = false;
 				} catch {
 					if (!settled) failedSince ??= d.now();
 				} finally { checking = false; pendingSend = undefined; if (!settled) tui.requestRender(); }
@@ -175,23 +197,27 @@ export async function drawSheet(d: Screen): Promise<End> {
 					edit(draft.field); editor!.set(draft.text);
 				} else {
 					hint = zh ? "草稿所屬的卡片已變更或關閉，未套用" : "Draft not applied: card changed or closed";
-					d.showDraft(draft.text);
+					d.showDraft(draft.name, draft.text);
 				}
 				memory.draft = undefined;
 			}
-			const key = (data: string) => {
+			// `waited`: pressed on a frame that showed its cards, which have not changed since.
+			const key = (data: string, waited = false) => {
 				const r = detail?.row ?? current(), back = matchesKey(data, "escape"), enter = matchesKey(data, "enter"), step = matchesKey(data, "down") ? 1 : matchesKey(data, "up") ? -1 : 0;
 				if (confirm) {
 					if (back) return finish(left);
-					if (!enter) { confirm = undefined; drawn = false; }
-					else if (drawn && failedSince === undefined) void refresh(confirm);
+					// Nobody asked for a sheet the agent opened, so he may still be typing for elsewhere, and a sentence can hold an `s` and an Enter with any pause between. Only an arrow is never part of a text.
+					if (d.tool && step) { if (drawn && sendRow !== step > 0) { sendRow = step > 0; pendingSend = undefined; drawn = false; } return; }
+					if (enter && !drawn) return;
+					if (!enter || lastKey - confirmAt < 1000 || (d.tool && !sendRow)) { confirm = undefined; drawn = false; }
+					else if (failedSince === undefined) void refresh(confirm);
 					return;
 				}
 				if (detail && r) {
 					const o = detail.options[detail.index]!;
 					if (detail.editing && editor) {
 						if (back) {
-							if (detail.closed) { if (editor.words()) d.showDraft(editor.words()); detail = undefined; drawn = false; }
+							if (detail.closed) { if (editor.words()) d.showDraft(r.name, editor.words()); detail = undefined; drawn = false; }
 							else detail.editing = undefined;
 							editor = undefined; return;
 						}
@@ -216,15 +242,15 @@ export async function drawSheet(d: Screen): Promise<End> {
 					return;
 				}
 				if (back) return finish(left);
-				if (!r || (!drawn && !step)) return;
+				if (!r || (!drawn && !step && !waited)) return;
 				hint = "";
 				if (step) { at = Math.max(0, Math.min(list.length - 1, at + step)); drawn = false; }
 				else if (enter || (matchesKey(data, "space") && r.wait && !marks.has(r.key))) {
 					detail = { row: r, options: choices(r), index: 0, scroll: 0, follow: false }; drawn = false;
-				} else if (matchesKey(data, "space")) { if (!marks.delete(r.key)) recommend(r); }
+				} else if (matchesKey(data, "space")) { if (!unmark(r.key)) recommend(r); }
 				else if (data === "A" || matchesKey(data, "shift+a")) list.forEach(recommend);
 				else if (matchesKey(data, "a")) list.filter(x => x.group === r.group).forEach(recommend);
-				else if (matchesKey(data, "s") && marks.size) { confirm = new Map(marks); drawn = false; }
+				else if (matchesKey(data, "s") && marks.size) { confirm = new Map(marks); sendRow = false; confirmAt = 0; drawn = false; }
 			};
 			return {
 				get focused() { return focused; }, set focused(v: boolean) { focused = v; if (editor) editor.view.focused = v; },
@@ -232,15 +258,15 @@ export async function drawSheet(d: Screen): Promise<End> {
 				handleInput(data) {
 					if (settled || signal.aborted || isKeyRelease(data)) return;
 					const no = d.stopped(); if (no) return finish(no);
-					active = d.now(); stopKey();
+					active = d.now(); stopKey(); waiting = undefined;
 					const repeat = isKeyRepeat(data), arrow = matchesKey(data, "up") || matchesKey(data, "down");
 					const adjacent = active - lastKey < 30, burst = adjacent || (data.length > 1 && !parseKey(data));
 					lastKey = active;
-					// Only a run of arrows can unlock. Text on either edge of the same burst keeps the gate shut.
+					// Only a run of arrows can unlock, and none that began before the lock. Text on either edge of the same burst keeps the gate shut.
 					if (!adjacent) unlocking = false;
 					if (locked || unlocking) {
 						if (matchesKey(data, "escape")) return finish(left);
-						if (!arrow || (locked && adjacent)) {
+						if (!arrow || (locked && (adjacent || repeat))) {
 							locked = true; unlocking = false; tui.requestRender(); return;
 						}
 						locked = false; unlocking = true;
@@ -248,14 +274,15 @@ export async function drawSheet(d: Screen): Promise<End> {
 					if (detail?.editing) {
 						if (!repeat || matchesKey(data, "backspace") || matchesKey(data, "left") || matchesKey(data, "right")) key(data);
 					} else if ((repeat || burst) && (!arrow || confirm)) {
-						if (confirm) { confirm = undefined; drawn = false; }
+						if (confirm && !(d.tool && arrow)) { confirm = undefined; drawn = false; }
 					} else if (drawn && (confirm ? matchesKey(data, "enter") : !detail && (matchesKey(data, "space") || matchesKey(data, "a") || matchesKey(data, "shift+a") || data === "A"))) {
 						// Wait for the trailing edge too: the first key of a burst must not act on its own.
+						waiting = { data, on: actsOn(data) };
 						stopKey = d.every(() => {
 							if (d.now() - lastKey < 30) return;
-							stopKey(); if (settled || signal.aborted) return;
+							stopKey(); waiting = undefined; if (settled || signal.aborted) return;
 							const why = d.stopped(); if (why) return finish(why);
-							if (drawn) key(data); if (!settled) tui.requestRender();
+							key(data, true); if (!settled) tui.requestRender();
 						}, 30);
 					} else key(data);
 					if (!settled) tui.requestRender();
@@ -276,11 +303,14 @@ export async function drawSheet(d: Screen): Promise<End> {
 					};
 					if (confirm) {
 						const [title, ...rest] = counts();
-						const body = rest.flatMap(wrap), keys = pendingSend === confirm ? zh ? "檢查中" : "Checking…" : zh ? "Enter 確認送出 · ← 修改 · Esc 離開不送" : "Enter confirm · ← edit · Esc leave without sending";
+						const picks = zh ? ["回到清單", `送出這 ${confirm.size} 張`] : ["Back to the list", `Send (${confirm.size})`];
+						const body = [...rest, ...(d.tool ? picks.map((s, i) => `${i === Number(sendRow) ? "❯" : " "} ${s}`) : [])].flatMap(wrap);
+						const keys = pendingSend === confirm ? zh ? "檢查中" : "Checking…" : d.tool ? zh ? "↓ 移到「送出」，再按 Enter · Esc 離開不送" : "↓ to the send row, then Enter · Esc leave without sending" : zh ? "Enter 確認送出 · ← 修改 · Esc 離開不送" : "Enter confirm · ← edit · Esc leave without sending";
 						if (visibleWidth(title!) > cols || 1 + body.length + wrap(keys).length > height) {
 							drawn = false;
 							return frame(zh ? "請放大終端機以核對張數" : "Enlarge the terminal to see all counts", [], zh ? "← 修改 · Esc 離開不送" : "← edit · Esc leave without sending");
 						}
+						confirmAt ||= d.now();
 						return frame(title!, body, keys);
 					}
 					const r = detail?.row ?? current();

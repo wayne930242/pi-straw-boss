@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { asBoss } from "./autoscope.ts";
-import { drawSheet, type Marks, type SheetMemory, sheetTitle, type Snapshot } from "./autosheet.ts";
+import { drawSheet, type Marks, type SheetMemory, sheetTitle, type Snapshot, wordsOf } from "./autosheet.ts";
 import { clock } from "./autostate.ts";
 import type { Here } from "./heremark.ts";
 import type { Ask } from "./host.ts";
@@ -8,6 +8,7 @@ import { every } from "./lanface.ts";
 import { localeOf } from "./locale.ts";
 import { ANSWERS_MAX } from "./server/autoanswer.ts";
 import { readRound, type Round } from "./server/autoround.ts";
+import { listen, say } from "./sheetwords.ts";
 import type { Kit } from "./state.ts";
 import { read } from "./waitcmd.ts";
 import { questionStatus } from "./waitquestion.ts";
@@ -37,8 +38,10 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 	const waits = () => read({ ask: req => ask(req), own: undefined }, undefined, { ask: true });
 	const snapshot = async (): Promise<Snapshot> => ({ ...await get(), waits: await waits() });
 	let stopStatus: (() => void) | undefined, checking = false, active: AbortController | undefined;
-	let shutdown = false;
-	const showDraft = (text: string) => tell(`${lang() === "zh-TW" ? "草稿未保留，請複製：" : "Draft not kept. Copy it here:"}\n${text}`, "warning");
+	// While this session is on screen `say` shows at once; after its shutdown the next session does (sheetwords.ts).
+	let shutdown = false, deafen = () => {}, sending: { cards: number; done: Promise<void> } | undefined;
+	const show = (text: string) => tell(text, "warning"); // pi overwrites an info notice with the next one
+	const showDraft = (name: string, text: string) => (shutdown ? say : show)(`${lang() === "zh-TW" ? `${name}：你寫的內容沒有保留，請複製：` : `${name}: your words were not kept. Copy them here:`}\n${text}`);
 	const kept = () => {
 		const zh = lang() === "zh-TW";
 		return [memory.draft ? zh ? "草稿已保留，重開同一張卡可繼續。" : "Draft kept. Reopen the same card to continue." : "",
@@ -71,7 +74,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 	const watch = (owner = true) => { following = owner; stopStatus ??= timer(() => void status(), 2000); void status(); };
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
-		shutdown = false;
+		shutdown = false; deafen = listen(show);
 		const saved = processState[KEPT];
 		if (saved?.dir === guiDir && saved.session === ctx.sessionManager.getSessionId()) {
 			delete processState[KEPT];
@@ -81,13 +84,25 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 		const local = readRound(guiDir);
 		if (local?.state === "collecting") watch(collecting(local));
 	});
-	pi.on("session_shutdown", (event, ctx) => {
-		shutdown = true;
+	pi.on("session_shutdown", async (event, ctx) => {
+		const zh = lang() === "zh-TW";
+		shutdown = true; deafen();
 		active?.abort(); clear();
+		if (sending) {
+			// The reply takes milliseconds. Past two seconds the result follows on its own, to the session then on screen.
+			const { cards, done } = sending, late = Promise.withResolvers<void>(), stop = timer(late.resolve, 2000);
+			await Promise.race([done, late.promise]); stop();
+			if (sending) say(zh ? `${cards} 張已送出，還不知道結果。用 /boss auto ask 核對。` : `Sent ${cards}, result not known yet. Check with /boss auto ask.`);
+		}
 		if (event.reason === "reload" && (marks.size || memory.draft)) {
 			processState[KEPT] = { dir: guiDir, session: ctx.sessionManager.getSessionId(), memory: { marks: new Map(marks), draft: memory.draft } };
-			tell(kept());
-		} else if (memory.draft) showDraft(memory.draft.text);
+			say(kept());
+		} else {
+			const words = new Map([...marks.values()].map(m => [m.name, wordsOf(m)]));
+			if (memory.draft && words.get(memory.draft.name) !== memory.draft.text) showDraft(memory.draft.name, memory.draft.text);
+			for (const [name, text] of words) if (text) showDraft(name, text);
+			if (marks.size) say(zh ? `${marks.size} 張勾選未保留。` : `${marks.size} marks not kept.`);
+		}
 		marks.clear(); memory.draft = undefined;
 	});
 
@@ -107,29 +122,35 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 	}
 
 	async function send(batch: Marks, signal: AbortSignal, zh: boolean) {
-		const entries = [...batch], failures: string[] = [];
+		const entries = [...batch], failures: string[] = [], left = new Set(batch.keys());
 		const needs = entries.flatMap(([id, m]) => "press" in m.answer ? [] : [{ id, digest: m.digest, answerId: m.answerId, ...m.answer }]);
-		const refused = (id: string, why: string) => failures.push(`${batch.get(id)!.name}: ${why}`);
-		const check = () => { const no = stopped(); if (signal.aborted || no) throw new Error(no ?? "Stopped"); };
-		for (let i = 0; i < needs.length; i += ANSWERS_MAX) {
-			check();
-			const answers = needs.slice(i, i + ANSWERS_MAX), r = await ask({ cmd: "auto-answer", ...identity(), answers });
-			const results = new Map(((r.results ?? []) as Result[]).map(x => [x.id, x]));
-			for (const { id } of answers) {
-				const result = results.get(id);
-				if (r.ok && result?.status === 200) marks.delete(id);
-				else refused(id, result?.reason ?? result?.outcome ?? r.error ?? "No receipt");
+		const accepted = (id: string) => { marks.delete(id); left.delete(id); };
+		const refused = (id: string, why: string) => { failures.push(`${batch.get(id)!.name}: ${why}`); left.delete(id); };
+		const check = () => { const no = stopped(); if (signal.aborted || no) throw new Error(no ?? (zh ? "已中止，沒有送出" : "Stopped, not sent")); };
+		let sent = 0;
+		try {
+			for (let i = 0; i < needs.length; i += ANSWERS_MAX) {
+				check();
+				const answers = needs.slice(i, i + ANSWERS_MAX), r = await ask({ cmd: "auto-answer", ...identity(), answers });
+				const results = new Map(((r.results ?? []) as Result[]).map(x => [x.id, x]));
+				for (const { id } of answers) {
+					const result = results.get(id);
+					if (r.ok && result?.status === 200) { accepted(id); sent++; }
+					else refused(id, result?.reason ?? result?.outcome ?? r.error ?? "No receipt");
+				}
 			}
+			for (const [key, m] of entries) {
+				if (!("press" in m.answer)) continue;
+				check();
+				// No `asker`: even if the collector raised this wait, its owner needs the actual notice, not the sheet's counts.
+				const r = await ask({ cmd: "tower-memory", via: "ask", workspace: m.answer.workspace, json: { ...m.answer.press, sheetDigest: m.digest } });
+				if (r.ok && r.status === 200) { accepted(key); sent++; }
+				else refused(key, (r.body as { reason?: string } | undefined)?.reason ?? r.error ?? "No receipt");
+			}
+		} catch (e) {
+			// What went before still counts: name the rest in one line.
+			if (left.size) failures.push(`${[...left].map(id => batch.get(id)!.name).join(", ")}: ${e instanceof Error ? e.message : String(e)}`);
 		}
-		for (const [key, m] of entries) {
-			if (!("press" in m.answer)) continue;
-			check();
-			// No `asker`: even if the collector raised this wait, its owner needs the actual notice, not the sheet's counts.
-			const r = await ask({ cmd: "tower-memory", via: "ask", workspace: m.answer.workspace, json: { ...m.answer.press, sheetDigest: m.digest } });
-			if (r.ok && r.status === 200) marks.delete(key);
-			else refused(key, (r.body as { reason?: string } | undefined)?.reason ?? r.error ?? "No receipt");
-		}
-		const sent = batch.size - failures.length;
 		return [zh ? `已送出 ${sent} 張。` : `Sent ${sent}.`, ...failures].join("\n");
 	}
 
@@ -146,18 +167,21 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 		if (active) throw new Error("The sheet is open already.");
 		const ac = active = new AbortController(), abort = () => ac.abort();
 		signal?.addEventListener("abort", abort, { once: true }); if (signal?.aborted) abort();
-		let message: string;
+		let message: string, batch = false;
+		const over = Promise.withResolvers<void>();
 		try {
 			const first = { ...current, waits: await waits() };
 			if (first.waits.auto || first.round?.state === "night" || stopped() || ac.signal.aborted) throw new Error(stopped() ?? "Sheet stopped");
 			if (collecting(first.round)) watch();
 			message = await asBoss(() => d.here(async () => {
 				const out = await drawSheet({ showDraft, blocked: (active, label) => questionStatus(pi, active, label), tool, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
+				if (out.batch) { batch = true; sending = { cards: out.batch.size, done: over.promise }; }
 				const result = out.batch ? await send(out.batch, ac.signal, zh) : out.reason;
 				return [...out.changed, result, ...(!shutdown && (!out.batch || marks.size) ? [kept()] : [])].join("\n");
 			}));
 		} catch (e) { message = `${String(e)}\n${kept()}`; } finally { signal?.removeEventListener("abort", abort); active = undefined; void status(); }
-		if (!shutdown) tell(message);
+		if (!shutdown) tell(message); else if (batch) say(message);
+		sending = undefined; over.resolve();
 		return message;
 	}
 	return { alert, open };
