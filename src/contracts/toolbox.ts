@@ -14,25 +14,28 @@ export type ToolboxRequest = { project?: string; revision?: string } & (
 export const FULL_STARTER = ["pi-web-access", "@pify/memory", "cc-safety-net", "@juicesharp/rpiv-ask-user-question", "pi-todo-ledger", "pi-better-show", "pi-robot-hand", "pi-todo-monitor", "pi-mcp-adapter", "pi-anchorloop"] as const;
 export type Scope = "user" | "project";
 export type Part = "extensions" | "skills" | "prompts" | "themes";
-export type Purpose = { by: "sb"; en: string; zh: string } | { by: "author"; text: string };
+export type Purpose = { by: "sb"; en: string; zh: string; detail?: { en: string; zh: string }; original?: string } | { by: "author"; text: string };
 export interface Wording { name: string; line: string; points?: string[] }
 export interface Words { en: Wording; zh: Wording }
 export interface ReleaseNotes { text: string; words?: Words }
 export interface ToolboxPackage {
-	words?: Words; notes?: ReleaseNotes;
+	words?: Words; notes?: ReleaseNotes; current?: boolean; contents?: Partial<Record<Part, number>>;
 	id: string; name: string; version?: string; author?: string; purpose: Purpose; scope: Scope;
 	installed: boolean; protected: boolean; state: "on" | "off" | "partial";
 	off: { part: Part; path: string }[]; newer?: string; updatable: boolean; override: boolean;
 }
 export interface ToolboxSkill {
+	linked?: boolean; personalOnly?: boolean;
 	words?: Words;
 	id: string; name: string; description: string; on: boolean; scope: Scope; packageId?: string; folder: string;
 }
 export interface ToolboxRule {
+	linked?: boolean;
 	id: string; name: string; scope: Scope; original: string; generated: boolean;
 	excerpt: string; when?: "always" | "needed"; words?: Words;
 }
 export interface ToolboxRole {
+	linked?: boolean;
 	id: string; name: string; description: string; source: Scope | "shipped"; model?: string;
 	excerpt: string; words?: Words; fallback?: string;
 	/** A model in the role text wins over models.agents. */
@@ -40,6 +43,7 @@ export interface ToolboxRole {
 }
 export interface ToolboxQuestion { idle: number; busy: number; pass?: string; agents: { name: string; busy: boolean }[] }
 export interface ToolboxView {
+	checked?: boolean; warnings?: string[];
 	project?: string; projects: { id: string; name: string }[]; canInstall: boolean;
 	packages: ToolboxPackage[]; skills: ToolboxSkill[]; rules: ToolboxRule[]; roles: ToolboxRole[];
 	/** Explicit task:<category> wins over every role default. */
@@ -50,4 +54,4 @@ export interface ToolboxView {
 }
 export interface PackagePreview { name: string; version: string; author?: string; purpose: Purpose; downloads: number | null }
 export interface ToolboxSearch { results: PackagePreview[] }
-export interface ToolboxError { error: "network" | "not_found" | "pi_version" | "space" | "install" | "refused" | "invalid" | "conflict" | "unavailable"; reason: string }
+export interface ToolboxError { error: "filter" | "network" | "not_found" | "pi_version" | "space" | "install" | "refused" | "invalid" | "conflict" | "unavailable"; reason: string }

@@ -1,8 +1,9 @@
 import { homedir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Reply } from "../control.ts";
 import type { ToolboxQuestion, ToolboxRequest, ToolboxView } from "../contracts/toolbox.ts";
 import type { Session } from "../intercom/session.ts";
+import { readTowerRuns } from "../server/towerruns.ts";
 import { targetGate } from "../server/reloadgate.ts";
 import type { ReloadPasses } from "../server/reloadpass.ts";
 import { change, type Change } from "./changes.ts";
@@ -42,7 +43,7 @@ function differences(before: Record<string, Stamp> | undefined, after: Record<st
 
 export function createToolbox(o: Options) {
 	const agent = o.env.PI_CODING_AGENT_DIR || join(o.env.HOME || homedir(), ".pi/agent"), dir = join(o.stateDir, "toolbox");
-	const npm = o.registry ?? registry(o.env, dir), latest = new Map<string, string>();
+	const npm = o.registry ?? registry(o.env, dir, o.stateDir), latest = new Map<string, string>();
 	const words = createWords(o.stateDir, o.runWords ?? piWords(o.env, o.stateDir)), notes = new Map<string, string>();
 	const revisions = new Map<string, Record<string, Stamp>>(), old = new Map<string, string | undefined>();
 	let queue = Promise.resolve(), pass: string | undefined;
@@ -54,7 +55,7 @@ export function createToolbox(o: Options) {
 		for (const key of old.keys()) if (!live.has(key)) old.delete(key);
 		for (const s of seen) {
 			if (changed && (!cwd || sessions.some(t => t.id === s.session && t.cwd === cwd))) old.set(s.session, s.bridge?.id);
-			else if (s.bridge && old.has(s.session) && old.get(s.session) !== s.bridge.id && s.bridge.start === "reload") old.delete(s.session);
+			else if (s.bridge && old.has(s.session) && old.get(s.session) !== s.bridge.id) old.delete(s.session);
 		}
 		const pending = seen.filter(s => old.has(s.session));
 		const agents = pending.map(s => ({ name: s.name, busy: !["idle", "done"].includes(s.status) || !!s.subagents || !!s.monitors || s.loops }));
@@ -76,7 +77,7 @@ export function createToolbox(o: Options) {
 		for (const s of sessions) if (s.cwd && isAbsolute(s.cwd)) folders.set(digest(s.cwd), s.cwd);
 		const cwd = ask.project && folders.get(ask.project);
 		if (ask.project && !cwd) refuse("Choose a project on this computer.");
-		const location = { env: o.env, agent, cwd };
+		const location = { env: o.env, agent, cwd, pi: readTowerRuns(o.stateDir).pi };
 		let inv = await inventory(location, latest);
 		const elsewhere = ask.revision && ask.revision !== inv.revision ? differences(revisions.get(ask.revision), inv.stamps) : [];
 		let result: Change = { changed: [] };
@@ -115,7 +116,11 @@ export function createToolbox(o: Options) {
 		revisions.set(inv.revision, inv.stamps);
 		if (revisions.size > 64) revisions.delete(revisions.keys().next().value!);
 		const body: ToolboxView = {
-			project: ask.project, projects: [...folders].map(([id, path]) => ({ id, name: basename(path) || path })), canInstall: !remote,
+			project: ask.project, projects: [...folders].map(([id, path]) => {
+				const name = basename(path) || path;
+				return { id, name: [...folders.values()].some(other => other !== path && basename(other) === name) ? `${basename(dirname(path))}/${name}` : name };
+			}), canInstall: !remote, warnings: inv.warnings,
+			checked: [...inv.packages.values()].every(p => !p.row.updatable || (p.npm && latest.has(p.npm))),
 			packages: [...inv.packages.values()].map(p => p.row), skills: [...inv.skills.values()].map(s => s.row), roles: [...inv.roles.values()].map(r => r.row),
 			rules: inv.rules, models: inv.models, modelNames: inv.modelNames, tasks: inv.tasks, revision: inv.revision, elsewhere, ...result,
 			question: await agents(cwd, !!result.changed.length, ask.op === "reload", sessions),
@@ -126,6 +131,7 @@ export function createToolbox(o: Options) {
 	return async (op: string, body: Json, remote: boolean): Promise<Reply> => {
 		try {
 			const ask = request(op, body, remote);
+			if (ask.op === "read") return await serve(ask, remote);
 			const task = queue.then(() => serve(ask, remote));
 			queue = task.then(() => {}, () => {});
 			return await task;

@@ -1,22 +1,23 @@
 import { execFile } from "node:child_process";
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { discoverAgentDefinitions } from "@weihung1017/maestro/core/roles/discovery";
 import { parseModelConfig, resolveModelDefault } from "@weihung1017/maestro/core/config/model-config";
 import type { Part, Scope, ToolboxPackage, ToolboxRole, ToolboxRule, ToolboxSkill } from "../contracts/toolbox.ts";
 import { resolvePi } from "../server/runchild.ts";
 import { packageRoot, PACKAGE } from "../server/version.ts";
 import { newer } from "../semver.ts";
-import { conflict, digest, filter, json, parts, projectRoot, record, settings, strings, text, type Entry, type Settings } from "./files.ts";
+import { conflict, digest, filter, json, modelFileJson, parts, projectRoot, record, settings, strings, text, type Entry, type Settings } from "./files.ts";
 import { author } from "./registry.ts";
 import { purpose } from "./purposes.ts";
 
-export interface Location { agent: string; env: NodeJS.ProcessEnv; cwd?: string }
+export interface Location { agent: string; env: NodeJS.ProcessEnv; cwd?: string; pi?: string }
 interface PackageFile { source: string; scope: Scope; installedPath?: string; identity: string }
 interface Resource { path: string; enabled: boolean; metadata: { source: string; scope: Scope; origin: string; packageRoot?: string; baseDir?: string } }
 interface Discovery { packages: PackageFile[]; resources: Record<Part, Resource[]>; modelNames: Record<string, string> }
-function discover({ env, agent, cwd }: Location, user: Settings, project: Settings): Promise<Discovery> {
-	const pi = resolvePi(env, undefined);
+function discover({ env, agent, cwd, pi: configured }: Location, user: Settings, project: Settings): Promise<Discovery> {
+	const pi = resolvePi(env, configured);
 	return new Promise((resolve, reject) => {
 		const proc = execFile(pi.node, [join(packageRoot(), "src/toolbox/discover.mjs"), pi.cli], {
 			env: { ...env, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: agent }, cwd: packageRoot(),
@@ -31,6 +32,7 @@ function discover({ env, agent, cwd }: Location, user: Settings, project: Settin
 }
 export interface PackageData {
 	row: ToolboxPackage; identity: string; entry: Entry; index: number; root?: string; base?: Entry; npm?: string; repository?: unknown;
+	duplicates?: { index: number; entry: Entry }[];
 	enabled: { part: Part; path: string }[];
 }
 export interface SkillData { row: ToolboxSkill; path: string; pattern: string; relative: string }
@@ -44,7 +46,22 @@ function skillDescription(raw: string) {
 	const block = raw.replace(/\r/g, "").match(/^---\n([\s\S]*?)\n---/)?.[1].match(/^description:.*\n((?:[ \t]+[^\n]*(?:\n|$))+)/m)?.[1];
 	return block?.trim().replace(/\s+/g, " ") ?? "";
 }
-const md = (dir: string) => existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")).map(f => join(dir, f)) : [];
+function outside(root: string, path: string) {
+	const rel = relative(root, realpathSync(path));
+	return isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`);
+}
+// Maestro opens every file before returning its definitions. If a link leaves the project,
+// give discovery only copies of the checked files, then map its paths back to the checkout.
+function definitions(agent: string, cwd: string | undefined, safe: Map<string, string> | undefined) {
+	const stage = safe && mkdtempSync(join(tmpdir(), "sb-roles-"));
+	try {
+		if (stage && safe) {
+			mkdirSync(join(stage, ".pi/agents"), { recursive: true, mode: 0o700 });
+			for (const [path, raw] of safe) writeFileSync(join(stage, ".pi/agents", basename(path)), raw, { mode: 0o600 });
+		}
+		return discoverAgentDefinitions({ agentConfigDir: agent, cwd: stage || cwd || join(agent, "straw-boss", "no-project"), onRolePackDiscovered: e => e.register(join(packageRoot(), "roles")) });
+	} finally { if (stage) rmSync(stage, { recursive: true, force: true }); }
+}
 export const offFilter = (entry: Entry) => parts.every(k => {
 	const f = filter(entry), a = f[k];
 	return f.autoload === false ? a?.length === 1 && a[0] === "!**" : a?.length === 0;
@@ -53,7 +70,12 @@ export const offFilter = (entry: Entry) => parts.every(k => {
 /** Revisions retain only per-entry hashes and labels. A changed role body or filter counts even
  * when the projected fields are unchanged. No settings from an earlier read drive a write. */
 export async function inventory(location: Location, latest: Map<string, string>) {
-	const { agent } = location, cwd = location.cwd && projectRoot(location.cwd), dir = cwd ? join(cwd, ".pi") : agent;
+	const { agent } = location, cwd = location.cwd && projectRoot(location.cwd), dir = cwd ? join(cwd, ".pi") : existsSync(agent) ? realpathSync(agent) : agent;
+	const warnings = new Set<string>();
+	function optional<T>(path: string, read: () => T) {
+		try { return read(); } catch { warnings.add(basename(path)); }
+	}
+	const md = (dir: string) => optional(dir, () => existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")).map(f => join(dir, f)) : []) ?? [];
 	const file = join(dir, "settings.json"), globalFile = join(agent, "settings.json"), config = join(agent, "herdr-agents/config.json");
 	const rawUser = text(globalFile), rawProject = cwd ? text(file) : undefined, rawConfig = text(config);
 	const user = settings(rawUser), project = settings(rawProject), target = cwd ? project : user;
@@ -64,16 +86,18 @@ export async function inventory(location: Location, latest: Map<string, string>)
 	for (const [i, p] of result.packages.entries()) {
 		const scoped = p.scope === "project", index = i - (scoped ? user.packages?.length ?? 0 : 0);
 		const entry = (scoped ? project : user).packages![index], id = digest(p.identity), prior = packages.get(id);
-		if (prior?.row.scope === p.scope) continue; // pi takes the first declaration in each scope
+		if (prior?.row.scope === p.scope) { (prior.duplicates ??= []).push({ index, entry }); continue; }
 		const base = filter(entry).autoload === false ? prior : undefined;
-		const root = base?.root ?? p.installedPath, manifest = root && statSync(root).isDirectory() ? text(join(root, "package.json")) : undefined;
-		const meta = json(manifest), npm = p.identity.startsWith("npm:") ? p.identity.slice(4) : undefined;
+		const root = base?.root ?? p.installedPath, fileName = join(root ?? "", "package.json");
+		const manifest = root && optional(fileName, () => statSync(root).isDirectory() ? text(fileName) : undefined);
+		const meta = optional(fileName, () => json(manifest)), npm = p.identity.startsWith("npm:") ? p.identity.slice(4) : undefined;
+		if (!meta) continue;
 		const name = npm ?? (typeof meta.name === "string" ? meta.name : basename(p.identity)), version = typeof meta.version === "string" ? meta.version : undefined;
 		const protectedPackage = name === PACKAGE || meta.name === PACKAGE || (!!root && realpathSync(root) === realpathSync(packageRoot()));
 		const state = offFilter(entry) || (base?.row.state === "off" && !parts.some(k => filter(entry)[k]?.some(s => !/^[!-]/.test(s)))) ? "off" : "on";
 		const next = npm && latest.get(npm), installed = !!root && (!npm || (!!version && meta.name === npm));
 		const row: ToolboxPackage = { id, name, version, author: author(meta.author), purpose: purpose(name, meta.description), scope: p.scope, installed, protected: protectedPackage,
-			state, off: [], override: !!prior, updatable: !!npm && installed && (!cwd || (scoped && !base)), ...(next && version && newer(next, version) && { newer: next }) };
+			state, off: [], current: !!(next && version && next === version), override: !!prior, updatable: !!npm && installed && (!cwd || (scoped && !base)), ...(next && version && newer(next, version) && { newer: next }) };
 		const data: PackageData = { row, identity: p.identity, entry, index, root, npm, repository: meta.repository, base: base?.entry, enabled: [] };
 		packages.set(id, data); bindings.set(`${p.scope}:${p.source}`, data);
 		mark(`${id}:${p.scope}`, name, [entry, manifest]);
@@ -83,20 +107,30 @@ export async function inventory(location: Location, latest: Map<string, string>)
 		const pkg = bound && packages.get(bound.row.id), pattern = pkg?.root ? posix(relative(pkg.root, path)) : posix(path);
 		if (pkg) (enabled ? pkg.enabled : pkg.row.off).push({ part, path: pattern });
 		if (part !== "skills" || pkg?.row.state === "off") continue;
-		const raw = text(path) ?? "", id = digest([pkg?.row.id, pattern]);
+		const linked = !!cwd && m.scope === "project" && optional(path, () => outside(cwd, path)) !== false;
+		const raw = linked ? "" : optional(path, () => text(path)), id = digest([pkg?.row.id, pattern]);
+		if (raw === undefined) continue;
 		const name = field(raw, "name") || (basename(path) === "SKILL.md" ? basename(dirname(path)) : basename(path, ".md"));
-		const row: ToolboxSkill = { id, name, on: enabled, description: skillDescription(raw), scope: m.scope, packageId: pkg?.row.id, folder: dirname(path) };
+		const row: ToolboxSkill = { id, name, on: enabled, description: skillDescription(raw), scope: m.scope, packageId: pkg?.row.id, folder: linked ? "" : dirname(path), linked, personalOnly: !!cwd && m.scope === "user" && !pkg };
 		skills.set(id, { row, path, pattern, relative: posix(relative(m.baseDir ?? dir, path)) }); mark(id, name, [raw, row]);
 	}
-	for (const { row, entry, base, enabled } of packages.values()) {
-		if (row.state === "on" && (row.off.length || [entry, base].some(e => e && parts.some(k => filter(e)[k] !== undefined)))) row.state = "partial";
+	for (const { row, enabled } of packages.values()) {
+		if (row.state === "on" && row.off.length) row.state = "partial";
+		const counts: NonNullable<ToolboxPackage["contents"]> = {};
+		for (const { part } of [...enabled, ...row.off]) counts[part] = (counts[part] ?? 0) + 1;
+		row.contents = counts;
 		mark(row.id, row.name, [row.off, enabled]);
 	}
 	const rules: ToolboxRule[] = [], linked = md(join(agent, "rules"));
-	const roots = new Set(linked.filter(path => existsSync(path)).map(path => dirname(dirname(realpathSync(path)))));
+	const roots = new Set(linked.flatMap(path => optional(path, () => [dirname(dirname(realpathSync(path)))]) ?? []));
 	function rule(path: string, scope: Scope) {
-		if (!existsSync(path) || !statSync(path).isFile()) return;
-		const raw = text(path)!, name = basename(path), id = digest(["rule", path]);
+		if (!existsSync(path)) return;
+		const name = basename(path), id = digest(["rule", path]);
+		if (cwd && scope === "project" && outside(cwd, path)) {
+			rules.push({ id, name, scope, linked: true, original: "", generated: false, excerpt: "" }); mark(id, name, "linked"); return;
+		}
+		if (!statSync(path).isFile()) { warnings.add(name); return; }
+		const raw = text(path)!;
 		let original = realpathSync(path);
 		if (path === join(agent, "AGENTS.md")) for (const root of roots) {
 			for (const template of ["AGENTS.md.in", "AGENTS.unattended.md.in"]) {
@@ -108,15 +142,15 @@ export async function inventory(location: Location, latest: Map<string, string>)
 			field(raw, "paths") !== undefined || field(raw, "globs") || field(raw, "alwaysApply") === "false" ? "needed" : undefined;
 		rules.push({ id, name, scope, original, generated: original !== realpathSync(path), when, excerpt: excerpt(raw) }); mark(id, name, [original, raw]);
 	}
-	for (const path of [join(agent, "AGENTS.md"), join(agent, "CLAUDE.md"), ...linked]) rule(path, "user");
-	if (cwd) for (const path of [join(cwd, "AGENTS.md"), join(cwd, "CLAUDE.md"), ...md(join(dir, "rules")), ...md(join(cwd, ".claude/rules"))]) rule(path, "project");
+	for (const path of [join(agent, "AGENTS.md"), join(agent, "CLAUDE.md"), ...linked]) optional(path, () => rule(path, "user"));
+	if (cwd) for (const path of [join(cwd, "AGENTS.md"), join(cwd, "CLAUDE.md"), ...md(join(dir, "rules")), ...md(join(cwd, ".claude/rules"))]) optional(path, () => rule(path, "project"));
 	const modelConfig = parseModelConfig(json(rawConfig)), tasks: Record<string, string[]> = { ...modelConfig.tasks };
 	const models = new Set([modelConfig.default, ...Object.values(modelConfig.agents), ...Object.values(tasks).flat()]);
 	for (const s of [user, project]) {
 		if (typeof s.defaultProvider === "string" && typeof s.defaultModel === "string") models.add(`${s.defaultProvider}/${s.defaultModel}`);
 		if (strings(s.enabledModels)) s.enabledModels.forEach(m => models.add(m));
 	}
-	const modelFile = text(join(agent, "models.json")), custom = json(modelFile).providers;
+	const modelFile = optional("models.json", () => text(join(agent, "models.json"))), custom = optional("models.json", () => modelFileJson(modelFile).providers);
 	if (record(custom)) for (const [provider, spec] of Object.entries(custom)) if (record(spec)) {
 		if (record(spec.modelOverrides)) for (const [id, entry] of Object.entries(spec.modelOverrides)) {
 			if (record(entry) && typeof entry.name === "string" && entry.name.trim()) result.modelNames[`${provider}/${id}`] = entry.name;
@@ -127,8 +161,15 @@ export async function inventory(location: Location, latest: Map<string, string>)
 		}
 	}
 	const roles = new Map<string, { row: ToolboxRole; path: string; raw: string }>();
-	for (const def of discoverAgentDefinitions({ agentConfigDir: agent, cwd: cwd || join(agent, "straw-boss", "no-project"), onRolePackDiscovered: e => e.register(join(packageRoot(), "roles")) })) {
-		const { name, path } = def, id = digest(["role", name]), raw = text(path)!;
+	const safe = new Map<string, string>();
+	if (cwd) for (const path of md(join(dir, "agents"))) {
+		if (optional(path, () => outside(cwd, path)) !== false) {
+			const name = basename(path, ".md"), id = digest(["linked-role", path]);
+			roles.set(id, { row: { id, name, linked: true, description: "", excerpt: "", source: "project", from: "parent" }, path, raw: "" }); mark(id, name, "linked");
+		} else { const raw = optional(path, () => text(path)); if (raw !== undefined) safe.set(path, raw); }
+	}
+	for (const def of definitions(agent, cwd, roles.size ? safe : undefined)) {
+		const { name } = def, path = def.source === "project" ? join(dir, "agents", basename(def.path)) : def.path, id = digest(["role", name]), raw = text(path)!;
 		const model = resolveModelDefault(name, def.model, modelConfig);
 		const fallback = def.model ? resolveModelDefault(name, undefined, modelConfig) : modelConfig.default;
 		const row: ToolboxRole = { id, name, description: def.description ?? "", model, fallback, excerpt: excerpt(raw), source: def.source === "package" ? "shipped" : def.source === "global" ? "user" : "project",
@@ -141,6 +182,6 @@ export async function inventory(location: Location, latest: Map<string, string>)
 	mark("models", "models", [choices, modelNames]);
 	const revision = digest([file, rawUser, rawProject, rawConfig, modelFile, stamps]);
 	if (rawUser !== text(globalFile) || (cwd && rawProject !== text(file)) || rawConfig !== text(config)) conflict();
-	return { agent, cwd, dir, file, raw: cwd ? rawProject : rawUser, config, rawConfig, user, target, packages, skills, roles, rules, tasks, models: choices, modelNames, revision, stamps };
+	return { warnings: [...warnings], agent, cwd, dir, file, raw: cwd ? rawProject : rawUser, config, rawConfig, user, target, packages, skills, roles, rules, tasks, models: choices, modelNames, revision, stamps };
 }
 export type Inventory = Awaited<ReturnType<typeof inventory>>;

@@ -23,9 +23,14 @@ export function text(file: string): string | undefined {
 	try { return readFileSync(file, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
 }
 export function json(raw: string | undefined): Json {
-	const object: unknown = raw === undefined ? {} : JSON.parse(raw.replace(/^\uFEFF/, ""));
+	const object: unknown = !raw?.trim() ? {} : JSON.parse(raw.replace(/^\uFEFF/, ""));
 	if (!record(object)) conflict("Expected an object in the settings file.");
 	return object;
+}
+/** models.json accepts comments and trailing commas. Keep quoted strings intact in both passes. */
+export function modelFileJson(raw?: string) {
+	return json(raw?.replace(/"(?:[^"\\]|\\.)*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, s => s.startsWith('/') ? ' ' : s)
+		.replace(/"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])/g, s => s === ',' ? '' : s));
 }
 export function settings(raw: string | undefined): Settings {
 	const v = json(raw);
@@ -48,9 +53,14 @@ export function replace(file: string, before: string | undefined, after: string 
 	const dir = dirname(file), lock = `${file}.lock`, tmp = join(dir, `.${randomUUID()}.tmp`);
 	plain(dir); plain(file);
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	try { mkdirSync(lock, { mode: 0o700 }); } catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "EEXIST") conflict("The file is in use. Try again.");
-		throw e;
+	for (let attempt = 0; ; attempt++) {
+		try { mkdirSync(lock, { mode: 0o700 }); break; } catch (e) {
+			if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+			// proper-lockfile's default stale interval. Never follow or recursively remove a lock.
+			const stat = lstatSync(lock, { throwIfNoEntry: false });
+			if (attempt || (stat && (!stat.isDirectory() || stat.mtimeMs >= Date.now() - 10_000))) conflict("The file is in use. Try again.");
+			if (stat) rmdirSync(lock);
+		}
 	}
 	try {
 		if (after !== undefined) writeFileSync(tmp, after, { flag: "wx", mode: 0o600, flush: true });

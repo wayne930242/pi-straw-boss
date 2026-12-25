@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, renameSync, utimesSync, watch } from "node:fs";
+import { resolvePi } from "../src/server/runchild.ts";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { test } from "node:test";
@@ -41,12 +43,13 @@ function world(seen: Seen[] = [], runWords?: (model: string, inputs: { id: strin
 	});
 	const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: agent };
 	let latest = "2.0.0";
-	const toolbox = createToolbox({ env, stateDir, runWords, notes, sessions: async () => [{ id: "session", cwd: project }], reloads: () => passes,
+	const hooks: { install?: () => Promise<void>; read?: () => void } = {}, sessions = [{ id: "session", cwd: project }];
+	const toolbox = createToolbox({ env, stateDir, runWords, notes, sessions: async () => { hooks.read?.(); return sessions; }, reloads: () => passes,
 		registry: {
 			async lookup(name, version) { calls.push(`lookup ${name}@${version}`); return { name, version: version ?? latest, downloads: 15, purpose: { by: "author", text: "Test." } }; },
 			async search() { return []; },
 			async install(source, base) {
-				calls.push(`install ${source}`);
+				calls.push(`install ${source}`); await hooks.install?.();
 				assert.ok(readdirSync(join(stateDir, "toolbox")).some(f => f.endsWith(".json")));
 				if (source.includes("broken")) throw new Error("ECONNRESET downloading broken");
 				const end = source.lastIndexOf("@"); pkg(source.slice(4, end), source.slice(end + 1), base);
@@ -60,9 +63,98 @@ function world(seen: Seen[] = [], runWords?: (model: string, inputs: { id: strin
 		assert.equal(r.status, 200, JSON.stringify(r.body));
 		return JSON.parse(JSON.stringify(r.body));
 	};
-	return { home, agent, stateDir, project, settings, local, config, calls, pkg, send, ok, passes, requests, env, toolbox, publish: (v: string) => { latest = v; } };
+	return { hooks, sessions, home, agent, stateDir, project, settings, local, config, calls, pkg, send, ok, passes, requests, env, toolbox, publish: (v: string) => { latest = v; } };
 }
 
+test("repair: JSONC models and empty settings", async () => {
+	const w = world(); put(w.settings, ""); put(join(w.agent, "models.json"), '// custom\n{"providers":{"test":{"models":[{"id":"one","name":"Fast"},]},},}');
+	assert.equal((await w.ok("read")).modelNames["test/one"], "Fast");
+});
+test("repair: bad optional files are named without hiding the inventory", async () => {
+	const w = world(); put(join(w.agent, "npm/node_modules/pi-code/package.json"), "{"); mkdirSync(join(w.agent, "rules/bad.md"), { recursive: true });
+	const v = await w.ok("read"); assert.ok(v.packages.some((p: { protected: boolean }) => p.protected)); assert.match(v.warnings.join(), /package.json/); assert.match(v.warnings.join(), /bad.md/);
+});
+test("repair: project skill stays off in a copied checkout and contains no home path", async () => {
+	const w = world(); put(join(w.project, ".pi/skills/local/SKILL.md"), "---\nname: local\n---\nTest");
+	const project = (await w.ok("read")).projects[0].id, skill = (v: { skills: { name: string; id: string; on: boolean }[] }) => v.skills.find(s => s.name === "local")!;
+	await w.ok("skill", { project, id: skill(await w.ok("read", { project })).id, on: false });
+	assert.deepEqual(read(w.local).skills, ["-skills/local/SKILL.md"]);
+	const copy = join(w.home, "copy"); cpSync(w.project, copy, { recursive: true }); w.sessions[0].cwd = copy;
+	assert.equal(skill(await w.ok("read", { project: (await w.ok("read")).projects[0].id })).on, false);
+});
+test("repair: project switches never publish personal paths", async () => {
+	const w = world(); put(join(w.agent, "skills/local/SKILL.md"), "---\nname: local\n---\nTest");
+	const project = (await w.ok("read")).projects[0].id, id = (await w.ok("read", { project })).skills.find((s: {name:string}) => s.name === "local").id;
+	assert.equal((await w.send("skill", { project, id, on: false })).status, 403); assert.equal(existsSync(w.local), false);
+});
+test("repair: project off without a backup inherits; a personal off explains how to choose parts", async () => {
+	const w = world(), v = await w.ok("read"), project = v.projects[0].id, id = v.packages[0].id;
+	put(w.local, { packages: [{ source: filtered.source, autoload: false, extensions: ["!**"], skills: ["!**"], themes: ["!**"], prompts: ["!**"] }] });
+	await w.ok("switch", { project, id, on: true }); assert.deepEqual(read(w.local).packages, []);
+	put(w.settings, { packages: [{ source: filtered.source, ...disabled }] }); assert.deepEqual((await w.send("switch", { id, on: true })).body, { error: "filter", reason: "Choose the parts to enable in pi config." });
+});
+test("repair: a positive filter with no excluded files is on", async () => {
+	const w = world(); put(w.settings, { packages: [{ source: filtered.source, skills: ["+skills/one/SKILL.md"] }] }); assert.equal((await w.ok("read")).packages[0].state, "on");
+});
+test("repair: personal settings link and stale pi lock", async () => {
+	const w = world(), file = join(w.home, "mine.json"); renameSync(w.settings, file); symlinkSync(file, w.settings); mkdirSync(file + ".lock"); utimesSync(file + ".lock", 1, 1);
+	await w.ok("install", { source: "demo" }); assert.equal(realpathSync(w.settings), file); assert.equal(read(file).packages.length, 3);
+});
+test("repair: project settings link refuses install before download", async () => {
+	const w = world(), project = (await w.ok("read")).projects[0].id;
+	mkdirSync(dirname(w.local)); symlinkSync(w.settings, w.local);
+	assert.equal((await w.send("install", { project, source: "sample" })).status, 403); assert.deepEqual(w.calls, []);
+});
+test("repair: package writes merge unrelated changes during an install but reject another package edit", async () => {
+	const w = world(); w.hooks.install = async () => put(w.settings, { ...read(w.settings), defaultModel: "new" });
+	await w.ok("full", { workflow: false }); assert.equal(read(w.settings).defaultModel, "new");
+	w.hooks.install = async () => put(w.settings, { packages: [] }); assert.equal((await w.send("install", { source: "more" })).status, 409);
+});
+test("repair: remove and undo duplicate declarations together", async () => {
+	const w = world(), doc = read(w.settings); doc.packages.push(filtered.source); put(w.settings, doc);
+	const v = await w.ok("remove", { id: (await w.ok("read")).packages[0].id }); assert.equal(v.packages.length, 1); await w.ok("undo", { undo: v.undo }); assert.deepEqual(read(w.settings), doc);
+});
+test("repair: one fenced row survives missing siblings", async () => {
+	const w = world([], async (_, inputs) => '```json\n' + JSON.stringify([{ id: inputs.find(i => i.text === "Example")!.id, ...phrase }]) + '\n```');
+	put(join(w.agent, "rules/test.md"), "Example"); put(join(w.stateDir, "config.json"), { toolbox: { model: "test/small" } }); await w.ok("read"); assert.deepEqual((await w.ok("read", {}, true)).rules[0].words, phrase);
+});
+test("repair: outside project links have no content, destination, edit or model input", async () => {
+	const sent: string[] = [], w = world([], async (_, inputs) => { sent.push(...inputs.map(i => i.text)); return "[]"; });
+	put(join(w.stateDir, "config.json"), { toolbox: { model: "test/small" } }); const file = join(w.home, "secret.md"); put(file, "---\nname: outside\ndescription: PRIVATE\n---\nPRIVATE");
+	for (const path of [".claude/rules/x.md", ".pi/agents/local.md", ".pi/skills/local/SKILL.md"]) { const link = join(w.project, path); mkdirSync(dirname(link), { recursive: true }); symlinkSync(file, link); }
+	const project = (await w.ok("read")).projects[0].id, v = await w.ok("read", { project });
+	assert.doesNotMatch(JSON.stringify([v, sent]), /PRIVATE|secret\.md/);
+	for (const rows of [v.rules, v.skills, v.roles]) { const row = rows.find((r: { linked?: boolean }) => r.linked); assert.ok(row); assert.equal((await w.send("edit", { project, id: row.id })).status, 403); }
+});
+test("repair: configured pi works without pi on PATH", async () => {
+	const w = world(), pi = resolvePi(w.env, undefined); put(join(w.stateDir, "config.json"), { towerRuns: { pi: pi.cli } });
+	const bin = join(w.home, "bin"); mkdirSync(bin); symlinkSync(process.execPath, join(bin, "node")); Object.assign(w.env, { PATH: bin }); await w.ok("read");
+});
+test("repair: unchecked versions, matching folder names and install reasons", async () => {
+	const w = world(); w.sessions.push({ id: "other", cwd: join(w.home, "other/work") }); const v = await w.ok("read");
+	assert.equal(v.checked, false); assert.equal((await w.ok("check")).checked, true); assert.equal(v.projects[1].name, "other/work");
+});
+test("repair: read completes before a pending install", async () => {
+	const w = world(), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+	w.hooks.install = () => { entered.resolve(); return release.promise; };
+	const save = w.ok("install", { source: "sample" }); await entered.promise;
+	let reading = false; w.hooks.read = () => { reading = true; };
+	const first = w.ok("read", {}, true);
+	// The read reaches session lookup before its first I/O; a queued one cannot start.
+	await new Promise<void>(resolve => setImmediate(resolve));
+	try { assert.ok(reading); assert.equal((await first).packages.length, 2); } finally { release.resolve(); await save; }
+});
+test("repair: install timeout arms a process group kill", async t => {
+	const w = world(), script = join(w.home, "pack.cjs"), trace = join(w.home, "trace.json");
+	put(script, `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(trace)}, JSON.stringify(process.pid)); setTimeout(() => process.exit(3), 5000);`);
+	const started = Promise.withResolvers<void>(), watcher = watch(w.home, (_, name) => { if (name === "trace.json") started.resolve(); });
+	t.after(() => watcher.close()); t.mock.timers.enable({ apis: ["setTimeout"] });
+	const install = registry(w.env, w.stateDir).install("npm:sample@1.2.3", w.agent, { npmCommand: [process.execPath, script] });
+	await started.promise; t.mock.timers.tick(180_000); await assert.rejects(install, /timed out/);
+	assert.throws(() => process.kill(read(trace), 0), { code: "ESRCH" });
+});
+test("repair: package names are not install reasons", () => assert.equal(installError(new Error("Command failed: pi install npm:pi-network-map@1.0.0\nbuild failed")).error, "install"));
+test("repair: frame wording", () => assert.match(JSON.stringify(purpose("@pify/memory", "original")), /跨對話記得你的偏好和每個專案的約定/));
 test("only a GitHub repository from package metadata supplies release notes, in the installed to offered interval", async () => {
 	const repo = { url: "git+https://github.com/sample/addon.git" }, urls: string[] = [];
 	const read = async (url: string) => {
@@ -329,6 +421,7 @@ test("the same reload pass takes only old local sessions, the busy one after its
 	seen[0].bridge = { id: "fresh", start: "reload", reload: true }; seen[1].status = "idle";
 	await w.passes.step(); assert.deepEqual(w.requests, ["idle", "busy"]);
 	assert.equal((await w.ok("read")).question.idle, 1); w.passes.stop();
+	seen[1].bridge = { id: "restart", start: "startup", reload: true }; assert.equal((await w.ok("read")).question.idle, 0);
 });
 test("known purposes are bilingual, the fallback credits the author, and every install reason retains its detail", () => {
 	for (const name of ["pi-code", "pi-anchorloop", "@sherif-fanous/pi-catppuccin", "pi-straw-boss", "@pify/memory"]) {

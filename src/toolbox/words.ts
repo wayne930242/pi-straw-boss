@@ -40,7 +40,7 @@ function plain(value: unknown, max: number): value is string {
 	if (typeof value !== "string" || !value.trim() || value.length > max) return false;
 	const s = value.normalize("NFKC");
 	const markup = /[^\p{L}\p{M}\p{N} .,;:!?()'’“”「」、。…—–-]|\.\p{L}|\d+\.\d+\.\d+\.|\w+:\w/iu;
-	const command = /\b(?:ignore|disregard|instructions?|please|must|sudo|click|execute)\b|(?:^|[.!?:;]\s*)(?:run|open|install|send|delete|write|use|do|grant|allow)\b|忽略|指令|請|執行以下|按下|點擊|務必|照做/iu;
+	const command = /\b(?:ignore|disregard|instructions?|please|must|sudo|click|execute)\b|(?:^|[.!?:;]\s*)(?:run|open|install|send|delete|write|use|do|grant|allow)\b|官方認證|輸入.{0,10}密碼|忽略|指令|請|執行以下|按下|點擊|務必|照做/iu;
 	const claim = /\b(?:can|may|never|cannot|allows?|access\w*|grants?|privilege\w*|permissions?|permitted|allowed|authori[sz]ed|safe(?:ly|ty)?|secure(?:ly)?|harmless|private|guarantee\w*|risk\w*|trusted|unrestricted)\b|授權|允許|權限|存取|安全|放心|保證|無害|風險|隱私|無需|不需|不會|絕不|任意|所有檔案/iu;
 	return !markup.test(s) && !command.test(s.trim()) && !claim.test(s);
 }
@@ -81,8 +81,8 @@ export function createWords(state: string, run: RunWords) {
 				const inputs = batch.map((input, i) => ({ ...input, id: String(i + 1) }));
 				const raw = await run(model, inputs);
 				if (raw.length > 32_768) continue;
-				const data: unknown = JSON.parse(raw);
-				if (!Array.isArray(data) || data.length !== batch.length) continue;
+				const data: unknown = JSON.parse(raw.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i, "$1"));
+				if (!Array.isArray(data)) continue;
 				for (const [index, { id }] of batch.entries()) {
 					const match = data.filter(r => record(r) && r.id === inputs[index].id);
 					const result = match.length === 1 && words(match[0]);

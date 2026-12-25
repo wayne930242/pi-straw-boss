@@ -1,7 +1,8 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { promisify } from "node:util";
+import { system32Path } from "../winpath.ts";
+import { readTowerRuns } from "../server/towerruns.ts";
 import type { PackagePreview } from "../contracts/toolbox.ts";
 import { resolvePi } from "../server/runchild.ts";
 import { plain, record, strings, ToolboxFailure, type Settings } from "./files.ts";
@@ -16,9 +17,10 @@ export function npmSpec(value: string) {
 export const author = (v: unknown) => typeof v === "string" ? v.split(/[<(]/)[0].trim() : record(v) && typeof v.name === "string" ? v.name : undefined;
 export function installError(error: unknown) {
 	const message = error instanceof Error ? error.message : String(error);
-	const code = /ENOSPC|no space left|disk full/i.test(message) ? "space" : /E404|\b404\b|not found|ETARGET/i.test(message) ? "not_found"
-		: /EBADENGINE|unsupported engine|requires (?:a newer )?pi|peer .*pi-coding-agent/i.test(message) ? "pi_version"
-		: /network|fetch failed|ECONN|EAI_AGAIN|ENOTFOUND|ETIMEDOUT|timeout|timed out|EPIPE|socket hang up/i.test(message) ? "network" : "install";
+	const reason = message.replace(/^Command failed:.*$/gm, "").replace(/npm:[^\s]+/g, "");
+	const code = /ENOSPC|no space left|disk full/i.test(reason) ? "space" : /E404|\b404\b|not found|ETARGET/i.test(reason) ? "not_found"
+		: /EBADENGINE|unsupported engine|requires (?:a newer )?pi|peer .*pi-coding-agent/i.test(reason) ? "pi_version"
+		: /(?:^|\s)network\b|fetch failed|ECONN|EAI_AGAIN|ENOTFOUND|ETIMEDOUT|\btimeout\b|timed out|EPIPE|socket hang up/i.test(reason) ? "network" : "install";
 	return new ToolboxFailure(502, code, message);
 }
 async function get(url: string) {
@@ -33,7 +35,7 @@ export interface Registry {
 	search(query: string): Promise<PackagePreview[]>;
 	install(source: string, base: string, user: Settings): Promise<void>;
 }
-export function registry(env: NodeJS.ProcessEnv, dir: string): Registry {
+export function registry(env: NodeJS.ProcessEnv, dir: string, stateDir = dir): Registry {
 	return {
 		async lookup(name, version) {
 			const [pkg, count] = await Promise.all([
@@ -57,7 +59,7 @@ export function registry(env: NodeJS.ProcessEnv, dir: string): Registry {
 			// directory at the destination. The real declaration is published by replace(), once.
 			const { name, version } = npmSpec(source);
 			if (!version || source !== `npm:${name}@${version}`) throw new ToolboxFailure(400, "invalid", "An exact npm version is required.");
-			const pi = resolvePi(env, undefined), npm = join(base, "npm");
+			const pi = resolvePi(env, readTowerRuns(stateDir).pi), npm = join(base, "npm");
 			plain(base); plain(npm);
 			mkdirSync(npm, { recursive: true, mode: 0o700 });
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -65,8 +67,25 @@ export function registry(env: NodeJS.ProcessEnv, dir: string): Registry {
 			try {
 				symlinkSync(npm, join(stage, "npm"), "junction");
 				writeFileSync(join(stage, "settings.json"), JSON.stringify({ npmCommand: strings(user.npmCommand) ? user.npmCommand : undefined }), { mode: 0o600 });
-				await promisify(execFile)(pi.node, [pi.cli, "install", source, "--no-approve"], {
-					cwd: stage, env: { ...env, PI_CODING_AGENT_DIR: stage }, timeout: 180_000, killSignal: "SIGKILL", windowsHide: true,
+				await new Promise<void>((resolve, reject) => {
+					const windows = process.platform === "win32";
+					const child = spawn(pi.node, [pi.cli, "install", source, "--no-approve"], {
+						cwd: stage, env: { ...env, PI_CODING_AGENT_DIR: stage }, detached: !windows, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+					});
+					let detail = "", expired = false;
+					for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", chunk => { detail = (detail + chunk).slice(-65536); });
+					const timer = setTimeout(() => {
+						if (!child.pid) return;
+						expired = true;
+						if (windows) execFile(system32Path("taskkill.exe"), ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {});
+						else try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+					}, 180_000);
+					child.once("error", e => { clearTimeout(timer); reject(e); });
+					child.once("close", code => {
+						clearTimeout(timer);
+						if (expired) reject(new Error("Install timed out."));
+						else if (code !== 0) reject(new Error(detail.trim() || `Install failed (${code}).`)); else resolve();
+					});
 				});
 			} finally { rmSync(stage, { recursive: true, force: true }); }
 		},
