@@ -22,7 +22,7 @@ async function terminal(count = 14, locale = "zh_TW.UTF-8") {
 		requests.push(r);
 		if (r.cmd === "gui-lan-face") { state.face = r.open === true; return { ok: true, face: "F" }; }
 		if (r.cmd === "auto-alert") { state.round.words.push({ text: String(r.words) }); return { ok: true, amended: true, telling: ["Alice", "Bob"], round: state.round, cli: "node cli.mjs" }; }
-		if (r.cmd === "auto-round") return state.lost ? { ok: false, error: "no server" } : { ok: true, round: state.round, cards, asked: 36, reported: 23, open: cards.length };
+		if (r.cmd === "auto-round") return state.lost ? { ok: false, error: "no server" } : { ok: true, round: structuredClone(state.round), cards: structuredClone(cards), asked: 36, reported: 23, open: cards.length };
 		if (r.cmd === "boss-waits") return { ok: true, auto: { on: state.auto }, towers: [{ workspace: "wA", label: "Alpha", waits: state.waits }] };
 		if (r.cmd === "auto-answer") return { ok: true, results: (r.answers as AskRecord[]).map(({ id }) => id === state.fail ? { id, status: 409, reason: "answered elsewhere" } : { id, status: 200, outcome: "accepted" }) };
 		if (r.cmd === "tower-memory") return { ok: true, status: 200, body: {} };
@@ -122,6 +122,27 @@ test("auto, off during collection, lost server, aborted turn and 10 idle minutes
 		assert.match(t.a.notices.at(-1)!.text, /保留/); t.state.auto = t.state.lost = false; t.state.round.state = "collecting";
 		const next = await t.open(); t.state.round = structuredClone(t.state.round); await t.tick(); assert.match(t.draw(), /✓ Q1 /); t.key(esc); await next.done;
 	}
+});
+
+test("the no-id tool falls back outside the collector, named waits never open the sheet; a typed ask still works after off", async () => {
+	const t = await terminal(2, "en_US.UTF-8");
+	await t.a.tool("boss_wait_ask", { ids: ["W9"] }); assert.ok(!t.requests.some(r => r.cmd === "auto-round"));
+	t.state.round.collector.session = "different";
+	assert.match(JSON.stringify(await t.a.tool("boss_wait_ask")), /No open wait/);
+	t.state.round.state = "ended";
+	const { done } = await t.open(); assert.match(t.draw(), /Tonight · 2 open/); t.key(" ", "s", "\x1b[D", esc); await done; assert.equal(t.sends().length, 0);
+});
+
+test("Esc after editing sends nothing; the current card closing drops its mark and a saved condition stays visible in full", async () => {
+	const t = await terminal(3), { done } = await t.open(); t.key(enter, "n", "只限週五", enter, enter); assert.match(t.draw(), /只限週五/);
+	t.cards.shift(); await t.tick(); assert.match(t.draw(), /Q1.*已變更或關閉/); assert.doesNotMatch(t.draw(), /✓ Q2 /); t.key(esc); await done;
+	assert.equal(t.sends().length, 0);
+});
+
+test("a replacement received but not rendered is never bulk marked; a lost server between confirm and submit cannot take the marks", async () => {
+	const t = await terminal(2), { done } = await t.open(); t.key(" "); t.cards.push(card(3)); await t.tick();
+	t.component!.handleInput!("A"); assert.doesNotMatch(t.draw(), /✓ Q3 /); t.key("s"); t.state.lost = true; t.key(enter); await done;
+	assert.equal(t.sends().length, 0); assert.match(t.a.notices.at(-1)!.text, /保留 1/);
 });
 
 test("wait cards have no recommendation: explicit choice only, with the recorded tower and no synthetic answer or asker", async () => {

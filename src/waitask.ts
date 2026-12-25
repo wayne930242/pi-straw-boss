@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { asBoss } from "./autoscope.ts";
+import type { AutoCollect } from "./autocollect.ts";
 import { type AgentKind, cancelledText, refusedText } from "./autotext.ts";
 import type { Here } from "./heremark.ts";
 import { terminalOnlyOpts } from "./intercept.ts";
@@ -18,7 +19,7 @@ import { type Listed, pending, pressedWord } from "./waitview.ts";
 // neither words it nor presses it. The first answer wins everywhere: while a dialog is open the list is read again every 2 s, and a card pressed or resolved elsewhere, or auto mode starting, aborts the dialog through its signal.
 
 export const WAIT_ASK = "boss_wait_ask";
-export const WAIT_ASK_DESCRIPTION = "Re-ask open wait cards in this terminal, never ask_user_question. ids: W<n>, 1–4; omit for all in scope (main: its own; tower run: its tower's; head: all). sb draws fixed wording/buttons; only the boss acts. First answer anywhere wins; returns each action. Requires a screen, attended mode, auto off, and for tower runs the boss's last words from this pane. Unanswered cards (60 s untouched or kept 5 min) cool down for 10 min.";
+export const WAIT_ASK_DESCRIPTION = "Re-ask open wait cards in this terminal, never ask_user_question. ids: W<n>, 1–4; omit for all in scope (main: its own; tower run: its tower's; head: all). No ids in the auto alert collector opens the whole sheet. sb draws fixed wording/buttons; only the boss acts. First answer anywhere wins; returns each action. Requires a screen, attended mode, auto off, and for tower runs the boss's last words from this pane. Unanswered cards (60 s untouched or kept 5 min) cool down for 10 min.";
 export const waitAskParameters = () => Type.Object({
 	ids: Type.Optional(Type.Array(Type.String({ pattern: "^W[0-9]+$" }), { minItems: 1, maxItems: 4 })),
 });
@@ -27,6 +28,7 @@ export const waitAskParameters = () => Type.Object({
 export type Scope = { kind: "raised"; by: string; /** The sessions that rotated into `by` (rotationmarks.ts): the cards they raised are its own. */ from?: readonly string[] } | { kind: "tower"; workspace: string } | { kind: "all" };
 type Reply = { ok: boolean; error?: string; [key: string]: unknown };
 export interface WaitAskDeps {
+	collect?: AutoCollect;
 	lang: Lang;
 	scope(): Scope;
 	/** Why this session may not ask now (not a main, the boss not at this pane), or undefined: checked before anything is read or drawn. */
@@ -195,9 +197,9 @@ function pressedLine(row: Row, json: Record<string, unknown>, raiser: boolean): 
 }
 
 /** `boss_wait_ask` of a joined session (tools.ts): only a tab's main agent asks, only the cards it raised, and its own result is the answer (no `wait_card` follows). */
-export function mainWaitAsk({ pi, cfg, s, me, role, tell, guiDir }: Kit, o: { ask?: Ask; here: Here; auto: WaitAskDeps["auto"] }): void {
+export function mainWaitAsk({ pi, cfg, s, me, role, tell, guiDir }: Kit, o: { collect?: AutoCollect; ask?: Ask; here: Here; auto: WaitAskDeps["auto"] }): void {
 	registerWaitAsk(pi, {
-		lang: localeOf(cfg.env, guiDir), scope: () => ({ kind: "raised", by: me(), from: rotatedFrom(guiDir, me()) }), auto: o.auto, here: o.here, now: cfg.now, every: cfg.face?.every ?? every, tell,
+		collect: o.collect, lang: localeOf(cfg.env, guiDir), scope: () => ({ kind: "raised", by: me(), from: rotatedFrom(guiDir, me()) }), auto: o.auto, here: o.here, now: cfg.now, every: cfg.face?.every ?? every, tell,
 		refusal: () => (role() !== "main" ? "Only a tab's main agent has sb ask the boss its wait cards again (the ones it raised); a chatter's go through its main, and a train's stay with the tower." : s.remoteOrigin ? "A teammate's turn does not ask the boss of this computer." : undefined),
 		ask: async (request) => (o.ask ? o.ask(request, { start: "never" }) : { ok: false, error: "The sb server is not available in this session." }),
 	});
@@ -209,6 +211,10 @@ export function registerWaitAsk(pi: Pick<ExtensionAPI, "registerTool" | "getAllT
 	pi.registerTool({
 		name: WAIT_ASK, label: WAIT_ASK, description: WAIT_ASK_DESCRIPTION, parameters: waitAskParameters(),
 		execute: async (_id, params, signal, _update, ctx) => {
+			if (params.ids === undefined && d.collect && ctx.hasUI && !d.refusal() && !d.auto.on() && d.scope().kind === "raised") {
+				const text = await d.collect.open(ctx, true, signal);
+				if (text !== undefined) return { content: [{ type: "text", text }], details: { sheet: true } };
+			}
 			const { text, details } = await run(params, signal, { hasUI: ctx.hasUI, ui: waitUi(pi, ctx) });
 			return { content: [{ type: "text", text }], details };
 		},

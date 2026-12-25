@@ -1,0 +1,234 @@
+import { randomUUID } from "node:crypto";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { decodeKittyPrintable, Editor, isKeyRelease, isKeyRepeat, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { clock } from "./autostate.ts";
+import type { Locale } from "./locale.ts";
+import { digestOf, type Reply } from "./owners.ts";
+import type { AskRecord } from "./server/askstore.ts";
+import type { Round } from "./server/autoround.ts";
+import { placesText, TOUCHES, type Touch } from "./server/needcard.ts";
+import { actsOf, cardTitle, type Listed, pending } from "./waitview.ts";
+
+// The sheet owns the only route from a key to an answer. In particular neither the tool's arguments nor a list refresh can add to a selection.
+export interface Snapshot { round?: Round; asked?: number; reported?: number; cards: AskRecord[]; waits: Listed }
+interface Row {
+	key: string; digest: string; name: string; question: string; group: string; label: string;
+	card?: AskRecord; wait?: Listed["rows"][number];
+}
+export interface Mark {
+	name: string; digest: string; answerId: string; label: string;
+	answer: { replies: [Reply] } | { cancel: true } | { workspace: string; press: Record<string, unknown> };
+}
+export type Marks = Map<string, Mark>;
+const risk = { production: "正式區", delete: "刪除", access: "權限", money: "花錢", outside: "對外" };
+const english = { production: "production", delete: "delete", access: "access", money: "money", outside: "external" };
+const plain = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, " ");
+const project = (r: AskRecord) => r.asker.workspaceLabel || r.asker.workspace || r.asker.name;
+function rows(s: Snapshot, zh: boolean): Row[] {
+	const groups = new Map<string, Row[]>();
+	for (const c of s.cards) {
+		if (c.state !== "open" || c.kind !== "need" || !c.need || !c.digest || !c.questions?.[0]) continue;
+		const group = `need:${c.asker.workspace || project(c)}`;
+		if (!groups.has(group)) groups.set(group, []);
+		groups.get(group)!.push({ key: c.id, digest: c.digest, name: `Q${c.n}`, question: c.questions[0].question, card: c, group, label: project(c) });
+	}
+	const result = [...groups.values()].flat();
+	for (const row of s.waits.rows) {
+		const { wait, tower } = row;
+		if (!pending(wait)) continue;
+		// Bind the press to the server's exact row, before the terminal's second cleaning pass.
+		const digest = digestOf([tower.waits.find(w => w.id === wait.id)]);
+		result.push({ key: `wait:${tower.workspace}/${wait.id}`, digest, name: `${wait.id} [${tower.label}]`, question: wait.card?.do ?? wait.text, wait: row, group: "wait", label: zh ? "原有等待卡" : "Wait cards" });
+	}
+	return result;
+}
+export const openCount = (s: Snapshot) => s.cards.filter(c => c.state === "open").length + s.waits.rows.filter(r => pending(r.wait)).length;
+export function sheetTitle(s: Snapshot, zh: boolean, status = false): string {
+	const current = s.round?.state === "collecting", target = current && s.round?.until, count = openCount(s);
+	return [zh ? "今晚" : "Tonight", ...(!status && target ? [`${zh ? "做到" : "until"} ${clock(target)}`] : []), ...(current ? [`${s.reported ?? 0}/${s.asked ?? 0} ${zh ? "已回" : "reported"}`] : []), zh ? `${count} 張待決` : `${count} open`, ...(status ? ["/boss auto ask"] : [])].join(" · ");
+}
+interface Option { label: string; answer?: Mark["answer"]; index?: number }
+interface Detail { options: Option[]; index: number; scroll: number; follow: boolean; editing?: "note" | "text" }
+interface Screen {
+	lang: Locale; ui: Pick<ExtensionContext["ui"], "custom">; marks: Marks; first: Snapshot;
+	signal: AbortSignal; stopped(): string | undefined; now(): number;
+	every(fn: () => void, ms: number): () => void; refresh(): Promise<Snapshot>;
+}
+export interface End { batch?: Marks; reason?: string; changed: string[] }
+const quiet = 10 * 60_000;
+export async function drawSheet(d: Screen): Promise<End> {
+	const { marks, lang, signal } = d, zh = lang === "zh-TW", kinds = zh ? risk : english, left = zh ? "已離開" : "Closed";
+	const changed: string[] = [];
+	let snapshot = d.first, list = rows(snapshot, zh), at = 0, top = 0, detail: Detail | undefined, confirm: Marks | undefined, hint = "";
+	const current = () => list[at], choices = (r: Row): Option[] => {
+		if (r.wait) {
+			const { wait, tower } = r.wait;
+			return actsOf(lang, false, tower, wait, { ask: true }).flatMap<Option>(({ label, act }) => {
+				const press = act.kind === "press" ? act.json : act.kind === "skip" ? { op: "press", id: wait.id, act: "decline" } : undefined;
+				return press ? [{ label, answer: { workspace: tower.workspace, press } }] : [];
+			});
+		}
+		const c = r.card!, n = c.need!, options = c.questions![0]!.options;
+		const order = [n.recommend, ...options.map((_, i) => i).filter(i => i !== n.recommend)];
+		const picks = order.map((index): Option => ({ index, label: options[index]! + (index !== n.recommend ? "" : zh ? "（建議）" : " (recommended)"), answer: { replies: [{ choices: [index] }] } }));
+		return [...picks, { label: zh ? "自己寫" : "Write my answer" }, { label: zh ? "拒絕" : "Decline", answer: { cancel: true } }];
+	};
+	const mark = (r: Row, label: string, answer: Mark["answer"]) => marks.set(r.key, { name: r.name, digest: r.digest, answerId: randomUUID(), label, answer });
+	const recommend = (r: Row) => { if (r.card && !marks.has(r.key)) { const o = choices(r)[0]!; mark(r, o.label, o.answer!); } };
+	const risks = (r: Row) => {
+		const n = r.card?.need;
+		return n ? [...n.touches.map(k => kinds[k]), n.undo === false ? zh ? "不能復原" : "irreversible" : zh ? "可復原" : "reversible"].join(zh ? " · " : ", ") : "";
+	};
+	const counts = () => {
+		const picked = list.filter(r => confirm!.has(r.key)), many = (test: (r: Row) => boolean) => picked.filter(test).length;
+		const declined = many(r => { const a = confirm!.get(r.key)!.answer; return "cancel" in a || ("press" in a && a.press.act === "decline"); });
+		return [zh ? `送出 ${picked.length} 張` : `Send ${picked.length} answers`, TOUCHES.map((k: Touch) => `${kinds[k]} ${many(r => !!r.card?.need?.touches.includes(k))}`).join(zh ? "、" : ", "),
+			`${zh ? "其餘" : "Other"} ${many(r => r.card?.need?.touches.length === 0)} · ${zh ? "等待卡" : "Wait cards"} ${many(r => !!r.wait)} · ${zh ? "不能復原" : "Irreversible"} ${many(r => r.card?.need?.undo === false)} · ${zh ? "拒絕" : "Declined"} ${declined}`,
+			zh ? "同一張可能涉及多項。沒勾的繼續等你。" : "Categories can overlap. Unmarked cards stay open."];
+	};
+	// Keep the current card on the same terminal line when a preceding group grows or shrinks.
+	const lineOf = (items: Row[], i: number) => i + new Set(items.slice(0, i + 1).map(r => r.group)).size;
+	const update = (s: Snapshot) => {
+		const before = current(), next = rows(s, zh), same = next.findIndex(r => r.key === before?.key), invalid = [];
+		for (const [key, m] of marks) if (!next.some(r => r.key === key && r.digest === m.digest)) { marks.delete(key); invalid.push(m.name); }
+		if (before && before.digest !== next[same]?.digest) { detail = undefined; if (!invalid.includes(before.name)) invalid.push(before.name); }
+		if (invalid.length) {
+			confirm = undefined;
+			hint = `${invalid.join(", ")}: ${zh ? "已變更或關閉，未勾選" : "changed or closed; unmarked"}`;
+			changed.push(hint);
+		}
+		const to = same >= 0 ? same : Math.max(0, Math.min(at, next.length - 1));
+		if (same >= 0) top += lineOf(next, to) - lineOf(list, at);
+		at = to; list = next; snapshot = s;
+	};
+	update(snapshot);
+	let stop = () => {}, close = () => {}, result: End = { changed, reason: left };
+	const abort = () => close();
+	const mount = { overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%", maxHeight: "100%" }, blocked: { kind: "question", message: zh ? "今晚的決策清單" : "Tonight’s decisions" } } as const;
+	try {
+		await d.ui.custom<void>((tui, theme, _keys, done) => {
+			let settled = false, checking = false, active = d.now(), drawn = false, editor: Editor | undefined, focused = true;
+			const finish = (reason?: string, batch?: Marks) => { if (!settled) { settled = true; result = { changed, reason, batch }; done(); } };
+			close = () => finish(zh ? "已中止" : "Stopped");
+			signal.addEventListener("abort", abort, { once: true }); if (signal.aborted) queueMicrotask(close);
+			const refresh = async () => {
+				if (settled) return;
+				const no = d.stopped(); if (no) return finish(no);
+				if (d.now() - active >= quiet) return finish(zh ? "十分鐘沒有按鍵" : "Idle for ten minutes");
+				if (checking) return;
+				checking = true;
+				try {
+					const next = await d.refresh(); if (settled) return;
+					if (next.waits.auto || next.round?.state === "night") return finish(zh ? "自動模式已開啟" : "Auto mode started");
+					if (snapshot.round?.id !== next.round?.id || snapshot.round?.state !== next.round?.state) return finish(zh ? "本輪已結束或換輪" : "The round ended or changed");
+					update(next); if (!confirm) drawn = false; tui.requestRender();
+				} catch (e) { finish(String(e)); } finally { checking = false; }
+			};
+			stop = d.every(() => void refresh(), 2000);
+			const accent = (s: string) => theme.fg("accent", s), dim = (s: string) => theme.fg("dim", s);
+			const edit = (type: "note" | "text") => {
+				editor = new Editor(tui, { borderColor: accent, selectList: { selectedText: accent, selectedPrefix: accent, description: dim, scrollInfo: dim, noMatch: dim } });
+				detail!.editing = type; editor.focused = focused;
+				const prev = marks.get(current()!.key)?.answer;
+				if (prev && "replies" in prev) editor.setText(prev.replies[0][type] ?? "");
+			};
+			const key = (data: string) => {
+				const r = current(), back = matchesKey(data, "escape"), enter = matchesKey(data, "enter"), step = matchesKey(data, "down") ? 1 : matchesKey(data, "up") ? -1 : 0;
+				if (confirm) {
+					if (back) return finish(left);
+					if (matchesKey(data, "left")) confirm = undefined;
+					else if (enter && drawn) finish(undefined, confirm);
+					return;
+				}
+				if (detail && r) {
+					const o = detail.options[detail.index]!;
+					if (detail.editing && editor) {
+						if (back) { detail.editing = undefined; editor = undefined; return; }
+						if (enter) {
+							const text = editor.getExpandedText(); if (!text.trim()) return;
+							if (detail.editing === "note") mark(r, `${o.label} + ${text}`, { replies: [{ choices: [o.index!], note: text }] });
+							else mark(r, text, { replies: [{ text }] });
+							detail = undefined; editor = undefined;
+						} else if (matchesKey(data, "shift+enter")) editor.insertTextAtCursor("\n");
+						else if (matchesKey(data, "left") || matchesKey(data, "right") || matchesKey(data, "backspace")) editor.handleInput(data);
+						else {
+							const input = decodeKittyPrintable(data) ?? data.replace(/^\x1b\[200~([\s\S]*)\x1b\[201~$/, "$1").replace(/\r\n?/g, "\n");
+							if (!/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(input)) editor.insertTextAtCursor(input);
+						}
+						return;
+					}
+					if (back) detail = undefined;
+					else if (step) { detail.index = Math.max(0, Math.min(detail.options.length - 1, detail.index + step)); detail.follow = true; }
+					else if (matchesKey(data, "pageUp") || matchesKey(data, "pageDown")) { detail.follow = false; detail.scroll += (matchesKey(data, "pageUp") ? -1 : 1) * Math.max(1, Math.floor(tui.terminal.rows / 2)); }
+					else if (o.index !== undefined && matchesKey(data, "n")) edit("note");
+					else if (enter) { if (o.answer) { mark(r, o.label, o.answer); detail = undefined; } else edit("text"); }
+					return;
+				}
+				if (back) return finish(left);
+				if (!r || !drawn) return;
+				hint = "";
+				if (step) at = Math.max(0, Math.min(list.length - 1, at + step));
+				else if (enter) detail = { options: choices(r), index: 0, scroll: 0, follow: false };
+				else if (matchesKey(data, "space")) { if (!marks.delete(r.key)) { if (r.wait) detail = { options: choices(r), index: 0, scroll: 0, follow: false }; else recommend(r); } }
+				else if (data === "A" || matchesKey(data, "shift+a")) list.forEach(recommend);
+				else if (matchesKey(data, "a")) list.filter(x => x.group === r.group).forEach(recommend);
+				else if (matchesKey(data, "s") && marks.size) { confirm = new Map(marks); drawn = false; }
+			};
+			return {
+				get focused() { return focused; }, set focused(v: boolean) { focused = v; if (editor) editor.focused = v; },
+				invalidate: () => editor?.invalidate(),
+				handleInput(data) {
+					if (settled || signal.aborted || isKeyRelease(data) || (isKeyRepeat(data) && !matchesKey(data, "up") && !matchesKey(data, "down"))) return;
+					const no = d.stopped(); if (no) return finish(no);
+					active = d.now(); key(data); if (!settled) tui.requestRender();
+				},
+				render(width) {
+					drawn = true;
+					const cols = Math.max(1, width), height = Math.max(1, tui.terminal.rows - 1), cut = (s: string, n = cols) => truncateToWidth(s, Math.max(1, n));
+					const wrap = (s: string) => wrapTextWithAnsi(s, Math.max(2, cols)).map(l => cut(l));
+					const frame = (title: string, body: string[], keys: string) => [accent(cut(title)), ...body, ...wrap(keys).map(dim)].slice(-height);
+					if (confirm) {
+						const [title, ...rest] = counts();
+						return frame(title!, rest.flatMap(wrap), zh ? "Enter 確認送出 · ← 修改 · Esc 離開不送" : "Enter confirm · ← edit · Esc leave without sending");
+					}
+					const r = current();
+					if (detail && r) {
+						const c = r.card, n = c?.need, prior = marks.get(r.key)?.answer;
+						const lines = r.wait ? cardTitle(lang, false, r.wait.tower, r.wait.wait).split("\n") : [r.question, risks(r), `${zh ? "影響範圍" : "Where"}: ${placesText(n!.where)}`, `${zh ? "原因" : "Why"}: ${n!.why}`, `${zh ? "建議理由" : "Because"}: ${n!.because}`, `${zh ? "復原" : "Undo"}: ${n!.undo || (zh ? "不能復原" : "irreversible")}`, `${zh ? "未答" : "If unanswered"}: ${n!.without}`];
+						const body = lines.flatMap(l => wrap(plain(l))), starts: number[] = [];
+						if (prior) body.push(...wrap(`${zh ? "已勾選" : "Marked"}: ${plain(marks.get(r.key)!.label)}`));
+						for (const [i, o] of detail.options.entries()) { starts.push(body.length); body.push(...wrap(`${i === detail.index ? "❯" : " "} ${plain(o.label)}`)); }
+						const opt = detail.options[detail.index]!, note = opt.index !== undefined;
+						const keys = detail.editing ? zh ? "Enter 勾選 · Shift+Enter 換行 · ←→ 移動 · Backspace 刪字 · Esc 返回" : "Enter mark · Shift+Enter newline · ←→ move · Backspace erase · Esc back" : zh ? `↑↓ 選擇 · Enter 勾選${note ? " · n 加條件" : ""} · PgUp/PgDn 捲動 · Esc 返回` : `↑↓ pick · Enter mark${note ? " · n add condition" : ""} · PgUp/PgDn scroll · Esc back`;
+						const field = detail.editing ? editor!.render(Math.max(3, cols)).map(s => cut(s)) : [];
+						const room = Math.max(1, height - wrap(keys).length - 1 - field.length);
+						if (detail.follow) detail.scroll = Math.min(starts[detail.index]!, Math.max(detail.scroll, (starts[detail.index + 1] ?? body.length) - room));
+						detail.scroll = Math.max(0, Math.min(detail.scroll, body.length - room));
+						const title = detail.editing ? detail.editing === "note" ? `${zh ? "條件" : "Condition"}: ${opt.label}` : zh ? "自己寫" : "Your answer" : `${r.name} · ${r.label}${c ? ` · ${c.asker.name}` : ""}`;
+						return frame(plain(title), [...body.slice(detail.scroll, detail.scroll + room), ...field], keys);
+					}
+					const keys = zh ? "↑↓ 移動 · 空白 勾選 · a 整組照建議 · A 全部照建議 · Enter 看內容或改答案 · s 送出 · Esc 離開" : "↑↓ move · Space mark · a group · A all recommended · Enter view/edit · s send · Esc leave";
+					const room = Math.max(1, height - wrap(keys).length - 1), line = lineOf(list, at);
+					top = Math.min(line, Math.max(top, line - room + 1));
+					const body: string[] = Array(Math.max(0, -top)).fill(""), sizes = new Map<string, number>();
+					for (const item of list) sizes.set(item.group, (sizes.get(item.group) ?? 0) + 1);
+					let pos = 0;
+					for (const [i, item] of list.entries()) {
+						if (item.group !== list[i - 1]?.group && pos++ >= top) body.push(accent(cut(`${plain(item.label)}（${sizes.get(item.group)}）`)));
+						if (pos++ < top) continue;
+						if (body.length >= room) break;
+						const m = marks.get(item.key), tag = `${i === at ? "❯" : " "} ${m ? "✓" : "·"} ${plain(item.name)} `, flags = risks(item);
+						const answer = m?.label ?? (item.card ? choices(item)[0]!.label : zh ? "逐張選擇" : "choose individually"), available = cols - visibleWidth(tag + flags + " →  ");
+						const space = Math.floor(available * .53), q = cut(plain(item.question), space), label = cut(plain(answer), available - space);
+						const pad = (text: string, width: number) => text + " ".repeat(Math.max(0, width - visibleWidth(text)));
+						body.push(cut(`${tag}${pad(q, space)} → ${pad(label, available - space)} ${flags}`));
+					}
+					if (!list.length) body.push(cut(zh ? "目前沒有待決卡片" : "No open cards"));
+					if (hint) body.splice(line - top === room - 1 ? 0 : room - 1, 1, cut(plain(hint)));
+					return frame(sheetTitle(snapshot, zh), body.slice(0, room), keys);
+				},
+			};
+		}, mount);
+	} finally { stop(); signal.removeEventListener("abort", abort); }
+	return result;
+}

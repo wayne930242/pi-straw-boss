@@ -1,0 +1,126 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { asBoss } from "./autoscope.ts";
+import { drawSheet, type Marks, sheetTitle, type Snapshot } from "./autosheet.ts";
+import { clock } from "./autostate.ts";
+import type { Here } from "./heremark.ts";
+import type { Ask } from "./host.ts";
+import { every } from "./lanface.ts";
+import { localeOf } from "./locale.ts";
+import { ANSWERS_MAX } from "./server/autoanswer.ts";
+import { readRound, type Round } from "./server/autoround.ts";
+import type { Kit } from "./state.ts";
+import { read } from "./waitcmd.ts";
+
+// Both doors share one session's marks. The tool can open the sheet only in the collecting main; other mains and explicit W ids keep their ordinary wait-card flow.
+interface Deps { ask?: Ask; here: Here; remote(): boolean; attended(): boolean }
+interface Result { id: string; status: number; reason?: string; outcome?: string }
+const STATUS = "sb-auto-round";
+export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps) {
+	const marks: Marks = new Map(), timer = cfg.face?.every ?? every, lang = () => localeOf(cfg.env, guiDir);
+	const identity = () => ({ session: me(), name: pi.getSessionName() || s.ownName || me().slice(0, 8), remote: Boolean(s.remoteOrigin || d.remote()), subagent: Boolean(cfg.env.PI_SUBAGENT_ID) });
+	const stopped = () => s.autoOn() ? "Auto mode is on. /boss auto off" : identity().remote || identity().subagent || s.isTower || !d.attended() ? "Only the boss at a local, attended terminal can do this." : undefined;
+	const ask = (request: Record<string, unknown>, start: "never" | "boss" = "never") => {
+		if (!d.ask) throw new Error("The sb server is not available in this session.");
+		return d.ask(request, { start });
+	};
+	const collecting = (r?: Round) => r?.state === "collecting" && r.collector.session === me();
+	const get = async (start: "never" | "boss" = "never") => {
+		const reply = await ask({ cmd: "auto-round" }, start);
+		if (!reply.ok || !Array.isArray(reply.cards)) throw new Error(String(reply.error ?? "No round data from the sb server."));
+		return { cards: reply.cards, round: reply.round as Round | undefined, asked: Number(reply.asked ?? 0), reported: Number(reply.reported ?? 0) };
+	};
+	const waits = () => read({ ask: req => ask(req), own: undefined }, undefined, { ask: true });
+	const snapshot = async (): Promise<Snapshot> => ({ ...await get(), waits: await waits() });
+	let stopStatus: (() => void) | undefined, checking = false, active: AbortController | undefined;
+	const clear = () => { stopStatus?.(); stopStatus = undefined; s.ui?.setStatus(STATUS, undefined); };
+	const watching = () => !!stopStatus;
+	async function status() {
+		if (checking || !stopStatus || active) return;
+		checking = true;
+		try {
+			if (stopped()) return clear();
+			const current = await get();
+			if (!collecting(current.round)) return clear();
+			const list = await waits();
+			if (watching() && !active) s.ui?.setStatus(STATUS, sheetTitle({ ...current, waits: list }, lang() === "zh-TW", true));
+		} catch { if (watching()) s.ui?.setStatus(STATUS, "sb: ? · /boss auto ask"); } finally { checking = false; }
+	}
+	const watch = () => { stopStatus ??= timer(() => void status(), 2000); void status(); };
+	pi.on("session_start", (_event, ctx) => { if (ctx.mode === "tui" && collecting(readRound(guiDir))) watch(); });
+	pi.on("session_shutdown", () => { active?.abort(); clear(); marks.clear(); });
+
+	async function alert(ctx: ExtensionContext, words: string) {
+		if (!ctx.hasUI || ctx.mode !== "tui") return tell("/boss auto alert needs a terminal.", "warning");
+		const no = stopped(); if (no) return tell(no, "warning");
+		const reply = await ask({ cmd: "auto-alert", ...identity(), words }, "boss");
+		if (!reply.ok || !reply.round) return tell(String(reply.error ?? "No round from the sb server."), "error");
+		const r = reply.round as Round, latest = r.words.at(-1)!.text, names = (reply.telling as string[]).join(", "), cli = String(reply.cli);
+		tell(lang() === "zh-TW" ? `今晚的問題由這裡收集。${names ? `正在通知：${names}` : "沒有新通知"}。隨時用 /boss auto ask 回答。` : `Collecting here. ${names ? `Notifying: ${names}` : "No new notices"}. Answer any time: /boss auto ask.`);
+		watch();
+		pi.sendMessage({ customType: "straw-auto", display: false, content: [
+			`You collect tonight's plans and questions. This is not auto mode and grants nothing. The boss's words: 「${latest}」.`,
+			`The server contacts the mains and wakes you once. Do not poll, wait for them, paraphrase or relay answers. When woken, call boss_wait_ask with no ids for the open cards.`,
+			`${reply.amended ? `The previous target (${r.until ? clock(r.until) : "unset"}) was NOT changed by the alert. Check his latest words again. ` : ""}If he named a time, set it now with \`${cli} auto until HH:MM\`. Otherwise propose the latest plan time when known. Do not start auto mode yourself.`,
+		].join("\n") }, { triggerTurn: true, deliverAs: "steer" });
+	}
+
+	async function send(batch: Marks, signal: AbortSignal, zh: boolean, first: Snapshot) {
+		// Off from another pane can end collection between two looks. A digest race on an individual card is still the store's to settle.
+		const now = await snapshot();
+		if (now.waits.auto || now.round?.state !== first.round?.state || now.round?.id !== first.round?.id) throw new Error(zh ? "本輪已結束或換輪，未送出" : "The round changed; nothing sent");
+		const entries = [...batch], failures: string[] = [];
+		const needs = entries.flatMap(([id, m]) => "press" in m.answer ? [] : [{ id, digest: m.digest, answerId: m.answerId, ...m.answer }]);
+		const refused = (id: string, why: string) => failures.push(`${batch.get(id)!.name}: ${why}`);
+		const check = () => { const no = stopped(); if (signal.aborted || no) throw new Error(no ?? "Stopped"); };
+		for (let i = 0; i < needs.length; i += ANSWERS_MAX) {
+			check();
+			const answers = needs.slice(i, i + ANSWERS_MAX), r = await ask({ cmd: "auto-answer", ...identity(), answers });
+			const results = new Map(((r.results ?? []) as Result[]).map(x => [x.id, x]));
+			for (const { id } of answers) {
+				const result = results.get(id);
+				if (r.ok && result?.status === 200) marks.delete(id);
+				else refused(id, result?.reason ?? result?.outcome ?? r.error ?? "No receipt");
+			}
+		}
+		for (const [key, m] of entries) {
+			if (!("press" in m.answer)) continue;
+			check();
+			// No `asker`: even if the collector raised this wait, its owner needs the actual notice, not the sheet's counts.
+			const r = await ask({ cmd: "tower-memory", via: "ask", workspace: m.answer.workspace, json: { ...m.answer.press, sheetDigest: m.digest } });
+			if (r.ok && r.status === 200) marks.delete(key);
+			else refused(key, (r.body as { reason?: string } | undefined)?.reason ?? r.error ?? "No receipt");
+		}
+		const sent = batch.size - failures.length;
+		return [zh ? `已送出 ${sent} 張。` : `Sent ${sent}.`, ...failures].join("\n");
+	}
+
+	async function open(ctx: ExtensionContext, tool = false, signal?: AbortSignal): Promise<string | undefined> {
+		const zh = lang() === "zh-TW", no = stopped();
+		if (no) throw new Error(no);
+		if (tool && !d.ask) return;
+		const current = await get(tool ? "never" : "boss").catch(e => {
+			if (!tool || collecting(readRound(guiDir))) throw new Error(`${String(e)} · ${marks.size} marks kept. /boss auto ask`);
+			return undefined;
+		});
+		if (!current || (tool && !collecting(current.round))) return;
+		if (!ctx.hasUI || ctx.mode !== "tui" || !ctx.ui.custom) throw new Error("/boss auto ask needs a local terminal.");
+		if (active) throw new Error("The sheet is open already.");
+		const ac = active = new AbortController(), abort = () => ac.abort();
+		signal?.addEventListener("abort", abort, { once: true }); if (signal?.aborted) abort();
+		const kept = () => zh ? `保留 ${marks.size} 張勾選，/boss auto ask 可繼續。` : `${marks.size} marks kept. Resume with /boss auto ask.`;
+		let message: string;
+		try {
+			const first = { ...current, waits: await waits() };
+			if (first.waits.auto || first.round?.state === "night" || stopped() || ac.signal.aborted) throw new Error(stopped() ?? "Sheet stopped");
+			if (collecting(first.round)) watch();
+			message = await asBoss(() => d.here(async () => {
+				const out = await drawSheet({ ui: ctx.ui, lang: lang(), marks, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
+				const result = out.batch ? await send(out.batch, ac.signal, zh, first) : out.reason;
+				return [...out.changed, result, ...(!out.batch || marks.size ? [kept()] : [])].join("\n");
+			}));
+		} catch (e) { message = `${String(e)}\n${kept()}`; } finally { signal?.removeEventListener("abort", abort); active = undefined; void status(); }
+		tell(message); return message;
+	}
+	return { alert, open };
+}
+export type AutoCollect = ReturnType<typeof createAutoCollect>;

@@ -1,6 +1,7 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { autoSummary, clock } from "./autostate.ts";
 import { asBoss } from "./autoscope.ts";
+import type { AutoCollect } from "./autocollect.ts";
 import { terminalOnlyOpts } from "./intercept.ts";
 import type { ServerLook } from "./server-look.ts";
 import type { Kit } from "./state.ts";
@@ -8,7 +9,7 @@ import type { Before } from "./server/autoround.ts";
 import { type Place, PLACES, placesText } from "./server/needcard.ts";
 import { lastNightLines } from "./server/nightlist.ts";
 
-// `/boss auto [on [words] | off | confirm]` (docs/specs/2026-11-09-auto-mode.md, §2): the pi door, the first one. `on` stages a request on the server and the same handler then draws the confirm in this terminal (D9); the dialog is
+// `/boss auto [alert [words] | ask | on [words] | off | confirm]` (docs/specs/2026-11-09-auto-mode.md, §2): the pi door, the first one. `on` stages a request on the server and the same handler then draws the confirm in this terminal (D9); the dialog is
 // never relayed, so only the keyboard answers. Writes are refused without a screen, in a run, and in a Straw Link remote turn. The server is started first when it is down, as `/boss server` does.
 
 const WARNING = "While auto mode is on, agents cannot ask you: questions that wait are refused or cancelled, and what needs you is parked. Only you or the head tower end it.";
@@ -24,7 +25,7 @@ export const beforeLines = (b: Before): string[] => [
 	`${b.reported} of ${b.asked} mains reported.`, ...names("No report from", b.silent), ...names("Not reached", b.untold),
 ];
 
-export function createBossAuto({ pi, cfg, s, guiDir, me, tell }: Kit, server: ServerLook | undefined) {
+export function createBossAuto({ pi, cfg, s, guiDir, me, tell }: Kit, server: ServerLook | undefined, collect?: AutoCollect) {
 	const who = () => ({ name: pi.getSessionName() || s.ownName || me().slice(0, 8) || "a session", session: me(), pane: cfg.env.HERDR_PANE_ID, pid: process.pid });
 	/** The list of the last period stands in his terminal now, so the server carries nothing of it on to the next one; one that is not told so carries it, and he reads it twice. */
 	const printed = (ctx: ExtensionCommandContext, until: unknown) => { if (ctx.hasUI && !s.remoteOrigin && until) void server?.ask({ cmd: "auto-printed", until }, { start: "never" }).catch(() => undefined); };
@@ -48,7 +49,13 @@ export function createBossAuto({ pi, cfg, s, guiDir, me, tell }: Kit, server: Se
 	return async function run(rest: string, ctx: ExtensionCommandContext): Promise<void> {
 		const typed = rest.trim(), words = /^on\s+([^]+)$/.exec(typed)?.[1]?.replace(/\s+/g, " "), op = words ? "on" : typed;
 		if (!op) return show(ctx);
-		if (!["on", "off", "confirm"].includes(op)) return tell("Usage: /boss auto [on [words] | off | confirm]", "warning");
+		const alert = /^alert(?:\s+([\s\S]*))?$/.exec(typed);
+		if (alert || typed === "ask") {
+			if (!collect) return tell("The sb server is not available in this session.", "warning");
+			if (alert) return collect.alert(ctx, alert[1] ?? "");
+			await collect.open(ctx); return;
+		}
+		if (!["on", "off", "confirm"].includes(op)) return tell("Usage: /boss auto [alert [words] | ask | on [words] | off | confirm]", "warning");
 		if (words && words.length > WORDS_MAX) return tell(`Your words are ${words.length} characters long; at most ${WORDS_MAX} with /boss auto on.`, "warning");
 		if (!ctx.hasUI) return tell("/boss auto needs a screen: it is the boss's own switch.", "warning");
 		if (s.remoteOrigin) return tell("A teammate's turn cannot switch auto mode: it is the boss's own switch.", "warning");
