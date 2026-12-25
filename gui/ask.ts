@@ -75,7 +75,7 @@ export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.
 		const result = resultOf(await post("answer", body).catch(() => undefined)), again = h("button", { type: "button", class: "cmp-link" }, m.check_again());
 		again.onclick = () => void answer(x, body); // the same answer, by the same id: never a second one
 		const [tone, text] = words(result, body.cancel === true);
-		[x.done, x.sending, busy, x.busy] = [result.done, false, false, result.busy];
+		[x.done, x.sending, busy, x.busy] = [result.done, false, false, result.busy], x.el.toggleAttribute("data-over", result.kind === "accepted" || result.kind === "stale"); // ADE's card no longer says that it waits
 		say(x.note, tone, text, ...(result.retry ? [again] : []));
 		// An accepted answer that leaves a step in a terminal opens it, whichever view this is (terminalthen.ts): `terminal` is how this view shows the session's.
 		const { then } = result, instead = then && openThen(then, { key: terminal?.key ?? "", command: x.copy, answerId: String(body.answerId ?? "") });

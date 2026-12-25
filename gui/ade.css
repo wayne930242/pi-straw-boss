@@ -6,6 +6,7 @@
    stands around it: `--ade-w` is the list's width, `--ade-h` the height of the first row, `--ade-c` what puts a line on the switch's centre. The conversation's own look is adetalk.css. No shadow, no motion. */
 html[data-mode="ade"] { --ade-w: calc(240px + max(0px, (100vw - 2200px) / 2)); --ade-h: 78px; --ade-c: 18px; --ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); }
 html[data-mode="ade"] body:not([data-route="settings"]) { overflow: hidden; }
+html[data-mode="ade"]:has(> body:not([data-route="settings"])) { overscroll-behavior: none; } /* the end of the conversation pulls no page down to load it again */
 :where(html[data-mode="ade"]) ::placeholder { color: var(--dim); opacity: 1; } /* every box of the page: the browser's own grey is too faint in each theme; as light as an element's rule, so forced colors keep theirs (style.css) */
 html[data-mode="ade"] :is(#session-view, .comms-in, .dossier) { animation: none; }
 
@@ -40,6 +41,7 @@ html[data-mode="ade"] .ade-below { flex: none; height: 28px; margin: 4px 8px 0; 
 html[data-mode="ade"] .ade-set { flex: none; align-self: flex-start; margin: 4px 8px 0; padding: 0 10px; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); text-decoration: none; }
 html[data-mode="ade"] :is(.ade-list, .ade-start, .ade-plain, .comms-head, .dossier) :is(a, button, input):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
 html[data-mode="ade"] .ade-rows :is(a, button):focus-visible { outline-offset: -2px; }
+html[data-mode="ade"] .ade-list .ade-search:focus-visible { outline-offset: -1px; } /* on its border: one ring */
 /* The notices that stand nowhere else (a phone that asks to pair, a team's alert) are at the list's foot, moved there from the header (ade.ts). */
 html[data-mode="ade"] .ade-list > .alert-row { order: 0; flex: none; flex-wrap: wrap; margin: 0 8px; }
 html[data-mode="ade"] .ade-list > .alert-row:has(> :is(#lan-wait, #link-alerts):not([hidden])) { margin-block: 8px 4px; }
@@ -99,8 +101,8 @@ html[data-mode="ade"] .specs { gap: 0; font-size: 13px; }
 html[data-mode="ade"] .specs > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); min-height: 28px; padding: 4px 0; border: 0; background: none; text-align: left; }
 html[data-mode="ade"] .specs dt { color: var(--dim); font: 13px/20px var(--sans); letter-spacing: 0; text-transform: none; }
 /* The agents under this one: a row each, so that a name has the sheet's width. */
-html[data-mode="ade"] .dossier .formation { display: grid; gap: 4px; }
-html[data-mode="ade"] .dossier .token { grid-template-columns: 28px minmax(0, 1fr) fit-content(40%); align-items: center; justify-items: start; gap: 12px; box-sizing: border-box; width: 100%; min-height: 40px; padding: 4px 8px; border-radius: 6px; text-align: left; }
+html[data-mode="ade"] .dossier .formation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+html[data-mode="ade"] .dossier .token { grid-template-columns: 28px minmax(0, 1fr) fit-content(40%); align-items: center; justify-items: start; gap: 12px; box-sizing: border-box; width: calc(100% + 16px); margin-inline: -8px; min-height: 40px; padding: 4px 8px; border-radius: 6px; text-align: left; }
 html[data-mode="ade"] .dossier .token > .plate { --s: 28px; margin: 0; }
 html[data-mode="ade"] .d-quit:not([hidden]) { justify-self: start; min-height: 32px; margin: 0; padding: 0 12px; border-radius: 6px; font: 13px var(--sans); }
 /* A form or a document that he opened stands over the conversation. */

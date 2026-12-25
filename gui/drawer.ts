@@ -172,7 +172,8 @@ export function mountDrawer(off: () => boolean = () => false) {
 	document.addEventListener("touchcancel", lift);
 	veil.addEventListener("click", () => settle(false));
 	panel.addEventListener("click", (e) => (e.target as Element).closest("a[data-route], button[data-open], .x") && settle(false)); // the router goes on to the unit, main.ts opens the tile
-	document.addEventListener("keydown", (e) => open && e.key === "Escape" && (e.preventDefault(), settle(false)), true);
+	document.addEventListener("click", (e) => open && ((at) => at.closest("a[data-route]")?.closest("#link-alerts-pop") || at.closest("#lan-wait"))(e.target as Element) && settle(false)); // a notice read in ADE's list leads to the settings page, which is behind it
+	document.addEventListener("keydown", (e) => open && e.key === "Escape" && !document.querySelector("[popover]:popover-open") && (e.preventDefault(), settle(false)), true); // a popover over it closes first, by the browser's own hand
 	document.addEventListener("sb-drawer", () => (open || begin(), settle(!open))); // the demo's toolbar
 	return {
 		/** The net as it is now; the list follows it while the drawer is out. */

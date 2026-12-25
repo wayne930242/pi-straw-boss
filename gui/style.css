@@ -1855,6 +1855,7 @@ body:is([data-route="map"], [data-route="settings"]) .prefs-btn span { display: 
 #map-nav a { color: var(--text); border-color: transparent; }
 body:is([data-route="map"], [data-route="settings"]) #link-alerts { background: color-mix(in srgb, currentColor 9%, transparent); border-color: color-mix(in srgb, currentColor 35%, transparent); }
 body:is([data-route="map"], [data-route="settings"]) #link-alerts[data-state="error"] { color: var(--err-soft); }
+html[data-view="standard"] body:is([data-route="map"], [data-route="settings"]) #link-alerts[data-state="waiting"] { color: color-mix(in srgb, var(--dim) 60%, var(--text)); } /* dim is 4.3:1 on the button's own tint */
 body:is([data-route="map"], [data-route="settings"]) #link-alerts::before { display: none; }
 body:is([data-route="map"], [data-route="settings"]) .hud .pair-btn:hover { background-color: color-mix(in srgb, var(--tint) 12%, transparent); }
 body:is([data-route="map"], [data-route="settings"]) .hud .pair-btn:active { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }

@@ -347,6 +347,7 @@ function mountToolbar(control: Control) {
 		button.style.cssText = `all:unset;cursor:pointer;padding:3px 9px;border-radius:8px;background:#1a2748;color:#dbe6ff;${phone ? "padding:8px 1px;" : ""}${label !== "demo" && phone ? "display:none" : ""}`;
 		return button;
 	});
+	bar.onmousedown = (event) => event.preventDefault(); // what it does stands for what happens by itself: the focus stays where it is
 	bar.append(...buttons);
 	document.body.append(bar);
 }

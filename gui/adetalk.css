@@ -8,7 +8,7 @@
 	--ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); --ade-need-line: var(--need-line, color-mix(in srgb, var(--amber) 40%, var(--line)));
 
 	> .chat-root { border-bottom: 0; }
-	.chat-scroll { display: flex; flex-direction: column; } .chat-scroll > * { flex: none; }
+	.chat-scroll { display: flex; flex-direction: column; overscroll-behavior: auto; } .chat-scroll > * { flex: none; }
 	:is(.chat-list, .ade-tail, .composer) { box-sizing: border-box; width: 100%; max-width: 720px; margin-inline: auto; }
 	.chat-list { gap: 12px; margin-top: auto; } .chat-list > .tx { margin-top: 0; }
 	:is(button, summary, a):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
@@ -44,6 +44,7 @@
 	/* The cards at the end: what waits for him, and what stopped the agent. */
 	.ade-tail { display: grid; gap: 12px; margin-top: 12px; } .ade-tail > :empty { display: none; } .ade-waits { display: grid; gap: 12px; }
 	:is(.ade-tail > .ask-root, .ade-tail .wait-card, .ade-error) { position: relative; box-sizing: border-box; min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--ade-need-line); border-radius: 8px; background: var(--raised); }
+	.ade-tail > .ask-root:has(> .ask[data-over]) { border-color: var(--line); } .ade-tail > .ask-root:has(> .ask[data-over])::before { content: none; }
 	.ade-tail > .ask-root > .ask { max-height: none; overflow: visible; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
 	.ade-tail > .ask-root::before { content: attr(data-tag); position: absolute; top: 16px; right: 16px; } .ade-tail > .ask-root::before, .ade-tag, .wait-card .wc-tag { color: var(--amber); font: 600 12px/26px var(--sans); letter-spacing: 0; } .wait-card .wc-tag { flex: none; white-space: nowrap; }
 	.ade-tail :is(.ask-one, .ask-title, .ask-why) { padding-right: 88px; } .ade-tail .ask-one > .ask-opts { margin-right: -88px; } .ade-tail .ask-one > .ask-own { margin-right: -88px; }
@@ -62,6 +63,7 @@
 	.ade-tail :is(.ask-cancel, .ask-acts .cmp-link) { background: none; color: var(--dim); } .ade-tail :is(.ask-cancel, .ask-acts .cmp-link):hover { background: color-mix(in srgb, var(--line) 50%, transparent); }
 	/* A wait's card: its question is the title, so the part that repeats it and the label above the reason go; set aside, it is one line. */
 	.ade-tail .wc-fold { flex-wrap: nowrap; } .ade-tail .wc-fold .wc-do { order: -1; } .ade-tail .wc-raised, .ade-tail [data-part="do"], .ade-tail [data-part="happened"] > .wc-label { display: none; }
+	.ade-tail .wait-card[data-pressed="true"] .wc-tag { display: none; }
 	.ade-tail .wait-card[data-folded="true"] { padding: 8px 16px; border: 1px solid var(--ade-need-line); }
 	.ade-error { display: grid; gap: 4px; } .ade-error .ade-tag { position: absolute; top: 16px; right: 16px; } .ade-error h3 { padding-right: 56px; } .ade-error .ask-acts { margin-top: 12px; }
 	.ade-error .ade-raw { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 13px; } .ade-raw code { min-width: 0; font: 13px/24px var(--mono); overflow-wrap: anywhere; }
@@ -75,7 +77,8 @@
 	.composer button:disabled, .cmd[aria-disabled="true"] { color: var(--ade-off); opacity: 1; }
 	.cmp-foot:has(> .cmp-note:empty), .composer[data-ask] .cmd-row { display: none; } .composer[data-why]::after { content: attr(data-why); color: var(--dim); font-size: 13px; }
 	.cmp-note[data-tone="ask"] { gap: 8px 12px; min-height: 28px; color: var(--text); font-size: 13px; } .cmp-yes { min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--text); font: 13px var(--sans); } .cmp-note .cmp-link { min-height: 28px; padding: 0 8px; color: var(--dim); font-size: 13px; }
-	:is(.cmd-row, .cmd-buttons) { gap: 6px; } .cmd-row { margin-left: -8px; }
+	:is(.cmd-row, .cmd-buttons) { gap: 6px; } .cmd-row { align-items: flex-start; margin-left: -8px; }
+	.cmd-buttons { flex-wrap: wrap; row-gap: 0; overflow: visible; }
 	.cmd { min-height: 28px; padding: 0 8px; border: 0; border-radius: 6px; } .cmd[aria-expanded="true"], .cmd-row:has(~ .cmd-list:not([hidden])) .cmd-more { background: var(--raised); color: var(--text); }
 	:is(.cmd, .cmd-item) b { order: 1; color: inherit; font: 12px var(--mono); } .cmd i { order: 2; font: 12px var(--mono); } .cmd:has(i):not([aria-disabled]) { color: var(--text); }
 	.cmd-list { right: 0; left: auto; bottom: calc(100% + 4px); width: min(360px, 100%); border-radius: 8px; background: var(--raised); box-shadow: none; }
