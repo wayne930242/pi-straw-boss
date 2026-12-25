@@ -82,9 +82,9 @@ export function runEvents(d: RunEventsDeps) {
 	const taken = () => readQueue(d.slot, d.ws).filter((e) => e.taken?.run === d.who.id && e.kind === "intercom" && e.from);
 	/**
 	 * A `tower_reply` answers, for the guard, the waits-on events it settled (runtools.ts `settles`: the one it names, or its turn's, sent to its raiser), never every waits-on call of the same raiser (MIDRUN-F003). A car slip is
-	 * settled by a reply that names it (runtools.ts `slip`), one at a time (FWD-F004). Answers the derived events of the waits it settled, which sb no longer tries to send (waitunsent.ts).
+	 * settled by a reply that names it (runtools.ts `slip`), one at a time (FWD-F004). Only an explicit `event` also answers a wait for sb's retry queue: a progress report to the raiser in that turn must not cancel the wait.
 	 */
-	const replied = (settled: readonly string[]): string[] => taken().flatMap((e) => (settled.includes(e.id) && waitOf(e) ? (markHandled(d.who.id, e.id), e.dlv ? [e.dlv] : []) : []));
+	const replied = (settled: readonly string[], named: unknown): string[] => taken().flatMap((e) => (settled.includes(e.id) && waitOf(e) ? (markHandled(d.who.id, e.id), named === e.id && e.dlv ? [e.dlv] : []) : []));
 	/**
 	 * The sessions that sent this run a `call_tower` expecting an answer, among the events the run took: the header is the sender's own words, so each is checked against the broker and Herdr's pane token before it binds anything.
 	 * An asker may be a main of any workspace on this computer; that is the only way a main outside this workspace becomes a target.
@@ -142,10 +142,10 @@ export function runEvents(d: RunEventsDeps) {
 
 /**
  * The `tower_done` guard (§2.1): the first waits-on event the run took that it neither forwarded with `waitsOn.event` nor answered with `tower_reply` to its raiser, read from the recorded header. It lets go of one (and logs why,
- * BMWR-F003) whose wait the ledger holds already (a restart forgot the forward), whose raiser withdrew it in a `call_tower` this run took too, or whose raiser is no longer live (`live`, when the broker answered): nobody is left to
- * forward it for, and a run that cannot end is held twice for the run's whole time.
+ * BMWR-F003) that sb is still retrying, whose wait the ledger holds already (a restart forgot the forward), whose raiser withdrew it in a `call_tower` this run took too, or whose raiser is no longer live (`live`, when the broker answered).
+ * A kept wait is keyed by the derived delivery id, not the run's queue id.
  */
-export function unforwardedWait(slot: Slot, ws: string, run: string, live?: ReadonlySet<string>, log?: (event: string, facts: Record<string, string>) => void): WaitEvent | undefined {
+export function unforwardedWait(slot: Slot, ws: string, run: string, live?: ReadonlySet<string>, log?: (event: string, facts: Record<string, string>) => void, kept?: (ws: string, event: string) => boolean): WaitEvent | undefined {
 	const done = handled.get(run), acted = ((r) => (r ? settledOf(r) : new Set<string>()))(readRun(slot, ws, run)), took = readQueue(slot, ws).filter((e) => e.taken?.run === run && e.kind === "intercom");
 	const recorded = new Set(readWaits(slot, ws).entries.flatMap((w) => (w.event ? [w.event] : [])));
 	const cancels = took.map((e) => ((f) => (f?.kind === "call_tower" && f["waits-on"] && f["waits-cancel"] === "yes" && e.from ? `${e.from.id}\n${f["waits-on"]}` : undefined))(fieldsOf(e.text)));
@@ -153,9 +153,9 @@ export function unforwardedWait(slot: Slot, ws: string, run: string, live?: Read
 		const w = done?.has(e.id) || acted.has(e.id) ? undefined : waitOf(e);
 		if (!w) continue;
 		const withdrawn = cancels.slice(i + 1).includes(`${w.from.id}\n${w.short}`); // only a cancel after the wait withdraws it (BMWR2-F003)
-		const why = recorded.has(e.id) ? "recorded" : withdrawn ? "withdrawn" : live?.size && !live.has(w.from.id) ? "raiser-gone" : undefined;
+		const why = recorded.has(w.dlv ?? e.id) ? "recorded" : withdrawn ? "withdrawn" : w.dlv && kept?.(ws, w.dlv) ? "retrying" : live?.size && !live.has(w.from.id) ? "raiser-gone" : undefined;
 		if (!why) return w;
-		markHandled(run, e.id);
+		if (why !== "retrying") markHandled(run, e.id); // another guard may hold this run; check the queue again next time
 		log?.("wait-guard-released", { workspace: ws, run, event: e.id, why });
 	}
 	return undefined;

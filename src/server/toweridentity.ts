@@ -6,6 +6,7 @@ import { dropReason } from "./intercom.ts";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { readCaps } from "../capacity.ts";
+import { owesCarry } from "../carry.ts";
 import { createHeadlessKit, type Incoming, type IntercomLike } from "./kit.ts";
 import { createCloseMain } from "../closemain.ts";
 import { report, type Session, workspaces } from "../herdr.ts";
@@ -80,7 +81,7 @@ export function createTowerIdentity(core: TowersCore) {
 	});
 	const unsent = unsentWaits({
 		slot, now, log: (e, facts) => log.line(e, facts), heir: (id) => successorOf(id, handovers(slot.stateDir), ""),
-		open: (id) => readCaps(join(slot.stateDir, "capacity"), now(), true).find((c) => c.session === id)?.open,
+		open: (id) => owesCarry(slot.stateDir, id, now()) ? undefined : readCaps(join(slot.stateDir, "capacity"), now(), true).find((c) => c.session === id)?.open,
 	});
 	const dropWaits = (from: string, short: string): number => [...services.values()].reduce((n, l) => n + (isHeadL(l) ? 0 : unsent.drop(l.record.workspace, from, short)), 0);
 	/** The kept waits of every live tower, tried again (linkwaitsops.ts, once a minute). */
@@ -264,5 +265,5 @@ export function createTowerIdentity(core: TowersCore) {
 		await release(l);
 		services.set(l.record.workspace, core.hub.adopt(l.record));
 	};
-	return { release, publish, register, retryWaits, dropWaits, answeredWait: unsent.answered };
+	return { release, publish, register, retryWaits, dropWaits, answeredWait: unsent.answered, keptWait: unsent.has };
 }

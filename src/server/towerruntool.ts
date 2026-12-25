@@ -163,7 +163,7 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 			// What a tower did in the turn the head's message started is noted on the head's ask (headasks.ts `noteToolCall`).
 			if (who.kind === "local" && isAct(name) && typeof request.turn === "string") noteToolCall(slot, now(), ws, readQueue(slot, ws).find((e) => e.id === request.turn), { name, args, details: done.details });
 			// What the call says it settled of the events the run took: the run's end hands none of it to another run (runtools.ts `ToolResult.settles`, runend.ts `finish`). A reply answers, for the guard too, the waits-on calls it settled.
-			if (who.kind === "local" && name === "tower_reply") for (const event of ev.replied(done.settles ?? [])) answeredWait(ws, event);
+			if (who.kind === "local" && name === "tower_reply") for (const event of ev.replied(done.settles ?? [], args.event)) answeredWait(ws, event);
 			core.hub.runs.acted(who.id, done.settles ?? []);
 			// An ask the run escalated is the wait router's to answer (BMWR-F006): the run's end sends no receipt for it.
 			if (peer && name === "ally_escalate" && typeof (done.details as { ask?: unknown })?.ask === "string") answered.add(who.id, (done.details as { ask: string }).ask);

@@ -166,7 +166,8 @@ export async function directWait(d: WaitDeps, c: DirectCall): Promise<boolean> {
 	const from = { id: c.from.id, name: cut(c.from.name ?? c.from.id, 40) }, event = derivedId(c.message.id);
 	const fallback = (why: string, again = true) => {
 		const kept = again && d.keep?.(from, event, c.message.text) === true;
-		c.queue(`sb could not send this wait itself: ${why}. ${kept ? "sb tries it again each minute for a day. " : ""}Forward it with tower_send waitsOn.event, or answer its raiser.`, kept ? event : undefined);
+		const next = kept ? "sb tries it again each minute for a day. While sb keeps it, tower_done can end your run without a forward or an answer. You can still forward it with tower_send waitsOn.event. To answer it and stop retries, use tower_reply {to: the raiser, event: the event id, message}. Other replies do not stop retries." : "Forward it with tower_send waitsOn.event, or answer its raiser.";
+		c.queue(`sb could not send this wait itself: ${why}. ${next}`, kept ? event : undefined);
 		directLine(c, "wait", "fallback", why);
 		if (kept) void c.reply(`sb: your wait has not gone yet: ${why}. sb tries it again each minute for a day and tells you when it went; your tower has it too.`).catch(() => undefined);
 		return true;

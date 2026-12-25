@@ -57,13 +57,12 @@ function scan(lines: readonly string[], from: string, start: Turn, loops = false
 			// A wake that comes while a turn is under way began none.
 			if ((e.type === "custom_message" && e.customType === LOOP) || dispatchReminder(e, from, ANY_NOTICE)) { if (!open) loop = true; continue; }
 			if (e.type === "custom") continue;
-			const made = calls(m);
+			const made = calls(m), input = (m?.role === "user" && userText(m).trim() !== WAKE) || m?.role === "bashExecution" || (e.type === "custom_message" && e.customType === "intercom_message");
 			if (m?.role === "assistant") open = made.length > 0 && m.stopReason !== "aborted" && m.stopReason !== "error";
-			else if (m?.role === "user" || m?.role === "toolResult") open = true;
+			else if (input || m?.role === "user" || m?.role === "toolResult") open = true;
 			if (loop) {
 				for (const c of made) if (isAct(c)) waiting.add(String(c.id));
 				const did = m?.role === "toolResult" && waiting.delete(String(m.toolCallId)) && m.isError !== true;
-				const input = (m?.role === "user" && userText(m).trim() !== WAKE) || m?.role === "bashExecution" || (e.type === "custom_message" && e.customType === "intercom_message");
 				if (!did && !input) continue;
 				loop = false; waiting.clear();
 			}

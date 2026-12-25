@@ -22,7 +22,7 @@ const NAMED = 3;
 export type BoxKind = "stale" | "under-30m" | "waits" | "model" | "finished";
 export interface BoxNotice { kind: BoxKind; session: string; name: string; workspace: string; text: string; at: number }
 /** What the looks know of one main: when it was last on the net, its last move, its todo list and since when it is that list, when it was last asked about its waits, the model miss that was told, and the last episode raised of each kind. */
-interface Known { seen: number; acted?: number; list?: number; listAt?: number; asked?: number; model?: string; raised?: Partial<Record<BoxKind, string>> }
+interface Known { seen: number; acted?: number; list?: number; listAt?: number; asked?: number; model?: string; raised?: Partial<Record<BoxKind, string>>; leftOut?: true }
 interface File { v: 1; mains: Record<string, Known>; /** Children that no longer count, by run id, since when the log said so. */ dead?: Record<string, number>; pending: BoxNotice[] }
 
 export interface BoxDeps {
@@ -101,9 +101,10 @@ export function openBox(d: BoxDeps) {
 		if (d.delegateHears?.(p.session, m?.openedFor) === false) return { over: "another device opened the main" };
 		if (!row || !m || !c) return "waits";
 		if (p.kind === "model") return c.model && `${c.model.wanted}>${c.model.runs}` === r.raised?.model ? "goes" : { over: "the main runs on another model now" };
+		// A main can keep working without using the spare capacity. Only the end of that spell cancels the escalation.
+		if (p.kind === "under-30m") return last!.under.has(p.session) ? "goes" : { over: "there is no room for it now" };
 		if (lastMove(m, r) > p.at) return { over: "the main moved" };
 		if (p.kind === "waits") return (r.listAt ?? 0) <= p.at && wordWaits(c, d.now())?.length ? "goes" : { over: "its todos changed" };
-		if (p.kind === "under-30m") return last!.under.has(p.session) ? "goes" : { over: "there is no room for it now" };
 		if (p.kind === "finished") return c.open ? { over: "it has work" } : closable(row, c, m, r, last!.cars) ? "goes" : "waits";
 		if (!c.open) return { over: "its todos are done" };
 		return !row.stale ? "waits" : `${r.raised?.stale}:`.startsWith(`${row.basis}:${row.todosKey}:`) ? "goes" : { over: "its todos changed" };
@@ -150,7 +151,12 @@ export function openBox(d: BoxDeps) {
 		/** The one way of a box main's notice to the standing main of the delegate device: once per main, kind and episode; a newer one of the same main and kind takes the place of one that has not gone. A main another device opened (`openedFor`) is left out. */
 		raise(kind: BoxKind, row: Pick<MainRow, "session" | "name" | "workspace">, episode: string, text: string, openedFor?: string): void {
 			const r = known(row.session);
-			if (r.raised?.[kind] === episode || d.delegateHears?.(row.session, openedFor) === false) return;
+			if (r.raised?.[kind] === episode) return;
+			if (d.delegateHears?.(row.session, openedFor) === false) {
+				if (!r.leftOut) d.log("box-notice-left-out", { session: row.session, why: "another device opened the main" });
+				r.leftOut = true;
+				return;
+			}
 			r.raised = { ...r.raised, [kind]: episode };
 			file.pending = [...file.pending.filter((p) => p.session !== row.session || p.kind !== kind), { kind, session: row.session, name: row.name, workspace: row.workspace, text, at: d.now() }];
 		},
