@@ -15,6 +15,7 @@ import { sendStanding } from "./standingsend.ts";
 import { standingReach } from "./waitreach.ts";
 import { listServices } from "./towerstore.ts";
 import { nameOf } from "../reach.ts";
+import { handovers, successorOf } from "../peertargets.ts";
 import {pullOp} from './poolpull.ts';
 import { placeOf, pushOp } from "./poolwire.ts";
 import { createCapAdjust } from "./capadjustops.ts";
@@ -65,6 +66,8 @@ export interface WaitsHub {
 	op(body: Record<string, unknown>, from: string): Promise<Answer>;
 	/** A notice of this device's own to the standing main of its delegate device (boxnotice.ts), as the tower identity of one of `workspaces`, else of any the server runs; answers why it did not go. */
 	toDelegate(text: string, what: string, workspaces: readonly string[]): Promise<string | undefined>;
+	/** Whether the delegate device may read of a main of this device: not when another device opened it, or the main whose work it took over (allywait.ts `raiserRefusal`; `openedFor`, what its pane says). Undefined when no delegate is named. */
+	delegateHears(session: string, openedFor?: string): boolean | undefined;
 	/** A box's worker cap moved by a standing main (capadjustops.ts): the holder's sink (HolderOptions `capAdjust`). */
 	capAdjust: AdjustSink;
 	/** The job wire (jobops.ts): the holder's sink (HolderOptions `jobs`) and the minute's look. */
@@ -155,6 +158,13 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 				void o.towers()?.post(ask.workspace, [ask.for], `${restrictLabel(n.label)} could not take your message yet: ${why}. Your ask stays open; its answer still comes to you.`, "link_notice", { peer: { label: restrictLabel(n.label), short: n.device.slice(0, 6) } });
 			},
 		},
+		delegateHears(session, openedFor) {
+			const link = o.link(), device = link?.config().delegate?.device;
+			if (!device) return undefined;
+			if (openedFor !== undefined && openedFor !== device && openedFor !== link!.holder?.deviceId) return false;
+			const handed = handovers(o.slot.stateDir), line = [session, ...[...handed.keys()].filter((id) => successorOf(id, handed, "") === session)];
+			return line.every((id) => raiserRefusal(o.slot, id, { id: device, short: device.slice(0, 6), label: "the delegate" }, o.now()) === undefined);
+		},
 		async toDelegate(text, what, workspaces) {
 			const link = o.link(), holder = link?.holder, device = link?.config().delegate?.device;
 			if (!link || !holder) return "no link holder runs";
@@ -197,7 +207,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 							if (!count) throw new Error(`No open wait ${id} of yours to ${target.label}`);
 							return { ok: true, count, text: `Withdrew ${id} to ${target.label}.` };
 						}
-						const count = await router.cancel(from, target.id);
+						const count = (o.towers()?.dropWaits(from, target.short) ?? 0) + await router.cancel(from, target.id);
 						return { ok: true, count, text: count ? `Withdrew ${count} open wait${count > 1 ? "s" : ""} to ${target.label}; it is told.` : `You have no open wait to ${target.label}.` };
 					}
 					case "waits-read": {

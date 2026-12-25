@@ -91,7 +91,7 @@ export interface TowersOptions {
 	/** Hands the service to a test as soon as it is built. */
 	expose?: (towers: Towers) => void;
 	/** The wait router (linkwaits.ts): a run's `waitsOn` and `ally_escalate`, and the press of a link card, act through it. */
-	waits?: Pick<LinkWaits, "sent" | "escalate" | "pressed" | "handleOf" | "newId" | "delegateCard"> & Partial<Pick<LinkWaits, "eventSent">>;
+	waits?: Pick<LinkWaits, "sent" | "escalate" | "pressed" | "handleOf" | "newId" | "delegateCard" | "eventSent" | "took" | "inTurn" | "cancel">;
 	/** The server's last reading of the resource lines (linewatch.ts); without it, or before its first look, they are read when somebody asks. */
 	lines?: () => LineReading[] | undefined;
 }
@@ -168,6 +168,8 @@ export interface Towers {
 	servedTowers(): { id: string; workspace: string; cwd: string; sends?: true }[];
 	/** The device waits code could not send, tried again (waitunsent.ts): asked once a minute. */
 	retryWaits(): Promise<void>;
+	/** The waits of a main on a device (its short id) that have not gone yet, dropped because it withdrew them: how many. */
+	dropWaits(from: string, short: string): number;
 	/** The identities leave the broker; tokens and files stay. */
 	stop(opts?: { quitRuns?: boolean }): Promise<void>;
 }

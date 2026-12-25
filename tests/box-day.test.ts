@@ -95,7 +95,7 @@ test("a morning after nine hours without the delegate: 8 mains at rest and 8 fin
 	for (const id of rest) w.cap(id, [1, 2, 3, 4].map((n) => ({ id: n, subject: `第 ${n} 項：把訂單明細的單價改成先四捨五入再加總，並補上測試、說明文件與畫面上的提示文字` })));
 	for (const id of done) w.cap(id, []);
 	await pass(watch, 9 * 60);
-	assert.deepEqual(sent, []);
+	assert.equal(sent.length, 0);
 	out.online = true;
 	await pass(watch, 60);
 	const shown = await Promise.all(sent.map(async (m) => { const text = await read(m.text, m.what); assert.equal(text, m.text, "nothing is cut where it is read"); return text; })), all = shown.join("\n");

@@ -21,6 +21,7 @@ import { noteLedger } from "./ledger.ts";
 import { type Card, CARD, type Delivery, type Raiser } from "./waitcard.ts";
 
 import { waitAcks } from "./waitacks.ts";
+import { waitOnce } from "./waitonce.ts";
 import { cardedOf } from "./waitreach.ts";
 
 // The wait router (docs/specs/2026-11-21-box-mac-waits.md §2): one ledger per workspace (`tower/<ws>/linkwaits.json`) of the link waits between this computer and its teammates' devices, both ways. A wait is the record; a
@@ -884,8 +885,8 @@ export function createLinkWaits(d: WaitsDeps) {
 		 * to the boss's list, or undefined when this device names no delegate. The caller keeps boss-only cards out.
 		 */
 		delegateCard: (ws: string, c: { run: string; card: Omit<Card, "from">; from?: Raiser; dueMin?: number }) => serial(() => delegateFor(ws, { origin: "tower", run: c.run, card: c.card, ...(c.from ? { from: c.from } : {}), ...(c.dueMin !== undefined ? { dueMin: c.dueMin } : {}) }, { what: c.card.do, text: approvalText(d.selfLabel(), c.card, c.from, "tower") }, c.card.lang)),
-		/** The `L<n>` of the out wait recorded under `event`, sent by code or by a run. */
-		eventSent: (ws: string, event: string): string | undefined => { const e = readWaits(d.slot, ws).entries.find((x) => x.dir === "out" && x.event === event); return e && `L${e.n}`; },
+		// Which wait events went, and one send of each at a time (waitonce.ts).
+		...waitOnce((ws, event) => { const e = readWaits(d.slot, ws).entries.find((x) => x.dir === "out" && x.event === event); return e && `L${e.n}`; }),
 		/** A new id for a wait this computer sends. */
 		newId: () => randomBytes(16).toString("hex"),
 	};

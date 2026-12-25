@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CapTodo, type MainCap, type MainFacts, type MainRow, writeJson } from "../capacity.ts";
+import { TEXT_SHOWN } from "./linkwaits.ts";
+import { cut } from "./phrase.ts";
 
 // What the capacity watch keeps of the mains of an unattended device (boss 2026-12-25, docs/specs/2026-11-24-capacity.md "A box main is heard on the controller's side"), in `capacity/_box.json`: each main's last move and the
 // last change of its todo list as the looks saw them, and what still has to reach the standing main of the delegate device. `raise` is the one way there: every notice of a box main goes through it, so whom it reaches is decided in
-// one place. What one look finds goes as one message; what cannot go now stays in the file and goes at the next look that can send.
+// one place. What one look finds goes as one message, or as several when one would be longer than its reader keeps; what cannot go now stays in the file, is checked again at each look, and goes at the next one that can send.
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 /** A main's todos wait this long with no change of the list before it is asked whether they still do, and then once a day. */
@@ -15,7 +17,7 @@ export const FINISHED_MS = 2 * HOUR;
 export const BOX_KEEP_MS = 7 * DAY;
 /** `waitsOn` alone, without a date: `todoDeadlines` gives it the last instant there is. */
 const NEVER = 8.64e15;
-const NAMED = 3, MESSAGE = 8000;
+const NAMED = 3;
 
 export type BoxKind = "stale" | "under-30m" | "waits" | "model" | "finished";
 export interface BoxNotice { kind: BoxKind; session: string; name: string; workspace: string; text: string; at: number }
@@ -29,6 +31,8 @@ export interface BoxDeps {
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** Sends one message to the standing main of the delegate device as a tower identity of this device, one of `workspaces` first; answers why it did not go. None without Straw Link. */
 	toDelegate?(text: string, what: string, workspaces: readonly string[]): Promise<string | undefined>;
+	/** Whether the delegate may read of this main (`openedFor`: the device its pane says it was opened for): a main another device opened answers to that device alone (allywait.ts). Undefined when the policy names no delegate now. */
+	delegateHears?(session: string, openedFor?: string): boolean | undefined;
 	/** The sessions a car of which waits or rides; undefined when nobody can tell now. */
 	cars?(): ReadonlySet<string> | undefined;
 	/** Whether the boss said to leave a main open (`/boss wrap hold`). */
@@ -80,6 +84,30 @@ export function openBox(d: BoxDeps) {
 	const file = read();
 	let wrote = "", unsent: string | undefined;
 	const known = (session: string): Known => (file.mains[session] ??= { seen: d.now() });
+	/** The last move of a main, as a notice of it is judged by: its own, its todo list's, or its leaving a queue. */
+	const lastMove = (m: MainFacts, r: Known) => Math.max(r.acted ?? 0, m.entryUpdated ?? 0, m.queueLeft ?? 0);
+	/** Whether a main can be closed now; undefined when nobody can tell which mains wait for a car. */
+	const closable = (row: MainRow, c: MainCap, m: MainFacts, r: Known, cars: () => ReadonlySet<string> | undefined): boolean | undefined => {
+		if (c.open !== 0 || c.chat || row.hold !== undefined || m.workers.length || m.commanding || !(m.duty === undefined || m.duty === "coordinator" || m.duty === "worker") || d.now() - (lastMove(m, r) || d.now()) < FINISHED_MS || d.leftOpen?.(row.session)) return false;
+		const waiting = cars();
+		return waiting && !waiting.has(row.session);
+	};
+	/** What a look read, for the notices that wait: `under`, the mains there is room for now. */
+	let last: { rows: ReadonlyMap<string, MainRow>; facts: ReadonlyMap<string, MainFacts>; files: ReadonlyMap<string, MainCap>; under: ReadonlySet<string>; cars: () => ReadonlySet<string> | undefined } | undefined;
+	/** A notice as things stand now: it goes, it is over (with the reason), or it waits for a look that can tell. */
+	const stands = (p: BoxNotice): "goes" | "waits" | { over: string } => {
+		const row = last?.rows.get(p.session), m = last?.facts.get(p.session), c = last?.files.get(p.session), r = file.mains[p.session];
+		if (!r) return { over: "the main is gone" };
+		if (d.delegateHears?.(p.session, m?.openedFor) === false) return { over: "another device opened the main" };
+		if (!row || !m || !c) return "waits";
+		if (p.kind === "model") return c.model && `${c.model.wanted}>${c.model.runs}` === r.raised?.model ? "goes" : { over: "the main runs on another model now" };
+		if (lastMove(m, r) > p.at) return { over: "the main moved" };
+		if (p.kind === "waits") return (r.listAt ?? 0) <= p.at && wordWaits(c, d.now())?.length ? "goes" : { over: "its todos changed" };
+		if (p.kind === "under-30m") return last!.under.has(p.session) ? "goes" : { over: "there is no room for it now" };
+		if (p.kind === "finished") return c.open ? { over: "it has work" } : closable(row, c, m, r, last!.cars) ? "goes" : "waits";
+		if (!c.open) return { over: "its todos are done" };
+		return !row.stale ? "waits" : `${r.raised?.stale}:`.startsWith(`${row.basis}:${row.todosKey}:`) ? "goes" : { over: "its todos changed" };
+	};
 	const box = {
 		/** The mains with their last move as the looks know it: one whose session file does not say (its readable end holds only turns a loop began, or its pane names no file) keeps the last one known, else its board line's age, else the first look that saw it. Children known dead are logged once. */
 		moves(facts: readonly MainFacts[]): MainFacts[] {
@@ -95,9 +123,11 @@ export function openBox(d: BoxDeps) {
 			});
 		},
 		/** What this look finds beyond the watch's own flags: the waits nobody was asked about for a day, a model a main could not get, and, raised here, the mains that can be closed. */
-		look(rows: readonly MainRow[], facts: ReadonlyMap<string, MainFacts>, caps: readonly MainCap[]): BoxFlag[] {
+		look(rows: readonly MainRow[], facts: ReadonlyMap<string, MainFacts>, caps: readonly MainCap[], under: ReadonlySet<string>): BoxFlag[] {
 			const now = d.now(), files = new Map(caps.map((c) => [c.session, c])), flags: BoxFlag[] = [];
-			let cars: ReadonlySet<string> | undefined | null = null; // asked for only when a main could be named
+			let read = false, found: ReadonlySet<string> | undefined;
+			const cars = () => { if (!read) [read, found] = [true, d.cars ? d.cars() : new Set<string>()]; return found; }; // asked for only when a main could be named
+			last = { rows: new Map(rows.map((r) => [r.session, r])), facts, files, under, cars };
 			for (const row of rows) {
 				const c = files.get(row.session), m = facts.get(row.session), r = known(row.session);
 				if (!c || !m) continue;
@@ -111,39 +141,46 @@ export function openBox(d: BoxDeps) {
 				const miss = c.model && `${c.model.wanted}>${c.model.runs}`;
 				if (miss && r.model !== miss) flags.push({ kind: "model", row, text: `capacity model · main ${q(row.name)} · runs on ${c.model!.runs}, not on ${c.model!.wanted}${c.model!.why ? `: ${c.model!.why}` : ""}`, episode: miss });
 				else if (!miss) delete r.model;
-				const rested = Math.max(r.acted ?? now, m.entryUpdated ?? 0, m.queueLeft ?? 0);
-				if (c.open === 0 && !c.chat && row.hold === undefined && !m.workers.length && !m.commanding && (m.duty === undefined || m.duty === "coordinator" || m.duty === "worker") && now - rested >= FINISHED_MS && !d.leftOpen?.(row.session)) {
-					if (cars === null) cars = d.cars ? d.cars() : new Set();
-					if (cars && !cars.has(row.session)) box.raise("finished", row, String(rested), "");
-				}
+				if (closable(row, c, m, r, cars)) box.raise("finished", row, String(lastMove(m, r)), "", m.openedFor);
 			}
 			return flags;
 		},
 		/** The main took its question about its waits, or the notice about its model reached somebody here. */
 		told(f: BoxFlag) { const r = known(f.row.session); if (f.kind === "waits") r.asked = d.now(); else r.model = f.episode; },
-		/** The one way of a box main's notice to the standing main of the delegate device: once per main, kind and episode; a newer one of the same main and kind takes the place of one that has not gone. */
-		raise(kind: BoxKind, row: Pick<MainRow, "session" | "name" | "workspace">, episode: string, text: string): void {
+		/** The one way of a box main's notice to the standing main of the delegate device: once per main, kind and episode; a newer one of the same main and kind takes the place of one that has not gone. A main another device opened (`openedFor`) is left out. */
+		raise(kind: BoxKind, row: Pick<MainRow, "session" | "name" | "workspace">, episode: string, text: string, openedFor?: string): void {
 			const r = known(row.session);
-			if (r.raised?.[kind] === episode) return;
+			if (r.raised?.[kind] === episode || d.delegateHears?.(row.session, openedFor) === false) return;
 			r.raised = { ...r.raised, [kind]: episode };
 			file.pending = [...file.pending.filter((p) => p.session !== row.session || p.kind !== kind), { kind, session: row.session, name: row.name, workspace: row.workspace, text, at: d.now() }];
 		},
-		/** The end of a look: what waits goes as one message, and the file is written. */
+		/** The end of a look: the file is written, and what waits and still stands goes, as many messages as it takes; a main is told of only once its own message went. */
 		async flush(): Promise<void> {
-			const now = d.now();
-			for (const p of file.pending.filter((x) => now - x.at >= BOX_KEEP_MS)) d.log("box-notice-dropped", { kind: p.kind, main: p.name, session: p.session, why: unsent ?? "no way to send" });
-			file.pending = file.pending.filter((p) => now - p.at < BOX_KEEP_MS);
+			const now = d.now(), out = new Set<BoxNotice>();
 			for (const [k, m] of Object.entries(file.mains)) if (now - m.seen > DAY) delete file.mains[k];
 			for (const [k, at] of Object.entries(file.dead ?? {})) if (now - at > 30 * DAY) delete file.dead![k];
+			let ready: BoxNotice[] = [];
+			for (const p of file.pending) {
+				const how = now - p.at >= BOX_KEEP_MS ? undefined : stands(p);
+				if (how === "goes") { ready.push(p); continue; }
+				if (how === "waits") continue;
+				out.add(p);
+				if (how === undefined) { d.log("box-notice-dropped", { kind: p.kind, main: p.name, session: p.session, why: unsent ?? "no way to send" }); continue; }
+				d.log("box-notice-over", { kind: p.kind, main: p.name, session: p.session, why: how.over });
+				const raised = file.mains[p.session]?.raised;
+				if (raised) delete raised[p.kind]; // nobody was told: the same again is news
+			}
+			file.pending = file.pending.filter((p) => !out.has(p));
 			save(); // first: a server that stops while it sends tells it twice rather than never
-			if (!file.pending.length) return;
-			const { text, what, sent } = message(file.pending, now);
-			const why = d.toDelegate ? await d.toDelegate(text, what, [...new Set(sent.map((p) => p.workspace))]).catch((error: Error) => error.message.slice(0, 200)) : "Straw Link does not run here";
-			if (why !== undefined) { if (why !== unsent) d.log("box-untold", { notices: file.pending.length, why }); unsent = why; return; }
-			unsent = undefined;
-			d.log("box-told", { notices: sent.length, what });
-			file.pending = file.pending.filter((p) => !sent.includes(p));
-			save();
+			while (ready.length) {
+				const { text, what, sent } = message(ready, now);
+				const why = d.toDelegate ? await d.toDelegate(text, what, [...new Set(sent.map((p) => p.workspace))]).catch((error: Error) => error.message.slice(0, 200)) : "Straw Link does not run here";
+				if (why !== undefined) { if (why !== unsent) d.log("box-untold", { notices: ready.length, why }); unsent = why; return; }
+				unsent = undefined;
+				d.log("box-told", { notices: sent.length, what });
+				[ready, file.pending] = [ready, file.pending].map((list) => list.filter((p) => !sent.includes(p))) as [BoxNotice[], BoxNotice[]];
+				save();
+			}
 		},
 	};
 	function save() {
@@ -154,18 +191,23 @@ export function openBox(d: BoxDeps) {
 	return box;
 }
 
-/** What waits, as one message: a line per notice, oldest first, each with how long ago it was found, and the finished mains on one line at the end; what does not fit goes with the next look. */
+/** How the reader counts a message (linkwaits.ts keeps and shows `cut(text, TEXT_SHOWN)`): by code point. */
+const sizeOf = (text: string) => Array.from(text).length;
+/** The first of what waits, as one message no longer than its reader keeps (`TEXT_SHOWN`, first and last line included): a line per notice, oldest first, each with how long ago it was found, and the finished mains on one line at the end. The next message takes the rest (`sent` says which are in this one). A single notice longer than a message is shortened here, with an ellipsis. */
 export function message(pending: readonly BoxNotice[], now: number): { text: string; what: string; sent: BoxNotice[] } {
-	const ago = (p: BoxNotice) => (now - p.at >= 2 * MIN ? ` (found ${span(now - p.at)} ago)` : ""), sent: BoxNotice[] = [], lines: string[] = [], done: string[] = [];
-	let size = 0;
-	for (const p of pending) {
-		const line = p.kind === "finished" ? `${q(p.name)} (session ${p.session})${ago(p)}` : `- ${p.text}${ago(p)}`;
-		if (sent.length && size + line.length > MESSAGE) break;
-		size += line.length;
-		sent.push(p);
-		(p.kind === "finished" ? done : lines).push(line);
+	const ago = (p: BoxNotice) => (now - p.at >= 2 * MIN ? ` (found ${span(now - p.at)} ago)` : "");
+	const made = (sent: BoxNotice[], textOf = (p: BoxNotice) => p.text) => {
+		const count = (["stale", "under-30m", "waits", "model", "finished"] as const).flatMap((k) => ((n) => (n ? [`${n} ${k}`] : []))(sent.filter((p) => p.kind === k).length)).join(", "), mains = new Set(sent.map((p) => p.session)).size;
+		const what = `${mains} main${mains === 1 ? "" : "s"} of this unattended device: ${count}`, done = sent.filter((p) => p.kind === "finished").map((p) => `${q(p.name)} (session ${p.session})${ago(p)}`);
+		return { what, sent, text: [`sb: ${what}.`, ...sent.filter((p) => p.kind !== "finished").map((p) => `- ${textOf(p)}${ago(p)}`), ...(done.length ? [`- finished, can be closed: at rest for 2 h with no open todo, child or car: ${done.join(", ")}`] : []), "Each main was told what it can do itself. Yours is the rest: answer what a todo waits for on your side, give a main work, or have a finished one closed."].join("\n") };
+	};
+	let best = made(pending.slice(0, 1));
+	const over = sizeOf(best.text) - TEXT_SHOWN;
+	if (over > 0) return made(best.sent, (p) => cut(p.text, sizeOf(p.text) - over));
+	for (let n = 2; n <= pending.length; n++) {
+		const next = made(pending.slice(0, n));
+		if (sizeOf(next.text) > TEXT_SHOWN) break;
+		best = next;
 	}
-	const count = (["stale", "under-30m", "waits", "model", "finished"] as const).flatMap((k) => ((n) => (n ? [`${n} ${k}`] : []))(sent.filter((p) => p.kind === k).length)).join(", "), mains = new Set(sent.map((p) => p.session)).size;
-	const what = `${mains} main${mains === 1 ? "" : "s"} of this unattended device: ${count}`;
-	return { what, sent, text: [`sb: ${what}.`, ...lines, ...(done.length ? [`- finished, can be closed: at rest for 2 h with no open todo, child or car: ${done.join(", ")}`] : []), "Each main was told what it can do itself. Yours is the rest: answer what a todo waits for on your side, give a main work, or have a finished one closed."].join("\n") };
+	return best;
 }

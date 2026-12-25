@@ -4,7 +4,8 @@ import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 // or recovery notice. Taking one is the notice's own entry (the server's intercom message: its sender, `kind=capacity_notice`, `capacity stale` or `capacity recovered`), pi-intercom's wake prompt, and what the main writes in that turn
 // before it calls a tool or another input comes: a text answer, the extensions' entries. A tool call in the turn is work, and so is everything after another input. No time window: a write is
 // discounted by what it is, never by when.
-// On an unattended device (boss 2026-12-25, `loops` below) a turn that pi-loop-monitor began is a move only once it does one of `ACTS`: an hourly loop that reads and answers "nothing new" renewed the last move for ever.
+// On an unattended device (boss 2026-12-25, `loops` below) a turn that pi-loop-monitor or a capacity notice began is a move only once it does one of `ACTS`: an hourly loop that reads and answers "nothing new" renewed the last
+// move for ever, and so did a reminder answered with `todo list`.
 
 /** How much of a session file's end is read: a stale notice and its answer are a few kilobytes. */
 const TAIL = 256 * 1024, CACHED = 256, WAKE = "New intercom message above.", LOOP = "pi-loop-monitor";
@@ -14,9 +15,11 @@ type Json = { [key: string]: any }; // eslint-disable-line @typescript-eslint/no
 const parse = (line: string): Json | undefined => { try { const v = JSON.parse(line) as unknown; return typeof v === "object" && v !== null ? (v as Json) : undefined; } catch { return undefined; } };
 const bodyOf = (d: Json | undefined) => (typeof d?.message?.content?.text === "string" ? (d.message.content.text as string) : typeof d?.bodyText === "string" ? (d.bodyText as string) : "");
 const NOTICE = /^\[straw net [^\n]*?\bkind=capacity_notice\b[^\n]*?\] capacity (?:stale|recovered|waits) · /;
+/** On an unattended device every capacity notice is a reminder: the turn it began counts as one a loop began. */
+const ANY_NOTICE = /^\[straw net [^\n]*?\bkind=capacity_notice\b[^\n]*?\] capacity [a-z0-9][a-z0-9 -]* · /;
 
 /** Ignore only these dispatch reminders from the server's own intercom identity. */
-const dispatchReminder = (e: Json, from: string): boolean => e.type === "custom_message" && e.customType === "intercom_message" && e.details?.from?.id === from && NOTICE.test(bodyOf(e.details));
+const dispatchReminder = (e: Json, from: string, kinds = NOTICE): boolean => e.type === "custom_message" && e.customType === "intercom_message" && e.details?.from?.id === from && kinds.test(bodyOf(e.details));
 const userText = (m: Json) => (typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.filter((b: Json) => b?.type === "text").map((b: Json) => String(b.text)).join("\n") : "");
 
 /** What a turn that a loop or a monitor began has to do to be a move: change the todo list, launch, edit or write, claim, send a car, or write to somebody. With `true` any call of the tool; else those of its `action` that change something. */
@@ -40,19 +43,19 @@ export function workedOf(lines: readonly string[], from: string, cut = false): n
 	const r = scan(lines, from, { notice: false });
 	return r.worked ?? (cut && r.seen ? null : undefined);
 }
-/** `workedOf`'s pass from `start`, the turn the lines begin in; it answers with the one they end in. `loops`: on an unattended device, where a turn that a loop or a monitor began counts by `ACTS` alone and an extension's own state is no move. */
+/** `workedOf`'s pass from `start`, the turn the lines begin in; it answers with the one they end in. `loops`: on an unattended device, where a turn that a loop, a monitor or a capacity notice began counts by `ACTS` alone and an extension's own state is no move. */
 function scan(lines: readonly string[], from: string, start: Turn, loops = false): { worked?: number; seen: boolean; turn: Turn } {
 	let { notice, loop = false, open = false } = start, seen = false, worked: number | undefined;
 	const waiting = new Set(start.calls);
 	for (const line of lines) {
 		const e = parse(line), at = Date.parse(e?.timestamp);
 		if (!e || !Number.isFinite(at)) continue;
-		if (dispatchReminder(e, from)) { notice = seen = true; loop = false; continue; }
+		if (!loops && dispatchReminder(e, from)) { notice = seen = true; loop = false; continue; }
 		const m = e.type === "message" ? (e.message as Json | undefined) : undefined;
 		if (loops) {
 			seen = true;
 			// A wake that comes while a turn is under way began none.
-			if (e.type === "custom_message" && e.customType === LOOP) { if (!open) [notice, loop] = [false, true]; continue; }
+			if ((e.type === "custom_message" && e.customType === LOOP) || dispatchReminder(e, from, ANY_NOTICE)) { if (!open) loop = true; continue; }
 			if (e.type === "custom") continue;
 			const made = calls(m);
 			if (m?.role === "assistant") open = made.length > 0 && m.stopReason !== "aborted" && m.stopReason !== "error";

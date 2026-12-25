@@ -60,7 +60,7 @@ const WAKE = "wake:", NOTICE = "notice:", NOTICE_MOVED = "notice-moved:", NOTICE
  *  when it overrides the usual hint (`subjectStanding` rules out a local question); `held`, a `stale` of a held box, whose copies end with the held hints. */
 /** `every`: the flag's own throttle in place of the 30 minutes (a stale reminder's interval). */
 export interface CapEvent { kind: CapKind; key: string; text: string; subject?: string; subjectStanding?: true; workspace?: string; standing?: string; main?: string; tag?: string; also?: string[]; mainOnly?: true; mainText?: string; held?: true; every?: number }
-export interface CapDeps extends Pick<BoxDeps, "toDelegate" | "cars" | "leftOpen"> {
+export interface CapDeps extends Pick<BoxDeps, "toDelegate" | "delegateHears" | "cars" | "leftOpen"> {
 	/** The capacity folder (`<state dir>/capacity`). */
 	dir: string;
 	/** The heavy queue lives in the machine's state folder, not the capacity folder. */
@@ -293,7 +293,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				const same = last !== undefined && sent[NOTICE_MOVED + s] === (r.basis ?? 0) && sent[NOTICE_TODOS + s] === (r.todosKey ?? 0);
 				next.add(mark);
 				if (!wake && ((last !== undefined && now - last < every) || (same && (e.main === undefined || r.line !== undefined)))) continue; // one that waits in a queue hears once per episode
-				if (!same || wake) own?.raise("stale", r, `${r.basis}:${r.todosKey}${wake ? `:${wake}` : ""}`, e.text);
+				if (!same || wake) own?.raise("stale", r, `${r.basis}:${r.todosKey}${wake ? `:${wake}` : ""}`, e.text, bySession.get(s)?.openedFor);
 				if (await send({ ...e, ...(wake ? { tag: wake } : same ? { mainOnly: true as const } : {}) }, now)) (noted(r), wake && (sent[wake] = now));
 			}
 			// A silence is escalated once, 2 hours after its first notice was told (2 hours this device watched, B3), and routed as that notice; it ends when the device is heard again.
@@ -308,12 +308,12 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				const first = sent[UFIRST + r.session];
 				if (first === undefined || sent[UESCALATED + r.session] !== undefined || now - first < UNDER_ESCALATE_MS) continue;
 				const e = of("under-30m", r, first);
-				own?.raise("under-30m", r, String(first), e.text);
+				own?.raise("under-30m", r, String(first), e.text, bySession.get(r.session)?.openedFor);
 				if (await send(e, now)) sent[UESCALATED + r.session] = now;
 			}
 			// An unattended device's mains: waits nobody was asked about for a day, and a model a main could not get; then all that is new goes to the controller's side.
-			for (const f of own?.look(dev.mains, bySession, caps) ?? []) {
-				own!.raise(f.kind, f.row, f.episode, f.text);
+			for (const f of own?.look(dev.mains, bySession, caps, underKeys) ?? []) {
+				own!.raise(f.kind, f.row, f.episode, f.text, bySession.get(f.row.session)?.openedFor);
 				if (await send({ ...of(f.kind, f.row), text: f.text, ...(f.kind === "waits" ? { mainText: f.text } : {}) }, now)) own!.told(f);
 			}
 			await own?.flush();

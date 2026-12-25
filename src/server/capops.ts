@@ -53,9 +53,10 @@ export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof her
 	return netMembers(sessions, ps).filter((m) => m.role === "main" || m.role === "train").map((m): MainFacts => {
 		const pane = ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), all = m.role === "main" ? kids(pane).filter((r) => !r.ended) : [], { live: subs, dead } = runs ? living(all, ps, runs(m.s.id), now, mtime) : { live: all, dead: [] }, mark = sessionMark(m.s, pane), file = pane?.agent_session?.value;
 		const moved = file ? mtime(file) : undefined, own = file && moved !== undefined && m.role === "main" ? worked?.(file, moved) : undefined, written = entries.get(m.s.id);
-		const manual = m.role === "main" && (m.duty ?? "coordinator") === "coordinator" && !pane?.tokens?.sb_opened_by;
+		const opener = pane?.tokens?.sb_opened_by;
+		const manual = m.role === "main" && (m.duty ?? "coordinator") === "coordinator" && !opener;
 		return {
-			...(manual && { manual: { pid: m.s.pid } }), session: m.s.id, name: nameOf(m.s), workspace: m.workspace.id, ...(m.workspace.label ? { workspaceLabel: m.workspace.label } : {}), ...(m.tab.label ? { tab: m.tab.label } : {}), role: m.role === "train" ? "train" : "main", state: mark, ...(pane?.agent_status ? { paneStatus: pane.agent_status } : {}), commanding: commanding(mark, subs.map((r) => r.mark)) === "commanding",
+			...(manual && { manual: { pid: m.s.pid } }), ...(opener?.startsWith("link:") && { openedFor: opener.replace(/^(link:)+/, "") }), session: m.s.id, name: nameOf(m.s), workspace: m.workspace.id, ...(m.workspace.label ? { workspaceLabel: m.workspace.label } : {}), ...(m.tab.label ? { tab: m.tab.label } : {}), role: m.role === "train" ? "train" : "main", state: mark, ...(pane?.agent_status ? { paneStatus: pane.agent_status } : {}), commanding: commanding(mark, subs.map((r) => r.mark)) === "commanding",
 			...(m.role === "main" && background?.(m.s.id, pane?.pane_id) ? { background: true } : {}), ...(dead.length ? { dead: dead.flatMap((r) => (r.id !== undefined ? [{ id: r.id, name: r.text }] : [])) } : {}), ...(m.duty ? { duty: m.duty } : {}), ...(m.duty === "worker" && selfPoints?.has(m.s.id) ? { selfPoints: selfPoints.get(m.s.id)! } : {}), workers: subs.map((r) => r.text), ...((ids) => (ids.length ? { kids: ids } : {}))(m.role === "main" ? kids(pane).flatMap((r) => (r.id ? [r.id] : [])) : []), writers: subs.filter(r => r.agent === "writer").map(r => r.text), ...(moved !== undefined ? { fileMtime: moved } : {}), ...(typeof own === "number" ? { worked: own } : own === null ? { movedUnknown: true as const } : {}), ...(written !== undefined ? { entryUpdated: written } : {}), ...(m.role === "main" && watches ? { watches: watches(m.s.id) } : {}),
 		};
 	});
@@ -77,6 +78,8 @@ export interface StartCap {
 	monitorPanes(): Set<string>;
 	/** An unattended device's way to the standing main of its delegate device (linkwaitsops.ts `toDelegate`). */
 	toDelegate?: CapDeps["toDelegate"];
+	/** Whether that device may read of a main (linkwaitsops.ts `delegateHears`). */
+	delegateHears?: CapDeps["delegateHears"];
 	/** The session's `boss_watch` watches (server/watches.ts `facts`), which hold its stale reminder until their first change (docs/specs/2026-11-28-stale-snooze.md). */
 	watches(session: string): WatchFact[];
 	/** This server's reading of the resource lines (linewatch.ts), when it keeps one. */
@@ -151,7 +154,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 	const watch = createCapWatch({
 		dir: capDir(boardDir), stateDir: o.stateDir, lines: () => o.lines?.()?.map((r) => r.look), now: o.now, mono: () => performance.now(), every: o.every ?? 60_000, log: o.log, budget: () => readBudget(o.stateDir), adjust: () => ((a) => a && (({ v: _v, ...rest }) => rest)(a))(readAdjust(o.stateDir)), stale: () => readStale(o.stateDir), unattended: o.unattended, allies: o.allies,
 		load: (slept) => loadOf(sampler?.latest(), o.now(), () => ({ load1: loadavg()[0] ?? 0, cores: availableParallelism() }), process.platform, performance.now(), slept), holds: () => readHolds(join(o.stateDir, "link"), o.now()),
-		...(o.toDelegate && { toDelegate: o.toDelegate }), leftOpen: (session) => wrapHeld(o.stateDir, session),
+		...(o.toDelegate && { toDelegate: o.toDelegate }), ...(o.delegateHears && { delegateHears: o.delegateHears }), leftOpen: (session) => wrapHeld(o.stateDir, session),
 		// A slip that has not ended, also one a restart holds without its answer: its main waits for a car.
 		cars: () => new Set(o.cars?.book.slips().flatMap((s) => (s.life && endOf(s.life.file) ? [] : [s.from])) ?? []),
 		mains: async () => {

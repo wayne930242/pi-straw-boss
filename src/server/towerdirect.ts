@@ -153,6 +153,8 @@ export interface WaitDeps {
 	keep?(from: { id: string; name: string }, event: string, text: string): boolean;
 	/** The main withdrew its waits on a device: the kept ones go too. */
 	drop?(from: string, short: string): void;
+	/** Withdraws a wait at its device: one that was dropped here while it was being sent. */
+	withdraw?(from: string, short: string, wait: string): Promise<unknown>;
 }
 
 /**

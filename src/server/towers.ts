@@ -96,7 +96,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		allyEnded: (end) => allyReceipts({ slot, now, unattended: () => core.o.unattended?.() === true, answered: (run, ask) => answered.has(run, ask), label: () => core.o.ally?.selfLabel?.() ?? "the box", log: (event, facts) => log.line(event, facts), send: (ws, device, text, inReplyTo) => core.o.link ? core.o.link({ op: "send", device, text, reply: false, inReplyTo }, services.get(ws)?.record.id ?? "", true) : Promise.reject(new Error("no link holder")) })(end), ...core.o.runs }, terminal);
 	const gate = createGate({ slot, now, sleep, lines: core.lines, log: (event, facts) => log.line(event, facts), notice: (workspace, text, key) => runs.notice(workspace, text, key) });
 	const standing = createStanding({ meter: o.meter, run, api: cfg.api, world: cfg.world, sleep, now, log, command: core.o.promptCommand ?? (() => undefined), timers: core.o.standing, ...(core.o.standingWait ? { wait: core.o.standingWait } : {}), ...(core.o.runs?.platform ? { platform: core.o.runs.platform } : {}), ...(core.o.runs?.alive ? { alive: core.o.runs.alive } : {}), locale: () => localeOf(core.o.env, slot.stateDir), attended: () => !core.o.unattended?.(), once: () => headless() });
-	const { release, publish, register, retryWaits } = createTowerIdentity(core);
+	const { release, publish, register, retryWaits, dropWaits, answeredWait } = createTowerIdentity(core);
 	const { proven, renew, stow, unstow, holds, locate, lose, prove, herdrChanged, look, reseat, unseat } = createTowerSeat(core, closePane);
 	const { residentOf, adopt, activate, answer, ensure, openHeadless } = createTowerStart(core, closePane);
 
@@ -162,7 +162,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		}
 		return out;
 	};
-	const { answered, runToolFor, runApproveFor } = createTowerRunTool(core, terminal);
+	const { answered, runToolFor, runApproveFor } = createTowerRunTool(core, answeredWait, terminal);
 
 	// Auto mode and the towers (§6): the waits open when it turns on are parked, and a raiser is told once under `wait_parked`. The head's memory is read under its constant key while no head service stands, as the list reads it, so its parked cards go back (as `gone`) with the rest (AR-F002).
 	const targets = (): Target[] => ((ts) => (ts.some((t) => t.head) ? ts : [...ts, { workspace: HEAD_KEY, label: headLabel(localeOf(core.o.env, slot.stateDir)), head: true as const }]))([...services.values()].map((l) => ({ workspace: l.record.workspace, label: l.record.label, ...(isHeadL(l) ? { head: true as const } : {}) })));
@@ -199,7 +199,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		runTool: runToolFor,
 		runApprove: runApproveFor,
 		servedTowers: () => { const headless = readTowerRuns(slot.stateDir).headless; return [...services.values()].flatMap((l) => (l.stopped || isHeadL(l) || !l.record.cwd ? [] : [{ id: l.record.id, workspace: l.record.workspace, cwd: l.record.cwd, ...(headless && !l.record.pane ? {} : { sends: true as const }) }])); },
-		retryWaits: () => retryWaits(),
+		retryWaits: () => retryWaits(), dropWaits,
 		confirmed: (dialogId, allow) => runs.confirmed(dialogId, allow, (n) => core.o.allows?.noteRun(n)),
 		memory: (workspace, json, via) => {
 			// The head's constant key reaches head/ whether or not a head service stands (towerstore.ts `HEAD_KEY`).

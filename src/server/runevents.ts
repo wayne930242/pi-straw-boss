@@ -82,9 +82,9 @@ export function runEvents(d: RunEventsDeps) {
 	const taken = () => readQueue(d.slot, d.ws).filter((e) => e.taken?.run === d.who.id && e.kind === "intercom" && e.from);
 	/**
 	 * A `tower_reply` answers, for the guard, the waits-on events it settled (runtools.ts `settles`: the one it names, or its turn's, sent to its raiser), never every waits-on call of the same raiser (MIDRUN-F003). A car slip is
-	 * settled by a reply that names it (runtools.ts `slip`), one at a time (FWD-F004).
+	 * settled by a reply that names it (runtools.ts `slip`), one at a time (FWD-F004). Answers the derived events of the waits it settled, which sb no longer tries to send (waitunsent.ts).
 	 */
-	const replied = (settled: readonly string[]) => taken().flatMap((e) => (settled.includes(e.id) && waitOf(e) ? [e.id] : [])).forEach((id) => markHandled(d.who.id, id));
+	const replied = (settled: readonly string[]): string[] => taken().flatMap((e) => (settled.includes(e.id) && waitOf(e) ? (markHandled(d.who.id, e.id), e.dlv ? [e.dlv] : []) : []));
 	/**
 	 * The sessions that sent this run a `call_tower` expecting an answer, among the events the run took: the header is the sender's own words, so each is checked against the broker and Herdr's pane token before it binds anything.
 	 * An asker may be a main of any workspace on this computer; that is the only way a main outside this workspace becomes a target.
