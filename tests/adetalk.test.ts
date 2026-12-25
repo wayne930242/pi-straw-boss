@@ -12,7 +12,7 @@ sessionGlobals();
 const root = new El("html"), mode = (name: "ade" | "dashboard") => void (root.dataset.mode = name);
 Object.assign(page, { documentElement: root, createTextNode: (text: string) => String(text), createDocumentFragment: () => new El("#fragment") });
 const { mountChat } = await import("../gui/chat.ts");
-const { linesOf } = await import("../gui/adetalk.ts");
+const { asking, linesOf } = await import("../gui/adetalk.ts");
 const { mountTail, raisedBy } = await import("../gui/adetail.ts");
 const { learn } = await import("../gui/agent.ts");
 const { plainError } = await import("../gui/adeerror.ts");
@@ -106,6 +106,9 @@ test("nothing he is asked is folded: an answer with a block to answer, and the l
 	assert.deepEqual(["options", "form", "review", "suggest", "checklist", "diff", "table"].map(block), [false, false, false, false, false, true, true]);
 	assert.deepEqual([0, 1].map((n) => folded(log([says("a", body), says("b", body), ask("q"), result("q"), end]), n)), [true, false]);
 	assert.equal(folded(log([{ ...says("a", body), tools: [{ id: "c-q", name: "robot_hand", summary: "Run it" }] }, end]), 0), false, "words and question in one entry");
+	const waiting = [.../const WAITING = new Set\((\[[^\]]+\])\)/.exec(readFileSync(new URL("../src/auto.ts", import.meta.url), "utf8"))![1]!.matchAll(/"(\w+)"/g)].map((x) => x[1]!);
+	assert.ok(waiting.length > 4);
+	assert.deepEqual(waiting.filter((name) => !asking(call("t", name, "x"))), [], "every tool that waits for him in auto.ts");
 	assert.equal(folded(log([says("a", body), { id: "u", kind: "user", text: "ok", at: AT }, ask("q"), end]), 0), true, "his own message came between");
 	const at = new El("div"), g = globalThis as Record<string, unknown>, was = g.IntersectionObserver;
 	let top: (() => void) | undefined;

@@ -38,11 +38,11 @@ test("folding: a flipped agent shows its subagents, a flipped project only its n
 	assert.deepEqual(at("p:harbor"), ["# HARBOR [need] shut"]);
 });
 
-test("a finished subagent leaves the list two minutes after its end, but not while he is on it, while it waits for him, or after an error; a search still finds it", () => {
+test("a finished subagent leaves the list two minutes after its end, but not while he is on it, while it waits for him, or when it ended without finishing; a search still finds it", () => {
 	const over = (key: string, o: Partial<Unit> = {}) => unit(key, "done", { role: "subagent", ended: true, endedAt: 1000, ...o }), at = (ms: number, o: Partial<Parameters<typeof linesOf>[1]> = {}) => linesOf(net, { ...none, flips: new Set(["a:billing"]), at: 1000 + ms, ...o }).map(say).slice(1);
-	const net = known({ bases: [base("harbor", [unit("billing", "idle", { subs: [over("review"), over("broken", { mark: "error" }), over("asks", { mark: "waiting" }), over("older", { endedAt: undefined })] })])] });
-	assert.deepEqual(at(119_999), ["billing open", "  review [done]", "  broken [done]", "  asks [need]", "  older [done]"]);
-	assert.deepEqual(at(120_000), ["billing open", "  broken [done]", "  asks [need]", "  older [done]"], "an older server says no time: as before");
+	const net = known({ bases: [base("harbor", [unit("billing", "idle", { subs: [over("review"), over("killed", { endedAt: undefined, since: 1000 }), over("asks", { mark: "waiting" }), over("later", { endedAt: 1000 + 2 ** 40 })] })])] });
+	assert.deepEqual(at(119_999), ["billing open", "  review [done]", "  killed [done]", "  asks [need]", "  later [done]"]);
+	assert.deepEqual(at(120_000), ["billing open", "  killed [done]", "  asks [need]", "  later [done]"], "no completion, no time: as before");
 	assert.deepEqual(at(120_000, { here: "review" })[1], "  review [done] <");
 	assert.deepEqual(at(120_000, { query: "review" }), ["  review [done]"]);
 	assert.deepEqual(linesOf(known({ bases: [base("harbor", [unit("solo", "idle", { subs: [over("only")] })])] }), { ...none, at: 121_000 }).map(say), ["# HARBOR open", "solo"], "with none left there is no fold");
@@ -59,6 +59,9 @@ test("done is news: the word goes once he has opened it, or ten minutes after; t
 		assert.equal(word(), m.ade_word_done());
 		const lapse = timers.filter((t) => t.ms === 600_000);
 		assert.equal(lapse.length, 1, "one timer for the whole list");
+		list.draw(net(5000 + 2 ** 40), "queue");
+		assert.ok(timers.at(-1)!.ms < 2 ** 31, "a time further ahead than a timer holds would run at once, again and again");
+		list.draw(net(5000), "queue");
 		at = 605_000;
 		lapse[0]!.fn();
 		assert.equal(word(), "", "by time alone, with no snapshot");

@@ -196,6 +196,11 @@ test("a directory pi-herdr-agents keeps is listed again only when its timestamp 
 	assert.deepEqual(subagents(parent, [parent], Date.now()).map((r) => r.text).sort(), ["one", "three"]);
 });
 
+test("a finished run says when it ended; one that is gone without finishing says no time", () => {
+	const file = launch("parent-ended", [{ id: "kid-1", name: "one", ageMs: 60_000, activity: { phase: "done" } }, { id: "kid-2", name: "two", ageMs: 60_000 }]), parent = { pane_id: "wA:p1", tab_id: "wA:t1", workspace_id: "wA", agent: "pi", agent_session: { value: file } }, now = Date.now();
+	assert.deepEqual(subagents(parent, [parent], now).map((r) => [r.text, r.ended, r.endedAt && Math.round((now - r.endedAt) / 10_000)]).sort(), [["one", true, 6], ["two", true, undefined]]);
+});
+
 test("a launch script's session file is read again only when the script changes", () => {
 	const file = launch("parent-s", [{ id: "kid-1", name: "one" }]);
 	const parent = { pane_id: "wA:p1", tab_id: "wA:t1", workspace_id: "wA", agent: "pi", agent_session: { value: file } };
@@ -240,8 +245,7 @@ test("collect shows this tower's net in detail (joined sessions by tab, subagent
 	herdr.workspace("wB").agent_status = "idle";
 	const snap = await collect({ run: herdr.runFor("wA:p7"), sessions: () => world.broker.sessionList(), workspaceId: "wA" });
 	assert.deepEqual([snap.title, snap.mark, snap.head], ["Alpha", "waiting", false], "no workspace tower is the head tower; the title shows the most urgent state: a subagent waits on a question");
-	assert.deepEqual(snap.rows.filter((r) => r.endedAt !== undefined).map((r) => [r.text, Math.abs(Date.now() - r.endedAt!) < 60_000]), [["reviewer", true]], "the end of a run has a time, and nothing else does");
-	assert.deepEqual(norm(snap.rows.map(({ workspace: _w, id: _i, file: _f, pane: _p, endedAt: _e, ...r }) => r)), norm([
+	assert.deepEqual(norm(snap.rows.map(({ workspace: _w, id: _i, file: _f, pane: _p, ...r }) => r)), norm([
 		net(0, "unknown", "tab work"),
 		{ ...net(1, "working", "Main One", "main", "tool:edit"), duty: "coordinator" },
 		net(2, "waiting", "asker", "subagent", "waiting on a question"),

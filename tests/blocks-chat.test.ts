@@ -82,6 +82,11 @@ test("a block's answer is the boss's message to that unit: the composer's input 
 	fire(form!, { kind: "form", title: "Ship the ledger fix", fields: [["when", "now"], ["note", "watch refunds"]], ref: { block: 0 } });
 	await settle();
 	assert.equal(sent.length, 1, "BSR-F001: the form's names are not its labels (when/When?, now/Today): the exact text is shown first and nothing goes until Send");
+	let used = false;
+	for (const on of root.find((el) => el.getAttribute("class") === "pbs-confirm")[0]!.handlers.keydown ?? []) on({ type: "keydown", key: "Escape", preventDefault: () => (used = true) });
+	assert.deepEqual([used, root.find((el) => el.getAttribute("class") === "pbs-confirm").length], [true, 0], "Escape closes the step and does nothing else on the page");
+	fire(form!, { kind: "form", title: "Ship the ledger fix", fields: [["when", "now"], ["note", "watch refunds"]], ref: { block: 0 } });
+	await settle();
 	const step = root.find((el) => el.getAttribute("class") === "pbs-confirm");
 	assert.equal(step.length, 1);
 	assert.equal(step[0]!.find((el) => el.tagName === "pre")[0]!.textContent, "User submitted a form in the HTML review pane:\n- when: now\n- note: watch refunds");
