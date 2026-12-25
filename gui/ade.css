@@ -57,8 +57,9 @@ html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { display: flex; ali
 html[data-mode="ade"] .comms-head :is(.head-back, .logo, .head-kicker, .comms-allies, .chan, .head-menu, [data-mode="chat"]) { display: none; }
 html[data-mode="ade"] .head-id { display: flex; align-items: baseline; gap: 10px; }
 html[data-mode="ade"] :is(.head-id, .ade-plain > header) h2 { flex: 0 1 auto; margin: 0; color: var(--text); font: 600 15px var(--sans); text-shadow: none; }
+html[data-mode="ade"] .head-id h2 { flex-shrink: 0; max-width: 100%; } /* the grey text beside it gives way first; the smallest part of a pixel less would cut the name */
 html[data-mode="ade"] .head-title { color: inherit; }
-html[data-mode="ade"] :is(.head-id > p, .ade-plain small) { flex: 0 1000 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--dim); font: 13px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
+html[data-mode="ade"] :is(.head-id > p, .ade-plain small) { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--dim); font: 13px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
 html[data-mode="ade"] .comms-head :is([data-mode="term"], .head-info) { display: block; height: 28px; min-height: 0; margin: 0; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 13px var(--sans); letter-spacing: 0; text-transform: none; }
 html[data-mode="ade"] .comms-head :is([data-mode="term"], .head-info):hover { background: var(--raised); }
 html[data-mode="ade"] .comms-head [data-mode="term"][aria-pressed="true"], html[data-mode="ade"] body:has(#dossier.full) .head-info { background: var(--raised); color: var(--text); }

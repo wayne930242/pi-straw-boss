@@ -129,6 +129,7 @@ test("the first row is 48 px from the top of the window at every width, and a ph
 	assert.equal([...sheet.matchAll(/--ade-h: [^;]+;/g)].length, 2, "one height, and the phone's");
 	assert.match(sheet.slice(sheet.indexOf("@media (max-width: 640px)")), /--ade-c: max\(4px, env\(safe-area-inset-top\)\); --ade-h: calc\(var\(--ade-c\) \+ 48px\);/);
 	assert.match(of('html[data-mode="ade"] body:not([data-route="settings"]) .shell'), /padding: var\(--ade-c\) 8px 0/);
+	assert.match(of('html[data-mode="ade"] .head-id h2'), /flex-shrink: 0; max-width: 100%/, "the name is cut last");
 	assert.match(of('html[data-mode="ade"] body:not([data-route="settings"]) #hud'), /min-height: 0; height: calc\(var\(--ade-h\) - var\(--ade-c\)\); padding: 0; border: 0/);
 });
 
