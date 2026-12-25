@@ -65,9 +65,9 @@ export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string
 export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string): void }; /** Opens a plain terminal. */ plain(id: string): void; now?(): number }
 
 export function mountList({ flips, plain, now = Date.now }: ListDeps) {
-	const box = h("input", { type: "search", class: "ade-search", autocomplete: "off", spellcheck: "false" }), add = h("button", { type: "button", class: "ade-add" }, "＋"), rows = h("div", { class: "ade-rows" });
+	const box = h("input", { type: "search", class: "ade-search", autocomplete: "off", spellcheck: "false" }), add = h("button", { type: "button", class: "ade-add" }, "＋"), rows = h("div", { class: "ade-rows" }), none = h("p", { class: "ade-none", role: "status" });
 	const below = h("button", { type: "button", class: "ade-below", hidden: "" }), settings = h("a", { class: "ade-set" });
-	const find = h("div", { class: "ade-find" }, box, add), el = h("nav", { class: "ade-list" }, find, rows, below, settings);
+	const find = h("div", { class: "ade-find" }, box, add), el = h("nav", { class: "ade-list" }, find, none, rows, below, settings);
 	let net: Net = { bases: [] }, here: string | undefined, lines: Line[] = [];
 	const make = (l: Line) => {
 		const fold = h("button", { type: "button", class: "ade-turn" }), go = l.route ? h("a", { class: "ade-go" }) : h("button", { type: "button", class: "ade-go" });
@@ -105,6 +105,9 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 	function redraw() {
 		lines = linesOf(net, { flips: flips.get(), query: box.value.trim(), at: now(), here });
 		sync(rows, lines, make, fill);
+		const say = box.value.trim() && !lines.length ? m.ade_none() : "";
+		none.hidden = !say;
+		if (none.textContent !== say) none.textContent = say;
 		// ＋ opens an agent in the project on the page, else in the first one; a project of another computer opens none here, and with no project at all it asks for a folder.
 		const on = net.bases.find((b) => !b.box && (b.tabs.some((t) => t.units.some((u) => u.key === here || u.subs.some((s) => s.key === here))) || b.tower?.key === here || net.plain?.some((p) => p.id === here && p.ws === b.id))) ?? net.bases.find((b) => !b.box);
 		opener(add, on);
@@ -122,7 +125,7 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 	new ResizeObserver(count).observe(rows);
 	aim(settings, { view: "settings" });
 	return {
-		el,
+		el, /** Its foot: the way to the settings. */ settings,
 		draw(next: Net, at: string | undefined) {
 			[net, here] = [next, at];
 			// The words are read at each draw: the language or the theme's words can change while the list stands.

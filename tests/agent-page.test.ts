@@ -489,3 +489,25 @@ test("T7: the tokens show near pi's point; while the end of the log is not mount
 	await far.look();
 	assert.ok(far.told().length && !far.told().includes(true), "the end is not mounted");
 });
+
+test("in ADE a question that shuts the box he types in gives it back once it is answered, from the answer's button too; not when he went elsewhere, and not in the other modes", async (t) => {
+	const html = new El("html"), other = new El("input");
+	Object.assign(page, { documentElement: html });
+	t.after(() => void Object.assign(page, { documentElement: undefined }));
+	const asked = async (key: string, mode: string, meanwhile: (v: Awaited<ReturnType<typeof views>>) => void) => {
+		html.dataset.mode = mode;
+		const v = await views({ view: "agent", agent: key }, netOf(unit(key)), undefined, mode === "ade"), box = () => page.activeElement === v.box();
+		page.body.append(other);
+		v.focus.history(read(key));
+		v.box().focus();
+		await v.snapshot(netOf(unit(key, { mark: "waiting", pending: { callId: "q", tool: "ask_user_question", answer: { dialog: "d", digest: "0".repeat(64), questions: [{ question: "Go?", options: [{ title: "Yes" }], multiple: false }] } } as never })));
+		meanwhile(v);
+		await v.snapshot(netOf(unit(key, { mark: "working" })));
+		return box();
+	};
+	const falls = () => void (page.focused = undefined); // a browser takes the focus off a disabled box
+	assert.equal(await asked("cu1", "ade", falls), true);
+	assert.equal(await asked("cu2", "ade", (v) => v.view.querySelector(".ask-root")!.querySelector("button")!.focus()), true);
+	assert.equal(await asked("cu3", "ade", () => other.focus()), false);
+	assert.equal(await asked("cu4", "dashboard", falls), false);
+});

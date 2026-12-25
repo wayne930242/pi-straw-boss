@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Item } from "../src/items.ts";
 import type { BossWait, Net } from "../src/net.ts";
@@ -301,4 +302,30 @@ test("T4: when one call of several gets its result, the rows he opened stay open
 	const fails = log([call("9", "bash", "x")]);
 	fails.chat.apply({ key: "a1", items: [result("9", { isError: true })] });
 	assert.equal(fails.rows()[0]!.hasAttribute("open"), true, "one he did not touch opens when it fails");
+});
+
+const sheet = (name: string) => readFileSync(new URL(`../gui/${name}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const talk = sheet("adetalk.css"), [wide, phone] = [talk.slice(0, talk.indexOf("@media (max-width: 640px)")), talk.slice(talk.indexOf("@media (max-width: 640px)"))];
+
+test("no sheet of ADE's page names a pseudo-element inside :is(), :where(), :not() or :has(), where a browser drops it: the mark of a question was lost so", () => {
+	for (const name of ["style.css", "ade.css", "adetalk.css"]) assert.doesNotMatch(sheet(name), /:(is|where|not|has)\((?:[^(){}]|\([^(){}]*\))*::/, name);
+	assert.match(wide, /\.ade-tail > \.ask-root::before, \.ade-tag, \.wait-card \.wc-tag \{ color: var\(--amber\); font: 600 12px/);
+});
+
+test("one focus ring in the message box: the row has it, and on a phone the box, which alone has the border there", () => {
+	const plain = /\.composer textarea, \.composer textarea:is\(:focus, :focus-visible\) \{[^}]*outline: 0/;
+	assert.match(wide, plain);
+	assert.match(wide, /\.cmp-row:has\(textarea:focus-visible\) \{ outline: 2px solid/);
+	assert.match(phone, /\.cmp-row:has\(textarea:focus-visible\) \{ outline: 0; \}/);
+	assert.match(phone, /\.composer textarea:focus-visible \{ outline: 2px solid/);
+});
+
+test("the cards at the end are as wide as the column, and nothing cuts the focus ring of an answer", () => {
+	assert.match(wide, /:is\(\.ade-tail > \.ask-root, \.ade-tail \.wait-card, \.ade-error\) \{[^}]*margin: 0;/);
+	assert.match(wide, /\.ade-tail > \.ask-root > \.ask \{[^}]*overflow: visible;/);
+});
+
+test("on a phone the conversation starts 16 px in, as the bars and the box do; a card's mark stays on one line", () => {
+	assert.match(phone, /\.chat-scroll \{ padding-inline: 16px; \}/);
+	assert.match(wide, /\.wait-card \.wc-tag \{ flex: none; white-space: nowrap; \}/);
 });

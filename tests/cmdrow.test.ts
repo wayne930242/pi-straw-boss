@@ -356,3 +356,16 @@ test("T5: a typed /compact asks as its button does while the agent works or comp
 		assert.deepEqual(w.sent.map((b) => b.text), [text]);
 	}
 });
+
+test("a page that opens on a question has the same dimmed commands in ADE as when the question came later; elsewhere it asks once the question is over, as before", async (t) => {
+	const root = new El("html");
+	Object.assign(document, { documentElement: root });
+	t.after(() => void delete root.dataset.mode);
+	for (const [mode, shows] of [["ade", ["/compact", "/reload", "/model", "/new", "/tree"]], ["dashboard", []]] as const) {
+		root.dataset.mode = mode;
+		const w = mounted({ mark: "waiting", answerable: true });
+		await w.wait();
+		assert.deepEqual(w.buttons().map(nameOf), shows, mode);
+		assert.ok(w.buttons().every((b) => b.getAttribute("aria-disabled") === "true"));
+	}
+});

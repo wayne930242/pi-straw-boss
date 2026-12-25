@@ -31,6 +31,7 @@
 	"mode_ade_title": "ADE：左邊是清單，右邊是一段對話",
 	"ade_list": "智慧體",
 	"ade_search": "搜尋智慧體",
+	"ade_none": "找不到符合的智慧體。改用名稱裡的幾個字，或清空搜尋。",
 	"ade_word_need": "等你",
 	"ade_word_error": "出錯",
 	"ade_word_busy": "工作中",

@@ -117,16 +117,16 @@ test("Escape closes what is open, one at a time, and leaves the agent never", ()
 const css = (f: string) => readFileSync(new URL(`../gui/${f}`, import.meta.url), "utf8");
 test("on a phone the agent's name stands beside the switch in both languages, and no notice covers the conversation or the search", () => {
 	const sheet = css("ade.css"), phone = sheet.slice(sheet.indexOf("@media (max-width: 640px)")), wide = sheet.slice(sheet.indexOf("@media (min-width: 641px)"), sheet.indexOf("@media (min-width: 1100px)"));
-	assert.match(phone, /:is\(\.comms-head, \.ade-plain > header\) \{ position: relative; padding-left: 208px; \}/);
+	assert.match(phone, /:is\(\.comms-head, \.ade-plain > header\) \{ padding-left: 208px; \}/);
 	assert.equal(sheet.split('[lang="en"]').length, 2, "one rule for the wider English words");
 	assert.match(wide, /\[lang="en"\] :is\(\.comms-head/, "and only where the switch has words");
-	assert.match(phone, /:not\(:has\(\.drawer:not\(\[inert\]\)\)\) \.alert-row \{ display: none; \}/, "the notices are at the open list's foot");
+	assert.match(phone, /\.shell > \.ade-list \{ display: none; \}/, "the notices are in the list (below), which shows in the open drawer alone");
 });
 
 test("ade.css reaches no other mode: every rule is under the mode's root, and the loud colour is only for what waits for him, an error, or a lost connection (frame 18)", () => {
 	const rules = rulesOf(css("ade.css"));
 	assert.ok(rules.length > 20);
-	for (const r of rules) for (const p of r.parts) assert.match(p, /^html\[data-mode="ade"\]/, p);
+	for (const r of rules) for (const p of r.parts) assert.match(p, /^(:where\()?html\[data-mode="ade"\]/, p);
 	for (const r of rules.filter((x) => /--amber|--err/.test(x.body))) for (const p of r.parts) assert.match(p, /need|error|below|connect/, p);
 });
 
@@ -136,5 +136,53 @@ test("the switch stands in the map's box in ADE, and the page under it is hidden
 	const boxes = rules.filter((r) => r.parts.some((p) => /^body:is\(\[data-route="map"\], \[data-route="settings"\]\)(:not\(\[data-recorded\]\) \.shell| \.hud)$/.test(p)));
 	assert.equal(boxes.length, 4);
 	for (const r of boxes) assert.ok(r.parts.some((p) => p.startsWith('[data-mode="ade"] body')), r.selector);
-	assert.ok(of('[data-mode="ade"] body:not([data-route="settings"]) #hud > :not(#mode-switch, .alert-row)').some((r) => /display: none/.test(r.body)));
+	assert.ok(of('[data-mode="ade"] body:not([data-route="settings"]) #hud > :not(#mode-switch, .alert-row, .hud-pop)').some((r) => /display: none/.test(r.body)));
+});
+
+test("in ADE the header's notices stand in the list, before the settings, where the Tab key meets them last; in the other modes and on the settings page they are back in their place, whatever the header moved meanwhile", async () => {
+	const markup = css("index.html"), shell = new DOMParser().parseFromString(markup.slice(markup.indexOf('<div class="shell"'), markup.indexOf('<section class="zoom')), "text/html").body.firstElementChild as unknown as El;
+	page.body.replaceChildren(shell);
+	const el = (id: string) => page.getElementById(id)! as unknown as HTMLElement, order = () => el("hud").children, was = [...order()].map((x) => x.id);
+	page.getElementById("bar-pop")!.matches = () => false;
+	const { mapFrame } = await import("../gui/mapframe.ts"), frame = mapFrame(el);
+	frame("session", false);
+	const home = [...order()].map((x) => x.id);
+	const ade = mountAde({ shell: shell as never, store: { getItem: () => null, setItem() {} }, go() {}, embed: async () => () => {}, info: { open: () => false, close() {} } });
+	const net: Net = { bases: [base("harbor", [unit("billing")])] }, to = { view: "agent", agent: "billing" } as Route, at = { view: "session", ws: "harbor", key: "billing" } as Route;
+	learn(net);
+	ade.draw(true, net, to, at);
+	const list = shell.querySelector(".ade-list")!;
+	assert.deepEqual(list.children.slice(-2).map((x) => x.id || x.className), ["alert-row", "ade-set"]);
+	assert.ok(list.querySelector("#link-alerts"));
+	frame("settings", false);
+	frame("session", false);
+	ade.draw(false, net, to, at);
+	assert.deepEqual([...order()].map((x) => x.id), home);
+	assert.deepEqual([...home].sort(), [...was].sort());
+});
+
+test("a notice's popover opens in ADE too: the header hides its other parts, not that one, and it hangs over a button at the page's foot", async () => {
+	assert.match(css("style.css"), /\[data-mode="ade"\] body:not\(\[data-route="settings"\]\) :is\(#mode-switch, \.alert-row, #hud > \.hud-pop\) \{ pointer-events: auto; \}/);
+	const { hang } = await import("../gui/render.ts"), g = globalThis as Record<string, unknown>, was = [g.innerHeight, g.innerWidth];
+	Object.assign(g, { innerHeight: 900, innerWidth: 1440 });
+	try {
+		const hung = (top: number) => { const pop = Object.assign(new El("div"), { offsetHeight: 300, offsetWidth: 340 }), button = Object.assign(new El("button"), { getBoundingClientRect: () => ({ top, bottom: top + 28, right: 200 }) }); hang(pop as never, button as never); return pop.style.top; };
+		assert.deepEqual([hung(20), hung(830)], ["56px", "522px"]);
+	} finally {
+		Object.assign(g, { innerHeight: was[0], innerWidth: was[1] });
+	}
+});
+
+test("a low window: the conversation keeps six lines, and the page under the header scrolls to every control", () => {
+	const of = (part: string) => rulesOf(css("ade.css")).filter((r) => r.parts.includes(`html[data-mode="ade"] ${part}`)).map((r) => r.body).join(";");
+	assert.match(of(".comms-in"), /overflow: hidden auto/);
+	assert.match(of(".comms-in > .chat-root"), /flex: 1 0 0; min-height: 160px/);
+	assert.match(of(".comms-in > .comms-head"), /position: sticky; z-index: 2; top: 0; background: var\(--bg\)/);
+	assert.match(of(".comms-in > *"), /flex: none/);
+});
+
+test("in the details each agent under this one is a row as wide as the sheet, so its name is cut in the row and never runs out of it", () => {
+	const row = rulesOf(css("ade.css")).find((r) => r.parts.includes('html[data-mode="ade"] .dossier .token'))!;
+	assert.match(row.body, /grid-template-columns: 28px minmax\(0, 1fr\)/);
+	assert.match(row.body, /width: 100%/);
 });

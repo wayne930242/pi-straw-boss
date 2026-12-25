@@ -48,6 +48,11 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 	};
 
 	phoned(list.el);
+	/** The notices of the header (a phone that asks to pair, a team's alert) stand at the foot of the list, where the Tab key finds them too; in the other modes they are back in the header, before its popovers. */
+	const notices = shell.querySelector("#alert-row"), popovers = shell.querySelector("#done-pop");
+	const footed = (on: boolean) => {
+		if (notices && popovers && list.el.contains(notices) !== on) on ? list.settings.before(notices) : popovers.before(notices);
+	};
 
 	function close() {
 		term?.off?.();
@@ -82,6 +87,7 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 		/** `on`: the page is in ADE, and not on the settings page. `shown`: the session the route stands for (pagecore.ts `drawn`). */
 		draw(on: boolean, snap: Net | undefined, to: Route, shown: Route) {
 			list.el.hidden = menu.hidden = !on;
+			footed(on);
 			if (!on) return void (close(), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
 			[net, route, at] = [snap, to, shown];
 			if (!net) return;

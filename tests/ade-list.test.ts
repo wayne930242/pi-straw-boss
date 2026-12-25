@@ -155,3 +155,13 @@ test("60 agents in 9 projects: a snapshot that changes one state changes one row
 	assert.deepEqual(w.rows().map((r, i) => r === was[i]), was.map(() => true), "no row is built again");
 	assert.equal(words().filter((x, i) => x !== before[i]).length, 2);
 });
+
+test("a search that finds nobody says so and what to do; the line is gone with the search", () => {
+	const w = drawn(known({ bases: [base("harbor", [unit("billing")])] })), box = w.el.querySelector(".ade-search")!, none = w.el.querySelector(".ade-none")!;
+	assert.equal(none.hidden, true);
+	box.type("zebra");
+	assert.deepEqual([none.hidden, none.textContent], [false, m.ade_none()]);
+	box.type("bill");
+	assert.deepEqual([none.hidden, none.textContent], [true, ""]);
+	assert.notEqual(m.ade_none({}, { locale: "en" }), m.ade_none({}, { locale: "zh-TW" }));
+});

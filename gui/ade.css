@@ -6,6 +6,7 @@
    stands around it: `--ade-w` is the list's width, `--ade-h` the height of the first row, `--ade-c` what puts a line on the switch's centre. The conversation's own look is adetalk.css. No shadow, no motion. */
 html[data-mode="ade"] { --ade-w: calc(240px + max(0px, (100vw - 2200px) / 2)); --ade-h: 78px; --ade-c: 18px; --ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); }
 html[data-mode="ade"] body:not([data-route="settings"]) { overflow: hidden; }
+:where(html[data-mode="ade"]) ::placeholder { color: var(--dim); opacity: 1; } /* every box of the page: the browser's own grey is too faint in each theme; as light as an element's rule, so forced colors keep theirs (style.css) */
 html[data-mode="ade"] :is(#session-view, .comms-in, .dossier) { animation: none; }
 
 /* The list. */
@@ -13,7 +14,6 @@ html[data-mode="ade"] .ade-list { position: fixed; z-index: 2; inset: 0 auto 0 0
 html[data-mode="ade"] :is(.ade-list, .ade-menu, .ade-below, .ade-start, .ade-plain)[hidden] { display: none; }
 html[data-mode="ade"] .ade-find { flex: none; display: flex; gap: 4px; padding: 0 8px; }
 html[data-mode="ade"] .ade-search { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); font: 12px var(--sans); }
-html[data-mode="ade"] .ade-search::placeholder { color: var(--dim); opacity: 1; }
 html[data-mode="ade"] :is(.ade-add, .ade-menu) { flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 16px var(--sans); cursor: pointer; }
 html[data-mode="ade"] .ade-rows { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px; }
 html[data-mode="ade"] .ade-row { display: flex; align-items: center; height: 28px; border-radius: 6px; animation: none; }
@@ -35,18 +35,20 @@ html[data-mode="ade"] .ade-row:has(> [aria-current]) { background: var(--raised)
 html[data-mode="ade"] .ade-row > [aria-current] { color: var(--text); font-weight: 600; }
 html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-below, .ade-set):hover { background: var(--raised); }
 html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-below, .ade-set):active { background: var(--line); }
+html[data-mode="ade"] .ade-none { margin: 10px 16px; color: var(--dim); font: 13px/20px var(--sans); }
 html[data-mode="ade"] .ade-below { flex: none; height: 28px; margin: 4px 8px 0; padding: 0 0 0 24px; border: 0; border-radius: 6px; background: none; color: var(--amber); font: 600 12px var(--sans); text-align: left; cursor: pointer; }
 html[data-mode="ade"] .ade-set { flex: none; align-self: flex-start; margin: 4px 8px 0; padding: 0 10px; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); text-decoration: none; }
 html[data-mode="ade"] :is(.ade-list, .ade-start, .ade-plain, .comms-head, .dossier) :is(a, button, input):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
 html[data-mode="ade"] .ade-rows :is(a, button):focus-visible { outline-offset: -2px; }
-/* The notices that stand nowhere else (a phone that asks to pair, a team's alert) are at the list's foot. */
-html[data-mode="ade"] body:not([data-route="settings"]) .alert-row { position: fixed; z-index: 3; left: calc(var(--ade-w) - 232px); bottom: 40px; width: 224px; flex-wrap: wrap; }
-html[data-mode="ade"] body:has(:is(#lan-wait, #link-alerts):not([hidden])) .ade-rows { margin-bottom: 52px; }
+/* The notices that stand nowhere else (a phone that asks to pair, a team's alert) are at the list's foot, moved there from the header (ade.ts). */
+html[data-mode="ade"] .ade-list > .alert-row { order: 0; flex: none; flex-wrap: wrap; margin: 0 8px; }
+html[data-mode="ade"] .ade-list > .alert-row:has(> :is(#lan-wait, #link-alerts):not([hidden])) { margin-block: 8px 4px; }
 
 /* The middle: today's session view. */
-html[data-mode="ade"] .comms-in { display: flex; flex-direction: column; border: 0; border-radius: 0; background: var(--bg); }
+html[data-mode="ade"] .comms-in { display: flex; flex-direction: column; overflow: hidden auto; scroll-padding-top: var(--ade-h); border: 0; border-radius: 0; background: var(--bg); } /* a window too low for all of it scrolls, under the header */
 html[data-mode="ade"] .comms-in > * { flex: none; }
-html[data-mode="ade"] .comms-in > .chat-root { flex: 1 1 0; }
+html[data-mode="ade"] .comms-in > .chat-root { flex: 1 0 0; min-height: 160px; } /* six lines to read, whatever stands above the box */
+html[data-mode="ade"] .comms-in > .comms-head { position: sticky; z-index: 2; top: 0; background: var(--bg); }
 html[data-mode="ade"] .comms-in > :is(.tower-notes, .queue-bar, .queue-list, .queue-act, .todos, .monitors, .run-dialogs, .head-acts) { width: calc(100% - 32px); max-width: 720px; margin-inline: auto; }
 html[data-mode="ade"] .comms-in > .tower-notes { max-height: 40%; overflow-y: auto; }
 html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { display: flex; align-items: center; gap: 4px; height: var(--ade-h); padding: var(--ade-c) 12px 0 24px; border: 0; background: none; }
@@ -96,7 +98,10 @@ html[data-mode="ade"] .dossier-in h4 { margin: 0; text-align: left; color: var(-
 html[data-mode="ade"] .specs { gap: 0; font-size: 13px; }
 html[data-mode="ade"] .specs > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); min-height: 28px; padding: 4px 0; border: 0; background: none; text-align: left; }
 html[data-mode="ade"] .specs dt { color: var(--dim); font: 13px/20px var(--sans); letter-spacing: 0; text-transform: none; }
-html[data-mode="ade"] .formation { justify-content: flex-start; }
+/* The agents under this one: a row each, so that a name has the sheet's width. */
+html[data-mode="ade"] .dossier .formation { display: grid; gap: 4px; }
+html[data-mode="ade"] .dossier .token { grid-template-columns: 28px minmax(0, 1fr) fit-content(40%); align-items: center; justify-items: start; gap: 12px; box-sizing: border-box; width: 100%; min-height: 40px; padding: 4px 8px; border-radius: 6px; text-align: left; }
+html[data-mode="ade"] .dossier .token > .plate { --s: 28px; margin: 0; }
 html[data-mode="ade"] .d-quit:not([hidden]) { justify-self: start; min-height: 32px; margin: 0; padding: 0 12px; border-radius: 6px; font: 13px var(--sans); }
 /* A form or a document that he opened stands over the conversation. */
 html[data-mode="ade"] body:not([data-route="settings"]) .tiles:has(.tile) { position: fixed; z-index: 3; inset: var(--ade-h) 0 0 var(--ade-w); padding: 8px 24px 24px; background: var(--bg); }
@@ -137,7 +142,7 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .ade-row[data-kind="project"] { height: 36px; }
 	html[data-mode="ade"] .ade-go { font-size: 15px; line-height: 44px; }
 	html[data-mode="ade"] .ade-set { padding: 0 14px; font-size: 14px; line-height: 44px; }
-	html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { position: relative; padding-left: 208px; }
+	html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { padding-left: 208px; }
 	html[data-mode="ade"] .head-id > p { display: none; }
 	html[data-mode="ade"] .comms-head [data-mode="term"] { min-height: 44px; }
 	html[data-mode="ade"] .modes { padding: 0; border: 0; }
@@ -149,8 +154,7 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .dossier.full .d-x { right: 0; width: 44px; height: 44px; }
 	html[data-mode="ade"] .ade-act, html[data-mode="ade"] .ade-first, html[data-mode="ade"] .connect-retry { min-height: 44px; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .tiles:has(.tile) { z-index: 32; inset: 0; padding: 8px; }
-	html[data-mode="ade"] body:not([data-route="settings"]) .alert-row { left: auto; right: 12px; bottom: max(8px, env(safe-area-inset-bottom)); width: auto; } /* at the list's foot, beside Settings */
-	html[data-mode="ade"] body:not([data-route="settings"]):not(:has(.drawer:not([inert]))) .alert-row { display: none; } /* and gone with the list: nothing covers the conversation */
+	html[data-mode="ade"] .dossier .token { min-height: 44px; }
 }
 }
 }

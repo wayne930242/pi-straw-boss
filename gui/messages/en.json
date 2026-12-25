@@ -39,6 +39,7 @@
 	"mode_ade_title": "ADE: your agents side by side with one conversation",
 	"ade_list": "Agents",
 	"ade_search": "Find an agent",
+	"ade_none": "No agent matches. Try part of a name, or clear the search.",
 	"ade_word_need": "Needs you",
 	"ade_word_error": "Error",
 	"ade_word_busy": "Working",

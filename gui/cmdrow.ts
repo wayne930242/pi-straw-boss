@@ -63,7 +63,7 @@ export function offeredBy(ask: RowDeps["ask"], changed = () => {}) {
 		[got, wait, offered] = [want, RETRY_MS, names.flatMap((n) => has.find((c) => c.name === n) ?? [])];
 		changed();
 	}
-	return { offered: () => (shown ? offered : []), /** Asks at once: the stars changed. */ again: () => (([asked, wait] = [0, RETRY_MS]), void load()), update(next: RowState) { shown = next.shown; if (shown && !next.why) void load(); } };
+	return { offered: () => (shown ? offered : []), /** Asks at once: the stars changed. */ again: () => (([asked, wait] = [0, RETRY_MS]), void load()), update(next: RowState) { shown = next.shown; if (shown && (!next.why || next.off)) void load(); } }; // a page opened on a question asks too: its row is dimmed, not empty
 }
 
 export function mountCommands({ ask, press }: RowDeps) {

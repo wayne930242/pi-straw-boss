@@ -61,10 +61,10 @@ export const aim = (a: Element, route: Route | undefined) => {
 	a.setAttribute("href", formatRoute(route) || "./");
 	a.setAttribute("data-route", formatRoute(route));
 };
-/** Hangs a header popover under its button, its right edge on the button's, kept inside the window. Call it on the popover's `toggle`. */
+/** Hangs a header popover under its button, or over a button too far down for that (ADE has it at the list's foot), its right edge on the button's, kept inside the window. Call it on the popover's `toggle`. */
 export const hang = (pop: HTMLElement, button: HTMLElement) => {
 	const at = button.getBoundingClientRect(), width = pop.offsetWidth;
-	pop.style.top = `${at.bottom + 8}px`;
+	pop.style.top = `${at.bottom + 8 + pop.offsetHeight > innerHeight && at.top > innerHeight / 2 ? Math.max(8, at.top - 8 - pop.offsetHeight) : at.bottom + 8}px`;
 	pop.style.left = `${Math.max(8, Math.min(at.right - width, innerWidth - width - 8))}px`;
 };
 /** The round unit token: icon, spinning ring, ping, and state badge. */

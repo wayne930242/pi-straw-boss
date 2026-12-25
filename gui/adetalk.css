@@ -43,9 +43,9 @@
 
 	/* The cards at the end: what waits for him, and what stopped the agent. */
 	.ade-tail { display: grid; gap: 12px; margin-top: 12px; } .ade-tail > :empty { display: none; } .ade-waits { display: grid; gap: 12px; }
-	:is(.ade-tail > .ask-root, .ade-tail .wait-card, .ade-error) { position: relative; box-sizing: border-box; min-width: 0; padding: 16px; border: 1px solid var(--ade-need-line); border-radius: 8px; background: var(--raised); }
-	.ade-tail > .ask-root > .ask { max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
-	.ade-tail > .ask-root::before { content: attr(data-tag); position: absolute; top: 16px; right: 16px; } :is(.ade-tail > .ask-root::before, .ade-tag, .wait-card .wc-tag) { color: var(--amber); font: 600 12px/26px var(--sans); letter-spacing: 0; }
+	:is(.ade-tail > .ask-root, .ade-tail .wait-card, .ade-error) { position: relative; box-sizing: border-box; min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--ade-need-line); border-radius: 8px; background: var(--raised); }
+	.ade-tail > .ask-root > .ask { max-height: none; overflow: visible; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+	.ade-tail > .ask-root::before { content: attr(data-tag); position: absolute; top: 16px; right: 16px; } .ade-tail > .ask-root::before, .ade-tag, .wait-card .wc-tag { color: var(--amber); font: 600 12px/26px var(--sans); letter-spacing: 0; } .wait-card .wc-tag { flex: none; white-space: nowrap; }
 	.ade-tail :is(.ask-one, .ask-title, .ask-why) { padding-right: 88px; } .ade-tail .ask-one > .ask-opts { margin-right: -88px; } .ade-tail .ask-one > .ask-own { margin-right: -88px; }
 	.ade-tail :is(.ask-q, .ask-title, .wc-do, .ade-error h3) { margin: 0; font: 600 15px/26px var(--sans); } .ade-tail .ask-title { max-height: none; font: 14px/24px var(--sans); } .ade-tail .ask-title::first-line { font-size: 15px; font-weight: 600; }
 	.ade-tail :is(.ask-ctx, .ask-why, .wc-text, .ade-error p) { max-height: none; margin: 0; color: var(--dim); font-size: 14px; line-height: 24px; }
@@ -70,7 +70,7 @@
 	.composer { width: calc(100% - 32px); padding: 0 0 8px; border: 0; background: none; }
 	.cmp-row { align-items: center; gap: 4px; min-height: 44px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; } .composer[data-activity] .cmp-row::before { display: none; }
 	.cmp-row:has(textarea:focus-visible) { outline: 2px solid var(--dim); outline-offset: 2px; }
-	.composer textarea, .composer textarea:focus { padding: 11px 8px; border: 0; background: none; box-shadow: none; } .composer textarea::placeholder { color: var(--dim); opacity: 1; }
+	.composer textarea, .composer textarea:is(:focus, :focus-visible) { padding: 11px 8px; border: 0; outline: 0; background: none; box-shadow: none; } /* the row has the ring */
 	:is(.cmp-send, .cmp-alt) { min-height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: none; box-shadow: none; color: var(--dim); font: 13px var(--sans); } :is(.cmp-send, .cmp-alt, .cmd):hover:not(:disabled, [aria-disabled]) { background: var(--raised); color: var(--text); }
 	.composer button:disabled, .cmd[aria-disabled="true"] { color: var(--ade-off); opacity: 1; }
 	.cmp-foot:has(> .cmp-note:empty), .composer[data-ask] .cmd-row { display: none; } .composer[data-why]::after { content: attr(data-why); color: var(--dim); font-size: 13px; }
@@ -83,12 +83,13 @@
 }
 @media (max-width: 640px) {
 	[data-mode="ade"] .comms-in {
+		.chat-scroll { padding-inline: 16px; }
 		.act > summary { min-height: 44px; } .dl { font-size: 12px; }
 		.ade-tail button.ask-opt { min-height: 44px; padding-top: 10px; font-size: 15px; } .ade-tail button.ask-opt::before { top: 13px; } .ade-tail .ask-opt small { flex: 1 1 100%; }
 		:is(.ade-more, .cmp-yes, .cmd-item), :is(.ade-tail, .composer) :is(.ask-send, .ask-cancel, .cmp-link, .cmp-send, .cmp-alt) { min-height: 44px; }
 		.composer { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
 		/* The box alone has the border; at rest it is one row: + and / before it, Send after it. */
-		.cmp-row { padding: 0; border: 0; } .composer textarea, .composer textarea:focus { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; }
+		.cmp-row { padding: 0; border: 0; } .cmp-row:has(textarea:focus-visible) { outline: 0; } .composer textarea, .composer textarea:is(:focus, :focus-visible) { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; } .composer textarea:focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
 		.composer:has(textarea:placeholder-shown:not(:focus)) { .cmp-row { flex-wrap: nowrap; } textarea { order: 0; flex: 1 1 0; } .cmp-row > .cmp-alt { order: -1; } .cmp-acts { order: 1; margin-left: 0; } }
 		.cmd-list { right: 0; left: 0; bottom: 0; width: auto; }
 	}
