@@ -1,6 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { ARM_TEXT, HELD_ARM_TEXT } from "./moments.ts";
 import { isLongLived } from "./duty.ts";
+import { waitsInQueue } from "./queued.ts";
 import type { Kit } from "./state.ts";
 import type { Probe } from "./stillruns.ts";
 
@@ -60,7 +61,7 @@ export const armWake = (now: () => number, duty: () => string, probe: Pick<Probe
 	idleWake(now, { idleMs: ARM_IDLE_MS, eligible: () => isLongLived(duty()), ready: async () => !(await probe.strict()).length, customType: ARM_MESSAGE, text: () => (held?.() ? HELD_ARM_TEXT : ARM_TEXT), underAuto: true });
 
 /** Looks once a minute (`cfg.idleLook` in a test): `first` before any wake (rotclose.ts: an old main that handed over gets none), then the first wake this main is eligible for. Returns the look. */
-export function idleWakes({ pi, cfg, s, role }: Kit, wakes: Wake[], first?: (ctx: ExtensionContext) => Promise<boolean>) {
+export function idleWakes({ pi, cfg, s, me, role, guiDir }: Kit, wakes: Wake[], first?: (ctx: ExtensionContext) => Promise<boolean>) {
 	let ctx: ExtensionContext | undefined, stop: (() => void) | undefined, looking = false;
 	const look = async () => {
 		if (looking || !ctx) return;
@@ -71,6 +72,7 @@ export function idleWakes({ pi, cfg, s, role }: Kit, wakes: Wake[], first?: (ctx
 			const w = wakes.find((x) => x.eligible() && (x.forLink || !s.openedBy?.startsWith("link:")));
 			if (!w || !w.clock.due(!w.underAuto && s.autoOn()) || !ctx.isIdle() || ctx.hasPendingMessages()) return;
 			// A queued answer or a whole turn can arrive while the probe awaits the server and Herdr.
+			if (waitsInQueue(guiDir, me(), s.file, cfg.now())) return w.clock.settle(); // it waits in a queue, so it is not idle (queued.ts)
 			if (!(await w.ready()) || !ctx.isIdle() || ctx.hasPendingMessages() || !w.clock.due(!w.underAuto && s.autoOn()) || s.closing) return;
 			w.clock.sent();
 			pi.sendMessage({ customType: w.customType, content: typeof w.text === "function" ? w.text() : w.text, display: true }, { triggerTurn: true });

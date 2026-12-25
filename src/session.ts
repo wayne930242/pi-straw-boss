@@ -13,6 +13,7 @@ import { promotionOffer } from "./chatter.ts";
 import { dutyOfAgent, isLongLived, isMainKind, type MainKind } from "./duty.ts";
 import type { MainDuty } from "./mainduty.ts";
 import { orphans } from "./orphan.ts";
+import { waitsInQueue } from "./queued.ts";
 import { registerWithdrawal } from "./queue/withdraw-bus.ts";
 import { createWorkerCap, deviceRoom } from "./workercap.ts";
 import { keepCars } from "./pool/fence.ts";
@@ -162,7 +163,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		// file without the variable: the saved entry or the role record then claims the role, and the claim is proven against Herdr with the workspace check below (`towerProof`), never taken from the file.
 		const log = ctx.sessionManager;
 		stopWatching();
-		nudges = orphans({ run, file: () => log.getSessionFile(), entries: () => log.getEntries(), sessions: host.sessions, send: reach.send, type: ENTRY, remember: (key) => pi.appendEntry(ENTRY, { nudged: key }), me, tell });
+		const queued = (id: string) => waitsInQueue(guiDir, id, undefined, cfg.now());
+		nudges = orphans({ run, file: () => log.getSessionFile(), entries: () => log.getEntries(), sessions: host.sessions, send: reach.send, type: ENTRY, remember: (key) => pi.appendEntry(ENTRY, { nudged: key }), me, tell, queued });
 		// Subagents a Herdr restart brought back as plain pi sessions are closed, and this session is asked to resume them (restored.ts).
 		restores = restored({ run, sleep: cfg.sleep, file: () => log.getSessionFile(), entries: () => log.getEntries(), active: () => !s.isTower, launcher: () => (me() ? { id: me(), name: who() } : undefined), sessions: host.sessions, send: reach.send, type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), resume: (text, details) => steerKept(pi, { customType: RESUME, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell });
 		// A subagent whose own pi died while this session lives is revived from its session file, and its result brought here (childrevive.ts).
@@ -171,7 +173,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		startInherit = () => {
 			if (inherits || s.isTower || hostOwnsRuns()) return;
 			if (hostState()?.state === "pending") return void (inheritLater = true); // the host decides at its own session_start, after this one; the timer asks again
-			inherits = inherited({ run, file: () => log.getSessionFile(), entries: () => log.getEntries(), type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), deliver: (text, details) => steerKept(pi, { customType: RESULT, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell });
+			inherits = inherited({ run, file: () => log.getSessionFile(), entries: () => log.getEntries(), type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), deliver: (text, details) => steerKept(pi, { customType: RESULT, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell, queued });
 			void inherits.poll();
 		};
 		if (typeof s.saved.revived === "number") startInherit();

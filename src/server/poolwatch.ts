@@ -199,7 +199,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		const wait = f.manual && (!c?.turnPid || c.turnPid !== f.manual.pid) && !c?.open && !dev?.unattended && !d.autoOn?.();
 		return {
 			session: f.session, name: f.name, kind: f.duty ?? "coordinator", tabMain: f.role === "main", paused: Boolean(c?.pause), held, paneStatus: f.paneStatus, brokerIdle: f.state === "idle",
-			doing: c?.doing.length ?? 0, ready: (c?.ready ?? []).filter((j) => j.until === undefined || j.until <= now).length, runs: f.workers.length + (f.background ? 1 : 0) + (f.commanding ? 1 : 0),
+			doing: c?.doing.length ?? 0, ready: (c?.ready ?? []).filter((j) => j.until === undefined || j.until <= now).length, runs: f.workers.length + (f.background ? 1 : 0) + (f.commanding ? 1 : 0) + (f.places ? 1 : 0),
 			covers: (it) => covers(f.session, it), offers: (it) => !wait && offers(f.session, it), fits: (it) => !(dev?.unattended && budget !== undefined) || dev.points + (it.task.points ?? 1) <= budget, idleSince: f.worked ?? f.fileMtime,
 		};
 	};

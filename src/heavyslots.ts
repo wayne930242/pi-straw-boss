@@ -74,7 +74,7 @@ export function heavyLog(stateDir: string, env: NodeJS.ProcessEnv): HeavyLog {
 }
 
 export interface HeavyRequest { matched?: string; unit?: string; threads?(): number; session: string; name: string; /** The project and program, for the board: `web vitest`, `train web #4`. */ label: string; class: HeavyClass; tier: Tier; /** The command's first 80 characters. */ head: string; pid?: number; bypass?: "boss" | "tower"; /** A bash call's slot, held by its pi: its processes are the ones that carry its SB_HEAVY_ID (server/slotuse.ts); without it, the holder pid's descendants. */ tree?: "marked" }
-interface Body { cap?: number; v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; since: string; bypass?: "boss" | "tower"; tree?: "marked" }
+interface Body { cap?: number; unit?: string; v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; since: string; bypass?: "boss" | "tower"; tree?: "marked" }
 export interface Holder extends Body { k: number }
 export interface Waiter { matched?: string; unit?: string; v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; queuedAt: number }
 export interface Held { threads?: number; id: string; k: number; waitedMs: number; /** The level the take read (heavycaps.ts caps by it); none for a bypass. */ level?: Pressure | undefined; /** Refreshes the file's mtime, or finds it taken over (`heavy-lost`). The holder's timer runs it every 30 s. */ beat(): void; release(): void }

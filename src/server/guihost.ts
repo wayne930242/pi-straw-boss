@@ -256,7 +256,7 @@ export function createGuiHost(o: GuiHostOptions) {
 	/** One source (and read queue) for the GUI and watchdog, even if the watchdog reads before the GUI starts. */
 	const sharedNet = () => {
 		if (current) return current;
-		const board = boardSeam({ dir: boardDir, now: () => cfg.now() });
+		const board = boardSeam({ dir: boardDir, now: () => cfg.now(), ...(o.lines ? { lines: () => o.lines!()?.reading() } : {}) });
 		const trainyard = trainyardSeam({ env: cfg.env, stateDir: slot.stateDir, ...(o.trainCars ? { book: o.trainCars } : {}), ...o.trainyard });
 		return current = netSource({ ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.lines ? { lines: () => ((rows) => rows && linesView(rows, () => heavyLook(slot.stateDir, cfg.now())))(o.lines!()?.reading()) } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), hub: theHub(),
 			board: { ...board, pool: metered(o.meter, "gui-pool", board.pool) },

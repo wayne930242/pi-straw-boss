@@ -2,6 +2,8 @@ import type { Live, Towers, TowerRow, TowersOptions } from "./towertypes.ts";
 import { headModel, isHead, isSub, towerModel, workspaces } from "../herdr.ts";
 import { herdrOperations } from "../terminal/herdr.ts";
 import type { ClosePane } from "../terminal/operations.ts";
+import { subagentsOfAll } from "../netdata.ts";
+import { inQueue } from "../queued.ts";
 import { nameOf } from "../reach.ts";
 import { trustDir } from "../trust/files.ts";
 import { leadOpen } from "./leadopen.ts";
@@ -150,11 +152,13 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		const out: MainFact[] = [], rows = openedRows();
 		// The read is of the whole computer (the broker's sessions and Herdr's panes), so one serves every row.
 		const net = rows[0] ? await need(rows[0].workspace).reach!.read().catch(() => undefined) : undefined;
+		const kids = net && subagentsOfAll(net.ps, now()), waits = net ? inQueue(slot.stateDir, now()) : () => false;
 		for (const row of rows) {
 			const session = net?.sessions.find((x) => x.id === row.main);
 			const pane = net?.ps.find((p) => p.pane_id === (session?.herdrLocation?.paneId ?? row.pane));
 			const kind = kindOfPane(pane?.tokens);
-			out.push({ row, name: session ? nameOf(session) : row.name, state: pane?.agent_status ?? "unknown", ...(kind !== undefined ? { kind } : {}) });
+			const rests = ["idle", "done"].includes(pane?.agent_status ?? "") && waits([row.main, ...kids!(pane).map((r) => r.id)]); // a controller reads idle from the state, and one that waits in a queue is not (queued.ts)
+			out.push({ row, name: session ? nameOf(session) : row.name, state: rests ? "working" : pane?.agent_status ?? "unknown", ...(kind !== undefined ? { kind } : {}) });
 		}
 		return out;
 	};

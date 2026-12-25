@@ -7,6 +7,7 @@ import { lineEntries } from "../boardline.ts";
 import { capDir, type MainFacts, readBudget, readStale } from "../capacity.ts";
 import { readAdjust } from "../capadjust.ts";
 import type { WatchFact } from "../snooze.ts";
+import type { LineReading } from "../lineboard.ts";
 import { type HerdrRun, panes as herdrPanes, type Session, workspaces as herdrWorkspaces } from "../herdr.ts";
 import { readHolds } from "../link/holds.ts";
 import { AWAY_CAP_HINT, HELD_CAP_HINT, HELD_STANDING_HINT, MAIN_CAP_HINT, SNOOZE_HINT } from "../moments.ts";
@@ -42,7 +43,7 @@ export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof her
 		const manual = m.role === "main" && (m.duty ?? "coordinator") === "coordinator" && !pane?.tokens?.sb_opened_by;
 		return {
 			...(manual && { manual: { pid: m.s.pid } }), session: m.s.id, name: nameOf(m.s), workspace: m.workspace.id, ...(m.workspace.label ? { workspaceLabel: m.workspace.label } : {}), ...(m.tab.label ? { tab: m.tab.label } : {}), role: m.role === "train" ? "train" : "main", state: mark, ...(pane?.agent_status ? { paneStatus: pane.agent_status } : {}), commanding: commanding(mark, subs.map((r) => r.mark)) === "commanding",
-			...(m.role === "main" && background?.(m.s.id, pane?.pane_id) ? { background: true } : {}), ...(m.duty ? { duty: m.duty } : {}), ...(m.duty === "worker" && selfPoints?.has(m.s.id) ? { selfPoints: selfPoints.get(m.s.id)! } : {}), workers: subs.map((r) => r.text), writers: subs.filter(r => r.agent === "writer").map(r => r.text), ...(moved !== undefined ? { fileMtime: moved } : {}), ...(typeof own === "number" ? { worked: own } : own === null ? { movedUnknown: true as const } : {}), ...(written !== undefined ? { entryUpdated: written } : {}), ...(m.role === "main" && watches ? { watches: watches(m.s.id) } : {}),
+			...(m.role === "main" && background?.(m.s.id, pane?.pane_id) ? { background: true } : {}), ...(m.duty ? { duty: m.duty } : {}), ...(m.duty === "worker" && selfPoints?.has(m.s.id) ? { selfPoints: selfPoints.get(m.s.id)! } : {}), workers: subs.map((r) => r.text), ...((ids) => (ids.length ? { kids: ids } : {}))(m.role === "main" ? kids(pane).flatMap((r) => (r.id ? [r.id] : [])) : []), writers: subs.filter(r => r.agent === "writer").map(r => r.text), ...(moved !== undefined ? { fileMtime: moved } : {}), ...(typeof own === "number" ? { worked: own } : own === null ? { movedUnknown: true as const } : {}), ...(written !== undefined ? { entryUpdated: written } : {}), ...(m.role === "main" && watches ? { watches: watches(m.s.id) } : {}),
 		};
 	});
 }
@@ -62,6 +63,8 @@ export interface StartCap {
 	monitorPanes(): Set<string>;
 	/** The session's `boss_watch` watches (server/watches.ts `facts`), which hold its stale reminder until their first change (docs/specs/2026-11-28-stale-snooze.md). */
 	watches(session: string): WatchFact[];
+	/** This server's reading of the resource lines (linewatch.ts), when it keeps one. */
+	lines?(): readonly LineReading[] | undefined;
 	/** The ally devices the link holder has heard of (none without Straw Link). */
 	allies(): AllySeen[];
 	/** The points of the workers opened for teammates' devices, by session (their routes). */
@@ -129,7 +132,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 	const sampler = o.over ? undefined : startLoadSampler({ dir: join(capDir(boardDir), "load"), now: o.now, log: o.log });
 	let net: LocalNet | undefined;
 	const watch = createCapWatch({
-		dir: capDir(boardDir), stateDir: o.stateDir, now: o.now, mono: () => performance.now(), every: o.every ?? 60_000, log: o.log, budget: () => readBudget(o.stateDir), adjust: () => ((a) => a && (({ v: _v, ...rest }) => rest)(a))(readAdjust(o.stateDir)), stale: () => readStale(o.stateDir), unattended: o.unattended, allies: o.allies,
+		dir: capDir(boardDir), stateDir: o.stateDir, lines: () => o.lines?.()?.map((r) => r.look), now: o.now, mono: () => performance.now(), every: o.every ?? 60_000, log: o.log, budget: () => readBudget(o.stateDir), adjust: () => ((a) => a && (({ v: _v, ...rest }) => rest)(a))(readAdjust(o.stateDir)), stale: () => readStale(o.stateDir), unattended: o.unattended, allies: o.allies,
 		load: (slept) => loadOf(sampler?.latest(), o.now(), () => ({ load1: loadavg()[0] ?? 0, cores: availableParallelism() }), process.platform, performance.now(), slept), holds: () => readHolds(join(o.stateDir, "link"), o.now()),
 		mains: async () => {
 			const sessions = await o.sessions(), panes = await herdrPanes(o.run), monitors = o.monitorPanes(), now = o.now();

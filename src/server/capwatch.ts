@@ -1,9 +1,10 @@
-import { heavyMainFacts, heavyMark } from "./capheavy.ts";
+import { queueMainFacts, queueMark } from "./capheavy.ts";
 import { SNOOZE_END, snoozeId } from "../snooze.ts";
 import type { CapAdjust } from "../capadjust.ts";
 import { createQueueWatch, queueDir, queueSummary } from "../capqueue.ts";
 import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, type Pressure, inDialog, joinCaps, LOAD_SHARE, type MainCap, type MainFacts, type MainRow, pauseText, purgeCaps, readCaps, type SnoozeEnds, readDevice, readSent, roomFor, SILENT_MS, STALE_DEFAULTS, type StaleMs, THROTTLE_MS, UNDER_HOLD_MS, underFor, writeDevice, writeSent } from "../capacity.ts";
 import { endOf, type HeldBy, holderName, holdOf, readHold, readIgnored, shortOf, writeHold } from "../hold.ts";
+import type { LineLook } from "../lines.ts";
 import type { EndedHold, Hold } from "../link/holds.ts";
 import type { Item, Links } from "../pool/rule.ts";
 import type { PoolRound } from "../pool/round.ts";
@@ -63,6 +64,8 @@ export interface CapDeps {
 	dir: string;
 	/** The heavy queue lives in the machine's state folder, not the capacity folder. */
 	stateDir?: string;
+	/** The sb server's own look at the resource lines (linewatch.ts); without it the files are read. */
+	lines?(): readonly LineLook[] | undefined;
 	now(): number;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** `capacity.budget` of config.json; none when unset. */
@@ -110,7 +113,7 @@ export function capText(kind: CapKind, d: DeviceCap, now: number, row?: MainRow,
 	switch (kind) {
 		case "under": return `capacity under · main ${q(row!.name)} · ${row!.ready} ready (smallest ${row!.minReady} pt) · ${capLine(d, now)} · held ${Math.floor((underFor(d, now) ?? 0) / MIN)} min`;
 		case "under-30m": return `capacity under-30m · main ${q(row!.name)} · still under 30 min after its notice at ${clock(since ?? now, now)} · ${row!.ready} ready (smallest ${row!.minReady} pt) · ${capLine(d, now)} · ${main?.paneStatus === "working" ? "its pane is working now: ask it nothing" : inDialog(main) ? "its pane has an open dialog: ask it nothing" : "ask it to dispatch or say why"}`;
-		case "stale": return `capacity stale · main ${q(row!.name)} · ${row!.woke ? `its snooze ended at ${clock(row!.woke.at, now)} (${q(row!.woke.why)}) · ` : ""}${todosText(row!)} · ${main?.heavyEnded !== undefined && row!.moved === main.heavyEnded ? "time since leaving the heavy-slot queue:" : !d.unattended && main?.entryUpdated !== undefined ? "work board line unchanged for" : "no recorded session or board activity for"} ${row!.moved !== undefined ? Math.floor((now - row!.moved) / MIN) : d.unattended ? "30+" : "120+"} min · state of the device: ${capLine(d, now)}`;
+		case "stale": return `capacity stale · main ${q(row!.name)} · ${row!.woke ? `its snooze ended at ${clock(row!.woke.at, now)} (${q(row!.woke.why)}) · ` : ""}${row!.line ? besideText(row!) : todosText(row!)} · ${main?.queueLeft !== undefined && row!.moved === main.queueLeft ? "time since it left its queue:" : !d.unattended && main?.entryUpdated !== undefined ? "work board line unchanged for" : "no recorded session or board activity for"} ${row!.moved !== undefined ? Math.floor((now - row!.moved) / MIN) : d.unattended ? "30+" : "120+"} min · state of the device: ${capLine(d, now)}`;
 		case "quota": return `capacity quota · main ${q(row!.name)}${on(ally)} · ${pauseText(row!.paused ?? {}, now)}${row!.paused?.detail ? ` · ${row!.paused.detail}` : ""}`;
 		case "resumed": return `capacity quota resumed · main ${q(row!.name)}${on(ally)}`;
 		case "silent": return `capacity device-silent · device ${q(ally!.label)} (${ally!.short}) · last board ${Math.floor(ally!.boardAgeMs / MIN)} min ago · ${ally!.online ? "online" : "offline"} · its last board had open work`;
@@ -124,6 +127,12 @@ function todosText(r: MainRow): string {
 	const t = r.todos, n = r.unanswered ?? t?.length ?? 0;
 	if (!t) return `${r.open} open todos`;
 	return `${n} open todo${n === 1 ? "" : "s"} unanswered: ${t.slice(0, 3).map((x) => `#${x.id} ${q(x.subject.slice(0, 60))}`).join(", ")}${n > 3 ? `, +${n - 3} more` : ""}`;
+}
+
+/** A main that waits in a queue and has a todo no place of it was taken for (boss 2026-12-25): `waits 2nd in line mac; #7 "Fix the filter" does not need it`. */
+function besideText(r: MainRow): string {
+	const n = r.unanswered ?? r.todos?.length ?? 0;
+	return `it ${/^\d/.test(r.line!) || r.line!.startsWith("in ") ? "waits " : ""}${r.line!}; ${(r.todos ?? []).slice(0, 3).map((x) => `#${x.id} ${q(x.subject.slice(0, 60))}`).join(", ")}${n > 3 ? `, +${n - 3} more` : ""} do${n === 1 ? "es" : ""} not need it`;
 }
 
 /** A main whose last move is unknown (it lies before the session file's readable tail) keeps the move its stale episode was told with, persisted in `sent` across a restart; a recognised reminder never stands in for one (r3-F002). */
@@ -192,7 +201,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 		async look(): Promise<DeviceCap | undefined> {
 			const now = d.now(), monoAt = d.mono?.(), mains = await d.mains().catch(() => undefined); // both clocks read together, before the awaits
 			if (!mains) return undefined;
-			const facts = await heavyMainFacts(d, knownMoves(mains, sent), sent, now);
+			const facts = await queueMainFacts(d, knownMoves(mains, sent), sent, now);
 			// B3: a wake (the wall clock past the monotonic one) or a long stand-still breaks the watch; no spawn, two clock reads.
 			if (d.mono) {
 				const mono = monoAt ?? d.mono(), wall = now - (lastLook?.wall ?? now), still = mono - (lastLook?.mono ?? mono);
@@ -220,7 +229,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			for (const r of dev.mains) if (sum.names.has(r.session)) r.queued = sum.names.get(r.session)!;
 			writeDevice(d.dir, (prior = dev));
 			// Observability only: on an unattended device, each main with open todos that is not stale has its reason logged once, and again only when it changes; the rule itself is staleFacts'.
-			if (dev.unattended) for (const r of dev.mains) ((why) => why !== holds.get(r.session) && (why ? (holds.set(r.session, why), d.log("capacity-not-stale", { main: r.name, session: r.session, why, open: r.open })) : holds.delete(r.session)))(r.open > 0 && !r.stale ? r.hold : undefined);
+			if (dev.unattended) for (const r of dev.mains) ((why) => why !== holds.get(r.session) && (why ? (holds.set(r.session, why), d.log("capacity-not-stale", { main: r.name, session: r.session, why, ...(r.line ? { line: r.line } : {}), open: r.open })) : holds.delete(r.session)))(r.open > 0 && !r.stale ? r.hold : undefined);
 			for (const k of holds.keys()) if (!dev.mains.some((r) => r.session === k)) holds.delete(k);
 			for (const n of q.notices) { if (n.kind === "grant" && !queue.active(n.id)) continue; const ok = Boolean(await d.grant?.(n.session, n.text, n.kind).catch(() => false)); if (ok && n.kind === "grant") woken.add(n.session); if (!ok) d.log("admit-untold", { kind: n.kind, session: n.session }); if (n.kind === "grant") try { queue.told(n.id, ok); } catch { /* sent again next look, or counted unused */ } }
 			await d.wrapLists?.(facts, caps, now).catch(error => d.log("wrap-list-error", { text: String(error).slice(0, 200) }));
@@ -251,7 +260,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			const allyOf = (kind: CapKind, a: AllySeen, row: MainRow): CapEvent => ((text, main) => ({ kind, key: row.session, text, ...(standing() ? { standing: standing()! } : {}), ...(main && kind === "quota" ? { main, mainText: `${text}${HOLDER_CAP_HINT}` } : {}) }))(capText(kind, dev, now, row, a), holderOf(a));
 			const allyPaused = [...new Map(allies.flatMap((a) => (a.paused ?? []).map((p) => ({ a, row: allyRow(a, p.id, p.until) }))).map((x) => [x.row.session, x])).values()];
 			// A held box raises no `under` for its own mains: its free room is the holder's, told there as `held-room` (D5).
-			const under = !held && underFor(dev, now) !== undefined ? dev.mains.filter((r) => r.minReady !== undefined && dev.points + r.minReady <= dev.budget!) : [], underKeys = new Set(under.map((r) => r.session));
+			const under = !held && underFor(dev, now) !== undefined ? dev.mains.filter((r) => !r.line && r.minReady !== undefined && dev.points + r.minReady <= dev.budget!) : [], underKeys = new Set(under.map((r) => r.session));
 			const flagged: CapEvent[] = [
 				...dev.mains.filter((r) => r.stale && r.open > 0).map((r): CapEvent => ({ ...of("stale", r), ...(held ? { held: true as const } : {}), every })),
 				...under.map((r) => of("under", r)),
@@ -281,7 +290,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				const r = dev.mains.find((x) => x.session === e.key)!, s = r.session, last = sent[NOTICE + s], wake = r.woke && sent[WAKE + r.woke.id] === undefined ? WAKE + r.woke.id : undefined;
 				const same = last !== undefined && sent[NOTICE_MOVED + s] === (r.basis ?? 0) && sent[NOTICE_TODOS + s] === (r.todosKey ?? 0);
 				next.add(mark);
-				if (!wake && ((last !== undefined && now - last < every) || (same && e.main === undefined))) continue;
+				if (!wake && ((last !== undefined && now - last < every) || (same && (e.main === undefined || r.line !== undefined)))) continue; // one that waits in a queue hears once per episode
 				if (await send({ ...e, ...(wake ? { tag: wake } : same ? { mainOnly: true as const } : {}) }, now)) (noted(r), wake && (sent[wake] = now));
 			}
 			// A silence is escalated once, 2 hours after its first notice was told (2 hours this device watched, B3), and routed as that notice; it ends when the device is heard again.
@@ -333,7 +342,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			const spell = (k: string) => [FIRST, ESCALATED].find((p) => k.startsWith(p)), episode = (k: string) => [UFIRST, UESCALATED].find((p) => k.startsWith(p));
 			// A snooze's marks last while a main's file still holds it; a main's notice while the main is live, or a day.
 			const live = new Set(facts.map((m) => m.session)), snoozed = new Set(caps.flatMap((c) => (c.snoozes ?? []).map((s) => snoozeId(c.session, s)))), ofSnooze = (k: string) => [SNOOZE_END, WAKE].find((p) => k.startsWith(p)), notice = (k: string) => [NOTICE_MOVED, NOTICE_TODOS, NOTICE].find((p) => k.startsWith(p));
-			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (heavyMark(k) || recoveryMark(k) || k === LOOK_AT || k === WATCHED || k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) || k.startsWith("quota-open:") ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? ((key) => silentKeys.has(key) || unsureKeys.has(key))(k.slice(spell(k)!.length)) : now < heldUntil(k, at, k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
+			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (queueMark(k) || recoveryMark(k) || k === LOOK_AT || k === WATCHED || k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) || k.startsWith("quota-open:") ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? ((key) => silentKeys.has(key) || unsureKeys.has(key))(k.slice(spell(k)!.length)) : now < heldUntil(k, at, k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
 			try { writeSent(d.dir, sent); } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 			return dev;
 		},
