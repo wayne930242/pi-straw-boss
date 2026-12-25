@@ -24,7 +24,7 @@ const { HEAD_KEY } = await import("../src/headkey.ts");
 
 const settle = () => new Promise((done) => setTimeout(done, 20));
 const AT = new Date().toISOString();
-const CARD = (type: "action" | "choice" | "secret" = "action"): NonNullable<BossWait["card"]> => ({ type, lang: "en", happened: "A key expired.", do: "Open the admin page.", ...(type === "choice" ? { options: [{ label: "Tonight", then: "Now." }, { label: "Friday", then: "Later." }] } : {}), ...(type === "secret" ? { secret: { name: "key" } } : {}), from: { name: "mp3946-print", role: "main", key: "sb-main-3946" } });
+const CARD = (type: "action" | "choice" | "secret" = "action"): NonNullable<BossWait["card"]> => ({ type, lang: "en", happened: "A key expired.", do: "Open the admin page.", ...(type === "choice" ? { options: [{ label: "Tonight", then: "Now." }, { label: "Friday", then: "Later." }] } : {}), ...(type === "secret" ? { secret: { name: "key" } } : {}), from: { name: "app12-print", role: "main", key: "sb-main-3946" } });
 const WAIT = (type: "action" | "choice" | "secret" = "action", extra: Partial<BossWait> = {}): BossWait => ({ id: "W2", text: "Open the admin page.", at: AT, card: CARD(type), ...extra });
 const alertOf = (w: BossWait, ws = "w") => ({ key: `wait\u001f${ws}\u001f${w.id}`, unit: "sb-tower-w", ws, name: "tower", role: "tower", mark: "waiting" as const, note: w.text, at: 1, since: 1, wait: { id: w.id, text: w.text, entry: w } });
 

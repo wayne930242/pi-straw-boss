@@ -2,7 +2,7 @@
 
 The boss, about a tower wait in the GUI: 「每次出來這個我都不知道要處理什麼」「塔臺的這種 waiting 完全沒辦法互動，根本不知道要處理什麼」「我只能先略過，覺得莫名其妙」.
 
-The case that prompted it (MP Center tower, dock dialog): 「提問 · 等你決定: Re-auth fonstar-staging in Tailscale (node key expired ~10:30) or disable key expiry; MP-3946 print deploy there is done but unreachable.」 with **去處理** (unfolds an answer box), **開啟塔台對話**, **稍後**, **略過**.
+The case that prompted it (MP Center tower, dock dialog): 「提問 · 等你決定: Re-auth acme-staging in Tailscale (node key expired ~10:30) or disable key expiry; APP-12 print deploy there is done but unreachable.」 with **去處理** (unfolds an answer box), **開啟塔台對話**, **稍後**, **略過**.
 
 Why it failed:
 
@@ -41,7 +41,7 @@ This record changes **Tower memory → Waits** of `2026-10-26-sb-backend.md` (th
 | `command` | string | as above | 300, at most 4 lines | A command the boss runs themselves. Shown with a copy button and never run (**Commands**). |
 | `after` | string | action, secret: yes; choice: no (each option says it) | 160 | What happens once the boss has done it: what the tower or the main does next. |
 | `options` | `{ label, then }[]` | choice: 2 to 4; others: refused | label 24, then 120 | One button per option. `then` says what that pick leads to. Labels are unique. |
-| `secret` | `{ name }` | secret: yes; others: refused | name 60 | What the secret is (「fonstar-staging 的 Tailscale auth key」), never its value. |
+| `secret` | `{ name }` | secret: yes; others: refused | name 60 | What the secret is (「acme-staging 的 Tailscale auth key」), never its value. |
 | `from` | string | yes, unless `restates` names a wait that has one | 200 | The raiser's session id as the `[intercom from <name> (<id>)]` line shows it, or `"self"`. |
 | `restates` | `"W<n>"` | no | | An open or answered boss wait (legacy or card) that this one replaces. The old one is dropped in the same write, and its `from` is carried when `from` is not given. |
 | `due` | number | no | 5 to 10080 | Unchanged. |
@@ -85,13 +85,13 @@ The tool's description (`MEMORY_DESCRIPTION`) and its schema descriptions say al
 
 ```json
 { "id": "W9", "kind": "wait", "for": "boss", "state": "open", "by": "run", "via": "run", "run": "c0ffee12…", "at": "2026-11-07T10:41:00Z",
-  "text": "到 Tailscale 管理頁重新授權 fonstar-staging，或把它的金鑰設成不會過期。",
+  "text": "到 Tailscale 管理頁重新授權 acme-staging，或把它的金鑰設成不會過期。",
   "card": { "type": "action", "lang": "zh-TW",
-    "happened": "fonstar-staging 這台機器的 Tailscale 登入金鑰約 10:30 過期，它現在離線。MP-3946 的列印功能已經部署到那台，但連不上，沒辦法測。",
-    "do": "到 Tailscale 管理頁重新授權 fonstar-staging，或把它的金鑰設成不會過期。",
+    "happened": "acme-staging 這台機器的 Tailscale 登入金鑰約 10:30 過期，它現在離線。APP-12 的列印功能已經部署到那台，但連不上，沒辦法測。",
+    "do": "到 Tailscale 管理頁重新授權 acme-staging，或把它的金鑰設成不會過期。",
     "url": "https://login.tailscale.com/admin/machines",
-    "after": "機器連回來後，塔台會請 MP-3946 的 main 驗證列印功能。",
-    "from": { "id": "4f1c…", "name": "mp3946-print", "role": "main", "workspace": "MP Center", "tab": "MP-3946" } },
+    "after": "機器連回來後，塔台會請 APP-12 的 main 驗證列印功能。",
+    "from": { "id": "4f1c…", "name": "app12-print", "role": "main", "workspace": "MP Center", "tab": "APP-12" } },
   "press": { "act": "done", "at": "2026-11-07T10:58:00Z", "main": { "status": "delivered", "at": "2026-11-07T10:58:01Z" } } }
 ```
 
@@ -102,7 +102,7 @@ The tool's description (`MEMORY_DESCRIPTION`) and its schema descriptions say al
 
 **Legacy waits.** A wait `for: "boss"` without `card` is read as it is. No migration writes anything. It shows as a legacy card (below), and its brief row ends with `(old free-text wait: record it again as a card with restates: "W<n>")`. The next run that sees it restates it, and the old one goes in that write.
 
-**The brief and `read`.** A card wait's row is `- [W9] for boss (action, from mp3946-print): <do>`, followed by `(due …)` and `(open …)` as now. After a press it reads `pressed 我做完了 at 10:58; check: <after>`, `chose "<label>" at …: <then>`, or `ready to enter <secret.name> at …; <name> was told to call secret_drop`. A declined wait is `resolved` and so leaves the brief, as now. The row is capped at 360 characters.
+**The brief and `read`.** A card wait's row is `- [W9] for boss (action, from app12-print): <do>`, followed by `(due …)` and `(open …)` as now. After a press it reads `pressed 我做完了 at 10:58; check: <after>`, `chose "<label>" at …: <then>`, or `ready to enter <secret.name> at …; <name> was told to call secret_drop`. A declined wait is `resolved` and so leaves the brief, as now. The row is capped at 360 characters.
 
 ## The press
 
@@ -136,7 +136,7 @@ One component, `gui/waitcard.ts`, draws a wait for the boss everywhere one is dr
 | Part | zh-TW / en | Source |
 |---|---|---|
 | Tag | 需要你處理 / Needs you · 請你選擇 / Your choice · 需要你輸入密鑰 / Needs a secret · 塔台的舊提問 / Older wait | `card.type`, or legacy |
-| Raised by | 由 mp3946-print 提出 · MP Center › MP-3946 · 12 分前 / Raised by … · 12m ago; self: 塔台自己提出 / Raised by the tower; gone: 「（已離開）」 | `card.from`, `at` |
+| Raised by | 由 app12-print 提出 · MP Center › APP-12 · 12 分前 / Raised by … · 12m ago; self: 塔台自己提出 / Raised by the tower; gone: 「（已離開）」 | `card.from`, `at` |
 | What happened | 發生什麼事 / What happened | `happened` |
 | What you do | 你要做的事 / What you do (choice: 要你決定 / Your call) | `do` |
 | Where | 在哪裡 / Where: the URL as plain text with **開啟連結 / Open link**, or the command in a monospace block with **複製指令 / Copy** | `url`, `command` |
@@ -149,9 +149,9 @@ Each text part is clamped to three lines with a "更多 / More" toggle. In the d
 
 | Kind | Open | After a press |
 |---|---|---|
-| action | **我做完了 / I'm done** (primary) · **打開 mp3946-print / Open mp3946-print** (not for self or gone) | 「你按了我做完了・已通知塔台和 mp3946-print，等塔台確認」 |
+| action | **我做完了 / I'm done** (primary) · **打開 app12-print / Open app12-print** (not for self or gone) | 「你按了我做完了・已通知塔台和 app12-print，等塔台確認」 |
 | choice | one button per option: the label in bold, `then` under it in small text, all one width, stacked · **打開 …** as a quiet link | 「你選了：<label>・已通知塔台和 …」. The picked option stays marked and the rest are off. |
-| secret | **開始輸入 / Start entering** (primary, this computer's page only) · **打開 …**. A paired device shows 「請到電腦上輸入」 / "Enter it at the computer" in place of the primary, with no start button (WC-D4); the rest of the card and 稍後, 略過, 回覆塔台 stay. | Step 2: 「已請 mp3946-print 開啟輸入框。到電腦上 Herdr 的 MP-3946 分頁輸入」; once the raiser's unit has a `secret_drop` dialog pending (the snapshot's `pending.tool`), 「輸入框已開啟，請到終端機輸入」. **我輸入好了 / I've entered it** (primary, sends `done`). |
+| secret | **開始輸入 / Start entering** (primary, this computer's page only) · **打開 …**. A paired device shows 「請到電腦上輸入」 / "Enter it at the computer" in place of the primary, with no start button (WC-D4); the rest of the card and 稍後, 略過, 回覆塔台 stay. | Step 2: 「已請 app12-print 開啟輸入框。到電腦上 Herdr 的 APP-12 分頁輸入」; once the raiser's unit has a `secret_drop` dialog pending (the snapshot's `pending.tool`), 「輸入框已開啟，請到終端機輸入」. **我輸入好了 / I've entered it** (primary, sends `done`). |
 | legacy | **請塔台重寫成卡片 / Ask the tower to rewrite it** (primary) | 「已請塔台重寫」 |
 
 Every kind also has, in this order after the primary: **回覆塔台 / Reply to the tower** (a quiet link that unfolds today's answer box; the words go to the tower's `input` with `answers: W9`, as now), **略過 / Skip** (below), and **稍後 / Later** where the host has it. The tower-comms link (**開啟塔台對話**) moves to the dialog's footer as its quiet last item, as now. On the tower card and in the comms the card has no comms link (`here`).
@@ -168,7 +168,7 @@ Every kind also has, in this order after the primary: **回覆塔台 / Reply to 
 ### 稍後 and 略過
 
 - **稍後 / Later** is unchanged. It is the dock's "back in the queue" and calls nothing on the server. Zen's 晚點再說 likewise.
-- **略過 / Skip** is now the `decline` press. The first tap unfolds, in place, one line 「略過會告訴塔台和 mp3946-print 你不做這件事」, an optional reason box (原因（選填）, 120 characters), and **確定略過 / Skip it** with **取消**, and the focus goes to **確定略過** (not to the optional reason box, which would open a phone's keyboard over the confirm) with the confirm scrolled into view. Only the second tap sends. On a phone that confirm is the protection against a stray tap. The wait becomes `resolved` (struck for 24 h) instead of vanishing. `drop` stays on the memory route for `/boss memory` and old pages but is no longer offered on a card.
+- **略過 / Skip** is now the `decline` press. The first tap unfolds, in place, one line 「略過會告訴塔台和 app12-print 你不做這件事」, an optional reason box (原因（選填）, 120 characters), and **確定略過 / Skip it** with **取消**, and the focus goes to **確定略過** (not to the optional reason box, which would open a phone's keyboard over the confirm) with the confirm scrolled into view. Only the second tap sends. On a phone that confirm is the protection against a stray tap. The wait becomes `resolved` (struck for 24 h) instead of vanishing. `drop` stays on the memory route for `/boss memory` and old pages but is no longer offered on a card.
 
 ### Commands
 
@@ -200,7 +200,7 @@ A boss wait that was declined or resolved stays in `bossWaits[]` with `state: "r
 ## Prompts
 
 - `prompts/tower.md`: after the terse line, add: "The boss is not an agent: write a wait for them in plain full sentences, in the language your brief names, no shorthand, a ticket id only beside what it is." (31 words; shortened from 39 in the GUI review, GR-F012.)
-- `prompts/tower-run.md`: replace "A wait for the boss reaches them as an alert in the GUI, so write what they have to do in one line they can act on (a token to hand over, a go to give), not a topic." with the rule below and one worked example (the fonstar case, as in **The stored entry**):
+- `prompts/tower-run.md`: replace "A wait for the boss reaches them as an alert in the GUI, so write what they have to do in one line they can act on (a token to hand over, a go to give), not a topic." with the rule below and one worked example (the acme case, as in **The stored entry**):
   - Record a wait for the boss as a card: `type` (action when they do something, choice when they pick, secret when a session needs a secret from them), `happened`, `do`, `url` or `command` (where, for an action), `after`, `options` (for a choice), `secret.name` (for a secret; never the value), and `from`: the session id in the `[intercom from …]` line of the message that raised it, or `self`.
   - Write every field in the language the brief's Memory section names (sb's locale), as sentences a person who has not followed the work understands: say what a host, a ticket, or a tool is the first time.
   - A refusal lists what to fix. Fix every line and call again.
@@ -225,12 +225,12 @@ Red first: each task writes its tests, sees them fail on main, then makes them p
 
 | # | Task | Files | Tests (red first) | Depends on |
 |---|---|---|---|---|
-| 1 | Card validation and storage: the field rules, the refusals (all lines at once), secret shape, URL and command rules, `from` against `runs.intercomEvents`, `restates`, the stored `card` with `lang`, the brief's locale line, a legacy entry read as is, a bad `card` read as legacy, the brief and `read` rows | new `src/server/waitcard.ts` (pure checks), `src/server/towermemory.ts`, `src/memorytool.ts`, `src/server/towerbrief.ts` or `towers.ts` (the locale line from `localeOf(env)`), `src/server/runs.ts` (`intercomEvents`), `src/boardauto.ts` (export `SECRET`, `BASE64_RUN`) | `tests/wait-cards.test.ts`: a table of every refusal line; the fonstar card accepted in Chinese and in English under either locale (no language refusal); the brief names `zh-TW` for `LANG=zh_TW.UTF-8` and `en` for `LANG=en_US.UTF-8`; an `sk-…` key and a 40-character mixed run refused in any field; `javascript:`, `https://u:p@h`, and a 301-character URL refused; `from` of another run's event refused; `self` on a secret refused; `restates` drops the old wait in one write; a file with a legacy wait and one with a bad card both read, and nothing is written. Update `tests/server-memory.test.ts`, `tests/server-memory-run.test.ts`, `tests/tower-wait.test.ts`. | none |
+| 1 | Card validation and storage: the field rules, the refusals (all lines at once), secret shape, URL and command rules, `from` against `runs.intercomEvents`, `restates`, the stored `card` with `lang`, the brief's locale line, a legacy entry read as is, a bad `card` read as legacy, the brief and `read` rows | new `src/server/waitcard.ts` (pure checks), `src/server/towermemory.ts`, `src/memorytool.ts`, `src/server/towerbrief.ts` or `towers.ts` (the locale line from `localeOf(env)`), `src/server/runs.ts` (`intercomEvents`), `src/boardauto.ts` (export `SECRET`, `BASE64_RUN`) | `tests/wait-cards.test.ts`: a table of every refusal line; the acme card accepted in Chinese and in English under either locale (no language refusal); the brief names `zh-TW` for `LANG=zh_TW.UTF-8` and `en` for `LANG=en_US.UTF-8`; an `sk-…` key and a 40-character mixed run refused in any field; `javascript:`, `https://u:p@h`, and a 301-character URL refused; `from` of another run's event refused; `self` on a secret refused; `restates` drops the old wait in one write; a file with a legacy wait and one with a bad card both read, and nothing is written. Update `tests/server-memory.test.ts`, `tests/server-memory-run.test.ts`, `tests/tower-wait.test.ts`. | none |
 | 2 | The press: the `press` op, each act's memory change, the order (the notice, then the event), the `wait_card` header, resolving the raiser by id only, `gone`, `/boss memory` acts, refusals (second press, wrong act for the type, a run token) | `src/server/towermemory.ts`, `src/server/towers.ts` (the sender, through `reach.post` from the tower identity), `src/header.ts`, `src/memorycmd.ts` | `tests/wait-press.test.ts` (server world, fake intercom client, fake clock): one notice per press, sent to the id and never by a `subagent-chat-<id>` name; `delivered`/`queued`/`gone` each named in the tower's boss event; the event marked `press`; decline resolved with its reason and kept 24 h; a run token refused; a second `done` refused 409 with the time. Update `tests/memory-command.test.ts`, `tests/wait-answer.test.ts`. | 1 |
 | 3 | Snapshot: `bossWaits[].card`, `press`, the raiser's key, the `CARD_TEXTS` budget and `cut` | `src/net.ts`, `src/server/towermemory.ts` (`memorySummary`) | in `tests/wait-cards.test.ts`: the budget with its measured worst case; a cut card has `text`. | 1 |
 | 4 | The card component and model, and its hosts: dock dialog, tower card row and comms, Zen card, head rows; 略過's confirm; 稍後 unchanged; copying a command; the phone CSS; both languages | new `gui/waitcard.ts`, `gui/waitcardmodel.ts`; `gui/waitpanel.ts`, `gui/towernotes.ts`, `gui/layer.ts`, `gui/zen.ts`, `gui/asks.ts` (`waitActions.press`), `gui/waits.ts`, `gui/style.css`, `gui/zen.css`, `gui/messages/*.json`, demo fixtures (`gui/fixture.ts`, `gui/demo-head.ts`) | `tests/wait-card-gui.test.ts`: the model's table (kind × state → parts, buttons, words); DOM per kind; a URL drawn as text and opened by nothing but a click (no `window.open` at mount); copy posts nothing; a paired device's secret card has no primary; legacy card; decline needs two taps; the 44 px rules. Update `tests/tower-wait-dialog.test.ts`, `tests/wait-panel-buttons.test.ts`, `tests/phone-targets.test.ts`, `tests/tower-memory-gui.test.ts`, `tests/imports.test.ts` (chunk caps, measured). Run the GUI key and layout tests with a Linux `navigator.platform` too. | 3 |
 | 5 | Prompts and the tool's words | `prompts/tower.md`, `prompts/tower-run.md`, `prompts/head-run.md`, `prompts/main.md`, `src/memorytool.ts` | `tests/prompts.test.ts` | 1 |
-| 6 | Docs and the demo: the sb-backend and how-it-works changes; `?waits=cards` (one card of each kind and state, the fonstar case first); screenshots in `~/.local/share/sbd-review/wait-cards/` for the boss (desktop Standard, Zen, phone) | `docs/…`, `gui/fixture.ts` | the demo loads in the existing demo test | 4, 5 |
+| 6 | Docs and the demo: the sb-backend and how-it-works changes; `?waits=cards` (one card of each kind and state, the acme case first); screenshots in `~/.local/share/sbd-review/wait-cards/` for the boss (desktop Standard, Zen, phone) | `docs/…`, `gui/fixture.ts` | the demo loads in the existing demo test | 4, 5 |
 
 Tasks 1–3 and 5 touch the server and prompts. Task 4 starts from task 3's commit. Task 5 can run beside 2–4. One worker each, sequential on one branch is simplest (tasks 2, 3, and 4 all touch `towermemory.ts` or its view).
 

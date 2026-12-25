@@ -23,10 +23,10 @@ afterEach(() => world.close());
 
 type Reply = Record<string, unknown> & { ok: boolean; error?: string; status?: number; body?: Record<string, unknown> };
 const ask = (r: Running, cmd: Record<string, unknown>) => callControl(r.handle.endpoint, world.record()!.secret, cmd as { cmd: string }).then((x) => x.reply as Reply);
-const from = { id: "main-1", name: "mp3946-print" };
+const from = { id: "main-1", name: "app12-print" };
 const msg = (id: string, text: string) => ({ id, content: { text } });
 const tower = () => world.client("sb-tower-wa")!;
-const MAIN = { id: "main-1", name: "mp3946-print", herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "MP-3946" }, paneId: "wA:p1" } };
+const MAIN = { id: "main-1", name: "app12-print", herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "APP-12" }, paneId: "wA:p1" } };
 const setup = async () => {
 	world.sessions = [MAIN] as never;
 	const s = await world.start();
@@ -189,7 +189,7 @@ test("a hold with nothing waiting holds nothing: the poll says no hold, and a st
 test("R-F002: a held wake's timer begins no run before the wake's own time: a milestone waits its hold out after the boss's answering lapsed", async () => {
 	const s = await setup();
 	await poll(s, true);
-	const text = `${header({ from: { name: "mp3946-print", id: "main-1", role: "main" }, kind: "call_tower", scope: "tower", to: [], reply: false, why: "milestone" })} the build is green`;
+	const text = `${header({ from: { name: "app12-print", id: "main-1", role: "main" }, kind: "call_tower", scope: "tower", to: [], reply: false, why: "milestone" })} the build is green`;
 	tower().incoming(from, msg("m1", text));
 	await until(() => readQueue(world.slot, "wA").some((e) => e.kind === "intercom" && !e.taken), "the milestone queued");
 	assert.equal((await poll(s, true)).holding, true, "the boss is answering: the wake is held");
