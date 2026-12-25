@@ -137,6 +137,8 @@ test("the model: sending turns the pressed button into Sending… and every butt
 	assert.equal(ended.line, m.wc_ended({ outcome: "declared done by the tower" }));
 	assert.deepEqual(ended.buttons, [], "nothing answers an ended wait");
 	assert.equal(cardModel({ ...base, phase: "ended", wait: wait(fonstar(), { state: "resolved" }) }).line, m.wc_ended_plain());
+	const settled = { name: "mp3946-print", quote: "可以", where: "表單", at: "2026-12-25T04:00:00Z" };
+	assert.equal(cardModel({ ...base, phase: "ended", wait: wait(fonstar(), { state: "resolved", outcome: "x", settled }) }, { locale: "zh-TW" }).line, "你已在別處回答（表單），mp3946-print 記下你的話：「可以」", "who wrote his words down, not that the tower confirmed it");
 });
 
 test("the model: a card the snapshot cut has only its words and no rewrite button until it is read", () => {

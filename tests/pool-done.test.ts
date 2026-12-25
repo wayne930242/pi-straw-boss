@@ -6,6 +6,8 @@ import { createPoolWatch } from '../src/server/poolwatch.ts';
 import {writeFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import { readBook } from '../src/server/logbook.ts';
+import { ridingLinks } from '../src/todo/handed.ts';
+import { attachLedger } from './ledger-fake.ts';
 
 test('a release is scoped by app and env, monotone across restarts, and audited with the main’s identity', async t => {
 	const w = new World(); t.after(() => w.stopAll()); const m = w.agent({ id: 'main-a', pane: 'wA:p1', tab: 'wA:t1' }); await m.start(); await m.promote();
@@ -33,4 +35,39 @@ test('RV-F006: pool done on an unheld open item ends it done in one write, with 
 	assert.equal((await m.call('pool', { action: 'done', item: own.id })).isError, false);
 	const it = readItem(w.stateDir, key, own.id)!;
 	assert.deepEqual([it.state, it.claims, it.claim, it.history.map(h => h.what)], ['done', undefined, undefined, ['posted', 'done']]);
+});
+/** A main holding an item it imported, with the ledger's own writes. */
+async function holder(t: import('node:test').TestContext) {
+	const w = new World(); t.after(() => w.stopAll()); const m = w.agent({ id: 'main-a', pane: 'wA:p1', tab: 'wA:t1' }); m.cwd = w.stateDir;
+	const ledger = attachLedger(m, join(w.stateDir, 'moves')); await m.start(); await m.promote();
+	const key = poolKey(w.stateDir).key, it = postItem(w.stateDir, { project: w.stateDir, now: Date.now(), by: 'session:main-b', task: { subject: 'ship the fix' } });
+	const got = claimItem(w.stateDir, key, it.id, { by: 'main-a', now: Date.now() }); assert.ok(!('refusal' in got));
+	assert.equal((await m.call('todo', { action: 'import', path: got.file, append: true })).isError, false);
+	assert.ok(readItem(w.stateDir, key, it.id)!.claim!.imported);
+	const done = (why?: string) => m.call('pool', { action: 'done', item: it.id, ...(why && { why }) }).then(r => ({ error: r.isError, text: r.result.content.map(c => c.text).join('') }));
+	return { w, m, ledger, key, id: it.id, done, item: () => readItem(w.stateDir, key, it.id)! };
+}
+test('finished work whose todo cannot close: the holder ends the item with its evidence, the history keeps it, and the todo goes with it', async t => {
+	const h = await holder(t), why = 'merged as 4744daf582; its gate asks for a browser run the box no longer has';
+	const got = await h.done(why); assert.equal(got.error, false, got.text);
+	const it = h.item(); assert.deepEqual([it.state, it.claim, it.last?.outcome, it.last?.by, it.last?.sha], ['done', undefined, 'done', 'main-a', '4744daf582']);
+	assert.equal(it.history.at(-1)!.why, why); assert.equal(it.history.at(-1)!.what, 'done');
+	const todo = h.ledger.state.tasks[0]!; assert.equal(todo.status, 'completed'); assert.deepEqual(ridingLinks(todo), [], 'what waited on the todo goes on');
+	assert.ok(!it.history.some(x => x.what === 'returned'), 'nothing returns to the pool');
+});
+test('without evidence an imported item is refused as before: no why, no commit or release, no reason, and another session', async t => {
+	const h = await holder(t);
+	for (const why of [undefined, 'it is finished, the gate is broken', '4744daf582', 'release:v3/ws01@1.66', 'on 20261225 the gate broke']) { const got = await h.done(why); assert.equal(got.error, true, String(why)); assert.match(got.text, /finish the imported todo instead/); }
+	const other = h.w.agent({ id: 'main-c', pane: 'wB:p1', tab: 'wB:t1' }); other.cwd = h.w.stateDir; await other.start(); await other.promote();
+	assert.equal((await other.call('pool', { action: 'done', item: h.id, why: 'merged as 4744daf582, the gate cannot run' })).isError, true);
+	assert.equal(h.item().state, 'claimed'); assert.equal(h.ledger.state.tasks[0]!.status, 'pending');
+	assert.equal((await h.done('release:v3/ws01@1.66 holds it; the gate needs a removed machine')).error, false);
+});
+test('a ledger that takes no hand-over: the item is done all the same, and deleting the todo returns nothing', async t => {
+	const w = new World(); t.after(() => w.stopAll()); const m = w.agent({ id: 'main-a', pane: 'wA:p1', tab: 'wA:t1' }); m.cwd = w.stateDir; await m.start(); await m.promote();
+	const key = poolKey(w.stateDir).key, it = postItem(w.stateDir, { project: w.stateDir, now: Date.now(), by: 'session:main-b', task: { subject: 'x' } }); claimItem(w.stateDir, key, it.id, { by: 'main-a', now: Date.now() });
+	updateItem(w.stateDir, key, it.id, 1, x => ({ ...x, claim: { ...x.claim!, imported: Date.now() } }));
+	m.entries.push({ customType: 'todo/v1', data: { v: 1, sessionId: 'main-a', nextId: 2, tasks: [{ id: 1, uid: 't_aaaaaaaaaa', subject: 'x', status: 'pending', metadata: { pool: { key, item: it.id, claim: 1 } } }] } });
+	const got = await m.call('pool', { action: 'done', item: it.id, why: 'merged as 4744daf582, the gate cannot run' });
+	assert.equal(got.isError, false); assert.match(got.result.content[0]!.text!, /Todo #1 is still open: delete it; nothing returns to the pool/); assert.equal(readItem(w.stateDir, key, it.id)?.state, 'done');
 });
