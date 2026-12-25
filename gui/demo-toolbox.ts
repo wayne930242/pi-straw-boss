@@ -5,15 +5,15 @@ import type { mountToolbox, Send, ToolDeps } from "./toolbox.ts";
 
 export const demoPreview: PackagePreview = { name: "sample-charts", version: "1.2.3", author: "Lee", purpose: { by: "author", text: "Draw a chart from a table." }, downloads: 17520 };
 export const demoInstallFailure: ToolboxError = { error: "network", reason: "ECONNRESET downloading sample-charts" };
-const web: PackagePreview = { name: "pi-web-access", version: "0.49.0", author: "Nico Bailon", downloads: 760000, purpose: purpose("pi-web-access", "") };
+const web: PackagePreview = { name: "pi-web-access", version: "0.49.0", author: "Nico Bailon", downloads: 760000, purpose: purpose("pi-web-access", "Web search, page extraction and video analysis for pi.") };
 const catalog = [web, demoPreview, { ...demoPreview, name: "sample-web-docs", purpose: { by: "author" as const, text: "Find documentation on the web." } }, { ...demoPreview, name: "sample-web-reader", purpose: { by: "author" as const, text: "Read articles from a web page." } }];
 const pack = (name: string, version = "1.0.0", extra: Partial<ToolboxPackage> = {}): ToolboxPackage => ({
 	id: name, name, version, author: "River", scope: "user", installed: true, protected: false, state: "on", off: [], updatable: true, override: false, purpose: purpose(name, ""), ...extra,
 });
 export function demoToolbox(project?: string, paired = false): ToolboxView {
 	const packages = [
-		pack("@pify/memory", "0.14.1", { author: "Pify maintainers" }),
-		pack(web.name, "0.48.0", { author: web.author, ...(project ? { scope: "project", state: "off", override: true } : { newer: web.version }) }),
+		pack("@pify/memory", "0.14.1", { author: "Pify maintainers", current: true, contents: { extensions: 5, skills: 1 }, purpose: purpose("@pify/memory", "Persistent memory across pi sessions.") }),
+		pack(web.name, "0.48.0", { author: web.author, purpose: web.purpose, contents: { extensions: 5 }, ...(project ? { scope: "project", state: "off", override: true } : { newer: web.version }) }),
 		pack("cc-safety-net", "2.11.0", { newer: "2.11.1", author: "J Liew" }), pack("@juicesharp/rpiv-ask-user-question"), pack("pi-todo-ledger"),
 		pack("pi-straw-boss", "0.190.0", { protected: true }), pack("pi-better-show"), pack("pi-robot-hand"), pack("pi-todo-monitor"),
 		pack("pi-codex-image-gen", "0.3.4"), pack("pi-mcp-adapter", "7.0.0", { newer: "7.0.1" }), pack("pi-team-work"), pack("pi-anchorloop", "3.22.0"),
@@ -27,7 +27,7 @@ export function demoToolbox(project?: string, paired = false): ToolboxView {
 	const notes = demoNotes();
 	for (const p of packages) if (p.newer) p.notes = notes.shift();
 	return {
-		project, projects: [{ id: "canal", name: "Canal Site" }, { id: "orchard", name: "Orchard" }], canInstall: !paired, packages,
+		project, checked: true, projects: [{ id: "canal", name: "Canal Site" }, { id: "orchard", name: "Orchard" }], canInstall: !paired, packages,
 		skills: demoSkills(), rules: demoRules(), roles: demoRoles(),
 		tasks: { coding: [models[1]], "complex-coding": [models[0]], review: [models[0]] }, models: [...models], modelNames,
 		revision: "demo-1", changed: [], elsewhere: [], question: { idle: 2, busy: 1, agents: [{ name: "main", busy: false }, { name: "review", busy: false }, { name: "images", busy: true }] },
@@ -42,7 +42,7 @@ export function toolboxDemo(mount: typeof mountToolbox, deps: ToolDeps, sample: 
 		const scope = a.project ?? "";
 		if (!scopes.has(scope)) {
 			const data = demoToolbox(a.project, sample === "paired");
-			if (sample === "first") Object.assign(data, { packages: data.packages.filter(p => p.protected), skills: [], rules: [], tasks: {}, models: [], roles: [] });
+			if (sample === "first") Object.assign(data, { packages: data.packages.filter(p => p.protected || p.name === "pi-intercom"), skills: [], rules: [], tasks: {}, models: [], roles: [] });
 			if (sample === "install" || sample === "failure") data.packages = data.packages.filter(p => p.name !== web.name);
 			scopes.set(scope, data);
 		}

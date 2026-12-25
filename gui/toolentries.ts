@@ -2,7 +2,7 @@ import type { PackagePreview, Purpose, ToolboxError, ToolboxPackage, ToolboxRole
 import { h, type Kid } from "./dom.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import { m } from "./sentences.ts";
-import { extraTitle, localWords, roleText } from "./toolcopy.ts";
+import { extraTitle, localWords, roleText, settingTitle } from "./toolcopy.ts";
 
 export const kinds = { packages: m.tb_packages, skills: m.tb_skills, rules: m.tb_rules, roles: m.tb_roles, updates: m.tb_updates };
 export type Kind = keyof typeof kinds;
@@ -16,6 +16,8 @@ const names = new Map<string, () => string>([
 ]);
 export const packageTitle = (name: string) => names.get(name)?.() || extraTitle(name) || name;
 export const receiptTitle = (name: string) => {
+	const setting = settingTitle(name);
+	if (setting) return setting;
 	const text = roleText(name)?.[0] || packageTitle(name);
 	return text === name ? name : `${name} (${text})`;
 };
@@ -34,6 +36,7 @@ export function points(p: ToolboxPackage) {
 }
 export function line(row: Entry) {
 	const d = row.data;
+	if ("linked" in d && d.linked) return m.tb_linked();
 	if (row.kind === "updates") {
 		const p = row.data, first = points(p)[0];
 		return localWords(p.notes?.words)?.line || (first ? credited(first) : m.tb_no_notes());
@@ -46,8 +49,9 @@ export function line(row: Entry) {
 }
 export const updates = (v: ToolboxView) => v.packages.filter(p => p.updatable && p.newer);
 export const scopeName = (v: ToolboxView) => v.projects.find(p => p.id === v.project)?.name ?? m.tb_every();
+const starterPackage = (p: ToolboxPackage) => p.protected || p.name === "pi-intercom";
 export const canStart = (v: ToolboxView) => v.canInstall && !v.project && !v.rules.length && !Object.keys(v.tasks).length &&
-	v.packages.every(p => p.protected) && v.skills.every(s => v.packages.some(p => p.id === s.packageId && p.protected)) &&
+	!v.warnings?.length && v.packages.every(starterPackage) && v.skills.every(s => v.packages.some(p => p.id === s.packageId && starterPackage(p))) &&
 	v.roles.every(r => r.source === "shipped" && r.from !== "agents");
 export function entries(v: ToolboxView, kind: Kind, query: string, found: PackagePreview[]): Entry[] {
 	const rows: Entry[] = kind === "updates" ? updates(v).map(data => ({ kind, data })) : kind === "packages" ? v.packages.map(data => ({ kind, data })) :
@@ -70,7 +74,7 @@ export function entries(v: ToolboxView, kind: Kind, query: string, found: Packag
 	return shown;
 }
 export const errors: Record<ToolboxError["error"], () => string> = {
-	network: m.tb_network, not_found: m.tb_not_found, pi_version: m.tb_pi_version, space: m.tb_space, install: m.tb_problem,
+	filter: m.tb_filter, network: m.tb_network, not_found: m.tb_not_found, pi_version: m.tb_pi_version, space: m.tb_space, install: m.tb_problem,
 	refused: m.tb_refused, invalid: m.tb_invalid, conflict: m.tb_conflict, unavailable: m.tb_unavailable,
 };
 export function button(cls: string, text: string, click: () => void, id = cls) {

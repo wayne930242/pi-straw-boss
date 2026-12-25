@@ -91,7 +91,7 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 		checking = false;
 		if ("revision" in answer) {
 			const initial = !view;
-			const visible = (v: ToolboxView) => JSON.stringify([v.revision, v.projects, v.question, v.canInstall, v.packages], (k, value) => k === "words" ? undefined : value);
+			const visible = (v: ToolboxView) => JSON.stringify([v.revision, v.projects, v.question, v.canInstall, v.checked, v.warnings, v.packages], (k, value) => k === "words" ? undefined : value);
 			const updated = !view || check || problem?.ask.op === "read" || problem?.ask.op === "check" || visible(answer) !== visible(view);
 			// Keep search membership and a focused reading control stable until the next idle read.
 			const freshWords = !updated && !first && !box.value && !read.contains(document.activeElement) && JSON.stringify(answer) !== JSON.stringify(view);
@@ -172,7 +172,7 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 		if (!problem) return;
 		const { ask, error } = problem;
 		return failure(error, () => {
-			problem = undefined;
+			dismiss();
 			if (ask.op === "read" || ask.op === "check" || error.error === "conflict") void refresh(ask.op === "check");
 			else if (ask.op === "lookup" || ask.op === "search") { pasted = ask.op === "lookup"; search(); }
 			else void change(ask);
@@ -207,11 +207,12 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 	}
 	function drawRows(all: Entry[], a: Actions) {
 		const query = box.value.trim(), out: HTMLElement[] = [];
+		if (view?.warnings?.length) out.push(note(m.tb_unread({ files: view.warnings.join(", ") })));
 		if (searching) out.push(note(m.loading()));
 		if (problem?.ask.op === "search" || problem?.ask.op === "lookup") out.push(errorCard(false)!);
 		if (!view && !problem) out.push(note(m.tb_loading()));
 		if (view && !all.length && !out.length && !checking) {
-			out.push(query ? h("section", null, h("h3", null, m.tb_none({ query })), local() && kind === "packages" && note(m.tb_try()), button("tb-btn", m.tb_clear(), clearSearch)) : note(kind === "updates" ? m.tb_current() : m.tb_empty()));
+			out.push(query ? h("section", null, h("h3", null, m.tb_none({ query })), local() && kind === "packages" && note(m.tb_try()), button("tb-btn", m.tb_clear(), clearSearch)) : note(kind === "updates" ? view.checked ? m.tb_current() : m.tb_unchecked() : m.tb_empty()));
 		}
 		const section = (entries: Entry[], text?: string) => {
 			if (text && entries.length) out.push(group(label(text), label(String(entries.length))));
@@ -241,7 +242,7 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 			}, !!pending, errorCard(true)));
 		} else {
 			mid.hidden = false;
-			const count = (k: Kind) => v ? String(k === "updates" ? updates(v).length : v[k].length) : "";
+			const count = (k: Kind) => v && (k !== "updates" || v.checked) ? String(k === "updates" ? updates(v).length : v[k].length) : "";
 			const opts = Object.keys(kinds) as Kind[], scope = picker("scope", v ? scopeName(v) : m.tb_every(), project ?? "", [["", m.tb_every()], ...(v?.projects ?? []).map(p => [p.id, p.name] as [string, string])], menu === "scope", () => flip("scope"), useProject);
 			head.replaceChildren(...nodes(h("h2", null, m.tb_title()), compact.matches && !phone.matches ? button("tb-back", m.tb_back(), leave) : !compact.matches && group(note(m.tb_scope()), scope)));
 			const back = button("tb-back", m.tb_back(), leave);

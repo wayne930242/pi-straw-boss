@@ -47,6 +47,12 @@ const work = new Map<string, [string, string]>([
 	["architecture", ["planning", "規劃"]], ["review", ["code review", "審查程式"]], ["docs", ["documentation", "寫文件"]],
 	["qa", ["testing", "測試"]], ["recon", ["finding code", "查程式碼"]],
 ]);
+export function settingTitle(key: string) {
+	if (key === "models") return m.tb_model_list();
+	if (!key.startsWith("task:")) return;
+	const label = work.get(key.slice(5));
+	return label ? `${m.tb_task_list()} · ${say(...label)}` : m.tb_task_list();
+}
 export function taskNote(v: ToolboxView, role: ToolboxRole) {
 	const items = roles.get(role.name)?.tasks.flatMap(key => {
 		const names = v.tasks[key]?.map(id => modelName(v, id)), label = work.get(key);

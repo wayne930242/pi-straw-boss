@@ -124,9 +124,22 @@ test("a pasted source has an exact preview, a failed install can retry only that
 	await w.click(".tb-install"); assert.match(w.part('[role=alert]').textContent, /ECONNRESET/);
 	await w.click(".tb-retry"); assert.deepEqual(asked.flatMap(a => a.op === "install" ? [a.source] : []), ["sample-charts@1.2.3", "sample-charts@1.2.3"]);
 });
+test("repair: retry dismisses a conflict even if the read is identical", async t => {
+	const v = demoToolbox(), w = await open(t, async a => a.op === "switch" ? { error: "conflict", reason: "Changed" } : v);
+	await w.click('.tb-switch'); await w.click('.tb-retry'); assert.ok(!w.shell.querySelector('[role=alert]'));
+});
+test("repair: no zero count before a check", async t => {
+	const v = demoToolbox(); Object.assign(v, { checked: false }); v.packages.forEach(p => delete p.newer);
+	const w = await open(t, async () => v); assert.doesNotMatch(w.part('.tb-kind[data-kind=updates]').textContent, /0/);
+});
+test("repair: package facts, author, model label and task table", async t => {
+	const w = await open(t, async () => demoToolbox()); assert.match(w.part('.tb-read').textContent, /Includes/); assert.ok(w.part('.tb-author'));
+	await w.click(rowHit("charts")); assert.match(w.part('.tb-read').textContent, /AI/);
+	await w.click('.tb-kind[data-kind=roles]'); await w.click(rowHit("worker")); assert.ok(w.part('.tb-table'));
+});
 test("only a fresh local inventory offers the minimal start; it writes no settings", async t => {
 	const v = demoToolbox(), asked: string[] = [];
-	Object.assign(v, { packages: v.packages.filter(p => p.protected), rules: [], roles: [], skills: [], tasks: {}, models: [] });
+	Object.assign(v, { packages: v.packages.filter(p => p.protected || p.name === "pi-intercom"), rules: [], roles: [], skills: [{ ...v.skills[0], packageId: "pi-intercom" }], tasks: {}, models: [] });
 	const w = await open(t, async a => (asked.push(a.op), v));
 	assert.equal(w.part('[name=starter]').hasAttribute("checked"), true); await w.click(".tb-begin");
 	assert.deepEqual(asked, ["read"]); assert.ok(!w.shell.querySelector(".tb-first"));
