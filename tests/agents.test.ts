@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { nextOf, standsFor } from "../src/agentline.ts";
 import { clearHeir, writeHeir } from "../src/carry.ts";
 import { closeoutPath } from "../src/closeout.ts";
-import type { Pane, Session } from "../src/herdr.ts";
+import type { Pane, Session, Workspace } from "../src/herdr.ts";
 import { netSource } from "../src/net.ts";
 import { recordPath, rolesDir } from "../src/roles.ts";
 import { createAgents } from "../src/server/agents.ts";
@@ -195,4 +195,28 @@ test("the net: a unit carries its agent and the session before it, a moved pane 
 	[sessions, panes] = [[at("s2", "p9", "wB"), at("m9", "p8", "wB")], [{ ...pane("p9", "wB"), tokens: {} }, pane("p8", "wB")]];
 	const base = (await source.read()).bases.find((b) => b.id === "wB")!;
 	assert.deepEqual(base.outside.map((u) => [u.key, u.agent]), [["s2", "s1"]], "a unit outside the net too");
+});
+
+test("T1: a wait card follows the agent that raised it: once its session left the net, the card names the live session of the agent, on the same tower and the head alike; with none it names nobody", async (t) => {
+	const w = world(t), agents = w.server();
+	const at = (id: string, pane: string, ws = "wA") => ({ id, name: id, status: "idle", herdrLocation: { status: "current", paneId: pane, workspace: { id: ws, label: ws }, tab: { id: `${ws}:t`, label: "t" } } }) as Session;
+	const pane = (id: string, role: string, ws = "wA") => ({ pane_id: id, tab_id: `${ws}:t`, workspace_id: ws, agent: "pi", tokens: { sb_role: role } }) as Pane;
+	const wait = (id: string, raiser: string) => ({ id, text: "Deploy?", at: "2026-12-24T00:00:00Z", card: { type: "action", lang: "en", happened: "It is built.", do: "Deploy it.", from: { id: raiser, name: "main", role: "main" } } });
+	const service = (...bossWaits: object[]) => ({ state: "standing", queued: 0, allyRuns: [], notices: [], parked: [], queue: [], memory: { rev: 1, standing: 0, decisions: 0, waits: bossWaits.length, proposals: [], bossWaits } }) as never;
+	const services = new Map([["wA", service(wait("W1", "s1"), wait("W2", "stranger"))], ["wH", service(wait("W3", "s1"))]]);
+	const standing = [at("tw", "pt"), at("other", "po"), at("sb-head", "ph", "wH")], panes = [pane("pt", "tower"), pane("po", "main"), pane("ph", "head", "wH")];
+	let sessions = [...standing, at("s1", "p1")], all = [...panes, pane("p1", "main")];
+	const source = netSource({
+		run: async () => { throw new Error("the world supplies the panes"); }, sessions: async () => sessions, agents, services: (ws) => services.get(ws),
+		world: async () => ({ panes: all, tabs: [], workspaces: [{ workspace_id: "wA", label: "wA", tokens: { tower: "tw" } }, { workspace_id: "wH", label: "head", tokens: { sb_head: "sb-head" } }] as Workspace[] }),
+		head: { key: "sb-head", asks: () => [], chapters: () => [], said: () => undefined, line: () => undefined },
+	});
+	const cards = async () => ((net) => [...net.bases.map((b) => b.tower), net.head].flatMap((x) => (x?.service?.memory?.bossWaits ?? []).map((b) => [x!.key, b.id, b.card?.from?.key, b.card?.from?.heir])))(await source.read());
+	assert.deepEqual(await cards(), [["tw", "W1", "s1", undefined], ["tw", "W2", undefined, undefined], ["sb-head", "W3", "s1", undefined]]);
+	w.role("s1", "s2");
+	[sessions, all] = [[...standing, at("s2", "p2")], [...panes, pane("p2", "main")]];
+	assert.deepEqual(await cards(), [["tw", "W1", "s2", true], ["tw", "W2", undefined, undefined], ["sb-head", "W3", "s2", true]]);
+	assert.ok(!JSON.stringify((await source.read()).bases.map((b) => b.tower?.service)).includes("stranger"), "the id of a session that left stays in the server");
+	[sessions, all] = [standing, panes];
+	assert.deepEqual(await cards(), [["tw", "W1", undefined, undefined], ["tw", "W2", undefined, undefined], ["sb-head", "W3", undefined, undefined]]);
 });

@@ -2,6 +2,7 @@ import { HEAD_KEY } from "../src/headkey.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
+import { groupUnits, nest, type Row } from "./grouping.ts";
 import { headDot, seenAt } from "./headpage.ts";
 import { MODAL } from "./hotkeys.ts";
 import { m } from "./sentences.ts"; import { noun, roleName } from "./nouns.ts";
@@ -19,33 +20,15 @@ import { chainOf, ignored, intent, read as readMove, settles } from "./swipe.ts"
 // finger while dragged and settles open or shut on release (swipe.ts has the rules). A finished subagent's card swiped to the right is dismissed, by the
 // same rules: it follows the finger and goes once pulled past HALF of its width or flicked. Only the phone layout has it; it stays current with the net.
 
-export interface Row { id: string; key: string; ws: string; name: string; role: string; mark: Mark; note?: string; ended: boolean; sub: boolean; control: boolean }
-export interface Group { id: string; label?: string; rows: Row[] }
-export interface Section { id: string; label: string; mark: Mark; groups: Group[] }
-type Who = { key: string; name: string; role: string; mark: Mark; note?: string; ended?: boolean; control?: boolean; subs: Who[] };
+export { groupUnits, type Group, type Row, type Section } from "./grouping.ts";
 
 const SHORT: Record<Mark, typeof m.short_working> = { working: m.short_working, waiting: m.short_waiting, idle: m.short_idle, done: m.short_done, error: m.short_error, unknown: m.short_unknown, commanding: m.short_commanding };
 export const shortState = (state: Mark, ended: boolean, locale?: Locale) => (ended ? m.short_done : SHORT[state])({}, locale && { locale });
-
-const rows = (ws: string, units: Who[]): Row[] => units.flatMap((u) => [u, ...u.subs.map((c) => ({ ...c, sub: true }))].map((x): Row => ({ id: x.key, key: x.key, ws, name: x.name, role: x.role, mark: x.mark, note: x.note, ended: Boolean(x.ended), sub: "sub" in x, control: Boolean(x.control) })));
-/** Every unit of every base, in the map's groups: the tower with its subagents, each tab's units with theirs, then the units outside the net. A base with nothing in it is left out. */
-export function groupUnits(net: Net): Section[] {
-	return net.bases.flatMap((b) => {
-		const groups: Group[] = [
-			{ id: "tower", rows: b.tower ? rows(b.id, [{ ...b.tower, role: "tower" }]) : [] },
-			...b.tabs.map((t) => ({ id: t.id, label: m.tab_label({ label: t.label }), rows: rows(b.id, t.units) })),
-			{ id: "outside", label: noun("outside_net"), rows: rows(b.id, b.outside) },
-		].filter((g) => g.rows.length);
-		return groups.length ? [{ id: b.id, label: b.label, mark: b.mark, groups }] : [];
-	});
-}
 
 /** The drawer's first row: the head tower, there while the net has one (its page opens before the head exists), with its state in one short word. */
 export const headEntry = (net: Net | undefined, locale?: Locale): { mark: Mark; word: string } | undefined => (net?.head ? { mark: net.head.mark, word: net.head.state === "absent" ? m.head_state_absent({}, locale && { locale }) : shortState(net.head.mark, false, locale) } : undefined);
 /** Whether a row gets the map's Quit here: a main that is idle. A commanding or working one is busy, and a subagent is its launcher's (a finished one is swiped away instead). */
 export const quitable = (r: Pick<Row, "role" | "mark">) => r.role === "main" && r.mark === "idle";
-/** A group's rows with each subagent under the unit before it, as the map hangs them. */
-const nest = (list: Row[]) => list.reduce<(Row & { subs: Row[] })[]>((out, r) => (r.sub ? out.at(-1)?.subs.push(r) : out.push({ ...r, subs: [] }), out), []);
 const unitEl = () => html(`<div class="unit"><div class="card"><a class="hit"></a>${PLATE}<div class="meta"><span class="name"></span><span class="line"><em class="role"></em><b class="dstate"></b><span class="note"></span></span></div><button type="button" class="quit-btn" data-close="unit" hidden></button></div><div class="subs"></div></div>`);
 /** The tower is two buttons in a row, not a card: its comms (its icon, its name, and its state in a word) and + Main (a new main in its base, the map's own button), its subagents under it. */
 const towerEl = () => html(`<div class="unit tower-row"><div class="trow"><a class="tower-go">${PLATE}<span class="meta"><span class="name"></span><span class="line"><em class="role"></em><b class="dstate"></b></span></span></a><button type="button" class="pair-btn tower-add"></button></div><div class="subs"></div></div>`);
@@ -189,7 +172,8 @@ export function mountDrawer(off: () => boolean = () => false) {
 	document.addEventListener("touchcancel", lift);
 	veil.addEventListener("click", () => settle(false));
 	panel.addEventListener("click", (e) => (e.target as Element).closest("a[data-route], button[data-open], .x") && settle(false)); // the router goes on to the unit, main.ts opens the tile
-	document.addEventListener("keydown", (e) => open && e.key === "Escape" && (e.preventDefault(), settle(false)), true);
+	document.addEventListener("click", (e) => open && ((at) => at.closest("a[data-route]")?.closest("#link-alerts-pop") || at.closest("#lan-wait"))(e.target as Element) && settle(false)); // a notice read in ADE's list leads to the settings page, which is behind it
+	document.addEventListener("keydown", (e) => open && e.key === "Escape" && !document.querySelector(MODAL) && (e.preventDefault(), settle(false)), true); // a popover or dialog over it closes first, by the browser's own hand
 	document.addEventListener("sb-drawer", () => (open || begin(), settle(!open))); // the demo's toolbar
 	return {
 		/** The net as it is now; the list follows it while the drawer is out. */

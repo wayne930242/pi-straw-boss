@@ -20,13 +20,15 @@ import { towerWhy } from "./towerturns.ts";
 // The card of a wait for the boss, drawn wherever one is drawn (docs/specs/2026-11-07-wait-cards.md, The card in the GUI; docs/specs/2026-11-10-wait-cards-tui.md, section 4: it is the question panel's own parts, askview.ts, so every view wears the confirm card's look): the dock's dialog, the tower card's rows and comms, the head page's rows, and Zen's card. What it shows and says is waitcardmodel.ts's;
 // this file holds the DOM and the calls: a press goes to the memory route (asks.ts `waitActions`), a URL is text that a click opens, a command is text that a click copies, and nothing here runs, fetches, or opens anything by itself.
 
-/** A text part longer than this is clamped to three lines with a More toggle (outside the dock's dialog, which shows every part whole). A card's fields are at most 160 characters; three lines of a phone's width hold about 90. */
+/** A text part longer than this is clamped to three lines with a More toggle (outside the dock's dialog and the end of a conversation in ADE, which show every part whole). A card's fields are at most 160 characters; three lines of a phone's width hold about 90. */
 const CLAMP_AT = 90;
 const REASON_MAX = 120; // the server's cap on a decline's reason
 
 type Host = "dialog" | "zen" | "row";
 export interface WaitCardOptions {
 	host: Host;
+	/** A row that starts unfolded, with "set aside" beside Send, which folds it (the end of a conversation in ADE). */
+	open?: boolean;
 	actions: WaitActions;
 	/** The wait as the snapshot carries it; `update` brings the next one. */
 	wait: BossWait;
@@ -68,7 +70,7 @@ const ACT = { done: "done", entered: "done", choose: "choose", secret: "secret",
 export function waitCard(o: WaitCardOptions) {
 	const wrap = o.send ?? ((reply: Promise<Answer>) => reply);
 	const reply = replyBox({ actions: o.actions, ...(o.send ? { send: o.send } : {}), ...(o.head ? { head: true } : {}) });
-	let cur = o.wait, live = true, blocked: string | undefined, over = false, inflight: Pick | undefined, refusal = "", folded = o.host === "row", local: WaitPressView | undefined, full: { card?: WaitCardView; press?: WaitPressView } | undefined, read = false, last = "", rowsSig = "", linkSig = "", pick: Pick | undefined;
+	let cur = o.wait, live = true, blocked: string | undefined, over = false, inflight: Pick | undefined, refusal = "", folded = o.host === "row" && !o.open, local: WaitPressView | undefined, full: { card?: WaitCardView; press?: WaitPressView } | undefined, read = false, last = "", rowsSig = "", linkSig = "", pick: Pick | undefined;
 	let lastAnswer: string | undefined;
 	const expanded = new Set<string>();
 	const remote = () => o.remote ?? isRemote();
@@ -78,7 +80,9 @@ export function waitCard(o: WaitCardOptions) {
 	const skipBox = h("div", { class: "wc-skip-box" }, tells, reason), reveal = h("div", { class: "wc-reveal" }, skipBox, reply.box);
 	const head = h("div", { class: "ask-head wc-head" }), parts = h("div", { class: "ask-ctx wc-parts" }), hint = h("p", { class: "ask-why wc-remote" });
 	const rows: HTMLButtonElement[] = [], opts = choices("radiogroup", m.options());
-	const acts = actions(send);
+	const aside = o.open && h("button", { type: "button", class: "ask-cancel" }, m.ade_later());
+	if (aside) aside.onclick = () => ((folded = true), (pick = undefined), render());
+	const acts = actions(send, aside);
 	const root = h("section", { class: "ask wait-card", "data-host": o.host }, head, parts, hint, opts, reveal, acts, note);
 	let link: HTMLElement | undefined;
 	reveal.hidden = true;
@@ -153,7 +157,7 @@ export function waitCard(o: WaitCardOptions) {
 	function partEl(p: CardModel["parts"][number], lang: string): HTMLElement {
 		const body: (HTMLElement | string)[] = [];
 		const asked = p.id === "do" || p.id === "words"; // what you do (a choice: what you decide) is the panel's question: read whole, at the size a long question has (wg-F003)
-		const clampable = o.host !== "dialog" && !asked && !p.url && !p.command && p.text.length > CLAMP_AT, clamped = clampable && !expanded.has(p.id);
+		const clampable = o.host !== "dialog" && !o.open && !asked && !p.url && !p.command && p.text.length > CLAMP_AT, clamped = clampable && !expanded.has(p.id);
 		if (p.url) {
 			const href = safeHref(p.url);
 			body.push(h("span", { class: "wc-text wc-url", lang }, href ?? p.url));
@@ -212,7 +216,7 @@ export function waitCard(o: WaitCardOptions) {
 		if (sig !== last) {
 			last = sig;
 			if (o.host === "row") {
-				const fold = h("button", { type: "button", class: "wc-fold", "aria-expanded": String(!folded) }, h("b", { class: "wc-tag" }, md.tag), md.parked ? h("small", { class: "wc-parked" }, md.parked) : null, h("span", { class: "wc-do", lang }, doText), h("small", { class: "wc-raised" }, md.raised));
+				const fold = h("button", { type: "button", class: "wc-fold", "aria-expanded": String(!folded) }, h("b", { class: "wc-tag" }, o.open && md.kind === "choice" ? m.ade_tag_decide() : md.tag), md.parked ? h("small", { class: "wc-parked" }, md.parked) : null, h("span", { class: "wc-do", lang }, doText), h("small", { class: "wc-raised" }, md.raised));
 				if (summary) fold.replaceChildren(h("span", { class: "wc-summary", title: summary }, summary));
 				fold.onclick = () => ((folded = !folded), folded && (pick = undefined), render()); // folding drops the pick: nothing is preselected when it is unfolded again
 				head.replaceChildren(fold);

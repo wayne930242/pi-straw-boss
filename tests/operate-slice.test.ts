@@ -104,3 +104,17 @@ test("the snapshot of a running server is the sliced net: gui.operate.snapshot(s
 	assert.equal(typeof off, "function");
 	off();
 });
+
+test("when a session compacts never crosses: an operate session gets what it got before", () => {
+	const input = net();
+	input.bases[0]!.tabs[0]!.units[0]!.compact = { at: 180_000, running: true };
+	assert.equal(JSON.stringify(sliceNet(input, scopeOf(A))).includes("compact"), false);
+});
+
+test("T1: a tower's card never tells an operate session which session goes on for a raiser that left; one of a raiser in the net is as before", () => {
+	const input = net(), card = (from: object) => ({ type: "action", lang: "en", happened: "h", do: "d", from: { name: "main", role: "main", ...from } });
+	Object.assign(input.bases[0]!.tower!.service!, { memory: { rev: 1, standing: 0, decisions: 0, waits: 2, proposals: [], bossWaits: [{ id: "W1", text: "t", at: "a", card: card({ key: "b-1", heir: true }) }, { id: "W2", text: "t", at: "a", card: card({ key: "box-1" }) }] } });
+	const waits = () => sliceNet(input, scopeOf(["tw", "box-1"], true)).bases[0]!.tower!.service!.memory!.bossWaits.map((w) => w.card!.from);
+	assert.deepEqual(waits(), [{ name: "main", role: "main" }, { name: "main", role: "main", key: "box-1" }]);
+	assert.equal(input.bases[0]!.tower!.service!.memory!.bossWaits[0]!.card!.from!.key, "b-1", "the page's own net keeps it");
+});

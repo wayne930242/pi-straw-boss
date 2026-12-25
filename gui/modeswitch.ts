@@ -1,7 +1,7 @@
 import type { ModeName } from "../src/views.ts";
 import { m } from "./sentences.ts";
 
-// The page's modes (`MODES`, src/views.ts) as one control (`#mode-switch`, first in the header): Dashboard, the page in the device's theme, and Zen (boss, 2026-12-24: 「就當成一般的模式切換」). A mode is one button of the group with its `data-mode`, so another mode is another
+// The page's modes (`MODES`, src/views.ts) as one control (`#mode-switch`, first in the header): ADE, the agents beside one conversation, Dashboard, the whole page, and Zen (boss, 2026-12-24: 「就當成一般的模式切換」). A mode is one button of the group with its `data-mode`, so another mode is another
 // button and its glyph. It is the same element in every mode: Zen hides the rest of the header around it (style.css), so it stays on the same pixels.
 // What is lit is `data-mode` on <html>, which boot.js sets for the first frame; `aria-pressed` says the same to a reader. On the settings page a device in Zen still has Zen lit: the page only sets it aside (viewface.ts).
 

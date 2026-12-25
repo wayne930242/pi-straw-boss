@@ -23,6 +23,7 @@ const pass = (ms: number) => { clock.now += ms; for (const t of clock.timers.fil
 const { learn, sessionOf } = await import("../gui/agent.ts");
 const { carryDrafts, draftOf, joinDraft, mountComposer } = await import("../gui/composer.ts");
 const { mountFocus } = await import("../gui/views.ts");
+const { docHooks } = await import("../gui/doc.ts");
 const { hotkeyOf } = await import("../gui/hotkeys.ts");
 const { m } = await import("../gui/paraglide/messages.js");
 
@@ -47,24 +48,24 @@ beforeEach(() => {
 });
 
 /** The focus views as main.ts mounts them; `writes` are the requests the page sent, by session. */
-async function views(route: NetRoute, first: Net, answer: Answer = { ok: true, status: 200, body: {} }) {
+async function views(route: NetRoute, first: Net, answer: Answer = { ok: true, status: 200, body: {} }, ade = false, more: { /** The page before the first. */ older?: object[]; commands?: object[]; /** Answers in place of `answer`, when the test says. */ reply?(): Promise<Answer> } = {}) {
 	const ids = ["ws-view", "session-view", "dossier", "crumbs", "stage"].map((id) => { const el = new El("div"); el.setAttribute("id", id); return el; });
 	page.body.replaceChildren(...ids); // one page at a time
 	const writes: string[] = [], followed: NetRoute[] = [], terminals: string[] = [];
-	const data = (key: string) => ({ older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async (action: string) => (action === "commands" ? { ok: true, status: 200, body: {} } : (writes.push(`${key} ${action}`), answer)) });
+	const data = (key: string) => ({ older: async () => ({ items: more.older ?? [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async (action: string) => (action === "commands" ? { ok: true, status: 200, body: more.commands ? { commands: more.commands } : {} } : (writes.push(`${key} ${action}`), more.reply?.() ?? answer)) });
 	let now = route;
 	const focus = mountFocus({ follow: (next) => { followed.push(next); const before = now; focus.show((now = next), before); }, data: data as never, restart() {}, openTile() {}, embedTerminal: async (key, _name, host) => {
 		const sink = new El("textarea");
 		sink.setAttribute("class", "term-sink");
 		(host as unknown as El).replaceChildren(sink);
 		return terminals.push(key), () => {};
-	}, online: () => true });
+	}, online: () => true, ade: () => ade });
 	const snapshot = async (net: Net) => { learn(net); focus.net(net); await settle(); };
 	learn(first);
 	focus.show(route, route);
 	await snapshot(first);
 	const field = () => ids[1]!.querySelector(".composer textarea")!, open = (to: NetRoute) => { const before = now; focus.show((now = to), before); return settle(); };
-	return { focus, snapshot, open, row: () => ids[1]!.querySelector(".cmp-row")!, crumbs: () => ids[3]!.textContent, enter: () => field().bubble("keydown", { key: "Enter" }), writes, followed, terminals, box: field, note: () => ids[1]!.querySelector(".cmp-note")!.textContent, type: (text: string) => { field().value = text; field().bubble("input"); } };
+	return { focus, snapshot, open, view: ids[1]!, sheet: ids[2]!, row: () => ids[1]!.querySelector(".cmp-row")!, crumbs: () => ids[3]!.textContent, enter: () => field().bubble("keydown", { key: "Enter" }), writes, followed, terminals, box: field, note: () => ids[1]!.querySelector(".cmp-note")!.textContent, type: (text: string) => { field().value = text; field().bubble("input"); } };
 }
 
 test("a page left open on a main through a rotation and then a handover shows the live session with its draft, and sends nothing", async () => {
@@ -334,4 +335,369 @@ test("a session nobody has open, and a page loaded again: the draft is in the su
 	learn(netOf(next("h3", "h1", 2, "h2"), next("i3", "i1", 2, "i2")));
 	carryDrafts();
 	assert.deepEqual([box("h3").el.value, box("i3").el.value, draftOf("h2"), draftOf("i2")], ["left here", "from before the reload", "", ""]);
+});
+
+const read = (key: string) => ({ key, reset: true, state: "live", items: [] }) as never;
+const pageKey = (key: string) => hotkeyOf({ key, ctrlKey: false, altKey: false, metaKey: false, isComposing: false, defaultPrevented: false, target: page.activeElement }, false);
+
+test("F001: in ADE he goes on typing in the box he was in once the new session's conversation is here", async () => {
+	const v = await views({ view: "agent", agent: "ty1" }, netOf(unit("ty1")), undefined, true);
+	v.focus.history(read("ty1"));
+	v.box().focus();
+	assert.ok(page.activeElement === v.box());
+	await v.snapshot(netOf(next("ty2", "ty1", 1, "ty1")));
+	assert.ok(page.activeElement !== v.box(), "the conversation is still on its way");
+	await v.snapshot(netOf(next("ty3", "ty1", 2, "ty2")));
+	v.focus.history(read("ty3"));
+	assert.ok(page.activeElement === v.box(), "through two changes in a row");
+});
+
+test("F001: what he types while the new session's box takes nothing yet is no key of the page's", async () => {
+	const v = await views({ view: "agent", agent: "tq1" }, netOf(unit("tq1")), undefined, true);
+	v.focus.history(read("tq1"));
+	v.box().focus();
+	await v.snapshot(netOf(next("tq2", "tq1", 1, "tq1")));
+	assert.deepEqual([pageKey(" "), pageKey("f")], [undefined, undefined]);
+});
+
+test("F001: a place he chose himself meanwhile keeps the focus, and he who was in no box gets none", async () => {
+	const v = await views({ view: "agent", agent: "tz1" }, netOf(unit("tz1")), undefined, true), other = new El("input");
+	page.body.append(other);
+	v.focus.history(read("tz1"));
+	v.box().focus();
+	await v.snapshot(netOf(next("tz2", "tz1", 1, "tz1")));
+	other.focus();
+	v.focus.history(read("tz2"));
+	assert.ok(page.activeElement === other);
+	page.focused = undefined;
+	await v.snapshot(netOf(next("tz3", "tz1", 2, "tz2")));
+	v.focus.history(read("tz3"));
+	assert.ok(page.activeElement === page.body);
+});
+
+test("he leaves the box for an empty spot of the page while the agent goes on: the new box takes no focus, and the keys are the page's", async () => {
+	const v = await views({ view: "agent", agent: "tv1" }, netOf(unit("tv1")), undefined, true);
+	v.focus.history(read("tv1"));
+	v.box().focus();
+	await v.snapshot(netOf(next("tv2", "tv1", 1, "tv1")));
+	page.focused = undefined;
+	v.focus.history(read("tv2"));
+	assert.deepEqual([page.activeElement === page.body, pageKey(" ")], [true, "next"]);
+});
+
+test("RR-F001: a place he chose while the new session is late keeps the focus through one more change", async () => {
+	const v = await views({ view: "agent", agent: "tw1" }, netOf(unit("tw1")), undefined, true), other = new El("input");
+	page.body.append(other);
+	v.focus.history(read("tw1"));
+	v.box().focus();
+	await v.snapshot(netOf(next("tw2", "tw1", 1, "tw1")));
+	other.focus();
+	await v.snapshot(netOf(next("tw3", "tw1", 2, "tw2")));
+	assert.ok(page.activeElement === other, "while it is late");
+	v.focus.history(read("tw3"));
+	assert.ok(page.activeElement === other, "and once it is here");
+});
+
+test("RR-F002: a new session that opens on a question gives him the box back once the box takes words", async (t) => {
+	const html = new El("html");
+	Object.assign(page, { documentElement: html });
+	html.dataset.mode = "ade";
+	Object.assign(globalThis, { matchMedia: (q: string) => ({ matches: q === "(pointer: fine)" }) });
+	t.after(() => (sessionGlobals(), void Object.assign(page, { documentElement: undefined })));
+	const v = await views({ view: "agent", agent: "tv1" }, netOf(unit("tv1")), undefined, true), other = new El("input");
+	page.body.append(other);
+	const asks = (key: string, agent: string, step: number, from: string, mark: Unit["mark"]) => netOf({ ...next(key, agent, step, from), mark });
+	v.focus.history(read("tv1"));
+	v.box().focus();
+	await v.snapshot(asks("tv2", "tv1", 1, "tv1", "waiting"));
+	v.focus.history(read("tv2"));
+	assert.equal(v.box().disabled, true);
+	await v.snapshot(asks("tv2", "tv1", 1, "tv1", "idle"));
+	assert.ok(page.activeElement === v.box());
+	await v.snapshot(asks("tv3", "tv1", 2, "tv2", "waiting"));
+	v.focus.history(read("tv3"));
+	other.focus();
+	await v.snapshot(asks("tv3", "tv1", 2, "tv2", "waiting"));
+	page.focused = undefined;
+	await v.snapshot(asks("tv3", "tv1", 2, "tv2", "idle"));
+	assert.ok(page.activeElement === page.body, "he went somewhere else meanwhile, and left it");
+	sessionGlobals();
+	v.box().focus();
+	await v.snapshot(asks("tv4", "tv1", 3, "tv3", "waiting"));
+	v.focus.history(read("tv4"));
+	await v.snapshot(asks("tv4", "tv1", 3, "tv3", "idle"));
+	assert.ok(page.activeElement !== v.box(), "on a touch screen the keyboard went with the question, and does not open again by itself");
+});
+
+test("F005: in ADE the details sheet takes the focus, and gives it back to its button when it closes", async () => {
+	const v = await views({ view: "agent", agent: "sh1" }, netOf(unit("sh1")), undefined, true), button = v.view.querySelector(".head-info")!, other = new El("input");
+	page.body.append(other);
+	v.focus.history(read("sh1"));
+	button.focus();
+	button.click();
+	assert.ok(page.activeElement === v.sheet.querySelector(".d-x"));
+	v.focus.details(false);
+	assert.ok(page.activeElement === button);
+	button.click();
+	other.focus();
+	v.focus.details(false);
+	assert.ok(page.activeElement === other, "he is somewhere else by now");
+	const plain = await views({ view: "session", ws: "w", key: "sh2" }, netOf(unit("sh2")));
+	page.focused = undefined;
+	plain.view.querySelector(".head-info")!.click();
+	assert.ok(page.activeElement === page.body, "the other modes' dossier is as before");
+});
+
+test("in ADE a document opens in the sheet beside the conversation, covers it only once he enlarges it, and leads back a step at a time", async () => {
+	Object.assign(globalThis, { IntersectionObserver: class { observe() {} disconnect() {} } });
+	docHooks.load = async () => ({ text: "# Plan\n\nShip it." });
+	const card = (cap: string, display: string) => ({ cap, display, kind: "text" as const, reason: "Plan ready", revision: 1, onScreen: true }), docs = [card("plan", "docs/plan.md"), card("notes", "docs/notes.md")];
+	const v = await views({ view: "agent", agent: "ds1" }, netOf(unit("ds1", { docs })), undefined, true), at = () => [v.sheet.dataset.doc, v.sheet.classList.contains("full")], part = (cls: string) => v.sheet.querySelector(`.${cls}`)!, row = (n: number) => v.sheet.all((x) => x.classes.has("d-doc"))[n]!;
+	v.focus.history(read("ds1"));
+	v.view.querySelector(".head-info")!.click();
+	row(0).click();
+	await settle();
+	assert.deepEqual([at(), part("ds-name").textContent, part("d-view").textContent.includes("Ship it.")], [["beside", true], "plan.md", true]);
+	assert.ok(page.activeElement === part("ds-back"));
+	assert.equal(v.view.querySelectorAll(".comms-in").length, 1, "the conversation stays");
+	part("ds-size").click();
+	const field = new El("textarea"), body = part("doc-tile");
+	body.append(field);
+	field.focus();
+	const step = () => (assert.equal(v.focus.docStep(), true), at());
+	assert.deepEqual([step(), page.activeElement === part("ds-back"), step(), step()], [["wide", true], true, ["beside", true], [undefined, true]], "out of the field, then smaller, then the facts");
+	assert.ok(page.activeElement === row(0), "on the document he came from");
+	assert.equal(v.focus.docStep(), false, "the next Escape closes the sheet");
+	row(0).click();
+	assert.ok(part("doc-tile").contains(field), "what he typed is still there");
+	await v.snapshot(netOf(unit("ds2", { agent: "ds1", step: 1, from: "ds1", docs })));
+	assert.deepEqual([at(), part("doc-tile").contains(field)], [["beside", true], true], "the agent goes on in another session: the document stays");
+	part("ds-x").click();
+	assert.deepEqual(at(), [undefined, false]);
+	await v.open({ view: "session", ws: "w", key: "other" });
+	assert.equal(part("d-view").hidden, true, "no document over another agent");
+	await v.open({ view: "agent", agent: "ds1" });
+	v.focus.history(read("ds2"));
+	v.view.querySelector(".head-info")!.click();
+	row(1).click();
+	const shown = () => v.sheet.all((x) => x.classes.has("doc-tile")).filter((t) => !t.hidden);
+	assert.deepEqual([shown().length, shown()[0]!.contains(field)], [1, false], "another document alone");
+	part("ds-back").click();
+	row(0).click();
+	assert.deepEqual([shown().length, shown()[0]!.contains(field)], [1, true], "and what he typed in the first came through all of it");
+	const box = v.view.querySelector(".composer textarea")!;
+	box.focus();
+	assert.deepEqual([step(), page.activeElement === box], [[undefined, true], true], "from the message box a step leaves the focus there");
+	const on = row(1);
+	on.focus();
+	const redrawn = async (cards: typeof docs) => (await v.snapshot(netOf(unit("ds2", { agent: "ds1", step: 1, from: "ds1", docs: cards }))), page.activeElement);
+	assert.ok((await redrawn([...docs])) === on, "a snapshot that changes no row draws none");
+	assert.ok((await redrawn([card("new", "docs/new.md"), ...docs])) === row(2) && row(2).textContent.includes("notes.md"), "one that does keeps his place");
+	await redrawn([docs[1]!]);
+	assert.equal(v.sheet.all((x) => x.classes.has("doc-tile")).length, 2, "an agent that loads again lists its documents again: nothing goes yet");
+	row(0).click();
+	assert.equal(v.sheet.all((x) => x.classes.has("doc-tile")).length, 1, "a document that is no longer listed goes");
+	part("ds-size").click();
+	Object.assign(part("ds-size"), { offsetWidth: 0 });
+	assert.deepEqual(step(), [undefined, true], "in a window made narrow the larger size is no step of its own");
+	row(0).click();
+	part("ds-x").click();
+	v.focus.history({ key: "ds2", items: [{ id: "sd", kind: "assistant", text: "", at: "2026-12-25T06:00:00.000Z", tools: [{ id: "t-sd", name: "show_doc", summary: "docs/notes.md", args: "{}" }] }] } as never);
+	const link = v.view.querySelector("button.open")!;
+	link.focus();
+	link.click();
+	assert.deepEqual(at(), ["beside", true], "from the conversation it opens in the same sheet");
+	assert.deepEqual([step(), page.activeElement === link], [[undefined, false], true], "and a step leads back to where he pressed");
+	delete docHooks.load;
+});
+
+/** He types: each key goes to what has the focus, as a browser sends it. Those that nothing takes are given back. */
+const keys = (text: string) => [...text].filter((ch) => {
+	const at = page.activeElement;
+	if (at.tagName !== "textarea" || at.disabled || at.closest("[inert]")) return true;
+	at.value = at.value.slice(0, at.selectionStart) + ch + at.value.slice(at.selectionEnd);
+	at.selectionStart = at.selectionEnd = at.selectionStart + 1;
+	at.bubble("input");
+	return false;
+}).join("");
+/** ADE on `key`, with the focus in its box. */
+async function typing(key: string, more?: Parameters<typeof views>[4]) {
+	const v = await views({ view: "agent", agent: key }, netOf(unit(key)), undefined, true, more), pages = () => v.view.querySelectorAll(".comms-in").length;
+	v.focus.history(read(key));
+	v.box().focus();
+	return { ...v, pages, /** A snapshot, and nothing of what follows from it. */ told: (net: Net) => (learn(net), v.focus.net(net)), here: () => page.activeElement === v.box() && pages() === 1 };
+}
+
+test("P2-1: every key he presses while the agent goes on in a new session is in its box, in order, and none is sent", async () => {
+	const v = await typing("kl1");
+	let lost = keys("of th");
+	v.told(netOf(next("kl2", "kl1", 1, "kl1")));
+	lost += keys("e");
+	await settle();
+	lost += keys(" ses");
+	page.activeElement.bubble("keydown", { key: "Enter" });
+	v.focus.history(read("kl2"));
+	lost += keys("sio");
+	await settle();
+	lost += keys("n");
+	assert.deepEqual([lost, v.box().value, v.writes, v.here(), draftOf("kl1"), draftOf("kl2")], ["", "of the session", [], true, "", "of the session"]);
+});
+
+test("P2-1: the caret stays where it was in his words, through two changes in a row", async () => {
+	const v = await typing("km1");
+	keys("abcd");
+	v.box().selectionStart = v.box().selectionEnd = 2;
+	v.told(netOf(next("km2", "km1", 1, "km1")));
+	let lost = keys("1");
+	await settle();
+	lost += keys("2");
+	v.told(netOf(next("km3", "km1", 2, "km2")));
+	lost += keys("3");
+	await settle();
+	v.focus.history(read("km3"));
+	lost += keys("4");
+	assert.deepEqual([lost, v.box().value, v.here(), v.note()], ["", "ab1234cd", true, m.agent_went_on()]);
+});
+
+test("P2-1: a composition that is open while the agent goes on ends in the box it began in, which nothing touches, and its words come along", async () => {
+	const v = await typing("kn1");
+	keys("先看");
+	const was = page.activeElement, now = netOf(next("kn2", "kn1", 1, "kn1"));
+	was.bubble("compositionstart");
+	was.value = "先看退";
+	await v.snapshot(now);
+	v.focus.history(read("kn2"));
+	await v.snapshot(now);
+	assert.deepEqual([page.activeElement === was, was.isConnected, was.value], [true, true, "先看退"]);
+	[was.value, was.selectionStart, was.selectionEnd] = ["先看退款", 4, 4];
+	was.bubble("compositionend");
+	await settle();
+	assert.deepEqual([v.here(), page.activeElement === was, keys("吧"), v.box().value], [true, false, "", "先看退款吧"]);
+});
+
+test("P2-1: he goes to another agent before the new session is here: his words are in the one his agent went on in", async () => {
+	const v = await typing("ko1"), both = netOf(next("ko2", "ko1", 1, "ko1"), unit("kp1"));
+	keys("for ko");
+	await v.snapshot(both);
+	await v.open({ view: "session", ws: "w", key: "kp1" });
+	v.focus.history(read("kp1"));
+	assert.deepEqual([draftOf("ko2"), v.box().value, v.pages(), v.writes], ["for ko", "", 1, []]);
+});
+
+test("P2-1: a send that is refused while the agent goes on is told in the new session's box, with its words", async () => {
+	let reply!: (a: Answer) => void;
+	const v = await typing("kq1", { reply: () => new Promise((done) => (reply = done)) });
+	keys("deploy it");
+	v.enter();
+	await v.snapshot(netOf(next("kq2", "kq1", 1, "kq1")));
+	reply({ ok: false, status: 409, body: { reason: "The pane moved to another session." } });
+	await settle();
+	v.focus.history(read("kq2"));
+	assert.deepEqual([v.box().value, v.note(), v.writes, v.here()], ["deploy it", "The pane moved to another session.", ["kq1 input"], true]);
+});
+
+/** The page in ADE on one agent whose last answer is `items`' last: its error card, and what the /compact button says. */
+async function stopped(t: { after(fn: () => void): void }, key: string, items: object[], more: { older?: object[]; commands?: object[] } = {}) {
+	const html = new El("html");
+	Object.assign(page, { documentElement: html, createTextNode: (text: string) => String(text), createDocumentFragment: () => new El("#fragment") });
+	html.dataset.mode = "ade";
+	t.after(() => void Object.assign(page, { documentElement: undefined }));
+	const v = await views({ view: "agent", agent: key }, netOf(unit(key)), undefined, true, more);
+	v.focus.history({ ...(read(key) as object), items, ...(more.older && { before: "older" }) } as never);
+	const card = () => v.view.all((el) => el.classes.has("ade-error"))[0];
+	return { ...v, card, again: () => card()?.all((el) => el.tagName === "button" && el.textContent === m.ade_retry())[0], add: (item: object) => v.focus.history({ key, items: [item] } as never) };
+}
+const failed = { id: "x1", kind: "assistant", text: "", at: "2026-12-24T08:00:00.000Z", stop: "error", error: "529 overloaded" };
+
+test("the error card shows while the agent does nothing, and `Try again` posts to the session on the page, once", async (t) => {
+	const v = await stopped(t, "er1", [failed]);
+	for (const [mark, shows] of [["idle", true], ["error", true], ["unknown", true], ["working", false], ["commanding", false], ["waiting", false], ["idle", true]] as const) {
+		await v.snapshot(netOf(unit("er1", { mark })));
+		assert.equal(Boolean(v.card()), shows, mark);
+	}
+	v.again()!.click();
+	await settle();
+	assert.deepEqual(v.writes, ["er1 input"]);
+	v.again()!.click();
+	await settle();
+	assert.deepEqual(v.writes, ["er1 input"]);
+});
+
+test("T6: a message of his or a compaction after the error takes its card away", async (t) => {
+	for (const [key, item] of [["er2", { id: "u1", kind: "user", text: "go on" }], ["er3", { id: "d1", kind: "divider", type: "compaction", text: "gone" }]] as const) {
+		const v = await stopped(t, key, [failed]);
+		assert.ok(v.card(), key);
+		v.add(item);
+		assert.equal(v.card(), undefined, key);
+	}
+});
+
+test("T7: the tokens show near pi's point; while the end of the log is not mounted, or after a compaction, nobody knows them", async (t) => {
+	const seen: ((entries: { isIntersecting: boolean }[]) => void)[] = [], watcher = globalThis.IntersectionObserver;
+	Object.assign(globalThis, { IntersectionObserver: class { constructor(on: (typeof seen)[number]) { seen.push(on); } observe() {} disconnect() {} } });
+	t.after(() => void Object.assign(globalThis, { IntersectionObserver: watcher }));
+	const said = { id: "a1", kind: "assistant", text: "", at: "2026-12-24T08:00:00.000Z", ctx: 170_000 }, near = { compact: { at: 183_616 } }, commands = [{ name: "compact", source: "builtin" }];
+	const drawn = async (key: string, older?: object[]) => {
+		const v = await stopped(t, key, [said], { commands, ...(older && { older }) }), told = () => v.view.all((el) => el.classes.has("cmd")).map((b) => b.textContent.includes("170k"));
+		await v.snapshot(netOf(unit(key, near)));
+		await v.snapshot(netOf(unit(key, near)));
+		return { ...v, told, look: () => v.snapshot(netOf(unit(key, near))) };
+	};
+	const v = await drawn("tk1");
+	assert.ok(v.told().includes(true));
+	v.add({ id: "d1", kind: "divider", type: "compaction", text: "gone" });
+	assert.ok(v.told().length && !v.told().includes(true), "after a compaction");
+	seen.length = 0;
+	const far = await drawn("tk2", Array.from({ length: 600 }, (_, i) => ({ id: `o${i}`, kind: "user", text: "old" })));
+	assert.ok(far.told().includes(true), "its end is mounted still");
+	seen.forEach((on) => on([{ isIntersecting: true }])); // he scrolls to the top: the page before pushes the end out
+	await settle();
+	await far.look();
+	assert.ok(far.told().length && !far.told().includes(true), "the end is not mounted");
+});
+
+test("in ADE a question that shuts the box he types in gives it back once it is answered, from the answer's button too; not when he went elsewhere, and not in the other modes", async (t) => {
+	const html = new El("html"), other = new El("input");
+	Object.assign(page, { documentElement: html });
+	Object.assign(globalThis, { matchMedia: (q: string) => ({ matches: q === "(pointer: fine)" }) });
+	t.after(() => (sessionGlobals(), void Object.assign(page, { documentElement: undefined })));
+	const asked = async (key: string, mode: string, meanwhile: (v: Awaited<ReturnType<typeof views>>) => void) => {
+		html.dataset.mode = mode;
+		const v = await views({ view: "agent", agent: key }, netOf(unit(key)), undefined, mode === "ade"), box = () => page.activeElement === v.box();
+		page.body.append(other);
+		v.focus.history(read(key));
+		v.box().focus();
+		await v.snapshot(netOf(unit(key, { mark: "waiting", pending: { callId: "q", tool: "ask_user_question", answer: { dialog: "d", digest: "0".repeat(64), questions: [{ question: "Go?", options: [{ title: "Yes" }], multiple: false }] } } as never })));
+		meanwhile(v);
+		await v.snapshot(netOf(unit(key, { mark: "working" })));
+		return box();
+	};
+	const falls = () => assert.ok(page.activeElement === page.body, "a browser takes the focus off the box it was shut in, a moment later");
+	assert.equal(await asked("cu1", "ade", falls), true);
+	assert.equal(await asked("cu2", "ade", (v) => v.view.querySelector(".ask-root")!.querySelector("button")!.focus()), true);
+	assert.equal(await asked("cu3", "ade", () => other.focus()), false);
+	assert.equal(await asked("cu4", "dashboard", () => void (page.focused = undefined)), false, "there a question leaves the box open: he took the focus off it himself");
+	sessionGlobals();
+	assert.equal(await asked("cu5", "ade", () => undefined), false, "on a touch screen that would open the keyboard over what he reads");
+});
+
+test("P3-1, P3-7: he types, a question comes, he answers it with the mouse: the card is no longer one that waits for him at once, and the focus is in his box again once the agent works", async (t) => {
+	const html = new El("html");
+	Object.assign(page, { documentElement: html });
+	Object.assign(globalThis, { matchMedia: (q: string) => ({ matches: q === "(pointer: fine)" }) });
+	t.after(() => (sessionGlobals(), void Object.assign(page, { documentElement: undefined })));
+	html.dataset.mode = "ade";
+	const v = await views({ view: "agent", agent: "cv1" }, netOf(unit("cv1")), { ok: true, status: 200, body: { outcome: "accepted" } }, true), card = () => v.view.querySelector(".ask-root")!.querySelector(".ask");
+	v.focus.history(read("cv1"));
+	v.box().focus();
+	keys("draft");
+	await v.snapshot(netOf(unit("cv1", { mark: "waiting", pending: { callId: "q", tool: "robot_hand", answer: { dialog: "d", digest: "0".repeat(64), select: { title: "Go?", choices: [{ label: "No, thanks" }] } } } as never })));
+	const press = async (el: El) => { el.focus(); el.click(); await settle(); };
+	await press(card()!.all((el) => el.getAttribute("role") === "radio")[0]!);
+	assert.equal(card()!.hasAttribute("data-over"), false);
+	assert.equal(card()!.querySelector(".ask-send")!.getAttribute("tabindex"), "0", "Safari focuses a clicked button only with one, and else the log around the card");
+	await press(card()!.querySelector(".ask-send")!);
+	assert.deepEqual([card()!.hasAttribute("data-over"), page.activeElement === page.body], [true, true], "Send is off now, and lets go of the focus");
+	await v.snapshot(netOf(unit("cv1", { mark: "working" })));
+	assert.deepEqual([page.activeElement === v.box(), keys("ed"), v.box().value], [true, "", "drafted"]);
 });

@@ -26,7 +26,7 @@ import type { RemoteBridge } from "./server/operatehost.ts";
 import { type Answered, recordBlock } from "./answered.ts";
 
 // Typing into a session from the page, through Herdr's own input path only, as if typed in the terminal:
-//   POST /<token>/api/sessions/<key>/input {text, as: "send" | "followUp", confirmed?, clean?, answers?, block?}   the text, then Enter (or Alt+Enter while it works); to a tower, a boss event, and `answers: "W3"` names the wait for the boss it answers (the memory marks it answered once the tower took the message); `clean` (a command button) sends it only into an empty editor
+//   POST /<token>/api/sessions/<key>/input {text, as: "send" | "followUp", confirmed?, clean?, answers?, block?}   the text, then Enter (or Alt+Enter while it works); to a tower, a boss event, and `answers: "W3"` names the wait for the boss it answers (the memory marks it answered once the tower took the message); `clean` (a command button, ADE's "Try again") sends it only into an empty editor, and words that are no command only to a session at rest
 //   POST /<token>/api/sessions/<key>/keys  {key, stream, confirmed?}                     one key pad key under its mirror (keys.ts), or Stop's {keys: ["esc"]}
 //   POST /<token>/api/sessions/<key>/focus                                               brings the session's pane forward in Herdr
 //   POST /<token>/api/sessions/<key>/commands {prefix, builtins?, names?}                its commands that match a typed `/prefix`, from its bridge (commands.ts), pi's own with `builtins`, only those of `names`; null when it did not say
@@ -364,7 +364,9 @@ export function createControl({ stateDir, auto, asks, board, line, bridge, lan, 
 					const barred = cleanRefusal(e);
 					if (barred) throw no(409, barred.error, barred.reason);
 					pane = await live(found); // the check took up to 4 s (dialogs.ts)
-					if (text.trim() === "/compact" && (pane.agent_status === "working" || e?.busy) && json.confirmed !== true) throw no(409, "confirm", "It is working now, and /compact stops that turn; confirm to send it."); // the page may have seen it at rest, and Herdr may show a compaction as rest
+					const works = pane.agent_status === "working" || e?.busy;
+					if (works && !text.trim().startsWith("/")) throw no(409, "working", "It is working again, so nothing was sent."); // the page's own words to one that stopped (ADE's "Try again") are no steering message
+					if (text.trim() === "/compact" && works && json.confirmed !== true) throw no(409, "confirm", "It is working now, and /compact stops that turn; confirm to send it."); // the page may have seen it at rest, and Herdr may show a compaction as rest
 				}
 				if (operate) { // the text joins whatever draft the editor holds (pasted at the cursor, then Enter), so it goes only into an empty one (probe.ts)
 					// and the Enter it ends with (agent.prompt's, or the Alt+Enter of a follow-up while it works) is a key write like the pad's: its binding must be the editor's

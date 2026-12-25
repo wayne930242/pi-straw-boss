@@ -158,7 +158,9 @@ export class El {
 		for (let at: El | undefined = this; at; at = at.parent) if (at === page.body) return true;
 		return false;
 	}
+	/** A browser focuses nothing inside an `inert` part, and no disabled control. */
 	focus() {
+		if (this.off || this.closest("[inert]")) return;
 		page.focused = this;
 		this.bubble("focusin");
 	}
@@ -175,13 +177,13 @@ export class El {
 	bubble(type: string, extra: object = {}) {
 		for (let at: El | undefined = this; at; at = at.parent) for (const on of at.handlers[type] ?? []) on({ target: this, preventDefault() {}, ...extra });
 	}
-	/** A browser drops the focus from a control that becomes disabled (to the body). */
+	/** A browser drops the focus from a control that becomes disabled (to the body), but only when it next draws: until then the control is still `document.activeElement`, and one enabled again by then keeps it. */
 	get disabled() {
 		return this.off;
 	}
 	set disabled(v: boolean) {
 		this.off = v;
-		if (v && page.focused === this) page.focused = undefined;
+		if (v && page.focused === this) setImmediate(() => this.off && page.focused === this && (page.focused = undefined));
 	}
 	scrollIntoView() {}
 	scrollTo(o: { top?: number; behavior?: string }) {
@@ -299,7 +301,10 @@ class Parser {
 			if (el.className === "comms-head" || (el.className === "tower-notices" && stack.some((open) => open.className === "tower-notes"))) { // the session view's; a base card's notices (render.ts) are drawn
 				const skipped = new El("skipped"), info = new El("button");
 				info.setAttribute("class", "head-info");
-				stack.at(-1)?.append(info);
+				const modes = new El("div"); // its switch, which sets what the view shows
+				modes.setAttribute("class", "modes");
+				for (const mode of ["chat", "term"]) (modes.append(new El("button")), (modes.children.at(-1)!.dataset.mode = mode));
+				stack.at(-1)?.append(info, modes);
 				stack.push(skipped);
 				continue;
 			}

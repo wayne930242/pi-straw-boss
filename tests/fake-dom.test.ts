@@ -32,6 +32,20 @@ test("focus falls to the body when the focused node, or one above it, leaves the
 	assert.equal(page.activeElement, other, "a node that is not the focused one's ancestor leaves the focus alone");
 });
 
+test("a control that becomes disabled keeps the focus until a later turn, as a browser drops it when it next draws; one enabled again by then keeps it", async () => {
+	const input = new El("input"), later = () => new Promise((done) => setImmediate(done));
+	page.body.replaceChildren(input);
+	input.focus();
+	input.disabled = true;
+	assert.equal(page.activeElement, input, "in the same turn");
+	input.disabled = false;
+	await later();
+	assert.equal(page.activeElement, input);
+	input.disabled = true;
+	await later();
+	assert.equal(page.activeElement, page.body);
+});
+
 test("dataset is a view over the data-* attributes, both ways, camelCase against kebab-case", () => {
 	const el = new El("div");
 	el.dataset.zenAway = "";

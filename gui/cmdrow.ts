@@ -1,5 +1,6 @@
 import { ENDING } from "../src/ending.ts";
 import { PI_COMMANDS } from "../src/picommands.ts";
+import { inAde } from "./adelimits.ts";
 import { h } from "./dom.ts";
 import type { Answer } from "./post.ts";
 import { prefs } from "./prefs.ts";
@@ -20,13 +21,18 @@ export const saidOf = (c: Cmd): string => (c.source === "builtin" ? SAID[c.name]
 export const endingAsk = (command: string) => (command === "/reload" ? m.cmd_reload_ask() : m.ends_session({ command }));
 
 /** What one press does: `insert` puts it into the box, `off` says why not, `send` sends it, after `ask` when there is one; `show`: the terminal shows once it is sent. */
-export type Step = { do: "insert" } | { do: "off"; why: string } | { do: "send"; show: boolean; ask?: string };
-export function stepOf(c: Pick<Cmd, "name" | "source">, working: boolean): Step {
+export type Step = { do: "insert" } | { do: "off"; why: string } | { do: "send"; show: boolean; ask?: string; /** The words of the button that goes on; none: the command. */ yes?: string };
+/** What /compact asks before it stops what runs: the turn, or a compaction (pi would begin it again). ADE says it in words. */
+export function compactAsk(working: boolean, running = false): { ask: string; yes?: string } | undefined {
+	if (!inAde()) return working ? { ask: m.cmd_compact_ask() } : undefined;
+	return running ? { ask: m.ade_compact_running(), yes: m.ade_compact_again() } : working ? { ask: m.ade_compact_ask(), yes: m.ade_compact_yes() } : undefined;
+}
+export function stepOf(c: Pick<Cmd, "name" | "source">, working: boolean, running?: boolean): Step {
 	const press = c.source === "builtin" ? PI_COMMANDS[c.name] : undefined, command = `/${c.name}`;
 	if (!press || press === "words") return { do: "insert" };
 	if (c.name === "reload" && working) return { do: "off", why: m.cmd_reload_off() };
-	const ask = ENDING.test(command) ? endingAsk(command) + (working ? ` ${m.cmd_working()}` : "") : c.name === "compact" && working ? m.cmd_compact_ask() : undefined;
-	return { do: "send", show: press === "show", ...(ask && { ask }) };
+	const first = ENDING.test(command) ? { ask: endingAsk(command) + (working ? ` ${m.cmd_working()}` : "") } : c.name === "compact" ? compactAsk(working, running) : undefined;
+	return { do: "send", show: press === "show", ...first };
 }
 
 export const MAX_ROW = 8;
@@ -39,8 +45,8 @@ export function star(name: string): boolean {
 }
 
 export interface RowDeps { ask(body: Record<string, unknown>): Promise<Answer>; press(c: Cmd): void }
-/** `why`: nothing can be sent now, and why. `ctx`: the tokens in use. */
-export interface RowState { shown: boolean; why?: string; working: boolean; ctx?: number }
+/** `why`: nothing can be sent now, and why. `off`: the whole list is off too (ADE, while a question waits). `ctx`: the tokens in use. */
+export interface RowState { shown: boolean; why?: string; off?: boolean; working: boolean; ctx?: number }
 const RETRY_MS = 5000, RETRY_MAX_MS = 300_000;
 
 /** Which of the starred commands the session offers: asked once for a row, and again when it did not say, each time after twice the wait. All that Zen needs, which draws no row. */
@@ -57,7 +63,7 @@ export function offeredBy(ask: RowDeps["ask"], changed = () => {}) {
 		[got, wait, offered] = [want, RETRY_MS, names.flatMap((n) => has.find((c) => c.name === n) ?? [])];
 		changed();
 	}
-	return { offered: () => (shown ? offered : []), /** Asks at once: the stars changed. */ again: () => (([asked, wait] = [0, RETRY_MS]), void load()), update(next: RowState) { shown = next.shown; if (shown && !next.why) void load(); } };
+	return { offered: () => (shown ? offered : []), /** Asks at once: the stars changed. */ again: () => (([asked, wait] = [0, RETRY_MS]), void load()), update(next: RowState) { shown = next.shown; if (shown && (!next.why || next.off)) void load(); } }; // a page opened on a question asks too: its row is dimmed, not empty
 }
 
 export function mountCommands({ ask, press }: RowDeps) {
@@ -74,6 +80,7 @@ export function mountCommands({ ask, press }: RowDeps) {
 
 	function draw() {
 		row.hidden = slash.hidden = !state.shown;
+		more.disabled = slash.disabled = Boolean(state.off);
 		if (!state.shown) return close(false);
 		const offered = from.offered(), next = JSON.stringify([offered, offered.map(offOf), state.ctx]);
 		if (next === drawn) return; // a snapshot that changes nothing keeps the buttons, and the focus on one

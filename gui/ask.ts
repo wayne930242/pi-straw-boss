@@ -75,7 +75,7 @@ export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.
 		const result = resultOf(await post("answer", body).catch(() => undefined)), again = h("button", { type: "button", class: "cmp-link" }, m.check_again());
 		again.onclick = () => void answer(x, body); // the same answer, by the same id: never a second one
 		const [tone, text] = words(result, body.cancel === true);
-		[x.done, x.sending, busy, x.busy] = [result.done, false, false, result.busy];
+		[x.done, x.sending, busy, x.busy] = [result.done, false, false, result.busy], x.el.toggleAttribute("data-over", result.kind === "accepted" || result.kind === "stale"); // ADE's card no longer says that it waits
 		say(x.note, tone, text, ...(result.retry ? [again] : []));
 		// An accepted answer that leaves a step in a terminal opens it, whichever view this is (terminalthen.ts): `terminal` is how this view shows the session's.
 		const { then } = result, instead = then && openThen(then, { key: terminal?.key ?? "", command: x.copy, answerId: String(body.answerId ?? "") });
@@ -122,7 +122,7 @@ export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.
 		const { answer: a, secret, remote: elsewhere, cancel, usable, retain } = access(p, remote, typeof box === "function" ? box() : box); // the net may not have been read when the view opened
 		const x: Panel = { retain, copy: a?.select?.copy, key: keyOf(p), el: h("section", { class: "ask" }), note: statusLine(), controls: [], pick: () => undefined, done: false, sending: false };
 		if (a) (x.send = sendButton()).onclick = () => void (x.pick() && answer(x, bodyOf(a, x.pick()!, crypto.randomUUID())));
-		if (a && cancel) (x.cancel = h("button", { type: "button", class: "ask-cancel" }, m.cancel())).onclick = () => void answer(x, cancelOf(a, crypto.randomUUID())); // no pick needed: it ends the dialog the way Escape does in the terminal, the owner's own cancelled result
+		if (a && cancel) (x.cancel = h("button", { type: "button", class: "ask-cancel", tabindex: "0" }, m.cancel())).onclick = () => void answer(x, cancelOf(a, crypto.randomUUID())); // no pick needed: it ends the dialog the way Escape does in the terminal, the owner's own cancelled result
 		const term = h("p", { class: "ask-term" }, p.why && asks.length ? p.why : `${list ? m.answer_them() : m.answer_it()} ${list || !asks[0] ? "" : how(asks[0])}`.trim());
 		const show = terminal && !secret && h("button", { type: "button", class: "cmp-link" }, terminalLabel());
 		if (show) show.onclick = terminal.show;

@@ -147,13 +147,14 @@ The same operations are typed commands too: `/boss open`, `/boss close`, `/boss 
 
 ## Views
 
-Each device picks its view on the settings page: Auto, Standard, Geek, Raven Keep, or Storybook. The view is how **Dashboard**, the whole page, looks; Zen is the page's other mode (below).
+Each device picks its view on the settings page: Auto, Standard, Geek, Raven Keep, Storybook, or Quiet. **Dashboard**, the whole page, and **ADE** each keep their own; Zen has its own look (below).
 `/boss gui view <name>` sets the default for devices on Auto; no page, paired phones included, can change it.
 
 - **Standard** is the map above.
 - **Geek** is a terminal: black, monospace, high contrast, no motion, and each state also as a text tag such as `[WORK]`, `[WAIT?]`, or `[ERR!]`.
 - **Raven Keep** is a gothic skin of Standard: the same layout, its own icons, role names, and sounds. Each unit kind has its own Raven Keep icon.
 - **Storybook** is a cute, soothing picture-book skin of Standard with the same words (below).
+- **Quiet** is flat and still: greys on a dark ground, and one colour for what waits for you. ADE starts in it.
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-geek.png" width="70%" alt="The Geek view of the map: black, monospace, high contrast, with each unit's state as a tag"></p>
 
@@ -166,13 +167,25 @@ Look beside the animal icons to read a unit’s state: pencil for work, envelope
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-storybook-day.png" width="49%" alt="The Storybook view by day: cream paper cards held by washi tape, hand-drawn outlines, plum text"> <img src="/pi-straw-boss/docs/img/gui-storybook-night.png" width="49%" alt="The Storybook view at night: grey-violet cards held by grey-green tape on a night-blue ground"></p>
 
+## ADE
+
+ADE is for a day of development: your agents in a list at the left, and one conversation beside it.
+Pick it with the switch at the start of the header. It has a view of its own, which starts as Quiet.
+
+- The list shows each project with its agents. A word stands beside those that need you, work, or are done. Subagents are folded under the agent that launched them.
+- Press an agent to read its conversation. Its question is at the end of it, with the answers to choose from.
+- **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.
+- Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself.
+
+On a phone the button beside the switch opens the list, and a swipe to the right does too.
+
 ## Zen
 
 Zen is for the hours when you are answering the net rather than steering it.
-The switch at the start of the header picks the mode, **Dashboard** or **Zen**, and stays in the same place in both (on a phone it shows two icons: a grid and a circle).
+The switch at the start of the header picks the mode, **ADE**, **Dashboard** or **Zen**, and stays in the same place in all of them (on a phone it shows three icons).
 This device stays in Zen across reloads until you switch back; another open tab is never switched.
 Switching keeps what you were doing: the card with your unsent answer, the message to the head tower, the session beside you, and how far you had scrolled in Dashboard.
-**Dashboard** shows your own view again: Standard, Geek, Raven Keep, or Storybook. The settings page sets Zen aside while it is open.
+**Dashboard** shows your own view again: Standard, Geek, Raven Keep, Storybook, or Quiet. The settings page sets Zen aside while it is open.
 
 When something waits for you, Zen shows that one thing alone: no map.
 A card never takes the screen by itself: one quiet line says how many wait, and **Enter**, or a tap on the line, takes the next, blocking questions first.

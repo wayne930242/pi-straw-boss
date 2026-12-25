@@ -350,7 +350,7 @@ test("BSR-F001: Escape in the step closes it like Back", () => {
 	fire(elementsOf(into)[0]!, { kind: "form", fields: [["when", "approve the production deploy"]], ref: { block: 0 } });
 	for (const on of confirmOf(into)!.handlers.keydown ?? []) on({ type: "keydown", key: "Enter" });
 	assert.ok(confirmOf(into), "another key leaves it");
-	for (const on of confirmOf(into)!.handlers.keydown ?? []) on({ type: "keydown", key: "Escape" });
+	for (const on of confirmOf(into)!.handlers.keydown ?? []) on({ type: "keydown", key: "Escape", preventDefault() {} });
 	assert.equal(confirmOf(into), undefined);
 });
 

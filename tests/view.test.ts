@@ -102,11 +102,11 @@ test("an invalid stored value is Auto and is left as it is until the person choo
 	assert.deepEqual(w.written, []);
 });
 
-test("the settings' control is five words (Auto, Standard, Geek, Raven Keep, Storybook; no Zen, which is a mode) in a group, one of them pressed, each a pair-btn so a phone gives it 44 px", () => {
+test("the settings' control is six words (Auto, Standard, Geek, Raven Keep, Storybook, Quiet; no Zen, which is a mode) in a group, one of them pressed, each a pair-btn so a phone gives it 44 px", () => {
 	const html = readFileSync(new URL("../gui/index.html", import.meta.url), "utf8");
 	const group = /<div class="view-pick" id="view-pick"[^>]*>([\s\S]*?)<\/div><\/div>/.exec(html)?.[1] ?? "";
 	const buttons = [...group.matchAll(/<button class="pair-btn" type="button" data-choice="(\w+)" aria-pressed="(\w+)" data-m="(\w+)">/g)].map((x) => x.slice(1));
-	assert.deepEqual(buttons, [["auto", "true", "view_auto"], ["standard", "false", "view_standard"], ["geek", "false", "view_geek"], ["raven", "false", "view_raven"], ["storybook", "false", "view_storybook"]]);
+	assert.deepEqual(buttons, [["auto", "true", "view_auto"], ["standard", "false", "view_standard"], ["geek", "false", "view_geek"], ["raven", "false", "view_raven"], ["storybook", "false", "view_storybook"], ["quiet", "false", "view_quiet"]]);
 	assert.match(html, /role="group" aria-labelledby="view-label"/);
 });
 

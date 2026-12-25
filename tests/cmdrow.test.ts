@@ -275,3 +275,97 @@ test("the Enter that ends an IME's composing (key code 229) runs nothing in More
 	await w.wait();
 	assert.deepEqual([w.sent, w.at("cmd-list")[0]!.hidden], [[], false]);
 });
+
+test("in ADE the compact button shows the tokens only near compaction, and asks in words with the focus on Cancel", async (t) => {
+	const root = new El("html");
+	Object.assign(document, { documentElement: root });
+	root.dataset.mode = "ade";
+	t.after(() => void delete root.dataset.mode);
+	const w = mounted({ ctx: 150_000 });
+	await w.wait();
+	assert.equal(w.named("compact").textContent.includes("150k"), false, "the point is not known");
+	w.update({ compact: { at: 183_616 } });
+	assert.equal(w.named("compact").textContent.includes("150k"), false);
+	w.update({ ctx: 170_000, compact: { at: 183_616 } });
+	assert.match(w.named("compact").textContent, /170k$/);
+	const cancel = () => w.at("cmp-note")[0]!.find((el) => el.classes.has("cmp-link"))[0];
+	w.update({ mark: "working" });
+	w.named("compact").click();
+	assert.deepEqual([w.note().startsWith(m.ade_compact_ask()), w.yes()!.textContent, page.focused === cancel(), w.sent.length], [true, m.ade_compact_yes(), true, 0]);
+	w.update({ mark: "commanding", compact: { at: 183_616, running: true } });
+	w.named("compact").click();
+	assert.deepEqual([w.note().startsWith(m.ade_compact_running()), w.yes()!.textContent], [true, m.ade_compact_again()]);
+	w.yes()!.click();
+	await w.wait();
+	assert.deepEqual(w.sent.map((b) => [b.text, b.confirmed]), [["/compact", true]]);
+});
+
+test("in ADE a question closes the box and every command, and says so in the box; a draft stays, with the reason under it", async (t) => {
+	const root = new El("html");
+	Object.assign(document, { documentElement: root });
+	root.dataset.mode = "ade";
+	t.after(() => void delete root.dataset.mode);
+	const w = mounted(), form = w.root.find((el) => el.tag === "form")[0]!;
+	await w.wait();
+	w.update({ mark: "waiting", answerable: true });
+	assert.deepEqual([w.box.disabled, (w.box as unknown as { placeholder: string }).placeholder, (w.at("cmd-more")[0] as InstanceType<typeof El>).disabled, form.dataset.why], [true, m.ade_answer_first(), true, undefined]);
+	w.update();
+	w.box.value = "half a thought";
+	w.update({ mark: "waiting", answerable: true });
+	assert.deepEqual([w.box.value, form.dataset.why], ["half a thought", m.ade_answer_first()]);
+	const wide = globalThis.matchMedia;
+	t.after(() => void (globalThis.matchMedia = wide));
+	globalThis.matchMedia = (() => ({ matches: true })) as never;
+	w.update({ mark: "waiting", answerable: true });
+	assert.equal((w.box as unknown as { placeholder: string }).placeholder, m.ade_answer_first_short(), "a phone's box has room for the short sentence");
+	globalThis.matchMedia = wide;
+	assert.equal(await w.composer.sendText("go on"), "refused", "nothing goes past a question");
+	w.update();
+	assert.deepEqual([w.box.disabled, form.dataset.why, await w.composer.sendText("go on"), w.box.value], [false, undefined, "went", "half a thought"]);
+	assert.deepEqual(w.sent, [{ text: "go on", as: "send", clean: true, confirmed: false }]);
+});
+
+test("T3: a message of the page's own goes only into an empty editor of a session at rest, and a refusal is said in the page's words", async () => {
+	for (const [status, error, says, went] of [[409, "draft", m.cmd_draft(), "refused"], [409, "covered", m.cmd_covered(), "refused"], [409, "unread", m.cmd_unread(), "refused"], [409, "working", m.ade_retry_working(), "refused"], [504, "timeout", m.unsure(), "unsure"]] as const) {
+		const w = mounted({ reply: { ok: false, status, body: { error, reason: "the server's own words" } } });
+		w.box.value = "half a thought";
+		const how = await w.composer.sendText("go on");
+		assert.deepEqual([w.note().startsWith(says), w.note().includes("own words"), w.sent[0]!.clean, w.box.value], [true, false, true, "half a thought"], error);
+		assert.equal(how, went, error);
+	}
+});
+
+test("T5: a typed /compact asks as its button does while the agent works or compacts, in both modes, with its words kept; at rest it goes at once", async (t) => {
+	const root = new El("html");
+	Object.assign(document, { documentElement: root });
+	t.after(() => void delete root.dataset.mode);
+	const enter = (w: ReturnType<typeof mounted>, text: string, alt = false) => ((w.box as unknown as InstanceType<typeof El>).type(text), (w.box as unknown as InstanceType<typeof El>).bubble("input"), (w.box as unknown as InstanceType<typeof El>).bubble("keydown", { key: "Enter", altKey: alt }));
+	for (const mode of ["dashboard", "ade"]) for (const state of [{ mark: "working" }, { compact: { running: true } }]) for (const text of ["/compact", "/compact ", "/compact keep the plan"]) for (const alt of [false, true]) {
+		root.dataset.mode = mode;
+		const w = mounted(state), at = JSON.stringify([mode, state, text, alt]), asks = mode === "dashboard" ? m.cmd_compact_ask() : state.mark ? m.ade_compact_ask() : m.ade_compact_running();
+		enter(w, text, alt);
+		assert.deepEqual([w.sent, w.note().startsWith(asks), w.box.value], [[], true, text], at);
+		w.yes()!.click();
+		await w.wait();
+		assert.deepEqual(w.sent, [{ text, as: "send", confirmed: true }], at);
+	}
+	for (const [more, text] of [[{}, "/compact"], [{ mark: "working" }, "/compactor"], [{ mark: "working" }, "say /compact"]] as const) {
+		const w = mounted(more);
+		enter(w, text);
+		await w.wait();
+		assert.deepEqual(w.sent.map((b) => b.text), [text]);
+	}
+});
+
+test("a page that opens on a question has the same dimmed commands in ADE as when the question came later; elsewhere it asks once the question is over, as before", async (t) => {
+	const root = new El("html");
+	Object.assign(document, { documentElement: root });
+	t.after(() => void delete root.dataset.mode);
+	for (const [mode, shows] of [["ade", ["/compact", "/reload", "/model", "/new", "/tree"]], ["dashboard", []]] as const) {
+		root.dataset.mode = mode;
+		const w = mounted({ mark: "waiting", answerable: true });
+		await w.wait();
+		assert.deepEqual(w.buttons().map(nameOf), shows, mode);
+		assert.ok(w.buttons().every((b) => b.getAttribute("aria-disabled") === "true"));
+	}
+});
