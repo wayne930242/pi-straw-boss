@@ -489,3 +489,32 @@ test("F005: he goes to the end while an older page is on its way: the page is le
 		w.done();
 	}
 });
+
+test("with the log at its cap and at its end, an entry that arrives under his finger moves nothing he looks at", () => {
+	const w = tall("ade", users(700), 600);
+	try {
+		w.scroll(w.log.scrollHeight - VIEW);
+		w.log.bubble("touchstart");
+		const reads = w.list().find((id) => w.y(id) >= 0)!, stood = w.y(reads);
+		w.chat.apply({ key: "a1", items: [user(700)] });
+		assert.deepEqual([w.list().length, w.list().at(-1), w.y(reads)], [600, "u700", stood]);
+	} finally {
+		w.done();
+	}
+});
+
+test("an entry that arrives while an older page is on its way, and drops the log's first: the page is asked for again from the new first, and none is missing", async () => {
+	const w = tall("ade", users(700), 600, true);
+	try {
+		w.scroll(0);
+		w.atTop();
+		w.chat.apply({ key: "a1", items: [user(700)] });
+		await w.arrives();
+		assert.equal(w.pages(), 2);
+		await w.arrives();
+		const ids = w.list().map((id) => Number(id.slice(1)));
+		assert.deepEqual([ids[0], ids.findIndex((n, i) => i > 0 && n !== ids[i - 1]! + 1)], [0, -1]);
+	} finally {
+		w.done();
+	}
+});

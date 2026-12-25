@@ -34,8 +34,8 @@ function touch(moves: [number, number][], between?: () => void) {
 	return { prevented, out: panel.classes.has("on") };
 }
 
-let popover: El | null = null;
-Object.assign(page, { querySelector: (selector: string) => (selector.includes(":popover-open") ? popover : null), documentElement: new El("html") }); // the fake document cannot read the modal selector (:popover-open)
+let popover: El | null = null, dialog: El | null = null;
+Object.assign(page, { querySelector: (selector: string) => (selector.includes("dialog.sheet[open]") && dialog) || (selector.includes(":popover-open") ? popover : null), documentElement: new El("html") }); // the fake document cannot read the modal selector (:popover-open)
 mountDrawer();
 
 test("text selected by a long press after the touch began keeps the finger's moves from pulling the drawer", () => {
@@ -80,6 +80,10 @@ test("P3-5: Escape closes the popover that is open over the drawer first, then t
 	escape();
 	assert.deepEqual([taken, shut()], [0, false], "the key is the popover's: a browser closes it unless the page takes the key");
 	popover = null;
+	dialog = new El("dialog");
+	escape();
+	assert.deepEqual([taken, shut()], [0, false], "a dialog over it closes first too");
+	dialog = null;
 	escape();
 	assert.deepEqual([taken, shut()], [1, true]);
 });

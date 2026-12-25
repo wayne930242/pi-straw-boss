@@ -374,6 +374,16 @@ test("F001: a place he chose himself meanwhile keeps the focus, and he who was i
 	assert.ok(page.activeElement === page.body);
 });
 
+test("he leaves the box for an empty spot of the page while the agent goes on: the new box takes no focus, and the keys are the page's", async () => {
+	const v = await views({ view: "agent", agent: "tv1" }, netOf(unit("tv1")), undefined, true);
+	v.focus.history(read("tv1"));
+	v.box().focus();
+	await v.snapshot(netOf(next("tv2", "tv1", 1, "tv1")));
+	page.focused = undefined;
+	v.focus.history(read("tv2"));
+	assert.deepEqual([page.activeElement === page.body, pageKey(" ")], [true, "next"]);
+});
+
 test("RR-F001: a place he chose while the new session is late keeps the focus through one more change", async () => {
 	const v = await views({ view: "agent", agent: "tw1" }, netOf(unit("tw1")), undefined, true), other = new El("input");
 	page.body.append(other);
@@ -578,7 +588,8 @@ test("T7: the tokens show near pi's point; while the end of the log is not mount
 test("in ADE a question that shuts the box he types in gives it back once it is answered, from the answer's button too; not when he went elsewhere, and not in the other modes", async (t) => {
 	const html = new El("html"), other = new El("input");
 	Object.assign(page, { documentElement: html });
-	t.after(() => void Object.assign(page, { documentElement: undefined }));
+	Object.assign(globalThis, { matchMedia: (q: string) => ({ matches: q === "(pointer: fine)" }) });
+	t.after(() => (sessionGlobals(), void Object.assign(page, { documentElement: undefined })));
 	const asked = async (key: string, mode: string, meanwhile: (v: Awaited<ReturnType<typeof views>>) => void) => {
 		html.dataset.mode = mode;
 		const v = await views({ view: "agent", agent: key }, netOf(unit(key)), undefined, mode === "ade"), box = () => page.activeElement === v.box();
@@ -595,12 +606,15 @@ test("in ADE a question that shuts the box he types in gives it back once it is 
 	assert.equal(await asked("cu2", "ade", (v) => v.view.querySelector(".ask-root")!.querySelector("button")!.focus()), true);
 	assert.equal(await asked("cu3", "ade", () => other.focus()), false);
 	assert.equal(await asked("cu4", "dashboard", () => void (page.focused = undefined)), false, "there a question leaves the box open: he took the focus off it himself");
+	sessionGlobals();
+	assert.equal(await asked("cu5", "ade", () => undefined), false, "on a touch screen that would open the keyboard over what he reads");
 });
 
 test("P3-1, P3-7: he types, a question comes, he answers it with the mouse: the card is no longer one that waits for him at once, and the focus is in his box again once the agent works", async (t) => {
 	const html = new El("html");
 	Object.assign(page, { documentElement: html });
-	t.after(() => void Object.assign(page, { documentElement: undefined }));
+	Object.assign(globalThis, { matchMedia: (q: string) => ({ matches: q === "(pointer: fine)" }) });
+	t.after(() => (sessionGlobals(), void Object.assign(page, { documentElement: undefined })));
 	html.dataset.mode = "ade";
 	const v = await views({ view: "agent", agent: "cv1" }, netOf(unit("cv1")), { ok: true, status: 200, body: { outcome: "accepted" } }, true), card = () => v.view.querySelector(".ask-root")!.querySelector(".ask");
 	v.focus.history(read("cv1"));
@@ -610,6 +624,7 @@ test("P3-1, P3-7: he types, a question comes, he answers it with the mouse: the 
 	const press = async (el: El) => { el.focus(); el.click(); await settle(); };
 	await press(card()!.all((el) => el.getAttribute("role") === "radio")[0]!);
 	assert.equal(card()!.hasAttribute("data-over"), false);
+	assert.equal(card()!.querySelector(".ask-send")!.getAttribute("tabindex"), "0", "Safari focuses a clicked button only with one, and else the log around the card");
 	await press(card()!.querySelector(".ask-send")!);
 	assert.deepEqual([card()!.hasAttribute("data-over"), page.activeElement === page.body], [true, true], "Send is off now, and lets go of the focus");
 	await v.snapshot(netOf(unit("cv1", { mark: "working" })));
