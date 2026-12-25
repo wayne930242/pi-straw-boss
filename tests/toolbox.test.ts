@@ -86,7 +86,7 @@ test("demo fixtures cover project overrides and the phone without importing the 
 	assert.ok(demoToolbox().packages.some(p => p.newer));
 });
 for (const [op, body] of [
-	["install", { source: "npm:sample@1.2.3" }], ["lookup", { source: "sample" }], ["update", { id: "npm:sample" }],
+	["full", { workflow: true }], ["install", { source: "npm:sample@1.2.3" }], ["lookup", { source: "sample" }], ["update", { id: "npm:sample" }],
 	["switch", { id: "unknown", on: true }], ["remove", { id: "missing" }], ["updateAll", { source: "npm:sample" }],
 	["read", { project: "../other" }], ["edit", { id: "rule" }],
 ] as const) test(`a paired device cannot ${op} ${JSON.stringify(body)}`, async () => {
@@ -200,6 +200,15 @@ test("exact local install and paired updates keep filters, accept no alternate s
 	await w.ok("undo", { undo: changed.undo }, true);
 	assert.deepEqual(read(w.settings).packages[0], filtered);
 	assert.equal((await w.ok("updateAll", {}, true)).changed.length, 3);
+});
+test("the optional full starter skips configured entries, can omit workflow and undoes only its additions", async () => {
+	const w = world(), original = read(w.settings);
+	original.packages.push({ source: "npm:pi-web-access@0.1.0", ...disabled }); put(w.settings, original);
+	const r = await w.ok("full", { workflow: false });
+	assert.equal(r.changed.length, 8); assert.ok(!r.changed.includes("pi-anchorloop"));
+	assert.equal(w.calls.some(c => c.includes("pi-web-access")), false);
+	assert.deepEqual(read(w.settings).packages.slice(0, 3), original.packages);
+	await w.ok("undo", { undo: r.undo }, true); assert.deepEqual(read(w.settings), original);
 });
 test("the same reload pass takes only old local sessions, the busy one after its turn", async () => {
 	const seen: Seen[] = ["idle", "busy", "away", "child"].map(session => ({ session, name: session, role: session === "child" ? "subagent" : "main", status: session === "busy" ? "working" : "idle", remote: session === "away", focused: false, loops: false, subagents: 0, monitors: 0, bridge: { id: "old", reload: true } }));

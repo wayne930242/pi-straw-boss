@@ -16,18 +16,18 @@ interface Options {
 	registry?: Registry;
 }
 const fields: Record<ToolboxRequest["op"], string[]> = {
-	read: [], check: [], reload: [], lookup: ["source"], search: ["query"], install: ["source"],
+	read: [], check: [], reload: [], full: ["workflow"], lookup: ["source"], search: ["query"], install: ["source"],
 	updateAll: [], update: ["id"], remove: ["id"], inherit: ["id"], edit: ["id"], undo: ["undo"],
 	switch: ["id", "on"], skill: ["id", "on"], model: ["id", "model"],
 };
 function request(op: string, body: Json, remote: boolean): ToolboxRequest {
-	if (!Object.hasOwn(fields, op) || (remote && ["install", "lookup", "search", "edit"].includes(op))) refuse();
+	if (!Object.hasOwn(fields, op) || (remote && ["install", "full", "lookup", "search", "edit"].includes(op))) refuse();
 	const keys = fields[op as keyof typeof fields];
 	if (Object.keys(body).some(k => !["revision", "project", ...keys].includes(k))) refuse();
 	for (const k of [...keys, "project", "revision"]) {
 		const v = body[k];
 		if (v === undefined && !keys.includes(k)) continue;
-		if (k === "on" ? typeof v !== "boolean" : typeof v !== "string" || !v || v.length > 300 || /[\0\r\n]/.test(v)) refuse();
+		if (k === "on" || k === "workflow" ? typeof v !== "boolean" : typeof v !== "string" || !v || v.length > 300 || /[\0\r\n]/.test(v)) refuse();
 	}
 	return { ...body, op } as ToolboxRequest;
 }

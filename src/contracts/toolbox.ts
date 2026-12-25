@@ -3,11 +3,14 @@ export type ToolboxRequest = { project?: string; revision?: string } & (
 	| { op: "read" | "check" | "updateAll" | "reload" }
 	| { op: "lookup" | "install"; source: string }
 	| { op: "search"; query: string }
+	| { op: "full"; workflow: boolean }
 	| { op: "switch" | "skill"; id: string; on: boolean }
 	| { op: "model"; id: string; model: string }
 	| { op: "update" | "remove" | "inherit" | "edit"; id: string }
 	| { op: "undo"; undo: string }
 );
+/** The minimal choice changes nothing. The full choice skips configured packages. */
+export const FULL_STARTER = ["pi-web-access", "@pify/memory", "cc-safety-net", "@juicesharp/rpiv-ask-user-question", "pi-todo-ledger", "pi-better-show", "pi-robot-hand", "pi-todo-monitor", "pi-mcp-adapter", "pi-anchorloop"] as const;
 export type Scope = "user" | "project";
 export type Part = "extensions" | "skills" | "prompts" | "themes";
 export type Purpose = { by: "sb"; en: string; zh: string } | { by: "author"; text: string };

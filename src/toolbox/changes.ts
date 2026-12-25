@@ -4,7 +4,7 @@ import { basename, dirname, join, posix } from "node:path";
 import { conflict, digest, filter, format, json, parts, plain, record, refuse, replace, source, text, type Entry, type Filter, type Json, type Settings } from "./files.ts";
 import { offFilter, type Inventory, type PackageData, type SkillData } from "./inventory.ts";
 import { exact, installError, npmSpec, type Registry } from "./registry.ts";
-import type { ToolboxRequest } from "../contracts/toolbox.ts";
+import { FULL_STARTER, type ToolboxRequest } from "../contracts/toolbox.ts";
 import { newer } from "../semver.ts";
 
 interface PackageStep { id: string; name: string; index: number; before?: Entry; after?: Entry; previousVersion?: string; installedPath?: string; enabled?: PackageData["enabled"]; skill?: string }
@@ -145,14 +145,24 @@ export async function change(inv: Inventory, ask: ToolboxRequest, remote: boolea
 			if (step.kind === "role") editorPath = step.file;
 			break;
 		}
-		case "install": {
-			const spec = npmSpec(ask.source), id = digest(`npm:${spec.name}`);
-			if (inv.packages.has(id)) conflict("Already configured. Use update instead.");
-			let preview;
-			try { preview = await registry.lookup(spec.name, spec.version); } catch (e) { throw installError(e); }
-			const { name, version } = preview;
-			install.push({ name, version });
-			step = { kind: "packages", entries: [{ id, name, index: inv.target.packages?.length ?? 0, after: `npm:${name}@${version}` }] }; break;
+		case "full": case "install": {
+			if (remote || (ask.op === "full" && inv.cwd)) refuse();
+			const specs = ask.op === "full" ? FULL_STARTER.filter(name => ask.workflow || name !== "pi-anchorloop").map(npmSpec) : [npmSpec(ask.source)];
+			const entries: PackageStep[] = [];
+			for (const spec of specs) {
+				const id = digest(`npm:${spec.name}`);
+				if (inv.packages.has(id) || [...inv.packages.values()].some(p => p.row.name === spec.name)) {
+					if (ask.op === "full") continue;
+					conflict("Already configured. Use update instead.");
+				}
+				let preview;
+				try { preview = await registry.lookup(spec.name, spec.version); } catch (e) { throw installError(e); }
+				const { name, version } = preview;
+				install.push({ name, version });
+				entries.push({ id, name, index: (inv.target.packages?.length ?? 0) + entries.length, after: `npm:${name}@${version}` });
+			}
+			if (!entries.length) return none;
+			step = { kind: "packages", entries }; break;
 		}
 		case "update": case "updateAll": {
 			const wanted = ask.op === "update" ? [gate(inv.packages.get(ask.id), remote)] : [...inv.packages.values()].filter(p => p.row.updatable);
@@ -212,7 +222,9 @@ export async function change(inv: Inventory, ask: ToolboxRequest, remote: boolea
 		if (step.kind === "skill") doc.skills = step.after;
 		else {
 			const list = [...doc.packages ?? []];
-			for (const e of step.entries) list.splice(e.index, e.before ? 1 : 0, ...(e.after ? [e.after] : []));
+			// A starter's additions append in order; their undo removes from the end first.
+			const edits = step.entries.every(e => !e.after) ? step.entries.toSorted((a, b) => b.index - a.index) : step.entries;
+			for (const e of edits) list.splice(e.index, e.before ? 1 : 0, ...(e.after ? [e.after] : []));
 			doc.packages = list;
 		}
 		after = format(doc);
