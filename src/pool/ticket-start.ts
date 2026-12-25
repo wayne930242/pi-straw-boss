@@ -32,7 +32,9 @@ async function point(ask: Ask | undefined, ticket: string, pool: string) {
 	if (reply?.ok !== true) unknown.push(reply?.error || "sb server unavailable");
 	else if (peers.some(p => !object(p) || p.hit !== false) || unknown.length !== missing.length || (reply.peers !== undefined && !Array.isArray(reply.peers)) || (reply.unknown !== undefined && !Array.isArray(reply.unknown))) unknown.push("invalid owner reply");
 	else if (!peers.length && !unknown.length) unknown.push("no peer reports");
-	return { note: unknown.length ? `Peer ownership of ${ticket} unknown: ${unknown.join(", ")}.\n` : "" };
+	// Somebody plans it there and nobody holds it: the claimant hears whose list it is on, and may ask.
+	const lists = peers.flatMap(p => object(p) && nonempty(p.listed) ? [`${ticket} is on the list of "${p.listed}" on ${p.device}, not claimed there.\n`] : []);
+	return { note: `${lists.join("")}${unknown.length ? `Peer ownership of ${ticket} unknown: ${unknown.join(", ")}.\n` : ""}` };
 }
 
 /** Only pi-team-work's TodoSeed fields enter the ledger, never a pool mark, a caller's proof or a session claim. */

@@ -5,11 +5,11 @@ import { buildEnvelope, type Header } from "./envelope.ts";
 import type { HolderCore, TeamRun } from "./holdertypes.ts";
 import type { HolderSend } from "./holdsend.ts";
 import { encodePlaintext } from "./kinds.ts";
-import { OWNER_CAP, OWNER_MS, singleTicket, type OwnerPoint, type OwnerReports, type OwnerScope, type OwnerWire, type PeerOwner } from "./ownerwire.ts";
+import { OWNER_CAP, OWNER_LIST_CAP, OWNER_MS, singleTicket, type OwnerPoint, type OwnerReports, type OwnerScope, type OwnerWire, type PeerOwner } from "./ownerwire.ts";
 import { inside } from "./routing.ts";
 import { restrictLabel } from "./text.ts";
 
-// A call is four signed, addressed messages: probe → ready → ask(ticket) → yes(name, relation) or no.
+// A call is four signed, addressed messages: probe → ready → ask(ticket) → yes(name, relation), listed(name) or no.
 // No ticket before ready. Each side checks its own policy, including again before posting. No inbox or board.
 interface Route { run: TeamRun; device: string; project: string; until: number; pool?: string }
 interface Question extends Route { pool: string; ticket: string; asked: boolean; finish(answer?: PeerOwner): void }
@@ -19,13 +19,14 @@ function covers(project: string, pool: string): boolean {
 }
 interface Row { device: string; route?: Route; why: "not asked" | "rate limited" | "pending" | "no answer"; answer?: PeerOwner }
 // One device may be in several teams. A hit settles it; do not report a negative while another answer may yet arrive.
-const priority = (row: Row) => row.answer?.hit ? 5 : row.why === "pending" ? 4 : row.answer ? 3 : row.why === "no answer" ? 2 : row.why === "rate limited" ? 1 : 0;
-const PER_MINUTE = 12, COLLECT_MS = 15_000;
+const priority = (row: Row) => row.answer?.hit ? 6 : row.why === "pending" ? 5 : row.answer ? (row.answer.listed ? 4 : 3) : row.why === "no answer" ? 2 : row.why === "rate limited" ? 1 : 0;
+// A lookup may read a whole list; it leaves the other half of the minute to the starts, whose guard an unanswered call would switch off.
+const PER_MINUTE = 12, LOOKUPS = PER_MINUTE / 2, COLLECT_MS = 15_000;
 class Budget {
 	private readonly events = new Map<string, number[]>();
-	take(device: string, now: number): boolean {
+	take(device: string, now: number, limit = PER_MINUTE): boolean {
 		const recent = (this.events.get(device) ?? []).filter(at => now - at < 60_000);
-		if (recent.length >= PER_MINUTE) return false;
+		if (recent.length >= limit) return false;
 		this.events.set(device, [...recent, now]);
 		return true;
 	}
@@ -79,7 +80,7 @@ export class HolderOwner {
 				rows.set(device, [...(rows.get(device) ?? []), row]);
 				const project = this.project(run, device);
 				if (!project || !pool || start >= until || !covers(project, pool)) continue;
-				if (!this.outbound.take(device, start)) { row.why = "rate limited"; continue; }
+				if (!this.outbound.take(device, start, freshUntil === undefined ? LOOKUPS : PER_MINUTE)) { row.why = "rate limited"; continue; }
 				const route = { run, device, project, pool, until }, id = randomBytes(16).toString("hex");
 				row.route = route;
 				row.why = "pending";
@@ -135,7 +136,8 @@ export class HolderOwner {
 			if (!r || r.run !== run || r.project !== project || now >= r.until) return;
 			this.ready.delete(key);
 			const answer = await sink.answer(m.ticket, project);
-			if (answer) await this.send(r, answer.hit ? { op: "yes", id, relation: answer.relation, name: answer.name } : { op: "no", id });
+			if (answer?.hit) await this.send(r, { op: "yes", id, relation: answer.relation, name: answer.name });
+			else if (answer) await this.send(r, answer.listed && this.sender.capsOf(run, device).includes(OWNER_LIST_CAP) ? { op: "listed", id, name: answer.listed } : { op: "no", id });
 			return;
 		}
 		const q = this.pending.get(id);
@@ -144,6 +146,9 @@ export class HolderOwner {
 			q.asked = true;
 			return this.send(q, { op: "ask", id, ticket: q.ticket });
 		}
-		if (q.asked && (m.op === "yes" || m.op === "no")) q.finish(m.op === "yes" ? { hit: true, name: m.name, relation: m.relation } : { hit: false });
+		if (!q.asked) return;
+		if (m.op === "yes") q.finish({ hit: true, name: m.name, relation: m.relation });
+		else if (m.op === "listed") q.finish({ hit: false, listed: m.name });
+		else if (m.op === "no") q.finish({ hit: false });
 	}
 }

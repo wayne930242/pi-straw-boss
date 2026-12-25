@@ -227,6 +227,15 @@ test("PR2-F006: the tool names the return action and what list all adds", async 
 	assert.match(description, /return: release\/decline/); assert.match(description, /all adds (?:taken|claimed)/);
 });
 
+test("a ticket on another main's list elsewhere starts, and the claimant hears whose list it is on", async t => {
+	const a = await rig(t); a.ticket(); a.start();
+	a.point(() => ({ peers: [{ device: "box", hit: false, listed: "api" }, { device: "mac", hit: false }] }));
+	const result = await a.claim("APP-1");
+	assert.equal(result.isError, false, text(result));
+	assert.match(text(result), /APP-1 is on the list of "api" on box, not claimed there\./);
+	assert.doesNotMatch(text(result), /unknown/);
+});
+
 test("PR2-F005: an older server's refusal and a reply without peer reports never imply availability", async t => {
 	const a = await rig(t); a.ticket(); a.ticket("APP-2"); a.start();
 	a.point(() => ({ ok: false, error: "unknown cmd: owner-point" }));

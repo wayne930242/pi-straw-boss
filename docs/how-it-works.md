@@ -821,6 +821,8 @@ A later change, or a wait that counts being set or taken off, starts a new stret
 The main's row in `board_read`, `/boss board` and the page says `no sign of work, 6 d`, and apart from it `queued, 2 d (after the release)` for what its main answered for or sb sees waiting. It adds `1 more claimed, not known` for a todo sb cannot tell about, and says `claimed work: not known` for a session of an older sb. Teammates' devices do not get it.
 The project's lead gets these mains as a fourth group in its list, `claimed, not worked`, when a todo joins it. A todo whose second named wait ran out with no change in between is marked there and no longer asked about; without a lead, the workspace's tower hears of it once. A todo that is not known for a while is no news when it is known again.
 sb changes no ticket at its source.
+With a pi-team-work that has them, `team_work` `claims` lists the user's tickets that stand still at the tracker, also those a device with an older sb holds, and `team_work` `release` puts one back to Todo after its work stood in the pool for a day.
+A project's lead reads `claims` once a day.
 
 #### `board_read({ scope?, device? })`
 
@@ -1248,7 +1250,7 @@ The minute check removes inactive wake and reminder records from `pool/_sent.jso
 
 #### Who owns a ticket
 
-`cli.mjs owner <id> [--json]`, `board_read({ ticket })` and `/boss owner <id>` ask who holds one ticket, through the same sb server op, `owner` (`src/owner.ts`, `src/ownersources.ts`, `src/server/ownerops.ts`, `src/boardowner.ts`; the design is `docs/specs/2026-12-09-owner-lookup.md`). It lists every local hit without waiting for other devices.
+`cli.mjs owner <id> [--here] [--json]`, `board_read({ ticket })` and `/boss owner <id>` ask who holds one ticket, through the same sb server op, `owner` (`src/owner.ts`, `src/ownersources.ts`, `src/server/ownerops.ts`, `src/boardowner.ts`; the design is `docs/specs/2026-12-09-owner-lookup.md`). It lists every local hit without waiting for other devices.
 
 **Who started the ticket?** With the pool enabled, pi-team-work 0.7 and ttt 4.2, `team_work start` reserves the ticket on this computer before ttt claims it at the source.
 The reservation names the pi session, even before it imports a todo, and follows it through a handover.
@@ -1258,6 +1260,10 @@ The sb server checks the work store once a minute and removes the reservation on
 On closure or cancellation it tells the holder once unless the ticket's todos are already complete.
 If the holder stays offline for more than 30 minutes, sb removes the local reservation and tells the project's tower once how to resume with `team_work pickup <id>`.
 The ticket stays In Progress at the source.
+
+**Is it only on a list?** A main elsewhere that has the ticket on a pending todo, without a claim, does not stop the start.
+The one who starts reads whose list it is on, and on which device.
+A device with an older sb gets a plain no for such a ticket; its own answer about one still counts as a hold.
 
 <details>
 <summary>Details</summary>
@@ -1286,6 +1292,8 @@ For a claim, the server checks the reservation in the selected pool.
 If it cannot confirm the project, it sends nothing and lists the devices as `not asked`.
 Even in a matching team, both devices must confirm `dispatch` trust and `status` sharing before the server sends the ticket id.
 Each device accepts and sends at most 12 queries per peer per minute.
+Lookups send at most 6 of them, so that reading a long list never leaves a claim without its answer.
+`cli.mjs owner <id> --here` answers from this computer alone and asks no device.
 A reply in `peers` says whether a live main in the team's project holds that exact ticket and, if so, gives only its scrubbed name and relation (`doing`, `waiting` or `car`).
 The board still carries no ticket ids, and the other device never forwards the query.
 If `unknown` says `pending`, repeat the lookup after five seconds and within 15 seconds of the first call to see late replies.
