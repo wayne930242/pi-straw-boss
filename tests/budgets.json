@@ -33,24 +33,24 @@
     "ceiling": 180000,
     "raw": 170700,
     "gz": 60318,
-    "sha": "ca203b6735ab9a18654004d8c7407211b69fd399"
+    "sha": "2617dc8cd4a4a47c50d5c623adce9624448b0b1c"
   },
   "chat": {
     "ceiling": 700000,
     "raw": 629423,
     "gz": 234510,
-    "sha": "8173f8855ad81eb609e1b8ca1c5ea957d09d3d06"
+    "sha": "2617dc8cd4a4a47c50d5c623adce9624448b0b1c"
   },
   "stylesheet": {
     "ceiling": 200000,
     "raw": 188663,
     "gz": 37689,
-    "sha": "ca203b6735ab9a18654004d8c7407211b69fd399"
+    "sha": "2617dc8cd4a4a47c50d5c623adce9624448b0b1c"
   },
   "ade": {
     "ceiling": 64000,
     "raw": 59932,
     "gz": 17908,
-    "sha": "cca1c5a2d7f28f379c24d2cbf65d91e6682af47c"
+    "sha": "2617dc8cd4a4a47c50d5c623adce9624448b0b1c"
   }
 }
