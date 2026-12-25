@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { asBoss } from "./autoscope.ts";
-import { drawSheet, type Marks, sheetTitle, type Snapshot } from "./autosheet.ts";
+import { drawSheet, type Marks, type SheetMemory, sheetTitle, type Snapshot } from "./autosheet.ts";
 import { clock } from "./autostate.ts";
 import type { Here } from "./heremark.ts";
 import type { Ask } from "./host.ts";
@@ -16,7 +16,7 @@ interface Deps { ask?: Ask; here: Here; remote(): boolean; attended(): boolean }
 interface Result { id: string; status: number; reason?: string; outcome?: string }
 const STATUS = "sb-auto-round";
 export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps) {
-	const marks: Marks = new Map(), timer = cfg.face?.every ?? every, lang = () => localeOf(cfg.env, guiDir);
+	const memory: SheetMemory = { marks: new Map() }, { marks } = memory, timer = cfg.face?.every ?? every, lang = () => localeOf(cfg.env, guiDir);
 	const identity = () => ({ session: me(), name: pi.getSessionName() || s.ownName || me().slice(0, 8), remote: Boolean(s.remoteOrigin || d.remote()), subagent: Boolean(cfg.env.PI_SUBAGENT_ID) });
 	const stopped = () => s.autoOn() ? "Auto mode is on. /boss auto off" : identity().remote || identity().subagent || s.isTower || !d.attended() ? "Only the boss at a local, attended terminal can do this." : undefined;
 	const ask = (request: Record<string, unknown>, start: "never" | "boss" = "never") => {
@@ -64,10 +64,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 		].join("\n") }, { triggerTurn: true, deliverAs: "steer" });
 	}
 
-	async function send(batch: Marks, signal: AbortSignal, zh: boolean, first: Snapshot) {
-		// Off from another pane can end collection between two looks. A digest race on an individual card is still the store's to settle.
-		const now = await snapshot();
-		if (now.waits.auto || now.round?.state !== first.round?.state || now.round?.id !== first.round?.id) throw new Error(zh ? "本輪已結束或換輪，未送出" : "The round changed; nothing sent");
+	async function send(batch: Marks, signal: AbortSignal, zh: boolean) {
 		const entries = [...batch], failures: string[] = [];
 		const needs = entries.flatMap(([id, m]) => "press" in m.answer ? [] : [{ id, digest: m.digest, answerId: m.answerId, ...m.answer }]);
 		const refused = (id: string, why: string) => failures.push(`${batch.get(id)!.name}: ${why}`);
@@ -114,8 +111,8 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			if (first.waits.auto || first.round?.state === "night" || stopped() || ac.signal.aborted) throw new Error(stopped() ?? "Sheet stopped");
 			if (collecting(first.round)) watch();
 			message = await asBoss(() => d.here(async () => {
-				const out = await drawSheet({ tool, ui: ctx.ui, lang: lang(), marks, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
-				const result = out.batch ? await send(out.batch, ac.signal, zh, first) : out.reason;
+				const out = await drawSheet({ tool, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
+				const result = out.batch ? await send(out.batch, ac.signal, zh) : out.reason;
 				return [...out.changed, result, ...(!out.batch || marks.size ? [kept()] : [])].join("\n");
 			}));
 		} catch (e) { message = `${String(e)}\n${kept()}`; } finally { signal?.removeEventListener("abort", abort); active = undefined; void status(); }

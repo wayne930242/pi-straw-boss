@@ -49,15 +49,19 @@ export function sheetTitle(s: Snapshot, zh: boolean, status = false): string {
 }
 interface Option { label: string; answer?: Mark["answer"]; index?: number }
 interface Detail { row: Row; closed?: boolean; options: Option[]; index: number; scroll: number; follow: boolean; editing?: "note" | "text" }
+export interface SheetMemory {
+	marks: Marks;
+	draft?: { key: string; digest: string; index: number; field: "note" | "text"; text: string };
+}
 interface Screen {
-	tool: boolean; lang: Locale; ui: Pick<ExtensionContext["ui"], "custom">; marks: Marks; first: Snapshot;
+	memory: SheetMemory; tool: boolean; lang: Locale; ui: Pick<ExtensionContext["ui"], "custom">; first: Snapshot;
 	signal: AbortSignal; stopped(): string | undefined; now(): number;
 	every(fn: () => void, ms: number): () => void; refresh(): Promise<Snapshot>;
 }
 export interface End { batch?: Marks; reason?: string; changed: string[] }
 const quiet = 10 * 60_000;
 export async function drawSheet(d: Screen): Promise<End> {
-	const { marks, lang, signal } = d, zh = lang === "zh-TW", kinds = zh ? risk : english, left = zh ? "已離開" : "Closed";
+	const { memory, lang, signal } = d, { marks } = memory, zh = lang === "zh-TW", kinds = zh ? risk : english, left = zh ? "已離開" : "Closed";
 	const changed: string[] = [];
 	let snapshot = d.first, list = rows(snapshot, zh), at = 0, top = 0, detail: Detail | undefined, confirm: Marks | undefined, hint = "";
 	const current = () => list[at], choices = (r: Row): Option[] => {
@@ -111,7 +115,18 @@ export async function drawSheet(d: Screen): Promise<End> {
 	try {
 		await d.ui.custom<void>((tui, theme, _keys, done) => {
 			let settled = false, checking = false, active = d.now(), drawn = false, editor: Editor | undefined, focused = true;
-			const finish = (reason?: string, batch?: Marks) => { if (!settled) { settled = true; result = { changed, reason, batch }; done(); } };
+			let failedSince: number | undefined;
+			const offline = zh ? "伺服器沒有回應，暫停送出" : "Server not responding. Sending paused";
+			const finish = (reason?: string, batch?: Marks) => {
+				if (settled) return;
+				settled = true;
+				if (editor && detail?.editing && editor.getExpandedText()) {
+					const { row, index, editing } = detail;
+					memory.draft = { key: row.key, digest: row.digest, index, field: editing, text: editor.getExpandedText() };
+					changed.push(zh ? `${row.name} 的草稿已保留，重開同一張卡可繼續。` : `Draft kept for ${row.name}. Reopen the same card to continue.`);
+				}
+				result = { changed, reason, batch }; done();
+			};
 			close = () => finish(zh ? "已中止" : "Stopped");
 			signal.addEventListener("abort", abort, { once: true }); if (signal.aborted) queueMicrotask(close);
 			let readyAt = 0, lastKey = -Infinity;
@@ -120,21 +135,27 @@ export async function drawSheet(d: Screen): Promise<End> {
 				stopReady = d.every(() => { if (d.now() >= readyAt) { stopReady(); if (!settled) tui.requestRender(); } }, 1000);
 			};
 			if (d.tool) shield();
-			const refresh = async () => {
+			const refresh = async (batch?: Marks) => {
 				if (settled) return;
 				const no = d.stopped(); if (no) return finish(no);
-				if (d.now() - active >= quiet) return finish(zh ? "十分鐘沒有按鍵" : "Idle for ten minutes");
+				if (failedSince !== undefined && d.now() - failedSince >= 60_000) return finish(offline);
+				if (failedSince === undefined && d.now() - active >= quiet) return finish(zh ? "十分鐘沒有按鍵" : "Idle for ten minutes");
 				if (checking) return;
 				checking = true;
 				try {
 					const next = await d.refresh(); if (settled) return;
+					failedSince = undefined;
 					if (next.waits.auto || next.round?.state === "night") return finish(zh ? "自動模式已開啟" : "Auto mode started");
 					if (snapshot.round?.id !== next.round?.id || snapshot.round?.state !== next.round?.state) return finish(zh ? "本輪已結束或換輪" : "The round ended or changed");
+					// Keep the overlay mounted through the last look. An unanswered look is not a refusal or a send.
+					if (batch && confirm === batch && drawn && !d.stopped() && !signal.aborted) return finish(undefined, batch);
 					const hadDetail = !!detail, hadConfirm = !!confirm;
 					stopKey(); update(next);
 					if ((hadDetail && !detail) || (hadConfirm && !confirm)) shield();
 					if (!confirm) drawn = false; tui.requestRender();
-				} catch (e) { finish(String(e)); } finally { checking = false; }
+				} catch {
+					if (!settled) { failedSince ??= d.now(); tui.requestRender(); }
+				} finally { checking = false; }
 			};
 			stop = d.every(() => void refresh(), 2000);
 			const accent = (s: string) => theme.fg("accent", s), dim = (s: string) => theme.fg("dim", s);
@@ -144,12 +165,22 @@ export async function drawSheet(d: Screen): Promise<End> {
 				const prev = marks.get(current()!.key)?.answer;
 				if (prev && "replies" in prev) editor.setText(prev.replies[0][type] ?? "");
 			};
+			const draft = memory.draft;
+			if (draft) {
+				const i = list.findIndex(r => r.key === draft.key && r.digest === draft.digest);
+				if (i >= 0) {
+					at = i; const row = list[i]!;
+					detail = { row, index: draft.index, options: choices(row), follow: true, scroll: 0 };
+					edit(draft.field); editor!.setText(draft.text);
+				} else hint = zh ? "草稿所屬的卡片已變更或關閉，未套用" : "Draft not applied: card changed or closed";
+				memory.draft = undefined;
+			}
 			const key = (data: string) => {
 				const r = detail?.row ?? current(), back = matchesKey(data, "escape"), enter = matchesKey(data, "enter"), step = matchesKey(data, "down") ? 1 : matchesKey(data, "up") ? -1 : 0;
 				if (confirm) {
 					if (back) return finish(left);
 					if (!enter) confirm = undefined;
-					else if (drawn) finish(undefined, confirm);
+					else if (drawn && failedSince === undefined) void refresh(confirm);
 					return;
 				}
 				if (detail && r) {
@@ -157,7 +188,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 					if (detail.editing && editor) {
 						if (back) { if (detail.closed) detail = undefined; else detail.editing = undefined; editor = undefined; return; }
 						if (enter) {
-							if (detail.closed) return;
+							if (detail.closed || failedSince !== undefined) return;
 							const text = editor.getExpandedText(); if (!text.trim()) return;
 							if (detail.editing === "note") mark(r, `${o.label} + ${text}`, { replies: [{ choices: [o.index!], note: text }] });
 							else mark(r, text, { replies: [{ text }] });
@@ -215,9 +246,14 @@ export async function drawSheet(d: Screen): Promise<End> {
 				},
 				render(width) {
 					drawn = true;
-					const cols = Math.max(1, width), height = Math.max(1, tui.terminal.rows - 1), cut = (s: string, n = cols) => truncateToWidth(s, Math.max(1, n));
+					const cols = Math.max(1, width), height = Math.max(1, tui.terminal.rows - 1 - Number(failedSince !== undefined) - Number(!!readyAt)), cut = (s: string, n = cols) => truncateToWidth(s, Math.max(1, n));
 					const wrap = (s: string) => wrapTextWithAnsi(s, Math.max(2, cols)).map(l => cut(l));
-					const frame = (title: string, body: string[], keys: string) => [accent(cut(title)), ...body, ...wrap(keys).map(dim)].slice(-height);
+					const frame = (title: string, body: string[], keys: string) => {
+						const lines = [accent(cut(title)), ...body, ...wrap(keys).map(dim)].slice(-height);
+						if (failedSince !== undefined) lines.push(accent(cut(offline)));
+						if (readyAt) lines.push(accent(cut(d.now() < readyAt ? zh ? "暫不接受按鍵，請停 1 秒" : "Keys ignored until you pause for 1 second" : zh ? "可以操作" : "Ready")));
+						return lines.slice(-Math.max(1, tui.terminal.rows - 1));
+					};
 					if (confirm) {
 						const [title, ...rest] = counts();
 						const body = rest.flatMap(wrap), keys = zh ? "Enter 確認送出 · ← 修改 · Esc 離開不送" : "Enter confirm · ← edit · Esc leave without sending";
@@ -245,7 +281,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 					}
 					const actions = zh ? "↑↓ 移動 · 空白 勾選 · a 整組照建議 · A 全部照建議" : "↑↓ move · Space mark · a group · A all recommended";
 					const submit = zh ? "Enter 看內容或改答案 · s 送出 · Esc 離開" : "Enter view/edit · s send · Esc leave";
-					const keys = d.now() < readyAt ? zh ? "暫不接受按鍵，請停 1 秒" : "Keys ignored until you pause for 1 second" : [actions, submit, ...(readyAt ? [zh ? "可以操作" : "Ready"] : [])].join(visibleWidth(`${actions} · ${submit}`) > cols ? "\n" : " · ");
+					const keys = [actions, submit].join(visibleWidth(`${actions} · ${submit}`) > cols ? "\n" : " · ");
 					const room = Math.max(1, height - wrap(keys).length - 1), line = lineOf(list, at);
 					top = Math.min(line, Math.max(top, line - room + 1));
 					const body: string[] = Array(Math.max(0, -top)).fill(""), sizes = new Map<string, number>();
