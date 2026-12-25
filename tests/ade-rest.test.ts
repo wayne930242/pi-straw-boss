@@ -37,7 +37,7 @@ const todo = (id: number, o: Partial<Todo> = {}): Todo => ({ id, subject: `todo 
 test("a lapsed question has only a sheet explanation, no list label or button", () => {
 	const rest: Rest = { why: "lapsed" }, s = sheet(unit("a", { rest }));
 	assert.equal(restWords(rest, undefined, NOW), undefined);
-	assert.equal(s.texts("p")[0], m.ade_why_lapsed());
+	assert.equal(s.texts("p")[0], m.ade_why_lapsed({ tower: m.role_tower() }));
 	assert.equal(s.buttons().length, 0);
 });
 

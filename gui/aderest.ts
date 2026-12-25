@@ -95,7 +95,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 			case "just": return say(m.ade_why_just(), m.ade_why_just_more({ time: whenOf(r!.end!, at), n: String(STOP_MS / 60_000) }));
 			case "none": return say(m.ade_why_none(), m.ade_why_none_more());
 			case "using": return say(m.ade_why_using(), m.ade_why_using_more({ line: r!.who ?? "" }));
-			case "lapsed": return say(m.ade_why_unknown(), m.ade_why_lapsed());
+			case "lapsed": return say(m.ade_why_unknown(), m.ade_why_lapsed({ tower: m.role_tower() }));
 			case "unknown": return say(m.ade_why_unknown(), state!.away ? m.ade_why_away() : m.ade_why_unknown_more());
 			case "watch": {
 				const mon = u.monitors?.filter((x) => x.status === "running") ?? [], since = (t: number) => elapsed((span) => m.ade_why_since({ time: whenOf(t, at), span }), at - t);

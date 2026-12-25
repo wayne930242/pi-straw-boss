@@ -78,7 +78,7 @@
 	"ade_why_none": "Idle",
 	"ade_why_none_more": "It has no open todo, and nothing runs.",
 	"ade_why_unknown": "Reason not known",
-	"ade_why_lapsed": "A question this agent raised is over a day old or past its due time. It is still open in the tower’s memory panel.",
+	"ade_why_lapsed": "A question this agent raised is over a day old or past its due time. It is still open in the {tower}’s memory panel.",
 	"ade_why_unknown_more": "Its todos or its schedule cannot be read. It may run an older version; after a reload they can.",
 	"ade_why_away": "It is on another computer, whose todos and schedule cannot be read here yet.",
 	"ade_why_using": "It has the turn",
