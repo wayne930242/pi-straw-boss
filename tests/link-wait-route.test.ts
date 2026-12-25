@@ -234,11 +234,12 @@ test("re-route: a wake that fails keeps the wait on its card, with no second car
 
 // --- the box's capacity watch --------------------------------------------------------------------------------------------------------------------------------------
 
-test("not stale: the capacity watch of an unattended device logs why a main with open todos is not stale, once per main per change of reason; the rules stay as they were", async () => {
+test("not stale: the capacity watch of an unattended device logs why a main with open todos is not stale, once per main per change of reason", async () => {
 	const dir = capDir(join(root, "board")), logs: { event: string; facts: Record<string, unknown> }[] = [];
 	let now = Date.parse("2026-12-05T14:00:00Z");
-	const box: MainFacts = { session: "s-box", name: "ticket coordinator", workspace: "w1", role: "main", state: "idle", workers: [], fileMtime: now - 3 * 3600_000, entryUpdated: now - 3 * 3600_000, background: true };
-	writeCap(dir, { v: 1, session: "s-box", updated: now, doing: [], ready: [], open: 2 });
+	const box: MainFacts = { session: "s-box", name: "ticket coordinator", workspace: "w1", role: "main", state: "idle", workers: [], fileMtime: now - 90 * 60_000, entryUpdated: now - 3 * 3600_000, background: true };
+	const cap = { v: 1 as const, session: "s-box", updated: now, doing: [], ready: [], open: 2 };
+	writeCap(dir, { ...cap, background: { kind: "wake", target: "loop", label: "#1", at: now } }); // an armed loop holds nothing there (box-idle.test.ts); a wake that is not handled does
 	const told: string[] = [];
 	const watch = createCapWatch({ dir, now: () => now, log: (event, facts) => void logs.push({ event, facts }), budget: () => undefined, load: () => ({ load1: 0.2, cores: 8 }), unattended: () => true, mains: async () => [box], allies: () => [], tell: async (e) => (told.push(e.kind), true) });
 	const why = () => logs.filter((l) => l.event === "capacity-not-stale").map((l) => [l.facts.main, l.facts.why, l.facts.open]);
@@ -246,7 +247,7 @@ test("not stale: the capacity watch of an unattended device logs why a main with
 	now += 60_000;
 	await watch.tick();
 	assert.deepEqual(why(), [["ticket coordinator", "background", 2]], "once while the reason holds");
-	box.background = false;
+	writeCap(dir, cap);
 	box.paneStatus = "working";
 	now += 60_000;
 	await watch.tick();

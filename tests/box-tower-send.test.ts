@@ -8,6 +8,7 @@ import { type NetView, towerAt, towersFor } from "../src/link/routing.ts";
 import { LinkStore } from "../src/link/store.ts";
 import { bodyOf, fieldsOf } from "../src/header.ts";
 import { readWaits } from "../src/server/linkwaits.ts";
+import { startLinkWaits } from "../src/server/linkwaitsops.ts";
 import { sendStanding } from "../src/server/standingsend.ts";
 import { callControl } from "../src/server/socket.ts";
 import { readQueue, readService } from "../src/server/towerstore.ts";
@@ -93,6 +94,13 @@ async function box(headless: boolean, stowed: boolean) {
 	world.linkAnswers.set("send", (b, from, served) => h.send({ fromSession: from, served, device: String(b.device), text: String(b.text), reply: b.reply === true, ...(b.wait ? { wait: b.wait as never } : {}) }) as never);
 	return { s, h };
 }
+/** What the server itself tells the standing main of its delegate device (boxnotice.ts), as main.ts wires it; `h` sends it. */
+function delegate(h: LinkHolder, o: { device?: string | undefined; online?: boolean } = {}) {
+	const sent: Record<string, unknown>[] = [], device = "device" in o ? o.device : bob.id;
+	const link = { holder: { resolveTeammate: (d: string) => h.resolveTeammate(d), deviceOnline: () => o.online ?? true, capsFor: () => [], deviceId: alice.id, deviceLabel: "box" }, config: () => ({ ...(device ? { delegate: { device } } : {}) }), request: (b: Record<string, unknown>, from: string, served?: boolean) => (sent.push(b), h.send({ fromSession: from, ...(served ? { served } : {}), device: String(b.device), text: String(b.text), reply: b.reply === true, wait: b.wait as never })) };
+	const hub = startLinkWaits({ slot: world.slot, env: {}, now: Date.now, log: () => {}, run: (async () => "[]") as never, sessions: async () => [], towers: () => world.expose, link: () => link as never, stops: [], tickMs: false });
+	return { sent, tell: (workspaces = ["wA"]) => hub.toDelegate("sb: 1 main of this unattended device: 1 stale.", "1 main of this unattended device: 1 stale", workspaces) };
+}
 /** The three things a box main sends: a wait through its tower, and a question and a notice for the standing main. */
 async function all(h: LinkHolder) {
 	tower().incoming(MAIN, { id: "w1", content: { text: waitCall("please merge") } } as never);
@@ -103,6 +111,10 @@ async function all(h: LinkHolder) {
 	const deps = { now: Date.now, ws: "wA", identity: "sb-tower-wa", link: (b: Record<string, unknown>) => h.send({ fromSession: "sb-tower-wa", served: true, device: String(b.device), text: String(b.text), reply: b.reply === true }) as never, asks: { open: () => {} }, waits: { sent: () => "L9", newId: () => "a".repeat(32), handleOf: () => "h" }, log: (e: string) => void said.push(e) } as never;
 	for (const kind of ["question", "notice"] as const) assert.match((await sendStanding(deps, { id: bob.id, short: "abcdef", label: "mac" }, kind, "the login is missing", "login", MAIN)).text, /went to/);
 	assert.deepEqual(said, ["standing-sent", "standing-sent"]);
+	const d = delegate(h);
+	assert.equal(await d.tell(), undefined, "the server's own notice about its mains goes the same way");
+	assert.deepEqual([d.sent[0]!.device, d.sent[0]!.reply, (d.sent[0]!.wait as { kind: string; what: string }).kind, (d.sent[0]!.wait as { what: string }).what], [bob.id, false, "notice", "1 main of this unattended device: 1 stale"]);
+	assert.equal(await d.tell(["w-gone"]), undefined, "a main of a workspace with no tower: as another tower of the box");
 }
 
 test("a box tower whose pane is stowed (headless off, no run) sends a main's wait, question and notice", async () => {
@@ -126,6 +138,7 @@ test("a box tower with a run on, and a headless one, send them too", async () =>
 	assert.ok(s);
 	await until(() => readService(world.slot, "wA")!.pane !== "", "its pane");
 	assert.equal((await h.send({ fromSession: "sb-tower-wa", served: true, device: bob.id, text: "during the run", reply: false })).ok, true);
+	assert.equal(await delegate(h).tell(), undefined);
 });
 test("headless on: as before", async () => {
 	const { h } = await box(true, false);
@@ -177,4 +190,15 @@ test("a wait that could not be sent is kept and tried again: it goes once when t
 	const before = sends().length;
 	await world.expose!.retryWaits();
 	assert.equal(sends().length, before, "a withdrawn wait never goes");
+});
+
+test("a notice for the delegate that cannot go says why, so it is kept: no delegate named, its device offline, an unknown one, a relay that is down", async () => {
+	const { h } = await box(false, true);
+	assert.equal(await delegate(h, { device: undefined }).tell(), "the policy names no delegate");
+	const off = delegate(h, { online: false });
+	assert.match(String(await off.tell()), /is offline$/);
+	assert.deepEqual(off.sent, []);
+	assert.ok(await delegate(h, { device: "z".repeat(26) }).tell());
+	await h.stop();
+	assert.match(String(await delegate(h).tell()), /./);
 });
