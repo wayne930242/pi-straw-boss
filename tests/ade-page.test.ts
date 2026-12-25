@@ -19,13 +19,13 @@ const settle = () => new Promise((r) => setImmediate(r));
 
 /** The page as main.ts drives it: `go` moves the route and draws again. */
 function world(stored: Record<string, string> = {}) {
-	const kept = new Map(Object.entries(stored)), shell = new El("div"), shows: string[] = [], w = { went: [] as string[], route: { view: "map" } as Route, net: undefined as Net | undefined, shows, info: false };
+	const kept = new Map(Object.entries(stored)), shell = new El("div"), shows: string[] = [], w = { went: [] as string[], route: { view: "map" } as Route, net: undefined as Net | undefined, shows, info: false, steps: 0 };
 	page.body.replaceChildren(shell);
 	const ade = mountAde({
 		shell: shell as never, store: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) },
 		go: (route) => (w.went.push(formatRoute(route)), (w.route = route), draw()),
 		embed: async (key) => (shows.push(`+${key}`), () => void shows.push(`-${key}`)),
-		info: { open: () => w.info, close: () => void (w.info = false) }, now: () => 0,
+		info: { open: () => w.info, close: () => void (w.info = false), back: () => w.steps > 0 && Boolean(w.steps--) }, now: () => 0,
 	});
 	const draw = (on = true) => ade.draw(on, w.net, w.route, w.route.view === "agent" ? sessionOf(w.route.agent) ?? w.route : w.route);
 	const part = (cls: string) => shell.querySelector(`.${cls}`)!;
@@ -112,15 +112,24 @@ test("Escape closes what is open, one at a time, and leaves the agent never", ()
 	w.info = true;
 	assert.deepEqual([w.ade.escape(), w.info, w.ade.escape()], [true, false, false]);
 	assert.deepEqual(w.went, ["a/billing"]);
+	[w.info, w.steps] = [true, 2];
+	assert.deepEqual([w.ade.escape(), w.ade.escape(), w.info, w.ade.escape(), w.info], [true, true, true, true, false], "first out of the document it shows, a step at a time");
 });
 
 const css = (f: string) => readFileSync(new URL(`../gui/${f}`, import.meta.url), "utf8");
 test("on a phone the agent's name stands beside the switch in both languages, and no notice covers the conversation or the search", () => {
-	const sheet = css("ade.css"), phone = sheet.slice(sheet.indexOf("@media (max-width: 640px)")), wide = sheet.slice(sheet.indexOf("@media (min-width: 641px)"), sheet.indexOf("@media (min-width: 1100px)"));
-	assert.match(phone, /:is\(\.comms-head, \.ade-plain > header\) \{ padding-left: 208px; \}/);
-	assert.equal(sheet.split('[lang="en"]').length, 2, "one rule for the wider English words");
-	assert.match(wide, /\[lang="en"\] :is\(\.comms-head/, "and only where the switch has words");
+	const sheet = css("ade.css"), phone = sheet.slice(sheet.indexOf("@media (max-width: 640px)"));
+	assert.match(phone, /:is\(\.comms-head, \.ade-plain > header\) \{ padding-left: 200px; \}/);
 	assert.match(phone, /\.shell > \.ade-list \{ display: none; \}/, "the notices are in the list (below), which shows in the open drawer alone");
+});
+
+test("the first row is 48 px from the top of the window at every width, and a phone's starts 4 px down or under its notch; the switch stands in it", () => {
+	const sheet = css("ade.css"), rules = rulesOf(sheet), of = (part: string) => rules.filter((r) => r.parts.includes(part)).map((r) => r.body).join(";");
+	assert.match(of('html[data-mode="ade"]'), /--ade-h: 48px; --ade-c: 0px;/);
+	assert.equal([...sheet.matchAll(/--ade-h: [^;]+;/g)].length, 2, "one height, and the phone's");
+	assert.match(sheet.slice(sheet.indexOf("@media (max-width: 640px)")), /--ade-c: max\(4px, env\(safe-area-inset-top\)\); --ade-h: calc\(var\(--ade-c\) \+ 48px\);/);
+	assert.match(of('html[data-mode="ade"] body:not([data-route="settings"]) .shell'), /padding: var\(--ade-c\) 8px 0/);
+	assert.match(of('html[data-mode="ade"] body:not([data-route="settings"]) #hud'), /min-height: 0; height: calc\(var\(--ade-h\) - var\(--ade-c\)\); padding: 0; border: 0/);
 });
 
 test("ade.css reaches no other mode: every rule is under the mode's root, and the loud colour is only for what waits for him, an error, or a lost connection (frame 18)", () => {

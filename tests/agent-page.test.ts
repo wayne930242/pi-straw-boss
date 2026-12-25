@@ -23,6 +23,7 @@ const pass = (ms: number) => { clock.now += ms; for (const t of clock.timers.fil
 const { learn, sessionOf } = await import("../gui/agent.ts");
 const { carryDrafts, draftOf, joinDraft, mountComposer } = await import("../gui/composer.ts");
 const { mountFocus } = await import("../gui/views.ts");
+const { docHooks } = await import("../gui/doc.ts");
 const { hotkeyOf } = await import("../gui/hotkeys.ts");
 const { m } = await import("../gui/paraglide/messages.js");
 
@@ -445,6 +446,37 @@ test("F005: in ADE the details sheet takes the focus, and gives it back to its b
 	page.focused = undefined;
 	plain.view.querySelector(".head-info")!.click();
 	assert.ok(page.activeElement === page.body, "the other modes' dossier is as before");
+});
+
+test("in ADE a document opens in the sheet beside the conversation, covers it only once he enlarges it, and leads back a step at a time", async () => {
+	Object.assign(globalThis, { IntersectionObserver: class { observe() {} disconnect() {} } });
+	docHooks.load = async () => ({ text: "# Plan\n\nShip it." });
+	const card = (cap: string, display: string) => ({ cap, display, kind: "text" as const, reason: "Plan ready", revision: 1, onScreen: true }), docs = [card("plan", "docs/plan.md"), card("notes", "docs/notes.md")];
+	const v = await views({ view: "agent", agent: "ds1" }, netOf(unit("ds1", { docs })), undefined, true), at = () => [v.sheet.dataset.doc, v.sheet.classList.contains("full")], part = (cls: string) => v.sheet.querySelector(`.${cls}`)!, row = (n: number) => v.sheet.all((x) => x.classes.has("d-doc"))[n]!;
+	v.focus.history(read("ds1"));
+	v.view.querySelector(".head-info")!.click();
+	row(0).click();
+	await settle();
+	assert.deepEqual([at(), part("ds-name").textContent, part("d-view").textContent.includes("Ship it.")], [["beside", true], "plan.md", true]);
+	assert.ok(page.activeElement === part("ds-back"));
+	assert.equal(v.view.querySelectorAll(".comms-in").length, 1, "the conversation stays");
+	part("ds-size").click();
+	const field = new El("textarea"), body = part("doc-tile");
+	body.append(field);
+	field.focus();
+	const step = () => (assert.equal(v.focus.docStep(), true), at());
+	assert.deepEqual([step(), page.activeElement === part("ds-back"), step(), step()], [["wide", true], true, ["beside", true], [undefined, true]], "out of the field, then smaller, then the facts");
+	assert.ok(page.activeElement === row(0), "on the document he came from");
+	assert.equal(v.focus.docStep(), false, "the next Escape closes the sheet");
+	row(0).click();
+	assert.ok(part("doc-tile").contains(field), "what he typed is still there");
+	await v.snapshot(netOf(unit("ds2", { agent: "ds1", step: 1, from: "ds1", docs })));
+	assert.deepEqual([at(), part("doc-tile").contains(field)], [["beside", true], true], "the agent goes on in another session: the document stays");
+	part("ds-x").click();
+	assert.deepEqual(at(), [undefined, false]);
+	await v.open({ view: "session", ws: "w", key: "other" });
+	assert.equal(v.sheet.querySelector(".doc-tile"), null, "on another agent it is gone");
+	delete docHooks.load;
 });
 
 /** He types: each key goes to what has the focus, as a browser sends it. Those that nothing takes are given back. */

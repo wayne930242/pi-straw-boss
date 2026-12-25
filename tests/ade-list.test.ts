@@ -38,6 +38,47 @@ test("folding: a flipped agent shows its subagents, a flipped project only its n
 	assert.deepEqual(at("p:harbor"), ["# HARBOR [need] shut"]);
 });
 
+test("a finished subagent leaves the list two minutes after its end, but not while he is on it, while it waits for him, or after an error; a search still finds it", () => {
+	const over = (key: string, o: Partial<Unit> = {}) => unit(key, "done", { role: "subagent", ended: true, endedAt: 1000, ...o }), at = (ms: number, o: Partial<Parameters<typeof linesOf>[1]> = {}) => linesOf(net, { ...none, flips: new Set(["a:billing"]), at: 1000 + ms, ...o }).map(say).slice(1);
+	const net = known({ bases: [base("harbor", [unit("billing", "idle", { subs: [over("review"), over("broken", { mark: "error" }), over("asks", { mark: "waiting" }), over("older", { endedAt: undefined })] })])] });
+	assert.deepEqual(at(119_999), ["billing open", "  review [done]", "  broken [done]", "  asks [need]", "  older [done]"]);
+	assert.deepEqual(at(120_000), ["billing open", "  broken [done]", "  asks [need]", "  older [done]"], "an older server says no time: as before");
+	assert.deepEqual(at(120_000, { here: "review" })[1], "  review [done] <");
+	assert.deepEqual(at(120_000, { query: "review" }), ["  review [done]"]);
+	assert.deepEqual(linesOf(known({ bases: [base("harbor", [unit("solo", "idle", { subs: [over("only")] })])] }), { ...none, at: 121_000 }).map(say), ["# HARBOR open", "solo"], "with none left there is no fold");
+});
+
+test("done is news: the word goes once he has opened it, or ten minutes after; the next finish says it again", () => {
+	const net = (since: number | undefined, mark: Mark = "done") => known({ bases: [base("harbor", [unit("billing", mark, { since }), unit("queue")])] }), timers: { fn(): void; ms: number }[] = [], was = [globalThis.setTimeout, globalThis.clearTimeout];
+	Object.assign(globalThis, { setTimeout: (fn: () => void, ms: number) => timers.push({ fn, ms }), clearTimeout() {} });
+	try {
+		let at = 5000;
+		const list = mountList({ flips: { get: () => new Set(), flip() {} }, plain() {}, now: () => at }), el = list.el as unknown as typeof page.body, word = () => el.all((x) => x.classes.has("ade-row"))[1]!.querySelector(".ade-word")!.textContent;
+		page.body.replaceChildren(el as never);
+		list.draw(net(5000), "queue");
+		assert.equal(word(), m.ade_word_done());
+		const lapse = timers.filter((t) => t.ms === 600_000);
+		assert.equal(lapse.length, 1, "one timer for the whole list");
+		at = 605_000;
+		lapse[0]!.fn();
+		assert.equal(word(), "", "by time alone, with no snapshot");
+		list.draw(net(700_000), "queue");
+		at = 700_000;
+		assert.equal(word(), m.ade_word_done());
+		list.draw(net(700_000), "billing");
+		assert.equal(word(), "");
+		list.draw(net(700_000), "queue");
+		assert.equal(word(), "", "seen once is seen");
+		list.draw(net(710_000, "working"), "queue");
+		list.draw(net(720_000), "queue");
+		assert.equal(word(), m.ade_word_done());
+		list.draw(net(undefined), "queue");
+		assert.equal(word(), m.ade_word_done(), "a time nobody knows is no reason to hide it");
+	} finally {
+		[globalThis.setTimeout, globalThis.clearTimeout] = was as [typeof setTimeout, typeof clearTimeout];
+	}
+});
+
 test("the agent he is on is marked, and a subagent he is on is never folded away", () => {
 	const net = known({ bases: [base("harbor", [unit("billing", "working", { subs: [unit("tests", "working", { role: "subagent" })] })])] });
 	assert.deepEqual(linesOf(net, { ...none, here: "tests" }).map(say), ["# HARBOR open", "billing [busy] open", "  tests [busy] <"]);

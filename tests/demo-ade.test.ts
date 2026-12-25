@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { plainError } from "../gui/adeerror.ts";
-import { DIFF_LINES, nearCompact } from "../gui/adelimits.ts";
+import { ANSWER_LINES, DIFF_LINES, nearCompact } from "../gui/adelimits.ts";
 import { learn, sessionOf } from "../gui/agent.ts";
 import { adeFromUrl, adeHistory } from "../gui/demo-ade.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
@@ -24,9 +24,12 @@ test("?ade adds an agent an error stopped, a full one with an edit's diff, and o
 	const edit = near.find((it) => it.diff)!, signs = (sign: string) => edit.diff!.split("\n").filter((l) => l.startsWith(sign)).length;
 	assert.ok(edit.diff!.split("\n").length > DIFF_LINES);
 	assert.deepEqual(edit.edits, [signs("+"), signs("-")]);
+	const over = mains(net).find((u) => u.key === "ade/done")!, about = adeHistory("ade/done")!.find((it) => it.text && it.text.split("\n").length > ANSWER_LINES);
+	assert.deepEqual([over.mark, over.subs.map((s) => [s.ended, typeof s.endedAt])], ["done", Array(3).fill([true, "number"])]);
+	assert.ok(about, "a long answer that a question came after");
 	for (const n of [1, 2]) {
 		t.mock.timers.tick(n === 1 ? 5000 : 3000);
-		assert.equal(mains(net).length, 2, "the one before has left");
+		assert.equal(mains(net).length, 3, "the one before has left");
 		t.mock.timers.tick(2000);
 		assert.equal(sessionOf("ade/hand")?.key, `ade/hand-${n}`);
 		assert.ok(adeHistory(`ade/hand-${n}`)!.at(-1)!.text!.includes(`session ${n + 1} `));

@@ -99,6 +99,28 @@ test("an answer over the limit folds, the newest never; he opens it, and it stay
 	assert.deepEqual([entry(2).hasAttribute("data-newest"), entry(3).hasAttribute("data-newest"), entry(0).hasAttribute("data-open")], [false, true, true]);
 });
 
+test("nothing he is asked is folded: an answer with a block to answer, and the last one before a question, also when the question is on the next page", async () => {
+	mode("ade");
+	const body = long(ANSWER_LINES + 5), ask = (id: string): Item => call(id, "ask_user_question", "Which one?"), end = says("z", "done"), folded = (w: ReturnType<typeof log>, n: number) => w.cls("tx")[n]!.find((el) => el.classes.has("ade-fold")).length > 0 && !w.cls("tx")[n]!.hasAttribute("data-open");
+	const block = (kind: string) => folded(log([says("a", `${body}\n\n\`\`\`${kind}\nx: 1\n\`\`\``), end]), 0);
+	assert.deepEqual(["options", "form", "review", "suggest", "checklist", "diff", "table"].map(block), [false, false, false, false, false, true, true]);
+	assert.deepEqual([0, 1].map((n) => folded(log([says("a", body), says("b", body), ask("q"), result("q"), end]), n)), [true, false]);
+	assert.equal(folded(log([{ ...says("a", body), tools: [{ id: "c-q", name: "robot_hand", summary: "Run it" }] }, end]), 0), false, "words and question in one entry");
+	assert.equal(folded(log([says("a", body), { id: "u", kind: "user", text: "ok", at: AT }, ask("q"), end]), 0), true, "his own message came between");
+	const at = new El("div"), g = globalThis as Record<string, unknown>, was = g.IntersectionObserver;
+	let top: (() => void) | undefined;
+	g.IntersectionObserver = class { constructor(on: (seen: { isIntersecting: boolean }[]) => void) { top ??= () => on([{ isIntersecting: true }]); } observe() {} disconnect() {} };
+	page.body.replaceChildren(at);
+	const chat = mountChat(at as never, { older: async () => ({ items: [says("a", body)] }), latest: async () => ({ items: [] }), entry: async () => undefined } as never, { who: () => ({ key: "a1", name: "main", role: "main", mark: "idle" as const }), link: () => undefined, page: true });
+	chat.apply({ key: "a1", reset: true, items: [ask("q"), end], before: "cur" } as never);
+	g.IntersectionObserver = was;
+	top!();
+	await settle();
+	await settle();
+	const first = at.find((el) => el.classes.has("tx"))[0]!;
+	assert.ok(first.textContent.includes("line 0") && first.hasAttribute("data-open"));
+});
+
 test("the lines of an answer are counted by the column's width, a wide character as two", () => {
 	assert.deepEqual([linesOf("a"), linesOf("a\n\nb"), linesOf("x".repeat(97)), linesOf("字".repeat(48)), linesOf("字".repeat(49))], [1, 2, 2, 1, 2]);
 });
@@ -192,6 +214,15 @@ test("a wait's card starts open and can be set aside; it goes when the tower is 
 	assert.equal(card.dataset.folded, "true", "a new snapshot leaves it aside");
 	w.update({ net: net() });
 	assert.equal(w.cls("wait-card").length, 0);
+});
+
+test("a wait's card at the end shows every part whole, with no More", () => {
+	mode("ade");
+	const w = ended(), text = "a reason that is longer than the three lines a phone holds, told in full because he decides on it here and now, not after a press";
+	w.update({ net: net({ ...wait("W1", "a1"), card: { ...wait("W1", "a1").card!, happened: text } }) });
+	const card = w.cls("wait-card")[0]!;
+	assert.deepEqual([card.find((el) => el.classes.has("wc-more")).length, card.find((el) => el.classes.has("wc-clamp")).length], [0, 0]);
+	assert.ok(card.find((el) => el.classes.has("wc-text")).some((el) => el.textContent === text));
 });
 
 test("the error card says what happened and goes on once; one that did not go can be pressed again", async () => {
