@@ -188,7 +188,7 @@ test("a worker alone suspends kept stale and finished notices until the main is 
 	for (const m of w.mains) m.workers = ["builder"];
 	link.up = true;
 	await pass(watch, 1);
-	assert.deepEqual(link.sent, []);
+	assert.equal(link.sent.length, 0);
 	for (const m of w.mains) m.workers = [];
 	await pass(watch, 1);
 	assert.deepEqual(link.sent.map((m) => m.what), ["2 mains of this unattended device: 1 stale, 1 finished"]);
