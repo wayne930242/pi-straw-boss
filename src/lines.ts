@@ -326,14 +326,16 @@ export function openLine(d: LineDeps) {
 		/** Its place in the kept order. None for one that came since or gave its booking up. */
 		const at = ({ entry: { id } }: Waiter) => (moves.get(id) === "none" ? undefined : slot.get(id));
 		const goesBefore = (a: Waiter, b: Waiter) => compareRank(ranks.get(a.entry.id)!, ranks.get(b.entry.id)!) < 0;
+		/** A booking whose time has come stands first, unless somebody gave it another place since. */
+		const leads = (x: Waiter) => due.includes(x) && !(x.entry.pin && x.entry.pin.at >= x.entry.booked!);
 		/** Those of the kept order as they stand, with who came, rose or fell since. */
 		function standing(): Waiter[] {
 			const loose = new Set(list.filter((w) => at(w) === undefined || (due.includes(w) ? w.entry.booked! > order!.at : !w.entry.pin && moves.get(w.entry.id) !== undefined)));
 			const line = [...list, ...offers].filter((w) => !loose.has(w) && at(w) !== undefined).sort((a, b) => at(a)! - at(b)!), stayed = new Set(line);
-			for (const w of loose) if (due.includes(w)) line.splice(line.findLastIndex((x) => due.includes(x) && x.entry.booked! <= w.entry.booked!) + 1, 0, w);
+			for (const w of loose) if (due.includes(w)) line.splice(line.findLastIndex((x) => leads(x) && x.entry.booked! <= w.entry.booked!) + 1, 0, w);
 			for (const w of loose) if (!due.includes(w)) {
-				const from = at(w) === undefined ? line.length : line.findLastIndex((x) => stayed.has(x) && at(x)! < at(w)!) + 1;
-				line.splice(moves.get(w.entry.id) === "down" ? fall(line, w, from) : rise(line, w, from), 0, w);
+				const next = at(w) === undefined ? -1 : line.findIndex((x) => stayed.has(x) && at(x)! > at(w)!), last = line.findLastIndex((x) => stayed.has(x) && at(x)! < at(w)!) + 1;
+				line.splice(moves.get(w.entry.id) === "down" ? fall(line, w, last) : rise(line, w, next < 0 ? line.length : next), 0, w);
 			}
 			return line;
 		}
@@ -343,8 +345,8 @@ export function openLine(d: LineDeps) {
 			let to = from;
 			for (let i = from - 1; i >= 0; i--) {
 				const x = line[i]!, offered = offers.includes(x), given = x.entry.pin !== undefined || (offered && lineTier(x.entry) !== "urgent");
-				if (x.entry.with !== undefined) continue;
-				if (due.includes(x) || (!given && (offered || goesBefore(x, w)))) break;
+				if (x.entry.with !== undefined) { if (to === i + 1 && (urgent || !x.entry.pin) && goesBefore(w, x)) to = i; continue; }
+				if (leads(x) || (!given && (offered || goesBefore(x, w)))) break;
 				if (urgent || !given) to = i;
 			}
 			return to;
@@ -354,8 +356,9 @@ export function openLine(d: LineDeps) {
 			let to = from;
 			for (let i = from; i < line.length; i++) {
 				const x = line[i]!;
-				if (x.entry.with !== undefined || offers.includes(x)) continue;
-				if (due.includes(x) || goesBefore(x, w)) to = i + 1;
+				if (offers.includes(x)) continue;
+				if (x.entry.with !== undefined) { if (to === i && goesBefore(x, w)) to = i + 1; continue; }
+				if (leads(x) || goesBefore(x, w)) to = i + 1;
 				else if (!x.entry.pin) break;
 			}
 			return to;
@@ -369,10 +372,10 @@ export function openLine(d: LineDeps) {
 		}
 		/** Whether a place given at `at` still counts for this entry: not one from before the time it had booked, once that has come, or it would lose the start it was promised. */
 		const holds = (w: Waiter, at: number) => !due.includes(w) || at >= w.entry.booked!;
-		// Then each place given since, beside the entry it names, in the order they were given: it moves that one from where it stood, and nobody else.
+		// Then each place given since, beside the entry it names, in the order they were given: it moves that one from where it stood, and nobody else.  Beside a command of an older sb only a waiter counts as the one it stands beside, as that one reads it.
 		for (const w of all.filter((x) => !offers.includes(x) && x.entry.pin && x.entry.pin.at > (order?.at ?? -1) && holds(x, x.entry.pin.at)).sort((a, b) => a.entry.pin!.at - b.entry.pin!.at)) {
 			const pin = w.entry.pin!, target = all.find((x) => x.entry.id === (pin.before ?? pin.behind));
-			if (!target || target === w || !holds(target, pin.at)) continue;
+			if (!target || target === w || !holds(target, pin.at) || (!order && !whole && offers.includes(target))) continue;
 			all.splice(all.indexOf(w), 1);
 			all.splice(all.indexOf(target) + (pin.before === undefined ? 1 : 0), 0, w);
 		}
