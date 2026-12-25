@@ -1,5 +1,7 @@
 import { clean } from "../board.ts";
 import { ACT_ON_IT } from "../moments.ts";
+import { digestOf } from "../owners.ts";
+import { rowsFromMemory } from "./waitlist.ts";
 import type { Locale } from "../locale.ts";
 import { UNATTENDED } from "./autoops.ts";
 import type { AnsweredBy } from "./ledger.ts";
@@ -86,6 +88,10 @@ export function pressWait(m: Memory, now: number, json: Record<string, unknown>,
 	if (!act) throw new Error(`act is ${ACTS.join(", ")}`);
 	const e = findWait(m, json.id), id = e.id;
 	if (e.for !== "boss") throw new Refused(`${id} waits for a session, not for the boss`);
+	if (json.sheetDigest !== undefined) {
+		const seen = rowsFromMemory(m, now).find(row => row.id === id);
+		if (!seen || digestOf([seen]) !== json.sheetDigest) throw new Refused(`${id} changed or closed after it was shown; read it again`);
+	}
 	let reason: string | undefined;
 	if (json.reason !== undefined && json.reason !== "") {
 		if (act !== "decline") throw new Error("only a decline takes a reason");
@@ -211,6 +217,7 @@ export async function lateNotice(d: PressDeps, workspace: string, json: Record<s
  */
 export async function pressRequest(d: PressDeps, workspace: string, json: Record<string, unknown>, via: PressDoor = "pi"): Promise<{ status: number; body: Record<string, unknown> }> {
 	if (typeof json.id !== "string") return { status: 400, body: { error: "bad_request", reason: "A press names the wait (id)" } };
+	if (json.sheetDigest !== undefined && d.autoOn?.()) return { status: 409, body: { error: "refused", reason: "auto mode started" } };
 	if (json.act === "secret" && d.autoOn?.()) return { status: 409, body: { error: "refused", reason: "end auto mode first (/boss auto off): a secret is entered at the keyboard" } };
 	if (json.value !== undefined) return { status: 400, body: { error: "bad_request", reason: "A press carries no value: a secret is entered in the terminal, never here" } };
 	let plan: Plan;

@@ -17,6 +17,8 @@ export const SESSION_PID = "SB_SESSION_PID";
 /** The project of the session, whose lead may order its entries: that of the folder its main runs in. Its subagents have their main's (host/jobenv.ts `projectExports`), wherever they work. */
 export const SESSION_PROJECT = "SB_SESSION_PROJECT";
 const CALLS = /\bturn\s+(?:run|join)\b/;
+/** Set while a shell call of a teammate's turn runs, whatever it runs (a script or a quoted word hides a name): that turn speaks for no main and sets no target for the boss (server/autocli.ts). */
+export const TURN_REMOTE = "SB_TURN_REMOTE";
 
 /** What an entry takes from a todo. */
 export interface TodoMark { uid?: string; title: string; tier?: Tier }
@@ -40,15 +42,17 @@ const closedOf = (data: unknown): string[] => {
 	const tasks = (data as { tasks?: unknown } | undefined)?.tasks;
 	return Array.isArray(tasks) ? tasks.flatMap((t: { uid?: unknown; status?: unknown; moved?: unknown } | null) => (typeof t?.uid === "string" && (t.status === "completed" || (t.status === "deleted" && !t.moved)) ? [t.uid] : [])) : [];
 };
-export interface MarkDeps { /** Hears of the todos that were closed: an entry of theirs may still wait (lineops.ts `askClosed`). */ closed?(uids: ReadonlySet<string>): void; env: NodeJS.ProcessEnv; bossTurn(): boolean; /** The project of a main. None in a subagent, which has it from its launch. */ project?(): string | undefined; /** The session's own todo in progress. None in a subagent, whose entry names the todo of its launch (`SB_TODO`, `SB_TIER`). */ todo?(ctx: ExtensionContext): TodoMark | undefined }
+export interface MarkDeps { /** Hears of the todos that were closed: an entry of theirs may still wait (lineops.ts `askClosed`). */ closed?(uids: ReadonlySet<string>): void; env: NodeJS.ProcessEnv; bossTurn(): boolean; /** A teammate's turn runs (Straw Link). */ remote?(): boolean; /** The project of a main. None in a subagent, which has it from its launch. */ project?(): string | undefined; /** The session's own todo in progress. None in a subagent, whose entry names the todo of its launch (`SB_TODO`, `SB_TIER`). */ todo?(ctx: ExtensionContext): TodoMark | undefined }
 export function turnMark(pi: Pick<ExtensionAPI, "on"> & Partial<Pick<ExtensionAPI, "events">>, d: MarkDeps): void {
-	const open = new Set<string>(), clear = () => { open.clear(); delete d.env[TURN_BOSS]; delete d.env[TURN_TODO]; };
+	const open = new Set<string>(), clear = () => { open.clear(); delete d.env[TURN_BOSS]; delete d.env[TURN_TODO]; delete d.env[TURN_REMOTE]; };
 	clear(); // a pi started from a marked command
 	d.env[SESSION_PID] = String(process.pid);
 	if (d.project) { const project = d.project(); if (project) d.env[SESSION_PROJECT] = project; else delete d.env[SESSION_PROJECT]; }
 	pi.on("tool_call", (event, ctx) => {
 		const command = (event.input as { command?: unknown } | undefined)?.command;
-		if ((event.toolName !== "bash" && event.toolName !== "MonitorCreate") || typeof command !== "string" || !CALLS.test(command)) return;
+		if ((event.toolName !== "bash" && event.toolName !== "MonitorCreate") || typeof command !== "string") return;
+		if (d.remote?.()) (open.add(event.toolCallId), (d.env[TURN_REMOTE] = "1"));
+		if (!CALLS.test(command)) return;
 		const todo = (() => { try { return d.todo?.(ctx); } catch { return undefined; } })(), boss = d.bossTurn(); // a replaced session's context throws: no todo
 		if (!boss && !todo) return;
 		open.add(event.toolCallId);

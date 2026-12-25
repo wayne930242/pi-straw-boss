@@ -7,6 +7,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { underBoss } from "../src/autoscope.ts";
 import { cancelledText, refusedText, tailOf } from "../src/autotext.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
+import { digestOf } from "../src/owners.ts";
 import type { Here } from "../src/heremark.ts";
 import { HEAD_TOWER_TOOLS, RUN_TOWER_TOOLS } from "../src/runallow.ts";
 import { UNATTENDED } from "../src/server/autoops.ts";
@@ -188,6 +189,19 @@ test("boss_wait_ask: a stale questionnaire is aborted and a late answer is ignor
 	assert.match(await result, /answered elsewhere first/); assert.equal(h.sent.length, 0);
 });
 
+test("the sheet's press binds to the exact row even between a refresh and Enter, and a stale decline cannot undo another answer", async () => {
+	const h = harness(); h.plant("wA", { id: "W1", card: card(CHOICE) as never });
+	const read = () => waitList({ slot: h.slot, now: () => NOW, locale: "en" }, [{ workspace: "wA", label: "Alpha" }], undefined).towers[0]!.waits[0]!;
+	const old = digestOf([read()]);
+	updateMemory(h.slot, "wA", NOW, m => { m.entries[0]!.card!.do = "New choice?"; });
+	const send = (sheetDigest: string) => h.press("wA", { id: "W1", act: "choose", option: 1, sheetDigest }, "ask");
+	assert.equal((await send(old)).status, 409);
+	const fresh = digestOf([read()]); h.setAuto(true); assert.equal((await send(fresh)).status, 409);
+	h.setAuto(false); assert.equal((await send(fresh)).status, 200);
+	assert.equal((await h.press("wA", { id: "W1", act: "decline", sheetDigest: fresh }, "ask")).status, 409);
+	assert.equal(h.wait("wA", "W1").press?.act, "choose"); assert.equal(h.notices.length, 1);
+});
+
 test("the scope: a main is shown only the cards it raised, a tower run its tower's, the head's run any; an id outside the scope or pressed already is said and not drawn", async () => {
 	const plantAll = (h: ReturnType<typeof harness>) => {
 		h.plant("wA", { id: "W1", card: card() as never });
@@ -325,7 +339,7 @@ test("auto mode starting while the dialog is open aborts it at the next look: th
 	await until(() => h.dialogs.length === 1, "the dialog");
 	h.setAuto(true);
 	await h.look();
-	assert.deepEqual((await pending).split("\n"), [`W2: ${cancelledText(iso(NOW), WAIT_ASK, "main")}`, "W1: not shown (auto mode started); it stays parked for the boss."]);
+	assert.equal(await pending, `W2: ${cancelledText(iso(NOW), WAIT_ASK, "main")}\nW1: not shown (auto mode started); it stays parked for the boss.`);
 	assert.equal(h.dialogs.length, 1);
 	assert.equal(h.sent.length, 0);
 });

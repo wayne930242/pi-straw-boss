@@ -26,7 +26,7 @@ export interface FollowDeps {
 	call?(request: Request): Promise<Reply>;
 }
 export const PRIMARY_UNREACHABLE = "the primary sb server of this computer is not running, so auto mode cannot be changed from here";
-const FORWARDED = ["auto-state", "auto-on", "auto-off", "auto-confirm", "auto-note", "auto-decided"];
+const FORWARDED = ["auto-state", "auto-on", "auto-off", "auto-confirm", "auto-note", "auto-decided", "auto-printed"];
 
 export function createAutoFollower(d: FollowDeps): AutoFollower {
 	const listeners = new Set<(change: Change) => void>();

@@ -7,7 +7,7 @@ import { answerOk, type BlockAnswer, createCaps, type Doc, docsOf, type Fields, 
 import type { Session } from "./intercom/session.ts";
 import { canonical } from "./history.ts";
 import type { Queued, Ref } from "./net.ts";
-import { type Answer, type Answerable, type Dialog, OWNERS, questionsDigest, type Reply, selectDigest, type Then } from "./owners.ts";
+import { type Answer, type Answerable, type Dialog, OWNERS, questionsDigest, type Reply, REPLY_BYTES, selectDigest, type Then } from "./owners.ts";
 import { type Ask, checkCommands, type Cmd } from "./commands.ts";
 import { checkProbe, type Editor } from "./probe.ts";
 import { checkPull, type Pull } from "./pull.ts";
@@ -36,7 +36,7 @@ export const PROBE_MS = 1000, PROBE_AGAIN_MS = 3000;
 export const PARK_MS = 60_000;
 /** How long a reload pass's ask waits for its session (reloadself.ts reads its pane list once). */
 export const RELOAD_MS = 10_000;
-const ACK_MS = 5000, FORM_MS = 5000, KEEP_MS = 600_000, KEEP = 256, MAX_TEXT = 8192, MAX_NOTE = 2048, MAX_ALL = 12_288;
+const ACK_MS = 5000, FORM_MS = 5000, KEEP_MS = 600_000, KEEP = 256;
 export const ANSWER_ID = /^[A-Za-z0-9_-]{16,64}$/, CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 interface Channel { snapshot(): { connected: boolean; owner?: { sessionId: string; epoch: string } }; publish(payload: unknown, options?: { audience?: "owner" | "capable"; ownerOnly?: boolean }): void }
 type Event = { type: string; fromSessionId?: string; sessionId?: string; owner?: { sessionId: string; epoch: string }; payload?: unknown };
@@ -101,13 +101,13 @@ export function checkAnswer(t: Answerable, json: Record<string, unknown>): { cho
 	for (const [i, q] of qs.entries()) {
 		const r = (answers[i] ?? {}) as Record<string, unknown>, picks = (r.choices ?? []) as number[], n = `Question ${i + 1}: `;
 		if (!Array.isArray(picks) || new Set(picks).size !== picks.length || !picks.every((p) => Number.isInteger(p) && p >= 0 && p < q.options.length) || (!q.multiple && picks.length > 1)) return `${n}pick from its options.`;
-		const text = r.text === undefined ? undefined : words(r.text, MAX_TEXT), note = r.note === undefined || r.note === "" ? undefined : words(r.note, MAX_NOTE);
+		const text = r.text === undefined ? undefined : words(r.text, REPLY_BYTES.text), note = r.note === undefined || r.note === "" ? undefined : words(r.note, REPLY_BYTES.note);
 		if (text === null || note === null) return `${n}the text is blank, too long, or has control characters.`;
 		if (!picks.length && text === undefined) return `${n}pick an option or write your own answer.`;
 		if (!q.multiple && picks.length && text !== undefined) return `${n}pick an option or write your own answer, not both.`;
 		out.push({ ...(picks.length ? { choices: picks } : {}), ...(text !== undefined ? { text } : {}), ...(note ? { note } : {}) });
 	}
-	return Buffer.byteLength(JSON.stringify(out)) > MAX_ALL ? "The answers are too long together." : { answers: out };
+	return Buffer.byteLength(JSON.stringify(out)) > REPLY_BYTES.all ? "The answers are too long together." : { answers: out };
 }
 
 export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?: (note: AllowNote) => void) {
