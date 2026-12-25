@@ -169,7 +169,7 @@ Enter 看內容或改答案 · s 送出 · Esc 離開
 - **`s`** shows the number marked, confirms that all appeared on screen and counts them by kind.
   In a sheet he opened himself, Enter sends after a fresh check. ← goes back to edit, Esc leaves without sending and any other key returns to the list without marking.
   In a sheet the agent opened, the cursor starts on **Back to the list**: ↓ moves to the send row, and Enter sends only from there.
-  In both, an Enter within one second of the confirmation appearing goes back to the list.
+  In both, an Enter within one second of the confirmation appearing goes back to the list, which says that nothing was sent and waits for ↑ or ↓: more Enters must not open a card and change its answer.
 - **Esc** from the list leaves with nothing sent. Marks survive a reload of the same session in the same process, by card key and digest.
 - New cards join their group while the sheet is open and never move the row he is on.
 - Doubles are not merged. Merging needs someone to reword two cards, and that is the copy he ruled out. Cards of one project stand together, which is where doubles meet.
@@ -181,7 +181,7 @@ Herdr shows the pane as waiting for an answer while the sheet is open.
 When the tool opens the sheet, the footer says **Press ↑ or ↓ to begin; Esc closes**.
 The same lock applies to restored drafts, a refresh that closes a detail or confirmation, and a change to or removal of the card under the list cursor.
 It also applies when cards arrive in an empty list.
-Waiting never unlocks the sheet, and neither does the repeat event of an arrow already held. Opening it by command without a draft needs no unlocking.
+Waiting never unlocks the sheet, and neither does the repeat event of an arrow already held. Opening it by command without a draft needs no unlocking, unless it took more than a second to appear: by then he may be typing elsewhere, so it counts as one the agent opened.
 A terminal without the Kitty protocol reports a held arrow as separate presses, so a held arrow can unlock the sheet there; the confirmation below still stops the text after it.
 The first arrow moves the cursor, and consecutive arrows move it even before the next frame. Opening, marking and sending require a frame showing the target.
 Typing within 30 ms of the unlocking arrows keeps the sheet locked.
@@ -190,7 +190,8 @@ One stray arrow can still unlock a sheet the agent opened while he types for els
 The sentence that follows may tick cards, since `a` and Space are part of it. It must not send them.
 No pause and no speed tells a typed `s` and Enter from meant ones, so sending there needs a key that no text produces.
 That key is ↓, which already moves through every list of the sheet, and the confirmation names it.
-The cursor starts on the harmless row, a repeat event does not move it, and the send row must be on screen before Enter counts.
+The cursor starts on the harmless row, a repeat event does not move it, nor does a ↓ in the first second of the confirmation, and the send row must be on screen before Enter counts.
+What remains needs a stray arrow, a tick, an `s` and, over a second later, another stray ↓ and an Enter.
 
 If a look finishes in the 30 ms after Space, `a` or `A`, the key still works unless a card it acts on changed. In that case the sheet asks for the key again.
 If Enter arrives during a check, the confirmation says **Checking…**. The same check accepts that Enter once if the confirmation still stands and the marked versions match.
@@ -201,7 +202,7 @@ The editor counts remaining characters against 2,048 bytes for a condition or 8,
 A paste keeps tabs and newlines and reports the number of other control characters removed.
 A failed look pauses sending until the server answers and the sheet checks the card versions again.
 After 60 seconds of failures the sheet closes and reports what it kept. It restores a draft only for the same session, card and digest.
-When a card changes or closes, the terminal prints the draft and the words inside its mark for copying. It does the same when his own key removes such a mark.
+When a card changes or closes, the terminal prints the draft and the words inside its mark for copying. It does the same when his own key removes such a mark, or puts a condition in place of his own answer or the other way round.
 On `/new`, `/resume` or a fork, pi clears the chat after the session has ended, so the next session of the same process shows the words.
 On quit they go to stdout once the screen has stopped. They are never in a tool result or a file.
 The result of answers on their way when the session ends follows the same path. The shutdown waits up to two seconds for it, then says the result is unknown.
@@ -211,7 +212,7 @@ The collector's status line follows a rotation and returns after a teammate's tu
 ### 清單操作與草稿
 
 打開清單時，Herdr 會顯示這個分頁正在等你回答。
-自己輸入 `/boss auto ask` 可直接操作，重開草稿時除外。
+自己輸入 `/boss auto ask` 可直接操作，重開草稿或清單超過一秒才出現時除外。
 智慧體打開清單、重開草稿、更新後自動退回清單、游標所在的卡片變更或關閉，或空的清單收到新卡片時，底下會顯示「按 ↑ 或 ↓ 開始作答，Esc 先關閉」。
 等再久也不會解鎖，在能分辨長按的終端機上，原本就按住不放的箭頭也不會。第一下箭頭就會移動游標，連按也算；要打開、勾選或送出，必須先看到對應的畫面。
 解鎖的箭頭與打字相隔不到 30 毫秒，清單仍會鎖住。
@@ -222,7 +223,7 @@ The collector's status line follows a rotation and returns after a teammate's tu
 卡片裡還有選項沒顯示過，按 Enter 會先捲到那裡。
 按 `s` 核對張數和種類，確認每張都顯示過，再按 Enter 送出。
 如果清單是智慧體打開的，要先按 ↓ 移到「送出」，再按 Enter。你可能還在打別的字，而一句話裡可以有 `s` 和 Enter，不會有箭頭。
-核對畫面出現不到一秒就按 Enter，會退回清單，不會送出。
+核對畫面出現不到一秒就按 Enter，會退回清單並告訴你沒有送出，先按 ↑ 或 ↓ 再繼續。
 看到「檢查中」不用再按一次。確認畫面還在、勾選的卡片也都沒變，檢查通過就會送出。
 按 ← 修改，按 Esc 離開不送，其他鍵退回清單。
 同一個工作階段執行 `/reload` 會保留勾選，內容改過的卡片除外。

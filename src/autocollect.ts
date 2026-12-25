@@ -92,7 +92,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			// The reply takes milliseconds. Past two seconds the result follows on its own, to the session then on screen.
 			const { cards, done } = sending, late = Promise.withResolvers<void>(), stop = timer(late.resolve, 2000);
 			await Promise.race([done, late.promise]); stop();
-			if (sending) say(zh ? `${cards} 張已送出，還不知道結果。用 /boss auto ask 核對。` : `Sent ${cards}, result not known yet. Check with /boss auto ask.`);
+			if (sending) say(zh ? `${cards} 張正在送出，還不知道結果。用 /boss auto ask 核對。` : `Sending ${cards}, result not known yet. Check with /boss auto ask.`);
 		}
 		if (event.reason === "reload" && (marks.size || memory.draft)) {
 			processState[KEPT] = { dir: guiDir, session: ctx.sessionManager.getSessionId(), memory: { marks: new Map(marks), draft: memory.draft } };
@@ -158,6 +158,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 		const zh = lang() === "zh-TW", no = stopped();
 		if (no) throw new Error(no);
 		if (tool && !d.ask) return;
+		const asked = cfg.now();
 		const current = await get(tool ? "never" : "boss").catch(e => {
 			if (!tool || collecting(readRound(guiDir))) throw new Error(`${String(e)} · ${marks.size} marks kept. /boss auto ask`);
 			return undefined;
@@ -174,7 +175,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			if (first.waits.auto || first.round?.state === "night" || stopped() || ac.signal.aborted) throw new Error(stopped() ?? "Sheet stopped");
 			if (collecting(first.round)) watch();
 			message = await asBoss(() => d.here(async () => {
-				const out = await drawSheet({ showDraft, blocked: (active, label) => questionStatus(pi, active, label), tool, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
+				const out = await drawSheet({ showDraft, blocked: (active, label) => questionStatus(pi, active, label), tool: tool || cfg.now() - asked > 1000, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
 				if (out.batch) { batch = true; sending = { cards: out.batch.size, done: over.promise }; }
 				const result = out.batch ? await send(out.batch, ac.signal, zh) : out.reason;
 				return [...out.changed, result, ...(!shutdown && (!out.batch || marks.size) ? [kept()] : [])].join("\n");

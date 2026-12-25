@@ -1359,7 +1359,7 @@ Enter opens the full card. On a need card he can pick an option, add a condition
 If options have not appeared yet, Enter scrolls to them before it can mark an answer.
 `s` shows counts by kind. In a sheet he opened himself Enter confirms, ← returns to editing, Esc leaves without sending and any other key returns to the list.
 In a sheet the tool opened, he moves to the send row with ↓ before Enter sends, since what he types for elsewhere can hold an `s` and an Enter but no arrow.
-In both, an Enter within a second of the confirmation appearing returns to the list.
+In both, an Enter within a second of the confirmation appearing returns to the list, which then waits for ↑ or ↓. A sheet he asked for that took over a second to appear counts as one the tool opened.
 Marks survive ten idle minutes and a reload in the same session.
 A failed look pauses sending. After a minute without a reply the sheet closes, keeping the draft for the same card and digest.
 What the sheet still has to say when its session ends (a draft, his words inside marks, the result of answers on their way) waits in the process for the next `session_start`, or goes to stdout when the process ends (`src/sheetwords.ts`).

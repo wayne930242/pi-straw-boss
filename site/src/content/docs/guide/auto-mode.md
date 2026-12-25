@@ -28,9 +28,9 @@ Otherwise, you can use the sheet immediately when you open it yourself.
   Pick an option, press `n` to add a condition, write your own answer or decline.
   Choose separately for each wait card.
 - Press `s` to review the counts, then Enter to send your answers directly to the askers.
-  If the agent opened the sheet, press ↓ to move to **Send** first, then Enter.
+  If the agent opened the sheet, or it took more than a second to appear, press ↓ to move to **Send** first, then Enter.
   This way, a sentence you were typing for the prompt can’t send anything.
-  An Enter in the first second takes you back to the list.
+  An Enter in the first second sends nothing and takes you back to the list. Press ↑ or ↓ to go on.
   If you see **Checking…**, one Enter is enough. If a marked card changes or closes, nothing is sent.
   Press ← to edit or Esc to leave without sending. Other keys return to the list; in a sheet the agent opened, ↑ and ↓ move between the two rows.
   Pasting or holding a key cannot confirm a batch.

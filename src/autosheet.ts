@@ -57,7 +57,7 @@ export interface SheetMemory {
 	draft?: { key: string; name: string; digest: string; index: number; field: "note" | "text"; text: string };
 }
 interface Screen {
-	memory: SheetMemory; tool: boolean; lang: Locale; ui: Pick<ExtensionContext["ui"], "custom">; first: Snapshot;
+	memory: SheetMemory; /** It came up without a key he just pressed: locked at first, and with a send row. */ tool: boolean; lang: Locale; ui: Pick<ExtensionContext["ui"], "custom">; first: Snapshot;
 	blocked(active: boolean, label: string): void;
 	showDraft(name: string, text: string): void;
 	signal: AbortSignal; stopped(): string | undefined; now(): number;
@@ -87,8 +87,10 @@ export async function drawSheet(d: Screen): Promise<End> {
 	};
 	const lose = (key: string) => { const m = marks.get(key), words = m && wordsOf(m); if (words) d.showDraft(m.name, words); };
 	const unmark = (key: string) => { lose(key); return marks.delete(key); };
+	const field = (answer?: Mark["answer"]) => !answer || !("replies" in answer) ? undefined : answer.replies[0].note !== undefined ? "note" : answer.replies[0].text !== undefined ? "text" : undefined;
 	const mark = (r: Row, label: string, answer: Mark["answer"]) => {
-		if (!wordsOf({ answer })) lose(r.key);
+		// Words he just edited are his to change. Those of the other kind were not in the editor.
+		if (field(answer) !== field(marks.get(r.key)?.answer)) lose(r.key);
 		marks.set(r.key, { name: r.name, digest: r.digest, answerId: randomUUID(), label, answer });
 	};
 	const recommend = (r: Row) => { if (r.card && seen.get(r.key) === r.digest && !marks.has(r.key)) { const o = choices(r)[0]!; mark(r, o.label, o.answer!); } };
@@ -141,6 +143,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 		await d.ui.custom<void>((tui, theme, _keys, done) => {
 			let settled = false, checking = false, active = d.now(), drawn = false, editor: ReturnType<typeof sheetField> | undefined, focused = true;
 			let failedSince: number | undefined, pendingSend: Marks | undefined, waiting: { data: string; on: string } | undefined;
+			const renewed = zh ? "清單剛更新，請再按一次" : "The list just changed. Press the key again";
 			const offline = zh ? "伺服器沒有回應，暫停送出" : "Server not responding. Sending paused";
 			const finish = (reason?: string, batch?: Marks) => {
 				if (settled) return;
@@ -172,7 +175,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 					const shown = versions(list); update(next);
 					if (waiting && (locked || waiting.on !== actsOn(waiting.data))) {
 						stopKey(); waiting = undefined;
-						if (!locked) hint = zh ? "清單剛更新，請再按一次" : "The list just changed. Press the key again";
+						if (!locked) hint = renewed;
 					}
 					if (pendingSend && confirm === pendingSend && drawn && !d.stopped() && !signal.aborted) return finish(undefined, pendingSend);
 					if (!confirm && versions(list) !== shown) drawn = false;
@@ -207,9 +210,11 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (confirm) {
 					if (back) return finish(left);
 					// Nobody asked for a sheet the agent opened, so he may still be typing for elsewhere, and a sentence can hold an `s` and an Enter with any pause between. Only an arrow is never part of a text.
-					if (d.tool && step) { if (drawn && sendRow !== step > 0) { sendRow = step > 0; pendingSend = undefined; drawn = false; } return; }
+					if (d.tool && step) { if (drawn && sendRow !== step > 0 && (step < 0 || lastKey - confirmAt >= 1000)) { sendRow = step > 0; pendingSend = undefined; drawn = false; } return; }
 					if (enter && !drawn) return;
-					if (!enter || lastKey - confirmAt < 1000 || (d.tool && !sendRow)) { confirm = undefined; drawn = false; }
+					const early = enter && lastKey - confirmAt < 1000;
+					if (early) { locked = true; unlocking = false; hint = zh ? "太快，沒有送出。請看過張數再送" : "Too soon, nothing sent. Read the counts first"; }
+					if (!enter || early || (d.tool && !sendRow)) { confirm = undefined; drawn = false; }
 					else if (failedSince === undefined) void refresh(confirm);
 					return;
 				}
@@ -280,7 +285,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 						waiting = { data, on: actsOn(data) };
 						stopKey = d.every(() => {
 							if (d.now() - lastKey < 30) return;
-							stopKey(); waiting = undefined; if (settled || signal.aborted) return;
+							const on = waiting?.on; stopKey(); waiting = undefined; if (settled || signal.aborted) return;
+							if (on !== actsOn(data)) { hint = renewed; return tui.requestRender(); } // a card was painted since
 							const why = d.stopped(); if (why) return finish(why);
 							key(data, true); if (!settled) tui.requestRender();
 						}, 30);
