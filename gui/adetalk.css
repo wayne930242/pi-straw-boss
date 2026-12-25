@@ -21,7 +21,7 @@
 	.tx-body { gap: 12px; padding: 0; border: 0; border-radius: 0; background: none; }
 	.tx-body > header { display: none; position: absolute; z-index: 1; top: 0; right: 0; align-items: center; background: var(--bg); } .tx-body > header :is(b, span) { display: none; }
 	.tx-body:has(> :is(.md, .ade-fold)):is(:hover, :focus-within) > header { display: flex; }
-	.md { font-size: 15px; line-height: 26px; }
+	.md { font-size: 15px; line-height: 26px; } .md ol { padding-left: 32px; } /* room for two digits: an entry clips what stands outside it */
 	.fault { margin: 0; color: var(--dim); font-size: 13px; }
 	.chat-list:has(~ .ade-tail .ade-error) > .tx:last-child .fault { display: none; } /* the card below says it */
 	.tx.sys { padding-left: 0; } .tx.note { text-align: left; }
