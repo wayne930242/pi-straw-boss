@@ -682,6 +682,10 @@ test("why the session rests goes with the dialogs: the end of its turn at once, 
 		writeFileSync(join(loopsDir, "loops-S1.json"), JSON.stringify({ loops: [{ id: "1", status: "active", expiresAt: 8e15, trigger: { type: "event" } }] }));
 		mock.timers.tick(2000);
 		assert.deepEqual([s.lists().length, rest()?.loops], [n + 1, { n: 1 }]);
+		s.open("big", "c-big", { select: { ...SELECT, title: "x".repeat(16_000) } });
+		const told = s.published.filter((p) => p.payload.type === "dialogs").at(-1)!.payload as Dialogs;
+		assert.deepEqual(told.dialogs.map((d) => [d.id, d.big]), [["big", true]], "over the cap");
+		assert.deepEqual(told.rest, { started: Date.parse(timestamp), replyUntil: 0, uncertain: true }, "a message at the cap keeps when a reply may still come: without it the server would go on with what it heard last");
 		s.fire("session_shutdown");
 		assert.equal(rest(), undefined);
 	} finally {
