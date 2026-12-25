@@ -31,7 +31,7 @@ export type Starter = { kind: "boss"; session?: string } | { kind: "command"; se
 export type TargetState = "waiting" | "requested" | "typed" | "reloaded" | "skipped" | "failed";
 export interface Target { session: string; unarmed?: true; pendingVersion?: string; retried?: true; name: string; pane?: string; state: TargetState; why?: string; from?: string; to?: string; how?: "process" | "typed"; bridge?: string; asked?: number; looks?: number; idleSince?: number; unanswered?: number; said?: string }
 export interface Pass { id: string; starter: Starter | { kind: "server" }; why?: string; started: number; deadline: number; armed: boolean; stale: boolean; targets: Target[]; unmatched?: string[]; ended?: number; outcome?: "done" | "cancelled" }
-export interface StartAsk { starter: Starter; sessions?: string[]; stale?: boolean; armed?: boolean; deadlineMs?: number; why?: string }
+export interface StartAsk { starter: Starter; /** Exact ids from the toolbox's own reading, not CLI names or prefixes. */ settingsSessions?: string[]; sessions?: string[]; stale?: boolean; armed?: boolean; deadlineMs?: number; why?: string }
 
 export interface PassDeps {
 	dir: string;
@@ -114,7 +114,10 @@ export function createReloadPasses(d: PassDeps) {
 		const taken = new Set<string>(), finished = new Set<string>();
 		for (const t of previous) (terminal(t.state) ? finished : taken).add(t.session);
 		let pool = seen.filter((s) => targetGate({ role: s.role, remote: s.remote }).in);
-		if (ask.sessions?.length) {
+		if (ask.settingsSessions) {
+			const ids = new Set(ask.settingsSessions);
+			pool = pool.filter(s => ids.has(s.session));
+		} else if (ask.sessions?.length) {
 			const named = new Set<string>();
 			for (const want of ask.sessions) {
 				// An exact id or name first, else an id prefix of 4 characters or more; one that names more than one session refuses the whole start.
@@ -126,7 +129,7 @@ export function createReloadPasses(d: PassDeps) {
 			pool = pool.filter((s) => named.has(s.session));
 		}
 		// A first request may be for settings alone. Only repeats and --stale require a version change.
-		pool = pool.filter(s => !(ask.stale || finished.has(s.session)) || s.bridge?.version !== disk);
+		pool = pool.filter(s => !(ask.stale || (!ask.settingsSessions && finished.has(s.session))) || s.bridge?.version !== disk);
 		return { targets: pool.filter((s) => !taken.has(s.session)).map((s): Target => ({ session: s.session, name: s.name, ...(s.pane ? { pane: s.pane } : {}), state: "waiting", ...(s.bridge?.version ? { from: s.bridge.version } : {}) })), unmatched };
 	}
 
@@ -267,7 +270,7 @@ export function createReloadPasses(d: PassDeps) {
 	}
 
 	return {
-		start, cancel, step,
+		start, cancel, step, look: d.look,
 		/** The running pass, or the one named, or the last. */
 		status(id?: string): Pass | undefined {
 			if (id) return active?.id === id ? active : read(id);
