@@ -24,7 +24,7 @@ const PLAINS = 3;
 /** The units that wait for him: a question, a dialog, or a card a tower holds. The card is the agent's that raised it, whose conversation it stands in (adetail.ts), and the tower's only once that agent is gone. */
 function waitsOf(net: Net, at: number) {
 	const rows = unitsOf(net), here = new Set(rows.map((r) => r.unit.key));
-	const waits = new Set([...alertsOf(net, at).values()].filter((a) => !a.trust && rankOf(a) === 0).map((a) => {
+	const waits = new Set([...alertsOf(net, at).values()].filter((a) => !a.trust && !a.wait?.entry?.returned && rankOf(a) === 0).map((a) => {
 		const from = a.wait?.entry?.card?.from?.key, raiser = from && sessionOf(agentOf(from))?.key;
 		return raiser && here.has(raiser) ? raiser : unitOf(a);
 	}));

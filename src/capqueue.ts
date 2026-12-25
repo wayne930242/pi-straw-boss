@@ -86,9 +86,10 @@ export function ordered(tickets: readonly Ticket[], open: (session: string) => R
 	const { ranks } = orderKey(tickets.map(({ id, queuedAt, tier }) => ({ id, queuedAt, tier })), edges);
 	return tickets.map((ticket) => ({ ticket, rank: ranks.get(ticket.id)! })).sort((a, b) => compareRank(a.rank, b.rank));
 }
-/** A ticket's place in the queue and the queue's size, as its refusal says them: tickets granted and not yet started stand first. */
+/** The order a refusal and the agent list show: tickets granted and not yet started stand first. */
+export const launchOrder = (tickets: readonly Ticket[], now: number) => ordered(tickets).sort((a, b) => Number(liveGrant(b.ticket, now)) - Number(liveGrant(a.ticket, now)));
 export function placeOf(tickets: readonly Ticket[], id: string, now: number): { place: number; size: number } {
-	const list = ordered(tickets).sort((a, b) => Number(liveGrant(b.ticket, now)) - Number(liveGrant(a.ticket, now)));
+	const list = launchOrder(tickets, now);
 	return { place: list.findIndex((x) => x.ticket.id === id) + 1, size: list.length };
 }
 /** The device line's and the rows' share of the queue: tickets by tier, and each main's queued names in grant order. */

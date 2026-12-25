@@ -8,7 +8,7 @@ import { openBossWait } from "./server/askmirror.ts";
 
 /** The server's watches (server/watches.ts), as the rule reads them. */
 export interface WatchBook { facts(session: string): WatchFact[]; list(session: string): object }
-export interface RestSources { /** A unit's session and what it said; none for a session of an older sb. */ said(key: string): { session: string; rest: RestWire } | undefined; watches?: WatchBook | undefined; now: number; waking?: ReadonlySet<string> | undefined; launches?: ReadonlyMap<string, string> | null | undefined }
+export interface RestSources { /** A unit's session and what it said; none for a session of an older sb. */ said(key: string): { session: string; rest: RestWire } | undefined; watches?: WatchBook | undefined; now: number; waking?: ReadonlySet<string> | undefined; launches?: ReadonlyMap<string, Place> | null | undefined }
 
 const AT_REST = new Set(["idle", "commanding", "done"]), WARD = "ward:";
 /** Puts `rest` on every unit of this computer whose reason to rest is known. */
@@ -24,7 +24,7 @@ export function settleRests(net: Net, { said, watches, now, waking, launches }: 
 			if (key && openBossWait(w)) cards.add(agents.get(key) ?? key);
 		}
 	}
-	const queued = new Map((net.board ?? []).flatMap((row) => row.queued?.length ? [[row.session, row.queued[0]!] as const] : []));
+	const queued = new Map((net.board ?? []).flatMap((row) => row.queued?.length ? [[row.session, { line: row.queued[0]!, at: "waiting" }] as const] : []));
 	const slots = net.lines?.heavy;
 	/** What a watch is on: an agent of the net, a ward's item, or the key as he gave it. */
 	const watched = (session: string, w: WatchFact): Named & { since: number } => {
@@ -45,7 +45,7 @@ export function settleRests(net: Net, { said, watches, now, waking, launches }: 
 		if (running) heavy.push({ line: running.label, at: "using" });
 		const launch = launches?.get(session) ?? launches?.get(u.key) ?? queued.get(session) ?? queued.get(u.key);
 		const all = [...heavy, ...(places?.get(u.key) ?? []), ...(session === u.key ? [] : places?.get(session) ?? [])];
-		if (launch !== undefined) all.push({ line: launch, at: "waiting" });
+		if (launch) all.push(launch);
 		const woken = u.background?.kind === "wake" || waking?.has(session) || waking?.has(u.key);
 		const found = restOf({
 			you: Boolean(answer), uncertain: Boolean(rest.uncertain || launches === null || !places || u.queued?.length),
