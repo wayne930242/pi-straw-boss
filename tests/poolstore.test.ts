@@ -134,14 +134,14 @@ test("F019: a return for 'not imported' re-checks the import under the lock, so 
 	assert.equal(readItem(dir, key, it.id)!.state, "claimed");
 });
 
-test("R2-F004: a lock whose owner pid was reused (its start time differs) is taken over", async () => {
+test("R2-F004: a lock whose owner pid was reused (its start differs) is taken over", async () => {
 	const { startedLater } = await import("../src/startof.ts");
 	const { mkdirSync, writeFileSync } = await import("node:fs");
 	await startedLater(process.pid);
 	const dir = mkdtempSync(join(tmpdir(), "sb-pool-r2f4-")), r = repos(), key = poolKey(r.sb).key, it = postItem(dir, { project: r.sb, task: { subject: "w" }, by: "boss", now: Date.now() });
 	const lock = join(storeDirFor(r.sb).dir, "locks", `${it.id}.lock`);
 	mkdirSync(lock, { recursive: true });
-	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "before-reboot", host: hostname(), start: { kind: "ps-lstart-utc", value: "Fri Jan  1 00:00:00 1999" } }));
+	writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, token: "before-reboot", host: hostname(), start: process.platform === "linux" ? { kind: "linux-boot-tick", value: "another-boot:1" } : { kind: "ps-lstart-utc", value: "Fri Jan  1 00:00:00 1999" } }));
 	assert.equal(updateItem(dir, key, it.id, undefined, (x) => ({ ...x, runs: 5 }))?.runs, 5);
 });
 
