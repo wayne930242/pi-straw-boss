@@ -46,7 +46,7 @@ export function readEntry(v: ToolboxView, row: Entry, a: Actions, problem?: HTML
 	const heading = h("div", null, group(h("h2", null, name), state && label(state), sw), name !== d.name && h("code", null, d.name));
 	const col = h("div", { class: "tb-col" }, heading, problem);
 	if ("linked" in d && d.linked) { col.append(note(m.tb_linked())); return col; }
-	if (row.kind === "updates" ? row.data.notes?.words : "words" in d && d.words) col.append(label("AI"));
+	if (row.kind === "updates" ? row.data.notes?.words : "words" in d && d.words) col.append(label(m.tb_ai_text()));
 	const scope = (project: boolean) => fact(m.tb_scope(), project ? scopeName(v) : m.tb_every());
 	const edit = () => a.local && button("tb-btn tb-edit", row.kind === "skills" ? m.tb_open_skill() : m.tb_edit(), () => a.change({ op: "edit", id }));
 	const update = () => button("tb-btn tb-update", row.kind === "updates" ? m.tb_update_one() : m.tb_update(), () => a.change({ op: "update", id }));

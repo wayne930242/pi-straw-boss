@@ -103,6 +103,7 @@
 	"tb_now_model": "現在是 {model}",
 	"tb_claude": "Claude 訂閱",
 	"tb_chatgpt": "ChatGPT 訂閱",
+	"tb_ai_text": "AI 寫的簡介",
 	"tb_author_text": "作者寫的說明",
 	"tb_author_line": "作者原文：{text}",
 	"tb_always_read": "每次都讀",

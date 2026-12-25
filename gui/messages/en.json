@@ -111,6 +111,7 @@
 	"tb_now_model": "Currently: {model}",
 	"tb_claude": "Claude subscription",
 	"tb_chatgpt": "ChatGPT subscription",
+	"tb_ai_text": "Written by AI",
 	"tb_author_text": "Author’s description",
 	"tb_author_line": "Author: {text}",
 	"tb_always_read": "Every time",
