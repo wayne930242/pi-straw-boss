@@ -5,6 +5,10 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
+import { memorySummary } from "../src/server/towermemory.ts";
+import { createAsk } from "../src/server/jobask.ts";
+import { writeAsk, readAsk } from "../src/jobs/ledger.ts";
+import { replyDue } from "../src/restpending.ts";
 import { trackRest } from "../src/restfacts.ts";
 import { trackMonitors } from "../src/monitors.ts";
 import type { Bus } from "../src/owners.ts";
@@ -35,7 +39,7 @@ test("main, worker and subagent alike: stopped, with since when and how many tod
 	assert.deepEqual(top.rest, { why: "wait", who: "kid-name", key: "kid" }, "a subagent that has not ended is waited for");
 });
 
-for (const [state, extra, open] of [["open", {}, true], ["listed", { listed: true }, true], ["parked", { parked: true }, true], ["old", { at: new Date(NOW - 2 * 864e5).toISOString() }, true], ["answered", { answered: "yes" }, false], ["settled", { state: "resolved" }, false], ["returned", { returned: "raiser" }, false]] as const) test(`boss card: ${state}, including the head and a handover`, () => {
+for (const [state, extra, open] of [["open", {}, true], ["listed", { listed: true }, true], ["parked", { parked: true }, true], ["answered", { answered: "yes" }, false], ["settled", { state: "resolved" }, false], ["returned", { returned: "raiser" }, false]] as const) test(`boss card: ${state}, including the head and a handover`, () => {
 	const wait = { id: "W1", text: "Which port?", at: new Date(NOW).toISOString(), card: { from: { key: "a", name: "A", role: "main" } }, ...extra } as BossWait;
 	const tower = { key: "tower", subs: [], service: { memory: { bossWaits: [wait] } } };
 	for (const head of [false, true]) {
@@ -45,6 +49,14 @@ for (const [state, extra, open] of [["open", {}, true], ["listed", { listed: tru
 		settleRests(net, { said: (session) => ({ session, rest: STOPPED }), watches: book(), now: NOW });
 		assert.deepEqual([a.rest?.why, b.rest?.why, c.rest?.why], [open ? "you" : "stopped", open ? "you" : "stopped", "stopped"]);
 	}
+});
+
+for (const [hours, due, state, expected] of [[1, false, "open", "you"], [25, false, "open", "lapsed"], [100, false, "open", "lapsed"], [1, true, "open", "lapsed"], [25, false, "answered", "stopped"], [25, false, "resolved", "stopped"], [100, false, "expired", "stopped"]] as const) test(`memory: ${state} at ${hours}h, past due ${due}`, () => {
+	const entry = { kind: "wait", for: "boss", state, id: "W1", text: "Port?", at: new Date(NOW - hours * 3600_000).toISOString(), ...(due ? { due: new Date(NOW - MIN).toISOString() } : {}), card: { title: "Port?", from: { key: "a" } } };
+	const memory = memorySummary({ rev: 1, entries: [entry], proposals: [] } as never, NOW);
+	assert.equal(memory.waits, Number(expected === "you"));
+	if (expected === "lapsed") assert.deepEqual(memory.bossWaits, []);
+	assert.equal(rest(unit("a"), STOPPED, { net: { head: { service: { memory } } as never } })?.why, expected);
 });
 
 test("a terminal dialog or an open boss ask outranks work and all rests", () => {
@@ -151,6 +163,18 @@ for (const transfer of [false, true]) test(`a silent restore after ${transfer ? 
 	s.bus.emit("monitor:finished", { monitorId: "7", status: "completed" }); assert.equal(s.look(), "stopped");
 });
 
+test("retry custody after the lock lifts at the next settled turn, not every look", (t) => {
+	const s = fromSession([]); t.after(s.close);
+	mkdirSync(join(s.dir, "monitor-v1"));
+	const db = new DatabaseSync(join(s.dir, "monitor-v1", "custody.sqlite"));
+	try {
+		db.exec("CREATE TABLE owners (id TEXT PRIMARY KEY, work TEXT, installing TEXT); BEGIN EXCLUSIVE");
+		s.track.start(); assert.equal(s.look(), undefined);
+		db.exec("ROLLBACK"); assert.equal(s.look(), undefined);
+		s.track.began(); s.track.settled(); s.look(); assert.equal(s.track.wire().uncertain, undefined);
+	} finally { db.close(); }
+});
+
 test("a reload or rotation in flight is not a stop", (t) => {
 	const s = fromSession([], true); t.after(s.close); s.track.start(); assert.equal(s.look(), undefined);
 });
@@ -160,6 +184,34 @@ for (const toolName of ["call_peer", "call_tower"]) test(`an expected ${toolName
 	const s = fromSession(entries); t.after(s.close); s.track.start(); assert.equal(s.look(), undefined);
 	entries.push({ type: "custom_message", customType: "intercom_message", details: { from: { id: "other" }, message: { id: "answer" } } });
 	s.track.touched(); assert.equal(s.look(), "stopped");
+});
+
+test("server wakes follow even an intermediate predecessor", () => {
+	const u = unit("c", { agent: "a", from: "b", step: 2 });
+	const sources = { said: (session: string) => ({ session, rest: STOPPED }), watches: book(), now: NOW, waking: new Set(["b"]), agentOf: (id: string) => id === "b" ? "a" : id };
+	settleRests(netOf([u]), sources); assert.equal(u.rest?.why, "watch");
+});
+
+test("an inherited peer ask cannot be ruled out for the successor's first day", () => {
+	const result = (age: number) => rest(unit("b", { agent: "a", from: "a", step: 1 }), wireOf({ ...STOPPED, started: NOW - age }))?.why;
+	assert.equal(result(6 * MIN), undefined); assert.equal(result(864e5), "stopped");
+});
+
+test("a queued request stops promising a wake after a day without news, without changing the ledger", (t) => {
+	const stateDir = mkdtempSync(join(tmpdir(), "sb-rest-job-")), id = "a".repeat(32);
+	t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+	let now = NOW;
+	writeAsk(stateDir, { v: 1, id, session: "a", at: NOW - 864e5, states: [{ op: "queued", at: NOW }] } as never);
+	const open = () => createAsk({ stateDir, now: () => now } as never);
+	const asks = open(); assert.ok(asks.waking().has("a"));
+	now += 864e5; assert.ok(!asks.waking().has("a")); assert.ok(!open().waking().has("a"));
+	assert.equal(readAsk(stateDir, id)?.states.at(-1)?.op, "queued");
+});
+
+test("shared needs an explicit reply; other tower modes follow their defaults", () => {
+	const due = (args: object) => replyDue([{ type: "message", message: { role: "assistant", content: [{ id: "c", name: "call_tower", arguments: args }] } }, { type: "message", timestamp: new Date(NOW).toISOString(), message: { role: "toolResult", toolCallId: "c", toolName: "call_tower", details: { status: "sent", towerId: "t" } } }], NOW);
+	for (const args of [{ why: "shared" }, { why: "route", route: "desk" }, { linkWait: {} }, { waitsOn: { cancel: true } }, { why: "blocked", reply: false }]) assert.equal(due(args), undefined);
+	for (const args of [{ why: "shared", reply: true }, { why: "milestone" }, { why: "blocked" }, { waitsOn: {} }, { boss: {} }]) assert.equal(due(args), NOW + 864e5);
 });
 
 test("server promises a wake for remote work, not for another session's", () => {
