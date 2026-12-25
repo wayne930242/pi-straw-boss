@@ -89,6 +89,10 @@ export function liftDraft(key: string): string {
 }
 /** The note the session's next composer says; none forgets it. */
 const leaveNote = (key: string, n?: Note) => store(`sb-draft:${key}:note`, n && JSON.stringify(n));
+/** The sessions whose box he types on in while the agent goes on in a new one (`hold`): their words stay in it until it is let go. */
+const held = new Set<string>();
+/** Says it in every composer of the session that stays; false when none does. */
+const tell = (key: string, text: string, tone = "") => !held.has(key) && here(key).map((c) => c.say(text, tone)).length > 0;
 /** The sessions whose words went on, and it was said. */
 const told = new Set<string>();
 /**
@@ -96,6 +100,7 @@ const told = new Set<string>();
  * refused (`land`), with the reason.
  */
 export function carryDraft(from: string, to: string, says = false) {
+	if (held.has(from)) return;
 	const kept = flights.has(from) || takes.has(from) ? undefined : recall(stored(`sb-draft:${from}:note`)), words = liftDraft(from);
 	if (words) joinDraft(to, words);
 	if (kept) leaveNote(from);
@@ -188,7 +193,7 @@ export function settleTake(key: string, r: Answer) {
 	const { text } = r.body;
 	if (r.ok && typeof text === "string") {
 		joinDraft(key, text);
-		if (!here(key).length) leaveNote(key, ["ok", m.edit_taken()]); // the composer that comes back says where the messages went
+		if (!here(key).length || held.has(key)) leaveNote(key, ["ok", m.edit_taken()]); // the composer that comes back says where the messages went
 	}
 	if (r.ok || r.status === 400 || (r.status === 409 && SETTLED.includes(r.body.error ?? ""))) endTake(key);
 }
@@ -233,6 +238,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 	if (o.target) form.querySelector(".cmp-row")!.prepend(o.target.button);
 	root.replaceChildren(form);
 	let unit: Unit = { name: "", control: false, live: false, mark: "unknown", online: false }, busy = false, asking = false;
+	const gone = () => !form.isConnected || held.has(key); // what an answer says belongs to the composer after this one
 	box.value = draftOf(key);
 	const show = (text: string) => (box.value !== text && ((box.value = text), (menu.hidden = true), grow()), draw()); // the menu was for the text it replaces
 	const grow = CSS.supports("field-sizing", "content") ? () => {} : () => ((box.style.height = "auto"), box.scrollHeight && (box.style.height = `${Math.min(box.scrollHeight, 220)}px`)); // none of a box that is not drawn; a browser that sizes the box to its text (style.css) needs no measuring per keystroke
@@ -286,7 +292,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		(busy = flights.has(key) || takes.has(key)), draw();
 		const went: Went = r?.ok ? "went" : !r || r.status === 504 ? "unsure" : "refused", why = ({ draft: m.cmd_draft, covered: m.cmd_covered, unread: m.cmd_unread } as Record<string, () => string>)[r?.body.error ?? ""];
 		const text = r?.ok ? said : (why?.() ?? (went === "unsure" ? m.unsure() : r!.body.error === "working" ? m.ade_retry_working() : (operateWhy(r!) ?? r!.body.reason ?? m.refused({ status: r!.status })))), tone = r?.ok ? "ok" : "error";
-		if (!form.isConnected) return here(key).map((c) => c.say(text, tone)).length || leaveNote(key, text ? [tone, text] : undefined), carryDrafts(), went; // he left the session meanwhile
+		if (gone()) return tell(key, text, tone) || leaveNote(key, text ? [tone, text] : undefined), carryDrafts(), went; // he left the session meanwhile
 		if (r?.ok) return say(text, tone), show && o.commands!.terminal(), went;
 		if (r?.body.error === "confirm") return ((again) => ask(again.ask, again.yes ?? m.send_command({ command }), () => void sendCommand(command, show, true), document.activeElement !== box ? first() : ""))(compactAsk(true, unit.compact?.running)!), went; // it began to work after the page's last look; he may be typing by now
 		if (!why) return say(text, tone), went;
@@ -305,7 +311,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		(busy = true), draw(), say(sent === undefined ? "" : m.sending()); // a request replaces an open confirm
 		try {
 			const r = await flight.answer;
-			if (!form.isConnected) return;
+			if (gone()) return;
 			if (!r.ok) return (r.status === 504 || leaveNote(key), say(towerWhy(r) ?? (r.status === 403 && r.body.error === "local_only" ? m.composer_local_only() : undefined) ?? r.body.reason ?? m.refused({ status: r.status }), "error")); // shown here, so only an unconfirmed send keeps its note
 			if (sent === undefined) return say("");
 			leaveNote(key);
@@ -377,7 +383,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		(busy = true), draw(), say(m.edit_taking());
 		try {
 			const r = await flight;
-			if (!form.isConnected) return;
+			if (gone()) return;
 			if (!r || r.status === 504) return unsure();
 			if (!r.ok) return say(takeWhy(r) ?? r.body.reason ?? m.refused({ status: r.status }), "error");
 			if (typeof r.body.text !== "string") return say(m.edit_none());
@@ -407,9 +413,8 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		if (!files.length || busy) return;
 		const why = blocked(unit);
 		if (why) return say(why, "error");
-		const tell = (text: string, tone = "") => here(key).map((c) => c.say(text, tone)).length > 0; // in every box of the session: he may be in another by now
-		const refuse = (text: string) => void (tell(text, "error") || leaveNote(key, ["error", text]), carryDrafts());
-		tell(m.uploading());
+		const refuse = (text: string) => void (tell(key, text, "error") || leaveNote(key, ["error", text]), carryDrafts()); // in every box of the session: he may be in another by now
+		tell(key, m.uploading());
 		uploads.push(key);
 		try {
 			for (const file of files) {
@@ -475,5 +480,14 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		else if (was && !next.soon && note.textContent === text) say("");
 		draw();
 	}
-	return { box, update, ready: () => !blocked(unit), /** A send, a take-back or an upload is on its way. */ sending: () => busy || uploads.includes(key), takeQueue, sendText, /** The starred commands the session offers (Zen's palette). */ commands: () => (cmds?.offered() ?? []).map((c) => ({ ...c, run: () => pressed(c) })), /** Draws again (the target changed). */ redraw: draw };
+	/** The agent goes on in a new session that takes no words yet: he types on in this box, which sends nothing. What it gives moves his words to the box of `to`, with the caret where it was in them. */
+	function hold() {
+		held.add(key), update({ ...unit, soon: true });
+		return (to: string) => {
+			const now = box.value, words = settle(now, ahead(key, now)), at = [box.selectionStart, box.selectionEnd].map((n) => Math.max(0, n - now.length + words.length));
+			held.delete(key), carryDraft(key, to, true);
+			for (const c of here(to)) if (words && c.box.value.startsWith(words)) [c.box.selectionStart, c.box.selectionEnd] = at as [number, number];
+		};
+	}
+	return { box, update, hold, ready: () => !blocked(unit), /** A send, a take-back or an upload is on its way. */ sending: () => busy || uploads.includes(key), takeQueue, sendText, /** The starred commands the session offers (Zen's palette). */ commands: () => (cmds?.offered() ?? []).map((c) => ({ ...c, run: () => pressed(c) })), /** Draws again (the target changed). */ redraw: draw };
 }
