@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 67965e89 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 59de6840 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -3971,7 +3971,7 @@ pi-herdr-agents 沒有「父層還活著」的紀錄，所以對它的 worktree 
 
 如果 server 拒絕 hello，worker 會說一次，而它啟動的東西不會被清理；沒有 server 在執行時，會在下一次 beat 再試一次 hello。server 會拒絕 pid 是 Herdr server、pane 的 shell、shell、server 或 broker，或底下有 Herdr 或 pane 的 shell 的 hello。session 的資料夾、session 檔與通知函式在它啟動時讀取，絕不在 await 之後讀，所以進行中的重新載入不會在過期的情境上出錯。
 
-**server 保存什麼。** 每 10 秒（上一次 tick 花了超過一秒時改為 30 秒，連續 10 次快的 tick 後回到 10 秒；第一次 tick 的成本記為 `procs-tick-cost`，每次改變頻率記為 `procs-tick-rate`），server 依 ppid 對每個存活擁有者的後代做快照，格式為（pid、啟動時間、pgid）。之後才換親的行程仍被視為該擁有者的。身分在每個地方都是 `(pid, start time)`，而且每個動作在執行之前都會再檢查一次。
+**server 保存什麼。** 每 10 秒（上一次 tick 花了超過一秒時改為 30 秒，連續 10 次快的 tick 後回到 10 秒；第一次 tick 的成本記為 `procs-tick-cost`，每次改變頻率記為 `procs-tick-rate`），server 依 ppid 對每個存活擁有者的後代做快照，格式為（pid、啟動時間、pgid）。之後才換親的行程仍被視為該擁有者的。身分在每個地方都是 `(pid, start time)`，而且每個動作在執行之前都會再檢查一次。在 Linux 上，擁有者與它的快照還會保存出生值，也就是開機 ID 加上 `/proc/<pid>/stat` 的啟動刻度，並以它取代啟動時間文字來判斷：`ps` 是從開機時間算出那段文字，而開機時間會隨系統時鐘校正而移動（WSL2 大約每分鐘一次），存活的行程因此會被看成已經消失。
 
 **擁有者何時結束。** 在 `procs-bye` 時、它的 pid 已經消失或被重用時，或 Herdr 回報它的 pane 發生 `pane.exited` 或 `pane.closed` 且終端機 id 相符時（Herdr 會重用 pane id，所以終端機不同的 pane 的事件會被忽略）。在 server 停止期間結束的擁有者，會在 server 啟動時依 `owners.json` 清理。
 
