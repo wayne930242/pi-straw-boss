@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { decodeKittyPrintable, Editor, isKeyRelease, isKeyRepeat, matchesKey, parseKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Editor, isKeyRelease, isKeyRepeat, matchesKey, parseKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { clock } from "./autostate.ts";
+import { sheetField } from "./sheetfield.ts";
 import type { Locale } from "./locale.ts";
 import { digestOf, type Reply } from "./owners.ts";
 import type { AskRecord } from "./server/askstore.ts";
@@ -114,15 +115,15 @@ export async function drawSheet(d: Screen): Promise<End> {
 	const mount = { overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%", maxHeight: "100%" }, blocked: { kind: "question", message: zh ? "今晚的決策清單" : "Tonight’s decisions" } } as const;
 	try {
 		await d.ui.custom<void>((tui, theme, _keys, done) => {
-			let settled = false, checking = false, active = d.now(), drawn = false, editor: Editor | undefined, focused = true;
+			let settled = false, checking = false, active = d.now(), drawn = false, editor: ReturnType<typeof sheetField> | undefined, focused = true;
 			let failedSince: number | undefined;
 			const offline = zh ? "伺服器沒有回應，暫停送出" : "Server not responding. Sending paused";
 			const finish = (reason?: string, batch?: Marks) => {
 				if (settled) return;
 				settled = true;
-				if (editor && detail?.editing && editor.getExpandedText()) {
+				if (editor && detail?.editing && editor.words()) {
 					const { row, index, editing } = detail;
-					memory.draft = { key: row.key, digest: row.digest, index, field: editing, text: editor.getExpandedText() };
+					memory.draft = { key: row.key, digest: row.digest, index, field: editing, text: editor.words() };
 					changed.push(zh ? `${row.name} 的草稿已保留，重開同一張卡可繼續。` : `Draft kept for ${row.name}. Reopen the same card to continue.`);
 				}
 				result = { changed, reason, batch }; done();
@@ -160,10 +161,10 @@ export async function drawSheet(d: Screen): Promise<End> {
 			stop = d.every(() => void refresh(), 2000);
 			const accent = (s: string) => theme.fg("accent", s), dim = (s: string) => theme.fg("dim", s);
 			const edit = (type: "note" | "text") => {
-				editor = new Editor(tui, { borderColor: accent, selectList: { selectedText: accent, selectedPrefix: accent, description: dim, scrollInfo: dim, noMatch: dim } });
-				detail!.editing = type; editor.focused = focused;
+				editor = sheetField(new Editor(tui, { borderColor: accent, selectList: { selectedText: accent, selectedPrefix: accent, description: dim, scrollInfo: dim, noMatch: dim } }), type, zh);
+				detail!.editing = type; editor.view.focused = focused;
 				const prev = marks.get(current()!.key)?.answer;
-				if (prev && "replies" in prev) editor.setText(prev.replies[0][type] ?? "");
+				if (prev && "replies" in prev) editor.set(prev.replies[0][type] ?? "");
 			};
 			const draft = memory.draft;
 			if (draft) {
@@ -171,7 +172,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (i >= 0) {
 					at = i; const row = list[i]!;
 					detail = { row, index: draft.index, options: choices(row), follow: true, scroll: 0 };
-					edit(draft.field); editor!.setText(draft.text);
+					edit(draft.field); editor!.set(draft.text);
 				} else hint = zh ? "草稿所屬的卡片已變更或關閉，未套用" : "Draft not applied: card changed or closed";
 				memory.draft = undefined;
 			}
@@ -189,16 +190,12 @@ export async function drawSheet(d: Screen): Promise<End> {
 						if (back) { if (detail.closed) detail = undefined; else detail.editing = undefined; editor = undefined; return; }
 						if (enter) {
 							if (detail.closed || failedSince !== undefined) return;
-							const text = editor.getExpandedText(); if (!text.trim()) return;
+							if (!editor.valid()) return;
+							const text = editor.words();
 							if (detail.editing === "note") mark(r, `${o.label} + ${text}`, { replies: [{ choices: [o.index!], note: text }] });
 							else mark(r, text, { replies: [{ text }] });
 							detail = undefined; editor = undefined;
-						} else if (matchesKey(data, "shift+enter")) editor.insertTextAtCursor("\n");
-						else if (matchesKey(data, "left") || matchesKey(data, "right") || matchesKey(data, "backspace")) editor.handleInput(data);
-						else {
-							const input = decodeKittyPrintable(data) ?? data.replace(/^\x1b\[200~([\s\S]*)\x1b\[201~$/, "$1").replace(/\r\n?/g, "\n");
-							if (!/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(input)) editor.insertTextAtCursor(input);
-						}
+						} else editor.input(data);
 						return;
 					}
 					if (back) detail = undefined;
@@ -221,8 +218,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 				else if (matchesKey(data, "s") && marks.size) { confirm = new Map(marks); drawn = false; }
 			};
 			return {
-				get focused() { return focused; }, set focused(v: boolean) { focused = v; if (editor) editor.focused = v; },
-				invalidate: () => editor?.invalidate(),
+				get focused() { return focused; }, set focused(v: boolean) { focused = v; if (editor) editor.view.focused = v; },
+				invalidate: () => editor?.view.invalidate(),
 				handleInput(data) {
 					if (settled || signal.aborted || isKeyRelease(data)) return;
 					const no = d.stopped(); if (no) return finish(no);
@@ -277,8 +274,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 						if (prior) body.push(...wrap(`${zh ? "已勾選" : "Marked"}: ${plain(marks.get(r.key)!.label)}`));
 						for (const [i, o] of detail.options.entries()) { starts.push(body.length); body.push(...wrap(`${i === detail.index ? "❯" : " "} ${plain(o.label)}`)); }
 						const opt = detail.options[detail.index]!, note = opt.index !== undefined;
-						const keys = detail.closed ? zh ? "這張卡已回答或撤回，未送出。可複製文字 · Esc 返回" : "Already answered or withdrawn. Not sent. Copy your text · Esc back" : detail.editing ? zh ? "Enter 勾選 · Shift+Enter 換行 · ←→ 移動 · Backspace 刪字 · Esc 返回" : "Enter mark · Shift+Enter newline · ←→ move · Backspace erase · Esc back" : zh ? `↑↓ 選擇 · Enter 勾選${note ? " · n 加條件" : ""} · PgUp/PgDn 捲動 · Esc 返回` : `↑↓ pick · Enter mark${note ? " · n add condition" : ""} · PgUp/PgDn scroll · Esc back`;
-						const field = detail.editing ? editor!.render(Math.max(3, cols)).map(s => cut(s)) : [];
+						const keys = detail.closed ? zh ? "這張卡已回答或撤回，未送出。可複製文字 · Esc 返回" : "Already answered or withdrawn. Not sent. Copy your text · Esc back" : detail.editing ? zh ? "Enter 勾選 · Shift+Enter 換行 · ←→ 移動 · Backspace 刪字 · Esc 放棄編輯" : "Enter mark · Shift+Enter newline · ←→ move · Backspace erase · Esc discard edit" : zh ? `↑↓ 選擇 · Enter 勾選${note ? " · n 加條件" : ""} · PgUp/PgDn 捲動 · Esc 返回` : `↑↓ pick · Enter mark${note ? " · n add condition" : ""} · PgUp/PgDn scroll · Esc back`;
+						const field = editor ? [...editor.view.render(Math.max(3, cols)).map(s => cut(s)), ...wrap(editor.status())] : [];
 						const room = Math.max(1, height - wrap(keys).length - 2 - field.length);
 						if (detail.follow) detail.scroll = Math.min(starts[detail.index]!, Math.max(detail.scroll, (starts[detail.index + 1] ?? body.length) - room));
 						detail.scroll = Math.max(0, Math.min(detail.scroll, body.length - room));

@@ -23,6 +23,7 @@ export interface Secret { label: string; instructions: string[]; url?: string; d
 export interface Dialog { owner: string; id: string; toolCallId?: string; digest: string; select?: Select; questions?: Question[]; secret?: Secret; big?: true; busy?: true; /** The dialog is one of sb's own `/boss` command confirms (a hint, not hashed): auto mode's backstop leaves it to the boss. */ command?: true; cancellable?: true /* the bridge's own word that it takes a cancel; an older bridge sends none */; /** The owner's own word in its `pending` that this dialog takes a cancel (pi-robot-hand 0.8.0); read only for an adapter with `cancelAsked`. */ ownerCancel?: true }
 /** What the page may answer, carried on a waiting unit's `pending`. */
 export interface Answerable { dialog: string; digest: string; command?: true; select?: Select; questions?: Question[]; twin?: true; cancel?: true }
+export const REPLY_BYTES = { text: 8192, note: 2048, all: 12_288 } as const;
 /** One question's answer: chosen option indexes, own words, a note. */
 export interface Reply { choices?: number[]; text?: string; note?: string }
 /** An answer for one dialog: `choice` for a select, one `answers` entry per question, `value` for a secret (the owner's contract takes one, but nothing in this extension sends it: SB-F001). `answerId` is the page's idempotency key. */
