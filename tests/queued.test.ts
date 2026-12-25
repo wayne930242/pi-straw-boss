@@ -3,11 +3,15 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { withPending } from "../src/ask.ts";
+import { readBoard } from "../src/boardread.ts";
 import { boardRows, boardSeam, boardText, mainsOfNet } from "../src/boardview.ts";
 import { createQueue, queueDir } from "../src/capqueue.ts";
+import { collect } from "../src/dashboard.ts";
+import type { Pane, Session, Workspace } from "../src/herdr.ts";
 import { idleWake, idleWakes } from "../src/idlewake.ts";
 import type { Net, Unit } from "../src/net.ts";
 import { factsOf } from "../src/server/autowatch.ts";
+import { gatherMains } from "../src/server/towerbrief.ts";
 import { createWardRead } from "../src/server/ward.ts";
 import { createWatchRead } from "../src/server/watchread.ts";
 import { openTable, heavyDirOf } from "../src/heavyslots.ts";
@@ -144,6 +148,26 @@ for (const who of ["s-a", "kid-1"]) test(`the net, the board, auto mode's idle l
 	const idleAfter = async (shown: Net) => { const at = { now: w.clock.now() }, r = createWatchRead({ net: { onRead: () => () => {}, last: () => shown, lookup: () => undefined, read: async () => shown }, now: () => at.now, timer: (_ms, fn) => { const t = setImmediate(fn); return () => clearImmediate(t); } }); try { const first = await r.read({ key: "s-a", idleMs: MIN }); at.now += 5 * MIN; return (await r.read({ key: "s-a", idleMs: MIN, since: String(first.since) })).state; } finally { r.stop(); } };
 	assert.deepEqual([await idleAfter(idle), await idleAfter(net)], ["idle", "unchanged"]);
 	other.end();
+});
+
+test("the tower's screen, its brief and board_read show a queued main, or the main of a queued child, as commanding", async () => {
+	for (const who of ["s-a", "kid-1"]) {
+		const { w } = idleMain({ unattended: false }), line = w.line(), folder = join(w.root, "sessions"), file = join(folder, "2026-12-24T00-00-00-000Z_s-a.jsonl"), kidFile = join(folder, "2026-12-24T00-00-01-000Z_kid-1.jsonl"), runs = join(folder, "artifacts", "s-a");
+		for (const d of ["subagent-activity", "subagent-scripts"]) mkdirSync(join(runs, d), { recursive: true });
+		writeFileSync(join(runs, "subagent-activity", "kid-1.json"), JSON.stringify({ version: 1, runningChildId: "kid-1", createdAt: 1, phase: "waiting" }));
+		writeFileSync(join(runs, "subagent-scripts", "tests-kid-1.sh"), `#!/bin/bash\n# Session: ${kidFile}\ncd '/x' && PI_SUBAGENT_ID='kid-1' PI_SUBAGENT_SESSION='${kidFile}' pi\n`);
+		const ps = [{ pane_id: "w1:p1", tab_id: "w1:t1", workspace_id: "w1", agent: "pi", agent_status: "idle", tokens: { tower: "tower-1", sb_role: "main" }, agent_session: { value: file } }, { pane_id: "w1:p2", tab_id: "w1:t1", workspace_id: "w1", label: "tests", agent: "pi", agent_status: "idle", agent_session: { value: kidFile } }] as Pane[];
+		const sessions = [{ id: "s-a", name: "api", status: "idle", herdrLocation: { status: "current", paneId: "w1:p1", tab: { id: "w1:t1", label: "api" }, workspace: { id: "w1", label: "work" } } }] as unknown as Session[], workspaces = [{ workspace_id: "w1", label: "work", tokens: { tower: "tower-1" } }] as Workspace[], tabs = [{ tab_id: "w1:t1", workspace_id: "w1", label: "api" }];
+		const run = async (args: string[]) => JSON.stringify({ result: args[0] === "pane" ? { panes: ps } : args[0] === "tab" ? { tabs } : { workspaces } }), boardDir = join(w.root, "board"), now = w.clock.now;
+		const read = async () => [
+			(await collect({ run, world: async () => ({ workspaces, panes: ps, tabs }) as never, sessions: async () => sessions, workspaceId: "w1", stateDir: w.root, now: now() })).rows.find((r) => r.text === "api")?.mark,
+			(await gatherMains({ run, now, sessions: async () => sessions, boardDir, workspace: workspaces[0]!, ledger: [] })).rows[0]?.main?.state,
+			((await readBoard({ dir: boardDir, now: now(), scope: "local", net: { sessions, ps, workspaces }, link: { remoteScope: () => undefined } } as never)) as unknown as { local: { state: string }[] }).local[0]?.state,
+		];
+		assert.deepEqual(await read(), ["idle", "idle", "idle"]);
+		line.join("s-other"); line.join(who);
+		assert.deepEqual(await read(), ["commanding", "commanding", "commanding"], who);
+	}
 });
 
 test("a session in a queue is not woken as idle, and its idle time starts when it left", async () => {
