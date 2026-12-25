@@ -80,6 +80,8 @@ test("an entry is of its session's project wherever its command runs, a subagent
 	assert.deepEqual([projectIn({}, tree), projectIn({}, clone)], ["web", "ai-eval-wt"]);
 	assert.equal(projectIn({ [SESSION_PROJECT]: "web" }, clone), "ai-eval-wt", "the word of no living session counts for nothing");
 	assert.equal(projectIn({ ...main, [SESSION_PID]: "0" }, clone), "ai-eval-wt");
+	const folder = (env: NodeJS.ProcessEnv, cwd: string) => { const asked = parseTurn("join", ["--line", "box2", "--what", "x", "--est", "1m"], env, 0, cwd); assert.ok(typeof asked === "object"); return asked.req.folder; };
+	assert.deepEqual([folder(main, web), folder(main, clone), folder(main, w.base), folder({}, clone)], [undefined, "ai-eval-wt", projectOf(w.base) ?? "", undefined], "the repository it works in, where that is not its project's");
 	const nowhere: NodeJS.ProcessEnv = { [SESSION_PROJECT]: "inherited" };
 	turnMark({ on() {} } as never, { env: nowhere, bossTurn: () => false, project: () => undefined });
 	assert.equal(nowhere[SESSION_PROJECT], undefined);

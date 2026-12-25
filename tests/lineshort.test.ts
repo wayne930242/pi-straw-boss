@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { forecast, PASS_MS, SHORT_MS, shortFirst } from "../src/lineforecast.ts";
 import { leaveForGood, order } from "../src/lineops.ts";
-import { type Entry, KEEP_MS, type LineLook, type Past, overranBy, type TurnRequest, type Waiter } from "../src/lines.ts";
+import { type Entry, firmOf, KEEP_MS, type LineLook, type Past, overranBy, type TurnRequest, type Waiter } from "../src/lines.ts";
 import { lineText } from "../src/linetext.ts";
-import { type OrderItem, orderKey, compareRank, type Tier } from "../src/priority.ts";
+import { type Edge, type OrderItem, orderKey, compareRank, type Tier } from "../src/priority.ts";
 import { HOUR, LINE, MIN, taker, world } from "./line-world.ts";
 import { noOldSb, oldSb } from "./old-sb.ts";
 
@@ -231,6 +231,51 @@ test("a session that ended for good leaves no kept place: what waited goes at on
 	assert.equal(v.entry(v.line.look().waiters[0]!.entry.id)!.final, undefined, "a session that is here again after all has an ordinary place");
 });
 
+test("LSR-F001: what an urgent entry, or one that has waited its time, waits for stands as firmly as that one: a short one goes before neither, in the line and in the forecast", () => {
+	const w = busy(), p = w.command("build");
+	w.command("release", { urgent: "a customer waits", after: { entry: p.id } });
+	w.command("short", short);
+	assert.deepEqual(w.names(), ["build", "unmet release", "short"]);
+	const f = forecast(w.line.look(), w.wall.now(), () => 0), at = (what: string) => f.get(w.line.look().waiters.find((x) => x.entry.what === what)!.entry.id)!.low;
+	assert.ok(at("build") < at("short"));
+	const v = busy(), a = v.session("A"), free = a.join("free"), late = a.join("late", { after: { at: v.wall.now() + 25 * MIN } });
+	v.wall.advance(PASS_MS + MIN);
+	const q = v.command("young");
+	v.change((t) => t.put({ ...t.find(late)!.entry, after: { entry: q.id } }));
+	v.change((t) => t.put({ ...t.find(free)!.entry, queuedAt: v.wall.now() }));
+	v.command("short", short);
+	assert.deepEqual(v.names(), ["young", "unmet late", "short", "free"], "a short one still goes before the one nobody old waits for");
+});
+
+test("LSR-F001: a run that is to carry an urgent entry's work is not passed by a short one", () => {
+	const w = busy(), a = w.session("A"), b = w.session("B"), run = a.join("gate"), urgent = b.join("gate of B", { urgent: "a customer waits" });
+	b.attach(urgent, run);
+	w.command("short", short);
+	assert.deepEqual(w.names(), ["gate", "carried gate of B", "short"].sort((x, y) => w.names().indexOf(x) - w.names().indexOf(y)));
+	assert.ok(w.names().indexOf("gate") < w.names().indexOf("short"), String(w.names()));
+});
+
+test("LSR-F002: after an order by hand 0.188.0 reads the line in the same order, so no two wait for each other", { skip: noOldSb("0.188.0") }, async () => {
+	const { openLine } = await oldSb<typeof import("../src/lines.ts")>("src/lines.ts", "0.188.0"), w = busy(), l1 = w.command("long 1");
+	w.command("short 1", short);
+	w.command("short 2", short);
+	const l3 = w.command("long 3");
+	w.put(l3.id, l1.id);
+	const old = openLine({ root: w.root, line: LINE, now: w.wall.now, mono: w.wall.now, pid: 7001, alive: (p) => !w.gone.has(p), startOf: () => "start", runs: (p) => w.programs.has(p.pid), heartbeatMs: 2 ** 30 });
+	assert.deepEqual(w.names(), ["short 1", "short 2", "long 3", "long 1"]);
+	assert.deepEqual(old.look().waiters.map((x) => x.entry.what), w.names());
+});
+
+test("LSR-F006: a short one whose turn is forecast after a longer one listed behind it says which goes first", () => {
+	const w = busy();
+	w.session("A").join("long");
+	w.wall.advance(PASS_MS - 5 * MIN);
+	w.command("short", short);
+	const text = lineText(w.line.look(), [], w.wall.now(), () => 0);
+	assert.match(text, /1\. «short» .*short, so before longer ones · forecast: [^·]*; «long» will have waited 30 min by then and goes first/);
+	assert.doesNotMatch(lineText({ ...w.line.look(), holders: [] }, [], w.wall.now(), () => 0), /goes first/);
+});
+
 // ---- random lines
 
 const RUNS = Number(process.env.LINES_SIM_RUNS ?? 200), T0 = Date.UTC(2026, 11, 25, 5);
@@ -245,19 +290,27 @@ function crowd(seed: number, odd: boolean): Waiter[] {
 		const mins = chance(0.5) ? int(1, 3) : int(4, 40), e = { id: `e${String(i).padStart(2, "0")}`, what: `e${i}`, est: { low: mins * MIN, high: mins * MIN }, cap: mins * 2 * MIN, queuedAt: T0 - int(0, 45) * MIN, tier: (["low", "normal", "normal", "high", "urgent"] as const)[odd ? int(0, 4) : int(1, 3)]!, ...(odd && chance(0.1) ? { placed: true } : {}) } as Entry;
 		return { entry: e, ...(mins <= 3 ? { short: true as const } : {}), ...(odd && chance(0.15) ? { kept: true as const } : odd && chance(0.15) ? { unmet: true as const } : {}) } satisfies Waiter;
 	});
-	const { ranks } = orderKey(list.map(({ entry: e }): OrderItem => ({ id: e.id, queuedAt: e.queuedAt, tier: e.tier as Tier })), [], 30);
-	return [...ranks.values()].sort(compareRank).map(({ id }, base) => ({ ...list.find((x) => x.entry.id === id)!, base }));
+	// Some wait for an earlier one: they take no turn yet, and what they wait for is as firm as they are.
+	const edges = odd ? list.flatMap((x, i): Edge[] => (i && chance(0.2) ? [[x.entry.id, list[int(0, i - 1)]!.entry.id]] : [])) : [], items = list.map(({ entry: e }): OrderItem => ({ id: e.id, queuedAt: e.queuedAt, tier: e.tier as Tier }));
+	const { ranks } = orderKey(items, edges, 30), firm = firmOf(items, edges);
+	return [...ranks.values()].sort(compareRank).map(({ id }, base) => ({ ...list.find((x) => x.entry.id === id)!, ...(edges.some(([from]) => from === id) ? { unmet: true as const } : {}), ...firm(id), base, edges }));
 }
+/** An entry and all that wait for it, found by walking. */
+const behind = (x: Waiter & { edges?: Edge[] }, all: readonly Waiter[], seen = new Set<string>()): Entry[] => {
+	if (seen.has(x.entry.id)) return [];
+	seen.add(x.entry.id);
+	return [x.entry, ...(x.edges ?? []).filter(([, to]) => to === x.entry.id).flatMap(([from]) => behind(all.find((y) => y.entry.id === from)!, all, seen))];
+};
 
 test(`${RUNS} random lines: only a short entry moves, only past longer ones that may be passed, and as far as it may; asked again, the order stays`, () => {
 	for (let seed = 1; seed <= RUNS; seed++) {
-		const base = crowd(seed, true), got = shortFirst(base, T0), at = new Map(got.map((x, i) => [x.entry.id, i])), able = (x: Waiter) => !x.kept && !x.unmet, stands = (x: Waiter) => able(x) && (x.entry.tier === "urgent" || (!x.short && (x.entry.placed === true || T0 - x.entry.queuedAt >= PASS_MS)));
+		const base = crowd(seed, true), got = shortFirst(base, T0), at = new Map(got.map((x, i) => [x.entry.id, i])), able = (x: Waiter) => !x.kept && !x.unmet, urgent = (x: Waiter) => behind(x, base).some((e) => e.tier === "urgent"), stands = (x: Waiter) => able(x) && (urgent(x) || (!x.short && (x.entry.placed === true || behind(x, base).some((e) => T0 - e.queuedAt >= PASS_MS))));
 		assert.deepEqual([...at.keys()].sort(), base.map((x) => x.entry.id).sort(), `seed ${seed}`);
 		for (const [i, x] of base.entries()) for (const y of base.slice(i + 1)) {
 			const passed = at.get(y.entry.id)! < at.get(x.entry.id)!;
-			if (passed) assert.ok(y.short && able(y) && y.entry.tier !== "urgent" && !(x.short && able(x)) && !stands(x), `seed ${seed}: ${y.entry.id} passed ${x.entry.id}`);
+			if (passed) assert.ok(y.short && able(y) && !urgent(y) && !(x.short && able(x)) && !stands(x), `seed ${seed}: ${y.entry.id} passed ${x.entry.id}`);
 		}
-		for (const [i, y] of got.entries()) if (y.short && able(y) && y.entry.tier !== "urgent") {
+		for (const [i, y] of got.entries()) if (y.short && able(y) && !urgent(y)) {
 			const before = got.slice(0, i).filter(able).at(-1);
 			assert.ok(!before || before.short || stands(before), `seed ${seed}: ${y.entry.id} stands behind ${before?.entry.id}, which it may pass`);
 		}

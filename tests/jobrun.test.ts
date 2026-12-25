@@ -319,6 +319,7 @@ test("summaryOf takes the last line the regex matches, else the last line; jobEn
 	assert.equal(summaryOf("a\n\nb\n\n"), "b");
 	assert.equal(summaryOf("a\n", "(bad"), "a");
 	assert.equal(jobEnv({ SB_TIER: "low" }, { request: { tier: "urgent" }, id: "0".repeat(32) } as RunRecord).SB_TIER, "urgent");
+	assert.equal(Object.keys(jobEnv({ SB_SESSION_PROJECT: "web", SB_SESSION_PID: "42" }, { request: { tier: "low" }, id: "0".repeat(32) } as RunRecord)).some((k) => k.startsWith("SB_SESSION_")), false, "a job is of no session, nor of its project");
 });
 
 test("job exec runs the program through heavy run in the worktree, logs its output without heavy run's progress lines, and writes exit.json", async () => {

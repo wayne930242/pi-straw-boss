@@ -9,7 +9,7 @@ export const ANSWER_MS = 5 * 60_000;
 export const SHORT_MS = 3 * 60_000, PASS_MS = 30 * 60_000;
 export interface ForecastEntry { id: string; est: Est; cap: number; startedAt?: number; passBy?: number; after?: After; booked?: number; queuedAt?: number; tier?: string; urgent?: string; boss?: true; pin?: Pin; placed?: true }
 /** `kept`, `unmet`, `carried`, `barred`: why others pass a waiter (lines.ts `Waiter`). */
-interface Passed { kept?: true; /** It left, and holds back nobody. */ parted?: true; unmet?: true; carried?: true; /** The booking it would run into. */ barred?: string; /** It counts as short. */ short?: true; /** Its number in the order before the short ones went ahead, where any is short. */ base?: number; /** It stands before a longer one that would go first by age and tier. */ jumped?: true }
+interface Passed { kept?: true; /** It left, and holds back nobody. */ parted?: true; unmet?: true; carried?: true; /** The booking it would run into. */ barred?: string; /** It counts as short. */ short?: true; /** What waits for it stands at the front, or waits since then (lines.ts `firmOf`). */ front?: true; since?: number; /** Its number in the order before the short ones went ahead, where any is short. */ base?: number; /** It stands before a longer one that would go first by age and tier. */ jumped?: true }
 export interface ForecastLine<E extends ForecastEntry = ForecastEntry> { width: number; pause?: Partial<Pause>; holders: readonly { entry?: E }[]; waiters: readonly (Passed & { entry: E })[] }
 
 /** The time an entry has booked (`--at`). A value another version wrote in a form of its own is none. */
@@ -37,14 +37,14 @@ export const able = (w: Passed) => !w.kept && !w.unmet && !w.carried && w.barred
 /** A pin that a person, the tower or a lead set; one without a word is an older version's, or theirs. */
 export const byHand = (pin: Pin) => pin.by !== "sb" && pin.by !== "short";
 /** The line's order from the one by age, tier and given places (`base`): each short entry goes ahead of the longer ones directly before it. It stops behind another short one, one at the front, a booking that is due, one that somebody placed, and one that
- * has waited `PASS_MS`. Who cannot take a turn (`can`) is passed and passes nobody. A short one with a place beside another entry keeps that. */
+ * has waited `PASS_MS`; what an entry waits for stands as firmly as the entry. Who cannot take a turn (`can`) is passed and passes nobody. A short one with a place beside another entry keeps that. */
 export function shortFirst<W extends Passed & { entry: ForecastEntry }>(base: readonly W[], now: number, can: (w: W) => boolean = able): W[] {
 	if (!base.some((w) => w.short)) return [...base];
 	const there = new Set(base.map((w) => w.entry.id)), out: { w: W; is: "short" | "long" | "stands" | "aside" }[] = [];
 	for (const { jumped: _j, ...rest } of base) {
 		// SAFETY: `jumped` is optional in W, so an entry without it is one.
 		const w = rest as unknown as W, { entry: e } = w, pin = e.pin, beside = pin !== undefined && there.has((pin.before ?? pin.behind)!);
-		const is = !can(w) ? "aside" : e.urgent || e.boss || e.tier === "urgent" || bookedAt(e) !== undefined ? "stands" : w.short && !beside ? "short" : e.placed || (pin && (byHand(pin) || (beside && pin.by === "short"))) || now - (e.queuedAt ?? now) >= PASS_MS ? "stands" : "long";
+		const is = !can(w) ? "aside" : w.front || e.urgent || e.boss || e.tier === "urgent" || bookedAt(e) !== undefined ? "stands" : w.short && !beside ? "short" : e.placed || (pin && (byHand(pin) || (beside && pin.by === "short"))) || now - Math.min(w.since ?? now, e.queuedAt ?? now) >= PASS_MS ? "stands" : "long";
 		let at = out.length;
 		if (is === "short") for (let i = out.length - 1; i >= 0 && (out[i]!.is === "long" || out[i]!.is === "aside"); i--) if (out[i]!.is === "long") at = i;
 		out.splice(at, 0, { w: at < out.length ? { ...w, jumped: true } : w, is });

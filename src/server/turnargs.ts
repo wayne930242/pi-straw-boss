@@ -99,12 +99,12 @@ export function parseTurn(sub: "run" | "join", argv: readonly string[], env: Nod
 	if (sub === "run" && !program.length) return "turn run needs a program after --";
 	if (sub === "join" && program.length) return "turn join takes no program: turn run runs one";
 	const mark = todoMark(env), todo = mark?.uid ?? (mark ? undefined : env.SB_TODO), title = oneLine(mark?.title ?? "", 120); // a main's todo in progress, or the one a subagent was launched for
-	const name = oneLine(flags.name ?? env.PI_SUBAGENT_NAME ?? "", 80), slot = Number(env.SB_HEAVY_HELD), project = cwd === undefined ? undefined : projectFor(env, cwd);
+	const name = oneLine(flags.name ?? env.PI_SUBAGENT_NAME ?? "", 80), slot = Number(env.SB_HEAVY_HELD), project = cwd === undefined ? undefined : projectFor(env, cwd), folder = cwd === undefined ? undefined : projectOf(cwd) ?? "";
 	return {
 		line, program,
 		req: {
 			what, key, ...sessionOf(env, flags.session), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(booked ? { booked: booked.at, after: booked, ...(flags.at!.includes("T") ? { dated: true as const } : {}) } : after ? { after } : {}), ...(urgent ? { urgent } : {}), ...(carries ? { carries } : {}),
-			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(todo ? { todo: todo.slice(0, 100) } : {}), ...(title ? { title } : {}), ...(project ? { project } : {}), ...(sub === "run" && Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
+			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(todo ? { todo: todo.slice(0, 100) } : {}), ...(title ? { title } : {}), ...(project ? { project, ...(folder !== undefined && folder !== project ? { folder } : {}) } : {}), ...(sub === "run" && Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
 		},
 	};
 }

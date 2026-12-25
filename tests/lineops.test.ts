@@ -397,7 +397,7 @@ test("a holder asked to make way decides; the joined one that yields and the com
 	a.start();
 	const urgent = w.command("urgent", { urgent: "ws02 is down" }), older = w.command("older", { tier: "low" });
 	w.change((t) => askYield(t, LINE, undefined, "ws02 is down", w.wall.now()));
-	assert.match(w.entry(id)!.news!, /asks «uat» \([0-9a-f]+\) to make way on box2: ws02 is down[^]*turn end [0-9a-f]+ --yield[^]*right behind «urgent»/);
+	assert.match(w.entry(id)!.news!, /asks «uat» \([0-9a-f]+\) to make way on box2: ws02 is down[^]*turn end [0-9a-f]+ --yield[^]*right behind «urgent», and a short one may still pass it/);
 	w.pass(HOUR, () => urgent.ticket.try(), () => older.ticket.try());
 	assert.deepEqual(w.seen().slice(0, 1), ["held uat"], "no answer changes nothing");
 	assert.match(a.end("yielded"), /passed on to «urgent»; «uat» \([0-9a-f]+\) stands right behind it/);
@@ -449,9 +449,13 @@ test("related entries are named as pairs: the same project and key, or a branch 
 	w.command("gate 1", { project: "web", key: "gate" });
 	w.command("gate 2", { project: "web", key: "gate" });
 	w.command("gate 3", { project: "api", key: "gate" });
+	w.command("lint 1", { project: "web", folder: "tools", key: "lint" });
+	w.command("lint 2", { project: "api", folder: "tools", key: "lint" });
+	w.command("lint 3", { project: "web", folder: "web", key: "lint" });
+	w.command("lint 4", { project: "web", folder: "", key: "lint" });
 	w.command("smoke feat/MP-7737-recalc");
 	w.command("uat of feat/MP-7737-recalc");
-	assert.deepEqual(pairsOf(w.line.look(), resourcesOf).map((p) => [p.a.what, p.b.what, p.why]), [["gate 1", "gate 2", "both run gate of web"], ["smoke feat/MP-7737-recalc", "uat of feat/MP-7737-recalc", "both name feat/mp-7737-recalc"]]);
+	assert.deepEqual(pairsOf(w.line.look(), resourcesOf).map((p) => [p.a.what, p.b.what, p.why]), [["gate 1", "gate 2", "both run gate of web"], ["lint 1", "lint 2", "both run lint of tools"], ["smoke feat/MP-7737-recalc", "uat of feat/MP-7737-recalc", "both name feat/mp-7737-recalc"]]);
 });
 
 test("nothing here writes a field of a todo: an entry only names it", () => {
