@@ -13,12 +13,16 @@ export interface OpenRow { q: string; at: string; by: string; question: string; 
 export interface PlanRow { by: string; tonight: string[]; /** Absent: the main gave no word of it, which is no failure. */ reached?: string[] }
 export interface TakenRow { q: string; at: string; by: string; question: string; touches: Touch[]; where?: Place[]; next?: { q: string; question: string; /** What became of it. */ now: "went" | "waits" | "answered" | "closed" } }
 export interface GoneRow { q: string; at: string; by: string; question: string; where?: Place[] }
+/** A wait card its raiser ended with words of his (waitsettle.ts): the tower's memory keeps it for a day only. */
+export interface SettledRow { workspace: string; id: string; at: string; by: string; card: string; quote: string; where: string }
 export interface NightList {
 	ruled: RuledRow[]; open: OpenRow[]; plans: PlanRow[];
 	/** Cards an asker took back this evening, and what it posted next: a question put in softer words shows here. */
 	taken?: TakenRow[];
 	/** Cards that closed because their asker was gone with no successor, since the round began. */
 	gone?: GoneRow[];
+	/** Wait cards their raiser ended this evening with words it says are his. */
+	settled?: SettledRow[];
 	/** Every row is an earlier period's, whose list no terminal had printed (`carry`): this period's own part is still to come, or empty. */
 	carried?: true;
 	/** The cards he answered whose asker has not heard it. */
@@ -28,7 +32,7 @@ type Card = AskRecord & { need: NonNullable<AskRecord["need"]> };
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** The list of one period; undefined when there is nothing to say. `moved`: the session a session's work is in now; `unread`: when the last list ended that no terminal has printed, whose waiting cards may have closed since then. */
-export function nightList(cards: Card[], round: Round | undefined, since: number, until: number, moved: (session: string) => string = (id) => id, unread?: number): NightList | undefined {
+export function nightList(cards: Card[], round: Round | undefined, since: number, until: number, moved: (session: string) => string = (id) => id, unread?: number, noted: SettledRow[] = []): NightList | undefined {
 	const within = (ms: number | undefined) => ms !== undefined && ms >= since && ms <= until, q = (r: Card) => `Q${r.n}`, by = (r: Card) => r.asker.name, one = (r: Card) => r.questions![0]!, same = (r: Card) => sansUndo({ ...one(r), need: r.need });
 	const mine = round && round.state !== "collecting" && (!round.ended || Date.parse(round.ended) >= since) && Date.parse(round.words[0]!.at) <= until ? round : undefined;
 	const list: NightList = {
@@ -43,7 +47,8 @@ export function nightList(cards: Card[], round: Round | undefined, since: number
 		return { ...row(r), touches: r.need.touches, ...(next ? { next: { q: q(next), question: one(next).question, now: next.ruled ? "went" : next.state === "open" ? "waits" : next.answer ? "answered" : "closed" } } : {}) };
 	});
 	const gone = ended("asker-ended").map(row), unheard = cards.filter((r) => r.told && r.told.status !== "delivered" && r.over === undefined).map((r) => ({ q: q(r), by: by(r) }));
-	return list.ruled.length || list.open.length || list.plans.length || taken.length || gone.length || unheard.length ? { ...list, ...(taken.length ? { taken } : {}), ...(gone.length ? { gone } : {}), ...(unheard.length ? { unheard } : {}) } : undefined;
+	const settled = noted.filter((r) => Date.parse(r.at) >= from && Date.parse(r.at) <= until).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+	return list.ruled.length || list.open.length || list.plans.length || taken.length || gone.length || unheard.length || settled.length ? { ...list, ...(settled.length ? { settled } : {}), ...(taken.length ? { taken } : {}), ...(gone.length ? { gone } : {}), ...(unheard.length ? { unheard } : {}) } : undefined;
 }
 
 /** The most rows of a kind that go on from list to list. */
@@ -53,9 +58,10 @@ export function carry(now: NightList | undefined, left: NightList | undefined): 
 	if (!left) return now;
 	const rows = <T extends { q: string }>(old: T[] | undefined, own: T[] | undefined): T[] => { const mine = own ?? []; return [...(Array.isArray(old) ? old : []).filter((r) => !mine.some((m) => m.q === r.q)), ...mine].slice(-CARRY_MAX); };
 	const ruled = rows(left.ruled, now?.ruled), taken = rows(left.taken, now?.taken), gone = rows(left.gone, now?.gone), plans = [...(Array.isArray(left.plans) ? left.plans : []).filter((p) => !now?.plans.some((m) => m.by === p.by)), ...(now?.plans ?? [])].slice(-CARRY_MAX);
-	if (!now && !ruled.length && !taken.length && !gone.length && !plans.length) return undefined;
-	const { taken: _taken, gone: _gone, ...own } = now ?? { open: [], carried: true as const };
-	return { ...own, ruled, plans, ...(taken.length ? { taken } : {}), ...(gone.length ? { gone } : {}) };
+	const settled = [...(Array.isArray(left.settled) ? left.settled : []).filter((r) => !now?.settled?.some((m) => m.workspace === r.workspace && m.id === r.id && m.at === r.at)), ...(now?.settled ?? [])].slice(-CARRY_MAX);
+	if (!now && !ruled.length && !taken.length && !gone.length && !plans.length && !settled.length) return undefined;
+	const { taken: _taken, gone: _gone, settled: _settled, ...own } = now ?? { open: [], carried: true as const };
+	return { ...own, ruled, plans, ...(taken.length ? { taken } : {}), ...(gone.length ? { gone } : {}), ...(settled.length ? { settled } : {}) };
 }
 
 const NEXT: Record<NonNullable<TakenRow["next"]>["now"], string> = { went: "the night rule let it go", waits: "it waits for you", answered: "you answered it", closed: "it closed with no answer" };
@@ -68,6 +74,7 @@ export function cardLines(n: NightList): string[] {
 	if (n.open.length) out.push(`Questions that wait for you (${n.open.length}); nobody has decided them. Answer with /boss auto ask:`, ...n.open.map((r) => `- ${r.q}, ${r.by}: 「${r.question}」 It recommends 「${r.recommend}」. ${place(r)}${r.touches.length ? ` Touches ${r.touches.join(", ")}.` : ""}${r.undo ? "" : " Cannot be undone."}`));
 	if (n.taken?.length) out.push(`Questions their asker took back (${n.taken.length}); each closed with no answer on the card:`, ...n.taken.map((r) => `- ${r.q}, ${r.by}: 「${r.question}」 ${place(r)}${r.touches.length ? ` Touches ${r.touches.join(", ")}.` : ""}${r.next ? ` Next it posted ${r.next.q} 「${r.next.question}」: ${NEXT[r.next.now]}.` : ""}`));
 	if (n.gone?.length) out.push(`Questions that closed because their asker left (${n.gone.length}); each closed with no answer on the card:`, ...n.gone.map((r) => `- ${r.q}, ${r.by}: 「${r.question}」 ${place(r)}`));
+	if (n.settled?.length) out.push(`Wait cards ended with words their raiser says are yours (${n.settled.length}); if you did not say them, take the card back within a day with /boss memory reopen:`, ...n.settled.map((r) => `- ${r.id} at ${clock(r.at)}, ${r.by}: ${r.card} 「${r.quote}」 (${r.where})`));
 	if (n.unheard?.length) out.push(`Your answer has not reached its asker: ${n.unheard.map((r) => `${r.q} (${r.by})`).join(", ")}.`);
 	return out;
 }

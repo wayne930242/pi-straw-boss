@@ -9,6 +9,7 @@ import type { IntercomLike } from "./kit.ts";
 import { serverId, type Slot } from "./record.ts";
 import { tellOnce } from "./tellonce.ts";
 import { cliCommand } from "./version.ts";
+import { settledCards } from "./waitsettle.ts";
 
 /** What the running server gives the round (autoround.ts): its net, Herdr's panes, its intercom client. */
 export interface StartRound extends Pick<RoundDeps, "now" | "log" | "auto" | "asks" | "unattended" | "tellHead"> {
@@ -28,6 +29,6 @@ export const startRound = (o: StartRound): AutoRound => createRound({
 		return (session) => ((pane) => pane !== undefined && linked.has(pane))(o.watch().lookup(session)?.pane);
 	},
 	loops: (session) => armedLoop(o.loopsDir ?? join(homedir(), ".pi", "loops"), session, o.now()),
-	rotations: () => rotations(o.slot.stateDir),
+	rotations: () => rotations(o.slot.stateDir), settled: () => settledCards(o.slot),
 	tell: tellOnce(o.client, serverId(o.slot)),
 });

@@ -340,7 +340,7 @@ Measured a third time with the form of the undo: none of the 32 undos has it, so
 `/boss auto off` prints it, and `auto-report.json` gains optional fields for it. In order:
 
 1. **Decided by the rule**: question, what was done, how to undo it, where it changed something, by whom.
-2. **Waiting for him**: open need cards and wait cards. Then the cards of this evening that closed with no word of his: those their asker took back, each with what the same main posted next (the same card, when it posted that again), and those whose asker left. They "closed with no answer on the card", since he may have answered in the main's pane. Every row says where its act changes something, in both languages.
+2. **Waiting for him**: open need cards and wait cards. Then the cards of this evening that closed with no word of his: those their asker took back, each with what the same main posted next (the same card, when it posted that again), and those whose asker left. They "closed with no answer on the card", since he may have answered in the main's pane. Every row says where its act changes something, in both languages. Then the wait cards a main ended this evening with words it says are his ([wait cards](2026-11-07-wait-cards.md), amendment of 2026-12-25): he can take one back within a day.
 3. **Each project**: `tonight` against `reached`. A main with a plan and no `reached` is named as "no word", not as failed.
 4. Today's list: refusals, tower decisions with their basis, the watch.
 

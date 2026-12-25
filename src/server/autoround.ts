@@ -13,7 +13,7 @@ import { UNATTENDED } from "./autoops.ts";
 import type { AskOps } from "./askops.ts";
 import { type AskRecord, GONE_MS } from "./askstore.ts";
 import { checkNeed, type NeedCard, needDigest, type Place, PLACES, refusalLines, sansUndo } from "./needcard.ts";
-import { type NightList, nightList } from "./nightlist.ts";
+import { type NightList, nightList, type SettledRow } from "./nightlist.ts";
 import { akin, goText, nightRule, sameQuestion, UNDO_WAITS, waitText } from "./nightrule.ts";
 import { fold } from "./nightwords.ts";
 import { alertText, amendText, targetText, wakeText } from "./roundtext.ts";
@@ -103,6 +103,8 @@ export interface RoundDeps {
 	loops(session: string): boolean;
 	/** Each session that rotated, and the one it rotated to. */
 	rotations(): Map<string, string>;
+	/** The wait cards that stand ended with his words (waitsettle.ts). */
+	settled?(): SettledRow[];
 	/** One message from the server to a live session (tellonce.ts); the same `id` twice arrives once. */
 	tell(to: string, text: string, id: string): Promise<Took>;
 	/** One event to the head tower, once per `key`; false when no head tower is open. */
@@ -549,7 +551,7 @@ export function createRound(d: RoundDeps) {
 		if (to.on && !from.on) moveTo(to.by.requester?.session);
 	});
 	/** The need cards and the plans of a period for its return list (nightlist.ts). */
-	const morning = (since: string, until: string, unread?: string): NightList | undefined => nightList(cards(), round, Date.parse(since), Date.parse(until), mover(), unread === undefined ? undefined : Date.parse(unread));
+	const morning = (since: string, until: string, unread?: string): NightList | undefined => nightList(cards(), round, Date.parse(since), Date.parse(until), mover(), unread === undefined ? undefined : Date.parse(unread), d.settled?.());
 	// A period that ended before this server held the round has a list without them: it is made whole now.
 	const last = d.auto.report();
 	if (last && (!last.night || last.night.carried) && !d.auto.view().on) d.auto.addNight(last.until, morning(last.since, last.until, last.unread));

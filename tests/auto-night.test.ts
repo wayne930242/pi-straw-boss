@@ -10,6 +10,8 @@ import { autoReply } from "../src/server/autoops.ts";
 import { type Before, type Night, ROUND_FILE } from "../src/server/autoround.ts";
 import { endEvent, type Report, reportText } from "../src/server/autotower.ts";
 import { callControl, type Reply, type Request } from "../src/server/socket.ts";
+import { type Entry, updateMemory } from "../src/server/towermemory.ts";
+import { settleWait } from "../src/server/waitsettle.ts";
 import { StubClient } from "./intercom-fakes.ts";
 import { answered, busy, card, MIN, plan, roundWorlds, START } from "./round-world.ts";
 import { until as eventually } from "./server-world.ts";
@@ -266,4 +268,31 @@ test("a running server takes a round through the night: the confirm, a session's
 	assert.deepEqual(cards.map((c) => [c.n, c.state, c.closed?.why]), [[1, "open", undefined], [2, "closed", "rule"]]);
 	const off = await ask({ cmd: "auto-off" });
 	assert.match(String(off.report), /Decided by the night rule, not by you \(1\)[^]*Q2[^]*Questions that wait for you \(1\)[^]*Q1, docs-main/);
+});
+
+test("a wait card its raiser ends at night with his words stands on the morning list, the head's too, and on the next one until a terminal has printed it", async (t) => {
+	const w = new TowerWorld();
+	t.after(() => w.close());
+	w.setFlag(true);
+	const run = await w.start();
+	await run.handle.ready;
+	const ask = async (r: Record<string, unknown>) => (await callControl(run.handle.endpoint, w.record()!.secret, r as { cmd: string })).reply as Reply & { report?: string };
+	await ask({ cmd: "ensure-tower", workspace: "wA" });
+	const plant = (workspace: string, id: string) => updateMemory(w.slot, workspace, Date.now(), (m) => void m.entries.push({ id, kind: "wait", text: "t", by: "run", via: "run", at: new Date().toISOString(), run: "r1", for: "boss", state: "open", card: { type: "action", lang: "en", happened: "Built.", do: `Look at ${id}.`, after: "It ships.", from: { id: "main-1", name: "mp-print", role: "main" } } } as Entry));
+	const on = async () => assert.equal((await ask({ cmd: "auto-confirm", id: ((await ask({ cmd: "auto-on", session: "boss", name: "boss" })).pending as { id: string }).id, session: "boss" })).ok, true);
+	for (const [workspace, id] of [["wA", "W1"], ["wA", "W2"], ["@head", "W3"]] as const) plant(workspace, id);
+	await new Promise((go) => setTimeout(go, 20)); // raised before he left
+	await on();
+	const said = { id: "W1", asker: "main-1", quote: "可以，照這樣出", where: "a form" };
+	const done = await ask({ cmd: "tower-memory", workspace: "wA", json: { op: "settle", ...said }, via: "ask" });
+	assert.equal(done.status, 200, JSON.stringify(done));
+	updateMemory(w.slot, "@head", Date.now(), (m) => settleWait(m, Date.now(), { ...said, id: "W3" }, (id) => id)); // no head tower stands here
+	const first = String((await ask({ cmd: "auto-off" })).report);
+	assert.match(first, /Wait cards ended with words their raiser says are yours \(2\)[^]*- W1 at \d\d:\d\d, mp-print: Look at W1\. 「可以，照這樣出」 \(a form\)\n- W3 /);
+	assert.doesNotMatch(first, /- W2 at/);
+	await on();
+	assert.match(String((await ask({ cmd: "auto-off" })).report), /yours \(2\)[^]*- W1 at/);
+	await ask({ cmd: "auto-printed", until: JSON.parse(readFileSync(join(w.slot.stateDir, "auto-report.json"), "utf8")).until });
+	await on();
+	assert.doesNotMatch(String((await ask({ cmd: "auto-off" })).report), /- W1 at/);
 });

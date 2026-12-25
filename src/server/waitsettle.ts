@@ -1,8 +1,10 @@
 import { clean } from "../board.ts";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
-import { cut, type Entry, findWait, hhmm, iso, MEM, type Memory, memoryView, Refused, updateMemory } from "./towermemory.ts";
-import { appendQuiet } from "./towerstore.ts";
+import { HEAD_KEY } from "../headkey.ts";
+import type { SettledRow } from "./nightlist.ts";
+import { cut, type Entry, findWait, hhmm, iso, loadMemory, MEM, type Memory, memoryView, Refused, updateMemory } from "./towermemory.ts";
+import { appendQuiet, towerKeys } from "./towerstore.ts";
 import { type Card, secretShaped } from "./waitcard.ts";
 import { deliver, failure, type PressDeps, type PressDoor, raiserOf } from "./waitpress.ts";
 
@@ -43,6 +45,9 @@ export function settleWait(m: Memory, now: number, json: Record<string, unknown>
 	delete e.shown;
 	return e;
 }
+
+/** Every card that stands ended this way, of each tower and the head, for the return list (nightlist.ts). A memory that does not read has none. */
+export const settledCards = (slot: Slot): SettledRow[] => [...towerKeys(slot), HEAD_KEY].flatMap((workspace) => loadMemory(slot, workspace).memory.entries.flatMap(({ id, settled: s, state, card }) => (s && state === "resolved" ? [{ workspace, id, at: s.at, by: s.name, card: card?.do ?? "", quote: s.quote, where: s.where }] : [])));
 
 /** He takes a settle back: the card is open again as it was, for a day from now. A deadline that has passed goes, or the card would lapse at once; while he is away it is parked, as every open card is. Answers what was settled. */
 export function reopenWait(m: Memory, now: number, id: unknown, away: boolean): { entry: Entry; was: Settled } {
