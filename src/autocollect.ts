@@ -16,6 +16,10 @@ import { questionStatus } from "./waitquestion.ts";
 interface Deps { ask?: Ask; here: Here; remote(): boolean; attended(): boolean }
 interface Result { id: string; status: number; reason?: string; outcome?: string }
 const STATUS = "sb-auto-round";
+// pi rebuilds the extension on /reload, but keeps the process. Never put unsubmitted words in a file or transcript.
+const KEPT = Symbol.for("pi-straw-boss.auto-sheet");
+interface Reload { dir: string; session: string; memory: SheetMemory }
+const processState = globalThis as Record<symbol, Reload | undefined>;
 export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps) {
 	const memory: SheetMemory = { marks: new Map() }, { marks } = memory, timer = cfg.face?.every ?? every, lang = () => localeOf(cfg.env, guiDir);
 	const identity = () => ({ session: me(), name: pi.getSessionName() || s.ownName || me().slice(0, 8), remote: Boolean(s.remoteOrigin || d.remote()), subagent: Boolean(cfg.env.PI_SUBAGENT_ID) });
@@ -60,10 +64,22 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 	const watch = (owner = true) => { following = owner; stopStatus ??= timer(() => void status(), 2000); void status(); };
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
+		const saved = processState[KEPT];
+		if (saved?.dir === guiDir && saved.session === ctx.sessionManager.getSessionId()) {
+			delete processState[KEPT];
+			for (const [key, mark] of saved.memory.marks) marks.set(key, mark);
+			memory.draft = saved.memory.draft;
+		}
 		const local = readRound(guiDir);
 		if (local?.state === "collecting") watch(collecting(local));
 	});
-	pi.on("session_shutdown", () => { active?.abort(); clear(); marks.clear(); });
+	pi.on("session_shutdown", (event, ctx) => {
+		active?.abort(); clear();
+		if (event.reason === "reload" && (marks.size || memory.draft)) {
+			processState[KEPT] = { dir: guiDir, session: ctx.sessionManager.getSessionId(), memory: { marks: new Map(marks), draft: memory.draft } };
+		}
+		marks.clear(); memory.draft = undefined;
+	});
 
 	async function alert(ctx: ExtensionContext, words: string) {
 		if (!ctx.hasUI || ctx.mode !== "tui") return tell("/boss auto alert needs a terminal.", "warning");
