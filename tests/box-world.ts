@@ -4,6 +4,8 @@ import { capDir, type DeviceCap, type MainCap, type MainFacts, type Pressure, wr
 import { type AllySeen, type CapDeps, type CapEvent, createCapWatch } from "../src/server/capwatch.ts";
 import { type Caller, end, join, start } from "../src/lineops.ts";
 import { linesDirOf, openLine, type TurnRequest } from "../src/lines.ts";
+import { createLinkWaits, type WaitsDeps } from "../src/server/linkwaits.ts";
+import { slotOf } from "../src/server/record.ts";
 import { lockDirOf } from "../src/server/trainlock.ts";
 import { fakeClock } from "./fake-clock.ts";
 
@@ -55,4 +57,19 @@ export function boxWorld(o: { budget?: number; unattended?: boolean; over?(w: { 
 	/** Looks once a minute for `minutes`, each after `each`. */
 	const pass = async (watch: ReturnType<typeof make>, minutes: number, each?: () => void) => { for (let i = 0; i < minutes; i++) (clock.advance(MIN), each?.(), (w.row = (await watch.tick()) ?? w.row)); };
 	return { w, make, pass, rowOf: (session: string) => w.row!.mains.find((r) => r.session === session)! };
+}
+
+/** A device whose standing main reads what it is sent: a message goes through the real wait router, and comes back as `board_read` shows it. */
+export function standingReader(): (text: string, what: string) => Promise<string> {
+	const slot = slotOf(path(mkdtempSync(path(process.env.SB_TEST_ROOT!, "mac-")), "state"), { HOME: process.env.HOME!, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR! });
+	const router = createLinkWaits({
+		slot, now: Date.now, log: () => {}, locale: () => "en", post: async () => true, send: async () => ({ ok: true }), caps: () => ["tower.wait", "tower.standing"], deviceId: () => "ibzkd5ijmtravej475kmrykvye", selfLabel: () => "mac", workspaces: () => ["w1"],
+		net: async () => ({ sessions: [{ id: "s-duty", name: "duty", herdrLocation: { paneId: "p0" } }] as never, ps: [{ pane_id: "p0", workspace_id: "w1", tokens: { sb_role: "main", sb_duty: "standing" } }] as never }),
+	} satisfies WaitsDeps);
+	let n = 0;
+	return async (text, what) => {
+		const id = `${++n}`.padStart(32, "0"), item = { v: 1, id, team: "t1", from: "n2knna6dkfud5sura2vst4gsee", fromLabel: "box", fromShort: "n2knna", seq: n, sentAt: 1, received: 1, fromWorkspace: "box", toWorkspace: "", replyExpected: false, text, wait: { id, state: "open", owner: "", what, handle: "", kind: "notice" } };
+		if (await router.take(item as never, "w1") !== true) throw new Error("the device did not take it");
+		return String(router.view({ workspaces: ["w1"], wait: `L${n}` }).at(-1)!.text);
+	};
 }

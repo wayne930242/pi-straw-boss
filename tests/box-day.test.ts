@@ -12,7 +12,7 @@ import { createWorked } from "../src/server/worked.ts";
 import { FakeRelay } from "./link/fake-relay.ts";
 import { alice, bob, clientFor, config, netOf, rosterOf, writeDevice, writeTeam } from "./link/holder-world.ts";
 import { TEAM } from "./link/scenario.ts";
-import { boxWorld, HOUR, MIN, NEVER } from "./box-world.ts";
+import { boxWorld, HOUR, MIN, NEVER, standingReader } from "./box-world.ts";
 
 // Two days and more of an unattended device whose mains rest (boss 2026-12-25: 「而且兩個無人塔台都直接閒置」), built from what kept it silent: a coordinator with 13 open todos, 12 of them waiting in words, a loop each hour and one
 // each 20 minutes that only read, the pane of a worker that a Herdr restart brought back days ago, another main that is done, and a tower that has no pane and no run (`towerRuns.headless` off). The mains' facts are read from
@@ -85,4 +85,25 @@ test("each notice of an idle box comes once, at its time, to the main, this devi
 	assert.deepEqual(here("waits").map((e) => [e.main, e.standing]), [["m1", "st"], ["m1", "st"]]);
 	assert.deepEqual([...new Set(w.told.map((e) => `${e.kind} ${e.key}`))].sort(), ["stale m1", "under m1", "under-30m m1", "waits m1"], "and nothing else");
 	assert.deepEqual(w.logs.filter((l) => l.event === "worker-not-counted").map((l) => l.worker), ["old-build"]);
+});
+
+test("a morning after nine hours without the delegate: 8 mains at rest and 8 finished ones, each read whole by its standing main, each once", async () => {
+	const sent: { text: string; what: string }[] = [], read = standingReader(), out = { online: false };
+	const { w, make, pass } = boxWorld({ unattended: true, over: () => ({ toDelegate: async (text, what) => (out.online ? void sent.push({ text, what }) : "mac is offline") }) }), watch = make();
+	const ids = (kind: string) => Array.from({ length: 8 }, (_, i) => `01a2a7b1-${kind}${i + 1}-4eee-8fff-000000000000`), rest = ids("aaa"), done = ids("ddd");
+	w.mains = [w.main("st", { name: "standing", duty: "standing" }), ...rest.map((id, i) => w.main(id, { name: `訂單匯入與對帳 ${i + 1}` })), ...done.map((id, i) => w.main(id, { name: `報表輸出 ${i + 1}` }))];
+	for (const id of rest) w.cap(id, [1, 2, 3, 4].map((n) => ({ id: n, subject: `第 ${n} 項：把訂單明細的單價改成先四捨五入再加總，並補上測試、說明文件與畫面上的提示文字` })));
+	for (const id of done) w.cap(id, []);
+	await pass(watch, 9 * 60);
+	assert.deepEqual(sent, []);
+	out.online = true;
+	await pass(watch, 60);
+	const shown = await Promise.all(sent.map(async (m) => { const text = await read(m.text, m.what); assert.equal(text, m.text, "nothing is cut where it is read"); return text; })), all = shown.join("\n");
+	for (const [i, id] of rest.entries()) {
+		const lines = all.split("\n").filter((l) => l.includes(`main "訂單匯入與對帳 ${i + 1}"`));
+		assert.equal(lines.length, 1, id);
+		assert.match(lines[0]!, /^- capacity stale · .*#1 "第 1 項.*#2 "第 2 項.*#3 "第 3 項.*, \+1 more · .* · state of the device: .*\(found 8 h ago\)$/);
+	}
+	for (const id of done) assert.equal(all.split(id).length, 2, id);
+	assert.ok(sent.length > 1 && sent.length < 8, `${sent.length} messages`);
 });
