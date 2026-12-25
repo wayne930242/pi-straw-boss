@@ -562,8 +562,9 @@ export function createRound(d: RoundDeps) {
 		 * reach that device. A session not on the net gets neither them nor the target, and asks again: after a restart nobody is on it until the first reading. Whatever fails here, the session gets its answer.
 		 */
 		async withNight(reply: Reply, request: Record<string, unknown>): Promise<Reply> {
+			// A round we cannot persist must not change the plain switch reply.
+			try { settle(); } catch { return reply; }
 			try {
-				settle();
 				const session = typeof request.session === "string" ? request.session : "";
 				if (reply.own !== true || reply.on !== true || round?.state !== "night" || !session) return reply;
 				const { since, by } = d.auto.view(), last = round.words.at(-1)!, until = round.until ? { until: round.until } : {};
