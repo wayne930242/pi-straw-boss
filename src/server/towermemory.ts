@@ -9,7 +9,7 @@ import { cut } from "./phrase.ts";
 import type { Locale } from "../locale.ts";
 import { checkCard, type Card, DONE_LABEL, isCard, isPress, type Press, type Raiser, refusalText } from "./waitcard.ts";
 import { waitSubject } from "../waitbudget.ts";
-import { lapsedWait } from "../waitlapse.ts";
+import { lapsedWait, restRaisers } from "../waitlapse.ts";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
 import { ageOf } from "./towerbrief.ts";
@@ -470,7 +470,10 @@ export const lapsed = (e: Entry, now: number): boolean => isOpen(e) && lapsedWai
  */
 export function memorySummary(m: Memory, now: number): MemorySummary {
 	const shown = (e: Entry) => isOpen(e) && !(e.for === "boss" && lapsed(e, now));
+	// Before the day limit and the net's card text budget remove the raiser.
+	const raisers = m.entries.flatMap((e) => e.for === "boss" && e.kind === "wait" && e.state === "open" && !e.returned && !e.answered && e.card?.from?.id ? [{ id: e.card.from.id, lapsed: lapsed(e, now) }] : []);
 	return {
+		...(raisers.length ? { [restRaisers]: raisers } : {}),
 		rev: m.rev, standing: m.entries.filter((e) => e.kind === "standing").length, decisions: m.entries.filter((e) => e.kind === "decision").length, waits: m.entries.filter(shown).length,
 		// A boss wait that was resolved or declined stays until the sweep drops it (24 h): the page draws it struck through, with what became of it.
 		bossWaits: m.entries.filter((e) => e.for === "boss" && (shown(e) || (e.kind === "wait" && e.state === "resolved"))).map((e) => ({ id: e.id, text: waitSubject(e), at: e.at, ...(e.state === "answered" && e.answered ? { answered: e.answered } : {}), ...(e.state === "resolved" ? { state: "resolved" as const, ...(e.outcome ? { outcome: e.outcome } : {}), ...(e.ended ? { ended: e.ended } : {}) } : {}), ...(e.card ? { card: e.card } : {}), ...(e.press ? { press: e.press } : {}), ...(e.parked ? { parked: true as const } : {}), ...(e.listed ? { listed: true as const } : {}), ...(e.returned ? { returned: e.returned } : {}) })), proposals: m.proposals.map(proposalView),

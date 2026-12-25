@@ -70,6 +70,7 @@
 	"ade_why_none": "閒著",
 	"ade_why_none_more": "沒有未完成的待辦，也沒有東西在跑。",
 	"ade_why_unknown": "看不出原因",
+	"ade_why_lapsed": "這個代理提的問題已超過一天或已過期限，在塔台的記憶面板裡仍未結案。",
 	"ade_why_unknown_more": "讀不到它的待辦或排程。它可能是舊版，重新載入以後就看得到。",
 	"ade_why_away": "它在另一台電腦上，這裡還讀不到它的待辦和排程。",
 	"ade_why_using": "輪到它了",

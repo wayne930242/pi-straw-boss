@@ -20,7 +20,7 @@ import { settleRests, type WatchBook } from "../src/restnet.ts";
 
 const NOW = 1_800_000_000_000, MIN = 60_000;
 const unit = (key: string, over: Partial<Unit> = {}): Unit => ({ id: key, key, control: true, name: `${key}-name`, role: "main", mark: "idle", subs: [], ...over });
-const STOPPED: RestWire = { end: NOW - 6 * MIN, loops: { n: 0 }, todo: { open: 3, free: 3 } };
+const STOPPED: RestWire = { started: NOW - 2 * 864e5, end: NOW - 6 * MIN, loops: { n: 0 }, todo: { open: 3, free: 3 } };
 const line = (session: string, state?: string) => ({ line: "box", width: 1, holders: state ? [{ entry: { session, state } }] : [], waiters: state ? [] : [{ entry: { session: "other" } }, { entry: { session } }] });
 const netOf = (units: Unit[], over: Partial<Net> = {}): Net => ({ bases: [{ id: "w", label: "W", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units }] }], lines: { lines: [] } as unknown as Net["lines"], ...over });
 const book = (rows: Record<string, { key: string; added?: number; toldAt?: number; ended?: number; item?: string }[]> = {}): WatchBook => ({
@@ -56,7 +56,7 @@ for (const [hours, due, state, expected] of [[1, false, "open", "you"], [25, fal
 	const memory = memorySummary({ rev: 1, entries: [entry], proposals: [] } as never, NOW);
 	assert.equal(memory.waits, Number(expected === "you"));
 	if (expected === "lapsed") assert.deepEqual(memory.bossWaits, []);
-	assert.ok(!JSON.stringify(memory).includes("lapsedRaisers"));
+	if (expected === "lapsed") assert.ok(!JSON.stringify(memory).includes('"a"'));
 	assert.equal(rest(unit("a"), STOPPED, { net: { head: { service: { memory } } as never } })?.why, expected);
 });
 

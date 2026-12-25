@@ -16,6 +16,7 @@ export function restoredJobs(dir: string, session: string | undefined): Set<stri
 		if (!stat.isFile() || stat.nlink !== 1) return;
 		const { DatabaseSync } = process.getBuiltinModule("node:sqlite"), db = new DatabaseSync(path, { readOnly: true });
 		try {
+			db.exec("PRAGMA busy_timeout = 5"); // milliseconds; retry on the next settled turn, never spin on a look
 			const row = db.prepare("SELECT work, installing FROM owners WHERE id = ?").get(session);
 			const saved = row?.installing ?? row?.work;
 			if (saved == null) return new Set();
@@ -63,7 +64,8 @@ export function replyDue(entries: readonly unknown[], now: number): number | und
 				const found = towers.get(call.id), a = call.arguments;
 				if (!found) continue;
 				towers.delete(call.id);
-				if (a.reply ?? !(a.route || a.linkWait || (isObject(a.waitsOn) && a.waitsOn.cancel))) return found.until;
+				// Unlike the transport's plain-mode default, a shared notice alone promises no reply in ADE.
+				if (a.reply ?? !(a.why === "shared" || a.why === "route" || a.route || a.linkWait || (isObject(a.waitsOn) && a.waitsOn.cancel))) return found.until;
 			}
 		}
 		if (m.role !== "toolResult" || m.isError || !isObject(m.details) || m.details.status !== "sent") continue;

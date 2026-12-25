@@ -165,7 +165,7 @@ export function netSource(env: { agents?: Agents; /** The plain terminals, for a
 		follow(seen, env.agents);
 		const files = env.board?.begin?.();
 		const board = env.board?.rows(seen, live.map((x) => x.id), files), cap = board && env.board?.capacity?.(files), pool = board && env.board?.pool?.(), boarded = board ? { ...seen, board, ...(cap ? { capacity: cap } : {}), ...(pool ? { pool } : {}) } : seen, snap = env.auto?.(), lines = env.lines?.(), lined = lines ? { ...boarded, lines } : boarded, able = env.autoable?.() ? { ...lined, autoable: true as const } : lined, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
-		settleRests(shown, { said: (key) => relayed?.restOf?.(key), watches: env.watches?.(), waking: env.waking?.(), launches: env.board?.launches?.(), now: at }); // after the marks, the lines and the pool
+		settleRests(shown, { agentOf: (id) => env.agents?.of(id).agent ?? id, said: (key) => relayed?.restOf?.(key), watches: env.watches?.(), waking: env.waking?.(), launches: env.board?.launches?.(), now: at }); // after the marks, the lines and the pool
 		if (!yards) return shown;
 		const load = env.trainyard!.load();
 		return { ...shown, yards, ...(load ? { load } : {}) };

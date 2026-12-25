@@ -1,3 +1,4 @@
+import type { restRaisers } from "../waitlapse.ts";
 import type { Background } from "../activity/facts.ts";
 import type { NetEvent, Tick } from "../activity.ts";
 import type { Pending } from "../ask.ts";
@@ -42,7 +43,7 @@ export interface WaitCardView {
 	from?: { /** On the server; the net swaps it for `key`. */ id?: string; name: string; role: string; workspace?: string; tab?: string; gone?: true; key?: string; /** `key` is not the raiser's: it left the net, and its agent goes on in this session. */ heir?: true };
 }
 export interface WaitPressView { act: "done" | "choose" | "secret" | "decline" | "restate"; option?: number; reason?: string; at: string; main?: { status: "delivered" | "queued" | "gone" | "failed" | "asked"; at: string }; secretAsked?: string }
-export interface MemorySummary { rev: number; standing: number; decisions: number; waits: number; /** The open waits for the boss, with their text; `answered`: when the boss answered it (their message named it) and the tower has not resolved it yet. */ bossWaits: BossWait[]; /** What runs proposed and the boss has neither confirmed nor rejected. */ proposals: MemoryProposal[]; /** The memory file cannot be read: nothing in it can be changed until it is fixed. */ problem?: string }
+export interface MemorySummary { [restRaisers]?: { id: string; lapsed: boolean }[]; rev: number; standing: number; decisions: number; waits: number; /** The open waits for the boss, with their text; `answered`: when the boss answered it (their message named it) and the tower has not resolved it yet. */ bossWaits: BossWait[]; /** What runs proposed and the boss has neither confirmed nor rejected. */ proposals: MemoryProposal[]; /** The memory file cannot be read: nothing in it can be changed until it is fixed. */ problem?: string }
 /** A workspace tower as the page sees it. The queue becomes `queued` rows; file paths and event readers stay in the server's registry. */
 export interface TowerService {
 	/** The tower's memory in counts (src/server/towermemory.ts): the standing instructions, decisions, and waits the panel opens. */

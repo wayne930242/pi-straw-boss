@@ -382,7 +382,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		entries = () => { try { return ctx.sessionManager.getBranch(); } catch { return undefined; } };
 		piSession = () => { try { return ctx.sessionManager.getSessionId(); } catch { return undefined; } };
 		todo = todoOfBranch(branch(), scanTodos);
-		rest?.start();
+		rest?.start(ctx.sessionManager.getHeader?.()?.timestamp);
 		compact = ((at) => (at === undefined ? undefined : { at }))(compactPoint(ctx));
 		tell = (text) => ctx.hasUI && ctx.ui.notify(text, "warning");
 		editor = (nonce, flags) => probeEditor(ctx, nonce, flags, bindingReport);

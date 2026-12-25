@@ -50,11 +50,11 @@ export function trackRest(bus: Bus, d: RestDeps) {
 	const now = d.now ?? Date.now;
 	let turn = false, stuck = false, stale = true, end: number | undefined, paused: number | undefined, holds: Hold[] = [], said = "";
 	let sig: string | undefined, file: unknown, loops: Loops | undefined, seen: { snapshot: unknown; gone: boolean; tasks?: Task[] } | undefined, stand: ReturnType<typeof standing<Task>> | undefined;
-	let goal: Loops | undefined, reply: number | undefined, restored: Set<string> | undefined, restoring = false;
+	let goal: Loops | undefined, reply: number | undefined, restored: Set<string> | undefined, restoring: "look" | "settle" | undefined, started: number | undefined;
 	const offs = [
 		// The monitor package may run after this listener. Read its committed custody on the next look.
 		bus.on("todo-monitor:transfer", (v) => {
-			if (obj(v) && v.v === 1 && ((v.op === "claim" && v.to === d.session()) || (v.op === "abort" && v.from === d.session()))) restoring = true;
+			if (obj(v) && v.v === 1 && ((v.op === "claim" && v.to === d.session()) || (v.op === "abort" && v.from === d.session()))) restoring = "look";
 		}),
 		bus.on("monitor:finished", (v) => { if (obj(v) && typeof v.monitorId === "string") restored?.delete(v.monitorId); }),
 		bus.on(CHANGED_EVENT, () => void (stale = true)),
@@ -90,6 +90,7 @@ export function trackRest(bus: Bus, d: RestDeps) {
 		const at = Math.min(loops?.at ?? Infinity, goal?.at !== undefined && goal.at > now() ? goal.at : Infinity);
 		const wakes = (loops?.n ?? 0) + (goal?.n ?? 0);
 		return {
+			...(started !== undefined ? { started } : {}),
 			...(turn || d.moving?.() ? { turn: true } : {}), ...(end !== undefined ? { end } : {}),
 			...(!restored || restored.size || restoring || !goal || !loops || reply !== undefined ? { uncertain: true } : {}),
 			...(wakes || (loops && goal) ? { loops: { n: wakes, ...(Number.isFinite(at) ? { at } : {}) } } : {}),
@@ -97,23 +98,32 @@ export function trackRest(bus: Bus, d: RestDeps) {
 			...(held.length ? { held } : {}), ...(paused !== undefined && paused > now() ? { paused } : {}), ...(kids ? { kids } : {}),
 		};
 	};
+	const settled = () => {
+		[turn, end, stale] = [false, now(), true];
+		if (restoring === "settle") restoring = "look";
+	};
 	return {
 		wire,
-		start() {
+		start(created?: string) {
+			const at = Date.parse(created ?? "");
+			started = Number.isFinite(at) ? at : undefined;
 			[turn, stuck, stale, holds, paused, sig, seen, stand] = [false, false, true, [], undefined, undefined, undefined, undefined];
 			end = lastSaid(d.branch() ?? []);
-			[restoring, loops, goal, reply] = [true, undefined, undefined, undefined];
+			[restoring, loops, goal, reply] = ["look", undefined, undefined, undefined];
 		},
 		began() { [turn, stuck, paused] = [true, false, undefined]; },
 		/** The todo list may have changed. */
 		touched() { stale = true; },
-		settled() { [turn, end, stale] = [false, now(), true]; },
+		settled,
 		/** Reads what may have changed; true when what the bridge would send differs from the last time it asked. */
 		look(): boolean {
 			// A pi that never said the run settled: at rest for two looks, it has.
-			if (turn && d.idle()) stuck ? ([turn, end] = [false, now()]) : (stuck = true);
+			if (turn && d.idle()) stuck ? settled() : (stuck = true);
 			else stuck = false;
-			if (restoring) [restored, restoring] = [restoredJobs(d.loopsDir, d.session()), false];
+			if (restoring === "look") {
+				restored = restoredJobs(d.loopsDir, d.session());
+				restoring = restored === undefined ? "settle" : undefined;
+			}
 			readLoops();
 			readTodos();
 			const next = JSON.stringify(wire());

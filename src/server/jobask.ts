@@ -16,7 +16,7 @@ import type { Deliver } from "./jobdeliver.ts";
 export type Answer = { ok: boolean; error?: string; [key: string]: unknown };
 export const NO_ANSWER_MS = 15 * 60_000, LIST_WAIT_MS = 8000, LIST_KEEP_MS = 3600_000;
 /** The holder's part the requester uses. */
-export type JobHolder = Pick<LinkHolder, "resolveTeammate" | "attendedOf" | "capsFor" | "sendJob" | "poolTargets" | "deviceId" | "deviceLabel">;
+export type JobHolder = Pick<LinkHolder, "resolveTeammate" | "attendedOf" | "capsFor" | "sendJob" | "poolTargets" | "deviceId" | "deviceLabel"> & Partial<Pick<LinkHolder, "lastPresence">>;
 /** Who calls: the session, its name, and its workspace. */
 export interface Caller { session: string; name: string; ws?: string; standing?: boolean }
 export interface AskDeps {
@@ -49,8 +49,12 @@ export function createAsk(d: AskDeps) {
 	const listed = new Map<string, { at: number; names: { name: string; kind: JobKind }[] }>();
 	let purged = 0;
 	// The result or refusal wakes the requester; a queue note does not. Restore once, not on every net reading.
-	const due = new Map<string, string>();
-	const remember = (a: AskRecord) => a.result || a.states.some((s) => s.op === "refused" || s.op === "stale") ? due.delete(a.id) : due.set(a.id, a.session);
+	const due = new Map<string, Pick<AskRecord, "session" | "team" | "device"> & { queued?: number }>();
+	const remember = (a: AskRecord) => {
+		if (a.result || a.states.some((s) => s.op === "refused" || s.op === "stale")) return void due.delete(a.id);
+		const queued = a.states.findLast((s) => s.op === "queued");
+		due.set(a.id, { session: a.session, team: a.team, device: a.device, ...(queued ? { queued: queued.at } : {}) });
+	};
 	let seeded = false;
 	const save = (a: AskRecord) => { writeAsk(d.stateDir, a); remember(a); };
 	const pushState = (a: AskRecord, s: AskRecord["states"][number]) => save({ ...a, states: [...a.states, s] });
@@ -190,7 +194,13 @@ export function createAsk(d: AskDeps) {
 		},
 		waking(): Set<string> {
 			if (!seeded) { readAsks(d.stateDir).forEach(remember); seeded = true; }
-			return new Set(due.values());
+			const now = d.now(), waking = new Set<string>();
+			for (const a of due.values()) {
+				// Only the display lapses. A new presence or queue update can make the promise live again.
+				if (a.queued !== undefined && now - Math.max(a.queued, d.holder()?.lastPresence?.(a.team, a.device) ?? 0) >= JOB_STALE_MS) continue;
+				waking.add(a.session);
+			}
+			return waking;
 		},
 		/** The requester's look: a request with no answer for 15 minutes gets one note, and one with none in 24 hours is refused here as stale. */
 		async tick(): Promise<void> {

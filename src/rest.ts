@@ -6,7 +6,7 @@ import { deadline, NO_RETURN, untilOf } from "./todo/deadline.ts";
 
 /** An agent at rest this long, with work it could go on with, has stopped. */
 export const STOP_MS = 5 * 60_000;
-export type Reason = "you" | "stopped" | "watch" | "wake" | "line" | "wait" | "using" | "none";
+export type Reason = "lapsed" | "you" | "stopped" | "watch" | "wake" | "line" | "wait" | "using" | "none";
 /** Whom or what: `key` only when a live unit of the net has the name. */
 export interface Named { who?: string; key?: string }
 /** The record a unit carries in the snapshot; none while it works without a question for the boss, and none when the reason is not known. `stopped` counts from `end`: until STOP_MS after it the agent has just stopped (`restNow`). */
@@ -25,7 +25,7 @@ export interface Loops { n: number; /** The next time one fires; none when all w
 export interface Wait extends Named { at?: number }
 /** What is known of an agent. A field that is absent where it says so could not be read. */
 export interface Facts {
-	you?: boolean; turn?: boolean; uncertain?: boolean;
+	you?: boolean; lapsed?: boolean; turn?: boolean; uncertain?: boolean;
 	/** When its last turn ended; absent: not known. */ end?: number;
 	/** Absent: not known. `free`: open, not blocked, waiting for nobody, not snoozed. */ todo?: { open: number; free: number; wait?: Wait };
 	monitor?: boolean;
@@ -40,6 +40,7 @@ export interface Facts {
 export function restOf(f: Facts, now: number): Rest | "you" | "turn" | undefined {
 	if (f.you) return "you";
 	if (f.turn) return "turn";
+	if (f.lapsed) return { why: "lapsed" }; // unknown in the list; only the sheet explains why
 	const { todo, watches, loops, places } = f, paused = f.paused !== undefined && f.paused > now ? f.paused : undefined, known = Boolean(!f.uncertain && todo && watches && loops && places);
 	const quiet = !f.monitor && !watches?.length && !loops?.n && !places?.length && !f.kids.length && paused === undefined;
 	if (known && quiet && todo!.free > 0) return f.end === undefined ? undefined : { why: "stopped", end: f.end, n: todo!.free };
@@ -106,14 +107,14 @@ export function named(text: string, { units, items = [] }: Names): Named {
 /** A snooze of a todo that could go on, or of the whole main (no `todo`): snooze.ts. */
 export interface Hold { at: number; until: number; todo?: number; watch?: string }
 /** What the session itself knows, sent with its dialogs (restfacts.ts, bridge.ts). `loops` and `todo` are absent when they could not be read. */
-export interface RestWire { /** A silent restore or a reply we cannot confirm. */ uncertain?: true; turn?: true; end?: number; loops?: Loops; todo?: { open: number; free: number; wait?: Block }; held?: Hold[]; paused?: number; /** The subagents its host runs. */ kids?: number }
+export interface RestWire { /** Session creation, not the last reload. */ started?: number; /** A silent restore or a reply we cannot confirm. */ uncertain?: true; turn?: true; end?: number; loops?: Loops; todo?: { open: number; free: number; wait?: Block }; held?: Hold[]; paused?: number; /** The subagents its host runs. */ kids?: number }
 export const WAIT_TEXT = 120, HOLDS = 20;
 const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const opt = (v: unknown) => v === undefined || whole(v);
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** What the hub keeps of a bridge's word: known fields in shape, or nothing at all, which is "not known". */
 export function wireOf(v: unknown): RestWire | undefined {
-	if (!obj(v) || (v.uncertain !== undefined && v.uncertain !== true) || !opt(v.end) || !opt(v.paused) || !opt(v.kids) || (v.turn !== undefined && v.turn !== true)) return undefined;
+	if (!obj(v) || (v.uncertain !== undefined && v.uncertain !== true) || !opt(v.started) || !opt(v.end) || !opt(v.paused) || !opt(v.kids) || (v.turn !== undefined && v.turn !== true)) return undefined;
 	const { loops, todo, held } = v as unknown as RestWire;
 	if (loops !== undefined && !(obj(loops) && whole(loops.n) && opt(loops.at))) return undefined;
 	const wait = obj(todo) ? todo.wait : undefined;
@@ -121,7 +122,7 @@ export function wireOf(v: unknown): RestWire | undefined {
 	if (held !== undefined && !(Array.isArray(held) && held.length <= HOLDS && held.every((h) => obj(h) && whole(h.at) && whole(h.until) && opt(h.todo) && (h.watch === undefined || typeof h.watch === "string")))) return undefined;
 	const on = wait?.on?.replace(/[\p{Cc}\p{Cf}]+/gu, " ").trim().slice(0, WAIT_TEXT);
 	return {
-		...(v.uncertain ? { uncertain: true } : {}), ...(v.turn ? { turn: true } : {}), ...(v.end !== undefined ? { end: v.end as number } : {}), ...(v.paused !== undefined ? { paused: v.paused as number } : {}), ...(v.kids ? { kids: v.kids as number } : {}),
+		...(v.started !== undefined ? { started: v.started as number } : {}), ...(v.uncertain ? { uncertain: true } : {}), ...(v.turn ? { turn: true } : {}), ...(v.end !== undefined ? { end: v.end as number } : {}), ...(v.paused !== undefined ? { paused: v.paused as number } : {}), ...(v.kids ? { kids: v.kids as number } : {}),
 		...(loops ? { loops: { n: loops.n, ...(loops.at !== undefined ? { at: loops.at } : {}) } } : {}),
 		...(todo ? { todo: { open: todo.open, free: todo.free, ...(on || wait?.at !== undefined ? { wait: { ...(on ? { on } : {}), ...(wait?.at !== undefined ? { at: wait.at } : {}) } } : {}) } } : {}),
 		...(held?.length ? { held: held.map(({ at, until, todo: id, watch }) => ({ at, until, ...(id !== undefined ? { todo: id } : {}), ...(watch !== undefined ? { watch } : {}) })) } : {}),
