@@ -310,7 +310,7 @@ test("no delegate or an offline one: kept over a restart and sent when it answer
 	w.cap("s-a", [{ id: 9, subject: "Never read" }]);
 	await pass(off, 31);
 	assert.equal(kept().length, 1);
-	a.points = 1; // it works again: nothing new is found
+	a.workers = ["builder"]; // it works again: nothing new is found
 	w.clock.advance(7 * day);
 	await pass(off, 1);
 	assert.deepEqual(kept(), []);
@@ -338,7 +338,7 @@ test("a main at rest for 2 hours with no open todo, child or car is named once a
 	w.mains.push(w.main("s-chat", { name: "chat" }), w.main("s-int", { name: "integ", duty: "integrator" }), w.main("s-kid", { name: "dispatcher", workers: ["w1"] }));
 	w.cap("s-a", []); w.cap("s-chat", [], { chat: true }); w.cap("s-int", []); w.cap("s-kid", []); w.cap("s-st", []);
 	await pass(watch, 119);
-	assert.deepEqual(link.sent, []);
+	assert.equal(link.sent.length, 0);
 	await pass(watch, 1);
 	assert.deepEqual([link.sent.length, link.sent[0]!.what, (link.sent[0]!.at - at) / MIN], [1, "1 main of this unattended device: 1 finished", 120]);
 	assert.match(link.sent[0]!.text, /- finished, can be closed: at rest for 2 h with no open todo, child or car: "api" \(session s-a\)/);

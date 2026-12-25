@@ -81,7 +81,7 @@ export function openBox(d: BoxDeps) {
 	let wrote = "", unsent: string | undefined;
 	const known = (session: string): Known => (file.mains[session] ??= { seen: d.now() });
 	const box = {
-		/** The mains with their last move as the looks know it: one whose session file does not say (its readable end holds only turns a loop began, or its pane names no file) keeps the last one known, else the first look that saw it. Children known dead are logged once. */
+		/** The mains with their last move as the looks know it: one whose session file does not say (its readable end holds only turns a loop began, or its pane names no file) keeps the last one known, else its board line's age, else the first look that saw it. Children known dead are logged once. */
 		moves(facts: readonly MainFacts[]): MainFacts[] {
 			const now = d.now();
 			return facts.map((m) => {
@@ -89,7 +89,7 @@ export function openBox(d: BoxDeps) {
 				for (const k of m.dead ?? []) if (file.dead?.[k.id] === undefined) ((file.dead ??= {})[k.id] = now), d.log("worker-not-counted", { main: m.name, session: m.session, worker: k.name, run: k.id, why: "its pane stands, but no host, no work and no open run holds it for 24 h" });
 				const r = known(m.session), at = m.worked ?? (m.movedUnknown ? undefined : m.fileMtime ?? (m.paneStatus === "working" ? now : undefined));
 				r.seen = now;
-				r.acted = Math.max(r.acted ?? 0, at ?? 0) || now;
+				r.acted = Math.max(r.acted ?? 0, at ?? 0) || (m.entryUpdated ?? now);
 				const { movedUnknown: _unknown, ...rest } = m;
 				return { ...rest, worked: r.acted };
 			});

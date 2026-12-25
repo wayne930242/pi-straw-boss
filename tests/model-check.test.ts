@@ -66,7 +66,7 @@ const heard = (m: Agent) => m.sent.filter((x) => x.customType === "straw-boss-mo
 const cap = () => readCaps(capDir(join(world.stateDir, "board")), Date.now(), true).find((c) => c.session === "opened-1");
 
 test("a main sb opened, or that takes over, reads the miss before its first prompt and keeps it in its capacity file until it runs on another model", async () => {
-	for (const tokens of [{}, { sb_handover_from: "old-main" }]) {
+	for (const tokens of [{}, { sb_handover_from: "old-main" }] as Record<string, string>[]) {
 		const m = await opened({ box: true, tokens });
 		assert.equal(m.tokens.sb_role, "main");
 		assert.equal(heard(m).length, 1);
