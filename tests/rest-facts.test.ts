@@ -10,7 +10,8 @@ import type { Bus } from "../src/owners.ts";
 import { trackRest } from "../src/restfacts.ts";
 import { HELD_EVENT } from "../src/snooze.ts";
 
-// What a session knows of why it rests (src/restfacts.ts), and when its loops wake it (src/loopnext.ts), held to the installed pi-loop-monitor.
+// File and dynamic cases checked against pi-todo-monitor 0.2.0 (runtime/scope.ts, types.ts, index.ts and scheduler.ts).
+// CI has pi-loop-monitor for the shared cron and jitter functions.
 
 const dirs: string[] = [];
 after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -37,6 +38,22 @@ test("the loops of a file: the first one to fire; paused, over, spent, or due on
 	assert.deepEqual(loopsOf({ loops: [loop({ trigger: { type: "hybrid", cron: "0 15 * * *", event: {} } }), loop({ id: "2", trigger: { type: "dynamic" }, dynamic: { nextWakeAt: NOW + MIN } })] }, NOW), { n: 2, at: NOW + MIN });
 	assert.deepEqual(loopsOf({ loops: [loop({ trigger: { type: "cron", schedule: "nonsense" } })] }, NOW), { n: 1 }, "a time that cannot be told is no time, and the loop counts");
 	assert.equal(loopsOf({}, NOW), undefined);
+});
+
+test("a fired dynamic loop awaiting an update is not armed", () => {
+	const dynamic = loop({ trigger: { type: "dynamic" }, dynamic: { awaitingUpdate: true } });
+	assert.deepEqual(loopsOf({ loops: [dynamic] }, NOW), { n: 0 });
+});
+
+test("an unfamiliar loop status makes the reading unknown", () => {
+	for (const status of [undefined, "scheduled", null]) assert.equal(loopsOf({ loops: [loop(), loop({ status })] }, NOW), undefined);
+});
+
+test("until releases a named wait too, at the deadline, without a todo edit", () => {
+	const { s, rest } = tracked({ tasks: [{ id: 1, subject: "Docs", status: "pending", metadata: { waitsOn: "review", until: new Date(NOW + MIN).toISOString() } }] });
+	assert.equal(rest.wire().todo?.free, 0);
+	s.now += MIN; rest.look();
+	assert.deepEqual(rest.wire().todo, { open: 1, free: 1 });
 });
 
 function tracked({ loops = [] as unknown[], tasks = [{ id: 1, subject: "Refund page", status: "pending" }] as unknown[] } = {}) {

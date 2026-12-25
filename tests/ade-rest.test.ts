@@ -6,6 +6,7 @@ import type { Net, Unit } from "../src/contracts/snapshot.ts";
 import type { Rest } from "../src/rest.ts";
 import { RETRY_TEXT } from "../gui/adelimits.ts";
 import { mountRest } from "../gui/aderest.ts";
+import { readFileSync } from "node:fs";
 import { m } from "../gui/sentences.ts";
 
 // The sheet's part about why an agent rests (gui/aderest.ts; docs/specs/2026-12-24-ade.md §4, frames 07, 08, 10, 15, 25).
@@ -106,14 +107,36 @@ test("nothing while it works, waits for him, has ended, or an older session says
 	for (const o of [{ mark: "working" }, { mark: "waiting" }, { mark: "error" }, { mark: "commanding" }, { ended: true, mark: "done" }] as Partial<Unit>[]) assert.equal(sheet(unit("a", o)).el.hidden, true, JSON.stringify(o));
 });
 
-test("a snapshot that changes nothing leaves the button he is on; one that does keeps the focus on it", () => {
+test("needs you: where to answer, and no go-on button even for a stopped child", () => {
+	for (const answer of ["terminal", "conversation", "card"] as const) {
+		const s = sheet(unit("a", { rest: { why: "you", answer } as unknown as Rest, subs: [unit("kid", { rest: stopped() })] }));
+		assert.equal(s.title(), m.ade_word_need());
+		assert.equal(s.buttons().length, 0);
+		assert.match(s.texts("p")[0]!, new RegExp(answer, "i"));
+	}
+});
+
+test("minutes advance without removing the selected todo, focused link or button", () => {
+	const s = sheet(unit("a", { rest: stopped() }), { todos: [todo(1), todo(2, { waitsOn: "b-name" })], others: [unit("b")] });
+	const link = s.el.querySelector("a")!, selected = s.el.querySelector("li")!, before = s.texts("p")[0];
+	link.focus();
+	s.clock.at += MIN; timers.at(-1)!.fn();
+	assert.notEqual(s.texts("p")[0], before);
+	assert.ok(s.el.querySelector("a") === link && page.focused === link && s.el.querySelector("li") === selected);
+});
+
+test("Dashboard's session view has no static import of ADE's reasons", () => {
+	for (const file of ["dossier", "views", "session"]) assert.doesNotMatch(readFileSync(new URL(`../gui/${file}.ts`, import.meta.url), "utf8"), /import (?!type )[^;\n]*from ["']\.\/aderest\.ts["']/);
+});
+
+test("a snapshot that changes nothing leaves the button he is on; the minute tick keeps it too", () => {
 	const u = unit("a", { rest: stopped() }), s = sheet(u), go = s.buttons()[0]!;
 	go.focus();
 	s.show(structuredClone(u));
 	assert.equal(s.buttons()[0], go);
 	s.clock.at += MIN;
 	timers.at(-1)!.fn();
-	assert.notEqual(s.buttons()[0], go);
+	assert.ok(s.buttons()[0] === go);
 	assert.equal(page.focused, s.buttons()[0]);
 });
 
@@ -122,7 +145,8 @@ test("the sheet holds it above the facts, in ADE alone; there a dispatched one t
 	const kid = unit("kid", { role: "subagent", rest: { why: "wait", who: "the vendor" } }), u = unit("a", { rest: { why: "none" }, subs: [kid] });
 	const scene = { route: { view: "session", ws: "w", key: "a" }, net: { bases: [{ id: "w", label: "W", tabs: [], outside: [u] }] }, cards: {}, info: { name: "a", role: "main", state: "live" } } as never;
 	let ade = true;
-	const host = new El("div"), draw = mountDossier(host as never, scene, { openTile() {}, fullScreen() {}, ade: () => ade, post: () => async () => ({ ok: true, status: 200, body: {} }) });
+	const deps = { openTile() {}, fullScreen() {}, ade: () => ade, rest: () => mountRest, post: () => async () => ({ ok: true, status: 200, body: {} }) };
+	const host = new El("div"), draw = mountDossier(host as never, scene, deps);
 	draw(subject(scene)!);
 	const inner = host.children[0]!, classes = inner.children.map((x) => x.className), note = () => inner.querySelector(".formation .note")!.textContent;
 	assert.equal(classes.indexOf("d-rest") + 1, classes.indexOf("specs"));

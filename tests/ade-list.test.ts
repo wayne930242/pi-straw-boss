@@ -229,6 +229,12 @@ test("a line says why its agent rests, in short and in full; it says nothing for
 	assert.deepEqual(reads(known({ bases: [base("harbor", units)] })), cases.map(([rest, , say, full], i) => [`u${i}`, say === undefined ? undefined : rest!.why === "stopped" ? "stopped" : "rest", say, full]));
 });
 
+test("the server's needs-you record survives silent cards, folds, and a working mark", () => {
+	const kid = unit("kid", "working", { role: "subagent", rest: { why: "you", answer: "card" } as unknown as Rest });
+	const net = known({ bases: [base("acme", [unit("a", "idle", { subs: [kid] })])] });
+	for (const flip of ["", "a:a", "p:acme"]) assert.equal(reads(net, { flips: new Set([flip]) }).at(-1)?.[1], "need");
+});
+
 test("what waits for him, an error and its own work come before the reason; the reason comes before a finish; a session of an older sb says what it said", () => {
 	const word = (mark: Mark, rest?: Rest) => reads(known({ bases: [base("harbor", [unit("a", mark, { ...(rest ? { rest } : {}) })])] }))[0]![1];
 	assert.deepEqual([word("waiting", stopped()), word("error", stopped()), word("working", stopped()), word("done", stopped()), word("done", stopped(1)), word("commanding", { why: "none" })], ["need", "error", "busy", "stopped", "done", undefined]);

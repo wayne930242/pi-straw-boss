@@ -11,6 +11,7 @@ import { sliceNet } from "../src/operateslice.ts";
 import { writeLine } from "./lines.ts";
 import { lineEntries } from "../src/boardline.ts";
 import { capDir } from "../src/capacity.ts";
+import { createQueue, queueDir } from "../src/capqueue.ts";
 import { topicsDir, writeTopic } from "../src/topic.ts";
 
 // The work board on the boss's own page (docs/specs/2026-11-09-board-view.md, Data): the rows the server builds for the net snapshot and for `/boss board`. Ended entries stay while their file exists, the stale flag
@@ -48,6 +49,14 @@ test("the net snapshot carries the local board: a row per live main in tab order
 	assert.deepEqual([rows[0]!.now, rows[0]!.items, rows[0]!.src, rows[0]!.updated, rows[0]!.state], ["MP-1 export", [{ t: "a", done: true }, { t: "b", done: false }], "todo", NOW - 12 * MIN, "idle"]);
 	assert.deepEqual(rows[1], { session: "main-2", workspace: "Alpha", tab: "tab wA:t2", main: "reports", state: "idle", items: [] }, "a live main with no line: name and tab only");
 	assert.equal(rows[2]!.role, "train");
+});
+
+test("a worker's queued launch is known before the next capacity reading and without a main row", () => {
+	const dir = boardOf(), seam = boardSeam({ dir, now: () => NOW }), queue = createQueue(queueDir(capDir(dir)), () => NOW);
+	const request = { session: "member-1", name: "review", tier: "normal", points: 2 } as const;
+	assert.equal(seam.launches?.()?.get(request.session), undefined);
+	queue.add(request);
+	assert.equal(seam.launches?.()?.get(request.session), "review");
 });
 
 test("the board carries just the topic pick's display fields, never on an operated box or a train", async () => {

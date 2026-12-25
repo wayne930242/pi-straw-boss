@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Net, Unit } from "../src/contracts/snapshot.ts";
+import type { BossWait, Net, Unit } from "../src/contracts/snapshot.ts";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { trackRest } from "../src/restfacts.ts";
+import { trackMonitors } from "../src/monitors.ts";
+import type { Bus } from "../src/owners.ts";
+import { wireOf } from "../src/rest.ts";
 import type { RestWire } from "../src/rest.ts";
 import { settleRests, type WatchBook } from "../src/restnet.ts";
 
@@ -27,8 +35,26 @@ test("main, worker and subagent alike: stopped, with since when and how many tod
 	assert.deepEqual(top.rest, { why: "wait", who: "kid-name", key: "kid" }, "a subagent that has not ended is waited for");
 });
 
-test("no record while it works, waits for him or has ended, for an older session, or for another computer", () => {
-	for (const mark of ["working", "waiting", "error", "unknown"] as const) assert.equal(rest(unit("a", { mark })), undefined, mark);
+for (const [state, extra, open] of [["open", {}, true], ["listed", { listed: true }, true], ["parked", { parked: true }, true], ["old", { at: new Date(NOW - 2 * 864e5).toISOString() }, true], ["answered", { answered: "yes" }, false], ["settled", { state: "resolved" }, false], ["returned", { returned: "raiser" }, false]] as const) test(`boss card: ${state}, including the head and a handover`, () => {
+	const wait = { id: "W1", text: "Which port?", at: new Date(NOW).toISOString(), card: { from: { key: "a", name: "A", role: "main" } }, ...extra } as BossWait;
+	const tower = { key: "tower", subs: [], service: { memory: { bossWaits: [wait] } } };
+	for (const head of [false, true]) {
+		const a = unit("a"), b = unit("b", { agent: "a", step: 1 }), c = unit("c"), net = netOf([a, b, c]);
+		if (head) net.head = tower as never;
+		else net.bases[0]!.tower = tower as never;
+		settleRests(net, { said: (session) => ({ session, rest: STOPPED }), watches: book(), now: NOW });
+		assert.deepEqual([a.rest?.why, b.rest?.why, c.rest?.why], [open ? "you" : "stopped", open ? "you" : "stopped", "stopped"]);
+	}
+});
+
+test("a terminal dialog or an open boss ask outranks work and all rests", () => {
+	assert.deepEqual(rest(unit("a", { mark: "waiting" })), { why: "you", answer: "terminal" });
+	assert.deepEqual(rest(unit("a", { mark: "working", pending: { tool: "ask_user_question", callId: "1", answer: {} } as never })), { why: "you", answer: "conversation" });
+	assert.equal(rest(unit("a", { asks: 1 }))?.why, "you");
+});
+
+test("no record while it works or has ended, for an older session, or for another computer", () => {
+	for (const mark of ["working", "error", "unknown"] as const) assert.equal(rest(unit("a", { mark })), undefined, mark);
 	assert.equal(rest(unit("a", { ended: true })), undefined);
 	assert.equal(rest(unit("a"), { ...STOPPED, turn: true }), undefined, "its own turn");
 	const old = unit("a");
@@ -66,6 +92,70 @@ test("a place in a line, by the unit's key or its session's id; the heavy slot; 
 	assert.deepEqual(rest(unit("a"), STOPPED, { ...lines(line("S9")), session: "S9" }), { why: "line", who: "box", n: 2 });
 	assert.deepEqual(rest(unit("a"), STOPPED, lines(line("a", "held"))), { why: "using", who: "box" });
 	assert.deepEqual(rest(unit("a", { background: { kind: "heavy", label: "vitest", at: 1, place: 2, waiting: 3 } })), { why: "line", who: "vitest", n: 2 });
+});
+
+test("queued launches follow the requester, even under a different session id", () => {
+	for (const role of ["main", "member", "subagent"] as const) {
+		const got = rest(unit("a", { role }), STOPPED, { session: "pi", net: { board: [{ session: "pi", queued: ["web-test"] } as never] } });
+		assert.deepEqual(got, { why: "line", who: "web-test" });
+	}
+});
+
+test("a heavy slot itself is visible even without a background event", () => {
+	const job = { id: "j", session: "pi", label: "build", since: NOW };
+	for (const held of [false, true]) {
+		const lines = { lines: [], heavy: { inForce: 1, waiters: held ? [] : [job], holders: held ? [job] : [] } };
+		assert.deepEqual(rest(unit("a", { role: "subagent" }), STOPPED, { session: "pi", net: { lines } }), held ? { why: "using", who: "build" } : { why: "line", who: "build", n: 1 });
+	}
+});
+
+function fromSession(entries: unknown[], moving = false) {
+	const dir = mkdtempSync(join(tmpdir(), "sb-rest-custody-")), handlers = new Map<string, ((d: unknown) => void)[]>();
+	const bus = { on: (ch: string, h: (d: unknown) => void) => (handlers.set(ch, [...(handlers.get(ch) ?? []), h]), () => {}), emit: (ch: string, d: unknown) => handlers.get(ch)?.forEach((h) => h(d)) } as unknown as Bus;
+	const deps = { loopsDir: dir, session: () => "pi", branch: () => [{ type: "message", timestamp: new Date(NOW - 7 * MIN).toISOString() }, ...entries], snapshot: () => ({ tasks: [{ id: 1, subject: "work", status: "pending" }] }), idle: () => true, kids: () => 0, gone: () => false, moving: () => moving, now: () => NOW };
+	const track = trackRest(bus, deps), monitors = trackMonitors(bus, () => {}, { throttleMs: 0 });
+	const look = () => { track.look(); return rest(unit("a", { monitors: monitors.list() }), wireOf(track.wire()))?.why; };
+	return { dir, track, bus, look, close() { monitors.off(); track.off(); rmSync(dir, { recursive: true, force: true }); } };
+}
+
+for (const [name, goal, why] of [["timer", { status: "active", waiting: { reason: "reply", resumeAt: NOW + MIN } }, "wake"], ["event", { status: "active", waiting: { reason: "reply" } }, "watch"], ["bad timer", { status: "active", waiting: { reason: "reply", resumeAt: "?" } }, undefined], ["unknown", { status: "future" }, undefined]] as const) test(`newest goal-state: ${name}`, (t) => {
+	const entries: unknown[] = [{ type: "custom", customType: "goal-state", data: { goal } }], s = fromSession(entries);
+	t.after(s.close); s.track.start(); assert.equal(s.look(), why);
+	entries.push({ type: "custom", customType: "goal-state", data: { goal: null } });
+	s.track.settled(); assert.equal(s.look(), "stopped");
+});
+
+for (const transfer of [false, true]) test(`a silent restore after ${transfer ? "a transfer" : "a crash"} leaves the monitor count unknown until finished`, (t) => {
+	const s = fromSession([]); t.after(s.close);
+	if (transfer) { s.track.start(); assert.equal(s.look(), "stopped"); }
+	const folder = join(s.dir, "monitor-v1"); mkdirSync(folder);
+	const db = new DatabaseSync(join(folder, "custody.sqlite"));
+	try {
+		db.exec("CREATE TABLE owners (id TEXT PRIMARY KEY, work TEXT, installing TEXT)");
+		db.prepare("INSERT INTO owners VALUES (?, ?, NULL)").run("pi", JSON.stringify({ jobs: [{ id: "7" }, { id: "8", handled: true }] }));
+	} finally { db.close(); }
+	if (transfer) s.bus.emit("todo-monitor:transfer", { v: 1, op: "claim", to: "pi", out: { ok: true } });
+	else s.track.start();
+	assert.equal(s.look(), undefined);
+	s.bus.emit("monitor:output", { monitorId: "7", line: "step", outputLines: 1 }); assert.equal(s.look(), "watch");
+	s.bus.emit("monitor:finished", { monitorId: "7", status: "completed" }); assert.equal(s.look(), "stopped");
+});
+
+test("a reload or rotation in flight is not a stop", (t) => {
+	const s = fromSession([], true); t.after(s.close); s.track.start(); assert.equal(s.look(), undefined);
+});
+
+for (const toolName of ["call_peer", "call_tower"]) test(`an expected ${toolName} reply until the sender answers`, (t) => {
+	const entries: unknown[] = [{ type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: toolName, id: "c", arguments: { ask: true, reply: true } }] } }, { type: "message", timestamp: new Date(NOW - 8 * MIN).toISOString(), message: { role: "toolResult", toolCallId: "c", toolName, details: { status: "sent", ...(toolName === "call_peer" ? { id: "other", ask: true } : { towerId: "other" }) } } }];
+	const s = fromSession(entries); t.after(s.close); s.track.start(); assert.equal(s.look(), undefined);
+	entries.push({ type: "custom_message", customType: "intercom_message", details: { from: { id: "other" }, message: { id: "answer" } } });
+	s.track.touched(); assert.equal(s.look(), "stopped");
+});
+
+test("server promises a wake for remote work, not for another session's", () => {
+	const a = unit("a"), b = unit("b"), sources = { said: (session: string) => ({ session, rest: STOPPED }), watches: book(), now: NOW, waking: new Set(["a"]) };
+	settleRests(netOf([a, b]), sources);
+	assert.deepEqual([a.rest?.why, b.rest?.why], ["watch", "stopped"]);
 });
 
 test("snoozed todos are no work to go on with; a snooze on a watch ends with the watch's next line", () => {
