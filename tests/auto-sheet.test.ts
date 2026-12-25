@@ -343,6 +343,24 @@ test("Enter before a confirmation frame was drawn cannot send", async () => {
 	t.component!.handleInput!(enter); t.pause(50); await settle(); assert.equal(t.sends().length, 0); assert.ok(t.component); t.key(esc); await done;
 });
 
+test("held recommendation and Enter keys cannot mark or send even outside a burst", async () => {
+	const t = await terminal(1), { done } = await t.open();
+	t.key("\x1b[97;1:2u"); assert.doesNotMatch(t.draw(), /✓ Q1 /);
+	t.key("A", "s", "\x1b[13;1:2u"); await settle(); assert.equal(t.sends().length, 0); assert.match(t.draw(), /✓ Q1 /); t.key(esc); await done;
+});
+
+test("a detail must paint its options before a second Enter can choose one", async () => {
+	const t = await terminal(1), { done } = await t.open();
+	t.component!.handleInput!(enter); t.state.now += 80; t.component!.handleInput!(enter); t.pause(50);
+	assert.match(t.draw(), /❯ 修改/); assert.doesNotMatch(t.draw(), /✓ Q1 /); t.key(esc, esc); await done;
+});
+
+test("a failed look during the last check keeps the confirmation; only a new Enter after recovery sends", async () => {
+	const t = await terminal(1), { done } = await t.open(); t.key("A", "s"); t.state.lost = true; t.key(enter); await settle();
+	assert.match(t.draw(), /伺服器/); t.state.lost = false; await t.tick(); assert.equal(t.sends().length, 0); assert.match(t.draw(), /確認送出/);
+	t.key(enter); await done; assert.equal(t.sends().length, 1);
+});
+
 test("a refused mark and its answer id survive a retry; accepted marks do not", async () => {
 	const t = await terminal(2), { done } = await t.open(); t.state.fail = "id-2"; t.key("A", "s", enter); await done;
 	const next = await t.open(); assert.match(t.draw(), /✓ Q2 /); assert.doesNotMatch(t.draw(), /✓ Q1 /); t.key("s", enter); await next.done;
