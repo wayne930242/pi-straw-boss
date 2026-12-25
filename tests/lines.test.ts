@@ -337,37 +337,49 @@ const FIRST = Number(process.env.LINES_SIM_FIRST ?? 1), RUNS = Number(process.en
 function simulate(seed: number) {
 	let state = seed >>> 0;
 	const rnd = () => (state = (Math.imul(1664525, state) + 1013904223) >>> 0) / 2 ** 32, int = (low: number, high: number) => low + Math.floor(rnd() * (high - low + 1)), chance = (p: number) => rnd() < p;
-	interface Proc { pid: number; key: string; line: Line; ticket: Ticket; turn?: Turn; phase: "wait" | "start" | "run" | "end" | "over"; still: number; program?: number; begun: number; cap: number; beatAt: number }
-	const w = world(), ends = new Map<number, number>(), procs: Proc[] = [], count = { runs: 0, kills: 0, caps: 0, lost: 0, back: 0, stale: 0, sleeps: 0, unguarded: 0 }, width = chance(0.2) ? 2 : 1, total = int(3, 6);
+	interface Proc { pid: number; key: string; line: Line; ticket: Ticket; turn?: Turn; phase: "wait" | "start" | "run" | "end" | "over"; still: number; program?: number; begun: number; cap: number; beatAt: number; /** The time it booked, once it may be on the line with it. */ booked?: number; /** Its turn went to another, or the computer slept: it is off the line until it looks. */ off?: true }
+	const w = world(), ends = new Map<number, number>(), procs: Proc[] = [], count = { runs: 0, kills: 0, caps: 0, lost: 0, back: 0, stale: 0, sleeps: 0, unguarded: 0, booked: 0, barred: 0, clash: 0 }, width = chance(0.2) ? 2 : 1, total = int(3, 6);
 	if (width > 1) w.config({ width });
 	const t = () => w.wall.now(), tiers = ["low", "normal", "normal", "high", "urgent"] as const;
 	let nextProgram = 10_000, joined = 0, live = true;
 	const check = (when: string) => assert.ok(w.programs.size <= width, `seed ${seed}: ${w.programs.size} programs on a line of ${width} ${when}`);
-	const enter = (key: string) => {
+	/** Nobody runs into a booking, nor goes before it once its time has come (on a line for one). */
+	const books = (p: Proc, when: "took" | "started") => {
+		if (width > 1 || p.booked !== undefined) return;
+		for (const b of procs) if (b.phase === "wait" && b.booked !== undefined && !b.off) assert.ok(b.booked <= t() ? when === "started" : t() + p.cap <= b.booked, `seed ${seed}: ${p.key} ${when} at ${t()} with a cap of ${p.cap}, and ${b.key} has booked ${b.booked}`);
+	};
+	const enter = (key: string, was?: number) => {
 		const others = procs.filter((p) => p.phase === "wait"), cap = int(20, 90) * 1000;
-		const p = w.join(key, { key, session: key, est: { low: 10_000, high: 40_000 }, cap, tier: tiers[int(0, 4)]!, ...(chance(0.15) ? { boss: true as const } : {}), ...(chance(0.15) ? { after: { at: t() + int(0, 60) * 1000 } } : chance(0.15) && others.length ? { after: { entry: others[int(0, others.length - 1)]!.ticket.entry.id } } : {}) });
+		const at = was === undefined && chance(0.25) ? t() + int(30, 500) * 1000 : undefined, ask = { key, session: key, est: { low: 10_000, high: 40_000 }, cap, tier: tiers[int(0, 4)]!, ...(chance(0.15) ? { boss: true as const } : {}), ...(at !== undefined ? {} : chance(0.15) && was === undefined ? { after: { at: t() + int(0, 60) * 1000 } } : chance(0.15) && others.length && was === undefined ? { after: { entry: others[int(0, others.length - 1)]!.ticket.entry.id } } : {}) };
+		const p = (() => { try { return w.join(key, at === undefined ? ask : { ...ask, booked: at, after: { at } }); } catch (error) { assert.match((error as Error).message, /has booked box2 for/); count.clash++; return w.join(key, { ...ask, cap: 20_000, key: `${key}'` }); } })(), booked = p.ticket.entry.booked;
 		if (p.ticket.back) count.back++;
-		procs.push({ ...p, key, phase: "wait", still: 0, begun: 0, cap, beatAt: t() });
+		procs.push({ ...p, key, phase: "wait", still: 0, begun: 0, cap: p.ticket.entry.cap, beatAt: t(), ...(booked === undefined ? {} : { booked }) });
 	};
 	const kill = (p: Proc) => {
 		w.gone.add(p.pid);
 		count.kills++;
 		if (p.program !== undefined && ends.has(p.program) && chance(0.5)) count.unguarded++; // its guard is killed with it: the program runs on to its own end
 		else if (p.program !== undefined && ends.has(p.program)) ends.set(p.program, Math.min(ends.get(p.program)!, t() + int(0, 5) * 1000)); // its guard ends the program within 5 s
-		if (p.phase === "wait" && chance(0.7)) enter(p.key);
+		if (p.phase === "wait" && chance(0.7)) enter(p.ticket.entry.key, p.booked ?? -1);
 		p.phase = "over";
 	};
 	const act = (p: Proc) => {
 		if (p.phase === "wait") {
-			const { turn } = p.ticket.try();
+			const { turn, look } = p.ticket.try();
+			delete p.off;
+			if (look.waiters.some((x) => x.barred !== undefined)) count.barred++;
+			if (turn) books(p, "took");
 			if (turn) (p.turn = turn, p.phase = "start", p.beatAt = t());
 			if (turn && chance(0.2)) (p.still = t() + int(4, 8) * MIN, count.stale++); // before its program: another may take the turn
 		} else if (p.phase === "start") {
 			const program = nextProgram++, r = p.turn!.starts({ pid: program });
-			if (r === "lost") (p.phase = "wait", count.lost++);
+			if (r === "lost") (p.phase = "wait", p.off = true, count.lost++);
+			if (r === "barred" && p.turn!.aside()) p.phase = "wait";
 			if (r !== "ok") return;
 			w.programs.add(program);
 			count.runs++;
+			books(p, "started");
+			if (p.booked !== undefined) count.booked++;
 			check(`after ${p.key} started`);
 			Object.assign(p, { program, phase: "run", begun: t(), beatAt: t() });
 			ends.set(program, t() + (chance(0.2) ? int(100, 900) : int(1, 100)) * 1000); // a long one outlasts its cap where nobody stops it: a wrapper that stands still, or was killed with its guard (review F008)
@@ -388,7 +400,7 @@ function simulate(seed: number) {
 			count.sleeps++;
 			w.wall.advance(slept);
 			for (const [p, at] of ends) ends.set(p, at + slept);
-			for (const p of procs) (p.still &&= p.still + slept, p.begun += slept);
+			for (const p of procs) (p.still &&= p.still + slept, p.begun += slept, p.off = true); // one that comes right after the sleep, with no server to tell of it, finds the files of the others old until they look
 		}
 		for (const [p, at] of ends) if (at <= t()) (ends.delete(p), w.programs.delete(p));
 		if (joined < total && chance(0.3)) enter(`k${joined++}`);
@@ -403,10 +415,10 @@ function simulate(seed: number) {
 	return { ...count, steps };
 }
 
-test(`${RUNS} random runs with kills, caps, stale holders and sleeps: programs of one line never overlap, and every entry gets its turn`, () => {
+test(`${RUNS} random runs with kills, caps, stale holders and sleeps: programs of one line never overlap, none runs into a booking or goes before it at its time, and every entry gets its turn`, () => {
 	const sum: Record<string, number> = {};
 	for (let seed = FIRST; seed < FIRST + RUNS; seed++) for (const [k, n] of Object.entries(simulate(seed))) sum[k] = (sum[k] ?? 0) + n;
-	if (RUNS >= 200) for (const k of ["runs", "kills", "caps", "lost", "back", "stale", "sleeps", "unguarded"]) assert.ok(sum[k]! >= 20, `the runs met too few of ${k}: ${JSON.stringify(sum)}`);
+	if (RUNS >= 200) for (const k of ["runs", "kills", "caps", "lost", "back", "stale", "sleeps", "unguarded", "booked", "barred", "clash"]) assert.ok(sum[k]! >= 20, `the runs met too few of ${k}: ${JSON.stringify(sum)}`);
 	console.log(JSON.stringify(sum));
 });
 

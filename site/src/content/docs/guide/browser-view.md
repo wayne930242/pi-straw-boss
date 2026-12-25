@@ -129,6 +129,11 @@ You can act on a line yourself:
 - **Stop** ends a turn after you confirm. A command is stopped unfinished. An agent that works there by hand is told to stop, but sb does not end what it started there.
 
 The button shows a number only when a turn is over its limit and its agent does not answer. Open that agent, or stop its turn.
+
+**Booking a start.** For work the clock decides, such as a release at 08:00, ask the agent to book it: it adds `--at 08:00` to `turn run` or `turn join`. A booking is for at most a day ahead.
+Before that time, nothing starts whose limit reaches into the booking. From that time on the booked work stands first, and a turn still running is not stopped.
+A second booking that overlaps the first is refused. The view shows the booked time.
+An agent whose command reaches its limit is also warned five minutes before it stops, or a fifth of the limit before when that is shorter.
 [Resource lines](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#resource-lines) has the rules.
 
 ## Opening and closing
