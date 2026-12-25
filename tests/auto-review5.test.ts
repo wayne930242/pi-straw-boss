@@ -19,12 +19,12 @@ test("F001: 「系統」 is read as it is written, and 「聯繫」 in both ways
 test("F002: the morning list names the same card posted again, not another question that came between", async () => {
 	const w = world([busy("m1")]), s = w.server();
 	s.auto.switchOn(boss);
-	const ask = async (need: unknown) => (await s.ask("auto-ask", { session: "m1", need })) as { q: string; go: boolean };
+	const ask = async (need: unknown) => (await s.ask("auto-ask", { session: "m1", need })) as { go?: boolean };
 	const held = await ask(free({ undo: "不知道" })), other = await ask(free({ q: "版面要換兩欄嗎？", options: ["兩欄", "一欄"], why: "太長", because: "好讀", without: "照舊", undo: "還原 page.ts" })), again = await ask(free());
 	assert.deepEqual([held.go === true, other.go, again.go], [false, true, true]);
 	w.at.now += MIN;
 	const text = String((s.auto.switchOff(boss) as { report?: string }).report);
-	assert.match(text, new RegExp(`- ${held.q}, m1-name: 「索引要重建嗎？」[^\n]*Next it posted ${again.q} 「索引要重建嗎？」: the night rule let it go`));
+	assert.match(text, new RegExp(`- Q1, m1-name: 「索引要重建嗎？」[^\n]*Next it posted Q3 「索引要重建嗎？」: the night rule let it go`));
 });
 
 test("F003: the words that come later bring the target with them", () => {
