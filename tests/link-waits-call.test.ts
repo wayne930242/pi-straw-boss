@@ -47,6 +47,14 @@ test("waitsOn cancel goes with why milestone and withdraws the open wait; linkWa
 	assert.deepEqual(r.calls.at(-1)!.extra, { wait: "L3" });
 });
 
+test("the tower hears of an answer as a milestone, whatever why it was given with; only an escalation is blocked", async () => {
+	const r = rig({ "wait-act": () => ({ ok: true, text: "Done." }) });
+	for (const state of ["taken", "note", "done", "declined"]) for (const why of ["blocked", "shared"]) await r.call({ message: "x", why, linkWait: { id: "L3", state } });
+	assert.deepEqual([...new Set(r.calls.map((c) => c.why))], ["milestone"]);
+	await r.call({ message: "ask him", why: "blocked", linkWait: { id: "L3", state: "escalated" } });
+	assert.equal(r.calls.at(-1)!.why, "blocked");
+});
+
 test("an empty message closes a wait and sends the tower no empty word", async () => {
 	const r = rig({ "wait-act": () => ({ ok: true, text: "L3 is closed; the device expects nothing back." }) });
 	assert.equal((await r.call({ message: "", why: "milestone", linkWait: { id: "L3", state: "done" } })).text, "L3 is closed; the device expects nothing back.");

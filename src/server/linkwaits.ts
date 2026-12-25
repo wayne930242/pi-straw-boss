@@ -830,7 +830,7 @@ export function createLinkWaits(d: WaitsDeps) {
 			}
 			close(ws, w, state, `${state} by ${who.name}`);
 			if (queued) return `L${w.n} is ${state}. Your answer is queued for ${restrictLabel(w.label)}; the server retries it.`;
-			return w.kind === "reply" || w.kind === "notice" ? `L${w.n} is closed; the device expects nothing back.` : `L${w.n} is ${state}. ${message?.trim() ? "Your message leaves this computer as written" : "A code-written line"} went to ${restrictLabel(w.label)}.`;
+			return w.kind === "reply" || w.kind === "notice" ? `L${w.n} is closed; the device expects nothing back.` : `L${w.n} is ${state}. ${message?.trim() ? "Your message leaves this computer as written" : "A code-written line"} went to ${restrictLabel(w.label)}. Whoever waits there reads it when its turn ends.`;
 		}),
 		/** The boss pressed a link card: the router tells the device, since a `link:` raiser has no session to send it to. */
 		pressed: (ws: string, card: string, act: string): Promise<Delivery | undefined> => serial(async () => {
