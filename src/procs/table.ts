@@ -1,10 +1,11 @@
-import { readFileSync, readlinkSync } from "node:fs";
+import { readlinkSync } from "node:fs";
 import { basename } from "node:path";
 import { execFileExe } from "../exe.mjs";
 
 // The process table of the account: what `ps` tells about each process, and the relations the reaper decides on. A process is known by (pid, start time), never by pid alone: a pid is reused.
 // Nothing here reads or returns a command line or an environment; `comm` is the program's name only (on Linux, where it is a thread name a program may set for itself, `exe` names the program).
 
+import { birthIn, bootId, type ReadProc } from "./birth.ts";
 import type { Proc } from "./proc.ts";
 export * from "./proc.ts";
 
@@ -46,27 +47,14 @@ export function exeName(link: string): string | undefined {
 	return name && !/[\u0000-\u001f\u007f-\u009f]/.test(name) ? name : undefined;
 }
 
-const procText = (path: string) => readFileSync(path, "utf8");
-/** The rows with their `birth`: field 22 of `/proc/<pid>/stat` (the start in clock ticks since the boot), counted from the last `)`, since the program name before it may hold spaces and parentheses. A row whose stat cannot be read stays as it is. */
-function withBirth(table: readonly Proc[], proc: (path: string) => string): Proc[] {
-	let boot: string;
-	try {
-		boot = proc("/proc/sys/kernel/random/boot_id").trim();
-	} catch {
-		return [...table];
-	}
-	return table.map((p) => {
-		try {
-			const stat = proc(`/proc/${p.pid}/stat`), tick = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-			return boot && tick && /^\d+$/.test(tick) ? { ...p, birth: `${boot}:${tick}` } : p;
-		} catch {
-			return p; // it ended since `ps` listed it
-		}
-	});
+/** The rows with their `birth`. A row whose stat cannot be read (it ended since `ps` listed it) stays as it is. */
+function withBirth(table: readonly Proc[], proc?: ReadProc): Proc[] {
+	const boot = bootId(proc);
+	return table.map((p) => ((birth) => (birth ? { ...p, birth } : p))(birthIn(boot, p.pid, proc)));
 }
 
 /** The account's own processes, now (`all`: every account's, which the kill sequence reads so a group with a foreign member is not signalled whole). Undefined on a platform without `ps`; a failed `ps` throws (the caller must not decide on a table it did not get). */
-export async function readTable(ask: Run = run, { uid = process.getuid?.(), platform = process.platform, all = false, proc = procText }: { uid?: number; platform?: NodeJS.Platform; all?: boolean; /** Reads a file of /proc. */ proc?: (path: string) => string } = {}): Promise<Proc[] | undefined> {
+export async function readTable(ask: Run = run, { uid = process.getuid?.(), platform = process.platform, all = false, proc }: { uid?: number; platform?: NodeJS.Platform; all?: boolean; /** Reads a file of /proc. */ proc?: ReadProc } = {}): Promise<Proc[] | undefined> {
 	if (platform === "win32") return undefined;
 	const table = parsePs(await ask("ps", PS_ARGS)).filter((p) => all || uid === undefined || p.uid === uid);
 	return platform === "linux" ? withBirth(table, proc) : table;

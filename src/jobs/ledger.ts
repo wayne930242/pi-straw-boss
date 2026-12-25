@@ -22,9 +22,9 @@ export interface RunRecord {
 	wait?: JobWait;
 	/** Evidence: who approved and how; when the standing main was told; the boss's card (its workspace and id) once it fell back to one. */
 	approval?: { by: string; at: number; via: "auto" | "standing" | "boss" }; toldAt?: number; card?: { ws: string; id: string };
-	/** The running process (`job exec` or the evidence command), as jobs/proc.ts keeps it: `starting` is written before the spawn, the pid right after it, its start time as `ps` gives it once read (the
-	 * pid's identity), and when it started. */
-	starting?: number; pid?: number; started?: string; startedAt?: number;
+	/** The running process (`job exec` or the evidence command), as jobs/proc.ts keeps it: `starting` is written before the spawn, the pid right after it, its start time as `ps` gives it once read and on Linux its
+	 * birth (procs/birth.ts; the pid's identity), and when it started. */
+	starting?: number; pid?: number; started?: string; birth?: string | undefined; startedAt?: number;
 	/** A4: the box's checkout of `repo`, the worktree the job runs in, the sha it fetched, and the pool claim that counts its points. */
 	checkout?: string; worktree?: string; sha?: string; claim?: { key: string; item: string; n: number; uid?: string };
 	/** A4: the job's definition as it was when the run started (a later change of config.json does not move a running job), and the summary regex's source. */

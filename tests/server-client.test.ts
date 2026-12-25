@@ -1043,3 +1043,21 @@ test("R13-F001: a session of an older package (the old hello, the secret in it) 
 	assert.match(text, /protocol mismatch.*standing main for a reload pass/);
 	assert.equal((await probe(world.ctx())).live, true, "the new client still reaches it");
 });
+
+test("a server whose start time text stepped with the clock and whose hello is slow, or refused, still runs: nothing is started beside it; a pid of another birth is not it", async () => {
+	const s = await deniedServer(), mute = createServer(() => {}), socket = join(world.slot.dir, "mute.sock");
+	await new Promise<void>((resolve) => mute.listen(socket, resolve));
+	try {
+		const denied = { ...readRecord(world.slot)!, birth: "b:1" } as ServerRecord, slow = { ...denied, socket };
+		const at = async (record: ServerRecord, started: string, birth: string) => {
+			writeRecord(world.slot, record);
+			const seen = await probe(world.ctx({ alive: () => true, startOf: () => started, birthOf: () => birth }), undefined, false, 50);
+			return [seen.runs, Boolean(seen.denied), Boolean(seen.slow)];
+		};
+		assert.deepEqual([await at(slow, "T-stepped", "b:1"), await at(denied, "T-stepped", "b:1")], [[true, false, true], [true, true, false]]);
+		assert.deepEqual([await at(slow, "T-RUN", "b:9"), await at(denied, "T-RUN", "b:9")], [[false, false, false], [false, false, false]]);
+	} finally {
+		mute.close();
+		await s.close();
+	}
+});

@@ -5,7 +5,7 @@ import { evidencePath, unreadEvidence } from "./train/evidencepath.ts";
 import { execFileSyncExe } from "./exe.mjs";
 import { startMs, writerAlive } from "./server/traingate.ts";
 import { serverCli } from "./server/version.ts";
-import { startOf } from "./startof.ts";
+import { beganOf } from "./startof.ts";
 import { legacyDetails, snapshotScan } from "./todo.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import { type Acceptance, acceptanceOf, checkAcceptRef, checkCar, checkEvidence, type EvidenceOptions, manifestBlocks, parseSlip, slipBlocks } from "./train/accept.ts";
@@ -273,8 +273,8 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	const configOf = (ctx: Ctx, app: string, t?: { project: unknown; code: unknown }): AppIntegration => (typeof t?.project === "string" && typeof t.code === "string" ? departedIntegration(env.stateDir, t.project, t.code, app) : undefined) ?? readAppIntegration(appsDir(ctx), app);
 	const manifestCheck = (ctx: Ctx): ManifestCheck => ({ config: (app) => (app ? configOf(ctx, app, env.train()) : { ok: false, refusal: "sb: the manifest names no app, so integration.accept of the app is unknown" }), exists: (path) => existsSync(expand(path, ctx)), isAncestor: (older, newer, app) => isAncestorIn(ctx, app)(older, newer) });
 	const writer = (): Writer => {
-		const pid = env.pid ?? process.pid, said = startOf(pid), at = said ? startMs(said) : Number.NaN;
-		return { session: env.session().id, ...(env.session().pane ? { pane: env.session().pane } : {}), pid, started: Number.isNaN(at) ? created : new Date(at).toISOString() };
+		const pid = env.pid ?? process.pid, { started: said, birth } = beganOf(pid), at = said ? startMs(said) : Number.NaN;
+		return { session: env.session().id, ...(env.session().pane ? { pane: env.session().pane } : {}), pid, started: Number.isNaN(at) ? created : new Date(at).toISOString(), ...(birth ? { birth } : {}) };
 	};
 	const alive = env.alive ?? ((w: Writer) => writerAlive(w));
 	// The skills pi loaded change only when the boss updates them and reloads: read at most once a minute, and again on every call while they are refused.

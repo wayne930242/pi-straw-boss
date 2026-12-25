@@ -11,7 +11,7 @@ import { type Left, openFamily } from "../procs/family.ts";
 import { endGroup } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { codeOf, type Exit, guardProgram, startProgram } from "../procs/program.ts";
-import { startOf } from "../startof.ts";
+import { beganOf } from "../startof.ts";
 import { heldTurns, TURN_BOSS, TURN_HELD, TURN_TODO } from "../turnmark.ts";
 import { awakeStep, type Stamp } from "./awake.ts";
 import { type HeavyIo, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
@@ -188,7 +188,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 		});
 		if (typeof p === "number") return (held?.release(), await pass("failed"), p);
 		noted.add(p.pid);
-		const leaderOf = (pid: number): Leader => { const started = startOf(pid); return { pid, ...(started ? { started } : {}) }; }, leader = leaderOf(p.pid), guard = p.group ? guardProgram(leader) : undefined;
+		const leaderOf = (pid: number): Leader => ({ pid, ...beganOf(pid) }), leader = leaderOf(p.pid), guard = p.group ? guardProgram(leader) : undefined;
 		const drop = async () => { p.drop(); await endGroup(p.child, { group: p.group, graceMs: GRACE_MS, sleep: realSleep }); await Promise.race([p.exited, realSleep(500)]); guard?.ended(); };
 		let over = false, written = JSON.stringify({ groups: [] });
 		/** The program's own end; what it started may run on, till `passBy` at most. */

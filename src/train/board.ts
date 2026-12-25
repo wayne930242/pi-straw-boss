@@ -1,6 +1,7 @@
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { displayFiles } from "../displayfiles.ts";
+import { birthOf } from "../procs/birth.ts";
 import { rowRefusal, type Risk, type Departs } from './risk.ts';
 import { FOLDER_CODE_RE, compareCodes, MAX_CAR_TICKETS, MAX_TICKET_CHARS, isCode, isObject, isoTime, jsonBytes, KINDS, MAX_SB_BYTES, type Holds, type Kind, type LoadSpec, isName, SHA_RE, kb } from "./spec.ts";
 import type { Clear, FactStep, StepStatus, TrainFacts, TrainState, Unwritten, Wait } from "./waits.ts";
@@ -16,7 +17,8 @@ export const MAX_STEPS = 256, MAX_CARS = 32, MAX_CLEARS = 64;
 export const STALE_MS = 10 * 60_000;
 export const KEEP_MS = 30 * 24 * 60 * 60_000;
 
-export interface Writer { session: string; pane?: string; pid: number; started: string }
+/** `birth` (Linux, procs/birth.ts) is read in a board or yard and never written into one, as 0.188.1 and older refuse a field they do not know: `writeBoard` and `writeYard` put it in a `writer.json` beside it (`WriterNote`). */
+export interface Writer { session: string; pane?: string; pid: number; started: string; birth?: string | undefined }
 export interface CarRow { risk?: Risk; tickets: string[]; branch: string; head: string; coordinator: string; departs: string; accept: string; arrived?: string; /** The kinds the car's checked evidence shows; set by the code that checked it, never by a model (TB-F003). */ accepted?: string[]; /** The evidence could not be checked, so nothing is claimed of the car's acceptance. */ unverified?: true }
 export interface BoardStep {
 	id: number; kind: Kind; name: string; status: StepStatus; round: number;
@@ -41,15 +43,16 @@ const whole = (value: unknown, min: number, max = Number.MAX_SAFE_INTEGER) => ty
 const unknown = (value: Record<string, unknown>, allowed: string[], path: string) => Object.keys(value).filter((k) => present(value[k]) && !allowed.includes(k)).map((k) => `sb: ${path}.${k} is not a field`);
 
 const CAR_FIELDS = ["risk", "tickets", "branch", "head", "coordinator", "departs", "accept", "arrived", "accepted", "unverified"];
-const CAP = { session: 128, pane: 64, ticket: MAX_TICKET_CHARS, tickets: MAX_CAR_TICKETS, branch: 255, coordinator: 128, departs: 300, accept: 1024, name: 64, kind: 32, reason: 600, by: 128, label: 64 };
+const CAP = { birth: 64, session: 128, pane: 64, ticket: MAX_TICKET_CHARS, tickets: MAX_CAR_TICKETS, branch: 255, coordinator: 128, departs: 300, accept: 1024, name: 64, kind: 32, reason: 600, by: 128, label: 64 };
 
 function writerRefusals(w: unknown, path: string): string[] {
 	if (!isObject(w)) return [`sb: ${path} must be an object`];
-	const out = unknown(w, ["session", "pane", "pid", "started"], path);
+	const out = unknown(w, ["session", "pane", "pid", "started", "birth"], path);
 	if (!text(w.session, CAP.session)) out.push(`sb: ${path}.session must be a non-empty string`);
 	if (present(w.pane) && !text(w.pane, CAP.pane)) out.push(`sb: ${path}.pane must be a non-empty string`);
 	if (!whole(w.pid, 1)) out.push(`sb: ${path}.pid must be a whole number from 1`);
 	if (!isoTime(w.started)) out.push(`sb: ${path}.started must be an ISO time with its zone`);
+	if (present(w.birth) && !text(w.birth, CAP.birth)) out.push(`sb: ${path}.birth must be a non-empty string`);
 	return out;
 }
 
@@ -263,6 +266,10 @@ const safe = (project: string, code?: string) => {
 };
 export const trainboardDir = (stateDir: string) => join(stateDir, "trainboard");
 export const boardPath = (stateDir: string, project: string, code: string) => (safe(project, code), join(trainboardDir(stateDir), project, code, "board.json"));
+/** Who wrote the file it lies beside: `writer.json` for a board, `yard-writer.json` for a yard. Only the session and the pid in both files say that a note is of this writer, so an older version, which writes none, is never given another's birth. */
+const writerPath = (file: string) => join(dirname(file), basename(file) === "yard.json" ? "yard-writer.json" : "writer.json");
+/** `started`: when that process said first that it started. A board says it anew at each write, by a wall clock that may have been corrected since. */
+export interface WriterNote { v: 1; session: string; pid: number; started: string; birth: string }
 export const endPath = (stateDir: string, project: string, code: string) => join(dirname(boardPath(stateDir, project, code)), "end.json");
 /** The clears `train clear` wrote for a train that has not written its board (`unwritten`), beside where its board goes: no board is written on its behalf, and once it writes one, its board's steps and clears count and this file does not. */
 export const UNWRITTEN_CLEARS = "clears.json";
@@ -300,11 +307,26 @@ export function onBoardWrite(file: string, changed: () => void): () => void {
 	return () => { if (listeners.delete(changed) && !listeners.size) boardWrites.delete(key); };
 }
 
-/** Writes a train's board; refuses a board its readers would refuse, and leaves the old file as it was. Returns the path. */
-export function writeBoard(stateDir: string, board: Board): string {
+/** The note of the writer at `file`, a board or a yard; none when it is another writer's, or does not read. */
+export function writerNote(file: string, writer: Writer, files?: TrainFiles): WriterNote | undefined {
+	const read = readJsonFile(writerPath(file), MAX_END_BYTES, undefined, files), note = read.ok && isObject(read.value) ? read.value : undefined;
+	return note?.v === 1 && note.session === writer.session && note.pid === writer.pid && text(note.birth, 64) && isoTime(note.started) ? (note as unknown as WriterNote) : undefined;
+}
+/** Keeps the birth of a writer that has one beside `file`, once for each process. */
+function noteWriter(file: string, { session, pid, started, birth }: Writer, folders: string[]) {
+	if (birth && writerNote(file, { session, pid, started })?.birth !== birth) writePrivate(writerPath(file), `${JSON.stringify({ v: 1, session, pid, started, birth } satisfies WriterNote)}\n`, folders);
+}
+const plain = <T extends { writer: Writer }>(value: T): T => ((w) => ({ ...value, writer: w }))((({ birth: _b, ...w }) => w)(value.writer));
+/** What was read, with its writer's birth. Read only for a pid that runs now, on Linux: one small file for each live writer, where a `ps` would be started. */
+const born = (file: string, writer: Writer, files?: TrainFiles): Writer => ((note) => (note ? { ...writer, birth: note.birth } : writer))(birthOf(writer.pid) === undefined ? undefined : writerNote(file, writer, files));
+
+/** Writes a train's board, and its writer's birth beside it; refuses a board its readers would refuse, and leaves the old file as it was. Returns the path. */
+export function writeBoard(stateDir: string, given: Board): string {
+	const board = plain(given);
 	refuse(validateBoard(board));
-	const file = boardPath(stateDir, board.project, board.code), folder = dirname(file);
-	writePrivate(file, `${JSON.stringify(board)}\n`, [trainboardDir(stateDir), dirname(folder), folder]);
+	const file = boardPath(stateDir, board.project, board.code), folder = dirname(file), folders = [trainboardDir(stateDir), dirname(folder), folder];
+	noteWriter(file, given.writer, folders);
+	writePrivate(file, `${JSON.stringify(board)}\n`, folders);
 	for (const changed of boardWrites.get(resolve(file)) ?? []) {
 		try { changed(); } catch { /* A display failure cannot undo a committed board. */ }
 	}
@@ -350,10 +372,12 @@ export function writeUnwrittenClears(stateDir: string, project: string, code: st
 	return file;
 }
 
-export function writeYard(stateDir: string, yard: Yard): string {
+export function writeYard(stateDir: string, given: Yard): string {
+	const yard = plain(given);
 	refuse(validateYard(yard));
-	const file = yardPath(stateDir, yard.project);
-	writePrivate(file, `${JSON.stringify(yard)}\n`, [trainboardDir(stateDir), dirname(file)]);
+	const file = yardPath(stateDir, yard.project), folders = [trainboardDir(stateDir), dirname(file)];
+	noteWriter(file, given.writer, folders);
+	writePrivate(file, `${JSON.stringify(yard)}\n`, folders);
 	return file;
 }
 
@@ -474,7 +498,8 @@ export function boardFrom(value: unknown, project: string, code: string): FileRe
 }
 export const readBoard = (file: string, files?: TrainFiles): FileRead<{ board: Board }> => safely(() => {
 	const read = readFile(file, files);
-	return read.ok ? boardFrom(read.value, basename(dirname(dirname(file))), basename(dirname(file))) : read;
+	const board = read.ok ? boardFrom(read.value, basename(dirname(dirname(file))), basename(dirname(file))) : read;
+	return board.ok ? { ok: true, board: { ...board.board, writer: born(file, board.board.writer, files) } } : board;
 });
 
 /**
@@ -516,7 +541,7 @@ export const readYard = (file: string, files?: TrainFiles): FileRead<{ yard: Yar
 	if (refusals.length) return { ok: false, reason: reasonOf(refusals) };
 	const yard = read.value as Yard, project = basename(dirname(file));
 	if (yard.project !== project) return { ok: false, reason: `project ${yard.project} is not the folder's ${project}` };
-	return { ok: true, yard };
+	return { ok: true, yard: { ...yard, writer: born(file, yard.writer, files) } };
 });
 
 /**

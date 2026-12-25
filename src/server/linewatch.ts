@@ -7,7 +7,9 @@ import { forecast, ranOf, spanText } from "../linetext.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { nameOf } from "../reach.ts";
 import { pidAlive } from "../slotfiles.ts";
-import { startedLater } from "../startof.ts";
+import { birthOf } from "../procs/birth.ts";
+import { bornOf } from "../procs/proc.ts";
+import { sameLater, startedLater } from "../startof.ts";
 import type { Told } from "./boardpanel.ts";
 import { stallTarget } from "./stallops.ts";
 import type { Towers } from "./towertypes.ts";
@@ -30,7 +32,7 @@ export interface LineWatchDeps {
 	/** Who holds now what `session` entered: itself, or the last of those it handed over to. */ head(session: string): string;
 	tell(session: string, text: string): Promise<boolean>;
 	/** An event in the queue of the tower of `workspace`, else of the head tower; a key that still waits there is not queued twice. */ tellTower(workspace: string | undefined, text: string, key: string): Promise<boolean>;
-	alive?(pid: number): boolean; /** When a process started, undefined when that cannot be told. */ startOf(pid: number): Promise<string | undefined>;
+	alive?(pid: number): boolean; /** When a process started, undefined when that cannot be told. */ startOf(pid: number): Promise<string | undefined>; /** Its birth (procs/birth.ts). */ birthOf?(pid: number): string | undefined;
 }
 /** How long until a word that could not be delivered is tried again; how long a pause without an end stands before the tower is asked again; the least first forecast that a late entry is measured by. */
 const RETRY_MS = 30_000, PAUSE_MS = 30 * 60_000, LATE_FLOOR_MS = 5 * 60_000;
@@ -75,15 +77,15 @@ export function createLineWatch(d: LineWatchDeps) {
 		// A pi that lives and has another session now, or a pid that is another process's: its session is gone.
 		const list = () => sessions().catch((): LiveSession[] => []);
 		for (const e of [...s.look.holders.flatMap((h) => (h.entry && !h.gone ? [h.entry] : [])), ...s.look.waiters.map((w) => w.entry)]) if (e.kind === "join" && e.left === undefined) {
-			const there = (await list()).filter((x) => x.pid === e.pid), started = there.length || !e.started ? undefined : await d.startOf(e.pid);
-			if (there.length ? !there.some((x) => x.id === (e.to ?? e.session)) && !there.some((x) => x.id === reachOf(e)) : started !== undefined && started !== e.started)
+			const there = (await list()).filter((x) => x.pid === e.pid), same = there.length || await sameLater({ pid: e.pid, started: e.started, ...bornOf(e) }, { startedLater: d.startOf, birthOf: d.birthOf });
+			if (there.length ? !there.some((x) => x.id === (e.to ?? e.session)) && !there.some((x) => x.id === reachOf(e)) : same === false)
 				await again(() => mark(e.id, (x) => ({ ...x, left: d.now() }))), d.log("line-session-gone", { line: line.name, id: e.id, pid: e.pid });
 		}
 		// The entries whose pi is gone: the session is back in another process, or the one it handed over to has them now.
 		const gone = [...s.look.holders.flatMap((h) => (h.gone && h.entry ? [h.entry] : [])), ...s.look.waiters.flatMap((w) => (w.kept ? [w.entry] : []))].filter((e) => e.kind === "join");
 		for (const e of gone) {
-			const all = await list(), to = reachOf(e), x = all.find((x) => x.id === to && x.pid !== undefined && alive(x.pid)), started = x && await d.startOf(x.pid!);
-			if (x) await again(() => mark(e.id, (now) => adopted(now, { session: e.to === undefined ? x.id : e.session, pid: x.pid!, ...(started ? { started } : {}), ...(e.to === undefined ? {} : { to: x.id }), ...(x.name ? { name: x.name } : {}) }))), d.log("line-adopted", { line: line.name, id: e.id, session: x.id });
+			const all = await list(), to = reachOf(e), x = all.find((x) => x.id === to && x.pid !== undefined && alive(x.pid)), started = x && await d.startOf(x.pid!), birth = x && d.birthOf?.(x.pid!);
+			if (x) await again(() => mark(e.id, (now) => adopted(now, { session: e.to === undefined ? x.id : e.session, pid: x.pid!, ...(started ? { started } : {}), ...(birth ? { birth } : {}), ...(e.to === undefined ? {} : { to: x.id }), ...(x.name ? { name: x.name } : {}) }))), d.log("line-adopted", { line: line.name, id: e.id, session: x.id });
 		}
 		if (s.due) await again(() => changed(line, () => {}));
 
@@ -159,7 +161,7 @@ export function createLineWatch(d: LineWatchDeps) {
 export interface StartLines { stateDir: string; env: NodeJS.ProcessEnv; now(): number; log: LineWatchDeps["log"]; run: HerdrRun; sessions(): Promise<Session[]>; towers(): Pick<Towers, "status" | "head" | "runs"> | undefined; tell(session: string, text: string): Promise<Told> }
 /** The watch of this server, on the lines, sessions and towers of its computer. */
 export const startLines = (o: StartLines) => createLineWatch({
-	names: () => lineNames(o.stateDir), open: (line) => lineOf(o.stateDir, line, o.env, o.now), now: o.now, log: o.log, cli: cliCommand(), startOf: (pid) => startedLater(pid, { hold: false }), head: (session) => lineageHead(o.stateDir, session),
+	names: () => lineNames(o.stateDir), open: (line) => lineOf(o.stateDir, line, o.env, o.now), now: o.now, log: o.log, cli: cliCommand(), startOf: (pid) => startedLater(pid, { hold: false }), birthOf, head: (session) => lineageHead(o.stateDir, session),
 	sessions: async () => (await o.sessions()).map((s): LiveSession => {
 		const { pid } = s as { pid?: unknown }; // pi-intercom's list has each session's pid; herdr.ts names only the fields the net reads
 		return { id: s.id, name: nameOf(s), ...(typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1 ? { pid } : {}), ...(s.herdrLocation?.workspace?.id ? { workspace: s.herdrLocation.workspace.id } : {}) };

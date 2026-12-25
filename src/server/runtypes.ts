@@ -359,6 +359,8 @@ export interface RunsOptions {
 	settings?: (dirs: string[]) => Promise<void>;
 	alive?: (pid: number) => boolean;
 	startOf?: (pid: number) => string | undefined;
+	/** The birth of a process (procs/birth.ts); not read by default when a test supplies `startOf`. */
+	birthOf?: (pid: number) => string | undefined;
 	/** The process table, to find the pi below a wrapper that Herdr lists instead of it (`cmd.exe /c pi.cmd`); defaults to CIM on Windows and `ps` elsewhere. */
 	procs?: Procs;
 	/** The platform the runs are ended for (tests set it): Windows is never signalled where it can be avoided, and a pane is not reused after a signal. */

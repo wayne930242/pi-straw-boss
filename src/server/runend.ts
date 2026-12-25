@@ -2,6 +2,7 @@ import { type Active } from "./runtypes.ts";
 import { metered } from "./costmeter.ts";
 import { iso, phrase } from "./phrase.ts";
 import { panes } from "../herdr.ts";
+import { sameNow } from "../startof.ts";
 import { herdrOperations } from "../terminal/herdr.ts";
 import type { ClosePane } from "../terminal/operations.ts";
 import { clearOrder } from "../order.ts";
@@ -18,7 +19,7 @@ import { underLoad } from "./load.ts";
 import { type RunCore, LOOP_MAX } from "./runcore.ts";
 
 export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(c.o).closePane) {
-	const { now, t, log, reap, error, alive, startOf, slot, byToken, byRun, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, noticeOf, win, isHeadSvc, withoutTaken, lowered, ledger, liveById, procOf, resolve, standingOf, load, services } = c;
+	const { now, t, log, reap, error, alive, startOf, birthOf, slot, byToken, byRun, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, noticeOf, win, isHeadSvc, withoutTaken, lowered, ledger, liveById, procOf, resolve, standingOf, load, services } = c;
 
 	// --- the end of a run ---------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -43,7 +44,7 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 			// pi has not exited: Escape and /quit through Herdr, into a pane proven to be the run's: an ally's own terminal, a local run's tower seat. After a lost session the id may name a pane of the boss's own (RVSEAT6-F004); the signal below ends the run.
 			const held = a.rec.kind === "ally" ? await c.hub.allyPaneHeld(a) : await a.svc.ref.proven().catch(() => false);
 			const present = a.lostAtLoad === undefined || (await c.foreground(pane))?.some(p => p.pid === a.rec.pid || (p.pid !== undefined && a.rec.via?.includes(p.pid)));
-			if (!held || !present || (a.lostAtLoad !== undefined && (a.rec.pid === undefined || !alive(a.rec.pid) || (a.rec.started !== undefined && startOf(a.rec.pid) !== a.rec.started)))) return void log.line("run-quit-keys-skipped", { run: a.rec.id, pane });
+			if (!held || !present || (a.lostAtLoad !== undefined && (a.rec.pid === undefined || !alive(a.rec.pid) || (a.rec.started !== undefined && !sameNow({ ...a.rec, pid: a.rec.pid }, { startOf, birthOf }))))) return void log.line("run-quit-keys-skipped", { run: a.rec.id, pane });
 			for (const args of [["pane", "send-keys", pane, "esc"], ["pane", "send-text", pane, "/quit"], ["pane", "send-keys", pane, "enter"]]) {
 				if (a.ended || c.n.retired) return;
 				await c.o.run(args).catch(() => {});
@@ -61,11 +62,10 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 		const pid = a.rec.pid;
 		if (pid === undefined) return false;
 		if (!alive(pid)) return true;
-		// A PID taken by another process after pi died shows by its start time; asking costs a `ps` call, so it is asked once and then every `lost`, not at every tick (B5R-F006).
+		// A PID taken by another process after pi died shows by its birth or start time; asking for the latter costs a `ps` call, so it is asked once and then every `lost`, not at every tick (B5R-F006).
 		if (a.rec.started === undefined || (!a.goneSeen && a.startChecked !== undefined && now() - a.startChecked < t.lost)) return false;
 		a.startChecked = now();
-		const current = startOf(pid);
-		return current !== undefined && current !== a.rec.started;
+		return sameNow({ ...a.rec, pid }, { startOf, birthOf }) === false;
 	};
 
 	/**

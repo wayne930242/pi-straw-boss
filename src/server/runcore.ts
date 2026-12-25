@@ -5,7 +5,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { startPi } from "../herdr.ts";
 import { alive as pidAlive } from "../remote.ts";
-import { startOf as processStartOf, startedLater as processStartedLater } from "../startof.ts";
+import { birthsFor, startOf as processStartOf, startedLater as processStartedLater } from "../startof.ts";
 import { assertSettingsSafe } from "../trust/settings.ts";
 import { type ConversationInfo } from "./bossconv.ts";
 import { herdrCode } from "./herdrcode.ts";
@@ -85,7 +85,7 @@ export function createRunCore(o: RunsOptions) {
 	const platform = o.platform ?? process.platform, win = platform === "win32";
 	const t: Timers = { ...runTimersFor(platform), ...o.timers };
 	const { slot, log, now } = o;
-	const alive = o.alive ?? pidAlive, startOf = o.startOf ?? processStartOf, kill = o.kill ?? ((pid, signal) => void process.kill(pid, signal));
+	const alive = o.alive ?? pidAlive, startOf = o.startOf ?? processStartOf, birthOf = birthsFor(o), kill = o.kill ?? ((pid, signal) => void process.kill(pid, signal));
 	const start = o.startPi ?? startPi, settings = o.settings ?? ((dirs: string[]) => assertSettingsSafe(dirs)), append = o.append ?? appendEvent;
 	const startedLater = o.startedLater ?? (o.startOf ? (pid: number) => Promise.resolve(startOf(pid)) : processStartedLater);
 	const procs = o.procs ?? readProcs();
@@ -151,7 +151,7 @@ export function createRunCore(o: RunsOptions) {
 	/** A Herdr agent name is lowercase, up to 32 characters, and unique per run. */
 	const agentName = (s: Slot, workspace: string, id: string, prefix = "tower") => `${prefix}-${s.primary ? "" : `${s.slot8}-`}${workspace.toLowerCase().replace(/[^a-z0-9_-]/g, "")}-${id.slice(0, 8)}`.slice(0, 32).replace(/[-_]+$/, "");
 	const lease = createRunLease(slot, t, now, load, error);
-	const { paneInfo, foreground, scanBelow, procOf, piByName, resolve, reap } = createRunProcs({ run: o.run, procs, sleep: o.sleep, alive, startOf, startedLater, remember: !o.startOf, kill, log, retired: () => n.retired });
+	const { paneInfo, foreground, scanBelow, procOf, piByName, resolve, reap } = createRunProcs({ run: o.run, procs, sleep: o.sleep, alive, startOf, birthOf, startedLater, remember: !o.startOf, kill, log, retired: () => n.retired });
 	/** The delivery ledger of the link inbox's messages and its trust gate (allyledger.ts). */
 	const ledger = createAllyLedger({ slot, ...(o.ally ? { ally: o.ally } : {}), now, log, error: (code, text) => error(code, text) });
 	/** Whether an ally run's message would reach the next run at a lower trust than it was handed over under: its sender left the team, fell below that level, or the holder cannot tell. */
@@ -192,6 +192,6 @@ export function createRunCore(o: RunsOptions) {
 	/** The line an ally run reads for a message: the verified header (device, team, the ask it carries) and the peer's text. */
 	const allyText = (a: Active, i: AllyItem): string => a.svc.ref.allyLine(i);
 	const unknown = { ok: false as const, error: "unknown_token" };
-	return { o, n, hub, lease, isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, win, scanBelow, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, alive, startOf, byToken, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, withoutTaken, lowered, liveById, standingOf, services, threadOf, releaseRecovery, restored, of, unknown, allyEvents, append, confirmCalls, liftBackoff, liveRun };
+	return { o, n, hub, lease, isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, win, scanBelow, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, alive, startOf, birthOf, byToken, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, withoutTaken, lowered, liveById, standingOf, services, threadOf, releaseRecovery, restored, of, unknown, allyEvents, append, confirmCalls, liftBackoff, liveRun };
 }
 export type RunCore = ReturnType<typeof createRunCore>;

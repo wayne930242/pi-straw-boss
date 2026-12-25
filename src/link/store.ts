@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { startOf } from "../startof.ts";
+import { birthsFor, sameNow, startOf } from "../startof.ts";
 import { deviceFromSeeds, type DeviceKeys } from "./device.ts";
 
 // Straw Link's state on disk (docs/specs/2026-10-25-straw-link.md, Storage and policy): `<pi agent dir>/straw-boss/link/`, mode 700, files 600
@@ -41,7 +41,7 @@ export class TeamFileError extends Error {
 }
 
 /** The link holder: who it is, and the process that has to be alive for the record to stand. */
-export interface HolderRecord { session: string; version: string; pid: number; started?: string; tower: boolean; since: number }
+export interface HolderRecord { session: string; version: string; pid: number; started?: string; /** Linux: the start as /proc tells it (procs/birth.ts); a record of 0.188.x has none. */ birth?: string; tower: boolean; since: number }
 export interface DeviceFile { v: 1; signSeed: string; boxSeed: string; label: string; nextSeq: number }
 export interface Device { keys: DeviceKeys; label: string }
 export interface TeamFile {
@@ -119,6 +119,8 @@ export interface StoreOptions {
 	alive?: (pid: number) => boolean;
 	/** When a process started (see `startOf`); undefined when it cannot be told. A lock is kept past its age while its owner is the process that took it. */
 	start?: (pid: number) => string | undefined;
+	/** The birth of a process (procs/birth.ts), which decides instead of `start` where both can be told. */
+	birth?: (pid: number) => string | undefined;
 	now?: () => number;
 	staleMs?: number;
 	/** Told after each flush to disk (`file` before a rename, `dir` after it); for tests. */
@@ -157,6 +159,7 @@ export class LinkStore {
 	readonly dir: string;
 	private readonly alive: (pid: number) => boolean;
 	private readonly start: (pid: number) => string | undefined;
+	private readonly birth: (pid: number) => string | undefined;
 	private ownStart: string | undefined;
 	private readonly now: () => number;
 	private readonly staleMs: number;
@@ -176,6 +179,7 @@ export class LinkStore {
 		this.dir = dir;
 		this.alive = o.alive ?? pidAlive;
 		this.start = o.start ?? startOf;
+		this.birth = o.birth ?? birthsFor({ startOf: o.start });
 		this.now = o.now ?? Date.now;
 		this.staleMs = o.staleMs ?? LOCK_STALE_MS;
 		this.logMax = o.logMax ?? 1024 * 1024;
@@ -306,7 +310,7 @@ export class LinkStore {
 		} catch { /* orphan cleanup is best effort */ }
 		const token = randomUUID(), end = Date.now() + waitMs;
 		for (;;) {
-			if (this.create(JSON.stringify({ pid: process.pid, ...(this.started() ? { started: this.started() } : {}), token, t: this.now() }), token)) return token;
+			if (this.create(JSON.stringify({ pid: process.pid, ...(this.started() ? { started: this.started() } : {}), ...((birth) => (birth ? { birth } : {}))(this.birth(process.pid)), token, t: this.now() }), token)) return token;
 			const stale = this.stale();
 			if (stale !== undefined) {
 				this.breakStale(stale);
@@ -354,7 +358,7 @@ export class LinkStore {
 		} catch {
 			return undefined;
 		}
-		let info: { pid?: unknown; started?: unknown };
+		let info: { pid?: unknown; started?: unknown; birth?: unknown };
 		try {
 			info = JSON.parse(raw) as typeof info;
 		} catch {
@@ -363,7 +367,7 @@ export class LinkStore {
 		if (typeof info.pid === "number" && !this.alive(info.pid)) return raw;
 		if (age <= this.staleMs) return undefined;
 		// Old: the owner is still in it when it is the process that took the lock (a suspended laptop, a long section). Only when that cannot be told is age enough.
-		return typeof info.pid === "number" && typeof info.started === "string" && this.start(info.pid) === info.started ? undefined : raw;
+		return typeof info.pid === "number" && sameNow({ pid: info.pid, ...(typeof info.started === "string" ? { started: info.started } : {}), ...(typeof info.birth === "string" ? { birth: info.birth } : {}) }, { startOf: this.start, birthOf: this.birth }) === true ? undefined : raw;
 	}
 	/** Of several processes that find the same stale lock, the one that makes `holder.lock.stale` looks again and removes it, so none removes the fresh lock another has just taken. */
 	private breakStale(raw: string): void {
@@ -435,8 +439,8 @@ export class LinkStore {
 	readHolder(): HolderRecord | undefined {
 		return this.read(this.path("holder.json"), (v) => {
 			if (!isObject(v) || typeof v.session !== "string" || typeof v.version !== "string" || !count(v.pid) || typeof v.tower !== "boolean" || !count(v.since)) return undefined;
-			if (v.started !== undefined && typeof v.started !== "string") return undefined;
-			return { session: v.session, version: v.version, pid: v.pid, ...(v.started !== undefined ? { started: v.started } : {}), tower: v.tower, since: v.since };
+			if ((v.started !== undefined && typeof v.started !== "string") || (v.birth !== undefined && typeof v.birth !== "string")) return undefined;
+			return { session: v.session, version: v.version, pid: v.pid, ...(v.started !== undefined ? { started: v.started } : {}), ...(v.birth !== undefined ? { birth: v.birth } : {}), tower: v.tower, since: v.since };
 		});
 	}
 	writeHolder(record: HolderRecord): void {

@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { restrictNotice } from "./text.ts";
 import { join } from "node:path";
 import type { Session } from "../intercom/session.ts";
+import { birthOf } from "../procs/birth.ts";
 import { startOf } from "../startof.ts";
 import { type Channel, type Kit, REGISTER } from "../state.ts";
 import type { DeviceKeys } from "./device.ts";
@@ -237,7 +238,7 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 	 * The server ranks as a tower: it is the only candidate now, and a holder of the previous build that is a session cannot outrank it by build or by role (election.ts
 	 * `outranks`). Sessions of the previous build still contest a record that is vacant or whose process is gone, and the server takes it back at its next look.
 	 */
-	const self = () => ({ session: sid(), version, tower: true, pid, started: started?.() ?? (startedAt ??= startOf(process.pid)) });
+	const self = () => ({ session: sid(), version, tower: true, pid, started: started?.() ?? (startedAt ??= startOf(process.pid)), ...((birth) => (birth ? { birth } : {}))(birthOf(pid)) });
 	/** One look at the election, serialised: the server looks at the record, and takes it when the rules say it may. */
 	const look = (): Promise<void> => (looking ??= (async () => {
 		if (stopped) return;

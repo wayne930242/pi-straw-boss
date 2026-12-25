@@ -1,5 +1,6 @@
 import type { Sleep } from "../herdr.ts";
-import { rememberStart } from "../startof.ts";
+import { sameBegan } from "../procs/proc.ts";
+import { rememberStart, sameNow } from "../startof.ts";
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import type { ProcessFacts } from "../terminal/process-facts.ts";
 import { chain, isWrapper, leafOf, type Procs } from "./lineage.ts";
@@ -13,11 +14,11 @@ import type { RunRecord } from "./towerrunstore.ts";
 const WRAPPER_TRIES = 3, WRAPPER_WAIT_MS = 400;
 
 /** What `reap` reads and marks of a run. */
-export interface ProcRun { rec: Pick<RunRecord, "id" | "pane" | "pid" | "started" | "via">; unstarted?: true; forced?: boolean }
-export interface RunProcsDeps extends ProcessSource { retired?: () => boolean; procs: Procs; sleep: Sleep; alive: (pid: number) => boolean; startOf: (pid: number) => string | undefined; startedLater: (pid: number) => Promise<string | undefined>; /** Whether a start time the table gives is remembered for `startOf` (not when a test supplies its own). */ remember: boolean; kill: (pid: number, signal: NodeJS.Signals) => void; log: Log }
+export interface ProcRun { rec: Pick<RunRecord, "id" | "pane" | "pid" | "started" | "birth" | "via">; unstarted?: true; forced?: boolean }
+export interface RunProcsDeps extends ProcessSource { retired?: () => boolean; procs: Procs; sleep: Sleep; alive: (pid: number) => boolean; startOf: (pid: number) => string | undefined; /** The birth of a process (procs/birth.ts); none is read without it. */ birthOf?: (pid: number) => string | undefined; startedLater: (pid: number) => Promise<string | undefined>; /** Whether a start time the table gives is remembered for `startOf` (not when a test supplies its own). */ remember: boolean; kill: (pid: number, signal: NodeJS.Signals) => void; log: Log }
 
 export function createRunProcs(d: RunProcsDeps) {
-	const { procs, alive, startOf, startedLater, kill, log } = d;
+	const { procs, alive, startOf, birthOf = () => undefined, startedLater, kill, log } = d;
 	/** What Herdr lists in the pane's foreground. On Windows that is one process: the wrapper (`cmd.exe /c pi.cmd`) when pi was started through one. */
 	const readProcesses = processReader(d);
 	const paneInfo = (pane: string) => readProcesses(pane, "missing-on-error");
@@ -62,7 +63,8 @@ export function createRunProcs(d: RunProcsDeps) {
 	 * server reads the process table itself and takes the process below the listed one that carries the run id and started after it: the table answers, never a PID or parent that pi reports. A wrapper whose
 	 * child is not there yet is asked again; a table that cannot be read leaves the listed process, as before.
 	 */
-	const resolve = async (listed: number, runId: string): Promise<{ pid: number; started: string | undefined; via?: number[] }> => {
+	const resolve = async (listed: number, runId: string): Promise<{ pid: number; started: string | undefined; birth?: string; via?: number[] }> => {
+		const born = (pid: number) => ((birth) => (birth ? { birth } : {}))(birthOf(pid));
 		for (let attempt = 1; attempt <= WRAPPER_TRIES; attempt++) {
 			const table = await procs(runId);
 			const hit = table && leafOf(table, listed);
@@ -73,14 +75,14 @@ export function createRunProcs(d: RunProcsDeps) {
 				continue;
 			}
 			if (hit.started && d.remember) rememberStart(hit.pid, hit.started);
-			return { pid: hit.pid, started: hit.started ?? (await startedLater(hit.pid)), ...(hit.via.length ? { via: hit.via } : {}) };
+			return { pid: hit.pid, started: hit.started ?? (await startedLater(hit.pid)), ...born(hit.pid), ...(hit.via.length ? { via: hit.via } : {}) };
 		}
-		return { pid: listed, started: await startedLater(listed) };
+		return { pid: listed, started: await startedLater(listed), ...born(listed) };
 	};
 	/**
 	 * Ends the processes of a run's pi: pi's own first, then the ones between it and the one Herdr lists (a wrapper does not take its child with it). Each PID is verified at this moment, from Herdr's list and a
-	 * process table read now, and never taken from a record alone: the recorded pi is signalled only while it is in the table with the start time recorded and below the process Herdr lists (a reused PID shows
-	 * by its start time, whatever `gone` last said). Without a recorded pi (the start failed, the record is stale), only a listed process whose command line carries `--sb-run <id>` is ended, with the
+	 * process table read now, and never taken from a record alone: the recorded pi is signalled only while it is in the table with the birth or the start time recorded and below the process Herdr lists (a reused PID shows
+	 * by it, whatever `gone` last said). Without a recorded pi (the start failed, the record is stale), only a listed process whose command line carries `--sb-run <id>` is ended, with the
 	 * wrappers down to the pi below it: whatever else the pane holds is not the run's; on Linux, where the command line carries no run id, a run with no recorded pid ends the pane's one pi by name, if the table read shows it. Returns the PIDs signalled.
 	 */
 	const reap = async (a: ProcRun): Promise<number[]> => {
@@ -96,9 +98,9 @@ export function createRunProcs(d: RunProcsDeps) {
 		if (known !== undefined && root !== undefined) {
 			if (table) {
 				const row = table.find((p) => p.pid === known), up = chain(table, known, root);
-				if (row && up && (a.rec.started === undefined || row.started === undefined || row.started === a.rec.started)) pids = up;
-			} else if (root === known && alive(known) && (a.rec.started === undefined || startOf(known) === a.rec.started)) {
-				// The table cannot be read: a pi Herdr lists itself is checked against its start time alone, one a wrapper started is not signalled.
+				if (row && up && sameBegan(a.rec, { started: row.started, birth: birthOf(known) }) !== false) pids = up;
+			} else if (root === known && alive(known) && (a.rec.started === undefined || sameNow({ ...a.rec, pid: known }, { startOf, birthOf }) === true)) {
+				// The table cannot be read: a pi Herdr lists itself is checked against its birth or start time alone, one a wrapper started is not signalled.
 				pids = [known];
 			}
 		}

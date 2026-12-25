@@ -74,7 +74,7 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		const started = move(rec, ["queued"], { state: "running", startedAt: d.now() });
 		if (!started) return; // refused or cancelled meanwhile: nothing starts
 		const child = life.start({ file, args: args.slice(1), cwd: dir, env: d.env ?? process.env, pipes: true, owner: evidenceOwner(rec) }, {
-			mark: () => void move(rec, ["running"], { starting: d.now() }), pid: (pid) => void move(rec, ["running"], { pid, starting: undefined }), started: (t) => void move(rec, ["running"], { started: t }),
+			mark: () => void move(rec, ["running"], { starting: d.now() }), pid: (pid) => void move(rec, ["running"], { pid, starting: undefined }), started: (started, birth) => void move(rec, ["running"], { started, ...(birth ? { birth } : {}) }),
 		});
 		const out: Buffer[] = [];
 		let size = 0, cut = false, err = "";
@@ -115,7 +115,7 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		d.approval.tick();
 		const all = readRuns(d.stateDir).filter((r) => r.kind === "evidence");
 		// A query a stopped server left running: its output went with that server, so it is reaped (when it is still that process) and ended.
-		const left = all.filter((r) => r.state === "running" && !procs.has(r.id) && !ending.has(r.id)), looks = await life.look(left.map((r) => ({ ...(r.pid !== undefined ? { pid: r.pid } : {}), ...(r.started ? { started: r.started } : {}), owner: evidenceOwner(r) })));
+		const left = all.filter((r) => r.state === "running" && !procs.has(r.id) && !ending.has(r.id)), looks = await life.look(left.map((r) => ({ ...(r.pid !== undefined ? { pid: r.pid } : {}), ...(r.started ? { started: r.started } : {}), birth: r.birth, owner: evidenceOwner(r) })));
 		for (const [i, rec] of left.entries()) {
 			const look = looks[i]!;
 			if (look.state === "unknown") continue;
