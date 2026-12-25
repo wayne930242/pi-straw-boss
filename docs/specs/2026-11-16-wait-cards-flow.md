@@ -80,3 +80,7 @@ An agent has sb show the boss open wait cards again; it cannot ask them itself w
 ## Amendment: parked waits go back (2026-11-21)
 
 The end notice no longer says "Never re-ask a parked wait with ask_user_question": a parked wait comes back to its raiser as a `wait_returned` message (a tower's own as its event), with its card closed, and the raiser asks again then. `boss_wait_ask` stays for the cards that were not parked. See [2026-11-21-auto-return.md](2026-11-21-auto-return.md), AR-D3.
+
+## Amendment: answered elsewhere (2026-12-25)
+
+`boss_wait_ask` takes `quote` and `where` with `ids`: a main settles cards it raised that the boss answered elsewhere. That call draws nothing, so auto mode and a missing screen do not refuse it. The idle check now asks for the tool on its own. See [2026-11-07-wait-cards.md](2026-11-07-wait-cards.md), AC1 to AC5.

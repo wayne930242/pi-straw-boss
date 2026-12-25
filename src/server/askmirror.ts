@@ -76,10 +76,12 @@ function ownKeys(net: Pick<Net, "bases">, session: string): Set<string> {
 	for (const p of places(net)) if (p.launcher && own.has(p.launcher.key)) own.add(p.u.key);
 	return own;
 }
-/** `straw-boss:ask-rows:v1` for a session: every open Ask, the oldest first. */
+/** The wait card an Ask mirrors: `wait:<workspace>:<W>`. */
+export const cardOf = (r: Pick<AskRecord, "mirror">) => ((m) => (m ? { workspace: m[1]!, id: m[2]! } : undefined))(/^wait:(.+):(W\d+)$/.exec(r.mirror ?? ""));
+/** `straw-boss:ask-rows:v1` for a session: every open Ask, the oldest first. A wait card's row says which card it is and how he answers it there: pi-todo-ledger draws the subject alone under the todo. */
 export function rowsFor(open: AskRecord[], net: Pick<Net, "bases"> | undefined, session: string): AskRowV1[] {
 	const own = net ? ownKeys(net, session) : new Set([session]);
-	return open.map((r) => ({ id: `Q${r.n}`, subject: r.subject, asker: r.asker.name, where: whereOf(r.asker), kind: r.kind, since: r.since, mine: own.has(r.asker.session), ...(r.item ? { item: r.item } : {}) }));
+	return open.map((r) => ((wait) => ({ id: `Q${r.n}`, subject: wait ? `${wait} (/boss wait): ${r.subject}` : r.subject, asker: r.asker.name, where: whereOf(r.asker), kind: r.kind, since: r.since, mine: own.has(r.asker.session), ...(r.item ? { item: r.item } : {}), ...(wait ? { wait } : {}) }))(cardOf(r)?.id));
 }
 /** The page's `asks`: each open Ask with the unit whose plate counts it, its workspace, and the card a wait is. */
 export function viewsOf(open: AskRecord[], net: Pick<Net, "bases" | "head">): AskView[] {

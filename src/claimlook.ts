@@ -5,7 +5,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AskRowV1 } from "./asktypes.ts";
 import { capDir, type MainCap, readCaps, readSent } from "./capacity.ts";
 import { queueDir, readTickets } from "./capqueue.ts";
-import type { CarRowV1 } from "./carline.ts";
+import { type CarRowV1, ON_ITS_WAY } from "./carline.ts";
 import { newestCommit } from "./branchtip.ts";
 import { CARRY_MS, readCarry } from "./carry.ts";
 import { claimBack } from "./claimback.ts";
@@ -13,6 +13,7 @@ import { type AskItem, claimHistory, type ClaimRow, CLAIMS, darkness, DAY, type 
 import { heavyDirOf, openTable, slotCountOf } from "./heavyslots.ts";
 import { readHold } from "./hold.ts";
 import type { Ask } from "./host.ts";
+import type { Dialogs } from "./opendialogs.ts";
 import { hostRows } from "./host/launch-proof.ts";
 import { leadProject } from "./lead.ts";
 import { readLines } from "./lineboard.ts";
@@ -29,7 +30,7 @@ import { CHANGED_EVENT } from "./todoledger.ts";
 // The look behind claims.ts in a main's own session (docs/specs/2026-12-24-claims.md): it rides the minute look the session has, gathers what stands behind each claimed todo, writes the answer into the main's capacity file, and
 // asks the main once a day at most. It reads this session's branch in memory and small local files; it starts no server and reads no other session's file.
 
-const RETRY = 2 * 60_000, GIT_MS = 10_000, LIVE_JOB = 60_000, ON_ITS_WAY = new Set(["sent", "waiting", "riding"]);
+const RETRY = 2 * 60_000, GIT_MS = 10_000, LIVE_JOB = 60_000;
 export interface ClaimDeps {
 	/** The rows this session already gets from the server for its cars and for the questions open to the boss; undefined while the server has not answered lately. */
 	cars(): readonly CarRowV1[] | undefined;
@@ -42,6 +43,8 @@ export interface ClaimDeps {
 	before?(): number | undefined;
 	/** The pool's way back for todos of this list (pool/tool.ts). */
 	pool?: Pick<ReturnType<typeof createPool>, "giveBack" | "itemOfTodo">;
+	/** The dialogs open in this session (opendialogs.ts). */
+	dialogs: Dialogs;
 	/** This wake's turn is no new work to the idle clocks (wrapup.ts). */
 	ownWake(): void;
 	ask?: Ask;
@@ -73,10 +76,10 @@ export function elsewhere(caps: readonly MainCap[], me: string, start: Pick<Trac
 /** A main's look, which answers whether it sent something; and `answer`, the main's own to the question (`pool answer`). */
 export function registerClaims(kit: Kit, d: ClaimDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit, dir = capDir(join(guiDir, "board")), loops = d.loopsDir ?? join(homedir(), ".pi", "loops"), tip = d.tip ?? branchTip;
-	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], ended0: Ended[] = [], dialogs = 0, dialogAt: number | undefined, busy = false, before = 0, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[]; ended?: World["ended"]; flying?: World["flying"] } | undefined, judges = false, heavy = false, ran: number | undefined, away: Span | undefined;
+	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], ended0: Ended[] = [], busy = false, before = 0, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[]; ended?: World["ended"]; flying?: World["flying"] } | undefined, judges = false, heavy = false, ran: number | undefined, away: Span | undefined;
 	const unseen = new Map<string, number>(), tips = new Map<string, { at: number; tip: number | null }>(), firstEnd = new Map<string, number>(), stale = new Map<string, { mtime: number; at: number }>();
 	const back = claimBack(kit, d, { history: (now) => history(s.branch(), now), again: () => { due = 0; }, judged: (cwd) => { const now = cfg.now(), { h, spans, work, children } = gather(now); taken = undefined; return judgeAll(h, now, spans, work, children, cwd).then((r) => r.go); } }), refused = new Map<string, number>();
-	const reset = () => { unseen.clear(); refused.clear(); ended0 = []; [history, stamp, due, items, dialogs, dialogAt, still, sent, taken, heavy, ran] = [claimHistory(), undefined, 0, [], 0, undefined, undefined, undefined, undefined, false, undefined]; };
+	const reset = () => { unseen.clear(); refused.clear(); ended0 = []; [history, stamp, due, items, still, sent, taken, heavy, ran] = [claimHistory(), undefined, 0, [], undefined, undefined, undefined, false, undefined]; };
 	const mark = (to: number) => { if (still !== undefined && to - still >= STILL_MIN) pi.appendEntry(CLAIMS, { still: [still, to] }); still = undefined; };
 	/** A predecessor's record comes with its list, before the first turn that could import it. */
 	const inherit = () => { const c = me() ? readCarry(guiDir, me()) : undefined; if (c?.claims && !history(s.branch(), cfg.now()).from.has(c.from)) pi.appendEntry(CLAIMS, { carried: { from: c.from, ...c.claims } }); };
@@ -87,8 +90,6 @@ export function registerClaims(kit: Kit, d: ClaimDeps) {
 	pi.on("before_agent_start", () => { try { inherit(); settle(); } catch { /* a record that does not read: the ages start anew */ } });
 	pi.on("agent_start", () => { busy = true; });
 	pi.on("agent_settled", () => { busy = false; });
-	pi.on("ui_prompt_start", () => { if (++dialogs > 0) dialogAt ??= cfg.now(); }); // an end can precede its start (blocked.ts)
-	pi.on("ui_prompt_end", () => { if (--dialogs <= 0) dialogAt = undefined; });
 	pi.on("session_shutdown", (event) => { try { settle(); mark(cfg.now()); if (heavy) ended(cfg.now()); if (event.reason !== "reload" && ours()) pi.appendEntry(CLAIMS, { off: true }); } catch { /* the session is gone */ } });
 	pi.events?.on(CHANGED_EVENT, () => { due = 0; });
 
@@ -188,13 +189,12 @@ export function registerClaims(kit: Kit, d: ClaimDeps) {
 		if (sent !== undefined) sent = Math.min(sent, now);
 		if (still !== undefined) still = Math.min(still, now);
 		if (ran !== undefined) ran = Math.min(ran, now);
-		if (dialogAt !== undefined) dialogAt = Math.min(dialogAt, now);
 	};
 	/** What a judging starts from: the history, the clock's pauses, what runs for this main. */
 	const gather = (now: number, idle = true) => {
 		const h = history(s.branch(), now), table = openTable({ dir: heavyDirOf(lockDirOf(guiDir)), now: () => now, slots: () => slotCountOf(guiDir, now) }).look();
 		// The clock stands still from the first of these to the end of the last.
-		const since = [d.paused(), readHold(dir, now)?.since, ...table.waiters.filter((w) => w.session === me()).map((w) => w.queuedAt), dialogAt, idle ? undefined : h.dialog].filter((x) => x !== undefined);
+		const since = [d.paused(), readHold(dir, now)?.since, ...table.waiters.filter((w) => w.session === me()).map((w) => w.queuedAt), d.dialogs.since(), idle ? undefined : h.dialog].filter((x) => x !== undefined);
 		if (since.length) still = Math.min(still ?? now, ...since); else mark(now);
 		const spans: Span[] = [...readSlept(dir), ...(still !== undefined ? [[still, now] as const] : [])], held = table.holders.filter((x) => x.session === me()).map((x) => ({ since: Date.parse(x.since) })), children = kids(now, spans);
 		if (heavy && !held.length) ended(now);
@@ -219,7 +219,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps) {
 		};
 		const judged = seen !== stamp || now >= due;
 		if (judged) await judgeNow();
-		const free = () => !busy && dialogs <= 0 && still === undefined && ctx.isIdle() && !ctx.hasPendingMessages() && !handing() && role() === "main";
+		const free = () => !busy && !d.dialogs.open() && still === undefined && ctx.isIdle() && !ctx.hasPendingMessages() && !handing() && role() === "main";
 		if (!free()) return false;
 		// What sb gives back or closes is judged on facts of this very look; one that was refused is tried again an hour later.
 		const ripe = () => [...items.flatMap((i) => (i.due ? [i.key] : [])), ...ended0.map((e) => e.key)].some((k) => !(now - (refused.get(k) ?? -Infinity) < HOUR));

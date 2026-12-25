@@ -207,6 +207,14 @@ A main that dies keeps its claim for 30 minutes, the time its tower has to reviv
 A main closed for good keeps it while its tower may still reopen or adopt its work, up to 24 hours.
 A copy left behind after its claim went back cannot be updated or completed, so two mains never finish one item.
 
+## When the work is finished but its todo cannot close
+
+Sometimes a todo's own check can never pass, for example because it names a machine that is gone.
+The holder then ends the item with `pool done` and `why`: the commit or release that holds the work, and why the check cannot pass.
+sb checks that the commit is in the project or that the release was recorded, and refuses while the work is still on a merge train.
+The item's history keeps that line, the todo closes with it, and nothing goes back to the pool.
+You do not have to drop it yourself: sb refuses a card that asks you to.
+
 ## Work from the tower
 
 Since 0.163.0 every work a tower hands on reaches a main as a pool item, never as free text: a route call, the boss's own message, a head relay, another tower's send.
