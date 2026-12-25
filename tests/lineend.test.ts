@@ -45,7 +45,7 @@ test("a subagent whose run is over leaves no kept place; one that asked its pare
 		if (tool) await l.fire("tool_execution_end", { toolName: tool, toolCallId: "1", isError: false });
 		noteSignal(signal);
 		await l.fire("session_shutdown", { reason });
-		assert.deepEqual(w.waits(), stays ? ["mine", "theirs"] : ["theirs"], name);
+		assert.deepEqual(w.waits().sort(), stays ? ["mine", "theirs"] : ["theirs"], name); // two of one millisecond stand in no set order
 	}
 });
 
