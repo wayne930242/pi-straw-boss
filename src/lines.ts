@@ -250,6 +250,9 @@ export function openLine(d: LineDeps) {
 			else if ((!(num(entry.passBy) && now() >= entry.passBy) && programsOf(entry).some(runs)) || (object(entry.guard) && !alive(entry.pid) && runs(entry.guard))) holders.push({ k, entry, gone: true }); // a guard watches a wrapper that merely stood still for as long as that lives
 			else dead.push({ k, entry, at });
 		}
+		// One that crashed while it took its turn, or gave it back, stands in both: it has the turn.
+		const turns = new Set(holders.map((h) => h.entry?.id)), both = waiters.filter((w) => turns.has(w.entry.id));
+		for (const w of both) (waiters.splice(waiters.indexOf(w), 1), expired.push(join(waits, `${w.entry.id}.json`)));
 		return { waiters, holders: holders.map(({ k, entry, gone, lapsed }): Holder => ({ k, ...(entry ? { entry } : {}), ...(gone ? { gone } : {}), ...(lapsed ? { lapsed } : {}) })).sort((a, b) => a.k - b.k), dead, expired, over, away };
 	}
 	/** Whether an entry whose process is gone had its 15 minutes: it stays only for a word to its session, and nobody waits for it. */
@@ -310,8 +313,7 @@ export function openLine(d: LineDeps) {
 		/** Whether a place given at `at` still counts for this entry: not one from before the time it had booked, once that has come, or it would lose the start it was promised. */
 		const holds = (w: Waiter | undefined, at: number) => !w || !due.includes(w) || at >= w.entry.booked!;
 		const order = kept(), slot = new Map(order?.ids.map((id, i) => [id, i])), placed = list.filter((w) => w.entry.pin && holds(w, w.entry.pin.at));
-		/** Where the order has an entry; one without a given place that carries another has that one's place too. */
-		const at = (w: Waiter) => ((all) => (all.length ? Math.min(...all) : undefined))([w, ...(w.entry.pin ? [] : waiters.filter((x) => x.entry.with === w.entry.id))].flatMap((x) => slot.get(x.entry.id) ?? []));
+		const at = (w: Waiter) => slot.get(w.entry.id);
 		/** Whether its place was given since, and the entry it names is there. */
 		const fresh = ({ entry: { pin } }: Waiter) => pin !== undefined && pin.at > (order?.at ?? -1) && by.has((pin.before ?? pin.behind)!);
 		const known = placed.filter((w) => at(w) !== undefined && !fresh(w));

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join as path } from "node:path";
 import { test } from "node:test";
 import { askYield, drop, order, pause, resume, width } from "../src/lineops.ts";
 import { able, type Entry, KEEP_MS, type LineLook, type Pin, type Waiter } from "../src/lines.ts";
@@ -141,12 +143,24 @@ test("the one that carries another keeps its own place when that one stands asid
 	s.e!.attach(ids.e!, ids.c!);
 	assert.deepEqual(names(w).split(" ").filter((x) => x !== "e"), ["c", "m", "n", "o"]);
 });
-test("one that comes to carry the first goes before those that somebody placed behind the first, and moves nobody else", () => {
+test("those that somebody put before an entry stay before it when it comes to carry the first", () => {
 	const { w, ids, s } = joined("abcde");
-	put(w, ids.d!, ids.c!);
+	put(w, ids.c!, ids.e!); put(w, ids.d!, ids.c!);
 	assert.equal(names(w), "a b d c e");
 	s.a!.attach(ids.a!, ids.e!);
-	assert.deepEqual(names(w).split(" ").filter((x) => x !== "a"), ["e", "b", "d", "c"]);
+	assert.deepEqual(names(w).split(" ").filter((x) => x !== "a"), ["d", "c", "e", "b"]);
+	put(w, ids.b!, ids.e!);
+	assert.deepEqual(names(w).split(" ").filter((x) => x !== "a"), ["d", "c", "b", "e"]);
+});
+test("an entry whose taker crashed before it left the waiting list is not offered twice", () => {
+	const { w, end, ids } = joined("ab"), file = path(w.root, LINE, "wait", `${ids.a!}.json`), waits = readFileSync(file);
+	w.change((t) => width(t, LINE, 2));
+	assert.deepEqual(w.seen(), ["held gate", "offered a", "b"]);
+	writeFileSync(file, waits);
+	end();
+	w.change(() => undefined);
+	assert.deepEqual(w.seen(), ["offered b", "offered a"]);
+	assert.equal(existsSync(file), false);
 });
 test("a place stands when a neighbour loses its own: what waited for it leaves, what it carried joins again, its booking is missed", () => {
 	const a = joined("abx"), pre = a.w.session("p").join("p"), urgent = a.w.session("u").join("u", { urgent: "c", after: { entry: pre } });
