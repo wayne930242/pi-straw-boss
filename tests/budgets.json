@@ -31,26 +31,26 @@
   },
   "eager": {
     "ceiling": 180000,
-    "raw": 170700,
-    "gz": 60318,
-    "sha": "2617dc8cd4a4a47c50d5c623adce9624448b0b1c"
+    "raw": 172351,
+    "gz": 61006,
+    "sha": "c617dcdf2c52b48c45cf1927bdad417edcdecafc"
   },
   "chat": {
     "ceiling": 700000,
-    "raw": 629423,
-    "gz": 234510,
-    "sha": "2617dc8cd4a4a47c50d5c623adce9624448b0b1c"
+    "raw": 663343,
+    "gz": 247373,
+    "sha": "c617dcdf2c52b48c45cf1927bdad417edcdecafc"
   },
   "stylesheet": {
     "ceiling": 200000,
-    "raw": 188663,
-    "gz": 37689,
-    "sha": "2617dc8cd4a4a47c50d5c623adce9624448b0b1c"
+    "raw": 197249,
+    "gz": 40194,
+    "sha": "c617dcdf2c52b48c45cf1927bdad417edcdecafc"
   },
   "ade": {
     "ceiling": 64000,
-    "raw": 59932,
-    "gz": 17908,
-    "sha": "2617dc8cd4a4a47c50d5c623adce9624448b0b1c"
+    "raw": 61816,
+    "gz": 18775,
+    "sha": "c617dcdf2c52b48c45cf1927bdad417edcdecafc"
   }
 }
