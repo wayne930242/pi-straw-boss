@@ -10,6 +10,7 @@ import { ANSWERS_MAX } from "./server/autoanswer.ts";
 import { readRound, type Round } from "./server/autoround.ts";
 import type { Kit } from "./state.ts";
 import { read } from "./waitcmd.ts";
+import { questionStatus } from "./waitquestion.ts";
 
 // Both doors share one session's marks. The tool can open the sheet only in the collecting main; other mains and explicit W ids keep their ordinary wait-card flow.
 interface Deps { ask?: Ask; here: Here; remote(): boolean; attended(): boolean }
@@ -126,7 +127,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			if (first.waits.auto || first.round?.state === "night" || stopped() || ac.signal.aborted) throw new Error(stopped() ?? "Sheet stopped");
 			if (collecting(first.round)) watch();
 			message = await asBoss(() => d.here(async () => {
-				const out = await drawSheet({ tool, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
+				const out = await drawSheet({ blocked: (active, label) => questionStatus(pi, active, label), tool, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
 				const result = out.batch ? await send(out.batch, ac.signal, zh) : out.reason;
 				return [...out.changed, result, ...(!out.batch || marks.size ? [kept()] : [])].join("\n");
 			}));

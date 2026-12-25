@@ -56,6 +56,7 @@ export interface SheetMemory {
 }
 interface Screen {
 	memory: SheetMemory; tool: boolean; lang: Locale; ui: Pick<ExtensionContext["ui"], "custom">; first: Snapshot;
+	blocked(active: boolean, label: string): void;
 	signal: AbortSignal; stopped(): string | undefined; now(): number;
 	every(fn: () => void, ms: number): () => void; refresh(): Promise<Snapshot>;
 }
@@ -113,6 +114,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 	let stop = () => {}, stopReady = () => {}, stopKey = () => {}, close = () => {}, result: End = { changed, reason: left };
 	const abort = () => close();
 	const mount = { overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%", maxHeight: "100%" }, blocked: { kind: "question", message: zh ? "今晚的決策清單" : "Tonight’s decisions" } } as const;
+	d.blocked(true, mount.blocked.message);
 	try {
 		await d.ui.custom<void>((tui, theme, _keys, done) => {
 			let settled = false, checking = false, active = d.now(), drawn = false, editor: ReturnType<typeof sheetField> | undefined, focused = true;
@@ -317,6 +319,6 @@ export async function drawSheet(d: Screen): Promise<End> {
 				},
 			};
 		}, mount);
-	} finally { stopKey(); stopReady(); stop(); signal.removeEventListener("abort", abort); }
+	} finally { d.blocked(false, mount.blocked.message); stopKey(); stopReady(); stop(); signal.removeEventListener("abort", abort); }
 	return result;
 }
