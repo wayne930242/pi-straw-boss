@@ -27,7 +27,7 @@ test("an entry of 3 minutes at most goes before longer ones that wait, by its hi
 	w.command("long 2");
 	w.session("B").join("short 2", short);
 	assert.deepEqual(w.names(), ["short 1", "short 2", "long 1", "just over", "long 2"]);
-	assert.match(lineText(w.line.look(), [], w.wall.now(), () => 0), /1\. «short 1» · 1–3 min, cap 5 min · short, so before longer ones · forecast/);
+	assert.match(lineText(w.line.look(), [], w.wall.now(), () => 0), /1\. «short 1» · 60 s – 3 min, cap 5 min · short, so before longer ones · forecast/);
 	w.turn.end("done");
 	assert.ok(s.ticket.try().turn);
 });
@@ -45,7 +45,7 @@ test("one that has waited 30 minutes is passed no more: not by a short one that 
 test("starvation: one long entry against a stream of short ones that never lets the line rest gets its turn within 30 minutes and one short run", () => {
 	const w = world(), first = taker(w.command("s0", short).ticket), looks = [first];
 	first.look();
-	const long = taker(w.command("long").ticket), from = w.wall.now(), began = new Map<unknown, number>();
+	const long = taker(w.command("long").ticket), from = w.wall.now(), began = new Map<unknown, number>([[first, w.wall.now()]]);
 	let made = 1, passed = 0;
 	for (let t = 0; t < 2 * HOUR && !long.got.turn; t += 10_000) {
 		if (t % (2 * MIN) === 0) looks.push(taker(w.command(`s${made++}`, short).ticket));
@@ -144,15 +144,15 @@ test("a short one that missed its turn or made way stands behind the next one, a
 });
 
 test("an estimate is short only while the last runs of its key were: more than half of five over 3 minutes make it long, and the list says so; a run that failed early says nothing", () => {
-	const w = busy(), like = w.command("long");
-	const ran = (key: string, end: "done" | "failed" | "cap", ...mins: number[]) => { for (const n of mins) w.change((t) => t.keep({ ...w.entry(like.id)!, id: `${key}${n}${Math.random()}`, key }, end, n * MIN)); };
+	const w = busy(), like = w.command("long"), row = w.entry(like.id)!;
+	const ran = (key: string, end: "done" | "failed" | "cap", ...mins: number[]) => { for (const n of mins) w.change((t) => t.keep({ ...row, id: `${key}${n}${Math.random()}`, key }, end, n * MIN)); };
 	ran("gate", "done", 4, 2, 6, 5, 2.5);
 	ran("lint", "done", 4, 4, 2, 2, 1);
 	ran("early", "done", 2); ran("early", "failed", 0.1, 0.1, 5);
 	ran("slow fail", "failed", 5, 6);
 	for (const key of ["gate", "lint", "early", "slow fail"]) w.command(key, { ...short, key });
 	assert.deepEqual(w.names(), ["lint", "early", "long", "gate", "slow fail"]);
-	assert.match(lineText(w.line.look(), [], w.wall.now(), () => 0), /«gate» · 1–3 min, cap 5 min · counts as long: its last runs took 150 s – 6 min|«gate» · 1–3 min, cap 5 min · counts as long: its last runs took 3–6 min/);
+	assert.match(lineText(w.line.look(), [], w.wall.now(), () => 0), /«gate» · 60 s – 3 min, cap 5 min · counts as long: its last runs took 2–6 min/);
 	const rows = (...ms: number[]) => ms.map((n, i) => ({ id: String(i), key: "k", end: "done", ms: n * MIN }) as Past);
 	assert.equal(overranBy(rows(9, 9, 9, 1, 1, 1), "k"), undefined, "only the last five count");
 	assert.deepEqual(overranBy(rows(1, 1, 9, 9, 9), "k"), { low: MIN, high: 9 * MIN });
@@ -175,9 +175,14 @@ test("an sb 0.187.0 process and this one on one line: each reads the other's fil
 	const old = (what: string, over: Partial<TurnRequest>, pid: number) => { w.wall.advance(1); return openLine({ root: w.root, line: LINE, now: w.wall.now, mono: w.wall.now, pid, alive: (p) => !w.gone.has(p), startOf: () => "start", runs: (p) => w.programs.has(p.pid), heartbeatMs: 2 ** 30 }).enter({ what, key: what, session: what, est: { low: 10 * MIN, high: 20 * MIN }, cap: 30 * MIN, tier: "normal", head: "", ...over } as TurnRequest)!; };
 	const all = [["old long", taker(old("old long", {}, 7001))], ["new short", taker(w.command("new short", short).ticket)], ["old short", taker(old("old short", short, 7002))], ["new long", taker(w.command("new long").ticket)]] as const;
 	const placed = w.entry(w.line.look().waiters.find((x) => x.entry.what === "new short")!.entry.id)!;
-	w.change((t) => t.put({ ...placed, placed: true }));
+	w.change((t) => t.put({ ...placed, placed: true, pin: { at: w.wall.now(), behind: w.line.look().waiters.find((x) => x.entry.what === "old long")!.entry.id } }));
 	turn.end("done");
-	const went: string[] = [];
+	const went: string[] = [], one = all[0][1];
+	one.look(); // its take writes the entry that stands beside it anew, without the place
+	assert.ok(one.got.turn);
+	assert.deepEqual([w.entry(placed.id)?.pin, w.entry(placed.id)?.placed, w.entry(placed.id)?.sorts], [undefined, true, placed.sorts]);
+	one.got.turn.end("done", MIN);
+	went.push("old long");
 	for (let i = 0; i < 100 && went.length < 4; i++) {
 		w.wall.advance(5000);
 		for (const [name, x] of [...all].reverse()) if (!went.includes(name)) {
@@ -185,7 +190,6 @@ test("an sb 0.187.0 process and this one on one line: each reads the other's fil
 			if (!x.got.turn) continue;
 			assert.equal(w.line.look().holders.length, 1);
 			went.push(name);
-			if (name === "old long") assert.deepEqual([w.entry(placed.id)?.placed, w.entry(placed.id)?.sorts], [true, placed.sorts]);
 			x.got.turn.end("done", MIN);
 		}
 	}
