@@ -14,9 +14,14 @@ const unfold = (label: string) => h("button", { type: "button", class: "ade-more
 const WIDE = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-｠]/g, COLUMN = 96; // the column holds 48 wide characters, or about 96 narrow ones
 /** About how many lines an answer takes in the reading column. Counted, not measured: measuring would lay out every entry when a conversation opens. */
 export const linesOf = (text: string) => text.split("\n").reduce((n, line) => n + Math.ceil((line.trim().length + (line.match(WIDE)?.length ?? 0)) / COLUMN), 0);
-/** An answer, folded when it is long. The entry says when it is not: `data-newest`, or `data-open` once he unfolded it (chat.ts). */
+/** A block he answers (pi-better-show's kinds): what he is asked is never folded. */
+const ASKING = /^ {0,3}(?:`{3,}|~{3,})[ \t]*(?:options|form|review|suggest|checklist)(?=\s|$)/im;
+/** Whether an entry of the agent asks him something: a tool that waits for his answer. */
+export const asking = (it: Item) => Boolean(it.tools?.some((t) => ASKERS.has(t.name)));
+const ASKERS = new Set(["ask_user_question", "ask_user", "robot_hand", "secret_drop"]);
+/** An answer, folded when it is long and asks him nothing. The entry says when it is not: `data-newest`, or `data-open` once he unfolded it or since a question came right after it (chat.ts). */
 export function answer(words: HTMLElement, text: string): HTMLElement {
-	if (linesOf(text) <= ANSWER_LINES) return words;
+	if (linesOf(text) <= ANSWER_LINES || ASKING.test(text)) return words;
 	const more = unfold(m.ade_whole()), box = h("div", { class: "ade-fold" }, words, more);
 	box.style.setProperty("--lines", String(ANSWER_LINES));
 	more.onclick = () => void (box.closest<HTMLElement>(".tx")!.dataset.open = "");

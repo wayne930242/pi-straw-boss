@@ -20,7 +20,7 @@ import { towerWhy } from "./towerturns.ts";
 // The card of a wait for the boss, drawn wherever one is drawn (docs/specs/2026-11-07-wait-cards.md, The card in the GUI; docs/specs/2026-11-10-wait-cards-tui.md, section 4: it is the question panel's own parts, askview.ts, so every view wears the confirm card's look): the dock's dialog, the tower card's rows and comms, the head page's rows, and Zen's card. What it shows and says is waitcardmodel.ts's;
 // this file holds the DOM and the calls: a press goes to the memory route (asks.ts `waitActions`), a URL is text that a click opens, a command is text that a click copies, and nothing here runs, fetches, or opens anything by itself.
 
-/** A text part longer than this is clamped to three lines with a More toggle (outside the dock's dialog, which shows every part whole). A card's fields are at most 160 characters; three lines of a phone's width hold about 90. */
+/** A text part longer than this is clamped to three lines with a More toggle (outside the dock's dialog and the end of a conversation in ADE, which show every part whole). A card's fields are at most 160 characters; three lines of a phone's width hold about 90. */
 const CLAMP_AT = 90;
 const REASON_MAX = 120; // the server's cap on a decline's reason
 
@@ -157,7 +157,7 @@ export function waitCard(o: WaitCardOptions) {
 	function partEl(p: CardModel["parts"][number], lang: string): HTMLElement {
 		const body: (HTMLElement | string)[] = [];
 		const asked = p.id === "do" || p.id === "words"; // what you do (a choice: what you decide) is the panel's question: read whole, at the size a long question has (wg-F003)
-		const clampable = o.host !== "dialog" && !asked && !p.url && !p.command && p.text.length > CLAMP_AT, clamped = clampable && !expanded.has(p.id);
+		const clampable = o.host !== "dialog" && !o.open && !asked && !p.url && !p.command && p.text.length > CLAMP_AT, clamped = clampable && !expanded.has(p.id);
 		if (p.url) {
 			const href = safeHref(p.url);
 			body.push(h("span", { class: "wc-text wc-url", lang }, href ?? p.url));

@@ -88,7 +88,7 @@ function showAde() {
 	if (ade) return ade.draw(inAde() && core.current.view !== "settings", core.latest, core.current, core.drawn());
 	if (inAde()) adeLoading ??= Promise.all([import("./ade.ts"), import("./ade.css")]).then(([{ mountAde }]) => {
 		const facts = el("dossier").classList; // ADE's sheet
-		ade = mountAde({ shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: false, end }), info: { open: () => facts.contains("full"), close: () => focus?.details(false) } });
+		ade = mountAde({ shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: false, end }), info: { open: () => facts.contains("full"), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });
 		showAde();
 	});
 }

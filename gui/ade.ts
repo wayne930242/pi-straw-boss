@@ -17,7 +17,7 @@ export interface AdeDeps {
 	/** Shows a terminal inside a host until the function it gives is called. */
 	embed(key: string, name: string, host: HTMLElement, end: () => void): Promise<() => void>;
 	/** The sheet with an agent's facts (the dossier). */
-	info: { open(): boolean; close(): void };
+	info: { open(): boolean; close(): void; /** One step out of a document it shows; false when it shows none. */ back?(): boolean };
 	now?(): number;
 }
 export type Ade = ReturnType<typeof mountAde>;
@@ -102,6 +102,7 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 		/** Escape closes what is open over the conversation; true when it had something to close. */
 		escape(): boolean {
 			if (!info.open()) return false;
+			if (info.back?.()) return true;
 			info.close();
 			return true;
 		},

@@ -63,6 +63,8 @@
 	"ade_first_ask": "Ask it to explain this project",
 	"ade_first_send": "Please explain this project",
 	"ade_info": "Details",
+	"ade_doc_larger": "Enlarge",
+	"ade_doc_smaller": "Shrink",
 	"ade_project": "project",
 	"ade_quit": "End this agent",
 	"ade_offline": "Cannot reach sb",

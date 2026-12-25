@@ -21,7 +21,7 @@ import { conversationDivider } from "./towermodel.ts";
 import { bossTurn, eventTurn, heard, senderOf, type Turn } from "./towerturns.ts";
 import { senderIn } from "./senders.ts";
 import { inAde } from "./adelimits.ts";
-import { answer, stopped, toolRow } from "./adetalk.ts";
+import { answer, asking, stopped, toolRow } from "./adetalk.ts";
 export { mountTail } from "./adetail.ts"; // in this chunk, which the session view loads
 
 // The comms log of one session. The model is pure: items merge by entry id (a repeated one is ignored), tool results attach to their call by
@@ -300,9 +300,17 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		const svc = who().service;
 		empty.textContent = svc?.state === "standing" && !svc.run ? m.tower_empty() : m.no_transmissions(); // a tower the sb server stands in for says what standing by is
 		if (!model.items.length) list.append(empty);
-		if (ade()) crown();
+		if (ade()) (reasons(d), crown());
 		top.hidden = !model.before;
 		place();
+	}
+	/** What the agent said last before it asked him something is what the question is about: it stays open. */
+	function reasons(d: Delta) {
+		if (!d.front && !d.added.some(asking)) return;
+		model.items.forEach((it, i) => {
+			const said = asking(it) && model.items.slice(0, i + 1).findLast((x) => x.kind === "user" || (x.kind === "assistant" && x.text));
+			if (said && said.kind === "assistant") els.get(said.id)?.setAttribute("data-open", "");
+		});
 	}
 	/** Marks the newest answer, which ADE never folds. The one before it stays open too when he is reading and not at the end. */
 	function crown() {

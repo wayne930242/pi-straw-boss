@@ -31,13 +31,14 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	/** A phone's Info opens the dossier over the full-screen comms, and its × closes it. */
 	const fullScreen = (on?: boolean) => {
 		const at = document.activeElement, was = dossierView.classList.contains("full"), now = dossierView.classList.toggle("full", on);
+		if (!now) dossier.sheet.reset();
 		if (!ade?.() || now === was) return;
 		if (now) dossierView.querySelector<HTMLElement>(".d-x")?.focus(); // ADE's sheet takes the focus, and gives it back to its button unless he is somewhere else
 		else if (!at || at === document.body || dossierView.contains(at)) sessionView.querySelector<HTMLElement>(".head-info")?.focus({ preventScroll: true });
 	};
 	const dossier = mountDossier(dossierView, scene, { openTile, fullScreen, ade });
 	const session = mountSession(scene, {
-		view: sessionView, data, openTile, embedTerminal, online, fullScreen, ade,
+		view: sessionView, data, openTile, embedTerminal, online, fullScreen, ade, openDoc: (unit, card) => dossier.show(unit, card),
 		opened: () => (queue.splice(0).forEach(apply), drawSession()),
 	});
 	function apply(e: HistoryEvent) {
@@ -56,11 +57,13 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	const draw = () => (crumbs(scene), scene.route.view === "workspace" ? drawWorkspace(wsView, scene) : drawSession());
 	/** The head page is the comms of the head's key, which only the net knows: its route becomes a session route on the head's stand-in workspace as the net arrives (until then the view waits, empty). */
 	const resolve = (r: NetRoute): NetRoute => (r.view === "head" && scene.net?.head ? { view: "session", ws: HEAD_KEY, key: scene.net.head.key } : r.view === "agent" ? (sessionOf(r.agent) ?? r) : r);
-	let asked: NetRoute = scene.route, previous: NetRoute = scene.route, lived: string | undefined; // lived: the open session, once the net listed it while it was open
+	let asked: NetRoute = scene.route, previous: NetRoute = scene.route, moving = false, lived: string | undefined; // lived: the open session, once the net listed it while it was open
 	/** The agent on the page goes on in another session: the page goes along, in the same mode, with what was typed. */
 	function moved(from: string | undefined, to: string, go: () => void) {
 		if (from) session.onward(to);
+		moving = Boolean(from);
 		go();
+		moving = false;
 		lived = to;
 		if (from) carryDraft(from, to, true);
 		carryDrafts();
@@ -68,6 +71,8 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	const api = {
 		terminal: session.terminal,
 		details: fullScreen,
+		/** Escape in a document that ADE's sheet shows (docsheet.ts); false when it shows none. */
+		docStep: () => dossier.sheet.step(),
 		locate: (key: string) => locate(scene.net, key),
 		show(requested: NetRoute, before: NetRoute, from?: DOMRect) {
 			[asked, previous] = [requested, before];
@@ -79,7 +84,8 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 			wsView.hidden = next.view !== "workspace";
 			sessionView.hidden = next.view !== "session" && next.view !== "head" && next.view !== "agent";
 			dossierView.hidden = next.view !== "session" || next.ws === HEAD_KEY;
-			fullScreen(false);
+			if (!moving || !dossier.sheet.shows()) fullScreen(false); // a document he reads stays when its agent goes on in another session
+			if (!moving && (next.view !== "session" || next.key !== key)) dossier.sheet.drop();
 			if (next.view !== "session" || next.key !== key) session.leaveMode();
 			if (next.view === "session" && next.key !== key) {
 				[scene.info, scene.model, scene.ctx, queue, stale] = [undefined, undefined, undefined, [], false];

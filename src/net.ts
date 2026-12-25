@@ -70,7 +70,7 @@ export function buildNet({ sessions, panes: ps, workspaces: all, children, servi
 	for (const rows of outsideKids.values()) for (const r of rows) if (r.pane) held.add(r.pane);
 	const unitsOf = (rows: Row[], launcher: string, base: string) => rows.map((r): Unit => {
 		const key = keep({ key: r.id ?? `${launcher}/${r.text}`, base, name: r.text, role: "subagent", file: readable(r.file), pane: r.pane });
-		return { id: key, key, control: Boolean(r.pane), name: r.text, ...(r.alias ? { alias: r.alias } : {}), role: "subagent", ...(r.steeredAt && { steeredAt: r.steeredAt }), ...(r.duty ? { duty: r.duty } : {}), mark: r.mark, note: r.note, subs: [], ...(r.ended && { ended: true }) };
+		return { id: key, key, control: Boolean(r.pane), name: r.text, ...(r.alias ? { alias: r.alias } : {}), role: "subagent", ...(r.steeredAt && { steeredAt: r.steeredAt }), ...(r.duty ? { duty: r.duty } : {}), mark: r.mark, note: r.note, subs: [], ...(r.ended && { ended: true, ...(r.endedAt !== undefined && { endedAt: r.endedAt }) }) };
 	});
 	const subsOf = (launcher: string, base: string) => unitsOf(rowsOf.get(launcher) ?? [], launcher, base);
 	const towerKeys = new Map<string, string>();

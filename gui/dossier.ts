@@ -1,5 +1,6 @@
 import type { Tile } from "./layer.ts";
-import { docList, docTile } from "./doc.ts";
+import type { DocCard } from "../src/documents.ts";
+import { docList, docTile } from "./doc.ts"; import { mountDocSheet } from "./docsheet.ts";
 import { m } from "./sentences.ts"; import { noun, roleName } from "./nouns.ts";
 import { fillPlate, html, mark, PLATE, say, sync, text } from "./render.ts";
 import { liveMark } from "./unitstate.ts";
@@ -16,7 +17,12 @@ const droneOf = (el: HTMLElement) => el.classList.add("drone");
 export interface DossierDeps { openTile(tile: Tile, focus?: boolean): void; fullScreen(on: boolean): void; /** The page is in ADE (ade.ts), where this is the sheet that ends the agent too. */ ade?(): boolean }
 
 export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTile, fullScreen, ade }: DossierDeps) {
-	return function draw({ key, hit, u, mk: last, state, name }: Subject) {
+	const sheet = mountDocSheet(host, fullScreen);
+	/** A document he asked for, in the facts or in the conversation: in ADE inside the sheet, elsewhere a tile beside the comms; a phone's full-screen dossier steps aside for it. */
+	const show = (unit: string, card: DocCard) => (ade?.() ? sheet.show(unit, card) : (fullScreen(false), openTile(docTile(unit, card))));
+	return Object.assign(draw, { sheet, show });
+	function draw({ key, hit, u, mk: last, state, name }: Subject) {
+		if (sheet.shows() && !ade?.()) sheet.reset();
 		const mk = liveMark(u, state, last); // a closed channel keeps no spinner or tool
 		if (!host.firstElementChild) (host.append(html(DOSSIER())), (host.querySelector<HTMLElement>(".d-x")!.onclick = () => fullScreen(false)));
 		const root = host.firstElementChild as HTMLElement, { net, info, model, ctx } = scene, ws = wsOf(scene);
@@ -46,7 +52,7 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 			row.lastElementChild!.append(v!);
 			return row;
 		}));
-		docList(root.querySelector(".d-docs")!, u?.docs, u?.docsCut, (card) => (fullScreen(false), openTile(docTile(name, card)))); // a phone's full-screen dossier steps aside for the document
+		docList(root.querySelector(".d-docs")!, u?.docs, u?.docsCut, (card) => show(name, card));
 		const drones = root.querySelector<HTMLElement>(".d-drones")!;
 		drones.hidden = !u?.subs.length;
 		sync(drones.querySelector(".formation")!, (u?.subs ?? []).map((s) => ({ ...s, id: s.key })), tokenEl, (el, s) => (droneOf(el), fillToken(el, s, ws)));

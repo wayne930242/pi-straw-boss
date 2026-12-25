@@ -5,6 +5,7 @@ import type { mountTail } from "./adetail.ts";
 import { answerPost, canAnswer, mountAnswer } from "./answer.ts";
 import { drawMonitors, drawQueued, drawTodos, foldQueue, mountQueueEdit, mountQueueFold } from "./bars.ts";
 import { mountComposer } from "./composer.ts";
+import type { DocCard } from "../src/documents.ts";
 import { docFor, docTile } from "./doc.ts";
 import type { Tile } from "./layer.ts";
 import { m } from "./sentences.ts"; import { noun } from "./nouns.ts";
@@ -41,7 +42,7 @@ const adeLook = () => (looks ??= import("./adetalk.css").catch(() => {}));
 const COMMS = () => `<div class="comms-in"><header class="comms-head"><a class="head-back" data-back aria-label="${m.back()}">‹</a><span class="logo"><svg><use class="head-icon" data-icon="comms"/></svg></span><div class="head-id"><h2><small class="head-kicker" data-m="comms">${noun("comms")}</small> <span class="head-title"></span></h2><p class="head-line"></p><div class="allies comms-allies" hidden></div></div><div class="modes" role="group"><button type="button" data-mode="chat" aria-pressed="true" data-m="comms">${noun("comms")}</button><button type="button" data-mode="term" aria-pressed="false">${m.terminal()}</button></div><span class="chan link" data-state="live"><i></i><b>${m.channel_open()}</b></span><button type="button" class="pair-btn head-info">${m.info()}</button><span class="menu head-menu"><button type="button" class="pair-btn menu-btn" popovertarget="head-pop" aria-haspopup="true" aria-label="${m.menu_more()}" title="${m.menu_more()}">⋯</button><div class="menu-pop hud-pop" id="head-pop" popover role="group" aria-label="${m.menu_more()}"><button type="button" class="pair-btn head-main" hidden></button><button type="button" class="pair-btn head-viewer" hidden></button><button type="button" class="quit-btn head-quit" data-close="unit" hidden></button></div></span></header><div class="chat-root"></div><div class="ade-state" role="status" hidden></div><div class="tower-notes"><p class="head-absent" hidden></p><div class="head-auto" hidden></div><section class="boss-asks" hidden></section><details class="head-log" hidden><summary><b></b><span></span></summary><div class="head-asks" role="group"></div></details><details class="head-board" hidden><summary><b></b><i class="board-mini" aria-hidden="true"></i><span></span></summary><div class="board-rows"></div></details><div class="tower-conv" hidden></div><div class="tower-notices"></div><div class="tower-memory" hidden></div></div><div class="queue-bar" hidden><button type="button" class="queue-fold" aria-expanded="false"><b></b></button></div><div class="queue-list" hidden></div><div class="queue-act" hidden><button type="button" class="cmp-alt">${m.queue_edit()}</button></div><details class="todos" hidden><summary><b></b><span></span></summary><ol></ol></details><details class="monitors" hidden><summary><b></b><span></span></summary><ul></ul></details><div class="run-dialogs" role="group" hidden></div><div class="ask-root"></div><div class="head-acts" hidden></div><div class="composer-root"></div><div class="term-root" hidden></div></div>`;
 
 export interface SessionDeps {
-	view: HTMLElement; data(key: string): Data; openTile(tile: Tile, focus?: boolean): void; embedTerminal(key: string, name: string, host: HTMLElement): Promise<() => void>; online(): boolean;
+	view: HTMLElement; data(key: string): Data; openTile(tile: Tile, focus?: boolean): void; /** Shows a document he asked for in the conversation, where the page shows them; a tile without it. */ openDoc?(unit: string, card: DocCard): void; embedTerminal(key: string, name: string, host: HTMLElement): Promise<() => void>; online(): boolean;
 	/** Shows or hides the dossier over the comms (a phone's Info); with no word, the one it is not. */
 	fullScreen(on?: boolean): void;
 	/** The page is in ADE (ade.ts): the terminal opens under the conversation, which stays. */
@@ -50,7 +51,7 @@ export interface SessionDeps {
 	opened(): void;
 }
 
-export function mountSession(scene: Readonly<Scene>, { view, data, openTile, embedTerminal, online, fullScreen, opened, ade = () => false }: SessionDeps) {
+export function mountSession(scene: Readonly<Scene>, { view, data, openTile, openDoc = (unit, card) => openTile(docTile(unit, card)), embedTerminal, online, fullScreen, opened, ade = () => false }: SessionDeps) {
 	let chat: Chat | undefined, composer: ReturnType<typeof mountComposer> | undefined, asker: ReturnType<typeof mountAnswer> | undefined, entering = 0;
 	let unembed: (() => void) | undefined, pendingMode: "term" | undefined, modeTurn = 0, shown: "chat" | "term" = "chat", under = false, held: string | undefined, writing = false, cut = false, onward: { key: string; term: boolean; typing: boolean; sink: boolean } | undefined; // onward: the session the page goes on to by itself, and how it leaves the one before; writing: he was in the box of the one before, and this one's has not taken him yet; cut: the same, since a question shut the box he was in, or the new session opened on one (ADE)
 	/** ADE: the conversation of the session before stays over the new one, which is made under it, until that one's box takes words: a box that is taken out of the page loses the keys pressed meanwhile, and an open composition. */
@@ -94,7 +95,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 			const hit = locate(scene.net, key), sub = hit?.u.subs.find((s) => s.name === name) ?? scene.net?.bases.flatMap((b) => [...b.tabs.flatMap((t) => t.units), ...b.outside]).find((x) => x.name === name);
 			return sub && linkTo({ view: "session", ws: locate(scene.net, sub.key)?.base.id ?? wsOf(scene), key: sub.key }, name);
 		};
-		const opener = (path: string, card = docFor(locate(scene.net, key)?.u.docs, scene.info?.header?.cwd, path)) => card && (() => openTile(docTile(who().name, card)));
+		const opener = (path: string, card = docFor(locate(scene.net, key)?.u.docs, scene.info?.header?.cwd, path)) => card && (() => openDoc(who().name, card));
 		chat = mountChat(view.querySelector(".chat-root")!, data(key), { who, link, docFor: opener, page: true, away: () => !can(locate(scene.net, key)?.base, "input"), net: () => scene.net });
 		const raw = answerPost(key, () => data(key).post), headRoute = scene.route.view === "session" && scene.route.ws === HEAD_KEY;
 		// The head page's target (docs/specs/2026-11-24-zen-f.md §6): a button before `+` with its list; the target holds for the page, and a direct send stays here with a quiet note linking that tower's comms.

@@ -1,5 +1,6 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { agentOf, sessionOf } from "./agent.ts";
+import { DONE_MS, GONE_MS } from "./adelimits.ts";
 import { alertsOf, rankOf, unitOf } from "./alerts.ts";
 import { h } from "./dom.ts";
 import { groupUnits, nest, type Row } from "./grouping.ts";
@@ -10,7 +11,7 @@ import { m } from "./sentences.ts";
 import { unitsOf } from "./units.ts";
 
 // ADE's list (docs/specs/2026-12-24-ade.md §4, frame 19): the agents by project, in the drawer's grouping, one line each. What waits for him is the only loud thing in it; an agent at rest is a dim name with no word.
-// Subagents are folded under the agent that launched them, more than three plain terminals under one line, and a fold that hides somebody who waits says so.
+// Subagents are folded under the agent that launched them, more than three plain terminals under one line, and a fold that hides somebody who waits says so. What is over does not stay: a finished subagent leaves the list, and "done" is news that goes once he has seen it (adelimits.ts).
 
 /** need: it waits for him. busy: it works, or its subagents do. term: a plain terminal. closing: it handed over and is about to go. None: at rest. */
 export type Word = "need" | "error" | "busy" | "done" | "term" | "closing";
@@ -27,12 +28,17 @@ function waitsOf(net: Net, at: number) {
 		return raiser && here.has(raiser) ? raiser : unitOf(a);
 	}));
 }
-const wordOf = (r: Pick<Row, "key" | "mark" | "ended">, waits: Set<string>): Word | undefined =>
-	waits.has(r.key) ? "need" : r.ended || r.mark === "done" ? "done" : r.mark === "error" ? "error" : r.mark === "working" || r.mark === "commanding" ? "busy" : undefined;
+/** When the end of a run stops being shown, by the time it ended; undefined for one that did not end, or whose end nobody knows (a server of before). */
+const over = (r: State) => (r.ended ? ((at) => (at === undefined || r.mark === "error" ? undefined : at + GONE_MS))(r.endedAt ?? r.since) : r.mark === "done" && r.since !== undefined ? r.since + DONE_MS : undefined);
+type State = Pick<Row, "key" | "mark"> & Partial<Pick<Row, "ended" | "endedAt" | "since">>;
+/** The finishes he has seen: a session's key with the time it took that state. */
+export type Seen = ReadonlyMap<string, number | undefined>;
+const wordOf = (r: State, waits: Set<string>, at: number, seen: Seen): Word | undefined =>
+	waits.has(r.key) ? "need" : r.ended ? "done" : r.mark === "done" ? (at >= (over(r) ?? Infinity) || (seen.has(r.key) && seen.get(r.key) === r.since) ? undefined : "done") : r.mark === "error" ? "error" : r.mark === "working" || r.mark === "commanding" ? "busy" : undefined;
 
 /** The rows to draw. `flips`: the folds he turned from how they start (a project open, everything else shut). `query` looks through every fold. */
-export function linesOf(net: Net, { flips, query, at, here }: { flips: ReadonlySet<string>; query: string; at: number; /** The session on the page. */ here?: string }): Line[] {
-	const waits = waitsOf(net, at), words = query.toLowerCase().split(/\s+/).filter(Boolean), found = (name: string) => words.every((w) => name.toLowerCase().includes(w));
+export function linesOf(net: Net, { flips, query, at, here, seen = new Map() }: { flips: ReadonlySet<string>; query: string; at: number; /** The session on the page. */ here?: string; seen?: Seen }): Line[] {
+	const waits = waitsOf(net, at), told = (r: State) => wordOf(r, waits, at, seen), words = query.toLowerCase().split(/\s+/).filter(Boolean), found = (name: string) => words.every((w) => name.toLowerCase().includes(w));
 	const said = (word?: Word) => (word ? { word } : {}), mine = (key: string) => (key === here ? { here: true as const } : {});
 	const sections = groupUnits(net).map((s) => ({ ...s, agents: s.groups.flatMap((g) => nest(g.rows)) })), first = new Set<string>(), twice = new Set<string>();
 	for (const { key } of sections.flatMap((s) => s.agents)) (first.has(agentOf(key)) ? twice : first).add(agentOf(key));
@@ -42,18 +48,21 @@ export function linesOf(net: Net, { flips, query, at, here }: { flips: ReadonlyS
 		const agents = s.agents.filter((a) => !before.includes(a)), plains = (net.plain ?? []).filter((p) => p.ws === s.id), shut = !words.length && flips.has(`p:${s.id}`);
 		if (shut) return [{ id: `p:${s.id}`, kind: "project", name: s.label, fold: "shut", ...said(agents.some((a) => [a, ...a.subs].some((r) => waits.has(r.key))) ? "need" : undefined) }];
 		const rows = agents.flatMap((a): Line[] => {
-			const id = `a:${agentOf(a.key)}`, old = before.filter((b) => agentOf(b.key) === agentOf(a.key)), subs = [...old.flatMap((b) => b.subs), ...a.subs], open = Boolean(words.length) || flips.has(id) || subs.some((c) => c.key === here);
-			const own: Line = { id, kind: "agent", name: a.name, route: { view: "agent", agent: agentOf(a.key) }, ...said(!open && subs.some((c) => waits.has(c.key)) ? "need" : wordOf(a, waits)), ...(subs.length && !words.length ? { fold: open ? "open" : "shut" } : {}), ...mine(a.key) };
-			return [own, ...[...old, ...(open ? subs : [])].map((c): Line => ({ id: `s:${c.key}`, kind: "agent", sub: true, name: c.name, route: { view: "session", ws: c.ws, key: c.key }, ...said(old.some((b) => b.key === c.key) && !waits.has(c.key) ? "closing" : wordOf(c, waits)), ...mine(c.key) }))];
+			const id = `a:${agentOf(a.key)}`, old = before.filter((b) => agentOf(b.key) === agentOf(a.key)), subs = [...old.flatMap((b) => b.subs), ...a.subs].filter((c) => words.length || !c.ended || c.key === here || waits.has(c.key) || at < (over(c) ?? Infinity)), open = Boolean(words.length) || flips.has(id) || subs.some((c) => c.key === here);
+			const own: Line = { id, kind: "agent", name: a.name, route: { view: "agent", agent: agentOf(a.key) }, ...said(!open && subs.some((c) => waits.has(c.key)) ? "need" : told(a)), ...(subs.length && !words.length ? { fold: open ? "open" : "shut" } : {}), ...mine(a.key) };
+			return [own, ...[...old, ...(open ? subs : [])].map((c): Line => ({ id: `s:${c.key}`, kind: "agent", sub: true, name: c.name, route: { view: "session", ws: c.ws, key: c.key }, ...said(old.some((b) => b.key === c.key) && !waits.has(c.key) ? "closing" : told(c)), ...mine(c.key) }))];
 		});
 		const many = !words.length && plains.length > PLAINS, all = many && flips.has(`t:${s.id}`);
 		const terms: Line[] = [...(many ? [{ id: `t:${s.id}`, kind: "plains" as const, name: m.ade_terms({ n: String(plains.length) }), fold: all ? ("open" as const) : ("shut" as const) }] : []), ...(many && !all ? [] : plains).map((p): Line => ({ id: `x:${p.id}`, kind: "plain", name: p.name || m.ade_word_term(), word: "term", plain: p.id, ...mine(p.id) }))];
 		const shown = [...rows, ...terms].filter((l) => found(l.name));
 		return shown.length ? [{ id: `p:${s.id}`, kind: "project", name: s.label, ...(words.length ? {} : { fold: "open" }) }, ...shown] : [];
 	});
-	const head = net.head, top: Line | undefined = head && { id: "head", kind: "agent", name: noun("head_tower"), route: { view: "head" }, ...said(wordOf({ ...head, ended: false }, waits)), ...mine(head.key) };
+	const head = net.head, top: Line | undefined = head && { id: "head", kind: "agent", name: noun("head_tower"), route: { view: "head" }, ...said(told({ ...head, ended: false })), ...mine(head.key) };
 	return [...(top && found(top.name) ? [top] : []), ...projects];
 }
+
+/** The next time a row changes with no snapshot: a finished one leaves, or a "done" goes. */
+export const turnsAt = (net: Net, at: number) => Math.min(...groupUnits(net).flatMap((s) => s.groups.flatMap((g) => g.rows)).map((r) => over(r) ?? Infinity).filter((t) => t > at));
 
 /** The agent ADE opens by itself: in the project he asked for, or anywhere the one he was on last, else the first that waits, else the first. */
 export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string; at: number }): Route | undefined {
@@ -68,7 +77,8 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 	const box = h("input", { type: "search", class: "ade-search", autocomplete: "off", spellcheck: "false" }), add = h("button", { type: "button", class: "ade-add" }, "＋"), rows = h("div", { class: "ade-rows" }), none = h("p", { class: "ade-none", role: "status" });
 	const below = h("button", { type: "button", class: "ade-below", hidden: "" }), settings = h("a", { class: "ade-set" });
 	const find = h("div", { class: "ade-find" }, box, add), el = h("nav", { class: "ade-list" }, find, none, rows, below, settings);
-	let net: Net = { bases: [] }, here: string | undefined, lines: Line[] = [];
+	let net: Net = { bases: [] }, here: string | undefined, lines: Line[] = [], clock: ReturnType<typeof setTimeout> | undefined;
+	const seen = new Map<string, number | undefined>();
 	const make = (l: Line) => {
 		const fold = h("button", { type: "button", class: "ade-turn" }), go = l.route ? h("a", { class: "ade-go" }) : h("button", { type: "button", class: "ade-go" });
 		const flip = () => (flips.flip(l.id), redraw());
@@ -102,8 +112,17 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 		below.hidden = !n;
 		if (below.textContent !== say) below.textContent = say;
 	};
+	/** He sees the end of the one he is on; one that went on, or is gone, is news again the next time. */
+	function look() {
+		const units = unitsOf(net).map((r) => r.unit), mine = units.find((u) => u.key === here);
+		for (const key of seen.keys()) if (units.find((u) => u.key === key)?.mark !== "done") seen.delete(key);
+		if (mine?.mark === "done") seen.set(mine.key, mine.since);
+	}
 	function redraw() {
-		lines = linesOf(net, { flips: flips.get(), query: box.value.trim(), at: now(), here });
+		const at = now(), next = turnsAt(net, at);
+		clearTimeout(clock);
+		if (next < Infinity) clock = setTimeout(() => el.hidden || redraw(), next - at);
+		lines = linesOf(net, { flips: flips.get(), query: box.value.trim(), at, here, seen });
 		sync(rows, lines, make, fill);
 		const say = box.value.trim() && !lines.length ? m.ade_none() : "";
 		none.hidden = !say;
@@ -132,6 +151,7 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 			[box.placeholder, settings.textContent] = [m.ade_search(), m.settings()];
 			box.setAttribute("aria-label", m.ade_search());
 			el.setAttribute("aria-label", m.ade_list());
+			look();
 			redraw();
 		},
 	};
