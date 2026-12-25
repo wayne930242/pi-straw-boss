@@ -48,7 +48,7 @@ export function sheetTitle(s: Snapshot, zh: boolean, status = false): string {
 	return [zh ? "今晚" : "Tonight", ...(!status && target ? [`${zh ? "做到" : "until"} ${clock(target)}`] : []), ...(current ? [`${s.reported ?? 0}/${s.asked ?? 0} ${zh ? "已回" : "reported"}`] : []), zh ? `${count} 張待決` : `${count} open`, ...(status ? ["/boss auto ask"] : [])].join(" · ");
 }
 interface Option { label: string; answer?: Mark["answer"]; index?: number }
-interface Detail { row: Row; closed?: boolean; options: Option[]; index: number; scroll: number; follow: boolean; editing?: "note" | "text" }
+interface Detail { row: Row; closed?: boolean; width?: number; shown?: Set<number>; unseen?: number; options: Option[]; index: number; scroll: number; follow: boolean; editing?: "note" | "text" }
 export interface SheetMemory {
 	marks: Marks;
 	draft?: { key: string; digest: string; index: number; field: "note" | "text"; text: string };
@@ -62,7 +62,7 @@ export interface End { batch?: Marks; reason?: string; changed: string[] }
 const quiet = 10 * 60_000;
 export async function drawSheet(d: Screen): Promise<End> {
 	const { memory, lang, signal } = d, { marks } = memory, zh = lang === "zh-TW", kinds = zh ? risk : english, left = zh ? "已離開" : "Closed";
-	const changed: string[] = [];
+	const changed: string[] = [], seen = new Map<string, string>();
 	let snapshot = d.first, list = rows(snapshot, zh), at = 0, top = 0, detail: Detail | undefined, confirm: Marks | undefined, hint = "";
 	const current = () => list[at], choices = (r: Row): Option[] => {
 		if (r.wait) {
@@ -78,7 +78,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 		return [...picks, { label: zh ? "自己寫" : "Write my answer" }, { label: zh ? "拒絕" : "Decline", answer: { cancel: true } }];
 	};
 	const mark = (r: Row, label: string, answer: Mark["answer"]) => marks.set(r.key, { name: r.name, digest: r.digest, answerId: randomUUID(), label, answer });
-	const recommend = (r: Row) => { if (r.card && !marks.has(r.key)) { const o = choices(r)[0]!; mark(r, o.label, o.answer!); } };
+	const recommend = (r: Row) => { if (r.card && seen.get(r.key) === r.digest && !marks.has(r.key)) { const o = choices(r)[0]!; mark(r, o.label, o.answer!); } };
 	const risks = (r: Row) => {
 		const n = r.card?.need;
 		return n ? [...n.touches.map(k => kinds[k]), n.undo === false ? zh ? "不能復原" : "irreversible" : zh ? "可復原" : "reversible"].join(zh ? " · " : ", ") : "";
@@ -88,7 +88,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 		const declined = many(r => { const a = confirm!.get(r.key)!.answer; return "cancel" in a || ("press" in a && a.press.act === "decline"); });
 		return [zh ? `送出 ${picked.length} 張` : `Send ${picked.length} answers`, TOUCHES.map((k: Touch) => `${kinds[k]} ${many(r => !!r.card?.need?.touches.includes(k))}`).join(zh ? "、" : ", "),
 			`${zh ? "其餘" : "Other"} ${many(r => r.card?.need?.touches.length === 0)} · ${zh ? "等待卡" : "Wait cards"} ${many(r => !!r.wait)} · ${zh ? "不能復原" : "Irreversible"} ${many(r => r.card?.need?.undo === false)} · ${zh ? "拒絕" : "Declined"} ${declined}`,
-			zh ? "同一張可能涉及多項。沒勾的繼續等你。" : "Categories can overlap. Unmarked cards stay open."];
+			zh ? "勾選的卡片都曾顯示。同一張可能涉及多項。沒勾的繼續等你。" : "All marked cards have been on screen. Categories can overlap. Unmarked cards stay open."];
 	};
 	// Keep the current card on the same terminal line when a preceding group grows or shrinks.
 	const lineOf = (items: Row[], i: number) => i + new Set(items.slice(0, i + 1).map(r => r.group)).size;
@@ -204,7 +204,9 @@ export async function drawSheet(d: Screen): Promise<End> {
 					if (back) detail = undefined;
 					else if (step) { detail.index = Math.max(0, Math.min(detail.options.length - 1, detail.index + step)); detail.follow = true; }
 					else if (matchesKey(data, "pageUp") || matchesKey(data, "pageDown")) { detail.follow = false; detail.scroll += (matchesKey(data, "pageUp") ? -1 : 1) * Math.max(1, Math.floor(tui.terminal.rows / 2)); }
-					else if (o.index !== undefined && matchesKey(data, "n")) edit("note");
+					else if ((enter || matchesKey(data, "n")) && (!drawn || detail.unseen !== undefined)) {
+						if (detail.unseen !== undefined) { detail.scroll = detail.unseen; detail.follow = false; }
+					} else if (o.index !== undefined && matchesKey(data, "n")) edit("note");
 					else if (enter) { if (o.answer) { mark(r, o.label, o.answer); detail = undefined; } else edit("text"); }
 					return;
 				}
@@ -254,6 +256,10 @@ export async function drawSheet(d: Screen): Promise<End> {
 						if (readyAt) lines.push(accent(cut(d.now() < readyAt ? zh ? "暫不接受按鍵，請停 1 秒" : "Keys ignored until you pause for 1 second" : zh ? "可以操作" : "Ready")));
 						return lines.slice(-Math.max(1, tui.terminal.rows - 1));
 					};
+					const more = (above: number, below: number, unit: string) => {
+						const n = (count: number) => zh ? `${count} ${unit}` : `${count} more`;
+						return above || below ? [dim(cut([...(above ? [`↑ ${n(above)}`] : []), ...(below ? [`↓ ${n(below)}`] : [])].join(" / ")))] : [];
+					};
 					if (confirm) {
 						const [title, ...rest] = counts();
 						const body = rest.flatMap(wrap), keys = zh ? "Enter 確認送出 · ← 修改 · Esc 離開不送" : "Enter confirm · ← edit · Esc leave without sending";
@@ -273,33 +279,44 @@ export async function drawSheet(d: Screen): Promise<End> {
 						const opt = detail.options[detail.index]!, note = opt.index !== undefined;
 						const keys = detail.closed ? zh ? "這張卡已回答或撤回，未送出。可複製文字 · Esc 返回" : "Already answered or withdrawn. Not sent. Copy your text · Esc back" : detail.editing ? zh ? "Enter 勾選 · Shift+Enter 換行 · ←→ 移動 · Backspace 刪字 · Esc 返回" : "Enter mark · Shift+Enter newline · ←→ move · Backspace erase · Esc back" : zh ? `↑↓ 選擇 · Enter 勾選${note ? " · n 加條件" : ""} · PgUp/PgDn 捲動 · Esc 返回` : `↑↓ pick · Enter mark${note ? " · n add condition" : ""} · PgUp/PgDn scroll · Esc back`;
 						const field = detail.editing ? editor!.render(Math.max(3, cols)).map(s => cut(s)) : [];
-						const room = Math.max(1, height - wrap(keys).length - 1 - field.length);
+						const room = Math.max(1, height - wrap(keys).length - 2 - field.length);
 						if (detail.follow) detail.scroll = Math.min(starts[detail.index]!, Math.max(detail.scroll, (starts[detail.index + 1] ?? body.length) - room));
 						detail.scroll = Math.max(0, Math.min(detail.scroll, body.length - room));
+						const end = Math.min(body.length, detail.scroll + room);
+						if (!detail.editing) {
+							if (detail.width !== cols) { detail.width = cols; detail.shown = new Set(); }
+							const first = starts[0]!, fits = height >= wrap(keys).length + 3;
+							if (fits) for (let i = Math.max(first, detail.scroll); i < end; i++) detail.shown!.add(i);
+							let missing = first; while (detail.shown!.has(missing)) missing++;
+							detail.unseen = missing < body.length ? missing : undefined;
+						}
 						const title = detail.editing ? detail.editing === "note" ? `${zh ? "條件" : "Condition"}: ${opt.label}` : zh ? "自己寫" : "Your answer" : `${r.name} · ${r.label}${c ? ` · ${c.asker.name}` : ""}`;
-						return frame(plain(title), [...body.slice(detail.scroll, detail.scroll + room), ...field], keys);
+						return frame(plain(title), [...body.slice(detail.scroll, end), ...more(detail.scroll, body.length - end, "行"), ...field], keys);
 					}
-					const actions = zh ? "↑↓ 移動 · 空白 勾選 · a 整組照建議 · A 全部照建議" : "↑↓ move · Space mark · a group · A all recommended";
+					const actions = zh ? "↑↓ 移動 · 空白 勾選 · 曾顯示的建議：a 本組 · A 全部" : "↑↓ move · Space mark · Shown recommendations: a group · A all";
 					const submit = zh ? "Enter 看內容或改答案 · s 送出 · Esc 離開" : "Enter view/edit · s send · Esc leave";
 					const keys = [actions, submit].join(visibleWidth(`${actions} · ${submit}`) > cols ? "\n" : " · ");
-					const room = Math.max(1, height - wrap(keys).length - 1), line = lineOf(list, at);
+					const spaceLeft = height - wrap(keys).length - 2 - Number(!!hint);
+					if (spaceLeft < 1) { drawn = false; return frame("", [], zh ? "請放大終端機 · Esc 離開" : "Enlarge the terminal · Esc leave"); }
+					const room = spaceLeft, line = lineOf(list, at);
 					top = Math.min(line, Math.max(top, line - room + 1));
 					const body: string[] = Array(Math.max(0, -top)).fill(""), sizes = new Map<string, number>();
 					for (const item of list) sizes.set(item.group, (sizes.get(item.group) ?? 0) + 1);
-					let pos = 0;
+					let pos = 0, above = 0, visible = 0;
 					for (const [i, item] of list.entries()) {
 						if (item.group !== list[i - 1]?.group && pos++ >= top) body.push(accent(cut(`${plain(item.label)}（${sizes.get(item.group)}）`)));
-						if (pos++ < top) continue;
+						if (pos++ < top) { above++; continue; }
 						if (body.length >= room) break;
+						visible++;
 						const m = marks.get(item.key), tag = `${i === at ? "❯" : " "} ${m ? "✓" : "·"} ${plain(item.name)} `, flags = risks(item);
 						const answer = m?.label ?? (item.card ? choices(item)[0]!.label : zh ? "逐張選擇" : "choose individually"), available = cols - visibleWidth(tag + flags + " →  ");
+						if (available >= 8) seen.set(item.key, item.digest);
 						const space = Math.floor(available * .53), q = cut(plain(item.question), space), label = cut(plain(answer), available - space);
 						const pad = (text: string, width: number) => text + " ".repeat(Math.max(0, width - visibleWidth(text)));
 						body.push(cut(`${tag}${pad(q, space)} → ${pad(label, available - space)} ${flags}`));
 					}
 					if (!list.length) body.push(cut(zh ? "目前沒有待決卡片" : "No open cards"));
-					if (hint) body.splice(line - top === room - 1 ? 0 : room - 1, 1, cut(plain(hint)));
-					return frame(sheetTitle(snapshot, zh), body.slice(0, room), keys);
+					return frame(sheetTitle(snapshot, zh), [...body.slice(0, room), ...more(above, list.length - above - visible, "張"), ...(hint ? [cut(plain(hint))] : [])], keys);
 				},
 			};
 		}, mount);

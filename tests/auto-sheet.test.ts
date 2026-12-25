@@ -78,14 +78,14 @@ test("alert returns to the keyboard, quotes his words once, names the mains, ask
 
 test("14 and 60 cards, 80 and 200 columns: a and A mark only the listed versions, keeping the cursor's row and naming a late refusal", async () => {
 	for (const count of [14, 60]) {
-		const t = await terminal(count), { done } = await t.open();
+		const t = await terminal(count), { done } = await t.open(), shown = new Set<string>();
 		for (const width of [80, 200]) {
-			const frame = t.draw(width); assert.match(frame, new RegExp(`今晚 · 做到 11:00 · 23/36 已回 · ${count} 張待決`));
+			const frame = t.draw(width); for (const m of frame.matchAll(/Q(\d+) /g)) shown.add(m[1]!); assert.match(frame, new RegExp(`今晚 · 做到 11:00 · 23/36 已回 · ${count} 張待決`));
 			assert.match(frame, /甲專案（6）/); assert.match(frame, /要改第1頁嗎？.*修改.*建議/); assert.doesNotMatch(frame, /NOT THE QUESTION/);
 			for (const hint of ["↑↓", "空白", "a ", "A ", "Enter", "s ", "Esc"]) assert.ok(frame.includes(hint), hint);
 		}
 		t.key("a"); assert.equal(t.draw().match(/✓/g)?.length, 6); t.key(...Array(7).fill(down), "A");
-		const marked = t.draw().match(/✓/g)!.length;
+		const marked = shown.size;
 		const pos = () => t.draw().split("\n").findIndex(l => l.includes("❯") && l.includes("Q8 ")), at = pos(); assert.ok(at > 0);
 		t.cards.push(card(101)); await t.tick(); assert.equal(pos(), at); assert.match(t.draw(), /· Q101 /);
 		t.cards[0]!.digest = "replaced"; t.cards[2]!.state = "answered"; await t.tick(); assert.equal(pos(), at); assert.doesNotMatch(t.draw(), /✓ Q1 |✓ Q3 /);
@@ -195,7 +195,7 @@ test("a closed card keeps its editor and the rest of the sentence cannot answer 
 });
 
 test("a refresh that drops a detail or a confirm shields even Esc and held keys", async () => {
-	for (const keys of [[enter], ["A", "s"]]) {
+	for (const keys of [[enter], [" ", "s"]]) {
 		const t = await terminal(2), { done } = await t.open(); t.key(...keys); t.cards.shift(); await t.tick();
 		t.key(esc); assert.ok(t.component); t.pause(940); t.key("\x1b[97;1:2u"); t.pause(940); t.key(" ");
 		assert.doesNotMatch(t.draw(), /✓ Q2 /); t.pause(); t.key(esc); await done;
@@ -220,9 +220,9 @@ test("bursts under 30 ms suppress even their first mark or final send; genuine a
 test("one failed look keeps a draft and marks; a successful look checks the digest before sending", async () => {
 	const t = await terminal(2), { done } = await t.open(); t.key(" ", down, enter, "n", "今天先不要"); t.state.lost = true; await t.tick();
 	assert.ok(t.component); assert.match(t.draw(), /伺服器/); assert.match(t.draw(), /今天先不要/);
-	t.key(enter, "s", enter); assert.ok(t.component); assert.equal(t.sends().length, 0);
+	t.key(enter); assert.ok(t.component); assert.equal(t.sends().length, 0); assert.match(t.draw(), /今天先不要/);
 	t.cards[0]!.digest = "different"; t.state.lost = false; await t.tick(); assert.doesNotMatch(t.draw(), /伺服器/);
-	if (t.draw().includes("條件:")) t.key(enter);
+	t.key(enter);
 	t.key("s", enter); await done; assert.deepEqual(t.answers().map(a => a.id), ["id-2"]); assert.deepEqual(t.answers()[0]!.replies, [{ choices: [1], note: "今天先不要" }]);
 });
 
