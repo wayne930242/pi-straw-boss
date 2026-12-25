@@ -149,26 +149,30 @@ test("the switch stands in the map's box in ADE, and the page under it is hidden
 	assert.ok(of('[data-mode="ade"] body:not([data-route="settings"]) #hud > :not(#mode-switch, .alert-row, .hud-pop)').some((r) => /display: none/.test(r.body)));
 });
 
-test("in ADE the header's notices stand in the list, before the settings, where the Tab key meets them last; in the other modes and on the settings page they are back in their place, whatever the header moved meanwhile", async () => {
+test("in ADE the header's notices and the button of the lines' roster stand in the list, before the settings, where the Tab key meets them last; in the other modes and on the settings page they are back in their place, whatever the header moved meanwhile", async () => {
 	const markup = css("index.html"), shell = new DOMParser().parseFromString(markup.slice(markup.indexOf('<div class="shell"'), markup.indexOf('<section class="zoom')), "text/html").body.firstElementChild as unknown as El;
 	page.body.replaceChildren(shell);
 	const el = (id: string) => page.getElementById(id)! as unknown as HTMLElement, order = () => el("hud").children, was = [...order()].map((x) => x.id);
+	const acts = () => [...shell.querySelector(".bar-acts")!.children].map((x) => x.id);
 	page.getElementById("bar-pop")!.matches = () => false;
 	const { mapFrame } = await import("../gui/mapframe.ts"), frame = mapFrame(el);
 	frame("session", false);
-	const home = [...order()].map((x) => x.id);
+	const home = [...order()].map((x) => x.id), bar = acts();
+	assert.ok(bar.includes("roster-open"));
 	const ade = mountAde({ shell: shell as never, store: { getItem: () => null, setItem() {} }, go() {}, embed: async () => () => {}, info: { open: () => false, close() {} } });
 	const net: Net = { bases: [base("harbor", [unit("billing")])] }, to = { view: "agent", agent: "billing" } as Route, at = { view: "session", ws: "harbor", key: "billing" } as Route;
 	learn(net);
 	ade.draw(true, net, to, at);
 	const list = shell.querySelector(".ade-list")!;
-	assert.deepEqual(list.children.slice(-2).map((x) => x.id || x.className), ["alert-row", "ade-set"]);
+	assert.deepEqual(list.children.slice(-3).map((x) => x.id || x.className), ["alert-row", "roster-open", "ade-set"]);
+	assert.ok(!acts().includes("roster-open"), "the one button, never a copy: its count and what it opens come along");
 	assert.ok(list.querySelector("#link-alerts"));
 	frame("settings", false);
 	frame("session", false);
 	ade.draw(false, net, to, at);
 	assert.deepEqual([...order()].map((x) => x.id), home);
 	assert.deepEqual([...home].sort(), [...was].sort());
+	assert.deepEqual(acts(), bar);
 });
 
 test("a notice's popover opens in ADE too: the header hides its other parts, not that one, and it hangs over a button at the page's foot", async () => {
