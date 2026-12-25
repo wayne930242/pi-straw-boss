@@ -5,7 +5,7 @@ import type { Todo } from "../src/items.ts";
 import type { Net, Unit } from "../src/contracts/snapshot.ts";
 import type { Rest } from "../src/rest.ts";
 import { RETRY_TEXT } from "../gui/adelimits.ts";
-import { mountRest } from "../gui/aderest.ts";
+import { mountRest, restWords } from "../gui/aderest.ts";
 import { readFileSync } from "node:fs";
 import { m } from "../gui/sentences.ts";
 
@@ -33,6 +33,13 @@ function sheet(u: Unit, { todos = [] as Todo[], others = [] as Unit[], live = tr
 	return { el, sent, clock, show, texts, title: () => texts("h3")[0], buttons: () => el.all((x) => x.tag === "button"), links: () => el.all((x) => x.tag === "a").map((a) => [a.textContent, a.getAttribute("data-route")]) };
 }
 const todo = (id: number, o: Partial<Todo> = {}): Todo => ({ id, subject: `todo ${id}`, status: "pending", ...o });
+
+test("a lapsed question has only a sheet explanation, no list label or button", () => {
+	const rest: Rest = { why: "lapsed" }, s = sheet(unit("a", { rest }));
+	assert.equal(restWords(rest, undefined, NOW), undefined);
+	assert.equal(s.texts("p")[0], m.ade_why_lapsed());
+	assert.equal(s.buttons().length, 0);
+});
 
 test("stopped: since when, for how long, what it can go on with and what not yet; only a live agent's name is a link", () => {
 	const todos = [todo(1, { status: "completed" }), todo(2), todo(3), todo(4), todo(5, { waitsOn: "the vendor" }), todo(6, { waitsOn: "api-name" }), todo(7, { until: new Date(NOW + 100 * MIN).toISOString() }), todo(8)];

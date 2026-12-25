@@ -52,10 +52,11 @@ for (const [state, extra, open] of [["open", {}, true], ["listed", { listed: tru
 });
 
 for (const [hours, due, state, expected] of [[1, false, "open", "you"], [25, false, "open", "lapsed"], [100, false, "open", "lapsed"], [1, true, "open", "lapsed"], [25, false, "answered", "stopped"], [25, false, "resolved", "stopped"], [100, false, "expired", "stopped"]] as const) test(`memory: ${state} at ${hours}h, past due ${due}`, () => {
-	const entry = { kind: "wait", for: "boss", state, id: "W1", text: "Port?", at: new Date(NOW - hours * 3600_000).toISOString(), ...(due ? { due: new Date(NOW - MIN).toISOString() } : {}), card: { title: "Port?", from: { key: "a" } } };
+	const entry = { kind: "wait", for: "boss", state, id: "W1", text: "Port?", at: new Date(NOW - hours * 3600_000).toISOString(), ...(due ? { due: new Date(NOW - MIN).toISOString() } : {}), card: { happened: "Choose", do: "Port?", from: { id: "a", name: "A", role: "main" } } };
 	const memory = memorySummary({ rev: 1, entries: [entry], proposals: [] } as never, NOW);
 	assert.equal(memory.waits, Number(expected === "you"));
 	if (expected === "lapsed") assert.deepEqual(memory.bossWaits, []);
+	assert.ok(!JSON.stringify(memory).includes("lapsedRaisers"));
 	assert.equal(rest(unit("a"), STOPPED, { net: { head: { service: { memory } } as never } })?.why, expected);
 });
 
@@ -202,8 +203,10 @@ test("a queued request stops promising a wake after a day without news, without 
 	t.after(() => rmSync(stateDir, { recursive: true, force: true }));
 	let now = NOW;
 	writeAsk(stateDir, { v: 1, id, session: "a", at: NOW - 864e5, states: [{ op: "queued", at: NOW }] } as never);
-	const open = () => createAsk({ stateDir, now: () => now } as never);
+	let presence = 0;
+	const open = () => createAsk({ stateDir, now: () => now, holder: () => ({ lastPresence: () => presence }) } as never);
 	const asks = open(); assert.ok(asks.waking().has("a"));
+	now += 864e5; presence = now; assert.ok(asks.waking().has("a"));
 	now += 864e5; assert.ok(!asks.waking().has("a")); assert.ok(!open().waking().has("a"));
 	assert.equal(readAsk(stateDir, id)?.states.at(-1)?.op, "queued");
 });
