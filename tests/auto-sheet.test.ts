@@ -17,7 +17,7 @@ afterEach(async () => { for (const world of worlds.splice(0)) await world.stopAl
 async function terminal(count = 14, locale = "zh_TW.UTF-8") {
 	const world = new World(); worlds.push(world);
 	const requests: Record<string, unknown>[] = [], ticks = new Map<() => void, number>(), cards = Array.from({ length: count }, (_, i) => card(i + 1, i < 6 ? "甲專案" : "乙專案"));
-	const state = { now: Date.now(), auto: false, lost: false, face: false, fail: "", round: { id: "r", state: "collecting", words: [{ text: "睡到十一點" }], collector: { session: "boss" }, until: new Date(2026, 11, 26, 11).toISOString() }, waits: [] as Record<string, unknown>[] };
+	const state = { rows: 24, now: Date.now(), auto: false, lost: false, face: false, fail: "", round: { id: "r", state: "collecting", words: [{ text: "睡到十一點" }], collector: { session: "boss" }, until: new Date(2026, 11, 26, 11).toISOString() }, waits: [] as Record<string, unknown>[] };
 	const ask = async (r: Record<string, unknown>) => {
 		requests.push(r);
 		if (r.cmd === "gui-lan-face") { state.face = r.open === true; return { ok: true, face: "F" }; }
@@ -33,7 +33,7 @@ async function terminal(count = 14, locale = "zh_TW.UTF-8") {
 	let component: Component | undefined, protectedHere = false;
 	a.ui.custom = (factory: Parameters<ExtensionContext["ui"]["custom"]>[0]) => new Promise(resolve => {
 		protectedHere = state.face && underBoss();
-		component = factory({ requestRender() {}, terminal: { rows: 24 } } as never, { fg: (_: string, s: string) => s } as never, {} as never, v => { component = undefined; resolve(v); }) as Component;
+		component = factory({ requestRender() {}, terminal: state } as never, { fg: (_: string, s: string) => s } as never, {} as never, v => { component = undefined; resolve(v); }) as Component;
 	});
 	await a.start(); await a.promote();
 	const draw = (width = 80) => { const lines = component!.render(width); assert.ok(lines.length <= 24 && lines.every(l => visibleWidth(l) <= width), lines.join("\n")); return lines.join("\n"); };
@@ -80,6 +80,14 @@ test("14 and 60 cards, 80 and 200 columns: a and A mark only the listed versions
 		assert.equal(t.sends().length, 1); assert.equal(t.answers().length, count - 2); assert.ok(t.answers().every(a => !["id-101", "id-1", "id-3"].includes(a.id)));
 		assert.match(t.a.notices.at(-1)!.text, /Q2.*answered elsewhere/);
 	}
+});
+
+test("a short terminal cannot confirm invisible counts; resizing restores them, and the 80-column footer keeps each key with its meaning", async () => {
+	const t = await terminal(2), { done } = await t.open();
+	assert.match(t.draw(80), /s 送出 · Esc 離開/);
+	t.key("A", "s"); t.state.rows = 5; assert.doesNotMatch(t.draw(), /Enter 確認送出/);
+	t.key(enter); assert.ok(t.component); assert.equal(t.sends().length, 0);
+	t.state.rows = 24; assert.match(t.draw(), /送出 2 張/); t.key(enter); await done; assert.equal(t.answers().length, 2);
 });
 
 test("risk labels and full details survive long Chinese; the recommended option is first, not necessarily index zero", async () => {
