@@ -37,6 +37,13 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 	const waits = () => read({ ask: req => ask(req), own: undefined }, undefined, { ask: true });
 	const snapshot = async (): Promise<Snapshot> => ({ ...await get(), waits: await waits() });
 	let stopStatus: (() => void) | undefined, checking = false, active: AbortController | undefined;
+	let shutdown = false;
+	const showDraft = (text: string) => tell(`${lang() === "zh-TW" ? "草稿未保留，請複製：" : "Draft not kept. Copy it here:"}\n${text}`, "warning");
+	const kept = () => {
+		const zh = lang() === "zh-TW";
+		return [memory.draft ? zh ? "草稿已保留，重開同一張卡可繼續。" : "Draft kept. Reopen the same card to continue." : "",
+			zh ? `保留 ${marks.size} 張勾選，/boss auto ask 可繼續。` : `${marks.size} marks kept. Resume with /boss auto ask.`].filter(Boolean).join("\n");
+	};
 	const hide = () => s.ui?.setStatus(STATUS, undefined);
 	const clear = () => { stopStatus?.(); stopStatus = undefined; hide(); };
 	let following = false;
@@ -64,6 +71,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 	const watch = (owner = true) => { following = owner; stopStatus ??= timer(() => void status(), 2000); void status(); };
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
+		shutdown = false;
 		const saved = processState[KEPT];
 		if (saved?.dir === guiDir && saved.session === ctx.sessionManager.getSessionId()) {
 			delete processState[KEPT];
@@ -74,10 +82,12 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 		if (local?.state === "collecting") watch(collecting(local));
 	});
 	pi.on("session_shutdown", (event, ctx) => {
+		shutdown = true;
 		active?.abort(); clear();
 		if (event.reason === "reload" && (marks.size || memory.draft)) {
 			processState[KEPT] = { dir: guiDir, session: ctx.sessionManager.getSessionId(), memory: { marks: new Map(marks), draft: memory.draft } };
-		}
+			tell(kept());
+		} else if (memory.draft) showDraft(memory.draft.text);
 		marks.clear(); memory.draft = undefined;
 	});
 
@@ -136,19 +146,19 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 		if (active) throw new Error("The sheet is open already.");
 		const ac = active = new AbortController(), abort = () => ac.abort();
 		signal?.addEventListener("abort", abort, { once: true }); if (signal?.aborted) abort();
-		const kept = () => zh ? `保留 ${marks.size} 張勾選，/boss auto ask 可繼續。` : `${marks.size} marks kept. Resume with /boss auto ask.`;
 		let message: string;
 		try {
 			const first = { ...current, waits: await waits() };
 			if (first.waits.auto || first.round?.state === "night" || stopped() || ac.signal.aborted) throw new Error(stopped() ?? "Sheet stopped");
 			if (collecting(first.round)) watch();
 			message = await asBoss(() => d.here(async () => {
-				const out = await drawSheet({ blocked: (active, label) => questionStatus(pi, active, label), tool, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
+				const out = await drawSheet({ showDraft, blocked: (active, label) => questionStatus(pi, active, label), tool, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
 				const result = out.batch ? await send(out.batch, ac.signal, zh) : out.reason;
-				return [...out.changed, result, ...(!out.batch || marks.size ? [kept()] : [])].join("\n");
+				return [...out.changed, result, ...(!shutdown && (!out.batch || marks.size) ? [kept()] : [])].join("\n");
 			}));
 		} catch (e) { message = `${String(e)}\n${kept()}`; } finally { signal?.removeEventListener("abort", abort); active = undefined; void status(); }
-		tell(message); return message;
+		if (!shutdown) tell(message);
+		return message;
 	}
 	return { alert, open };
 }

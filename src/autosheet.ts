@@ -57,6 +57,7 @@ export interface SheetMemory {
 interface Screen {
 	memory: SheetMemory; tool: boolean; lang: Locale; ui: Pick<ExtensionContext["ui"], "custom">; first: Snapshot;
 	blocked(active: boolean, label: string): void;
+	showDraft(text: string): void;
 	signal: AbortSignal; stopped(): string | undefined; now(): number;
 	every(fn: () => void, ms: number): () => void; refresh(): Promise<Snapshot>;
 }
@@ -66,6 +67,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 	const { memory, lang, signal } = d, { marks } = memory, zh = lang === "zh-TW", kinds = zh ? risk : english, left = zh ? "已離開" : "Closed";
 	const changed: string[] = [], seen = new Map<string, string>();
 	let snapshot = d.first, list = rows(snapshot, zh), at = 0, top = 0, detail: Detail | undefined, confirm: Marks | undefined, hint = "";
+	let locked = d.tool || !!memory.draft, unlocking = false;
 	const current = () => list[at], choices = (r: Row): Option[] => {
 		if (r.wait) {
 			const { wait, tower } = r.wait;
@@ -97,11 +99,13 @@ export async function drawSheet(d: Screen): Promise<End> {
 	const update = (s: Snapshot) => {
 		const before = current(), next = rows(s, zh), same = next.findIndex(r => r.key === before?.key), invalid = [];
 		for (const [key, m] of marks) if (!next.some(r => r.key === key && r.digest === m.digest)) { marks.delete(key); invalid.push(m.name); }
-		if (before && before.digest !== next[same]?.digest) {
+		const displaced = before && before.digest !== next[same]?.digest;
+		if (displaced) {
 			if (detail?.editing) detail.closed = true; else detail = undefined;
 			if (!invalid.includes(before.name)) invalid.push(before.name);
 		}
 		if (invalid.length) {
+			if (!detail?.editing && (displaced || confirm)) { locked = true; unlocking = false; }
 			confirm = undefined;
 			hint = `${invalid.join(", ")}: ${zh ? "已變更或關閉，未勾選" : "changed or closed; unmarked"}`;
 			changed.push(hint);
@@ -111,38 +115,34 @@ export async function drawSheet(d: Screen): Promise<End> {
 		at = to; list = next; snapshot = s;
 	};
 	update(snapshot);
-	let stop = () => {}, stopReady = () => {}, stopKey = () => {}, close = () => {}, result: End = { changed, reason: left };
+	let stop = () => {}, stopKey = () => {}, close = () => {}, result: End = { changed, reason: left };
 	const abort = () => close();
 	const mount = { overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%", maxHeight: "100%" }, blocked: { kind: "question", message: zh ? "今晚的決策清單" : "Tonight’s decisions" } } as const;
 	d.blocked(true, mount.blocked.message);
 	try {
 		await d.ui.custom<void>((tui, theme, _keys, done) => {
 			let settled = false, checking = false, active = d.now(), drawn = false, editor: ReturnType<typeof sheetField> | undefined, focused = true;
-			let failedSince: number | undefined;
+			let failedSince: number | undefined, pendingSend: Marks | undefined;
 			const offline = zh ? "伺服器沒有回應，暫停送出" : "Server not responding. Sending paused";
 			const finish = (reason?: string, batch?: Marks) => {
 				if (settled) return;
 				settled = true;
 				if (editor && detail?.editing && editor.words()) {
 					const { row, index, editing } = detail;
-					memory.draft = { key: row.key, digest: row.digest, index, field: editing, text: editor.words() };
-					changed.push(zh ? `${row.name} 的草稿已保留，重開同一張卡可繼續。` : `Draft kept for ${row.name}. Reopen the same card to continue.`);
+					if (detail.closed) d.showDraft(editor.words());
+					else memory.draft = { key: row.key, digest: row.digest, index, field: editing, text: editor.words() };
 				}
 				result = { changed, reason, batch }; done();
 			};
 			close = () => finish(zh ? "已中止" : "Stopped");
 			signal.addEventListener("abort", abort, { once: true }); if (signal.aborted) queueMicrotask(close);
-			let readyAt = 0, lastKey = -Infinity;
-			const shield = () => {
-				stopReady(); readyAt = d.now() + 1000;
-				stopReady = d.every(() => { if (d.now() >= readyAt) { stopReady(); if (!settled) tui.requestRender(); } }, 1000);
-			};
-			if (d.tool) shield();
+			let lastKey = -Infinity;
 			const refresh = async (batch?: Marks) => {
 				if (settled) return;
 				const no = d.stopped(); if (no) return finish(no);
 				if (failedSince !== undefined && d.now() - failedSince >= 60_000) return finish(offline);
 				if (failedSince === undefined && d.now() - active >= quiet) return finish(zh ? "十分鐘沒有按鍵" : "Idle for ten minutes");
+				if (batch) { pendingSend = batch; tui.requestRender(); }
 				if (checking) return;
 				checking = true;
 				try {
@@ -150,15 +150,13 @@ export async function drawSheet(d: Screen): Promise<End> {
 					failedSince = undefined;
 					if (next.waits.auto || next.round?.state === "night") return finish(zh ? "自動模式已開啟" : "Auto mode started");
 					if (snapshot.round?.id !== next.round?.id || snapshot.round?.state !== next.round?.state) return finish(zh ? "本輪已結束或換輪" : "The round ended or changed");
-					// Keep the overlay mounted through the last look. An unanswered look is not a refusal or a send.
-					if (batch && confirm === batch && drawn && !d.stopped() && !signal.aborted) return finish(undefined, batch);
-					const hadDetail = !!detail, hadConfirm = !!confirm;
-					stopKey(); update(next);
-					if ((hadDetail && !detail) || (hadConfirm && !confirm)) shield();
-					if (!confirm) drawn = false; tui.requestRender();
+					// An Enter can join this look. Validate the marks before accepting it, even for a dedicated final look.
+					update(next);
+					if (pendingSend && confirm === pendingSend && drawn && !d.stopped() && !signal.aborted) return finish(undefined, pendingSend);
+					if (!confirm) { stopKey(); drawn = false; }
 				} catch {
-					if (!settled) { failedSince ??= d.now(); tui.requestRender(); }
-				} finally { checking = false; }
+					if (!settled) failedSince ??= d.now();
+				} finally { checking = false; pendingSend = undefined; if (!settled) tui.requestRender(); }
 			};
 			stop = d.every(() => void refresh(), 2000);
 			const accent = (s: string) => theme.fg("accent", s), dim = (s: string) => theme.fg("dim", s);
@@ -175,7 +173,10 @@ export async function drawSheet(d: Screen): Promise<End> {
 					at = i; const row = list[i]!;
 					detail = { row, index: draft.index, options: choices(row), follow: true, scroll: 0 };
 					edit(draft.field); editor!.set(draft.text);
-				} else hint = zh ? "草稿所屬的卡片已變更或關閉，未套用" : "Draft not applied: card changed or closed";
+				} else {
+					hint = zh ? "草稿所屬的卡片已變更或關閉，未套用" : "Draft not applied: card changed or closed";
+					d.showDraft(draft.text);
+				}
 				memory.draft = undefined;
 			}
 			const key = (data: string) => {
@@ -189,14 +190,19 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (detail && r) {
 					const o = detail.options[detail.index]!;
 					if (detail.editing && editor) {
-						if (back) { if (detail.closed) detail = undefined; else detail.editing = undefined; editor = undefined; return; }
+						if (back) {
+							if (detail.closed) { if (editor.words()) d.showDraft(editor.words()); detail = undefined; drawn = false; }
+							else detail.editing = undefined;
+							editor = undefined; return;
+						}
+						if (step) return editor.view.handleInput(data);
 						if (enter) {
 							if (detail.closed || failedSince !== undefined) return;
 							if (!editor.valid()) return;
 							const text = editor.words();
 							if (detail.editing === "note") mark(r, `${o.label} + ${text}`, { replies: [{ choices: [o.index!], note: text }] });
 							else mark(r, text, { replies: [{ text }] });
-							detail = undefined; editor = undefined;
+							detail = undefined; editor = undefined; drawn = false;
 						} else editor.input(data);
 						return;
 					}
@@ -206,11 +212,11 @@ export async function drawSheet(d: Screen): Promise<End> {
 					else if ((enter || matchesKey(data, "n")) && (!drawn || detail.unseen !== undefined)) {
 						if (detail.unseen !== undefined) { detail.scroll = detail.unseen; detail.follow = false; }
 					} else if (o.index !== undefined && matchesKey(data, "n")) edit("note");
-					else if (enter) { if (o.answer) { mark(r, o.label, o.answer); detail = undefined; } else edit("text"); }
+					else if (enter) { if (o.answer) { mark(r, o.label, o.answer); detail = undefined; drawn = false; } else edit("text"); }
 					return;
 				}
 				if (back) return finish(left);
-				if (!r || !drawn) return;
+				if (!r || (!drawn && !step)) return;
 				hint = "";
 				if (step) { at = Math.max(0, Math.min(list.length - 1, at + step)); drawn = false; }
 				else if (enter || (matchesKey(data, "space") && r.wait && !marks.has(r.key))) {
@@ -227,12 +233,20 @@ export async function drawSheet(d: Screen): Promise<End> {
 					if (settled || signal.aborted || isKeyRelease(data)) return;
 					const no = d.stopped(); if (no) return finish(no);
 					active = d.now(); stopKey();
-					if (active < readyAt) { shield(); tui.requestRender(); return; }
 					const repeat = isKeyRepeat(data), arrow = matchesKey(data, "up") || matchesKey(data, "down");
-					const burst = active - lastKey < 30 || (data.length > 1 && !parseKey(data));
+					const adjacent = active - lastKey < 30, burst = adjacent || (data.length > 1 && !parseKey(data));
 					lastKey = active;
+					// Only a run of arrows can unlock. Text on either edge of the same burst keeps the gate shut.
+					if (!adjacent) unlocking = false;
+					if (locked || unlocking) {
+						if (matchesKey(data, "escape")) return finish(left);
+						if (!arrow || (locked && adjacent)) {
+							locked = true; unlocking = false; tui.requestRender(); return;
+						}
+						locked = false; unlocking = true;
+					}
 					if (detail?.editing) {
-						if (!repeat) key(data);
+						if (!repeat || matchesKey(data, "backspace") || matchesKey(data, "left") || matchesKey(data, "right")) key(data);
 					} else if ((repeat || burst) && (!arrow || confirm)) {
 						if (confirm) { confirm = undefined; drawn = false; }
 					} else if (drawn && (confirm ? matchesKey(data, "enter") : !detail && (matchesKey(data, "space") || matchesKey(data, "a") || matchesKey(data, "shift+a") || data === "A"))) {
@@ -248,12 +262,12 @@ export async function drawSheet(d: Screen): Promise<End> {
 				},
 				render(width) {
 					drawn = true;
-					const cols = Math.max(1, width), height = Math.max(1, tui.terminal.rows - 1 - Number(failedSince !== undefined) - Number(!!readyAt)), cut = (s: string, n = cols) => truncateToWidth(s, Math.max(1, n));
+					const cols = Math.max(1, width), height = Math.max(1, tui.terminal.rows - 1 - Number(failedSince !== undefined) - Number(locked)), cut = (s: string, n = cols) => truncateToWidth(s, Math.max(1, n));
 					const wrap = (s: string) => wrapTextWithAnsi(s, Math.max(2, cols)).map(l => cut(l));
 					const frame = (title: string, body: string[], keys: string) => {
 						const lines = [accent(cut(title)), ...body, ...wrap(keys).map(dim)].slice(-height);
 						if (failedSince !== undefined) lines.push(accent(cut(offline)));
-						if (readyAt) lines.push(accent(cut(d.now() < readyAt ? zh ? "暫不接受按鍵，請停 1 秒" : "Keys ignored until you pause for 1 second" : zh ? "可以操作" : "Ready")));
+						if (locked) lines.push(accent(cut(zh ? "按 ↑ 或 ↓ 開始作答，Esc 先關閉" : "Press ↑ or ↓ to begin; Esc closes")));
 						return lines.slice(-Math.max(1, tui.terminal.rows - 1));
 					};
 					const more = (above: number, below: number, unit: string) => {
@@ -262,7 +276,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 					};
 					if (confirm) {
 						const [title, ...rest] = counts();
-						const body = rest.flatMap(wrap), keys = zh ? "Enter 確認送出 · ← 修改 · Esc 離開不送" : "Enter confirm · ← edit · Esc leave without sending";
+						const body = rest.flatMap(wrap), keys = pendingSend === confirm ? zh ? "檢查中" : "Checking…" : zh ? "Enter 確認送出 · ← 修改 · Esc 離開不送" : "Enter confirm · ← edit · Esc leave without sending";
 						if (visibleWidth(title!) > cols || 1 + body.length + wrap(keys).length > height) {
 							drawn = false;
 							return frame(zh ? "請放大終端機以核對張數" : "Enlarge the terminal to see all counts", [], zh ? "← 修改 · Esc 離開不送" : "← edit · Esc leave without sending");
@@ -320,6 +334,6 @@ export async function drawSheet(d: Screen): Promise<End> {
 				},
 			};
 		}, mount);
-	} finally { d.blocked(false, mount.blocked.message); stopKey(); stopReady(); stop(); signal.removeEventListener("abort", abort); }
+	} finally { d.blocked(false, mount.blocked.message); stopKey(); stop(); signal.removeEventListener("abort", abort); }
 	return result;
 }

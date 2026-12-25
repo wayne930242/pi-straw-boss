@@ -271,7 +271,7 @@ test("a changed card in the final look cancels the entire confirmation", async (
 test("Kitty repeats move both ways and erase, never repeat Enter", async () => {
 	const t = await terminal(1), { done } = await t.open();
 	t.key(enter, "n", "abcdef", "\x1b[1;1:2D", "\x1b[1;1:2D", "X", "\x1b[1;1:2C", "Y", "\x1b[127;1:2u", "\x1b[127;1:2u", "\x1b[13;1:2u");
-	assert.match(t.draw(), /abcdXf/); t.key(enter, "s", enter); await done; assert.deepEqual(t.answers()[0]!.replies, [{ choices: [1], note: "abcdXf" }]);
+	assert.match(t.draw().replace(/\x1b_pi:[^\x07]*\x07/g, ""), /abcdXf/); t.key(enter, "s", enter); await done; assert.deepEqual(t.answers()[0]!.replies, [{ choices: [1], note: "abcdXf" }]);
 });
 
 for (const reason of ["reload", "new", "quit"]) test(`shutdown ${reason} reports what survived, without putting draft text in the tool result`, async () => {
@@ -285,7 +285,7 @@ for (const reason of ["reload", "new", "quit"]) test(`shutdown ${reason} reports
 test("a closed draft is printed locally on exit, never promised for later or returned to the tool", async () => {
 	const t = await terminal(2), { done } = await t.open(true); t.pause(); t.key(up, enter, "n", "未送出的字句"); t.cards.shift(); await t.tick();
 	t.state.auto = true; await t.tick(); const result = await done; assert.doesNotMatch(JSON.stringify(result), /未送出的字句/);
-	const notice = t.a.notices.at(-1)!.text; assert.match(notice, /未送出的字句/); assert.doesNotMatch(notice, /草稿已保留/);
+	const notice = t.a.notices.map(n => n.text).join("\n"); assert.match(notice, /未送出的字句/); assert.doesNotMatch(notice, /草稿已保留/);
 });
 
 test("reload into another session in the same directory carries neither marks nor draft", async () => {
