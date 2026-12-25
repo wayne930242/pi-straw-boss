@@ -594,7 +594,7 @@ test("in ADE a question that shuts the box he types in gives it back once it is 
 	assert.equal(await asked("cu1", "ade", falls), true);
 	assert.equal(await asked("cu2", "ade", (v) => v.view.querySelector(".ask-root")!.querySelector("button")!.focus()), true);
 	assert.equal(await asked("cu3", "ade", () => other.focus()), false);
-	assert.equal(await asked("cu4", "dashboard", falls), false);
+	assert.equal(await asked("cu4", "dashboard", () => void (page.focused = undefined)), false, "there a question leaves the box open: he took the focus off it himself");
 });
 
 test("P3-1, P3-7: he types, a question comes, he answers it with the mouse: the card is no longer one that waits for him at once, and the focus is in his box again once the agent works", async (t) => {

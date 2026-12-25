@@ -184,17 +184,22 @@ test("the outcome lingers six seconds after the unit moves on, however often the
 	}
 });
 
+/** The browser draws: a control that is disabled by then loses the focus (tests/fake-dom.ts). */
+const drawn = () => new Promise((done) => setImmediate(done));
+
 test("the focus comes back to the control that had it after a brief disconnect, and to Send after a refusal", async () => {
 	const panel = mount();
 	panel.update(approval("m1"), true);
 	choices()[1]!.click();
 	choices()[1]!.focus();
 	panel.update(approval("m1"), false);
+	await drawn();
 	assert.equal(page.activeElement, page.body, "a disabled control loses the focus");
 	panel.update(approval("m1"), true);
 	assert.equal(page.activeElement, choices()[1], "and gets it back on reconnecting");
 	button("Send answer")!.focus();
 	button("Send answer")!.click();
+	await drawn();
 	assert.equal(page.activeElement, page.body);
 	await reply({ outcome: "rejected", reason: "not-allowed" });
 	assert.equal(page.activeElement, button("Send answer"), "Send has it again after the refusal");
@@ -215,11 +220,12 @@ test("busy after the other answer's read-only echo came before the reply still l
 	assert.deepEqual(checked(), [0]);
 });
 
-test("a click on the page outside the panel keeps the focus where the user put it when the panel is enabled again", () => {
+test("a click on the page outside the panel keeps the focus where the user put it when the panel is enabled again", async () => {
 	const panel = mount();
 	panel.update(approval("m1"), true);
 	choices()[1]!.focus();
 	panel.update(approval("m1"), false);
+	await drawn();
 	for (const on of page.on.pointerdown ?? []) on({ target: page.body });
 	panel.update(approval("m1"), true);
 	assert.equal(page.activeElement, page.body);
