@@ -52,7 +52,7 @@ export interface SessionDeps {
 
 export function mountSession(scene: Readonly<Scene>, { view, data, openTile, embedTerminal, online, fullScreen, opened, ade = () => false }: SessionDeps) {
 	let chat: Chat | undefined, composer: ReturnType<typeof mountComposer> | undefined, asker: ReturnType<typeof mountAnswer> | undefined, entering = 0;
-	let unembed: (() => void) | undefined, pendingMode: "term" | undefined, modeTurn = 0, shown: "chat" | "term" = "chat", under = false, held: string | undefined, writing = false, cut = false, onward: { key: string; term: boolean; typing: boolean; sink: boolean } | undefined; // onward: the session the page goes on to by itself, and how it leaves the one before; writing: he was in the box of the one before, and this one's has not taken him yet; cut: the same, since a question shut the box he was in (ADE)
+	let unembed: (() => void) | undefined, pendingMode: "term" | undefined, modeTurn = 0, shown: "chat" | "term" = "chat", under = false, held: string | undefined, writing = false, cut = false, onward: { key: string; term: boolean; typing: boolean; sink: boolean } | undefined; // onward: the session the page goes on to by itself, and how it leaves the one before; writing: he was in the box of the one before, and this one's has not taken him yet; cut: the same, since a question shut the box he was in, or the new session opened on one (ADE)
 	/** ADE: the conversation of the session before stays over the new one, which is made under it, until that one's box takes words: a box that is taken out of the page loses the keys pressed meanwhile, and an open composition. */
 	let before: { to: string; comms: Element; box: HTMLElement; release(to: string): void } | undefined, composing: EventTarget | null = null;
 	view.addEventListener("compositionstart", (e) => (composing = e.target));
@@ -126,12 +126,12 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 			if (document.activeElement !== box) writing = false; // it was there for him all the while: he left it himself
 			else if (!composer.box.disabled) composer.box.focus({ preventScroll: true }); // from box to box, with none between: a phone keeps its keyboard
 			comms.remove();
-			if (writing && unplaced()) hush(); // it opened on a question
+			if (writing && unplaced()) (hush(), (cut = true)); // it opened on a question
 		}
 		if (!writing) return;
 		// A box shut by a question waits for its answer, and he gives it there; a browser takes the focus off the shut box only when it next draws, so until then it is still his.
 		writing = document.activeElement === composer.box || unplaced() || Boolean(view.querySelector(".ask-root")?.contains(document.activeElement));
-		if (writing && !composer.box.disabled) (matchMedia("(pointer: fine)").matches && composer.box.focus({ preventScroll: true }), (writing = false)); // on a touch screen it would open the keyboard over what he reads
+		if (writing && !composer.box.disabled) ((!cut || matchMedia("(pointer: fine)").matches) && composer.box.focus({ preventScroll: true }), (writing = false)); // after a question the keyboard of a touch screen is gone, and would open over what he reads
 		cut &&= writing;
 	}
 	/** Nothing on the page has the focus by his own choice. */

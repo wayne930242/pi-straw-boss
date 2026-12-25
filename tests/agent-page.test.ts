@@ -401,7 +401,8 @@ test("RR-F002: a new session that opens on a question gives him the box back onc
 	const html = new El("html");
 	Object.assign(page, { documentElement: html });
 	html.dataset.mode = "ade";
-	t.after(() => void Object.assign(page, { documentElement: undefined }));
+	Object.assign(globalThis, { matchMedia: (q: string) => ({ matches: q === "(pointer: fine)" }) });
+	t.after(() => (sessionGlobals(), void Object.assign(page, { documentElement: undefined })));
 	const v = await views({ view: "agent", agent: "tv1" }, netOf(unit("tv1")), undefined, true), other = new El("input");
 	page.body.append(other);
 	const asks = (key: string, agent: string, step: number, from: string, mark: Unit["mark"]) => netOf({ ...next(key, agent, step, from), mark });
@@ -419,6 +420,12 @@ test("RR-F002: a new session that opens on a question gives him the box back onc
 	page.focused = undefined;
 	await v.snapshot(asks("tv3", "tv1", 2, "tv2", "idle"));
 	assert.ok(page.activeElement === page.body, "he went somewhere else meanwhile, and left it");
+	sessionGlobals();
+	v.box().focus();
+	await v.snapshot(asks("tv4", "tv1", 3, "tv3", "waiting"));
+	v.focus.history(read("tv4"));
+	await v.snapshot(asks("tv4", "tv1", 3, "tv3", "idle"));
+	assert.ok(page.activeElement !== v.box(), "on a touch screen the keyboard went with the question, and does not open again by itself");
 });
 
 test("F005: in ADE the details sheet takes the focus, and gives it back to its button when it closes", async () => {
