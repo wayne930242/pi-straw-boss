@@ -371,8 +371,12 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		loading = true;
 		const read = !follow.pinned;
 		try {
-			const page = await data.older(model.before);
-			if (read && follow.pinned) return; // he went to the end meanwhile, and the page would push it out
+			let from: string | undefined, page: Page;
+			do {
+				from = model.before;
+				page = await data.older(from!);
+				if (!model.before || (read && follow.pinned)) return; // he went to the end meanwhile, and the page would push it out
+			} while (from !== model.before); // past the cap an entry that arrived took the first with it: that one belongs to the page too
 			still(() => {
 				const d = model.prepend(page);
 				paint(d);
@@ -456,7 +460,7 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 				settle();
 			} else if (more?.length) {
 				const d = model.append(more), add = () => (paint(d, replacement?.id), touch(d));
-				follow.pinned ? add() : still(add); // past the cap the oldest go, over what he reads
+				follow.pinned && !touching() ? add() : still(add); // past the cap the oldest go, over what he reads or holds
 				if (follow.arrived(d.added.length, selecting()) && !model.detached && !touching()) toBottom();
 				else button();
 			}

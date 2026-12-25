@@ -123,14 +123,15 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, emb
 			const { to, comms, box, release } = before;
 			before = undefined;
 			release(to);
-			if (document.activeElement === box && !composer.box.disabled) composer.box.focus({ preventScroll: true }); // from box to box, with none between: a phone keeps its keyboard
+			if (document.activeElement !== box) writing = false; // it was there for him all the while: he left it himself
+			else if (!composer.box.disabled) composer.box.focus({ preventScroll: true }); // from box to box, with none between: a phone keeps its keyboard
 			comms.remove();
-			if (unplaced()) hush(); // it opened on a question
+			if (writing && unplaced()) hush(); // it opened on a question
 		}
 		if (!writing) return;
 		// A box shut by a question waits for its answer, and he gives it there; a browser takes the focus off the shut box only when it next draws, so until then it is still his.
 		writing = document.activeElement === composer.box || unplaced() || Boolean(view.querySelector(".ask-root")?.contains(document.activeElement));
-		if (writing && !composer.box.disabled) (composer.box.focus({ preventScroll: true }), (writing = false));
+		if (writing && !composer.box.disabled) (matchMedia("(pointer: fine)").matches && composer.box.focus({ preventScroll: true }), (writing = false)); // on a touch screen it would open the keyboard over what he reads
 		cut &&= writing;
 	}
 	/** Nothing on the page has the focus by his own choice. */
