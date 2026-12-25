@@ -30,6 +30,37 @@ const flip = (v: ToolboxView, id: string) => ({ ...v, revision: "two", undo: "un
 const entry = (id: string) => `[data-entry="${id}"]`;
 const rowHit = (id: string) => `${entry(id)} .tb-hit`;
 
+test("the model menu explains the current default, scopes task choices and clears only the opened role", async t => {
+	const v = demoToolbox(), calls: ToolboxRequest[] = [];
+	v.tasks.review = ["sample/reviewer"];
+	const w = await open(t, async a => (calls.push(a), v));
+	await w.click('.tb-kind[data-kind=roles]'); await w.click(rowHit("worker")); await w.click('.tb-read .tb-pick');
+	assert.match(w.part('.tb-option').textContent, /default.*Claude Opus/i);
+	assert.match(w.part('.tb-read').textContent, /ChatGPT subscription/); assert.match(w.part('.tb-read').textContent, /You are a worker/);
+	assert.doesNotMatch(w.part('.tb-read').textContent, /sample\/reviewer/);
+	await w.click('.tb-option'); assert.deepEqual(calls.at(-1), { op: "default", id: "worker", revision: v.revision });
+});
+test("release notes show four changes, the original, and a version-bound skip", async t => {
+	const v = demoToolbox(), calls: ToolboxRequest[] = [];
+	const w = await open(t, async a => (calls.push(a), v)); await w.click('.tb-kind[data-kind=updates]');
+	assert.equal(w.shell.querySelectorAll('.tb-point').length, 4); await w.click('.tb-author'); assert.match(w.part('.tb-excerpt').textContent, /PDF/);
+	await w.click('.tb-skip-version'); assert.deepEqual(calls.at(-1), { op: "skip", id: "pi-web-access", version: "0.49.0", revision: v.revision });
+});
+test("the original skill and rule are available alongside the summary, edit is local only", async t => {
+	const v = demoToolbox(), calls: ToolboxRequest[] = [];
+	const w = await open(t, async a => (calls.push(a), v)); await w.click('.tb-kind[data-kind=skills]');
+	assert.match(w.part('.tb-read').textContent, /only.*description/i); await w.click('.tb-edit'); assert.equal(calls.at(-1)?.op, "edit");
+	await w.click('.tb-kind[data-kind=rules]'); assert.match(w.part('.tb-hit').textContent + w.part('.tb-entry').textContent, /Every time/i);
+	await w.click(rowHit("rule-2")); assert.match(w.part('.tb-excerpt').textContent, /Cards and panels/);
+});
+test("a late wording changes the visible skill, not its position or focused control", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] }); const v = demoToolbox(), next = structuredClone(v);
+	next.skills[0]!.words = { en: { name: "Changed title", line: "Looks up cats." }, zh: { name: "換個名字", line: "找貓。" } };
+	const w = await open(t, async a => a.revision ? next : v); await w.click('.tb-kind[data-kind=skills]');
+	const before = w.shell.querySelectorAll('.tb-entry').map(e => e.dataset.entry); const hit = w.part('.tb-hit'); hit.focus();
+	t.mock.timers.tick(10000); await tick(); assert.match(w.part('.tb-hit').textContent, /Changed title/);
+	assert.deepEqual(w.shell.querySelectorAll('.tb-entry').map(e => e.dataset.entry), before); assert.equal(page.activeElement, hit);
+});
 test("the agent list gives way to the toolbox, not the draft or its route", async t => {
 	const w = await open(t, async () => demoToolbox());
 	w.draw(); assert.ok(w.stage.hasAttribute("inert")); assert.ok(w.part(".ade-list").hidden);
@@ -107,6 +138,7 @@ test("an open toolbox sees a change elsewhere, then names a local change to that
 });
 test("update, model and reload act on server identities, not presentation labels", async t => {
 	const asked: ToolboxRequest[] = [], v = demoToolbox();
+	v.models.push("sample/precise"); // A provider that pi has no display name for.
 	const w = await open(t, async a => { asked.push(a); return "id" in a ? { ...v, changed: [a.id] } : v; });
 	await w.click('.tb-kind[data-kind=updates]'); await w.click('.tb-update');
 	assert.deepEqual(asked.at(-1), { op: "update", id: "pi-web-access", revision: v.revision });

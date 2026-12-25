@@ -82,7 +82,20 @@ html[data-mode="ade"] .toolbox > .ade-set { position: absolute; bottom: 8px; lef
 .toolbox .tb-need { background: var(--amber); color: var(--ink); font-weight: 600; }
 .tb-error { padding: 16px; border-radius: 8px; background: var(--raised); border: 1px solid var(--need-line,var(--amber)); }
 .tb-error b { color: var(--amber); }
-.tb-pick::after { content: "⌄"; padding-left: 8px; }
+/* The disclosure chevron from ADE’s activity rows, rotated for back and menus. */
+.toolbox :is(.tb-pick,.tb-up,.tb-back,.tb-author) { display: inline-flex; align-items: center; gap: 10px; }
+:is(.tb-up,.tb-back)::before, :is(.tb-pick,.tb-author)::after { content: ""; flex: none; width: 6px; height: 10px; margin-inline: 2px; background: var(--dim); clip-path: polygon(18% 0, 100% 50%, 18% 100%, 0 88%, 66% 50%, 0 12%); }
+:is(.tb-up,.tb-back)::before { transform: rotate(180deg); }
+.tb-pick::after, .tb-author[aria-expanded=true]::after { transform: rotate(90deg); }
+.tb-col h3 { color: var(--dim); font: 600 12px/18px var(--sans); }
+.tb-col .tb-excerpt { padding: 12px 16px; white-space: pre-wrap; border: 1px solid var(--line); border-radius: 8px; }
+.tb-col .tb-point { padding-left: 12px; text-indent: -12px; }
+.tb-point::before { content: "·  "; color: var(--dim); white-space: pre; }
+.tb-col .tb-picker { width: min(360px,100%); }
+.tb-col .tb-pick { max-width: 100%; }
+.tb-option small { margin-left: auto; text-align: right; }
+.tb-option { padding-inline: 10px; }
+.tb-option::before { box-sizing: border-box; }
 .tb-options { display: grid; width: min(360px,100%); margin-block: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; }
 .tb-option { display: flex; align-items: center; gap: 10px; }
 .tb-option::before { content: ""; flex: none; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--dim); }

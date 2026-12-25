@@ -2,7 +2,8 @@ import { FULL_STARTER, type ToolboxError, type ToolboxRequest, type ToolboxView 
 import { h, type Kid } from "./dom.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import { m } from "./sentences.ts";
-import { button, description, errors, fact, group, key, label, line, note, packageTitle, picker, scopeName, title, toggle, type Entry } from "./toolentries.ts";
+import { button, description, errors, fact, group, key, label, line, note, packageTitle, picker, points, scopeName, title, toggle, type Entry } from "./toolentries.ts";
+import { modelName, provider, roleText, taskNote } from "./toolcopy.ts";
 
 export interface Actions {
 	change(ask: ToolboxRequest): void;
@@ -26,9 +27,9 @@ export function switchFor(row: Entry, a: Actions, detail = false) {
 	if (!p.installed) return;
 	return toggle(title(row), p.state !== "off", () => a.change({ op: "switch", id, on: p.state === "off" }), which);
 }
-export function tag(row: Entry) {
-	if (row.kind === "roles") return row.data.model ?? m.tb_parent();
-	if (row.kind === "rules") return row.data.scope === "project" ? m.tb_here() : m.tb_every();
+export function tag(row: Entry, v: ToolboxView) {
+	if (row.kind === "roles") return row.data.from === "agents" || row.data.from === "role" ? modelName(v, row.data.model) : m.tb_default();
+	if (row.kind === "rules") return row.data.when === "always" ? m.tb_always_read() : row.data.when === "needed" ? m.tb_as_needed() : undefined;
 	if (row.kind === "updates") return row.data.newer;
 	if (row.kind !== "packages") return;
 	const p = row.data;
@@ -44,8 +45,13 @@ export function readEntry(v: ToolboxView, row: Entry, a: Actions, problem?: HTML
 	const heading = h("div", null, group(h("h2", null, name), state && label(state), sw), name !== d.name && h("code", null, d.name));
 	const col = h("div", { class: "tb-col" }, heading, problem);
 	const scope = (project: boolean) => fact(m.tb_scope(), project ? scopeName(v) : m.tb_every());
-	const edit = () => a.local && button("tb-btn tb-edit", m.tb_edit(), () => a.change({ op: "edit", id }));
-	const update = () => button("tb-btn tb-update", m.tb_update(), () => a.change({ op: "update", id }));
+	const edit = () => a.local && button("tb-btn tb-edit", row.kind === "skills" ? m.tb_open_skill() : m.tb_edit(), () => a.change({ op: "edit", id }));
+	const update = () => button("tb-btn tb-update", row.kind === "updates" ? m.tb_update_one() : m.tb_update(), () => a.change({ op: "update", id }));
+	const excerpt = (text: string) => h("code", { class: "tb-excerpt" }, text);
+	const author = () => {
+		const b = button("tb-quiet tb-author", m.tb_author_text(), () => a.flip("author"), "author");
+		b.setAttribute("aria-expanded", String(a.menu === "author")); return b;
+	};
 	const lead = (text: string) => h("p", { class: "tb-lead" }, text);
 	switch (row.kind) {
 		case "preview": {
@@ -57,11 +63,19 @@ export function readEntry(v: ToolboxView, row: Entry, a: Actions, problem?: HTML
 			if (!problem && a.local) col.append(note(m.tb_install_warning()), group(install));
 			break;
 		}
-		case "updates":
-			col.append(note(line(row)), lead(description(row.data.purpose)), group(update()), note(m.tb_backup())); break;
+		case "updates": {
+			const p = row.data, version = p.newer!, changes = points(p);
+			col.append(note(m.tb_versions({ current: p.version!, next: version })), h("section", null, h("h3", null, m.tb_changes()),
+				!p.notes?.words && changes.length > 0 && label(m.tb_author_text()), !changes.length && note(m.tb_no_notes()),
+				...changes.map(text => h("p", { class: "tb-lead tb-point" }, text))),
+				group(update(), button("tb-quiet tb-skip-version", m.tb_skip_version(), () => a.change({ op: "skip", id, version })), p.notes && author()));
+			if (p.notes && a.menu === "author") col.append(excerpt(p.notes.text));
+			col.append(note(m.tb_backup())); break;
+		}
 		case "packages": {
 			const p = row.data, inherited = v.project && (p.scope === "user" || p.override);
-			col.append(lead(description(p.purpose)));
+			col.append(lead(line(row)));
+			if (p.words && p.purpose.by === "author") col.append(h("section", null, group(author()), a.menu === "author" && excerpt(p.purpose.text)));
 			if (p.name === "cc-safety-net") col.append(note(m.tb_risk()));
 			if (!p.installed) col.append(note(m.tb_missing()));
 			col.append(h("dl", null, fact(m.tb_author(), p.author || m.tb_no_author()), fact(m.tb_version(), p.version && (p.newer ? `${p.version} · ${m.tb_new({ version: p.newer })}` : p.version)), scope(p.scope === "project")));
@@ -78,20 +92,28 @@ export function readEntry(v: ToolboxView, row: Entry, a: Actions, problem?: HTML
 		}
 		case "skills": {
 			const s = row.data, pkg = v.packages.find(p => p.id === s.packageId);
-			col.append(lead(line(row)), h("dl", null, fact(m.tb_origin(), pkg?.name), fact(m.tb_folder(), s.folder), scope(s.scope === "project")), note(m.tb_skill_off())); break;
+			col.append(lead(line(row)), h("dl", null, fact(m.tb_origin(), pkg?.name || s.folder), scope(s.scope === "project"), fact(m.tb_normally(), m.tb_skill_load())),
+				h("section", null, h("h3", null, m.tb_off_heading()), note(m.tb_skill_off())), group(edit(), s.words && author()));
+			if (s.words && a.menu === "author") col.append(excerpt(s.description)); break;
 		}
 		case "rules":
-			col.append(h("dl", null, fact(m.tb_origin(), row.data.original), scope(row.data.scope === "project")));
+			col.append(lead(line(row)), h("dl", null, fact(m.tb_origin(), row.data.original), scope(row.data.scope === "project")));
 			if (row.data.generated) col.append(note(m.tb_original()));
-			if (a.local) col.append(group(edit())); break;
+			if (row.data.words) col.append(excerpt(row.data.excerpt));
+			col.append(group(edit(), note(row.data.generated ? m.tb_generated_save() : m.tb_after_save()))); break;
 		case "roles": {
-			const role = row.data, selected = role.model ?? "";
-			col.append(lead(line(row)), h("section", null, h("h3", null, m.tb_model()), v.models.length ?
-				picker("model", selected || m.tb_parent(), selected, v.models.map(x => [x, x]), a.menu === "model", () => a.flip("model"), model => {
-					a.flip("model"); if (selected !== model) a.change({ op: "model", id, model });
-				}) : note(selected || m.tb_parent()), note(m.tb_when())));
-			if (Object.keys(v.tasks).length) col.append(h("section", null, note(m.tb_tasks()), ...Object.entries(v.tasks).map(([task, choices]) => h("code", null, `${task} · ${choices.join(", ")}`))));
-			if (a.local) col.append(group(edit())); break;
+			const role = row.data, own = v.project ? role.source === "project" && role.from === "role" : role.from === "agents" || role.from === "role";
+			const selected = own ? role.model ?? "" : "", fallback = modelName(v, own ? role.fallback : role.model);
+			const items: [string, string, string][] = [["", m.tb_default(), m.tb_now_model({ model: fallback })]];
+			for (const model of v.models) items.push([model, modelName(v, model), provider(model)]);
+			const task = taskNote(v, role), detail = role.source === "shipped" && roleText(role.name)?.[2];
+			col.append(lead(detail || line(row)), h("section", null, h("h3", null, m.tb_model()),
+				picker("model", selected ? modelName(v, selected) : `${m.tb_default()} · ${fallback}`, selected, items, a.menu === "model", () => a.flip("model"), model => {
+					a.flip("model"); if (selected !== model) a.change(model ? { op: "model", id, model } : { op: "default", id });
+				}), note(m.tb_when())));
+			if (task) col.append(note(task));
+			col.append(h("section", null, h("h3", null, m.tb_role_text()), role.words && role.description && note(m.tb_author_line({ text: role.description })),
+				excerpt(role.excerpt || role.description || m.tb_description()), a.local && group(edit()))); break;
 		}
 	}
 	return col;

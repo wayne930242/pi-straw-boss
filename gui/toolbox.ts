@@ -17,7 +17,7 @@ const sendLive: Send = async ({ op, ...body }) => {
 };
 const unavailable = (): ToolboxError => ({ error: "unavailable", reason: m.tb_unknown() });
 const delay = 300;
-type Menu = "scope" | "kinds" | "model";
+type Menu = "scope" | "kinds" | "model" | "author";
 
 /** Reads and changes share one generation; a newer intent invalidates an older read, never an in-flight write.
  * Registry results have their own lifetime: typing or narrowing to a phone invalidates them without losing a save. */
@@ -91,9 +91,11 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 		checking = false;
 		if ("revision" in answer) {
 			const initial = !view;
-			const visible = (v: ToolboxView) => JSON.stringify([v.revision, v.projects, v.question, v.canInstall, v.packages]);
+			const visible = (v: ToolboxView) => JSON.stringify([v.revision, v.projects, v.question, v.canInstall, v.packages], (k, value) => k === "words" ? undefined : value);
 			const updated = !view || check || problem?.ask.op === "read" || problem?.ask.op === "check" || visible(answer) !== visible(view);
-			view = answer;
+			// Keep search membership and a focused reading control stable until the next idle read.
+			const freshWords = !updated && !first && !box.value && !read.contains(document.activeElement) && JSON.stringify(answer) !== JSON.stringify(view);
+			if (updated || freshWords) view = answer;
 			if (problem?.ask.op === "read" || problem?.ask.op === "check") problem = undefined;
 			if (initial && !project && local()) {
 				first = !started && canStart(answer);
@@ -102,6 +104,7 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 			if (!canStart(answer) || !local()) first = false;
 			if (answer.elsewhere.length) notice = elsewhere(answer);
 			if (updated) draw();
+			else if (freshWords) patchWords(answer);
 		} else {
 			problem = { error: "error" in answer ? answer : unavailable(), ask }; draw();
 		}
@@ -179,12 +182,27 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 		selected = key(row); detail = true; menu = undefined; read.scrollTop = 0;
 		draw(compact.matches ? "tb-up" : `hit:${selected}`);
 	}
-	function item(row: Entry, a: Actions) {
-		const id = key(row), name = title(row), hit = button("tb-hit", "", () => open(row), `hit:${id}`);
-		hit.append(h("span", null, name, name !== row.data.name && h("code", null, row.data.name)), label(line(row)));
+	function fillHit(hit: HTMLElement, row: Entry) {
+		const name = title(row);
+		hit.replaceChildren(h("span", null, name, name !== row.data.name && h("code", null, row.data.name)), label(line(row)));
 		hit.title = `${row.data.name} · ${line(row)}`;
+	}
+	function patchWords(v: ToolboxView) {
+		const all = new Map(list().map(r => [key(r), r]));
+		for (const el of rows.querySelectorAll<HTMLElement>(".tb-entry")) {
+			const row = all.get(el.dataset.entry!);
+			if (!row) continue;
+			fillHit(el.querySelector<HTMLElement>(".tb-hit")!, row);
+			el.querySelector(".tb-switch")?.setAttribute("aria-label", title(row));
+		}
+		const row = all.get(selected);
+		if (row && !problem) read.querySelector(".tb-col")?.replaceWith(readEntry(v, row, { change, pending, local: local(), menu, flip }));
+	}
+	function item(row: Entry, a: Actions) {
+		const id = key(row), hit = button("tb-hit", "", () => open(row), `hit:${id}`);
+		fillHit(hit, row);
 		if (!compact.matches && id === selected) hit.setAttribute("aria-current", "true");
-		const hint = slow && pending && "id" in pending && pending.id === id ? m.tb_saving() : tag(row);
+		const hint = slow && pending && "id" in pending && pending.id === id ? m.tb_saving() : tag(row, view!);
 		return h("div", { class: "tb-entry", "data-entry": id }, hit, hint && label(hint), switchFor(row, a));
 	}
 	function drawRows(all: Entry[], a: Actions) {
@@ -226,7 +244,7 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 			const count = (k: Kind) => v ? String(k === "updates" ? updates(v).length : v[k].length) : "";
 			const opts = Object.keys(kinds) as Kind[], scope = picker("scope", v ? scopeName(v) : m.tb_every(), project ?? "", [["", m.tb_every()], ...(v?.projects ?? []).map(p => [p.id, p.name] as [string, string])], menu === "scope", () => flip("scope"), useProject);
 			head.replaceChildren(...nodes(h("h2", null, m.tb_title()), compact.matches && !phone.matches ? button("tb-back", m.tb_back(), leave) : !compact.matches && group(note(m.tb_scope()), scope)));
-			const back = button("tb-back", `‹  ${m.tb_back()}`, leave);
+			const back = button("tb-back", m.tb_back(), leave);
 			nav.replaceChildren(back, label(m.tb_title()), ...opts.map(k => {
 				const b = button("tb-kind", kinds[k](), () => choose(k), `kind:${k}`); b.dataset.kind = k; b.append(label(count(k)));
 				if (k === kind) b.setAttribute("aria-current", "true"); return b;
@@ -244,12 +262,12 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 			const actions = { change, pending, local: local(), menu, flip };
 			drawRows(all, actions);
 			const failed = problem?.entry === selected && local();
-			read.replaceChildren(...nodes(single && button("tb-up", `‹  ${kinds[kind]()}`, up), v && row ? readEntry(v, row, actions, failed ? errorCard(true) : undefined) : v && note(m.tb_pick())));
+			read.replaceChildren(...nodes(single && button("tb-up", kinds[kind](), up), v && row ? readEntry(v, row, actions, failed ? errorCard(true) : undefined) : v && note(m.tb_pick())));
 			foot.replaceChildren(...nodes(problem && !failed && !["lookup", "search"].includes(problem.ask.op) && errorCard(false),
 				v && (saved || notice) && changeBar(v, saved, notice, change, () => { if (saved) saved.ask = false; draw(); }, () => { notice = ""; draw(); })));
 		}
 		[rows.scrollTop, read.scrollTop, mid.scrollTop, nav.scrollTop] = scroll;
-		if (pending) for (const control of el.querySelectorAll<HTMLElement>(".tb-switch,.tb-install,.tb-begin,.tb-update,.tb-all,.tb-edit,.tb-remove,.tb-undo,.tb-reload")) control.setAttribute("aria-disabled", "true");
+		if (pending) for (const control of el.querySelectorAll<HTMLElement>(".tb-switch,.tb-install,.tb-begin,.tb-update,.tb-skip-version,.tb-all,.tb-edit,.tb-remove,.tb-undo,.tb-reload")) control.setAttribute("aria-disabled", "true");
 		if (keep && (want || active !== box || document.activeElement !== active)) focus(keep);
 	}
 	function up() { detail = false; menu = undefined; draw(`hit:${selected}`); }

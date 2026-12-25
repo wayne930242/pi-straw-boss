@@ -1,7 +1,7 @@
 import type { ToolboxQuestion, ToolboxRequest, ToolboxView } from "../src/contracts/toolbox.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
-import { button, group, note, packageTitle } from "./toolentries.ts";
+import { button, group, note, receiptTitle } from "./toolentries.ts";
 
 // Acknowledging a notice or dismissing the question must not lose the last undo.
 export interface Receipt { message: string; token?: string; ask: boolean; reloading?: ToolboxQuestion }
@@ -10,13 +10,13 @@ export function receipt(ask: ToolboxRequest, view: ToolboxView, previous?: Recei
 	if (!view.changed.length) return previous;
 	const action = ask.op === "undo" ? m.tb_reverted : ask.op === "remove" ? m.tb_removed : ask.op === "install" || ask.op === "full" ? m.tb_added :
 		ask.op === "update" || ask.op === "updateAll" ? m.tb_updated : ask.op === "switch" || ask.op === "skill" ? ask.on ? m.tb_enabled : m.tb_disabled_one : m.tb_saved;
-	const name = view.changed.map(packageTitle).join(", ");
+	const name = view.changed.map(receiptTitle).join(", ");
 	return { message: action({ name }), token: view.undo, ask: !view.question.pass && !!(view.question.busy + view.question.idle) };
 }
 export function elsewhere(v: ToolboxView) {
 	if (!v.elsewhere.length) return "";
 	if (v.elsewhere.some(n => v.changed.includes(n))) return m.tb_merged();
-	return v.elsewhere.length > 3 || v.elsewhere.includes("settings") ? m.tb_else_many() : m.tb_else({ names: v.elsewhere.map(packageTitle).join(", ") });
+	return v.elsewhere.length > 3 || v.elsewhere.includes("settings") ? m.tb_else_many() : m.tb_else({ names: v.elsewhere.map(receiptTitle).join(", ") });
 }
 function question({ busy, idle }: ToolboxQuestion) {
 	const n = String(busy + idle);

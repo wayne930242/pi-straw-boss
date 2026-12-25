@@ -9,15 +9,17 @@ import { change, type Change } from "./changes.ts";
 import { digest, refuse, ToolboxFailure, type Json } from "./files.ts";
 import { inventory, type Stamp } from "./inventory.ts";
 import { installError, npmSpec, registry, type Registry } from "./registry.ts";
+import { noteKey, releaseNotes, skip, skipped } from "./releases.ts";
+import { createWords, piWords, type RunWords } from "./words.ts";
 
 interface Options {
 	env: NodeJS.ProcessEnv; stateDir: string; sessions(): Promise<Session[]>;
 	reloads(): Pick<ReloadPasses, "look" | "start"> | undefined;
-	registry?: Registry;
+	registry?: Registry; runWords?: RunWords; notes?: typeof releaseNotes;
 }
 const fields: Record<ToolboxRequest["op"], string[]> = {
 	read: [], check: [], reload: [], full: ["workflow"], lookup: ["source"], search: ["query"], install: ["source"],
-	updateAll: [], update: ["id"], remove: ["id"], inherit: ["id"], edit: ["id"], undo: ["undo"],
+	updateAll: [], update: ["id"], skip: ["id", "version"], default: ["id"], remove: ["id"], inherit: ["id"], edit: ["id"], undo: ["undo"],
 	switch: ["id", "on"], skill: ["id", "on"], model: ["id", "model"],
 };
 function request(op: string, body: Json, remote: boolean): ToolboxRequest {
@@ -41,6 +43,7 @@ function differences(before: Record<string, Stamp> | undefined, after: Record<st
 export function createToolbox(o: Options) {
 	const agent = o.env.PI_CODING_AGENT_DIR || join(o.env.HOME || homedir(), ".pi/agent"), dir = join(o.stateDir, "toolbox");
 	const npm = o.registry ?? registry(o.env, dir), latest = new Map<string, string>();
+	const words = createWords(o.stateDir, o.runWords ?? piWords(o.env, o.stateDir)), notes = new Map<string, string>();
 	const revisions = new Map<string, Record<string, Stamp>>(), old = new Map<string, string | undefined>();
 	let queue = Promise.resolve(), pass: string | undefined;
 	async function agents(cwd: string | undefined, changed: boolean, reload: boolean, sessions: Session[]): Promise<ToolboxQuestion> {
@@ -87,18 +90,37 @@ export function createToolbox(o: Options) {
 			};
 			await Promise.all(Array.from({ length: Math.min(4, entries.length) }, next));
 			inv = await inventory(location, latest);
+			const updates = [...inv.packages.values()].filter(p => p.row.updatable && p.row.newer && !skipped(dir, inv.file, p.row.id, p.row.newer));
+			const load = async () => {
+				for (let p; (p = updates.shift());) {
+					const key = noteKey(p);
+					if (!notes.has(key)) notes.set(key, await (o.notes ?? releaseNotes)(p.repository, p.row.version!, p.row.newer!).catch(() => ""));
+					if (notes.size > 128) notes.delete(notes.keys().next().value!);
+				}
+			};
+			await Promise.all(Array.from({ length: Math.min(4, updates.length) }, load));
+		} else if (ask.op === "skip") {
+			skip(dir, inv, ask.id, ask.version);
 		} else if (ask.op !== "read" && ask.op !== "reload") {
 			result = await change(inv, ask, remote, dir, npm);
 			if (result.changed.length) inv = await inventory(location, latest);
+		}
+		for (const p of inv.packages.values()) if (p.row.newer) {
+			if (skipped(dir, inv.file, p.row.id, p.row.newer)) delete p.row.newer;
+			else {
+				const text = notes.get(noteKey(p));
+				if (text) p.row.notes = { text };
+			}
 		}
 		revisions.set(inv.revision, inv.stamps);
 		if (revisions.size > 64) revisions.delete(revisions.keys().next().value!);
 		const body: ToolboxView = {
 			project: ask.project, projects: [...folders].map(([id, path]) => ({ id, name: basename(path) || path })), canInstall: !remote,
 			packages: [...inv.packages.values()].map(p => p.row), skills: [...inv.skills.values()].map(s => s.row), roles: [...inv.roles.values()].map(r => r.row),
-			rules: inv.rules, models: inv.models, tasks: inv.tasks, revision: inv.revision, elsewhere, ...result,
+			rules: inv.rules, models: inv.models, modelNames: inv.modelNames, tasks: inv.tasks, revision: inv.revision, elsewhere, ...result,
 			question: await agents(cwd, !!result.changed.length, ask.op === "reload", sessions),
 		};
+		words(body, remote ? false : ask.op === "read" && !ask.revision ? "open" : ask.op === "check" ? "notes" : false);
 		return { status: 200, body };
 	}
 	return async (op: string, body: Json, remote: boolean): Promise<Reply> => {

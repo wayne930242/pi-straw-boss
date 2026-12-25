@@ -2,6 +2,7 @@ import type { PackagePreview, Purpose, ToolboxError, ToolboxPackage, ToolboxRole
 import { h, type Kid } from "./dom.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import { m } from "./sentences.ts";
+import { extraTitle, localWords, roleText } from "./toolcopy.ts";
 
 export const kinds = { packages: m.tb_packages, skills: m.tb_skills, rules: m.tb_rules, roles: m.tb_roles, updates: m.tb_updates };
 export type Kind = keyof typeof kinds;
@@ -13,20 +14,35 @@ const names = new Map<string, () => string>([
 	["pi-todo-ledger", m.tb_todo], ["pi-straw-boss", m.tb_boss], ["pi-better-show", m.tb_show], ["pi-robot-hand", m.tb_hand],
 	["pi-todo-monitor", m.tb_watch], ["pi-codex-image-gen", m.tb_draw], ["pi-mcp-adapter", m.tb_services], ["pi-anchorloop", m.tb_workflow],
 ]);
-const roles = new Map<string, () => string>([["worker", m.tb_worker], ["reviewer", m.tb_review], ["writer", m.tb_writer]]);
-export const packageTitle = (name: string) => names.get(name)?.() || name;
+export const packageTitle = (name: string) => names.get(name)?.() || extraTitle(name) || name;
+export const receiptTitle = (name: string) => {
+	const text = roleText(name)?.[0] || packageTitle(name);
+	return text === name ? name : `${name} (${text})`;
+};
 export function title(row: Entry) {
 	const { name } = row.data;
-	if (row.kind === "roles") return roles.get(name)?.() || name;
+	if ("words" in row.data && row.data.words) return localWords(row.data.words)!.name;
+	if (row.kind === "roles") return roleText(name)?.[0] || name;
 	return "purpose" in row.data ? packageTitle(name) : name;
 }
-export const description = (p: Purpose) => p.by === "sb" ? getLocale() === "zh-TW" ? p.zh : p.en : p.text.trim() || m.tb_description();
+const credited = (text: string) => text.trim() ? m.tb_author_line({ text: text.trim() }) : m.tb_description();
+export const description = (p: Purpose) => p.by === "sb" ? getLocale() === "zh-TW" ? p.zh : p.en : credited(p.text);
+export function points(p: ToolboxPackage) {
+	const words = localWords(p.notes?.words);
+	if (words) return words.points ?? [words.line];
+	return p.notes?.text.split(/\n+|(?<=[.!?。！？])\s+/).map(s => s.replace(/^\s*[-*#>\d.]+\s+/, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*`_]/g, "").trim()).filter(Boolean).slice(0, 4) ?? [];
+}
 export function line(row: Entry) {
 	const d = row.data;
-	if (row.kind === "updates") return `${row.data.version} → ${row.data.newer}`;
+	if (row.kind === "updates") {
+		const p = row.data, first = points(p)[0];
+		return localWords(p.notes?.words)?.line || (first ? credited(first) : m.tb_no_notes());
+	}
+	if ("words" in d && d.words) return localWords(d.words)!.line;
 	if ("purpose" in d) return description(d.purpose);
-	if ("original" in d) return d.original;
-	return d.description.trim() || m.tb_description();
+	if ("original" in d) return credited(d.excerpt);
+	if ("source" in d && d.source === "shipped") return roleText(d.name)?.[1] || credited(d.description);
+	return credited(d.description || ("excerpt" in d ? d.excerpt : ""));
 }
 export const updates = (v: ToolboxView) => v.packages.filter(p => p.updatable && p.newer);
 export const scopeName = (v: ToolboxView) => v.projects.find(p => p.id === v.project)?.name ?? m.tb_every();
@@ -72,11 +88,12 @@ export const group = (...kids: Kid[]) => h("div", { class: "tb-line" }, ...kids)
 export const note = (text: string) => h("p", null, text);
 export const label = (text: string) => h("small", null, text);
 export const fact = (name: string, text?: string) => text && h("div", null, h("dt", null, name), h("dd", null, text));
-export function picker(id: string, name: string, selected: string, items: [string, string][], open: boolean, flip: () => void, choose: (value: string) => void) {
+export function picker(id: string, name: string, selected: string, items: [string, string, string?][], open: boolean, flip: () => void, choose: (value: string) => void) {
 	const btn = button("tb-btn tb-pick", name, flip, id);
 	btn.setAttribute("aria-expanded", String(open));
-	const menu = open && h("div", { class: "tb-options" }, ...items.map(([value, text]) => {
+	const menu = open && h("div", { class: "tb-options" }, ...items.map(([value, text, hint]) => {
 		const item = button("tb-option", text, () => choose(value), `${id}:${value}`);
+		if (hint) item.append(label(hint));
 		item.setAttribute("aria-pressed", String(value === selected)); return item;
 	}));
 	return h("div", { class: "tb-picker" }, btn, menu);

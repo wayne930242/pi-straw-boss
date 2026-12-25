@@ -6,6 +6,7 @@ import { offFilter, type Inventory, type PackageData, type SkillData } from "./i
 import { exact, installError, npmSpec, type Registry } from "./registry.ts";
 import { FULL_STARTER, type ToolboxRequest } from "../contracts/toolbox.ts";
 import { newer } from "../semver.ts";
+import { skipped } from "./releases.ts";
 
 interface PackageStep { id: string; name: string; index: number; before?: Entry; after?: Entry; previousVersion?: string; installedPath?: string; enabled?: PackageData["enabled"]; skill?: string }
 type Step = { kind: "packages"; entries: PackageStep[] } | { kind: "model"; name: string; before?: string; after?: string }
@@ -64,13 +65,14 @@ function agents(doc: Json): Json {
 	if (!record(roles)) conflict();
 	return roles;
 }
-function roleStep(inv: Inventory, id: string, model?: string): Step {
+function roleStep(inv: Inventory, id: string, model?: string | null): Step {
 	const role = inv.roles.get(id);
 	if (!role || !/^[\w.-]+$/.test(role.row.name) || (model && !inv.models.includes(model))) refuse();
 	const { row, path, raw } = role, name = row.name;
-	if (model && !inv.cwd && row.from !== "role") {
+	if (model === null && ((inv.cwd && row.source !== "project") || (row.from !== "role" && (inv.cwd || row.from !== "agents")))) refuse();
+	if (model !== undefined && !inv.cwd && row.from !== "role") {
 		const before = agents(json(inv.rawConfig))[name];
-		return { kind: "model", name, before: typeof before === "string" ? before : undefined, after: model };
+		return { kind: "model", name, before: typeof before === "string" ? before : undefined, after: model ?? undefined };
 	}
 	// Frontmatter beats config. Never edit a shipped definition, or a global one for a project.
 	const copy = row.source === "shipped" || (inv.cwd && row.source !== "project");
@@ -84,8 +86,10 @@ function roleStep(inv: Inventory, id: string, model?: string): Step {
 	}
 	plain(dirname(file)); plain(file);
 	if (copy && existsSync(file)) conflict("A role file already exists here.");
-	const header = raw.indexOf("\n---", 3), front = raw.slice(0, header), rest = raw.slice(header);
-	const after = !model ? raw : (/^model:/m.test(front) ? front.replace(/^model:[^\r\n]*/m, `model: ${model}`) : `${front}\nmodel: ${model}`) + rest;
+	const header = raw.indexOf("\n---", 3), front = raw.slice(0, header + 1), rest = raw.slice(header + 1);
+	if (header < 0 || (model === null && !/^model:/m.test(front))) refuse();
+	const after = model === undefined ? raw : model === null ? front.replace(/^model:[^\n]*\n/m, "") + rest :
+		(/^model:/m.test(front) ? front.replace(/^model:[^\r\n]*/m, `model: ${model}`) : `${front}model: ${model}\n`) + rest;
 	return { kind: "role", name, file, before: copy ? undefined : raw, after };
 }
 
@@ -136,7 +140,10 @@ export async function change(inv: Inventory, ask: ToolboxRequest, remote: boolea
 			step = skillStep(inv, skill, ask.on, remote); break;
 		}
 		case "model": step = roleStep(inv, ask.id, ask.model); break;
+		case "default": step = roleStep(inv, ask.id, null); break;
 		case "edit": {
+			const skill = inv.skills.get(ask.id);
+			if (skill) return { ...none, editorPath: realpathSync(skill.path) };
 			const rule = inv.rules.find(r => r.id === ask.id), role = inv.roles.get(ask.id);
 			if (rule) return { ...none, editorPath: rule.original };
 			if (!role) refuse();
@@ -171,7 +178,7 @@ export async function change(inv: Inventory, ask: ToolboxRequest, remote: boolea
 				if (!p.row.updatable || !p.npm || npmSpec(p.npm).name !== p.npm || !p.row.version || !exact.test(p.row.version)) refuse();
 				let version;
 				try { version = (await registry.lookup(npmSpec(p.npm).name)).version; } catch (e) { throw installError(e); }
-				if (!newer(version, p.row.version)) continue;
+				if (!newer(version, p.row.version) || skipped(dir, inv.file, p.row.id, version)) continue;
 				install.push({ name: p.npm, version, previous: p.row.version });
 				entries.push({ ...entryStep(inv, p, withSource(p.entry, `npm:${p.npm}@${version}`)), previousVersion: p.row.version });
 			}

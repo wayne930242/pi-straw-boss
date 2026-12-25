@@ -1,5 +1,6 @@
 import { FULL_STARTER, type PackagePreview, type ToolboxError, type ToolboxPackage, type ToolboxView } from "../src/contracts/toolbox.ts";
 import { purpose } from "../src/toolbox/purposes.ts";
+import { demoNotes, demoRoles, demoRules, demoSkills, models, modelNames } from "./demo-words.ts";
 import type { mountToolbox, Send, ToolDeps } from "./toolbox.ts";
 
 export const demoPreview: PackagePreview = { name: "sample-charts", version: "1.2.3", author: "Lee", purpose: { by: "author", text: "Draw a chart from a table." }, downloads: 17520 };
@@ -23,18 +24,12 @@ export function demoToolbox(project?: string, paired = false): ToolboxView {
 		if (["pi-team-work", "pi-mcp-adapter"].includes(p.name)) p.scope = "project";
 		else p.updatable = false;
 	}
-	const models = ["sample/fast", "sample/precise", "sample/prose", "sample/research", "sample/vision"];
-	const descriptions: Record<string, string> = { scout: "Trace the code before making changes.", planner: "Make a plan.", designer: "Draw the screen.", worker: "Make a change and check it.", reviewer: "Check a change for mistakes.", writer: "Write a draft.", reader: "Read a draft with fresh eyes.", "visual-tester": "Check the result in a browser.", "media-tester": "Check the timing of audio and video." };
+	const notes = demoNotes();
+	for (const p of packages) if (p.newer) p.notes = notes.shift();
 	return {
 		project, projects: [{ id: "canal", name: "Canal Site" }, { id: "orchard", name: "Orchard" }], canInstall: !paired, packages,
-		skills: [
-			{ id: "coordinate", name: "coordinate", description: "Split work among agents.", packageId: "pi-straw-boss", folder: "skills/coordinate", on: true, scope: "user" },
-			{ id: "review", name: "review", description: "Check a draft.", folder: "skills/review", on: false, scope: "user" },
-			{ id: "web", name: "web", description: "Find a source.", packageId: web.name, folder: "skills/web", on: true, scope: "user" },
-		],
-		rules: ["AGENTS.md", "browser.md", "ui-design.md", "dependencies.md", "typescript.md"].map((name, i) => ({ id: `rule-${i}`, name, scope: "user", original: i ? `rules/${name}` : "pi/AGENTS.md.in", generated: !i })),
-		roles: Object.entries(descriptions).map(([name, description], i) => ({ id: name, name, description, source: "shipped", model: models[i % 3], from: "agents" })),
-		tasks: { coding: ["sample/precise", "sample/fast"] }, models,
+		skills: demoSkills(), rules: demoRules(), roles: demoRoles(),
+		tasks: { coding: [models[1]], "complex-coding": [models[0]], review: [models[0]] }, models: [...models], modelNames,
 		revision: "demo-1", changed: [], elsewhere: [], question: { idle: 2, busy: 1, agents: [{ name: "main", busy: false }, { name: "review", busy: false }, { name: "images", busy: true }] },
 	};
 }
@@ -80,7 +75,14 @@ export function toolboxDemo(mount: typeof mountToolbox, deps: ToolDeps, sample: 
 				changed.push(...data.changed); data = backup; scopes.set(scope, data); backup = undefined; break;
 			case "reload": data.question.pass = "demo"; break;
 			case "edit": editorPath = data.rules.find(r => r.id === a.id)?.original ?? `roles/${a.id}.md`; break;
-			case "model": { const r = data.roles.find(r => r.id === a.id)!; r.model = a.model; changed.push(r.name); break; }
+			case "skip": {
+				const p = data.packages.find(p => p.id === a.id && p.newer === a.version);
+				if (p) { delete p.newer; delete p.notes; } break;
+			}
+			case "default": case "model": {
+				const r = data.roles.find(r => r.id === a.id)!;
+				r.model = a.op === "default" ? r.fallback : a.model; r.from = a.op === "default" ? "default" : "agents"; changed.push(r.name); break;
+			}
 			case "skill": { const s = data.skills.find(s => s.id === a.id)!; s.on = a.on; changed.push(s.name); break; }
 			case "update": case "updateAll":
 				for (const p of data.packages) if (p.updatable && p.newer && (!("id" in a) || a.id === p.id)) { p.version = p.newer; delete p.newer; changed.push(p.name); }

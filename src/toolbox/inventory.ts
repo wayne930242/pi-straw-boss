@@ -14,7 +14,7 @@ import { purpose } from "./purposes.ts";
 export interface Location { agent: string; env: NodeJS.ProcessEnv; cwd?: string }
 interface PackageFile { source: string; scope: Scope; installedPath?: string; identity: string }
 interface Resource { path: string; enabled: boolean; metadata: { source: string; scope: Scope; origin: string; packageRoot?: string; baseDir?: string } }
-interface Discovery { packages: PackageFile[]; resources: Record<Part, Resource[]> }
+interface Discovery { packages: PackageFile[]; resources: Record<Part, Resource[]>; modelNames: Record<string, string> }
 function discover({ env, agent, cwd }: Location, user: Settings, project: Settings): Promise<Discovery> {
 	const pi = resolvePi(env, undefined);
 	return new Promise((resolve, reject) => {
@@ -30,13 +30,20 @@ function discover({ env, agent, cwd }: Location, user: Settings, project: Settin
 	});
 }
 export interface PackageData {
-	row: ToolboxPackage; identity: string; entry: Entry; index: number; root?: string; base?: Entry; npm?: string;
+	row: ToolboxPackage; identity: string; entry: Entry; index: number; root?: string; base?: Entry; npm?: string; repository?: unknown;
 	enabled: { part: Part; path: string }[];
 }
 export interface SkillData { row: ToolboxSkill; path: string; pattern: string; relative: string }
 export interface Stamp { name: string; hash: string }
 const posix = (s: string) => s.split(sep).join("/");
 const field = (raw: string, key: string) => raw.replace(/\r/g, "").match(/^---\n([\s\S]*?)\n---/)?.[1].split("\n").find(s => s.startsWith(key + ":"))?.slice(key.length + 1).trim().replace(/^['"]|['"]$/g, "");
+const excerpt = (raw: string) => raw.replace(/\r/g, "").replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "").trim().replace(/^# [^\n]+\n+/, "").split("\n").slice(0, 5).join("\n").trim().slice(0, 800);
+function skillDescription(raw: string) {
+	const description = field(raw, "description");
+	if (!description || !/^[>|][-+]?$/.test(description)) return description || excerpt(raw);
+	const block = raw.replace(/\r/g, "").match(/^---\n([\s\S]*?)\n---/)?.[1].match(/^description:.*\n((?:[ \t]+[^\n]*(?:\n|$))+)/m)?.[1];
+	return block?.trim().replace(/\s+/g, " ") ?? "";
+}
 const md = (dir: string) => existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")).map(f => join(dir, f)) : [];
 export const offFilter = (entry: Entry) => parts.every(k => {
 	const f = filter(entry), a = f[k];
@@ -67,7 +74,7 @@ export async function inventory(location: Location, latest: Map<string, string>)
 		const next = npm && latest.get(npm), installed = !!root && (!npm || (!!version && meta.name === npm));
 		const row: ToolboxPackage = { id, name, version, author: author(meta.author), purpose: purpose(name, meta.description), scope: p.scope, installed, protected: protectedPackage,
 			state, off: [], override: !!prior, updatable: !!npm && installed && (!cwd || (scoped && !base)), ...(next && version && newer(next, version) && { newer: next }) };
-		const data: PackageData = { row, identity: p.identity, entry, index, root, npm, base: base?.entry, enabled: [] };
+		const data: PackageData = { row, identity: p.identity, entry, index, root, npm, repository: meta.repository, base: base?.entry, enabled: [] };
 		packages.set(id, data); bindings.set(`${p.scope}:${p.source}`, data);
 		mark(`${id}:${p.scope}`, name, [entry, manifest]);
 	}
@@ -78,7 +85,7 @@ export async function inventory(location: Location, latest: Map<string, string>)
 		if (part !== "skills" || pkg?.row.state === "off") continue;
 		const raw = text(path) ?? "", id = digest([pkg?.row.id, pattern]);
 		const name = field(raw, "name") || (basename(path) === "SKILL.md" ? basename(dirname(path)) : basename(path, ".md"));
-		const row: ToolboxSkill = { id, name, on: enabled, description: field(raw, "description") ?? "", scope: m.scope, packageId: pkg?.row.id, folder: dirname(path) };
+		const row: ToolboxSkill = { id, name, on: enabled, description: skillDescription(raw), scope: m.scope, packageId: pkg?.row.id, folder: dirname(path) };
 		skills.set(id, { row, path, pattern, relative: posix(relative(m.baseDir ?? dir, path)) }); mark(id, name, [raw, row]);
 	}
 	for (const { row, entry, base, enabled } of packages.values()) {
@@ -97,9 +104,11 @@ export async function inventory(location: Location, latest: Map<string, string>)
 				if (header && raw.startsWith(header)) original = candidate;
 			}
 		}
-		rules.push({ id, name, scope, original, generated: original !== realpathSync(path) }); mark(id, name, [original, raw]);
+		const when = /^(AGENTS|CLAUDE)\.md$/.test(name) || field(raw, "alwaysApply") === "true" ? "always" :
+			field(raw, "paths") !== undefined || field(raw, "globs") || field(raw, "alwaysApply") === "false" ? "needed" : undefined;
+		rules.push({ id, name, scope, original, generated: original !== realpathSync(path), when, excerpt: excerpt(raw) }); mark(id, name, [original, raw]);
 	}
-	for (const path of [join(agent, "AGENTS.md"), ...linked]) rule(path, "user");
+	for (const path of [join(agent, "AGENTS.md"), join(agent, "CLAUDE.md"), ...linked]) rule(path, "user");
 	if (cwd) for (const path of [join(cwd, "AGENTS.md"), join(cwd, "CLAUDE.md"), ...md(join(dir, "rules")), ...md(join(cwd, ".claude/rules"))]) rule(path, "project");
 	const modelConfig = parseModelConfig(json(rawConfig)), tasks: Record<string, string[]> = { ...modelConfig.tasks };
 	const models = new Set([modelConfig.default, ...Object.values(modelConfig.agents), ...Object.values(tasks).flat()]);
@@ -108,22 +117,30 @@ export async function inventory(location: Location, latest: Map<string, string>)
 		if (strings(s.enabledModels)) s.enabledModels.forEach(m => models.add(m));
 	}
 	const modelFile = text(join(agent, "models.json")), custom = json(modelFile).providers;
-	if (record(custom)) for (const [provider, spec] of Object.entries(custom)) if (record(spec) && Array.isArray(spec.models)) {
-		for (const m of spec.models) if (record(m) && typeof m.id === "string") models.add(`${provider}/${m.id}`);
+	if (record(custom)) for (const [provider, spec] of Object.entries(custom)) if (record(spec)) {
+		if (record(spec.modelOverrides)) for (const [id, entry] of Object.entries(spec.modelOverrides)) {
+			if (record(entry) && typeof entry.name === "string" && entry.name.trim()) result.modelNames[`${provider}/${id}`] = entry.name;
+		}
+		if (Array.isArray(spec.models)) for (const m of spec.models) if (record(m) && typeof m.id === "string") {
+			const key = `${provider}/${m.id}`; models.add(key);
+			if (typeof m.name === "string" && m.name.trim()) result.modelNames[key] = m.name;
+		}
 	}
 	const roles = new Map<string, { row: ToolboxRole; path: string; raw: string }>();
 	for (const def of discoverAgentDefinitions({ agentConfigDir: agent, cwd: cwd || join(agent, "straw-boss", "no-project"), onRolePackDiscovered: e => e.register(join(packageRoot(), "roles")) })) {
 		const { name, path } = def, id = digest(["role", name]), raw = text(path)!;
 		const model = resolveModelDefault(name, def.model, modelConfig);
-		const row: ToolboxRole = { id, name, description: def.description ?? "", model, source: def.source === "package" ? "shipped" : def.source === "global" ? "user" : "project",
+		const fallback = def.model ? resolveModelDefault(name, undefined, modelConfig) : modelConfig.default;
+		const row: ToolboxRole = { id, name, description: def.description ?? "", model, fallback, excerpt: excerpt(raw), source: def.source === "package" ? "shipped" : def.source === "global" ? "user" : "project",
 			from: def.model ? "role" : Object.hasOwn(modelConfig.agents, name) ? "agents" : model ? "default" : "parent" };
 		models.add(model); roles.set(id, { row, path, raw }); mark(id, name, [row, raw]);
 	}
 	for (const [name, list] of Object.entries(tasks)) mark(`task:${name}`, `task:${name}`, list);
 	const choices = [...models].filter((m): m is string => !!m && /^[\w.-]+\/[\w./:-]+$/.test(m));
-	mark("models", "models", choices);
+	const modelNames = Object.fromEntries(choices.filter(m => result.modelNames[m]).map(m => [m, result.modelNames[m]!]));
+	mark("models", "models", [choices, modelNames]);
 	const revision = digest([file, rawUser, rawProject, rawConfig, modelFile, stamps]);
 	if (rawUser !== text(globalFile) || (cwd && rawProject !== text(file)) || rawConfig !== text(config)) conflict();
-	return { agent, cwd, dir, file, raw: cwd ? rawProject : rawUser, config, rawConfig, user, target, packages, skills, roles, rules, tasks, models: choices, revision, stamps };
+	return { agent, cwd, dir, file, raw: cwd ? rawProject : rawUser, config, rawConfig, user, target, packages, skills, roles, rules, tasks, models: choices, modelNames, revision, stamps };
 }
 export type Inventory = Awaited<ReturnType<typeof inventory>>;

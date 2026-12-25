@@ -6,7 +6,8 @@ export type ToolboxRequest = { project?: string; revision?: string } & (
 	| { op: "full"; workflow: boolean }
 	| { op: "switch" | "skill"; id: string; on: boolean }
 	| { op: "model"; id: string; model: string }
-	| { op: "update" | "remove" | "inherit" | "edit"; id: string }
+	| { op: "skip"; id: string; version: string }
+	| { op: "default" | "update" | "remove" | "inherit" | "edit"; id: string }
 	| { op: "undo"; undo: string }
 );
 /** The minimal choice changes nothing. The full choice skips configured packages. */
@@ -14,17 +15,26 @@ export const FULL_STARTER = ["pi-web-access", "@pify/memory", "cc-safety-net", "
 export type Scope = "user" | "project";
 export type Part = "extensions" | "skills" | "prompts" | "themes";
 export type Purpose = { by: "sb"; en: string; zh: string } | { by: "author"; text: string };
+export interface Wording { name: string; line: string; points?: string[] }
+export interface Words { en: Wording; zh: Wording }
+export interface ReleaseNotes { text: string; words?: Words }
 export interface ToolboxPackage {
+	words?: Words; notes?: ReleaseNotes;
 	id: string; name: string; version?: string; author?: string; purpose: Purpose; scope: Scope;
 	installed: boolean; protected: boolean; state: "on" | "off" | "partial";
 	off: { part: Part; path: string }[]; newer?: string; updatable: boolean; override: boolean;
 }
 export interface ToolboxSkill {
+	words?: Words;
 	id: string; name: string; description: string; on: boolean; scope: Scope; packageId?: string; folder: string;
 }
-export interface ToolboxRule { id: string; name: string; scope: Scope; original: string; generated: boolean }
+export interface ToolboxRule {
+	id: string; name: string; scope: Scope; original: string; generated: boolean;
+	excerpt: string; when?: "always" | "needed"; words?: Words;
+}
 export interface ToolboxRole {
 	id: string; name: string; description: string; source: Scope | "shipped"; model?: string;
+	excerpt: string; words?: Words; fallback?: string;
 	/** A model in the role text wins over models.agents. */
 	from: "role" | "agents" | "default" | "parent";
 }
@@ -33,7 +43,7 @@ export interface ToolboxView {
 	project?: string; projects: { id: string; name: string }[]; canInstall: boolean;
 	packages: ToolboxPackage[]; skills: ToolboxSkill[]; rules: ToolboxRule[]; roles: ToolboxRole[];
 	/** Explicit task:<category> wins over every role default. */
-	tasks: Record<string, string[]>; models: string[];
+	tasks: Record<string, string[]>; models: string[]; modelNames?: Record<string, string>;
 	revision: string; elsewhere: string[]; changed: string[]; undo?: string; question: ToolboxQuestion;
 	/** File prepared by edit, on this computer only. */
 	editorPath?: string;
