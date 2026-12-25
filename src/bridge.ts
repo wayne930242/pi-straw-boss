@@ -353,9 +353,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	};
 	let piSession = (): string | undefined => undefined, entries = (): readonly unknown[] | undefined => undefined;
 	const rest = restDeps && trackRest(bus, { ...restDeps, session: () => piSession(), branch: () => entries(), snapshot: scanTodos, idle: () => idle(), kids: () => hostRows()?.size ?? 0 });
-	const begun = () => { if (rest) (rest.began(), follow()); };
-	pi.on("agent_start", begun);
-	pi.on("turn_start", begun);
+	pi.on("agent_start", () => { if (rest) (rest.began(), follow()); });
 	const compacts = (next: { at?: number; running?: true | undefined }) => {
 		const { at, running } = { ...compact, ...next }, now = at === undefined && !running ? undefined : { ...(at !== undefined && { at }), ...(running && { running }) };
 		if (JSON.stringify(now) !== JSON.stringify(compact)) ((compact = now), push());
