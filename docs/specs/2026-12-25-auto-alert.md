@@ -159,16 +159,54 @@ MP Center（6）
 Skald（5）
  …
 原有等待卡（3）
-空白 勾選 · a 整組照建議 · A 全部照建議 · Enter 看內容或改答案 · s 送出已勾選 · Esc 離開
+↑↓ 移動 · 空白 勾選 · 曾顯示的建議：a 本組 · A 全部
+Enter 看內容或改答案 · s 送出 · Esc 離開
 ```
 
 - **Enter** opens the card: question, why, options with the recommended one first, undo, what stops without it. He may pick another option, add a condition to it, write his own answer, or decline.
-- **`a` and `A`** mark the cards listed at that moment. A card that arrives later is never marked by them.
-- **`s`** shows one confirm with the count by kind, such as "送出 13 張：正式區 5、對外 2、刪除 0，其餘 6", then sends. An unmarked card stays open.
-- **Esc** leaves with nothing sent. Marks last as long as the session, so he can come back.
+- **`a` and `A`** mark recommendations for this project or all projects, but only for card versions already shown on screen.
+  The list counts cards above and below the screen; a detail counts lines. Enter scrolls to unseen options before it can mark one.
+- **`s`** shows the number marked, confirms that all appeared on screen and counts them by kind.
+  Enter sends after a fresh check. ← goes back to edit, Esc leaves without sending and any other key returns to the list without marking.
+- **Esc** from the list leaves with nothing sent. Marks survive a reload of the same session in the same process, by card key and digest.
 - New cards join their group while the sheet is open and never move the row he is on.
 - Doubles are not merged. Merging needs someone to reword two cards, and that is the copy he ruled out. Cards of one project stand together, which is where doubles meet.
 - The sheet ends itself after ten minutes without a key, so the collector's turn is not held for ever.
+
+### Focus, drafts and recovery
+
+Herdr shows the pane as waiting for an answer while the sheet is open.
+When the tool opens the sheet, or a refresh closes a detail or confirmation, the footer asks for a one-second pause and then says **Ready**.
+Even Esc restarts the pause. Opening the sheet by command needs no pause.
+Outside the editor, a paste, a multi-character event or a burst of keys less than 30 ms apart cannot mark or send a card.
+If the card closes during an edit, the text stays available to copy. Enter sends nothing.
+
+The editor counts remaining characters against 2,048 bytes for a condition or 8,192 for an answer, preserving excess text for editing.
+A paste keeps tabs and newlines and reports the number of other control characters removed.
+A failed look pauses sending until the server answers and the sheet checks the card versions again.
+After 60 seconds of failures the sheet closes and reports the draft it kept. It restores the draft only for the same card and digest.
+The collector's status line follows a rotation and returns after a teammate's turn.
+
+### 清單操作與草稿
+
+打開清單時，Herdr 會顯示這個分頁正在等你回答。
+自己輸入 `/boss auto ask` 可直接操作。智慧體打開清單，或更新時從卡片或確認畫面退回清單，要先停一秒，等底下出現「可以操作」。
+這一秒內連 Esc 也不生效，按鍵會重新計時。
+在清單或確認畫面貼上文字、一次輸入多個字元，或接連按鍵相隔不到 30 毫秒，都不會勾選或送出。
+
+箭頭旁的數字表示畫面上方和下方各還有幾張卡或幾行字。
+按 `a` 勾選本專案的建議，按 `A` 勾選所有專案的建議，都只勾選顯示過的版本。
+卡片裡還有選項沒顯示過，按 Enter 會先捲到那裡。
+按 `s` 核對張數和種類，確認每張都顯示過，再按 Enter 送出。
+按 ← 修改，按 Esc 離開不送，其他鍵退回清單。
+同一個工作階段執行 `/reload` 會保留勾選，內容改過的卡片除外。
+
+條件最多 2,048 位元組，自己寫的答案最多 8,192 位元組。畫面會估算剩餘字數，超過仍可修改。
+貼上時保留換行和定位字元，並顯示移除了幾個控制字元。
+打字時卡片已回答或撤回，仍可複製文字，按 Enter 不會送出。
+伺服器沒有回應時暫停送出，等連線恢復、核對卡片版本後才能送。
+連續一分鐘沒有回應才關閉清單，並告知草稿已保留。重開時只會把草稿填回同一張、內容沒改過的卡片。
+收集問題的分頁輪替後，接手的分頁會顯示回報數和待決張數。隊友的回合結束後，這些數字也會再顯示。
 
 ## The answer
 
@@ -362,7 +400,7 @@ T1 comes first. T2 and T3 can then run beside T5, whose drawing needs only T1's 
 
 ## A card he left open
 
-A card he left unanswered in the round waits after auto on, also when it could be undone: his rule speaks of new questions, and he may have left it on purpose. Confirmed by the boss on 2026-12-25. `A` marks the recommendations, `s` shows the counts, and Enter sends the marked answers.
+A card he left unanswered in the round waits after auto on, also when it could be undone: his rule speaks of new questions, and he may have left it on purpose. Confirmed by the boss on 2026-12-25. `A` marks recommendations that have appeared on screen, `s` shows the counts, and Enter sends the marked answers.
 
 ## Risks
 

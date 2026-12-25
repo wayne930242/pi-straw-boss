@@ -1351,10 +1351,14 @@ A second alert amends the round and keeps the plans, cards, answers and target. 
 Collection ends at the target, 12 hours after his last words, or when he ends it with `/boss auto off`.
 
 `/boss auto ask` in a local terminal opens the same sheet as `boss_wait_ask` without ids in the collecting main (`src/autocollect.ts`, `src/autosheet.ts`).
-Space toggles a card. `a` marks the project's recommendations and `A` marks all recommendations, leaving individual answers intact.
+When the tool opens the sheet or a refresh closes a detail or confirmation, the sheet ignores keys until a second passes without one.
+Space toggles a card. `a` marks recommendations in the project and `A` across projects, only for versions already shown on screen and leaving individual answers intact.
 A later card or a changed version stays unmarked. Wait cards have no recommended answer and require a separate choice each.
 Enter opens the full card. On a need card he can pick an option, add a condition with `n`, write his own answer or decline.
-`s` shows counts by kind. Enter confirms. Escape from the list or confirmation sends nothing and keeps marks in this session, as does ten minutes without a key.
+If options have not appeared yet, Enter scrolls to them before it can mark an answer.
+`s` shows counts by kind. Enter confirms, ← returns to editing, Esc leaves without sending and any other key returns to the list.
+Marks survive ten idle minutes and a reload in the same session.
+A failed look pauses sending. After a minute without a reply the sheet closes, keeping the draft for the same card and digest.
 The server checks each answer against the version he saw and sends the recorded words directly to each asker. A refusal names the card and leaves other answers alone.
 Cards left open still wait after auto mode starts, even when the change could be undone. He can answer them with `/boss auto ask` after it ends.
 

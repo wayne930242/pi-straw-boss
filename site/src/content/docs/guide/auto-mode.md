@@ -15,10 +15,31 @@ The alert grants nothing and leaves auto mode off. Send another alert to change 
 
 Open `/boss auto ask` whenever you like, even before everyone replies.
 
-- Move with ↑↓. Press Space to mark or unmark one card, `a` for the project’s recommendations, or `A` for all recommendations. Existing answers stay as you chose them. New or changed cards start unmarked.
-- Press Enter for the full question and its consequences. Pick an option, press `n` to add a condition, write your own answer or decline. Existing wait cards have no recommendation, so choose their buttons individually.
-- Press `s` to review counts by kind, then Enter to send. The server delivers your words directly to each asker. If someone already answered a card, the other answers still go through.
-- Escape from the list or confirmation sends nothing. Reopen the sheet in the same session to resume. It also closes after ten minutes without a key.
+If the agent opens the sheet for you, pause for one second until the bottom line says **Ready**.
+Until then, the sheet ignores every key, including Esc.
+The same pause applies if a refresh returns you to the list.
+
+- Move with ↑↓. The arrows and counts show how many cards are above or below the screen.
+  Press Space to toggle a card, `a` to mark recommendations in this project or `A` for all projects.
+  Both shortcuts apply only to cards that have appeared on screen and leave your choices intact.
+- Press Enter for details. Use PgUp and PgDn to scroll.
+  If you haven’t seen all the options, Enter shows the missing ones before you can choose.
+  Pick an option, press `n` to add a condition, write your own answer or decline.
+  Choose separately for each wait card.
+- Press `s` to review the counts, then Enter to send your answers directly to the askers.
+  Press ← to edit or Esc to leave without sending. Other keys return to the list.
+  Pasting or holding a key cannot confirm a batch.
+- Esc from the list and ten minutes of inactivity both close the sheet without sending.
+  Marks survive `/reload` in the same session, but a changed card comes back unmarked.
+
+A condition can take 2,048 bytes and an answer in your own words 8,192.
+The editor estimates how many characters will fit and keeps any excess for you to edit.
+Pasting preserves tabs and line breaks and reports how many other control characters it removed.
+If someone answers or withdraws the card while you type, you can still copy your text, but Enter won’t send it.
+
+If the server stops responding, the sheet pauses sending while it retries.
+After a minute without a reply it closes and tells you what it kept.
+Reopen the sheet in the same session to resume the draft if the card is unchanged.
 
 Check the target time and outstanding cards when you start `/boss auto on`.
 Unanswered cards wait for you, even for reversible changes. After `/boss auto off`, use `/boss auto ask` to answer them.
