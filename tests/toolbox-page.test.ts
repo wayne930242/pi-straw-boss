@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { readdirSync } from "node:fs";
+import { roles } from "../gui/toolcopy.ts";
+import { packageTitle } from "../gui/toolentries.ts";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { mountAde } from "../gui/ade.ts";
 import { demoToolbox, demoPreview, demoInstallFailure } from "../gui/demo-toolbox.ts";
@@ -30,6 +33,22 @@ const flip = (v: ToolboxView, id: string) => ({ ...v, revision: "two", undo: "un
 const entry = (id: string) => `[data-entry="${id}"]`;
 const rowHit = (id: string) => `${entry(id)} .tb-hit`;
 
+test("every role in the pack has two names, list lines and reading texts; the demo includes personal entries", () => {
+	const names = readdirSync(new URL("../roles/", import.meta.url)).filter(f => f.endsWith(".md")).map(f => f.slice(0, -3));
+	assert.deepEqual([...roles.keys()].sort(), names.sort());
+	for (const [name, role] of roles) for (const texts of [role.en, role.zh]) {
+		assert.notEqual(texts[0], name); assert.ok(texts.every(Boolean)); assert.notEqual(texts[1], texts[2]);
+	}
+	const v = demoToolbox();
+	for (const p of v.packages) if (p.purpose.by === "sb") assert.notEqual(packageTitle(p.name), p.name);
+	assert.ok(v.roles.some(r => r.source === "user" && r.words));
+	assert.ok(v.packages.some(p => p.purpose.by === "author" && p.words));
+});
+test("a rule without optional wording still shows its opening lines and no inferred cadence", async t => {
+	const v = demoToolbox(), r = v.rules[0]; delete r.words; delete r.when; r.excerpt = "# Sample\nLine two.";
+	const w = await open(t, async () => v); await w.click('.tb-kind[data-kind=rules]');
+	assert.equal(w.part('.tb-excerpt').textContent, r.excerpt); assert.doesNotMatch(w.part('.tb-entry').textContent, /Every time|When needed/);
+});
 test("the model menu explains the current default, scopes task choices and clears only the opened role", async t => {
 	const v = demoToolbox(), calls: ToolboxRequest[] = [];
 	v.tasks.review = ["sample/reviewer"];
@@ -51,7 +70,7 @@ test("the original skill and rule are available alongside the summary, edit is l
 	const w = await open(t, async a => (calls.push(a), v)); await w.click('.tb-kind[data-kind=skills]');
 	assert.match(w.part('.tb-read').textContent, /only.*description/i); await w.click('.tb-edit'); assert.equal(calls.at(-1)?.op, "edit");
 	await w.click('.tb-kind[data-kind=rules]'); assert.match(w.part('.tb-hit').textContent + w.part('.tb-entry').textContent, /Every time/i);
-	await w.click(rowHit("rule-2")); assert.match(w.part('.tb-excerpt').textContent, /Cards and panels/);
+	await w.click(rowHit("rule-6")); assert.match(w.part('.tb-excerpt').textContent, /Cards and panels/);
 });
 test("a late wording changes the visible skill, not its position or focused control", async t => {
 	t.mock.timers.enable({ apis: ["setTimeout"] }); const v = demoToolbox(), next = structuredClone(v);

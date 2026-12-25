@@ -1,6 +1,6 @@
 import { FULL_STARTER, type PackagePreview, type ToolboxError, type ToolboxPackage, type ToolboxView } from "../src/contracts/toolbox.ts";
 import { purpose } from "../src/toolbox/purposes.ts";
-import { demoNotes, demoRoles, demoRules, demoSkills, models, modelNames } from "./demo-words.ts";
+import { demoNotes, demoRoles, demoRules, demoSkills, models, modelNames, words } from "./demo-words.ts";
 import type { mountToolbox, Send, ToolDeps } from "./toolbox.ts";
 
 export const demoPreview: PackagePreview = { name: "sample-charts", version: "1.2.3", author: "Lee", purpose: { by: "author", text: "Draw a chart from a table." }, downloads: 17520 };
@@ -18,7 +18,7 @@ export function demoToolbox(project?: string, paired = false): ToolboxView {
 		pack("pi-straw-boss", "0.190.0", { protected: true }), pack("pi-better-show"), pack("pi-robot-hand"), pack("pi-todo-monitor"),
 		pack("pi-codex-image-gen", "0.3.4"), pack("pi-mcp-adapter", "7.0.0", { newer: "7.0.1" }), pack("pi-team-work"), pack("pi-anchorloop", "3.22.0"),
 		pack("pi-claude-bridge"), pack("pi-intercom"), pack("pi-code", "1.10.5", { state: "partial", off: [{ part: "extensions", path: "extensions/todo.ts" }] }),
-		pack("local-notes", undefined, { version: undefined, updatable: false, author: undefined }), pack(demoPreview.name, demoPreview.version, { ...demoPreview, id: "charts" }),
+		pack("local-notes", undefined, { version: undefined, updatable: false, author: undefined }), pack(demoPreview.name, demoPreview.version, { ...demoPreview, id: "charts", words: words("Draw charts", "Turns tables into charts.", "繪製圖表", "把表格裡的數字畫成圖表") }),
 	];
 	if (project) for (const p of packages) {
 		if (["pi-team-work", "pi-mcp-adapter"].includes(p.name)) p.scope = "project";
@@ -74,7 +74,10 @@ export function toolboxDemo(mount: typeof mountToolbox, deps: ToolDeps, sample: 
 				if (!backup || backup.project !== data.project || a.undo !== data.revision) return { error: "conflict", reason: "The entry has changed." };
 				changed.push(...data.changed); data = backup; scopes.set(scope, data); backup = undefined; break;
 			case "reload": data.question.pass = "demo"; break;
-			case "edit": editorPath = data.rules.find(r => r.id === a.id)?.original ?? `roles/${a.id}.md`; break;
+			case "edit": {
+				const skill = data.skills.find(s => s.id === a.id);
+				editorPath = skill ? `${skill.folder}/SKILL.md` : data.rules.find(r => r.id === a.id)?.original ?? `roles/${a.id}.md`; break;
+			}
 			case "skip": {
 				const p = data.packages.find(p => p.id === a.id && p.newer === a.version);
 				if (p) { delete p.newer; delete p.notes; } break;

@@ -4,13 +4,16 @@ import { roles } from "./toolcopy.ts";
 export const models = ["claude-bridge/opus", "claude-bridge/sonnet", "claude-bridge/haiku", "openai-codex/astra", "openai-codex/sol"];
 export const modelNames = Object.fromEntries(models.map((id, i) => [id, ["Claude Opus 5.6", "Claude Sonnet 5.6", "Claude Haiku 5.5", "GPT-6.3 Astra", "GPT-6.2 Sol"][i]]));
 export function demoRoles(): ToolboxRole[] {
-	return [...roles].map(([name, { en }]) => {
+	const pack = [...roles].map<ToolboxRole>(([name, { en }]) => {
 		const inherited = ["designer", "isolated", "media-tester"].includes(name);
 		const excerpt = name === "worker" ? "You are a worker dispatched by a main agent. Your task message states the outcome, its evidence, the reality anchor, the user’s authorizations, and the worktree when it has one; together they bound the work." : en[2];
 		return { id: name, name, description: en[1], source: "shipped", excerpt, model: models[name === "scout" ? 1 : ["reader", "writer"].includes(name) ? 4 : 0], fallback: models[0], from: inherited ? "default" : "agents" };
 	});
+	pack.push({ id: "archivist", name: "archivist", description: "File meeting minutes under the meeting date.", source: "user", from: "agents", model: models[3], fallback: models[0],
+		excerpt: "Keep the original notes and group the minutes by date.", words: words("File minutes", "Sorts meeting minutes by date.", "整理會議紀錄", "把會議紀錄依日期歸檔") });
+	return pack;
 }
-const words = (name: string, line: string, title: string, text: string): Words => ({ en: { name, line }, zh: { name: title, line: text } });
+export const words = (name: string, line: string, title: string, text: string): Words => ({ en: { name, line }, zh: { name: title, line: text } });
 export function demoNotes(): ReleaseNotes[] {
 	const web = words("Web search", "Reads local PDFs and fixes Gemini search.", "上網查資料", "可以讀你電腦裡的 PDF，也修好 Gemini 搜尋");
 	web.en.points = ["Reads PDFs on this computer as well as online.", "Gemini search works again after Google’s changes.", "You can add a search service without waiting for an update.", "Removed 14 rarely used search services."];
@@ -54,6 +57,6 @@ export function demoRules(): ToolboxRule[] {
 		["processes.md", "Stop a process", "Which processes to close.", "關閉程式", "只關自己開的程式"],
 		["git.md", "Stage files", "Which files belong in a commit.", "加入版本", "只加這次改的檔案"],
 		["typescript.md", "Write TypeScript", "Types and formatting.", "寫 TypeScript", "型別和格式的約定"],
-	].map(([name, en, line, zh, text], i) => ({ id: `rule-${i === 6 ? 2 : i === 2 ? 6 : i}`, name, scope: "user", original: i ? `rules/${name}` : "pi/AGENTS.md.in", generated: !i,
+	].map(([name, en, line, zh, text], i) => ({ id: `rule-${i}`, name, scope: "user", original: i ? `rules/${name}` : "pi/AGENTS.md.in", generated: !i,
 		when: i ? "needed" : "always", words: words(en, line, zh, text), excerpt: name === "ui-design.md" ? "- Cards and panels carry a uniform border on all four sides, or no border at all.\n- Status, category, and emphasis show through a badge, an icon, a heading, or a background tint, never through a thicker or colored border on one side of a card or blockquote." : line }));
 }

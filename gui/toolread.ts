@@ -97,9 +97,11 @@ export function readEntry(v: ToolboxView, row: Entry, a: Actions, problem?: HTML
 			if (s.words && a.menu === "author") col.append(excerpt(s.description)); break;
 		}
 		case "rules":
-			col.append(lead(line(row)), h("dl", null, fact(m.tb_origin(), row.data.original), scope(row.data.scope === "project")));
+			if (row.data.words) col.append(lead(line(row)));
+			col.append(h("dl", null, fact(m.tb_origin(), row.data.original), scope(row.data.scope === "project")));
 			if (row.data.generated) col.append(note(m.tb_original()));
-			if (row.data.words) col.append(excerpt(row.data.excerpt));
+			if (!row.data.words) col.append(label(m.tb_author_text()));
+			col.append(excerpt(row.data.excerpt || m.tb_description()));
 			col.append(group(edit(), note(row.data.generated ? m.tb_generated_save() : m.tb_after_save()))); break;
 		case "roles": {
 			const role = row.data, own = v.project ? role.source === "project" && role.from === "role" : role.from === "agents" || role.from === "role";
