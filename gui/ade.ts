@@ -70,11 +70,12 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		list.el.hidden = false; menu.onclick = drawer; menu.setAttribute("aria-label", m.ade_list());
 		if (focus) (list.el.closest(".drawer") ? menu : list.tools).focus();
 	}
-	list.tools.onclick = async () => {
-		if (tools) return;
+	list.tools.onclick = openTools;
+	async function openTools() {
+		if (tools || list.el.hidden) return;
 		const panel = list.el.closest<HTMLElement>(".drawer");
 		if (panel && !panel.inert) drawer();
-		close(); info.close(); show();
+		close(); if (info.open()) info.close(); show();
 		const el = h("section", { class: "toolbox", "aria-label": m.tb_title(), "data-hush": "" }, m.loading());
 		const current: Tools = { el }; tools = current;
 		list.tools.textContent = m.tb_title(); menu.setAttribute("aria-label", m.tb_back());
@@ -87,7 +88,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 			if (tools !== current) return;
 			leave(); list.tools.textContent = `${m.tb_title()} · ${m.ade_retry()}`;
 		}
-	};
+	}
 	function close() {
 		term?.off?.();
 		term = undefined;
@@ -134,7 +135,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 			if ("key" in shown && shown.ws && prefs.get("adeAgent") !== agentOf(shown.key)) prefs.set("adeAgent", agentOf(shown.key));
 			phoned(list.el);
 			show();
-			if (toolsDemo) { toolsDemo = false; list.tools.click(); }
+			if (toolsDemo) { toolsDemo = false; requestAnimationFrame(() => void openTools()); }
 		},
 		/** Escape closes what is open over the conversation; true when it had something to close. */
 		escape(): boolean {

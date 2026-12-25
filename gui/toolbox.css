@@ -132,7 +132,7 @@ html[data-mode="ade"] .toolbox > .ade-set { position: absolute; bottom: 8px; lef
 	}
 	.toolbox { grid-template-rows: calc(68px + var(--ade-c)) minmax(0,1fr) auto; height: var(--vvh,100dvh); top: var(--vvt,0); padding-bottom: env(safe-area-inset-bottom); }
 	.tb-head { padding: calc(8px + var(--ade-c)) 4px 0 208px; }
-	.toolbox button { min-height: 44px; min-width: 44px; }
+	.shell .toolbox button { min-height: 44px; min-width: 44px; }
 	.tb-entry { min-height: 64px; padding: 8px 4px 8px 12px; }
 	.tb-entry .tb-hit { min-height: 48px; }
 	.tb-entry:has(.tb-switch) > small { display: none; }

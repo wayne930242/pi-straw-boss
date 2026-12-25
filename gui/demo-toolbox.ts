@@ -83,13 +83,13 @@ export function toolboxDemo(mount: typeof mountToolbox, deps: ToolDeps, sample: 
 			case "model": { const r = data.roles.find(r => r.id === a.id)!; r.model = a.model; changed.push(r.name); break; }
 			case "skill": { const s = data.skills.find(s => s.id === a.id)!; s.on = a.on; changed.push(s.name); break; }
 			case "update": case "updateAll":
-				for (const p of data.packages) if (p.updatable && p.newer && (a.op === "updateAll" || a.id === p.id)) { p.version = p.newer; delete p.newer; changed.push(p.name); }
+				for (const p of data.packages) if (p.updatable && p.newer && (!("id" in a) || a.id === p.id)) { p.version = p.newer; delete p.newer; changed.push(p.name); }
 				break;
 			case "switch": case "remove": case "inherit": {
 				const p = data.packages.find(p => p.id === a.id)!;
 				if (a.op === "remove") data.packages.splice(data.packages.indexOf(p), 1);
 				else if (a.op === "inherit") Object.assign(p, { state: "on", override: false, scope: "user" });
-				else {
+				else if (a.op === "switch") {
 					if (scope && p.scope === "user") Object.assign(p, { override: true, scope: "project" });
 					p.state = a.on ? p.off.length ? "partial" : "on" : "off";
 				}
