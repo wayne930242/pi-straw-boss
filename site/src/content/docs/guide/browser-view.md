@@ -179,6 +179,7 @@ ADE is for a day of development: your agents in a list at the left, and one conv
 Pick it with the switch at the start of the header. It has a view of its own, which starts as Quiet.
 
 - The list shows each project with its agents. A word stands beside those that need you, work, or are done. Subagents are folded under the agent that launched them.
+- An agent at rest says why: it watches something, looks again at a set time, stands in a line, or waits for somebody. **Stopped** means that it has work it could go on with and nothing will wake it. Open **Details** and press **Ask it to go on**.
 - Press an agent to read its conversation. Its question is at the end of it, with the answers to choose from.
 - **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.
 - Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself.
