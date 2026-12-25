@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ fcded061 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 8b749873 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -1979,7 +1979,7 @@ e2e 和 UAT 在送出車廂單之前，在協調者自己的分支上進行，�
 
 從 0.75.1 起，拒絕訊息會說明這一點：在 server 啟動後的 24 小時內，整合員的 `train_car` 拒絕訊息 `no forward by a tower carries head ...` 會寫出啟動時間與補救方式（協調者把車廂單再送給塔台一次，塔台再轉發一次），並說明這次啟動是留下了一份協調者用 `train_car state=restart` 讀取的重送清單（它收回了存檔副本；拒絕訊息不說這張車廂單在不在清單上），還是可能在沒人察覺下弄丟了那筆轉發（沒找到存檔副本，或拒收了它）；而車廂單在啟動之前就進來的塔台 run，會被告知再問一次門。未收車的轉發最多保留 24 小時，只留最新的 512 筆。收車以後，即使轉發過期，原整合員仍能憑同一專案的收件紀錄退車、卸車或改掛其他班次，直到車廂結束。改掛保留原本的交車與通知紀錄；車廂若在執行中的列車上，仍由那班列車處理。退回或卸下後要重新送車，仍需新的轉發。
 
-sb 核對已註冊的 pi 時，若查不到它的 session，或 Herdr 沒列出它所在窗格的任何前景程序，sb 會再查一次 session 和窗格。第二次仍查不清楚，`train_car` 就請你一分鐘後再試。若查到的是別的窗格、前景 PID 不符，或程序啟動時間不同，sb 會直接拒絕，不再重查。
+sb 核對已註冊的 pi 時，若查不到它的 session，或 Herdr 沒列出它所在窗格的任何前景程序，sb 會再查一次 session 和窗格。第二次仍查不清楚，`train_car` 就請你一分鐘後再試。若查到的是別的窗格、前景 PID 不符，或程序啟動時間（在 Linux 上是[出生值](#registering-a-worker)）不同，sb 會直接拒絕，不再重查。
 
 存檔副本是 server 資料夾裡的 `carbook/book.json`（資料夾權限 700、檔案 600，每次變更後以改名整份寫入，最多 16 MiB，只留放得下的最新紀錄），用旁邊 `carbook/seal.key` 裡的金鑰做 HMAC-SHA-256 加封。兩個檔案都以不阻塞的方式開啟，不是一般檔案就拒收，所以放在那裡的 FIFO 卡不住啟動。若有人沒用金鑰就改了副本，或副本遭截斷、超過大小上限、格式版本不受支援，server 會整份拒收（`cars-store-refused`），車廂簿從空的開始。以同一使用者身分執行的程序能讀取金鑰，修改副本後重新加封。這時 server 可能續送內容不實的結案通知，對應的通知檢查也可能因此通過。副本存的東西：塔台轉發過的車廂單（app、tickets、分支、head、各自帶的待辦、寄件者與收件者），存到轉發有效的 24 小時為止；有車廂單且仍在等車的收件和通知紀錄，排多久就留多久。車廂結束後保留三天，其餘歷史紀錄最多留一週。副本不存的東西：作為 server 事實的轉發本身、server 開過哪些火車、門為某張車廂單列出整合員的回答，以及各 session 的註冊。啟動時 server 什麼都不送，也不轉發任何東西（上面說的收回或退回已收下的車廂，在啟動後第一次查看時才發生）：它寫一行 log（`cars-store-restored`），而重送清單還有內容時，塔台的簡報多一行計數 `N held car slips from before the sb server's restart ...; their coordinators can list them with train_car state=restart`，不帶任何車廂資料。重送清單是啟動前持有的每節車廂（已收下且還沒結束），加上已轉發給整合員、但整合員在送出後還沒設定任何狀態的每張車廂單（所以車廂退回後重送的也算），最多 1,024 張（其餘在 log 裡計數）。`train_car state=restart`（不帶 project 的 `cars-read` 裡的 `restart` 段落）列出指名向 server 註冊的那個 session 的那幾行：它是協調者（對車廂單來說是轉發的寄件者 `fwd-from`，從不是車廂單自己寫的 `coordinator:` 欄位），或是整合員。如果兩次轉發的 app、工單集合、分支、寄件者與整合員都相同，舊單還沒收下，而新單仍待接收或已收下且尚未結束，清單就不再列舊單。同一個 app 和 head 再送給同一位整合員，不論分支和待辦，也取代舊單：那是更正它們。兩次轉發時間相同時，不判定先後。0.130.0 及更早版本的副本沒有記錄分支，其中的車廂單不做這項比對。這些行從最舊的排起，每次最多讀 200 行，每行寫出 app、tickets、完整 head、協調者和整合員，並標明是重送清單而不是事實。塔台對那個 app 和 head 的新轉發送到那位整合員（一個 head 送給兩個 app 就是兩行），或整合員重新設定車廂之後，那一行就離開清單；它的轉發或車廂過期時，那一行會更早消失，而啟動一天後（和轉發有效的時間一樣長）整份清單過期：這時 `train_car state=restart` 會說清單已過期、什麼都不列，簡報的計數行也會消失。協調者把每張車廂單再送給塔台一次，塔台再轉發一次，整合員依那筆轉發設定車廂。在那之前，或送出後的一天內，保留中的車廂單所寫的待辦，不會在缺它的情況下交車或結清。這份清單的私密程度，和讀它時所憑的註冊（`cars-register`）一樣：同一個使用者的程序，若在某個 session 的 pi 之前先以那個 session 註冊，就讀得到指名那個 session 的那幾行。在同一使用者的信任模型下，這被接受（老闆 2026-12-01 決定），因為清單不授權任何事。存下的車廂以歷史的形式回來：`cars-read` 會把它顯示給它的整合員，或它當初被收下時所屬的火車，帶著 `unconfirmed: "restart"`，歷史紀錄不列送達結果，也不帶 `dropped` 或 `landed` 狀態。只有通過上述檢查的收件，server 才會重新接管。車廂以 `returned`、`dropped` 或 `landed` 結案時，server 會在原始狀態和通知紀錄旁另存傳送標記（`terminalNotice`）。沒有標記的舊紀錄不會觸發補送，重啟幾次都一樣。有標記且通知還沒送達，server 下次檢查時就按原本的協調者、接手者、收工和塔台規則續送，期限從結案起算 24 小時。已送達、已上報塔台或已記入日誌的通知，重啟後都不重送。列車檢查這則通知、設定結案狀態的整合員等候送達時，都能採用這筆結果，即使整合員是從原收件人手中接手也一樣。只有磁碟上的車廂檔仍是同一次收件，server 才會更新通知日誌。車廂本身仍未確認：通知送達不會恢復列車或收件紀錄，也不能證明車廂已落地，或授權變更車廂狀態。存檔副本不存火車的開啟。在啟動後的 24 小時內，火車的 `train_car` 拒絕訊息 `this server did not open train ...` 會寫出啟動時間與補救方式：由它的整合員請塔台用同一份清單再開一次火車。若塔台開啟器的帳本（在磁碟上，重啟後仍在；火車的開啟在它的火車看板保留期間，超過 24 小時也留著）記著這個代號由同一位整合員開啟、清單寫的 base 和車廂與那次開啟相同（措辭可以不同，也可以列上之後加入火車的車廂），而且那次開啟起的 session 仍在帶著該代號 `sb_train` 的窗格裡跑，這次重開就把在線的火車收回來，不開新分頁。清單不同、換了整合員，或 session 已不在，都會被拒絕，拒絕訊息會說明是哪一種（`... a code is used once. It is not taken back: ...`）。0.136.0 之前寫下的帳本列沒有記 base 和車廂，所以那樣的火車只有逐字相同的原請求才收得回來。自 0.136.0 起，開啟的帳本列也記下火車存在之前 server 讀到的 remote；收回的火車和任何重複開啟一樣依那一列記下，所以能照常落地；帳本列沒有 remote 的，無法 land（老闆 2026-11-30、2026-12-03 決定）。解析不了的存檔紀錄會被丟掉並寫進 log（`cars-restore-dropped`）。
 
@@ -2006,7 +2006,7 @@ sb 核對已註冊的 pi 時，若查不到它的 session，或 Herdr 沒列出�
 
 ##### 檔案
 
-帳本（帶有 `index` 的 `trains/<project>/<app>.json`，以及每列火車一個檔案）仍然是模型的。trainboard（`<state>/trainboard/<project>/<code>/board.json` 和 `yard.json`）由擴充衍生；`<state>/trainboard/<project>/cars/` 是伺服器對車廂狀態和通知的 journal，由伺服器寫入，只在重新啟動後為了顯示才讀；伺服器自己的車廂簿副本是它資料夾裡的 `carbook/book.json`，journal 從不讀回車廂簿。車廂的驗收標籤是由程式依它檢查的證據所陳述的（完整證據檔案的種類，或 app 沒有要求時為無要求），而證據無法檢查時，標籤說它是未知的；模型在那裡寫的任何字都不顯示。
+帳本（帶有 `index` 的 `trains/<project>/<app>.json`，以及每列火車一個檔案）仍然是模型的。trainboard（`<state>/trainboard/<project>/<code>/board.json` 和 `yard.json`）由擴充衍生；在 Linux 上，寫入者的[出生值](#registering-a-worker)另存在它們旁邊的 `writer.json` 和 `yard-writer.json`，因為舊版會拒收帶有未知欄位的 board；`<state>/trainboard/<project>/cars/` 是伺服器對車廂狀態和通知的 journal，由伺服器寫入，只在重新啟動後為了顯示才讀；伺服器自己的車廂簿副本是它資料夾裡的 `carbook/book.json`，journal 從不讀回車廂簿。車廂的驗收標籤是由程式依它檢查的證據所陳述的（完整證據檔案的種類，或 app 沒有要求時為無要求），而證據無法檢查時，標籤說它是未知的；模型在那裡寫的任何字都不顯示。
 
 <details>
 <summary>細節</summary>
@@ -2874,7 +2874,7 @@ Herdr 會重用已關閉工作區的 id，所以記錄只在它的工作區還�
 
 - *何時詢問。* handler 立刻回答 `undecided`，讓 pi 自己的順序保持不變（先是 `--approve` 或 `--no-approve` 覆寫，再是 `trust.json` 中已儲存的決定，再是 `defaultProjectTrust`），除非同時符合：pi 在終端機上以它的 TUI 執行；這是行程的第一個 runtime（`/new`、`/resume` 或 `/fork` 到另一個資料夾，是 pi 自己的提示）；該資料夾或上層沒有儲存的決定（讀不到的 `trust.json` 算作一個決定：pi 會回報它）；`defaultProjectTrust` 是 `ask`；而且有一個讀取信任請求的 GUI 在為這個 Herdr 執行（`gui.json` 帶有 `trust: 1`，指名這個 Herdr 的 socket，沒有停止，並在 1 秒內回答）。
 
-  頁面只有在記錄的伺服器被證明就是正在執行的行程之後才取得 token：它的 pid 還活著，且它的啟動時間就是記錄的那個。在 macOS 和 Linux 上這是 `ps`，立刻完成。在 Windows 上，啟動時間是一次 CIM 讀取，快取冷的時候要 3.5 到 5 秒，所以新的 pi 可能要等到 6 秒，問題才會到達 GUI（如果 `gui.json` 指名一個存活、且讀取信任請求的伺服器，這個讀取在 pi 載入時就開始，所以到那時多半已在進行；6 秒內沒有拿到的啟動時間是未知，什麼都不送，pi 在終端機詢問）。指名已死亡 pid、已停止的伺服器，或什麼都沒有的 `gui.json`，不花任何等待，也不啟動 PowerShell。
+  頁面只有在記錄的伺服器被證明就是正在執行的行程之後才取得 token：它的 pid 還活著，且它的啟動時間就是記錄的那個。在 macOS 上這是 `ps`，立刻完成；在 Linux 上則是 `/proc` 提供的出生值（[server 保存什麼](#registering-a-worker)）。在 Windows 上，啟動時間是一次 CIM 讀取，快取冷的時候要 3.5 到 5 秒，所以新的 pi 可能要等到 6 秒，問題才會到達 GUI（如果 `gui.json` 指名一個存活、且讀取信任請求的伺服器，這個讀取在 pi 載入時就開始，所以到那時多半已在進行；6 秒內沒有拿到的啟動時間是未知，什麼都不送，pi 在終端機詢問）。指名已死亡 pid、已停止的伺服器，或什麼都沒有的 `gui.json`，不花任何等待，也不啟動 PowerShell。
 - *頻道。* pi 還沒有加入網，所以它透過 `<state>/trust/` 中的檔案（模式 700，檔案 600）與伺服器溝通：它的請求 `<id>.json`（它的行程、pane、角色、資料夾、信任會載入什麼，以及對資料夾和那些發現的 digest）、伺服器的 `<id>.answer.json`，以及 pi 的 `<id>.result.json`（哪一邊回答的），全都以 rename 寫入。在 Windows 上，資料夾必須位於使用者的設定檔之內（見 [Windows](#windows)）；其他地方 pi 在它的終端機詢問。伺服器只在 Herdr 是它自己的、它的行程還活著、而且 Herdr 列出它的 pane 時才列出請求；行程已結束的請求會被移除。是連結、屬於別人、太大，或 digest 與它的發現不符的檔案不會被讀取。
 - *競爭。* pi 的啟動提示一旦繪出就無法關閉，所以終端機印出三行（資料夾、「The question is in the Straw Boss window.」、「Press any key to answer here instead.」）並讀一個按鍵。GUI 的答案作為決定傳回給 pi（pi 的提示永遠不會出現）；按鍵則交給 pi 自己帶有全部選項的提示，警示則以在終端機回答而關閉；15 秒內沒有伺服器回答也同樣交出。等待期間的 `SIGINT` 或 `SIGTERM` 會移除請求。沒有任何東西逾時：智慧體不應因為沒有人看就信任或不信任一個資料夾。
 - *警示。* 每個資料夾和 digest 一個，不論有多少智慧體在等它，排序視為問題（它計入 HUD，Space 開啟它，提醒和聲音是等待的那種）。它指名資料夾和智慧體在哪裡執行，說明信任會載入資料夾的設定、擴充功能、skill、提示、佈景主題和 MCP 伺服器，並安裝它的設定所指名的套件（擴充功能和 MCP 伺服器在這台電腦上作為程式執行），列出資料夾裡有什麼（超過五項就收合），並提供**信任**（儲存在 `trust.json` 中該資料夾之下）、**只信任這一次**和**不信任**（只限這個行程，所以下一個智慧體會再問）。pi 的「信任上層資料夾」留在終端機。
@@ -3952,7 +3952,7 @@ pi-herdr-agents 沒有「父層還活著」的紀錄，所以對它的 worktree 
 
 ### 註冊 worker
 
-設有 `PI_SUBAGENT_ID` 的 pi（包括 Straw Boss 啟動的工作者）會在 `session_start` 時，透過控制 socket 對 sb server 送出 `procs-hello {pid, started, subagentId, sessionFile, pane, terminal, cwd}`，每 30 秒打一次 beat，結束時送出 `procs-bye`（重新載入或切換 session 會保留行程，所以不算 bye）。server 在自己的行程表中找到該 pid 並檢查啟動時間；它從 `cwd` 找出 worktree 根目錄（往上最近的 `.git` 是帶有 `gitdir:` 的檔案；在主 checkout 裡的 worker 沒有 worktree，也沒有 cwd 規則）。pid 在上一張行程表裡的 hello 直接從表中取得啟動時間，存活擁有者重複送來的 hello 不再比對受保護集合；較新的 pid 會讀一張新表。紀錄存放在 `<slot dir>/procs/owners.json`（權限 600），擁有者開始或結束時立刻寫入，快照或重複的 hello 最多每分鐘寫一次（server 結束時寫入還在等的變更）。
+設有 `PI_SUBAGENT_ID` 的 pi（包括 Straw Boss 啟動的工作者）會在 `session_start` 時，透過控制 socket 對 sb server 送出 `procs-hello {pid, started, birth, subagentId, sessionFile, pane, terminal, cwd}`，每 30 秒打一次 beat，結束時送出 `procs-bye`（重新載入或切換 session 會保留行程，所以不算 bye）。server 在自己的行程表中找到該 pid 並檢查出生值（Linux）或啟動時間；它從 `cwd` 找出 worktree 根目錄（往上最近的 `.git` 是帶有 `gitdir:` 的檔案；在主 checkout 裡的 worker 沒有 worktree，也沒有 cwd 規則）。pid 在上一張行程表裡的 hello 直接從表中取得啟動時間，存活擁有者重複送來的 hello 不再比對受保護集合；較新的 pid 會讀一張新表。紀錄存放在 `<slot dir>/procs/owners.json`（權限 600），擁有者開始或結束時立刻寫入，快照或重複的 hello 最多每分鐘寫一次（server 結束時寫入還在等的變更）。
 
 <details>
 <summary>細節</summary>
@@ -3960,9 +3960,9 @@ pi-herdr-agents 沒有「父層還活著」的紀錄，所以對它的 worktree 
 為了查明必須保護哪些行程，server 透過 Herdr 的 socket API，每次最多同時詢問八個 pane 的 shell 與前景行程。
 它會等所有請求完成，答案依 pane 順序保存，並跳過不再回應的 pane。
 
-如果 server 拒絕 hello，worker 會說一次，而它啟動的東西不會被清理；沒有 server 在執行時，會在下一次 beat 再試一次 hello。server 會拒絕 pid 是 Herdr server、pane 的 shell、shell、server 或 broker，或底下有 Herdr 或 pane 的 shell 的 hello。session 的資料夾、session 檔與通知函式在它啟動時讀取，絕不在 await 之後讀，所以進行中的重新載入不會在過期的情境上出錯。
+如果 server 拒絕 hello，worker 會說一次，而它啟動的東西不會被清理；沒有 server 在執行時，會在下一次 beat 再試一次 hello；在 Linux 上，0.188.1 或更舊版本的 worker 若啟動時間文字已對不上，也會這樣再試，因為時鐘校正可能移動了那段文字。server 會拒絕 pid 是 Herdr server、pane 的 shell、shell、server 或 broker，或底下有 Herdr 或 pane 的 shell 的 hello。session 的資料夾、session 檔與通知函式在它啟動時讀取，絕不在 await 之後讀，所以進行中的重新載入不會在過期的情境上出錯。
 
-**server 保存什麼。** 每 10 秒（上一次 tick 花了超過一秒時改為 30 秒，連續 10 次快的 tick 後回到 10 秒；第一次 tick 的成本記為 `procs-tick-cost`，每次改變頻率記為 `procs-tick-rate`），server 依 ppid 對每個存活擁有者的後代做快照，格式為（pid、啟動時間、pgid）。之後才換親的行程仍被視為該擁有者的。身分在每個地方都是 `(pid, start time)`，而且每個動作在執行之前都會再檢查一次。在 Linux 上，擁有者與它的快照還會保存出生值，也就是開機 ID 加上 `/proc/<pid>/stat` 的啟動刻度，並以它取代啟動時間文字來判斷：`ps` 是從開機時間算出那段文字，而開機時間會隨系統時鐘校正而移動（WSL2 大約每分鐘一次），存活的行程因此會被看成已經消失。
+**server 保存什麼。** 每 10 秒（上一次 tick 花了超過一秒時改為 30 秒，連續 10 次快的 tick 後回到 10 秒；第一次 tick 的成本記為 `procs-tick-cost`，每次改變頻率記為 `procs-tick-rate`），server 依 ppid 對每個存活擁有者的後代做快照，格式為（pid、啟動時間、pgid）。之後才換親的行程仍被視為該擁有者的。身分在每個地方都是 `(pid, start time)`，而且每個動作在執行之前都會再檢查一次。在 Linux 上，sb 每一筆以啟動時間指名行程的紀錄與請求，都會一併帶上它的出生值，也就是開機 ID 加上 `/proc/<pid>/stat` 的啟動刻度，並以出生值取代啟動時間文字來判斷（`src/procs/birth.ts`、`src/startof.ts` 的 `sameNow`）：`ps` 是從開機時間算出那段文字，而開機時間會隨系統時鐘校正而移動（WSL2 大約每分鐘一次），存活的行程因此會被看成已經消失，或被看成另一個行程。那段文字仍留在紀錄裡，供舊版讀取；0.188.1 或更舊版本的紀錄沒有出生值，就依文字比對，macOS 和 Windows 上也是如此。work store 是另一個套件，它的鎖仍然只有文字。
 
 **擁有者何時結束。** 在 `procs-bye` 時、它的 pid 已經消失或被重用時，或 Herdr 回報它的 pane 發生 `pane.exited` 或 `pane.closed` 且終端機 id 相符時（Herdr 會重用 pane id，所以終端機不同的 pane 的事件會被忽略）。在 server 停止期間結束的擁有者，會在 server 啟動時依 `owners.json` 清理。
 
