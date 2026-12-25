@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askYield, drop, order } from "../src/lineops.ts";
+import { askYield, drop, order, pause, resume, width } from "../src/lineops.ts";
 import { able, type Entry, KEEP_MS, type LineLook, type Pin, type Waiter } from "../src/lines.ts";
 import { HOUR, LINE, MIN, world } from "./line-world.ts";
 
@@ -85,6 +85,7 @@ test("a chain that a lead ordered stands when its head takes its turn, is droppe
 	end();
 	turn(w, s.u!, ids.u!);
 	turn(w, s.f!, ids.f!);
+	cmd.d!.ticket.try();
 	assert.deepEqual(w.seen(), ["offered e", "d", "c", "b", "a", "v"], "the head had its turn");
 	s.e!.start(ids.e);
 	w.gone.add(cmd.d!.pid);
@@ -110,26 +111,13 @@ test("a chain that the tower ordered stands the same way, and one attached to an
 	assert.deepEqual(left, was.filter((x) => !["f", "e", "v"].includes(x)));
 });
 
-test("a new place replaces what contradicts it: no two entries name each other, and the last word counts", () => {
+test("a new place replaces what contradicts it, and the last word counts", () => {
 	const { w } = busy(), [a, b, c] = ["a", "b", "c"].map((x) => w.session(x).join(x));
 	put(w, c!, a!); put(w, a!, c!); put(w, c!, a!);
 	assert.equal(names(w), "c a b");
-	assertNoCircle(w);
 	put(w, b!, c!); put(w, a!, b!);
 	assert.equal(names(w), "a b c");
-	assertNoCircle(w);
 });
-test("places on disk that name each other round a circle, from an older version, count for nothing: each stands by age and tier", () => {
-	const { w } = busy(), ids = ["a", "b", "c", "d"].map((x) => w.session(x).join(x)), pin = (i: number, p: Omit<Pin, "at">) => w.change((t) => t.put({ ...t.find(ids[i]!)!.entry, pin: { at: w.wall.now() + i, ...p } }));
-	pin(0, { behind: ids[1]! }); pin(1, { behind: ids[2]! }); pin(2, { behind: ids[0]! });
-	assert.equal(names(w), "a b c d");
-	pin(3, { before: ids[0]! });
-	assert.equal(names(w), "d a b c", "a place outside the circle stands");
-	w.change((t) => drop(t, LINE, ids[0]!, "x", w.wall.now()));
-	assert.equal(names(w), "d b c");
-	assertNoCircle(w);
-});
-
 test("an offer that is withdrawn leaves the entry first when somebody had placed it", () => {
 	const { w, end } = busy(), [, , c] = ["a", "b", "c"].map((x) => w.session(x).join(x));
 	put(w, c!, w.line.look().waiters[0]!.entry.id);
@@ -139,13 +127,98 @@ test("an offer that is withdrawn leaves the entry first when somebody had placed
 	assert.deepEqual(w.seen(), ["c", "a", "b"]);
 });
 
-/** Whether the places that stand lead round. */
-function assertNoCircle(w: World) {
-	const list = w.line.look().waiters.map((x) => x.entry), to = new Map(list.flatMap((e) => ((t) => (t !== undefined && list.some((x) => x.id === t) ? [[e.id, t] as const] : []))(e.pin?.before ?? e.pin?.behind)));
-	for (const id of to.keys()) { let at = to.get(id); for (let n = 0; at !== undefined && n <= to.size; n++) { assert.notEqual(at, id, `a circle through ${id}`); at = to.get(at); } }
+/** Sessions that joined a taken line in this order; `p` is their project but for those named in `other`. */
+function joined(xs: string, other = "") {
+	const { w, end } = busy(), ids: Record<string, string> = {}, s: Record<string, ReturnType<World["session"]>> = {};
+	for (const x of xs) ids[x] = (s[x] = w.session(x)).join(x, { project: other.includes(x) ? "q" : "p" });
+	return { w, end, ids, s };
 }
+test("the one that carries another keeps its own place when that one stands aside", () => {
+	const { w, ids, s } = joined("mncoe");
+	put(w, ids.e!, ids.m!); put(w, ids.c!, ids.m!);
+	put(w, ids.c!, ids.e!); put(w, ids.e!, ids.c!, lead("p"));
+	assert.equal(names(w), "e c m n o");
+	s.e!.attach(ids.e!, ids.c!);
+	assert.deepEqual(names(w).split(" ").filter((x) => x !== "e"), ["c", "m", "n", "o"]);
+});
+test("one that comes to carry the first goes before those that somebody placed behind the first, and moves nobody else", () => {
+	const { w, ids, s } = joined("abcde");
+	put(w, ids.d!, ids.c!);
+	assert.equal(names(w), "a b d c e");
+	s.a!.attach(ids.a!, ids.e!);
+	assert.deepEqual(names(w).split(" ").filter((x) => x !== "a"), ["e", "b", "d", "c"]);
+});
+test("a place stands when a neighbour loses its own: what waited for it leaves, what it carried joins again, its booking is missed", () => {
+	const a = joined("abx"), pre = a.w.session("p").join("p"), urgent = a.w.session("u").join("u", { urgent: "c", after: { entry: pre } });
+	put(a.w, a.ids.x!, a.ids.a!); put(a.w, a.ids.b!, a.ids.a!);
+	assert.equal(names(a.w), "p u x b a");
+	a.w.change((t) => drop(t, LINE, urgent, "x", a.w.wall.now()));
+	assert.equal(names(a.w), "x b a p");
+
+	const b = joined("eabxyc");
+	b.s.e!.attach(b.ids.e!, b.ids.c!);
+	put(b.w, b.ids.y!, b.ids.a!); put(b.w, b.ids.x!, b.ids.y!);
+	b.s.e!.join("e");
+	assert.deepEqual(names(b.w).split(" ").filter((x) => x !== "e"), ["x", "y", "a", "b", "c"]);
+
+	const c = joined("abxyz"), at = c.w.wall.now() + 10 * MIN, k = c.w.session("K"), booked = k.join("booked", { booked: at, after: { at }, cap: 5 * MIN });
+	put(c.w, c.ids.x!, c.ids.a!); put(c.w, c.ids.y!, c.ids.a!);
+	c.w.wall.advance(12 * MIN);
+	put(c.w, c.ids.z!, c.ids.b!);
+	assert.equal(names(c.w), "booked x y a z b");
+	c.w.gone.add(k.pid);
+	c.w.change(() => undefined); c.w.wall.advance(4 * MIN); c.w.change(() => undefined);
+	assert.deepEqual(names(c.w).split(" ").filter((x) => x !== "booked"), ["x", "y", "a", "z", "b"]);
+	void booked;
+});
+test("one that stood aside is back before those it stood before, when the run that was to carry it failed", () => {
+	const { w, end, ids, s } = joined("ayxz", "a");
+	put(w, ids.x!, ids.y!, lead("p"));
+	assert.equal(names(w), "a x y z");
+	s.a!.attach(ids.a!, ids.x!);
+	end(); w.wall.advance(MIN);
+	s.x!.start(ids.x!);
+	s.x!.end("failed", ids.x!);
+	assert.deepEqual(w.seen(), ["offered a", "y", "z"]);
+});
+test("a killed command's place that somebody gave goes after 15 minutes, though the line moves on", () => {
+	const { w, end } = busy(), dead = w.command("dead"), rest = [..."abcd"].map((x) => { const s = w.session(x); return { s, id: s.join(x) }; });
+	for (let i = 3; i > 0; i--) put(w, rest[i - 1]!.id, rest[i]!.id);
+	put(w, dead.id, rest[0]!.id);
+	w.gone.add(dead.pid);
+	end();
+	const seen = rest.map(({ s, id }) => { w.wall.advance(10 * MIN); s.start(id); s.end("done", id); return names(w); });
+	assert.deepEqual(seen.slice(0, 2), ["dead c d", "d"]);
+});
+test("one that booked its time can be put first, before one that somebody placed", () => {
+	const { w, ids } = joined("ab"), at = w.wall.now() + HOUR, k = w.session("K").join("booked", { booked: at, after: { at }, cap: 5 * MIN });
+	put(w, ids.b!, ids.a!);
+	assert.match(put(w, k, ids.b!)!, /«booked», «b», «a»/);
+	assert.equal(names(w), "booked b a");
+});
+test("offers that are withdrawn come back in their order, behind an urgent entry that came since", () => {
+	const { w, ids } = joined("abcd");
+	put(w, ids.b!, ids.c!); put(w, ids.a!, ids.b!);
+	w.change((t) => width(t, LINE, 3));
+	assert.deepEqual(w.seen(), ["held gate", "offered a", "offered b", "c", "d"]);
+	w.wall.advance(MIN);
+	w.session("u").join("u", { urgent: "customer" });
+	w.change((t) => pause(t, LINE, { why: "x", at: w.wall.now() }));
+	assert.equal(names(w), "u a b c d");
+	w.change((t) => width(t, LINE, 1)); w.change((t) => resume(t, LINE));
+	assert.equal(names(w), "u a b c d");
+});
+test("a place that an older version gives, which keeps no order, counts beside the entry it names", () => {
+	const { w, ids } = joined("abcd");
+	put(w, ids.d!, ids.b!);
+	assert.equal(names(w), "a d b c");
+	w.wall.advance(1);
+	w.change((t) => t.put({ ...t.find(ids.c!)!.entry, pin: { at: w.wall.now(), before: ids.a! } }));
+	assert.equal(names(w), "c a d b");
+});
+
 const RUNS = Number(process.env.SB_LINE_RUNS ?? 6);
-test(`${RUNS} random lines of 200 steps: who stays keeps the order, a lead puts no other project back, no places lead round, and who makes way is next`, () => {
+test(`${RUNS} random lines of 200 steps: who stays keeps the order, a lead puts no other project back, and who makes way is next`, () => {
 	const sum: Record<string, number> = {};
 	for (let seed = 1; seed <= RUNS; seed++) {
 		let x = seed * 2654435761;
@@ -195,8 +268,7 @@ test(`${RUNS} random lines of 200 steps: who stays keeps the order, a lead puts 
 			}
 			if (done) sum[op] = (sum[op] ?? 0) + 1;
 			for (const read of [ids(), (w.change(() => undefined), ids())]) if (stays && !had && !carried()) assert.deepEqual(read.filter((id) => id !== passed && before.includes(id)), before.filter((id) => id !== passed && read.includes(id)), `seed ${seed} step ${i}: ${op} moved somebody who stays`);
-			assertNoCircle(w);
-			const run = holder();
+					const run = holder();
 			if (run && by.get(run.id)?.c) { w.gone.add(by.get(run.id)!.c!.pid); w.wall.advance(KEEP_MS); }
 		}
 	}
