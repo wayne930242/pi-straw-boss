@@ -176,28 +176,37 @@ Enter 看內容或改答案 · s 送出 · Esc 離開
 ### Focus, drafts and recovery
 
 Herdr shows the pane as waiting for an answer while the sheet is open.
-When the tool opens the sheet, or a refresh closes a detail or confirmation, the footer asks for a one-second pause and then says **Ready**.
-Even Esc restarts the pause. Opening the sheet by command needs no pause.
+When the tool opens the sheet, the footer says **Press ↑ or ↓ to begin; Esc closes**.
+The same lock applies to restored drafts, a refresh that closes a detail or confirmation, and a change to or removal of the card under the list cursor.
+Waiting never unlocks the sheet. Opening it by command without a draft needs no unlocking.
+The first arrow moves the cursor, and consecutive arrows move it even before the next frame. Opening, marking and sending require a frame showing the target.
+Typing within 30 ms of the unlocking arrows keeps the sheet locked.
+If Enter arrives during a check, the confirmation says **Checking…**. The same check accepts that Enter once if the confirmation still stands and the marked versions match.
 Outside the editor, a paste, a multi-character event or a burst of keys less than 30 ms apart cannot mark or send a card.
 If the card closes during an edit, the text stays available to copy. Enter sends nothing.
 
 The editor counts remaining characters against 2,048 bytes for a condition or 8,192 for an answer, preserving excess text for editing.
 A paste keeps tabs and newlines and reports the number of other control characters removed.
 A failed look pauses sending until the server answers and the sheet checks the card versions again.
-After 60 seconds of failures the sheet closes and reports the draft it kept. It restores the draft only for the same card and digest.
+After 60 seconds of failures the sheet closes and reports what it kept. It restores a draft only for the same session, card and digest.
+On `/new`, quit or a changed or closed card, the terminal prints the draft for copying, never in the tool result.
+Held Backspace, ← and → repeat in the editor, including in Kitty terminals.
 The collector's status line follows a rotation and returns after a teammate's turn.
 
 ### 清單操作與草稿
 
 打開清單時，Herdr 會顯示這個分頁正在等你回答。
-自己輸入 `/boss auto ask` 可直接操作。智慧體打開清單，或更新時從卡片或確認畫面退回清單，要先停一秒，等底下出現「可以操作」。
-這一秒內連 Esc 也不生效，按鍵會重新計時。
+自己輸入 `/boss auto ask` 可直接操作，重開草稿時除外。
+智慧體打開清單、重開草稿、更新後自動退回清單，或游標所在的卡片變更或關閉時，底下會顯示「按 ↑ 或 ↓ 開始作答，Esc 先關閉」。
+等再久也不會解鎖。第一下箭頭就會移動游標，連按也算；要打開、勾選或送出，必須先看到對應的畫面。
+解鎖的箭頭與打字相隔不到 30 毫秒，清單仍會鎖住。
 在清單或確認畫面貼上文字、一次輸入多個字元，或接連按鍵相隔不到 30 毫秒，都不會勾選或送出。
 
 箭頭旁的數字表示畫面上方和下方各還有幾張卡或幾行字。
 按 `a` 勾選本專案的建議，按 `A` 勾選所有專案的建議，都只勾選顯示過的版本。
 卡片裡還有選項沒顯示過，按 Enter 會先捲到那裡。
 按 `s` 核對張數和種類，確認每張都顯示過，再按 Enter 送出。
+看到「檢查中」不用再按一次。確認畫面還在、勾選的卡片也都沒變，檢查通過就會送出。
 按 ← 修改，按 Esc 離開不送，其他鍵退回清單。
 同一個工作階段執行 `/reload` 會保留勾選，內容改過的卡片除外。
 
@@ -205,7 +214,9 @@ The collector's status line follows a rotation and returns after a teammate's tu
 貼上時保留換行和定位字元，並顯示移除了幾個控制字元。
 打字時卡片已回答或撤回，仍可複製文字，按 Enter 不會送出。
 伺服器沒有回應時暫停送出，等連線恢復、核對卡片版本後才能送。
-連續一分鐘沒有回應才關閉清單，並告知草稿已保留。重開時只會把草稿填回同一張、內容沒改過的卡片。
+連續一分鐘沒有回應才關閉清單，並告知保留了什麼。重開時只會把草稿填回同一個工作階段中同一張、內容沒改過的卡片。
+執行 `/new`、退出程式，或卡片變更或關閉時，終端機會顯示草稿原文讓你複製，不會把原文傳給工具。
+編輯時按住 Backspace、← 或 → 可以連續刪字或移動，使用 Kitty 鍵盤協定的終端機也一樣。
 收集問題的分頁輪替後，接手的分頁會顯示回報數和待決張數。隊友的回合結束後，這些數字也會再顯示。
 
 ## The answer

@@ -15,9 +15,10 @@ The alert grants nothing and leaves auto mode off. Send another alert to change 
 
 Open `/boss auto ask` whenever you like, even before everyone replies.
 
-If the agent opens the sheet for you, pause for one second until the bottom line says **Ready**.
-Until then, the sheet ignores every key, including Esc.
-The same pause applies if a refresh returns you to the list.
+If the agent opens the sheet, **press ↑ or ↓ to begin, or Esc to close it**.
+The first arrow moves the cursor. Waiting, typing or pasting won’t unlock the sheet.
+The same rule applies when a draft reopens, a refresh returns you to the list or the card under the cursor changes or closes.
+Otherwise, you can use the sheet immediately when you open it yourself.
 
 - Move with ↑↓. The arrows and counts show how many cards are above or below the screen.
   Press Space to toggle a card, `a` to mark recommendations in this project or `A` for all projects.
@@ -27,6 +28,7 @@ The same pause applies if a refresh returns you to the list.
   Pick an option, press `n` to add a condition, write your own answer or decline.
   Choose separately for each wait card.
 - Press `s` to review the counts, then Enter to send your answers directly to the askers.
+  If you see **Checking…**, one Enter is enough. If a marked card changes or closes, nothing is sent.
   Press ← to edit or Esc to leave without sending. Other keys return to the list.
   Pasting or holding a key cannot confirm a batch.
 - Esc from the list and ten minutes of inactivity both close the sheet without sending.
@@ -40,6 +42,8 @@ If someone answers or withdraws the card while you type, you can still copy your
 If the server stops responding, the sheet pauses sending while it retries.
 After a minute without a reply it closes and tells you what it kept.
 Reopen the sheet in the same session to resume the draft if the card is unchanged.
+If the card changes or closes, you start a new session with `/new`, or you quit, the terminal shows the draft for you to copy instead.
+Neither drafts nor marks carry over to another session.
 
 Check the target time and outstanding cards when you start `/boss auto on`.
 Unanswered cards wait for you, even for reversible changes. After `/boss auto off`, use `/boss auto ask` to answer them.
