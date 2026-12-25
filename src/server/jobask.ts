@@ -48,7 +48,12 @@ export function createAsk(d: AskDeps) {
 	const listing = new Map<string, { at: number; device: string; done(names: { name: string; kind: JobKind }[]): void }>();
 	const listed = new Map<string, { at: number; names: { name: string; kind: JobKind }[] }>();
 	let purged = 0;
-	const pushState = (a: AskRecord, s: AskRecord["states"][number]) => writeAsk(d.stateDir, { ...a, states: [...a.states, s] });
+	// The result or refusal wakes the requester; a queue note does not. Restore once, not on every net reading.
+	const due = new Map<string, string>();
+	const remember = (a: AskRecord) => a.result || a.states.some((s) => s.op === "refused" || s.op === "stale") ? due.delete(a.id) : due.set(a.id, a.session);
+	let seeded = false;
+	const save = (a: AskRecord) => { writeAsk(d.stateDir, a); remember(a); };
+	const pushState = (a: AskRecord, s: AskRecord["states"][number]) => save({ ...a, states: [...a.states, s] });
 	const tell = async (a: AskRecord, text: string, quiet = false) => {
 		const to = await d.deliver.deliver({ session: a.session, ...(a.ws ? { ws: a.ws } : {}) }, text, { quiet });
 		if (!quiet) { const now = readAsk(d.stateDir, a.id); if (now) writeAsk(d.stateDir, { ...now, delivered: to }); }
@@ -87,7 +92,7 @@ export function createAsk(d: AskDeps) {
 			}
 		}
 		const result = { outcome: w.outcome, ...(w.exit !== undefined ? { exit: w.exit } : {}), ms: w.ms, ...(w.sha ? { sha: w.sha } : {}), line: w.line, ...(file ? { file } : {}) };
-		writeAsk(d.stateDir, { ...a, result, states: [...a.states, { op: "result", at: d.now() }] });
+		save({ ...a, result, states: [...a.states, { op: "result", at: d.now() }] });
 		void tell(a, resultLine(a, result));
 	};
 
@@ -107,11 +112,11 @@ export function createAsk(d: AskDeps) {
 		}
 		const id = randomBytes(16).toString("hex"), sent: JobRun = { kind, ...run, why: jobLine(run.why, JOB_LIMITS.why), tier, by: jobLine(c.name, JOB_LIMITS.by) };
 		const a: AskRecord = { v: 1, id, n: nextAskN(d.stateDir, kind), kind, session: c.session, sessionName: c.name, ...(c.ws ? { ws: c.ws } : {}), team: target.team, device: target.id, deviceLabel: restrictLabel(target.label), sent, at: d.now(), states: [{ op: "sent", at: d.now() }] };
-		writeAsk(d.stateDir, a);
+		save(a);
 		try {
 			await holder.sendJob(target.team, target.id, { op: "run", id, ...sent });
 		} catch (error) {
-			writeAsk(d.stateDir, { ...a, states: [...a.states, { op: "refused", at: d.now(), why: `not sent: ${(error as Error).message.slice(0, 200)}` }] });
+			save({ ...a, states: [...a.states, { op: "refused", at: d.now(), why: `not sent: ${(error as Error).message.slice(0, 200)}` }] });
 			return { ok: false, error: `Nothing was sent to ${box}: ${(error as Error).message}` };
 		}
 		d.log("job-sent", { kind, name: sent.name, to: target.short, id: id.slice(0, 8) });
@@ -182,6 +187,10 @@ export function createAsk(d: AskDeps) {
 				case "approve": case "decline": return d.decide(body, c);
 				default: return { ok: false, error: "action is run, evidence, list, status, cancel, approve or decline" };
 			}
+		},
+		waking(): Set<string> {
+			if (!seeded) { readAsks(d.stateDir).forEach(remember); seeded = true; }
+			return new Set(due.values());
 		},
 		/** The requester's look: a request with no answer for 15 minutes gets one note, and one with none in 24 hours is refused here as stale. */
 		async tick(): Promise<void> {

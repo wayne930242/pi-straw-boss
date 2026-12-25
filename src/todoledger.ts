@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import {untilOf} from './pool/timeblock.ts';
+import { deadline, untilOf } from './todo/deadline.ts';
 export {untilOf};
 import { isTier } from "./priority.ts";
 import { fromJournal } from "./todo/journal.ts";
@@ -89,7 +89,7 @@ export function todoDeadlines(snapshot: unknown): Map<number, number> {
 	const dates = new Map<number, number>();
 	if (isObject(snapshot) && Array.isArray(snapshot.tasks)) for (const t of snapshot.tasks) {
 		const s = t?.metadata?.until, who = t?.metadata?.waitsOn;
-		const at = untilOf(s) ?? (typeof who === "string" && who.trim() ? 8.64e15 : undefined); // No scheduled return: last representable instant.
+		const at = deadline(untilOf(s), who);
 		if (at !== undefined) dates.set(t.id, at);
 	}
 	return dates;

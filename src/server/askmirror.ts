@@ -94,7 +94,13 @@ export function viewsOf(open: AskRecord[], net: Pick<Net, "bases" | "head">): As
 export function countOn(net: Pick<Net, "bases">, views: AskView[]): void {
 	const n = new Map<string, number>();
 	for (const v of views) if (v.unit) n.set(v.unit, (n.get(v.unit) ?? 0) + 1);
-	const put = (u: { key: string; subs: Unit[]; asks?: number }) => { if (n.has(u.key)) u.asks = n.get(u.key); u.subs.forEach(put); };
+	// Direct boss Asks arrive after the net's reading. Mirrors already have their card or dialog there.
+	const direct = new Set(views.flatMap((v) => v.kind === "boss" && v.unit ? [v.unit] : []));
+	const put = (u: { key: string; subs: Unit[]; asks?: number; rest?: Unit["rest"] }) => {
+		if (n.has(u.key)) u.asks = n.get(u.key);
+		if (direct.has(u.key) && u.rest && u.rest.why !== "you") u.rest = { why: "you", answer: "conversation" };
+		u.subs.forEach(put);
+	};
 	for (const b of net.bases) {
 		if (b.box) continue;
 		if (b.tower) put(b.tower);

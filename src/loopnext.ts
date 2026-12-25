@@ -1,6 +1,6 @@
 import type { Loops } from "./rest.ts";
 
-// When a session's loops wake it next, from pi-loop-monitor's own file (`~/.pi/loops/loops-<session>.json`). Its scheduler keeps the times in memory only, so they are worked out here by its rules: the next minute its cron names in
+// When a session's loops wake it next, from pi-todo-monitor 0.2.0's own file (`~/.pi/loops/loops-<session>.json`). Its scheduler keeps the times in memory only, so they are worked out here by its rules: the next minute its cron names in
 // local time, and a delay taken from the loop's id that is the same each time. tests/rest-facts.test.ts holds both to the installed package.
 
 const RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 6]] as const;
@@ -41,7 +41,7 @@ export function delayOf(id: string, recurring: boolean, cron: string): number {
 	return Math.floor(recurring ? part * (step <= 30 ? step / 2 : 30) * 60 * 1000 : part * 90 * 1000); // in the package's own order, or it is a millisecond off
 }
 
-interface Entry { id?: unknown; status?: unknown; recurring?: unknown; createdAt?: unknown; expiresAt?: unknown; maxFires?: unknown; fireCount?: unknown; trigger?: { type?: unknown; schedule?: unknown; cron?: unknown }; dynamic?: { nextWakeAt?: unknown } }
+interface Entry { id?: unknown; status?: unknown; recurring?: unknown; createdAt?: unknown; expiresAt?: unknown; maxFires?: unknown; fireCount?: unknown; trigger?: { type?: unknown; schedule?: unknown; cron?: unknown }; dynamic?: { nextWakeAt?: unknown; awaitingUpdate?: unknown } }
 /** The loops of a file that can still wake the session, and the first time one does. One that is paused, over, or would come only after its end wakes nobody; one without a time, or whose time cannot be told, counts without it. */
 export function loopsOf(file: unknown, now: number): Loops | undefined {
 	const list = (file as { loops?: unknown } | null | undefined)?.loops;
@@ -50,7 +50,10 @@ export function loopsOf(file: unknown, now: number): Loops | undefined {
 	let n = 0;
 	for (const l of list as (Entry | null)[]) {
 		const ends = num(l?.expiresAt) ?? Infinity, most = num(l?.maxFires);
-		if (l?.status !== "active" || ends <= now || (most && (num(l.fireCount) ?? 0) >= most)) continue;
+		if (l?.status === "paused") continue;
+		if (l?.status !== "active") return undefined;
+		if (ends <= now || (most && (num(l.fireCount) ?? 0) >= most)) continue;
+		if (l.trigger?.type === "dynamic" && l.dynamic?.awaitingUpdate === true) continue;
 		const cron = l.trigger?.type === "cron" ? l.trigger.schedule : l.trigger?.type === "hybrid" ? l.trigger.cron : undefined;
 		if (typeof cron === "string") {
 			const delay = delayOf(String(l.id), l.recurring === true, cron), at = nextCron(cron, Math.max(now - delay, num(l.createdAt) ?? 0)), fires = at === undefined ? undefined : at + delay;

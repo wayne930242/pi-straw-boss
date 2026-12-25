@@ -1,19 +1,22 @@
 import type { Place } from "./lineforecast.ts";
+import { deadline, NO_RETURN, untilOf } from "./todo/deadline.ts";
 
 // Why an agent rests (docs/specs/2026-12-24-ade.md §4, "Why an agent rests"): one rule for mains, workers and subagents, from facts, worked out by the server (restnet.ts). The page only says and draws the result.
 // Pure and free of Node, since the page reads the open agent's todos by the same rule the session counts them by.
 
 /** An agent at rest this long, with work it could go on with, has stopped. */
 export const STOP_MS = 5 * 60_000;
-export type Reason = "stopped" | "watch" | "wake" | "line" | "wait" | "using" | "none";
+export type Reason = "you" | "stopped" | "watch" | "wake" | "line" | "wait" | "using" | "none";
 /** Whom or what: `key` only when a live unit of the net has the name. */
 export interface Named { who?: string; key?: string }
-/** The record a unit carries in the snapshot; none while it works or waits for the boss (its mark says so), and none when the reason is not known. `stopped` counts from `end`: until STOP_MS after it the agent has just stopped (`restNow`). */
+/** The record a unit carries in the snapshot; none while it works without a question for the boss, and none when the reason is not known. `stopped` counts from `end`: until STOP_MS after it the agent has just stopped (`restNow`). */
 export interface Rest extends Named {
 	why: Reason;
+	/** you: where the boss answers. */ answer?: "terminal" | "conversation" | "card";
 	/** stopped: when its last turn ended. */ end?: number;
 	/** wake: the next look. watch: that too, when there is one. wait: until when. */ at?: number;
 	/** stopped: the todos it can go on with. line: its place. */ n?: number;
+	/** The resource-line entry in this same snapshot, for the open sheet's forecast. */ entry?: string;
 	/** watch: since when, for a `boss_watch` (a monitor's own record says it). */ since?: number;
 	/** wake: a quota pause ends then. */ quota?: true;
 	/** Its snoozed todos, which it could go on with otherwise. */ off?: number[];
@@ -22,7 +25,7 @@ export interface Loops { n: number; /** The next time one fires; none when all w
 export interface Wait extends Named { at?: number }
 /** What is known of an agent. A field that is absent where it says so could not be read. */
 export interface Facts {
-	you?: boolean; turn?: boolean;
+	you?: boolean; turn?: boolean; uncertain?: boolean;
 	/** When its last turn ended; absent: not known. */ end?: number;
 	/** Absent: not known. `free`: open, not blocked, waiting for nobody, not snoozed. */ todo?: { open: number; free: number; wait?: Wait };
 	monitor?: boolean;
@@ -33,19 +36,20 @@ export interface Facts {
 	/** When its quota pause ends. */ paused?: number;
 }
 
-/** The reason, highest first: you, stopped, watch, wake, line, wait, nothing. Undefined when it cannot be told: never "stopped" from a fact that is missing. */
+/** The reason, highest first: you, stopped, line, watch, wake, wait, nothing. Undefined when it cannot be told: never "stopped" from a fact that is missing. */
 export function restOf(f: Facts, now: number): Rest | "you" | "turn" | undefined {
 	if (f.you) return "you";
 	if (f.turn) return "turn";
-	const { todo, watches, loops, places } = f, paused = f.paused !== undefined && f.paused > now ? f.paused : undefined, known = Boolean(todo && watches && loops && places);
+	const { todo, watches, loops, places } = f, paused = f.paused !== undefined && f.paused > now ? f.paused : undefined, known = Boolean(!f.uncertain && todo && watches && loops && places);
 	const quiet = !f.monitor && !watches?.length && !loops?.n && !places?.length && !f.kids.length && paused === undefined;
 	if (known && quiet && todo!.free > 0) return f.end === undefined ? undefined : { why: "stopped", end: f.end, n: todo!.free };
 	const at = paused ?? loops?.at, next = at === undefined ? {} : { at }, queued = places?.find((p) => p.at === "waiting");
+	// A turn run often waits inside the very monitor that would otherwise hide its place.
+	if (queued) return { why: "line", who: queued.line, ...(queued.place === undefined ? {} : { n: queued.place }), ...(queued.entry ? { entry: queued.entry } : {}) };
 	if (f.monitor) return { why: "watch", ...next };
 	if (watches?.length) return { why: "watch", ...watches[0], ...next };
 	if (at !== undefined) return { why: "wake", at, ...(paused !== undefined ? { quota: true } : {}) };
 	if (loops?.n) return { why: "watch" }; // only an event wakes it, and that has no time
-	if (queued) return { why: "line", who: queued.line, ...(queued.place === undefined ? {} : { n: queued.place }) };
 	if (f.kids.length) return { why: "wait", ...f.kids[0] };
 	if (todo && todo.open > 0 && todo.free === 0 && todo.wait) return { why: "wait", ...todo.wait };
 	if (places?.length) return { why: "using", who: places[0]!.line };
@@ -63,11 +67,14 @@ export interface Block { on?: string; at?: number }
 export interface Held<T> extends Block { task: T }
 /** The open todos of a list, those that can go on now and those that cannot. A blocker the list no longer holds blocks nothing; one handed over blocks until its work landed. `due`: when the first of them is free by time alone. */
 export function standing<T extends Task>(list: readonly T[], now: number): { open: number; free: T[]; held: Held<T>[]; due?: number } {
-	const byId = new Map(list.map((t) => [t.id, t])), later = (t: Task) => ((at) => (at !== undefined && at > now ? at : undefined))(typeof t.until === "string" ? Date.parse(t.until) : t.until);
+	const byId = new Map(list.map((t) => [t.id, t]));
+	const later = (t: Task) => {
+		const at = deadline(typeof t.until === "number" ? t.until : untilOf(t.until), t.waitsOn);
+		return at !== undefined && at > now ? at : undefined;
+	};
 	const block = (t: Task, seen: ReadonlySet<number>): Block | undefined => {
 		const at = later(t);
-		if (t.waitsOn) return { on: t.waitsOn, ...(at === undefined ? {} : { at }) };
-		if (at !== undefined) return { at };
+		if (at !== undefined) return { ...(t.waitsOn ? { on: t.waitsOn } : {}), ...(at === NO_RETURN ? {} : { at }) };
 		for (const id of t.blockedBy ?? []) {
 			const b = byId.get(id);
 			if (!b || (b.status === "completed" && !b.riding)) continue;
@@ -81,7 +88,7 @@ export function standing<T extends Task>(list: readonly T[], now: number): { ope
 		const why = block(task, new Set([task.id]));
 		why ? held.push({ task, ...why }) : free.push(task);
 	}
-	const due = open.flatMap((t) => (t.waitsOn ? [] : (later(t) ?? [])));
+	const due = open.flatMap((t) => later(t) ?? []).filter((at) => at !== NO_RETURN);
 	return { open: open.length, free, held, ...(due.length ? { due: Math.min(...due) } : {}) };
 }
 
@@ -99,14 +106,14 @@ export function named(text: string, { units, items = [] }: Names): Named {
 /** A snooze of a todo that could go on, or of the whole main (no `todo`): snooze.ts. */
 export interface Hold { at: number; until: number; todo?: number; watch?: string }
 /** What the session itself knows, sent with its dialogs (restfacts.ts, bridge.ts). `loops` and `todo` are absent when they could not be read. */
-export interface RestWire { turn?: true; end?: number; loops?: Loops; todo?: { open: number; free: number; wait?: Block }; held?: Hold[]; paused?: number; /** The subagents its host runs. */ kids?: number }
+export interface RestWire { /** A silent restore or a reply we cannot confirm. */ uncertain?: true; turn?: true; end?: number; loops?: Loops; todo?: { open: number; free: number; wait?: Block }; held?: Hold[]; paused?: number; /** The subagents its host runs. */ kids?: number }
 export const WAIT_TEXT = 120, HOLDS = 20;
 const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const opt = (v: unknown) => v === undefined || whole(v);
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** What the hub keeps of a bridge's word: known fields in shape, or nothing at all, which is "not known". */
 export function wireOf(v: unknown): RestWire | undefined {
-	if (!obj(v) || !opt(v.end) || !opt(v.paused) || !opt(v.kids) || (v.turn !== undefined && v.turn !== true)) return undefined;
+	if (!obj(v) || (v.uncertain !== undefined && v.uncertain !== true) || !opt(v.end) || !opt(v.paused) || !opt(v.kids) || (v.turn !== undefined && v.turn !== true)) return undefined;
 	const { loops, todo, held } = v as unknown as RestWire;
 	if (loops !== undefined && !(obj(loops) && whole(loops.n) && opt(loops.at))) return undefined;
 	const wait = obj(todo) ? todo.wait : undefined;
@@ -114,7 +121,7 @@ export function wireOf(v: unknown): RestWire | undefined {
 	if (held !== undefined && !(Array.isArray(held) && held.length <= HOLDS && held.every((h) => obj(h) && whole(h.at) && whole(h.until) && opt(h.todo) && (h.watch === undefined || typeof h.watch === "string")))) return undefined;
 	const on = wait?.on?.replace(/[\p{Cc}\p{Cf}]+/gu, " ").trim().slice(0, WAIT_TEXT);
 	return {
-		...(v.turn ? { turn: true } : {}), ...(v.end !== undefined ? { end: v.end as number } : {}), ...(v.paused !== undefined ? { paused: v.paused as number } : {}), ...(v.kids ? { kids: v.kids as number } : {}),
+		...(v.uncertain ? { uncertain: true } : {}), ...(v.turn ? { turn: true } : {}), ...(v.end !== undefined ? { end: v.end as number } : {}), ...(v.paused !== undefined ? { paused: v.paused as number } : {}), ...(v.kids ? { kids: v.kids as number } : {}),
 		...(loops ? { loops: { n: loops.n, ...(loops.at !== undefined ? { at: loops.at } : {}) } } : {}),
 		...(todo ? { todo: { open: todo.open, free: todo.free, ...(on || wait?.at !== undefined ? { wait: { ...(on ? { on } : {}), ...(wait?.at !== undefined ? { at: wait.at } : {}) } } : {}) } } : {}),
 		...(held?.length ? { held: held.map(({ at, until, todo: id, watch }) => ({ at, until, ...(id !== undefined ? { todo: id } : {}), ...(watch !== undefined ? { watch } : {}) })) } : {}),

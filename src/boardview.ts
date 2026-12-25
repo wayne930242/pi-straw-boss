@@ -5,6 +5,7 @@ import { createPoolReader } from "./pool/reader.ts";
 import { type PoolRow, poolRows } from "./pool/view.ts";
 import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, type Src } from "./board.ts";
 import { cachedWaits, queueFacts } from "./heavy/waits.ts";
+import { queueDir, readTickets } from "./capqueue.ts";
 import { type Background, backgroundText } from "./background.ts";
 import { lineEntries } from "./boardline.ts";
 import type { Plan } from "./boardplan.ts";
@@ -119,7 +120,20 @@ export function cachedEntries(read: (dir: string) => Entry[] = lineEntries) {
 /** What the net reads the board through (`netSource`'s `board`): nothing when there is no row, so an empty computer's snapshot has no `board`. A failed read leaves the board out and the net up. `entries`: how the folder is parsed (a test counts it). */
 export function boardSeam(o: { dir: string; now(): number; entries?: (dir: string) => Entry[] }) {
 	const entries = cachedEntries(o.entries), waits = cachedWaits(dirname(o.dir), queueFacts), begin = displayJson(), pool = createPoolReader(dirname(o.dir));
+	// Non-mains have no capacity row. Launch files are replaced by rename: one directory stamp per reading.
+	const queue = queueDir(capDir(o.dir));
+	let sign: string | undefined, launches = new Map<string, string>();
 	return { begin, waits: () => waits(o.now()),
+		launches(): ReadonlyMap<string, string> | null {
+			try {
+				const stat = statSync(queue, { bigint: true, throwIfNoEntry: false }), next = stat && stamp(stat);
+				if (next !== sign) {
+					launches = new Map(stat ? readTickets(queue, o.now()).reverse().map((t) => [t.session, t.name]) : []);
+					sign = next;
+				}
+				return launches;
+			} catch { return null; }
+		},
 		/** `live`: the session ids the broker lists now; a session it lists is open even when Herdr's reading has no pane for it (BV2-F002, the rule `/boss board` uses). */
 		rows(net: Pick<Net, "bases">, live: readonly string[] = [], read = begin()): BoardViewRow[] | undefined {
 			try {
@@ -146,7 +160,7 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 		},
 	};
 }
-export type BoardSeam = ReturnType<typeof boardSeam>;
+export type BoardSeam = Omit<ReturnType<typeof boardSeam>, "launches"> & Partial<Pick<ReturnType<typeof boardSeam>, "launches">>;
 
 const MIN = 60_000;
 /** `12 min ago`, `3 h ago`, `2 d ago`. */
