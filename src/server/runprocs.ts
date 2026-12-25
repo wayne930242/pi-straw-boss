@@ -99,7 +99,7 @@ export function createRunProcs(d: RunProcsDeps) {
 			if (table) {
 				const row = table.find((p) => p.pid === known), up = chain(table, known, root);
 				if (row && up && sameBegan(a.rec, { started: row.started, birth: birthOf(known) }) !== false) pids = up;
-			} else if (root === known && alive(known) && (a.rec.started === undefined || sameNow({ ...a.rec, pid: known }, { startOf, birthOf }) === true)) {
+			} else if (root === known && alive(known) && ((a.rec.birth ?? a.rec.started) === undefined || sameNow({ ...a.rec, pid: known }, { startOf, birthOf }) === true)) {
 				// The table cannot be read: a pi Herdr lists itself is checked against its birth or start time alone, one a wrapper started is not signalled.
 				pids = [known];
 			}

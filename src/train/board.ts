@@ -318,7 +318,7 @@ function noteWriter(file: string, { session, pid, started, birth }: Writer, fold
 }
 const plain = <T extends { writer: Writer }>(value: T): T => ((w) => ({ ...value, writer: w }))((({ birth: _b, ...w }) => w)(value.writer));
 /** What was read, with its writer's birth. Read only for a pid that runs now, on Linux: one small file for each live writer, where a `ps` would be started. */
-const born = (file: string, writer: Writer, files?: TrainFiles): Writer => ((note) => (note ? { ...writer, birth: note.birth } : writer))(birthOf(writer.pid) === undefined ? undefined : writerNote(file, writer, files));
+export const born = (file: string, writer: Writer, files?: TrainFiles): Writer => ((note) => (note ? { ...writer, birth: note.birth } : writer))(birthOf(writer.pid) === undefined ? undefined : writerNote(file, writer, files));
 
 /** Writes a train's board, and its writer's birth beside it; refuses a board its readers would refuse, and leaves the old file as it was. Returns the path. */
 export function writeBoard(stateDir: string, given: Board): string {
