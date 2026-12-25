@@ -134,7 +134,7 @@ export interface ToolHost {
 	/** The waits-on `call_tower` events this run took (runevents.ts): `tower_send` `waitsOn.event` forwards one by id. */
 	waitEvents?(): WaitEvent[];
 	/** The wait router (linkwaits.ts). */
-	waits?: Pick<LinkWaits, "sent" | "escalate" | "handleOf" | "newId">;
+	waits?: Pick<LinkWaits, "sent" | "escalate" | "handleOf" | "newId"> & Partial<Pick<LinkWaits, "eventSent">>;
 	/** An ally run's own messages from its device, with the ask each carries (runs.ts `allyMessages`). */
 	allyMessages?(): { id: string; text: string; ask?: string; expects?: boolean; fallbackReply?: true }[];
 	/** An ally run: the ids of the messages it took that carry the ask `ask` (runs.ts `askedIn`), which a send with that `inReplyTo` answers and so settles. */
@@ -507,6 +507,9 @@ async function towerSendDevice(host: ToolHost, args: Record<string, unknown>, ex
 	const waits = args.waitsOn === undefined ? [] : (host.waitEvents?.() ?? []), event = waits.find((w) => w.id === waitsOn);
 	if (args.waitsOn !== undefined && !event) throw new Error(`waitsOn.event names no call_tower with waits-on= that this run took: use the ID from [event id: <id>] on its first line. Waits-on event IDs this run took: ${waits.map((w) => w.id).join(", ") || "none"}`);
 	if (event && forWho !== undefined) throw new Error("waitsOn binds the raiser of the event: leave for out");
+	// sb tries a wait it could not send again itself (waitunsent.ts): one that went meanwhile is not sent a second time.
+	const went = event?.dlv ? host.waits?.eventSent?.(host.who.workspace, event.dlv) : undefined;
+	if (event && went) return (markHandled(host.who.id, event.id), { text: `sb sent this wait itself meanwhile, as ${went}: ${event.from.name ?? event.from.id} was told, and nothing is left to forward.`, details: { wait: went }, settles: [event.id] });
 	const target = event ? await host.link({ op: "device-resolve", device: forced ?? opt(args, "device") ?? event.short }) : undefined;
 	if (target && (!target.ok || target.short !== event!.short)) throw new Error(target.ok ? `The event waits on device ${event!.short}, not ${String(target.short)}: send it there` : String(target.error));
 	const device = forced ?? (target ? String(target.id) : opt(args, "device")!);
@@ -525,7 +528,7 @@ async function towerSendDevice(host: ToolHost, args: Record<string, unknown>, ex
 	const details = (answer.details ?? {}) as { team?: string; device?: string; id?: string; asked?: boolean; waited?: boolean };
 	let text = String(answer.text), settles = event ? [] : (answers ?? turnAct(host, extra));
 	if (event && wait && target?.ok && details.team) {
-		const id = host.waits!.sent(host.who.workspace, { wait: wait.id, ...(ask && details.asked ? { ask } : {}), ...(details.id ? { envelope: details.id } : {}), device: String(target.id), team: details.team, label: String(target.label), short: String(target.short), raiser: main!, owner: wait.owner, what: wait.what, event: event.id, plain: details.waited !== true });
+		const id = host.waits!.sent(host.who.workspace, { wait: wait.id, ...(ask && details.asked ? { ask } : {}), ...(details.id ? { envelope: details.id } : {}), device: String(target.id), team: details.team, label: String(target.label), short: String(target.short), raiser: main!, owner: wait.owner, what: wait.what, event: event.dlv ?? event.id, plain: details.waited !== true });
 		markHandled(host.who.id, event.id);
 		settles = [event.id];
 		text += details.waited === true ? ` Recorded as wait ${id}: the device routes it to its owner or its boss and says each step, which ${main!.name} hears.` : ` Recorded as wait ${id}; that device's build takes no wait field, so it went as text that opens with [waits on you: …], which its ally run escalates.`;

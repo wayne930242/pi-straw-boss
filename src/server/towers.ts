@@ -94,7 +94,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		allyEnded: (end) => allyReceipts({ slot, now, unattended: () => core.o.unattended?.() === true, answered: (run, ask) => answered.has(run, ask), label: () => core.o.ally?.selfLabel?.() ?? "the box", log: (event, facts) => log.line(event, facts), send: (ws, device, text, inReplyTo) => core.o.link ? core.o.link({ op: "send", device, text, reply: false, inReplyTo }, services.get(ws)?.record.id ?? "", true) : Promise.reject(new Error("no link holder")) })(end), ...core.o.runs }, terminal);
 	const gate = createGate({ slot, now, sleep, lines: core.lines, log: (event, facts) => log.line(event, facts), notice: (workspace, text, key) => runs.notice(workspace, text, key) });
 	const standing = createStanding({ meter: o.meter, run, api: cfg.api, world: cfg.world, sleep, now, log, command: core.o.promptCommand ?? (() => undefined), timers: core.o.standing, ...(core.o.standingWait ? { wait: core.o.standingWait } : {}), ...(core.o.runs?.platform ? { platform: core.o.runs.platform } : {}), ...(core.o.runs?.alive ? { alive: core.o.runs.alive } : {}), locale: () => localeOf(core.o.env, slot.stateDir), attended: () => !core.o.unattended?.(), once: () => headless() });
-	const { release, publish, register } = createTowerIdentity(core);
+	const { release, publish, register, retryWaits } = createTowerIdentity(core);
 	const { proven, renew, stow, unstow, holds, locate, lose, prove, herdrChanged, look, reseat, unseat } = createTowerSeat(core, closePane);
 	const { residentOf, adopt, activate, answer, ensure, openHeadless } = createTowerStart(core, closePane);
 
@@ -194,7 +194,8 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		leadOpen: (ws, session, args) => leadOpen(slot, core.hub.need(ws, false), now, session, args),
 		runTool: runToolFor,
 		runApprove: runApproveFor,
-		servedTowers: () => !readTowerRuns(slot.stateDir).headless ? [] : [...services.values()].flatMap((l) => (l.stopped || isHeadL(l) || l.record.pane || !l.record.cwd ? [] : [{ id: l.record.id, workspace: l.record.workspace, cwd: l.record.cwd }])),
+		servedTowers: () => { const headless = readTowerRuns(slot.stateDir).headless; return [...services.values()].flatMap((l) => (l.stopped || isHeadL(l) || !l.record.cwd ? [] : [{ id: l.record.id, workspace: l.record.workspace, cwd: l.record.cwd, ...(headless && !l.record.pane ? {} : { sends: true as const }) }])); },
+		retryWaits: () => retryWaits(),
 		confirmed: (dialogId, allow) => runs.confirmed(dialogId, allow, (n) => core.o.allows?.noteRun(n)),
 		memory: (workspace, json, via) => {
 			// The head's constant key reaches head/ whether or not a head service stands (towerstore.ts `HEAD_KEY`).

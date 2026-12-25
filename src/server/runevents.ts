@@ -20,7 +20,7 @@ export interface RunEventsDeps { slot: Slot; ws: string; who: RunWho; label: str
  */
 export interface Took { id: string; from?: string; slip: boolean; wait: boolean }
 /** A main's `call_tower` that waits on a teammate device (docs/specs/2026-11-21-box-mac-waits.md §2.1), as its header says. */
-export interface WaitEvent { id: string; from: { id: string; name?: string }; short: string; owner: string; what: string }
+export interface WaitEvent { id: string; from: { id: string; name?: string }; short: string; owner: string; what: string; /** The derived event sb tried it under itself, and tries it again under (waitunsent.ts): the ledger holds one wait of it. */ dlv?: string }
 
 /** The waits-on events each run forwarded with `waitsOn.event` or answered with a `tower_reply` to its raiser, kept for the run's life (a restart forgets them, and the guard then names the event again). */
 const handled = new Map<string, Set<string>>();
@@ -34,9 +34,9 @@ export const markDelivered = (run: string, event: string) => {
 	delivered.set(run, (delivered.get(run) ?? new Set()).add(event));
 	for (const key of delivered.keys()) if (delivered.size > 200) delivered.delete(key); else break;
 };
-const waitOf = (e: { id: string; from?: { id: string; name?: string }; text: string }): WaitEvent | undefined => {
+const waitOf = (e: { id: string; from?: { id: string; name?: string }; text: string; dlv?: string }): WaitEvent | undefined => {
 	const f = fieldsOf(e.text);
-	return f?.kind === "call_tower" && f["waits-on"] && f["waits-cancel"] !== "yes" && e.from ? { id: e.id, from: e.from, short: f["waits-on"], owner: f["waits-owner"] ?? "", what: f["waits-what"] ?? "" } : undefined;
+	return f?.kind === "call_tower" && f["waits-on"] && f["waits-cancel"] !== "yes" && e.from ? { id: e.id, from: e.from, short: f["waits-on"], owner: f["waits-owner"] ?? "", what: f["waits-what"] ?? "", ...(e.dlv ? { dlv: e.dlv } : {}) } : undefined;
 };
 /** A coordinator's car slip: a `call_tower` (why=shared) whose text carries a slip the integrator's door opens (runtools.ts `slipOf`), and no train manifest (whose slips are sb's own, towergate.ts). */
 interface SlipCall { id: string; from: { id: string; name?: string }; app: string; tickets: string[]; heads: string[]; /** The text as a copy is compared: line ends and trailing blanks aside. */ body: string }

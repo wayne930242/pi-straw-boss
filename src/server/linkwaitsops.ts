@@ -97,7 +97,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		unitMains: (team, device) => ((u) => (u && !u.stale ? u.mains : undefined))(o.link()?.holder?.unitsSeen().find((x) => x.team === team && x.device === device)),
 	});
 	if (o.tickMs !== false) {
-		const timer = setInterval(() => void router.tick().catch((e: Error) => o.log("link-wait-tick-failed", { error: e.message.slice(0, 160) })), o.tickMs ?? WAIT_TICK_MS);
+		const timer = setInterval(() => void router.tick().then(() => o.towers()?.retryWaits()).catch((e: Error) => o.log("link-wait-tick-failed", { error: e.message.slice(0, 160) })), o.tickMs ?? WAIT_TICK_MS);
 		timer.unref?.();
 		o.stops.push(() => clearInterval(timer));
 	}

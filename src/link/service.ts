@@ -93,7 +93,7 @@ export interface ServiceOptions {
 		waitOps?: (body: Record<string, unknown>, from: string) => Promise<unknown>;
 		/** An answer to a `forward` confirm for a tower identity the server runs (an ally run waits for it): true when the server took it, so it is not published on the channel. */
 		confirmed?: (tower: string, dialogId: string, allow: boolean) => boolean;
-		/** The tower identities the server runs with no pane (`towerRuns.headless` only; towers.ts `servedTowers`): the holder's net lists them (routing.ts `NetView.served`). */
+		/** The tower identities the server runs with no pane or as itself only (`sends`; towers.ts `servedTowers`): the holder's net lists them (routing.ts `NetView.served`). */
 		servedTowers?: () => ServedTower[];
 	};
 }

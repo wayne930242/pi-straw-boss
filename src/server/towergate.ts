@@ -275,6 +275,7 @@ export function createGate(d: GateDeps) {
 				inflight.set(key, { hash, job });
 				return job;
 			}
+			if (head?.kind === "call_tower" && head["waits-cancel"] === "yes" && head["waits-on"]) i.wait?.drop?.(from.id, head["waits-on"]);
 			if (i.wait && head?.kind === "call_tower" && raisedWait(message.content.text) && direct("wait")) {
 				const job = directWait(i.wait, call()).finally(() => inflight.delete(key));
 				inflight.set(key, { hash, job });
