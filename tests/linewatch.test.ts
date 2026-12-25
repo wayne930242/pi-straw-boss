@@ -11,7 +11,7 @@ import { HOUR, LINE, MIN, taker, world } from "./line-world.ts";
 function server(over: { unreachable?: Set<string>; noTower?: { on: boolean }; telling?(to: string): void } = {}) {
 	const w = world(), said: string[] = [], tower: string[] = [], heads: string[] = [], live = new Map<string, LiveSession>();
 	const make = () => createLineWatch({
-		names: () => [LINE], open: () => w.line, now: w.wall.now, log: () => {}, cli: "node sb.mjs", sessions: async () => [...live.values()], head: (s) => (heads.push(s), w.heirs.get(s) ?? s), startOf: async (p) => w.startOf(p), alive: (p) => !w.gone.has(p),
+		names: () => [LINE], open: () => w.line, now: w.wall.now, log: () => {}, cli: "node sb.mjs", sessions: async () => [...live.values()], head: (s) => (heads.push(s), w.heirs.get(s) ?? s), startOf: async (p) => w.startOf(p), birthOf: w.birthOf, alive: (p) => !w.gone.has(p),
 		tell: async (to, text) => (over.telling?.(to), over.unreachable?.has(to) ? false : (said.push(`${to}: ${text}`), true)),
 		tellTower: async (ws, text) => (over.noTower?.on ? false : (tower.push(`${ws}: ${text}`), true)),
 	});
@@ -484,4 +484,36 @@ test("a word that a running turn has for its session, that its cap comes near, g
 	await w.run(MIN, [() => run.beat()]);
 	assert.deepEqual(w.take(), ["s-gate: sb: «gate» reaches its cap in 5 min"]);
 	assert.equal(run.end("done", MIN), true);
+});
+
+test("a holder whose pi's start time text stepped with the clock keeps its turn while pi-intercom does not list it; a pid of another birth does not, and a birth that an older version copied to another pid says nothing", async () => {
+	for (const how of ["stepped", "reused", "copied"] as const) {
+		const w = server();
+		w.births.set(4000, "b:1");
+		const a = w.session("A", 4000), id = a.join("uat");
+		a.start();
+		if (how === "copied") w.change((t) => { const at = t.find(id)!; t.put({ ...at.entry, pid: 4001, started: "start" }, at.k); }); // `adopted` of 0.188.x keeps the fields that it does not know
+		else w.starts.set(4000, "stepped");
+		if (how === "reused") w.births.set(4000, "b:9");
+		w.births.set(4001, "b:2");
+		await w.run(MIN);
+		assert.equal(w.entry(id)!.left === undefined, how !== "reused", how);
+		assert.equal(w.entry(id)!.started, "start");
+	}
+});
+test("an entry that another pi has now carries that one's birth", async () => {
+	const w = server();
+	w.births.set(4000, "b:1");
+	const id = w.session("A", 4000).join("uat");
+	w.gone.add(4000);
+	w.live.set("A", { id: "A", pid: 4100 });
+	w.births.set(4100, "b:2");
+	await w.run(MIN);
+	assert.deepEqual([w.entry(id)!.pid, w.entry(id)!.born], [4100, "4100/b:2"]);
+	const other = w.session("A", 4200); // an older pi, which knows no birth
+	other.adopt();
+	assert.deepEqual([w.entry(id)!.pid, w.entry(id)!.born], [4200, undefined]);
+	w.births.set(4300, "b:3");
+	assert.equal(w.session("A", 4300).join("uat"), id);
+	assert.equal(w.entry(id)!.born, "4300/b:3");
 });

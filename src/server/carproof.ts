@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import { boardPath, readBoard, readJsonFile, type Board, type BoardStep } from "../train/board.ts";
+import { boardPath, readBoard, readJsonFile, writerNote, type Board, type BoardStep } from "../train/board.ts";
 import { isObject, isoTime, readbackVersion, validateStep } from "../train/spec.ts";
 import { specHash, stepFile } from "../trainboard.ts";
 import { refusal } from "./carcontext.ts";
@@ -11,14 +11,14 @@ interface Action { step: BoardStep; gate?: GateFile }
 function passed(stateDir: string, board: Board, step: BoardStep, gate: GateFile, target: string, version: string): boolean {
 	if (step.outcome !== "passed" || step.holds?.target !== target) return false;
 	const { project, code: train, app, round } = board;
-	const file = stepFile(stateDir, project, train, step.id), read = readJsonFile(file, MAX_SPEC_BYTES);
+	const file = stepFile(stateDir, project, train, step.id), read = readJsonFile(file, MAX_SPEC_BYTES), { writer } = board;
 	if (!read.ok || !isObject(read.value) || validateStep(read.value, { status: "in_progress", expect: { project, train, app, round } }).length) return false;
 	const sb = read.value, spec = sb.spec;
 	if (sb.kind !== step.kind || !isObject(spec) || !isObject(spec.holds) || spec.holds.target !== target || specHash(sb) !== gate.spec) return false;
 	if (step.kind === "deploy-verify" && (readbackVersion(spec) !== version || step.proof !== gate.spec)) return false;
 	if (isObject(spec.on) && spec.on.target !== undefined && (spec.on.target !== target || spec.on.version !== version)) return false;
 	return gate.project === project && gate.app === app && gate.train === train && gate.kind === step.kind && gate.step === step.id &&
-		gate.state === "passed" && gate.exit === 0 && isoTime(gate.updated) && isoTime(gate.since) && (step.kind !== "deploy-verify" || Date.parse(board.writer.started) <= Date.parse(gate.since)) &&
+		gate.state === "passed" && gate.exit === 0 && isoTime(gate.updated) && isoTime(gate.since) && (step.kind !== "deploy-verify" || Date.parse(writerNote(boardPath(stateDir, project, train), writer)?.started ?? writer.started) <= Date.parse(gate.since)) &&
 		Date.parse(gate.since) <= Date.parse(gate.updated) && Date.parse(gate.updated) <= Date.parse(board.updated);
 }
 

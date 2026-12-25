@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { capDir } from "../capacity.ts";
 import type { Holder } from "../heavyslots.ts";
-import { descendants, type Proc } from "../procs/proc.ts";
+import { descendants, identOf, type Proc } from "../procs/proc.ts";
 import type { ProcsDeps } from "./procs.ts";
 import { awakeStep, heldDuration } from "./awake.ts";
 import { writeJson } from "./record.ts";
@@ -45,7 +45,7 @@ export interface SlotUseDeps {
 	still(h: Holder): boolean;
 	log(event: string, facts: Record<string, number | string>): void;
 }
-interface Rec { holder: Holder; started: string | undefined; awakeMs: number; peakRssMb: number; peakProcs: number; rssMb: number; procs: number; goneCpu: number; live: Map<string, number>; samples: { awake: number; cpu: number }[] }
+interface Rec { holder: Holder; /** `identOf` its process. */ started: string | undefined; awakeMs: number; peakRssMb: number; peakProcs: number; rssMb: number; procs: number; goneCpu: number; live: Map<string, number>; samples: { awake: number; cpu: number }[] }
 
 export function createSlotUse(d: SlotUseDeps) {
 	const recs = new Map<string, Rec>(), done = new Set<string>();
@@ -75,7 +75,7 @@ export function createSlotUse(d: SlotUseDeps) {
 			busy = true;
 			try {
 				const at = { wall: d.now(), mono: d.mono() }, step = last ? awakeStep(last, at, d.every) : 0, first = !last;
-				const started = new Map(table.map((p) => [p.pid, p.started]));
+				const started = new Map(table.map((p) => [p.pid, identOf(p)]));
 				const held = new Map(d.holders().map((h) => [h.id, h]));
 				for (const [id, r] of recs) if (!held.has(id) && r.started !== undefined && r.started === started.get(r.holder.pid) && d.still(r.holder)) held.set(id, r.holder);
 				for (const r of [...recs.values()]) if (!held.has(r.holder.id)) end(r, at.wall);
@@ -87,7 +87,7 @@ export function createSlotUse(d: SlotUseDeps) {
 					// A holder seen for the first time: its time before this look counts only up to the last step, which the machine was awake for.
 					if (!r) recs.set(h.id, (r = { holder: h, started: started.get(h.pid), awakeMs: first ? 0 : Math.min(step, Math.max(0, at.wall - Date.parse(h.since)) || 0), peakRssMb: 0, peakProcs: 0, rssMb: 0, procs: 0, goneCpu: 0, live: new Map(), samples: [] }));
 					else { r.started ??= started.get(h.pid); r.awakeMs += step; }
-					const tree = treeOf(table, h, heavy).filter((p) => !p.zombie), now = new Map(tree.map((p) => [`${p.pid}/${p.started}`, p.cpu]));
+					const tree = treeOf(table, h, heavy).filter((p) => !p.zombie), now = new Map(tree.map((p) => [`${p.pid}/${identOf(p)}`, p.cpu]));
 					for (const [key, cpu] of r.live) if (!now.has(key)) r.goneCpu += cpu; // a process that left takes the CPU it had used with it: the sum keeps it
 					r.live = now;
 					r.procs = tree.length;

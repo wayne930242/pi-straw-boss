@@ -1,6 +1,7 @@
 import { newer } from "../semver.ts";
 import { alive as pidAlive } from "../remote.ts";
-import { startOf } from "../startof.ts";
+import { type StartReads, startOf, birthsFor } from "../startof.ts";
+import { sameBegan } from "../procs/proc.ts";
 import type { HolderRecord, LinkStore } from "./store.ts";
 
 // The link holder's election (docs/specs/2026-10-25-straw-link.md, Link holder; review R-F026). It has its own record, `link/holder.json`, under
@@ -14,7 +15,7 @@ import type { HolderRecord, LinkStore } from "./store.ts";
 // its first look and keeps it (straw-boss-desk).
 
 /** What a candidate is: its intercom session id, its pi-straw-boss version, and whether it is a tower. */
-export interface Candidate { session: string; version: string; tower: boolean; pid: number; started?: string }
+export interface Candidate { session: string; version: string; tower: boolean; pid: number; started?: string; birth?: string }
 
 /** Whether `a` has a claim the record of `b` does not: a newer pi-straw-boss, or a tower on the same build against a session that is not one. */
 export function outranks(a: Pick<Candidate, "version" | "tower">, b: Pick<Candidate, "version" | "tower">): boolean {
@@ -23,13 +24,15 @@ export function outranks(a: Pick<Candidate, "version" | "tower">, b: Pick<Candid
 	return a.tower && !b.tower;
 }
 
-/** Whether the process that wrote a record still runs: its PID is alive and started when the record says (a PID reused after a crash started later). When `ps` cannot say, the record stands. */
-export const holderAlive = (alive: (pid: number) => boolean = pidAlive as (pid: number) => boolean, start: (pid: number) => string | undefined = startOf, now: () => number = Date.now) => {
+/** Whether the process that wrote a record still runs: its PID is alive and is not shown to be another process (a PID reused after a crash): by its birth where the record has one and /proc answers, else by its start time. When that cannot be told, the record stands. */
+export const holderAlive = (alive: (pid: number) => boolean = pidAlive as (pid: number) => boolean, start: (pid: number) => string | undefined = startOf, now: () => number = Date.now, birthOf: StartReads["birthOf"] = birthsFor({ startOf: start })) => {
 	// `ps` blocks the event loop while it runs, and every candidate looks every 2 s: a start time is asked again only after START_TTL_MS (the PID check, which is cheap, runs every time).
 	// An answer that is not in yet (Windows reads it in the background) is asked again after UNKNOWN_TTL_MS, and meanwhile the record stands.
 	const known = new Map<number, { at: number; start: string | undefined }>();
 	return (record: HolderRecord): boolean => {
 		if (!alive(record.pid)) return false;
+		const birth = record.birth ? birthOf?.(record.pid) : undefined;
+		if (birth) return sameBegan(record, { birth }) !== false;
 		if (!record.started) return true;
 		let seen = known.get(record.pid);
 		if (!seen || now() - seen.at > (seen.start === undefined ? UNKNOWN_TTL_MS : START_TTL_MS)) known.set(record.pid, (seen = { at: now(), start: start(record.pid) }));
@@ -95,7 +98,7 @@ export class LinkElection {
 			const record = this.o.store.readHolder();
 			if (this.isMine(record, me)) return true;
 			if (record && this.alive(record) && !outranks(me, record)) return false;
-			this.o.store.writeHolder({ session: me.session, version: me.version, pid: me.pid, ...(me.started ? { started: me.started } : {}), tower: me.tower, since: (this.o.now ?? Date.now)() });
+			this.o.store.writeHolder({ session: me.session, version: me.version, pid: me.pid, ...(me.started ? { started: me.started } : {}), ...(me.birth ? { birth: me.birth } : {}), tower: me.tower, since: (this.o.now ?? Date.now)() });
 			return true;
 		});
 		this.vacant = 0;

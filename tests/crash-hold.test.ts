@@ -25,8 +25,9 @@ function rig(t: TestContext, ws = "wA", head = false) {
 			yieldPane: async () => {}, freed: () => {}, brief: async ({ events }) => ({ text: events.map(e => e.text).join(), digestKeys: [] }), clearDigest: async () => {}, allyBrief: async () => ({ text: "" }), allyLine: item => item.text };
 	};
 	const a = service(ws), b = service("wB"), base = towerDir(slot, ws);
+	const births = new Map<number, string>();
 	const create = () => createRuns({ slot, now: () => now, enabled: () => true, max: () => 2, model: () => undefined, log: world.ctx().log, loadPerCore: () => 0,
-		timers: { wake: 60_000, watch: 60_000 }, alive: pid => world.live.has(pid), startOf: pid => `T-${pid}`, sleep: async () => {}, run: async () => assert.fail("no Herdr") });
+		timers: { wake: 60_000, watch: 60_000 }, alive: pid => world.live.has(pid), startOf: pid => `T-${pid}`, birthOf: pid => births.get(pid), sleep: async () => {}, run: async () => assert.fail("no Herdr") });
 	let runs: Runs = create();
 	t.after(async () => { await runs.stop(); if (head) unbindDir(slot, ws); await world.close(); });
 	const attach = () => { runs.attach(a); runs.attach(b); return runs; };
@@ -40,7 +41,7 @@ function rig(t: TestContext, ws = "wA", head = false) {
 	const file = (row: QueuedEvent) => join(base, "queue", entryName(row));
 	const preview = () => queueHold(slot, ws, { kind: "preview" }, now);
 	const archived = (row: QueuedEvent) => readFileSync(join(base, ARCHIVE, archives(base)[0]!, entryName(row)));
-	return { world, slot, ws, a, b, base, send, crash, file, attach, restart, archived, preview };
+	return { births, world, slot, ws, a, b, base, send, crash, file, attach, restart, archived, preview };
 }
 
 test("upgrade before the first poke: keep a claimed crash and the exact unresolved queue, not another tower or later arrivals", async t => {
@@ -442,4 +443,12 @@ for (const reason of ["live pid", "bad run", "lost record", "missing owner", "ow
 	assert.deepEqual(readFileSync(r.file(e)), before);
 	assert.deepEqual(runs.queue("wB"), [other]);
 	assert.equal(runs.startsWithin("wB", 60_000), true);
+});
+
+for (const [what, record, now, state] of [["stepped", "before the step", "b:1", "held"], ["the same", "T-901", "b:9", "standing"]] as const) test(`an ended run's pid with ${what} start time text and birth ${now}: the queue is ${state}`, t => {
+	const r = rig(t);
+	r.crash({ birth: "b:1", started: record });
+	r.world.live.add(901);
+	r.births.set(901, now);
+	assert.equal(r.attach().status(r.ws)?.state, state);
 });

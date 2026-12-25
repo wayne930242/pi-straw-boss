@@ -127,3 +127,20 @@ test("reap on Linux: no recorded pid and the pane's sole pi listed by name: that
 	await until(() => world.kills.length > 0, "the sole pi to be signalled");
 	assert.deepEqual(world.kills, [[STRANGER, "SIGTERM"]]);
 });
+
+test("reap on Linux after a clock step: the run's pi has another start time text and its birth, and is signalled; one with its text and another birth is not, the table read or not", async () => {
+	for (const [birth, started, want, read] of [["b:1", "T-stepped", true, true], ["b:9", undefined, false, true], ["b:1", "T-stepped", true, false], ["b:9", undefined, false, false]] as const) {
+		await world.close();
+		world = new TowerWorld();
+		world.setFlag(true);
+		world.piShape = "linux";
+		world.birthOf = () => "b:1";
+		const { s, pi } = await live();
+		world.birthOf = () => birth;
+		world.startOf = (pid) => started ?? `T-${pid}`;
+		world.procTable = (read ? [{ pid: pi.pid, ppid: 1, name: "pi", carries: false, started: started ?? `T-${pi.pid}` }] : undefined) as never;
+		world.herdr.pane(pi.pane).processes = [{ pid: pi.pid, name: "pi", argv: ["pi"], cmdline: "pi" }];
+		await stop(s);
+		assert.deepEqual(world.kills, want ? [[pi.pid, "SIGTERM"]] : [], `${birth}, ${read ? "the table read" : "no table"}`);
+	}
+});

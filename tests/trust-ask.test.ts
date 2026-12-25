@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { type AskDeps, createAsk, type Proc, type Stdin } from "../src/trust/ask.ts";
 import { answerFile, resultFile, UUID } from "../src/trust/files.ts";
+import { birthOf } from "../src/procs/birth.ts";
+import { startOf } from "../src/startof.ts";
 import { digestOf } from "../src/trust/found.ts";
 import type { TrustRequest, TrustResult } from "../src/trust/types.ts";
 
@@ -224,6 +226,18 @@ test("a folder name with escape sequences is printed as plain text", async () =>
 		writeFileSync(join(weird, ".pi", "settings.json"), "{}");
 		await createAsk(t.deps)(weird, TUI);
 		assert.ok(!t.out.join("").includes("\u001b"), "no control character reaches the terminal");
+	} finally {
+		t.clean();
+	}
+});
+
+test("on Linux the request names the asking process's birth beside its start time", { skip: process.platform === "linux" ? false : "the birth is read on Linux only" }, async () => {
+	let seen: TrustRequest | undefined;
+	const t = setup({ startOf }, (n, dir) => void (n === 0 && ((seen = request(dir)), answer(dir))));
+	try {
+		await t.decide();
+		assert.deepEqual([typeof seen!.started, seen!.birth], ["string", birthOf(process.pid)]);
+		assert.ok(seen!.birth);
 	} finally {
 		t.clean();
 	}

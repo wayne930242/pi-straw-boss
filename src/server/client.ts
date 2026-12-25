@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 import { localEndpoint } from "../endpoint.ts";
 import { alive as pidAlive } from "../remote.ts";
 import { newer } from "../semver.ts";
-import { forgetStart, READ_MS, rememberStart, startedLater, startOf } from "../startof.ts";
+import { birthsFor, forgetStart, READ_MS, rememberStart, sameNow, startedLater, startOf, type StartReads } from "../startof.ts";
 import { spawnBreakaway } from "./breakaway.ts";
 import { createLog, type Log } from "./log.ts";
 import {
@@ -134,6 +134,8 @@ export interface Ctx {
 	/** Waits `ms`; a `signal` that fires ends the wait at once and clears the real timer, so a lost race leaves no ref'd timer holding the process. */ sleep(ms: number, signal?: AbortSignal): Promise<void>;
 	alive(pid: number): boolean;
 	startOf(pid: number): string | undefined;
+	/** The birth of a process (procs/birth.ts), read at once; undefined off Linux. Not read by default when a test replaces `startOf`. */
+	birthOf(pid: number): string | undefined;
 	/** The start time of a process once it is known (a bounded wait on Windows, where it takes a PowerShell start); `startOf` by default when a test replaces that. */
 	startedLater(pid: number): Promise<string | undefined>;
 	/** Drops what is cached of a pid's start time, so the next read is made afresh: a signal does not rest on a time cached for minutes. */
@@ -153,7 +155,7 @@ export interface Ctx {
 	timers: Timers;
 }
 export function makeCtx(over: Partial<Ctx> & Pick<Ctx, "slot" | "version" | "cli" | "by">): Ctx {
-	const now = over.now ?? Date.now, alive = over.alive ?? pidAlive, start = over.startOf ?? startOf;
+	const now = over.now ?? Date.now, alive = over.alive ?? pidAlive, start = over.startOf ?? startOf, birth = birthsFor(over);
 	const sleep = over.sleep ?? ((ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => { const timer = setTimeout(resolve, ms); signal?.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true }); }));
 	const log = over.log ?? createLog(fileOf(over.slot, "log"), { now });
 	// A test run is refused here, before a lock or a placeholder record is written, when its real spawn would start a server outside the run's temp root.
@@ -164,10 +166,10 @@ export function makeCtx(over: Partial<Ctx> & Pick<Ctx, "slot" | "version" | "cli
 		kill: (pid, signal) => void process.kill(pid, signal), prepare,
 		gate: over.gate ?? (platform !== "win32" ? (slot: Slot) => uidGate(slot) : over.prepare ? () => false : (slot: Slot, ms?: number) => ownerGate(slot.stateDir, undefined, ms, undefined, ownedBesides(slot))),
 		// This process holds the locks it takes: it is alive however the liveness check is replaced.
-		lock: { now, alive: (pid) => pid === process.pid || alive(pid), startOf: start, sleep, note: (event, fields) => log.line(event, fields), prepare, ...(platform === "win32" ? { repair: (file: string) => resetFileAcl(file, undefined, 15_000) } : {}) },
+		lock: { now, alive: (pid) => pid === process.pid || alive(pid), startOf: start, birthOf: birth, sleep, note: (event, fields) => log.line(event, fields), prepare, ...(platform === "win32" ? { repair: (file: string) => resetFileAcl(file, undefined, 15_000) } : {}) },
 		startedLater: over.startedLater ?? (over.startOf ? async (pid: number) => over.startOf!(pid) : (pid: number) => startedLater(pid, { hold: false })),
 		forgetStart,
-		...over, now, sleep, alive, startOf: start, log,
+		...over, now, sleep, alive, startOf: start, birthOf: birth, log,
 	};
 }
 
@@ -191,14 +193,12 @@ export interface Probe {
 	/** The process runs and its hello timed out (a server answering late, under load): nothing was sent, so a look may ask again (hellopatience.ts). */ slow?: true;
 	hello: Reply | undefined;
 }
-/** Whether the process that wrote the record still runs: its pid is alive and started when the record says (a pid reused after a crash started later). */
-export function runsAs(ctx: Pick<Ctx, "alive" | "startOf">, record: Pick<ServerRecord, "pid" | "started">, startKnownElsewhere = false): boolean {
+/** Whether the process that wrote the record still runs: its pid is alive and is not shown to be another process (a pid reused after a crash). */
+export function runsAs(ctx: Pick<Ctx, "alive"> & StartReads, record: Pick<ServerRecord, "pid" | "started" | "birth">, startKnownElsewhere = false): boolean {
 	if (!ctx.alive(record.pid)) return false;
 	// `startKnownElsewhere`: a start through the launch PowerShell is under way and this record is the server's own (its start time came from that PowerShell): asking for it here would be a
 	// second PowerShell start, and the launch answer remembers it in a moment (VM pass 4, F2).
-	if (!record.started || startKnownElsewhere) return true;
-	const now = ctx.startOf(record.pid);
-	return now === undefined || now === record.started;
+	return startKnownElsewhere || sameNow(record, ctx) !== false;
 }
 const DENIED_START_MS = 3000;
 /** A pid's start time once it is known, or undefined when it is not within `ms` (cut to what is left before `deadline`). The wait's timer is ref'd, so it is aborted when the read answers first. */
@@ -224,14 +224,14 @@ export async function probe(ctx: Ctx, deadline?: number, startKnownElsewhere = f
 	// `runs` pins the broker scope for a server that is slow to answer: only on positive evidence that this is that server (the start time the record names is the one the pid has now), so a pid
 	// reused after a crash, or a record with no start time, pins nothing. A refusal for lack of permission is a running server that cannot be reached: it is told as that, never as gone.
 	const waitStart = () => startWithin(ctx, record.pid, DENIED_START_MS, deadline);
-	let confirmed = Boolean(record.started) && ctx.startOf(record.pid) === record.started, read = false;
+	let confirmed = sameNow(record, ctx) === true, read = false;
 	// A running server of an older package closes the hello it does not know, or says it speaks another protocol: it is not gone, and nothing can be asked of it. This package never falls back to the older handshake, which sent the secret in clear.
 	if (!denied) {
 		const older = failure === "refused" || failure === "protocol";
 		// R13b-F001: a start time that is not read yet (Windows, a cold cache: the CIM read takes seconds) is waited for, as the denied branch does. Still unknown: the process is taken as running (it pins the broker scope, nothing is started beside it, `status` warns), never as gone.
 		let unknown = false;
 		// R13e-F001: a hello that timed out (a stuck loop, a server slower than HELLO_MS) is waited for in the same way: a time still unknown holds it, a second server is never started beside it.
-		if (!confirmed && (older || failure === "timeout") && record.started && ctx.startOf(record.pid) === undefined) {
+		if (!confirmed && (older || failure === "timeout") && record.started && sameNow(record, ctx) === undefined) {
 			const when = await waitStart();
 			if (when === undefined) unknown = true;
 			else (confirmed = when === record.started, read = true);

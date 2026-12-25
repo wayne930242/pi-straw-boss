@@ -1,7 +1,8 @@
 import { phrase } from "./phrase.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { baseName, descendants, type Proc } from "../procs/table.ts";
+import { sameBegan } from "../procs/proc.ts";
+import { baseName, descendants, type Proc, refOf } from "../procs/table.ts";
 import { writeJson } from "./record.ts";
 
 // The stall watch of the sb server: a pi session that froze is told to its workspace's tower, once per incident. On 2026-11-12 a main's pi pegged its main thread for 40 hours, took no keys, and fell out
@@ -55,7 +56,7 @@ export interface PaneProcs { shell?: number; foreground: { pid: number; name?: s
 /** What a tower is told. `flag`: a new incident; `change`: a further signal fired in it; `remind`: it still stands after the backoff; `clear`: its signals are gone while the process lives. */
 export interface Flag {
 	kind: "flag" | "change" | "remind" | "clear";
-	pid: number; started: string; session: string; name?: string; pane: string; workspace?: string; role?: string;
+	pid: number; started: string; birth?: string; session: string; name?: string; pane: string; workspace?: string; role?: string;
 	signals: Signal[];
 	/** The cpu time the process has used so far, in minutes, and its share of a core over the last sample, in percent. */
 	cpuMinutes: number; cpuNow?: number;
@@ -123,6 +124,8 @@ export function stallText(f: Omit<Flag, "text">, cfg: StallConfig): string {
 	// The id is quoted like the name and keeps an id's characters only: with no space in it, it cannot read as a sentence of the server's beside the runbook (SW-F006).
 	const id = String(f.session ?? "").replace(/[^A-Za-z0-9._:-]+/g, "").slice(0, 80) || "unknown";
 	const who = `session "${id}"${name ? ` ("${name}")` : ""}${f.role ? `, role ${word(f.role, 20)}` : ""}, pid ${f.pid} (started ${started} UTC)${f.workspace ? `, workspace ${word(f.workspace, 40)}` : ""}`;
+	// On Linux the start time text of a live process changes when the clock is corrected (procs/birth.ts), so there the start tick is what to look at.
+	const tick = /:(\d+)$/.exec(f.birth ?? "")?.[1], check = tick ? `\`sed 's/.*) //' /proc/${f.pid}/stat | cut -d' ' -f20\` prints ${tick}` : `\`TZ=UTC LC_ALL=C ps -o lstart= -p ${f.pid}\` prints ${started}`;
 	const cpu = `${f.cpuMinutes} min of cpu so far${f.cpuNow === undefined ? "" : `, ${f.cpuNow}% of a core over the last sample`}`;
 	const seen = f.signals.map((sig) => SEEN[sig](cfg)).join("; and ");
 	if (f.kind === "clear") return `Stall watch: the pi in pane ${pane} recovered. ${who}; ${cpu}. What was seen no longer holds (${seen}). Do not stop it. Drop what you recorded or asked for it.`;
@@ -133,14 +136,14 @@ export function stallText(f: Omit<Flag, "text">, cfg: StallConfig): string {
 		"The sb server sent no signal and no key to it, and never does. The steps need a shell, and a tower run has none: hand them, with this message, to a main of the workspace that is not this session (open one when there is none), or to the boss.",
 		`1. Read the pane twice, a few seconds apart: \`herdr pane read ${pane} --lines 40\`. A screen that moves is a session at work: leave it and stop here.`,
 		`2. A screen that stands still: \`herdr pane send-keys ${pane} esc\`, then read it again. If it answers, have it write a handoff note and quit.`,
-		`3. If it takes no key: only when it left a handoff file, or the boss approves (record a wait for the boss, and wait), check that pid ${f.pid} is still that process (\`TZ=UTC LC_ALL=C ps -o lstart= -p ${f.pid}\` prints ${started}), stop it with \`kill ${f.pid}\`, and start a fresh session in its folder with the handoff.`,
+		`3. If it takes no key: only when it left a handoff file, or the boss approves (record a wait for the boss, and wait), check that pid ${f.pid} is still that process (${check}), stop it with \`kill ${f.pid}\`, and start a fresh session in its folder with the handoff.`,
 		`This incident is told once. A further signal or a recovery is told${cfg.remindMinutes ? `, and a reminder comes after ${minutes(cfg.remindMinutes)} and then at twice the wait each time` : ""}.`,
 	].join("\n");
 }
 
 interface Incident { signals: Signal[]; since: number; told: number; reminds: number; toldAt?: number; /** Samples in a row without a symptom of its signals. */ quiet: number; due?: Flag["kind"]; /** `stall-untold` is in the log. */ untold?: true }
 interface Watched {
-	pid: number; started: string; pane: string; terminal?: string; workspace?: string; role?: string; file?: string;
+	pid: number; /** As the last table told it. */ started: string; birth?: string | undefined; pane: string; terminal?: string; workspace?: string; role?: string; file?: string;
 	/** The id and name pi-intercom listed it under; `known` once it was listed, or its pane carries a role and a session file (it registered at some time). */
 	session?: string; name?: string; known: boolean;
 	/** The last sample's readings; none right after a start or a pause. */
@@ -152,18 +155,17 @@ interface Watched {
 	open?: { at: number | undefined; calls: number | undefined };
 	incident?: Incident;
 }
-const keyOf = (p: { pid: number; started: string }) => `${p.pid}\n${p.started}`;
 const paneKey = (p: { pane: string; terminal?: string }) => `${p.pane}\n${p.terminal ?? ""}`;
 const text = (v: unknown, max: number) => (typeof v === "string" && v.length > 0 && v.length <= max ? v : undefined);
 
 export function createStallWatch(d: StallDeps): StallWatch {
 	const folder = join(d.dir, "procs"), file = join(folder, STALL_FILE), self = d.self ?? [process.pid];
-	const watched = new Map<string, Watched>();
+	const watched = new Map<number, Watched>();
 	/** The panes whose pi was not found, by pane and terminal: how many asks in a row found none, and the sample that asks again. */
 	const unresolved = new Map<string, { tries: number; again: number }>();
 	let lastAt: number | undefined, on = false, busy = false, saved = "", loaded = false, samples = 0, askedLast: string | undefined;
 
-	const kept = () => JSON.stringify({ v: 1, watched: [...watched.values()].map(({ pid, started, pane, terminal, workspace, role, file: f, session, name, known, incident }) => ({ pid, started, pane, terminal, workspace, role, file: f, session, name, known, incident })) });
+	const kept = () => JSON.stringify({ v: 1, watched: [...watched.values()].map(({ pid, started, birth, pane, terminal, workspace, role, file: f, session, name, known, incident }) => ({ pid, started, birth, pane, terminal, workspace, role, file: f, session, name, known, incident })) });
 	// A write that fails is one log line: the watch goes on in memory, and a restart then tells an open incident once more.
 	const save = () => {
 		const next = kept();
@@ -186,14 +188,14 @@ export function createStallWatch(d: StallDeps): StallWatch {
 				if (!Number.isSafeInteger(o?.pid) || typeof o.started !== "string" || typeof o.pane !== "string") continue;
 				const signals = Array.isArray(i?.signals) ? i.signals.filter((x): x is Signal => x === "cpu" || x === "missing" || x === "silent") : [];
 				const incident: Incident | undefined = i && signals.length && Number.isSafeInteger(i.told) ? { signals, since: Number(i.since) || d.now(), told: i.told!, reminds: Number.isSafeInteger(i.reminds) ? i.reminds! : 0, ...(typeof i.toldAt === "number" ? { toldAt: i.toldAt } : {}), quiet: 0, ...(i.due === "flag" || i.due === "change" || i.due === "clear" ? { due: i.due } : {}) } : undefined;
-				watched.set(keyOf(o as Watched), { pid: o.pid!, started: o.started, pane: o.pane, terminal: text(o.terminal, 200), workspace: text(o.workspace, 200), role: text(o.role, 40), file: text(o.file, 4096), session: text(o.session, 200), name: text(o.name, 200), known: o.known === true, heat: [], silent: 0, missing: 0, ...(incident ? { incident } : {}) });
+				watched.set(o.pid!, { pid: o.pid!, started: o.started, birth: text(o.birth, 64), pane: o.pane, terminal: text(o.terminal, 200), workspace: text(o.workspace, 200), role: text(o.role, 40), file: text(o.file, 4096), session: text(o.session, 200), name: text(o.name, 200), known: o.known === true, heat: [], silent: 0, missing: 0, ...(incident ? { incident } : {}) });
 			}
 		} catch { /* none yet, or not readable: the watch starts empty */ }
 		saved = kept();
 	};
 	const flagOf = (w: Watched, kind: Flag["kind"], proc: Proc, cfg: StallConfig): Flag => {
 		const bare: Omit<Flag, "text"> = {
-			kind, pid: w.pid, started: w.started, session: w.session ?? (w.file ? basename(w.file).replace(/\.jsonl$/, "") : "(unknown)"), ...(w.name ? { name: w.name } : {}), pane: w.pane, ...(w.workspace ? { workspace: w.workspace } : {}), ...(w.role ? { role: w.role } : {}),
+			kind, pid: w.pid, started: w.started, ...(w.birth ? { birth: w.birth } : {}), session: w.session ?? (w.file ? basename(w.file).replace(/\.jsonl$/, "") : "(unknown)"), ...(w.name ? { name: w.name } : {}), pane: w.pane, ...(w.workspace ? { workspace: w.workspace } : {}), ...(w.role ? { role: w.role } : {}),
 			signals: [...w.incident!.signals], cpuMinutes: Math.round(proc.cpu / 60), ...(w.pct !== undefined ? { cpuNow: Math.round(w.pct) } : {}), told: w.incident!.told,
 		};
 		return { ...bare, text: stallText(bare, cfg) };
@@ -209,13 +211,17 @@ export function createStallWatch(d: StallDeps): StallWatch {
 		// A first sample, and one that comes late (the computer slept, the server was stopped), only takes the readings: every count starts again.
 		const paused = gap === undefined || gap > PAUSE_MS;
 		const [sessions, panes] = await Promise.all([d.sessions().catch(() => undefined), d.panes().catch(() => undefined)]);
-		const live = new Map(table.filter((p) => !p.zombie).map((p) => [keyOf(p), p]));
+		const live = new Map(table.filter((p) => !p.zombie).map((p) => [p.pid, p]));
 		// A pi that ended, or whose pane closed (its id gone, or reused for another terminal), is no longer watched: its incident goes without a word (whoever stopped it knows).
 		const still = (w: Watched) => !panes || panes.some((p) => p.pane === w.pane && (p.terminal === undefined || w.terminal === undefined || p.terminal === w.terminal));
-		for (const [key, w] of watched) {
-			if (live.has(key) && still(w)) continue;
+		for (const [pid, w] of watched) {
+			const proc = live.get(pid);
+			if (proc && sameBegan(w, proc) && still(w)) {
+				[w.started, w.birth] = [proc.started, proc.birth ?? w.birth]; // the text steps with the clock; a row that an older version kept gets its birth here
+				continue;
+			}
 			if (w.incident) d.log("stall-ended", { pid: w.pid, pane: w.pane, signals: w.incident.signals.join("+"), told: w.incident.told });
-			watched.delete(key);
+			watched.delete(pid);
 		}
 		for (const pane of panes ?? []) {
 			const now1 = [...watched.values()].find((w) => w.pane === pane.pane);
@@ -234,17 +240,17 @@ export function createStallWatch(d: StallDeps): StallWatch {
 			const info = await d.paneProcs(pane.pane).catch(() => undefined);
 			const pid = info && piOf(info, table, (sessions ?? []).filter((s) => s.pane === pane.pane).map((s) => s.pid));
 			const proc = pid === undefined || self.includes(pid) ? undefined : table.find((p) => p.pid === pid && !p.zombie);
-			if (!proc || watched.has(keyOf(proc))) {
+			if (!proc || watched.has(proc.pid)) {
 				const tries = (unresolved.get(paneKey(pane))?.tries ?? 0) + 1;
 				unresolved.set(paneKey(pane), { tries, again: samples + Math.min(2 ** tries, RETRY_MAX) });
 				if (tries === UNRESOLVED_LOG) d.log("stall-unresolved", { pane: pane.pane, tries });
 				continue;
 			}
 			unresolved.delete(paneKey(pane));
-			watched.set(keyOf(proc), { pid: proc.pid, started: proc.started, pane: pane.pane, ...(pane.terminal ? { terminal: pane.terminal } : {}), ...(pane.workspace ? { workspace: pane.workspace } : {}), ...(pane.role ? { role: pane.role } : {}), ...(pane.file ? { file: pane.file } : {}), known: false, heat: [], silent: 0, missing: 0 });
+			watched.set(proc.pid, { ...refOf(proc), pane: pane.pane, ...(pane.terminal ? { terminal: pane.terminal } : {}), ...(pane.workspace ? { workspace: pane.workspace } : {}), ...(pane.role ? { role: pane.role } : {}), ...(pane.file ? { file: pane.file } : {}), known: false, heat: [], silent: 0, missing: 0 });
 		}
 		for (const w of watched.values()) {
-			const proc = live.get(keyOf(w))!, pane = panes?.find((p) => p.pane === w.pane);
+			const proc = live.get(w.pid)!, pane = panes?.find((p) => p.pane === w.pane);
 			// A session counts for this pi by the pid it reports only when it is in this pi's pane, or the broker could not place it (SW-F004).
 			const listed = sessions?.find((s) => s.pid === w.pid && (s.pane === undefined || s.pane === w.pane));
 			if (listed) [w.session, w.name, w.known, w.missing] = [listed.id, listed.name, true, 0];

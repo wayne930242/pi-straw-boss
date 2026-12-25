@@ -10,6 +10,7 @@ import { RelayClient } from "../src/link/relay.ts";
 import { type InboxItem, LinkStore, LOCK_WAIT_MS } from "../src/link/store.ts";
 import { POST_WAIT_MS } from "../src/link/holdertypes.ts";
 import { ASK_MS, type Link, MESSAGE_TYPE, remoteTowers } from "../src/link/runtime.ts";
+import { birthOf } from "../src/procs/birth.ts";
 import { ControlError } from "../src/server/socket.ts";
 import { chunks, Reassembler } from "../src/link/wire.ts";
 import { FakeRelay } from "./link/fake-relay.ts";
@@ -92,6 +93,7 @@ test("the sb server is the link holder: holder.json names it, the stream starts,
 	await until(() => holderOf(a)?.session === a.server.id, "the holder record");
 	assert.equal(holderOf(a)!.tower, true);
 	assert.equal(holderOf(a)!.version, "0.46.0");
+	assert.equal(holderOf(a)!.birth, birthOf(process.pid), "on Linux");
 	assert.ok(a.world.broker.registrations.some((x) => x.id === "tower-a" && x.namespace === "straw-boss/link" && !x.ownerEligible), "the tower takes offers on the channel");
 	assert.ok(a.world.broker.registrations.some((x) => x.id === a.server.id && x.namespace === "straw-boss/link" && !x.ownerEligible), "so does the server, for the previous build's requests");
 	await until(() => relay.opened.some((o) => o.device === alice.id), "the relay stream");
