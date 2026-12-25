@@ -2962,6 +2962,44 @@ A pi started in a folder with project resources (`.pi/settings.json`, `mcp.json`
 
 ### Serving the page
 
+#### The ADE toolbox
+
+`POST /<token>/api/toolbox/read` returns the packages in settings order, their disabled parts, individual skills, rule files, roles and model choices.
+The request body is `{}` for personal settings or `{ "project": "…" }` for a folder from the reply's `projects` list.
+A project change goes to that folder's `.pi/settings.json`, which colleagues may share.
+Send the last `revision` with a read or a change to get the names of entries that changed elsewhere in `elsewhere`.
+The server reads pi's files again and keeps only names and hashes for comparison.
+`check` asks npm which installed packages have newer versions.
+The request and reply types are in `src/contracts/toolbox.ts`.
+
+Every call uses the page's origin and CSRF checks, including `read`.
+Only this computer's page can `search` npm, `lookup` a name or `npm:` source, `install` it, or ask `edit` for an original file to open in an editor.
+For a shipped role, `edit` first makes a personal copy.
+The preview gives the author, purpose, exact version and last month's downloads when available.
+To install that version, send `name@version` as `source`.
+The server checks the name and version with npm and runs `pi install` with a private settings file and the destination's npm directory.
+If the command fails, the real settings stay as they were and the reply gives the reason and original message.
+The minimal starter makes no request.
+Only this computer can choose `full`, which skips packages already configured and leaves out `pi-anchorloop` when `workflow` is false.
+
+A paired device can also `read`, `check`, `switch` a package, switch a `skill`, set a role's `model`, `update` one npm package or `updateAll`, `remove`, `inherit`, `undo` and `reload`.
+It names installed packages by id and cannot supply a source.
+An operate session or a teammate's device cannot even read the toolbox.
+Neither page can switch off or remove `pi-straw-boss`.
+
+The server handles one change at a time, saves a private backup in `<state dir>/toolbox/` and replaces the file by rename.
+`remove` drops the declaration but keeps the cached files for undo.
+Send the reply's `undo` token to restore just the affected entries over the current file.
+Switching a package off sets `extensions`, `skills`, `prompts` and `themes` to `[]`.
+An inherited package is the exception: pi ignores empty lists in an `autoload: false` project override, so each list contains `!**` instead.
+Switching back on restores the earlier filter; `inherit` deletes the project's entry.
+
+An explicit `task:` choice uses `models.tasks` ahead of the role default.
+The role text takes precedence over `models.agents` in `herdr-agents/config.json`.
+The host reads the text at launch but reads that configuration when the extension loads.
+After a change, `question` counts the idle and busy sessions still on the old setup.
+`reload` starts or joins the existing reload pass for those sessions only, so a busy one waits for its turn to end and the usual reload checks still apply.
+
 #### The server
 
 The server runs in one session at a time, the one that opened it or a survivor that took it over (see One server per machine), on `127.0.0.1` with two random free ports: the local listener, for this computer's browser, and the remote listener, the only target `tailscale serve` is pointed at. Which request is local is decided by the listener it arrived on, not by what it says about itself: a request on the remote listener is remote whatever its `Host` or headers say, and the local listener lets in only a request with `Host: 127.0.0.1:<port>` and none of the forwarding headers `tailscale serve` adds (`X-Forwarded-*`, `Tailscale-*`, `Forwarded`, `Via`), and refuses the rest with 403 (a second guard).
@@ -2969,7 +3007,7 @@ The server runs in one session at a time, the one that opened it or a survivor t
 <details>
 <summary>Details</summary>
 
-Both listeners run the same handler. Every URL starts with a random token (`http://127.0.0.1:<port>/<token>/`); a request without it or with another `Host` header is refused with 403, so other local pages cannot read the net. The only writes are POSTs under `/<token>/api/sessions/<key>/`: `input`; `keys`, which takes one key pad key from a page that shows that terminal live, or Stop's Escape; `commands`, which asks the session's bridge for the commands that match a typed `/name` and calls no Herdr method; `answer`, which carries a dialog's answer to its owner and sends no key; and `mirror`, which shows the pane's screen on the page's own stream. Only this computer's page may also send (403 from a paired device) `server/stop`, `remote/pair` (a new one-time pairing code: pairing is the desktop's), `remote/on`, `remote/off`, `remote/devices`, `remote/unpair`, `remote/unpair-all`, and `/<token>/api/dismiss` (one finished subagent, or `all`). Each needs the page's own `Origin`, `Sec-Fetch-Site: same-origin` when sent, a JSON body of at most 64 KB, and the CSRF secret written into the page; for `input`, `keys`, and `answer` the server also asks Herdr right then that the pane still runs pi on that session's file (a mirror checks it before its first read and every 2 s, and starts afresh when the session moved to another pane).
+Both listeners run the same handler. Every URL starts with a random token (`http://127.0.0.1:<port>/<token>/`); a request without it or with another `Host` header is refused with 403, so other local pages cannot read the net. The session writes are POSTs under `/<token>/api/sessions/<key>/`: `input`; `keys`, which takes one key pad key from a page that shows that terminal live, or Stop's Escape; `commands`, which asks the session's bridge for the commands that match a typed `/name` and calls no Herdr method; `answer`, which carries a dialog's answer to its owner and sends no key; and `mirror`, which shows the pane's screen on the page's own stream. Only this computer's page may also send (403 from a paired device) `server/stop`, `remote/pair` (a new one-time pairing code: pairing is the desktop's), `remote/on`, `remote/off`, `remote/devices`, `remote/unpair`, `remote/unpair-all`, and `/<token>/api/dismiss` (one finished subagent, or `all`). Each needs the page's own `Origin`, `Sec-Fetch-Site: same-origin` when sent, a JSON body of at most 64 KB, and the CSRF secret written into the page; for `input`, `keys`, and `answer` the server also asks Herdr right then that the pane still runs pi on that session's file (a mirror checks it before its first read and every 2 s, and starts afresh when the session moved to another pane).
 
 Typed text is never logged. The page is a built static bundle; any route answers the same page, which carries a `<base href>` so it loads from any depth. The stream (`/<token>/events`) names itself first (`hello`, a random id the page attaches terminal mirrors to; a server that has not read the net yet names it after its first reading), and sends a full snapshot on connect. By default, changes also arrive as full snapshots. A page that opens `events?delta=1` receives a change as `event: delta` with `[from, to, text]` (UTF-16 offsets) when that is smaller. The stream sends a `ping` every 15 s and a `problem` event when Herdr or intercom cannot be read; the first good read after a failure sends a full snapshot. `events?watch=<session key>` adds that session's history, and `events?watch=w:<workspace id>` the last line of each unit there.
 
