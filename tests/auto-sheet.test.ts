@@ -238,6 +238,14 @@ test("the first arrow steps immediately, including in a burst, and locked Esc al
 	const again = await t.open(true); t.key(esc); assert.ok(!t.component); await again.done;
 });
 
+test("an arrow buffered together with typing is not an intentional unlock", async () => {
+	for (const keys of [["x", down], [down, "x"]]) {
+		const t = await terminal(), { done } = await t.open(true);
+		for (const k of keys) t.component!.handleInput!(k);
+		t.pause(1500); t.key("A", "s", enter); await settle(); assert.equal(t.sends().length, 0); assert.match(t.draw(), lock); t.key(esc); await done;
+	}
+});
+
 test("a row closing under the cursor locks Space and Enter until an arrow", async () => {
 	const t = await terminal(3), { done } = await t.open(); t.cards.shift(); await t.tick(); t.draw(); t.pause(50); t.key(" ", enter);
 	assert.doesNotMatch(t.draw(), /✓|建議理由/); assert.match(t.draw(), lock); t.key(down, " "); assert.match(t.draw(), /✓ Q3 /); t.key(esc); await done;
@@ -313,7 +321,7 @@ test("one failed look keeps a draft and marks; a successful look checks the dige
 test("a failed look freezes a confirm until recovery, even when its card has changed", async () => {
 	const t = await terminal(2), { done } = await t.open(); t.key("A", "s"); t.state.lost = true; await t.tick();
 	assert.ok(t.component); t.key(enter); assert.equal(t.sends().length, 0); assert.match(t.draw(), /伺服器/);
-	t.cards.shift(); t.state.lost = false; await t.tick(); assert.doesNotMatch(t.draw(), /確認送出/); t.key(up, "s", enter); await done;
+	t.cards.shift(); t.state.lost = false; await t.tick(); assert.doesNotMatch(t.draw(), /確認送出/); t.pause(); t.key(up, "s", enter); await done;
 	assert.deepEqual(t.answers().map(a => a.id), ["id-2"]);
 });
 
