@@ -1,0 +1,245 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, join, posix } from "node:path";
+import { conflict, digest, filter, format, json, parts, plain, record, refuse, replace, source, text, type Entry, type Filter, type Json, type Settings } from "./files.ts";
+import { offFilter, type Inventory, type PackageData, type SkillData } from "./inventory.ts";
+import { exact, installError, npmSpec, type Registry } from "./registry.ts";
+import type { ToolboxRequest } from "../contracts/toolbox.ts";
+import { newer } from "../semver.ts";
+
+interface PackageStep { id: string; name: string; index: number; before?: Entry; after?: Entry; previousVersion?: string; installedPath?: string; enabled?: PackageData["enabled"]; skill?: string }
+type Step = { kind: "packages"; entries: PackageStep[] } | { kind: "model"; name: string; before?: string; after?: string }
+	| { kind: "skill"; name: string; paths: string[]; before?: string[]; after?: string[] }
+	| { kind: "role"; name: string; file: string; before?: string; after?: string };
+interface Backup { scope: string; step: Step; original?: string }
+export interface Change { changed: string[]; undo?: string; editorPath?: string }
+const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const gate = (p: PackageData | undefined, remote: boolean) => {
+	if (!p || (remote && !p.row.installed)) refuse("Choose an installed package on this computer.");
+	return p;
+};
+const scoped = (inv: Inventory, p: PackageData) => !inv.cwd || p.row.scope === "project";
+function entryStep(inv: Inventory, p: PackageData, after?: Entry): PackageStep {
+	return { id: p.row.id, name: p.row.name, installedPath: p.root, index: scoped(inv, p) ? p.index : inv.target.packages?.length ?? 0, before: scoped(inv, p) ? p.entry : undefined, after };
+}
+function here(inv: Inventory, p: PackageData): Filter {
+	if (scoped(inv, p)) return { ...filter(p.entry) };
+	return { source: p.identity.startsWith("local:") ? p.identity.slice(6) : source(p.entry), autoload: false };
+}
+const withSource = (entry: Entry, value: string) => typeof entry === "string" ? value : { ...entry, source: value };
+const pathSet = (pattern: string) => [pattern, ...(pattern.endsWith("/SKILL.md") ? [posix.dirname(pattern)] : [])];
+const relevant = (s: string, paths: string[]) => paths.includes(s.replace(/^[+-]/, "").replace(/^\.\//, ""));
+function skillStep(inv: Inventory, skill: SkillData, on: boolean, remote: boolean): Step {
+	const { row, pattern } = skill;
+	if (row.packageId) {
+		const p = gate(inv.packages.get(row.packageId), remote), next = here(inv, p);
+		const patterns = next.skills?.length === 0 && next.autoload !== false ? ["!**"] : next.skills ?? [];
+		next.skills = [...patterns.filter(s => !(/^[+-]/.test(s) && relevant(s, pathSet(pattern)))), (on ? "+" : "-") + pattern];
+		return { kind: "packages", entries: [{ ...entryStep(inv, p, next), name: row.name, skill: pattern }] };
+	}
+	const before = inv.target.skills, paths = [...pathSet(pattern), ...pathSet(skill.relative)];
+	const after = (before ?? []).filter(s => !(/^[+-]/.test(s) && relevant(s, paths)));
+	// A project pattern by itself does not shadow an auto-discovered user skill. List the
+	// file at project precedence first; pi's resolver de-duplicates by canonical path.
+	if (inv.cwd && row.scope === "user" && !after.includes(pattern)) after.push(pattern);
+	after.push((on ? "+" : "-") + pattern);
+	return { kind: "skill", name: row.name, paths, before, after };
+}
+function undoPackage(e: PackageStep, current?: PackageData): Entry | undefined {
+	if (equal(current?.entry, e.after)) return e.before;
+	if (!current || !e.skill || !e.after || offFilter(current.entry)) conflict("This entry has changed again.");
+	const next = { ...filter(current.entry) }, paths = pathSet(e.skill);
+	const matches = (s: string) => /^[+-]/.test(s) && relevant(s, paths);
+	const now = next.skills ?? [], before = e.before && filter(e.before).skills;
+	if (!equal(now.filter(matches), filter(e.after).skills?.filter(matches))) conflict("This skill has changed again.");
+	const merged = [...now.filter(s => !matches(s)), ...(before ? before.filter(matches) : [])];
+	if (!merged.length && !before) delete next.skills;
+	else next.skills = merged;
+	return next;
+}
+function agents(doc: Json): Json {
+	const models = doc.models ??= {};
+	if (!record(models)) conflict();
+	const roles = models.agents ??= {};
+	if (!record(roles)) conflict();
+	return roles;
+}
+function roleStep(inv: Inventory, id: string, model?: string): Step {
+	const role = inv.roles.get(id);
+	if (!role || !/^[\w.-]+$/.test(role.row.name) || (model && !inv.models.includes(model))) refuse();
+	const { row, path, raw } = role, name = row.name;
+	if (model && !inv.cwd && row.from !== "role") {
+		const before = agents(json(inv.rawConfig))[name];
+		return { kind: "model", name, before: typeof before === "string" ? before : undefined, after: model };
+	}
+	// Frontmatter beats config. Never edit a shipped definition, or a global one for a project.
+	const copy = row.source === "shipped" || (inv.cwd && row.source !== "project");
+	let file = copy ? join(inv.dir, "agents", `${name}.md`) : path;
+	if (!copy && row.source === "user") {
+		const original = realpathSync(path);
+		// Personal role packs often link each agents/<name>.md. A project link must
+		// never turn a project model change into a write outside that project.
+		if (basename(dirname(original)) !== "agents" || basename(original) !== basename(path)) refuse();
+		file = original;
+	}
+	plain(dirname(file)); plain(file);
+	if (copy && existsSync(file)) conflict("A role file already exists here.");
+	const header = raw.indexOf("\n---", 3), front = raw.slice(0, header), rest = raw.slice(header);
+	const after = !model ? raw : (/^model:/m.test(front) ? front.replace(/^model:[^\r\n]*/m, `model: ${model}`) : `${front}\nmodel: ${model}`) + rest;
+	return { kind: "role", name, file, before: copy ? undefined : raw, after };
+}
+
+/** All writes, including undo, use the same backup-before-replace path. A removal drops the
+ * declaration, not the cached package files: a phone's undo never has to install a new name. */
+export async function change(inv: Inventory, ask: ToolboxRequest, remote: boolean, dir: string, registry: Registry): Promise<Change> {
+	const saved = (id: string) => join(dir, `${id}.json`), scope = digest(inv.file);
+	const remembered = (id: string, key = scope) => join(dir, `off-${digest([key, id])}.json`);
+	let step: Step, undoing = false, editorPath: string | undefined;
+	const install: { name: string; version: string; previous?: string }[] = [];
+	const none = { changed: [] };
+	switch (ask.op) {
+		case "switch": case "remove": case "inherit": {
+			const p = gate(inv.packages.get(ask.id), remote);
+			if (p.row.protected) refuse("The toolbox cannot disable or remove its host.");
+			let after: Entry | undefined;
+			if (ask.op === "switch") {
+				if (ask.on === (p.row.state !== "off")) return none;
+				if (ask.on) {
+					const inherited = !scoped(inv, p);
+					const last = text(remembered(ask.id, inherited ? digest(join(inv.agent, "settings.json")) : scope));
+					if (!last) conflict("No earlier filter is available. Choose the parts in pi config first.");
+					const previous = JSON.parse(last) as PackageStep;
+					if (previous.id !== ask.id) conflict();
+					if (inherited) {
+						// The personal declaration stays off. A delta must include exactly the files
+						// that were enabled before it went off, not all files in a later release.
+						if (!previous.enabled?.length) conflict("No earlier enabled parts are available.");
+						const f = here(inv, p);
+						for (const { part, path } of previous.enabled) (f[part] ??= []).push(`+${path}`);
+						after = f;
+					} else after = previous.before && withSource(previous.before, source(p.entry));
+				} else {
+					const f = here(inv, p);
+					// Pi treats [] as no delta under autoload:false, not as a disable.
+					for (const part of parts) f[part] = f.autoload === false ? ["!**"] : [];
+					after = f;
+				}
+			} else if (!scoped(inv, p) || (ask.op === "inherit" && !inv.cwd)) refuse();
+			const entry = entryStep(inv, p, after);
+			if (ask.op === "switch" && !ask.on) entry.enabled = p.enabled;
+			step = { kind: "packages", entries: [entry] }; break;
+		}
+		case "skill": {
+			const skill = inv.skills.get(ask.id);
+			if (!skill) refuse();
+			if (skill.row.on === ask.on) return none;
+			step = skillStep(inv, skill, ask.on, remote); break;
+		}
+		case "model": step = roleStep(inv, ask.id, ask.model); break;
+		case "edit": {
+			const rule = inv.rules.find(r => r.id === ask.id), role = inv.roles.get(ask.id);
+			if (rule) return { ...none, editorPath: rule.original };
+			if (!role) refuse();
+			if (role.row.source !== "shipped" && (!inv.cwd || role.row.source === "project")) return { ...none, editorPath: realpathSync(role.path) };
+			step = roleStep(inv, ask.id);
+			if (step.kind === "role") editorPath = step.file;
+			break;
+		}
+		case "install": {
+			const spec = npmSpec(ask.source), id = digest(`npm:${spec.name}`);
+			if (inv.packages.has(id)) conflict("Already configured. Use update instead.");
+			let preview;
+			try { preview = await registry.lookup(spec.name, spec.version); } catch (e) { throw installError(e); }
+			const { name, version } = preview;
+			install.push({ name, version });
+			step = { kind: "packages", entries: [{ id, name, index: inv.target.packages?.length ?? 0, after: `npm:${name}@${version}` }] }; break;
+		}
+		case "update": case "updateAll": {
+			const wanted = ask.op === "update" ? [gate(inv.packages.get(ask.id), remote)] : [...inv.packages.values()].filter(p => p.row.updatable);
+			const entries: PackageStep[] = [];
+			for (const p of wanted) {
+				if (!p.row.updatable || !p.npm || npmSpec(p.npm).name !== p.npm || !p.row.version || !exact.test(p.row.version)) refuse();
+				let version;
+				try { version = (await registry.lookup(npmSpec(p.npm).name)).version; } catch (e) { throw installError(e); }
+				if (!newer(version, p.row.version)) continue;
+				install.push({ name: p.npm, version, previous: p.row.version });
+				entries.push({ ...entryStep(inv, p, withSource(p.entry, `npm:${p.npm}@${version}`)), previousVersion: p.row.version });
+			}
+			if (!entries.length) return none;
+			step = { kind: "packages", entries }; break;
+		}
+		case "undo": {
+			if (!/^[0-9a-f-]{36}$/.test(ask.undo)) refuse();
+			const raw = text(saved(ask.undo));
+			if (!raw) refuse();
+			const backup = JSON.parse(raw) as Backup;
+			if (backup.scope !== scope) refuse();
+			const prev = backup.step;
+			undoing = true;
+			if (prev.kind === "packages") {
+				step = { kind: "packages", entries: prev.entries.map(e => {
+					const p = inv.packages.get(e.id), current = p && scoped(inv, p) ? p : undefined;
+					const after = undoPackage(e, current);
+					if (p?.row.protected && !e.skill && (!after || offFilter(after))) refuse();
+					if (remote && e.before && (!e.installedPath || !existsSync(e.installedPath))) refuse();
+					if (e.previousVersion) {
+						if (!current?.row.installed || current.npm !== e.name) refuse();
+						install.push({ name: e.name, version: e.previousVersion, previous: current.row.version });
+					}
+					return { ...e, before: current?.entry, after, index: current?.index ?? e.index };
+				}) };
+			} else if (prev.kind === "skill") {
+				const affected = (list?: string[]) => list?.filter(s => relevant(s, prev.paths)) ?? [];
+				if (!equal(affected(inv.target.skills), affected(prev.after))) conflict();
+				step = { ...prev, before: inv.target.skills, after: [...(inv.target.skills ?? []).filter(s => !relevant(s, prev.paths)), ...affected(prev.before)] };
+			} else step = { ...prev, before: prev.after, after: prev.before };
+			break;
+		}
+		default: refuse();
+	}
+	let file = inv.file, before = inv.raw, after: string | undefined;
+	if (step.kind === "role") {
+		file = step.file; before = step.before; after = step.after;
+		if (text(file) !== before) conflict();
+	} else if (step.kind === "model") {
+		file = inv.config; before = inv.rawConfig;
+		const doc = json(before), roles = agents(doc);
+		if (roles[step.name] !== step.before) conflict();
+		if (step.after === undefined) delete roles[step.name]; else roles[step.name] = step.after;
+		after = format(doc);
+	} else {
+		const doc: Settings = { ...inv.target };
+		if (step.kind === "skill") doc.skills = step.after;
+		else {
+			const list = [...doc.packages ?? []];
+			for (const e of step.entries) list.splice(e.index, e.before ? 1 : 0, ...(e.after ? [e.after] : []));
+			doc.packages = list;
+		}
+		after = format(doc);
+	}
+	if (before === after) return none;
+	const undo = randomUUID(), backup: Backup = { scope, step, original: before };
+	replace(saved(undo), undefined, format(backup));
+	if (step.kind === "packages") for (const e of step.entries) {
+		if (e.after && offFilter(e.after) && !(e.before && offFilter(e.before)) && !undoing) {
+			const path = remembered(e.id); replace(path, text(path), format(e));
+		}
+	}
+	const applied: typeof install = [];
+	try {
+		for (const item of install) {
+			if (text(file) !== before) conflict();
+			await registry.install(`npm:${item.name}@${item.version}`, inv.dir, inv.user);
+			applied.push(item);
+		}
+		replace(file, before, after);
+	} catch (error) {
+		for (const item of applied.reverse()) if (item.previous) {
+			try { await registry.install(`npm:${item.name}@${item.previous}`, inv.dir, inv.user); }
+			catch (rollback) { throw installError(`${error}; restoring ${item.name}: ${rollback}`); }
+		}
+		if (!install.length || (error instanceof Error && "status" in error)) throw error;
+		throw installError(error);
+	}
+	return { changed: step.kind === "packages" ? step.entries.map(e => e.name) : [step.name], ...(!undoing && { undo }), editorPath };
+}

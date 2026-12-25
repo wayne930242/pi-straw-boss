@@ -682,7 +682,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	timers.push(setInterval(() => meter.run("auto-tick", () => (autoSafely(() => (auto ?? follower)?.tick()), autoSafely(() => round?.tick()))), 2000));
 	let lines: ReturnType<typeof startLines> | undefined;
 	guiHost = createGuiHost({
-		meter,
+		meter, reloads: () => reloads,
 		...(auto ? { auto: autoPanel(auto, unattended) } : {}),
 		listen: o.gui !== false, onAllow: (note) => allows.note(note),
 		slot, kit, log, pid, version, started: () => own.started, birthOf, runs: (record) => runsAs({ alive, startOf, birthOf }, record), startedLater: gui.startedLater ?? (o.startOf ? async (other) => o.startOf!(other) : (other) => startedLater(other, { hold: false })), startWaitMs: gui.startWaitMs, waiting: gui.waiting,

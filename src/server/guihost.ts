@@ -52,6 +52,8 @@ import { heavyLook } from "../heavyslots.ts";
 import { linesView } from "../lineview.ts";
 import type { WatchBook } from "../restnet.ts";
 import { parkAll } from "./parkall.ts";
+import { createToolbox } from "../toolbox/panel.ts";
+import type { ReloadPasses } from "./reloadpass.ts";
 
 // The GUI inside the sb server (docs/specs/2026-10-26-sb-backend.md, What moves out of pi sessions, GUI, `gui.json` and its successor): the page's server (gui.ts), the dialog hub, trust questions,
 // spawn and deploys, the closer, the mirrors, documents and uploads, and remote access over Tailscale, which a pi session ran until 0.45.0 (host.ts). It runs on the server's own intercom
@@ -99,6 +101,7 @@ export interface GuiHostOptions {
 	birthOf?(pid: number): string | undefined;
 	/** The server's intercom session, listed sessions included. */
 	sessions(): Promise<Session[]>;
+	reloads?(): ReloadPasses | undefined;
 	/** A gate or an approval that closed with an explicit yes, as the dialog hub saw it (allows.ts): the tower service takes an ally run's gated tool call only against one. */
 	onAllow?(note: AllowNote): void;
 	/** Called each time a GUI request starts waiting for a rotation in flight (a test orders its asks by it). */
@@ -214,6 +217,7 @@ export function createGuiHost(o: GuiHostOptions) {
 	};
 
 	const sessions = () => o.sessions();
+	const toolbox = createToolbox({ env: cfg.env, stateDir: slot.stateDir, sessions, reloads: () => o.reloads?.() });
 	const unsaved = (g: Gui) => g.access.unsaved();
 	/** A server that starts here picks up where the last one left off: remote access comes back when it was wanted on (no QR; a failure is told, and the wish stays for the next start), and a serve entry a crashed server left goes when it was not. */
 	const resume = async (g: Gui) => {
@@ -291,7 +295,7 @@ export function createGuiHost(o: GuiHostOptions) {
 		// Wi-Fi access belongs to the primary slot (one port, one CA, one name per computer): a secondary server builds the host too, to refuse its requests in words, and never writes lan.json.
 		const host = createLanHost({ dir, primary: slot.primary, log, ...(o.lan ? { seams: o.lan } : {}), notice: (waiting) => void updateRecord(slot, (r) => (r.pid === pid ? (({ lanNotice: _gone, ...rest }) => ({ ...rest, ...(waiting.length ? { lanNotice: waiting } : {}) }))(r) : undefined)) });
 		running = await startGui({
-			meter: o.meter,
+			meter: o.meter, toolbox,
 			read: async (): Promise<Net> => {
 				const read = told(await net.read()), link = await homeLink(o.link), asks = o.asks?.()?.view(read); // the watchers kept the Asks in step with this reading
 				return { ...read, ...(asks?.length ? { asks } : {}), ...link };

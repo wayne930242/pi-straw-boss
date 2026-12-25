@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { test } from "node:test";
+import { request } from "node:http";
+import { startGui } from "../src/gui.ts";
+import { demoToolbox } from "../gui/demo-toolbox.ts";
+import { createReloadPasses, type Seen } from "../src/server/reloadpass.ts";
+import { installError, registry } from "../src/toolbox/registry.ts";
+import { purpose } from "../src/toolbox/purposes.ts";
+import { createToolbox } from "../src/toolbox/panel.ts";
+import { createControl } from "../src/control.ts";
+import { routeOf } from "../src/operateroutes.ts";
+
+const put = (path: string, value: unknown) => {
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, typeof value === "string" ? value : JSON.stringify(value));
+};
+const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+const filtered = { source: "npm:pi-code@1.0.0", extensions: ["!**", "+extensions/a.ts"], prompts: [] };
+const disabled = { extensions: [], skills: [], prompts: [], themes: [] };
+function world(seen: Seen[] = []) {
+	const home = realpathSync(mkdtempSync(join(homedir(), "box-"))), agent = join(home, ".pi/agent"), stateDir = join(agent, "straw-boss");
+	const project = join(home, "work"), settings = join(agent, "settings.json"), local = join(project, ".pi/settings.json");
+	const config = join(agent, "herdr-agents/config.json"), calls: string[] = [];
+	const pkg = (name: string, version = "1.0.0", base = agent) => {
+		const root = join(base, "npm/node_modules", name);
+		put(join(root, "package.json"), { name, version, author: { name: "Pat" }, description: "A sample package." });
+		for (const file of ["extensions/a.ts", "extensions/b.ts", "skills/one/SKILL.md", "skills/two/SKILL.md"]) put(join(root, file), `---\nname: ${file.split("/")[1]}\ndescription: Test.\n---\n`);
+	};
+	pkg("pi-code"); pkg("pi-straw-boss");
+	put(settings, { packages: [filtered, "npm:pi-straw-boss@1.0.0"], theme: "old" });
+	put(config, { models: { agents: { worker: "test/one" }, tasks: { coding: ["test/two"] } } });
+	put(join(project, "AGENTS.md"), "Rules");
+	const requests: string[] = [];
+	const passes = createReloadPasses({ dir: join(stateDir, "reload"), version: () => "1.0.0", now: () => 10, log() {}, look: async () => seen,
+		request: async id => { requests.push(id); return { accepted: true }; }, editor: async () => "empty", type: async () => assert.fail(),
+		red: () => false, hold: () => false, trainsRun: () => false, every: () => () => {},
+	});
+	const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: agent };
+	const toolbox = createToolbox({ env, stateDir, sessions: async () => [{ id: "session", cwd: project }], reloads: () => passes,
+		registry: {
+			async lookup(name, version) { calls.push(`lookup ${name}@${version}`); return { name, version: version ?? "2.0.0", downloads: 15, purpose: { by: "author", text: "Test." } }; },
+			async search() { return []; },
+			async install(source, base) {
+				calls.push(`install ${source}`);
+				assert.ok(readdirSync(join(stateDir, "toolbox")).some(f => f.endsWith(".json")));
+				if (source.includes("broken")) throw new Error("ECONNRESET downloading broken");
+				const end = source.lastIndexOf("@"); pkg(source.slice(4, end), source.slice(end + 1), base);
+			},
+		},
+	});
+	const control = createControl({ toolbox, stateDir, csrf: "token", lookup: () => undefined, canonical: () => undefined });
+	const send = (op: string, body: Record<string, unknown> = {}, remote = false, operate = false) => control.run(["toolbox", op], body, { remote, secure: true, ...(operate ? { operate: true } : {}) });
+	const ok = async (op: string, body: Record<string, unknown> = {}, remote = false) => {
+		const r = await send(op, body, remote);
+		assert.equal(r.status, 200, JSON.stringify(r.body));
+		return JSON.parse(JSON.stringify(r.body));
+	};
+	return { home, agent, stateDir, project, settings, local, config, calls, pkg, send, ok, passes, requests, env, toolbox };
+}
+
+test("the HTTP listener decides who can install; even a read needs the page's CSRF secret", async () => {
+	const w = world(), dir = join(w.home, "gui"); put(join(dir, "index.html"), "<head></head>");
+	const gui = await startGui({ dir, toolbox: w.toolbox, read: async () => ({ bases: [] }) });
+	try {
+		const host = "sample.tail.ts.net:8443", login = "owner@example.com";
+		gui.access.enable({ host, login });
+		const headers = { host, "tailscale-user-login": login, "x-forwarded-for": "100.87.7.97" };
+		const cookie = await new Promise<string>((done, fail) => request({ host: "127.0.0.1", port: gui.remotePort, path: `/${gui.token}/pair/${gui.access.pair()}`, headers, agent: false }, res => {
+			res.resume(); done(String(res.headers["set-cookie"]).split(";")[0]);
+		}).on("error", fail).end());
+		const post = (op: string, remote: boolean, csrf = gui.csrf) => new Promise<number>((done, fail) => request({ host: "127.0.0.1", port: remote ? gui.remotePort : gui.port,
+			method: "POST", path: `/${gui.token}/api/toolbox/${op}`, agent: false, headers: { "content-type": "application/json", "x-sb-csrf": csrf,
+				...(remote ? { ...headers, cookie, origin: `https://${host}` } : { origin: `http://127.0.0.1:${gui.port}` }) },
+		}, res => { res.resume(); done(res.statusCode!); }).on("error", fail).end(op === "install" ? '{"source":"npm:sample"}' : "{}"));
+		assert.equal(await post("read", false, "wrong"), 403); assert.equal(await post("read", true), 200);
+		assert.equal(await post("install", true), 403); assert.deepEqual(w.calls, []);
+		assert.equal(await post("install", false), 200);
+	} finally { await gui.stop(); }
+});
+test("demo fixtures cover project overrides and the phone without importing the page", () => {
+	const demo = demoToolbox("canal", true); assert.equal(demo.canInstall, false);
+	assert.ok(demo.packages.some(p => p.override)); assert.ok(demo.packages.some(p => p.protected));
+	assert.ok(demoToolbox().packages.some(p => p.newer));
+});
+for (const [op, body] of [
+	["install", { source: "npm:sample@1.2.3" }], ["lookup", { source: "sample" }], ["update", { id: "npm:sample" }],
+	["switch", { id: "unknown", on: true }], ["remove", { id: "missing" }], ["updateAll", { source: "npm:sample" }],
+	["read", { project: "../other" }], ["edit", { id: "rule" }],
+] as const) test(`a paired device cannot ${op} ${JSON.stringify(body)}`, async () => {
+	const w = world(); assert.equal((await w.send(op, body, true)).status, 403); assert.deepEqual(w.calls, []);
+});
+test("operate and teammate requests never reach even a toolbox read", async () => {
+	assert.equal((await world().send("read", {}, true, true)).status, 403);
+	assert.equal(routeOf("POST", ["toolbox", "read"])?.cross, "refused");
+});
+for (const op of ["switch", "remove"]) test(`the host refuses its own ${op}`, async () => {
+	const w = world(), { packages } = await w.ok("read");
+	assert.equal((await w.send(op, { id: packages[1].id, ...(op === "switch" && { on: false }) })).status, 403);
+});
+test("off keeps the package installed; on restores its exact previous filter", async () => {
+	const w = world(), { packages } = await w.ok("read"), id = packages[0].id;
+	await w.ok("switch", { id, on: false }, true);
+	assert.deepEqual(read(w.settings).packages[0], { source: filtered.source, ...disabled });
+	await w.ok("switch", { id, on: true }, true);
+	assert.deepEqual(read(w.settings).packages[0], filtered);
+});
+test("undo puts back only the removed entry over a foreign edit", async () => {
+	const w = world(), { packages } = await w.ok("read");
+	const { undo } = await w.ok("remove", { id: packages[0].id }, true);
+	const now = read(w.settings); now.theme = "new"; now.packages.push("npm:extra"); put(w.settings, now);
+	await w.ok("undo", { undo }, true);
+	assert.deepEqual(read(w.settings), { ...now, packages: [filtered, ...now.packages] });
+});
+test("a failed install restores settings and gives both the short reason and pi's message", async () => {
+	const w = world(), before = readFileSync(w.settings, "utf8");
+	const r = await w.send("install", { source: "npm:broken@1.2.3" });
+	assert.equal(r.status, 502); assert.deepEqual(r.body, { error: "network", reason: "ECONNRESET downloading broken" });
+	assert.equal(readFileSync(w.settings, "utf8"), before);
+	assert.deepEqual(w.calls, ["lookup broken@1.2.3", "install npm:broken@1.2.3"]);
+});
+
+test("inventory uses pi's filtered paths, original rule files and Maestro's role precedence", async () => {
+	const w = world(), root = join(w.home, "root"), rules = join(w.agent, "rules");
+	put(join(root, "pi/AGENTS.md.in"), "Template\n"); put(join(w.agent, "AGENTS.md"), "Template\nBrowser\n");
+	put(join(root, "rules/style.md"), "Write clearly."); mkdirSync(rules); symlinkSync(join(root, "rules/style.md"), join(rules, "style.md"));
+	put(join(w.agent, "agents/worker.md"), "---\nname: worker\ndescription: Personal\n---\nBody");
+	const r = await w.ok("read"), p = r.packages[0];
+	assert.deepEqual([p.name, p.version, p.author, p.state, p.scope], ["pi-code", "1.0.0", "Pat", "partial", "user"]);
+	assert.deepEqual(p.off, [{ part: "extensions", path: "extensions/b.ts" }]);
+	assert.deepEqual(r.rules.map((x: { original: string }) => x.original), [join(root, "pi/AGENTS.md.in"), join(root, "rules/style.md")]);
+	assert.equal((await w.ok("edit", { id: r.rules[0].id })).editorPath, r.rules[0].original);
+	const role = r.roles.find((x: { name: string }) => x.name === "worker");
+	assert.deepEqual([role.description, role.model, role.source, r.tasks.coding], ["Personal", "test/one", "user", ["test/two"]]);
+	const change = await w.ok("model", { id: role.id, model: "test/two" }, true);
+	assert.equal(read(w.config).models.agents.worker, "test/two");
+	put(w.config, { ...read(w.config), status: { enabled: true } });
+	await w.ok("undo", { undo: change.undo });
+	assert.deepEqual(read(w.config), { models: { agents: { worker: "test/one" }, tasks: { coding: ["test/two"] } }, status: { enabled: true } });
+});
+test("a shipped role with a fixed model changes in a user copy and can be undone", async () => {
+	const w = world(), r = await w.ok("read"), role = r.roles.find((x: { name: string }) => x.name === "media-tester");
+	const changed = await w.ok("model", { id: role.id, model: "test/two" });
+	const now = changed.roles.find((x: { id: string }) => x.id === role.id);
+	assert.deepEqual([now.model, now.source], ["test/two", "user"]);
+	await w.ok("undo", { undo: changed.undo });
+	assert.equal(existsSync(join(w.agent, "agents/media-tester.md")), false);
+});
+test("project filter really disables inherited resources in pi and inherit deletes the delta", async () => {
+	const w = world(), r = await w.ok("read"), id = r.packages[0].id, project = r.projects[0].id;
+	const off = await w.ok("switch", { id, project, on: false });
+	assert.equal(read(w.local).packages[0].autoload, false);
+	assert.equal(off.packages[0].off.length, 4);
+	assert.equal(off.skills.some((s: { packageId: string }) => s.packageId === id), false);
+	assert.deepEqual(read(w.settings).packages[0], filtered);
+	const again = await w.ok("inherit", { project, id });
+	assert.deepEqual(read(w.local).packages, []); assert.deepEqual(again.packages[0], { ...r.packages[0], updatable: false }); // inherited pins update in user scope only
+});
+test("individual skills use exact paths, not broad globs, for packages and folders", async () => {
+	const w = world(); put(join(w.agent, "skills/sample/SKILL.md"), "---\nname: sample\ndescription: Folder.\n---\n");
+	const r = await w.ok("read"), p = r.packages[0].id;
+	const one = r.skills.find((s: { name: string; packageId: string }) => s.name === "one" && s.packageId === p);
+	const off = await w.ok("skill", { id: one.id, on: false }, true);
+	assert.deepEqual(read(w.settings).packages[0].skills, ["-skills/one/SKILL.md"]);
+	assert.equal(off.skills.find((s: { id: string }) => s.id === one.id).on, false);
+	const folder = r.skills.find((s: { name: string }) => s.name === "sample");
+	const f = await w.ok("skill", { id: folder.id, on: false }, true);
+	assert.equal(f.skills.find((s: { id: string }) => s.id === folder.id).on, false);
+	await w.ok("undo", { undo: off.undo });
+	assert.deepEqual(read(w.settings).packages[0], filtered); assert.equal(read(w.settings).skills.length, 1);
+});
+test("undo of a skill leaves another skill of that package alone", async () => {
+	const w = world(), r = await w.ok("read");
+	const [one, two] = r.skills.filter((s: { packageId: string }) => s.packageId === r.packages[0].id);
+	const first = await w.ok("skill", { id: one.id, on: false });
+	await w.ok("skill", { id: two.id, on: false });
+	const restored = await w.ok("undo", { undo: first.undo });
+	assert.equal(restored.skills.find((s: { id: string }) => s.id === one.id).on, true);
+	assert.equal(restored.skills.find((s: { id: string }) => s.id === two.id).on, false);
+});
+test("a stale press keeps the new filter and names the changed row; simultaneous writes serialize", async () => {
+	const w = world(), r = await w.ok("read"), id = r.packages[0].id;
+	const latest = { ...filtered, themes: ["!legacy"] }, doc = read(w.settings);
+	doc.packages[0] = latest; put(w.settings, doc);
+	const [off] = await Promise.all([w.ok("switch", { id, on: false, revision: r.revision }), w.ok("switch", { id, on: true })]);
+	assert.ok(off.elsewhere.includes("pi-code")); assert.deepEqual(read(w.settings), doc);
+});
+test("exact local install and paired updates keep filters, accept no alternate source, and undo pins", async () => {
+	const w = world(), preview = await w.ok("lookup", { source: "@sample/name" });
+	assert.equal(preview.downloads, 15);
+	const r = await w.ok("install", { source: "npm:@sample/name@1.2.3" });
+	assert.equal(read(w.settings).packages[2], "npm:@sample/name@1.2.3");
+	const id = r.packages[0].id;
+	assert.equal((await w.send("update", { id, source: "npm:other" }, true)).status, 403);
+	assert.equal((await w.ok("check", {}, true)).packages[0].newer, "2.0.0");
+	const changed = await w.ok("update", { id }, true);
+	assert.deepEqual(read(w.settings).packages[0], { ...filtered, source: "npm:pi-code@2.0.0" });
+	await w.ok("undo", { undo: changed.undo }, true);
+	assert.deepEqual(read(w.settings).packages[0], filtered);
+	assert.equal((await w.ok("updateAll", {}, true)).changed.length, 3);
+});
+test("the same reload pass takes only old local sessions, the busy one after its turn", async () => {
+	const seen: Seen[] = ["idle", "busy", "away", "child"].map(session => ({ session, name: session, role: session === "child" ? "subagent" : "main", status: session === "busy" ? "working" : "idle", remote: session === "away", focused: false, loops: false, subagents: 0, monitors: 0, bridge: { id: "old", reload: true } }));
+	const w = world(seen), r = await w.ok("read"), id = r.packages[0].id;
+	assert.equal(r.question.idle, 0);
+	await w.ok("switch", { id, on: false }); await w.ok("switch", { id, on: true });
+	seen.push({ ...seen[0], name: "idle", session: "new" });
+	const { question } = await w.ok("reload", {}, true);
+	assert.deepEqual([question.idle, question.busy, question.pass], [1, 1, "r1"]);
+	await w.passes.step(); assert.deepEqual(w.requests, ["idle"]);
+	seen[0].bridge = { id: "fresh", start: "reload", reload: true }; seen[1].status = "idle";
+	await w.passes.step(); assert.deepEqual(w.requests, ["idle", "busy"]);
+	assert.equal((await w.ok("read")).question.idle, 1); w.passes.stop();
+});
+test("known purposes are bilingual, the fallback credits the author, and every install reason retains its detail", () => {
+	for (const name of ["pi-code", "pi-anchorloop", "@sherif-fanous/pi-catppuccin", "pi-straw-boss", "@pify/memory"]) {
+		const p = purpose(name, "Example."); assert.ok(p.by === "sb" && p.en && p.zh);
+	}
+	assert.deepEqual(purpose("else", "Example."), { by: "author", text: "Example." });
+	for (const [reason, code] of [["ENOSPC", "space"], ["E404", "not_found"], ["EBADENGINE", "pi_version"], ["ECONNRESET", "network"], ["other", "install"]]) {
+		const e = installError(new Error(reason)); assert.deepEqual([e.error, e.message], [code, reason]);
+	}
+});
+test("pi's actual CLI gets an exact pin and a private settings file, not the user's file", async () => {
+	const w = world(), script = join(w.home, "pack.cjs"), trace = join(w.home, "trace.json");
+	put(script, `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(trace)}, JSON.stringify({ args: process.argv.slice(2), dir: process.env.PI_CODING_AGENT_DIR }));`);
+	const before = readFileSync(w.settings, "utf8");
+	await registry(w.env, w.stateDir).install("npm:sample@1.2.3", w.agent, { npmCommand: [process.execPath, script] });
+	assert.ok(read(trace).args.includes("sample@1.2.3")); assert.notEqual(read(trace).dir, w.agent);
+	assert.equal(existsSync(read(trace).dir), false); assert.equal(readFileSync(w.settings, "utf8"), before);
+});
+test("turning on in just one project restores only the previously allowed parts", async () => {
+	const w = world(), r = await w.ok("read"), id = r.packages[0].id, project = r.projects[0].id;
+	await w.ok("switch", { id, on: false });
+	const restored = await w.ok("switch", { id, project, on: true });
+	assert.deepEqual(restored.packages[0].off, r.packages[0].off);
+	assert.equal(restored.packages[0].state, "partial");
+	assert.equal((await w.ok("read")).packages[0].state, "off");
+});
+test("a paired update cannot supply a source even in an id, or revive a missing package", async () => {
+	const w = world(), doc = read(w.settings); doc.packages.push("npm:missing@1.0.0"); put(w.settings, doc);
+	const r = await w.ok("read", {}, true);
+	assert.equal(r.canInstall, false); assert.equal(r.packages[2].installed, false);
+	for (const id of [r.packages[2].id, "npm:missing@1.0.0"]) assert.equal((await w.send("update", { id }, true)).status, 403);
+	assert.deepEqual(w.calls, []);
+});
+test("a managed personal role changes its original, not its link or the shipped role", async () => {
+	const w = world(), file = join(w.home, "own/agents/worker.md"), agents = join(w.agent, "agents");
+	put(file, "---\nname: worker\nmodel: test/one\n---\nBody\n"); mkdirSync(agents); symlinkSync(file, join(agents, "worker.md"));
+	const worker = (await w.ok("read")).roles.find((r: { name: string }) => r.name === "worker");
+	const saved = await w.ok("model", { id: worker.id, model: "test/two" });
+	assert.equal(realpathSync(join(agents, "worker.md")), file);
+	assert.match(readFileSync(file, "utf8"), /model: test\/two/);
+	await w.ok("undo", { undo: saved.undo }); assert.match(readFileSync(file, "utf8"), /model: test\/one/);
+});
+test("a project may not redirect a settings write via a symlink", async () => {
+	const w = world(), r = await w.ok("read"), project = r.projects[0].id;
+	symlinkSync(w.agent, join(w.project, ".pi"));
+	assert.equal((await w.send("switch", { project, id: r.packages[0].id, on: false }, true)).status, 403);
+	assert.deepEqual(read(w.settings).packages[0], filtered);
+});
