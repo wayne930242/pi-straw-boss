@@ -1,4 +1,4 @@
-import { readlinkSync } from "node:fs";
+import { readFileSync, readlinkSync } from "node:fs";
 import { basename } from "node:path";
 import { execFileExe } from "../exe.mjs";
 
@@ -46,10 +46,30 @@ export function exeName(link: string): string | undefined {
 	return name && !/[\u0000-\u001f\u007f-\u009f]/.test(name) ? name : undefined;
 }
 
+const procText = (path: string) => readFileSync(path, "utf8");
+/** The rows with their `birth`: field 22 of `/proc/<pid>/stat` (the start in clock ticks since the boot), counted from the last `)`, since the program name before it may hold spaces and parentheses. A row whose stat cannot be read stays as it is. */
+function withBirth(table: readonly Proc[], proc: (path: string) => string): Proc[] {
+	let boot: string;
+	try {
+		boot = proc("/proc/sys/kernel/random/boot_id").trim();
+	} catch {
+		return [...table];
+	}
+	return table.map((p) => {
+		try {
+			const stat = proc(`/proc/${p.pid}/stat`), tick = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+			return boot && tick && /^\d+$/.test(tick) ? { ...p, birth: `${boot}:${tick}` } : p;
+		} catch {
+			return p; // it ended since `ps` listed it
+		}
+	});
+}
+
 /** The account's own processes, now (`all`: every account's, which the kill sequence reads so a group with a foreign member is not signalled whole). Undefined on a platform without `ps`; a failed `ps` throws (the caller must not decide on a table it did not get). */
-export async function readTable(ask: Run = run, { uid = process.getuid?.(), platform = process.platform, all = false }: { uid?: number; platform?: NodeJS.Platform; all?: boolean } = {}): Promise<Proc[] | undefined> {
+export async function readTable(ask: Run = run, { uid = process.getuid?.(), platform = process.platform, all = false, proc = procText }: { uid?: number; platform?: NodeJS.Platform; all?: boolean; /** Reads a file of /proc. */ proc?: (path: string) => string } = {}): Promise<Proc[] | undefined> {
 	if (platform === "win32") return undefined;
-	return parsePs(await ask("ps", PS_ARGS)).filter((p) => all || uid === undefined || p.uid === uid);
+	const table = parsePs(await ask("ps", PS_ARGS)).filter((p) => all || uid === undefined || p.uid === uid);
+	return platform === "linux" ? withBirth(table, proc) : table;
 }
 
 /** The row with its `exe` on Linux, for a process whose name is about to be shown (the removal guard's refusal, a kill report's `left`). Lazy on purpose: the 10 s tick reads the table for owners and never shows a name, so it must not pay a `readlink` per row. Only the account's own live rows are looked up; a link that cannot be read (gone, EACCES) leaves the row as it is, and this never throws. */
