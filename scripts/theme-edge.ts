@@ -25,8 +25,8 @@ function subject(selector: string) {
 	}
 	return selector.slice(from);
 }
-/** The page itself, the layers behind it, and the colours of a selection are never one of ADE's parts. */
-const outside = (selector: string) => /^(html|body)\b|^\[data-view=|^::selection$/.test(subject(selector)) || selector.includes('[data-slot="backdrop"]');
+/** The page itself, which a theme names by its view alone too, and the colours of a selection are never one of ADE's parts. */
+const outside = (selector: string) => /^(html|body)\b|^::selection$/.test(subject(selector)) || (selector.startsWith("[data-view=") && subject(selector) === selector);
 
 export const edged = (selector: string) => {
 	const at = selector.trim(), cut = end(at);
@@ -34,16 +34,18 @@ export const edged = (selector: string) => {
 };
 
 /** What this needs of a PostCSS rule; Vite brings PostCSS, and the project does not name it. */
-interface Rule { selectors: string[]; parent?: { type: string; name?: string }; nodes: { type: string; prop?: string; value?: string }[] }
+interface Part { type: string; prop?: string; value?: string; nodes?: Part[] }
+interface Rule { selectors: string[]; parent?: { type: string; name?: string }; nodes: Part[] }
 interface Root { source?: { input: { file?: string } }; walkRules(visit: (rule: Rule) => void): void }
+/** Whether a rule only names tokens or stops something; what it holds in a condition of its own (`@media` inside the rule) counts, a rule nested in it is visited by itself. */
+const goesOn = (parts: Part[]): boolean => parts.every((d) => (d.type === "atrule" ? goesOn(d.nodes ?? []) : d.type !== "decl" || d.prop!.startsWith("--") || (STOPS.test(d.prop!) && /^(none|auto)$/.test(d.value!))));
 export const themeEdge = () => ({
 	postcssPlugin: "sb-theme-edge",
 	Once(root: Root) {
 		if (!/\/gui\/themes\/[^/]+\/[^/]+\.css$/.test((root.source?.input.file ?? "").replaceAll("\\", "/"))) return;
 		root.walkRules((rule) => {
 			if (rule.parent?.type === "atrule" && /keyframes$/.test(rule.parent.name ?? "")) return;
-			const goesOn = rule.nodes.every((d) => d.type !== "decl" || d.prop!.startsWith("--") || (STOPS.test(d.prop!) && /^(none|auto)$/.test(d.value!)));
-			if (!goesOn) rule.selectors = rule.selectors.map(edged);
+			if (!goesOn(rule.nodes)) rule.selectors = rule.selectors.map(edged);
 		});
 	},
 });
