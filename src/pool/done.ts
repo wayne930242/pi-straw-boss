@@ -3,8 +3,8 @@ import type { Kit } from '../state.ts';
 import { clean } from '../board.ts';
 import { slotOf } from '../server/record.ts';
 import { ledgerOfBranch } from '../todo/replay.ts';
-import { hasCommit } from '../branchtip.ts';
-import { type CarRowV1, ON_ITS_WAY } from '../carline.ts';
+import { hasCommit, isRepo } from '../branchtip.ts';
+import { type CarRowV1, isWorkOf, ON_ITS_WAY } from '../carline.ts';
 import { ridingLinks } from '../todo/handed.ts';
 import { recordRelease, releaseRecorded } from './releases.ts';
 import { type Item, withHistory } from './rule.ts';
@@ -31,6 +31,7 @@ async function checked(dir: string, project: string, e: ReturnType<typeof eviden
 	for (const sha of e.shas) {
 		const there = await hasCommit(project, sha, GIT_MS);
 		if (there) return sha;
+		if (there === undefined && (await isRepo(project, GIT_MS)) === false) throw new Error(`there is no git repository at ${project} on this computer, so no commit can be looked up: name the release that holds the work, release:<app>/<env>@<version>`);
 		if (there === undefined) throw new Error(`git did not say whether ${sha} is a commit of ${project}; try again`);
 	}
 	if (e.shas.length) throw new Error(`${e.shas.join(', ')} is no commit of ${project} as it is on this computer: name the commit that holds the work, fetched first if it is elsewhere`);
@@ -80,11 +81,13 @@ async function doneImported(kit: Kit, key: string, it: Item, mine: (holder: stri
 	if (!mine(by)) throw new Error('only its holder can finish an item whose todo was imported');
 	if (it.holder) throw new Error('item is held outside sb; it ends where it is held');
 	const e = evidenceOf(why);
-	const copy = (ledgerOfBranch(s.branch())?.tasks ?? []).find(t => { const m = poolMark(t); return m?.item === it.id && m.claim === n && t.status !== 'deleted'; }) as { id: number; uid?: string; status: string; evidence?: unknown } | undefined;
+	const copy = (ledgerOfBranch(s.branch())?.tasks ?? []).find(t => { const m = poolMark(t); return m?.item === it.id && m.claim === n && t.status !== 'deleted'; }) as { id: number; uid?: string; subject: string; status: string; metadata?: Record<string, unknown>; evidence?: unknown } | undefined;
 	// Work that rides is not finished: the item ends when its car lands, and what waits for it would hear of a landing that has not come.
 	const rides = (copy ? ridingLinks(copy) : it.claim!.cars ?? []).find(l => /^(?:car|train):/.test(l)), rows = rides ? [] : await cars?.();
 	if (cars && !rows) throw new Error('the sb server does not say whether a car of this work rides; try again once it answers');
-	const row = copy && rows?.find(r => ON_ITS_WAY.has(r.phase) && (r.item === copy.uid || r.item === `${me().slice(0, 8)}#${copy.id}`));
+	const ticket = copy?.metadata?.ticket, work = copy && { subject: copy.subject, ...(typeof ticket === 'string' && { ticket }) };
+	// A row that names no todo is held against the work itself: its car went out before the todo was known.
+	const row = copy && rows?.find(r => ON_ITS_WAY.has(r.phase) && (r.item ? r.item === copy.uid || r.item === `${me().slice(0, 8)}#${copy.id}` : isWorkOf(work!, r.tickets)));
 	if (rides || row) throw new Error(`its car (${rides ?? (row!.tickets.join(', ') || row!.id)}) still rides: the item ends when it lands. If it comes back, end it then`);
 	const sha = await checked(guiDir, it.project, e);
 	if (!finishItem(guiDir, key, it.id, { n, now: cfg.now(), why: e.why, ...(sha && { sha }), evidence: copy?.evidence })) throw new Error(`Pool item ${it.id} changed meanwhile; read it again`);

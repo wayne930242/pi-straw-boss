@@ -4,6 +4,7 @@ import { World } from './fakes.ts';
 import { postItem, poolKey, readItem, claimItem, updateItem } from '../src/pool/store.ts';
 import { createPoolWatch } from '../src/server/poolwatch.ts';
 import {writeFile,readdir} from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import {join} from 'node:path';
 import { readBook } from '../src/server/logbook.ts';
 import { ridingLinks } from '../src/todo/handed.ts';
@@ -100,6 +101,19 @@ test('R-F005: work whose car still rides is not finished: by the car rows, by th
 	const over: Record<string, unknown> = { v: 1, sessionId: 'main-a', item: uid, to: `car:${h.sha}`, receipt: 'sent', line: 'its car', at: new Date().toISOString() };
 	h.m.emit('todo:hand-over', over); assert.equal(((await over.out) as { ok: boolean }).ok, true);
 	await refused(/its car .*still rides/);
+});
+test('R-F005: a riding car whose row names no todo holds up the work of its ticket, and no other work', async t => {
+	let rows: CarRowV1[] = [];
+	const h = await holder(t, () => rows), why = `merged as ${h.sha}, the gate cannot run`, row = (ticket: string): CarRowV1 => ({ id: 'c1', tickets: [ticket], phase: 'riding', tone: 'ok', line: 'x', since: 0 });
+	assert.equal((await h.m.call('todo', { action: 'update', id: h.ledger.state.tasks[0]!.id, metadata: { ticket: 'APP-12' } })).isError, false);
+	rows = [row('APP-12')];
+	const got = await h.done(why); assert.equal(got.error, true); assert.match(got.text, /its car \(APP-12\) still rides/); assert.equal(h.item().state, 'claimed');
+	rows = [row('APP-13')];
+	assert.equal((await h.done(why)).error, false);
+});
+test('R-F005: a project that is no git repository is told so, not to try again', async t => {
+	const h = await holder(t); rmSync(join(h.w.stateDir, '.git'), { recursive: true, force: true });
+	const got = await h.done('merged as 4744daf582, the gate cannot run'); assert.equal(got.error, true); assert.match(got.text, /no git repository.*name the release/); assert.doesNotMatch(got.text, /try again/);
 });
 test('R-F005: a car that landed or came back, and one of other work, hold nothing up', async t => {
 	const h = await holder(t, () => [{ id: 'c1', tickets: [], phase: 'landed', tone: 'ok', line: 'x', since: 0, item: h.ledger.state.tasks[0]!.uid! }, { id: 'c2', tickets: ['APP-12'], phase: 'riding', tone: 'ok', line: 'x', since: 0, item: 't_aaaaaaaaaa' }]);

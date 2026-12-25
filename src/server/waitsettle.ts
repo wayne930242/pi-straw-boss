@@ -35,7 +35,8 @@ export function settleWait(m: Memory, now: number, json: Record<string, unknown>
 	if (e.settled) throw new Refused(`${e.id} was settled already at ${hhmm(e.settled.at)}`);
 	if (e.press) throw new Refused(`${e.id} was pressed by the boss at ${hhmm(e.press.at)}: his press is the answer`);
 	if (e.state !== "open" && e.state !== "answered") throw new Refused(`${e.id} is ${e.state} already`);
-	if (away.on && !(Date.parse(e.at) <= Date.parse(away.since ?? ""))) throw new Refused(`${e.id} was raised at ${hhmm(e.at)}, after he had left (auto mode is on${away.since ? ` since ${hhmm(away.since)}` : ""}), so he cannot have answered it. It stays on his list for his return`);
+	const told = e.restated ?? e.at;
+	if (away.on && !(Date.parse(told) <= Date.parse(away.since ?? ""))) throw new Refused(`${e.id} was ${e.restated ? "restated" : "raised"} at ${hhmm(told)}, after he had left (auto mode is on${away.since ? ` since ${hhmm(away.since)}` : ""}), so he cannot have answered it. It stays on his list for his return`);
 	const at = iso(now), settled: Settled = { by: json.asker, name: from.name, quote: line("quote", json.quote, SETTLE.quote), where: line("where", json.where, SETTLE.where), at };
 	if (e.takenBack?.some((quote) => wordsOf(quote) === wordsOf(settled.quote))) throw new Refused(`${e.id}: he took these very words back and wants to be asked: only new words of his about this card settle it`);
 	Object.assign(e, { state: "resolved", ended: at, settled, outcome: outcomeOf(card, settled) });
@@ -48,7 +49,7 @@ export function reopenWait(m: Memory, now: number, id: unknown, away: boolean): 
 	const e = findWait(m, id), was = e.settled;
 	if (!was || e.state !== "resolved") throw new Refused(`${e.id} was not ended by its raiser with words of his: there is nothing to take back`);
 	Object.assign(e, { state: "open", at: iso(now), takenBack: [...(e.takenBack ?? []), was.quote] });
-	for (const key of ["settled", "outcome", "ended", "answered", "listed", "reminded", "strayTold", "parked", "parkedTold"] as const) delete e[key];
+	for (const key of ["settled", "outcome", "ended", "answered", "listed", "reminded", "strayTold", "parked", "parkedTold", "restated"] as const) delete e[key];
 	if (e.due !== undefined && !(Date.parse(e.due) > now)) delete e.due;
 	if (away) e.parked = true;
 	return { entry: e, was };

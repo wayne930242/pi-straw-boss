@@ -230,13 +230,29 @@ test("R-F002: in auto mode a card raised after he left is not settled and stays 
 	assert.equal((await settleCard(night)).status, 200, "back at his desk he may have answered it");
 });
 
+test("R-F002: a card restated after he left is not settled: he has not seen its new words, though it keeps the time of the old one", async () => {
+	await server();
+	const before = plant({}, { at: ago(HOUR) }), who = { name: "a pi", session: "s1", pane: "p1", pid: 42 };
+	const staged = await ask({ cmd: "auto-on", ...who });
+	assert.equal((await ask({ cmd: "auto-confirm", id: (staged.pending as { id: string }).id, ...who })).ok, true);
+	const checked = checkCard({ ...CARD, from: "main-1", restates: before }, { senders: new Set(["main-1"]), restates: (id: string) => (id === before ? {} : undefined) } as never);
+	assert.ok(checked.ok, JSON.stringify(checked));
+	const now = Date.now() + 1000, again = updateMemory(tw.slot, "wA", now, (m) => addCardWait(m, now, "r2", checked, FROM as never)).value.id, at = entry(again).at;
+	const no = await settleCard(again);
+	assert.equal(no.status, 409);
+	assert.match(no.body!.reason!, /was restated at \d\d:\d\d, after he had left/);
+	assert.deepEqual([entry(again).state, entry(again).at], ["open", at]);
+	assert.equal((await ask({ cmd: "auto-off", ...who })).ok, true);
+	assert.equal((await settleCard(again)).status, 200, "back at his desk he may have answered it");
+});
+
 test("E: a card that tells him to drop a pool item is refused, naming who ends it: in what to do, the command, an option, and in Chinese; one that only speaks of it is not", () => {
 	const check = (over: Record<string, unknown>) => ((r) => (r.ok ? "" : (r as { lines: string[] }).lines.join("\n")))(checkCard({ ...CARD, from: "main-1", ...over }, { senders: new Set(["main-1"]), restates: () => undefined }));
 	const options = (label: string) => ({ type: "choice", url: undefined, options: [{ label, then: "It goes." }, { label: "Keep", then: "It stays." }] });
 	assert.match(check({ url: undefined, command: "/boss pool drop p_abcdefghij" }), /command: never asks the boss to drop a pool item\. Finished work: its holder ends it with pool done and why/);
-	for (const text of ["Type /boss pool drop p_abcdefghij.", "The work is merged. Please run `pool drop` on it.", "Drop p_abcdefghij from the pool.", "Remove the pool item once you have seen it.", "請執行 /boss pool drop p_abcdefghij", "工作已經合併，請把 p_abcdefghij 從工作池撤掉", "請手動撤掉工作池項目 p_abcdefghij", "到工作池刪除這個項目"]) assert.match(check({ do: text }), /do: never asks the boss to drop a pool item/, text);
+	for (const text of ["Type /boss pool drop p_abcdefghij.", "The work is merged. Please run `pool drop` on it.", "Drop p_abcdefghij from the pool.", "Remove the pool item once you have seen it.", "請執行 /boss pool drop p_abcdefghij", "工作已經合併，請把 p_abcdefghij 從工作池撤掉", "請手動撤掉工作池項目 p_abcdefghij", "到工作池刪除這個項目", "到工作池頁面刪除這個項目", "Delete the item from the pool page."]) assert.match(check({ do: text }), /do: never asks the boss to drop a pool item/, text);
 	for (const label of ["Drop p_abcdefghij", "撤掉 p_abcdefghij", "Run pool drop"]) assert.match(check(options(label)), /options: never asks the boss to drop a pool item/, label);
-	for (const text of ["Read why the pool drop refusal fires too often.", "Look at the page of the work pool.", "Decide what the button for pool drop is called.", "看一下工作池撤掉項目時的訊息", "Drop the old logo from the page?", "確認工作池頁面的文字"]) assert.equal(check({ do: text }), "", text);
+	for (const text of ["Read why the pool drop refusal fires too often.", "Look at the page of the work pool.", "Decide what the button for pool drop is called.", "看一下工作池撤掉項目時的訊息", "Drop the old logo from the page?", "確認工作池頁面的文字", "Delete the banner from the pool page.", "刪除工作池頁面的舊說明", "要不要把工作池的提示文字拿掉"]) assert.equal(check({ do: text }), "", text);
 	assert.equal(check(options("Drop the logo")), "");
 });
 

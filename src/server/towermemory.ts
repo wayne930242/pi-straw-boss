@@ -65,6 +65,8 @@ export interface Entry {
 	returned?: "raiser" | "tower" | "gone";
 	/** The raiser wrote down that the boss answered it elsewhere (waitsettle.ts): the wait is resolved, and only a press of his own takes its place. */
 	settled?: Settled;
+	/** When its words were last changed by a card that restates it: `at` keeps the first one's time, and words from after he left cannot have been answered. */
+	restated?: string;
 	/** The quotes of settles he took back (waitsettle.ts `reopenWait`): none of them settles this card again. */
 	takenBack?: string[];
 	/** Its tower was told once that the raiser is gone (straycards.ts). */
@@ -260,7 +262,7 @@ export function addCardWait(m: Memory, now: number, run: string, checked: Extrac
 	const pending = old?.state === "open" ? old : undefined;
 	const due = Math.min(pending?.due ? Date.parse(pending.due) : Infinity, checked.dueMin === undefined ? Infinity : now + checked.dueMin * 60_000);
 	const entry: Entry = { id: idFor(m, "wait"), kind: "wait", text: card.do, by: "run", via: "run", at: pending?.at ?? iso(now), run, for: "boss", state: "open", card,
-		...(Number.isFinite(due) ? { due: iso(due) } : {}), ...(pending?.listed || pending?.reminded ? { listed: true } : {}), ...(pending?.reminded ? { reminded: true } : {}), ...(pending?.strayTold ? { strayTold: true } : {}), ...(pending?.takenBack ? { takenBack: pending.takenBack } : {}),
+		...(Number.isFinite(due) ? { due: iso(due) } : {}), ...(pending?.listed || pending?.reminded ? { listed: true } : {}), ...(pending?.reminded ? { reminded: true } : {}), ...(pending?.strayTold ? { strayTold: true } : {}), ...(pending?.takenBack ? { takenBack: pending.takenBack } : {}), ...(pending ? { restated: iso(now) } : {}),
 		...(parked ? { parked: true, ...(from && !from.gone ? { parkedTold: true } : {}) } : {}) };
 	m.entries.push(entry);
 	return entry;

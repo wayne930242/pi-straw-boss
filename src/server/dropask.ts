@@ -19,4 +19,7 @@ const ZH = [
 	new RegExp(`${ASK}(?:把|將).{0,20}${VERB}.{0,8}${THING}`, "iu"),
 ];
 
-export const asksDrop = (text: string): boolean => COMMAND.test(text) || text.split(CLAUSE).some((clause) => [...EN, ...ZH].some((re) => re.test(clause)));
+/** Words of a page or a text about the pool, with no item named: an ordinary change, no drop. */
+const ABOUT = /\bpool\s+(?:page|panel|view|text|button|help)|(?:工作池|池子|池裡)的?(?:頁|畫面|提示|文字|說明|按鈕)/i, ITEM = /\bitems?\b|\bp_\w+|項目/i;
+
+export const asksDrop = (text: string): boolean => COMMAND.test(text) || text.split(CLAUSE).some((clause) => !(ABOUT.test(clause) && !ITEM.test(clause)) && [...EN, ...ZH].some((re) => re.test(clause)));
