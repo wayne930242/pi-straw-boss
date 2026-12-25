@@ -1115,6 +1115,7 @@ A project's work pool holds todos nobody has claimed and todos that come back on
 The pool offers the item, lets a main claim it or pushes it to another device only after both links have landed and two hours have passed.
 When an open todo’s `until` is more than 30 minutes away, sb adds a `todo move` call to the `todo` result if the work can move to the pool without breaking dependencies.
 At exactly 30 minutes there is no hint, but a manual move is still possible.
+The same hint is given once an hour, and at once when the list of movable todos changes.
 Ordinary `boss_wrap` refuses while the todo remains open and repeats the move call when available.
 For todos with an owner or a subagent run, sb waits until `boss_wrap` to check whether a child is still running before suggesting a move.
 For a claim you still hold in this project, the wrap reply shows how to return the item instead of posting it again.

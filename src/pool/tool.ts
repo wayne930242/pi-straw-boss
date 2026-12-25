@@ -25,7 +25,7 @@ import { timeBlocked } from './timeblock.ts';
 import { dropBackNotes, noteBack } from "./backnote.ts";
 import { poolMark } from "./waits.ts";
 import { ledgerOfBranch } from "../todo/replay.ts";
-import { poolTodoResult } from './timehint.ts';
+import { poolTodoResult, type Said } from './timehint.ts';
 import { branchProblem } from "../workerslip.ts";
 import type { CarRowV1 } from "../carline.ts";
 
@@ -70,7 +70,7 @@ export interface PoolDeps {
 
 export function createPool(kit: Kit, d: PoolDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit;
-	const pending = new PendingMoves(), ledger = () => ledgerList(s.branch())?.tasks ?? [];
+	const pending = new PendingMoves(), said: Said = { at: 0 }, ledger = () => ledgerList(s.branch())?.tasks ?? [];
 	const responder = { missing: false }; // Listeners change on reload, when this pool instance is replaced.
 	let registered = false;
 	const who = () => (s.isTower || role() === "tower" ? "tower" : role() === "main" && !s.isTrain ? "main" : undefined);
@@ -250,7 +250,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	pi.on("tool_result", (event, ctx) => {
 		const input = event.input as Json | undefined;
 		if (event.toolName === "call_tower" && !event.isError && input?.why === "shared" && typeof input.message === "string" && who() === "main" && !d.remote() && poolEnabled(guiDir)) recordPoolSlips(guiDir, ctx.cwd, me(), input.message);
-		if (event.toolName === "todo" && !event.isError && !refusePoster()) return poolTodoResult(kit, ctx.cwd ?? cfg.cwd(), event, pending);
+		if (event.toolName === "todo" && !event.isError && !refusePoster()) return poolTodoResult(kit, ctx.cwd ?? cfg.cwd(), event, pending, said);
 	});
 	const flushMoves = (cwd: string, wrapping = false) => {
 		if (!poolEnabled(guiDir)) { pending.clear(); return ""; }

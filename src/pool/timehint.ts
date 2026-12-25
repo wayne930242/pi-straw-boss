@@ -53,12 +53,19 @@ export async function timedMoves(kit: Kit, cwd: string, tasks: Task[], now: numb
 	} catch { return { reasons }; } // A failed eligibility read must not turn a successful todo into an error.
 }
 
+/** The advice last given, and when: every word of it is reread with each later request, so the same one is not repeated within the hour. */
+export interface Said { hint?: string; at: number }
+const SAY_AGAIN_MS = 3_600_000;
+
 /** Remember the transfer before looking up advice for waits still on the list. */
-export async function poolTodoResult(kit: Kit, cwd: string, event: ToolResultEvent, pending: PendingMoves) {
+export async function poolTodoResult(kit: Kit, cwd: string, event: ToolResultEvent, pending: PendingMoves, said: Said) {
 	const details = event.details as { movePath?: unknown; error?: unknown } | undefined;
 	if (event.input?.action === "move" && event.input.to === "pool" && typeof details?.movePath === "string") pending.add(details.movePath);
 	if (details?.error) return;
+	const now = kit.cfg.now();
 	// Read the ledger, not the display rows in details.partial.
-	const { hint } = await timedMoves(kit, cwd, ledgerOfBranch(kit.s.branch())?.tasks ?? [], kit.cfg.now(), "result");
+	const { hint } = await timedMoves(kit, cwd, ledgerOfBranch(kit.s.branch())?.tasks ?? [], now, "result");
+	if (hint && hint === said.hint && now - said.at < SAY_AGAIN_MS) return;
+	Object.assign(said, { hint, at: now });
 	if (hint) return { content: [...event.content, { type: "text" as const, text: hint }], structuredContent: event.structuredContent };
 }

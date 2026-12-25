@@ -60,6 +60,21 @@ test("partial todo results: strictly past 30 minutes, using current ledger and i
 	assert.ok(patches.some(p => (p as { structuredContent?: unknown }).structuredContent === structuredContent));
 });
 
+test("the same advice is said once an hour; other waits, or the same ones after a gap, are said at once", async () => {
+	const w = await rig(), later = { until: iso(start + 600 * minute) }, one = task(1, { metadata: later }), two = task(2, { metadata: later });
+	const ids = async () => moveOf(await w.result())?.ids ?? null;
+	w.list([one]);
+	assert.deepEqual([await ids(), await ids()], [[1], null]);
+	w.list([one, two]);
+	assert.deepEqual([await ids(), await ids()], [[1, 2], null]);
+	w.clock.now += 61 * minute;
+	assert.deepEqual([await ids(), await ids()], [[1, 2], null]);
+	w.list([]);
+	assert.equal(await ids(), null);
+	w.list([one, two]);
+	assert.deepEqual(await ids(), [1, 2]);
+});
+
 test("45-minute todo: wrap refuses with the same runnable move, then flushes it before auto approval", async () => {
 	const w = await rig(); w.auto();
 	const input = { action: "create", subject: "private follow-up", metadata: { until: far } };
@@ -90,16 +105,18 @@ test("only suggest whole movable groups, preserving both directions of dependenc
 	const w = await rig();
 	const store = storeOf(w.project); store.init({ root: w.project });
 	const day = iso(start + 24 * 60 * minute);
-	w.list([
+	const rows = [
 		task(1), task(2, { blockedBy: [1] }), task(3, { metadata: { until: day } }),
 		task(4, { metadata: { until: far, pool: { key: "key", item: "p_abcdefghij", claim: 1 } } }),
 		task(5, { metadata: { until: far, sb: { kind: "lane" } } }),
 		task(6, { metadata: { until: far, waitsOn: "item:p_abcdefghij" } }),
 		task(7, { blockedBy: [4] }), task(8, { blockedBy: [7] }), task(9), task(10, { metadata: {}, blockedBy: [9] }),
 		task(11, { metadata: { until: far, herdr: { id: "live", pane: "wA:p9" } } }),
-	]);
+	];
+	w.list(rows);
 	assert.deepEqual(moveOf(await w.result()), { action: "move", ids: [1, 2, 3], to: "pool" });
 	store.setBinding({ source: "linear", targets: ["EX"] });
+	w.list([]); await w.result(); w.list(rows); // the same advice is not said twice in a row
 	// The binding changes where #3 lands, not whether it can move. The unknown item link on #6 still refuses.
 	assert.deepEqual(moveOf(await w.result()), { action: "move", ids: [1, 2, 3], to: "pool" });
 	writeFileSync(join(w.state, "config.json"), JSON.stringify({ pool: { enabled: false } }));
