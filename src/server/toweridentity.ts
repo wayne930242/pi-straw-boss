@@ -81,6 +81,7 @@ export function createTowerIdentity(core: TowersCore) {
 	});
 	const unsent = unsentWaits({
 		slot, now, log: (e, facts) => log.line(e, facts), heir: (id) => successorOf(id, handovers(slot.stateDir), ""),
+		went: (ws, event) => core.o.waits?.eventSent(ws, event) !== undefined,
 		open: (id) => owesCarry(slot.stateDir, id, now()) ? undefined : readCaps(join(slot.stateDir, "capacity"), now(), true).find((c) => c.session === id)?.open,
 	});
 	const dropWaits = (from: string, short: string): number => [...services.values()].reduce((n, l) => n + (isHeadL(l) ? 0 : unsent.drop(l.record.workspace, from, short)), 0);

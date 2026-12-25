@@ -10,6 +10,7 @@ import { recordPath } from "../src/roles.ts";
 import { addRoute } from "../src/server/allyroute.ts";
 import { readWaits } from "../src/server/linkwaits.ts";
 import { startLinkWaits } from "../src/server/linkwaitsops.ts";
+import { unforwardedWait } from "../src/server/runevents.ts";
 import { callControl } from "../src/server/socket.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
 import { readQueue, towerDir } from "../src/server/towerstore.ts";
@@ -185,6 +186,13 @@ for (const report of [false, true]) test(`a failed forward${report ? " and a pro
 	assert.equal(kept(), 0);
 });
 
+test("a run let go while sb retries is asked again once sb no longer does", async () => {
+	await raise();
+	await run();
+	const id = [...world.pis.keys()][0]!, held = (retrying: boolean) => unforwardedWait(world.slot, "wA", id, undefined, undefined, () => retrying)?.what;
+	assert.deepEqual([held(true), held(false)], [undefined, "merge"]);
+});
+
 test("the run may end when sb already sent the kept event under its delivery id", async () => {
 	await raise();
 	const r = await run();
@@ -230,7 +238,7 @@ test("a wait its raiser withdrew never goes, by the withdrawal itself, which cou
 	assert.deepEqual(ledger().map((e) => e.state), ["cancelled"]);
 });
 
-test("a wait stays while its raiser is away, goes once on its return, and expires after a day even if it never returns", async () => {
+test("a wait stays while its raiser is away, goes once on its return, and is given up after a day, with a word once it is back", async () => {
 	todos("main-1", 2);
 	await raise();
 	const before = sends().length, sessions = world.sessions;
@@ -248,7 +256,11 @@ test("a wait stays while its raiser is away, goes once on its return, and expire
 	world.sessions = [];
 	expire();
 	await retry();
+	assert.equal(kept(), 1);
+	world.sessions = sessions;
+	await retry();
 	assert.equal(kept(), 0);
+	assert.match(told().at(-1)!, /could not be sent for a day/);
 	assert.equal(logs("wait-unsent-expired").length, 1);
 });
 
@@ -329,6 +341,21 @@ test("a kept wait follows a handover, ignoring the successor's empty list until 
 	up = false;
 	await raise("w2");
 	assert.equal(world.expose!.dropWaits("main-2", "abcdef"), 1);
+});
+
+test("the tower answers the main that took the work over, by the event: the wait ends, and the run may too", async () => {
+	todos("main-1", 2);
+	await raise();
+	const r = await run(), file = "/s/2026-12-25_main-1.jsonl", path = recordPath(world.stateDir, file), before = sends().length;
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, JSON.stringify({ role: "main", pane: "wA:p1", tab: "wA:t1", workspace: "wA", file, handedOver: { at: Date.now(), to: "main-2" } }));
+	live("main-2", "wA:p2");
+	assert.equal((await r.tool("tower_reply", { to: "main-2", event: r.event, message: "merged already" })).ok, true);
+	assert.equal(kept(), 0);
+	assert.equal((await r.done()).ok, true);
+	up = true;
+	await retry();
+	assert.equal(sends().length, before);
 });
 
 test("the delegate may read of a main of this device, and of one it opened itself; not of one another device opened, nor of the main that took its work over", async () => {

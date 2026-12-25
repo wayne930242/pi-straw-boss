@@ -151,6 +151,15 @@ test("a peer's message starts a real turn before its first answer, even if a rem
 	assert.equal(moved(peer, say(5), notice(6), call(7, "bash"), say(8)), 5, "a notice after that turn still starts its own");
 });
 
+test("a note that wakes nobody is no move and begins no turn: the loop or reminder after it still counts by what it did", () => {
+	const quiet = (min: number) => ({ type: "custom_message", customType: "intercom_message", timestamp: stamp(min), details: { from: { id: "peer" }, message: { noWake: true, content: { text: "for your next turn" } } } });
+	const shell = (min: number) => ({ type: "message", timestamp: stamp(min), message: { role: "bashExecution", command: "ls", output: "" } });
+	assert.equal(moved(user(0), say(1), quiet(5), loop(20), call(21, "bash"), say(22)), 1);
+	assert.equal(moved(user(0), say(1), quiet(5), notice(30), call(31, "todo", { action: "list" }), say(32)), 1);
+	assert.equal(moved(user(0), say(1), loop(20), quiet(21), call(22, "bash"), say(23)), 1, "nor does it make a loop's turn a real one");
+	assert.equal(moved(user(0), say(1), shell(5), loop(20), call(21, "bash"), say(22)), 5, "a command typed at the prompt is a move, and begins no turn");
+});
+
 // ---- a notice is checked again before it goes
 
 test("unused room survives a move: a kept under-30m goes once while there is still room", async () => {

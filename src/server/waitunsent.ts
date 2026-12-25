@@ -19,6 +19,8 @@ export interface UnsentDeps {
 	heir(id: string): string;
 	/** How many open todos a main has; undefined when nobody can tell. */
 	open(id: string): number | undefined;
+	/** Whether the wait of `event` went already, whoever sent it (waitonce.ts). */
+	went(ws: string, event: string): boolean;
 }
 export function unsentWaits(d: UnsentDeps) {
 	const { read, write } = waitQueue<Unsent>(d.slot, "waitunsent.json");
@@ -71,9 +73,15 @@ export function unsentWaits(d: UnsentDeps) {
 			return ok;
 		},
 		/** The tower answered the wait of `event` by name. */
-		answered: (ws: string, event: string) => drop(ws, (r) => r.event === event, "answered") > 0,
-		/** The main withdrew its waits on that device: how many of them had not gone. */
-		drop: (ws: string, from: string, short: string) => drop(ws, (r) => r.short === short && (r.from.id === from || d.heir(r.from.id) === from), "withdrawn"),
+		answered: (ws: string, event: string) => {
+			if (kept(ws, event) === undefined) end(ws, event); // the queue cannot be read now: the answer counts once it can
+			return drop(ws, (r) => r.event === event, "answered") > 0;
+		},
+		/** The main withdrew its waits on that device: how many of them had not gone. Throws when the queue cannot be read, so nobody takes a wait for withdrawn that will still go. */
+		drop(ws: string, from: string, short: string): number {
+			try { read(ws); } catch (e) { throw new Error(`sb could not read the waits it keeps to try again, so none of them is withdrawn: ${(e as Error).message.slice(0, 160)}`); }
+			return drop(ws, (r) => r.short === short && (r.from.id === from || d.heir(r.from.id) === from), "withdrawn");
+		},
 		/** One try of every kept wait of the workspace whose raiser, or the main that took its work over, still runs. */
 		async retry(ws: string, wait: WaitDeps, tell: (to: string, text: string) => Promise<unknown>): Promise<void> {
 			if (busy.has(ws)) return;
@@ -89,7 +97,11 @@ export function unsentWaits(d: UnsentDeps) {
 					if (kept(ws, event) !== true) continue;
 					const done = () => (end(ws, event), change(ws));
 					const id = d.heir(row.from.id), raiser = net?.sessions.find((s) => s.id === id);
-					if (d.now() - row.at >= UNSENT_KEEP_MS) {
+					if (d.went(ws, event)) { done(); continue; } // the tower's run forwarded it, and told its raiser
+					const age = d.now() - row.at;
+					if (age >= UNSENT_KEEP_MS) {
+						// It goes no more. A raiser that is away hears so when it is back, within one more day.
+						if (!raiser && age < 2 * UNSENT_KEEP_MS) continue;
 						done();
 						d.log("wait-unsent-expired", { workspace: ws, from: id, event, why: "one day" });
 						if (raiser) await tell(id, `Your wait on ${row.short} could not be sent for a day, and sb stops trying. If you still need it, raise it again with call_tower waitsOn, or ask the boss.`).catch(() => undefined);

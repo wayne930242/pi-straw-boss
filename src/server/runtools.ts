@@ -37,6 +37,7 @@ import type { LinkWaits } from "./linkwaits.ts";
 import { markDelivered, markHandled, type Took, type WaitEvent, type WorkEvent } from "./runevents.ts";
 import { sendStanding } from "./standingsend.ts";
 import { deliveryId } from "./towerseen.ts";
+import { handovers, successorOf } from "../peertargets.ts";
 import { askOpener, deliverSlip, handedText, namedFor, sendOf, type SlipDoor, type SlipEvent } from "./towerdirect.ts";
 import { towerSender } from "./topicroute.ts";
 import { deviceToken, keepManifest, manifestKey, openedManifests, trainIntegrator } from "./towertrain.ts";
@@ -671,9 +672,10 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			// The server stamps `origin=remote:<device id>` on what an ally run sends to a local session, so the receiver knows a peer's text started it.
 			const stamped = await forwardOf(host, args, target.id), sent = stamped?.body ?? message;
 			// What the reply settles, known before it goes: the event it names, else its turn's (a waits-on call only for its raiser); it goes under that event's delivery id (docs/specs/2026-11-29-tower-delivery.md, (b), (d)).
-			const answers = answering ?? ((t) => (t && !t.slip && (!t.wait || t.from === target.id) ? t : undefined))(host.took?.(extra.turn));
+			const raisedBy = (t: Took) => t.from === target.id || (t.from !== undefined && successorOf(t.from, handovers(dirname(host.boardDir)), "") === target.id); // the raiser, or the main that has its work now
+			const answers = answering ?? ((t) => (t && !t.slip && (!t.wait || raisedBy(t)) ? t : undefined))(host.took?.(extra.turn));
 			// A route's work expects a result only when its sender wants one, and that goes to the sender, never to the tower (docs/specs/2026-12-02-tower-direct.md §4): `reply` is the direct hand-off's, so the two share a delivery id.
-			const reply = stamped?.route ? stamped.wanted === true : args.reply === true, settles = stamped ? (stamped.route ? [stamped.fwd] : slipSettles(host, stamped.fwd)) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent, { reply }), dlv = stamped ? deliveryId(stamped.key, send) : host.deliveryOf?.(settles, send);
+			const reply = stamped?.route ? stamped.wanted === true : args.reply === true, settles = stamped ? (stamped.route ? [stamped.fwd] : slipSettles(host, stamped.fwd)) : answered ? [answered.id] : answers && (!answers.wait || raisedBy(answers)) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent, { reply }), dlv = stamped ? deliveryId(stamped.key, send) : host.deliveryOf?.(settles, send);
 			// A forward, and a reply that settles a slip, count only when the target itself took them (confirmsend.ts).
 			const result = await reach.post(target.id, sent, "tower_reply", "session", reply, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) }, stamped !== undefined || answered !== undefined);
 			if (result.status !== "sent") throw new Error(`${shown} did not take the message: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
