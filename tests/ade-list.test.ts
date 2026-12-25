@@ -129,6 +129,9 @@ test("a tower's card for him is the agent's that raised it: its row waits, its s
 	assert.deepEqual(startAt(net([unit("queue"), unit("h1")]), { at: 0 }), { view: "agent", agent: "h1" }, "one press from the answer");
 	assert.deepEqual(loud(net([unit("queue"), unit("h2", "idle", { agent: "h1", step: 1, from: "h1" })])), ["h2"]);
 	assert.deepEqual(loud(net([unit("queue")])), ["tower"]);
+	const returned = net([unit("h1", "idle", { rest: stopped(6, 1) })]);
+	Object.assign(returned.bases[0]!.tower!.service!.memory!.bossWaits[0]!, { returned: "raiser" });
+	assert.deepEqual(loud(returned), [], "an old alert cannot reopen a returned card in the list");
 });
 
 test("where ADE opens: the agent he was on, else the one that waits, else the first; in a project he asked for, one of its own; nowhere with no agent", () => {

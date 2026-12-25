@@ -56,7 +56,8 @@ test("a worker's queued launch is known before the next capacity reading and wit
 	const request = { session: "member-1", name: "review", tier: "normal", points: 2 } as const;
 	assert.equal(seam.launches?.()?.get(request.session), undefined);
 	queue.add(request);
-	assert.equal(seam.launches?.()?.get(request.session), "review");
+	queue.add({ ...request, session: "main-1", name: "patch", tier: "urgent" });
+	assert.deepEqual(seam.launches()?.get(request.session), { line: "review", at: "waiting", place: 2 });
 });
 
 test("the board carries just the topic pick's display fields, never on an operated box or a train", async () => {
