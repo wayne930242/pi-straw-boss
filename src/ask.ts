@@ -5,7 +5,7 @@ import { relayedActivity } from "./coordination/domain/projection.ts";
 import { type Json, parse } from "./items.ts";
 import type { Net, Queued, Ref, Unit } from "./net.ts";
 import { attachRelay, unitsOf } from "./coordination/relay.ts";
-import type { RestWire } from "./rest.ts";
+import type { ReplyWindow, RestWire } from "./rest.ts";
 import type { Answerable, Dialog } from "./owners.ts";
 import { type Background, backgroundText } from "./background.ts";
 import type { Monitor } from "./monitors.ts";
@@ -121,7 +121,7 @@ export const waitsForSecret = async (file: string) => (await pendingOf(file), CA
 export const waitsForLinkRequest = async (file: string) => (await pendingOf(file), CACHE.get(file)?.linkRequest !== false);
 
 /** The dialogs bridges relay, by unit key, and how they join what the file says (dialogs.ts); `docsOf`, the documents they list. */
-export interface Relayed { dialogsOf(key: string): Dialog[] | undefined; merge(key: string, file: Pending | undefined, dialogs: Dialog[], readable: boolean, calls?: OpenCall[]): Pending; docsOf?(key: string): Pick<Unit, "docs" | "docsCut"> | undefined; queuedOf?(key: string): Queued[] | undefined; monitorsOf?(key: string): Monitor[] | undefined; backgroundOf?(key: string): Background | undefined; todoOf?(key: string): TodoSum | undefined; compactOf?(key: string): Compact | undefined; /** The session of a unit and what it said of why it rests. */ restOf?(key: string): { session: string; rest: RestWire } | undefined }
+export interface Relayed { dialogsOf(key: string): Dialog[] | undefined; merge(key: string, file: Pending | undefined, dialogs: Dialog[], readable: boolean, calls?: OpenCall[]): Pending; docsOf?(key: string): Pick<Unit, "docs" | "docsCut"> | undefined; queuedOf?(key: string): Queued[] | undefined; monitorsOf?(key: string): Monitor[] | undefined; backgroundOf?(key: string): Background | undefined; todoOf?(key: string): TodoSum | undefined; compactOf?(key: string): Compact | undefined; /** The session of a unit and what it said of why it rests. */ restOf?(key: string): { session: string; rest: RestWire } | undefined; /** A previous session of the same agent, even after its pane closed. */ replyOf?(session: string): ReplyWindow | undefined }
 
 /** Adds what each waiting unit waits on (and takes a subagent that still watches a running monitor out of the finished), and the documents each unit shows, to a snapshot. A unit with a relayed dialog waits even before Herdr reports its pane blocked. */
 export async function withPending(net: Net, fileOf: (key: string) => string | Ref | undefined, relayed?: Relayed, queue?: ReadonlyMap<string, Background>): Promise<Net> {

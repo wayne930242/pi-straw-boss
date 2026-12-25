@@ -45,6 +45,7 @@ const head = (a: AskRecord) => `${a.kind === "job" ? "link_job" : "evidence"} ${
 
 
 export function createAsk(d: AskDeps) {
+	const started = d.now(); // device presence is in memory only; silence before this start is not known
 	const listing = new Map<string, { at: number; device: string; done(names: { name: string; kind: JobKind }[]): void }>();
 	const listed = new Map<string, { at: number; names: { name: string; kind: JobKind }[] }>();
 	let purged = 0;
@@ -197,7 +198,7 @@ export function createAsk(d: AskDeps) {
 			const now = d.now(), waking = new Set<string>();
 			for (const a of due.values()) {
 				// Only the display lapses. A new presence or queue update can make the promise live again.
-				if (a.queued !== undefined && now - Math.max(a.queued, d.holder()?.lastPresence?.(a.team, a.device) ?? 0) >= JOB_STALE_MS) continue;
+				if (a.queued !== undefined && now - Math.max(a.queued, d.holder()?.lastPresence?.(a.team, a.device) ?? started) >= JOB_STALE_MS) continue;
 				waking.add(a.session);
 			}
 			return waking;

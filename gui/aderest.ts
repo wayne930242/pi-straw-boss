@@ -97,6 +97,8 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 			case "none": return say(m.ade_why_none(), m.ade_why_none_more());
 			case "using": return say(m.ade_why_using(), m.ade_why_using_more({ line: r!.who ?? "" }));
 			case "lapsed": return say(m.ade_why_unknown(), m.ade_why_lapsed({ tower: noun("role_tower") }));
+			case "inherited": return say(m.ade_why_unknown(), m.ade_why_inherited());
+			case "memory": return say(m.ade_why_unknown(), m.ade_why_memory({ tower: noun("role_tower") }));
 			case "unknown": return say(m.ade_why_unknown(), state!.away ? m.ade_why_away() : m.ade_why_unknown_more());
 			case "watch": {
 				const mon = u.monitors?.filter((x) => x.status === "running") ?? [], since = (t: number) => elapsed((span) => m.ade_why_since({ time: whenOf(t, at), span }), at - t);
@@ -116,7 +118,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 	}
 	function todos(u: At, at: number): Element[] {
 		const why = restNow(u.rest, at);
-		if (!state?.todos?.length || why === "none" || why === "lapsed" || why === "unknown") return [];
+		if (!state?.todos?.length || why === "none" || why === "lapsed" || why === "inherited" || why === "memory" || why === "unknown") return [];
 		const { free, held } = standing(state.todos, at), off = new Set(u.rest?.off), net = state.net;
 		const units = net?.bases.flatMap((b) => [...(b.tower?.subs ?? []), ...[...b.tabs.flatMap((t) => t.units), ...b.outside].flatMap((x) => [x, ...x.subs])]).filter((x) => !x.ended).map((x) => ({ key: x.key, name: x.name, ...(x.todo?.doingUid ? { doing: x.todo.doingUid } : {}) })) ?? [];
 		const wait = ({ on, at: until }: Partial<Held<Todo>>): Kid => {

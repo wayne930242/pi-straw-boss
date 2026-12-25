@@ -88,6 +88,7 @@ export function createAgents({ stateDir, primary, now = Date.now, log }: AgentsD
 			}
 			if (dirty) save();
 		},
+		before,
 		of(id) {
 			const from = before(id);
 			return from === undefined ? {} : { ...placeOf(id), from };

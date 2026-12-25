@@ -91,6 +91,7 @@ export function trackRest(bus: Bus, d: RestDeps) {
 		const wakes = (loops?.n ?? 0) + (goal?.n ?? 0);
 		return {
 			...(started !== undefined ? { started } : {}),
+			...(seen && Number.isSafeInteger(reply ?? 0) ? { replyUntil: reply ?? 0 } : {}),
 			...(turn || d.moving?.() ? { turn: true } : {}), ...(end !== undefined ? { end } : {}),
 			...(!restored || restored.size || restoring || !goal || !loops || reply !== undefined ? { uncertain: true } : {}),
 			...(wakes || (loops && goal) ? { loops: { n: wakes, ...(Number.isFinite(at) ? { at } : {}) } } : {}),

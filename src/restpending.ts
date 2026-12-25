@@ -51,7 +51,8 @@ export function goalWake(entries: readonly unknown[]): Loops | undefined {
 /** Local sb calls request a reply but don't reserve a wake. Until the sender writes back we
  * cannot prove a stop. Match by exact sender, as for sb's owed replies, never by display name. */
 export function replyDue(entries: readonly unknown[], now: number): number | undefined {
-	const heard = new Set<string>(), towers = new Map<string, { sender: string; until: number }>();
+	const heard = new Set<string>(), towers = new Map<string, number>();
+	let due: number | undefined;
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const e = entries[i];
 		if (!isObject(e)) continue;
@@ -62,19 +63,24 @@ export function replyDue(entries: readonly unknown[], now: number): number | und
 			for (const call of m.content) {
 				if (!isObject(call) || typeof call.id !== "string" || call.name !== "call_tower" || !isObject(call.arguments)) continue;
 				const found = towers.get(call.id), a = call.arguments;
-				if (!found) continue;
+				if (found === undefined) continue;
 				towers.delete(call.id);
 				// Unlike the transport's plain-mode default, a shared notice alone promises no reply in ADE.
-				if (a.reply ?? !(a.why === "shared" || a.why === "route" || a.route || a.linkWait || (isObject(a.waitsOn) && a.waitsOn.cancel))) return found.until;
+				if (a.reply ?? !(a.why === "shared" || a.why === "route" || a.route || a.linkWait || (isObject(a.waitsOn) && a.waitsOn.cancel))) due = Math.max(due ?? 0, found);
 			}
+			if (due !== undefined && !towers.size) return due;
 		}
 		if (m.role !== "toolResult" || m.isError || !isObject(m.details) || m.details.status !== "sent") continue;
 		const until = Date.parse(String(e.timestamp)) + OWED_MS;
 		if (until <= now) continue;
 		const d = m.details, sender = str(m.toolName === "call_peer" ? d.id : d.towerId);
 		if (!sender || heard.has(sender)) continue;
-		if (m.toolName === "call_peer" && d.ask === true) return until;
-		if (m.toolName === "call_tower" && typeof m.toolCallId === "string") towers.set(m.toolCallId, { sender, until });
+		if (m.toolName === "call_peer" && d.ask === true) {
+			// A later tower result in the same turn still needs its call's reply flag.
+			if (!towers.size) return until;
+			due = Math.max(due ?? 0, until);
+		}
+		if (m.toolName === "call_tower" && typeof m.toolCallId === "string") towers.set(m.toolCallId, until);
 	}
-	return undefined;
+	return due;
 }

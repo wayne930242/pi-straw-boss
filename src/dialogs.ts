@@ -16,7 +16,7 @@ import { type Monitor, monitorsOk } from "./monitors.ts";
 import type { Compact } from "./contracts/snapshot.ts";
 import { todoOk, type TodoSum } from "./todo.ts";
 import type { SbFacts } from "./reloadself.ts";
-import { type RestWire, wireOf } from "./rest.ts";
+import { type ReplyWindow, type RestWire, wireOf } from "./rest.ts";
 
 // The hub, in the session that runs the GUI server: it takes the dialog lists bridges relay (bridge.ts), binds each to the unit on the
 // bridge's pane, decides whether the page may answer it, and carries an answer to that bridge. A list counts only from the session intercom
@@ -157,6 +157,9 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		epoch = channel?.snapshot().owner?.epoch;
 		sync();
 	};
+	// The agent's previous session may leave between net readings. Retain only its two times,
+	// keyed by the broker's sender, not by a pane (which another session may reuse).
+	const replies = new Map<string, ReplyWindow>();
 	const receive = (from: string, msg: ToHub) => {
 		if (!(active || tracking) || msg?.version !== 1 || !str(msg.bridgeId)) return;
 		const closed = msg.type === "dialogs" && Array.isArray(msg.closed) && msg.closed.length <= 16 && msg.closed.every((c) => str(c?.id) && str(c.by) && opt(c.answerId) && (c.allow === undefined || c.allow === true));
@@ -165,8 +168,18 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		const queued = msg.type === "dialogs" && Array.isArray(msg.queued) && msg.queued.length <= MAX_QUEUED && msg.queued.every((q) => typeof q?.text === "string" && q.text.length <= QUEUED_TEXT && (q.as === "steer" || q.as === "followUp")) ? msg.queued.map(({ text, as }) => ({ text, as })) : undefined;
 		const monitors = msg.type === "dialogs" && monitorsOk(msg.monitors) ? msg.monitors.map(({ id, what, status, exit, last, load, lines, at, ended }) => ({ id, what, status, exit, last, load, lines, at, ended })) : undefined;
 		const todo = msg.type === "dialogs" && todoOk(msg.todo) ? { done: msg.todo.done, total: msg.todo.total, ...(msg.todo.now && { now: msg.todo.now }), ...(msg.todo.graph && { graph: msg.todo.graph }), ...(msg.todo.doing !== undefined && { doing: msg.todo.doing }), ...(msg.todo.doingUid && { doingUid: msg.todo.doingUid }), ...(msg.todo.runs && { runs: msg.todo.runs.map(({ id, run, uid }) => ({ id, run, ...(uid && { uid }) })) }), ...(msg.todo.steps && { steps: msg.todo.steps.map(({ id, kind, status, name, round, outcome }) => ({ id, kind, status, ...(name !== undefined && { name }), ...(round !== undefined && { round }), ...(outcome && { outcome }) })) }) } : undefined;
-		if (closed && str(msg.pane) && (msg.file === null || str(msg.file)) && Array.isArray(msg.dialogs) && msg.dialogs.every(valid)) (noteAllows(from, msg), bridges.set(from, { ...msg, seenEpoch: channel?.snapshot().owner?.epoch, ...(docs ? { documents: docs } : { documents: [], docsCut: true as const }), queued, monitors, background: backgroundOf(msg.background), compact: compactOf(msg.compact), todo, rest: wireOf(msg.rest), can: Array.isArray(msg.can) ? (["park", "reload"] as const).filter((c) => msg.can!.includes(c)) : undefined, sb: sbOk(msg.sb) }), changed());
-		else if (msg.type === "dialogs" && bridges.has(from)) delete bridges.get(from)!.seenEpoch;
+		if (closed && str(msg.pane) && (msg.file === null || str(msg.file)) && Array.isArray(msg.dialogs) && msg.dialogs.every(valid)) {
+			const rest = wireOf(msg.rest);
+			// Shutdown sends an empty list without rest. A new report from an older bridge is unknown, not zero.
+			if (msg.rest !== undefined || bridges.get(from)?.bridgeId !== msg.bridgeId) replies.delete(from);
+			if (rest?.replyUntil !== undefined) {
+				replies.set(from, { started: rest.started, replyUntil: rest.replyUntil });
+				if (replies.size > 4096) replies.delete(replies.keys().next().value!);
+			}
+			noteAllows(from, msg);
+			bridges.set(from, { ...msg, seenEpoch: channel?.snapshot().owner?.epoch, ...(docs ? { documents: docs } : { documents: [], docsCut: true as const }), queued, monitors, background: backgroundOf(msg.background), compact: compactOf(msg.compact), todo, rest, can: Array.isArray(msg.can) ? (["park", "reload"] as const).filter((c) => msg.can!.includes(c)) : undefined, sb: sbOk(msg.sb) });
+			changed();
+		} else if (msg.type === "dialogs" && bridges.has(from)) delete bridges.get(from)!.seenEpoch;
 		if (msg.type === "ack") waiting.get([from, msg.bridgeId, msg.id, msg.answerId].join("\n"))?.(msg);
 		if (msg.type === "retry-turn-result") retries.get([from, msg.bridgeId, msg.reqId].join("\n"))?.(msg.local === true);
 		if (msg.type === "probe-result") probes.get([from, msg.bridgeId, msg.probeId].join("\n"))?.(checkProbe({ ...msg }));
@@ -309,7 +322,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 			}
 			const cards = caps.bind(shelved, new Set([...bridges].flatMap(([from, b]) => (b.documents ?? []).map((d) => `${from}\n${b.bridgeId}\n${d.id}`))));
 			shelves = new Map([...cards].flatMap(([key, docs]): [string, Shelf][] => (docs.length || cut.has(key) ? [[key, { ...(docs.length ? { docs } : {}), ...(cut.has(key) ? { docsCut: true as const } : {}) }]] : [])));
-			return { dialogsOf: (key) => bound.get(key)?.b.dialogs, merge, docsOf: (key) => shelves.get(key), queuedOf: (key) => queues.get(key), monitorsOf: (key) => mons.get(key), backgroundOf: key => backgrounds.get(key), todoOf: (key) => todos.get(key), compactOf: (key) => compacts.get(key), restOf: (key) => rests.get(key) };
+			return { dialogsOf: (key) => bound.get(key)?.b.dialogs, merge, docsOf: (key) => shelves.get(key), queuedOf: (key) => queues.get(key), monitorsOf: (key) => mons.get(key), backgroundOf: key => backgrounds.get(key), todoOf: (key) => todos.get(key), compactOf: (key) => compacts.get(key), restOf: (key) => rests.get(key), replyOf: (session) => replies.get(session) };
 		},
 		/** How a dialog that is no longer open here ended: `accepted` for the answer that won it, else `stale` with who closed it. */
 		ended(key, dialog, answerId) {
