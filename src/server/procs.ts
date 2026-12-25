@@ -35,7 +35,7 @@ const startMs = (started: string) => Date.parse(`${started} UTC`);
 /** What a worker's pi says about itself. */
 export interface Hello { pid: number; started?: string; id?: string; subagentId?: string; /** "train": the pi of a train, an owner like a worker's (docs/specs/2026-11-07-train-workers.md §3.3). */ role?: "train"; sessionFile?: string; pane?: string; terminal?: string; cwd?: string }
 export interface OwnerRecord {
-	id: string; pid: number; started: string; roots: string[]; snapshot: Ref[]; subagentId?: string; role?: "train"; pane?: string; terminal?: string; cwd?: string; helloAt: number; seenAt: number;
+	id: string; pid: number; started: string; birth?: string; roots: string[]; snapshot: Ref[]; subagentId?: string; role?: "train"; pane?: string; terminal?: string; cwd?: string; helloAt: number; seenAt: number;
 	/** Set when the owner ends. `left`: the reap ran and something stayed alive, so the record stays for `reap`; without it the reap has not finished (a restart resumes it). */
 	ended?: { at: number; reason: string; left?: boolean; /** The cwd rule was left out of the reap because the live panes were not known: tries so far; the next ticks try again until `DEFER_MAX`. */ retry?: number };
 }
@@ -183,8 +183,9 @@ export function createProcs(d: ProcsDeps): Procs {
 			try { renameSync(file, `${file}.bad`); } catch { /* the save below replaces it */ }
 		}
 	};
-	const owned = (r: OwnerRecord): Owned => ({ id: r.id, pid: r.pid, started: r.started, roots: r.roots, snapshot: r.snapshot });
-	const alive = (table: readonly Proc[], r: Pick<OwnerRecord, "pid" | "started">) => table.some((p) => !p.zombie && sameProc(refOf(p), r));
+	const owned = (r: OwnerRecord): Owned => ({ id: r.id, pid: r.pid, started: r.started, ...(r.birth ? { birth: r.birth } : {}), roots: r.roots, snapshot: r.snapshot });
+	const rowOf = (table: readonly Proc[], r: Ref) => table.find((p) => !p.zombie && sameProc(refOf(p), r));
+	const alive = (table: readonly Proc[], r: Ref) => rowOf(table, r) !== undefined;
 	const rootsOf = (cwd: string | undefined): string[] => {
 		// Only a linked worktree has roots: a worker in the parent checkout gets no cwd rule (a main's long-lived processes live there). The root is physical, as lsof reports a working folder.
 		const c = cwd ? checkout(cwd) : undefined;
@@ -356,18 +357,22 @@ export function createProcs(d: ProcsDeps): Procs {
 		let changed = false, adopted = false;
 		for (const r of [...owners.values()]) {
 			if (r.ended) continue;
-			if (!alive(table, r)) {
+			const row = rowOf(table, r);
+			if (!row) {
 				void end(r, "pid gone");
 				continue;
 			}
+			// A record of an older version has no birth: it takes it while its start time text still matches.
+			if (!r.birth && row.birth) (r.birth = row.birth, changed = true);
 			// What the owner has started: everything below it now, plus what an earlier tick saw that is still alive with the same identity (it may have been adopted by init since).
 			const below = descendants(table, [r.pid]).filter((p) => !p.zombie).map(refOf);
-			const kept = r.snapshot.filter((s) => table.some((p) => !p.zombie && sameProc(refOf(p), s)) && !below.some((b) => sameProc(b, s)));
+			const kept = r.snapshot.flatMap((s) => rowOf(table, s) ?? []).map(refOf).filter((s) => !below.some((b) => sameProc(b, s)));
 			// The adopted orphans (kept) go first: they are what the snapshot exists for, and the cap drops the tail.
 			const next = [...kept, ...below].slice(0, SNAPSHOT_MAX);
-			if (next.length !== r.snapshot.length || next.some((s, i) => !sameProc(s, r.snapshot[i] ?? { pid: -1, started: "" }))) (r.snapshot = next, changed = true);
+			if (next.length !== r.snapshot.length || next.some((s, i) => !sameProc(s, r.snapshot[i] ?? { pid: -1, started: "" }))) changed = true;
+			r.snapshot = next;
 			// An orphan the owner's tree no longer shows is known only by the snapshot: one adopted since the last tick is written at once (a server that stops within the minute would lose it).
-			const was = orphans.get(r), now = new Set(kept.map((k) => `${k.pid}/${k.started}`));
+			const was = orphans.get(r), now = new Set(kept.map((k) => `${k.pid}/${k.birth ?? k.started}`));
 			if ([...now].some((k) => !was?.has(k))) adopted = true;
 			orphans.set(r, now);
 			r.seenAt = d.now();
@@ -413,19 +418,20 @@ export function createProcs(d: ProcsDeps): Procs {
 			// Only a hello that names its start time is taken from the last table: one without could be a pid reused since that table was read.
 			const again = Boolean(h.started !== undefined && known && !known.ended && known.pid === h.pid && row?.started === known.started && h.started === known.started);
 			const table = again || (row && h.started !== undefined && row.started === h.started) ? lastTable : await readNow();
-			const started = table ? table.find((p) => p.pid === h.pid && !p.zombie)?.started : probe(h.pid);
+			const now = table?.find((p) => p.pid === h.pid && !p.zombie), started = table ? now?.started : probe(h.pid);
 			if (!started || (h.started !== undefined && h.started !== started)) throw new ProcsRefusal("procs-hello: that pid is not a process of this account with that start time");
 			if (table && !again) await refuseProtected(h.pid, table, h.pane);
-			if (known && !known.ended && (known.pid !== h.pid || known.started !== started)) {
+			const me: Ref = now ? refOf(now) : { pid: h.pid, started }, same = known !== undefined && !known.ended && sameProc(known, me);
+			if (known && !known.ended && !same) {
 				// Another pi under the id of a live one: an id collision (a nested pi inherits its parent's subagent id) must not end the live owner and kill its tree.
 				if (table ? alive(table, known) : probe(known.pid) === known.started) throw new ProcsRefusal(`procs-hello: the owner id ${id} is in use by pid ${known.pid}; an id needs the pid or the session in it`);
 				void end(known, "replaced by a new hello");
 			}
 			const cwd = typeof h.cwd === "string" && h.cwd.length <= 4096 ? h.cwd : undefined;
 			const text = (v: unknown, max = 200) => (typeof v === "string" && v.length > 0 && v.length <= max ? v : undefined);
-			const keep = known && !known.ended && known.pid === h.pid && known.started === started ? known : undefined;
+			const keep = same ? known : undefined;
 			const record: OwnerRecord = {
-				id, pid: h.pid, started, roots: rootsOf(cwd), snapshot: keep?.snapshot ?? [], helloAt: keep?.helloAt ?? d.now(), seenAt: d.now(),
+				id, ...me, roots: rootsOf(cwd), snapshot: keep?.snapshot ?? [], helloAt: keep?.helloAt ?? d.now(), seenAt: d.now(),
 				...(text(h.subagentId) ? { subagentId: text(h.subagentId)! } : {}), ...(h.role === "train" ? { role: "train" as const } : {}), ...(text(h.pane) ? { pane: text(h.pane)! } : {}), ...(text(h.terminal) ? { terminal: text(h.terminal)! } : {}), ...(cwd ? { cwd } : {}),
 			};
 			owners.set(id, record);

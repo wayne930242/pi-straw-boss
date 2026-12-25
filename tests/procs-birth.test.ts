@@ -74,7 +74,6 @@ test("the end of one owner spares another live one whose start time text stepped
 
 test("the birth survives a restart, and a record of an older version gets it at the first tick", async () => {
 	const { w, make, step, ended } = world([P(100, 1, "b:1"), P(101, 1, "b:2")]);
-	writeFileSync(join(dir, "server.json"), "{}");
 	const first = make();
 	await first.hello({ pid: 100, id: "w1", started: at(33) });
 	first.flush();
