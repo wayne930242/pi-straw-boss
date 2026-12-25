@@ -363,13 +363,16 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		}
 		const was = at ? y(at) : 0;
 		change();
-		if (at?.isConnected) scroller.scrollTop += y(at) - was;
+		const by = at?.isConnected ? y(at) - was : 0;
+		if (by) scroller.scrollTop += by; // writing it stops a fling
 	}
 	const older = async () => {
 		if (loading || !model.before || !loaded) return;
 		loading = true;
+		const read = !follow.pinned;
 		try {
 			const page = await data.older(model.before);
+			if (read && follow.pinned) return; // he went to the end meanwhile, and the page would push it out
 			still(() => {
 				const d = model.prepend(page);
 				paint(d);
@@ -452,9 +455,8 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 				loaded = true;
 				settle();
 			} else if (more?.length) {
-				const d = model.append(more);
-				paint(d, replacement?.id);
-				touch(d);
+				const d = model.append(more), add = () => (paint(d, replacement?.id), touch(d));
+				follow.pinned ? add() : still(add); // past the cap the oldest go, over what he reads
 				if (follow.arrived(d.added.length, selecting()) && !model.detached && !touching()) toBottom();
 				else button();
 			}
