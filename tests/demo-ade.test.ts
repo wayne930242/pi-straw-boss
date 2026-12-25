@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { plainError } from "../gui/adeerror.ts";
 import { ANSWER_LINES, DIFF_LINES, nearCompact } from "../gui/adelimits.ts";
 import { learn, sessionOf } from "../gui/agent.ts";
-import { adeFromUrl, adeHistory } from "../gui/demo-ade.ts";
+import { adeFromUrl, adeHistory, adeTodos } from "../gui/demo-ade.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import { m } from "../gui/paraglide/messages.js";
 
@@ -34,4 +34,14 @@ test("?ade adds an agent an error stopped, a full one with an edit's diff, and o
 		assert.equal(sessionOf("ade/hand")?.key, `ade/hand-${n}`);
 		assert.ok(adeHistory(`ade/hand-${n}`)!.at(-1)!.text!.includes(`session ${n + 1} `));
 	}
+});
+
+test("?ade&rest adds an agent for each reason to rest, with todos for the sheet; ?ade alone does not", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	const net: Net = { bases: [] };
+	adeFromUrl(net, () => {}, "?ade&rest");
+	const rests = mains(net).flatMap((u) => [u, ...u.subs]).filter((u) => u.key.startsWith("ade/rest/"));
+	assert.deepEqual([...new Set(rests.map((u) => u.rest?.why))].sort(), ["line", "none", "stopped", "using", "wait", "wake", "watch", undefined]);
+	assert.ok(adeTodos("ade/rest/refund")!.length > 3);
+	assert.equal(adeTodos("ade/near"), undefined);
 });
