@@ -1351,14 +1351,18 @@ A second alert amends the round and keeps the plans, cards, answers and target. 
 Collection ends at the target, 12 hours after his last words, or when he ends it with `/boss auto off`.
 
 `/boss auto ask` in a local terminal opens the same sheet as `boss_wait_ask` without ids in the collecting main (`src/autocollect.ts`, `src/autosheet.ts`).
-When the tool opens the sheet or a refresh closes a detail or confirmation, the sheet ignores keys until a second passes without one.
+The sheet is locked, and only a fresh ↑ or ↓ unlocks it, when the tool opens it, a draft reopens, a refresh closes a detail or confirmation, the card under the cursor changes or closes, or cards arrive in an empty list.
+A repeat of a held arrow does not unlock it.
 Space toggles a card. `a` marks recommendations in the project and `A` across projects, only for versions already shown on screen and leaving individual answers intact.
 A later card or a changed version stays unmarked. Wait cards have no recommended answer and require a separate choice each.
 Enter opens the full card. On a need card he can pick an option, add a condition with `n`, write his own answer or decline.
 If options have not appeared yet, Enter scrolls to them before it can mark an answer.
-`s` shows counts by kind. Enter confirms, ← returns to editing, Esc leaves without sending and any other key returns to the list.
+`s` shows counts by kind. In a sheet he opened himself Enter confirms, ← returns to editing, Esc leaves without sending and any other key returns to the list.
+In a sheet the tool opened, he moves to the send row with ↓ before Enter sends, since what he types for elsewhere can hold an `s` and an Enter but no arrow.
+In both, an Enter within a second of the confirmation appearing returns to the list.
 Marks survive ten idle minutes and a reload in the same session.
 A failed look pauses sending. After a minute without a reply the sheet closes, keeping the draft for the same card and digest.
+What the sheet still has to say when its session ends (a draft, his words inside marks, the result of answers on their way) waits in the process for the next `session_start`, or goes to stdout when the process ends (`src/sheetwords.ts`).
 The server checks each answer against the version he saw and sends the recorded words directly to each asker. A refusal names the card and leaves other answers alone.
 Cards left open still wait after auto mode starts, even when the change could be undone. He can answer them with `/boss auto ask` after it ends.
 

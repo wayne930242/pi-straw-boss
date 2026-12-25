@@ -16,8 +16,8 @@ The alert grants nothing and leaves auto mode off. Send another alert to change 
 Open `/boss auto ask` whenever you like, even before everyone replies.
 
 If the agent opens the sheet, **press ↑ or ↓ to begin, or Esc to close it**.
-The first arrow moves the cursor. Waiting, typing or pasting won’t unlock the sheet.
-The same rule applies when a draft reopens, a refresh returns you to the list or the card under the cursor changes or closes.
+The first arrow moves the cursor. Waiting, typing or pasting won’t unlock the sheet, nor will an arrow you were already holding if your terminal reports held keys.
+The same rule applies when a draft reopens, a refresh returns you to the list, the card under the cursor changes or closes, or cards arrive in an empty list.
 Otherwise, you can use the sheet immediately when you open it yourself.
 
 - Move with ↑↓. The arrows and counts show how many cards are above or below the screen.
@@ -28,8 +28,11 @@ Otherwise, you can use the sheet immediately when you open it yourself.
   Pick an option, press `n` to add a condition, write your own answer or decline.
   Choose separately for each wait card.
 - Press `s` to review the counts, then Enter to send your answers directly to the askers.
+  If the agent opened the sheet, press ↓ to move to **Send** first, then Enter.
+  This way, a sentence you were typing for the prompt can’t send anything.
+  An Enter in the first second takes you back to the list.
   If you see **Checking…**, one Enter is enough. If a marked card changes or closes, nothing is sent.
-  Press ← to edit or Esc to leave without sending. Other keys return to the list.
+  Press ← to edit or Esc to leave without sending. Other keys return to the list; in a sheet the agent opened, ↑ and ↓ move between the two rows.
   Pasting or holding a key cannot confirm a batch.
 - Esc from the list and ten minutes of inactivity both close the sheet without sending.
   Marks survive `/reload` in the same session, but a changed card comes back unmarked.
@@ -42,7 +45,9 @@ If someone answers or withdraws the card while you type, you can still copy your
 If the server stops responding, the sheet pauses sending while it retries.
 After a minute without a reply it closes and tells you what it kept.
 Reopen the sheet in the same session to resume the draft if the card is unchanged.
-If the card changes or closes, you start a new session with `/new`, or you quit, the terminal shows the draft for you to copy instead.
+If the card changes or closes, the terminal shows your words for you to copy instead: the draft, and any condition or answer you wrote in a mark.
+If you switch sessions with `/new` or `/resume`, the new session shows them. If you quit, they are printed in the terminal after pi closes.
+The result of answers still being sent reaches you the same way.
 Neither drafts nor marks carry over to another session.
 
 Check the target time and outstanding cards when you start `/boss auto on`.
