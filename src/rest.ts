@@ -55,8 +55,6 @@ export function restOf(f: Facts, now: number): Rest | "you" | "turn" | undefined
 
 /** The same record as time passes, with no new snapshot: `just` until it has rested for STOP_MS. */
 export const restNow = (r: Rest | undefined, now: number): Reason | "just" | "unknown" => (!r ? "unknown" : r.why === "stopped" && now < r.end! + STOP_MS ? "just" : r.why);
-/** The reasons a fold may wear, the highest first. */
-export const RANK: readonly string[] = ["stopped", "watch", "wake", "line", "wait"];
 
 /** What the rule reads of a todo. */
 export interface Task { id: number; subject: string; status: string; blockedBy?: readonly number[]; waitsOn?: string; until?: string | number; riding?: boolean; handed?: string }

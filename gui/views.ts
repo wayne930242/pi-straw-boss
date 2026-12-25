@@ -4,6 +4,7 @@ import { goesOn, sessionOf, soon } from "./agent.ts";
 import type { Data, HistoryEvent } from "./chat.ts";
 import { carryDraft, carryDrafts } from "./composer.ts";
 import { docTile, shelve } from "./doc.ts";
+import { answerPost } from "./answer.ts";
 import { mountDossier } from "./dossier.ts";
 import type { Tile } from "./layer.ts";
 import { crumbs, entrance } from "./nav.ts";
@@ -36,7 +37,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 		if (now) dossierView.querySelector<HTMLElement>(".d-x")?.focus(); // ADE's sheet takes the focus, and gives it back to its button unless he is somewhere else
 		else if (!at || at === document.body || dossierView.contains(at)) sessionView.querySelector<HTMLElement>(".head-info")?.focus({ preventScroll: true });
 	};
-	const dossier = mountDossier(dossierView, scene, { openTile, fullScreen, ade });
+	const dossier = mountDossier(dossierView, scene, { openTile, fullScreen, ade, online, post: (key) => answerPost(key, () => data(key).post) });
 	const session = mountSession(scene, {
 		view: sessionView, data, openTile, embedTerminal, online, fullScreen, ade, openDoc: (unit, card) => dossier.show(unit, card),
 		opened: () => (queue.splice(0).forEach(apply), drawSession()),

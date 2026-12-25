@@ -21,6 +21,17 @@ test("the reasons in their order: each one hides those after it", () => {
 	assert.deepEqual(restOf(stopped(), NOW), { why: "stopped", end: NOW - 6 * MIN, n: 3 });
 });
 
+test("every two reasons that can hold at once: the higher one is said", () => {
+	const holds: [string, Partial<Facts>][] = [
+		["you", { you: true }], ["turn", { turn: true }], ["watch", { monitor: true }], ["wake", { loops: { n: 1, at: NOW + MIN } }], ["line", { places: [{ line: "box", at: "waiting", place: 3 }] }], ["wait", { todo: { open: 2, free: 0, wait: { who: "vendor" } } }],
+	];
+	let pairs = 0;
+	for (const [i, [high, a]] of holds.entries()) for (const [low, b] of holds.slice(i + 1)) (assert.equal(why(stopped({ ...b, ...a })), high, `${high} over ${low}`), pairs++);
+	assert.equal(pairs, 15);
+	// Work it could go on with never hides what runs or will wake it: "stopped" holds with none of them but its own.
+	for (const [name, over] of holds.slice(0, 5)) assert.equal(why(stopped(over)), name, `${name}, with work it could go on with`);
+});
+
 test("stopped needs every fact: whatever runs, or will wake it, says something else", () => {
 	for (const [name, over, is] of [
 		["a monitor", { monitor: true }, "watch"], ["a subagent", { kids: [{}] }, "wait"], ["a loop with a time", { loops: { n: 1, at: NOW + 1 } }, "wake"], ["a loop that waits for an event", { loops: { n: 1 } }, "watch"],
