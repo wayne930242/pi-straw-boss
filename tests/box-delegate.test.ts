@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { joinCaps, readCaps } from "../src/capacity.ts";
 import type { Pane, Session } from "../src/herdr.ts";
-import { type BoxNotice, message } from "../src/server/boxnotice.ts";
-import { mainFacts } from "../src/server/capops.ts";
+import { type BoxNotice, message, openBox } from "../src/server/boxnotice.ts";
+import { mainFacts, startCap } from "../src/server/capops.ts";
 import { TEXT_SHOWN } from "../src/server/linkwaits.ts";
 import { createWorked } from "../src/server/worked.ts";
 import { boxWorld, HOUR, MIN, NEVER, standingReader } from "./box-world.ts";
+import { until } from "./fakes.ts";
 
 // What the controller's standing main can read of a box's mains, and when a notice is still true (docs/specs/2026-11-24-capacity.md "A box main is heard on the controller's side", review of 0.188.2). Red on 880008a8.
 
@@ -142,7 +144,87 @@ test("whose turn a reminder came in decides: its own and a loop's count by what 
 	assert.equal(moved(user(0), say(1), notice(30, "sb: your ticket closed"), call(31, "bash"), say(32)), 32, "news of the server is input");
 });
 
+test("a peer's message starts a real turn before its first answer, even if a reminder arrives in between", () => {
+	const peer = { type: "custom_message", customType: "intercom_message", timestamp: stamp(3), details: { from: { id: "peer" }, bodyText: "please check the build" } };
+	assert.equal(moved(peer, notice(4), call(5, "bash"), say(55)), 55);
+	assert.equal(moved(loop(1), peer, loop(4), call(5, "bash"), say(55)), 55);
+	assert.equal(moved(peer, say(5), notice(6), call(7, "bash"), say(8)), 5, "a notice after that turn still starts its own");
+});
+
 // ---- a notice is checked again before it goes
+
+test("unused room survives a move: a kept under-30m goes once while there is still room", async () => {
+	const { w, make, pass, link } = box({ budget: 4 }), watch = make();
+	w.cap("s-a", [{ id: 1 }, { id: 2 }]);
+	link.up = false;
+	const move = () => { w.mains[0]!.worked = w.clock.now(); };
+	await pass(watch, 45, move);
+	assert.deepEqual(pending(w).map((p) => p.kind), ["under-30m"]);
+	link.up = true;
+	await pass(watch, 3, move);
+	assert.deepEqual(link.sent.map((m) => m.what), ["1 main of this unattended device: 1 under-30m"]);
+});
+
+test("a kept under-30m ends when there is no room for the main's work", async () => {
+	const { w, make, pass, link } = box({ budget: 4 }), watch = make();
+	w.cap("s-a", [{ id: 1 }]);
+	link.up = false;
+	await pass(watch, 45);
+	assert.ok(pending(w).some((p) => p.kind === "under-30m"));
+	w.budget = 0.5;
+	link.up = true;
+	await pass(watch, 1);
+	assert.ok(w.logs.some((l) => l.event === "box-notice-over" && l.kind === "under-30m" && l.why === "there is no room for it now"));
+	assert.ok(!link.sent.some((m) => m.text.includes("under-30m")));
+});
+
+test("a worker alone suspends kept stale and finished notices until the main is stale or closable again", async () => {
+	const { w, make, pass, link } = box(), watch = make();
+	w.mains = [w.main("s-a"), w.main("s-b")];
+	w.cap("s-a", [{ id: 1 }]); w.cap("s-b");
+	link.up = false;
+	await pass(watch, 121);
+	assert.deepEqual(pending(w).map((p) => p.kind), ["stale", "finished"]);
+	for (const m of w.mains) m.workers = ["builder"];
+	link.up = true;
+	await pass(watch, 1);
+	assert.deepEqual(link.sent, []);
+	for (const m of w.mains) m.workers = [];
+	await pass(watch, 1);
+	assert.deepEqual(link.sent.map((m) => m.what), ["2 mains of this unattended device: 1 stale, 1 finished"]);
+});
+
+test("a change to the words of a wait alone ends the kept notice even when every todo still waits", async () => {
+	const { w, make, pass, link } = box(), watch = make();
+	w.cap("s-a", [{ id: 1, until: NEVER, on: "a review" }]);
+	link.up = false;
+	await pass(watch, 1);
+	w.clock.advance(24 * HOUR);
+	await pass(watch, 1);
+	assert.deepEqual(pending(w).map((p) => p.kind), ["waits"]);
+	w.cap("s-a", [{ id: 1, until: NEVER, on: "a merge" }]);
+	link.up = true;
+	await pass(watch, 1);
+	assert.deepEqual([link.sent, pending(w)], [[], []]);
+	assert.ok(w.logs.some((l) => l.event === "box-notice-over" && l.why === "its todos changed"));
+});
+
+test("a different model miss no longer justifies the old notice, even before its replacement is raised", async () => {
+	const { w, make, pass, link } = box();
+	const miss = (runs: string) => w.cap("s-a", [], { model: { runs, wanted: "x/big", why: "unavailable", at: w.clock.now() } });
+	miss("x/first");
+	link.up = false;
+	await pass(make(), 1);
+	assert.deepEqual(pending(w).map((p) => p.kind), ["model"]);
+	miss("x/second");
+	const out: string[] = [], next = openBox({ dir: w.dir, now: w.clock.now, log: () => {}, toDelegate: async (text) => void out.push(text) });
+	const caps = readCaps(w.dir, w.clock.now(), true), mains = next.moves(w.mains);
+	const dev = joinCaps({ mains, caps, now: w.clock.now(), load1: 0, cores: 4, unattended: true });
+	const flags = next.look(dev.mains, new Map(mains.map((m) => [m.session, m])), caps, new Set());
+	assert.match(flags[0]!.text, /x\/second/);
+	await next.flush();
+	assert.deepEqual([out, pending(w)], [[], []]);
+});
 
 test("after nine hours offline only what is still true goes: a main that moved, finished its todo or closed is left out", async () => {
 	const { w, make, pass, link } = box(), t0 = w.clock.now(), watch = make(), free = [{ id: 7, subject: "Write the notes" }], waits = [{ id: 1, subject: "Ship it", until: NEVER, on: "acme's answer" }];
@@ -198,6 +280,25 @@ test("a main the server does not see for a while is not reported, and is again w
 
 // ---- whose main it is
 
+test("startCap reads the opener from the pane and applies the delegate's rule before sending any names", async () => {
+	const { w } = box(), out: string[] = [], sessions: Session[] = [], panes: Pane[] = [];
+	for (const [id, opener] of [["ours", "link:delegate"], ["theirs", "link:link:other"]] as const) {
+		sessions.push({ id, name: id, status: "idle", herdrLocation: { status: "current", paneId: id, workspace: { id: "w1", label: "one" }, tab: { id, label: id } } } as Session);
+		panes.push({ pane_id: id, tab_id: id, workspace_id: "w1", agent: "pi", agent_status: "idle", tokens: { sb_role: "main", sb_opened_by: opener } });
+		w.cap(id, [], { model: { wanted: "x/big", runs: `x/${id}`, why: "unavailable", at: w.clock.now() } });
+	}
+	const stop = startCap({
+		stateDir: w.root, now: w.clock.now, log: (event, facts) => void w.logs.push({ event, ...facts }), run: async () => JSON.stringify({ result: { panes } }), sessions: async () => sessions,
+		towers: () => undefined, unattended: () => true, monitorPanes: () => new Set(), watches: () => [], allies: () => [], tellSession: async () => "delivered",
+		delegateHears: (_session, openedFor) => openedFor !== "other", toDelegate: async (text) => void out.push(text),
+		over: { load: () => ({ load1: 0, cores: 4 }), wrapLists: async () => {}, pool: async () => {}, poolItems: () => undefined },
+	});
+	try { await until(() => w.logs.some((e) => e.event === "box-told"), "the delegate's first notice"); } finally { stop?.(); }
+	assert.equal(out.length, 1);
+	assert.match(out[0]!, /x\/ours/);
+	assert.doesNotMatch(out[0]!, /theirs|2 mains/);
+});
+
 test("a main another device opened is left out of the delegate's notices, its name, its todos and the count; here it is told as before", async () => {
 	const asked: [string, string | undefined][] = [], { w, make, pass, link } = box({ budget: 8, hears: (session, openedFor) => (asked.push([session, openedFor]), session !== "s-other" && openedFor !== "other") });
 	w.mains = [w.main("s-own", { name: "own" }), w.main("s-other", { name: "theirs" }), w.main("s-token", { name: "token", openedFor: "other" } as never), w.main("s-rest", { name: "rested", openedFor: "other" } as never)];
@@ -208,6 +309,8 @@ test("a main another device opened is left out of the delegate's notices, its na
 	for (const m of link.sent) assert.doesNotMatch(`${m.text}${m.what}`, /theirs|token|rested|s-other|s-rest|[2-9] mains/);
 	for (const s of ["s-other", "s-token"]) assert.ok(w.of(s).some((e) => !e.mainOnly), "its tower and the box's standing main hear, as before");
 	assert.ok(asked.some(([, d]) => d === "other"));
+	await pass(make(), 3);
+	assert.deepEqual(w.logs.filter((l) => l.event === "box-notice-left-out").map((l) => l.session).sort(), ["s-other", "s-rest", "s-token"], "one line per main, across kinds, looks and a restart");
 });
 
 test("a main that turns out to be another device's, or a delegate that changes, is left out of what was kept", async () => {

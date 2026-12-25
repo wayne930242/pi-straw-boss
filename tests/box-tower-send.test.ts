@@ -168,7 +168,10 @@ test("a wait that could not be sent is kept and tried again: it goes once when t
 	tower().incoming(MAIN, { id: "w1", content: { text: waitCall("please merge") } } as never);
 	tower().incoming(MAIN, { id: "w2", content: { text: waitCall("please deploy", " waits-on=abcdef waits-what=\"deploy\"") } } as never);
 	await until(() => readQueue(world.slot, "wA").length === 2, "both with the tower, as before");
-	assert.match(String(readQueue(world.slot, "wA")[0]!.note), /the relay is down\. sb tries it again each minute for a day\. Forward it/);
+	const note = String(readQueue(world.slot, "wA")[0]!.note);
+	assert.match(note, /the relay is down\. sb tries it again each minute for a day\./);
+	assert.match(note, /tower_done .*without (?:a |an )?forward/);
+	assert.match(note, /tower_reply .*event:.*other replies.*not stop/i);
 	await until(() => told().length === 2, "the raiser told");
 	assert.match(bodyOf(told()[0]!), /your wait has not gone yet: .*the relay is down/);
 	await world.expose!.retryWaits();
