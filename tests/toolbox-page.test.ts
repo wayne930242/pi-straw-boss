@@ -124,6 +124,16 @@ test("a pasted source has an exact preview, a failed install can retry only that
 	await w.click(".tb-install"); assert.match(w.part('[role=alert]').textContent, /ECONNRESET/);
 	await w.click(".tb-retry"); assert.deepEqual(asked.flatMap(a => a.op === "install" ? [a.source] : []), ["sample-charts@1.2.3", "sample-charts@1.2.3"]);
 });
+test("repair: linked rows have no edit or switch; model notices name the task", async t => {
+	const v = demoToolbox(); v.skills[0].linked = true; v.elsewhere = ["models", "task:coding"];
+	const w = await open(t, async () => v); assert.match(w.part('.tb-bar').textContent, /Model list.*routine coding/); assert.doesNotMatch(w.part('.tb-bar').textContent, /task:coding/);
+	await w.click('.tb-kind[data-kind=skills]'); assert.match(w.part('.tb-read').textContent, /outside the project/);
+	assert.ok(!w.shell.querySelector('.tb-read .tb-switch')); assert.ok(!w.shell.querySelector('.tb-read .tb-edit'));
+});
+test("repair: missing filters direct the reader to pi config instead of retrying", async t => {
+	const w = await open(t, async a => a.op === "switch" ? { error: "filter", reason: "No prior filter" } : demoToolbox());
+	await w.click('.tb-switch'); assert.match(w.part('[role=alert]').textContent, /pi config/); assert.ok(!w.shell.querySelector('.tb-retry'));
+});
 test("repair: retry dismisses a conflict even if the read is identical", async t => {
 	const v = demoToolbox(), w = await open(t, async a => a.op === "switch" ? { error: "conflict", reason: "Changed" } : v);
 	await w.click('.tb-switch'); await w.click('.tb-retry'); assert.ok(!w.shell.querySelector('[role=alert]'));

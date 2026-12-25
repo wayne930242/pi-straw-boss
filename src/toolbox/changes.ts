@@ -247,6 +247,7 @@ export async function change(inv: Inventory, ask: ToolboxRequest, remote: boolea
 		after = format(doc);
 	}
 	if (before === after) return none;
+	const lockFile = file;
 	if (step.kind === "packages" || step.kind === "skill") {
 		if (!inv.cwd && existsSync(file)) file = realpathSync(file);
 		plain(dirname(file)); plain(file);
@@ -273,7 +274,7 @@ export async function change(inv: Inventory, ask: ToolboxRequest, remote: boolea
 			applied.push(item);
 		}
 		if (install.length) rebase();
-		replace(file, before, after);
+		replace(file, before, after, lockFile);
 	} catch (error) {
 		for (const item of applied.reverse()) if (item.previous) {
 			try { await registry.install(`npm:${item.name}@${item.previous}`, inv.dir, inv.user); }

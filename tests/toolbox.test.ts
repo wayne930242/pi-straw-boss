@@ -97,8 +97,13 @@ test("repair: a positive filter with no excluded files is on", async () => {
 	const w = world(); put(w.settings, { packages: [{ source: filtered.source, skills: ["+skills/one/SKILL.md"] }] }); assert.equal((await w.ok("read")).packages[0].state, "on");
 });
 test("repair: personal settings link and stale pi lock", async () => {
-	const w = world(), file = join(w.home, "mine.json"); renameSync(w.settings, file); symlinkSync(file, w.settings); mkdirSync(file + ".lock"); utimesSync(file + ".lock", 1, 1);
+	const w = world(), file = join(w.home, "mine.json"); renameSync(w.settings, file); symlinkSync(file, w.settings); mkdirSync(w.settings + ".lock"); utimesSync(w.settings + ".lock", 1, 1);
 	await w.ok("install", { source: "demo" }); assert.equal(realpathSync(w.settings), file); assert.equal(read(file).packages.length, 3);
+});
+test("repair: linked settings respect pi's lock beside the link", async () => {
+	const w = world(), file = join(w.home, "mine.json"); renameSync(w.settings, file); symlinkSync(file, w.settings); mkdirSync(w.settings + ".lock");
+	const id = (await w.ok("read")).packages[0].id;
+	assert.equal((await w.send("remove", { id })).status, 409); assert.equal(read(file).packages.length, 2);
 });
 test("repair: project settings link refuses install before download", async () => {
 	const w = world(), project = (await w.ok("read")).projects[0].id;

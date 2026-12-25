@@ -49,8 +49,9 @@ export function projectRoot(path: string) {
 	return root;
 }
 /** Pi also takes <settings>.lock. Never hold it over a registry lookup or child process. */
-export function replace(file: string, before: string | undefined, after: string | undefined) {
-	const dir = dirname(file), lock = `${file}.lock`, tmp = join(dir, `.${randomUUID()}.tmp`);
+export function replace(file: string, before: string | undefined, after: string | undefined, lockFile = file) {
+	// Pi locks with realpath:false, even when the rename must target the linked file.
+	const dir = dirname(file), lock = `${lockFile}.lock`, tmp = join(dir, `.${randomUUID()}.tmp`);
 	plain(dir); plain(file);
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	for (let attempt = 0; ; attempt++) {
@@ -64,7 +65,7 @@ export function replace(file: string, before: string | undefined, after: string 
 	}
 	try {
 		if (after !== undefined) writeFileSync(tmp, after, { flag: "wx", mode: 0o600, flush: true });
-		if (text(file) !== before) conflict();
+		if ((lockFile !== file && realpathSync(lockFile) !== file) || text(file) !== before) conflict();
 		if (after !== undefined) renameSync(tmp, file);
 		else if (before !== undefined) unlinkSync(file);
 	} finally {
