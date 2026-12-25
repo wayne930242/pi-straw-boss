@@ -71,6 +71,12 @@ export function rowsFromMemory(memory: Memory, now: number): WaitRow[] {
 	}));
 }
 
+/** Whether one card still waits for the boss: open (a memory that does not read says nothing, so its card stays). */
+export function cardWaits(slot: Slot, card: { workspace: string; id: string }, now: number): boolean {
+	const { memory, problem } = readMemory(slot, card.workspace, now);
+	return Boolean(problem) || memory.entries.some((e) => e.id === card.id && e.kind === "wait" && e.for === "boss" && e.state === "open" && !lapsed(e, now));
+}
+
 /** The head's label in the server's own words (a pane has no theme). */
 export const headLabel = (locale: Locale) => (locale === "zh-TW" ? "主塔台" : "head tower");
 

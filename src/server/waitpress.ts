@@ -53,7 +53,7 @@ export interface PressDeps {
 	successor?(id: string): string;
 }
 /** The session a card's notice goes to: its raiser, or the session the raiser rotated to; a teammate device's card stays the device's. */
-const raiserOf = (d: Pick<PressDeps, "successor">, id: string | undefined) => (id && !id.startsWith("link:") && d.successor ? d.successor(id) : id);
+export const raiserOf = (d: Pick<PressDeps, "successor">, id: string | undefined) => (id && !id.startsWith("link:") && d.successor ? d.successor(id) : id);
 
 /** The `wait_card` message a raiser is sent: the notice, and for a done or a choice, that it is the boss's answer to act on (a secret's notice names its step, a decline leaves the next step to the tower) (main.md no longer says so: docs/specs/2026-11-26-just-in-time-prompts.md). */
 const cardNotice = (plan: Pick<Plan, "act" | "notice">) => (plan.act === "done" || plan.act === "choose" ? `${plan.notice!} ${ACT_ON_IT}` : plan.notice!);
@@ -70,7 +70,7 @@ const trimStop = (text: string) => text.replace(/[.。]+$/u, "");
 export function pressWait(m: Memory, now: number, json: Record<string, unknown>, locale: Locale): Plan {
 	const act = ACTS.find((a) => a === json.act);
 	if (!act) throw new Error(`act is ${ACTS.join(", ")}`);
-	const e = findWait(m, json.id), id = e.id, card = e.card;
+	const e = findWait(m, json.id), id = e.id;
 	if (e.for !== "boss") throw new Refused(`${id} waits for a session, not for the boss`);
 	let reason: string | undefined;
 	if (json.reason !== undefined && json.reason !== "") {
@@ -81,6 +81,19 @@ export function pressWait(m: Memory, now: number, json: Record<string, unknown>,
 		if (secretShaped(reason)) throw new Refused("a reason never carries a secret");
 		if (!reason) reason = undefined;
 	}
+	// His own press outranks what his raiser wrote down of his words (AC3): the settled card is taken as open again, and both are told which one counts.
+	const over = e.settled;
+	if (over && act !== "restate") {
+		Object.assign(e, { state: "open" });
+		for (const key of ["settled", "outcome", "ended"] as const) delete e[key];
+	}
+	const instead = over ? ` This takes the place of the answer ${over.name} had written down for him: "${over.quote}".` : "";
+	const plan = pressed(e, now, act, json, reason, locale);
+	return !instead ? plan : { ...plan, ...(plan.notice ? { notice: `${plan.notice}${/[.。"]$/u.test(plan.notice) ? "" : "."}${instead}` } : {}), event: (status) => `${plan.event(status)}${instead}` };
+}
+/** What the act does to the wait, and what the raiser and the tower are told. */
+function pressed(e: Entry, now: number, act: Act, json: Record<string, unknown>, reason: string | undefined, locale: Locale): Plan {
+	const id = e.id, card = e.card;
 	const at = iso(now), raiserName = card?.from?.name ?? "the raiser", who = card?.from;
 	const what = card?.do ?? e.text;
 	/** The sentence that closes an event: whether the raiser got the notice. Nothing for a wait with no raiser. */
@@ -147,7 +160,7 @@ export function pressWait(m: Memory, now: number, json: Record<string, unknown>,
 }
 
 /** The error the memory route answers: a refusal is 409 `refused`, a wrong request 400, an unreadable file 409 `unreadable`. */
-const failure = (cause: unknown): { status: number; body: Record<string, unknown> } => {
+export const failure = (cause: unknown): { status: number; body: Record<string, unknown> } => {
 	const error = cause as Error;
 	const unreadable = /memory\.json/.test(error.message);
 	return { status: error instanceof Refused || unreadable ? 409 : 400, body: { error: error instanceof Refused ? "refused" : unreadable ? "unreadable" : "bad_request", reason: error.message } };

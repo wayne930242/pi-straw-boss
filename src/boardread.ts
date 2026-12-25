@@ -34,6 +34,7 @@ export interface BoardReadInput {
 	link: Pick<Link, "boards" | "remoteScope">;
 	scope: "local" | "remote" | "all"; device?: string; selectors?: "rows" | "repos";
 	/** The open link waits of the reader's workspace, or of its senders' teams (src/server/linkwaits.ts): section `waits`, under the same note. */ waits?: (device?: string, wait?: string) => Promise<unknown[] | undefined>;
+	/** The reader's own open wait cards (owncards.ts), first in section `waits`; never in a remote turn. */ cards?(): Promise<unknown[]>;
 	/** B5: `waits` returns the note and section `waits` alone, `wait` (L<n>) that one wait (it implies `only`), so a link_wait wake costs one small read. */ only?: "waits"; wait?: string;
 	/** The resource lines (lineboard.ts), for section `lines`: this computer's own, never in a remote turn. */ lines?(): LineReading[];
 	/** The reader's workspace and its Herdr slot's folder (record.ts `Slot.dir`; default the state folder, the default Herdr's): section `logbook`, the milestones and heads-ups sb recorded for its tower (server/logbook.ts), never in a remote turn. */ workspace?: string; slotDir?: string;
@@ -53,7 +54,7 @@ export async function readBoard(o: BoardReadInput): Promise<BoardData> {
 	const scope = o.link.remoteScope();
 	const out: BoardData = { note: NOTE };
 	const several = Boolean(scope && scope.teams.length > 1); // senders of several teams get no ally rows and no waits, the same rule as for the local part
-	const own = !scope && o.reader && !o.device && o.scope !== 'remote' && !o.wait ? await readerWaits(o.dir,o.reader,o.now) : [];
+	const own = !scope && o.reader && !o.device && o.scope !== 'remote' && !o.wait ? [...await o.cards?.() ?? [], ...await readerWaits(o.dir,o.reader,o.now)] : [];
 	if (o.only === 'waits' || o.wait !== undefined) { const part = await waitSection(o,several); return {...out,...part,waits:[...own,...part.waits]}; }
 	if (o.scope !== "remote" && o.device === undefined) {
 		// In a remote turn the labels are scrubbed from the raw text and cut last (the same gate as on the wire).

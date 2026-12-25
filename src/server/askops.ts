@@ -3,7 +3,7 @@ import type { AskView } from "../asktypes.ts";
 import type { Found, Net } from "../net.ts";
 import { openCalls } from "../ask.ts";
 import { UID } from "../items.ts";
-import { asksOfNet, countOn, rowsFor, viewsOf } from "./askmirror.ts";
+import { asksOfNet, cardOf, countOn, rowsFor, viewsOf } from "./askmirror.ts";
 import { type AnswerBy, type AskQuestion, type AskRecord, type CloseWhy, createAskStore, GONE_MS, type Judged, oneLine } from "./askstore.ts";
 import type { Slot } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
@@ -21,7 +21,7 @@ import type { Reply, Request } from "./socket.ts";
 const FRESH_MS = 10_000, SWEEP_MS = 3600_000, CLOSE_WHY = new Set<CloseWhy>(["esc", "abort", "auto"]), BY = new Set<AnswerBy>(["terminal", "gui", "phone"]);
 export interface NetWatch { onRead(cb: (net: Net) => void): () => void; read(): Promise<Net>; lookup(key: string): Found | undefined }
 /** `slot`: the server's slot (record.ts), whose own folder holds the store, so two Herdr servers of one account never write one (asks-r2-F003). `openCalls`: the open tool calls of a session file (ask.ts; a test gives its own). */
-export interface AskOpsDeps { slot: Pick<Slot, "dir">; now(): number; watch(): NetWatch | undefined; log(event: string, facts: Record<string, string | number | boolean>): void; openCalls?(file: string): Promise<{ id: string }[] | "cut"> }
+export interface AskOpsDeps { slot: Pick<Slot, "dir">; now(): number; watch(): NetWatch | undefined; log(event: string, facts: Record<string, string | number | boolean>): void; openCalls?(file: string): Promise<{ id: string }[] | "cut">; /** Whether a wait card still waits for the boss, read now: a card that ended since the last reading of the net gives no row. */ cardOpen?(card: { workspace: string; id: string }): boolean }
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === "string" && v.trim() && v.length <= max ? v : undefined);
 /** The questions of an `ask-open`: one to four, each with up to eight options of one line. */
@@ -110,7 +110,7 @@ export function startAsks(d: AskOpsDeps) {
 				case "asks-rows": {
 					const session = str(r.session, 128);
 					if (!session) return Promise.resolve({ ok: false, error: "asks-rows needs a session" });
-					return fresh().then((net) => ({ ok: true, rows: rowsFor(store.list({ open: true }), net, session) }));
+					return fresh().then((net) => ({ ok: true, rows: rowsFor(store.list({ open: true }).filter((r) => ((card) => !card || (d.cardOpen?.(card) ?? true))(cardOf(r))), net, session) }));
 				}
 				default:
 					return undefined;

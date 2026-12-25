@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import { onAttentionChange } from "../attention/change.ts";
+import { rotatedTo } from "../rotationmarks.ts";
+import { createStrays, towerOf } from "./straycards.ts";
 import { boardSeam } from "../boardview.ts";
 import { type HerdrRun, type HerdrWorld, panes, type Session } from "../herdr.ts";
 import { netSource } from "../net.ts";
@@ -31,6 +33,8 @@ export interface StartWatch {
 	stalls(): StallRow[];
 	/** The server's book of cars, for the yards (trainyard.ts). */
 	book?: () => YardDeps["book"] | undefined;
+	/** A person sits at this device: only then is a tower told of a card whose raiser is gone. */
+	attended?(): boolean;
 	/** The seams of a test: the watch's own deps and how often it looks. In a test run there is no watch without them (it would read the net of a fake Herdr and wake the head of every test that leaves auto mode on). */
 	over?: Partial<WatchDeps> & { tickMs?: number };
 }
@@ -76,11 +80,19 @@ export function startAutoWatch(o: StartWatch): (() => void) | undefined {
 	let stopped = false;
 	const waits = { slot: o.slot, keys: () => o.towers()?.waitWorkspaces().keys ?? [], next: new Map<string, number>() };
 	// Replace, not clear: an in-flight read of the old memory can only fill the old schedule.
-	const offMemory = onAttentionChange(o.slot.dir, () => { waits.next = new Map(); });
+	const strays = createStrays({
+		slot: o.slot, keys: waits.keys, live: async () => new Set((await o.sessions()).map((s) => s.id)), head: (id) => rotatedTo(o.slot.stateDir, id),
+		tell: (workspace, text, key) => {
+			const towers = o.towers(), to = towerOf(workspace, towers?.head.status()?.workspace);
+			return !stopped && !o.auto.view().on && to !== undefined && (towers?.runs.notice(to, text, key) ?? false);
+		},
+	}, o.now);
+	const offMemory = onAttentionChange(o.slot.dir, () => { waits.next = new Map(); strays.changed(); });
 	const watch: AutoWatch = createAutoWatch({
 		stopped: () => stopped,
 		now: o.now, log: o.log, auto: o.auto,
 		waits,
+		strays: async () => { if (o.attended?.() !== false) await strays.look(); },
 		// The head tower is woken where the server stands in for it; a service that is held starts no run, so its notices would only pile up.
 		head: () => ((row) => (row ? { workspace: row.workspace, ...(row.service?.state === "held" ? { held: true } : {}) } : undefined))(o.towers()?.head.status()),
 		// The panes are read beside the net: a main whose Herdr pane is working is no idle main (boss 2026-11-26).

@@ -1163,6 +1163,7 @@
   "wc_stale": "連線中斷，暫時不能按。",
   "wc_ended": "塔台已確認：{outcome}",
   "wc_ended_plain": "塔台已結束這項等待。",
+  "wc_elsewhere": "你已在別處回答（{where}），{name} 記下你的話：「{quote}」",
   "wc_reading": "正在讀取完整的卡片…",
   "wc_legacy_note": "這項等待是卡片出現前寫的，只有塔台的原話。",
   "wc_refused": "沒有送出：{reason}",

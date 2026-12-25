@@ -23,6 +23,7 @@ import { namedOnly, unforwardedSlip, unforwardedWait } from "./runevents.ts";
 import { allyReceipts } from "./linkreceipts.ts";
 import { localeOf } from "../locale.ts";
 import { lateNotice, pressRequest } from "./waitpress.ts";
+import { settleRequest } from "./waitsettle.ts";
 import { type Entry, memoryRequest } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { createGate } from "./towergate.ts";
@@ -199,6 +200,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		memory: (workspace, json, via) => {
 			// The head's constant key reaches head/ whether or not a head service stands (towerstore.ts `HEAD_KEY`).
 			if (workspace !== HEAD_KEY && !services.has(workspace)) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
+			if (json.op === "settle") return settleRequest({ slot, now, log, successor: (id) => rotatedTo(slot.stateDir, id) }, workspace, json, via);
 			if (json.op === "press" || json.op === "wait-notice") {
 				const l = workspace === HEAD_KEY ? headLive() : services.get(workspace);
 				if (!l) return Promise.resolve({ status: 409, body: { error: "refused", reason: "The tower service is not running, so nothing can be pressed" } });

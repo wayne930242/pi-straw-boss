@@ -32,7 +32,7 @@ import { branchProblem } from "../workerslip.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release. return: release/decline. offer (held): item,for. list: all adds taken. promote item to ticket on notice/boss request. answer: sb's question on idle todos: keep, back.";
+export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release (item with an imported todo: why = commit or release, and why its gate cannot pass). return: release/decline. offer (held): item,for. list: all adds taken. promote item to ticket on notice/boss request. answer: sb's question on idle todos: keep, back.";
 export const poolParameters = () => Type.Object({
 	action: Type.String({ enum: ["post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote", "answer"] }),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
@@ -186,7 +186,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			return claimWork(kit, { key, project, cwd, id, responder, main: () => self(cwd), as, attended: d.attended, remote: d.remote, ask: d.ask ?? cfg.ask });
 		}
 		if (!id) throw new Error(`${String(p.action)} needs item`);
-		if (p.action === 'done') return done(kit, key, id, who() === 'main', mine);
+		if (p.action === 'done') return done(kit, key, id, who() === 'main', mine, why);
 		if (p.action === "promote") {
 			if (Object.keys(p).some(k => !["action", "item", "project"].includes(k))) throw new Error("promote takes only an item id and project");
 			const target = projectOf(cwd, p.project as string | undefined);

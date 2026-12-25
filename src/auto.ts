@@ -20,7 +20,9 @@ const WAITING = new Set(["ask_user_question", "question", "robot_hand", "secret_
 /** pi-mcp-adapter's `mcp` waits for a browser login only for these actions. */
 const MCP_LOGIN = new Set(["auth-start", "auth-complete"]);
 const POLL_MS = 2000;
-const waits = (tool: string, input: unknown) => WAITING.has(tool) || (tool === "mcp" && typeof input === "object" && input !== null && MCP_LOGIN.has(String((input as { action?: unknown }).action)));
+/** `boss_wait_ask` with his words only writes them down (waitask.ts `settleCards`): it draws nothing and waits for nobody. */
+const settles = (tool: string, input: unknown) => tool === "boss_wait_ask" && typeof (input as { quote?: unknown } | undefined)?.quote === "string";
+const waits = (tool: string, input: unknown) => (WAITING.has(tool) && !settles(tool, input)) || (tool === "mcp" && typeof input === "object" && input !== null && MCP_LOGIN.has(String((input as { action?: unknown }).action)));
 const GIST_MAX = 120;
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 /** A gist of what was asked, at most 120 characters, withheld when it looks like a secret (§5): a question's header, a command's first line, a secret's label. Never an answer. */

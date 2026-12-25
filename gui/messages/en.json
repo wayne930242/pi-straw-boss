@@ -1382,6 +1382,7 @@
   "wc_stale": "The connection is down; the buttons are off for now.",
   "wc_ended": "The tower confirmed: {outcome}",
   "wc_ended_plain": "The tower closed this wait.",
+  "wc_elsewhere": "You answered this elsewhere ({where}); {name} noted your words: “{quote}”",
   "wc_reading": "Reading the whole card…",
   "wc_legacy_note": "This wait was written before cards: it has only the tower's words.",
   "wc_refused": "Not taken: {reason}",

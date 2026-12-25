@@ -151,6 +151,10 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 	}
 	if (type === "action" && !url && !command && !lines.some((l) => /^- (url|command): /.test(l))) fail("url", "missing. An action says where the boss does it: give url (an https address) or command (a command they run themselves).");
 
+	// Finished pool work never waits for him (AC7): the holder, the poster or a tower ends an item.
+	const drop = ([["do", doing], ["command", command]] as const).find(([, text]) => text && /\bpool\s+drop\b/i.test(text));
+	if (drop) fail(drop[0], "never asks the boss to drop a pool item. Finished work: its holder ends it with pool done and why (the commit or release, and why the todo's gate cannot pass). Work nobody needs: the main that posted it drops it");
+
 	let options: Option[] | undefined;
 	if (type === "choice") {
 		const raw = args.options;
