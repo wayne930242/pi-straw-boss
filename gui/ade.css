@@ -58,7 +58,7 @@ html[data-mode="ade"] .comms-head :is(.head-back, .logo, .head-kicker, .comms-al
 html[data-mode="ade"] .head-id { display: flex; align-items: baseline; gap: 10px; }
 html[data-mode="ade"] :is(.head-id, .ade-plain > header) h2 { flex: 0 1 auto; margin: 0; color: var(--text); font: 600 15px var(--sans); text-shadow: none; }
 html[data-mode="ade"] .head-title { color: inherit; }
-html[data-mode="ade"] :is(.head-id > p, .ade-plain small) { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--dim); font: 13px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
+html[data-mode="ade"] :is(.head-id > p, .ade-plain small) { flex: 0 1000 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--dim); font: 13px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
 html[data-mode="ade"] .comms-head :is([data-mode="term"], .head-info) { display: block; height: 28px; min-height: 0; margin: 0; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 13px var(--sans); letter-spacing: 0; text-transform: none; }
 html[data-mode="ade"] .comms-head :is([data-mode="term"], .head-info):hover { background: var(--raised); }
 html[data-mode="ade"] .comms-head [data-mode="term"][aria-pressed="true"], html[data-mode="ade"] body:has(#dossier.full) .head-info { background: var(--raised); color: var(--text); }
@@ -99,7 +99,7 @@ html[data-mode="ade"] .dossier.full { position: fixed; z-index: 2; inset: var(--
 /* A document in the sheet (docsheet.ts): beside the conversation, which gives way, or over it once he enlarges it. */
 html[data-mode="ade"] .dossier.full[data-doc] { inset: 0 0 0 auto; width: var(--ade-doc); display: flex; padding: 0; overflow: hidden; }
 html[data-mode="ade"] .dossier.full[data-doc="wide"] { z-index: 3; inset: var(--ade-h) 0 0 var(--ade-w); width: auto; }
-html[data-mode="ade"] .dossier[data-doc] > .dossier-in, html[data-mode="ade"] .d-view[hidden] { display: none; }
+html[data-mode="ade"] .dossier[data-doc] > .dossier-in, html[data-mode="ade"] .d-view[hidden], html[data-mode="ade"] .d-view > [hidden] { display: none; }
 html[data-mode="ade"] .d-view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 html[data-mode="ade"] .ds-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 12px; }
 html[data-mode="ade"] .ds-name { flex: 1; min-width: 0; overflow: hidden; font: 600 13px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
@@ -138,9 +138,16 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 @media (min-width: 641px) {
 	html[data-mode="ade"] .ade-menu { display: none; }
 	html[data-mode="ade"] .comms-in { position: fixed; z-index: 1; inset: 0 0 0 var(--ade-w); height: auto; min-height: 0; }
-	html[data-mode="ade"] body:has(#dossier.full[data-doc="beside"]) .comms-in { right: var(--ade-doc); }
 	html[data-mode="ade"] .term-root .pad { display: none; } /* a keyboard types into it */
 	html[data-mode="ade"] .connect[open] { padding-left: calc(var(--ade-w) + 24px); }
+}
+@media (min-width: 900px) {
+	html[data-mode="ade"] body:has(#dossier.full[data-doc="beside"]) .comms-in { right: var(--ade-doc); }
+}
+/* Two columns do not fit beside the list: a document covers the conversation at once. */
+@media (min-width: 641px) and (max-width: 899px) {
+	html[data-mode="ade"] .dossier.full[data-doc] { z-index: 3; inset: var(--ade-h) 0 0 var(--ade-w); width: auto; }
+	html[data-mode="ade"] .ds-bar .ds-size { display: none; }
 }
 /* A phone: one column. The list is in the drawer (drawer.ts), the name opens the facts, and the terminal takes the conversation's place, since both do not fit. */
 @media (max-width: 640px) {
@@ -170,10 +177,10 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] :is(.term-root, .ade-shell) :is(.term-bar, .term-scroll, .pad) { padding-inline: 12px; }
 	html[data-mode="ade"] .dossier.full { inset: 0; z-index: 32; width: auto; padding-top: max(16px, env(safe-area-inset-top)); }
 	html[data-mode="ade"] .dossier.full .d-x { right: 0; width: 44px; height: 44px; }
-	html[data-mode="ade"] .dossier.full[data-doc] { z-index: 32; inset: 0; width: auto; padding-top: env(safe-area-inset-top); }
+	html[data-mode="ade"] .dossier.full[data-doc] { z-index: 32; inset: var(--vvt, 0px) 0 auto; width: auto; height: var(--vvh, 100dvh); padding-top: env(safe-area-inset-top); } /* what the keyboard leaves */
 	html[data-mode="ade"] .ds-bar button { min-width: 44px; height: 44px; }
 	html[data-mode="ade"] .ds-bar .ds-size { display: none; }
-	html[data-mode="ade"] .d-view > .doc-tile { padding: 0 16px 16px; }
+	html[data-mode="ade"] .d-view > .doc-tile { padding: 0 16px max(16px, env(safe-area-inset-bottom)); }
 	html[data-mode="ade"] .ade-act, html[data-mode="ade"] .ade-first, html[data-mode="ade"] .connect-retry { min-height: 44px; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .tiles:has(.tile) { z-index: 32; inset: 0; padding: 8px; }
 	html[data-mode="ade"] .dossier .token { min-height: 44px; }

@@ -18,7 +18,7 @@ export const linesOf = (text: string) => text.split("\n").reduce((n, line) => n 
 const ASKING = /^ {0,3}(?:`{3,}|~{3,})[ \t]*(?:options|form|review|suggest|checklist)(?=\s|$)/im;
 /** Whether an entry of the agent asks him something: a tool that waits for his answer. */
 export const asking = (it: Item) => Boolean(it.tools?.some((t) => ASKERS.has(t.name)));
-const ASKERS = new Set(["ask_user_question", "ask_user", "robot_hand", "secret_drop"]);
+const ASKERS = new Set(["ask_user_question", "ask_user", "question", "robot_hand", "secret_drop", "boss_wait_ask", "link_request"]); // auto.ts WAITING, and the older ask_user
 /** An answer, folded when it is long and asks him nothing. The entry says when it is not: `data-newest`, or `data-open` once he unfolded it or since a question came right after it (chat.ts). */
 export function answer(words: HTMLElement, text: string): HTMLElement {
 	if (linesOf(text) <= ANSWER_LINES || ASKING.test(text)) return words;

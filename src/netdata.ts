@@ -266,7 +266,7 @@ function localCandidates(file: string, all: Pane[], now: number, displaySurfaces
 			const stamp = steered.has(`${id}.json`) && (json(join(steerDir, `${id}.json`)) as { at?: unknown } | undefined)?.at, lastSteer = typeof stamp === "number" && Number.isFinite(new Date(stamp).getTime()) ? new Date(stamp).toISOString() : undefined;
 			const doing = activity.toolActive ? String(activity.toolName) : String(activity.phase ?? "");
 			const agent = agentOfSession(file) ?? launch?.agent ?? firstLaunchAgent(file), duty = dutyOfAgent(agent);
-			return { at, resumeAt, launch: `${dir}/${id}`, row: { group: "net" as const, depth: 2, mark, text: name, ...(launch?.name && launch.name !== name ? { alias: launch.name } : {}), kind: "subagent", ...(agent ? { agent } : {}), ...(duty ? { duty } : {}), workspace: pane?.workspace_id, id, file, pane: pane?.agent === "pi" ? pane.pane_id : undefined, ...(typeof lastSteer === "string" && { steeredAt: lastSteer }), ...(ended && { ended, endedAt: at }), ...(finished && { finished }), note: { working: doing, waiting: "waiting on a question", done: "finished" }[mark as "working"] } };
+			return { at, resumeAt, launch: `${dir}/${id}`, row: { group: "net" as const, depth: 2, mark, text: name, ...(launch?.name && launch.name !== name ? { alias: launch.name } : {}), kind: "subagent", ...(agent ? { agent } : {}), ...(duty ? { duty } : {}), workspace: pane?.workspace_id, id, file, pane: pane?.agent === "pi" ? pane.pane_id : undefined, ...(typeof lastSteer === "string" && { steeredAt: lastSteer }), ...(ended && { ended }), ...(finished && { finished, endedAt: at }), note: { working: doing, waiting: "waiting on a question", done: "finished" }[mark as "working"] } };
 		});
 	return rows;
 }

@@ -28,8 +28,8 @@ function waitsOf(net: Net, at: number) {
 		return raiser && here.has(raiser) ? raiser : unitOf(a);
 	}));
 }
-/** When the end of a run stops being shown, by the time it ended; undefined for one that did not end, or whose end nobody knows (a server of before). */
-const over = (r: State) => (r.ended ? ((at) => (at === undefined || r.mark === "error" ? undefined : at + GONE_MS))(r.endedAt ?? r.since) : r.mark === "done" && r.since !== undefined ? r.since + DONE_MS : undefined);
+/** When what is finished stops being shown; undefined for what is not, for a run that ended without finishing, and for one whose end nobody knows (a server of before). */
+const over = (r: State) => (r.ended ? r.endedAt && r.endedAt + GONE_MS : r.mark === "done" && r.since !== undefined ? r.since + DONE_MS : undefined);
 type State = Pick<Row, "key" | "mark"> & Partial<Pick<Row, "ended" | "endedAt" | "since">>;
 /** The finishes he has seen: a session's key with the time it took that state. */
 export type Seen = ReadonlyMap<string, number | undefined>;
@@ -121,7 +121,7 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 	function redraw() {
 		const at = now(), next = turnsAt(net, at);
 		clearTimeout(clock);
-		if (next < Infinity) clock = setTimeout(() => el.hidden || redraw(), next - at);
+		if (next < Infinity) clock = setTimeout(() => el.hidden || redraw(), Math.min(next - at, 2 ** 31 - 1)); // more than a timer holds would run at once
 		lines = linesOf(net, { flips: flips.get(), query: box.value.trim(), at, here, seen });
 		sync(rows, lines, make, fill);
 		const say = box.value.trim() && !lines.length ? m.ade_none() : "";

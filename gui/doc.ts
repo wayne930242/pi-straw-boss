@@ -88,6 +88,9 @@ export function docTile(unit: string, card: DocCard, sheet = false): Tile {
 	return tile;
 }
 
+/** Whether a document that ADE's sheet holds is no longer listed. */
+export const docGone = (cap: string) => open.get(`sheet:${cap}`)?.gone ?? true;
+
 /** Every snapshot: a document that arrives for the unit whose comms are open (`at`) opens beside them without focus; elsewhere it only shows on the unit. */
 export function shelve(net: Net, seen: Map<string, Set<string>>, at: string | undefined, arrive: (unit: string, card: DocCard) => void) {
 	const cards = new Map<string, DocCard>(), keys = new Set<string>();
@@ -125,13 +128,19 @@ function docIcon(): SVGSVGElement {
 	svg.append(use);
 	return svg;
 }
-/** The dossier's list of a unit's documents; a click opens one beside the comms. */
+const lists = new WeakMap<HTMLElement, { drawn: string; cards: DocCard[]; show: (card: DocCard) => void }>();
+/** The dossier's list of a unit's documents; a click opens one beside the comms. Drawn again only when a row reads differently, and the row he is on keeps the focus. */
 export function docList(root: HTMLElement, cards: DocCard[] | undefined, cut: boolean | undefined, show: (card: DocCard) => void) {
 	root.hidden = !cards?.length && !cut;
-	root.querySelector(".d-doc-list")!.replaceChildren(...(cards ?? []).map((c) => {
-		const b = h("button", { type: "button", class: "d-doc", title: c.reason }, docIcon(), h("b", null, c.display), h("small", null, c.onScreen ? c.reason : m.off_screen_short({ reason: c.reason })));
-		b.onclick = () => show(c);
+	root.querySelector<HTMLElement>(".d-docs-cut")!.hidden = !cut;
+	const list = root.querySelector(".d-doc-list")!, all = cards ?? [], why = (c: DocCard) => (c.onScreen ? c.reason : m.off_screen_short({ reason: c.reason })), drawn = JSON.stringify(all.map((c) => [c.cap, c.display, c.reason, why(c)])), was = lists.get(root)?.drawn;
+	lists.set(root, { drawn, cards: all, show });
+	if (was === drawn) return;
+	const on = list.contains(document.activeElement) ? document.activeElement!.querySelector("b")?.textContent : undefined;
+	list.replaceChildren(...all.map((c, i) => {
+		const b = h("button", { type: "button", class: "d-doc", title: c.reason }, docIcon(), h("b", null, c.display), h("small", null, why(c)));
+		b.onclick = () => ((now) => now.show(now.cards[i]!))(lists.get(root)!);
 		return b;
 	}));
-	root.querySelector<HTMLElement>(".d-docs-cut")!.hidden = !cut;
+	if (on) [...list.querySelectorAll<HTMLElement>(".d-doc")].find((b) => b.querySelector("b")!.textContent === on)?.focus({ preventScroll: true });
 }
