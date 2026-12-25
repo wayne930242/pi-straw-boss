@@ -131,6 +131,10 @@ export class El {
 		for (const node of nodes) if (node instanceof El) node.parent = parent;
 		parent.kids.splice(parent.kids.indexOf(this), 0, ...nodes);
 	}
+	/** As the DOM's: the node stands behind this one, in its parent. */
+	after(node: El) {
+		if (node !== this) this.parent?.insertBefore(node, this.nextElementSibling === node ? node.nextElementSibling : this.nextElementSibling);
+	}
 	/** As the DOM's: this node leaves its parent and `next` takes its place. */
 	replaceWith(next: El) {
 		const parent = this.parent;

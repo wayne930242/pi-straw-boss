@@ -258,7 +258,7 @@ el("roster-open").addEventListener("click", () => void Promise.all([import("./ro
 	roster ??= mountRosterSheet({ post, choose });
 	if (core.latest) roster.net(core.latest);
 	if (el("bar-pop").matches(":popover-open")) el("bar-pop").hidePopover();
-	roster.open(phone.matches ? el("bar-more") : el("roster-open"));
+	roster.open(phone.matches && !inAde() ? el("bar-more") : el("roster-open")); // in ADE it stands in the list (ade.ts)
 }));
 const linkBar = mountLinkBar(allowed.server, core.news);
 const linkHome = mountLinkHome(el("link-home"), el("link-wait"), () => openSection("teams"), allowed.server);
