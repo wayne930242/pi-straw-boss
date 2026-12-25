@@ -85,6 +85,19 @@ test("the boot time is read once for many rows, and again a second later", () =>
 	assert.equal(asked(), 2);
 });
 
+test("a boot time that cannot be read for a moment: the last one stands, a failure is not kept, and a live process with an lstart record stays itself", () => {
+	const m = machine(), old = "Thu Dec 24 11:00:00 2026", told = m.files.get("/proc/stat")!;
+	m.files.set("/proc/stat", gone("EMFILE"));
+	assert.ok(Number.isNaN(m.starts.startMs(SEVEN)), "nothing was ever told");
+	m.files.set("/proc/stat", told);
+	assert.equal(m.starts.sameStart(SEVEN, old), true, "read again at once, not after a second");
+	m.step(0);
+	m.files.set("/proc/stat", gone("EMFILE"));
+	assert.equal(m.starts.sameStart(SEVEN, old), true, "the last one told stands");
+	m.step(3600);
+	assert.equal(m.starts.sameStart(SEVEN, old), false, "and it is read again when it can be");
+});
+
 test("what a person reads: an age from a start of another boot is unknown, and the stall watch's check gives a command for the ticks", () => {
 	assert.equal(ageText(SEVEN, Date.now()), "?");
 	const flag: Omit<Flag, "text"> = { kind: "flag", pid: 7, started: SEVEN, session: "s1", pane: "p1", signals: ["cpu"], cpuMinutes: 9, told: 0 };

@@ -46,14 +46,15 @@ export function linuxStarts({ read, mono = () => performance.now() }: LinuxFiles
 		if (ticks === undefined || of === undefined) throw new Error(`/proc/${pid}/stat does not tell a start time`);
 		return `linux:${of}:${ticks}`;
 	};
+	/** The boot time by the clock as it is set now. A read that fails is not kept, and the last one that was told stands: a record that says `lstart` must not read as another process for it. */
 	const bootMs = (): number => {
 		const at = mono();
 		if (!booted || at - booted.at >= BOOT_TIME_TTL_MS) {
 			let ms = NaN;
 			try { ms = Number(/^btime (\d+)$/m.exec(read("/proc/stat"))?.[1] ?? NaN) * 1000; } catch { /* not told */ }
-			booted = { at, ms };
+			if (!Number.isNaN(ms)) booted = { at, ms };
 		}
-		return booted.ms;
+		return booted?.ms ?? NaN;
 	};
 	/** A start text as an instant by the clock as it is set now, for an age or an order, never for an identity; NaN for a text that tells none (one of another boot). */
 	const startMs = (text: string): number => {
