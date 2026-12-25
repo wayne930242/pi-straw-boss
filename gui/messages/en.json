@@ -1795,6 +1795,8 @@
 	"roster_put_boss": "you put it before “{what}”",
 	"roster_put_before": "put before “{what}”",
 	"roster_put_behind": "put behind “{what}”",
+	"roster_short": "short, so before longer ones",
+	"roster_overran": "counts as long: its last runs took {range}",
 	"roster_missed": "missed its turn once",
 	"roster_joined": "done together with “{what}”",
 	"roster_joining": "wants to be done together with “{what}”, which has not agreed yet",

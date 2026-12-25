@@ -1564,6 +1564,8 @@
 	"roster_put_boss": "你把它排到「{what}」前面",
 	"roster_put_before": "被排到「{what}」前面",
 	"roster_put_behind": "排在「{what}」後面",
+	"roster_short": "時間短，排在較長的前面",
+	"roster_overran": "算作較長的：最近幾次用了 {range}",
 	"roster_missed": "上次輪到時沒有開始",
 	"roster_joined": "和「{what}」一起做",
 	"roster_joining": "想和「{what}」一起做，對方還沒答應",

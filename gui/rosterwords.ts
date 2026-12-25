@@ -51,7 +51,7 @@ export function sayHolder(l: LineView, h: HolderView, now: number): HolderSay {
 
 /** Why an entry stands further ahead, or behind, than its age would put it. */
 function jumped(l: LineView, e: EntryView): Fact[] {
-	const other = e.pin && named(l, (e.pin.before ?? e.pin.behind)!);
+	const other = e.pin && e.pin.by !== "short" && named(l, (e.pin.before ?? e.pin.behind)!);
 	return [
 		...(e.urgent ? [m.roster_front({ why: e.urgent })] : e.boss ? [m.roster_front_boss()] : e.tier === "urgent" ? [m.roster_front_todo()] : e.tier === "high" ? [m.roster_high()] : []),
 		...(other ? [e.pin!.by === "boss" ? m.roster_put_boss({ what: other.what }) : e.pin!.before ? m.roster_put_before({ what: other.what }) : m.roster_put_behind({ what: other.what })] : []),
@@ -73,6 +73,7 @@ export function sayWaiters(l: LineView, now: number): WaiterSay[] {
 		];
 		const notes: Fact[] = [
 			...jumped(l, e),
+			...(w.jumped || (w.short && e.pin?.by === "short") ? [{ text: m.roster_short() }] : w.overran ? [{ text: m.roster_overran({ range: range(w.overran) }) }] : []),
 			...(carrier ? [{ text: agreed ? m.roster_joined({ what: carrier.what }) : m.roster_joining({ what: carrier.what }) }] : []),
 			...carried(l, e),
 			...(bookedAt(e) !== undefined ? [{ text: m.roster_booked({ time: clock(bookedAt(e)!, now) }), tone: "calm" as const }] : w.barred !== undefined ? [{ text: ((x) => (x ? m.roster_after({ what: x.what }) : m.roster_after_other()))(named(l, w.barred)), tone: "calm" as const }] : w.unmet && e.after ? [{ text: "at" in e.after ? m.roster_not_before({ time: clock(e.after.at, now) }) : ((x) => (x ? m.roster_after({ what: x.what }) : m.roster_after_other()))(named(l, e.after.entry)), tone: "calm" as const }] : []),

@@ -7,7 +7,7 @@ import { resourcesOf } from "./server/logbook.ts";
 // The resource lines as the page gets them (docs/specs/2026-12-23-baton.md, "The roster in the GUI"): facts only, which stay the same between two changes of a line, so the snapshot does not move because time passes. The page works out
 // the elapsed times, the forecasts and the places itself (lineforecast.ts) and says them in its own language (gui/roster.ts). Like the board it is this computer's own: no link, remote turn, or operate slice carries it.
 
-const SHOWN = ["id", "what", "session", "name", "title", "kind", "state", "tier", "urgent", "boss", "est", "cap", "after", "booked", "startedAt", "passBy", "pin", "with", "carries", "misses", "yield", "asked", "stop"] as const;
+const SHOWN = ["id", "what", "session", "name", "title", "kind", "state", "tier", "urgent", "boss", "est", "cap", "queuedAt", "after", "booked", "startedAt", "passBy", "pin", "placed", "with", "carries", "misses", "yield", "asked", "stop"] as const;
 /** What the page shows of an entry. Its command line, processes and folders stay on the server. */
 export type EntryView = Pick<Entry, (typeof SHOWN)[number]>;
 export type HolderView = Omit<Holder, "entry" | "lapsed" | "barred"> & { entry?: EntryView };

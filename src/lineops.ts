@@ -16,7 +16,7 @@ const entriesOf = (look: LineLook) => [...look.holders.flatMap((h) => h.entry ??
 
 /** An entry in its session's hands as it is now: the pi it lives in after a revival, or the successor after a handover. */
 export function adopted(e: Entry, by: Omit<Caller, "owns">): Entry {
-	const { left: _l, to: _t, started: _s, ...rest } = e;
+	const { left: _l, to: _t, started: _s, final: _f, ...rest } = e;
 	return { ...rest, session: by.session, pid: by.pid, ...(by.started ? { started: by.started } : {}), ...(by.to ? { to: by.to } : {}), ...(by.name ? { name: by.name } : {}) };
 }
 /** How long a change waits for other processes to leave the line's step, which lasts a few file calls. */
@@ -115,7 +115,7 @@ export function end(t: Table, line: string, by: Caller, id: string | undefined, 
 	}
 	if (how === "yielded") {
 		const next = t.look().waiters.find(able)?.entry;
-		t.back(e, k, { ...spent(e), ...(next ? { pin: { at: now, behind: next.id } } : {}) });
+		t.back(e, k, { ...spent(e), ...(next ? { pin: { at: now, behind: next.id, by: "sb" } } : {}) });
 		return `${line} passed on${next ? ` to ${quoted(next)}; ${quoted(e)} (${e.id}) stands right behind it` : `; ${quoted(e)} (${e.id}) is back in the line`}, and sb wakes you at its turn`;
 	}
 	const ms = now - (e.startedAt ?? now);
@@ -148,7 +148,7 @@ export function attach(t: Table, line: string, by: Caller, id: string | undefine
 	if (carrier.entry.state === "held") throw new Error(`${to} ${quoted(carrier.entry)} runs already, without your work in it`);
 	if (waitsFor(t.look(), to, e.id)) throw new Error(`${to} ${quoted(carrier.entry)} waits for ${quoted(e)} itself, so its run cannot come first`);
 	if (t.look().waiters.some((w) => w.entry.with === e.id)) throw new Error(`${e.id} carries others itself`);
-	const { pin: _p, ...rest } = { ...e, ...spent(e) };
+	const { pin: _p, placed: _pl, ...rest } = { ...e, ...spent(e) };
 	t.put({ ...rest, with: to, ...(e.kind === "command" ? { left: now } : {}) });
 	const said = carrier.entry.carries ?? [];
 	if (!said.includes(e.id)) t.put(add(carrier.entry, `${quoted(e)} of ${e.name ?? e.session} (${e.id}) now counts on your ${quoted(carrier.entry)} (${to}) on ${line}. If you do its work too, ${agreeHow(carrier.entry, [...new Set([...said, ...t.look().waiters.filter((w) => w.entry.with === to).map((w) => w.entry.id)])])}. No answer changes nothing: it gets a run of its own after yours.`), carrier.k);
@@ -161,6 +161,12 @@ export async function askClosed(lines: Iterable<Line>, uids: ReadonlySet<string>
 	for (const line of lines) if (open(line.look()).length) await changed(line, (t) => {
 		for (const e of open(t.look())) t.put(add({ ...e, closed: true }, `the todo ${e.title ? `«${e.title}» ` : ""}of your ${quoted(e)} (${e.id}) is closed, and the entry still waits on ${line.name}. Not needed any more? ${e.kind === "join" || e.left !== undefined ? `\`cli.mjs turn end ${e.id}\` drops it` : "Stop its monitor, and it leaves the line"}. No answer keeps its place.`));
 	});
+}
+
+/** The session `owns` says is the caller's has ended for good, so nobody comes back for its places: each is dropped once its process is gone. A turn that has begun stands as before. */
+export async function leaveForGood(lines: Iterable<Line>, owns: (holder: string) => boolean): Promise<void> {
+	const mine = (l: LineLook) => [...l.holders.flatMap((h) => h.entry ?? []), ...l.waiters.map((w) => w.entry)].filter((e) => owns(e.session) && !e.final && !(e.state === "held" && (e.kind === "join" || e.program)));
+	for (const line of lines) if (mine(line.look()).length) await changed(line, (t) => { for (const e of mine(t.look())) t.put({ ...e, final: true }, t.find(e.id)?.k); }, 1000);
 }
 
 // ---- the tower's
@@ -178,6 +184,9 @@ export function order(t: Table, line: string, id: string, before: string, now: n
 	const stood = t.look().waiters.map((w) => w.entry), at = (x: Entry) => stood.findIndex((y) => y.id === x.id);
 	for (const x of [e, other, ...stood.filter((y) => y.with === other.id)]) if (may && !may(x)) throw new Error(`${x.id} ${quoted(x)} is of ${x.project ? `project ${x.project}` : "no project sb knows"}: a lead orders its own project's entries, and across projects only the tower decides (call_tower why shared, first line "line: ${line}")`);
 	if (may && at(e) < at(other)) return `${quoted(e)} stands before ${quoted(other)} on ${line} already`;
+	// The short ones that went ahead of that place keep theirs: neither what is placed here nor the clock puts them behind what they stood before.
+	const seen = t.look().waiters, moves = may ? other : e;
+	seen.slice(0, at(may ? e : other) + 1).forEach((w, i) => { if (w.jumped && w.entry.id !== moves.id) t.put({ ...w.entry, pin: { at: now, before: seen.slice(i + 1).find((x) => !x.jumped)!.entry.id, by: "short" } }); });
 	if (may) t.put({ ...other, pin: { at: now, behind: e.id } }); else t.put({ ...e, pin: { at: now, before: other.id, ...(by ? { by } : {}) } });
 	const until = [e, other].flatMap((x) => ((time) => (time !== undefined && time > now ? [`. Until ${clock(time, now)} only: from then on ${quoted(x)}, which booked it, stands first, and nothing starts before that could run into it`] : []))(bookedAt(x)));
 	return `${quoted(e)} goes before ${quoted(other)} on ${line}: ${t.look().waiters.map((w) => quoted(w.entry)).join(", ")}${until[0] ?? ""}`;

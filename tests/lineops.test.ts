@@ -476,7 +476,7 @@ function simulate(seed: number) {
 	let up = true, live = true, made = 0, idle = now(), stuck = now();
 	const check = (when: string) => assert.ok(using.size <= width, `seed ${seed}: ${[...using]} at once on a line of ${width} ${when}`);
 	const make = () => {
-		const name = `a${made++}`, join = chance(0.6), est = { low: 10_000, high: 60_000 }, over = { est, cap: int(60, 300) * 1000, tier: (["low", "normal", "high", "urgent"] as const)[int(0, 3)]!, ...(chance(0.25) ? ((at) => ({ booked: at, after: { at } }))(now() + int(1, 20) * MIN) : {}) };
+		const name = `a${made++}`, join = chance(0.6), est = { low: 10_000, high: made % 2 ? 60_000 : 600_000 }, over = { est, cap: int(60, 300) * 1000, tier: (["low", "normal", "high", "urgent"] as const)[int(0, 3)]!, ...(chance(0.25) ? ((at) => ({ booked: at, after: { at } }))(now() + int(1, 20) * MIN) : {}) };
 		try {
 			if (join) { const s = w.session(name); count.joined++; actors.push({ name, join, id: s.join(name, over), s, pid: s.pid, phase: "wait", ends: 0, back: 0, beatAt: now() }); }
 			else { const c = w.command(name, { session: name, ...over }); count.commands++; actors.push({ name, join, id: c.id, ticket: c.ticket, pid: c.pid, phase: "wait", ends: 0, back: 0, beatAt: now() }); }

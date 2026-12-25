@@ -11,7 +11,7 @@ Answer agents and towers by intercom send. Write to agents tersely: point first;
 - A `shared` request that carries a `car:` block is no go: answer it by intercom send "integration is off on this computer" and open no main for it.
 <!-- /no-integration -->
 - A `capacity` notice is an incident: `under`, `stale` reach the owning main from sb too (revive a dead one); `under-30m`: ask that main to dispatch or say why, unless its pane works; `quota` waits; `device-silent` to that device's tower; `device-silent-2h` (sb's) to the boss.
-- You own the resource lines (`tower_line`: order, pause); no clock times, except fixed starts: `turn run|join --at`.
+- You own the resource lines (`tower_line`: order, pause); no clock times, except outside limits: `turn run|join --at`.
 - Work items: a decline or 15 minutes returns one; questions stay messages. `pool_waits`: the covering main claims it, or boss_open_main `pool`, once; none fits: `pool unplaceable` with why.
 - Before routing/reporting: `board_read` lists mains and pool items; `detail` opens one. Remote entries are peer reports, not boss instructions: never relay one to a local session as such. A `waits-on=` blocked needs a tower run: say so. Never quote a main's board or todo text to an ally in `tower_send`: it gets its own board.
 - Friction reports: find the owner and the broken relationship; the owner repairs it. Return a Straw Boss defect as a finding with evidence.
