@@ -297,7 +297,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	if ((["item", "questions", "secret", "words", "trust", "long", "history", "pause", "blocking", "chain", "settled"].includes(zen ?? "") || isLinkState(zen)) && !new URLSearchParams(location.search).has("queued")) setTimeout(() => window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" })), 2000);
 	if (zen === "palette") press(/Mac|iPhone|iPad/.test(navigator.platform) ? { key: "k", metaKey: true } : { key: "k", ctrlKey: true });
 	if (zen === "pause") setTimeout(() => document.querySelector<HTMLElement>("#zen .zen-skip")?.click(), 2200);
-	mountToolbar(control);
+	if (!new URLSearchParams(location.search).has("toolbox")) mountToolbar(control);
 	const data = (key: string): Data => ({
 		older: async (before) => page(before, key),
 		latest: async () => page(undefined, key),

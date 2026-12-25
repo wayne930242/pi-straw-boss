@@ -94,7 +94,8 @@ export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string
 export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 	const box = h("input", { type: "search", class: "ade-search", autocomplete: "off", spellcheck: "false" }), add = h("button", { type: "button", class: "ade-add" }, "＋"), rows = h("div", { class: "ade-rows" }), none = h("p", { class: "ade-none", role: "status" });
 	const below = h("button", { type: "button", class: "ade-below", hidden: "" }), settings = h("a", { class: "ade-set" });
-	const find = h("div", { class: "ade-find" }, box, add), el = h("nav", { class: "ade-list" }, find, none, rows, below, settings);
+	const tools = h("button", { type: "button", class: "ade-set ade-tools" }, m.tb_title());
+	const find = h("div", { class: "ade-find" }, box, add), el = h("nav", { class: "ade-list" }, find, none, rows, below, tools, settings);
 	let net: Net = { bases: [] }, here: string | undefined, lines: Line[] = [], clock: ReturnType<typeof setTimeout> | undefined;
 	const seen = new Map<string, number | undefined>();
 	const make = (l: Line) => {
@@ -167,7 +168,7 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 	new ResizeObserver(count).observe(rows);
 	aim(settings, { view: "settings" });
 	return {
-		el, /** Its foot: the way to the settings. */ settings,
+		el, tools, /** Its foot: the way to the settings. */ settings,
 		draw(next: Net, at: string | undefined) {
 			[net, here] = [next, at];
 			// The words are read at each draw: the language or the theme's words can change while the list stands.

@@ -26,10 +26,11 @@ const TABLE: [Name, unknown, unknown, string][] = [
 	["commands", "compact reload model new tree", "copy", "copy"],
 	["adeAgent", null, "s1", "s1"],
 	["adeFolds", "", "p:w a:s1", "p:w a:s1"],
+	["toolboxStarted", false, true, "1"],
 ];
 
 test("every key has its own storage key (the old single Sound and Volume are the legacy of the two classes, sound-split.test.ts)", () => {
-	assert.deepEqual(Object.values(KEYS), ["sb.view", "sb.view.ade", "sb.zen", "sb-locale", "sb.effects", "sb.effects.volume", "sb.background", "sb.background.volume", "sb.remind", "sb.dialog-wide", "sb.zen.homehint", "sb.zen.music", "sb.zen.track", "sb.commands", "sb.ade.agent", "sb.ade.folds"]);
+	assert.deepEqual(Object.values(KEYS), ["sb.view", "sb.view.ade", "sb.zen", "sb-locale", "sb.effects", "sb.effects.volume", "sb.background", "sb.background.volume", "sb.remind", "sb.dialog-wide", "sb.zen.homehint", "sb.zen.music", "sb.zen.track", "sb.commands", "sb.ade.agent", "sb.ade.folds", "sb.ade.started"]);
 	assert.deepEqual(TABLE.map((r) => r[0]), Object.keys(KEYS));
 });
 

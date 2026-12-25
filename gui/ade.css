@@ -40,6 +40,7 @@ html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-below, .ade-set, .ade-list > 
 html[data-mode="ade"] .ade-none { margin: 10px 16px; color: var(--dim); font: 13px/20px var(--sans); }
 html[data-mode="ade"] .ade-below { flex: none; height: 28px; margin: 4px 8px 0; padding: 0 0 0 24px; border: 0; border-radius: 6px; background: none; color: var(--amber); font: 600 12px var(--sans); text-align: left; cursor: pointer; }
 html[data-mode="ade"] .ade-set { flex: none; align-self: flex-start; margin: 4px 8px 0; padding: 0 10px; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); text-decoration: none; }
+html[data-mode="ade"] .ade-tools { background: none; border: 0; cursor: pointer; }
 html[data-mode="ade"] .ade-below[data-word="stopped"] { color: var(--text); }
 html[data-mode="ade"] :is(.ade-list, .ade-start, .ade-plain, .comms-head, .dossier) :is(a, button, input):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
 html[data-mode="ade"] .ade-rows :is(a, button):focus-visible { outline-offset: -2px; }

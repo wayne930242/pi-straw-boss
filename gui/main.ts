@@ -51,8 +51,13 @@ const zenDemo = __LIVE__ ? null : new URLSearchParams(location.search).get("zen"
 // The demo's `&phase=day|night` shows Storybook in that phase whatever the clock says (phase.ts), for screenshots; a live page has no such override (docs/specs/2026-11-26-storybook-theme/spec.md O9).
 const phaseDemo = __LIVE__ ? null : new URLSearchParams(location.search).get("phase");
 if (phaseDemo === "day" || phaseDemo === "night") forcePhase(phaseDemo);
-const demoStore = new Map<string, string>([[KEYS.mode, "1"]]);
-const env = zenDemo ? { ...domEnv(), storage: { getItem: (key: string) => demoStore.get(key) ?? localStorage.getItem(key), setItem: (key: string, value: string) => void demoStore.set(key, value) } } : domEnv();
+const toolsSample = __LIVE__ ? null : new URLSearchParams(location.search).get("toolbox"), toolsDemo = toolsSample !== null;
+const demoStore = new Map<string, string>([[KEYS.mode, toolsDemo ? "ade" : "1"]]);
+if (toolsDemo) {
+	demoStore.set(KEYS.viewAde, phaseDemo === "day" ? "storybook" : "quiet");
+	demoStore.set(KEYS.toolboxStarted, "0");
+}
+const env = zenDemo || toolsDemo ? { ...domEnv(), storage: { getItem: (key: string) => demoStore.get(key) ?? localStorage.getItem(key), setItem: (key: string, value: string) => void demoStore.set(key, value) } } : domEnv();
 const mode = mountMode(env.storage);
 /** The mode's own look, when the page shows one: the mode alone says until the core knows the route (pagecore.ts `own`). */
 let own = () => ownFace({ mode: mode.now(), settings: false });
@@ -88,7 +93,10 @@ function showAde() {
 	if (ade) return ade.draw(inAde() && core.current.view !== "settings", core.latest, core.current, core.drawn());
 	if (inAde()) adeLoading ??= Promise.all([import("./ade.ts"), import("./ade.css")]).then(([{ mountAde }]) => {
 		const facts = el("dossier").classList; // ADE's sheet
-		ade = mountAde({ shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: false, end }), info: { open: () => facts.contains("full"), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });
+		ade = mountAde({ toolsDemo, loadTools: __LIVE__ ? undefined : async () => {
+			const [{ mountToolbox }, { toolboxDemo }] = await Promise.all([import("./toolbox.ts"), import("./demo-toolbox.ts"), import("./toolbox.css")]);
+			return deps => toolboxDemo(mountToolbox, deps, toolsSample);
+		}, shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: false, end }), info: { open: () => facts.contains("full"), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });
 		showAde();
 		if (inAde()) focus?.refreshDetails();
 	});
@@ -406,7 +414,7 @@ if (phoneOk) void import("./lanwait.ts").then(({ mountLanWait }) => mountLanWait
 // The phone's quick-switch drawer (drawer.ts, swipe.ts): its own chunk, fetched where there is a touch screen or a narrow window, now or once the window narrows.
 let drawer: Drawer | undefined;
 const touchy = matchMedia("(pointer: coarse), (max-width: 640px)");
-const loadDrawer = () => void import("./drawer.ts").then(({ mountDrawer }) => ((drawer ??= mountDrawer(core.noDrawer)), core.latest && drawer.net(core.latest), drawer.route(core.drawn()), showAde()));
+const loadDrawer = () => void import("./drawer.ts").then(({ mountDrawer }) => ((drawer ??= mountDrawer(() => core.noDrawer() || !!document.querySelector(".shell[data-tools]"))), core.latest && drawer.net(core.latest), drawer.route(core.drawn()), showAde()));
 if (touchy.matches) loadDrawer();
 else touchy.addEventListener("change", () => touchy.matches && !drawer && loadDrawer(), { once: true });
 mountQuit({ route: () => netOf(core.drawn()), net: () => core.latest, go: (route) => router.go(route) });

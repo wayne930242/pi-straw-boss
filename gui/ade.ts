@@ -10,7 +10,11 @@ import { m } from "./sentences.ts";
 // ADE (docs/specs/2026-12-24-ade.md §4): the list at the left, and in the middle one agent's conversation, which is today's session view (session.ts) laid out by ade.css. This is what stands around it: the list, the words where
 // there is no agent to show, and a plain terminal in the middle. A chunk of its own, loaded with ade.css the first time the page is in ADE; main.ts draws it with every snapshot and every route.
 
+type Mount = typeof import("./toolbox.ts").mountToolbox;
+interface Tools { el: HTMLElement; box?: ReturnType<Mount> }
 export interface AdeDeps {
+	loadTools?(): Promise<Mount>;
+	toolsDemo?: boolean;
 	shell: HTMLElement;
 	store: Pick<Storage, "getItem" | "setItem">;
 	/** Goes to a route in place of the history entry shown. */
@@ -25,7 +29,7 @@ export type Ade = ReturnType<typeof mountAde>;
 /** So many turned folds are kept: those of agents long gone fall off the front. */
 const FOLDS = 200;
 
-export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeDeps) {
+export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools = async () => (await Promise.all([import("./toolbox.ts"), import("./toolbox.css")]))[0].mountToolbox, now = Date.now }: AdeDeps) {
 	const prefs = createPrefs(store), flips = new Set(prefs.get("adeFolds").split(" ").filter(Boolean));
 	let net: Net | undefined, route: Route = { view: "map" }, at: Route = route, lost = false, term: { id: string; under: Route; off?: () => void } | undefined;
 	const flip = (id: string) => {
@@ -52,10 +56,38 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 	/** The notices of the header (a phone that asks to pair, a team's alert) stand at the foot of the list, where the Tab key finds them too; in the other modes they are back in the header, before its popovers. So does the button of the lines' roster, whose own place is behind auto mode's switch. */
 	const notices = shell.querySelector("#alert-row"), popovers = shell.querySelector("#done-pop"), roster = shell.querySelector("#roster-open"), auto = shell.querySelector("#auto-sw");
 	const footed = (on: boolean) => {
-		if (notices && popovers && list.el.contains(notices) !== on) on ? list.settings.before(notices) : popovers.before(notices);
-		if (roster && auto && list.el.contains(roster) !== on) on ? list.settings.before(roster) : auto.after(roster);
+		if (notices && popovers && list.el.contains(notices) !== on) on ? list.tools.before(notices) : popovers.before(notices);
+		if (roster && auto && list.el.contains(roster) !== on) on ? list.tools.before(roster) : auto.after(roster);
 	};
 
+	// The conversation stays mounted at its own route, including any unfinished message.
+	const stage = shell.querySelector("#stage");
+	let tools: Tools | undefined;
+	function leave(focus = true) {
+		if (!tools) return;
+		tools.box?.close(); tools.el.remove(); tools = undefined;
+		stage?.removeAttribute("inert"); shell.removeAttribute("data-tools");
+		list.el.hidden = false; menu.onclick = drawer; menu.setAttribute("aria-label", m.ade_list());
+		if (focus) (list.el.closest(".drawer") ? menu : list.tools).focus();
+	}
+	list.tools.onclick = async () => {
+		if (tools) return;
+		const panel = list.el.closest<HTMLElement>(".drawer");
+		if (panel && !panel.inert) drawer();
+		close(); info.close(); show();
+		const el = h("section", { class: "toolbox", "aria-label": m.tb_title(), "data-hush": "" }, m.loading());
+		const current: Tools = { el }; tools = current;
+		list.tools.textContent = m.tb_title(); menu.setAttribute("aria-label", m.tb_back());
+		list.el.hidden = true; stage?.setAttribute("inert", ""); shell.setAttribute("data-tools", "");
+		menu.onclick = () => leave(); menu.after(el);
+		try {
+			const mount = await loadTools();
+			if (tools === current) current.box = mount({ el, prefs, leave: () => leave() });
+		} catch {
+			if (tools !== current) return;
+			leave(); list.tools.textContent = `${m.tb_title()} · ${m.ade_retry()}`;
+		}
+	};
 	function close() {
 		term?.off?.();
 		term = undefined;
@@ -89,7 +121,8 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 		mountRest,
 		/** `on`: the page is in ADE, and not on the settings page. `shown`: the session the route stands for (pagecore.ts `drawn`). */
 		draw(on: boolean, snap: Net | undefined, to: Route, shown: Route) {
-			list.el.hidden = menu.hidden = !on;
+			if (!on || (tools && formatRoute(route) !== formatRoute(to))) leave(false);
+			menu.hidden = !on; list.el.hidden = !on || !!tools;
 			footed(on);
 			if (!on) return void (close(), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
 			[net, route, at] = [snap, to, shown];
@@ -101,9 +134,11 @@ export function mountAde({ shell, store, go, embed, info, now = Date.now }: AdeD
 			if ("key" in shown && shown.ws && prefs.get("adeAgent") !== agentOf(shown.key)) prefs.set("adeAgent", agentOf(shown.key));
 			phoned(list.el);
 			show();
+			if (toolsDemo) { toolsDemo = false; list.tools.click(); }
 		},
 		/** Escape closes what is open over the conversation; true when it had something to close. */
 		escape(): boolean {
+			if (tools) { if (!tools.box?.back()) leave(); return true; }
 			if (!info.open()) return false;
 			if (info.back?.()) return true;
 			info.close();

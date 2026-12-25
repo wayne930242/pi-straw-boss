@@ -164,7 +164,7 @@ test("in ADE the header's notices and the button of the lines' roster stand in t
 	learn(net);
 	ade.draw(true, net, to, at);
 	const list = shell.querySelector(".ade-list")!;
-	assert.deepEqual(list.children.slice(-3).map((x) => x.id || x.className), ["alert-row", "roster-open", "ade-set"]);
+	assert.deepEqual(list.children.slice(-4).map((x) => x.id || x.className), ["alert-row", "roster-open", "ade-set ade-tools", "ade-set"]);
 	assert.ok(!acts().includes("roster-open"), "the one button, never a copy: its count and what it opens come along");
 	assert.ok(list.querySelector("#link-alerts"));
 	frame("settings", false);
