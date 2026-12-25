@@ -331,13 +331,20 @@ test("a subagent whose run is recorded done but whose pi still watches a running
 });
 
 test("a unit says why it rests, from its session's word, the server's watches and the lines", async () => {
-	const herdr = async (args: string[]) => JSON.stringify({ result: args[0] === "pane" ? { panes } : { workspaces } }), rest = { end: Date.now() - 600_000, loops: { n: 0 }, todo: { open: 1, free: 1 } };
-	const hub = { relayed: () => ({ dialogsOf: () => undefined, merge: () => ({}) as never, restOf: (key: string) => (key === "s1" ? { session: "s1", rest } : undefined) }) };
-	const read = async (over: object) => (await netSource({ run: herdr, sessions: async () => [session("s1", "one", { ws: "wA", tab: "wA:t1", pane: "wA:p1" })], sessionDir: "/s", hub, ...over }).read()).bases[0]!.tabs[0]!.units[0]!.rest;
-	const lines = () => ({ lines: [] }) as never, watches = () => ({ facts: () => [], list: () => ({}) });
-	assert.deepEqual(await read({ lines, watches }), { why: "stopped", end: rest.end, n: 1 });
-	assert.equal(await read({ lines }), undefined, "the watches are not known");
-	assert.equal(await read({ watches }), undefined, "the lines are not known");
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "psb-net-rest-"))), file = join(dir, "2026_s1.jsonl");
+	writeFileSync(file, "");
+	try {
+		const ps = panes.map((p) => (p.pane_id === "wA:p1" ? { ...p, agent: "pi", agent_status: "idle", agent_session: { value: file } } : p)), rest = { end: Date.now() - 600_000, loops: { n: 0 }, todo: { open: 1, free: 1 } };
+		const herdr = async (args: string[]) => JSON.stringify({ result: args[0] === "pane" ? { panes: ps } : { workspaces } });
+		const hub = { relayed: () => ({ dialogsOf: () => undefined, merge: () => ({}) as never, restOf: (key: string) => (key === "s1" ? { session: "s1", rest } : undefined) }) };
+		const read = async (over: object) => (await netSource({ run: herdr, sessions: async () => [session("s1", "one", { ws: "wA", tab: "wA:t1", pane: "wA:p1" })], sessionDir: dir, hub, ...over }).read()).bases[0]!.tabs[0]!.units[0]!.rest;
+		const lines = () => ({ lines: [] }) as never, watches = () => ({ facts: () => [], list: () => ({}) });
+		assert.deepEqual(await read({ lines, watches }), { why: "stopped", end: rest.end, n: 1 });
+		assert.equal(await read({ lines }), undefined, "the watches are not known");
+		assert.equal(await read({ watches }), undefined, "the lines are not known");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("a persistent specialist that recorded done and works its next task shows working; a one-shot child in the same state keeps showing done", async () => {
