@@ -63,6 +63,8 @@ export interface WaitsHub {
 	holder: NonNullable<HolderOptions["waits"]>;
 	/** The holder ops of a session or a run. */
 	op(body: Record<string, unknown>, from: string): Promise<Answer>;
+	/** A notice of this device's own to the standing main of its delegate device (boxnotice.ts), as the tower identity of one of `workspaces`, else of any the server runs; answers why it did not go. */
+	toDelegate(text: string, what: string, workspaces: readonly string[]): Promise<string | undefined>;
 	/** A box's worker cap moved by a standing main (capadjustops.ts): the holder's sink (HolderOptions `capAdjust`). */
 	capAdjust: AdjustSink;
 	/** The job wire (jobops.ts): the holder's sink (HolderOptions `jobs`) and the minute's look. */
@@ -152,6 +154,24 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 				const why = n.kind === "inbox-stuck" ? "it waits in its inbox and no run took it yet" : n.kind === "inbox-refused" ? "no tower could be opened for it there" : "it sent a notice about it (the Link notices show it)";
 				void o.towers()?.post(ask.workspace, [ask.for], `${restrictLabel(n.label)} could not take your message yet: ${why}. Your ask stays open; its answer still comes to you.`, "link_notice", { peer: { label: restrictLabel(n.label), short: n.device.slice(0, 6) } });
 			},
+		},
+		async toDelegate(text, what, workspaces) {
+			const link = o.link(), holder = link?.holder, device = link?.config().delegate?.device;
+			if (!link || !holder) return "no link holder runs";
+			if (!device) return "the policy names no delegate";
+			const target = holder.resolveTeammate(device);
+			if (!target.ok) return target.error;
+			if (!holder.deviceOnline(target.team, target.id)) return `${restrictLabel(target.label)} is offline`;
+			let why = "the sb server runs no tower here";
+			for (const ws of new Set([...workspaces, ...listServices(o.slot).map((s) => s.workspace)])) {
+				const identity = o.towers()?.identityOf(ws);
+				if (!identity) continue;
+				try {
+					await sendStanding({ now: o.now, ws, identity, link: (b) => link.request(b, identity, true), asks: { open: () => { throw new Error("a notice asks nothing"); } }, waits: router, log: o.log }, target, "notice", text, what);
+					return undefined;
+				} catch (error) { why = (error as Error).message; }
+			}
+			return why;
 		},
 		async op(body, from) {
 			try {

@@ -4,6 +4,7 @@ import { registerDeliverySeen } from "./deliveryseen.ts";
 import { serverAsk } from "./autoask.ts";
 import { registerBoss } from "./boss.ts";
 import { createCapFill } from "./capfill.ts";
+import { createModelCheck } from "./modelcheck.ts";
 import { createBriefing } from "./briefing.ts";
 import { createBossWatch } from "./bosswatch.ts";
 import { leadTool } from "./leadtool.ts";
@@ -166,7 +167,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		const ward = createWard(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()) }); // sb_ward (wardtool.ts)
 		leadTool(kit, { owned: ward.owned, read: reach.read, remote: () => Boolean(link.remoteScope()) });
 		registerChatterPromotion(kit, { promote: membership.promote, runActive: () => runMode.active(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), migrate: () => mainDuty.migrate(pi.getSessionName()), kind: () => mainDuty.now() }); // a chatter's first todo makes it the tab's main (chatter.ts), before the plan hint reads that result
-		registerSession(kit, { mainDuty, attended: () => link.attended(), bossTurn: () => priorityProof(undefined) === "boss-turn" /* with no ticket only the boss's own turn proves */, integration: createIntegrationWatch(kit), runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, startTower: createTower(kit, { membership, presence, tools: { ...tools, addNetTools: netTools }, control, digest, roles, reach }) });
+		registerSession(kit, { mainDuty, attended: () => link.attended(), checkModel: createModelCheck(kit, { attended: () => link.attended(), set: capFill.model }), bossTurn: () => priorityProof(undefined) === "boss-turn" /* with no ticket only the boss's own turn proves */, integration: createIntegrationWatch(kit), runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, startTower: createTower(kit, { membership, presence, tools: { ...tools, addNetTools: netTools }, control, digest, roles, reach }) });
 		trainGuard = registerTrainGuard(kit, cars.client, mainDuty);
 		registerHookGuard(kit); // skipped git hooks on an unattended box (hookgrants.ts), before the heavy slots: a refused call never waits for one
 		registerHeavy(kit, priorityProof, runMode); // heavy-job slots, after the train guard: a train's MonitorCreate is a train gate before this sees it; a tower run of its own passes the line, an ally run waits

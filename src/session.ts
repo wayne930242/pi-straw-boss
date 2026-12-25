@@ -41,6 +41,8 @@ import { ENTRY, type Kit } from "./state.ts";
 import { ARM_MESSAGE } from "./idlewake.ts";
 import { isSessionRole, TRAIN, TRAIN_EVENT, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
 import { herdrAfterExit, type ExitClose } from "./terminal/herdr.ts";
+/** The custom message that tells a new main it runs on another model than was wanted. */
+const MODEL_MESSAGE = "straw-boss-model";
 /** The custom message that asks the launcher to resume the subagents a Herdr restore brought back plain. */
 const RESUME = "straw-boss-resume";
 const KID_MARK_MS = [3_000, 15_000];
@@ -49,7 +51,7 @@ const CHECKING = "Straw Boss is still asking Herdr whether this is a sub workspa
 const UNPLACED = (why: string) => `Straw Boss could not tell whether this is a sub workspace: ${why}; it asks again`;
 
 /** What the session does at its start, around each run, and at its end. */
-export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, integration, startTower, attended, bossTurn, terminal }: { terminal?: ExitClose; mainDuty: MainDuty; runMode: RunMode; briefing: Briefing; roles: Roles; presence: Presence; membership: Membership; guard: Guard; host: ReturnType<typeof createHost>; reach: Reach; digest: Digest; control: Control; integration: IntegrationWatch; startTower(): Promise<void>; /** Whether a person is at this device (the link's policy): the points cap holds only on an unattended one, the red gate only on an attended one. */ attended(): boolean; /** The current turn was started by the boss's input (todoledger.ts): a launch it queues is `high` at least. */ bossTurn?(): boolean }) {
+export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, integration, startTower, attended, checkModel, bossTurn, terminal }: { /** What a new main reads when it runs on another model than was wanted (modelcheck.ts). */ checkModel?(): string | undefined; terminal?: ExitClose; mainDuty: MainDuty; runMode: RunMode; briefing: Briefing; roles: Roles; presence: Presence; membership: Membership; guard: Guard; host: ReturnType<typeof createHost>; reach: Reach; digest: Digest; control: Control; integration: IntegrationWatch; startTower(): Promise<void>; /** Whether a person is at this device (the link's policy): the points cap holds only on an unattended one, the red gate only on an attended one. */ attended(): boolean; /** The current turn was started by the boss's input (todoledger.ts): a launch it queues is `high` at least. */ bossTurn?(): boolean }) {
 	const { pi, cfg, s, guiDir, me, role, tell } = kit;
 	const { run, env, version } = cfg;
 	const who = () => pi.getSessionName() || s.ownName || me().slice(0, 8);
@@ -275,6 +277,9 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			const rotated = rotationOf(s.saved, event, s.at, cfg.now());
 			if (!rotated && event.reason === 'new' && s.saved.rotation?.transferId && !s.saved.rotation.live) tell(recovery(s.saved.rotation.from, s.saved.rotation.transferId, s.saved.rotation.to), 'error');
 			if (!claimed && !resumed && !rotated) return;
+			const missed = claimed || rotated ? checkModel?.() : undefined;
+			if (missed && rotated) rotated.prompt = `${missed}\n${rotated.prompt}`;
+			else if (missed) pi.sendMessage({ customType: MODEL_MESSAGE, content: missed, display: true }, { triggerTurn: false }); // what its opener sends next starts the turn
 			// A retry needs a fresh tab lookup, not another join: the opener's one-time token is already spent.
 			promotion = async () => {
 				const taken = await membership.promote(false, true).catch((error: StartError) => {

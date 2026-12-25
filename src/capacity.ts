@@ -8,7 +8,7 @@ import { type BoundRow, readBound, readTickets, type TicketRow } from "./ticketi
 import { askedInstead, type ClaimRow, readClaims } from "./claims.ts";
 import { isTier, type Tier } from "./priority.ts";
 import { type LaunchTier, readLaunchTiers } from "./queue/tiers.ts";
-import { todoDeadlines } from "./todoledger.ts";
+import { todoDeadlines, waitWords } from "./todoledger.ts";
 import type { Todo } from "./items.ts";
 import { UID } from "./todo/fields.ts";
 import { handedLine, ridingLinks } from "./todo/handed.ts";
@@ -40,14 +40,16 @@ export interface Pause { reason: "quota"; at: number; until?: number; detail?: s
 /** A todo as capacity counts it: its owner, when it names one, and its points. */
 export interface Job extends PriorityFacts { owner?: string; points: number; until?: number; /** Ready job's id; older files may lack it. */ todo?: number; /** The todo's uid (a pool claim's task is known by it, docs/specs/2026-12-02-todo-pool.md §7). */ uid?: string }
 /** An open todo as the stale reminder names it (docs/specs/2026-11-28-stale-snooze.md): `until`, when `metadata.until` or `metadata.waitsOn` defers it (8.64e15 for a wait on a person). */
-export interface CapTodo { id: number; subject: string; until?: number; /** Its uid, by which a place in a queue names it. */ uid?: string }
+export interface CapTodo { id: number; subject: string; until?: number; /** Its uid, by which a place in a queue names it. */ uid?: string; /** What it waits for in words (`waitWords`), the first 80 characters. */ on?: string }
+/** A new session that runs on another model than was wanted (modelcheck.ts): both as `provider/id`, and why as far as its pi can tell. */
+export interface ModelMiss { wanted: string; runs: string; why: string; at: number }
 /**
  * A main's line on the work board (docs/specs/2026-12-02-todo-pool.md §8, B1): derived from its todo list and name (boardauto.ts `deriveBoard`) and kept in its capacity file, so one file per main carries it. `at`: when the line last changed,
  * which the board's age, its `ended` window and a finished list's 30 minutes count from; a pause or a snooze moves `updated`, never `at`.
  */
 export interface Line { at: number; now: string; items: BoardItem[]; count?: Count; who?: string; plan?: Plan }
 /** What a main writes: its in-progress todos that have an owner (`doing`), its pending todos whose blockers are all done (`ready`), its open todos (the count, and each: `todos`), its pause, and its snoozes of the stale reminder. */
-export interface MainCap extends WaitIndex { /** Its todos in progress that are bound to a branch (samework.ts); like `tickets`, only for a reader that asks for the waits. */ bound?: BoundRow[]; /** Its todos in progress that a child works on now; read as `bound` is. */ worked?: number[]; /** Every ticket an open or riding todo names, folded (claims.ts `ticketsOf`). Only the file has it, never `readCaps`: the server's ticket look goes by it (server/ticketwatch.ts). */ works?: string[]; /** What stands behind each claimed todo (claims.ts), as the main's own look judged it; none from an older session: not known. */ claims?: ClaimRow[]; chat?: true; /** Private: effective tiers of open ledger items, never a device or board field. */ launchTiers?: LaunchTier[]; /** The pi process that has taken a turn; a new `pi -c` can reuse the same session id. */ turnPid?: number; background?: Background; v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[]; /** Its board line (B1). */ line?: Line; /** Its todos with a ticket (ticketindex.ts): read only with the local wait index, never in a board or device row. */ tickets?: TicketRow[] }
+export interface MainCap extends WaitIndex { /** The runs its host's record holds open (a child of an ended process is in none), and the model it could not get. Read as `bound` is. */ runs?: string[]; model?: ModelMiss; /** Its todos in progress that are bound to a branch (samework.ts); like `tickets`, only for a reader that asks for the waits. */ bound?: BoundRow[]; /** Its todos in progress that a child works on now; read as `bound` is. */ worked?: number[]; /** Every ticket an open or riding todo names, folded (claims.ts `ticketsOf`). Only the file has it, never `readCaps`: the server's ticket look goes by it (server/ticketwatch.ts). */ works?: string[]; /** What stands behind each claimed todo (claims.ts), as the main's own look judged it; none from an older session: not known. */ claims?: ClaimRow[]; chat?: true; /** Private: effective tiers of open ledger items, never a device or board field. */ launchTiers?: LaunchTier[]; /** The pi process that has taken a turn; a new `pi -c` can reuse the same session id. */ turnPid?: number; background?: Background; v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[]; /** Its board line (B1). */ line?: Line; /** Its todos with a ticket (ticketindex.ts): read only with the local wait index, never in a board or device row. */ tickets?: TicketRow[] }
 
 const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
 interface PriorityFacts { tier?: Tier; ticket?: string; labels?: string[] }
@@ -89,12 +91,12 @@ const TODOS = 5000, OPEN_MAX = 1_000_000, SHOWN = 3, SUBJECT = 80;
 export const openTodos = (list: readonly CapTask[], snapshot?: unknown, keep: ReadonlySet<number> = new Set()): CapTodo[] => openOf(list, snapshot, keep).todos;
 /** `openTodos`, and `rest` (`MainCap.rest`) when the bound leaves some out. */
 export function openOf(list: readonly CapTask[], snapshot?: unknown, keep: ReadonlySet<number> = new Set()): { todos: CapTodo[]; rest?: number } {
-	const dates = todoDeadlines(snapshot), open = list.filter((t) => t.status !== "completed"), kept = open.filter((t) => keep.has(t.id)).slice(0, TODOS);
+	const dates = todoDeadlines(snapshot), words = waitWords(snapshot), open = list.filter((t) => t.status !== "completed"), kept = open.filter((t) => keep.has(t.id)).slice(0, TODOS);
 	// A todo snoozed on its own stays inside the bound, so the reader honours its snooze (r3-F004); the rest fill the room left, the soonest due first (one not deferred before any deferred),
 	// so what is left out is the latest deferred, and `rest` says when the first of it is due: until then none of it is unanswered.
 	const due = (t: CapTask) => dates.get(t.id) ?? 0, others = open.filter((t) => !keep.has(t.id)).sort((a, b) => due(a) - due(b)), room = TODOS - kept.length;
 	const ids = new Set([...kept, ...others.slice(0, room)].map((t) => t.id)), out = others.slice(room);
-	const todos = open.filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, subject: clean(t.subject, SUBJECT), ...(dates.has(t.id) ? { until: dates.get(t.id)! } : {}), ...(t.uid ? { uid: t.uid } : {}) }));
+	const todos = open.filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, subject: clean(t.subject, SUBJECT), ...(dates.has(t.id) ? { until: dates.get(t.id)! } : {}), ...(t.uid ? { uid: t.uid } : {}), ...(words.has(t.id) ? { on: clean(words.get(t.id), SUBJECT) } : {}) }));
 	return { todos, ...(out.length ? { rest: due(out[0]!) } : {}) };
 }
 
@@ -163,13 +165,18 @@ export function readCaps(dir: string, at: number = Date.now(), withWaits = false
 		const path = join(dir, name), st = statOf(path), old = had.get(path);
 		if (!st) return [];
 		const key = `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`, keep = old && old.key === key && at - old.checked < REVALIDATE_MS;
-		now.set(path, keep ? old : { key, checked: at, caps: capOf(path, name) });
-		const caps = keep ? old.caps : now.get(path)!.caps;
-		return withWaits ? caps : caps.map(c => { if (!c.waits && !c.closed && !c.waitTodos && !c.tickets && !c.bound && !c.worked && !c.launchTiers) return c; const { waits: _w, closed: _c, waitTodos: _t, tickets: _ids, bound: _b, worked: _r, launchTiers: _tiers, ...ordinary } = c; return ordinary; });
+		const read = keep ? old : { key, checked: at, caps: capOf(path, name) };
+		now.set(path, read);
+		return withWaits ? read.caps : (read.plain ??= read.caps.map(ordinary));
 	});
 }
+/** A main's file without what only a reader that asks for the waits gets: its wait index, and what its todos and its runs are known by. */
+function ordinary(c: MainCap): MainCap {
+	const { waits: _w, closed: _c, waitTodos: _t, tickets: _ids, bound: _b, worked: _r, launchTiers: _tiers, runs: _runs, model: _m, ...rest } = c;
+	return rest.todos?.some((t) => t.uid !== undefined || t.on !== undefined) ? { ...rest, todos: rest.todos.map(({ uid: _u, on: _o, ...t }) => t) } : rest;
+}
 const REVALIDATE_MS = 10 * MIN;
-type Seen = { key: string; checked: number; caps: MainCap[] };
+type Seen = { key: string; checked: number; caps: MainCap[]; plain?: MainCap[] };
 let capsSeen = new Map<string, Seen>();
 const statOf = (path: string) => { try { return statSync(path, { bigint: true }); } catch { return undefined; } };
 function capOf(path: string, name: string): MainCap[] {
@@ -177,9 +184,14 @@ function capOf(path: string, name: string): MainCap[] {
 	if (raw?.v !== 1 || raw.session !== session || !safeSession(session) || num(raw.updated, 0, 8.64e15) === undefined) return [];
 	const p = raw.pause as Record<string, unknown> | undefined, at = num(p?.at, 0, 8.64e15), until = num(p?.until, 0, 8.64e15), detail = clean(p?.detail, DETAIL);
 	const pause = p?.reason === "quota" && at !== undefined ? { reason: "quota" as const, at, ...(until !== undefined ? { until } : {}), ...(detail ? { detail } : {}) } : undefined;
-	const todos = Array.isArray(raw.todos) ? raw.todos.slice(0, TODOS).flatMap((t: Record<string, unknown> | null): CapTodo[] => (Number.isInteger(t?.id) && (t!.id as number) >= 1 ? [{ id: t!.id as number, subject: clean(t!.subject, SUBJECT), ...(num(t!.until, 0, 8.64e15) !== undefined ? { until: t!.until as number } : {}), ...(typeof t!.uid === "string" && UID.test(t!.uid) ? { uid: t!.uid } : {}) }] : [])) : undefined;
+	const todos = Array.isArray(raw.todos) ? raw.todos.slice(0, TODOS).flatMap((t: Record<string, unknown> | null): CapTodo[] => (Number.isInteger(t?.id) && (t!.id as number) >= 1 ? [{ id: t!.id as number, subject: clean(t!.subject, SUBJECT), ...(num(t!.until, 0, 8.64e15) !== undefined ? { until: t!.until as number } : {}), ...(typeof t!.uid === "string" && UID.test(t!.uid) ? { uid: t!.uid } : {}), ...((on) => (on ? { on } : {}))(clean(t!.on, SUBJECT)) }] : [])) : undefined;
 	const snoozes = readSnoozes(raw.snoozes), line = lineOf(raw.line), background = backgroundOf(raw.background);
-	return [{ ...readWaitIndex(raw), ...readLaunchTiers(raw), ...(raw.chat === true && { chat: true }), ...(typeof raw.turnPid === "number" && raw.turnPid > 0 && { turnPid: raw.turnPid }), ...(Array.isArray(raw.tickets) && { tickets: readTickets(raw.tickets) }), ...(Array.isArray(raw.bound) && { bound: readBound(raw.bound) }), ...(Array.isArray(raw.worked) && { worked: raw.worked.filter(Number.isSafeInteger).slice(0, 64) as number[] }), ...((claims) => claims && { claims })(readClaims(raw.claims)), v: 1, session, ...(background && { background }), updated: raw.updated as number, doing: jobsOf(raw.doing), ready: jobsOf(raw.ready, 200), ...(Array.isArray(raw.deadlines) ? { deadlines: raw.deadlines.slice(0, 200).filter((n) => num(n, 0, 8.64e15) !== undefined) } : {}), open: typeof raw.open === "number" && raw.open >= 0 ? Math.min(Math.floor(raw.open), OPEN_MAX) : 0, ...(pause ? { pause } : {}), ...(todos ? { todos } : {}), ...(todos && num(raw.rest, 0, 8.64e15) !== undefined ? { rest: raw.rest as number } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) }];
+	return [{ ...readWaitIndex(raw), ...readLaunchTiers(raw), ...(raw.chat === true && { chat: true }), ...(typeof raw.turnPid === "number" && raw.turnPid > 0 && { turnPid: raw.turnPid }), ...(Array.isArray(raw.tickets) && { tickets: readTickets(raw.tickets) }), ...(Array.isArray(raw.bound) && { bound: readBound(raw.bound) }), ...(Array.isArray(raw.worked) && { worked: raw.worked.filter(Number.isSafeInteger).slice(0, 64) as number[] }), ...((claims) => claims && { claims })(readClaims(raw.claims)), ...(Array.isArray(raw.runs) && { runs: raw.runs.filter((x): x is string => typeof x === "string").slice(0, 64) }), ...((model) => model && { model })(missOf(raw.model)), v: 1, session, ...(background && { background }), updated: raw.updated as number, doing: jobsOf(raw.doing), ready: jobsOf(raw.ready, 200), ...(Array.isArray(raw.deadlines) ? { deadlines: raw.deadlines.slice(0, 200).filter((n) => num(n, 0, 8.64e15) !== undefined) } : {}), open: typeof raw.open === "number" && raw.open >= 0 ? Math.min(Math.floor(raw.open), OPEN_MAX) : 0, ...(pause ? { pause } : {}), ...(todos ? { todos } : {}), ...(todos && num(raw.rest, 0, 8.64e15) !== undefined ? { rest: raw.rest as number } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) }];
+}
+/** A model miss as a session wrote it, one line each. */
+function missOf(raw: unknown): ModelMiss | undefined {
+	const m = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>, wanted = clean(m.wanted, 120), runs = clean(m.runs, 120), at = num(m.at, 0, 8.64e15);
+	return wanted && runs && at !== undefined ? { wanted, runs, why: clean(m.why, 200), at } : undefined;
 }
 /** The reader's check of a line: the board's caps again by cutting, a count within 0..total..OPEN_MAX (independent of the display cut), a plan through `cleanPlan`; none without a time and a `now`. */
 function lineOf(raw: unknown): Line | undefined {
@@ -204,7 +216,7 @@ export function todosKey(c: Pick<MainCap, "open" | "todos" | "rest"> | undefined
 	return h >>> 0;
 }
 /** A live main as the server sees it: its workers are the names of the subagents of its pane that run now (and, for any main, the device's live trains). */
-export interface MainFacts { session: string; name: string; workspace: string; /** A manually opened coordinator and its live pi process. */ manual?: { pid?: number }; /** The workspace's and tab's labels (the owner lookup names them). */ workspaceLabel?: string; tab?: string; role: "main" | "train"; state: string; /** Its Herdr pane's `agent_status`. */ paneStatus?: string; commanding?: boolean; duty?: string; workers: string[]; writers?: string[]; fileMtime?: number; /** Its subagents' run ids, and the places it and they have in a queue now (queued.ts): never idle. `queueLeft`: when a look first saw it in none, the floor of its idle time. */ kids?: string[]; places?: QueuePlace[]; queueLeft?: number; /** The newest entry of its session file that is not its taking of a stale notice (server/worked.ts, r2-F003); unread, `fileMtime` counts. */ worked?: number; /** Its last move lies before the readable tail, of unknown time (worked.ts): the watch takes the episode's (capwatch.ts `knownMoves`, r3-F002). */ movedUnknown?: true; entryUpdated?: number; background?: boolean; /** A main of kind worker opened for a teammate's device: its own points (its route). */ selfPoints?: number; /** Its `boss_watch` watches, which hold the stale reminder until their first change (docs/specs/2026-11-28-stale-snooze.md). */ watches?: WatchFact[] }
+export interface MainFacts { session: string; name: string; workspace: string; /** A manually opened coordinator and its live pi process. */ manual?: { pid?: number }; /** The workspace's and tab's labels (the owner lookup names them). */ workspaceLabel?: string; tab?: string; role: "main" | "train"; state: string; /** Its Herdr pane's `agent_status`. */ paneStatus?: string; commanding?: boolean; duty?: string; workers: string[]; writers?: string[]; fileMtime?: number; /** Its subagents' run ids, and the places it and they have in a queue now (queued.ts): never idle. `queueLeft`: when a look first saw it in none, the floor of its idle time. */ kids?: string[]; places?: QueuePlace[]; queueLeft?: number; /** The newest entry of its session file that is not its taking of a stale notice (server/worked.ts, r2-F003); unread, `fileMtime` counts. */ worked?: number; /** Its last move lies before the readable tail, of unknown time (worked.ts): the watch takes the episode's (capwatch.ts `knownMoves`, r3-F002). */ movedUnknown?: true; entryUpdated?: number; background?: boolean; /** Its children that stand in a pane and are known dead: no part of `workers` (capops.ts, an unattended device). */ dead?: { id: string; name: string }[]; /** A main of kind worker opened for a teammate's device: its own points (its route). */ selfPoints?: number; /** Its `boss_watch` watches, which hold the stale reminder until their first change (docs/specs/2026-11-28-stale-snooze.md). */ watches?: WatchFact[] }
 /** One main's row of the device: points in use, its ready todos (the smallest's points), its open todos, its pause, and whether it is stale. */
 export interface MainRow { session: string; name: string; workspace: string; points: number; ready: number; minReady?: number; /** Idle with unsnoozed ready work and no running child: a red drop can wake this main. */ idleReady?: true; open: number; paused?: { until?: number; detail?: string }; stale?: true; standing?: true; /** The running workers sampled, folded (workercap.ts matches a launch to them); the local file only, never on the wire. */ workers?: string[]; /** The deployed units by name and points (the head page's supply tray); local only, like `workers`. */ units?: { name: string; points: number }[];
 	/** The stale reminder (docs/specs/2026-11-28-stale-snooze.md), local only like `workers`: a stale main's unanswered todos (the first three, and their count), its last move, the snooze whose end woke the reminder (by its identity), and the snoozes that hold. */
@@ -220,7 +232,7 @@ const round = (n: number) => Math.round(n * 100) / 100;
 /** A main's stale verdict with what the reminder says: the unanswered todos and the snooze that woke it (when stale), its last move, and the snoozes that hold now. */
 export interface StaleFacts { stale: boolean; todos?: { id: number; subject: string }[]; /** The unanswered todos' count: the listed ones and those past the file's list (r2-F001). */ unanswered?: number; moved?: number; basis?: number; woke?: { at: number; why: string; id: string }; snoozes: Snooze[]; /** The nearest place it has in a queue, in words. */ line?: string; /** Not stale only because of this, for the server's log (`line`: it waits in a queue; `background`: a monitor or an armed loop; `deferred`: every open todo waits or is snoozed). */ hold?: "line" | "pause" | "background" | "working" | "dialog" | "watch" | "snooze" | "deferred" }
 type StaleMain = Pick<MainFacts, "state" | "paneStatus" | "commanding" | "duty" | "fileMtime" | "worked" | "entryUpdated" | "background" | "watches" | "places" | "queueLeft"> & { session?: string; workers?: readonly string[]; points?: number };
-type StaleCap = Pick<MainCap, "open" | "pause" | "deadlines" | "todos" | "rest" | "snoozes" | "claims"> & Partial<Pick<MainCap, "ready">>;
+type StaleCap = Pick<MainCap, "background" | "open" | "pause" | "deadlines" | "todos" | "rest" | "snoozes" | "claims"> & Partial<Pick<MainCap, "ready">>;
 /** The first end the server saw of each snooze, by `snoozeId` (review F001): kept in `_sent.json`, so a later watch line, the snooze's own time, or a restart never moves it. */
 export type SnoozeEnds = Record<string, number>;
 export const inDialog = (main?: Pick<MainFacts, "paneStatus" | "state">) => main?.paneStatus === "blocked" || main?.state === "waiting";
@@ -230,6 +242,13 @@ export const inDialog = (main?: Pick<MainFacts, "paneStatus" | "state">) => main
  * The two spans are `capacity.staleUnattendedMinutes` and `capacity.staleMinutes` (`o`); see `staleFacts` for the snoozes (docs/specs/2026-11-28-stale-snooze.md).
  */
 export const staleOf = (m: StaleMain, c: StaleCap | undefined, unattended: boolean, now: number, o: StaleMs = STALE_DEFAULTS, ends?: SnoozeEnds): boolean => staleFacts(m, c, unattended, now, o, ends).stale;
+
+/** On an unattended device (boss 2026-12-25): how long a running monitor holds the reminder, from its start, and a `boss_watch` with no first change, from when it was set; and how long a pane that says working does, from the last entry of its session file. */
+export const MONITOR_HOLD_MS = 60 * MIN, WORKING_HOLD_MS = 120 * MIN;
+/** Whether a pane has said working for `WORKING_HOLD_MS` with no new entry in its session file. */
+export const stuckWorking = (m: Pick<MainFacts, "paneStatus" | "fileMtime">, now: number) => m.paneStatus === "working" && m.fileMtime !== undefined && now - m.fileMtime >= WORKING_HOLD_MS;
+/** What runs in the background of a main of an unattended device and holds its reminder: a wake that fired and is not handled, and a monitor in its first hour. An armed loop never does. */
+const boxHeld = (b: Background | undefined, now: number) => b !== undefined && (b.kind !== "monitor" || b.woken === true || now - (b.last ?? b.at) < MONITOR_HOLD_MS);
 
 /** The todos a main in a queue could start all the same (boss 2026-12-25): ready and due ones that no place was taken for. None when a place names no open todo of the list, for then nobody can tell. */
 function besideQueue(places: readonly QueuePlace[], c: StaleCap | undefined, held: ReadonlySet<number>, now: number): { id: number; subject: string }[] {
@@ -248,6 +267,7 @@ function besideQueue(places: readonly QueuePlace[], c: StaleCap | undefined, hel
  * deferred (`metadata.until`, `metadata.waitsOn`) or snoozed on its own. A snooze that ended after the main's last move (the later of its file and its entry) makes it stale at once, without a new span.
  * A claimed todo its main is asked about instead (claims.ts `askedInstead`) is no part of the reminder: one main gets one of the two for it in a day.
  * A main of an older build lists no todos: its open count against its deadlines decides, as before.
+ * On an unattended device a loop, a monitor over an hour old, a watch with no first change after an hour, and a pane that has said working for two hours with no new entry hold nothing (boss 2026-12-25).
  * `ends`: the first end seen of each snooze, read and added to (review F001). The session file counts by `worked`, the main's own last move there, so the delivery of a notice moves nothing (r2-F003).
  */
 export function staleFacts(m: StaleMain, c: StaleCap | undefined, unattended: boolean, now: number, o: StaleMs = STALE_DEFAULTS, ends: SnoozeEnds = {}): StaleFacts {
@@ -258,7 +278,7 @@ export function staleFacts(m: StaleMain, c: StaleCap | undefined, unattended: bo
 	});
 	const snoozes = ended.filter((x) => x.end === undefined).map((x) => x.s), queue = m.places?.length ? placeWords(m.places[0]!) : undefined, no: StaleFacts = { stale: false, snoozes, ...(queue ? { line: queue } : {}) };
 	const held = new Set([...snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])), ...askedInstead(c?.claims, now)]), beside = queue ? besideQueue(m.places!, c, held, now) : [];
-	const hold = c?.pause ? "pause" : queue && !beside.length ? "line" : m.background ? "background" : m.paneStatus === "working" ? "working" : inDialog(m) ? "dialog" : m.watches?.some((w) => w.ended === undefined && w.toldAt <= w.added) ? "watch" : snoozes.some((s) => s.todo === undefined) ? "snooze" : undefined; if (hold) return { ...no, hold };
+	const hold = c?.pause ? "pause" : queue && !beside.length ? "line" : (unattended ? boxHeld(c?.background, now) : m.background) ? "background" : m.paneStatus === "working" && !(unattended && stuckWorking(m, now)) ? "working" : inDialog(m) ? "dialog" : m.watches?.some((w) => w.ended === undefined && w.toldAt <= w.added && !(unattended && now - w.added >= MONITOR_HOLD_MS)) ? "watch" : snoozes.some((s) => s.todo === undefined) ? "snooze" : undefined; if (hold) return { ...no, hold };
 	const todos = queue ? beside : c?.todos?.filter((t) => !(t.until !== undefined && t.until > now) && !held.has(t.id)).map(({ id, subject }) => ({ id, subject }));
 	// Open todos the file could not list: work, never "no work" (r2-F001), unless the file says all of them are deferred past now (r3-F004).
 	const unseen = !queue && c?.todos && !(c.rest !== undefined && c.rest > now) ? Math.max(0, c.open - c.todos.length) : 0;

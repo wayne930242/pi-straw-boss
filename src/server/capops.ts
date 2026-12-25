@@ -4,14 +4,14 @@ import { join } from "node:path";
 import { armedLoop } from "../armedloop.ts";
 export { armedLoop };
 import { lineEntries } from "../boardline.ts";
-import { capDir, type MainFacts, readBudget, readStale } from "../capacity.ts";
+import { capDir, type MainFacts, readBudget, readCaps, readStale } from "../capacity.ts";
 import { readAdjust } from "../capadjust.ts";
 import type { WatchFact } from "../snooze.ts";
 import type { LineReading } from "../lineboard.ts";
-import { type HerdrRun, panes as herdrPanes, type Session, workspaces as herdrWorkspaces } from "../herdr.ts";
+import { type HerdrRun, type Pane, panes as herdrPanes, type Session, workspaces as herdrWorkspaces } from "../herdr.ts";
 import { readHolds } from "../link/holds.ts";
 import { AWAY_CAP_HINT, HELD_CAP_HINT, HELD_STANDING_HINT, MAIN_CAP_HINT, SNOOZE_HINT } from "../moments.ts";
-import { commanding, sessionMark, subagentsOfAll } from "../netdata.ts";
+import { commanding, type Row, sessionMark, subagentsOfAll } from "../netdata.ts";
 import { nameOf, netMembers } from "../reach.ts";
 import { type AllySeen, type CapDeps, type CapEvent, createCapWatch, loadOf } from "./capwatch.ts";
 import { startLoadSampler } from "./loadsampler.ts";
@@ -25,7 +25,7 @@ import { autoLook, type PlaceDeps, syncRemote } from "../pool/place.ts";
 import { inTestRun } from "./testguard.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { createWorked } from "./worked.ts";
-import type { LocalNet } from "../factory.ts";
+import { type LocalNet, wrapHeld } from "../factory.ts";
 import { waitedOut, wrapLists } from "./wraplist.ts";
 import type { Towers } from "./towertypes.ts";
 export { createMainActivity } from "./mainactivity.ts";
@@ -34,21 +34,35 @@ export { workerPointsOf } from "./workerwire.ts";
 // The server's side of the capacity watch (capwatch.ts): what it reads of this machine (pi-intercom's list, Herdr's panes, the board and capacity files, the load, `capacity.budget`), and whom it tells:
 // the tower of the main's workspace (as the stall watch finds it), this device's standing main, and for `under` and `stale` the main itself. Kept out of main.ts.
 
-/** The live mains and trains of one reading, with every running subagent of each main's pane (no dashboard limit), when its session file last moved (and its own last move there, `worked`), and when its board entry was written. */
-export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof herdrPanes>>, boardDir: string, now: number, mtime: (file: string) => number | undefined, background?: (session: string, pane: string | undefined) => boolean, selfPoints?: ReadonlyMap<string, number>, watches?: (session: string) => WatchFact[], worked?: (file: string, mtime: number) => number | null | undefined): MainFacts[] {
+const DAY = 24 * 3600_000;
+/**
+ * The children of a main that count on an unattended device, and those known dead (boss 2026-12-25): one counts while its host marks its pane live, its pi works, or its main's record holds its run open. A Herdr restart opens every
+ * pane again as a plain pi on the same session file, which the join matches to the launch: that pane proves nothing, and the run it stands for ended with the restart. Such a one counts for a day after the last entry of its file, and
+ * one whose file cannot be read counts, as nothing is known of it.
+ */
+function living(rows: Row[], ps: readonly Pane[], runs: readonly string[] | undefined, now: number, mtime: (file: string) => number | undefined): { live: Row[]; dead: Row[] } {
+	const proven = (r: Row) => r.mark === "working" || ps.find((p) => p.pane_id === r.pane)?.tokens?.piha_delegated_v1 === "live" || (r.id !== undefined && runs?.includes(r.id) === true);
+	const dead = rows.filter((r) => !proven(r) && ((sign) => sign !== undefined && now - sign >= DAY)(r.file ? mtime(r.file) : undefined));
+	return { live: rows.filter((r) => !dead.includes(r)), dead };
+}
+
+/** `runs`: only on an unattended device, the runs a main's host record holds open, by its capacity file (`living`).
+ * The live mains and trains of one reading, with every running subagent of each main's pane (no dashboard limit), when its session file last moved (and its own last move there, `worked`), and when its board entry was written. */
+export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof herdrPanes>>, boardDir: string, now: number, mtime: (file: string) => number | undefined, background?: (session: string, pane: string | undefined) => boolean, selfPoints?: ReadonlyMap<string, number>, watches?: (session: string) => WatchFact[], worked?: (file: string, mtime: number) => number | null | undefined, runs?: (session: string) => readonly string[] | undefined): MainFacts[] {
 	const kids = subagentsOfAll(ps, now, Infinity), entries = new Map(lineEntries(boardDir, now).map((e) => [e.session, e.updated]));
 	return netMembers(sessions, ps).filter((m) => m.role === "main" || m.role === "train").map((m): MainFacts => {
-		const pane = ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), subs = m.role === "main" ? kids(pane).filter((r) => !r.ended) : [], mark = sessionMark(m.s, pane), file = pane?.agent_session?.value;
+		const pane = ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), all = m.role === "main" ? kids(pane).filter((r) => !r.ended) : [], { live: subs, dead } = runs ? living(all, ps, runs(m.s.id), now, mtime) : { live: all, dead: [] }, mark = sessionMark(m.s, pane), file = pane?.agent_session?.value;
 		const moved = file ? mtime(file) : undefined, own = file && moved !== undefined && m.role === "main" ? worked?.(file, moved) : undefined, written = entries.get(m.s.id);
 		const manual = m.role === "main" && (m.duty ?? "coordinator") === "coordinator" && !pane?.tokens?.sb_opened_by;
 		return {
 			...(manual && { manual: { pid: m.s.pid } }), session: m.s.id, name: nameOf(m.s), workspace: m.workspace.id, ...(m.workspace.label ? { workspaceLabel: m.workspace.label } : {}), ...(m.tab.label ? { tab: m.tab.label } : {}), role: m.role === "train" ? "train" : "main", state: mark, ...(pane?.agent_status ? { paneStatus: pane.agent_status } : {}), commanding: commanding(mark, subs.map((r) => r.mark)) === "commanding",
-			...(m.role === "main" && background?.(m.s.id, pane?.pane_id) ? { background: true } : {}), ...(m.duty ? { duty: m.duty } : {}), ...(m.duty === "worker" && selfPoints?.has(m.s.id) ? { selfPoints: selfPoints.get(m.s.id)! } : {}), workers: subs.map((r) => r.text), ...((ids) => (ids.length ? { kids: ids } : {}))(m.role === "main" ? kids(pane).flatMap((r) => (r.id ? [r.id] : [])) : []), writers: subs.filter(r => r.agent === "writer").map(r => r.text), ...(moved !== undefined ? { fileMtime: moved } : {}), ...(typeof own === "number" ? { worked: own } : own === null ? { movedUnknown: true as const } : {}), ...(written !== undefined ? { entryUpdated: written } : {}), ...(m.role === "main" && watches ? { watches: watches(m.s.id) } : {}),
+			...(m.role === "main" && background?.(m.s.id, pane?.pane_id) ? { background: true } : {}), ...(dead.length ? { dead: dead.flatMap((r) => (r.id !== undefined ? [{ id: r.id, name: r.text }] : [])) } : {}), ...(m.duty ? { duty: m.duty } : {}), ...(m.duty === "worker" && selfPoints?.has(m.s.id) ? { selfPoints: selfPoints.get(m.s.id)! } : {}), workers: subs.map((r) => r.text), ...((ids) => (ids.length ? { kids: ids } : {}))(m.role === "main" ? kids(pane).flatMap((r) => (r.id ? [r.id] : [])) : []), writers: subs.filter(r => r.agent === "writer").map(r => r.text), ...(moved !== undefined ? { fileMtime: moved } : {}), ...(typeof own === "number" ? { worked: own } : own === null ? { movedUnknown: true as const } : {}), ...(written !== undefined ? { entryUpdated: written } : {}), ...(m.role === "main" && watches ? { watches: watches(m.s.id) } : {}),
 		};
 	});
 }
 
 import type { Cars } from './carops.ts';
+import { endOf } from "../train/cars.ts";
 export interface StartCap {
 	meter?: JobMeter;
 	cars?: Cars;
@@ -61,6 +75,8 @@ export interface StartCap {
 	unattended(): boolean;
 	autoOn?(): boolean;
 	monitorPanes(): Set<string>;
+	/** An unattended device's way to the standing main of its delegate device (linkwaitsops.ts `toDelegate`). */
+	toDelegate?: CapDeps["toDelegate"];
 	/** The session's `boss_watch` watches (server/watches.ts `facts`), which hold its stale reminder until their first change (docs/specs/2026-11-28-stale-snooze.md). */
 	watches(session: string): WatchFact[];
 	/** This server's reading of the resource lines (linewatch.ts), when it keeps one. */
@@ -93,7 +109,8 @@ export interface StartCap {
 export async function tellCap(e: CapEvent, o: Pick<StartCap, "run" | "towers" | "tellSession" | "autoOn"> & Partial<Pick<StartCap, "stateDir" | "unattended">>, at: number, onMain?: () => void): Promise<boolean> {
 	// A quota pause, and its resume, need nothing of a tower (docs/specs/2026-12-02-tower-direct.md §5, 3.4): the tower gets its copy only when nobody else took it (RV-F001: the tower wakes only when nobody is
 	// found), or when `towerRuns.direct` is off for every kind.
-	const quiet = (e.kind === "quota" || e.kind === "resumed") && (o.stateDir === undefined || Object.values(readTowerRuns(o.stateDir).direct).some(Boolean));
+	// A question about waits is the main's and the standing main's (boss 2026-12-25): the tower hears of it on the same terms.
+	const quiet = e.kind === "waits" || (e.kind === "quota" || e.kind === "resumed") && (o.stateDir === undefined || Object.values(readTowerRuns(o.stateDir).direct).some(Boolean));
 	// The stale reminder's own copy offers its snooze (docs/specs/2026-11-28-stale-snooze.md): the main alone can snooze it.
 	const hint = () => e.held ? HELD_CAP_HINT : e.subjectStanding || o.autoOn?.() || o.unattended?.() ? AWAY_CAP_HINT : MAIN_CAP_HINT;
 	const textFor = (session: string) => (session === e.main ? `${e.mainText ?? `${e.text}${hint()}`}${e.kind === "stale" ? SNOOZE_HINT : ""}` : session === e.standing && e.held ? `${e.text}${HELD_STANDING_HINT}` : e.text);
@@ -116,7 +133,7 @@ export async function tellCap(e: CapEvent, o: Pick<StartCap, "run" | "towers" | 
 /** The watch of this server, ticking once a minute; none in a test run without seams. Returns its stop. */
 export function startCap(o: StartCap): (() => void) | undefined {
 	if (inTestRun() && !o.over) return undefined;
-	const boardDir = join(o.stateDir, "board"), worked = o.from !== undefined ? createWorked(o.from) : undefined, cwds = new Map<string, string>();
+	const boardDir = join(o.stateDir, "board"), worked = o.from !== undefined ? createWorked(o.from, undefined, undefined, o.unattended) : undefined, cwds = new Map<string, string>();
 	let known: (KnownSession & { id: string })[] = []; // the sessions of the last reading with their folders, the red notice's owners
 	const tellHead = async (text: string, key: string) => { const t = o.towers(), to = t?.head.status()?.workspace; return to !== undefined && t!.runs.notice(to, text, key); };
 	// The work pool's look rides on the same minute (poolwatch.ts): the sessions alive and their folders come from the reading the mains were made of.
@@ -134,13 +151,16 @@ export function startCap(o: StartCap): (() => void) | undefined {
 	const watch = createCapWatch({
 		dir: capDir(boardDir), stateDir: o.stateDir, lines: () => o.lines?.()?.map((r) => r.look), now: o.now, mono: () => performance.now(), every: o.every ?? 60_000, log: o.log, budget: () => readBudget(o.stateDir), adjust: () => ((a) => a && (({ v: _v, ...rest }) => rest)(a))(readAdjust(o.stateDir)), stale: () => readStale(o.stateDir), unattended: o.unattended, allies: o.allies,
 		load: (slept) => loadOf(sampler?.latest(), o.now(), () => ({ load1: loadavg()[0] ?? 0, cores: availableParallelism() }), process.platform, performance.now(), slept), holds: () => readHolds(join(o.stateDir, "link"), o.now()),
+		...(o.toDelegate && { toDelegate: o.toDelegate }), leftOpen: (session) => wrapHeld(o.stateDir, session),
+		// A slip that has not ended, also one a restart holds without its answer: its main waits for a car.
+		cars: () => new Set(o.cars?.book.slips().flatMap((s) => (s.life && endOf(s.life.file) ? [] : [s.from])) ?? []),
 		mains: async () => {
 			const sessions = await o.sessions(), panes = await herdrPanes(o.run), monitors = o.monitorPanes(), now = o.now();
 			cwds.clear();
 			for (const x of sessions) cwds.set(x.id, panes.find((p) => p.pane_id === x.herdrLocation?.paneId)?.cwd ?? "");
 			known = sessions.map((x) => ({ id: x.id, name: nameOf(x), cwd: cwds.get(x.id) || x.cwd || "" }));
 			const facts = mainFacts(sessions, panes, boardDir, now, (file) => { try { return statSync(file).mtimeMs; } catch { return undefined; } },
-				(id, pane) => (pane !== undefined && monitors.has(pane)) || armedLoop(join(homedir(), ".pi", "loops"), id, now), o.workerPoints?.(), o.watches, worked);
+				(id, pane) => (pane !== undefined && monitors.has(pane)) || armedLoop(join(homedir(), ".pi", "loops"), id, now), o.workerPoints?.(), o.watches, worked, o.unattended() ? ((open) => (id: string) => open.get(id))(new Map(readCaps(capDir(boardDir), now, true).map((c) => [c.session, c.runs]))) : undefined);
 			// The same pane facts as the ally board, kept in memory only. Never substitute a session id for a missing name.
 			const mains = new Set(panes.filter(p => p.tokens?.sb_role === "main").map(p => p.pane_id));
 			o.activity?.(facts, new Map(sessions.flatMap(x => mains.has(x.herdrLocation?.paneId ?? "") && cwds.get(x.id) ? [[x.id, { cwd: cwds.get(x.id)!, name: x.name ?? "" }] as const] : [])));
