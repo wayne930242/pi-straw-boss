@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join as path } from "node:path";
 import { test } from "node:test";
-import { askClosed, askYield, attach, cap, drop, join, order, pairsOf, pause, placeText, resume, start, suggest } from "../src/lineops.ts";
+import { adopted, askClosed, askYield, attach, cap, drop, join, order, pairsOf, pause, placeText, resume, start, suggest } from "../src/lineops.ts";
 import { ANSWER_MS, able, type Entry, KEEP_MS, type Ticket, type Turn, WORD_MS } from "../src/lines.ts";
 import { lineText } from "../src/linetext.ts";
 import { resourcesOf } from "../src/server/logbook.ts";
@@ -80,6 +80,19 @@ test("a started turn never passes by itself while its session lives, however lon
 	w.pass(MIN, next.look);
 	assert.ok(next.got.turn);
 	assert.deepEqual(w.line.past().map((r) => [r.id, r.end]), [[id, "dead"]]);
+});
+
+test("a resumed subagent has the entry of its earlier run: another run id, the same conversation, and the pi the server put it in; a sibling that shares the conversation's id has not", () => {
+	const w = world(), first = w.session("run-1"), id = first.join("pictures", { to: "chat" });
+	w.gone.add(first.pid);
+	const again = w.session("run-2"), sibling = w.session("run-3");
+	again.by.to = sibling.by.to = "chat";
+	assert.throws(() => again.start(id), /another session's/, "before the server moved the entry nothing says that it is this pi's");
+	w.change((t) => t.put(adopted(t.find(id)!.entry, { session: "run-1", pid: again.pid, started: "start", to: "chat" }), t.find(id)!.k)); // linewatch.ts, when the resumed pi connects
+	assert.throws(() => sibling.start(id), /another session's/);
+	assert.equal(again.start(id), true);
+	assert.equal(w.entry(id)!.session, "run-2");
+	assert.match(again.end(), /passed on/);
 });
 
 test("/reload changes nothing; a revived session and a successor have the entry again, in the line and with the turn", () => {

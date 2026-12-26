@@ -1,4 +1,4 @@
-import { attach, type Caller, changed, end, extend, join, order, start, withCli } from "../lineops.ts";
+import { attach, type Caller, changed, end, extend, join, order, start, withCli, yours } from "../lineops.ts";
 import { type Line, lineNames } from "../lines.ts";
 import { missText, parseSpan } from "../linetext.ts";
 import { seatOwner } from "../seat.ts";
@@ -47,7 +47,7 @@ export async function runJoined(sub: string, argv: readonly string[], io: JoinIo
 /** The line a call means: the one named, else the one the entry is on, else the only one with a joined entry of the caller. */
 function lineFor(io: JoinIo, by: Caller, id: string | undefined, named: string | undefined): Line {
 	if (named !== undefined) return io.open(named);
-	const found = lineNames(io.stateDir).filter((name) => { const look = io.open(name).look(), all = [...look.holders.flatMap((h) => h.entry ?? []), ...look.waiters.map((w) => w.entry)]; return all.some((e) => (id !== undefined ? e.id === id : e.kind === "join" && by.owns(e.session))); });
+	const found = lineNames(io.stateDir).filter((name) => { const look = io.open(name).look(), all = [...look.holders.flatMap((h) => h.entry ?? []), ...look.waiters.map((w) => w.entry)]; return all.some((e) => (id !== undefined ? e.id === id : e.kind === "join" && yours(by, e))); });
 	if (found.length === 1) return io.open(found[0]!);
 	throw new Error(id !== undefined ? `no entry ${id} is on any line: it left the line, or its turn is over` : found.length ? `you have entries on ${found.join(" and ")}: name the entry or its --line` : "you have no joined entry on any line: cli.mjs turn join makes one");
 }

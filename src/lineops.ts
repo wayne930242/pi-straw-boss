@@ -31,9 +31,11 @@ export async function changed<T>(line: Line, work: (t: Table) => T, ms = STEP_MS
 		await new Promise<void>((next) => setTimeout(next, 15 + Math.random() * 35));
 	}
 }
+/** Whether an entry is the caller's. A resumed subagent has a new run id and its old conversation, and the server has put the entry in the pi it lives in: the same pi, so no sibling's. */
+export const yours = (by: Caller, e: Entry): boolean => by.owns(e.session) || (by.to !== undefined && e.to === by.to && e.pid === by.pid);
 /** Takes over, in one line, the joined entries of `by` whose pi is gone, or that a predecessor entered. */
 export function adopt(t: Table, by: Caller): number {
-	const mine = entriesOf(t.look()).filter((e) => e.kind === "join" && by.owns(e.session) && (e.pid !== by.pid || e.left !== undefined || e.session !== by.session));
+	const mine = entriesOf(t.look()).filter((e) => e.kind === "join" && yours(by, e) && (e.pid !== by.pid || e.left !== undefined || e.session !== by.session));
 	for (const e of mine) t.put(adopted(e, by), t.find(e.id)?.k);
 	return mine.length;
 }
@@ -41,12 +43,12 @@ export function adopt(t: Table, by: Caller): number {
 /** The caller's joined entry: the one named, else its only one on the line. `ending`: a turn run may be named too once it has no process, so no monitor to stop. */
 function own(t: Table, line: string, by: Caller, id: string | undefined, ending = false): { entry: Entry; k?: number } {
 	adopt(t, by);
-	const mine = entriesOf(t.look()).filter((e) => e.kind === "join" && by.owns(e.session));
+	const mine = entriesOf(t.look()).filter((e) => e.kind === "join" && yours(by, e));
 	if (id !== undefined) {
 		const found = t.find(id);
 		if (!found) throw new Error(`no entry ${id} waits or has the turn on ${line}: it left the line, or its turn is over`);
 		if (found.entry.kind !== "join" && !(ending && found.entry.left !== undefined)) throw new Error(`${id} is a turn run: stop its monitor to end or leave it, or run it again with the same --key for another estimate`);
-		if (!by.owns(found.entry.session)) throw new Error(`${id} is another session's (${found.entry.name ?? found.entry.session})`);
+		if (!yours(by, found.entry)) throw new Error(`${id} is another session's (${found.entry.name ?? found.entry.session})`);
 		return found;
 	}
 	if (mine.length === 1) return t.find(mine[0]!.id)!;
@@ -80,7 +82,7 @@ export function carriesText(look: LineLook, id: string, carries: readonly string
 /** Joins with work that is not one command. A second join with the same key changes the estimate and cap of the entry it finds, in its place, and says whose work its run does too: that a holder may still say, at the cap it has. */
 export function join(t: Table, line: string, req: TurnRequest, by: Caller, now: number): { id: string; text: string; back: boolean } {
 	adopt(t, by);
-	const at = t.look().holders.find((h) => h.entry?.kind === "join" && h.entry.key === req.key && by.owns(h.entry.session)), books = at?.entry?.state === "offered" && req.booked !== undefined && !saidAgain(at.entry, req, now);
+	const at = t.look().holders.find((h) => h.entry?.kind === "join" && h.entry.key === req.key && yours(by, h.entry)), books = at?.entry?.state === "offered" && req.booked !== undefined && !saidAgain(at.entry, req, now);
 	if (books) t.back(at.entry!, at.k); // it does not want its turn now, but at that time
 	const has = books ? undefined : at?.entry;
 	if (has?.state === "held" && !req.carries) throw new Error(`${has.id} ${quoted(has)} has the turn on ${line} already: cli.mjs turn end ${has.id} passes it on`);
@@ -142,7 +144,7 @@ const agreeHow = (e: Entry, ids: readonly string[]) => `${e.kind === "join" ? "j
 /** Asks another entry's run to carry this one's work: it stands aside, and is done with that run when its session agreed (`carries`) and it ended done; else it has its old place back. */
 export function attach(t: Table, line: string, by: Caller, id: string | undefined, to: string, now: number): string {
 	const mine = id !== undefined ? t.find(id) : own(t, line, by, id), carrier = t.find(to);
-	if (!mine || !by.owns(mine.entry.session)) throw new Error(`no entry ${id} of yours waits on ${line}`);
+	if (!mine || !yours(by, mine.entry)) throw new Error(`no entry ${id} of yours waits on ${line}`);
 	const { entry: e, k } = mine;
 	if (k !== undefined) throw new Error(`${e.id} ${quoted(e)} has its turn already`);
 	if (!carrier) throw new Error(`no entry ${to} waits on ${line}`);
