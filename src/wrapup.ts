@@ -52,9 +52,9 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const probe = createProbe({ cfg, s, me }, d); // what still runs for this session (stillruns.ts)
 	const lead = leadWrap(kit, d, probe), parking = parkMain(kit, d, probe, name);
 	let parkHint: string | undefined;
-	const ready = async (): Promise<boolean> => {
+	const ready = async (ctx: ExtensionContext): Promise<boolean> => {
 		if ((await probe.nudge()).length) return false;
-		parkHint = await parking.hint();
+		parkHint = await parking.hint(ctx);
 		if (parkHint) return true;
 		const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed");
 		return open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now()) || lead.nudge(open.length > 0, nudge.clock.dueAt());

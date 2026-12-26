@@ -8,7 +8,7 @@ export const NUDGE_TEXT = nudge(ASK), AWAY_NUDGE = nudge(PARK);
 /** The worker's nudge (wrapup.ts): a worker opened for a teammate's device, idle 15 minutes with nothing running and no final report (docs/specs/2026-11-26-ally-workers.md). */
 export const WORKER_NUDGE = "sb: you have been idle 15 minutes. Finish the brief now, or send your final report with call_tower why: milestone (blocked or done): it is your only one, and your pane closes after it. At 60 minutes idle without it the box stops you and keeps your worktree.";
 /** `boss_wrap`'s description (wrapup.ts): every main that has the tool, on every turn. */
-export const WRAP_DESCRIPTION = "Close: summary; auto mode approves except due posts. On request: save/leave; backlog preview then token. Long waits: park:{until,why,watch?}; false cancels. Stay for boss.";
+export const WRAP_DESCRIPTION = "Close: summary; save/leave on request; backlog preview then token. Long waits: park:{until,why,watch?}; false cancels. waitsOn:timer with until only for a date needing nobody’s answer.";
 /** The standing main's wake (idlewake.ts `armWake`): a standing main idle 2 hours with nothing armed. */
 export const ARM_TEXT = "sb: you have nothing armed (no watch, monitor, or loop). Re-arm what you mind from your handoff or board, or say in your todos why nothing needs watching.";
 /** A standing main's lines in every text that brings it back (revive.ts: a revive, a handover; session.ts: a Herdr restart that resumed it): it minds by what it arms, and nothing it armed survived

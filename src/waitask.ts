@@ -215,7 +215,7 @@ export function createWaitAsk(d: WaitAskDeps) {
 			// A stop landing during any settle: each card already cleared this round gets its held notice recovered, once.
 			if (signal?.aborted) for (const c of cleared) (await memory(c.workspace, { op: "wait-notice", id: c.id, recover: true }).catch(() => undefined))?.ok === true && (late = true);
 		}
-		return { text: [...lines, ...(asker && pressed && !late ? ["This is the boss's answer: no wait_card message follows."] : [])].join("\n"), details: { asked: queue.length } };
+		return { text: [...lines, ...(asker && pressed && !late ? ["This is the boss's answer: no wait_card message follows."] : [])].join("\n"), details: { asked: queue.length, ...(asker && pressed && !late && { answered: true }) } };
 	};
 }
 

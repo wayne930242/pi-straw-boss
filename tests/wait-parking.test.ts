@@ -14,7 +14,7 @@ import { readItems, poolKey } from '../src/pool/store.ts';
 let world = new World();
 afterEach(async () => { await world.stopAll(); world = new World(); });
 const id = 'faceb00c-0000-4000-8000-000000000000', hour = 3600000;
-async function rig(wait = '', hours = 4, card = false) {
+async function rig(wait = 'timer', hours = 4, card = false) {
 	const dir = world.stateDir, root = mkdtempSync(join(tmpdir(), 'sb-park-')), cwd = join(root, 'checkout'), now = Date.now(), clock = { now };
 	mkdirSync(cwd); mkdirSync(join(root, 'sessions'));
 	world.herdr.workspaces[0]!.worktree = { checkout_path: cwd };
@@ -43,7 +43,7 @@ test('one idle notice for long waits, with the parking call; nothing is posted',
 	assert.equal(readItems(w.dir, poolKey(w.cwd).key).length, 0);
 });
 test('a known end one hour away stays; an overdue timer or ready work cannot park', async () => {
-	const w = await rig('', 1.5); assert.equal((await w.look()).length, 0);
+	const w = await rig('timer', 1.5); assert.equal((await w.look()).length, 0);
 	await assert.rejects(w.ask(), /hour/);
 	w.clock.now += 2 * hour; await assert.rejects(w.ask(), /ready|due/);
 	w.ledger.commit([{ id: 1, subject: 'Do now', status: 'pending' }]); await assert.rejects(w.ask(), /ready/);
@@ -51,11 +51,11 @@ test('a known end one hour away stays; an overdue timer or ready work cannot par
 for (const wait of ['customer choice through the boss', '等客戶回覆，由老闆轉達', 'unknown', 'approval', 'plain CLI reply', 'direct broker on another machine']) test(`stay reachable: ${wait}`, async () => {
 	const w = await rig(wait);
 	assert.match(String((await w.look())[0]?.content), /#1/);
-	await assert.rejects(w.ask(), /CLI|broker/.test(wait) ? /broker|CLI/ : /boss|unclear/);
+	await assert.rejects(w.ask(), /unclear.*timer/i);
 	assert.equal(loadRecord(w.role)?.ended, undefined);
 });
 test('a main with an unanswered card neither parks nor wraps, even after clearing its ledger', async () => {
-	const w = await rig('', 4, true);
+	const w = await rig('timer', 4, true);
 	await assert.rejects(w.ask(), /W7/);
 	w.ledger.commit([]);
 	await assert.rejects(w.a.tool('boss_wrap', { summary: 'Done' }), /W7/);
@@ -110,21 +110,53 @@ test('late input after the quit request does not undo an ordinary wrap', async (
 	assert.ok(loadRecord(w.role)?.wrapped);
 });
 
-test('a pure timer has no waiting words; an outside reply or an unanswered question stays here', async () => {
-	const w = await rig();
-	for (const subject of ['等業主回信', '等廠商報價', '等 Molly 給檔案', '待主管決定', '等負責人看過', "wait for the vendor’s quote", 'after the owner decides', 'until the other side answers', 'await the quote', 'quote pending']) {
+test('both reviews: prose cannot prove a timer, in either language or even for dates', async () => {
+	const w = await rig(''), accepted: string[] = [];
+	for (const subject of [
+		'等業主回信', '等廠商報價', '等 Molly 給檔案', '待主管決定', '等小葵看過', "wait for the vendor's quote", 'after the owner decides', '業主簽約後接續',
+		'業主週五給圖檔後匯入', '跟 Molly 拿新版報價單', '收到廠商報價後更新成本表', '催林經理簽核報銷單', '1/6 問業主圖面改好了沒',
+		'Import the CAD files once Molly sends them', 'Hear back from Acme on the contract', 'Follow up with Legal on the NDA', '等客戶確認樣品照片', "Wait for Kevin's go-ahead before the migration",
+		'1/5 早上看夜間備份有沒有成功', '元旦後把維護公告撤下', '下週一重跑效能測試，比對數字', 'Check the error rate a week into the rollout', 'Rotate the staging certificate on Jan 8', '1/8 更新 staging 憑證',
+		'等 1/5 凌晨備份跑完再看結果', '1/10 檢查使用者註冊數', 'After the Jan 5 release window, check the logs', 'Re-run the login e2e on Jan 5', 'Build window',
+	]) {
 		w.ledger.commit([{ id: 1, subject, metadata: { until: w.when(6) }, status: 'pending' }]);
-		await assert.rejects(w.ask(), /waitsOn/, subject);
+		try { await w.ask(); accepted.push(subject); await w.a.tool('boss_wrap', { park: false }); }
+		catch (e) { assert.match((e as Error).message, /waitsOn/); }
 	}
-	w.ledger.commit([{ id: 1, subject: 'Build window', metadata: { until: w.when(6) }, status: 'pending' }]);
-	const text = String((await w.look())[0]?.content);
-	assert.match(text, /outside person/); assert.match(text, /last.*question/);
-	w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: '你想用哪一份？' }] } });
+	assert.deepEqual(accepted, []);
+	const text = String((await w.look())[0]?.content); assert.match(text, /timer/); assert.doesNotMatch(text, /boss_wrap/);
+	await w.ask({ watch: { command: 'exit 75', cwd: w.cwd, minutes: 5 } });
+});
+
+test('a timer requires until; a timer or a valid link decides without reading the words', async () => {
+	const w = await rig('timer', 0); await assert.rejects(w.ask(), /timer.*until/);
+	for (const waitsOn of ['timer', 'car:abcd123']) {
+		w.ledger.commit([{ id: 1, subject: '檢查使用者註冊數', description: 'login', status: 'pending', metadata: { waitsOn, until: w.when(6) } }]);
+		await w.ask({ why: 'login' }); await w.a.tool('boss_wrap', { park: false });
+	}
+});
+
+for (const texts of [['要直接部署到正式機嗎？', '收到，車已落地。'], ['要直接部署到正式機嗎？', '好，我留著等。'], ['要用哪個方案？\n1. A\n2. B'], ['要直接部署到正式機嗎？你決定後我就動手。']]) test(`an unanswered question survives other messages: ${texts.join(' ')}`, async () => {
+	const w = await rig();
+	for (const text of texts) w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text }] } }, { type: 'custom_message', customType: 'intercom' });
+	assert.doesNotMatch(String((await w.look())[0]?.content), /boss_wrap/);
 	await assert.rejects(w.ask(), /unanswered question/);
-	w.a.transcript.push({ type: 'message', message: { role: 'user', content: '第二份。' } });
-	await w.ask(); await w.a.tool('boss_wrap', { park: false });
-	w.ledger.commit([{ id: 1, subject: '等待建置', metadata: { waitsOn: 'car:abcd123' }, status: 'pending' }]);
-	await w.ask();
+	w.a.transcript.push({ type: 'message', message: { role: 'user', content: '第二份。' } }); await w.ask();
+});
+
+test('code and quotations are not questions; a real tool or card answer counts, a cancellation does not', async () => {
+	const w = await rig();
+	const say = (message: unknown) => w.a.transcript.push({ type: 'message', message });
+	const accept = async () => { await w.ask(); await w.a.tool('boss_wrap', { park: false }); };
+	say({ role: 'assistant', content: '```ts\na ? b : c\n```\n> 何時？' }); await accept();
+	for (const toolName of ['ask_user_question', 'boss_wait_ask']) {
+		say({ role: 'assistant', content: 'Why?' }); say({ role: 'toolResult', toolName, details: { cancelled: true } });
+		await assert.rejects(w.ask(), /unanswered question/);
+		say({ role: 'toolResult', toolName, details: { answered: true } }); await accept();
+	}
+	say({ role: 'assistant', content: 'Proceed?' });
+	w.a.transcript.push({ type: 'custom_message', customType: 'intercom_message', details: { message: { content: { text: '[straw net from=tower id=sb-tower-wa role=tower kind=wait_card wait=W1] done' } } } });
+	await accept();
 });
 
 test('a tower that cannot reopen this file never lets it close', async () => {

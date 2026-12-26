@@ -12,7 +12,7 @@ import type { Kit } from './state.ts';
 import type { Probe } from './stillruns.ts';
 import type { WrapDeps } from './wrapup.ts';
 import { ledgerOfBranch } from './todo/replay.ts';
-import { mustStayForBoss, parkRequest, reminder, waiting } from './waitparking.ts';
+import { deadline, mustStayForBoss, parkRequest, reminder, waiting } from './waitparking.ts';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -39,21 +39,22 @@ function small(c: ExtensionContext) {
 
 export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string) {
 	const { s, pi, role, cfg, guiDir, me } = kit;
-	const list = () => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now());
+	const list = (input?: unknown) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string');
 	const eligible = () => role() === 'main' && !s.isTower && !s.isTrain && !s.lead && !s.remoteOrigin && !d.remote() && !s.openedBy?.startsWith('link:') && d.duty() === 'coordinator' && !leadSessions(guiDir).has(me());
 	const bossReason = async (strict = false) => {
-		try { return mustStayForBoss({ questions: await d.questions?.() ?? [], branch: s.branch() }, strict ? 'park' : 'wrap'); }
+		try { return mustStayForBoss({ questions: await d.questions?.() ?? [], ...(strict && { branch: s.branch(), draft: s.hasUI ? s.ui?.getEditorText?.() : undefined }) }); }
 		catch { return strict ? 'cannot check for open boss questions' : undefined; }
 	};
 	const checkBoss = async (strict = false) => {
 		const reason = await bossReason(strict);
 		if (reason) throw new Error(`Stay open: ${reason}`);
 	};
-	const hint = async () => {
+	const hint = async (c: ExtensionContext) => {
 		if (!eligible() || !towerRunsEnabled(guiDir)) return;
-		const text = reminder(list(), cfg.now()); if (!text) return;
-		const reason = await bossReason(true);
-		return reason ? `Stay open: ${reason}. Correct stale cards, do not ask again.` : text;
+		const waits = list(), text = reminder(waits, cfg.now());
+		if (!text || waits.refusal) return text;
+		try { await check(c, { until: deadline(waits, cfg.now()), why: 'wait' }); return text; }
+		catch (e) { return `${(e as Error).message}. Stay open; do not ask again.`; }
 	};
 	let pending: { input: unknown; file: string; session: string; closingAt?: number; settling?: boolean } | undefined;
 	let generation = 0;
@@ -79,7 +80,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	async function check(c: ExtensionContext, input: unknown) {
 		if (!eligible() || s.saved.successor || s.saved.wrapped || s.stopped || s.closing || s.handing || s.rotating) throw new Error('Only a local coordinator main, not the lead, can park');
 		const file = s.file, session = me(), epoch = generation, cwd = c.cwd ?? cfg.cwd();
-		parkRequest(input, list(), cfg.now(), cwd, session, name());
+		parkRequest(input, list(input), cfg.now(), cwd, session, name());
 		if (!towerRunsEnabled(guiDir)) throw new Error('Stay open: tower runs are off; this server cannot wake you');
 		const { all, ps, sessions } = await d.reach.read();
 		const workspace = all.find(w => w.workspace_id === s.at.workspaceId);
@@ -94,11 +95,10 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (why.length) throw new Error(`Stay open: ${why.join('; ')}; monitors and loops do not come back`);
 		checkObligations(kit, session, true); // keep claims, but never abandon a handoff, offer, child or reply
 		poolAtWrap(guiDir, session, file, s.branch(), cfg.now(), 'park');
-		if (s.hasUI && s.ui?.getEditorText?.()?.trim()) throw new Error('Stay open: unsent draft');
 		if (c.hasPendingMessages()) throw new Error('Stay open: queued message');
 		if (waitsInQueue(guiDir, session, file, cfg.now())) throw new Error('Stay open: you hold a place in a resource line or launch queue');
 		if (epoch !== generation || session !== me() || s.file !== file || !eligible() || s.stopped || s.closing) throw new Error('The session changed while parking');
-		return { file, session, park: parkRequest(input, list(), cfg.now(), cwd, session, name()) };
+		return { file, session, park: parkRequest(input, list(input), cfg.now(), cwd, session, name()) };
 	}
 	async function request(c: ExtensionContext, input: unknown) {
 		if (input === false) {
