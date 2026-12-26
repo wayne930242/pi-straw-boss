@@ -3,7 +3,7 @@ import { sending } from './commandmail.ts';
 import { changePark, parkedRoles, type Sleeping, wakeParked } from './roles.ts';
 import { noteMissed } from './revive.ts';
 import { commandOwner, commandRecord } from './seat.ts';
-import { HOUR } from './waitparking.ts';
+import { lastAsk } from './waitparking.ts';
 
 export const ROUND = 'sb: parked questions for this command center. The local dialog handles them; do not ask again. ';
 export const waitingForBoss = (dir: string) => parkedRoles(dir).filter(r => r.park.boss && !r.park.wake && !r.park.failed && !r.park.joined).sort((a, b) => a.park.name.localeCompare(b.park.name));
@@ -15,7 +15,7 @@ export function roundsToday(dir: string, now: number) {
 	return (commandRecord(dir).read().rounds ?? []).filter(at => new Date(at).toDateString() === new Date(now).toDateString());
 }
 /** The server sends only a key. The holder reads the current rows when it actually has a screen. */
-export async function remindBoss(dir: string, now: number, send: (ws: string, to: string, text: string, id: string) => Promise<{status: string}>) {
+export async function remindBoss(dir: string, now: number, send?: (ws: string, to: string, text: string, id: string) => Promise<{status: string}>) {
 	const owner = commandOwner(dir, now, true);
 	if (!owner) return;
 	const due = waitingForBoss(dir).filter(({ park: p }) => p.boss!.next <= now && now < p.until);
@@ -23,7 +23,7 @@ export async function remindBoss(dir: string, now: number, send: (ws: string, to
 		for (const r of due) deferBoss(dir, r, now);
 		return;
 	}
-	if (!roundHours(now) || !due.length || due.some(({ park: { boss: b } }) => b!.owner === owner && now - (b!.sent ?? 0) < 10 * 60000)) return;
+	if (!send || !roundHours(now) || !due.length || due.some(({ park: { boss: b } }) => b!.owner === owner && now - (b!.sent ?? 0) < 10 * 60000)) return;
 	const key = randomUUID();
 	for (const r of due) changePark(dir, r.file, r.ended.at, p => p.wake || !p.boss || p.boss.next > now ? p : { ...p, boss: { ...p.boss, round: key, sent: now, owner } });
 	const sent = await send(due[0]!.workspace, owner, ROUND + key, `park-boss-${key}`).catch(() => undefined);
@@ -52,8 +52,7 @@ export function nextMorning(now: number) {
 export function deferBoss(dir: string, r: Sleeping, now: number, at?: number) {
 	changePark(dir, r.file, r.ended.at, p => {
 		if (!p.boss || p.wake) return p;
-		// If we already asked in the last hour, let the deadline itself reopen the tab.
-		const next = Math.min(at ?? nextMorning(now), p.until - HOUR > now ? p.until - HOUR : p.until);
+		const last = lastAsk(p.until), next = Math.min(at ?? nextMorning(now), last > now ? last : p.until);
 		return { ...p, boss: { ...p.boss, next, round: undefined, owner: undefined, sent: undefined } };
 	});
 }

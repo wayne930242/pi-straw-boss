@@ -84,6 +84,11 @@ function checkOf(value: unknown): Check {
 	if (process.platform === 'win32') throw new Error('check commands require process groups on this device');
 	return { command: value.command, cwd: value.cwd, minutes };
 }
+export function lastAsk(until: number) {
+	const at = new Date(until - HOUR), hour = at.getHours();
+	if (hour < 9) at.setDate(at.getDate() - 1);
+	return hour < 9 || hour >= 21 ? at.setHours(20, 59, 0, 0) : at.getTime();
+}
 export function delegation(input: unknown, now: number) {
 	if (!object(input) || input.boss === undefined) return;
 	const b = input.boss;
@@ -112,7 +117,7 @@ export function parkRequest(input: unknown, list: ReturnType<typeof waiting>, no
 	}
 	const b = delegation(input, now), end = Math.min(until, list.earliest);
 	if (b?.todo && !list.open.some(t => t.id === b.todo)) throw new Error('No such waiting todo');
-	return { session, name, cwd, why: input.why.trim(), until: end, ...(b && { boss: { need: b.need, next: object(input.boss) && input.boss.askAt !== undefined ? Math.min(b.next, end - HOUR) : b.next, card: b.card } }), tickets: list.tickets, links: [...links], ...(check && { check, next: now }) };
+	return { session, name, cwd, why: input.why.trim(), until: end, ...(b && { boss: { need: b.need, next: object(input.boss) && input.boss.askAt !== undefined ? Math.min(b.next, Math.max(now, lastAsk(end))) : b.next, card: b.card } }), tickets: list.tickets, links: [...links], ...(check && { check, next: now }) };
 }
 export function validPark(p: unknown, at: number): p is Parked {
 	if (!object(p) || typeof p.session !== 'string' || !p.session || typeof p.name !== 'string' || typeof p.why !== 'string' || typeof p.until !== 'number' || p.until <= at || p.until > at + 30 * DAY) return false;

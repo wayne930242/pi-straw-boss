@@ -88,7 +88,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 				}
 			}
 			for (const file of [...seen.keys()]) if (!dying.has(file)) seen.delete(file);
-			if (d.parking?.present?.() && d.parking.deliver && !d.recovering()) await remindBoss(d.stateDir, d.now(), d.parking.deliver);
+			if (d.parking && !d.recovering()) await remindBoss(d.stateDir, d.now(), d.parking.present?.() ? d.parking.deliver : undefined);
 			await closeouts(served);
 			checks.start(pending);
 		} catch (cause) {

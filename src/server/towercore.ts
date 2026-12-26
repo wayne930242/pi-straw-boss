@@ -23,7 +23,7 @@ import { type Entry, readMemory } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import type { createGate } from "./towergate.ts";
 import { rotatedFrom } from '../rotationmarks.ts';
-import { type ServiceRecord, towerDir } from "./towerstore.ts";
+import { HEAD_KEY, type ServiceRecord, towerDir, towerKeys } from "./towerstore.ts";
 
 /** What `residentOf` names when it could not read who holds the workspace. */
 export const UNKNOWN = "(unknown)";
@@ -76,10 +76,10 @@ export function wakeCarrier<T extends { client?: unknown; stopped: boolean }>(ch
 
 export function parkAnswer(slot: TowersOptions['slot'], workspaces: Iterable<string>, now: number, session: string, since: number, card?: string) {
 	const owners = card ? [session, ...rotatedFrom(slot.stateDir, session)] : [session];
-	let closed: string | undefined, unreadable = false;
-	for (const ws of workspaces) {
+	let closed: string | undefined;
+	for (const ws of card ? new Set([...workspaces, ...towerKeys(slot), HEAD_KEY]) : workspaces) {
 		const { memory, problem } = readMemory(slot, ws, now);
-		if (problem) unreadable = true;
+		if (problem) continue;
 		for (const e of memory.entries) {
 			if (e.kind !== 'wait' || !owners.includes(e.card?.from?.id ?? '')) continue;
 			if (card && e.id === card) {
@@ -88,7 +88,7 @@ export function parkAnswer(slot: TowersOptions['slot'], workspaces: Iterable<str
 			} else if (!card && Date.parse(e.response?.at ?? e.press?.at ?? '') >= since) return true;
 		}
 	}
-	return closed ?? (card && !unreadable ? `${card} is no longer open.` : false);
+	return closed ?? false;
 }
 
 export function createTowersCore(o: TowersOptions, hub: TowersHub) {

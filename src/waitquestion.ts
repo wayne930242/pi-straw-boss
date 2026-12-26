@@ -36,7 +36,7 @@ function localQuestion(ui: Pick<ExtensionContext["ui"], "custom">, status: (acti
 		if (opts.signal?.aborted) return;
 		const w = COPY[q.lang], options = [...q.options, ...(q.text ? [{ label: w.type, description: q.text }] : [])];
 		let abort: (() => void) | undefined;
-		const message = q.lang === "en" ? "Waiting for your answer" : "等你回答", mount = { overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%", maxHeight: "100%" }, blocked: { kind: "question", message } } as const;
+		const message = q.lang === "en" ? "Waiting for your answer" : "等你回答", mount = { signal: opts.signal, overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%", maxHeight: "100%" }, blocked: { kind: "question", message } } as const;
 		status(true, message);
 		try {
 			return await ui.custom<Answer | undefined>((tui, theme, _keys, done) => {

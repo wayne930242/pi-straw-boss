@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadRecord, parkRole, recordPath } from "../src/roles.ts";
+import { HEAD_KEY } from '../src/headkey.ts';
 import { ROUND } from '../src/parkboss.ts';
 import { mustStayForBoss } from '../src/waitparking.ts';
 import { keptText, readLedger } from '../src/revive.ts';
@@ -58,14 +59,21 @@ for (const op of ['round', 'round reply', 'quote', 'welcome', 'press', 'reply'])
 	tw.sessions = [];
 	const incoming = (text: string) => ({ role: 'custom', customType: 'intercom_message', details: { message: { content: { text } } } });
 	if (op.startsWith('round') || op === 'quote') {
-		const { a, say } = await takeSeat(() => at);
+		let clock = at;
+		const { a, say } = await takeSeat(() => clock);
 		if (op.startsWith('round')) {
 			const choices: string[][] = [];
-			Object.assign(a.ui, { input: async () => quote, select: async (_: string, items: string[]) => { choices.push(items); return items.find(i => i.includes(choices.length === 1 ? 'W1' : op === 'round' ? 'Blue' : 'Reply')); } });
+			Object.assign(a.ui, { input: async (_: string, _hint: string | undefined, opts: { signal: AbortSignal }) => {
+				clock += 61000; ticks.forEach(fn => fn()); assert.equal(opts.signal.aborted, false); return quote;
+			}, select: async (_: string, items: string[]) => { choices.push(items); return items.find(i => i.includes(choices.length === 1 ? 'W1' : op === 'round' ? 'Blue' : 'Reply')); } });
 			await a.fire('message_start', { message: incoming(ROUND + 'round') });
 			await until(() => choices.length === 2, 'choice card'); assert.match(choices[1]!.join(' '), /Blue.*Red/);
 		} else {
-			await say(quote); await a.tool('call_peer', { to: 'main', of: 'Colors', quote, message: 'Sample' });
+			const unrelated = 'Rename the folder.'; await say(unrelated);
+			const receipt = await a.tool('call_peer', { to: 'main', of: 'Colors', quote: unrelated, message: 'Keep both copies.' });
+			assert.match(words(receipt), /W1 stays open.*boss_wait_ask.*quote.*where/);
+			assert.equal(loadMemory(tw.slot, 'wA').memory.entries[0]!.state, 'open');
+			const kept = readLedger(dir, file).missed; assert.equal(kept.length, 1); assert.match(kept[0]!.text, /Rename the folder.*Keep both copies/s); return;
 		}
 		await until(() => loadRecord(path)?.park?.wake, 'card wake');
 		assert.equal(loadMemory(tw.slot, 'wA').memory.entries[0]!.state, 'answered');
@@ -86,6 +94,16 @@ for (const op of ['round', 'round reply', 'quote', 'welcome', 'press', 'reply'])
 	}
 });
 
+test('a head card needs no running head service and missing memory proves nothing', async () => {
+	const { parkAnswer } = await import('../src/server/towercore.ts');
+	const e = loadMemory(tw.slot, 'wA').memory.entries[0]!;
+	updateMemory(tw.slot, HEAD_KEY, Date.now(), m => m.entries.push({ ...e, id: 'W3' }));
+	const answer = () => parkAnswer(tw.slot, ['missing'], Date.now(), 'charlie', 0, 'W3');
+	assert.equal(answer(), false);
+	updateMemory(tw.slot, HEAD_KEY, Date.now(), m => Object.assign(m.entries[0]!, { state: 'resolved', outcome: 'Closed.' }));
+	assert.equal(answer(), 'W3 resolved: Closed.');
+});
+
 test('a tower resolution wakes the parked raiser with its outcome; an open card is not an answer', async () => {
 	const { parkAnswer } = await import('../src/server/towercore.ts');
 	const answer = () => parkAnswer(tw.slot, ['wA'], Date.now(), 'charlie', 0, 'W1');
@@ -93,7 +111,7 @@ test('a tower resolution wakes the parked raiser with its outcome; an open card 
 	updateMemory(tw.slot, 'wA', Date.now(), m => Object.assign(m.entries[0]!, { state: 'resolved', outcome: 'No sample needed.' }));
 	assert.equal(answer(), 'W1 resolved: No sample needed.');
 	updateMemory(tw.slot, 'wA', Date.now(), m => { m.entries = []; });
-	assert.match(String(answer()), /W1.*no longer open/);
+	assert.equal(answer(), false, 'an absent card is unknown');
 });
 
 test("one question in three panes: the command center presses, both other dialogs close with the answer, the todo keeps unrelated waits", async () => {

@@ -106,6 +106,49 @@ test('/boss wait shows which tab needs a file and can wake that tab only', async
 	await h.a.command('wait'); assert.match(h.menus[0]?.join(' ') ?? '', /Wake now.*Build 2.*File 2/);
 	assert.deepEqual(w.rows().map(r => !!r.park.wake), [false, true]);
 });
+for (const end of [14, 21]) test(`an overnight deadline at +${end} hours gets the last daytime slot`, t => {
+	const w = rig(); t.after(w.grant('A')); w.add(1, end * HOUR); deferBoss(w.dir, w.rows()[0]!, start + 6 * HOUR);
+	assert.equal(w.rows()[0]!.park.boss!.next, start + 12 * HOUR - 60000);
+});
+test('Friday spent both rounds before he left; Saturday does not cost him a round', async t => {
+	const w = rig(); t.after(w.grant('A')); w.add(1); const seat = commandRecord(w.dir); seat.write({ ...seat.read(), rounds: [start, start + HOUR] });
+	w.clock.now += 2 * HOUR; w.clock.away = true; await w.sweep(); w.clock.now += DAY; w.clock.away = false; await w.sweep();
+	assert.equal(w.prompts.length, 0); assert.equal(w.rows()[0]!.park.boss!.next, start + 3 * DAY + HOUR);
+});
+test('View card reports an unreadable card once and keeps the same row', async t => {
+	const w = rig(); t.after(() => w.world.stopAll()); const h = await holder(w, ['View card', 'Not now']); w.add(1); const r = w.rows()[0]!;
+	changePark(w.dir, r.file, r.ended.at, p => ({ ...p, boss: { ...p.boss!, card: 'W1' } }));
+	w.clock.now += HOUR; await w.sweep(); await h.show(); await w.world.quiet();
+	assert.equal(h.a.notices.filter(m => /W1.*read/.test(m.text)).length, 1); assert.deepEqual(h.menus[1], h.menus[0]);
+});
+for (const end of ['timeout', 'wake', 'live']) test(`protect the reply while typing: ${end}`, async t => {
+	const w = rig(); t.after(() => w.world.stopAll()); const h = await holder(w, ['Done']), id = w.add(1); w.clock.now += HOUR;
+	const input = Promise.withResolvers<string | undefined>(), seen: AbortSignal[] = [];
+	Object.assign(h.a.ui, { input: (_title: string, _hint: unknown, opts: { signal: AbortSignal }) => { seen.push(opts.signal); opts.signal.addEventListener('abort', () => input.resolve(undefined)); return input.promise; } });
+	await w.sweep(); await h.show(); await until(() => seen.length, 'input'); h.submit.key('private draft', '');
+	const r = w.rows()[0]!;
+	if (end === 'timeout') {
+		w.clock.now += 61000; h.tick(); assert.equal(seen[0]!.aborted, false); w.clock.now += 239000; h.tick(); await w.world.quiet();
+		assert.equal(seen[0]!.aborted, true); assert.equal(h.a.notices.filter(n => /not sent/.test(n.text)).length, 1); assert.doesNotMatch(JSON.stringify(h.a.notices), /private draft/); return;
+	}
+	changePark(w.dir, r.file, r.ended.at, p => ({ ...p, wake: 'ready' }));
+	if (end === 'wake') { h.tick(); assert.equal(seen[0]!.aborted, false); input.resolve('blue'); await w.world.quiet(); assert.match(readLedger(w.dir, r.file).missed[0]!.text, /blue/); return; }
+	await w.sweep(); const live = w.world.agent({ id, name: 'Build 1', pane: 'wA:p2', tab: 'wA:t2' }); await live.start(); await live.promote();
+	input.resolve('blue'); await w.world.quiet(); const hit = w.world.broker.delivered.find(x => x.to === id && x.message.includes('blue')); assert.ok(hit);
+	assert.equal(latestReceipt(w.dir, 'out')?.received, false);
+	await live.fire('message_start', { message: { role: 'custom', customType: 'intercom_message', details: { from: { id: h.a.id }, message: { content: { text: hit.message } } } } });
+	assert.equal(latestReceipt(w.dir, 'out')?.received, true);
+});
+test('a new confirm waits for the typed reply, then takes the slot without a second round menu', async t => {
+	const w = rig(); t.after(() => w.world.stopAll()); const h = await holder(w, ['Done']); w.add(1); w.add(2); w.clock.now += HOUR;
+	const input = Promise.withResolvers<string>(), entered = Promise.withResolvers<void>();
+	Object.assign(h.a.ui, { input: () => { entered.resolve(); return input.promise; } });
+	await w.sweep(); await h.show(); await entered.promise;
+	const give = h.a.tool('boss_duty', { command: false, reason: 'leaving' }); await w.world.quiet();
+	assert.equal(h.a.dialogs.length, 1); input.resolve('sent first'); await until(() => h.a.dialogs.length === 2, 'confirm');
+	assert.equal(h.menus.length, 1); assert.match(readLedger(w.dir, w.rows()[0]!.file).missed[0]!.text, /sent first/);
+	h.a.dialogs[1]!.settle(true); await give;
+});
 test('a long need is complete once in the title, with one-line options and the act first', async t => {
 	const w = rig(); t.after(() => w.world.stopAll()); const h = await holder(w, []); w.add(1); const r = w.rows()[0]!;
 	const need = 'Please review ' + '這份資料'.repeat(100);

@@ -14,6 +14,7 @@ import { claimsReply } from '../src/server/claimops.ts';
 import { execFileSync } from 'node:child_process';
 import { openStore, storeDirFor } from '@weihung1017/work-store';
 import { claimOp } from '@weihung1017/work-store/rules';
+import { parkRequest, waiting } from '../src/waitparking.ts';
 import { IDLE_MS, WRAP_MESSAGE } from '../src/wrapup.ts';
 import { postItem, readItems, poolKey } from '../src/pool/store.ts';
 
@@ -75,6 +76,12 @@ test('ordinary wrap keeps the known open card when the other questions are unrea
 test('a holder without round support cannot receive a delegated wait', async t => {
 	const w = await rig(); t.after(seat(w.dir)); commandRecord(w.dir).write({ at: w.now, holder: 'holder' });
 	await assert.rejects(w.ask({ boss: { ...boss, for: 'Release watch' } }), /command center/);
+});
+test('a late first ask is brought forward for a night deadline, but an unspecified time still waits half an hour', () => {
+	const now = new Date(2026, 11, 25, 15).getTime(), until = new Date(now + 8 * hour).toISOString();
+	const next = (at: number, askAt?: string) => parkRequest({ until, why: 'sample', boss: { need: 'File?', askAt } }, waiting([], at, false, {}), at, '/', id, 'Test').boss?.next;
+	assert.equal(next(now, until), now + 6 * hour - 60000);
+	assert.equal(next(now + 5.75 * hour), now + 6.25 * hour);
 });
 test('a parked reply through the command center covers the earlier question, ordinary mail does not', async () => {
 	const w = await rig();
