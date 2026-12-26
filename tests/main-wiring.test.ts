@@ -66,7 +66,10 @@ test("report() opens or closes the connect overlay before the core tells Zen the
 
 test("the overlay layer's dock holds the terminal card through the step slot, and a dialog that sent the user to a terminal gives the focus to the card it opened, not back to where the closing dialog was", () => {
 	const layer = readFileSync(new URL("../gui/layer.ts", import.meta.url), "utf8");
-	assert.match(layer, /mountStepSlot\(\{ dock, kit, showTerminal: deps\.showTerminal, openPane: \(key, name\) => terminal\.open\(key, name, true\) \}\)/);
+	assert.match(layer, /mountStepSlot\(\{ dock, kit, showTerminal: deps\.showTerminal, openPane: \(key, name\) => terminal\.open\(key, name, true\), conversation: deps\.conversation \}\)/);
+	// ADE: the card is its agent's, so the slot asks which conversation is open, and hears of a route change (stepslot.ts).
+	assert.match(main, /function conversation\(\) \{\n\tconst r = inAde\(\) \? core\.drawn\(\) : undefined;/);
+	assert.match(main, /panels\?\.turn\(\);/);
 	assert.match(layer, /stack\.close\(opened \? "go" : "close"\), opened && slot\.focus\(\)\)/);
 	assert.match(layer, /step: slot\.step,/);
 	assert.match(layer, /if \(net\) slot\.follow\(net\);/);

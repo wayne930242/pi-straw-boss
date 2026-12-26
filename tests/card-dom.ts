@@ -9,6 +9,7 @@ export class El {
 	onclick: ((e: { isTrusted: boolean }) => void) | null = null;
 	disabled = false;
 	value = "";
+	hidden = false;
 	classes = new Set<string>();
 	readonly tag: string;
 	constructor(tag: string) {
@@ -28,6 +29,12 @@ export class El {
 	}
 	set type(v: string) {
 		this.attrs.set("type", v);
+	}
+	toggleAttribute(name: string, on?: boolean) {
+		(on ?? !this.attrs.has(name)) ? this.attrs.set(name, "") : this.attrs.delete(name);
+	}
+	blur() {
+		if (page.focus === this) page.focus = undefined;
 	}
 	addEventListener(type: string, on: (e: Record<string, unknown>) => void) {
 		(this.handlers[type] ??= []).push(on);
