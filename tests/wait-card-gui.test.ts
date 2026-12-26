@@ -37,6 +37,17 @@ const press = (act: WaitPressView["act"], extra: Partial<WaitPressView> = {}): W
 const base = { phase: "open" as const, remote: false, open: true, now: NOW };
 const ids = (w: BossWait, extra: Partial<Parameters<typeof cardModel>[0]> = {}, o?: { locale: "en" | "zh-TW" }) => cardModel({ ...base, wait: w, ...extra }, o).buttons.map((b) => b.id);
 
+test("F008: a reply is with the raiser while the boss can still correct it", () => {
+	const model = cardModel({ ...base, wait: { ...wait(choice()), answered: new Date(NOW).toISOString() } });
+	assert.match(model.line, /Answered.*raiser/);
+	assert.equal(model.buttons.filter(b => b.id === "choose" && !b.disabled).length, 2);
+});
+
+test("F011: a reply on the card is not a chat with the head tower", () => {
+	assert.doesNotMatch(m.wc_b_reply_head(), /head tower/i);
+	assert.doesNotMatch(m.wc_b_reply_head({}, { locale: "zh-TW" }), /主塔台/);
+});
+
 test("the model: each kind has its buttons in order, the primary first, then the raiser, the reply box, and Skip", () => {
 	assert.deepEqual(ids(wait(acme())), ["done", "main", "reply", "skip"]);
 	assert.deepEqual(ids(wait(choice())), ["choose", "choose", "main", "reply", "skip"]);

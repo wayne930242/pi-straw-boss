@@ -12,7 +12,7 @@ export function targetsOf(net: Net | undefined, addressed: readonly string[], he
 		const svc = b.tower?.service, state = svc?.conversation && !svc.conversation.closing ? "talking" as const : svc?.run || b.tower?.mark === "working" ? "working" as const : undefined;
 		return { ws: b.id, label: b.label, ...(state ? { state } : {}) };
 	};
-	const seen = new Set<string>(), out: Target[] = [{ ws: HEAD_KEY, label: head }];
+	const seen = new Set<string>(), out: Target[] = [{ ws: HEAD_KEY, label: net?.head?.command || head }];
 	for (const ws of [...addressed].reverse()) if (!seen.has(ws)) (seen.add(ws), out.push(byId.get(ws) ? row(byId.get(ws)!) : { ws, label: ws }));
 	for (const b of bases) if (!seen.has(b.id)) (seen.add(b.id), out.push(row(b)));
 	return out;

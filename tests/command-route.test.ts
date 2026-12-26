@@ -109,7 +109,9 @@ for (const source of ["phone", "command"]) test(`F003: a ${source} reply to a he
 });
 
 test("the phone and command send to the holder, even during reload, and no run is woken; vacancy restores the old route", async () => {
-	assert.equal((await page("phone", true)).status, 200);
+	const phone = await page("phone", true);
+	assert.equal(phone.status, 200);
+	assert.equal((phone.body as { sentTo?: string }).sentTo, a.id, "F011: the POST tells Zen not to wait for a head echo");
 	assert.ok((await ask({ cmd: "head-event", text: "command" })).ok);
 	await a.stop("reload"); tw.sessions = [];
 	const client = tw.client(delivered()[0]!.from)!;

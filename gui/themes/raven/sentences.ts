@@ -95,7 +95,6 @@ export const SENTENCES: SentencePack = {
 		wc_raised_self_head: "鴉閣自己提出",
 		wc_p_words_head: "鴉閣的原話",
 		wc_b_restate_head: "請鴉閣重寫成卡片",
-		wc_b_reply_head: "回覆鴉閣",
 		wc_skip_tells_head: "略過會告訴鴉閣和 {name} 你不做這件事。",
 		wc_skip_tells_tower_head: "略過會告訴鴉閣你不做這件事。",
 		wc_pressed_restate_head: "已請鴉閣重寫",

@@ -243,6 +243,12 @@ test("the head's words are named for the head, its chapter divider speaks the pa
 	const unit = { name: "head tower", wakes: true, conversation: true, head: true } as Parameters<typeof placeholderOf>[0];
 	assert.equal(placeholderOf({ ...unit, conversation: false }), m.head_wakes(), "an absent or asleep head is woken");
 	assert.equal(placeholderOf(unit), m.head_continues(), "a live head continues the conversation, named for the head, never woken");
+	const { composerUnit } = await import("../gui/sessionfacts.ts");
+	const net = { bases: [], head: head({ command: "Sketches" }) } as unknown as Net;
+	const u = locate(net, "sb-head")!.u;
+	const { targetsOf } = await import("../gui/targets.ts");
+	assert.equal(targetsOf(net, [], "Head tower")[0]!.label, "Sketches", "F011: the target picker names the actual recipient");
+	assert.match(placeholderOf(composerUnit(u, { name: u.name, mk: u.mark, online: true, head: true })), /Sketches/, "F011: the box names the holder");
 	assert.match(m.head_continues({}, { locale: "zh-TW" }), /主塔台/);
 	assert.match(m.head_continues({}, { locale: "en" }), /head tower/);
 });

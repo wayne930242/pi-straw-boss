@@ -178,7 +178,12 @@ export function mountHead(io: HeadIo) {
 		stopTimer = when === undefined || when <= io.now() ? () => {} : io.later(draw, Math.max(0, when - io.now()) + 10);
 		const cards = io.cards(), news = cards + (hushed ? openWaits().size : 0); // a wait for the boss counts as a card while the strip rests; once he has called the lines up, it is in front of him
 		cue.set(news);
-		const say = cards > 0 ? m.zen_head_hint_click() : m.zen_head_hint();
+		const target = unit?.command ? m.command_who({ name: unit.command }) : undefined;
+		const say = target ?? (cards > 0 ? m.zen_head_hint_click() : m.zen_head_hint());
+		const placeholder = target ?? m.zen_head_placeholder();
+		box.setAttribute("placeholder", placeholder);
+		box.setAttribute("aria-label", placeholder);
+		el.setAttribute("aria-label", target ?? m.zen_head_label());
 		if (!off && hint.textContent !== say) hint.textContent = say; // Enter takes a card first while one waits; not rewritten when unchanged, so a press on the hint keeps its text node (WebKit drops the click otherwise)
 		hint.hidden = unfolded && !off;
 		form.hidden = !unfolded || off;
@@ -328,6 +333,7 @@ export function mountHead(io: HeadIo) {
 		try {
 			const r = await io.post("input", line.to ? { text: line.text, to: line.to, as: "send" } : { text, as: "send" });
 			if (r.ok && line.to) io.address?.(line.to);
+			if (r.ok && r.body.sentTo && pending.includes(mine)) pending.splice(pending.indexOf(mine), 1);
 			if (!r.ok) refuse(m.zen_head_refused({ reason: joined(r.body.reason ?? r.body.error ?? String(r.status)) }));
 		} catch {
 			refuse(m.zen_head_unreachable());
