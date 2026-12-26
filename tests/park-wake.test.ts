@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
-import { noteMissed, takeLock } from '../src/revive.ts';
+import { noteMissed, readLedger, takeLock } from '../src/revive.ts';
 import { writeCap } from '../src/capacity.ts';
 import { directRoute } from '../src/server/towerdirect.ts';
 import { boardSeam, boardText } from '../src/boardview.ts';
@@ -43,10 +43,22 @@ test('each parked record ends with the same conversation open and every kept mes
 		w.d.notice = (ws, text) => !!notices.push(`${ws}: ${text}`);
 		await w.restart().sweep(); assert.deepEqual(notices, []);
 		if (how === 'gone') w.clock.now += 12 * DAY; else wakeParked(w.dir, id, 'Wake now');
-		await w.restart().sweep(); await w.restart().sweep();
+		await w.restart().sweep(); w.clock.now += 59999; await w.restart().sweep();
+		assert.deepEqual(notices, []); assert.equal(w.read()?.failed, undefined);
+		w.clock.now++; await w.restart().sweep(); await w.restart().sweep();
 		assert.equal(notices.length, 1, how); assert.match(notices[0]!, /^head: .*pi --session/); assert.equal(w.calls.length, 0);
 		assert.ok(w.read()?.failed); assert.equal(w.read()?.told, true);
 	}
+});
+
+test('an unserved wait tells the next head just once and retries when its own tower returns', async () => {
+	const w = rig(), served = w.d.workspaces;
+	w.d.workspaces = async () => []; wakeParked(w.dir, id, 'Start');
+	await w.restart().sweep(); w.clock.now += 60000; await w.restart().sweep();
+	assert.match(w.read()?.failed ?? '', /No tower/); assert.deepEqual(w.notices, []); assert.ok(!w.read()?.told);
+	w.d.head = () => 'head'; await w.restart().sweep(); await w.restart().sweep(); assert.equal(w.notices.length, 1);
+	w.d.workspaces = served; await w.restart().sweep(); await w.restart().sweep();
+	assert.equal(w.calls.length, 1); assert.equal(w.read(), undefined);
 });
 
 test('the local board, owner lookup and topic purge still see the parked main after a week', async () => {
@@ -164,6 +176,29 @@ test('a failed launch retries once then notifies the workspace and leaves recove
 	for (let i = 0; i < 4; i++) { w.clock.now += HOUR; await w.restart().sweep(); }
 	assert.equal(w.calls.length, 2); assert.equal(w.notices.length, 1); assert.match(w.notices[0]!, /pi --session/); assert.match(w.read()?.failed ?? '', /launcher down/);
 });
+test('the original pane is draining; a non-main outside it with the same id gets the kept message', async () => {
+	const w = rig(), seen: string[] = [];
+	noteMissed(w.dir, w.file, w.at, 'tower', 'For the current owner');
+	w.d.parking!.deliver = async (_ws, to, text) => { assert.equal(to, id); seen.push(text); return { status: 'sent' }; };
+	w.d.sessions = async () => [{ id, herdrLocation: { status: 'current', paneId: 'p' } }]; await w.restart().sweep(); assert.equal(seen.length, 0);
+	w.d.sessions = async () => [{ id }]; await w.restart().sweep(); await w.restart().sweep();
+	assert.equal(seen.length, 1); assert.match(seen[0]!, /For the current owner/); assert.equal(w.read(), undefined);
+});
+
+test('a lost receipt and a new arrival retry the exact original batch and id, then send the new one', async () => {
+	const w = rig(), sent: { text: string; key: string }[] = [];
+	w.edit({ joined: true }); w.data.live = true; noteMissed(w.dir, w.file, w.at, 'tower', 'Blue.');
+	w.d.parking!.deliver = async (_ws, _to, text, key) => {
+		sent.push({ text, key });
+		if (sent.length === 1) { noteMissed(w.dir, w.file, w.at + 1, 'tower', 'Green.'); return { status: 'failed' }; }
+		return { status: 'sent' };
+	};
+	await w.restart().sweep(); w.clock.now += 60000; await w.restart().sweep();
+	assert.deepEqual(sent[1], sent[0]); assert.match(sent[1]!.text, /Blue\./); assert.doesNotMatch(sent[1]!.text, /Green\./);
+	assert.match(sent[2]!.text, /Green\./); assert.notEqual(sent[2]!.key, sent[1]!.key);
+	assert.deepEqual(readLedger(w.dir, w.file).missed, []); assert.equal(w.read(), undefined);
+});
+
 test('a late tower reply during hand delivery is not discarded; a restart does not repeat the welcome', async () => {
 	const w = rig(), seen: string[] = [];
 	const path = recordPath(w.dir, w.file);

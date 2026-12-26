@@ -114,9 +114,15 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 			return { ...p, failures, ...(failures >= 2 && { failed: reason.slice(0, 300) }) };
 		});
 		let p = r.record.park;
+		const unserved = `No tower serves workspace ${workspace}`;
+		if (served && (p.unservedAt !== undefined || p.failed === unserved)) {
+			const current = edit(x => ({ ...x, unservedAt: undefined, ...(x.failed === unserved && { failed: undefined, failures: 0, told: undefined }) }));
+			if (!current) continue;
+			p = current;
+		}
 		if (r.verdict.state === 'live') {
-			// The original pi may still be draining the terminal. A fresh role write proves the new one joined.
-			if (!p.joined && r.record.at <= since) continue;
+			// A hand start may not be main. Only the original pane can still be draining its quit.
+			if (r.originalPane && !p.joined && r.record.at <= since) continue;
 			let release: () => void;
 			try { release = takeLock(dir, file, d.now()); } catch { continue; }
 			try {
@@ -148,7 +154,9 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 				if (!wake && p.check && now >= (p.next ?? 0)) due.push(r);
 				if (!wake) continue;
 				if (!served) {
-					const failed = edit(x => ({ ...x, wake: x.wake ?? wake, failed: `No tower serves workspace ${workspace}` }));
+					// A service can disappear briefly while its tower registers again. Count elapsed time, not sweeps.
+					const failed = edit(x => ({ ...x, wake: x.wake ?? wake, unservedAt: x.unservedAt ?? now,
+						...(x.unservedAt !== undefined && now - x.unservedAt >= 60000 && { failed: unserved }) }));
 					if (failed) announce(failed);
 					continue;
 				}

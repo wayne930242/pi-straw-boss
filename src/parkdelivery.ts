@@ -16,12 +16,18 @@ export async function deliverPark(dir: string, row: DeadRow, send: ParkSend, now
 			changePark(dir, file, since, () => undefined);
 			return;
 		}
-		const held = heldHere(dir, now()), batch = missed.slice(0, 8);
-		const message = n ? keptText(batch) : parkWelcome(row, batch, held && heldLine(holderName(held)));
-		const result = await send(session, message, `park-${keyOf(file)}-${since}-${n}`);
+		// pi-intercom rejects a different payload under a replayed id. Freeze even the welcome and hold line before sending.
+		let pending = parkedDelivery?.since === since ? parkedDelivery.pending : undefined;
+		if (!pending) {
+			const held = heldHere(dir, now()), batch = missed.slice(0, 8);
+			pending = { text: n ? keptText(batch) : parkWelcome(row, batch, held && heldLine(holderName(held))), count: batch.length };
+			updateLedger(dir, file, now(), ledger => { ledger.parkedDelivery = { since, batches: n, pending }; });
+		}
+		const { text, count } = pending;
+		const result = await send(session, text, `park-${keyOf(file)}-${since}-${n}`);
 		if (result.status !== 'sent') throw new Error(`The reopened main did not take its message: ${result.detail ?? result.status}`);
 		updateLedger(dir, file, now(), ledger => {
-			ledger.missed.splice(0, batch.length);
+			ledger.missed.splice(0, count);
 			ledger.parkedDelivery = { since, batches: n + 1 };
 		});
 	}

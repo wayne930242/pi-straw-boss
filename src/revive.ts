@@ -128,7 +128,7 @@ export const deathKey = (file: string): string | undefined => {
 export interface Attempt { at: number; key: string; by: string; outcome: "revived" | "failed" | "refused"; asked?: boolean; reason?: string; error?: string; tab?: string; pane?: string }
 /** A message a tower could not deliver to the session while it was dead, kept for its revive handoff. */
 export interface Missed { at: number; from: string; text: string }
-export interface Ledger { v: 1; file: string; session: string; parkedDelivery?: { since: number; batches: number }; detections: { key: string; at: number }[]; attempts: Attempt[]; missed: Missed[] }
+export interface Ledger { v: 1; file: string; session: string; parkedDelivery?: { since: number; batches: number; pending?: { text: string; count: number } }; detections: { key: string; at: number }[]; attempts: Attempt[]; missed: Missed[] }
 
 export function readLedger(stateDir: string, file: string, session = idOfName(file) ?? ""): Ledger {
 	try {
@@ -221,6 +221,8 @@ export interface DeadRow {
 	file: string;
 	record: RoleRecord & { file: string };
 	verdict: DeadVerdict;
+	/** A parked role says where the old pane was, not where this id is now. */
+	originalPane?: boolean;
 	name?: string;
 	kind?: MainKind;
 	/** The record's opener as the main's caps and close read it (`sb_opened_by`): a sender's session id, `link:<device>`, an integrator's mark, or none (the boss opened it). */
@@ -262,15 +264,15 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		let mtimeMs: number | undefined;
 		try { mtimeMs = statSync(file).mtimeMs; } catch { /* gone */ }
 		const invalid = mtimeMs === undefined ? undefined : fileRefusal(file, { root: d.root, ...(d.checkout ? { checkout: d.checkout } : {}) });
-		const held = ps.some((p) => p.agent_session?.value === file), listed = sessions.some((s) => s.id === session);
+		const held = ps.find(p => p.agent_session?.value === file), listed = sessions.find(s => s.id === session);
 		const seen = d.seen?.(file);
-		const verdict = classify({ now: d.now, record, ...(invalid ? { invalid } : {}), ...(mtimeMs !== undefined ? { mtimeMs } : {}), held, listed, recovering: Boolean(d.recovering), ...(seen ? { seen } : {}) });
+		const verdict = classify({ now: d.now, record, ...(invalid ? { invalid } : {}), ...(mtimeMs !== undefined ? { mtimeMs } : {}), held: !!held, listed: !!listed, recovering: Boolean(d.recovering), ...(seen ? { seen } : {}) });
 		const notes = !d.allNotes && record.park ? { name: record.park.name } : d.allNotes || verdict.state === "dead" || verdict.state === "quit" || verdict.state === "restoring" ? sessionNotes(file) : {};
 		let board: string | undefined;
 		try { board = (JSON.parse(readFileSync(join(d.stateDir, "capacity", `${session}.json`), "utf8")) as { line?: { now?: unknown } }).line?.now as string | undefined; } catch { /* none */ }
 		const kind = notes.duty ?? record.duty, train = record.role === "train" ? record.train : undefined;
 		return {
-			session, file, record, verdict, ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
+			session, file, record, verdict, ...(record.park && { originalPane: (listed?.herdrLocation?.paneId ?? held?.pane_id) === record.pane }), ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
 			...(typeof board === "string" ? { board: line(board).slice(0, 120) } : {}), ...(mtimeMs !== undefined ? { ageMs: d.now - mtimeMs } : {}),
 			...(verdict.state === "dead" || verdict.state === "quit" ? { key: deathKey(file), orphans: countOrphans(file) } : {}),
 		};

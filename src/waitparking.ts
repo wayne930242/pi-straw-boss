@@ -10,7 +10,7 @@ export interface Check { command: string; cwd: string; minutes: number }
 export interface Parked {
 	session: string; name: string; cwd?: string; until: number; why: string; links: string[]; tickets: string[];
 	check?: Check; next?: number; errors?: number; output?: string;
-	wake?: string; joined?: boolean; red?: boolean; failures?: number; failed?: string; told?: boolean;
+	wake?: string; joined?: boolean; red?: boolean; failures?: number; failed?: string; told?: boolean; unservedAt?: number;
 }
 export const holdsPark = (p: Parked, now: number) => !p.failed || now < p.until;
 interface Row { id: number; subject: string; status: string; metadata?: unknown; description?: unknown }
