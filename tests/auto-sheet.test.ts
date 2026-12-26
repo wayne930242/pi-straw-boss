@@ -596,7 +596,7 @@ test("even after reading every option, a hidden sheet row needs a fresh press af
 		const t = await terminal(1); t.cards[0].questions![0].options = Array.from({ length: 8 }, (_, i) => `${i}` + "選".repeat(65));
 		const { done } = await t.open(); t.key(pg, pg, pg, pg); assert.doesNotMatch(t.draw(), /❯\s+1\./);
 		t.key(key); assert.doesNotMatch(t.draw(), /■|備註：/); assert.match(t.draw(), /❯\s+1\./);
-		t.key(key); if (key === "n") { assert.match(t.draw(), /備註：/); t.key(esc, esc); } else assert.match(t.draw(), /■ Q1/);
+		t.key(key); if (key === "n") { assert.match(t.draw(), /備註：/); t.key(esc); assert.doesNotMatch(t.draw(), /備註：/); } else assert.match(t.draw(), /■ Q1/);
 		t.key(esc); await done;
 	}
 });
