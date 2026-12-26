@@ -11,7 +11,7 @@ import { type Locale as Lang, localeOf } from "./locale.ts";
 import { syncWaitAnswers } from "./waitledger.ts";
 import { rotatedFrom } from "./rotationmarks.ts";
 import type { Kit } from "./state.ts";
-import { card, type CardEnd, keyOf, read, tabsOf, waitUi, type WaitUi } from "./waitcmd.ts";
+import { card, type CardEnd, keyOf, read, tabsOf, waitDrafts, waitUi, type WaitUi } from "./waitcmd.ts";
 import { type Listed, pending, pressedWord } from "./waitview.ts";
 
 // `boss_wait_ask` (docs/specs/2026-11-16-wait-cards-flow.md, C): an agent has sb put open wait cards in front of the boss again, in the terminal, one after another. The agent names cards and nothing else: each dialog is the
@@ -152,7 +152,7 @@ export function createWaitAsk(d: WaitAskDeps) {
 		};
 		const cleared: { workspace: string; id: string }[] = [];
 		/** One card's dialog, with the look at the list beside it: how it ended as the result's line, and why the round ends there, if it does. */
-		const firstShown = new Map<string, number>();
+		const firstShown = new Map<string, number>(), drafts = waitDrafts(d);
 		const show = async (row: Row, remaining: Row[], at: number): Promise<{ line: string; stop?: string } | { tab: number }> => {
 			const ac = new AbortController(), id = name(row), key = keyOf(row);
 			let cut: { line: string; stop?: string } | undefined, looking = false, opened = d.now(), selecting = false;
@@ -197,7 +197,7 @@ export function createWaitAsk(d: WaitAskDeps) {
 			const unwatch = watchDialog(d.every, () => void (!looking && !cut && ((looking = true), look().catch(() => {}).finally(() => (looking = false)))));
 			try {
 				for (;;) {
-					const done: CardEnd = await card({ lang: d.lang, tell: d.tell, ask: q => d.ask(asker ? { ...q, asker } : q), memory, ui: shown, workspaces: none, tabs: none, focus: async () => {} }, listed.auto, row.tower, row.wait, { ask: true, ...(remaining.length > 1 ? { next: true } : {}) }, { ...terminalOnlyOpts(), signal: ac.signal }, question ? tabsOf(remaining, at) : undefined);
+					const done: CardEnd = await card({ drafts, lang: d.lang, tell: d.tell, ask: q => d.ask(asker ? { ...q, asker } : q), memory, ui: shown, workspaces: none, tabs: none, focus: async () => {} }, listed.auto, row.tower, row.wait, { ask: true, ...(remaining.length > 1 ? { next: true } : {}) }, { ...terminalOnlyOpts(), signal: ac.signal }, question ? tabsOf(remaining, at) : undefined);
 					if (done.kind === "pressed") {
 						const mine = !!own && raisedBy(own, row);
 						if (mine) pressedAt.push({ workspace: row.tower.workspace, id: row.wait.id });
@@ -230,7 +230,7 @@ export function createWaitAsk(d: WaitAskDeps) {
 				for (const r of remaining) (auto || left.set(keyOf(r), d.now()), lines.push(`${name(r)}: ${firstShown.has(keyOf(r)) ? "left unanswered" : "not shown"} (${out.stop}); ${auto ? "it stays parked for the boss." : STAYS}`));
 				break;
 			}
-		}));
+		})).finally(drafts.close);
 		// The raiser that asked is told by this result alone: the server sends it no `wait_card` for its own ask. A turn stopped after the press never gets the result: sb sends the notice then, and drops what it held once the result does come.
 		if (asker) {
 			for (const p of pressedAt) await settle(p.workspace, p.id);

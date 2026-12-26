@@ -12,10 +12,10 @@ interface Common {
 }
 interface Card extends Common {
 	header?: string; question: string; context?: string[]; options: Choice[];
-	input?: Editor; note?: string; noteEditor?: Editor;
+	input?: Editor; note?: string; noteDraft?: string; noteEditor?: Editor;
 }
 interface Submit extends Common {
-	review: Review[]; counts?: string[]; prompt: string; actions: string[];
+	review: Review[]; drafts?: string[]; counts?: string[]; prompt: string; actions: string[];
 }
 type Paint = Pick<Theme, "fg" | "bg" | "bold">;
 export const typeLabel = (lang: Locale) => lang === "en" ? "Type something." : "自行輸入。";
@@ -62,7 +62,8 @@ export class AskPage {
 	scroll: number | undefined = 0;
 	page(data: string) {
 		const step = matchesKey(data, "pageDown") ? 1 : matchesKey(data, "pageUp") ? -1 : 0;
-		if (step) this.scroll = Math.min(this.max, Math.max(0, this.start + step * Math.max(1, this.end - this.start - this.pinned - 1)));
+		// Several repeats can arrive before the next paint. Accumulate them from the requested offset.
+		if (step) this.scroll = Math.min(this.max, Math.max(0, Math.min(this.max, this.scroll ?? this.start) + step * Math.max(1, this.end - this.start - this.pinned - 1)));
 		return !!step;
 	}
 }
@@ -88,15 +89,16 @@ export function drawAsk(theme: Paint, width: number, height: number, page: AskPa
 			body.push(...wrap(muted(` ● ${r.label}`)), ...wrap(`   ${muted("→")} ${theme.fg("text", r.answer)}`));
 			if (r.note) body.push(...wrap(dim(`     ${saved} ${r.note}`)));
 		}
+		for (const draft of v.drafts ?? []) body.push(...wrap(muted(draft)));
 		for (const line of v.counts ?? []) foot.push(...wrap(line));
 		foot.push(...wrap(muted(v.prompt)));
 		v.actions.forEach((label, i) => foot.push(`${i === v.index ? "❯" : " "} ${i + 1}. ${i === v.index ? selected(label) : theme.fg("text", label)}`));
 	} else {
 		if (!v.tabs && v.header) heading.push(...wrap(theme.bg("selectedBg", ` ${v.header} `)), "");
 		heading.push(...wrap(theme.bold(v.question)), "");
+		page.first = heading.length; // Include the risks above the options when tracking unseen lines.
 		for (const line of v.context ?? []) body.push(...wrap(dim(line)));
 		if (v.context?.length) body.push("");
-		page.first = heading.length + body.length;
 		const digits = String(v.options.length).length, indent = " ".repeat(4 + digits), room = cols - indent.length;
 		v.options.forEach((o, i) => {
 			const active = v.index === i, prefix = `${active ? "❯" : " "} ${String(i + 1).padStart(digits)}. `, before = body.length;
@@ -116,9 +118,10 @@ export function drawAsk(theme: Paint, width: number, height: number, page: AskPa
 		body.push(...wrap(muted(zh ? "備註：" : "Notes:")), ...v.noteEditor.render(cols), "");
 		size = body.length - focus;
 	} else if (!review && v.note) body.push(cut(` ${dim(`${saved} ${v.note.split("\n")[0]}${v.note.includes("\n") ? " …" : ""}`)}`));
+	if (!review && v.noteDraft) body.push(cut(` ${dim(`${zh ? "備註草稿，尚未附上" : "Note draft, not attached"}: ${v.noteDraft}`)}`));
 	const editing = !review && (v.input || v.noteEditor);
 	if (v.notes && !editing) hints.push(zh ? "按 n 新增備註" : review ? "n to add a note" : "n to add notes");
-	if (v.tabs && !review) hints.push(zh ? "Tab 切換問題" : "Tab to switch questions");
+	if (v.tabs && !review && !editing) hints.push(zh ? "Tab 切換問題" : "Tab to switch questions");
 	hints.push(zh ? "Esc 取消" : "Esc to cancel");
 	if (!review) hints.push(zh ? "Ctrl+] 收合" : "Ctrl+] to collapse");
 	if (editing) hints.push(zh ? "Shift+Enter 換行" : "Shift+Enter for newline");

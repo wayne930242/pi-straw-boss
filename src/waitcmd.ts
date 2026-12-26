@@ -3,6 +3,7 @@ import type { Here } from "./heremark.ts";
 import { terminalOnlyOpts } from "./intercept.ts";
 import { type Lang, matchWorkspaces, memoryWords, type ViewEntry, type ViewFrom } from "./memorycmd.ts";
 import { confirmSkip, pickAct, readText } from "./waitpick.ts";
+import { plain } from "./safetext.ts";
 import type { AskQuestion, Tabs } from "./waitquestion.ts";
 export { waitUi } from "./waitquestion.ts";
 import { type Act, type Listed, type Nav, pending, rowsOf, rowText, type Tower, towerWord, WORDS } from "./waitview.ts";
@@ -61,7 +62,8 @@ export async function runWaitCommand(args: string, d: WaitCmdDeps): Promise<void
 	await asBoss(async () => {
 		try {
 			const only = parsed.workspace === undefined ? undefined : await resolveOnly(d, parsed.workspace);
-			await d.here(() => picker(d, only));
+			const drafts = waitDrafts(d);
+			await d.here(() => picker(d, only, drafts)).finally(drafts.close);
 		} catch (error) {
 			d.tell((error as Error).message, "error");
 		}
@@ -93,7 +95,7 @@ export async function read(d: Pick<WaitCmdDeps, "ask" | "own">, only: string | u
  * The picker: the list, then the card and its acts, until the boss leaves it or nothing is left. Every dialog is terminal-only. A card the boss answered (a press, a skip, a reply) or moved on from leads to the next one that still waits
  * and was not answered here; the list comes back for the way back, a refused press, and a skip or a reply not gone through with. A single card has no list: what ends its dialog ends the picker.
  */
-async function picker(d: WaitCmdDeps, only: string | undefined): Promise<void> {
+async function picker(d: WaitCmdDeps, only: string | undefined, drafts: WaitDrafts): Promise<void> {
 	const w = WORDS[d.lang], opts = terminalOnlyOpts(), answered = new Set<string>();
 	const parked = d.parked?.(only);
 	if (parked?.length) {
@@ -140,7 +142,7 @@ async function picker(d: WaitCmdDeps, only: string | undefined): Promise<void> {
 			} catch { /* No answer is inferred from a failed read. */ } finally { looking = false; }
 		}, 2000);
 		timer.unref?.();
-		const end = await card(d, auto, row.tower, row.wait, { ...(single ? {} : { all: true }), ...(rows.some((r, i) => i !== at && waits(r)) ? { next: true } : {}) }, { ...opts, signal: cancel.signal }, d.ui.question ? tabsOf(rows, at) : undefined).finally(() => { closed = true; clearInterval(timer); });
+		const end = await card({ ...d, drafts }, auto, row.tower, row.wait, { ...(single ? {} : { all: true }), ...(rows.some((r, i) => i !== at && waits(r)) ? { next: true } : {}) }, { ...opts, signal: cancel.signal }, d.ui.question ? tabsOf(rows, at) : undefined).finally(() => { closed = true; clearInterval(timer); });
 		from = undefined;
 		if (end.kind === "tab") { const target = rows[end.at]; if (!target) return; tab = keyOf(target); continue; }
 		if (end.kind === "cancelled") return;
@@ -169,10 +171,54 @@ export type CardEnd =
 	| { kind: "tab"; at: number } | { kind: "cancelled" }
 	| { kind: "pressed"; json: Record<string, unknown>; body?: Record<string, unknown> } | { kind: "refused"; why: string } | { kind: "replied"; text: string; marked: boolean }
 	| { kind: "kept" } | { kind: "left" } | { kind: "next" } | { kind: "switched" };
-export type CardDeps = Pick<WaitCmdDeps, "lang" | "tell" | "ask" | "memory" | "ui" | "workspaces" | "tabs" | "focus">;
+export type CardDeps = Pick<WaitCmdDeps, "lang" | "tell" | "ask" | "memory" | "ui" | "workspaces" | "tabs" | "focus"> & { drafts?: WaitDrafts };
+
+type WaitDrafts = ReturnType<typeof waitDrafts>;
+/** One local dialog, not a session. Tab positions change; namesakes in different towers must never share words. */
+export function waitDrafts(d: Pick<WaitCmdDeps, "lang" | "tell">) {
+	const kept = new Map<string, { label: string; text: string }>();
+	return {
+		bind(ui: WaitUi, tower: Tower, e: ViewEntry) {
+			const key = JSON.stringify([tower.workspace, e.id, e.at, e.response?.at, e.answered, e.press?.at]);
+			const question = ui.question, label = `${e.id} · ${tower.label}`;
+			const ask: AskQuestion | undefined = question && ((q, opts) => {
+				const id = (q.reason ? "reason:" : "reply:") + key;
+				return question(q, { ...opts, draft: {
+					text: q.text ? kept.get(id)?.text : undefined,
+					save(text) {
+						if (!q.text) return;
+						if (text.trim()) kept.set(id, { label, text }); else kept.delete(id);
+					},
+					any: () => kept.size > 0,
+				} });
+			});
+			return {
+				ui: ask ? { ...ui, question: ask } : ui,
+				sent(out: CardEnd) {
+					if (out.kind === "replied") kept.delete(`reply:${key}`);
+					if (out.kind === "pressed" && out.json.act === "decline") kept.delete(`reason:${key}`);
+				},
+			};
+		},
+		close() {
+			if (!kept.size) return;
+			const words = [...kept.values()].map(({ label, text }) => plain(`${label}\n${text}`));
+			d.tell([d.lang === "en" ? "Drafts not sent. Copy your words here:" : "草稿沒有送出，請複製以下內容：", ...words].join("\n"), "warning");
+			kept.clear();
+		},
+	};
+}
 
 /** One card: its acts, one chosen and carried out. The caller decides where its end leads. */
 export async function card(d: CardDeps, auto: boolean, tower: Tower, e: ViewEntry, nav: Nav, opts: { signal?: AbortSignal }, tabs?: Tabs): Promise<CardEnd> {
+	const drafts = d.drafts ?? waitDrafts(d), bound = drafts.bind(d.ui, tower, e);
+	try {
+		const out = await act({ ...d, ui: bound.ui }, auto, tower, e, nav, opts, tabs);
+		bound.sent(out); return out;
+	} finally { if (!d.drafts) drafts.close(); }
+}
+
+async function act(d: CardDeps, auto: boolean, tower: Tower, e: ViewEntry, nav: Nav, opts: { signal?: AbortSignal }, tabs?: Tabs): Promise<CardEnd> {
 	const w = WORDS[d.lang], { chosen, text: reply, tab } = await pickAct(d.ui, d.lang, auto, tower, e, nav, opts, tabs);
 	if (tab !== undefined) return { kind: "tab", at: tab };
 	if (!chosen && d.ui.question) return { kind: "cancelled" };

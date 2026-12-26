@@ -9,10 +9,13 @@ import type { WaitUi } from "./waitcmd.ts";
 export interface Tabs { labels: string[]; at: number; answered?: boolean[] }
 export interface Question {
 	lang: Lang; header: string; question: string; options: { label: string; description: string }[];
-	tabs?: Tabs; text?: string; editing?: boolean; confirm?: boolean;
+	tabs?: Tabs; text?: string; editing?: boolean; confirm?: boolean; reason?: boolean;
 }
 export type Answer = { kind: "option" | "text"; answer: string } | { kind: "tab"; at: number };
-export type AskQuestion = (q: Question, opts: { signal?: AbortSignal; activity?(editing: boolean): void }) => Promise<Answer | undefined>;
+export type AskQuestion = (q: Question, opts: {
+	signal?: AbortSignal; activity?(editing: boolean, typed?: boolean): void;
+	draft?: { text?: string; save(text: string): void; any(): boolean };
+}) => Promise<Answer | undefined>;
 
 // Custom dialogs do not get blocked.ts's select/input/confirm signal. Publish status only, never a prompt or answer.
 export function questionStatus(pi: Pick<ExtensionAPI, "events">, active: boolean, label: string) {
@@ -44,10 +47,18 @@ function localQuestion(ui: Pick<ExtensionContext["ui"], "custom">, status: (acti
 				opts.signal?.addEventListener("abort", abort, { once: true });
 				if (opts.signal?.aborted) queueMicrotask(abort);
 				const editor = askEditor(tui, theme), page = new AskPage(), editing = () => index === options.length && !!q.text;
+				if (opts.draft?.text) editor.setText(opts.draft.text);
+				const activity = () => {
+					const text = editor.getExpandedText();
+					opts.draft?.save(text);
+					const typed = opts.draft?.any() ?? !!text.trim();
+					opts.activity?.(editing() || typed, typed);
+				};
+				activity();
 				return {
 					invalidate: () => editor.invalidate(),
 					render(width) {
-						return drawAsk(theme, width, tui.terminal.rows, page, { ...q, index, collapsed, tabs: tabs?.labels.map((label, i) => ({ label, answered: tabs.answered?.[i] })), at: tabs?.at,
+						return drawAsk(theme, width, Math.floor(tui.terminal.rows * .7), page, { ...q, index, collapsed, tabs: tabs?.labels.map((label, i) => ({ label, answered: tabs.answered?.[i] })), at: tabs?.at,
 							options: q.text ? [...options, { label: editor.getText() || typeLabel(q.lang) }] : options,
 							input: editing() ? editor : undefined, context: q.editing && q.text ? [q.text] : undefined });
 					},
@@ -73,7 +84,7 @@ function localQuestion(ui: Pick<ExtensionContext["ui"], "custom">, status: (acti
 							if (!enter) index = digit;
 							if (q.options[index]) return finish({ kind: "option", answer: q.options[index].label });
 						} else return;
-						page.scroll = undefined; opts.activity?.(editing()); tui.requestRender();
+						page.scroll = undefined; activity(); tui.requestRender();
 					},
 				};
 			}, mount);

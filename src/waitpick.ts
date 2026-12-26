@@ -31,7 +31,7 @@ export async function pickAct(ui: WaitUi, lang: Lang, auto: boolean, tower: Towe
 
 export async function readText(ui: WaitUi, lang: Lang, header: string, title: string, skip: boolean, opts: { signal?: AbortSignal }) {
 	if (!ui.question) return ui.input(title, undefined, opts);
-	const a = await ui.question({ lang, header, question: title, options: [], editing: true, text: COPY[lang][skip ? "reason" : "reply"] }, opts);
+	const a = await ui.question({ lang, header, question: title, options: [], editing: true, reason: skip, text: COPY[lang][skip ? "reason" : "reply"] }, opts);
 	return !opts.signal?.aborted && a?.kind === "text" ? a.answer : undefined;
 }
 export async function confirmSkip(ui: WaitUi, lang: Lang, tower: Tower, e: ViewEntry, reason: string, opts: { signal?: AbortSignal }) {
