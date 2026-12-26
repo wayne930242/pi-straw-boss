@@ -8,6 +8,7 @@ import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
 import { headLine } from "./headline.ts";
+import { receiptLine } from "./headpage.ts";
 import type { Target } from "./targets.ts";
 import { mountTarget } from "./targetpicker.ts";
 
@@ -121,7 +122,8 @@ export function mountHead(io: HeadIo) {
 	// The target button at the start of the unfolded input (§5.1): the head, by name, until the boss picks a tower, which then becomes the companion (§5.3). Only with headless runs.
 	const picker = io.targets ? mountTarget({ rows: () => io.targets?.() ?? [], chosen: () => HEAD_KEY, pick: (t) => { if (t.ws === HEAD_KEY) return void box.focus(); const draft = box.value; box.value = ""; grow(); fold(); io.pick?.(t, draft); } }) : undefined;
 	const note = h("p", { class: "zen-head-note", role: "alert" }), form = h("form", { class: "zen-head-form" }, h("div", { class: "zen-head-row" }, ...(picker ? [picker.button] : []), box), note);
-	const el = h("section", { class: "zen-head", role: "group", "aria-label": m.zen_head_label() }, list, working, live, h("div", { class: "zen-head-meta" }, whole, cue.el), hint, form);
+	const receipts = h("p", { class: "command-receipts", role: "status" });
+	const el = h("section", { class: "zen-head", role: "group", "aria-label": m.zen_head_label() }, list, working, live, h("div", { class: "zen-head-meta" }, whole, cue.el), receipts, hint, form);
 	[working.hidden, form.hidden, el.hidden] = [true, true, true];
 	el.dataset.hushed = "";
 	let items: Item[] = [], ids = new Set<string>(), seen = false, showing = false, unfolded = false, busy = false, off = false;
@@ -358,6 +360,8 @@ export function mountHead(io: HeadIo) {
 		/** The head unit of the latest snapshot (none: the server runs no tower service); `ready` is whether a snapshot has come at all. */
 		sync(next: HeadUnit | undefined, ready: boolean) {
 			unit = next;
+			const line = receiptLine(next);
+			if (receipts.textContent !== line) receipts.textContent = line;
 			off = ready && !next;
 			el.hidden = !ready;
 			if (off) hint.textContent = m.zen_head_off();

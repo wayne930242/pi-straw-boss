@@ -177,7 +177,8 @@ test("the header says Head tower with its state, or that the first message opens
 	assert.equal(m.head_tower({}, zh), "主塔台");
 	const root = new El("div"), icon = new El("use"), title = new El("span"), small = new El("small"), line = new El("p"), absent = new El("p");
 	icon.className = "head-icon"; title.className = "head-title"; small.className = "head-kicker"; line.className = "head-line"; absent.className = "head-absent";
-	root.append(icon, title, small, line, absent);
+	const receipts = new El("p"); receipts.className = "command-receipts";
+	root.append(icon, title, small, line, absent, receipts);
 	small.dataset.m = "comms"; // the session template's kicker word, which retranslate() would write back on a view switch (RRB2-F001)
 	fillHeadTitle(root as unknown as HTMLElement, head({ state: "absent", service: undefined }));
 	assert.equal(small.dataset.m, undefined, "the head's kicker stays empty under every view");
@@ -185,7 +186,11 @@ test("the header says Head tower with its state, or that the first message opens
 	fillHeadTitle(root as unknown as HTMLElement, head({ state: "standing" }));
 	assert.equal(absent.hidden, true, "the line is for the head that is not open");
 	fillHeadTitle(root as unknown as HTMLElement, head({ state: "absent", command: "Sketches", commandReceipts: [{ name: "Sketches", at: NOW, received: true }, { name: "Print", at: NOW, received: false }] }));
-	assert.match(line.textContent, /Messages go to Sketches.*Sketches received it.*delivery to Print unconfirmed/);
+	assert.match(line.textContent, /Messages go to Sketches/);
+	assert.doesNotMatch(line.textContent, /received|unconfirmed/, "F005: neither receipt lives in the ellipsized title line");
+	assert.match(receipts.textContent, /Sketches received it.*delivery to Print unconfirmed/);
+	fillHeadTitle(root as unknown as HTMLElement, head({ command: null }));
+	assert.equal(receipts.textContent, "");
 	assert.equal(absent.hidden, true);
 	assert.match(headLine(head({ command: "Sketches" }), zh), /指揮中心：Sketches/);
 	assert.match(headLine(head({ command: null }), zh), /目前沒人接手/);

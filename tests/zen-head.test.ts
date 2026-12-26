@@ -134,6 +134,13 @@ test("under the circle stand the mindfulness line and the folded input with its 
 	assert.equal(r.calls.watch.at(-1), "sb-head", "the stream watches the head while the strip shows");
 });
 
+test("F005: even on the resting strip, both receipts live outside the fading, clamped chat lines", async () => {
+	const r = rig({ head: head({ command: "Sketches", commandReceipts: [{ name: "Sketches", at: 12345, received: true }, { name: "Print", at: 12346, received: false }] }) });
+	await r.start();
+	assert.match(r.by("command-receipts")[0]?.textContent ?? "", /Sketches received it.*delivery to Print unconfirmed/);
+	r.feed(net(head())); assert.equal(r.by("command-receipts")[0]?.textContent, "");
+});
+
 test("the strip keeps the lines in order, the newest last, and the whole text is in the line (the page clamps it, and shows as many as fit: three while quiet, zen.css); the mindfulness line stays away while any is clear", async () => {
 	const r = rig({ items: [bossLine("u1", "first", 1), headLine("a1", "second", 2), bossLine("u2", "third", 3), headLine("a2", "fourth\nwith a second line", 4)] });
 	await r.start();

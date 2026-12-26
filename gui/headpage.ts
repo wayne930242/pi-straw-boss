@@ -45,6 +45,13 @@ export function fillHeadButton(button: HTMLElement, head: HeadUnit | undefined, 
 /** The head's memory as its footer shows it: only when it holds a standing instruction, a decision, or a pending proposal (or cannot be read); waits alone, or nothing, leave no footer. */
 export const headMemory = (memory: MemorySummary | undefined) => (memory && (memory.standing || memory.decisions || memory.proposals.length || memory.problem) ? memory : undefined);
 
+export function receiptLine(head?: HeadUnit) {
+	return (head?.commandReceipts ?? []).map(({ name, at, received }) => {
+		const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+		return received ? m.command_received({ name, time }) : m.command_unconfirmed({ name, time });
+	}).join(" · ");
+}
+
 export const headLine = (head: HeadUnit, o?: Opts) => head.command === null ? m.command_empty({}, o) : head.command ? m.command_who({ name: head.command }, o) : (head.state === "absent" ? m.head_state_absent({}, o) : statusLine(head.service, head.mark, undefined, o));
 /** The page header: the crown where the comms logo is, the title, the state line, and the one line a head that is not open shows. */
 export function fillHeadTitle(root: HTMLElement, head: HeadUnit) {
@@ -53,11 +60,8 @@ export function fillHeadTitle(root: HTMLElement, head: HeadUnit) {
 	if (icon) (icon.dataset.icon = "crown", icon.setAttribute("href", iconRef("crown")));
 	const kicker = root.querySelector<HTMLElement>(".head-kicker"); if (kicker) delete kicker.dataset.m; set(".head-kicker", ""); // the comms template's word: retranslate() would write it back
 	set(".head-title", noun("head_tower"));
-	const receipts = (head.commandReceipts ?? []).map(({ name, at, received }) => {
-		const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-		return received ? m.command_received({ name, time }) : m.command_unconfirmed({ name, time });
-	});
-	set(".head-line", [headLine(head), ...receipts].join(" · "));
+	set(".head-line", headLine(head));
+	set(".command-receipts", receiptLine(head));
 	const absent = root.querySelector<HTMLElement>(".head-absent");
 	if (absent) (absent.hidden = head.state !== "absent" || !!head.command, set(".head-absent", m.head_absent()));
 }
