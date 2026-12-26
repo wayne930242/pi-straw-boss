@@ -46,7 +46,8 @@ export function boxSampler(slot:Slot,version:string,now:()=>number,stops:Readonl
  const missing=absent.filter(isOpen).map(w=>w.handle!).filter(Boolean),undelivered=absent.filter(w=>w.pendingLine&&!isOpen(w)).map(w=>w.handle!).filter(Boolean);
  rows.sort((a,b)=>Number(!!b.idle)-Number(!!a.idle));
  const closed=Object.entries(nightState(slot.stateDir).clocks).filter(([,c])=>c.closed||c.failed).map(([h,c])=>`${h} ${(c.name??'').slice(0,40)}${c.failed?' (open work needs manual revival)':''}`).slice(0,40);
- const report:Reports={...(closed.length&&{closed}),sb:version,points:dev.points,budget:dev.budget,room,rows:rows.slice(0,20),more:Math.max(0,rows.length-20),missing,undelivered};
+ const warning=nightState(slot.stateDir).warning?.slice(0,180);
+ const report:Reports={...(warning&&{warning}),...(closed.length&&{closed}),sb:version,points:dev.points,budget:dev.budget,room,rows:rows.slice(0,20),more:Math.max(0,rows.length-20),missing,undelivered};
  while(report.rows.length&&Buffer.byteLength(JSON.stringify(report))>48000){const longest=report.rows.reduce((a,b)=>a.todos.length>b.todos.length?a:b);if(!longest.todos.pop())break;}
  return report;
  };

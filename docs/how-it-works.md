@@ -481,8 +481,8 @@ The seat passes on handover and rotation and survives a reload. `boxes:false` gi
 This seat is independent of the command center and the project lead.
 
 **When the duty is away.** After five minutes without word from the controller or without anyone in the seat, or thirty minutes without a reply to a confirmed report, a box may ask one free main a minute to take the next Todo ticket. A main waiting for an answer can still take a ticket. The box checks `tower-mode` first. A hold or freeze still stops pickup.
-The duty can narrow the choice with `pool {action:"rule", device, text}` (up to 1,024 bytes). `board_read {only:"boxes"}` shows whether the box confirmed the rule. The main sees its date and text with the wake. If it finds nothing, the box asks again after an hour and then every two hours.
-A box reports each successful claim to the controller and its trusted boxes. If two boxes claim the same ticket, the earlier claim wins, with device id breaking a tie. The other main stops without releasing the ticket at the tracker.
+The duty can narrow the choice with `pool {action:"rule", device, text}` (up to 1,024 bytes). `board_read {only:"boxes"}` shows whether the box confirmed the rule. The main sees its date and text with the wake. If it finds nothing, the box asks one main every thirty minutes, choosing another free main when it can. A brief signal from a sleeping controller does not reset the wait: the controller must stay in touch for five minutes.
+A box reports confirmed claims to the controller and the other boxes. Each box needs `dispatch` trust for the others. If trust is missing or `tower-mode` fails, pickup stops and the duty sees why. Keep the result of `ttt claim` visible: without a bound work store, a command that discards its output can hide a successful claim. If two boxes claim the same ticket, the earlier claim wins, with device id breaking a tie. The other main stops without releasing the ticket at the tracker.
 
 **Questions from boxes.**
 For a roster member marked unattended, the following rules replace the usual workspace routing and time limits for questions, notices, waits and approvals without a named owner.

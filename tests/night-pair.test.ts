@@ -1,4 +1,13 @@
-import {test} from 'node:test';
+import {test,afterEach} from 'node:test';
+import {World} from './fakes.ts';
+import {topicsDir,readTopic} from '../src/topic.ts';
+import {claimIds} from '../src/pool/night.ts';
+import {recordPath} from '../src/roles.ts';
+import {writeFileSync} from 'node:fs';
+import {dirname} from 'node:path';
+import {ownTicket,untoldClaims} from '../src/server/boxnight.ts';
+const worlds:World[]=[];
+afterEach(async()=>{for(const w of worlds.splice(0))await w.stopAll();});
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -23,10 +32,13 @@ interface Snapshot {v:number;tasks:{id:number;subject:string}[]}
 const latest=(l:Awaited<ReturnType<typeof boxLedger>>):Snapshot=>({v:1,tasks:(ledgerList(l.branch())?.tasks??[]) as Snapshot['tasks']});
 async function ledgerStates(dir:string,session:string){
  const l=await boxLedger(dir,dir,session,()=>begin);
- if(session==='waiter')await l.execute({action:'create',subject:'ask duty',waitsOn:'wait:abcdef123456'});
+ if(session==='waiter'){
+  await l.execute({action:'create',subject:'ask duty',waitsOn:'wait:abcdef123456'});
+  await l.execute({action:'create',subject:'follow up',blockedBy:[1],metadata:{ticket:'OLD-5'}});
+ }
  if(session==='given')await l.execute({action:'create',subject:'given item',metadata:{ticket:'LAB-90'}});
  const free=latest(l),states=new Map<string,Snapshot>();
- for(const ticket of ['LAB-1','LAB-2','LAB-3']){
+ for(const ticket of Array.from({length:8},(_,i)=>`LAB-${i+1}`)){
   const result=await l.execute({action:'create',subject:ticket,metadata:{ticket:ticket.toLowerCase()}});
   const working=latest(l);assert.ok(working.tasks.some(t=>t.subject===ticket),JSON.stringify({result,working}));states.set(ticket,working);
   await l.execute({action:'update',id:working.tasks.find(t=>t.subject===ticket)!.id,status:'completed'});
@@ -34,25 +46,34 @@ async function ledgerStates(dir:string,session:string){
  }
  return {snapshot:free,states};
 }
-async function box(device:string,other:string,send:(from:string,m:PoolWire)=>void=()=>{}){
- const dir=tmp(),slot=slotOf(dir,{HOME:dir}),cap=join(dir,'capacity');mkdirSync(cap,{recursive:true});
+async function box(device:string,other:string,send:(from:string,m:PoolWire,to:string)=>void=()=>{}){
+ const world=new World();worlds.push(world);let opened='';world.autoMains({},()=>opened);
+ const tower=world.tower('tower-wA','wA:t7','wA:p7');await tower.start();
+ const dir=world.stateDir,slot=slotOf(dir,{HOME:dir}),cap=join(dir,'capacity');mkdirSync(cap,{recursive:true});
  let now=begin,allow=true,heard=0;const wakes:string[]=[],facts:MainFacts[]=[],ledgers=new Map<string,Awaited<ReturnType<typeof ledgerStates>>>();
- const h={deviceId:device,resolveTeammate:()=>({ok:true,team:'t'}),lastHeard:()=>heard,reportDelegate:()=>true,capsFor:()=>['report.v1'],policyOf:()=>({share:'status'}),boxPeers:()=>[other],sendPool:async(_:string,to:string,m:PoolWire)=>{if(to==='mac')send(device,m);}};
+ const h={deviceId:device,resolveTeammate:()=>({ok:true,team:'t'}),lastHeard:()=>heard,reportDelegate:()=>true,capsFor:()=>['report.v1'],policyOf:()=>({share:'status'}),boxPeers:()=>[other],sendPool:async(_:string,to:string,m:PoolWire)=>send(device,m,to)};
  const make=()=>boxLook(slot,()=>now,async()=>allow);let look=make();
  for(const session of ['waiter','integrator','given','empty']){
+  opened=session;const sender=`sender-${session}`,p=`wA:p${facts.length+10}`;
+  const agent=world.agent({id:sender,name:sender,pane:p,tab:'wA:t1'});await agent.start();await agent.promote();
+  await tower.tool('boss_open_main',{request:`Work on ${session}`,sender,label:session});
+  assert.equal(readTopic(topicsDir(dir),session)?.why,'opened by the tower');
   const ledgerDir=join(dir,session);mkdirSync(ledgerDir);ledgers.set(session,await ledgerStates(ledgerDir,session));
   facts.push({session,role:'main',workspace:'w',state:'idle',name:session,duty:session==='integrator'?'integrator':'coordinator',workers:[],worked:begin});
  }
- return {dir,device,wakes,ledgers,now:()=>now,restart:()=>{look=make();},allow:(x:boolean)=>allow=x,hear:()=>heard=now,
+ const gone=new Set<string>(),revived:string[]=[];
+ return {dir,device,wakes,ledgers,facts,gone,revived,now:()=>now,restart:()=>{look=make();},allow:(x:boolean)=>allow=x,hear:()=>heard=now,
  async tick(){
   for(const [session,l] of ledgers){
    const {snapshot}=l;
    const list=capTasksOf(snapshot);if(session==='waiter')assert.ok(list.some(t=>t.subject==='ask duty'));
    writeCap(cap,{v:1,session,updated:now,...capOfTodos(list,snapshot),...openOf(list,snapshot),tickets:ticketIndex.build(todosOf(snapshot)??[],[],now)});
   }
-  writeDevice(cap,joinCaps({mains:facts,caps:readCaps(cap,now,true),budget:2,load1:0,cores:8,unattended:true,now}));
+  const live=facts.filter(f=>!gone.has(f.session));
+  writeDevice(cap,joinCaps({mains:live,caps:readCaps(cap,now,true),budget:2,load1:0,cores:8,unattended:true,now}));
   const count=wakes.length;
-  await look(h as never,'mac',facts,undefined,()=>true,async id=>{assert.ok(['waiter','empty'].includes(id));wakes.push(id);return 'delivered';});
+  const towers={reportDeaths:()=>[...gone].map(session=>({session,record:{role:'main',workspace:'wA'},verdict:{state:'dead'},key:`dead-${session}`})),reviveReport:async(_:string,id:string)=>{revived.push(id);gone.delete(id);}};
+  await look(h as never,'mac',live,towers as never,()=>true,async id=>{assert.ok(['waiter','empty','next'].includes(id));wakes.push(id);return 'delivered';});
   now+=minute;assert.ok(wakes.length<=count+1);return wakes[count];
  }};
 }
@@ -90,9 +111,70 @@ test('eight hours, real waiting ledger, two boxes, staggered pickup, a restart a
   for(const ack of acks.splice(0))ack();
  }
  assert.equal(summaries.length,1);const summary=summaries[0]!;assert.equal(summary.match(/finished/g)?.length,2);
- // Two eligible mains per box: five empty searches each (5, 65, 185, 305, 425), plus three claims.
- assert.deepEqual(pair.map(b=>b.wakes.length),[12,11]);
+ // Sixteen empty searches per box plus three claims.
+ assert.deepEqual(pair.map(b=>b.wakes.length),[18,17]);
  console.log('night',pair.map(b=>b.wakes.length),taken.size,doubles,summaries.length,summary.match(/finished/g)?.length);
+});
+test('shared account: two independent lists, one-minute exchange, dark wakes, rotation, crash and three returns',async t=>{
+ const mac=tmp(),wire:{from:string;message:PoolWire;to:string;due:number}[]=[],post=seatReporter(mac),seen:string[]=[];
+ let i=0,claims=0,doubles=0,refused=0,stopped=0,rotated=false,crashed=false;
+ const send=(from:string,message:PoolWire,to:string)=>{wire.push({from,to,message:decodePool(encodePool(message)),due:i+1});};
+ const pair=[await box('a','b',send),await box('b','a',send)];
+ const tickets=[0,0,0,0,230,355,356,400].map((at,n)=>({at,id:`LAB-${n+1}`,done:0,taken:false}));
+ type Ticket=typeof tickets[number];
+ type Job={id:string;ticket:Ticket;finish:number};
+ const jobs=new Map<string,Job[]>(),pending=new Map<string,{id:string;list:Ticket[];due:number}[]>(),overlap=new Set<string>();
+ for(const b of pair){jobs.set(b.device,[]);pending.set(b.device,[]);}
+ const list=()=>tickets.filter(x=>x.at<=i&&!x.taken&&!x.done);
+ t.mock.timers.enable({apis:['setTimeout']});
+ for(;i<480;i++){
+  const on=i>=150&&i<160||i>=300&&i<312||i>=470;
+  for(const w of [...wire]){
+   if(w.due>i||w.to==='mac'&&!on)continue;wire.splice(wire.indexOf(w),1);
+   const b=pair.find(x=>x.device===w.to),peer=b&&w.from!=='mac'?{box:b.device,tell:(id:string,text:string)=>{
+    const busy=jobs.get(b.device)!,j=busy.find(j=>j.id===id&&text.includes(j.ticket.id));if(!j)return;
+    busy.splice(busy.indexOf(j),1);stopped++;b.ledgers.get(id)!.snapshot=b.ledgers.get(id)!.states.get(j.ticket.id+'-done')!;
+    pending.get(b.device)!.push({id,list:list(),due:i+1});
+   }}:undefined;
+   for(const reply of receiveNight(b?.dir??mac,delivered(w.message,w.from),w.from==='mac',!b,begin+i*minute,peer))send(w.to,reply,w.from);
+  }
+  for(const b of pair){
+   const busy=jobs.get(b.device)!,waiting=pending.get(b.device)!,other=b.device==='a'?'b':'a';
+   if(on||i%7===0)b.hear();
+   if(b.device==='b'&&i===18){
+    const j=busy[0]!;assert.ok(j);const old=j.id,file=join(b.dir,'sessions',`2026-12-26T00-00-00-000Z_${old}.jsonl`);
+    mkdirSync(dirname(recordPath(b.dir,file)),{recursive:true});writeFileSync(recordPath(b.dir,file),JSON.stringify({role:'main',pane:'w:p1',tab:'w:t1',workspace:'w',file,at:begin,handedOver:{to:'next',at:b.now()}}));
+    b.facts.find(f=>f.session===old)!.session='next';b.ledgers.set('next',b.ledgers.get(old)!);b.ledgers.delete(old);j.id='next';rotated=true;
+   }
+   if(b.device==='a'&&i===20){b.gone.add(busy[0]!.id);crashed=true;}
+   for(const j of [...busy])if(i>=j.finish&&!b.gone.has(j.id)){
+    assert.equal(++j.ticket.done,1);busy.splice(busy.indexOf(j),1);const l=b.ledgers.get(j.id)!;l.snapshot=l.states.get(j.ticket.id+'-done')!;
+   }
+   for(const p of [...waiting])if(p.due===i){
+    waiting.splice(waiting.indexOf(p),1);
+    assert.deepEqual(claimIds('ttt claim LAB-90','❌ Not claimed: LAB-90'),[]);refused++;
+    for(const ticket of p.list){
+     if(ticket.done||ownTicket(b.dir,ticket.id)||busy.some(j=>j.ticket===ticket))continue;
+     const [id]=claimIds(`cd work && ttt claim ${ticket.id} | tail -3`,'Next: bun type-check && bun lint');assert.equal(id,ticket.id);
+     ticket.taken=true;claims++;
+     const result=sendSelf(b.dir,'t','mac',handleOf(b.device,p.id),ticket.id,b.now(),async(_,to,m)=>send(b.device,m,to),on,[other],p.id,b.device);
+     t.mock.timers.tick(10001);if(!await result)continue;
+     const l=b.ledgers.get(p.id)!;l.snapshot=l.states.get(ticket.id)!;busy.push({id:p.id,ticket,finish:i+25});break;
+    }
+   }
+   const id=await b.tick();if(id)waiting.push({id,list:list(),due:i+(b.device==='a'?3:2)});
+  }
+  for(const x of tickets)if([...jobs.values()].flat().filter(j=>j.ticket===x).length>1){
+   assert.ok(!overlap.has(x.id),`${x.id} worked twice for more than one minute`);overlap.add(x.id);doubles++;
+  }
+  if(i===18)assert.ok(nightState(pair[1]!.dir).sent.some(r=>r.session==='next'&&!r.message.ended));
+  if(on)for(const r of untoldClaims(mac))await post('seat',begin+i*minute,{device:r.device,label:r.device,at:begin+i*minute,reports:{rows:[],sb:'',points:0,more:0}},undefined,(s,ack)=>{seen.push(s);ack();},r.message);
+ }
+ t.mock.timers.reset();
+ console.log('shared night',pair.map(b=>b.wakes.length),{claims,doubles,refused,stopped,rotated,crashed,done:tickets.filter(x=>x.done).length,told:seen.filter(s=>s.includes('ended')).length});
+ assert.ok(rotated&&crashed&&pair[0]!.revived.length===1&&stopped>0&&refused>0);assert.equal(doubles,stopped);
+ assert.ok(pair.every(b=>b.wakes.length<=22));
+ for(const x of tickets){assert.equal(x.done,1);assert.equal(seen.filter(s=>s.includes(x.id+' ')&&s.includes('ended')).length,1,x.id);}
 });
 test('a hold or disabled pickup prevents a wake; after release a waiting main can pick',async()=>{
  const b=await box('a','b');b.allow(false);for(let i=0;i<8;i++)await b.tick();assert.equal(b.wakes.length,0);b.allow(true);

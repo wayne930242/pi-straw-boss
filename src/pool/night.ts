@@ -22,40 +22,46 @@ export function ruleText(text:unknown){
 }
 export const ticketPattern=/^[a-zA-Z0-9_#./-]{1,120}$/;
 export interface Candidate extends AwayFacts {
- id:string;rest:number;offset?:number;exclude?:boolean;wake?:number;tries?:number;ended?:boolean;failures?:number;retryAt?:number;reserved?:number;
+ id:string;rest:number;lastAsked?:boolean;deferUntil?:number;offset?:number;exclude?:boolean;wake?:number;tries?:number;ended?:boolean;failures?:number;retryAt?:number;reserved?:number;
 }
 export function chooseNight(rows:Candidate[],now:number,room:number){
- const ordered=[...rows].sort((a,b)=>a.rest-b.rest||a.id.localeCompare(b.id));
+ const ordered=[...rows].sort((a,b)=>Number(!!a.lastAsked)-Number(!!b.lastAsked)||a.rest-b.rest||a.id.localeCompare(b.id));
  for(const r of ordered)if(awayFor(r).kind==='revive'&&(r.failures??0)<3&&(r.retryAt??0)<=now)return {kind:'revive' as const,id:r.id};
  const reserved=rows.filter(r=>r.reserved!==undefined&&now-r.reserved<10*minute&&!r.ended).length;
  if(room-reserved<1)return;
  for(const r of ordered){
-  if(r.exclude||r.dead)continue;
+  if(r.exclude||r.dead||(r.deferUntil??0)>now)continue;
   const delay=r.wake===undefined?(r.offset??0)*minute:0;
   const action=awayFor({...r,missing:r.missing-delay,vacant:(r.vacant??0)-delay,silent:(r.silent??0)-delay});
   if(action.kind!=='wake')continue;
-  if(!r.ended&&r.wake!==undefined&&now-r.wake<(r.tries===1?60:120)*minute)continue;
+  if(!r.ended&&r.wake!==undefined&&now-r.wake<30*minute)continue;
   return {...action,id:r.id};
  }
 }
 export const firstClaim=(a:number,one:string,b:number,two:string)=>a<b||a===b&&one<two;
 const id=/^[a-z][a-z0-9_]*-\d+$/i;
-export function claimCommands(value:unknown){
+export function claimParts(value:unknown){
  if(typeof value!=='string')return [];
- const ids=new Set<string>();
- for(const part of value.split(/[;&|\n]/)){
-  const words=part.replace(/["']/g,'').trim().split(/\s+/),i=words.findIndex(w=>/(^|\/)ttt$/.test(w));
-  if(i<0||!['claim','start','work-on'].includes(words[i+1]!)||words.some(w=>['--dry-run','--help','-h','next'].includes(w)))continue;
-  for(const w of words.slice(i+2))if(id.test(w))ids.add(w.toUpperCase());
- }
- return [...ids];
+ return value.replace(/\\\r?\n/g,' ').split(/[;&|\n]/).flatMap(part=>{
+  const words=part.replace(/["'()]/g,' ').trim().split(/\s+/),i=words.findIndex(w=>/(^|\/)ttt$/.test(w));
+  if(i<0||words.some(w=>['--dry-run','--help','-h','next'].includes(w)))return [];
+  const args=words.slice(i+1).filter(s=>s!=='--json');
+  return ['claim','start','work-on'].includes(args[0]!)?[args.slice(1)]:[];
+ });
 }
+export const claimCommands=(value:unknown)=>[...new Set(claimParts(value).flat().filter(w=>id.test(w)).map(s=>s.toUpperCase()))];
 export function claimIds(command:unknown,output:string){
+ const parts=claimParts(command);if(!parts.length)return [];
  const requested=new Set(claimCommands(command)),found=new Set<string>();
- const add=(s:unknown)=>{if(typeof s==='string'&&requested.has(s.toUpperCase()))found.add(s.toUpperCase());};
+ const add=(s:unknown)=>{if(typeof s==='string'&&id.test(s)&&(!requested.size||requested.has(s.toUpperCase())))found.add(s.toUpperCase());};
  const text=output.replace(/\x1b\[[0-9;]*m/g,'');
- for(const line of text.split('\n'))add(/^\s*(?:👷\s+|(?:✅\s*)?(?:claimed|started)[: ]+)([\w-]+)(?:\s|:|$)/i.exec(line)?.[1]);
- for(const s of [text,...text.split('\n')])if(s.trimStart().startsWith('{'))try{
+ const header=text.split(/═{3,}/,1)[0]!;
+ for(const line of header.split('\n'))add(/^\s*Local:\s+([\w-]+)\s+→\s+in-progress\b/i.exec(line)?.[1]);
+ // Accept a full task header or the first line of a truncated header, never prose inside a task.
+ const lines=text.split('\n');
+ for(const [i,line] of lines.entries())if(i===0||/^═{3,}/.test(lines[i-1]!))add(/^\s*👷\s+([\w-]+):/.exec(line)?.[1]);
+ if(parts.length===1&&!/❌|⚠|not claimed|refused/i.test(text)&&/^Next: bun type-check && bun lint\s*$/m.test(text))for(const ticket of requested)add(ticket);
+ for(const s of [header,...header.split('\n')])if(s.trimStart().startsWith('{'))try{
   const obj=JSON.parse(s),data=obj.data??obj;if(data.dryRun)continue;
   for(const key of ['claimed','alreadyInProgress'])if(Array.isArray(data[key]))for(const t of data[key])add(t?.id??t);
  }catch{/* plain output */}

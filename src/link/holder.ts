@@ -623,9 +623,11 @@ export class LinkHolder {
 	confirmRequests(): ConfirmView[] { return this.dialogs.confirmRequests(); }
 	answerConfirm(dialogId: string, allow: boolean, digest?: string): Promise<{ ok: true } | { ok: false; error: string }> { return this.dialogs.answerConfirm(dialogId, allow, digest); }
 	ownerPoint(ticket: string, scope: OwnerScope) { return this.owners.lookup(ticket, scope); }
+	boxRoster(team:string){
+		return [...this.loadTeam(team).state.members].flatMap(([id,m])=>id!==this.device?.keys.id&&m.attended===false?[id]:[]);
+	}
 	boxPeers(team:string){
-		const trust=this.o.config().trust;
-		return [...this.loadTeam(team).state.members].flatMap(([id,m])=>id!==this.device?.keys.id&&m.attended===false&&trust.has(id)&&this.capsFor(team,id,true).includes('report.v1')?[id]:[]);
+		return this.boxRoster(team).filter(id=>this.dispatchPeer(id)&&this.capsFor(team,id,true).includes('report.v1'));
 	}
 	dispatchPeer(id:string) { return this.o.config().trust.get(id)==='dispatch'; }
 	policyOf(team: string): { project: string; share: Share } | undefined { return this.dialogs.policyOf(team); }

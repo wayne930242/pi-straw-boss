@@ -40,7 +40,7 @@ export interface Pause { reason: "quota"; at: number; until?: number; detail?: s
 /** A todo as capacity counts it: its owner, when it names one, and its points. */
 export interface Job extends PriorityFacts { owner?: string; points: number; until?: number; /** Ready job's id; older files may lack it. */ todo?: number; /** The todo's uid (a pool claim's task is known by it, docs/specs/2026-12-02-todo-pool.md §7). */ uid?: string }
 /** An open todo as the stale reminder names it (docs/specs/2026-11-28-stale-snooze.md): `until`, when `metadata.until` or `metadata.waitsOn` defers it (8.64e15 for a wait on a person). */
-export interface CapTodo { id: number; subject: string; until?: number; /** Its uid, by which a place in a queue names it. */ uid?: string; /** What it waits for in words (`waitWords`), the first 80 characters. */ on?: string }
+export interface CapTodo { id: number; subject: string; until?: number; blocked?: true; /** Its uid, by which a place in a queue names it. */ uid?: string; /** What it waits for in words (`waitWords`), the first 80 characters. */ on?: string }
 /** A new session that runs on another model than was wanted (modelcheck.ts): both as `provider/id`, and why as far as its pi can tell. */
 export interface ModelMiss { wanted: string; runs: string; why: string; at: number }
 /**
@@ -96,7 +96,8 @@ export function openOf(list: readonly CapTask[], snapshot?: unknown, keep: Reado
 	// so what is left out is the latest deferred, and `rest` says when the first of it is due: until then none of it is unanswered.
 	const due = (t: CapTask) => dates.get(t.id) ?? 0, others = open.filter((t) => !keep.has(t.id)).sort((a, b) => due(a) - due(b)), room = TODOS - kept.length;
 	const ids = new Set([...kept, ...others.slice(0, room)].map((t) => t.id)), out = others.slice(room);
-	const todos = open.filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, subject: clean(t.subject, SUBJECT), ...(dates.has(t.id) ? { until: dates.get(t.id)! } : {}), ...(t.uid ? { uid: t.uid } : {}), ...(words.has(t.id) ? { on: clean(words.get(t.id), SUBJECT) } : {}) }));
+	const blockers=new Set(list.filter(t=>t.status!=='completed'||t.riding).map(t=>t.id));
+	const todos = open.filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, subject: clean(t.subject, SUBJECT), ...(t.status==='pending'&&t.blockedBy?.some(id=>blockers.has(id))&&{blocked:true as const}), ...(dates.has(t.id) ? { until: dates.get(t.id)! } : {}), ...(t.uid ? { uid: t.uid } : {}), ...(words.has(t.id) ? { on: clean(words.get(t.id), SUBJECT) } : {}) }));
 	return { todos, ...(out.length ? { rest: due(out[0]!) } : {}) };
 }
 
@@ -184,7 +185,7 @@ function capOf(path: string, name: string): MainCap[] {
 	if (raw?.v !== 1 || raw.session !== session || !safeSession(session) || num(raw.updated, 0, 8.64e15) === undefined) return [];
 	const p = raw.pause as Record<string, unknown> | undefined, at = num(p?.at, 0, 8.64e15), until = num(p?.until, 0, 8.64e15), detail = clean(p?.detail, DETAIL);
 	const pause = p?.reason === "quota" && at !== undefined ? { reason: "quota" as const, at, ...(until !== undefined ? { until } : {}), ...(detail ? { detail } : {}) } : undefined;
-	const todos = Array.isArray(raw.todos) ? raw.todos.slice(0, TODOS).flatMap((t: Record<string, unknown> | null): CapTodo[] => (Number.isInteger(t?.id) && (t!.id as number) >= 1 ? [{ id: t!.id as number, subject: clean(t!.subject, SUBJECT), ...(num(t!.until, 0, 8.64e15) !== undefined ? { until: t!.until as number } : {}), ...(typeof t!.uid === "string" && UID.test(t!.uid) ? { uid: t!.uid } : {}), ...((on) => (on ? { on } : {}))(clean(t!.on, SUBJECT)) }] : [])) : undefined;
+	const todos = Array.isArray(raw.todos) ? raw.todos.slice(0, TODOS).flatMap((t: Record<string, unknown> | null): CapTodo[] => (Number.isInteger(t?.id) && (t!.id as number) >= 1 ? [{ id: t!.id as number, subject: clean(t!.subject, SUBJECT), ...(t!.blocked===true&&{blocked:true as const}), ...(num(t!.until, 0, 8.64e15) !== undefined ? { until: t!.until as number } : {}), ...(typeof t!.uid === "string" && UID.test(t!.uid) ? { uid: t!.uid } : {}), ...((on) => (on ? { on } : {}))(clean(t!.on, SUBJECT)) }] : [])) : undefined;
 	const snoozes = readSnoozes(raw.snoozes), line = lineOf(raw.line), background = backgroundOf(raw.background);
 	return [{ ...readWaitIndex(raw), ...readLaunchTiers(raw), ...(raw.chat === true && { chat: true }), ...(typeof raw.turnPid === "number" && raw.turnPid > 0 && { turnPid: raw.turnPid }), ...(Array.isArray(raw.tickets) && { tickets: readTickets(raw.tickets) }), ...(Array.isArray(raw.bound) && { bound: readBound(raw.bound) }), ...(Array.isArray(raw.worked) && { worked: raw.worked.filter(Number.isSafeInteger).slice(0, 64) as number[] }), ...((claims) => claims && { claims })(readClaims(raw.claims)), ...(Array.isArray(raw.runs) && { runs: raw.runs.filter((x): x is string => typeof x === "string").slice(0, 64) }), ...((model) => model && { model })(missOf(raw.model)), v: 1, session, ...(background && { background }), updated: raw.updated as number, doing: jobsOf(raw.doing), ready: jobsOf(raw.ready, 200), ...(Array.isArray(raw.deadlines) ? { deadlines: raw.deadlines.slice(0, 200).filter((n) => num(n, 0, 8.64e15) !== undefined) } : {}), open: typeof raw.open === "number" && raw.open >= 0 ? Math.min(Math.floor(raw.open), OPEN_MAX) : 0, ...(pause ? { pause } : {}), ...(todos ? { todos } : {}), ...(todos && num(raw.rest, 0, 8.64e15) !== undefined ? { rest: raw.rest as number } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) }];
 }

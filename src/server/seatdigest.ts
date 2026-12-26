@@ -1,4 +1,5 @@
 import {join} from 'node:path';
+import {markClaimTold} from './boxnight.ts';
 import {seatDigest,type Reports} from '../link/reports.ts';
 import {restrictLabel} from '../link/text.ts';
 import {devicePool,findItem,updateItem} from '../pool/store.ts';
@@ -11,7 +12,7 @@ export function seatReporter(dir:string){
  const digest=seatDigest(readReportMarks(folder).digest,marks=>saveReportMarks(folder,{digest:marks}));
  return async function tellSeat(duty:string,now:number,{device,label,reports:p,at}:Sample,post:((text:string)=>Promise<boolean>|undefined)|undefined,batch?:(text:string,commit:()=>void)=>void,self?:Extract<import('../link/pool.ts').PoolWire,{op:'self'}>){
   if(now-at>180000)return;
-  const events=self?[`${self.main} claimed ${self.ticket} at ${new Date(self.at).toISOString()}`]:(devicePool(dir)??[]).flatMap(it=>{
+  const events=self?[`${self.main} claimed ${self.ticket} at ${new Date(self.at).toISOString()}${self.ended?' and ended it':''}`]:(devicePool(dir)??[]).flatMap(it=>{
    const a=it.away;
    if(!a?.give||a.device!==device||it.state!=='sent'){
     const last=it.history.at(-1);
@@ -27,9 +28,10 @@ export function seatReporter(dir:string){
    return a.reason?[`${it.id} #${a.round} returned: ${a.reason}`]:[];
   });
   let commit:(()=>void)|undefined;
-  const text=digest(`${device}${self?'-'+self.pushId:''}:${duty}`,now,[...events,...p.rows.filter(r=>r.idle).map(r=>`${r.handle} idle since ${new Date(r.idle!).toISOString()}`),...(p.closed??[]).map(h=>`${h} stayed closed after restart`),...(p.missing??[]).map(h=>`${h} absent`),...(p.undelivered??[]).map(h=>`${h} absent: nobody received the answer`)],ack=>commit=ack);
+  const text=digest(`${device}${self?'-'+self.pushId:''}:${duty}`,now,[...events,...(p.warning?[p.warning]:[]),...p.rows.filter(r=>r.idle).map(r=>`${r.handle} idle since ${new Date(r.idle!).toISOString()}`),...(p.closed??[]).map(h=>`${h} stayed closed after restart`),...(p.missing??[]).map(h=>`${h} absent`),...(p.undelivered??[]).map(h=>`${h} absent: nobody received the answer`)],ack=>commit=ack);
   if(!text||!commit)return;
   const line=`${JSON.stringify(restrictLabel(label))}: ${text}. Read board_read {only:"boxes"}.`;
-  if(batch)batch(line,commit);else if(await post?.(line))commit();
+  const accepted=()=>{commit!();if(self)markClaimTold(dir,device,self);};
+  if(batch)batch(line,accepted);else if(await post?.(line))accepted();
  };
 }

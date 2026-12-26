@@ -23,7 +23,7 @@ export type PoolOp = (typeof OPS)[number];
 export interface PushBody { give?:Give; repo: string; task: PoolTask; posted: { name?: string; at: number }; worker?: PoolWorker; ask?: string }
 export type PoolWire = { pushId: string; item: string } & (
 	| {op:'rule';round:number;text:string;at:number}
-	| {op:'self';round:number;main:string;ticket:string;at:number;ended?:true}
+	| {op:'self';round:number;main:string;ticket:string;at:number;ended?:true;lost?:true}
 	| {op:'got';round:number;what:'finished'|'self'|'status'|'rule';seat?:string;signals?:{main:string;token:string}[];lines?:string[]}
 	| {op:'line';round:number;line:string;est:string;cap:string;name:string}
 	| {op:'begun'|'finished'|'grant';round:number;report?:Finish;back?:string}
@@ -100,7 +100,7 @@ export function decodePool(b: Uint8Array): PoolWire {
 			if(typeof v.at!=='number'||!Number.isSafeInteger(v.at)||v.at<0||v.at>8640000000000000)throw new CanonError('invalid report time');
 			if(op==='rule')return {...head,op,round,at:v.at,text:ruleText(v.text)};
 			if(typeof v.main!=='string'||!/^[a-f0-9]{16}$/.test(v.main)||typeof v.ticket!=='string'||!ticketPattern.test(v.ticket)||round!==(v.ended===true?2:1))throw new CanonError('invalid self claim');
-			return {...head,op,round,at:v.at,main:v.main,ticket:v.ticket,...(v.ended===true&&{ended:true})};
+			return {...head,op,round,at:v.at,main:v.main,ticket:v.ticket,...(v.ended===true&&{ended:true,...(v.lost===true&&{lost:true})})};
 		}
 		if(op==='line'){
 			if(typeof v.line!=='string'||!/^[-a-z0-9]{1,32}$/.test(v.line)||typeof v.est!=='string'||typeof v.cap!=='string'||typeof v.name!=='string')throw new CanonError('bad line request');

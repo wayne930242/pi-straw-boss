@@ -15,8 +15,11 @@ import type {Towers} from './towertypes.ts';
 import {flushSelf,nightLook,nightState,type NightRow} from './boxnight.ts';
 
 /** Called after the capacity and give look; never infer idle from a missing cap. */
-export const pickupOn=()=>new Promise<boolean>(resolve=>execFile('tower-mode',[],{timeout:10000,maxBuffer:4096},(err,out)=>resolve(!err&&/^mode=(?:run|unknown) claim=yes read=\S+ board=".*"\s*$/.test(out))));
-export function boxLook(slot:Slot,now:()=>number,pickup?:()=>Promise<boolean>){
+export const pickupOn=()=>new Promise<boolean>((resolve,reject)=>execFile('tower-mode',[],{timeout:10000,maxBuffer:4096},(err,out)=>{
+  if(err||!/^mode=(run|pause|unknown) claim=(yes|no) read=\S+ board=".*"\s*$/.test(out)||/ read=(error|file) /.test(out))return reject(Error('tower-mode missing or failed'));
+  resolve(/^mode=(?:run|unknown) claim=yes /.test(out));
+ }));
+export function boxLook(slot:Slot,now:()=>number,pickup?:()=>Promise<boolean>,log?:(event:string,facts:Record<string,string>)=>void){
  const dir=slot.stateDir,cap=join(dir,'capacity');
  const saved=nightState(dir),boot=now()-uptime()*1000;
  const prior=new Set(Object.keys(saved.clocks));
@@ -38,14 +41,15 @@ export function boxLook(slot:Slot,now:()=>number,pickup?:()=>Promise<boolean>){
    prior.delete(handle);
    if(!dev||!c||!r)continue;
    const own=c.tickets?.filter(x=>x.status==='pending'||x.status==='in_progress').map(x=>x.id)??[];
-   const waiting=(c.todos??[]).filter(x=>(x.until??0)>at);
+   const waiting=(c.todos??[]).filter(x=>x.blocked||(x.until??0)>at);
    const active=(j:{todo?:number;uid?:string;until?:number})=>(j.until??0)<=at&&!waiting.some(x=>x.id===j.todo||!!j.uid&&j.uid===x.uid);
    const job=!!(c.tickets?.some(x=>['pending','in_progress'].includes(x.status)&&!waiting.some(w=>w.id===x.todo))||work(id).some(it=>!it.claim?.imported||!waiting.some(x=>x.uid===it.claim?.uid)));
    const busy=!!(job||f.workers.length||c.doing.some(active)||c.ready.some(active)||c.open>waiting.length);
    const queued=items.some(it=>it.state==='open'&&it.from?.give&&(!it.from.give.line||it.from.granted)&&(it.from.give.to===id||it.from.give.to===f.name||handle.startsWith(it.from.give.to)));
    const free=!busy&&!queued&&!r.paused&&!c.pause&&!r.line&&!f.places?.length&&!f.commanding&&!['blocked','working'].includes(f.paneStatus??'')&&f.state==='idle'&&(dev.budget===undefined||dev.points+1<=dev.budget);
    const contact=Math.max(0,...items.filter(it=>it.from?.device===device&&it.from.give&&(it.claim?.by===id||it.from.recipient===id)).map(it=>Math.max(it.claim?.at??0,it.from?.reported??0)),...questions.filter(w=>w.raiser?.id===id&&(!isOpen(w)||w.noted)).map(w=>w.noted??w.at));
-   const exclude=!!(f.duty&&f.duty!=='coordinator'||r.standing||readTopic(topicsDir(dir),id)?.by==='tower');
+   const topic=readTopic(topicsDir(dir),id);
+   const exclude=!!(f.duty&&f.duty!=='coordinator'||r.standing||topic?.narrowed||topic?.by==='tower'&&topic.why!=='opened by the tower');
    rows.push({id,name:f.name,handle,free,exclude,frozen:!!heldHere(dir,at),rest:r.moved??f.worked??f.fileMtime,job,open:c.open>0||open(id),own,contact});
   }
   const deaths=towers?.reportDeaths?.()??[];
@@ -55,8 +59,9 @@ export function boxLook(slot:Slot,now:()=>number,pickup?:()=>Promise<boolean>){
    if((!clock&&!open(id))||facts.some(f=>f.session===id))continue;
    rows.push({id,name:d.name,handle,free:false,working:false,open:!!clock?.work||open(id),death:d.key??`stale:${id}`,stale:d.verdict.state==='stale',restart:prior.has(handle)&&(!clock?.work&&!open(id)||(saved.last??Infinity)<boot)});
   }
-  const peers=h.boxPeers?.(t.team)??[];
-  await nightLook(dir,{device,now:at,pickup,offset:peers.filter(p=>p<box).length,room:dev?(dev.budget??Infinity)-dev.points:0,present:id=>facts.some(f=>f.session===id)||deaths.some(d=>d.session===id&&d.verdict.state==='restoring'),successor:id=>lineageHead(dir,id),heard:h.lastHeard(t.team,device),capable:true,rows,tell:async(id,text)=>['delivered','queued'].includes(String(await tell(id,text))),revive:async id=>{
+  const peers=h.boxPeers?.(t.team)??[],roster=h.boxRoster?.(t.team)??peers;
+  const missing=roster.filter(p=>!h.dispatchPeer?.(p)&&!peers.includes(p));
+  await nightLook(dir,{device,now:at,pickup,log,untrusted:missing,offset:roster.filter(p=>p<box).length,room:dev?(dev.budget??Infinity)-dev.points:0,present:id=>facts.some(f=>f.session===id)||deaths.some(d=>d.session===id&&d.verdict.state==='restoring'),successor:id=>lineageHead(dir,id),heard:h.lastHeard(t.team,device),capable:true,rows,tell:async(id,text)=>['delivered','queued'].includes(String(await tell(id,text))),revive:async id=>{
    const d=deaths.find(x=>x.session===id);if(!d?.key||!towers?.reviveReport||!h.reportDelegate(t.team,device))throw Error('report opener unavailable');
    await towers.reviveReport(d.record.workspace,id,device,d.key);
   }});

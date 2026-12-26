@@ -6,13 +6,14 @@ import {advance,awayFor,chooseNight,firstClaim,resend,ticketPattern,type Candida
 import {readReportMarks,saveReportMarks} from './boxnotice.ts';
 
 type Self=Extract<PoolWire,{op:'self'}>;
-type RecordOfSelf={team:string;device:string;label?:string;message:Self;sent?:number;got?:boolean;worked?:boolean;lost?:boolean;session?:string;endedAt?:number};
+type RecordOfSelf={team:string;device:string;label?:string;message:Self;sent?:number;got?:boolean;worked?:boolean;lost?:boolean;session?:string;endedAt?:number;told?:number;absent?:number;checked?:number};
 type Send=(team:string,device:string,message:PoolWire)=>Promise<void>;
 interface Clock {
  id?:string;name?:string;last?:number;silent?:number;token?:string;death?:string;work?:boolean;contact?:number;closed?:boolean;
- attempt?:string;failures?:number;retryAt?:number;failed?:boolean;wake?:number;tries?:number;day?:number;reserved?:number;job?:boolean;rest?:number;
+ deferUntil?:number;failures?:number;retryAt?:number;failed?:boolean;wake?:number;reserved?:number;job?:boolean;rest?:number;
 }
 interface Night {
+ presentSince?:number;asked?:string;wake?:number;warning?:string;
  device?:string;heard?:number;last?:number;missing?:number;looks?:number;vacant?:number;vacantAt?:number;seat?:string;lines?:string[];
  rule?:{device:string;text:string;at:number};clocks:Record<string,Clock>;sent:RecordOfSelf[];received:RecordOfSelf[];
  rules?:{team:string;device:string;message:Extract<PoolWire,{op:'rule'}>;sent?:number;got?:boolean}[];
@@ -27,9 +28,13 @@ function change(dir:string,fn:(state:Night)=>void){
 export const nightHead=()=>({pushId:randomBytes(16).toString('hex'),item:'p_aaaaaaaaaa',round:1});
 const same=(a:string,b:string)=>a.toUpperCase()===b.toUpperCase();
 export const ownTicket=(dir:string,ticket:string)=>nightState(dir).received.find(r=>!r.message.ended&&same(r.message.ticket,ticket));
+export const untoldClaims=(dir:string)=>nightState(dir).received.filter(r=>(r.told??0)<r.message.round&&!r.message.lost);
+export function markClaimTold(dir:string,device:string,message:Self){
+ change(dir,n=>{const r=n.received.find(r=>r.device===device&&r.message.pushId===message.pushId);if(r)r.told=Math.max(r.told??0,message.round);});
+}
 const waiting=new Map<string,(lost?:boolean)=>void>();
 function end(r:RecordOfSelf,now:number){
- r.message={...r.message,ended:true,round:2};r.sent=undefined;r.got=false;r.endedAt=now;
+ r.message={...r.message,ended:true,round:2,...(r.lost&&{lost:true})};r.sent=undefined;r.got=false;r.endedAt=now;
 }
 export function pruneNight(dir:string,now:number){
  const n=nightState(dir);
@@ -102,7 +107,7 @@ export async function sendSelf(dir:string,team:string,device:string,main:string,
  const message:Self=old?.message??{...nightHead(),op:'self',main,ticket,at};
  if(!old)change(dir,n=>{
   for(const to of new Set([device,...peers]))n.sent.push({team,device:to,message,session});
-  const c=n.clocks[main]??={};c.reserved=undefined;c.job=true;if(session)c.id=session;
+  const c=n.clocks[main]??={};c.reserved=undefined;c.job=true;n.wake=undefined;if(session)c.id=session;
  });
  if(old?.got&&!n.sent.some(r=>r.message.pushId===message.pushId&&!r.got))return true;
  if(!online&&!peers.length){await flushSelf(dir,at,send);return true;}
@@ -117,16 +122,20 @@ export function noteContact(dir:string,handle:string,now:number,receipt=false){
  change(dir,n=>{const c=n.clocks[handle]??={};c.silent=receipt?0:undefined;c.last=now;});
 }
 export interface NightRow {id:string;name?:string;handle:string;free:boolean;open:boolean;death?:string;frozen?:boolean;contact?:number;working?:boolean;own?:string[];restart?:boolean;exclude?:boolean;rest?:number;job?:boolean;stale?:boolean}
-export interface NightLook {device:string;now:number;heard?:number;capable:boolean;rows:NightRow[];room?:number;offset?:number;successor?:(session:string)=>string;present?:(session:string)=>boolean;pickup?:()=>Promise<boolean>;tell:(id:string,text:string)=>Promise<boolean>;revive:(id:string)=>Promise<void>}
+export interface NightLook {device:string;now:number;heard?:number;capable:boolean;rows:NightRow[];room?:number;offset?:number;untrusted?:string[];log?:(event:string,facts:Record<string,string>)=>void;successor?:(session:string)=>string;present?:(session:string)=>boolean;pickup?:()=>Promise<boolean>;tell:(id:string,text:string)=>Promise<boolean>;revive:(id:string)=>Promise<void>}
 export async function nightLook(dir:string,o:NightLook){
  if(!o.capable)return;
  const {device,now}=o,choices:Candidate[]=[];
  pruneNight(dir,now);
  change(dir,n=>{
-  if(n.device&&n.device!==device){n.clocks={};n.last=undefined;n.vacant=undefined;n.seat=undefined;n.lines=undefined;n.heard=undefined;n.missing=0;n.looks=0;}
+  if(n.device&&n.device!==device){n.clocks={};n.last=undefined;n.asked=undefined;n.wake=undefined;n.presentSince=undefined;n.vacant=undefined;n.seat=undefined;n.lines=undefined;n.heard=undefined;n.missing=0;n.looks=0;}
   n.device=device;
   const heard=o.heard!==undefined&&o.heard>(n.heard??0);
-  n.heard=o.heard??n.heard;n.looks=heard?0:(n.looks??0)+1;n.missing=heard?0:advance(n.missing??0,n.last,now);
+  n.heard=o.heard??n.heard;
+  n.presentSince=heard?(n.last!==undefined&&now-n.last<=3*minute?n.presentSince??now:now):undefined;
+  const steady=n.presentSince!==undefined&&now-n.presentSince>=5*minute;
+  n.looks=steady?0:(n.looks??0)+Number(!heard);
+  n.missing=steady?0:heard?n.missing??0:advance(n.missing??0,n.last,now);
   if(n.vacant!==undefined)n.vacant=advance(n.vacant,Math.max(n.vacantAt??0,n.last??now),now);
   n.last=now;
   for(const r of n.sent){
@@ -134,23 +143,28 @@ export async function nightLook(dir:string,o:NightLook){
    const owner=r.session??n.clocks[r.message.main]?.id,head=owner&&o.successor?.(owner);
    const row=o.rows.find(x=>head?x.id===head:x.handle===r.message.main);
    if(row&&head){r.session=head;r.message.main=row.handle;}
+   const absent=!row&&owner&&o.successor&&!o.present?.(head||owner);
+   r.absent=absent?advance(r.absent??0,r.checked,now):0;r.checked=now;
    if(row?.own?.some(id=>same(id,r.message.ticket)))r.worked=true;
-   else if((!row&&owner&&o.successor&&!o.present?.(head||owner))||(!row?.death&&row?.own&&r.worked)||(!r.worked&&now-r.message.at>=30*minute))end(r,now);
+   else if(r.absent>=15*minute||(!row?.death&&row?.own&&r.worked)||(!r.worked&&now-r.message.at>=30*minute))end(r,now);
   }
   for(const row of o.rows){
    const {id,handle}=row,c=n.clocks[handle]??={};c.id=id;c.name=row.name??c.name;
    c.closed=!!(row.death&&!row.open&&(row.restart||c.closed));
    if(row.contact!==undefined&&row.contact>(c.contact??0)){c.contact=row.contact;if(row.contact>=(c.last??0))c.silent=undefined;}
    if(c.silent!==undefined)c.silent=advance(c.silent,c.last,now);c.last=now;
-   if(c.attempt!==row.death){c.attempt=row.death;c.failures=0;c.retryAt=undefined;c.failed=false;}
+   // A failed join can move the file. Only a live main starts a new retry budget.
+   if(!row.death){c.death=undefined;c.failures=0;c.retryAt=undefined;c.failed=false;}
    if(row.stale&&row.open)c.failed=true;
-   const facts:Candidate={id,capable:true,free:row.free,missing:n.missing,looks:n.looks,silent:c.silent,vacant:n.vacant,frozen:row.frozen,dead:!!row.death,open:row.open,revived:c.death===row.death||row.stale,restart:row.restart,exclude:row.exclude,offset:o.offset,rest:c.rest??row.rest??now,failures:c.failures,retryAt:c.retryAt};
-   const today=Math.floor(now/day),job=row.job??row.working??!row.free;
-   if(awayFor({...facts,free:true,dead:false,frozen:false}).kind==='stay'||today!==c.day||job||c.job){c.wake=undefined;c.tries=0;}
+   const facts:Candidate={id,capable:true,free:row.free,missing:n.missing,looks:n.looks,silent:c.silent,vacant:n.vacant,frozen:row.frozen,dead:!!row.death,open:row.open,revived:c.death===row.death||row.stale,restart:row.restart,exclude:row.exclude,offset:o.offset,rest:c.rest??row.rest??0,failures:c.failures,retryAt:c.retryAt};
+   const job=row.job??row.working??!row.free;
+   if(c.job&&!job&&!row.death)n.wake=undefined;
    if(job||c.job){c.reserved=undefined;c.rest=now;}
-   c.day=today;c.work=row.open;c.job=job;
-   choices.push({...facts,wake:c.wake,tries:c.tries,reserved:c.reserved,rest:c.rest??facts.rest});
+   c.work=row.open;c.job=job;
+   choices.push({...facts,deferUntil:c.deferUntil,lastAsked:n.asked===handle,reserved:c.reserved,rest:Math.max(c.rest??0,facts.rest,c.wake??0)});
   }
+  if(!choices.some(f=>awayFor({...f,free:true,dead:false,frozen:false}).kind==='wake')&&steady)n.wake=undefined;
+  for(const r of choices)r.wake=n.wake;
  });
  const action=chooseNight(choices,now,o.room??Infinity);if(!action)return;
  const row=o.rows.find(x=>x.id===action.id)!,{id,handle}=row;
@@ -159,8 +173,17 @@ export async function nightLook(dir:string,o:NightLook){
   catch{change(dir,n=>{const c=n.clocks[handle]!;c.failures=(c.failures??0)+1;c.retryAt=now+5*minute;c.failed=c.failures>=3;});}
   return;
  }
- if(o.pickup&&!await o.pickup())return;
+ const warn=(message:string)=>{
+  if(nightState(dir).warning===message)return;
+  change(dir,n=>{n.warning=message;});o.log?.('box-pickup-blocked',{message});
+ };
+ if(o.untrusted?.length){warn(`Missing dispatch trust for box ${o.untrusted.map(x=>x.slice(0,8)).join(', ')}`);return;}
+ let enabled=true;
+ try{if(o.pickup)enabled=await o.pickup();}catch{warn('tower-mode missing or failed');return;}
+ if(nightState(dir).warning)change(dir,s=>{s.warning=undefined;});
+ if(!enabled)return;
  const n=nightState(dir),rule=n.rule?.device===device?` Rule ${new Date(n.rule.at).toISOString()}: ${JSON.stringify(n.rule.text)}.`:'';
  const text=`Duty away: ${action.reason}.${rule} Run tower-mode; only on claim=yes take the next eligible Todo ticket under the box ticket rules. Never create or lift a skipped ticket. Claim first with team_work start or ttt claim, then work. Respect freezes and limits. Do not start work needing a busy line. Last busy turn lines: ${n.lines?.join(', ')||'none'}.`;
- if(await o.tell(id,text))change(dir,s=>{const c=s.clocks[handle]!;c.wake=c.reserved=now;c.tries=(c.tries??0)+1;});
+ if(await o.tell(id,text).catch(()=>false))change(dir,s=>{const c=s.clocks[handle]!;s.asked=handle;s.wake=c.wake=c.reserved=now;});
+ else change(dir,s=>{s.clocks[handle]!.deferUntil=now+30*minute;});
 }

@@ -9,7 +9,7 @@ import {join} from 'node:path';
 const min=60000,dir=()=>mkdtempSync(join(tmpdir(),'pick-'));
 const base:Candidate={id:'a',capable:true,free:true,looks:5,missing:5*min,rest:1};
 for(const [what,patch,room,answer] of [
- ['free',{},1,'a'],['budget',{},0,undefined],['recent wake',{wake:51*min,reserved:51*min,tries:1},1,undefined],['search',{wake:9*min,tries:1},2,'b'],['first retry',{wake:0,tries:1},1,'a'],['second retry',{wake:0,tries:2},1,'b'],['work ended',{wake:0,tries:2,ended:true},1,'a'],['integrator',{exclude:true},1,'b'],['freeze',{frozen:true},1,'b'],['offset',{offset:1},1,'b'],['stale job',{dead:true,open:true,restart:true},0,'a'],['failed',{dead:true,open:true,failures:3},1,'b'],['just failed',{dead:true,open:true,retryAt:61*min},1,'b'],['retry',{dead:true,open:true,retryAt:60*min},0,'a']
+ ['free',{},1,'a'],['budget',{},0,undefined],['recent wake',{wake:51*min,reserved:51*min,tries:1},1,undefined],['search',{wake:51*min,tries:1},2,'b'],['first retry',{wake:0,tries:1},1,'a'],['second retry',{wake:0,tries:2},1,'a'],['work ended',{wake:0,tries:2,ended:true},1,'a'],['integrator',{exclude:true},1,'b'],['freeze',{frozen:true},1,'b'],['offset',{offset:1},1,'b'],['stale job',{dead:true,open:true,restart:true},0,'a'],['failed',{dead:true,open:true,failures:3},1,'b'],['just failed',{dead:true,open:true,retryAt:61*min},1,'b'],['retry',{dead:true,open:true,retryAt:60*min},0,'a']
 ] as const)test(what,()=>assert.equal(chooseNight([{...base,id:'b',rest:2},{...base,...patch}],60*min,room)?.id,answer));
 for(const cmd of ['cd repo && ttt claim DEMO-1 && ttt assign DEMO-1','X=y ttt start "DEMO-1" | tail','cd x; ttt claim --order auto --project x \'DEMO-1\' 2>&1','env X=y "ttt" claim demo-1'])test(cmd,()=>{
  assert.deepEqual(claimCommands(cmd),['DEMO-1']);assert.deepEqual(claimIds(cmd,'👷 DEMO-1: task\nNot claimed: DEMO-2'),['DEMO-1']);assert.deepEqual(claimIds(cmd,'Not claimed: DEMO-1'),[]);
@@ -35,14 +35,14 @@ test('result, not args, including partial success',()=>{
 test('a search and a scout do not reset backoff; a completed give does',async()=>{
  const root=dir(),wakes:number[]=[];
  for(let i=0;i<=190;i++)await nightLook(root,{device:'mac',now:i*min,capable:true,rows:[{id:'a',handle:'a',free:i%3!==0&&i!==187,open:false,job:i===187,working:i%3===0}],tell:async()=>{wakes.push(i);return true;},revive:async()=>{}});
- assert.deepEqual(wakes,[5,65,185,188]);
+ assert.deepEqual(wakes,[5,35,65,95,125,155,185,188]);
 });
-test('a rotated claim follows its successor and ends on wrap even before the next ticket snapshot',async()=>{
+test('a rotated claim follows its successor and ends only after fifteen observed minutes without the main',async()=>{
  const root=dir(),main='a'.repeat(16);await sendSelf(root,'t','mac',main,'DEMO-1',0,async()=>{},false,[],'before');
  const base={device:'mac',capable:true,tell:async()=>true,revive:async()=>{},successor:()=> 'after'};
  await nightLook(root,{...base,now:min,rows:[{id:'after',handle:'b'.repeat(16),open:true,free:false,own:['demo-1']}]});
  const active=nightState(root).sent[0]!;assert.equal(active.session,'after');assert.ok(active.worked);
- await nightLook(root,{...base,now:2*min,rows:[]});assert.equal(nightState(root).sent[0]!.message.ended,true);
+ for(let i=2;i<=16;i++){await nightLook(root,{...base,now:i*min,rows:[]});assert.equal(!!nightState(root).sent[0]!.message.ended,i===16);}
 });
 test('a reboot revives every open report once; a service restart alone revives none, stale work is named',async()=>{
  const root=dir(),revived:string[]=[];
