@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type { Item } from "../src/items.ts";
 import type { BossWait, Net } from "../src/net.ts";
 import type { Went } from "../gui/composer.ts";
+import { sheetRules, split } from "./css-rules.ts";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
 
 // The conversation in ADE (gui/adetalk.ts, adetail.ts, adeerror.ts, adelimits.ts; docs/specs/2026-12-24-ade.md, section 4): a tool call is a line that opens, an edit opens on its own diff, long answers and diffs fold, the cards at the end, and what the other modes keep.
@@ -381,4 +382,42 @@ test("on a phone with the keyboard open the log gives way to the box, and while 
 	assert.match(kbd, /> \.chat-root \{ min-height: 0; \}/, "no six lines kept for the log: +, / and Send stay in view");
 	assert.match(kbd, /> \.tower-notes \{ flex: 0 1 auto; min-height: 0; overflow-y: auto; \}/);
 	assert.match(kbd, /&:has\(\.composer:focus-within\) > :is\(\.queue-bar, \.queue-list, \.queue-act, \.todos, \.monitors\):not\(:focus-within, :active\) \{ display: none; \}/);
+});
+
+/** A selector's weight as (ids, classes + attributes + pseudo-classes), an `:is()` or `:not()` as its heaviest member. */
+function weigh(selector: string): number {
+	let rest = selector, inner = 0;
+	for (let hit: RegExpExecArray | null; (hit = /:(?:is|not|has)\(((?:[^()]|\([^()]*\))*)\)/.exec(rest)); ) {
+		inner += Math.max(...split(hit[1]!, ",").map((s) => weigh(s.trim())));
+		rest = rest.slice(0, hit.index) + rest.slice(hit.index + hit[0].length);
+	}
+	return inner + (rest.match(/#[\w-]+/g)?.length ?? 0) * 100 + (rest.replace(/::[\w-]+/g, "").match(/\.[\w-]+|\[[^\]]*\]|:[\w-]+/g)?.length ?? 0);
+}
+/** The min-height a phone gives the question card's control of class `cls`: adetalk.css's rules in source order, a nested selector under its parent, the heaviest first and the later among equals. */
+function phoneHeight(cls: string): string | undefined {
+	let best: { w: number; value: string } | undefined;
+	const walk = (text: string, parent: string) => {
+		for (const { prelude, body } of sheetRules(text)) {
+			if (body === undefined) continue;
+			if (prelude.startsWith("@")) {
+				if (/^@(layer|media all$|media \(max-width: 640px\))/.test(prelude)) walk(body, parent);
+				continue;
+			}
+			const own = split(prelude, ",").map((s) => (parent ? `${parent} ${s.trim()}` : s.trim()));
+			// A nested block's own declarations stand before its first nested rule.
+			const flat = body.replace(/[^;{}]*\{(?:[^{}]|\{[^{}]*\})*\}/g, ""), value = /(?:^|[;\s])min-height:\s*([^;]+)/.exec(flat)?.[1]?.trim();
+			for (const sel of own) {
+				const last = sel.split(/[\s>]+(?![^(]*\))/).pop()!;
+				if (value && new RegExp(`\\.${cls}(?![\\w-])`).test(last) && (!best || weigh(sel) >= best.w)) best = { w: weigh(sel), value };
+			}
+			walk(body, own.length === 1 ? own[0]! : `:is(${own.join(", ")})`);
+		}
+	};
+	walk(talk, "");
+	return best?.value;
+}
+
+test("on a phone Send answer, Copy command and Cancel in the question card are 44 px high after the cascade, not only in the phone block", () => {
+	for (const cls of ["ask-send", "ask-cancel"]) assert.equal(phoneHeight(cls), "44px", cls);
+	assert.equal(phoneHeight("cmp-link"), "44px", "Copy command, in the row of Send");
 });
