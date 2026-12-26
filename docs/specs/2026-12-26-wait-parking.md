@@ -1,0 +1,32 @@
+# Parking a waiting conversation
+
+A coordinator idle for 30 minutes gets one reminder if all its unfinished todos wait and none is due within an hour.
+A main waiting for a person through the boss stays open, including a decision, a test, a file, a credential or a customer's reply.
+The reminder names suspect waits so the main can correct them.
+An open boss card blocks both parking and wrapping.
+Ready work, an unclear wait, a lead or another duty, a draft, queued input, an occupied resource line, a dirty checkout or anything the wrap probe finds running rules out parking.
+
+## From the last turn to the next
+
+1. `boss_wrap {park: {until, why, watch?}}` requests a pause, not a wrap.
+   The main keeps the request in memory until the turn settles. New input or `park: false` cancels it.
+   Above 100,000 context tokens, try one compaction before closing. Failure does not cancel the pause.
+   Recheck the blockers, atomically record `ended.reason: parked` and the wait in the existing role file, then close only this pane.
+   A crash before the write is an ordinary interruption. After it the server can recover the wait; it never opens a second copy over a live session.
+2. The server reads parked roles on its minute sweep. The topic, tickets and pool claims still belong to this session.
+   An absolute deadline within 30 days always wins. An earlier todo deadline, a settled `waitsOn` link, a message, a card answer or **Wake now** can end the wait first.
+   `watch` can add links or a check in the main's working directory. A check runs every 5 to 60 minutes, never more than once at a time, with a time limit on its process group.
+   Exit 75 means wait, 0 means wake, two consecutive errors mean wake with the error. At seven days wake even if the check still says wait.
+   After sleep or restart, compare absolute times and run at most one due check, never a backlog of checks.
+3. The first wake reason sticks. At red pressure the board says the main is waiting for room.
+   The server uses the workspace opener, the revive lock, pi file and identity checks, not a tower run or a new main. This path spends no crash retries.
+   A failed open retains the wait for one retry. After two failures, tell the tower and show the boss the recovery command. Never substitute a different conversation for a missing or damaged file.
+   A successful reopen restores the same session, name, role, tools and todo ledger. Its first message names the wait and why it ended. Check output is untrusted data; monitors and loops do not restart. No permission changes.
+
+A local pi send, a tower delivery or a Straw Link delivery through sb can wake the main.
+Direct broker mail from a plain CLI or another machine cannot: the broker holds it in memory for at most 24 hours and loses it on restart.
+It delivers retained mail to the same session on reconnect. Refuse a pause that depends on such a reply and show this limit on every parked row.
+Retain the role, topic and claim lease until the owner returns, the boss drops the wait, or final recovery fails past the deadline without a successor.
+No handoff file, ticket or pool post is made.
+A plain wrap still ends the role. An ordinary quit still needs an explicit revive.
+The rehearsal starts a conversation in an isolated state folder, closes its pane, lets a check return 75 then 0 and verifies one reopen with the previous turn and todo intact.
