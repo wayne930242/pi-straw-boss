@@ -52,6 +52,9 @@ export class LinkHolder {
 	private told = new Set<string>();
 	/** Teams stopped for good (a roster fork, a removed device, a lost team file), with the team file's stamp at that moment. The mark is also on disk, for the next holder. */
 	private stopped = new Map<string, string>();
+	private heard = new Map<string,number>();
+	lastHeard(team:string,device:string){return this.heard.get(`${team}:${device}`);}
+	poolCaughtUp(){return [...this.runs.values()].every(r=>r.dead||!r.stream?.events?.applying);}
 	/** What `operateOn` read at the last tick (nothing before the first). */
 	private operateRead: boolean | undefined;
 	/** `tower-reply`s that stopped waiting for the relay (they answered "queued"), by envelope id: what to send instead when the relay refuses the kind. */
@@ -382,6 +385,7 @@ export class LinkHolder {
 			return "ack";
 		}
 		run.lastEphemeral = recordTaken(this.state(run, tf, roster), opened.header).lastEphemeral;
+		this.heard.set(`${run.team}:${opened.header.from}`,this.now());
 		if (opened.header.kind === "board") run.boards.set(opened.header.from, { at: this.now(), ts: opened.header.ts, board: opened.message as Board });
 		if (opened.header.kind === "unit-status") this.takeUnitStatus(run, roster, opened.header, opened.message as { units: UnitStatus[]; mains?: MainStatus[] });
 		if (opened.header.kind === "caps") {
@@ -389,7 +393,7 @@ export class LinkHolder {
 			// The answer has no word, so two devices never answer each other more than once, and it keeps the minimum spacing.
 			const features = (opened.message as Caps).features;
 			const from = opened.header.from;
-			if (this.o.attended?.() === false && from !== this.device?.keys.id) {
+			if (this.o.attended && from !== this.device?.keys.id) {
 				const store = this.o.store, saved = features.filter(f => f === 'report.v1' || f.startsWith('tower.'));
 				await store.withLock(() => {
 					const file = store.readTeam(run.team);
@@ -424,6 +428,7 @@ export class LinkHolder {
 		const opened = openEnvelope(event.envelope, this.state(run, tf, roster));
 		if (!opened.ok) return (this.o.store.log({ event: "drop", team: run.team, reason: opened.reason, from: event.from, kind: "operate" }), "ack");
 		run.lastEphemeral = recordTaken(this.state(run, tf, roster), opened.header).lastEphemeral;
+		this.heard.set(`${run.team}:${opened.header.from}`,this.now());
 		const message = opened.message as OperateMessage, attended = roster.members.get(header.from)?.attended === true;
 		if (!operateDirectionOk(message.type, attended)) return (this.o.store.log({ event: "drop", team: run.team, reason: "operate-direction", from: header.from, kind: "operate", type: message.type }), "ack");
 		// The receiving end's role: an `open` is for the unattended box, an `accept` or `refuse` for the attended controller.
@@ -451,6 +456,7 @@ export class LinkHolder {
 				if (opened.reason === "roster-ahead" || opened.reason === "roster-mismatch") this.tellOnce(`mismatch/${run.team}/${header.from}`, `Straw Link: a message from ${shortId(header.from)} names a roster this device cannot match (${opened.reason}); the relay may be showing different rosters`);
 				return { d: "ack" };
 			}
+			this.heard.set(`${run.team}:${header.from}`,this.now());
 			const pool = header.kind === "tower" ? (opened.message as TowerMessage).pool : undefined, adjust = header.kind === "tower" ? (opened.message as TowerMessage).adjust : undefined, job = header.kind === "tower" ? (opened.message as TowerMessage).job : undefined;
 			point = header.kind === "tower" ? (opened.message as TowerMessage).owner : undefined;
 			if (point) { /* handled below, never staged as a tower message */ }

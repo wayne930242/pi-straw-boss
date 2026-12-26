@@ -56,7 +56,7 @@ export async function reviveMain(env: OpenerEnv, req: ReviveRequest): Promise<Re
 		throw error;
 	}
 }
-async function revive(env: OpenerEnv, { session, reason, origin, parkAt }: ReviveRequest, undo: { fn?: () => void }): Promise<Revived> {
+async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:box }: ReviveRequest, undo: { fn?: () => void }): Promise<Revived> {
 	const { run, sleep, terminal = herdrOperations(run) } = env;
 	if (!env.stateDir) throw new ReviveRefused("this tower keeps no state folder, so it reads no role record");
 	const why = reason.trim();
@@ -74,7 +74,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt }: Reviv
 		row = pick(first.rows, session);
 	} catch (error) {
 		// A main closed for good with unfinished subagent runs (docs/specs/2026-12-01-straggler-rescue.md §5, Reopen): its role record comes back from its close-out record, and it is revived as a quit main.
-		if (parkAt !== undefined) throw error;
+		if (parkAt !== undefined || box) throw error;
 		const reopened = error instanceof ReviveRefused ? reopenClosed(env.stateDir, session, workspace.workspace_id, first.everywhere, first.sessions, env.tower().id, { label: workspace.label, existing: new Set((await workspaces(run)).map((w) => w.workspace_id)) }) : undefined;
 		if (!reopened) throw error;
 		[undo.fn, key] = [reopened.undo, reopened.key];
@@ -89,7 +89,8 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt }: Reviv
 	const samePark = (r: DeadRow) => parking ? r.record.park?.session === session && r.record.ended?.at === parkAt && !!r.record.park.wake : !r.record.park;
 	if (!samePark(row)) throw new ReviveRefused('A parked main resumes from its own wake on the board, not as a crash');
 	const rivals = livePanes(first.everywhere, first.sessions, row.record.pane);
-	const refusal = roleRefusal(row, { integrationOff: env.integrationOff?.() ?? false, live: rivals, sessions: first.sessions });
+	if(box&&(row.key!==box.key||row.record.role!== 'main'||row.verdict.state!=='dead'&&row.verdict.state!=='restoring'))throw new ReviveRefused('The report changed before revive');
+	const refusal = roleRefusal(row, { reportDelegate:box?.delegate, integrationOff: env.integrationOff?.() ?? false, live: rivals, sessions: first.sessions });
 	if (refusal) throw new ReviveRefused(refusal);
 	const unlock = takeLock(env.stateDir, row.file, Date.now());
 	try {

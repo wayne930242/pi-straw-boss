@@ -9,15 +9,15 @@ type Sample={device:string;label:string;reports:Reports;at:number};
 export function seatReporter(dir:string){
  const folder=join(dir,'capacity');
  const digest=seatDigest(readReportMarks(folder).digest,marks=>saveReportMarks(folder,{digest:marks}));
- return async function tellSeat(duty:string,now:number,{device,label,reports:p,at}:Sample,post:(text:string)=>Promise<boolean>|undefined){
+ return async function tellSeat(duty:string,now:number,{device,label,reports:p,at}:Sample,post:((text:string)=>Promise<boolean>|undefined)|undefined,batch?:(text:string,commit:()=>void)=>void,self?:Extract<import('../link/pool.ts').PoolWire,{op:'self'}>){
   if(now-at>180000)return;
-  const events=(devicePool(dir)??[]).flatMap(it=>{
+  const events=self?[`${self.main} claimed ${self.ticket} at ${new Date(self.at).toISOString()}`]:(devicePool(dir)??[]).flatMap(it=>{
    const a=it.away;
    if(!a?.give||a.device!==device||it.state!=='sent'){
     const last=it.history.at(-1);
     return it.device?.give&&last?.what==='returned'&&last.by===label?[`${it.id} refused: ${last.why}`]:[];
    }
-   if(!a.begun&&at!==(a.seen??0)){
+   if(p.sb&&!a.begun&&at!==(a.seen??0)){
     const rec=findItem(dir,it.id),elapsed=Math.max(0,at-(a.seen??a.acked??a.at));
     if(rec)updateItem(dir,rec.key,it.id,undefined,x=>x.away?.pushId===a.pushId?{...x,away:{...x.away,seen:at,online:(a.online??0)+(elapsed<=180000?elapsed:0)}}:undefined);
    }
@@ -27,7 +27,9 @@ export function seatReporter(dir:string){
    return a.reason?[`${it.id} #${a.round} returned: ${a.reason}`]:[];
   });
   let commit:(()=>void)|undefined;
-  const text=digest(`${device}:${duty}`,now,[...events,...p.rows.filter(r=>r.idle).map(r=>`${r.handle} idle since ${new Date(r.idle!).toISOString()}`),...(p.missing??[]).map(h=>`${h} absent`),...(p.undelivered??[]).map(h=>`${h} absent: nobody received the answer`)],ack=>commit=ack);
-  if(text&&await post(`${JSON.stringify(restrictLabel(label))}: ${text}. Read board_read {only:"boxes"}.`))commit?.();
+  const text=digest(`${device}${self?'-'+self.pushId:''}:${duty}`,now,[...events,...p.rows.filter(r=>r.idle).map(r=>`${r.handle} idle since ${new Date(r.idle!).toISOString()}`),...(p.closed??[]).map(h=>`${h} stayed closed after restart`),...(p.missing??[]).map(h=>`${h} absent`),...(p.undelivered??[]).map(h=>`${h} absent: nobody received the answer`)],ack=>commit=ack);
+  if(!text||!commit)return;
+  const line=`${JSON.stringify(restrictLabel(label))}: ${text}. Read board_read {only:"boxes"}.`;
+  if(batch)batch(line,commit);else if(await post?.(line))commit();
  };
 }

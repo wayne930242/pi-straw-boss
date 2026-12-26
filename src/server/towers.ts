@@ -275,6 +275,12 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 			if (sweep) void revoker.sweep(true);
 		},
 		owns: (id) => [...services.values()].some((l) => l.record.id === id),
+		reportDeaths:()=>listed().flatMap(t=>core.deadWatch.rows(t.workspace)),
+		reviveReport:async(ws,session,delegate,key)=>{
+			const service=services.get(ws);
+			if(!service?.revive||service.stopped||service.state!=='live'||isHeadL(service))throw Error('Workspace opener unavailable');
+			await service.revive({session,reason:'Resume open box work',report:{delegate,key}});
+		},
 		poolWorker: (w) => poolWorkerDoor({ slot, live: () => [...services.values()].filter((l) => !l.stopped && l.state === "live" && !isHeadL(l)), answered, o: core.o, now, log, run, tower: (project) => void openTower({ run, workspaces: terminal, towers: () => api, now, home: core.o.env.HOME ?? "", agentDir: core.o.env.PI_CODING_AGENT_DIR ?? "" }, project, undefined, core.o.unattended?.() !== true).catch((cause: Error) => error("pool-tower", cause.message)) }, w), // a pool item's worker, by code (Phase C)
 		watchSend: async (workspace, session, text, facts) => ((l) => (l && l.state === "live" && !l.stopped && !isHeadL(l) && l.control ? l.control.notify(session, { text, ...facts }) : Promise.resolve(false)))(services.get(workspace)),
 		async viewExisting(ws, holder) {

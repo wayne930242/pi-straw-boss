@@ -10,7 +10,10 @@ import {decide,sendDecision} from './giveverdict.ts';
 import {encodePool} from '../link/pool.ts';
 import {seatReporter} from './seatdigest.ts';
 import { boxWarning, reportList } from '../link/reports.ts';
-import { dutyOf } from './boxwaits.ts';
+import {nightHead,nightState,sendSelf} from './boxnight.ts';
+import {handleOf} from './unitstop.ts';
+import {ruleText} from '../pool/night.ts';
+import { dutyOf,waitFolders } from './boxwaits.ts';
 import { REPORT_CAP, type HolderOptions } from "../link/holdertypes.ts";
 import type { LinkService } from "../link/service.ts";
 import { restrictLabel } from "../link/text.ts";
@@ -46,6 +49,7 @@ const WAIT_TICK_MS = 60_000;
 type Answer = { ok: boolean; error?: string; [key: string]: unknown };
 
 export interface StartWaits {
+	busyLines?():string[];
 	slot: Slot;
 	env: NodeJS.ProcessEnv;
 	now(): number;
@@ -109,9 +113,30 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 			for(const it of devicePool(o.slot.stateDir)??[])if(it.away?.pending)await sendDecision(o.slot.stateDir,it,h,o.now).catch((e:Error)=>o.log('give-verdict-pending',{item:it.id,reason:e.message}));
 			await giveTurns(o.slot.stateDir,o.now,h,id=>all.some(b=>b.device===id&&o.now()-b.at<180000)).catch((e:Error)=>o.log('give-turn-pending',{reason:e.message}));
 		}
-		if(!all.length)return;
-		const duty=dutyOf({slot:o.slot} as Parameters<typeof dutyOf>[0],{sessions:await o.sessions(),ps:await panes(o.run)});if(!duty)return;
-		for(const sample of all)await notifySeat(duty.id,o.now(),sample,text=>o.towers()?.post(duty.ws,[duty.id],text,'box_report',{}));
+		if(!h?.deviceId||o.link()?.policyMode()!=='attended'||h.poolCaughtUp?.()===false)return;
+		const self=nightState(o.slot.stateDir).received.filter(r=>!r.message.ended&&h.attendedOf(r.team,r.device)===false);
+		// A replayed finish is durable before the first live unit sample after a restart.
+		const unseen=new Map<string,{device:string;label:string}>();
+		for(const it of devicePool(o.slot.stateDir)??[]){
+			const a=it.away;if(a?.give&&a.finished&&it.state==='sent'&&h.attendedOf(a.team,a.device)===false&&!all.some(b=>b.device===a.device&&o.now()-b.at<=180000))unseen.set(a.device,{device:a.device,label:a.label});
+		}
+		if(!all.length&&!self.length&&!unseen.size)return;
+		const duty=dutyOf({slot:o.slot} as Parameters<typeof dutyOf>[0],await net()),now=o.now();
+		const waits=waitFolders(o.slot).flatMap(ws=>readWaits(o.slot,ws).entries.filter(w=>w.dir==='in'&&w.handle&&isOpen(w)));
+		for(const b of all){
+			if(now-b.at>180000||!h.capsFor(b.team,b.device).includes(REPORT_CAP))continue;
+			const signals=b.reports.rows.flatMap(r=>{
+				const q=waits.filter(w=>w.team===b.team&&w.device===b.device&&w.handle===r.handle).sort((x,y)=>y.since-x.since)[0];
+				const token=q?.wait??(r.idle?`idle:${r.idle}`:undefined);return token?[{main:r.handle,token}]:[];
+			});
+			await h.sendPool(b.team,b.device,{...nightHead(),op:'got',what:'status',seat:duty?handleOf(h.deviceId,duty.id):'-',signals,lines:o.busyLines?.()??[]}).catch((e:Error)=>o.log('report-status-failed',{text:e.message}));
+		}
+		if(!duty)return;
+		const text:string[]=[],commits:(()=>void)[]=[];
+		for(const sample of all)await notifySeat(duty.id,now,sample,undefined,(line,commit)=>{text.push(line);commits.push(commit);});
+		for(const b of unseen.values())await notifySeat(duty.id,now,{...b,reports:{rows:[],more:0,sb:'',points:0},at:now},undefined,(line,commit)=>{text.push(line);commits.push(commit);});
+		for(const r of self)await notifySeat(duty.id,now,{device:r.device,label:r.label??'box',reports:{rows:[],more:0,sb:'',points:0},at:now},undefined,(line,commit)=>{text.push(line);commits.push(commit);},r.message);
+		if(text.length&&await o.towers()?.post(duty.ws,[duty.id],text.join('\n'),'box_report',{}))for(const commit of commits)commit();
 	};
 	const router = createLinkWaits({
 		report,
@@ -258,6 +283,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 							if(main&&all.length!==1)throw Error('Choose a unique main and device');
 							const items=devicePool(o.slot.stateDir)??[];
 							const lines=all.flatMap(b=>[reportList(`${restrictLabel(b.label)} · ${o.now()-b.at<180000?'online':'last seen '+new Date(b.at).toISOString()}`,b.reports,o.now(),main),...items.filter(it=>it.away?.device===b.device&&it.away.give&&it.state==='sent').map(it=>`${it.id} ${JSON.stringify(it.away!.give!.to)} ${it.away!.finished?'finished '+JSON.stringify(it.away!.finished):it.away!.begun?'begun':'queued'}`)]);
+							for(const r of nightState(o.slot.stateDir).received)if(!r.message.ended&&(!device||device===r.device)&&(!main||r.message.main.startsWith(main))&&o.link()?.holder?.attendedOf(r.team,r.device)===false)lines.push(JSON.stringify(`${r.label} ${r.message.main} claimed ${r.message.ticket} at ${new Date(r.message.at).toISOString()}`));
 							const list=boxes.map(w=>JSON.stringify(`${w.id} ${w.label} ${w.kind} ${w.handle??''} ${all.some(b=>w.handle&&b.reports.missing?.includes(w.handle))?'raiser absent ':''}${w.what}${w.text?' '+w.text:''}`));
 							return {ok:true,boxes,summary:lines.length?[...list,...lines].join('\n'):undefined,note:boxWarning};
 						}
@@ -305,7 +331,16 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						await h.sendPool(f.team,f.device,{op:'line',item:it.id,pushId:f.pushId,round:c.n,line,est,cap,name});
 						return {ok:true,text:`Requested ${line}. Wait for its grant before starting.`};
 					}
-					case 'give-check': case 'report-stop': case 'give-verdict': {
+					case 'box-self': {
+						const h=o.link()?.holder,t=resolve(body.device);
+						if(!t.ok)return t;
+						if(!h?.deviceId||!h.capsFor(t.team,t.id,true).includes(REPORT_CAP))return {ok:true,legacy:true};
+						const n=await net(),me=n.sessions.find(s=>s.id===from),p=me&&n.ps.find(p=>p.pane_id===me.herdrLocation?.paneId);
+						if(!p||p.tokens?.sb_role!=='main'||p.tokens.sb_duty==='worker'||!report(from,p.tokens.sb_opened_by,t.team,t.id)||h.policyOf(t.team)?.share!=='status')throw Error('Only a report may send its own claim');
+						await sendSelf(o.slot.stateDir,t.team,t.id,handleOf(h.deviceId,from),String(body.ticket),o.now(),(team,id,m)=>h.sendPool(team,id,m),h.deviceOnline(t.team,t.id));
+						return {ok:true,text:'Claim recorded'};
+					}
+					case 'box-rule': case 'give-check': case 'report-stop': case 'give-verdict': {
 						const duty=dutyOf({slot:o.slot} as Parameters<typeof dutyOf>[0],await net()),h=o.link()?.holder;
 						if(!h||duty?.id!==from||o.link()?.policyMode()!=='attended')throw Error('Only the local box duty may do that');
 						if(body.op==='give-verdict'){
@@ -316,6 +351,10 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						}
 						const t=h.resolveTeammate(String(body.device));if(!t.ok)return t;
 						if(h.attendedOf(t.team,t.id)!==false||!h.capsFor(t.team,t.id).includes('report.v1'))throw Error('that box needs a newer sb');
+						if(body.op==='box-rule'){
+							await h.sendPool(t.team,t.id,{...nightHead(),op:'rule',text:ruleText(body.text),at:o.now()});
+							return {ok:true,text:'Pickup rule queued; tower-mode and freezes still apply.'};
+						}
 						const rows=h.boxReports().find(b=>b.device===t.id&&b.team===t.team)?.reports.rows??[];
 						const g=body.op==='give-check'?giveOf(body.give as Record<string,unknown>):undefined,query=g?.to??String(body.main),hit=rows.filter(r=>r.handle.startsWith(query)||r.name===query);
 						if(g?.line)requestFor(g,'give-check',String(body.what),o.now());

@@ -2,6 +2,7 @@ import {join} from 'node:path';
 import {readCaps,readDevice,type MainFacts} from '../capacity.ts';
 import {reason,reportIdle,type Reports,type ReportRow} from '../link/reports.ts';
 import type {Session} from '../herdr.ts';
+import {nightState} from './boxnight.ts';
 import {handleOf} from './unitstop.ts';
 import {waitFolders} from './boxwaits.ts';
 import {readWaits,isOpen} from './linkwaits.ts';
@@ -44,7 +45,8 @@ export function boxSampler(slot:Slot,version:string,now:()=>number,stops:Readonl
  const absent=waitFolders(slot).flatMap(ws=>readWaits(slot,ws).entries.filter(w=>w.report&&w.device===device&&w.raiser&&!sessions.some(s=>s.id===w.raiser!.id)));
  const missing=absent.filter(isOpen).map(w=>w.handle!).filter(Boolean),undelivered=absent.filter(w=>w.pendingLine&&!isOpen(w)).map(w=>w.handle!).filter(Boolean);
  rows.sort((a,b)=>Number(!!b.idle)-Number(!!a.idle));
- const report:Reports={sb:version,points:dev.points,budget:dev.budget,room,rows:rows.slice(0,20),more:Math.max(0,rows.length-20),missing,undelivered};
+ const closed=Object.entries(nightState(slot.stateDir).clocks).filter(([,c])=>c.closed).map(([h,c])=>`${h} ${(c.name??'').slice(0,40)}`).slice(0,40);
+ const report:Reports={...(closed.length&&{closed}),sb:version,points:dev.points,budget:dev.budget,room,rows:rows.slice(0,20),more:Math.max(0,rows.length-20),missing,undelivered};
  while(report.rows.length&&Buffer.byteLength(JSON.stringify(report))>48000){const longest=report.rows.reduce((a,b)=>a.todos.length>b.todos.length?a:b);if(!longest.todos.pop())break;}
  return report;
  };

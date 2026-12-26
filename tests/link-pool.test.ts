@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { dec, enc, str } from "../src/link/canon.ts";
+import {poolSink} from '../src/server/poolwire.ts';
+import {nightHead,nightState,sendSelf} from '../src/server/boxnight.ts';
+import {reserveTicket} from '../src/pool/tickets.ts';
 import { LinkHolder } from "../src/link/holder.ts";
 import { CAPS_FEATURES } from "../src/link/holdertypes.ts";
 import { decodePlaintext, encodePlaintext, LIMITS } from "../src/link/kinds.ts";
@@ -142,26 +145,41 @@ const entries: RosterEntry[] = (() => {
 	for (const who of ["dave", "eve"] as const) log.push(addEntry({ state: view(log), signer: alice, record: DEVICES[who], label: LABELS[who], attended: false, ...det(`add-${who}`) }));
 	return log;
 })();
-function rig(who: "alice" | "dave" | "eve", o: { pool?: boolean; share?: 'presence'|'status'; gives?:boolean } = {}) {
+function rig(who: "alice" | "dave" | "eve", o: { pool?: boolean; share?: 'presence'|'status'; gives?:boolean;night?:boolean } = {}) {
 	const keys = DEVICES[who], dir = join(root, who, "link"), project = join(root, `${who}-projects`), stateDir = join(root, who, "state");
 	mkdirSync(join(project, "app"), { recursive: true });
 	mkdirSync(stateDir, { recursive: true });
 	const store = new LinkStore(dir, { alive: () => true });
 	store.ensure();
-	writeDevice(store, keys, LABELS[who]);
-	writeTeam(store, entries, keys);
+	if(!o.night||!store.teamIds().includes(TEAM_HEX)){
+		writeDevice(store, keys, LABELS[who]);
+		writeTeam(store, entries, keys);
+	}
 	const sink = createPoolLink({ stateDir, now: () => Date.now(), log: () => {}, project: () => project, giveAllowed:m=>o.gives===true&&m.from===alice.id });
-	const holder = new LinkHolder({
+	const holder:LinkHolder = new LinkHolder({
 		runsOn: () => true, store, isHolder: () => true, attended: () => who === "alice", net: async () => netOf([[`tower-${who}`, `w-${who}`, `label-${who}`, project]]), relay: clientFor(relay),
-		config: () => ({ teams: new Map([[TEAM_HEX, { project, share: o.share??'status' as const, name: "moldplan" }]]), trust: new Map([[alice.id, "dispatch" as const]]), problems: [] }),
+		config: () => ({ ...(o.night&&who!=='alice'&&{delegate:{device:alice.id}}),teams: new Map([[TEAM_HEX, { project, share: o.share??'status' as const, name: "moldplan" }]]), trust: new Map([[alice.id, "dispatch" as const]]), problems: [] }),
 		boardDir:join(stateDir,'board'),boardMinMs:10,offer: () => {}, notify: () => {}, backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000, capsMs: 3600_000, capsMinMs: 5,
-		...(o.pool !== false ? { pool: sink } : {}),
+		...(o.pool !== false ? { pool: o.night?poolSink({stateDir,attended:()=>who==='alice',now:Date.now,holder:()=>holder,log(){}}):sink } : {}),
 		...(o.gives&&{waits:{take:async()=>true} as never}),
 	});
 	cleanup.push(() => holder.stop());
 	return { holder, stateDir, project };
 }
 
+test('a real link queues an own claim over a duty restart; the desk checks it before claiming',async()=>{
+ relay.addTeam(TEAM,[alice.id,dave.id,eve.id],entries);
+ const opts={gives:true,night:true},a=rig('alice',opts),b=rig('dave',opts),e=rig('eve',opts);
+ await Promise.all([a.holder.start(),b.holder.start(),e.holder.start()]);
+ await until(()=>[a,b].every((peer,i)=>[i?alice:dave,eve].every(device=>peer.holder.capsFor(TEAM_HEX,device.id).includes('report.v1'))),5000,'report caps');
+ await a.holder.sendPool(TEAM_HEX,dave.id,{...nightHead(),op:'rule',text:'docs only',at:1});
+ await until(()=>nightState(b.stateDir).rule?.text==='docs only',5000,'rule on box');
+ await a.holder.stop();await sendSelf(b.stateDir,TEAM_HEX,alice.id,'a'.repeat(16),'DEMO-7',Date.now(),(...args)=>b.holder.sendPool(...args));
+ const next=rig('alice',opts);await next.holder.start();
+ await until(()=>nightState(next.stateDir).received.length===1,5000,'claim replayed');
+ assert.match((reserveTicket(next.stateDir,{session:'main',cwd:next.project,ticket:'DEMO-7',now:Date.now()}) as {refusal:string}).refusal,/already claimed/);
+ await until(()=>!!nightState(b.stateDir).sent[0]?.got,5000,'receipt stops retries');
+});
 test('a sleeping duty holder receives the finish from the relay after restarting',async()=>{
  relay.addTeam(TEAM,[alice.id,dave.id,eve.id],entries);
  const a=rig('alice',{gives:true}),box=rig('dave',{gives:true}),other=rig('eve',{gives:true});

@@ -21,6 +21,8 @@ export interface PoolLinkDeps {
 	/** The folder `team` binds on this computer. */ project(team: string): string | undefined;
 	/** Why this computer takes no push from the sender (place.ts), or none. */ refuse?(m: PoolIn): string | undefined;
 	giveAllowed?(m:PoolIn):boolean;
+	night?(m:PoolIn):PoolWire[];
+	contact?(session:string,receipt:boolean):void;
 	pullRefusal?(m: PoolIn,it: Item): string | undefined;
 	/** A pushed item was confirmed here: it may be offered, and a worker opened for it. */ confirmed?(it: Item): void;
 	/** One message to a live session of this computer: a pushed item's poster, told once it is done there. */ tell?(session: string, text: string): void;
@@ -72,12 +74,23 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 		take(m: PoolIn): PoolWire[] {
 			const msg = m.message, now = d.now();
 			if (msg.op === "push") return push(m as PoolIn & { message: typeof msg });
+			if(msg.op==='rule'||msg.op==='self'||msg.op==='got'&&msg.what!=='finished')return d.night?.(m)??[];
 			const found = findItem(d.stateDir, msg.item);
 			if('round' in msg){
 				if(!found)return [];
-				const box=msg.op==='verdict'||msg.op==='grant';
+				const box=msg.op==='verdict'||msg.op==='grant'||msg.op==='got';
 				if(box?(!d.giveAllowed?.(m)||found.item.from?.team!==m.team):found.item.away?.team!==m.team)return [];
+				if(msg.op==='got'){
+					const got=updateItem(d.stateDir,found.key,msg.item,msg.round,it=>it.from?.device===m.from&&it.from.pushId===msg.pushId&&it.from.finished&&it.from.gotFinish===undefined?{...it,from:{...it.from,gotFinish:now}}:undefined);
+					if(got?.claim)d.contact?.(got.claim.by,true);
+					return [];
+				}
 				const changed=updateItem(d.stateDir,found.key,msg.item,undefined,it=>applyGive(it,msg,m.from,now));
+				if(msg.op==='finished'){
+					const a=(changed??found.item).away;
+					if(a?.finished&&a.device===m.from&&a.pushId===msg.pushId&&a.round===msg.round)return [{op:'got',what:'finished',item:msg.item,pushId:msg.pushId,round:msg.round}];
+				}
+				if(changed&&msg.op==='verdict'&&found.item.claim)d.contact?.(found.item.claim.by,false);
 				if(changed&&msg.op==='grant'&&changed.claim)d.tell?.(changed.claim.by,`Controller granted ${changed.from?.give?.line} for ${changed.id}. You may start.`);
 				if(changed&&(msg.op==='grant'||msg.op==='verdict')&&changed.state==='open')d.confirmed?.(changed);
 				return [];

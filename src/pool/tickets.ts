@@ -87,9 +87,16 @@ function changeIf(dir: string, ticket: string, matches: (claim: TicketClaim) => 
 }
 interface Reservation { key: string; pending(): boolean; release(beforeStart?: boolean): boolean }
 /** A pool claim must win a new file. Only the synchronous pre-claim event may reenter via the current lineage head. */
+export function reportedClaim(stateDir:string,ticket:string){
+	try{
+		const records=JSON.parse(readFileSync(join(stateDir,'capacity','_box.json'),'utf8')).reports?.night?.received;
+		return Array.isArray(records)&&records.some(r=>!r.message?.ended&&r.message?.ticket?.toLowerCase()===ticket.toLowerCase());
+	}catch{return false;}
+}
 export function reserveTicket(stateDir: string, o: { cwd: string; ticket: string; session: string; now: number }, head?: (session: string) => string): Reservation | { refusal: string } {
 	try {
 		const { ticket, session, now: at } = o;
+		if(reportedClaim(stateDir,ticket))return {refusal:`A box already claimed ${ticket}. Read the box report.`};
 		if (!safeSession(session) || !validTime(at)) return { refusal: "Invalid ticket claimant." };
 		const name = stem(ticket), key = openPool(stateDir, o.cwd), dir = ticketsDir(stateDir, key), file = fileOf(dir, ticket);
 		return sideLock(dir, name, () => {

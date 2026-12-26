@@ -97,6 +97,7 @@ export interface TowersOptions {
 }
 export interface Ensured { id: string; workspace: string; label: string; tab?: string; pane?: string; opened: boolean; resident?: true; live: boolean }
 export interface TowerRow { workspace: string; label: string; id: string; state: "waiting" | "registering" | "live"; queue: number; service?: ServiceStatus }
+import type {DeadRow} from '../revive.ts';
 export interface Towers {
 	leadOpen(workspace: string, session: string, args: unknown): Promise<Record<string, unknown>>;
 	/** The end of auto mode for the towers and the head (autotower.ts `showParked`, A1): every parked card loses the flag and a card that still waits is open for the boss again, listed; the rows of those, for the return list. */
@@ -130,6 +131,8 @@ export interface Towers {
 	owns(id: string): boolean; // the session id is the identity of one of the services: it has no pi and no bridge, so it is ended, not asked to quit
 	/** The worker of a pool item a teammate pushed here (docs/specs/2026-12-02-todo-pool.md §8, Phase C): opened by code through the worker door of a live tower in the item's project (workerwire.ts `poolWorkerDoor`). */
 	poolWorker(w: PoolWorkerOpen): Promise<Opened>;
+	reportDeaths?():DeadRow[];
+	reviveReport?(ws:string,session:string,delegate:string,key:string):Promise<void>;
 	/** The wait router's seams (linkwaits.ts): a workspace's tower identity, and a code-written line from it to local sessions. */
 	/** A watch line to a session (watches.ts), on the control channel as the workspace's tower identity: whether the session took it. */
 	watchSend(workspace: string, session: string, text: string, facts: { key: string; state: string; id?: string }): Promise<boolean>;

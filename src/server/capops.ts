@@ -71,6 +71,7 @@ export interface StartCap {
 	/** Whether that device may read of a main (linkwaitsops.ts `delegateHears`). */
 	delegateHears?: CapDeps["delegateHears"];
 	reportOn?():boolean;
+	poolReady?(woke:boolean):boolean;
 	/** The session's `boss_watch` watches (server/watches.ts `facts`), which hold its stale reminder until their first change (docs/specs/2026-11-28-stale-snooze.md). */
 	watches(session: string): WatchFact[];
 	/** This server's reading of the resource lines (linewatch.ts), when it keeps one. */
@@ -162,7 +163,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			return facts;
 		},
 		wrapLists: async (facts, caps, now) => { if (net) (await wrapLists(o.stateDir, net, facts, caps, now, o.tellSession), await waitedOut(o.stateDir, net, facts, caps, now, (workspace, text, key) => noticeTower(workspace, text, key, o.run, o.towers()))); },
-		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: metered(o.meter, "capacity-pool", pool.tick),
+		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), poolReady:o.poolReady, pool: metered(o.meter, "capacity-pool", pool.tick),
 		poolItems: metered(o.meter, "capacity-read", async () => {
 			const round = poolRound(o.stateDir), reading = await round.device();
 			return reading && { ...reading, round };

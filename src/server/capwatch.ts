@@ -88,6 +88,7 @@ export interface CapDeps extends Pick<BoxDeps, "reportOn" | "toDelegate" | "dele
 	/** The work pool's look (poolwatch.ts, docs/specs/2026-12-02-todo-pool.md §4) over the same facts, after the device row is written. */
 	wrapLists?(facts: MainFacts[], caps: MainCap[], now: number): Promise<void>;
 	pool?(facts: MainFacts[], caps: MainCap[], dev: DeviceCap, items?: Item[], round?: PoolRound): Promise<void>;
+	poolReady?(woke:boolean):boolean;
 	/** Every pool item of the device, ready work and claimed points of the row (§7). */
 	poolItems?(): PoolReading | Promise<PoolReading>;
 	/** Tells a main of the launch queue (capqueue.ts, docs/specs/2026-12-05-load-gate.md §2.3): its grant (`kind=capacity_grant`), or why its ticket went; true when it took it. */
@@ -204,13 +205,15 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			const now = d.now(), monoAt = d.mono?.(), mains = await d.mains().catch(() => undefined); // both clocks read together, before the awaits
 			if (!mains) return undefined;
 			const own = d.unattended() ? (box ??= openBox(d)) : undefined, facts = await queueMainFacts(d, own ? own.moves(mains) : knownMoves(mains, sent), sent, now);
+			let woke=false;
 			// B3: a wake (the wall clock past the monotonic one) or a long stand-still breaks the watch; no spawn, two clock reads.
 			if (d.mono) {
 				const mono = monoAt ?? d.mono(), wall = now - (lastLook?.wall ?? now), still = mono - (lastLook?.mono ?? mono);
 				if (lastLook && (wall - still > AWAY_MS || wall > LOOK_GAP_MS)) (watchedSince = now, d.log("capacity-observer-away", { minutes: Math.round(wall / MIN) }));
 				// Asleep since the last look; at a restart's first, the gap since the last look on disk over the interval + 60 s (no monotonic clock to compare; RV-W2-F004).
 				const asleep = lastLook ? asleepStep(lastLook, { wall: now, mono }, lookEvery) : sent[LOOK_AT] !== undefined && now - sent[LOOK_AT] > lookEvery + LATE_MS ? now - sent[LOOK_AT] : 0;
-				if (asleep >= SLEPT_MIN_MS) try { (slept = addSlept(slept, [now - asleep, now], now)), writeSlept(d.dir, slept); } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
+				woke=asleep>=SLEPT_MIN_MS;
+				if (woke) try { (slept = addSlept(slept, [now - asleep, now], now)), writeSlept(d.dir, slept); } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 				lastLook = { wall: now, mono };
 				Object.assign(sent, { [LOOK_AT]: now, [WATCHED]: watchedSince });
 			}
@@ -235,7 +238,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			for (const k of holds.keys()) if (!dev.mains.some((r) => r.session === k)) holds.delete(k);
 			for (const n of q.notices) { if (n.kind === "grant" && !queue.active(n.id)) continue; const ok = Boolean(await d.grant?.(n.session, n.text, n.kind).catch(() => false)); if (ok && n.kind === "grant") woken.add(n.session); if (!ok) d.log("admit-untold", { kind: n.kind, session: n.session }); if (n.kind === "grant") try { queue.told(n.id, ok); } catch { /* sent again next look, or counted unused */ } }
 			await d.wrapLists?.(facts, caps, now).catch(error => d.log("wrap-list-error", { text: String(error).slice(0, 200) }));
-			await d.pool?.(facts, caps, dev, items?.items, items?.round).catch((error: Error & { detail?: unknown }) => d.log("pool-error", { text: error.message.slice(0, 200), ...(typeof error.detail === "string" ? { detail: error.detail.slice(0, 300) } : {}) })); // a busy item's lock path stays in this log (RV2-F006)
+			if(d.poolReady?.(woke)!==false)await d.pool?.(facts, caps, dev, items?.items, items?.round).catch((error: Error & { detail?: unknown }) => d.log("pool-error", { text: error.message.slice(0, 200), ...(typeof error.detail === "string" ? { detail: error.detail.slice(0, 300) } : {}) })); // a busy item's lock path stays in this log (RV2-F006)
 			// A main whose Herdr pane is working is not asked (boss 2026-11-26): its own copy of `under` is not sent, and `under-30m` tells its tower and the standing main to ask it nothing.
 			const bySession = new Map(facts.map(m => [m.session, m]));
 			const standing = (subject?: string) => dev.mains.find((r) => r.standing && r.session !== subject)?.session;

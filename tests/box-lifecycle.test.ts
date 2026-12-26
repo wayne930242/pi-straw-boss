@@ -14,6 +14,7 @@ import {done} from '../src/pool/done.ts';
 import {giveWorld,boxLedger,deskId,team} from './box-ledger.ts';
 import {writeCloseout,closeoutPath} from '../src/closeout.ts';
 import {decide,sendDecision} from '../src/server/giveverdict.ts';
+import {sendSelf} from '../src/server/boxnight.ts';
 import {seatReporter} from '../src/server/seatdigest.ts';
 import {handleOf} from '../src/server/unitstop.ts';
 import {handOnClaims} from '../src/pool/lineage.ts';
@@ -171,6 +172,23 @@ test('an unread second slip is named even when no car was on the claim',async()=
 test('loss of trust between selection and claim is reported by the give tick, not a plain drop',async()=>{
  const w=rig();let checks=0;w.deps.checkReceived=()=>++checks===1?undefined:'sender lost dispatch';await w.tick();assert.equal(w.item().state,'open');
  await w.tick();assert.equal(w.item().state,'dropped');assert.match(w.seat[0]!,/sender lost dispatch/);
+});
+for(const urgent of [true,false])test(`return of duty queues a new give behind the own ticket unless urgent=${urgent}`,async()=>{
+ const w=rig();await sendSelf(w.dir,team,deskId,handleOf('box','alpha'),'DEMO-3',w.now(),async()=>{});
+ if(urgent)updateItem(w.dir,w.key,id,undefined,x=>({...x,from:{...x.from!,give:{...x.from!.give!,urgent:true}}}));
+ await w.tick();assert.equal(w.item().state,urgent?'claimed':'open');
+});
+test('a night in flight: two real ledger finishes resend after lost receipts, once per ten minutes until got',async()=>{
+ for(const main of ['alpha','beta']){
+  const w=rig(main);await w.tick();await w.begin();await w.tick();w.sleep(true);await w.change('completed');await w.tick();
+  const mac=createPoolLink({stateDir:w.mac,project:()=>w.project,now:w.now,log(){}}),box=createPoolLink({stateDir:w.dir,project:()=>w.project,now:w.now,log(){},giveAllowed:()=>true});
+  const sent:PoolWire[]=[],receipts:PoolWire[]=[];
+  w.deps.send=async(_,__,raw)=>{const message=decodePool(encodePool(raw));sent.push(message);receipts.push(...mac.take({from:'box',fromLabel:'lab',fromAttended:false,level:'reply',team,message}));};
+  w.step(10*60);w.sleep(false);await w.tick();assert.equal(sent.length,1);assert.equal(receipts.length,1);assert.equal(w.desk().away?.finished?.results,'red');
+  w.step(9);await w.tick();assert.equal(sent.length,1);w.step(1);await w.tick();assert.equal(sent.length,2);assert.deepEqual(receipts[1],receipts[0]);
+  const got=receipts[1]!;box.take({from:deskId,fromLabel:'desk',fromAttended:true,team,level:'dispatch',message:decodePool(encodePool(got))});
+  w.step(2*24*60);await w.tick();assert.equal(sent.length,2);assert.equal(w.seat.length,1);
+ }
 });
 test('an expired slip stops holding a tidied completion',async()=>{
  const w=await started();const slip=receipt(w,'rides');let active=true;const look=watchGive(w,{slips:()=>active?[slip]:[]});

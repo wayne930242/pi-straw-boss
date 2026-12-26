@@ -9,6 +9,8 @@ import {living} from './living.ts';
 import {holdsPark} from '../waitparking.ts';
 import {backWord,inFlight,type Where} from './carplace.ts';
 import {receivedRefusal,rosterSender,heldRefusal} from '../pool/target.ts';
+import {resend} from '../pool/night.ts';
+import {nightState} from './boxnight.ts';
 import {linksIn,ridingLinks} from '../todo/handed.ts';
 import type {Item} from '../pool/rule.ts';
 import {handleOf} from './unitstop.ts';
@@ -174,11 +176,11 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
   updateItem(dir,key,it.id,c.n,x=>({...x,from:{...x.from!,backTold:observation.reason,delivered:1}}));
  }
  if(f.finished||f.begun){
- if(f.delivered===2)return;
+ if(f.delivered===2&&!resend(f.sentFinish,f.gotFinish!==undefined,now))return;
  if(!f.delivered||f.finished){
  const last=!devicePool(dir)?.some(x=>x.id!==it.id&&x.from?.give&&x.claim?.by===main&&!x.from.finished);
  await d.send(f.team,f.device,{op:f.finished?'finished':'begun',pushId:f.pushId,item:it.id,round:c.n,...(f.finished&&{report:{...f.finished,...(last&&{last:true})}})});
- updateItem(dir,key,it.id,c.n,x=>({...x,from:{...x.from!,delivered:f.finished?2:1}}));if(f.finished)return;
+ updateItem(dir,key,it.id,c.n,x=>({...x,from:{...x.from!,delivered:f.finished?2:1,...(f.finished&&{sentFinish:now})}}));if(f.finished)return;
  }
  }
  if(!who||c.cars?.length||g.line&&!f.granted)return;
@@ -199,7 +201,9 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  if(!fresh&&matches.length>1)return refuse('no unique report matches the requested main');
  present();
  if(!fresh){
- const target=matches[0]!,topic=readTopic(topicsDir(dir),target.session),cwd=local.cwd(target.session),paths=taskTargets({...it.task},it.project);
+ const target=matches[0]!;
+ if(!g.urgent&&nightState(dir).sent.some(r=>r.message.main===handleOf(local.box,target.session)&&!r.message.ended))return;
+ const topic=readTopic(topicsDir(dir),target.session),cwd=local.cwd(target.session),paths=taskTargets({...it.task},it.project);
  if((target.duty&&target.duty!=='coordinator'&&target.duty!=='standing')||!(paths.length?paths:[it.project]).every(path=>topic?topicCovers(topic,path):cwd&&poolKey(cwd).project===poolKey(path).project))return refuse('the report does not cover this task or its project');
  }
  const models=readWorkers(dir)?.models??[],model=g.model??models[0];
