@@ -69,6 +69,7 @@ function movedOf(was: string | undefined, is: string | undefined, at: number): "
 	return n(due2) !== n(due) ? (n(due2) < n(due) ? "up" : "down") : n(age2) !== n(age) ? (n(age2) < n(age) ? "up" : "down") : undefined;
 }
 export interface Entry extends TurnRequest {
+	/** A live command trying Skylink: let others pass without giving up its place or marking its process gone. */ away?: true;
 	v: 1; id: string; line: string; kind: "command" | "join"; state: "waiting" | "offered" | "held"; pid: number; /** When a joined entry's pi started: another process may have its pid later. */ started?: string; /** Linux: that pi's birth, with its pid (procs/proc.ts `bornAs`). */ born?: string; queuedAt: number;
 	/** When its process left the line, or was told to by `turn attach`, or when a joined entry's session was found gone; the place is kept for 15 minutes. */ left?: number;
 	takenAt?: number; program?: Leader; /** The process that ends the program when the wrapper dies. */ guard?: Leader; /** The groups that what the program started leads, where they are not the program's own. */ groups?: Leader[];
@@ -239,7 +240,7 @@ export function openLine(d: LineDeps) {
 			const joined = entry.kind === "join" && entry.left === undefined;
 			if (entry.end) { if (kept) over.push(entry); else expired.push(file); }
 			else if (entry.kind === "command" && entry.with !== undefined) waiters.push({ entry }); // it has no process any more, and stands for as long as the run that is to carry it
-			else if (joined ? alive(entry.pid) : entry.left === undefined && live(entry.pid, file, pass)) waiters.push({ entry });
+			else if (joined ? alive(entry.pid) : entry.left === undefined && live(entry.pid, file, pass)) waiters.push(entry.away ? { entry, kept: true } : { entry });
 			else if (entry.final) expired.push(file);
 			else if (kept || joined) { waiters.push({ entry, kept: true, ...(parted(entry) ? { parted: true } : {}) }); if (joined) away.push({ entry }); }
 			else expired.push(file);
@@ -594,7 +595,7 @@ export function openLine(d: LineDeps) {
 		}
 		const other = req.booked === undefined || (req.booked === was && req.cap <= old!.cap) ? undefined : clash(req.booked, req.cap, old?.id);
 		if (other) throw new Refused(clashText(other, d.line, now()));
-		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, folder: _fo, with: _w, carries: _c, started: _st, born: _bo, booked: _bk, toldOf: _tf, final: _f, unbooked, ...rest } = old ?? ({} as Partial<Entry>), { dated: _d, ...asks } = req, had = _bk ?? unbooked, { lateAt: _la, late: _lt, ...anew } = rest, kept = req.booked === _bk ? rest : anew;
+		const { away: _away, after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, folder: _fo, with: _w, carries: _c, started: _st, born: _bo, booked: _bk, toldOf: _tf, final: _f, unbooked, ...rest } = old ?? ({} as Partial<Entry>), { dated: _d, ...asks } = req, had = _bk ?? unbooked, { lateAt: _la, late: _lt, ...anew } = rest, kept = req.booked === _bk ? rest : anew;
 		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...asks, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), ...bornAs(by.pid, by.birth), ...(kind === "command" ? { sorts: by.pid } : {}), queuedAt: old?.queuedAt ?? now(), ...(req.booked === undefined && had !== undefined ? { unbooked: had } : {}) };
 		put(unasked(entry));
 		log(old ? "turn-back" : "turn-joined", { id: entry.id, kind, tier: lineTier(entry), key: entry.key, lowMs: entry.est.low, highMs: entry.est.high, capMs: entry.cap });

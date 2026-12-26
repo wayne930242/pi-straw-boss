@@ -12,6 +12,7 @@ import { endGroup } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { codeOf, type Exit, guardProgram, startProgram } from "../procs/program.ts";
 import { beganOf } from "../startof.ts";
+import { prepare, type Result } from "../skylink/travel.ts";
 import { heldTurns, TURN_BOSS, TURN_HELD, TURN_TODO } from "../turnmark.ts";
 import { awakeStep, type Stamp } from "./awake.ts";
 import { type HeavyIo, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
@@ -78,6 +79,13 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	if (ticket.back) io.err(`sb: back in its earlier place on ${asked.line}\n`);
 	for (const text of [hint, req.booked === undefined ? undefined : missedText(ticket.entry), overrunText(line.look(), ticket.entry.id, now())]) if (text) io.err(`sb: ${text}\n`);
 	if (carries) io.err(`sb: ${withCli(carries, cliCommand())}\n`);
+	let remote: Result | undefined;
+	if (asked.anywhere && !req.after && !req.carries && !stop.came()) {
+		try { remote = await borrow(line, ticket, asked, io, stop); }
+		catch (e) { return broken(io, asked.line, e); }
+		if (stop.came()) return (ticket.leave(), STOPPED);
+		if (remote && !remote.compare) return remote.code;
+	}
 	const said = new Set<string>();
 	for (;;) {
 		const turn = await waitTurn(ticket, asked, io, stop, said);
@@ -96,9 +104,53 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 			io.err(`sb: stopped before the program started; the place on ${asked.line} stands 15 minutes for the same session and key\n`);
 			return STOPPED;
 		}
-		if (typeof code === "number") return code;
+		if (typeof code === "number") {
+			if (remote && !stop.came()) try { await remote.local(code); } catch (e) { return broken(io, asked.line, e); }
+			return code;
+		}
 		if (code === "lost") io.err(`sb: this process stood still and its turn on ${asked.line} went on; the program did not start and waits again\n`);
 	}
+}
+/** Borrow while a local slot is occupied. A ticket keeps its id, age and pins, never a local turn.
+ * Only an ordinary unbooked command with no attached work may bypass the local slot. */
+async function borrow(line: Line, ticket: Ticket, asked: Asked, io: TurnIo, stop: Stop) {
+	const { id, pid } = ticket.entry;
+	const busy = (look: ReturnType<Line["look"]>) => !look.pause && look.holders.length >= look.width && look.waiters.some(w => w.entry.id === id && w.entry.pid === pid && able(w));
+	if (!busy(line.look())) return;
+	const trip = await prepare(io, asked.program, asked.anywhere!.fresh);
+	if (!trip || stop.came()) return;
+	const parked = await settle(() => line.change(t => {
+		const e = t.find(id)?.entry;
+		if (!e || !busy(t.look()) || e.with || e.stop || e.carries || e.after) return false;
+		t.put({ ...e, away: true }); return true;
+	}), PASS_MS, stop);
+	if (!parked?.done) return;
+	const controller = new AbortController(), began = Date.now();
+	void stop.asked.then(() => controller.abort());
+	const pulse = setInterval(() => {
+		try {
+			line.change(t => {
+				const e = t.find(id)?.entry;
+				if (!e?.away || e.pid !== pid || e.stop || e.left !== undefined || e.with) controller.abort();
+				else t.put(e);
+			});
+		} catch { controller.abort(); }
+	}, 2000);
+	let result: Result | undefined;
+	try { result = await trip.run(ticket.entry.cap, controller.signal); }
+	finally {
+		clearInterval(pulse);
+		const returned = await settle(() => line.change(t => {
+			const e = t.find(id)?.entry;
+			if (!e?.away || e.pid !== pid) return;
+			const { away: _, ...back } = e;
+			if (result && !result.compare && !controller.signal.aborted) {
+				t.keep(back, endOf(result.code), Date.now() - began); t.out(back);
+			} else t.put(back);
+		}), PASS_MS);
+		if (!returned) throw new Error("could not return the borrowed entry");
+	}
+	return controller.signal.aborted ? undefined : result;
 }
 const broken = (io: TurnIo, line: string, error: unknown) => (io.err(`sb: the line ${line} cannot be read or written (${(error as Error).message}), so the program does not run\n`), 1);
 
