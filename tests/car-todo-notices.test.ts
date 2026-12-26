@@ -151,16 +151,28 @@ test("a session without the new sb is told as before, each state with a wake, it
 	assert.match(t.sent[1]!.text, /You still do: check ws01$/);
 });
 
-for (const state of ['returned', 'landed'] as const) test(`a ${state} car wakes a parked coordinator, not the tower or the pool`, async () => {
+for (const state of ['returned', 'landed'] as const) for (const how of ['absent', 'failed', 'red'] as const) test(`a ${state} car has one owner and passes the notice gate: ${how}`, async () => {
 	const t = await world({ then: ['Check the release.'] });
 	await t.set('received'); await t.work(); await t.tick(); t.sent.length = 0; t.live.delete(COORD);
 	const dir = t.w.stateDir, file = join(t.w.root, 'main.jsonl'), path = recordPath(dir, file), at = t.w.now();
 	mkdirSync(rolesDir(dir), { recursive: true });
 	writeFileSync(path, JSON.stringify({ role: 'main', pane: 'p', tab: 't', workspace: 'wA', file, at }));
-	parkRole(dir, file, 'p', at, { session: COORD, name: 'Demo', until: at + 86400000, why: 'CI', links: [], tickets: [] });
+	if (how !== 'absent') parkRole(dir, file, 'p', at, { session: COORD, name: 'Demo', until: at + 86400000, why: 'CI', links: [], tickets: [], ...(how === 'failed' ? { failed: 'first', failures: 2 } : { red: true }) });
 	await t.set(state); await t.tick();
+	const gate = () => assert.deepEqual(noticeSatisfied(t.w.cars.book.read('acme'), ['T-15'], state), []);
+	if (how !== 'absent') {
+		assert.match(loadRecord(path)?.park?.wake ?? '', new RegExp(state)); assert.equal(loadRecord(path)?.park?.failed, undefined);
+		gate();
+		if (how === 'failed') changePark(dir, file, at, p => ({ ...p, failed: 'again', failures: 2 }));
+	}
 	for (let i = 0; i < 20; i++) await t.tick(60 * SECOND);
-	assert.match(loadRecord(path)?.park?.wake ?? '', new RegExp(state));
+	gate();
+	if (how !== 'red') {
+		if (how === 'failed') assert.equal(loadRecord(path)?.park?.failed, 'again');
+		assert.deepEqual(t.sent.map(s => s.to), state === 'returned' ? ['sb-tower-wa'] : []);
+		assert.equal(readItems(dir, poolKey(t.checkout).key).length, state === 'landed' ? 1 : 0);
+		return;
+	}
 	assert.deepEqual(t.sent, []); assert.deepEqual(readItems(dir, poolKey(t.checkout).key), []);
 	changePark(dir, file, at, () => undefined); t.live.add(COORD);
 	await t.work(); await t.tick(); await t.tick(); assert.deepEqual(t.sent.map(s => s.to), [COORD]);
