@@ -275,7 +275,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (edit) {
 					const { field, editor, closed } = edit;
 					if (closed && back) { saveDraft(false); visit(Math.max(0, Math.min(at, list.length - 1))); return; }
-					if (field === "text" && back) return finish(left);
+					// A note which cannot be applied must not trap Esc or become part of an answer.
+					if (back && (field === "text" || failedSince !== undefined || !drawn || (editor.words().trim() && !editor.valid()))) return finish(left);
 					if (enter || back) {
 						if (closed || failedSince !== undefined || (!drawn && !waited)) return;
 						const text = editor.words();

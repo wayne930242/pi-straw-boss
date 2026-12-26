@@ -561,6 +561,16 @@ test("per-tab custom drafts and notes are not answers; both survive switching, c
 	assert.deepEqual(next.answers().map(a => a.replies), [[{ text: "開始\n第二行" }], [{ choices: [0], note: "條件" }]]);
 });
 
+test("Esc can leave an over-limit or offline note without attaching it or losing the words", async () => {
+	for (const lost of [true, false]) {
+		const t = await terminal(1), { done } = await t.open(), words = lost ? "再看一次" : "超".repeat(700);
+		t.key("n", words); t.state.lost = lost; await t.tick(); t.key(esc);
+		assert.ok(!t.component, "an unsavable note exits with its draft"); await done;
+		assert.match(t.notes(), /草稿已保留/); assert.equal(t.sends().length, 0); t.state.lost = false;
+		const again = await t.open(); assert.match(t.draw(), lost ? /再看一次/ : /超過上限/); t.key(esc); await again.done;
+	}
+});
+
 test("a paste keeps tabs, newlines and literal arrows; only forbidden controls are dropped and counted", async () => {
 	const t = await terminal(1), { done } = await t.open(); t.key("n", "\x1b[200~第一行\r\n第二\t行 ⇥\x07壞\u009f字\x1b[201~");
 	assert.match(t.draw(), /移除 2 個控制字元/); t.key(enter, enter, send); await done;
