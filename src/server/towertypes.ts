@@ -85,7 +85,7 @@ export interface TowersOptions {
 	/** The asks the towers made for their mains. */
 	asks?: Asks;
 	/** The car book (carbook.ts): a forward the tower stamps and a train it opens are noted there, for the checks of the server to rest on. */
-	cars?: Pick<CarBook, "noteForward" | "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "restartHint" | "waitCars">>;
+	cars?: Pick<CarBook, "noteForward" | "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "restartHint" | "waitCars" | "todoFate">>;
 	/** Auto mode (automode.ts): the head's `boss_auto` acts through it. `report`, the last return list, is the primary's alone: a secondary server follows the switch and has no list. */
 	auto?: Pick<AutoMode, "view" | "decided" | "bossAuto" | "onSwitch"> & Partial<Pick<AutoMode, "report">>;
 	/** Hands the service to a test as soon as it is built. */

@@ -2,13 +2,16 @@ import { join } from 'node:path';
 import { capDir, readCaps } from '../capacity.ts';
 import { execFileExe, resolveExe } from '../exe.mjs';
 import { devicePool } from '../pool/store.ts';
-import { type DeadRow, readLedger, sessionHeader, takeLock } from '../revive.ts';
+import { type DeadRow, readLedger, ReviveBusy, sessionHeader, takeLock } from '../revive.ts';
 import { changePark, loadRecord, recordPath } from '../roles.ts';
 import type { ReviveRequest } from '../opener.ts';
 import { recovery } from '../parkboard.ts';
 import { deliverPark } from '../parkdelivery.ts';
 import { confirmSend } from './confirmsend.ts';
 import type { IntercomLike } from './kit.ts';
+import type { CarFile } from '../train/cars.ts';
+import { DAY, type Check, type Parked } from '../waitparking.ts';
+import { type TodoFate, waitResolver } from './waitresolve.ts';
 
 /** A queued envelope is no receipt. The same id lets intercom deduplicate a replay after a server restart. */
 export async function sendWake(client: IntercomLike, to: string, text: string, messageId: string) {
@@ -16,9 +19,7 @@ export async function sendWake(client: IntercomLike, to: string, text: string, m
 	if (!target) throw new Error('The parked conversation disconnected before delivery');
 	return confirmSend(client, target, messageId, () => client.send(to, { messageId, text }));
 }
-import type { CarFile } from '../train/cars.ts';
-import { DAY, type Check, type Parked } from '../waitparking.ts';
-import { waitResolver } from './waitresolve.ts';
+
 
 export interface ParkingHost {
 	red(): boolean;
@@ -26,6 +27,7 @@ export interface ParkingHost {
 	revive(workspace: string, request: ReviveRequest): Promise<unknown>;
 	deliver?(workspace: string, to: string, text: string, id: string): Promise<{ status: string; detail?: string }>;
 	cars?(): readonly CarFile[];
+	todoFate?: TodoFate;
 }
 interface Dependencies {
 	stateDir: string;
@@ -99,7 +101,7 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], served = tru
 				if (!wake && host.answered(workspace, session, since)) wake = 'A wait card was answered.';
 				if (!wake && p.check && now >= since + 7 * DAY) wake = 'Still waiting after seven days of checks.';
 				if (!wake && p.links.length) {
-					resolve ??= waitResolver(dir, readCaps(capDir(join(dir, 'board')), now, true), devicePool(dir) ?? [], host.cars?.() ?? []);
+					resolve ??= waitResolver(dir, readCaps(capDir(join(dir, 'board')), now, true), devicePool(dir) ?? [], host.cars?.() ?? [], undefined, host.todoFate);
 					for (const link of p.links) {
 						const fact = await resolve(link);
 						if (fact.state !== 'open') { wake = `${link}: ${fact.state}${fact.detail ?? ''}`; break; }
@@ -132,6 +134,7 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], served = tru
 				edit(() => undefined);
 				continue;
 			} catch (err) {
+				if (err instanceof ReviveBusy) continue;
 				const changed = fail((err as Error).message);
 				if (!changed) continue;
 				p = changed;

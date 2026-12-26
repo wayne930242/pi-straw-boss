@@ -84,6 +84,7 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 		parking: {
 			red: () => redNow(slot.stateDir, now()),
 			cars: () => o.cars?.waitCars?.() ?? [],
+			todoFate: ref => o.cars?.todoFate?.(ref),
 			answered: (_ws, session, since) => [...services.keys()].some(ws => readMemory(slot, ws, now()).memory.entries.some(e => e.kind === 'wait' && e.card?.from?.id === session && e.press && Date.parse(e.press.at) >= since)),
 			deliver: async (ws, to, text, id) => {
 				const live = services.get(ws) ?? headLive();

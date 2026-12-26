@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
-import { noteMissed } from '../src/revive.ts';
+import { noteMissed, takeLock } from '../src/revive.ts';
 import { writeCap } from '../src/capacity.ts';
 import { directRoute } from '../src/server/towerdirect.ts';
 import { boardSeam, boardText } from '../src/boardview.ts';
@@ -114,6 +114,22 @@ test('two bad checks wake; the seven-day cutoff does not run a stale command', a
 	const stale = rig('touch stale; exit 75'); stale.clock.now += 8 * DAY; await stale.restart().sweep();
 	assert.equal(stale.calls.length, 1); assert.equal(existsSync(join(stale.dir, 'stale')), false);
 });
+test('an occupied revive lock is not a failed wake, even on the second sweep', async () => {
+	const w = rig(), release = takeLock(w.dir, w.file, w.at); wakeParked(w.dir, id, 'Wake now');
+	w.d.parking!.revive = async (_ws, request) => { const done = takeLock(w.dir, w.file, w.clock.now); w.calls.push(request); done(); };
+	try {
+		await w.restart().sweep(); w.clock.now += 60000; await w.restart().sweep();
+		assert.equal(w.read()?.failures ?? 0, 0); assert.deepEqual(w.notices, []);
+	} finally { release(); }
+	await w.restart().sweep(); assert.equal(w.calls.length, 1);
+});
+
+test('a handed-over todo wakes on the car book’s landing before the deadline', async () => {
+	const w = rig(), uid = 't_abcdefghij'; w.edit({ links: [`todo:${uid}`] });
+	w.d.parking!.todoFate = ref => ref === uid ? { holder: 'other', where: { is: 'landed', at: w.at, slip: { from: 'other', app: 'demo', branch: 'topic', head: 'acbacba', tickets: [], at: w.at } } } : undefined;
+	await w.restart().sweep(); assert.equal(w.calls.length, 1);
+});
+
 test('a failed launch retries once then notifies the workspace and leaves recovery on the board', async () => {
 	const w = rig(); w.data.fail = true; wakeParked(w.dir, id, 'Wake now');
 	for (let i = 0; i < 4; i++) { w.clock.now += HOUR; await w.restart().sweep(); }

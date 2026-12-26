@@ -25,6 +25,7 @@ const POLICY = ".pi-herdr-subagent-policy.json";
 
 /** A revive that was refused: nothing was opened, and the reason says why. */
 export class ReviveRefused extends Error {}
+export class ReviveBusy extends ReviveRefused {}
 
 /** pi's sessions folder, the one a revived session file must be in (server/bossconv.ts `sessionsRoot` reads the same). */
 export const sessionsDir = (env: NodeJS.ProcessEnv = process.env) => join(env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "sessions");
@@ -180,7 +181,7 @@ export function takeLock(stateDir: string, file: string, now: number): () => voi
 			rmSync(path, { force: true });
 		}
 	}
-	throw new ReviveRefused("another tower is reviving this session right now");
+	throw new ReviveBusy("another tower is reviving this session right now");
 }
 
 // --- the dead mains of a workspace ---------------------------------------------------------------------------------------------------------------------------------------------------------
