@@ -37,9 +37,9 @@
   },
   "chat": {
     "ceiling": 700000,
-    "raw": 681033,
-    "gz": 255137,
-    "sha": "ff5e116b3c91364804491c6a340c18f9fafb11dc"
+    "raw": 681758,
+    "gz": 255335,
+    "sha": "926a316ee3261098204b79f696eb96597978ac4e"
   },
   "stylesheet": {
     "ceiling": 200000,
@@ -49,9 +49,9 @@
   },
   "loaded": {
     "ceiling": 13000,
-    "raw": 10831,
-    "gz": 4976,
-    "sha": "ff5e116b3c91364804491c6a340c18f9fafb11dc"
+    "raw": 12897,
+    "gz": 5734,
+    "sha": "926a316ee3261098204b79f696eb96597978ac4e"
   },
   "ade": {
     "ceiling": 64000,

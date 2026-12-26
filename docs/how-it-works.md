@@ -2967,7 +2967,10 @@ A pi started in a folder with project resources (`.pi/settings.json`, `mcp.json`
 In a live agent’s **Details**, **See what it loaded** shows how much of the model’s context window each part takes up.
 The line on the gauge marks the point where pi automatically compacts the conversation, when that point is known.
 The largest items come first.
-The sheet reads the session when it opens and again after each turn, keeping the same rows open even when their order changes.
+Opening **Details** asks the session once for the share in use.
+The breakdown reads the session when it opens and again after each turn, keeping the same rows open even when their order changes.
+A hidden tab waits until it becomes visible to catch up in one read.
+If that read fails, the sheet marks the previous figures as old and offers a retry.
 
 Pi reports the total through `getContextUsage()`.
 For the parts, the session uses pi’s `estimateTokens` on the messages pi still sends, the active tools’ descriptions and parameters, and the text of the current system prompt.
@@ -2977,6 +2980,7 @@ A rule file counts in full.
 Extension messages count separately by type, even when they do not appear in the chat.
 **What’s left over** includes pi’s own instructions and the difference between the estimates and the reported total.
 If the estimates exceed the total, the sheet scales them down proportionally.
+Before the first message, or when pi reports zero, the sheet estimates the opening total from the parts.
 Right after compaction, pi may have no total yet.
 The sheet then adds up the estimates, counting the summary and the messages pi kept, not the messages the summary replaced.
 The breakdown cannot show last-minute changes an extension makes to the outgoing request or text the provider adds.
