@@ -311,7 +311,7 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 				train: Type.Optional(Type.String({ description: "received: the train's code, YYYY-MM-DD-<letters>." })),
 				carrier: Type.Optional(Type.String({ description: "landed, dropped: the code of the train that actually carried this head when it differs from the receipt." })),
 				departs: Type.Optional(Type.String({ description: "received: the departure conditions in words." })),
-				reason: Type.Optional(Type.String({ description: "Why (≤600 characters; quote refusals). For landed without a release or targets, replaces version." })),
+				reason: Type.Optional(Type.String({ description: "Why (≤600 characters; quote refusals). For landed without a release, replaces version." })),
 				round: Type.Optional(Type.Number({ description: "dropped: the round the car is dropped from." })),
 				evidence: Type.Optional(Type.String({ description: "dropped: the path of the failing log or review finding." })),
 				version: Type.Optional(Type.String({ description: "landed: exact shipped version read on every target." })),

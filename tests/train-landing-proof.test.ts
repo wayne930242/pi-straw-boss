@@ -101,6 +101,20 @@ for (const as of ["train", "carrier", "ended"] as const) test(`${as}: every desi
 	assert.deepEqual(w.book.pending().at(-1)!.entry.verified, ["ws01", "ws04"], "the landing keeps which targets showed the version, for the releaser (landingword.ts)");
 });
 
+test("a merge that ships no version lands with a reason once every target was read back and nothing was deployed there (2026-12-27)", async () => {
+	const { w, land, untouched } = await riding(), old = "4.1.0";
+	const refused = async (rows: Row[]) => { publish(w, rows); await assert.rejects(land({ reason }), /landed needs version.*(ws01|ws04)/); untouched(); };
+	await assert.rejects(land({ reason }), /deploy-verify/); untouched();
+	await refused([verify(1, "ws01", old)]);
+	await refused([verify(1, "ws01", old), verify(2, "ws04", old, { result: result({ outcome: "failed" }) })]);
+	for (const kind of ["deploy", "rollback"]) await refused([verify(1, "ws04", old, { kind }), verify(2, "ws01", old), verify(3, "ws04", old)]);
+	publish(w, [verify(1, "ws01", old), verify(2, "ws04", "4.0.9")]);
+	await assert.rejects(land({ reason, version: old }), /never both/); untouched();
+	await land({ reason });
+	const entry = w.book.pending().at(-1)!.entry;
+	assert.deepEqual([entry.state, entry.version, entry.reason, entry.verified], ["landed", undefined, reason, ["ws01", "ws04"]]);
+});
+
 test("old round, wrong writer, prose, newer failure, void, redeploy or rollback cannot stand for a current pass", async () => {
 	const { w, land, untouched } = await riding();
 	const newer = (over: Json) => [...both(), verify(3, "ws04", version, over)];
