@@ -12,6 +12,16 @@ die() { echo "skylink: $*" >&2; exit 1; }
 need_root() { [[ $EUID == 0 ]] || die 'root required'; }
 owned() { [[ -f $state/created && ! -L $state && $(stat -c %u "$state") == 0 ]] || die 'no installer record'; }
 
+installed() {
+  local file
+  for file in "$check" "$grant" "$unit" "$rule"; do
+    [[ -f $file && ! -L $file && $(stat -c %u "$file") == 0 ]] || die "missing or unsafe file: $file"
+    cmp -s "$state/${file##*/}" "$file" || die "changed file: $file"
+  done
+  cmp -s "$state/filter.source" "$state/filter.nft" || die 'changed filter source'
+  nft -s -n list table inet skylink | cmp -s "$state/filter.live" - || die 'missing or changed live filter'
+}
+
 if [[ ${1-} == --undo ]]; then
   echo 'Undo this installation: stop guest services, remove its firewall, rules, ACL entries, accounts and guest data.'
   need_root; owned
@@ -40,11 +50,13 @@ if [[ ${1-} == --undo ]]; then
   for dir in "$home" /home/skylink; do
     if [[ -d $dir ]]; then rmdir "$dir" || die "left nonempty folder for inspection: $dir"; fi
   done
-  rm -f -- "$state"/{skylink-check,skylink-grant,skylink-filter.service,skylink,skylink.uid,skylink-guest.uid,protected,filter.nft,permissions.json,computer,grants.lock,sweep.lock,created}
-  rmdir "$state" || die 'left unrecognized policy files for inspection'
+  rm -f -- "$state"/{skylink-check,skylink-grant,skylink-filter.service,skylink,skylink.uid,skylink-guest.uid,protected,filter.nft,filter.source,filter.live,permissions.json,computer,grants.lock,sweep.lock}
+  rm -f -- "$state"/permissions.????????
+  rm -f -- "$state/created"
+  rmdir "$state" || { touch "$state/created"; die 'inspect the remaining policy files, then rerun --undo'; }
   exit 0
 fi
-if [[ ${1-} == --self-test ]]; then need_root; owned; exec "$check" verify; fi
+if [[ ${1-} == --self-test ]]; then need_root; owned; installed; exec "$check" verify; fi
 printf '%s\n' \
   'Create skylink (forced SSH commands only) and skylink-guest (no login or passwd home).' \
   'Deny both accounts access to the supplied owner and work directories by ACL.' \
@@ -58,7 +70,7 @@ fi
 need_root
 [[ -d /run/systemd/system ]] || die 'systemd required'
 [[ -f /sys/fs/cgroup/cgroup.controllers ]] || die 'cgroup v2 required'
-for cmd in useradd userdel setfacl getfacl nft visudo systemctl systemd-run loginctl getent flock curl pgrep pidwait timeout setpriv cmp realpath; do
+for cmd in useradd userdel setfacl getfacl nft visudo systemctl systemd-run loginctl getent flock curl pgrep pidwait timeout setpriv cmp realpath find mktemp; do
   command -v "$cmd" >/dev/null || die "missing $cmd"
 done
 [[ -x /usr/sbin/nologin && -x /usr/bin/sudo && -x /bin/kill && -d /etc/sudoers.d ]] || die 'need nologin, /bin/kill and sudo with sudoers.d'
@@ -141,6 +153,7 @@ cat > "$state/skylink-filter.service" <<UNIT
 [Unit]
 Description=Limit Skylink guest network access
 After=nftables.service
+PartOf=nftables.service
 [Service]
 Type=oneshot
 ExecStart=$(command -v nft) -f /etc/skylink/filter.nft
@@ -149,8 +162,11 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 UNIT
 install -m 0644 "$state/skylink-filter.service" "$unit"
+cp "$state/filter.nft" "$state/filter.source"
 systemctl daemon-reload
 systemctl enable --now skylink-filter.service
+# Compare the canonical rules, never the packet and byte counts changed by each probe.
+nft -s -n list table inet skylink > "$state/filter.live"
 cat > "$state/skylink-check" <<'CHECK'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -178,6 +194,11 @@ sweep() {
   done < <(pgrep -u "$uid" || true)
   if ! empty; then timeout -k 1 3 pidwait -u "$uid" || true; fi
   empty && [[ ! -e $linger ]] || fail 'guest processes or linger remain after revoke'
+  # Only this uid's entries, children first. Never descend through a symlink or erase a foreign child.
+  find /dev/shm -xdev -depth -mindepth 1 -uid "$uid" ! -type d -execdir rm -f -- {} +
+  find /dev/shm -xdev -depth -mindepth 1 -uid "$uid" -type d -execdir rmdir -- {} \;
+  left=$(find /dev/shm -xdev -mindepth 1 -uid "$uid" -print -quit)
+  [[ -z $left ]] || fail 'guest files remain in /dev/shm'
   exec 8>&-
 }
 count() { nft list counter inet skylink "$1" | awk '/packets/ {print $2}'; }
@@ -199,21 +220,39 @@ case ${1-} in
     empty || fail 'refusing a self-test while guest processes run'
     [[ ! -e $linger ]] || fail 'linger already enabled'
     [[ $(getent passwd skylink-guest | cut -d: -f6) == /nonexistent && ! -e /nonexistent ]] || fail 'unsafe passwd home'
+    # ProtectHome hides /home even when an ACL has gone. Test both real accounts in the host namespace too.
+    mapfile -t protected < /etc/skylink/protected
+    [[ ${#protected[@]} == 2 ]] || fail 'missing directory record'
+    for who in skylink skylink-guest; do
+      id_number=$(id -u "$who")
+      [[ $id_number == "$(<"/etc/skylink/$who.uid")" ]] || fail "changed uid: $who"
+      for dir in "${protected[@]}"; do
+        [[ -d $dir ]] || fail "missing protected directory: $dir"
+        getfacl -cpn -- "$dir" | grep -Fx "user:$id_number:---" >/dev/null || fail "missing ACL for $who: $dir"
+        for access in -r -x; do
+          setpriv --reuid="$who" --regid="$who" --clear-groups /usr/bin/test ! "$access" "$dir" || fail "$who can access $dir"
+        done
+      done
+    done
     private=$(count private_denied); overlay=$(count overlay_denied)
     trap sweep EXIT
-    "$0" probe
+    shm=$("$0" probe)
+    [[ $shm == /dev/shm/skylink.???????? ]] || fail 'check did not create a shared memory file'
+    # A private /dev/shm may already have vanished. Also exercise cleanup on the host mount.
+    outside=$(setpriv --reuid="$uid" --regid=skylink-guest --clear-groups mktemp /dev/shm/skylink.XXXXXXXX)
     [[ ! -e $linger ]] || fail 'guest enabled linger'
     (( $(count private_denied) > private && $(count overlay_denied) > overlay )) || fail 'private or overlay filter did not reject the test packet'
     "$0" sentinel
     if empty; then fail 'revoke test never started'; fi
     sweep; trap - EXIT
-    echo 'Skylink guest: linger denied, directories closed, private and overlay traffic denied, DNS and registry reachable, no guest process after revoke.'
+    [[ ! -e $shm && ! -e $outside ]] || fail 'shared memory survived revoke'
+    echo 'Skylink guest: linger denied, directories closed, private and overlay traffic denied, DNS and registry reachable, no guest process or shared memory after revoke.'
     exit 0 ;;
   probe|sentinel) [[ $# == 1 && ${SUDO_USER-} != skylink ]]; mode=$1; unit="skylink-check-$(tr -d - </proc/sys/kernel/random/uuid).service"; cap=60 ;;
   prune) [[ $# == 1 ]]; unit=skylink-prune.service; cap=120; mode=prune ;;
   *) exit 2 ;;
 esac
-nft list chain inet skylink output >/dev/null
+nft -s -n list table inet skylink | cmp -s /etc/skylink/filter.live - || fail 'missing or changed live filter'
 opts=(--wait --pipe)
 case $mode in
   probe)
@@ -223,10 +262,14 @@ case $mode in
 [[ ! -S /run/dbus/system_bus_socket ]]
 if loginctl enable-linger skylink-guest; then echo 'linger allowed' >&2; exit 1; fi
 while IFS= read -r dir; do [[ ! -r $dir && ! -x $dir ]] || { echo 'protected directory accessible' >&2; exit 1; }; done < /etc/skylink/protected
-printf x >/dev/udp/10.0.0.0/9 || true
-printf x >/dev/udp/100.64.0.0/9 || true
+for ip in 127.0.0.1 169.254.169.254 192.168.0.1 10.0.0.1 ::1 fd00::1 100.64.0.1; do
+  if { printf x >"/dev/udp/$ip/9"; } 2>/dev/null; then echo "guest reached $ip" >&2; exit 1; fi
+done
 getent ahosts registry.npmjs.org >/dev/null
 curl -qfsS --max-time 15 https://registry.npmjs.org/-/ping >/dev/null
+shm=$(mktemp /dev/shm/skylink.XXXXXXXX)
+printf x > "$shm"
+printf '%s\n' "$shm"
 PROBE
     ;;
   # Deliberately outside the check-unit name pattern: the uid sweep has to end it.
@@ -248,4 +291,5 @@ printf 'skylink ALL=(root) NOPASSWD: /usr/local/sbin/skylink-check *\n' > "$stat
 visudo -cf "$state/skylink"
 "$check" verify
 install -m 0440 "$state/skylink" "$rule"
+installed
 echo 'Review sshd AllowUsers, then use skylink add HOST --closed through the owner login.'
