@@ -53,19 +53,9 @@ export async function syncWaitAnswers(kit: Kit, ask: Ask | undefined, ctx?: Pick
 		} catch { /* The card still holds the answer and shows the pending mark. A later look retries. */ }
 	}
 }
-const normalize = (x: string) => x.normalize("NFKC").replace(/\s+/g, " ").trim();
-/** Check before drawing an unrelated tool's dialog. Matching the whole question avoids guessing that similar decisions are the same. */
+/** Sync by the card's identity only. A new question can ask the same thing with a different answer. */
 export function registerWaitAnswers(kit: Kit, ask: Ask | undefined, remote: () => boolean) {
 	if (!ask) return;
-	kit.pi.on("tool_call", async e => {
-		if (!["ask_user_question", "ask_user", "question", "call_tower"].includes(e.toolName) || !local(kit) || remote()) return;
-		const input = e.input as { questions?: { question?: unknown }[]; question?: unknown; boss?: { question?: unknown } };
-		const words = (e.toolName === "call_tower" ? [input.boss?.question] : Array.isArray(input.questions) ? input.questions.map(q => q?.question) : [input.question]).filter((q): q is string => typeof q === "string" && !!q.trim()).map(normalize);
-		if (!words.length) return;
-		const list = await history(ask).catch(() => undefined);
-		const matches = list?.rows.filter(r => words.includes(normalize(r.wait.card?.do ?? r.wait.text)) || words.includes(r.wait.id));
-		if (matches?.length) return { block: true, reason: matches.map(r => `${keyOf(r)}: ${r.wait.response ? `answered: ${r.wait.response.text}` : `${r.wait.state}; use boss_wait_ask, not a second question`}`).join("\n") };
-	});
 	kit.pi.on("message_start", async e => {
 		if (remote() || e.message.role !== "custom" || e.message.customType !== "intercom_message") return;
 		const text = (e.message.details as { message?: { content?: { text?: string } } } | undefined)?.message?.content?.text;

@@ -30,7 +30,7 @@ async function takeSeat() {
 	await a.start(); await a.promote();
 	const got = a.tool("boss_duty", { command: true, reason: "take questions" });
 	await until(() => !!a.dialogs.length, "seat confirmation"); a.dialogs[0]!.settle(true); await got;
-	return { a, say: async (text: string) => { submit(text); await a.fire("input", { source: "interactive", text }); await a.fire("before_agent_start", { messageType: "user", prompt: text, systemPromptOptions: { sections: {} } }); } };
+	return { a, submit, say: async (text: string) => { submit(text); await a.fire("input", { source: "interactive", text }); await a.fire("before_agent_start", { messageType: "user", prompt: text, systemPromptOptions: { sections: {} } }); } };
 }
 async function raiser() {
 	const c = world.agent({ id: "charlie", name: "Colors", pane: "wA:p2", tab: "wA:t2", ui: true, deps: deps() as never });
@@ -60,8 +60,11 @@ test("one question in three panes: the command center presses, both other dialog
 	assert.match(JSON.stringify(md.waitAnswers), /Blue/);
 	assert.equal(pending(), undefined);
 	assert.match(words(await c.tool("boss_wait_ask", { ids })), /Blue/);
-	const direct = await c.fireResult("tool_call", { toolName: "ask_user_question", toolCallId: "again", input: { questions: [{ question }] } }) as { block: boolean; reason: string };
-	assert.ok(direct.block); assert.match(direct.reason, /W1.*Blue/);
+	updateMemory(tw.slot, "wA", Date.now(), m => { m.entries[0]!.state = "resolved"; });
+	for (const who of [c, a]) for (const questions of [[{ question }], [{ question }, { question: "Another sample?" }]]) {
+		const direct = await who.fireResult("tool_call", { toolName: "ask_user_question", toolCallId: "again", input: { questions } }) as { block?: boolean } | undefined;
+		assert.ok(!direct?.block, "F001: an old answer never authorizes a new question by wording alone");
+	}
 	assert.equal(tw.client("sb-tower-wa")!.sent.filter(m => m.text.includes("kind=wait_card")).length, 1);
 });
 
@@ -77,6 +80,18 @@ test("only an exact witnessed turn settles another main's card, and it tells the
 	assert.equal((await ask({ cmd: "tower-memory", workspace: "wA", json: { op: "press", id: "W1", act: "choose", option: 1 } })).status, 409);
 	await a.fire("agent_settled", {});
 	await assert.rejects(a.tool("call_peer", { to: "main", of: "Colors", quote, message: "Proceed" }), /verbatim|typed/);
+});
+
+test("F004: several mid-turn submissions become witnesses only at their own user message", async () => {
+	const { a, submit } = await takeSeat(); await raiser();
+	const path = "Use the sample at /tmp/blue.";
+	const pass = () => a.tool("call_peer", { to: "main", of: "Colors", quote: path, message: "Proceed." });
+	for (const text of [quote, path]) { submit(text); await a.fire("input", { source: "interactive", text }); }
+	await assert.rejects(pass(), /verbatim/);
+	for (const text of [quote, path]) await a.fire("message_start", { message: { role: "user", content: [{ type: "text", text }] } });
+	assert.match(words(await a.tool("boss_wait_ask", { ids, quote, where: "here" })), /Colors/);
+	await pass();
+	await a.fire("agent_settled"); await assert.rejects(pass(), /verbatim/);
 });
 
 test("a card box reply carries the boss's words once, with the original wait id", async () => {

@@ -9,16 +9,17 @@ import type { Kit } from "./state.ts";
 export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed: () => void) {
 	const seat = commandRecord(guiDir);
 	let release: (() => void) | undefined, rotating = false, asking = false;
-	let typedHere: { text: string; at: number } | undefined;
+	const typedHere = new Map<string, number>();
+	const typed = (text: string) => { if (release && text) typedHere.set(text, cfg.now()); };
 	// While pi is busy, more than one head message can arrive in the same turn.
 	const inbox = new Map<string, number>();
 	const held = () => !!release;
 	const clear = () => {
-		if (release && typedHere) {
+		if (release && typedHere.size) {
 			const { turn: _turn, ...r } = seat.read();
 			seat.write(r);
 		}
-		typedHere = undefined;
+		typedHere.clear();
 		inbox.clear();
 	};
 	const receive = (message: unknown) => {
@@ -67,18 +68,16 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 	// A successor can start its first turn before the predecessor has committed the handover.
 	for (const event of ["before_agent_start", "agent_settled", "tool_result"] as const) pi.on(event as "agent_settled", () => { if (!release && (s.saved.handoverFrom || event === "before_agent_start")) resume(); });
 	return {
-		held, resume, pass,
+		held, resume, pass, typed,
 		start(text: string | undefined, message: unknown) {
 			clear();
-			if (release && text) {
-				seat.write({ ...seat.read(), turn: fingerprint(text) });
-				typedHere = { text, at: cfg.now() };
-			}
-			receive(message);
+			if (text) typed(text);
+			return receive(message);
 		},
-		quote(text: string, typed = false) {
-			const at = text === typedHere?.text ? typedHere.at : typed ? undefined : inbox.get(text);
+		quote(text: string, local = false) {
+			const at = typedHere.get(text) ?? (local ? undefined : inbox.get(text));
 			if (!release || at === undefined || !text.trim() || s.remoteOrigin) throw new Error("Quote the boss's verbatim words typed in this pane this turn");
+			if (local) seat.write({ ...seat.read(), turn: fingerprint(text) });
 			return at;
 		},
 		rotation() {
