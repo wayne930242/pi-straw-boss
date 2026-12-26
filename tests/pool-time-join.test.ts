@@ -34,22 +34,21 @@ async function rig(t: TestContext, uncertain = false) {
 	return { a, w, store, key, ledger, creates };
 }
 
-test("bound project: follow the todo result through a mixed move, one ticket at exactly 24h, a shared slip and replay", async t => {
+test("bound project: a mixed move to the pool, one ticket at exactly 24h, a shared slip and replay", async t => {
 	const { a, w, store, key, ledger, creates } = await rig(t);
 	const input = { action: "create", tasks: [45, 1440].map(minutes => ({ subject: `private ${minutes}`, metadata: { until: iso(minutes) } })) };
 	const created = await a.tool("todo", input);
 	const event = await a.fireChained("tool_result", { toolName: "todo", toolCallId: "create", input, ...created, isError: false });
 	const text = (event.content as { text: string }[]).map(c => c.text).join("\n");
-	const move = /todo (\{[^}]*"action":"move"[^}]*\})/.exec(text), post = /pool (\{[^}]*"action":"post"[^}]*\})/.exec(text);
-	assert.ok(move && post, `expected actionable move and post advice for a bound project: ${text}`);
-	const call = JSON.parse(move[1]!);
-	assert.deepEqual(call, { action: "move", ids: [1, 2], to: "pool" });
+	assert.match(text, /Stay open: unclear wait: #1 private 45; #2 private 1440\./);
+	assert.doesNotMatch(text, /"action":"move"/, "a dated wait is no longer sent to the pool by itself (0.193.0); the move still works when the main asks for it");
+	const call = { action: "move", ids: [1, 2], to: "pool" };
 	assert.deepEqual(creates, []);
 	const follow = async () => {
 		const moved = await a.call("todo", call);
 		assert.equal(moved.isError, false);
 		const { movePath } = moved.result.details as { movePath: string };
-		return a.call("pool", { ...JSON.parse(post[1]!), move: movePath });
+		return a.call("pool", { action: "post", move: movePath });
 	};
 	const posted = await follow();
 	assert.equal(posted.isError, false);
