@@ -12,7 +12,8 @@ import type { Kit } from './state.ts';
 import type { Probe } from './stillruns.ts';
 import type { WrapDeps } from './wrapup.ts';
 import { ledgerOfBranch } from './todo/replay.ts';
-import { deadline, mustStayForBoss, parkRequest, reminder, waiting } from './waitparking.ts';
+import { commandOwner } from './seat.ts';
+import { type BossWait, deadline, delegation, mustStayForBoss, parkRequest, reminder, waiting } from './waitparking.ts';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -39,22 +40,23 @@ function small(c: ExtensionContext) {
 
 export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string) {
 	const { s, pi, role, cfg, guiDir, me } = kit;
-	const list = (input?: unknown) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string');
+	const list = (input?: unknown) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string', delegation(input, cfg.now(), name()));
 	const eligible = () => role() === 'main' && !s.isTower && !s.isTrain && !s.lead && !s.command?.held() && !s.remoteOrigin && !d.remote() && !s.openedBy?.startsWith('link:') && d.duty() === 'coordinator' && !leadSessions(guiDir).has(me());
-	const bossReason = async (strict = false) => {
-		try { return mustStayForBoss({ questions: await d.questions?.() ?? [], ...(strict && { branch: s.branch(), draft: s.hasUI ? s.ui?.getEditorText?.() : undefined }) }); }
+	const bossReason = async (strict = false, boss?: BossWait) => {
+		try { return mustStayForBoss({ questions: await d.questions?.() ?? [], ...(strict && { branch: s.branch(), draft: s.hasUI ? s.ui?.getEditorText?.() : undefined }) }, boss); }
 		catch { return strict ? 'cannot check for open boss questions' : undefined; }
 	};
-	const checkBoss = async (strict = false) => {
-		const reason = await bossReason(strict);
+	const checkBoss = async (strict = false, boss?: BossWait) => {
+		const reason = await bossReason(strict, boss);
 		if (reason) throw new Error(`Stay open: ${reason}`);
 	};
 	const hint = async (c: ExtensionContext) => {
 		if (!eligible() || !towerRunsEnabled(guiDir)) return;
 		const waits = list(), text = reminder(waits, cfg.now());
-		if (!text || waits.refusal) return text;
-		try { await check(c, { until: deadline(waits, cfg.now()), why: 'wait' }); return text; }
-		catch (e) { return `${(e as Error).message}. Stay open; do not ask again.`; }
+		const route = commandOwner(guiDir, cfg.now()) ? ` Only for a wait on the boss: boss_wrap {park:{until:"${deadline(waits, cfg.now())}",why:"what to watch",boss:{for:${JSON.stringify(name())},need:"what he should give in his language, including any outstanding question verbatim",todo:the waiting todo number,card:the open card id,askAt:first ISO time}}}. Omit absent fields; never leave another question behind.` : '';
+		if (!text || waits.refusal) return text && text + route;
+		try { await check(c, { until: deadline(waits, cfg.now()), why: 'wait' }); return text + route; }
+		catch (e) { return `${(e as Error).message}. Stay open; do not ask again.${route}`; }
 	};
 	let pending: { input: unknown; file: string; session: string; closingAt?: number; settling?: boolean } | undefined;
 	let generation = 0;
@@ -80,7 +82,9 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	async function check(c: ExtensionContext, input: unknown) {
 		if (!eligible() || s.saved.successor || s.saved.wrapped || s.stopped || s.closing || s.handing || s.rotating) throw new Error('Only a local coordinator main that is neither the lead nor the command center can park');
 		const file = s.file, session = me(), epoch = generation, cwd = c.cwd ?? cfg.cwd();
-		parkRequest(input, list(input), cfg.now(), cwd, session, name());
+		const { boss } = parkRequest(input, list(input), cfg.now(), cwd, session, name());
+		const requireSeat = () => { if (boss && !commandOwner(guiDir, cfg.now())) throw new Error('Stay open: no command center holds the seat'); };
+		requireSeat();
 		if (!towerRunsEnabled(guiDir)) throw new Error('Stay open: tower runs are off; this server cannot wake you');
 		const { all, ps, sessions } = await d.reach.read();
 		const workspace = all.find(w => w.workspace_id === s.at.workspaceId);
@@ -90,7 +94,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		const problem = file && fileRefusal(file, { root: sessionsDir(cfg.env), checkout: workspace.worktree?.checkout_path });
 		if (!file || problem || sessionHeader(file)?.id !== session || sessionHeader(file)?.cwd !== cwd) throw new Error(`Cannot reopen this session: ${problem ?? 'session id or folder differs'}`);
 		for (const dir of new Set([cwd, ...sessionWorktrees(file, s.branch())])) await cleanTree(dir);
-		const [facts] = await Promise.all([probe.gather(), checkBoss(true)]);
+		const [facts] = await Promise.all([probe.gather(), checkBoss(true, boss)]);
 		const why = probe.verdict(facts);
 		if (why.length) throw new Error(`Stay open: ${why.join('; ')}; monitors and loops do not come back`);
 		checkObligations(kit, session, true); // keep claims, but never abandon a handoff, offer, child or reply
@@ -98,10 +102,12 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (c.hasPendingMessages()) throw new Error('Stay open: queued message');
 		if (waitsInQueue(guiDir, session, file, cfg.now())) throw new Error('Stay open: you hold a place in a resource line or launch queue');
 		const park = parkRequest(input, list(input), cfg.now(), cwd, session, name());
-		if (park.links.length) {
+		if (park.links.length || boss) {
 			const facts = await d.ask?.({ cmd: 'park-links', sessions: [session], links: park.links }, { start: 'never' });
+			if (boss && facts?.bossWait !== true) throw new Error('Stay open: the server cannot monitor a boss wait');
 			if (!facts?.ok || facts.refusal) throw new Error(`Stay open: ${facts?.refusal ?? facts?.error ?? 'cannot verify open links'}`);
 		}
+		requireSeat();
 		if (epoch !== generation || session !== me() || s.file !== file || !eligible() || s.stopped || s.closing) throw new Error('The session changed while parking');
 		return { file, session, park };
 	}

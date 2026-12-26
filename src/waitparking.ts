@@ -7,7 +7,9 @@ import { fieldsOf } from './header.ts';
 export const HOUR = 3600000, DAY = 24 * HOUR;
 export const MAIL_LIMIT = 'Direct broker mail cannot wake this session; held in memory for at most 24h, lost on broker restart.';
 export interface Check { command: string; cwd: string; minutes: number }
+export interface BossWait { need: string; next: number; card?: string; round?: string; owner?: string; sent?: number }
 export interface Parked {
+	boss?: BossWait;
 	session: string; name: string; cwd?: string; until: number; why: string; links: string[]; tickets: string[];
 	check?: Check; next?: number; errors?: number; output?: string;
 	wake?: string; joined?: boolean; red?: boolean; failures?: number; failed?: string; told?: boolean; unservedAt?: number;
@@ -16,14 +18,15 @@ export const holdsPark = (p: Parked, now: number) => !p.failed || now < p.until;
 interface Row { id: number; subject: string; status: string; metadata?: unknown; description?: unknown }
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 /** Only facts about this conversation, never words from the todo or the reason for parking. */
-export function mustStayForBoss(facts: { questions: readonly string[]; branch?: readonly unknown[]; draft?: string }): string | undefined {
-	if (facts.questions.length) return `waiting for the boss on ${facts.questions.join(', ')}`;
+export function mustStayForBoss(facts: { questions: readonly string[]; branch?: readonly unknown[]; draft?: string }, boss?: BossWait): string | undefined {
+	const rest = facts.questions.filter(q => !boss || (/^W\d+$/.test(q) ? q !== boss.card : !boss.need.split('\n').includes(q.trim())));
+	if (rest.length || boss?.card && facts.questions.filter(q => q === boss.card).length !== 1) return `waiting for the boss on ${rest.join(', ') || 'a uniquely named open card'}`;
 	if (facts.draft?.trim()) return 'unsent draft';
-	if (facts.branch && unanswered(facts.branch)) return 'unanswered question or open page to the boss';
+	if (facts.branch && unanswered(facts.branch, boss?.need.split('\n'))) return 'unanswered question or open page to the boss';
 }
 /** Only quoted lines are left out. A question mark in code keeps the tab open too: a parser that skips code can skip his question. */
-const question = (text: string) => text.split('\n').some(line => !/^\s*>/.test(line) && /[?？]/.test(line));
-function unanswered(branch: readonly unknown[]) {
+const question = (text: string, covered?: string[]) => text.split('\n').some(line => !/^\s*>/.test(line) && /[?？]/.test(line) && !covered?.includes(line.trim()));
+function unanswered(branch: readonly unknown[], covered?: string[]) {
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const e = branch[i];
 		if (!object(e)) continue;
@@ -43,24 +46,24 @@ function unanswered(branch: readonly unknown[]) {
 		}
 		if (role !== 'assistant') continue;
 		const text = typeof content === 'string' ? content : Array.isArray(content) ? content.flatMap(part => object(part) && part.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('') : '';
-		if (question(text)) return true;
+		if (question(text, covered)) return true;
 	}
 	return false;
 }
 /** A bare date is not evidence of what must happen. Only a validated check can cover an unmarked dated wait. */
-export function waiting(tasks: readonly Row[], now: number, checked = false) {
+export function waiting(tasks: readonly Row[], now: number, checked = false, boss?: { todo?: number }) {
 	const open = tasks.filter(t => t.status !== 'completed' && t.status !== 'deleted');
 	const links = new Set<string>(), keep: string[] = [], ready: number[] = [];
 	let earliest = Infinity;
 	for (const t of open) {
 		const meta = object(t.metadata) ? t.metadata : {}, on = meta.waitsOn, until = untilOf(meta.until), parsed = parseLinks(on);
-		const timer = on === 'timer' && until !== undefined;
+		const timer = on === 'timer' && until !== undefined, delegated = t.id === boss?.todo && typeof on === 'string' && !!on.trim() && !parsed && on !== 'timer';
 		if (until !== undefined && until <= now || on == null && meta.until == null) ready.push(t.id);
-		else if (meta.sb || meta.until != null && until === undefined || parsed === 'invalid' || !parsed && !timer && !(checked && on == null)) keep.push(`#${t.id} ${t.subject.slice(0, 80)}`);
+		else if (meta.sb || meta.until != null && until === undefined || parsed === 'invalid' || !parsed && !timer && !delegated && !(checked && on == null)) keep.push(`#${t.id} ${t.subject.slice(0, 80)}`);
 		else if (parsed) for (const link of parsed.links) links.add(link);
 		if (until !== undefined) earliest = Math.min(earliest, until);
 	}
-	const refusal = keep.length ? `Stay open: unclear wait: ${keep.join('; ')}. Set waitsOn to an open link, or to timer with until only for a date that needs nobody’s answer. A direct CLI or broker reply cannot wake you.` : !open.length || ready.length ? 'No waiting-only list: work is ready or due, or the list is empty.' : earliest <= now + HOUR ? 'Stay open: a wait ends within one hour.' : undefined;
+	const refusal = keep.length ? `Stay open: unclear wait: ${keep.join('; ')}. Set waitsOn to an open link, or to timer with until only for a date that needs nobody’s answer. A direct CLI or broker reply cannot wake you.` : !open.length && !boss || ready.length ? 'No waiting-only list: work is ready or due, or the list is empty.' : earliest <= now + HOUR ? 'Stay open: a wait ends within one hour.' : undefined;
 	return { open, keep, ready, earliest, refusal, links: [...links], tickets: [...new Set(open.flatMap(ticketsOf))] };
 }
 export const deadline = (list: ReturnType<typeof waiting>, now: number) => new Date(Math.min(list.earliest, now + 30 * DAY)).toISOString();
@@ -79,6 +82,17 @@ function checkOf(value: unknown): Check {
 	if (process.platform === 'win32') throw new Error('check commands require process groups on this device');
 	return { command: value.command, cwd: value.cwd, minutes };
 }
+export function delegation(input: unknown, now: number, name: string) {
+	if (!object(input) || input.boss === undefined) return;
+	const b = input.boss;
+	if (!object(b) || typeof b.need !== 'string' || !b.need.trim() || b.need.length > 1000 || /[\p{Cc}\p{Cf}]/u.test(b.need.replaceAll('\n', ''))) throw new Error('park.boss needs what he must give, in his language');
+	if (b.for !== name) throw new Error(`Name this tab as the recipient: for: ${JSON.stringify(name)}`);
+	if (b.card !== undefined && (typeof b.card !== 'string' || !/^W\d+$/.test(b.card))) throw new Error('Name the open card by id');
+	if (b.todo !== undefined && (typeof b.todo !== 'number' || !Number.isSafeInteger(b.todo) || b.todo <= 0)) throw new Error('Name just the waiting todo by number');
+	const next = b.askAt === undefined ? now : untilOf(b.askAt);
+	if (!next) throw new Error('boss.askAt must be an ISO time');
+	return { need: b.need.trim(), next, card: b.card, todo: b.todo };
+}
 export function parkRequest(input: unknown, list: ReturnType<typeof waiting>, now: number, cwd: string, session: string, name: string): Parked {
 	if (list.refusal) throw new Error(list.refusal);
 	if (!object(input) || typeof input.why !== 'string' || !input.why.trim() || input.why.length > 300 || /[\r\n]/.test(input.why)) throw new Error('park needs why (one line of 1–300 characters)');
@@ -95,10 +109,13 @@ export function parkRequest(input: unknown, list: ReturnType<typeof waiting>, no
 		check = checkOf(watch);
 		if (resolve(check.cwd) !== resolve(cwd)) throw new Error('the check must run in this session’s folder');
 	}
-	return { session, name, cwd, why: input.why.trim(), until: Math.min(until, list.earliest), tickets: list.tickets, links: [...links], ...(check && { check, next: now }) };
+	const b = delegation(input, now, name), end = Math.min(until, list.earliest);
+	if (b?.todo && !list.open.some(t => t.id === b.todo)) throw new Error('No such waiting todo');
+	return { session, name, cwd, why: input.why.trim(), until: end, ...(b && { boss: { need: b.need, next: Math.min(b.next, end - HOUR), card: b.card } }), tickets: list.tickets, links: [...links], ...(check && { check, next: now }) };
 }
 export function validPark(p: unknown, at: number): p is Parked {
 	if (!object(p) || typeof p.session !== 'string' || !p.session || typeof p.name !== 'string' || typeof p.why !== 'string' || typeof p.until !== 'number' || p.until <= at || p.until > at + 30 * DAY) return false;
+	if (p.boss !== undefined && (!object(p.boss) || typeof p.boss.need !== 'string' || typeof p.boss.next !== 'number')) return false;
 	if (p.cwd !== undefined && (typeof p.cwd !== 'string' || !isAbsolute(p.cwd))) return false;
 	if (![p.links, p.tickets].every(a => Array.isArray(a) && a.every((x: unknown) => typeof x === 'string'))) return false;
 	if (p.check !== undefined) try { checkOf(p.check); } catch { return false; }

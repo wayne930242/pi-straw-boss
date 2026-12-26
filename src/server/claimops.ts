@@ -67,7 +67,7 @@ export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | und
 			// The store says nothing of a ticket that is still open: its record does.
 			if (/^(ticket|item):/.test(link) && known(link) === undefined && !items.some(it => `ticket:${it.source?.id}` === link)) return `${link} has no record on this computer, so its end cannot wake you`;
 			if (fact.state !== 'open') return `${link} already settled (${fact.state})`;
-		})).then(problems => ({ ok: true, refusal: problems.find(Boolean) }));
+		})).then(problems => ({ ok: true, bossWait: true, refusal: problems.find(Boolean) }));
 	}
 	return linkFacts(o.slot.stateDir, cars, links as string[]).then((facts) => ({ ok: true, links: facts, taken: takenWaits(o, sessions as string[]), ended: endedCars(cars, mine), ...((slips) => slips && { flying: flyingWork(slips, mine) })(o.slips?.()) }), (error: Error) => ({ ok: false, error: error.message }));
 }

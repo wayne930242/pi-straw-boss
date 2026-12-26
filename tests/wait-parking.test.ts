@@ -6,6 +6,7 @@ import { afterEach, test } from 'node:test';
 import { World, until } from './fakes.ts';
 import { attachLedger } from './ledger-fake.ts';
 import { loadRecord, recordPath, parkRole } from '../src/roles.ts';
+import { commandRecord } from '../src/seat.ts';
 import { resolveExe } from '../src/exe.mjs';
 import { writeCap } from '../src/capacity.ts';
 import { readLedger } from '../src/revive.ts';
@@ -19,7 +20,7 @@ import { postItem, readItems, poolKey } from '../src/pool/store.ts';
 let world = new World();
 afterEach(async () => { await world.stopAll(); world = new World(); });
 const id = 'faceb00c-0000-4000-8000-000000000000', hour = 3600000;
-async function rig(wait = 'timer', hours = 4, card = false) {
+async function rig(wait = 'timer', hours = 4, card = false, legacy = false) {
 	const dir = world.stateDir, root = mkdtempSync(join(tmpdir(), 'sb-park-')), cwd = join(root, 'checkout'), now = Date.now(), clock = { now };
 	mkdirSync(cwd); mkdirSync(join(root, 'sessions'));
 	world.herdr.workspaces[0]!.worktree = { checkout_path: cwd };
@@ -28,7 +29,7 @@ async function rig(wait = 'timer', hours = 4, card = false) {
 	await world.tower('tower-wA', 'wA:t9', 'wA:p9').start();
 	const a = world.agent({ id, name: 'Release watch', pane: 'wA:p1', tab: 'wA:t1', ui: true, env: { PI_CODING_AGENT_DIR: root }, deps: {
 		now: () => clock.now, idleLook: f => (looks.push(f), () => {}),
-		ask: async (r: Record<string, unknown>) => r.cmd === 'park-links' ? claimsReply({ slot: { stateDir: dir } as never, cars: () => [{ car: { head: 'aabbccd' }, states: [] }, { car: { head: 'abcd123' }, states: [] }, { project: 'demo', car: { head: 'eeeeeee' }, states: [{ state: 'received', train: '2026-12-26-a', by: { role: 'main' } }] }] as never }, r as never)! : r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] },
+		ask: async (r: Record<string, unknown>) => r.cmd === 'park-links' ? legacy ? { ok: true } : claimsReply({ slot: { stateDir: dir } as never, cars: () => [{ car: { head: 'aabbccd' }, states: [] }, { car: { head: 'abcd123' }, states: [] }, { project: 'demo', car: { head: 'eeeeeee' }, states: [{ state: 'received', train: '2026-12-26-a', by: { role: 'main' } }] }] as never }, r as never)! : r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] },
 	} });
 	a.cwd = cwd; a.file = file;
 	const ledger = attachLedger(a, join(dir, 'moves'));
@@ -65,6 +66,37 @@ test('a main with an unanswered card neither parks nor wraps, even after clearin
 	w.ledger.commit([]);
 	await assert.rejects(w.a.tool('boss_wrap', { summary: 'Done' }), /W7/);
 });
+const boss = { need: '請交付檔案。', for: 'Release watch' };
+function seat(dir: string) {
+	const r = commandRecord(dir), lock = r.lock('holder'); assert.ok(lock.ok);
+	r.write({ at: Date.now(), holder: 'holder' }); return lock.release;
+}
+test('only his named wait moves to the seat; an uncovered question, another todo, or vacancy keeps the tab', async t => {
+	const w = await rig('boss'), input = { boss: { ...boss, todo: 1, askAt: w.when(3) } };
+	await assert.rejects(w.ask(input), /command center/i);
+	const leave = seat(w.dir); t.after(leave);
+	await assert.rejects(w.ask(), /unclear/);
+	await assert.rejects(w.ask({ boss: { ...boss, todo: 1, for: 'Another' } }), /recipient|tab/);
+	await assert.rejects(w.ask({ boss: { ...boss, todo: 1, need: '' } }), /need/);
+	await assert.rejects(w.ask({ boss }), /unclear/);
+	w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: 'Which file?\nWhich account?' } });
+	await assert.rejects(w.ask({ boss: { ...input.boss, need: 'Which file?' } }), /unanswered/);
+	await w.ask({ boss: { ...input.boss, need: 'Which file?\nWhich account?' } });
+	leave(); await w.a.fire('agent_settled'); await until(() => w.a.notices.some(x => x.text.includes('Not parked')), 'seat rechecked');
+	assert.equal(loadRecord(w.role)?.park, undefined);
+});
+test('the open card is a wait even with no todo; only naming that card covers it', async t => {
+	const w = await rig('timer', 4, true); t.after(seat(w.dir)); w.ledger.commit([]);
+	await assert.rejects(w.ask({ boss }), /W7/);
+	await assert.rejects(w.ask({ boss: { ...boss, card: 'W3' } }), /W7/);
+	await w.ask({ boss: { ...boss, card: 'W7' } }); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'card parked');
+	assert.equal(loadRecord(w.role)?.park?.boss?.card, 'W7');
+});
+test('an old server does not close a tab with a delegated wait, even when there are no links', async t => {
+	const w = await rig('timer', 4, false, true); t.after(seat(w.dir));
+	await assert.rejects(w.ask({ boss }), /server.*boss wait/);
+});
+
 test('one failed compaction still parks the same file with all links and the earliest timer, without a pool post', async () => {
 	const w = await rig('train:2026-12-26-a car:aabbccd'); let attempts = 0;
 	Object.assign(w.a['ctx'] as object, { getContextUsage: () => ({ tokens: 100001 }), compact: (o: { onError(e: Error): void }) => { attempts++; o.onError(new Error('model offline')); } });
