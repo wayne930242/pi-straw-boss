@@ -78,6 +78,13 @@ for (const kind of ['select', 'confirm', 'input', 'editor', 'custom'] as const) 
 	if (kind === 'confirm' || kind === 'select') { assert.equal(r.dialogs.length, 2); r.dialogs[1]!.settle(true); } else assert.ok(opened);
 	await other;
 });
+test('two dialogs that wait for the yielding one open one after the other', async () => {
+	const { makeWay } = await import('../src/intercept.ts'); const r = rig(); await r.start(); const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+	const gate = Promise.withResolvers<void>(), release = makeWay(r.ui, new AbortController().signal, () => gate.promise);
+	const first = select(r, 'first'), second = select(r, 'second'); release(); gate.resolve(); await tick();
+	assert.deepEqual(r.dialogs.map(d => d.title), ['first']); r.dialogs[0]!.settle('a'); assert.equal(await first, 'a'); await tick();
+	assert.deepEqual(r.dialogs.map(d => d.title), ['first', 'second']); r.dialogs[1]!.settle('b'); assert.equal(await second, 'b');
+});
 test('a waiting confirm can abort before the yielding input returns', async () => {
 	const { makeWay } = await import('../src/intercept.ts'); const r = rig(); await r.start();
 	const gate = Promise.withResolvers<void>(), release = makeWay(r.ui, new AbortController().signal, () => gate.promise);

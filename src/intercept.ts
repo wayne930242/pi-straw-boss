@@ -31,7 +31,7 @@ type Opts = { signal?: AbortSignal; timeout?: number } | undefined;
 type Result = string | boolean | undefined;
 type Call = (title: string, second: unknown, opts?: Opts) => Promise<Result>;
 const PASS = ["input", "editor", "custom"] as const;
-interface Yielding { signal: AbortSignal; leave(): Promise<void> }
+interface Yielding { signal: AbortSignal; leave(): Promise<void>; /** The dialog that waited before this one: pi has one slot, so they open one by one. */ last?: Promise<unknown> }
 type Wrapped = Record<Kind, Call> & Record<(typeof PASS)[number], (...a: never[]) => unknown> & { [MARK]?: { restore(): void; yielding?: Yielding } };
 /** One interruptible owner of pi's single dialog slot. Its signal identifies its own calls. */
 export function makeWay(ui: object, signal: AbortSignal, leave: Yielding['leave']) {
@@ -47,7 +47,11 @@ function afterOwner(owner: Yielding, opts: unknown, cancel: false | undefined, r
 	return new Promise((resolve, reject) => {
 		const abort = () => resolve(cancel);
 		signal?.addEventListener('abort', abort, { once: true });
-		owner.leave().then(() => { signal?.removeEventListener('abort', abort); if (!signal?.aborted) resolve(run()); }).catch(reject);
+		owner.last = Promise.all([owner.leave(), owner.last]).then(() => {
+			signal?.removeEventListener('abort', abort);
+			if (signal?.aborted) return;
+			const shown = run(); resolve(shown); return Promise.resolve(shown).catch(() => undefined);
+		}).catch(reject);
 	});
 }
 /** A dialog on the bus: `answer` is the choice the GUI took, set once, before its terminal twin is aborted. */

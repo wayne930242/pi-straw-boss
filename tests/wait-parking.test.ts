@@ -80,7 +80,7 @@ test('a holder without round support cannot receive a delegated wait', async t =
 test('a late first ask is brought forward for a night deadline, but an unspecified time still waits half an hour', () => {
 	const now = new Date(2026, 11, 25, 15).getTime(), until = new Date(now + 8 * hour).toISOString();
 	const next = (at: number, askAt?: string) => parkRequest({ until, why: 'sample', boss: { need: 'File?', askAt } }, waiting([], at, false, {}), at, '/', id, 'Test').boss?.next;
-	assert.equal(next(now, until), now + 6 * hour - 60000);
+	assert.equal(next(now, until), now + 5 * hour);
 	assert.equal(next(now + 5.75 * hour), now + 6.25 * hour);
 });
 test('a parked reply through the command center covers the earlier question, ordinary mail does not', async () => {
@@ -288,4 +288,10 @@ test('no deadline past 30 days, bad link, out-of-range interval or check in anot
 	await assert.rejects(w.ask({ watch: ['item:bad'] }), /link/);
 	await assert.rejects(w.ask({ watch: { command: 'exit 75', cwd: w.cwd, minutes: 4 } }), /5.*60/);
 	await assert.rejects(w.ask({ watch: { command: 'exit 75', cwd: w.root, minutes: 5 } }), /folder/);
+});
+
+test('the last ask before a deadline leaves room for a retry, and a morning deadline is asked about at nine', async () => {
+	const { lastAsk } = await import('../src/waitparking.ts'), at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).getTime();
+	assert.equal(lastAsk(at(10, 6)), at(9, 20)); assert.equal(lastAsk(at(10, 23)), at(10, 20)); assert.equal(lastAsk(at(10, 9)), at(9, 20));
+	assert.equal(lastAsk(at(10, 9, 45)), at(10, 9)); assert.equal(lastAsk(at(10, 15)), at(10, 14));
 });

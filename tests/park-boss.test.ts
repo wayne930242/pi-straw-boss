@@ -108,7 +108,7 @@ test('/boss wait shows which tab needs a file and can wake that tab only', async
 });
 for (const end of [14, 21]) test(`an overnight deadline at +${end} hours gets the last daytime slot`, t => {
 	const w = rig(); t.after(w.grant('A')); w.add(1, end * HOUR); deferBoss(w.dir, w.rows()[0]!, start + 6 * HOUR);
-	assert.equal(w.rows()[0]!.park.boss!.next, start + 12 * HOUR - 60000);
+	assert.equal(w.rows()[0]!.park.boss!.next, start + 11 * HOUR);
 });
 test('Friday spent both rounds before he left; Saturday does not cost him a round', async t => {
 	const w = rig(); t.after(w.grant('A')); w.add(1); const seat = commandRecord(w.dir); seat.write({ ...seat.read(), rounds: [start, start + HOUR] });

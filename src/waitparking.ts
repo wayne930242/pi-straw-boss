@@ -85,9 +85,10 @@ function checkOf(value: unknown): Check {
 	return { command: value.command, cwd: value.cwd, minutes };
 }
 export function lastAsk(until: number) {
-	const at = new Date(until - HOUR), hour = at.getHours();
+	const at = new Date(until - HOUR), hour = at.getHours(), nine = new Date(until).setHours(9, 0, 0, 0);
+	if (hour === 8 && until > nine) return nine;
 	if (hour < 9) at.setDate(at.getDate() - 1);
-	return hour < 9 || hour >= 21 ? at.setHours(20, 59, 0, 0) : at.getTime();
+	return hour < 9 || hour >= 20 ? at.setHours(20, 0, 0, 0) : at.getTime();
 }
 export function delegation(input: unknown, now: number) {
 	if (!object(input) || input.boss === undefined) return;
