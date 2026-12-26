@@ -2060,6 +2060,8 @@ A new life needs a forward the tower made after the car's end, so the slip the c
 For `received`, the server reads the app remote at receipt; for `landed`, it records the remote when the train opens. It takes the first safe `origin` from the app in the workspace checkout, then from the app in the main checkout. If neither has one, it asks Git for the URL in the project's `.gitmodules` whose `path` matches the app directory exactly, without reading includes. The project's remote never substitutes for the app's.
 A relative URL such as `../api.git` is resolved against the project's safe `origin`, not `branch.<b>.remote`; without a safe result, the receipt is unchecked and the train cannot land that app's car.
 
+An SSH remote may use a `Host` alias from your SSH configuration (`forge:acme/web.git`). When the server reads the remote, it also asks `ssh -G` for the alias's host name, port, user, host key alias, identity files and agent. The check's own ssh uses those values and ignores the rest of the entry, including a proxy, `UserKnownHostsFile` or `StrictHostKeyChecking`. When an entry that applies to the host, `Host *` included, names an `IdentityFile`, only the key files named there are offered, so one of them must be a key the forge accepts. The host's key must be in `~/.ssh/known_hosts` when the sb server starts, and the identity must work without a prompt. An alias whose `HostName` is `localhost` or a loopback address is not a safe remote: give it the forge's network name or address instead. `landed` uses the values read when the train opened.
+
 </details>
 
 ##### Car rows

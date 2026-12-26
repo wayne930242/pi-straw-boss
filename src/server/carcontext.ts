@@ -32,6 +32,8 @@ export interface BookDeps {
 	pendingStart?(pid: number): Promise<string | undefined>;
 	/** git in a folder, with the folder's own configuration kept out of it (carops.ts `runGit`), and `env` added to the environment the server scrubbed; rejects when git exits non-zero. */
 	git(cwd: string, args: string[], env?: Record<string, string>, deadline?: number): Promise<string>;
+	/** `ssh` with these arguments, for `ssh -G` alone: what the user's ssh configuration says of a host (sshroute.ts). Absent, no alias or key of it is known to a check. */
+	ssh?(args: string[]): Promise<string>;
 	exists(path: string): boolean;
 	acceptance(slip: import("../train/cars.ts").SlipFacts, cwd: string, checkout: string, git: BookDeps["git"]): Promise<string[]>;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
@@ -53,8 +55,13 @@ export interface BookDeps {
 	store?: BookStore;
 }
 
+/** Where the user's ssh configuration sent a remote when it was read (sshroute.ts): what a check's own ssh, which reads no configuration, is told. `port` and `user` are absent when the URL gives them. */
+export interface SshRoute { hostName: string; port?: string; user?: string; hostKeyAlias?: string; identityFiles: string[]; identityAgent?: string }
+/** The route of each ssh remote of an open, by its URL. */
+export type SshRoutes = Record<string, SshRoute>;
+
 /**
  * A train the tower opened: what the server read from the manifest it was handed (the base and the heads of the cars) and from the tower's checkout (the remote), both before the train's process existed, and the open's own result.
  * `url` is absent for a train the server only learns of from a repeated open after a restart: the checkout may have been changed by the train since.
  */
-export interface TrainRecord { deployment?: TrainDeployment; project: string; code: string; session: string; pane: string; integrator: string; /** The app the manifest's header named (`app:`), when it named one. */ app?: string; base?: string; /** The cars of the manifest, then any that joined before the first assemble (carjoin.ts). */ heads: string[]; url?: string; /** The remote of each app that is a repository of its own (`appRemotesOf`), read with `url`; absent when `url` would be. */ appUrls?: Record<string, string | null>; /** The names the checkout's apps.json listed at that open (R0802D-F001). */ apps?: string[]; at: string; /** When a retry before assembly gave the train its present session. */ reopened?: string }
+export interface TrainRecord { deployment?: TrainDeployment; project: string; code: string; session: string; pane: string; integrator: string; /** The app the manifest's header named (`app:`), when it named one. */ app?: string; base?: string; /** The cars of the manifest, then any that joined before the first assemble (carjoin.ts). */ heads: string[]; url?: string; /** The remote of each app that is a repository of its own (`appRemotesOf`), read with `url`; absent when `url` would be. */ appUrls?: Record<string, string | null>; /** The names the checkout's apps.json listed at that open (R0802D-F001). */ apps?: string[]; /** Where ssh was told to go for these remotes at that open. */ routes?: SshRoutes; at: string; /** When a retry before assembly gave the train its present session. */ reopened?: string }

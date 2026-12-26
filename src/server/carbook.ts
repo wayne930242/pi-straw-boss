@@ -5,7 +5,7 @@ import { CarRegistration } from "./carregistration.ts";
 import { CarLanding } from "./carlanding.ts";
 import { checkDeployment } from "./carproof.ts";
 import { join as joinTrain, type Joined, joining, tellJoined } from "./carjoin.ts";
-import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontext.ts";
+import { type BookDeps, type Look, type SshRoutes, type TrainRecord, refusal } from "./carcontext.ts";
 import { isAbsolute, join } from "node:path";
 import { trainRestartRule } from "./carrestartrule.ts";
 import type { TodoLife } from "./cartodos.ts";
@@ -257,8 +257,8 @@ export class CarBook {
 		const all = [...this.forwards].reverse().filter((f) => this.d.now() - f.at < KEEP_MS && f.to.includes(to) && (!project || !f.inherited || f.inherited === project)).flatMap((f) => f.slips.filter((x) => x.head === head).map((slip) => ({ ...f, slip })));
 		return all.find(({ slip }) => slip.app === app) ?? all[0];
 	}
-	remoteOf(checkout: string | undefined) { return this.landing.remoteOf(checkout); }
-	appRemotesOf(checkout: string | undefined) { return this.landing.appRemotesOf(checkout); }
+	remoteOf(checkout: string | undefined, routes?: SshRoutes) { return this.landing.remoteOf(checkout, routes); }
+	appRemotesOf(checkout: string | undefined, routes?: SshRoutes) { return this.landing.appRemotesOf(checkout, routes); }
 	appNamesOf(checkout: string | undefined) { return this.landing.appNamesOf(checkout); }
 	noteTrain(t: Omit<TrainRecord, "at">, replaces?: string): void { this.landing.noteTrain(t, replaces); }
 	trainOf(project: string, code: string) { return this.landing.trainOf(project, code); }

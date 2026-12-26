@@ -1,16 +1,17 @@
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, parse } from "node:path";
-import { type BookDeps, refusal } from "./carcontext.ts";
+import { type BookDeps, refusal, type SshRoute } from "./carcontext.ts";
+import { routeOptions } from "./sshroute.ts";
 
 /** git's first line of stderr, else the error's message (sb's own timeout names the command and its URL), with a URL's userinfo blanked (`blankUser`, also on the remotes a moved-remote refusal names): a token used as the https username goes into no tool text or log (R0772-F002, R0773-F001). */
 export const blankUser = (text: string) => text.replace(/\/\/[^/@\s'"]+@/g, "//***@");
 export const firstLine = (error: unknown) => blankUser(String((error as { stderr?: unknown }).stderr || (error as Error).message).trim().split("\n")[0]!).slice(0, 200);
 /** Why git could not reach a remote, read from its first line of stderr; undefined for any other failure. Only `received` acts on it (0.77.2). */
 export function reachClass(line: string): "auth" | "connection" | "repository-not-found" | undefined {
-	if (/could not read (?:Username|Password)|terminal prompts disabled|Authentication failed|Access denied|Permission denied \(publickey|returned error: 40[13]|Host key verification failed/i.test(line)) return "auth";
+	if (/could not read (?:Username|Password)|terminal prompts disabled|Authentication failed|Access denied|Permission denied \(|^Load key "|returned error: 40[13]|Host key verification failed|No \S+ host key is known|Too many authentication failures|agent refused operation|^@{20,}$/i.test(line)) return "auth";
 	// A repository the remote says is not there, and no other "not found" (`ssh: command not found` is a broken server, not a gone repository; R0772-F003).
 	if (/Repository not found|repository '[^']*' not found|does not appear to be a git repository|returned error: 404/i.test(line)) return "repository-not-found";
-	if (/Could not resolve host|Connection refused|Connection timed out|timed out|Failed to connect|Network is unreachable|Could not read from remote repository|unable to access|Connection reset|Connection closed/i.test(line)) return "connection";
+	if (/^ssh: connect to host |Could not resolve host|Connection refused|Connection timed out|timed out|Failed to connect|Network is unreachable|Could not read from remote repository|unable to access|Connection reset|Connection closed|Broken pipe/i.test(line)) return "connection";
 	return undefined;
 }
 /** A refusal of a remote git could not reach: `reach` names the class. */
@@ -24,12 +25,12 @@ const FETCH_FLAGS = ["-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects
 const REMOTE_FLAGS = ["-c", "http.proxy=", "-c", "http.sslVerify=true"];
 /**
  * ssh for the fetch (RR2-F002): no user configuration (`-F /dev/null`: the train writes `~/.ssh/config`), the known_hosts file the server wrote itself and no other, a host key that must match, no prompt, no proxy, and only the identity files of the user (and the agent keys that match
- * them). The agent and the key files stay reachable by the train: the identity is the user's and the check needs it.
+ * them). The agent and the key files stay reachable by the train: the identity is the user's and the check needs it. `route`: what the user's configuration said of the remote's host when the remote was read (issue #29).
  */
-export function sshCommand(knownHosts: string): string {
+export function sshCommand(knownHosts: string, route?: SshRoute): string {
 	const nul = process.platform === "win32" ? "NUL" : "/dev/null";
 	const word = (v: string) => (/^[\w./:@+=,-]+$/.test(v) ? v : `'${v.replace(/'/g, `'\\''`)}'`);
-	return ["ssh", "-F", nul, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", word(`UserKnownHostsFile=${knownHosts}`), "-o", `GlobalKnownHostsFile=${nul}`, "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "IdentitiesOnly=yes"].join(" ");
+	return ["ssh", "-F", nul, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", word(`UserKnownHostsFile=${knownHosts}`), "-o", `GlobalKnownHostsFile=${nul}`, "-o", "ProxyCommand=none", "-o", "ProxyJump=none", "-o", "IdentitiesOnly=yes", ...(route ? routeOptions(route).flatMap((v) => ["-o", word(v)]) : [])].join(" ");
 }
 
 type Kind = "dir" | "file" | "link" | "other" | "none";
@@ -106,7 +107,7 @@ function mirrorMoved(dir: string, look: Look1 | undefined): string[] {
  * The base's branch of a remote, fetched for one check and removed after it: the steps the comment of `landed` gives, which the check at `received` shares. `answer` gets git in the mirror and the tip `ls-remote` read; the mirror is inspected once more after it
  * answered. `key` names the mirror's one ref, and `state` the state the refusals speak of.
  */
-export async function withBase<T>(d: BookDeps, o: { project: string; url: string; base: string; key: string; state: "landed" | "received"; /** The remote in the refusals' words (`remoteWord`). */ remote: string }, answer: (git: (...args: string[]) => Promise<string>, tip: string) => Promise<T>): Promise<T> {
+export async function withBase<T>(d: BookDeps, o: { project: string; url: string; base: string; key: string; state: "landed" | "received"; /** The remote in the refusals' words (`remoteWord`). */ remote: string; /** Where ssh goes for `url`, as read with it. */ route?: SshRoute }, answer: (git: (...args: string[]) => Promise<string>, tip: string) => Promise<T>): Promise<T> {
 	const { project, url, base, key: code, state, remote } = o;
 	let work: string | undefined, mirror = "", hosts = "";
 	try {
@@ -120,7 +121,7 @@ export async function withBase<T>(d: BookDeps, o: { project: string; url: string
 		dropMirror(d, work);
 		throw refusal(`sb: the server's mirror for project ${project} cannot be made: ${firstLine(error)}`);
 	}
-	const env = { GIT_SSH_COMMAND: sshCommand(hosts), GIT_ALLOW_PROTOCOL: "https:ssh" };
+	const env = { GIT_SSH_COMMAND: sshCommand(hosts, o.route), GIT_ALLOW_PROTOCOL: "https:ssh" };
 	const ref = `refs/heads/${base}`, mine = `refs/sb/base/${code}`;
 	const tampered = (problems: string[]) => refusal(`sb: the mirror the server made for this check was written to by something else (${problems.slice(0, 4).join(", ")}); ${state} is not accepted from it. Check again`);
 	try {

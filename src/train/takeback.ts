@@ -1,11 +1,12 @@
 import { openingFacts } from "./opening.ts";
+import type { SshRoutes } from "../server/carcontext.ts";
 import type { TrainDeployment } from "./targets.ts";
 
 /**
  * What a train's open went on, as the opener's ledger keeps it (`Opened.kept`): the base and car heads its manifest named, and the remote of the project and of each app that is a repository of its own, with the apps' names, as the sb server read them from the
  * tower's checkout before the train existed (server/trainnote.ts). It is the only record of them a train taken back or ended after a restart is checked against (boss 2026-12-03, review trainrestart-F002); rows written before 0.136.0 have none.
  */
-export interface TrainOpening { deployment?: TrainDeployment; base?: string; heads: string[]; url?: string; appUrls?: Record<string, string | null>; apps?: string[]; /** Cars the integrator received for the train after its open and before its first assemble (server/carjoin.ts): not of the manifest, but the train's. */ joined?: string[] }
+export interface TrainOpening { deployment?: TrainDeployment; base?: string; heads: string[]; url?: string; appUrls?: Record<string, string | null>; apps?: string[]; /** Where the user's ssh configuration sent each ssh remote then (server/sshroute.ts). */ routes?: SshRoutes; /** Cars the integrator received for the train after its open and before its first assemble (server/carjoin.ts): not of the manifest, but the train's. */ joined?: string[] }
 /** The cars a train may touch by its open's row: its manifest's, then those that joined it. */
 export const openHeads = (kept: TrainOpening): string[] => [...new Set([...kept.heads, ...(Array.isArray(kept.joined) ? kept.joined : [])])];
 /** A train's open as the opener's ledger keeps it (opener.ts `LedgerRow`): its outcome, the session it started, its pane, the integrator it was opened for, and what it went on. */

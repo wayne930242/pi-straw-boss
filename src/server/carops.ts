@@ -60,6 +60,12 @@ export function runGit(cwd: string, args: string[], extra: Record<string, string
 	return new Promise((resolvePromise, reject) => execFileExe("git", [...isolation, "-C", cwd, ...args], { encoding: "utf8", deadline: deadline ?? gitDeadline(args), env, windowsHide: true }, (error, stdout, stderr) => (error ? reject(Object.assign(error, { stderr, stdout })) : resolvePromise(deadline !== undefined && args.includes('-z') ? String(stdout) : String(stdout).trim()))));
 }
 
+/** `ssh -G` for a remote the server read: the user's ssh configuration as ssh itself reads it (issue #29), with the environment git gets. It connects to nothing; a `Match exec` of the configuration runs, as in every ssh of the user's. */
+export function runSsh(args: string[]): Promise<string> {
+	const env = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined && KEEP_ENV.test(key)));
+	return new Promise((done, reject) => execFileExe("ssh", args, { encoding: "utf8", deadline: 10_000, env, cwd: parse(homedir()).root, windowsHide: true }, (error, stdout) => (error ? reject(error) : done(stdout))));
+}
+
 const reply = (error: unknown): Reply => ({ ok: false, error: (error as Error).message });
 
 /** The cars' commands; undefined for a command that is not theirs. */
@@ -154,7 +160,7 @@ export function startCars(o: StartCars): Cars {
 		book: { lifeOn: (project, code, app, head) => book.lifeOn(project, code, app, head), viewOf: (project, app, head) => book.viewOf(project, app, head) } });
 	const checkoutOf = async (seen: Look) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd;
 	const book = new CarBook({
-		stateDir: o.slot.stateDir, dir: o.slot.dir, now: o.now, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), look: (session) => look(o, session), paneOf: (pane) => paneOf(o, pane), openOf: (project, code) => trainOpenOf(o.slot, project, code, o.now()) ?? archivedOpen(o.slot.stateDir, project, code), joinOpen: (project, code, head, deployment) => joinTrainOpen(o.slot, project, code, head, o.now(), deployment), keepTrain: (project, code) => archiver.keep(project, code), tellTrain: tellVia(o.client, serverId(o.slot), "car_notice"), trainPanes: async (project, code) => (await panes(o.run)).filter((p) => ((t) => t?.project === project && t.code === code)(trainFromToken(p.tokens?.sb_train))).map((p) => p.pane_id), git: runGit, knownHosts: knownHostsOfUser(), exists: existsSync, log: o.log,
+		stateDir: o.slot.stateDir, dir: o.slot.dir, now: o.now, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), look: (session) => look(o, session), paneOf: (pane) => paneOf(o, pane), openOf: (project, code) => trainOpenOf(o.slot, project, code, o.now()) ?? archivedOpen(o.slot.stateDir, project, code), joinOpen: (project, code, head, deployment) => joinTrainOpen(o.slot, project, code, head, o.now(), deployment), keepTrain: (project, code) => archiver.keep(project, code), tellTrain: tellVia(o.client, serverId(o.slot), "car_notice"), trainPanes: async (project, code) => (await panes(o.run)).filter((p) => ((t) => t?.project === project && t.code === code)(trainFromToken(p.tokens?.sb_train))).map((p) => p.pane_id), git: runGit, ssh: runSsh, knownHosts: knownHostsOfUser(), exists: existsSync, log: o.log,
 		checkoutOf, acceptance: receiptAcceptance,
 		startOf: o.startOf, birthOf: o.birthOf, pendingStart: o.pendingStart, onChange: () => notices?.kick(),
 		// Restart restores a private resend list, rechecks open receipts and resumes outstanding terminal notices without restoring car authority.
