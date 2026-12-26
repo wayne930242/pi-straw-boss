@@ -14,6 +14,7 @@ import { lineEntries } from "./boardline.ts";
 import type { Plan } from "./boardplan.ts";
 import { type ClaimSum, claimsText } from "./claims.ts";
 import { capDir, capLine, type DeviceCap, readDevice, rowCap, snoozeLine, underFor } from "./capacity.ts";
+import { showParked } from './parkboard.ts';
 import { isCoordinatorDuty } from "./duty.ts";
 import { displayJson, stamp } from "./displayfiles.ts";
 import { readHold, readHolding } from "./hold.ts";
@@ -150,6 +151,7 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 				for (const id of live) open.add(id);
 				const mains = mainsOfNet(net), dir = topicsDir(dirname(o.dir));
 				const rows = boardRows(entries(o.dir), mains, o.now(), open, readDevice(capDir(o.dir), o.now(), undefined, read));
+				showParked(dirname(o.dir), rows, open);
 				const owners = new Set(mains.filter(m => holdsTopic({ role: m.role ?? "main", duty: m.duty })).map(m => m.session));
 				for (const row of rows) {
 					const p = owners.has(row.session) && readTopic(dir, row.session, undefined, read)?.pick;

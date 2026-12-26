@@ -3,6 +3,7 @@ import { type Background, backgroundText } from "./background.ts";
 import { basename, dirname } from "node:path";
 import { allyLabel } from "./boardauto.ts";
 import { clean, forAllies, joinLocal, type LiveMain, withoutTickets } from "./board.ts";
+import { showParked } from './parkboard.ts';
 import { waitSection } from "./link/boardwaits.ts";
 export { boardWaits } from "./link/boardwaits.ts";
 import type { BoardData } from "./boardlevels.ts";
@@ -71,6 +72,7 @@ export async function readBoard(o: BoardReadInput): Promise<BoardData> {
 		const dev = readDevice(capDir(o.dir), o.now), cap = (s: string) => (({ snoozes, queued, ...c }) => ({ ...c, ...(queued && !scope ? { queued } : {}), ...(snoozes && !scope ? { snoozed: snoozes.map((x) => ({ ...(x.todo !== undefined ? { todo: x.todo } : {}), until: new Date(x.until).toISOString(), ...(x.watch !== undefined ? { watch: x.watch } : {}), why: x.why })) } : {}) }))(rowCap(dev, s, o.now));
 		// A main's topic (docs/specs/2026-11-30-topic-mains.md), `provisional` until a tower records it: this computer's own, never in a remote turn.
 		const live = new Set(o.net.sessions.map((s) => s.id)), topics = scope ? new Map() : (purgeTopics(topicsDir(dirname(o.dir)), live, o.now), readTopics(topicsDir(dirname(o.dir))));
+		if (!scope) showParked(dirname(o.dir), rows, live);
 		const topicOf = (r: { session: string; role?: string }) => ((t) => (t && holdsTopic({ role: r.role ?? "main", duty: kinds.get(r.session) ?? null }) ? { topic: topicView(t), ...(t.pick && { model: boardModel(t.pick) }) } : {}))(topics.get(r.session));
 		// The replies a main owes (owed.ts): who asked, when, and the first words; this computer's own, never in a remote turn.
 		const owed = scope ? new Map() : readOwed(owedDir(dirname(o.dir)), o.now), owedOf = (r: { session: string }) => ((list) => (list?.length ? { owed: list.map((i: { from: string; at: number; text: string }) => ({ from: i.from, at: new Date(i.at).toISOString(), text: i.text })) } : {}))(owed.get(r.session));

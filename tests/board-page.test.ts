@@ -146,6 +146,19 @@ test("only a live main's name opens its session page, by the route the net's own
 	assert.equal(rowEl(lonely, "s-1").querySelector("a.board-name"), null);
 });
 
+test('a parked row wakes its own session, never sending a progress question', async () => {
+	reset();
+	const posts: [string, Record<string, unknown>][] = [];
+	io.post = async (path, body) => (posts.push([path, body]), { ok: true, status: 200, body: {} });
+	io.later = () => {};
+	const b = box();
+	fillBoard(b as never, { bases: [], board: [row({ session: 'sleeping', state: 'parked', now: 'Build' })] } as never);
+	const btn = rowEl(b, 'sleeping').querySelector('.board-wake') as El;
+	assert.equal(btn.textContent, 'Wake now');
+	btn.click(); await until(() => posts.length, 'wake requested');
+	assert.deepEqual(posts, [['board/wake', { session: 'sleeping' }]]);
+});
+
 test("Ask progress is on live mains only; it posts the exact prompt to the main's input, then reads Asked and cannot be pressed for 60 seconds", async () => {
 	reset();
 	const posts: [string, Record<string, unknown>][] = [];
