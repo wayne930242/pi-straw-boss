@@ -92,7 +92,7 @@ node "$cli" turn run --line mac --anywhere --what tests --est 5-10m -- npm test
    確認主機的 DNS 使用 `127.0.0.53`，兩個新帳號中只有 `skylink` 能登入 SSH，而且只能執行指定指令。
    確認正式服務不依賴 `/dev/shm` 的剩餘空間，也不會憑這台主機的公開 IP 放行。
    把擁有者的家目錄和工作目錄換成實際路徑，保存 `sudo nft list ruleset`、`sudo ipcs -a` 和 `sudo getfacl -p OWNER_HOME WORK_DIRECTORY` 的輸出。
-2. 在主機執行 `sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY`，等到出現以 `Skylink guest:` 開頭的成功訊息。
+2. 在主機執行 `sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY [DIRECTORY...]`，並列出訪客不得進入的其他目錄，等到出現以 `Skylink guest:` 開頭的成功訊息。
 3. 趁沒有訪客工作時執行 `sudo systemctl reload skylink-filter`，再執行 `sudo bash prepare-linux.sh --self-test`。
    它會在沙箱外測試兩個帳號、核對已安裝的檔案和生效的防火牆規則，再測試登出後常駐、私有位址、DNS、npm 套件來源和撤權後的清理。
    比對生效的規則與 `/etc/skylink/filter.nft`，確認其他防火牆規則沒變。

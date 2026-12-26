@@ -47,6 +47,10 @@ if [[ ${1-} == --undo ]]; then
     done < "$state/protected"
     if getent passwd "$user" >/dev/null; then userdel "$user"; fi
   done
+  # The first named entry added a mask. Drop it when no other named or default entry needs it.
+  while IFS= read -r dir; do
+    if [[ -d $dir ]] && ! getfacl -cpn -- "$dir" | grep -Eq '^(default:|(user|group):[^:]+:)'; then setfacl -b -- "$dir"; fi
+  done < "$state/protected"
   for dir in "$home" /home/skylink; do
     if [[ -d $dir ]]; then rmdir "$dir" || die "left nonempty folder for inspection: $dir"; fi
   done
@@ -63,8 +67,8 @@ printf '%s\n' \
   'Install root-owned grants, a guest-only network filter, its boot unit and a restricted sudo helper.' \
   'Run the guest isolation, registry and revoke tests before enabling borrowing.' \
   'This does not edit sshd. If AllowUsers is set, add skylink in the host configuration.'
-if [[ $# != 3 || $1 != --apply ]]; then
-  echo 'sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY | --self-test | --undo'
+if [[ $# -lt 3 || $1 != --apply ]]; then
+  echo 'sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY [DIRECTORY...] | --self-test | --undo'
   exit 0
 fi
 need_root
@@ -74,7 +78,7 @@ for cmd in useradd userdel setfacl getfacl nft visudo systemctl systemd-run logi
   command -v "$cmd" >/dev/null || die "missing $cmd"
 done
 [[ -x /usr/sbin/nologin && -x /usr/bin/sudo && -x /bin/kill && -d /etc/sudoers.d ]] || die 'need nologin, /bin/kill and sudo with sudoers.d'
-for dir in "$2" "$3"; do
+for dir in "${@:2}"; do
   [[ $dir == /* && $dir != / && $dir != *$'\n'* && -d $dir && $(realpath "$dir") == "$dir" ]] || die "need a physical directory: $dir"
 done
 for user in skylink skylink-guest; do
@@ -89,14 +93,14 @@ umask 022
 install -d -m 0755 "$state"
 touch "$state/created"
 trap 'echo "Setup failed at line $LINENO. Inspect the error and run --undo before retrying." >&2' ERR
-printf '%s\n' "$2" "$3" > "$state/protected"
+printf '%s\n' "${@:2}" > "$state/protected"
 useradd --system --no-create-home --user-group --home-dir /home/skylink --shell /bin/sh skylink
 id -u skylink > "$state/skylink.uid"
 useradd --system --no-create-home --user-group --home-dir /nonexistent --shell /usr/sbin/nologin skylink-guest
 id -u skylink-guest > "$state/skylink-guest.uid"
 install -d -m 0700 -o skylink -g skylink /home/skylink
 install -d -m 0700 -o skylink-guest -g skylink-guest "$home"
-setfacl -n -m u:skylink:---,u:skylink-guest:--- "$2" "$3"
+setfacl -n -m u:skylink:---,u:skylink-guest:--- "${@:2}"
 printf '{}\n' > "$state/permissions.json"
 cat > "$state/skylink-grant" <<'GRANT'
 #!/usr/bin/env bash
@@ -242,7 +246,7 @@ case ${1-} in
     [[ $(getent passwd skylink-guest | cut -d: -f6) == /nonexistent && ! -e /nonexistent ]] || fail 'unsafe passwd home'
     # ProtectHome hides /home even when an ACL has gone. Test both real accounts in the host namespace too.
     mapfile -t protected < /etc/skylink/protected
-    [[ ${#protected[@]} == 2 ]] || fail 'missing directory record'
+    [[ ${#protected[@]} -ge 2 ]] || fail 'missing directory record'
     for who in skylink skylink-guest; do
       id_number=$(id -u "$who")
       [[ $id_number == "$(<"/etc/skylink/$who.uid")" ]] || fail "changed uid: $who"
@@ -311,7 +315,7 @@ exec systemd-run --unit="$unit" --quiet --collect "${opts[@]}" --uid=skylink-gue
 CHECK
 install -m 0755 "$state/skylink-check" "$check"
 install -m 0755 "$state/skylink-grant" "$grant"
-printf 'skylink ALL=(root) NOPASSWD: /usr/local/sbin/skylink-check *\n' > "$state/skylink"
+printf 'skylink ALL=(root) NOPASSWD: %s run *, %s stop *, %s sweep, %s purge, %s prune\n' "$check" "$check" "$check" "$check" "$check" > "$state/skylink"
 visudo -cf "$state/skylink"
 "$check" verify
 install -m 0440 "$state/skylink" "$rule"

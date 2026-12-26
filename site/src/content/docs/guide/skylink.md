@@ -92,7 +92,7 @@ The filter can still allow LAN hosts with public IPv6 addresses and outside serv
    On the host, check that DNS uses `127.0.0.53` and SSH admits only `skylink` of the two new accounts, by forced command only.
    Check that production services neither rely on free space in `/dev/shm` nor trust this host's public IP.
    Save `sudo nft list ruleset`, `sudo ipcs -a` and `sudo getfacl -p OWNER_HOME WORK_DIRECTORY` using both physical paths.
-2. Run `sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY` on the host and wait for the `Skylink guest:` success line.
+2. Run `sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY [DIRECTORY...]` on the host, naming every other folder the guest must not enter, and wait for the `Skylink guest:` success line.
 3. With no guest work running, run `sudo systemctl reload skylink-filter`, then `sudo bash prepare-linux.sh --self-test`.
    It tests both accounts outside the sandbox, checks the installed files and live filter, then tests linger, private addresses, DNS, the npm registry and cleanup after revocation.
    Compare the live table with `/etc/skylink/filter.nft` and confirm no other firewall rules changed.
