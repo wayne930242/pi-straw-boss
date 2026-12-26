@@ -82,7 +82,8 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 			return receive(message);
 		},
 		quote(text: string, local = false) {
-			const at = typedHere.get(text) ?? (local ? undefined : inbox.get(text));
+			const witnessed = (messages: Map<string, number>) => [...messages].reverse().find(([line]) => line.includes(text))?.[1];
+			const at = witnessed(typedHere) ?? (local ? undefined : witnessed(inbox));
 			if (!release || at === undefined || !text.trim() || s.remoteOrigin) throw new Error("Quote the boss's verbatim words typed in this pane this turn");
 			if (local) seat.write({ ...seat.read(), turn: fingerprint(text) });
 			return at;

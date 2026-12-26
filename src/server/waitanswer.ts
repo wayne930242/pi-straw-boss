@@ -11,12 +11,14 @@ export async function waitReply(d: PressDeps, workspace: string, json: Record<st
 	try {
 		const now = d.now(), { value: e } = updateMemory(d.slot, workspace, now, m => {
 			const entry = answerBossWait(m, json.id, now);
-			if (entry.response || entry.press && entry.press.act !== "secret") throw new Refused("Already answered");
-			if (entry.card && entry.card.type !== "secret" && !secretShaped(text)) entry.response = { text, where: via, at: entry.answered! };
+			if (!entry.press && entry.card && entry.card.type !== "secret" && !secretShaped(text)) {
+				const at = entry.response ? new Date(Math.max(now, Date.parse(entry.response.at) + 1)).toISOString() : entry.answered!;
+				entry.response = { text, where: via, at };
+			}
 			return entry;
 		});
 		const to = raiserOf(d, e.card?.from?.id);
-		if (e.response && to && !to.startsWith("link:")) await deliver(d, to, `The boss replied to ${e.id} (${e.card!.do}): ${JSON.stringify(text)}`, e.id);
+		if (e.response && !secretShaped(text) && to && !to.startsWith("link:")) await deliver(d, to, `The boss replied to ${e.id} (${e.card!.do}): ${JSON.stringify(text)}`, e.id);
 		return { status: 200, body: { id: e.id } };
 	} catch (error) { return failure(error); }
 }

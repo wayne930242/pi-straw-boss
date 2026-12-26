@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { recordPath } from "../src/roles.ts";
 import { afterEach, beforeEach, test } from "node:test";
 import { callControl } from "../src/server/socket.ts";
-import { loadMemory, memorySummary, updateMemory } from "../src/server/towermemory.ts";
+import { addCardWait, loadMemory, memorySummary, updateMemory } from "../src/server/towermemory.ts";
 import { createWaitAsk } from "../src/waitask.ts";
 import { type Agent, until, World } from "./fakes.ts";
 import { attachLedger } from "./ledger-fake.ts";
@@ -82,6 +84,41 @@ test("only an exact witnessed turn settles another main's card, and it tells the
 	await assert.rejects(a.tool("call_peer", { to: "main", of: "Colors", quote, message: "Proceed" }), /verbatim|typed/);
 });
 
+function transfer(from: string, to: string, rotated = false) {
+	const file = join(tw.stateDir, `session_${from}.jsonl`), path = recordPath(tw.stateDir, file);
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, JSON.stringify({ role: "main", pane: "wA:p2", tab: "wA:t2", workspace: "wA", file, at: 1, handedOver: { at: 2, to, ...(rotated && { rotated }) } }));
+}
+test("F006: the command center's settlement goes to the live successor of a main that handed over", async () => {
+	const { a, say } = await takeSeat(); transfer("charlie", "delta");
+	tw.sessions = [{ id: "delta", name: "Colors" }] as never;
+	await say(quote);
+	assert.match(words(await a.tool("boss_wait_ask", { ids, quote, where: "this pane" })), /delta.*delivered/);
+	assert.equal(tw.client("sb-tower-wa")!.sent.at(-1)?.to, "delta");
+});
+for (const rotated of [false, true]) test(`F007: a holder's own press is its notice, even after rotation: ${rotated}`, async () => {
+	const { a } = await takeSeat();
+	if (rotated) transfer("charlie", a.id, true);
+	else updateMemory(tw.slot, "wA", Date.now(), m => { m.entries[0]!.card!.from!.id = a.id; });
+	tw.sessions = [{ id: a.id, name: "Colors" }] as never;
+	const q = await dialog(a);
+	q.dialog.settle((q.dialog.second as string[]).find(x => x.includes("Blue")));
+	assert.match(words(await q.result), /no wait_card/);
+	assert.equal(tw.client("sb-tower-wa")!.sent.filter(m => m.text.includes("kind=wait_card")).length, 0);
+});
+test("F007: a rotated holder can still note a prior answer on its own card", async () => {
+	const { a } = await takeSeat(); transfer("charlie", a.id, true);
+	assert.match(words(await a.tool("boss_wait_ask", { ids, quote, where: "form" })), /settled with his words/);
+});
+test("F010: pass an exact part of a witnessed message, not the other owner's sentence", async () => {
+	const { a, say } = await takeSeat(); await raiser();
+	await say(`Tell the other main Thursday works. ${quote}`);
+	const pass = (text: string) => a.tool("call_peer", { to: "main", of: "Colors", quote: text, message: "Proceed." });
+	await assert.rejects(pass("Use the sample."), /verbatim/);
+	await pass(quote); assert.doesNotMatch(world.broker.delivered.at(-1)!.message, /Thursday/);
+	assert.match(words(await a.tool("boss_wait_ask", { ids, quote, where: "here" })), /Colors/);
+});
+
 test("F004: several mid-turn submissions become witnesses only at their own user message", async () => {
 	const { a, submit } = await takeSeat(); await raiser();
 	const path = "Use the sample at /tmp/blue.";
@@ -101,7 +138,26 @@ test("a card box reply carries the boss's words once, with the original wait id"
 	assert.match(words(await c.tool("boss_wait_ask", { ids })), /Use the blue sample/);
 	assert.match(JSON.stringify(ledger.state.tasks[0]?.metadata?.waitAnswers), /Use the blue sample/);
 	assert.equal(pending(), undefined);
-	assert.equal((await ask({ cmd: "tower-memory", workspace: "wA", json: { op: "press", id: "W1", act: "choose", option: 1 } })).status, 409);
+	assert.ok(memorySummary(loadMemory(tw.slot, "wA").memory, Date.now()).bossWaits[0]?.answered);
+	const correct = () => ask({ cmd: "tower-memory", workspace: "wA", json: { op: "press", id: "W1", act: "choose", option: 1 } });
+	assert.equal((await correct()).status, 200, "F008: a press after a reply corrects it");
+	assert.equal((await correct()).status, 409);
+	assert.equal(loadMemory(tw.slot, "wA").memory.entries[0]?.response?.text, "Red");
+	assert.match(tw.client("sb-tower-wa")!.sent.at(-1)!.text, /Red|red/);
+	assert.match(words(await c.tool("boss_wait_ask", { ids })), /Red/);
+	assert.match(JSON.stringify(ledger.state.tasks[0]?.metadata?.waitAnswers), /Red/);
+});
+
+test("F008: after a reply the raiser can ask back on the same card with a new question", async () => {
+	await ask({ cmd: "tower-event", workspace: "wA", text: "Which sample?", answers: "W1" });
+	const again = "Which color for the larger sample?";
+	const { value } = updateMemory(tw.slot, "wA", Date.now(), m => {
+		m.next.W = 2;
+		const { from, ...card } = m.entries[0]!.card!;
+		return addCardWait(m, Date.now(), "next", { ok: true, restates: "W1", from: { carried: from! }, card: { ...card, do: again } }, undefined);
+	});
+	assert.equal(value.id, "W1"); assert.equal(value.state, "open"); assert.equal(value.response, undefined);
+	assert.equal(value.item?.uid, uid); assert.equal(value.card?.do, again);
 });
 
 for (const mode of ["event", "old", "failed"]) test(`a passive answer marks the todo only after a ledger receipt: ${mode}`, async () => {

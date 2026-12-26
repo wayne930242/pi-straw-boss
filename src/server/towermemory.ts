@@ -264,9 +264,11 @@ export function addCardWait(m: Memory, now: number, run: string, checked: Extrac
 	const card: Card = { ...checked.card, ...(from ? { from } : {}) };
 	// After the boss answers, a follow-up is a new decision even when it carries the same raiser.
 	const pending = old?.state === "open" ? old : undefined;
+	// A clarification by the same raiser keeps the card and todo, but not the reply or deadline of the earlier question.
+	const follow = old?.state === "answered" && old.response && !old.press && old.card?.from?.id === from?.id ? old : undefined;
 	const due = Math.min(pending?.due ? Date.parse(pending.due) : Infinity, checked.dueMin === undefined ? Infinity : now + checked.dueMin * 60_000);
-	const entry: Entry = { id: idFor(m, "wait"), kind: "wait", text: card.do, by: "run", via: "run", at: pending?.at ?? iso(now), run, for: "boss", state: "open", card,
-		...(checked.item ? { item: checked.item } : pending?.item && pending.item.session === from?.id ? { item: pending.item } : {}),
+	const entry: Entry = { id: follow?.id ?? idFor(m, "wait"), kind: "wait", text: card.do, by: "run", via: "run", at: pending?.at ?? iso(now), run, for: "boss", state: "open", card,
+		...(checked.item ? { item: checked.item } : follow?.item ? { item: follow.item } : pending?.item && pending.item.session === from?.id ? { item: pending.item } : {}),
 		...(Number.isFinite(due) ? { due: iso(due) } : {}), ...(pending?.listed || pending?.reminded ? { listed: true } : {}), ...(pending?.reminded ? { reminded: true } : {}), ...(pending?.strayTold ? { strayTold: true } : {}), ...(pending?.takenBack ? { takenBack: pending.takenBack } : {}), ...(pending ? { restated: iso(now) } : {}),
 		...(parked ? { parked: true, ...(from && !from.gone ? { parkedTold: true } : {}) } : {}) };
 	m.entries.push(entry);
@@ -636,7 +638,7 @@ export async function memoryTool(env: ToolEnv, args: Record<string, unknown>): P
 		logged("add", value);
 		if (lapsed(value, now)) return { text: `Noted [${value.id}]: ${checked.restates} was replaced, but the wait has lapsed. Resolve it; do not ask again.`, details: { id: value.id } };
 		if (value.parked && value.parkedTold) await env.auto!.told(value).catch((cause: Error) => env.log.line("error", { code: "wait-parked", text: cause.message.slice(0, 200) }));
-		return { text: `Noted [${value.id}]: the boss sees it as a card (${value.card!.type}) and it shows in your brief until you resolve or drop it${checked.restates ? `; ${checked.restates} was replaced` : ""}.`, details: { id: value.id } };
+		return { text: `Noted [${value.id}]: the boss sees it as a card (${value.card!.type}) and it shows in your brief until you resolve or drop it${checked.restates && checked.restates !== value.id ? `; ${checked.restates} was replaced` : ""}.`, details: { id: value.id } };
 	}
 	if (op === "add" && args.kind === "wait") {
 		const on = args.on === undefined ? undefined : await env.session(str(args, "on"));

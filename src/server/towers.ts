@@ -32,6 +32,7 @@ import { type Entry, memoryRequest } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { createGate } from "./towergate.ts";
 import { rotatedTo } from "../rotationmarks.ts";
+import { handovers, successorOf } from "../peertargets.ts";
 import { appendQuiet, HEAD_KEY, queueLength, towerDir, unbindDir } from "./towerstore.ts";
 import { createTowersCore, RECOVER_MS, REGISTER_WAIT_MS } from "./towercore.ts";
 import { createTowerRef } from "./towerref.ts";
@@ -218,7 +219,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 					send: (to, text, wait) => l.reach!.post(to, text, "wait_card", "session", false, undefined, undefined, { wait }),
 					boss: (text) => void runs.boss(l.record.workspace, text, "the boss (wait card)", { press: true }),
 					...(core.o.waits ? { linkPress: (card: string, act: string) => core.o.waits!.pressed(workspace, card, act) } : {}),
-					successor: (id: string) => rotatedTo(slot.stateDir, id), // a raiser that rotated in its own pane (docs/specs/2026-11-30-boss-rotate.md)
+					successor: id => successorOf(id, handovers(slot.stateDir), ""), // deliver to the current main; ordinary self-settlement above still needs a rotation
 				};
 				if (json.op === "reply") return waitReply(deps, workspace, json, via ?? "pi");
 				if (json.op === "settle") return commandSettle({ ...deps, away: autoView }, workspace, json, via ?? "pi");
