@@ -20,7 +20,12 @@ else {
 	if (op === "serve") {
 		const { DatabaseSync } = await import("node:sqlite");
 		const db = new DatabaseSync("runner.lock");
-		try { db.exec("BEGIN EXCLUSIVE"); } catch { process.exit(0); }
+		// Only one writer can reserve the lock. EXCLUSIVE would also need all readers gone,
+		// so two simultaneous candidates can both lose while upgrading their read locks.
+		try { db.exec("BEGIN IMMEDIATE"); } catch (e) {
+			if ((e as { errcode?: number }).errcode !== 5) throw e; // SQLITE_BUSY: another runner won
+			process.exit(0);
+		}
 		const release = () => { if (db.isOpen) db.close(); };
 		process.on("exit", release);
 		serve(release);

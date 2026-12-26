@@ -202,12 +202,26 @@ fs.appendFileSync(home+'/running','x');`);
 	assert.equal(await trip.run(1, new AbortController().signal), undefined);
 });
 
+test("a reader in the election cannot exclude both would-be runners", { skip: process.platform === "win32" }, async t => {
+	const { DatabaseSync } = await import("node:sqlite");
+	const w = await world(t), pid = (await w.call({ op: "hello" })).pid!;
+	process.kill(pid, "SIGKILL");
+	const reader = new DatabaseSync(join(w.host, "runner.lock"));
+	try {
+		reader.exec("PRAGMA busy_timeout=5000; BEGIN; SELECT * FROM sqlite_schema");
+		const [a, b] = await Promise.all([w.call({ op: "hello" }), w.call({ op: "hello" })]);
+		assert.ok(a.pid && a.pid !== pid); assert.equal(a.pid, b.pid);
+	} finally { reader.close(); }
+});
+
 test("50 pairs of simultaneous starts each elect one runner", { skip: process.platform === "win32" }, async t => {
 	const w = await world(t);
 	let pid = (await w.call({ op: "hello" })).pid!;
 	for (let i = 0; i < 50; i++) {
 		process.kill(pid, "SIGKILL");
-		const [a, b] = await Promise.all([w.call({ op: "hello" }), w.call({ op: "hello" })]);
+		const [a, b] = await Promise.all([w.call({ op: "hello" }), w.call({ op: "hello" })]).catch(e => {
+			assert.fail(`pair ${i + 1}: ${e}\n${w.log()}\n${readFileSync(join(w.host, "runner.log"), "utf8").slice(-1500)}`);
+		});
 		assert.equal(a.pid, b.pid); assert.notEqual(a.pid, pid); pid = a.pid!;
 	}
 });
