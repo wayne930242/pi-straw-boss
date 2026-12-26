@@ -2,7 +2,7 @@ import { hostname } from "node:os";
 import { isAbsolute } from "node:path";
 import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/appsconfig.ts";
 import { departedBase } from "../train/departure.ts";
-import { boardPath, boardState, readBoard, readEnd } from "../train/board.ts";
+import { boardPath, endOf as boardEnd, readBoard, readEnd } from "../train/board.ts";
 import { type CarState, endOf, landedWord, type Setter, type StateEntry } from "../train/cars.ts";
 import { isObject } from "../train/spec.ts";
 import { TRAIN_KEEP_MS } from "./carkeep.ts";
@@ -149,12 +149,15 @@ export class CarLanding {
 	/** The trains as their integrators' departures (cartodos.ts). */
 	departures(): Departure[] { return [...this.trains.values()].map((t) => ({ project: t.project, code: t.code, session: t.session, integrator: t.integrator, at: t.reopened ?? t.at })); }
 
-	/** Whether the train has ended by its own board: its land step completed, or `train end` ended it and it did not resume. */
-	private trainEnded(project: string, code: string): boolean {
+	private trainEnd(project: string, code: string, landing: boolean) {
 		try {
-			const file = boardPath(this.d.stateDir, project, code), board = readBoard(file), end = readEnd(file).end;
-			return board.ok && boardState(board.board, { now: 0, alive: true, ...(end ? { end } : {}) }) === "ended";
-		} catch { return false; }
+			const file = boardPath(this.d.stateDir, project, code), board = readBoard(file);
+			if (!board.ok) return;
+			const end = boardEnd(board.board, readEnd(file).end);
+			if (end || !landing) return end?.outcome;
+			const land = board.board.steps.filter(s => s.kind === 'land' && s.status === 'completed' && s.outcome !== 'void').sort((a, b) => b.id - a.id)[0];
+			return land && (land.outcome === 'passed' ? 'landed' : 'none');
+		} catch { return undefined; }
 	}
 	/**
 	 * The check of a `landed` commit (`landed`): against the base and remote the open read, when this server holds the open; else, for a train `train end` ended, against the base and remotes its open's row in the tower's opener ledger keeps, which the
@@ -197,9 +200,13 @@ export class CarLanding {
 		if (integrator !== setter.session) throw refusal(`sb: car ${label} was received by ${receipt.by.name}, not this session: the integrator that received a car ends it`);
 		const booked = this.trainOf(project, String(receipt.train)), code = String(fields.carrier ?? receipt.train);
 		const record = fields.carrier === undefined ? booked : this.trainOf(project, code);
-		// A train `train end` ended that this server holds no open of: its integrator sets its cars' fates, `landed` checked against its workspace checkout (`landedNow`); so is any ended train a carrier names.
-		const byEnd = !record && this.trainEnded(project, code);
-		if (byEnd || (state === "received" && !booked && this.d.openOf?.(project, String(receipt.train)))) {
+		const landing = state === 'landed', outcome = !record || landing && fields.carrier !== undefined ? this.trainEnd(project, code, landing) : undefined;
+		if (landing && outcome === 'none') throw refusal(`sb: carrier ${code} did not land`);
+		const byEnd = !record && !!outcome && (landing || code === receipt.train);
+		const check = new Set<string>();
+		if (byEnd || (state === 'received' && !booked && this.d.openOf?.(project, String(receipt.train)))) check.add(code);
+		if (landing && !booked && code !== receipt.train) check.add(String(receipt.train));
+		for (const code of check) {
 			// Neither end.json nor an open awaiting take-back proves the train is gone: check its panes (trainrestart-F001).
 			let held: string[];
 			try { held = this.d.trainPanes ? await this.d.trainPanes(project, code) : ["(no pane list)"]; } catch (error) { throw refusal(`sb: cannot tell whether train ${code} is live (Herdr's pane list could not be read: ${String((error as Error)?.message ?? error).slice(0, 200)}): try again`); }

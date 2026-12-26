@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from 'node:path';
 import { afterEach, test } from "node:test";
 import type { LedgerRow } from "../src/opener.ts";
 import { run } from "../src/server/cli.ts";
@@ -76,6 +77,19 @@ test("a car that joined the ended train before its first assemble lands from the
 	w.merged(pushed);
 	writeEnd(w.stateDir, "acme", CODE, ending(pushed));
 	assert.match((await trainCar(integratorDeps(w), landed(pushed), integratorCtx(forwardEntry(COORD)))).text, /^Car T-15 is landed/);
+});
+
+for (const problem of ['running receipt', 'nothing landed', 'foreign drop']) test(`restart: a named carrier cannot bypass ${problem}`, async () => {
+	const { w, pushed } = await lost(), other = '2026-11-06-z', ctx = integratorCtx(forwardEntry(COORD));
+	w.opens.set(`acme/${other}`, { main: 'other', sender: problem === 'foreign drop' ? 'someone-else' : INTEG, pane: 'wA:p8', train: { project: 'acme', code: other }, kept: { base: 'develop', heads: [SHA_B], url: PUBLIC_URL } });
+	writeEnd(w.stateDir, 'acme', CODE, ending(pushed)); writeBoard(w.stateDir, { ...board, code: other });
+	writeEnd(w.stateDir, 'acme', other, problem === 'nothing landed' ? { ...ending(pushed), outcome: 'none', commit: undefined } : ending(pushed));
+	w.merged(pushed, SHA_A, other);
+	if (problem === 'running receipt') w.panes.set('wA:p2', { role: 'train', train: { project: 'acme', code: CODE } });
+	const evidence = join(w.root, 'red.log'); w.freeze(evidence);
+	const fate: CarParams = problem === 'foreign drop' ? { car: 'T-15', project: 'acme', state: 'dropped', round: 1, reason: 'red', evidence, carrier: other } : landed(pushed, { carrier: other });
+	await assert.rejects(trainCar(integratorDeps(w), fate, ctx), problem === 'running receipt' ? /pane wA:p2 carries train/ : /holds no open|did not land/);
+	assert.deepEqual(states(w), ['received']);
 });
 
 test("a receipt whose ticket landed at a newer head on another, ended train is landed there: git says whether the merge holds the received head, not that train's list of heads", async () => {
