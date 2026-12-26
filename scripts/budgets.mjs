@@ -45,8 +45,10 @@ export function measureBudgets(dir) {
 	const assets = join(dir, 'assets');
 	assert.ok(chunks.length && css.length, 'expected lazy JavaScript chunks and stylesheets');
 	// ADE's own page (gui/ade.ts, and the sheets gui/ade*.css) loads only in that mode, as Zen's theme does: a row of its own.
-	const ade = [...chunks, ...css].filter(name => /^ade/.test(name)), rest = names => Array.from(names).filter(name => !ade.includes(name));
-	for (const [name, files] of [['eager', eager], ['chat', rest(chunks)], ['stylesheet', rest(css)], ['ade', ade]]) {
+	// The context breakdown is a second lazy boundary: not even entering ADE loads this sheet.
+	const ade = [...chunks, ...css].filter(name => /^ade/.test(name)), loaded = [...chunks, ...css].filter(name => /^loaded-/.test(name));
+	const rest = names => Array.from(names).filter(name => !ade.includes(name) && !loaded.includes(name));
+	for (const [name, files] of [['eager', eager], ['chat', rest(chunks)], ['stylesheet', rest(css)], ['ade', ade], ['loaded', loaded]]) {
 		assert.ok(!(name in rows), `theme name collides with page budget: ${name}`);
 		rows[name] = sizes(Array.from(files, file => join(assets, file)));
 	}

@@ -37,15 +37,21 @@
   },
   "chat": {
     "ceiling": 700000,
-    "raw": 672791,
-    "gz": 251071,
-    "sha": "3cbfb271eed671ac3e51a02385023e41789c9087"
+    "raw": 681033,
+    "gz": 255137,
+    "sha": "ff5e116b3c91364804491c6a340c18f9fafb11dc"
   },
   "stylesheet": {
     "ceiling": 200000,
     "raw": 198114,
     "gz": 40431,
     "sha": "3cbfb271eed671ac3e51a02385023e41789c9087"
+  },
+  "loaded": {
+    "ceiling": 13000,
+    "raw": 10831,
+    "gz": 4976,
+    "sha": "ff5e116b3c91364804491c6a340c18f9fafb11dc"
   },
   "ade": {
     "ceiling": 64000,

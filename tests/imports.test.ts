@@ -120,6 +120,11 @@ test("the built page is small, self-contained (no remote URLs, fonts, or imports
 	const assets = readdirSync(join(dir, "assets")), size = (name: string) => readFileSync(join(dir, "assets", name));
 	const { eager } = pageAssets(dir);
 	assert.ok([...eager].some((name) => name.startsWith("boot-")), "boot.js is among the files loaded at start");
+	for (const ext of [".js", ".css"]) {
+		const sheet = assets.filter(name => name.startsWith("loaded-") && name.endsWith(ext));
+		assert.equal(sheet.length, 1, `the context sheet owns one ${ext} chunk`);
+		assert.ok(!eager.has(sheet[0]), "the breakdown loads on demand");
+	}
 	// pi-better-show's elements load lazily (todo #129): only the block chunk (blockschunk-*) holds them, and only mdbody's dynamic import reaches it; no eager file, and no chunk of the chat, the documents, or Zen, carries a block element or the package's parser.
 	const withBlocks = assets.filter((name) => name.endsWith(".js") && /pbs-callout|pbs-answer/.test(size(name).toString()));
 	assert.equal(withBlocks.length, 1, `the block elements are in one chunk: ${withBlocks.join(", ")}`);
