@@ -277,6 +277,7 @@
 	"load_title": "載入了什麼",
 	"load_folder": "資料夾",
 	"load_files": "已載入的對話裡改過的檔案",
+	"load_subs": "它的子智慧體",
 	"load_opening": "還沒有對話，這是估計一開始就會帶上的量。",
 	"load_stale": "這次沒讀到，先顯示上次的數字。",
 	"load_tower": "塔台的訊息",

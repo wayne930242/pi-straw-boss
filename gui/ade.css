@@ -151,6 +151,11 @@ html[data-mode="ade"] .load-files small { color: var(--dim); white-space: nowrap
 html[data-mode="ade"] .dossier .formation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 html[data-mode="ade"] .dossier .token { grid-template-columns: 28px minmax(0, 1fr) fit-content(40%); align-items: center; justify-items: start; gap: 12px; box-sizing: border-box; width: calc(100% + 16px); margin-inline: -8px; min-height: 40px; padding: 4px 8px; border-radius: 6px; text-align: left; }
 html[data-mode="ade"] .dossier .token > .plate { --s: 28px; margin: 0; }
+html[data-mode="ade"] .d-drones .formation { gap: 0; }
+html[data-mode="ade"] .d-drones .token { grid-template-columns: minmax(0, 1fr) fit-content(40%); min-height: 28px; }
+html[data-mode="ade"] .d-drones .token > .plate { display: none; }
+html[data-mode="ade"] .d-drones .token .name { font: 13px/20px var(--sans); }
+html[data-mode="ade"] .d-drones .token[data-mark="idle"] .name { color: var(--dim); }
 html[data-mode="ade"] .d-quit:not([hidden]) { align-self: flex-start; min-height: 32px; margin: auto 0 0; padding: 0 12px; border-radius: 6px; font: 13px var(--sans); }
 /* A form or a document that he opened stands over the conversation. */
 html[data-mode="ade"] body:not([data-route="settings"]) .tiles:has(.tile) { position: fixed; z-index: 3; inset: var(--ade-h) 0 0 var(--ade-w); padding: 8px 24px 24px; background: var(--bg); }

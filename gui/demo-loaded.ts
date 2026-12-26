@@ -11,8 +11,8 @@ export function loadedNet(): Net {
 	const unit = (key: string, name: string, mark: Unit["mark"] = "idle"): Unit => ({ id: key, key, name, mark, control: true, role: "main", subs: [] });
 	const main = unit(billing, "帳單捨入修正", "working");
 	main.subs = [unit("ade/test", "帳單測試", "working"), unit("ade/review", "差異審查")].map(u => ({ ...u, role: "subagent" }));
-	const project = (id: string, label: string, units: Unit[]): Net["bases"][number] => ({ id, label, mark: "working", tower: null, outposts: [], outside: [], tabs: [{ id: id + ":1", label, units }] });
-	return { bases: [project("harbor", "Harbor API", [main, unit("ade/queue", "重送佇列", "working"), unit("ade/index", "搜尋索引")]),
+	const project = (id: string, label: string, units: Unit[]): Net["bases"][number] => ({ id, label, mark: "working", tower: null, outposts: [], outside: [], tabs: [{ id: id + ":1", label: "", units }] });
+	return { link: { allies: [], alerts: [], units: [], confirms: [] }, bases: [project("harbor", "Harbor API", [main, unit("ade/queue", "重送佇列", "working"), unit("ade/index", "搜尋索引")]),
 		project("light", "Lighthouse Web", [{ ...unit("ade/check", "結帳流程驗收"), rest: { why: "you" } }, unit("ade/cache", "快取層改寫", "working"), unit("ade/login", "登入頁調整", "done")]),
 		project("data", "Orchard Data", [unit("ade/tasks", "夜間匯入", "working"), unit("ade/fields", "報表欄位"), unit("ade/title", "標題清理")]),
 		project("app", "Courier App", [unit("ade/push", "推播設定", "working"), unit("ade/draft", "離線草稿")])],
