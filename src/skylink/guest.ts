@@ -1,12 +1,12 @@
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { type Check, header, name } from "./protocol.ts";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { type Check, header, load, name, save } from "./protocol.ts";
 
 // All access to git data, dependencies, and files left by the check is by the guest, never the runner.
 export async function guest() {
 	const q: Check = JSON.parse(await header(process.stdin));
-	const root = resolve("repositories"), cwd = join(root, q.cache), marker = join(cwd, ".git", "installed");
+	const root = resolve("repositories"), cwd = join(root, q.cache), marker = join(cwd, ".git", "skylink-install.json");
 	if (q.trial) {
 		await run(["git", "--version"], process.cwd());
 		return { code: 0 };
@@ -24,10 +24,22 @@ export async function guest() {
 	}
 	await git("checkout", "-qf", "--detach", q.sha);
 	await git("clean", "-ffd");
-	if (q.install && !existsSync(marker)) {
-		await run(q.install, cwd);
-		writeFileSync(marker, "");
+	// Keep individual install outputs, not entire ignored directories where a later build may add files.
+	const ignored = () => execFileSync("git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
+		cwd, encoding: "utf8", maxBuffer: 128 << 20, timeout: 120000, killSignal: "SIGKILL",
+	}).split("\0").filter(Boolean);
+	const warm = existsSync(marker), keep = new Set<string>(warm ? load(marker) : []);
+	for (const path of ignored()) if (!keep.has(path)) {
+		rmSync(join(cwd, path), { recursive: true, force: true });
+		for (let d = dirname(join(cwd, path)); d !== cwd; d = dirname(d)) {
+			try { rmdirSync(d); } catch { break; }
+		}
 	}
+	if (!warm) {
+		if (q.install) await run(q.install, cwd);
+		save(marker, ignored());
+	}
+	process.stdout.write("running\n"); // stdout is the runner's protocol. The program gets stderr only.
 	return { code: await run(q.program, cwd, true), sha: q.sha };
 }
 

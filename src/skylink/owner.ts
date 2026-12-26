@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, 
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { type Grants, hash, id, load, save } from "./protocol.ts";
+import { type Grants, hash, id, load, name, save } from "./protocol.ts";
 
 export const closed = userInfo().username === "skylink";
 const file = closed ? "/etc/skylink/permissions.json" : "permissions.json";
@@ -17,12 +17,25 @@ export function grants(as: string): Grants {
 	} catch { return { connect: false, lend: false, duty: false }; }
 }
 
+export function manage([op, as, permission, ...extra]: string[]) {
+	if (closed) throw new Error("use the root-owned skylink-grant helper on a shared host");
+	const map = load(file);
+	if (op === "grants" && !as) return console.log(JSON.stringify(map));
+	if (!name(as) || !Object.hasOwn(map, as) || (permission !== "connect" && permission !== "lend" && permission !== "duty") || extra.length || (op !== "grant" && op !== "revoke")) {
+		throw new Error("usage: skylink grants | grant|revoke PAIRED_ID connect|lend|duty");
+	}
+	if (op === "grant" && permission === "lend") console.error("Checks can run any code as you, read your files and change these grants.");
+	map[as] = { ...grants(as), [permission]: op === "grant" };
+	save(file, map); console.log(JSON.stringify(map[as]));
+}
+
 // Only the owner's ordinary SSH login can enter here. The forced command does not inspect SSH_ORIGINAL_COMMAND.
 export async function pair(key: string, mode: string) {
 	if ((mode === "closed") !== closed || !/^AAAA[\w+/]{64}$/.test(key)) throw new Error("wrong account or key");
 	const as = hash(key).slice(0, 32);
 	if (!existsSync("box.json")) save("box.json", id());
 	if (!closed) {
+		writeFileSync("current/bin/skylink", '#!/usr/bin/env bash\nset -euo pipefail\nexec "$HOME/.skylink/current/bin/node" "$HOME/.skylink/current/skylink.mjs" "$@"\n', { mode: 0o700 });
 		const input = createInterface({ input: process.stdin }), answers = input[Symbol.asyncIterator]();
 		const ask = async (q: string) => { process.stderr.write(`${q} [y/N] `); return /^y(es)?$/i.test((await answers.next()).value ?? ""); };
 		try {

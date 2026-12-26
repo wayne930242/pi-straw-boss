@@ -1,48 +1,109 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
-# Run once as the host owner. Do not grant an ordinary SSH key to either service account.
-printf '%s\n' \
-  'Create skylink (forced SSH commands only) and skylink-guest (no login).' \
-  'Deny both accounts access to the supplied owner and work directories by ACL.' \
-  'Install root-owned grants, a guest-only network filter and its boot unit.' \
-  'Permit skylink to start and stop only the guest sandbox through sudo.' \
-  'This does not edit sshd or install Skylink. If AllowUsers is set, add skylink to it in the host configuration.'
-if [[ $# != 3 || $1 != --apply ]]; then
-  echo 'To apply: sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY'
+state=/etc/skylink
+check=/usr/local/sbin/skylink-check
+grant=/usr/local/sbin/skylink-grant
+unit=/etc/systemd/system/skylink-filter.service
+rule=/etc/sudoers.d/skylink
+home=/var/lib/skylink-guest
+die() { echo "skylink: $*" >&2; exit 1; }
+need_root() { [[ $EUID == 0 ]] || die 'root required'; }
+owned() { [[ -f $state/created && ! -L $state && $(stat -c %u "$state") == 0 ]] || die 'no installer record'; }
+
+if [[ ${1-} == --undo ]]; then
+  echo 'Undo this installation: stop guest services, remove its firewall, rules, ACL entries, accounts and guest data.'
+  need_root; owned
+  [[ ! -e /home/skylink/.skylink/current ]] || die 'remove the runner with skylink remove HOST --stop first'
+  for file in "$check" "$grant" "$unit" "$rule"; do
+    if [[ -e $file ]]; then cmp -s "$state/${file##*/}" "$file" || die "changed file: $file"; fi
+  done
+  for user in skylink skylink-guest; do
+    if getent passwd "$user" >/dev/null; then
+      [[ -f $state/$user.uid && $(id -u "$user") == "$(<"$state/$user.uid")" ]] || die "account changed: $user"
+    fi
+  done
+  if [[ -x $check && -f $state/skylink-guest.uid ]] && id skylink-guest >/dev/null 2>&1; then "$check" purge; fi
+  if [[ -e $unit ]]; then systemctl disable --now skylink-filter.service; fi
+  if [[ -e $state/filter.nft ]] && nft list table inet skylink >/dev/null 2>&1; then nft delete table inet skylink; fi
+  rm -f "$rule" "$unit" "$grant" "$check"
+  systemctl daemon-reload
+  for user in skylink-guest skylink; do
+    [[ -f $state/$user.uid ]] || continue
+    uid=$(<"$state/$user.uid")
+    while IFS= read -r dir; do
+      if [[ -d $dir ]] && getfacl -cpn -- "$dir" | grep -q "^user:$uid:---$"; then setfacl -n -x "u:$uid" -- "$dir"; fi
+    done < "$state/protected"
+    if getent passwd "$user" >/dev/null; then userdel "$user"; fi
+  done
+  for dir in "$home" /home/skylink; do
+    if [[ -d $dir ]]; then rmdir "$dir" || die "left nonempty folder for inspection: $dir"; fi
+  done
+  rm -f -- "$state"/{skylink-check,skylink-grant,skylink-filter.service,skylink,skylink.uid,skylink-guest.uid,protected,filter.nft,permissions.json,computer,grants.lock,sweep.lock,created}
+  rmdir "$state" || die 'left unrecognized policy files for inspection'
   exit 0
 fi
-[[ $EUID == 0 && -d /run/systemd/system && -f /sys/fs/cgroup/cgroup.controllers ]]
-for cmd in useradd setfacl nft visudo systemctl systemd-run getent flock; do command -v "$cmd" >/dev/null; done
+if [[ ${1-} == --self-test ]]; then need_root; owned; exec "$check" verify; fi
+printf '%s\n' \
+  'Create skylink (forced SSH commands only) and skylink-guest (no login or passwd home).' \
+  'Deny both accounts access to the supplied owner and work directories by ACL.' \
+  'Install root-owned grants, a guest-only network filter, its boot unit and a restricted sudo helper.' \
+  'Run the guest isolation, registry and revoke tests before enabling borrowing.' \
+  'This does not edit sshd. If AllowUsers is set, add skylink in the host configuration.'
+if [[ $# != 3 || $1 != --apply ]]; then
+  echo 'sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY | --self-test | --undo'
+  exit 0
+fi
+need_root
+[[ -d /run/systemd/system ]] || die 'systemd required'
+[[ -f /sys/fs/cgroup/cgroup.controllers ]] || die 'cgroup v2 required'
+for cmd in useradd userdel setfacl getfacl nft visudo systemctl systemd-run loginctl getent flock curl pgrep pidwait timeout setpriv cmp realpath; do
+  command -v "$cmd" >/dev/null || die "missing $cmd"
+done
+[[ -x /usr/sbin/nologin && -x /usr/bin/sudo && -x /bin/kill && -d /etc/sudoers.d ]] || die 'need nologin, /bin/kill and sudo with sudoers.d'
 for dir in "$2" "$3"; do
-  [[ $dir == /* && $dir != / && -d $dir && $(realpath "$dir") == "$dir" ]]
+  [[ $dir == /* && $dir != / && $dir != *$'\n'* && -d $dir && $(realpath "$dir") == "$dir" ]] || die "need a physical directory: $dir"
 done
 for user in skylink skylink-guest; do
-  if getent passwd "$user" >/dev/null; then echo "Refusing existing account: $user" >&2; exit 1; fi
+  if getent passwd "$user" >/dev/null || getent group "$user" >/dev/null; then die "existing account or group: $user"; fi
 done
-for file in /etc/skylink /var/lib/skylink-guest /home/skylink /usr/local/sbin/skylink-{check,grant} /etc/sudoers.d/skylink /etc/systemd/system/skylink-filter.service; do
-  [[ ! -e $file && ! -L $file ]] || { echo "Refusing existing path: $file" >&2; exit 1; }
+for file in "$state" "$home" /home/skylink /nonexistent "$check" "$grant" "$rule" "$unit"; do
+  [[ ! -e $file && ! -L $file ]] || die "existing path: $file"
 done
-if nft list table inet skylink >/dev/null 2>&1; then echo 'Refusing existing filter' >&2; exit 1; fi
+if nft list table inet skylink >/dev/null 2>&1; then die 'existing nft filter'; fi
 umask 022
-useradd --system --create-home --user-group --home-dir /home/skylink --shell /bin/sh skylink
-useradd --system --create-home --user-group --home-dir /var/lib/skylink-guest --shell /usr/sbin/nologin skylink-guest
-chmod 0700 /home/skylink /var/lib/skylink-guest
+[[ -d /usr/local/sbin ]] || die 'missing /usr/local/sbin'
+install -d -m 0755 "$state"
+touch "$state/created"
+trap 'echo "Setup failed at line $LINENO. Inspect the error and run --undo before retrying." >&2' ERR
+printf '%s\n' "$2" "$3" > "$state/protected"
+useradd --system --no-create-home --user-group --home-dir /home/skylink --shell /bin/sh skylink
+id -u skylink > "$state/skylink.uid"
+useradd --system --no-create-home --user-group --home-dir /nonexistent --shell /usr/sbin/nologin skylink-guest
+id -u skylink-guest > "$state/skylink-guest.uid"
+install -d -m 0700 -o skylink -g skylink /home/skylink
+install -d -m 0700 -o skylink-guest -g skylink-guest "$home"
 setfacl -n -m u:skylink:---,u:skylink-guest:--- "$2" "$3"
-install -d -m 0755 /etc/skylink /usr/local/sbin
-printf '{}\n' > /etc/skylink/permissions.json
-cat > /usr/local/sbin/skylink-grant <<'GRANT'
+printf '{}\n' > "$state/permissions.json"
+cat > "$state/skylink-grant" <<'GRANT'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $EUID == 0 && $# == 1 && $1 =~ ^[a-f0-9]{32}$ ]]
+[[ $EUID == 0 && $# == 1 ]]
 cd /etc/skylink
 exec 9>grants.lock
 flock -n 9
+if [[ $1 == --clear ]]; then
+  printf '{}\n' > permissions.json
+  /usr/local/sbin/skylink-check purge
+  rm -f computer
+  exit 0
+fi
+[[ $1 =~ ^[a-f0-9]{32}$ ]]
 if [[ -f computer && $(<computer) != "$1" ]]; then
-  echo 'Only one guest computer per sandbox. Do not reuse another computer’s cache.' >&2
+  echo 'Only one guest computer per sandbox. Do not share its cache with another computer.' >&2
   exit 1
 fi
-printf '%s\n' "$1" > computer
 ask() {
   local reply=''
   read -r -p "$1 [y/N] " reply </dev/tty || true
@@ -51,26 +112,32 @@ ask() {
 connect=$(ask "Allow $1 to connect?")
 lend=$(ask 'Allow arbitrary code as skylink-guest, including access to its other runs?')
 duty=$(ask 'Allow remote duty (reserved; grants nothing yet)?')
+if [[ $connect == true && $lend == true && ! -e computer ]]; then /usr/local/sbin/skylink-check verify; fi
+printf '%s\n' "$1" > computer
 tmp=$(mktemp ./permissions.XXXXXXXX)
 printf '{"%s":{"connect":%s,"lend":%s,"duty":%s}}\n' "$1" "$connect" "$lend" "$duty" > "$tmp"
 chmod 0644 "$tmp"
 mv -f "$tmp" permissions.json
+if [[ $connect == false || $lend == false ]]; then /usr/local/sbin/skylink-check sweep; fi
 GRANT
-cat > /etc/skylink/filter.nft <<'FILTER'
+cat > "$state/filter.nft" <<'FILTER'
 table inet skylink {
+  counter private_denied { }
+  counter overlay_denied { }
   chain output {
     type filter hook output priority -10; policy accept;
     meta skuid != "skylink-guest" return
     ip daddr 127.0.0.53 udp dport 53 accept
     ip daddr 127.0.0.53 tcp dport 53 accept
+    ip daddr 100.64.0.0/10 counter name overlay_denied reject
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4 } counter name private_denied reject
     oifname "tailscale*" reject
     fib daddr type { local, broadcast, multicast } reject
-    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4 } reject
     ip6 daddr { ::/128, ::1/128, fc00::/7, fe80::/10, ff00::/8 } reject
   }
 }
 FILTER
-cat > /etc/systemd/system/skylink-filter.service <<UNIT
+cat > "$state/skylink-filter.service" <<UNIT
 [Unit]
 Description=Limit Skylink guest network access
 After=nftables.service
@@ -81,44 +148,104 @@ RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
 UNIT
+install -m 0644 "$state/skylink-filter.service" "$unit"
 systemctl daemon-reload
 systemctl enable --now skylink-filter.service
-cat > /usr/local/sbin/skylink-check <<'CHECK'
+cat > "$state/skylink-check" <<'CHECK'
 #!/usr/bin/env bash
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 [[ $EUID == 0 ]]
+uid=$(id -u skylink-guest)
+[[ $uid -gt 0 && $uid == "$(</etc/skylink/skylink-guest.uid)" ]]
+home=/var/lib/skylink-guest
+linger=/var/lib/systemd/linger/skylink-guest
+fail() { echo "Skylink: $*" >&2; exit 1; }
+empty() { local rc=0; pgrep -u "$uid" >/dev/null || rc=$?; [[ $rc == 1 ]]; }
+sweep() {
+  exec 8>/etc/skylink/sweep.lock
+  flock -w 8 8
+  if [[ -e $linger ]]; then loginctl disable-linger skylink-guest; fi
+  systemctl list-units --no-legend --plain 'skylink-check-*.service' | while read -r unit _; do
+    if [[ $unit =~ ^skylink-check-[0-9a-f]{32}\.service$ ]]; then systemctl stop "$unit"; fi
+  done
+  if systemctl is-active --quiet "user@$uid.service"; then systemctl stop "user@$uid.service"; fi
+  # Signal only the dedicated uid, and drop privilege before signalling so pid reuse cannot hit another user.
+  local pid
+  while read -r pid; do
+    [[ $pid =~ ^[0-9]+$ ]] || continue
+    setpriv --reuid="$uid" --regid=skylink-guest --clear-groups /bin/kill -KILL "$pid" || true
+  done < <(pgrep -u "$uid" || true)
+  if ! empty; then timeout -k 1 3 pidwait -u "$uid" || true; fi
+  empty && [[ ! -e $linger ]] || fail 'guest processes or linger remain after revoke'
+  exec 8>&-
+}
+count() { nft list counter inet skylink "$1" | awk '/packets/ {print $2}'; }
 case ${1-} in
   stop|run)
     [[ $2 =~ ^[a-f0-9]{32}$ ]]
     unit="skylink-check-$2.service"
     if [[ $1 == stop && $# == 2 ]]; then exec systemctl stop "$unit"; fi
-    [[ $1 == run && $# == 3 && $3 =~ ^[1-9][0-9]{0,4}$ && $3 -le 86400 ]]
+    [[ $1 == run && $# == 3 && $3 =~ ^[1-9][0-9]{0,5}$ && $3 -le 172800 ]]
     cap=$3; mode=guest ;;
-  sweep)
-    [[ $# == 1 ]]
-    systemctl list-units --no-legend --plain 'skylink-check-*.service' | while read -r unit _; do
-      if [[ $unit =~ ^skylink-check-[0-9a-f]{32}\.service$ ]]; then systemctl stop "$unit"; fi
-    done
+  sweep) [[ $# == 1 ]]; sweep; exit 0 ;;
+  purge)
+    [[ $# == 1 ]]; sweep
+    rm -rf --one-file-system -- "$home"
+    install -d -m 0700 -o skylink-guest -g skylink-guest "$home"
     exit 0 ;;
+  verify)
+    [[ $# == 1 && ${SUDO_USER-} != skylink ]] || fail 'owner only'
+    empty || fail 'refusing a self-test while guest processes run'
+    [[ ! -e $linger ]] || fail 'linger already enabled'
+    [[ $(getent passwd skylink-guest | cut -d: -f6) == /nonexistent && ! -e /nonexistent ]] || fail 'unsafe passwd home'
+    private=$(count private_denied); overlay=$(count overlay_denied)
+    trap sweep EXIT
+    "$0" probe
+    [[ ! -e $linger ]] || fail 'guest enabled linger'
+    (( $(count private_denied) > private && $(count overlay_denied) > overlay )) || fail 'private or overlay filter did not reject the test packet'
+    "$0" sentinel
+    if empty; then fail 'revoke test never started'; fi
+    sweep; trap - EXIT
+    echo 'Skylink guest: linger denied, directories closed, private and overlay traffic denied, DNS and registry reachable, no guest process after revoke.'
+    exit 0 ;;
+  probe|sentinel) [[ $# == 1 && ${SUDO_USER-} != skylink ]]; mode=$1; unit="skylink-check-$(tr -d - </proc/sys/kernel/random/uuid).service"; cap=60 ;;
   prune) [[ $# == 1 ]]; unit=skylink-prune.service; cap=120; mode=prune ;;
   *) exit 2 ;;
 esac
 nft list chain inet skylink output >/dev/null
-home=/var/lib/skylink-guest
-# The guest needs Node and npm, not a readable runner home. The service owns all descendants, even after setsid.
-exec systemd-run --unit="$unit" --quiet --wait --pipe --collect --uid=skylink-guest --gid=skylink-guest \
+opts=(--wait --pipe)
+case $mode in
+  probe)
+    # Pass the script over stdin so systemd never expands the shell variables in it.
+    cmd=(/bin/bash -eu)
+    exec 0<<'PROBE'
+[[ ! -S /run/dbus/system_bus_socket ]]
+if loginctl enable-linger skylink-guest; then echo 'linger allowed' >&2; exit 1; fi
+while IFS= read -r dir; do [[ ! -r $dir && ! -x $dir ]] || { echo 'protected directory accessible' >&2; exit 1; }; done < /etc/skylink/protected
+printf x >/dev/udp/10.0.0.0/9 || true
+printf x >/dev/udp/100.64.0.0/9 || true
+getent ahosts registry.npmjs.org >/dev/null
+curl -qfsS --max-time 15 https://registry.npmjs.org/-/ping >/dev/null
+PROBE
+    ;;
+  # Deliberately outside the check-unit name pattern: the uid sweep has to end it.
+  sentinel) unit=skylink-revoke-test.service; opts=(--service-type=exec); cmd=(/usr/bin/sleep 45) ;;
+  *) opts+=(-p BindReadOnlyPaths=/home/skylink/.skylink/current:/opt/skylink); cmd=(/opt/skylink/bin/node /opt/skylink/skylink.mjs "$mode") ;;
+esac
+exec systemd-run --unit="$unit" --quiet --collect "${opts[@]}" --uid=skylink-guest --gid=skylink-guest \
   --working-directory="$home" -p ProtectHome=tmpfs -p ProtectSystem=strict -p ReadWritePaths="$home" \
-  -p BindReadOnlyPaths=/home/skylink/.skylink/current:/opt/skylink -p PrivateTmp=yes -p PrivateDevices=yes \
+  -p InaccessiblePaths=-/run/dbus -p PrivateTmp=yes -p PrivateDevices=yes \
   -p ProtectProc=invisible -p ProtectControlGroups=yes -p ProtectKernelTunables=yes -p NoNewPrivileges=yes \
   -p RestrictSUIDSGID=yes -p RestrictNamespaces=yes -p 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' \
   -p KillMode=control-group -p TimeoutStopSec=3s -p RuntimeMaxSec="$cap" -p TasksMax=512 \
   -p CPUQuota=400% -p CPUWeight=10 -p MemoryMax=12G -p MemorySwapMax=0 -p OOMPolicy=kill \
-  /usr/bin/env -i HOME="$home" PATH=/opt/skylink/bin:/usr/bin:/bin LANG=C.UTF-8 SB_JOB_THREADS=4 OMP_NUM_THREADS=4 \
-  /opt/skylink/bin/node /opt/skylink/skylink.mjs "$mode"
+  /usr/bin/env -i HOME="$home" PATH=/opt/skylink/bin:/usr/bin:/bin LANG=C.UTF-8 SB_JOB_THREADS=4 OMP_NUM_THREADS=4 "${cmd[@]}"
 CHECK
-chmod 0755 /usr/local/sbin/skylink-{check,grant}
-printf 'skylink ALL=(root) NOPASSWD: /usr/local/sbin/skylink-check *\n' > /etc/skylink/sudoers
-visudo -cf /etc/skylink/sudoers
-install -m 0440 /etc/skylink/sudoers /etc/sudoers.d/skylink
+install -m 0755 "$state/skylink-check" "$check"
+install -m 0755 "$state/skylink-grant" "$grant"
+printf 'skylink ALL=(root) NOPASSWD: /usr/local/sbin/skylink-check *\n' > "$state/skylink"
+visudo -cf "$state/skylink"
+"$check" verify
+install -m 0440 "$state/skylink" "$rule"
 echo 'Review sshd AllowUsers, then use skylink add HOST --closed through the owner login.'

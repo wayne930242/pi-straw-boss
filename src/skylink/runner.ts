@@ -1,14 +1,14 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { openFamily, type Family } from "../procs/family.ts";
-import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname, resolve } from "node:path";
 import { guardProgram } from "../procs/program.ts";
 import { beganOf } from "../startof.ts";
 import { closed, grants, keys } from "./owner.ts";
-import { argv, type Check, hash, header, limit, load, name, save, version } from "./protocol.ts";
-import { unavailable } from "./probe.ts";
+import { argv, type Check, hash, header, limit, load, name, save, setupDefault, version } from "./protocol.ts";
+import { lowDisk, unavailable } from "./probe.ts";
 
 const helper = "/usr/local/sbin/skylink-check";
 interface Active { cache: string; stop: AbortController; done: Promise<void> }
@@ -23,7 +23,7 @@ export function serve(release: () => void) {
 	rmSync("runner.sock", { force: true }); // only the holder of the SQLite lock gets here, even after SIGKILL
 	const server = createServer({ allowHalfOpen: true }, socket => {
 		socket.on("error", () => {});
-		socket.setTimeout(60000, () => socket.destroy());
+		socket.setTimeout(60000, () => socket.destroy(new Error("idle upload")));
 		void dispatch(socket).catch(error => ({ error: String(error.message) })).then(reply => socket.end(JSON.stringify({ ...reply, v: version, box })));
 	});
 	server.listen("runner.sock");
@@ -37,12 +37,13 @@ export function serve(release: () => void) {
 			await Promise.all([...active.values()].map(a => a.done));
 			try {
 				await cleaning;
-				if (closed) await prune();
+				if (closed) execFileSync("/usr/bin/sudo", ["-n", helper, "purge"], { timeout: 120000, killSignal: "SIGKILL", stdio: "ignore" });
 				keys();
 			} catch (e) { removing = false; throw e; }
 			server.close();
 			// Only our own names: never recursively remove an existing folder on an owner's machine.
-			for (const file of ["current", "box.json", "keys.json", "permissions.json", "runner.log", "runner.sock", "guest", "repositories", "runs", "runner.lock"]) rmSync(file, { recursive: true, force: true });
+			const incoming = readdirSync(".").filter(f => /^incoming-[0-9a-f]{32}$/.test(f));
+			for (const file of [...incoming, "current", "box.json", "keys.json", "permissions.json", "runner.log", "runner.sock", "guest", "repositories", "runs", "runner.lock"]) rmSync(file, { recursive: true, force: true });
 			release();
 			process.chdir("..");
 			return {};
@@ -68,6 +69,10 @@ export function serve(release: () => void) {
 				throw new Error(why ?? "busy");
 			}
 			mkdirSync(dir, { recursive: true });
+			for (const old of readdirSync(home).filter(name)) {
+				const path = `${home}/${old}`;
+				if (!active.has(path) && Date.now() - statSync(path).mtimeMs > 7 * 86400000) rmSync(path, { recursive: true, force: true });
+			}
 			const stop = new AbortController();
 			const done = execute(socket, as, dir, q, stop).then(result => {
 				if (!q.trial) save(`${home}/${q.cache}.base`, q.sha);
@@ -77,8 +82,8 @@ export function serve(release: () => void) {
 				save(exit, { error: String(e.message) });
 			} catch { /* no exit file means lost */ } }).finally(() => active.delete(dir));
 			active.set(dir, { stop, done, cache: q.cache });
-		} else if (!["start", "follow"].includes(q.op)) throw new Error("unknown operation");
-		socket.setTimeout(0);
+		} else if (["start", "follow"].includes(q.op)) socket.setTimeout(0);
+		else throw new Error("unknown operation");
 		await active.get(dir)?.done;
 		if (!grants(as).connect || !grants(as).lend) throw new Error("permission revoked");
 		if (!existsSync(exit)) throw new Error("lost run");
@@ -91,6 +96,7 @@ function base(home: string, cache: string) {
 }
 function validate(q: Check) {
 	if (!name(q.cache) || !/^[0-9a-f]{40}$/.test(q.sha) || !argv(q.program) || (q.install !== undefined && !argv(q.install)) ||
+		(q.setupMs !== undefined && (!Number.isSafeInteger(q.setupMs) || q.setupMs < 1 || q.setupMs > 86400000)) ||
 		!Number.isSafeInteger(q.cap) || q.cap < 1 || q.cap > 86400000 || !Number.isSafeInteger(q.bytes) || q.bytes < 0 || q.bytes > limit) throw new Error("invalid check");
 }
 function reclaim() {
@@ -118,14 +124,22 @@ async function stopUnit(run: string, child: ChildProcess) {
 }
 async function execute(socket: Socket, as: string, dir: string, q: Check, stop: AbortController) {
 	const file = `${dir}/input`, log = openSync(`${dir}/out.log`, "wx");
-	const timer = setTimeout(() => stop.abort(), q.cap), check = setInterval(() => {
+	const setup = q.setupMs ?? setupDefault;
+	let timer = setTimeout(() => stop.abort(new Error("setup limit reached")), setup);
+	const diskWatch = setInterval(() => { if (lowDisk()) stop.abort(new Error("low disk")); }, 10000);
+	const check = setInterval(() => {
 		const g = grants(as);
-		if (!g.connect || !g.lend) stop.abort();
+		if (!g.connect || !g.lend) stop.abort(new Error("permission revoked"));
 	}, 500);
 	let child: ChildProcess | undefined, family: Family | undefined, stopping: Promise<unknown> | undefined;
 	const kill = () => {
 		if (!child) { socket.destroy(); return; }
-		stopping = closed ? stopUnit(q.run, child) : family?.end(1000);
+		if (closed && stop.signal.reason?.message === "permission revoked") {
+			stopping = new Promise<void>(done => {
+				spawn("/usr/bin/sudo", ["-n", helper, "sweep"], { stdio: "ignore", timeout: 12000, killSignal: "SIGKILL" })
+					.on("error", () => {}).on("close", code => { if (code === 0) done(); else void stopUnit(q.run, child!).then(done); });
+			});
+		} else stopping = closed ? stopUnit(q.run, child) : family?.end(1000);
 	};
 	stop.signal.addEventListener("abort", kill);
 	try {
@@ -138,18 +152,27 @@ async function execute(socket: Socket, as: string, dir: string, q: Check, stop: 
 				if (n > q.bytes || writeSync(input, chunk) !== chunk.length) throw new Error("bad transfer");
 			}
 			if (n !== q.bytes) throw new Error("short transfer");
+			socket.setTimeout(0); // until the complete upload, the 60 s idle timer still protects both slots
 		} finally { closeSync(input); }
 		stop.signal.throwIfAborted();
 		const env = { PATH: `${dirname(process.execPath)}:/usr/bin:/bin:/usr/local/bin`, HOME: resolve("guest"), LANG: "en_US.UTF-8", SB_JOB_THREADS: "4", OMP_NUM_THREADS: "4" };
 		if (!closed) mkdirSync(env.HOME, { recursive: true });
-		const [exe, ...args] = closed ? ["/usr/bin/sudo", "-n", helper, "run", q.run, String(Math.ceil(q.cap / 1000))] : [process.execPath, process.argv[1]!, "guest"];
+		const [exe, ...args] = closed ? ["/usr/bin/sudo", "-n", helper, "run", q.run, String(Math.ceil((setup + q.cap) / 1000))] : [process.execPath, process.argv[1]!, "guest"];
 		const p = child = spawn(exe!, args, { env, detached: true, stdio: "pipe" });
 		const leader = !closed && p.pid ? { pid: p.pid, ...beganOf(p.pid) } : undefined;
 		const guard = leader && guardProgram(leader);
 		if (leader) family = openFamily({ ...leader, held: () => p.exitCode === null && !p.signalCode, looked: () => guard?.tell(family!.known()) });
 		const watch = family && setInterval(() => void family!.look(), 1000);
-		let answer = "", size = 0, disk = false;
-		p.stdout.on("data", chunk => { if (answer.length < 4096) answer += chunk; else stop.abort(); });
+		let answer = "", size = 0, disk = false, running = false;
+		p.stdout.on("data", chunk => {
+			if (answer.length >= 4096) return stop.abort();
+			answer += chunk;
+			if (!running && answer.startsWith("running\n")) {
+				running = true; answer = answer.slice(8);
+				clearTimeout(timer);
+				if (p.exitCode === null && !p.signalCode) timer = setTimeout(() => stop.abort(new Error("program cap reached")), q.cap);
+			}
+		});
 		p.stderr.on("data", (chunk: Buffer) => {
 			if (/ENOSPC|No space left on device/.test(chunk.toString())) disk = true;
 			try { if ((size += chunk.length) > 16 * 1024 * 1024 || writeSync(log, chunk) !== chunk.length) stop.abort(); }
@@ -157,14 +180,21 @@ async function execute(socket: Socket, as: string, dir: string, q: Check, stop: 
 		});
 		p.stdin.on("error", () => {});
 		const stream = createReadStream(file).on("error", () => stop.abort()); stream.pipe(p.stdin);
+		// A descendant can hold the log pipe open after exit, so end the family before waiting for close.
+		p.once("exit", () => {
+			clearTimeout(timer); clearInterval(watch);
+			stopping ??= family?.end(1000);
+			if (family) void stopping?.then(() => { if (!p.stderr.readableEnded) p.stderr.destroy(); });
+		});
 		const code = await new Promise<number | null>(done => p.once("error", () => done(null)).once("close", done));
 		clearInterval(watch); stream.destroy(); await stopping; guard?.ended();
-		if (stop.signal.aborted || code !== 0 || disk || unavailable() === "low disk") throw new Error("host stopped or could not prepare check");
+		stop.signal.throwIfAborted();
+		if (code !== 0 || disk || lowDisk() || (!q.trial && !running)) throw new Error("host stopped or could not prepare check");
 		const result = JSON.parse(answer);
 		if (!Number.isInteger(result.code) || (!q.trial && result.sha !== q.sha)) throw new Error("no program exit");
 		return result;
 	} finally {
-		clearTimeout(timer); clearInterval(check); closeSync(log); rmSync(file, { force: true });
+		clearTimeout(timer); clearInterval(check); clearInterval(diskWatch); closeSync(log); rmSync(file, { force: true });
 	}
 }
 const cacheOf = (as: string, cache: string) => hash(as + cache).slice(0, 32);

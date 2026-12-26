@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { createConnection } from "node:net";
+import { once } from "node:events";
+import { utimesSync } from "node:fs";
+import { whyText } from "../src/linetext.ts";
 import { hash } from "../src/skylink/protocol.ts";
 import { unavailable } from "../src/skylink/probe.ts";
 import { build } from "esbuild";
@@ -45,7 +49,9 @@ async function world(t: TestContext, fresh = false) {
 		rmSync(root, { recursive: true, force: true });
 	});
 	await build({ entryPoints: ["src/skylink/main.ts"], bundle: true, outfile: bundle, platform: "node", format: "esm", plugins: [{ name: "probe", setup(b) {
-		b.onLoad({ filter: /skylink\/probe\.ts$/ }, () => ({ contents: `import {existsSync} from 'node:fs'; export function unavailable(){return existsSync('full') ? 'disk full' : undefined}` }));
+		b.onLoad({ filter: /skylink\/probe\.ts$/ }, () => ({ contents: `import {existsSync} from 'node:fs'; export function unavailable(){return existsSync('full') ? 'disk full' : undefined} export function lowDisk(){return existsSync('full')}` }));
+		// A half-upload is idle as soon as we ask the test runner to fire its timer.
+		b.onLoad({ filter: /skylink\/runner\.ts$/ }, a => ({ loader: "ts", contents: readFileSync(a.path, "utf8").replace("const g = grants(as);", `if (existsSync('idle')) setImmediate(() => { if (socket.timeout) socket.emit('timeout'); }); const g = grants(as);`) }));
 	} }] });
 	if (fresh) {
 		writeFileSync(io.releaseFile, readFileSync(bundle));
@@ -69,6 +75,7 @@ case " $* " in
   [[ "$*" == *IdentitiesOnly=yes* && "$*" == *ControlPath=none* ]] || exit 99
   cmd=$(awk -F'"' '/skylink:/ {print $2; exit}' .ssh/authorized_keys)
   [[ -n "$cmd" ]] || exit 98
+  for i in 1 2 3; do if [[ -f offline-$i ]]; then rm "offline-$i"; exit 255; fi; done
   echo $$ > link-pid
   exec bash -c "exec $cmd" ;;
  *" -tt "*) printf 'y\\ny\\nn\\n' | bash -c "\${!#}" ;;
@@ -91,7 +98,7 @@ esac
 	const call = (q: object, data?: string) => request(io, box, q, data);
 	const { prepare } = await import("../src/skylink/travel.ts");
 	const borrow = (code = "0") => prepare(io, ["node", "check.cjs", code], false);
-	return { io, host, home, cwd, stateDir, cli, call, config, borrow, project, commit, sha, log: () => log, output: () => output };
+	return { io, host, home, cwd, stateDir, cli, call, config, borrow, project, commit, sha, git, bundle, box, log: () => log, output: () => output };
 }
 
 test("a new host receives and verifies the release, and reuses it on re-pair", { skip: process.platform === "win32" }, async t => {
@@ -153,6 +160,7 @@ fs.appendFileSync(home+'/running','x');`);
 		return { controller, result };
 	};
 	const lost = await begin();
+	for (let i = 1; i <= 3; i++) writeFileSync(join(w.home, `offline-${i}`), "");
 	process.kill(Number(readFileSync(join(w.home, "link-pid"), "utf8")), "SIGKILL");
 	writeFileSync(join(dir, "go"), "");
 	assert.equal((await lost.result)?.code, 0, w.log()); assert.match(w.log(), /reconnecting/); assert.ok(!existsSync(marker));
@@ -194,6 +202,85 @@ test("a busy mac line keeps the place for comparison, then only a remote check r
 	holder = line.enter({ ...req.req, key: "second", session: "someone" })!.try().turn!;
 	assert.equal(await turn(), 7, w.log()); assert.equal(line.look().holders.length, 1); assert.equal(line.look().waiters.length, 0);
 	holder.end("done");
+	assert.equal((await (await w.borrow())!.run(30000, new AbortController().signal))?.compare, true, "the second command starts at zero");
 	const mismatch = await trip.run(30000, new AbortController().signal); assert.ok(mismatch); await mismatch.local(1);
 	assert.equal(await w.borrow("7"), undefined); assert.ok(await w.borrow()); assert.match(w.log(), /disabled/);
+	assert.equal(await w.cli("reset", "node", "check.cjs", "7"), 0); assert.ok(await w.borrow("7"));
+});
+
+const unix = { skip: process.platform === "win32" };
+test("repair: linked roots match, LFS and gitlinks explain the refusal", unix, async t => {
+	const w = await world(t), dir = join(w.cwd, "..", "linked");
+	w.git("worktree", "add", "--quiet", "--detach", dir); w.io.cwd = dir;
+	assert.ok(await w.borrow(), w.log()); w.io.cwd = w.cwd;
+	writeFileSync(join(w.cwd, ".gitattributes"), "lock filter=lfs\n"); w.commit();
+	assert.equal(await w.borrow(), undefined); assert.match(w.log(), /LFS/);
+	w.git("rm", ".gitattributes"); w.git("update-index", "--add", "--cacheinfo", `160000,${w.sha},sub`); w.git("commit", "-qm", "link");
+	assert.equal(await w.borrow(), undefined); assert.match(w.log(), /gitlink/);
+});
+
+test("repair: ignored install paths survive, later ignored products do not", unix, async t => {
+	const w = await world(t);
+	writeFileSync(join(w.cwd, ".gitignore"), "warm\noutput/\n");
+	writeFileSync(join(w.cwd, "check.cjs"), `const fs = require('fs'); if (!fs.existsSync('warm')) process.exit(3); if (fs.existsSync('output/stale')) process.exit(4); fs.mkdirSync('output',{recursive:true}); fs.writeFileSync('output/stale','');`);
+	w.commit(); const run = async () => (await (await w.borrow())!.run(30000, new AbortController().signal))?.code;
+	assert.equal(await run(), 0, w.log()); writeFileSync(join(w.cwd, "readme"), "new"); w.commit(); assert.equal(await run(), 0, w.log());
+});
+
+test("repair: comparison bookkeeping cannot turn green red and the list describes the active loan", unix, async t => {
+	const w = await world(t), line = lineOf(w.stateDir, "mac", w.io.env);
+	const req = parseTurn("run", args, w.io.env, Date.now()); assert.ok(typeof req !== "string");
+	const holder = line.enter({ ...req.req, key: "hold", session: "owner" })!.try().turn!;
+	writeFileSync(join(w.cwd, "warm"), "local"); let text = "";
+	const code = await runTurn(["run", ...args.slice(0, -2), "node", "check.cjs", "0"], { ...w.io, out() {
+		const l = line.look(); text = whyText(l.waiters[0]!, l, Date.now()).join(" ");
+	}, sleep: async () => {
+		holder.end("done"); const folder = join(w.stateDir, "skylink");
+		for (const f of readdirSync(folder)) if (/^[a-f0-9]{64}$/.test(f)) rmSync(join(folder, f), { recursive: true });
+	} });
+	assert.equal(code, 0, w.log()); assert.match(text, /runs on box/); assert.doesNotMatch(text, /turn run ended/);
+});
+
+test("repair: a local cap is not a disagreement", unix, async t => {
+	const w = await world(t), line = lineOf(w.stateDir, "mac", w.io.env);
+	const req = parseTurn("run", args, w.io.env, Date.now()); assert.ok(typeof req !== "string");
+	const holder = line.enter({ ...req.req, key: "hold", session: "owner" })!.try().turn!;
+	writeFileSync(join(w.cwd, "check.cjs"), "if (process.env.DONT_COPY) setInterval(()=>{},1000)"); w.commit();
+	const code = await runTurn(["run", "--line", "mac", "--est", "2s", "--cap", "2s", "--anywhere", "--", "node", "check.cjs", "0"], { ...w.io, sleep: async () => { holder.end("done"); } });
+	assert.equal(code, 124); assert.ok(await w.borrow(), w.log());
+});
+
+test("repair: ordinary owner grants and revokes, removal prunes interrupted uploads", unix, async t => {
+	const w = await world(t), as = Object.keys(JSON.parse(readFileSync(join(w.host, "permissions.json"), "utf8")))[0]!;
+	const owner = (...args: string[]) => execFileSync(process.execPath, [w.bundle, ...args], { env: { HOME: w.home, PATH: w.io.env.PATH }, encoding: "utf8", stdio: "pipe" });
+	assert.match(owner("grants"), new RegExp(as)); owner("revoke", as, "lend"); assert.equal((await w.call({ op: "hello" })).grants?.lend, false);
+	owner("grant", as, "lend"); assert.equal((await w.call({ op: "hello" })).grants?.lend, true);
+	await assert.rejects(w.call({ op: "grant", as, grant: "duty" }));
+	mkdirSync(join(w.host, `incoming-${"1".repeat(32)}`)); assert.equal(await w.cli("remove", "box"), 0); assert.ok(!existsSync(w.host));
+});
+
+test("repair: idle upload, independent setup limit and old result cleanup", unix, async t => {
+	const w = await world(t), as = Object.keys(JSON.parse(readFileSync(join(w.host, "permissions.json"), "utf8")))[0]!;
+	const run = "7".repeat(32), q = { op: "start", run, v: 1, box: w.box.box, cache: run, cap: 20000, sha: w.sha, program: ["true"], bytes: 5 };
+	const sock = createConnection(join(w.host, "runner.sock")); sock.on("error", () => {});
+	const done = once(sock, "close"); writeFileSync(join(w.host, "idle"), "");
+	sock.write(`${as} ${JSON.stringify(q)}\nabc`); sock.resume();
+	const timer = setTimeout(() => sock.destroy(new Error("idle timeout was disabled during upload")), 15000);
+	try { await done; } finally { clearTimeout(timer); rmSync(join(w.host, "idle")); }
+	await assert.rejects(w.call({ op: "follow", run }), /idle|transfer|close|aborted|lost/i);
+	const stale = join(w.host, "runs", as, "a".repeat(32)); mkdirSync(stale); utimesSync(stale, 1, 1);
+	await assert.rejects(w.call({ ...q, run: "8".repeat(32), setupMs: 1, bytes: 0, trial: true }), /stopped|setup|aborted/);
+	assert.ok(!existsSync(stale));
+});
+
+test("repair: an ordinary check ends descendants holding its output rather than losing the exit", unix, async t => {
+	const w = await world(t);
+	writeFileSync(join(w.cwd, "check.cjs"), `const p = require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'inherit'}); p.unref(); process.exitCode=7;`); w.commit();
+	const r = await (await w.borrow())!.run(3000, new AbortController().signal); assert.equal(r?.code, 7, w.log());
+});
+
+test("repair: a live check is stopped when disk falls below the floor", unix, async t => {
+	const w = await world(t); writeFileSync(join(w.cwd, "check.cjs"), `require('fs').writeFileSync(process.env.HOME+'/../full',''); setInterval(()=>{},1000)`); w.commit();
+	assert.equal(await (await w.borrow())!.run(18000, new AbortController().signal), undefined);
+	assert.match(w.log(), /disk/i);
 });

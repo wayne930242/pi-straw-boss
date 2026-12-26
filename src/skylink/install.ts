@@ -28,7 +28,11 @@ export function ssh(io: IO, args: string[], opts: { tty?: boolean; file?: string
 	});
 }
 const owner = (h: Host, command: string) => [h.host, `${h.closed ? "sudo -n -Hu skylink " : ""}/bin/sh -c ${quote(`set -eu; cd "$HOME"; ${command}`)}`];
-export const uninstall = (io: IO, h: Host, stop: boolean) => ssh(io, owner(h, `${program} uninstall${stop ? " --stop" : ""}`));
+export async function uninstall(io: IO, h: Host, stop: boolean) {
+	await ssh(io, owner(h, `if test -f .skylink/current/skylink.mjs; then ${program} uninstall${stop ? " --stop" : ""}; fi`));
+	// The runner can purge guest data, never write root's grants. Only this ordinary owner login clears them.
+	if (h.closed) await ssh(io, [h.host, "sudo /usr/local/sbin/skylink-grant --clear"], { tty: true });
+}
 
 export async function install(io: IO, h: Host) {
 	mkdirSync(folder(io), { recursive: true, mode: 0o700 });

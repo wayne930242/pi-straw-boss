@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { guest, prune } from "./guest.ts";
-import { pair } from "./owner.ts";
+import { manage, pair } from "./owner.ts";
 import { name, version } from "./protocol.ts";
 import { serve } from "./runner.ts";
 
@@ -25,6 +25,7 @@ else {
 		process.on("exit", release);
 		serve(release);
 	} else if (op === "pair" && flag && as) await pair(flag, as);
+	else if (op === "grants" || op === "grant" || op === "revoke") manage(process.argv.slice(2));
 	else if (op === "link" && flag === "--as" && name(as)) {
 		const socket = await connect();
 		socket.write(`${as} `);
