@@ -215,13 +215,14 @@ export function claimSource(state: string, file: string, recipient: string): Poo
 	return [{ ...it.task, uid: claim.uid }];
 }
 export const holderName = (it: Item) => it.claim?.by ?? (it.holder ? (it.holder.kind === "session" ? it.holder.session : it.holder.kind === "user" ? `user ${it.holder.user}` : `device ${it.holder.label}`) : "another");
-export interface ClaimInput { checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; launch?: MainLaunch; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
+export interface ClaimInput { give?:string; checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; launch?: MainLaunch; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
 /** The claim (§4, "The call"): under the item's lock it must be claimable; the claim file is written first, then the sidecar, then the record `claimed`. */
 export function claimItem(stateDir: string, key: string, id: string, o: ClaimInput): { item: Item; file: string; n: number } | { refusal: string } {
 	let refusal = `no pool item ${id}`, file = "", n = 0;
 	const next = mutate(stateDir, key, id, (it) => {
 		if (!it) return undefined;
 		if (it.state === "claimed") return void (refusal = `pool item ${id} is claimed by ${holderName(it)} (claim ${it.claim?.n ?? "?"}). Leave it to that holder: sb offers it again if it comes back`);
+		if(it.from?.give && it.from.pushId!==o.give)return void(refusal='a give is reserved for its report');
 		if (it.source) return void (refusal = boundRefusal({ ...it, source: it.source })); // a ticket is claimed at its source first, through pi-team-work (docs/specs/2026-12-11-work-store.md §13.2)
 		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by, poolLinks(stateDir, key), o.opening !== undefined)) return void (refusal = `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : it.dispatch ? (it.dispatch.withdrawn ? "withdrawn by its requester" : it.dispatch.held ? "held for the boss" : "a tower's dispatched item: only the main it was offered to, or a main the tower opens, claims it") : timeBlocked(it.until,o.now) ? `blocked until ${new Date(it.until!).toISOString()}` : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.forUser !== undefined ? `assigned to ${it.forUser}` : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its waits are not done"})`);
 		let rejected: Item | undefined;
@@ -316,6 +317,7 @@ export function purgeItems(stateDir: string, now: number): void {
 /** The claim's task completed (§4, "Done"): `done`, or for a standing item open again at its next due; `last` names who and the newest passing sha. Nothing when the claim is no longer `n`. */
 export function finishItem(stateDir: string, key: string, id: string, o: { n: number; now: number; sha?: string; /** The holder's words for an end past its todo's own gate (done.ts). */ why?: string; /** The holder's evidence, kept on the item (a pushed item's done carries it home). */ evidence?: unknown }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (x) => {
+		if(x.from?.give)return;
 		const it = Array.isArray(o.evidence) && o.evidence.length ? { ...x, task: { ...x.task, evidence: o.evidence as Evidence[] } } : x;
 		const { claim: _c, ...rest } = it, last = { at: o.now, outcome: "done" as const, by: it.claim?.by, ...(o.sha ? { sha: o.sha } : {}) };
 		const line = withHistory(it, { at: o.now, what: "done", n: o.n, by: it.claim?.by, ...(o.why ? { why: o.why } : {}) });

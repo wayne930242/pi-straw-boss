@@ -69,6 +69,8 @@ export async function poolWorkerDoor(t: { slot: Slot; live(): (LiveLike & { reco
 	const l = t.live().find((x) => x.openAlly && x.record.cwd !== undefined && inside(x.record.cwd, w.project));
 	if (!l) throw (t.tower?.(w.project), new NoTowerYet(`no tower of ${w.project.split("/").at(-1)} runs on this computer yet`));
 	const short = shortId(w.device), peer = { device: w.device, label: w.label, short, team: w.team, teamName: w.team.slice(0, 6) };
+	const give=w.claim.item.from?.give;
+	if(give&&l.openAlly)return l.openAlly({request:w.brief,sender:`link:${w.device}`,peer:{id:`link:${w.device}`,label:w.label,short},duty:'coordinator',poolClaim:w.claim,label:give.name,model:w.spec.model});
 	const who: RunWho = { id: `pool-${w.claim.item.id}`, kind: "ally", workspace: l.record.workspace, device: w.device, deviceLabel: w.label, deviceShort: short, team: w.team, level: "dispatch", pane: "" };
 	return workerDoor({ slot: t.slot, ws: l.record.workspace, who, peer, answered: t.answered, l, o: t.o, now: t.now, log: t.log, ...(t.run ? { run: t.run } : {}),
 		request: { request: w.brief, sender: `link:${w.device}`, peer: { id: `link:${w.device}`, label: w.label, short }, role: "worker", slip: { spec: w.spec, ...(w.ask ? { ask: w.ask } : {}) }, poolClaim: w.claim } });

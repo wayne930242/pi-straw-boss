@@ -3,7 +3,7 @@ import type { MainRow, MainFacts, MainCap } from '../capacity.ts';
 
 export interface ReportRow {
  handle:string; name:string; why:string; workers:number; ready:number; moved:number; idle?:number; lastGive?:number;
- model?:string; pi?:string; started?:number; doing?:string; line?:string; old?:number;
+ stop?:string; model?:string; pi?:string; started?:number; doing?:string; line?:string; old?:number;
  todos:{id:number;subject:string;at:number;on?:string}[];
 }
 export interface Reports {rows:ReportRow[]; more:number; sb:string; points:number; budget?:number; room?:number; missing?:string[]; undelivered?:string[]}
@@ -23,14 +23,14 @@ export function reportList(label:string,p:Reports,now:number,main?:string){
  const header=`${label} · sb ${p.sb} · ${p.points}/${p.budget??'?'} pts · room ${p.room?age(p.room):'none'} · ${rows.filter(r=>r.idle).length} idle · +${p.more} more`;
  return [clip(header,180),...rows.sort((a,b)=>Number(!!b.idle)-Number(!!a.idle)).map(r=>{
  const old=r.old??r.todos.filter(t=>now-t.at>=7*86400000).length;
- return clip(`${r.handle} ${clip(r.name,32)} ${r.idle?'idle '+age(r.idle)+' ':''}${r.why} ${r.ready} ready ${old} old · ${r.workers} workers · moved ${age(r.moved)} · give ${r.lastGive?age(r.lastGive):'-'} ${r.line??r.doing??''}`,190);
+ return clip(`${r.handle} ${clip(r.name,32)} ${r.idle?'idle '+age(r.idle)+' ':''}${r.stop??r.why} ${r.ready} ready ${old} old · ${r.workers} workers · moved ${age(r.moved)} · give ${r.lastGive?age(r.lastGive):'-'} ${r.line??r.doing??''}`,190);
  })].join('\n');
 }
 /** Untrusted unit data. Only display it after checking every field used by the receiver. */
 export function parseReports(text:string):Reports {
  const p=JSON.parse(text) as Reports;
  if(!p||!Array.isArray(p.rows)||p.rows.length>20||typeof p.sb!=='string'||![p.more,p.points,p.budget??0,p.room??0].every(Number.isFinite)||[p.missing,p.undelivered].some(a=>a!==undefined&&(!Array.isArray(a)||a.some(x=>typeof x!=='string'))))throw Error('bad report header');
- for(const r of p.rows)if(!r||Math.abs(r.idle??0)>8640000000000000||!/^[a-f0-9]{16}$/.test(r.handle)||typeof r.handle!=='string'||![r.name,r.why,r.line??'',r.doing??''].every(x=>typeof x==='string')||![r.ready,r.workers,r.moved,r.idle??0,r.lastGive??0].every(Number.isFinite)||!Array.isArray(r.todos)||r.todos.some(t=>!t||typeof t.subject!=='string'||!Number.isFinite(t.at)))throw Error('bad report row');
+ for(const r of p.rows)if(!r||Math.abs(r.idle??0)>8640000000000000||!/^[a-f0-9]{16}$/.test(r.handle)||typeof r.handle!=='string'||![r.name,r.why,r.stop??'',r.line??'',r.doing??''].every(x=>typeof x==='string')||![r.ready,r.workers,r.moved,r.idle??0,r.lastGive??0].every(Number.isFinite)||!Array.isArray(r.todos)||r.todos.some(t=>!t||typeof t.subject!=='string'||!Number.isFinite(t.at)))throw Error('bad report row');
  return p;
 }
 export function seatDigest(){

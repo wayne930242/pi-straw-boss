@@ -37,6 +37,7 @@ export interface RotateDeps {
 	/** What still runs for this session (stillruns.ts): `gather` does the awaits (the watch list, Herdr's panes); `verdict` reads the dialogs, monitors and loops then, with no await; a read that failed counts. */
 	probe: { gather(): Promise<unknown>; verdict(facts: never, transferring?: boolean, verified?: ReadonlySet<string>): string[] };
 	parkingBusy?(): boolean;
+	reportTo?():string|undefined;
 	remote(): boolean;
 	topics: { current(): Topic | undefined };
 	forks: { ready(ctx?: unknown): Promise<{ forks: Fork[]; kept: string[] }>; pass(forks: readonly Fork[], to: string): { went: Fork[]; kept: string[] } };

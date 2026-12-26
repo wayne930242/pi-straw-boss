@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { PoolIn, PoolSink } from "../link/holdertypes.ts";
 import { inside } from "../link/routing.ts";
+import {applyGive} from './give.ts';
 import { doneText, homeTake, type PoolWire, receivedItem, reverted, targetTake } from "../link/pool.ts";
 import { physical } from "../procs/worktree.ts";
 import type { Item } from "./rule.ts";
@@ -19,6 +20,7 @@ export interface PoolLinkDeps {
 	stateDir: string; now(): number; log: Log;
 	/** The folder `team` binds on this computer. */ project(team: string): string | undefined;
 	/** Why this computer takes no push from the sender (place.ts), or none. */ refuse?(m: PoolIn): string | undefined;
+	giveAllowed?(m:PoolIn):boolean;
 	pullRefusal?(m: PoolIn,it: Item): string | undefined;
 	/** A pushed item was confirmed here: it may be offered, and a worker opened for it. */ confirmed?(it: Item): void;
 	/** One message to a live session of this computer: a pushed item's poster, told once it is done there. */ tell?(session: string, text: string): void;
@@ -44,6 +46,7 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 		if (!poolEnabled(d.stateDir)) return reply(msg, "refuse", "the work pool is off on that computer");
 		const no = d.refuse?.(m);
 		if (no) return (d.log("pool-push-refused", { item: msg.item, from: m.from.slice(0, 6), why: no.slice(0, 160) }), reply(msg, "refuse", no));
+		if(msg.push.give&&!d.giveAllowed?.(m))return reply(msg,'refuse','only the attended dispatch delegate may give work');
 		const mapped = mapProject(d.project(m.team), msg.push.repo);
 		if ("refusal" in mapped) return reply(msg, "refuse", mapped.refusal);
 		// An id is one item on this computer (review RV-F005): one in another pool here is refused, unless it is this same push again.
@@ -70,6 +73,15 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 			const msg = m.message, now = d.now();
 			if (msg.op === "push") return push(m as PoolIn & { message: typeof msg });
 			const found = findItem(d.stateDir, msg.item);
+			if('round' in msg){
+				if(!found)return [];
+				const box=msg.op==='verdict'||msg.op==='grant';
+				if(box?(!d.giveAllowed?.(m)||found.item.from?.team!==m.team):found.item.away?.team!==m.team)return [];
+				const changed=updateItem(d.stateDir,found.key,msg.item,undefined,it=>applyGive(it,msg,m.from,now));
+				if(changed&&msg.op==='grant'&&changed.claim)d.tell?.(changed.claim.by,`Controller granted ${changed.from?.give?.line} for ${changed.id}. You may start.`);
+				if(changed&&(msg.op==='grant'||msg.op==='verdict')&&changed.state==='open')d.confirmed?.(changed);
+				return [];
+			}
 			if(msg.op==='pull') {
 				const bound=d.project(m.team); if(m.level!=='dispatch'||!bound||!found||!d.tell||!poolEnabled(d.stateDir)||!inside(found.item.project,physical(bound)))return [];
 				if(!found.item.for){
@@ -93,6 +105,7 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 			}
 			if (msg.op === "confirm" || msg.op === "cancel") {
 				if (!found) return [];
+				if(found.item.from?.give&&(found.item.from.team!==m.team||!d.giveAllowed?.(m)))return [];
 				let confirmed = false;
 				// A copy dropped while a main here held it is marked told in the same write, so the server's look never tells it twice (RV-F011).
 				const next = updateItem(d.stateDir, found.key, msg.item, undefined, (it) => { const r = targetTake(it, msg, m.from, now); confirmed = r.confirmed === true; return r.item?.state === "dropped" && r.item.claim && d.tell ? { ...r.item, dropTold: now } : r.item; });

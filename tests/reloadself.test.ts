@@ -154,7 +154,7 @@ test("the bridge: a reload from G for this bridge is checked in process and answ
 	regs.find((r) => r.namespace === guiNamespace("G"))!.onEvent({ type: "owner", owner: { sessionId: "G", epoch: "e1" } });
 	const list = published.filter((p) => p.type === "dialogs").at(-1) as Dialogs;
 	assert.deepEqual(list.can, ["reload"]);
-	assert.deepEqual(list.sb, { version: "1.0.0", start: "reload", reloaded: { pass: "r3", from: "0.9.0" } });
+	assert.deepEqual(list.sb, { pi:(await import('@earendil-works/pi-coding-agent')).VERSION,version: "1.0.0", start: "reload", reloaded: { pass: "r3", from: "0.9.0" } });
 	const message = (payload: unknown, from = "G") => regs.find((r) => r.namespace === guiNamespace("G"))!.onEvent({ type: "message", fromSessionId: from, owner: { sessionId: "G", epoch: "e1" }, payload });
 	message({ version: 1, type: "reload", to: list.bridgeId, reqId: "q1", pass: "r3", armed: false, note: "n" });
 	message({ version: 1, type: "reload", to: list.bridgeId, reqId: "q2", pass: "r3", armed: false }, "X");

@@ -632,6 +632,7 @@ export class LinkHolder {
 	sendJob(team: string, device: string, message: JobWire): Promise<void> { return this.job.send(team, device, message); }
 	sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[],reports?:import('./reports.ts').Reports): Promise<void> { return this.dialogs.sendUnitStatus(team, device, units, mains,reports); }
 	/** Kept out of deviceUnits and the GUI summary. */
+	reportDelegate(team:string,device:string){return this.o.config().delegate?.device===device&&this.o.config().trust.get(device)==='dispatch'&&this.attendedOf(team,device)===true&&this.o.attended?.()===false;}
 	boxReports() {
 		return [...this.runs.values()].flatMap(run=>run.dead?[]:[...run.units].flatMap(([device,u])=>u.reports && this.attendedOf(run.team,device)===false ? [{device,team:run.team,label:this.dialogs.memberLabel(run.team,device),at:u.at,reports:u.reports}] : []));
 	}

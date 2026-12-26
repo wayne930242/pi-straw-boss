@@ -141,6 +141,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		}
 	}
 	async function lease(key: string, it: Item, now: number): Promise<void> {
+		if(it.from?.give)return;
 		const n = it.claim!.n, carried = it.claim!.cars ?? [], place = placeOf(it.claim!, carried);
 		// Asked before its holder: from the receipt on the work is the train's, whoever is here.
 		if (inFlight(place)) return;
@@ -255,7 +256,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				}
 				const snapshot = round.read(key), { project, items } = snapshot;
 				if (project === undefined) continue;
-				const links = snapshot.links(), open = items.filter((it) => !it.source && claimable(it, items, now, it.for?.session, links) && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts); a ticket record is taken only at a main's claim, never offered or raised (docs/specs/2026-12-11-work-store.md §13.5, Q2)
+				const links = snapshot.links(), open = items.filter((it) => !it.source && claimable(it, items, now, it.for?.session, links) && !it.from?.give && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts); a ticket record is taken only at a main's claim, never offered or raised (docs/specs/2026-12-11-work-store.md §13.5, Q2)
 				const workspace = () => facts.find(f => f.role === "main" && coversAll(f.session, [project]))?.workspace;
 				await ticketLook(d, key, project, items, now, unreadableTickets, workspace).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 				await promotions(key, project, items, now, workspace).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));

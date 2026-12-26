@@ -110,7 +110,7 @@ export function operateSink(attended: boolean, o: Pick<ServiceOptions, "operate"
 
 const NOTICES = 10;
 /** The holder ops the wait router answers (src/server/linkwaitsops.ts). */
-const WAIT_OPS = ["report-close", "device-resolve", "wait-act", "wait-cancel", "wait-cancel-one", "waits-read", "standing-send", "pool-push", "pool-pull", "cap-adjust", "link-job"];
+const WAIT_OPS = ['give-line','give-check','give-verdict','report-stop',"report-close", "device-resolve", "wait-act", "wait-cancel", "wait-cancel-one", "waits-read", "standing-send", "pool-push", "pool-pull", "cap-adjust", "link-job"];
 /** A wait a send carries, checked as the wire's encoder will check it again. */
 const waitOf = (v: unknown): WaitWire | undefined => {
 	const w = v as Partial<WaitWire> | null;
@@ -349,7 +349,9 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 			case "leave": return h.admin.leave({ team: text("team"), force: a.force === true });
 			case "dialog-answer": return typeof a.answer === "object" && a.answer !== null && !Array.isArray(a.answer) ? h.answerDialog(text("device"), text("dialogId"), text("digest"), JSON.stringify(a.answer)) : { ok: false, error: "Answer the question" };
 			// An admin's (or a dispatcher's) request that an unattended box stop one main: the holder keeps the checks (an attended asker, an unattended member, the box's caps, the handle, the mode), the box decides.
-			case "unit-stop": return typeof a.reason === "string" || a.reason === undefined ? h.requestUnitStop(text("team"), text("device"), { handle: text("handle"), mode: text("mode"), reason: text("reason") }) : { ok: false, error: "A reason is text" };
+			case "unit-stop":
+				if(a.reason==='report-close'||a.reason==='report-wrap')return {ok:false,error:'Only the box duty may close a report'};
+				return typeof a.reason === "string" || a.reason === undefined ? h.requestUnitStop(text("team"), text("device"), { handle: text("handle"), mode: text("mode"), reason: text("reason") }) : { ok: false, error: "A reason is text" };
 			case "confirm-answer": return typeof a.allow !== "boolean" ? { ok: false, error: "Allow or deny" } : typeof a.digest !== "string" ? { ok: false, error: "Look at the request again" } : h.answerConfirm(text("dialogId"), a.allow, a.digest); // the page names the request it showed: a body without its digest is refused
 			default: return { ok: false, error: "unknown request" };
 		}

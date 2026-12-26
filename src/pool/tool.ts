@@ -32,14 +32,17 @@ import type { CarRowV1 } from "../carline.ts";
 
 // The pool tool (docs/specs/2026-12-11-shared-pool.md §1): only a local claim imports the move into the caller's ledger.
 
+import {giveOf} from './give.ts';
+import {importGives} from './giveimport.ts';
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release (item with an imported todo: why = commit or release, and why its gate cannot pass). return: release/decline. offer (held): item,for. list: all adds taken. promote item to ticket on notice/boss request. answer: sb's question on idle todos: keep, back.";
-export const poolParameters = () => Type.Object({
-	action: Type.String({ enum: ["post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote", "answer"] }),
+export const poolParameters = (linked=false) => Type.Object({
+	action: Type.String({ enum: [...(linked?['accept']:[]),"post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote", "answer"] }),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
 	until: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
+	...(linked?{...Object.fromEntries(['to','brief','branch','base','limits','model','name','line','est','cap'].map(k=>[k,Type.Optional(Type.String())])),files:Type.Optional(Type.Array(Type.Object({name:Type.String(),text:Type.String()})))}:{}),
 	device: Type.Optional(Type.String()), worker: Type.Optional(Type.Object({ branch: Type.String(), base: Type.Optional(Type.String()), model: Type.Optional(Type.String()) })),
 	keep: Type.Optional(Type.Array(Type.Object({ id: Type.Number(), after: Type.String(), until: Type.Optional(Type.String()) }))), back: Type.Optional(Type.Array(Type.Number())),
 });
@@ -58,6 +61,9 @@ function dispatchMine(it: Item, session: string, lineage: (s: string) => readonl
 export interface PoolDeps {
 	read?: Reach["read"];
 	ask?: Ask | undefined;
+	linked?():boolean;
+	reportTo?():string|undefined;
+	give?(op:Json):Promise<string>;
 	pull?(item:string,device:string,approve:boolean):Promise<string>;
 	priorityProof?: TurnProof;
 	/** `answer`: which todos this main keeps and which it gives back (claimback.ts). */ answer?(p: Json, cwd: string): Promise<{ text: string; details: unknown }>;
@@ -104,7 +110,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (who() !== "main" || p.every !== undefined || !d.push) throw new Error(p.every !== undefined ? "a standing item stays on this computer: post it without device" : "only a tab's main of a computer with Straw Link pushes pool work to a teammate's device");
 		const w = isObject(p.worker) ? p.worker : undefined, problem = w ? branchProblem(String(w.branch ?? "")) : undefined;
 		if (problem) throw new Error(`worker.branch ${problem}`);
-		return { to: p.device.trim(), ...(w ? { worker: { branch: String(w.branch), ...(typeof w.base === "string" && w.base ? { base: w.base } : {}), ...(typeof w.model === "string" && w.model ? { model: w.model } : {}) } } : {}) };
+		return { to: p.device.trim(), ...(p.to!==undefined&&{give:giveOf(p)}), ...(w ? { worker: { branch: String(w.branch), ...(typeof w.base === "string" && w.base ? { base: w.base } : {}), ...(typeof w.model === "string" && w.model ? { model: w.model } : {}) } } : {}) };
 	};
 	const forOf = async (text?: string) => {
 		if (!text) return undefined;
@@ -124,6 +130,18 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	async function body(p: Json, cwd: string): Promise<{ text: string; details?: unknown; isError?: boolean }> {
 		const now = cfg.now();
 		const caller = (key: string, project: string) => ({ key, project, cwd: who() === 'tower' ? project : cwd, role: who, remote: d.remote, towerMay, bossTurn: () => d.priorityProof?.(undefined) === 'boss-turn' });
+		if(p.action==='wait'&&p.line!==undefined){
+			if(!d.reportTo?.()||!d.give||!p.item)throw Error('a report requests a turn for its given item');
+			return {text:await d.give({op:'give-line',item:p.item,line:p.line,est:p.est,cap:p.cap})};
+		}
+		if(p.action==='accept'||(p.action==='return'&&typeof p.item==='string'&&findItem(guiDir,p.item)?.item.away?.give)){
+			if(!d.give||d.remote()||who()!=='main')throw Error('Only the local box duty judges a give');
+			return {text:await d.give({op:'give-verdict',item:p.item,decision:p.action,why:p.why})};
+		}
+		if(p.to!==undefined){
+			if(!d.give||d.remote()||who()!=='main'||p.action!=='post'||!p.device||p.device==='auto'||!p.what||p.worker||p.for||p.move||p.every)throw Error('give needs a local main, one task and a named device');
+			await d.give({op:'give-check',device:p.device,give:giveOf(p),what:p.what,check:p.check});
+		}
 		if ((p.action==='claim' && p.device!==undefined) || (p.action==='post' && p.item!==undefined)) {
 			if(d.remote()||!(who()==='main' || p.action==='post' && who()==='tower')||!d.pull||typeof p.item!=='string'||typeof p.device!=='string'||Object.keys(p).some(k=>!['action','device','item'].includes(k)))throw new Error('use only item and device: a local main requests a pull; the posting main or tower approves');
 			return {text:await d.pull(p.item,p.device,p.action==='post'),details:{item:p.item,requested:p.action==='claim'}};
@@ -137,7 +155,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (p.what !== undefined) {
 				const subject=postWhat(p.what);
 				if (p.ticket !== undefined && (typeof p.ticket!=='string' || ticketField(p.ticket).ticket!==p.ticket)) throw new Error('invalid ticket');
-				p = {...p,task:{subject,anchor:p.check,points:p.points,metadata:{...(p.ticket ? {ticket:p.ticket} : {})}}};
+				p = {...p,task:{subject,anchor:p.check,points:p.points,...(p.to!==undefined&&{description:p.brief}),metadata:{...(p.to?{branch:p.branch,base:p.base,limits:p.limits}:{}),...(p.ticket ? {ticket:p.ticket} : {})}}};
 			}
 			const waits = postWaits(guiDir, at, p, now);
 			// A pi tower's directed post is a dispatched item (docs/specs/2026-12-11-tower-dispatch.md §4, the resident tower): the tower is its requester and places it; the server's look sends the offer.
@@ -242,6 +260,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		}
 		throw new Error(`unknown action ${String(p.action)}`);
 	}
+	pi.on('before_agent_start',async()=>{const delegate=d.reportTo?.();if(delegate&&role()==='main'&&!s.isTower&&!d.attended()&&me()&&poolEnabled(guiDir))await importGives(kit,delegate);});
 	pi.on("before_agent_start", () => {
 		if (!registered) return;
 		const active = pi.getActiveTools(), want = role() && poolEnabled(guiDir) ? [...new Set([...active, "pool"])] : active.filter((n) => n !== "pool");
@@ -289,7 +308,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (registered) return;
 			registered = true;
 			pi.registerTool({
-				name: "pool", label: "pool", description: POOL_DESCRIPTION, parameters: poolParameters(), defaultActive: false,
+				name: "pool", label: "pool", description: POOL_DESCRIPTION+(d.linked?.()?' Box duty: post device, to (report or new), brief. Judge finished items with accept or return plus why.':''), parameters: poolParameters(d.linked?.()), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
 					if (!poolEnabled(guiDir)) throw new Error("The work pool is off on this computer (config.json pool.enabled: false)");
 					const { text, details, isError } = await body(params as Json, (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd());

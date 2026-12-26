@@ -15,6 +15,9 @@ import { createGuiLink, elsewhereLink, type GuiLink, inProcessLink, NO_LINK } fr
 import { herdrListens, intercomOf, RESTART_EVERY_MS, runsAs, serverEnv } from "./client.ts";
 import { serverAttention } from "./attention.ts";
 import { createAllows } from "./allows.ts";
+import {handleOf} from './unitstop.ts';
+import {reportCloseRefusal} from '../pool/give.ts';
+import {devicePool} from '../pool/store.ts';
 import { boxSampler } from './boxreports.ts';
 import { tellVia } from "./boardpanel.ts";
 import { allyPort } from "./allyport.ts";
@@ -765,9 +768,10 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// The stall watch (stallwatch.ts): a pi that froze is told to its workspace's tower from the registry's tick; it signals nothing.
 	const stall = startStall({ dir: slot.dir, stateDir: slot.stateDir, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, ...(o.stall ? { over: o.stall } : {}) });
 	let reportFacts:import('../capacity.ts').MainFacts[]=[];
-	const sampleReports=boxSampler(slot,version,now);
+	const stopResults=new Map<string,string>();
+	const sampleReports=boxSampler(slot,version,now,stopResults,id=>guiHost?.dialogs().hub.bridgeOf(id)?.sb?.pi);
 	const reportOn=()=>{const device=link?.config().delegate?.device,holder=link?.holder,target=device&&holder?.resolveTeammate(device);return !!(device&&target&&target.ok&&unattended()&&link?.levelOf(device)==='dispatch'&&holder?.attendedOf(target.team,device)&&holder.capsFor(target.team,device).includes('report.v1'));};
-	const activity = createMainActivity(now), poolBox = createPoolBox({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), send: (team, device, m) => (link?.holder ? link.holder.sendPool(team, device, m) : Promise.reject(new Error("The link holder is not running"))), open: (w) => (towers ? towers.poolWorker(w) : Promise.reject(new NoTowerYet("the tower service is not running yet"))) }); // the box's side of the pool across devices (poolbox.ts)
+	const activity = createMainActivity(now), poolBox = createPoolBox({ reports:(team,device)=>link?.holder?.deviceId&&link.holder.reportDelegate(team,device)?{box:link.holder.deviceId,facts:reportFacts,cwd:id=>looked?.scope?.get(id)?.cwd,allowed:(id,opener)=>waitsHub?.delegateHears(id,opener)===true,tell:tellVia(()=>client,serverId(slot),'capacity_notice')}:undefined,stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), send: (team, device, m) => (link?.holder ? link.holder.sendPool(team, device, m) : Promise.reject(new Error("The link holder is not running"))), open: (w) => (towers ? towers.poolWorker(w) : Promise.reject(new NoTowerYet("the tower service is not running yet"))) }); // the box's side of the pool across devices (poolbox.ts)
 	// The capacity watch (capops.ts, docs/specs/2026-11-24-capacity.md): the device row once a minute and its flags told to the towers and the standing main; the primary server's, as the link holder is.
 	if (slot.primary) ((stop) => stop && stops.push(stop))(startCap({ meter, cars, stateDir: slot.stateDir, reportOn, activity: (facts, scope) => (reportFacts=facts, activity.sample(facts), (looked = { at: now(), facts, scope })), lines: () => lines?.reading(), monitorPanes: () => new Set(guiHost!.dialogs().hub.monitors().map((m) => m.pane)), toDelegate: (...a) => waitsHub?.toDelegate(...a) ?? Promise.resolve("no link holder runs"), delegateHears: (...a) => waitsHub?.delegateHears(...a), watches: (id) => dog!.watches.facts(id), now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, unattended, autoOn: () => auto?.view().on === true, workerPoints: () => workerPointsOf(slot, towers?.status().map((r) => r.workspace) ?? [], now()), allies: () => link?.holder?.allySeen() ?? [], tellSession: tellVia(() => client, serverId(slot), "capacity_notice"), expectFor: (tower, main) => { const ws = towers?.status().find((r) => r.id === tower)?.workspace; if (ws) addExpect(slot, ws, { to: main, name: main.slice(0, 8), at: now(), first: "dispatched work" }, now()); }, bookFor: (e) => { const row = towers?.status().find((r) => r.id === e.tower); if (row) addEntry(slot.dir, { kind: e.kind, workspace: row.workspace, label: row.label, at: now(), from: e.from, to: e.to, route: e.route, text: e.text }, now()); }, from: serverId(slot), place: () => (link?.holder ? placeOf({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, attended: () => link?.policyMode() === "attended" }) : undefined), box: poolBox }));
 	// The auto watch (autowatch.ts): while auto mode is on, the head tower is woken about every 15 minutes with what the server's own state shows of each workspace; the primary server's, as auto mode is.
@@ -849,7 +853,21 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			notify: (text, level = "info") => log.line("link-notice", { level, text: phrase(text, 300) }), deps: o.link,
 			dialogAnswer: (a) => dialogsOut().answer(a), pool: poolSink({ attended:()=>link?.attended()===true,stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, confirmed: (it) => void poolBox.confirmed(it), tell: (to, text) => void tellVia(() => client, serverId(slot), "capacity_notice")(to, text) }), // the work pool across devices (poolwire.ts)
 			// A `unit-stop` that passed the holder's checks: the tower service decides which main and whose, and the revoker carries it out (unitstop.ts). Its presence puts `unit-stop` in this box's caps.
-			unitStop: (a) => (towers ? towers.unitStop(a) : Promise.reject(new Error("The tower service is not running"))),
+			unitStop: async a=>{
+				if(!['report-wrap','report-close'].includes(a.reason))return towers?towers.unitStop(a):Promise.reject(Error('The tower service is not running'));
+				const h=link?.holder,hub=guiHost?.dialogs().hub;
+				if(!hub||!h?.deviceId||!h.reportDelegate(a.team,a.from)||a.mode!=='quit')return;
+				const f=reportFacts.find(x=>x.role==='main'&&x.duty!=='worker'&&handleOf(h.deviceId!,x.session)===a.handle);
+				if(!f||!waitsHub?.delegateHears(f.session,f.openedFor))return;
+				const id=f.session,member=(await client?.listSessions())?.find(x=>x.id===id),pane=(await panes(cfg.run)).find(p=>p.pane_id===member?.herdrLocation?.paneId);
+				if(!pane||pane.tokens?.sb_role!=='main'||pane.tokens.sb_opened_by?.startsWith('link:')&&pane.tokens.sb_opened_by!==`link:${a.from}`)return;
+				const why=reportCloseRefusal({standing:pane.tokens.sb_duty==='standing'||f.duty==='standing',turn:!['idle','done'].includes(pane.agent_status??''),child:!!f.workers.length,dialog:hub.answerable().some(x=>x.key===id),item:devicePool(slot.stateDir)?.some(x=>!!x.from?.give&&x.claim?.by===id),car:cars?.book.carHolders().has(id)});
+				if(why){stopResults.set(id,why);return;}
+				if(a.reason==='report-wrap'){
+					const sent=await tellVia(()=>client,serverId(slot),'capacity_notice')(id,'Your duty asks you to wrap up. Use boss_wrap when your work is clear.');stopResults.set(id,sent?'wrap requested':'wrap not delivered');return;
+				}
+				const result=await hub.close(id,false,true);stopResults.set(id,result?.accepted?'closing':`busy: ${result?.reason??'no reply'}`);
+			},
 			capAdjust: waitsHub!.capAdjust, jobs: waitsHub!.jobs.sink, owner: { answer: (ticket, project) => answerForPeer(ownerOps, ticket, project) }, // a box's worker cap moved by a teammate's standing main (capadjustops.ts), and the job wire (jobops.ts); their presence puts `cap.adjust` and `job.v1` in the caps
 			// The tower service takes part in the holder's work (B6): an ask answered by a `tower-reply` is the main's, messages for a tower identity the server runs wake an ally run, and a `forward` answer reaches its run.
 			tower: { asks: { take: (q) => ((t) => ((wait) => (t && wait ? { ...t, wait } : t))(t ? waitsHub?.router.answered(q.ask) : undefined))(asks.take(q)) }, waits: waitsHub!.holder, waitOps: (body, from) => waitsHub!.op(body, from), served: (identity) => towers?.allyWaiting(identity), confirmed: (to, dialogId, allow) => towers?.confirmed(dialogId, allow) ?? false, servedTowers: () => towers?.servedTowers() ?? [],

@@ -10,6 +10,8 @@ export interface Location {
 export interface Session {
 	id: string;
 	pid?: number;
+	model?: string;
+	startedAt?: number;
 	name?: string;
 	status?: string;
 	herdrLocation?: Location;

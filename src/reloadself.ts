@@ -21,7 +21,7 @@ export interface ReloadAsk { pass: string; armed: boolean; note?: string; noteOn
 /** What the bridge reads of its session at the moment of the ask. */
 export interface InProcess { busy: boolean; queued: boolean; dialog: boolean; /** The editor's text; undefined when it cannot be read. */ editor: string | undefined; monitors: number }
 /** What the bridge tells the hub of this session's sb, with every list it relays. */
-export interface SbFacts { version: string; start: string; reloaded?: { pass: string; from: string } }
+export interface SbFacts { pi?:string; version: string; start: string; reloaded?: { pass: string; from: string } }
 /** `register` adds its pi event handlers: the composition root calls it after the train's sign, which must be the first `session_start` handler (trainguard.ts `registerTrainSigns`). */
 export interface ReloadSelf { pending?(): boolean; ask(a: ReloadAsk, f: InProcess): Promise<{ accepted: boolean; reason?: string }>; facts(): SbFacts; register(): void }
 
