@@ -114,7 +114,8 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	pi.on('input', e => { if (cancel(e.text)) return { action: 'handled' }; });
 	pi.on('message_start', ({ message }) => {
 		if ((pending || s.closing?.wrapSession) && (message.role === 'user' || message.role === 'custom')) {
-			cancel(typeof message.content === 'string' ? message.content : message.content.map(part => part.type === 'text' ? part.text : '[attachment]').join('\n'));
+			// Unlike input intercepted above, pi stores a started message in this very transcript. Wake without a second copy.
+			cancel();
 		}
 	});
 	pi.on('agent_start', () => { if (pending || s.closing?.wrapSession) cancel(); });
