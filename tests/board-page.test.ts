@@ -158,6 +158,7 @@ test('a parked row uses the page language and local time for the wait, recovery 
 		return text;
 	};
 	assert.match(render('en', parked), /Wake requested.*24/i);
+	assert.match(render('en', { ...parked, status: 'failed', unserved: true, command: 'pi --session demo' }), /workspace\. Check/);
 	assert.match(render('zh-TW', parked), /已要求喚醒.*24 小時.*重啟/);
 	assert.match(render('zh-TW', { ...parked, status: 'red' }), /紅燈/);
 	assert.match(render('zh-TW', { ...parked, status: 'failed', command: 'pi --session demo', error: 'problem' }), /重開失敗.*problem.*pi --session demo/);

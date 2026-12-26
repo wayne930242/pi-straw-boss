@@ -1870,7 +1870,7 @@
 	"board_park_red": "Waiting for room: device red.",
 	"board_park_waking": "Wake requested.",
 	"board_park_failed": "Reopen failed: {error}. Check the file before running {command}",
-	"board_park_unserved": "No tower serves this workspace.",
+	"board_park_unserved": "No tower serves this workspace",
 	"board_park_mail": "Direct broker mail cannot wake this session. The broker holds it in memory for at most 24 hours and loses it on restart.",
 	"board_wake": "Wake now",
 	"board_waking": "Wake requested",
