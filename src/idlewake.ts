@@ -45,7 +45,7 @@ export interface WakeSpec {
 	/** Whether this main gets this wake (its kind). */
 	eligible(): boolean;
 	/** Nothing of it runs: the wake may go out. */
-	ready(): Promise<boolean>;
+	ready(ctx: ExtensionContext): Promise<boolean>;
 	customType: string;
 	/** A function: read at each wake (a held box words its wakes apart, docs/specs/2026-11-26-device-hold.md). */ text: string | (() => string);
 	/** It goes out under auto mode too. */
@@ -73,7 +73,7 @@ export function idleWakes({ pi, cfg, s, me, role, guiDir }: Kit, wakes: Wake[], 
 			if (!w || !w.clock.due(!w.underAuto && s.autoOn()) || !ctx.isIdle() || ctx.hasPendingMessages()) return;
 			// A queued answer or a whole turn can arrive while the probe awaits the server and Herdr.
 			if (waitsInQueue(guiDir, me(), s.file, cfg.now())) return w.clock.settle(); // it waits in a queue, so it is not idle (queued.ts)
-			if (!(await w.ready()) || !ctx.isIdle() || ctx.hasPendingMessages() || !w.clock.due(!w.underAuto && s.autoOn()) || s.closing) return;
+			if (!(await w.ready(ctx)) || !ctx.isIdle() || ctx.hasPendingMessages() || !w.clock.due(!w.underAuto && s.autoOn()) || s.closing) return;
 			w.clock.sent();
 			pi.sendMessage({ customType: w.customType, content: typeof w.text === "function" ? w.text() : w.text, display: true }, { triggerTurn: true });
 		} catch { /* the next look tries again */ } finally {

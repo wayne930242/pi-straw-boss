@@ -17,7 +17,9 @@ import type { OfferResult } from "./dispatch.ts";
 import { DELIVERY_UNKNOWN } from "./confirmsend.ts";
 import { handedNote, wantsResult } from "../moments.ts";
 import { cutText } from "./logbook.ts";
-import { blindNotice, type RouteMatch, routeMatch, routeNotice, towerSender } from "./topicroute.ts";
+import { blindNotice, routeCovered, type RouteMatch, routeMatch, routeNotice, towerSender } from "./topicroute.ts";
+import { parkedRoles, wakeParked } from '../roles.ts';
+import { holdsPark } from '../waitparking.ts';
 import { baseId, deliveryId, hashOf } from "./towerseen.ts";
 
 // The door of a project's integrator (docs/specs/2026-12-02-tower-direct.md §1): a car slip goes to the project's one integrator, found or opened by the opener (opener.ts, `role: "integrator"`), and is forwarded to it as its
@@ -221,6 +223,17 @@ export async function directRoute(d: RouteDeps, c: DirectCall, route: string): P
 	}
 	const peer = (id: string) => ((t) => typeof t === "string" && t.startsWith("link:"))(net.ps.find((p) => p.pane_id === net.sessions.find((s) => s.id === id)?.herdrLocation?.paneId)?.tokens?.sb_opened_by) || d.openedAnywhere?.(id) !== undefined;
 	if (peer(c.from.id)) return fallback("peer", `${notice} sb did not hand it on itself: its sender was opened for a teammate's device.`);
+	// Do not treat a parked owner as a missing one. Leave the original event and delivery id with the tower: the owner still has to take the work when it rejoins.
+	if (!match.ownCovers && !match.covering.length) {
+		const parked = parkedRoles(d.stateDir).filter(({ park }) => {
+			const topic = match.topics.get(park.session);
+			return topic && park.session !== c.from.id && !peer(park.session) && holdsPark(park, Date.now()) && routeCovered(topic, match.at ?? route, { own: park.cwd });
+		});
+		if (parked.length === 1) {
+			const to = parked[0]!.park.session;
+			if (wakeParked(d.stateDir, to, 'The tower has a route for your topic.')) return fallback('parked', `sb route: a wake was requested for the parked owner of ${shown} (session ${to}). Forward the event when it rejoins; nothing was handed on yet. Do not open a duplicate.`);
+		}
+	}
 	// A tower's route goes to a run as before (towerroute-F002): the run hands it on and relays the result.
 	if (towerSender(c.from.id)) return fallback("tower", notice);
 	if (match.ownCovers) {

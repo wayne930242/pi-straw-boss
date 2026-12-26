@@ -1,0 +1,174 @@
+import { execFileExe, resolveExe } from '../exe.mjs';
+import { type DeadRow, readLedger, ReviveBusy, sessionHeader, takeLock } from '../revive.ts';
+import { changePark, loadRecord, recordPath } from '../roles.ts';
+import type { ReviveRequest } from '../opener.ts';
+import { recovery } from '../parkboard.ts';
+import { deliverPark } from '../parkdelivery.ts';
+import { confirmSend } from './confirmsend.ts';
+import type { IntercomLike } from './kit.ts';
+import type { CarFile } from '../train/cars.ts';
+import { DAY, type Check, type Parked } from '../waitparking.ts';
+import { type TodoFate, parkResolver } from './waitresolve.ts';
+
+/** A queued envelope is no receipt. The same id lets intercom deduplicate a replay after a server restart. */
+export async function sendWake(client: IntercomLike, to: string, text: string, messageId: string) {
+	const target = (await client.listSessions()).find(s => s.id === to);
+	if (!target) throw new Error('The parked conversation disconnected before delivery');
+	return confirmSend(client, target, messageId, () => client.send(to, { messageId, text }));
+}
+
+
+export interface ParkingHost {
+	red(): boolean;
+	answered(workspace: string, session: string, since: number): boolean;
+	revive(workspace: string, request: ReviveRequest): Promise<unknown>;
+	deliver?(workspace: string, to: string, text: string, id: string): Promise<{ status: string; detail?: string }>;
+	cars?(): readonly CarFile[];
+	todoFate?: TodoFate;
+	run?(check: Check): Promise<{ code: number | string; output: string }>;
+}
+interface Dependencies {
+	stateDir: string;
+	now(): number;
+	recovering(): boolean;
+	notice(workspace: string, text: string, key: string): boolean;
+	parking?: ParkingHost;
+	head?(): string | undefined;
+}
+
+/** execFileExe owns the process group and a hard deadline. The watchdog also ends the group if the server itself dies. */
+const guarded = `
+"$3" -e 'setTimeout(() => process.kill(-Number(process.argv[1]), "SIGKILL"), 65000)' "$$" </dev/null >/dev/null 2>&1 &
+watchdog=$!
+"$1" -c "$2" </dev/null
+result=$?
+kill "$watchdog" 2>/dev/null
+wait "$watchdog" 2>/dev/null
+exit "$result"`;
+async function run(check: Check) {
+	return new Promise<{ code: number | string; output: string }>(done => {
+		const child = execFileExe('sh', ['-c', guarded, 'park-check', resolveExe('sh'), check.command, process.execPath], { cwd: check.cwd, deadline: 60000, maxBuffer: 65536 }, (err, out, stderr) => {
+			const code = err ? err.code ?? 'timeout' : 0;
+			const output = `${out}\n${stderr}`.trim().replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(-1200);
+			done({ code, output });
+		});
+		// The shell may finish while a grandchild holds a pipe open. End its group on exit, not on close or the next timeout.
+		child?.once('exit', () => {
+			if (child.pid && process.platform !== 'win32') try { process.kill(-child.pid, 'SIGKILL'); } catch { /* group already empty */ }
+		});
+	});
+}
+const failureLine = (p: Parked, file: string) => `Parked main ${p.name} (${p.session}): ${recovery(p, file)}`;
+
+/** Two slots for the whole server. No backlog: choose the oldest due checks on each fresh look. */
+export function parkChecks(d: Dependencies, wake: () => Promise<void>, error: (cause: Error) => void) {
+	const running = new Map<string, Promise<void>>();
+	async function check(r: DeadRow) {
+		const { file, record, session } = r, since = record.ended!.at, dir = d.stateDir, now = d.now();
+		if (d.recovering()) return;
+		let release: () => void;
+		try { release = takeLock(dir, file, now); } catch (err) { if (err instanceof ReviveBusy) return; throw err; }
+		let ready = false;
+		try {
+			const current = loadRecord(recordPath(dir, file)), p = current?.park;
+			if (current?.ended?.at !== since || !p?.check || p.session !== session || p.wake || p.failed || now < (p.next ?? 0)) return;
+			const check = p.check;
+			if (!changePark(dir, file, since, x => ({ ...x, next: now + check.minutes * 60000 }))) return;
+			const { code, output } = await (d.parking?.run ?? run)(check);
+			const errors = code === 0 || code === 75 ? 0 : (p.errors ?? 0) + 1;
+			const reason = code === 0 ? 'The check completed.' : errors >= 2 ? `The check failed twice (last: ${code}).` : undefined;
+			ready = !!changePark(dir, file, since, x => ({ ...x, output, errors, wake: x.wake ?? reason }))?.wake;
+		} finally { release(); }
+		if (ready) await wake(); // re-read the workspace and live sessions before opening anything
+	}
+	return {
+		start(due: DeadRow[]) {
+			for (const r of due.sort((a, b) => (a.record.park?.next ?? 0) - (b.record.park?.next ?? 0))) {
+				if (running.size >= 2) break;
+				if (running.has(r.session)) continue;
+				running.set(r.session, check(r).catch(error).finally(() => running.delete(r.session)));
+			}
+		},
+		async settled() { while (running.size) await Promise.all(running.values()); },
+	};
+}
+
+/** One pass per absolute time, never replaying the checks a sleeping machine missed. */
+export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow[], served = true) {
+	const host = d.parking, dir = d.stateDir;
+	if (!host || d.recovering()) return;
+	let resolve: ReturnType<typeof parkResolver> | undefined;
+	for (const r of rows) {
+		if (!r.record.park || r.record.ended?.reason !== 'parked') continue;
+		const { file, session } = r, { workspace } = r.record, since = r.record.ended.at;
+		const edit = (fn: (p: Parked) => Parked | undefined) => changePark(dir, file, since, fn);
+		const announce = (p: Parked) => {
+			const to = served ? workspace : d.head?.();
+			if (to && p.failed && !p.told && d.notice(to, failureLine(p, file), `park-failed:${session}:${since}`)) edit(x => x.failed === p.failed ? { ...x, told: true } : x);
+		};
+		const fail = (reason: string) => edit(p => {
+			const failures = (p.failures ?? 0) + 1;
+			return { ...p, failures, ...(failures >= 2 && { failed: reason.slice(0, 300) }) };
+		});
+		let p = r.record.park;
+		const unserved = `No tower serves workspace ${workspace}`;
+		if (served && (p.unservedAt !== undefined || p.failed === unserved)) {
+			const current = edit(x => ({ ...x, unservedAt: undefined, ...(x.failed === unserved && { failed: undefined, failures: 0, told: undefined }) }));
+			if (!current) continue;
+			p = current;
+		}
+		if (r.verdict.state === 'live') {
+			// A hand start may not be main. Only the original pane can still be draining its quit.
+			if (r.originalPane && !p.joined && r.record.at <= since) continue;
+			let release: () => void;
+			try { release = takeLock(dir, file, d.now()); } catch { continue; }
+			try {
+				if (!host.deliver) throw new Error('No tower can deliver the pending message');
+				await deliverPark(dir, r, (to, text, id) => host.deliver!(workspace, to, text, id), d.now);
+			} catch (err) {
+				const changed = fail((err as Error).message);
+				if (changed) announce(changed);
+			} finally { release(); }
+			continue;
+		}
+		if (!p.failed) {
+			try {
+				const header = sessionHeader(file);
+				if (r.verdict.state === 'invalid' || p.session !== session || !header || header.id !== session || p.check && header.cwd !== p.check.cwd) throw new Error(`session file: ${r.verdict.reason}`);
+				const now = d.now();
+				let wake = p.wake;
+				if (!wake && now >= p.until) wake = 'The wake deadline arrived.';
+				if (!wake && readLedger(dir, file, session).missed.some(m => m.at >= since)) wake = 'A message arrived.';
+				if (!wake && host.answered(workspace, session, since)) wake = 'A wait card was answered.';
+				if (!wake && p.check && now >= since + 7 * DAY) wake = 'Still waiting after seven days of checks.';
+				if (!wake && p.links.length) {
+					resolve ??= parkResolver(dir, now, host.cars?.() ?? [], host.todoFate);
+					for (const link of p.links) {
+						const fact = await resolve(link);
+						if (fact.state !== 'open') { wake = `${link}: ${fact.state}${fact.detail ?? ''}`; break; }
+					}
+				}
+				if (!wake && p.check && now >= (p.next ?? 0)) due.push(r);
+				if (!wake) continue;
+				if (!served) {
+					// A service can disappear briefly while its tower registers again. Count elapsed time, not sweeps.
+					const failed = edit(x => ({ ...x, wake: x.wake ?? wake, unservedAt: x.unservedAt ?? now,
+						...(x.unservedAt !== undefined && now - x.unservedAt >= 60000 && { failed: unserved }) }));
+					if (failed) announce(failed);
+					continue;
+				}
+				const waiting = edit(x => ({ ...x, wake: x.wake ?? wake, red: host.red() }));
+				if (!waiting || waiting.red || d.recovering()) continue;
+				await host.revive(workspace, { session, reason: 'Resume parked conversation', parkAt: since });
+				edit(() => undefined);
+				continue;
+			} catch (err) {
+				if (err instanceof ReviveBusy) continue;
+				const changed = fail((err as Error).message);
+				if (!changed) continue;
+				p = changed;
+			}
+		}
+		announce(p);
+	}
+}

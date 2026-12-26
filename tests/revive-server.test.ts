@@ -7,7 +7,7 @@ import { type Running, until } from "./server-world.ts";
 import { callControl } from "../src/server/socket.ts";
 import type { Towers } from "../src/server/towertypes.ts";
 import { readLedger } from "../src/revive.ts";
-import { recordPath } from "../src/roles.ts";
+import { loadRecord, parkRole, recordPath } from "../src/roles.ts";
 
 // boss_revive_main in the sb server's tower runs (docs/specs/2026-11-23-tower-revive.md §4): a local run lists and revives the dead mains of its workspace as the tower identity; an ally run is refused by its kind;
 // a tower_reply to a dead main is kept for its revive handoff.
@@ -23,8 +23,8 @@ afterEach(() => world.close());
 
 type Reply = Record<string, unknown> & { ok: boolean; error?: string; text?: string };
 const ask = (r: Running, cmd: Record<string, unknown>) => callControl(r.handle.endpoint, world.record()!.secret, cmd as { cmd: string }).then((x) => x.reply as Reply);
-const started = async () => {
-	const s = await world.start({ towers: { ...world.options().options.towers, expose: (t: Towers) => (towers = t) } });
+const started = async (deadMs?: number) => {
+	const s = await world.start({ towers: { ...world.options().options.towers, ...(deadMs && { deadMs }), expose: (t: Towers) => (towers = t) } });
 	await s.handle.ready;
 	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
 	return s;
@@ -79,6 +79,29 @@ test("a local run lists the dead main, revives it as the tower identity, and the
 	const handoff = world.client("sb-tower-wa")!.sent.find((m) => m.to === DEAD);
 	assert.match(String(handoff?.text), /Tower tower · Alpha \(session sb-tower-wa\) revived it in tab/);
 	assert.equal(readLedger(world.stateDir, file).attempts.at(-1)?.by, "sb-tower-wa");
+});
+
+test('a tower reply by short id wakes a parked main on the server sweep without a revive tool or another run', async () => {
+	const file = crash(), now = Date.now();
+	parkRole(world.stateDir, file, 'wA:p40', now, { session: DEAD, name: 'Build', why: 'CI', until: now + 4 * 3600000, links: [], tickets: [] });
+	writeFileSync(recordPath(world.stateDir, file), JSON.stringify({ ...loadRecord(recordPath(world.stateDir, file)), park: { ...loadRecord(recordPath(world.stateDir, file))!.park, failed: 'temporary problem', failures: 2, told: true } }));
+	const s = await started(100), token = await localToken(s);
+	const inner = world.herdr.onAgentStart;
+	world.herdr.onAgentStart = (pane, args) => {
+		inner?.(pane, args);
+		if (!args.includes('--session')) return;
+		assert.equal(args.at(-1), file);
+		pane.agent_session = { value: file }; pane.tokens.sb_role = 'main';
+		world.sessions = [...world.sessions, { id: DEAD, name: 'Build', herdrLocation: { status: 'current', workspace: { id: 'wA', label: 'Alpha' }, tab: { id: pane.tab_id, label: 'Build' }, paneId: pane.pane_id } }];
+	};
+	const reply = await tool(s, token, 'tower_reply', { to: DEAD.slice(0, 8), message: 'The build finished.' });
+	assert.match(String(reply.error), /will wake/);
+	assert.equal(loadRecord(recordPath(world.stateDir, file))?.park?.failed, undefined, 'new tower message restarts recovery');
+	await until(() => !loadRecord(recordPath(world.stateDir, file))?.park, 'the parked main to take the wake');
+	const messages = world.client('sb-tower-wa')!.sent.filter(m => m.to === DEAD);
+	assert.equal(messages.length, 1); assert.match(messages[0]!.text, /parked this conversation[\s\S]*The build finished/);
+	assert.equal(world.herdr.commands('agent', 'start').filter(c => c.includes('--session')).length, 1);
+	assert.deepEqual(readLedger(world.stateDir, file).attempts, []);
 });
 
 test("an ally run is refused boss_revive_main by its kind, and a tower_reply to a dead main is kept for its revive", async () => {

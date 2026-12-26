@@ -478,3 +478,38 @@ test("todo #256: a slip that no longer passes the check (the app took a budget, 
 	assert.deepEqual(states(views), ["T-15:received,returned", "T-16:received,returned"]);
 	assert.match(String(views[0]!.file.states[1]!.reason), /its slip no longer passes train check: .*risk/);
 });
+
+/** T-15 received by INTEG, which then handed over to NEXT through a middle session; the server runs on. */
+async function handedOver(owner = NEXT) {
+	const w = world(), pushed = repo(w).pushed;
+	w.forwarded();
+	await trainCar(integratorDeps(w), received("T-15"), ctx(forwardEntry(COORD)));
+	const { client, deps } = takeover(w), chain = new Map([[INTEG, "middle"], ["middle", NEXT]]);
+	Object.assign(w.deps, { successor: async (id: string, path?: string[]) => successorOf(id, chain, "", path), integrator: async () => owner });
+	const evidence = join(w.root, "why.md");
+	w.freeze(evidence);
+	return { w, client, deps, pushed, dropped: { car: { head: SHA_A, project: "acme" }, state: "dropped" as const, fields: { round: 1, reason: "conflict", evidence } } };
+}
+
+test("a handover while the server runs: the successor reads and ends the receipt without a restart", async () => {
+	const { w, client, dropped } = await handedOver();
+	const [car] = await client.read("acme");
+	assert.equal(car?.file.car.head, SHA_A);
+	assert.ok(car?.inherited, "the successor may name the car by the slip its predecessor received");
+	await client.set(dropped);
+	assert.deepEqual(w.book.viewOf("acme", "web", SHA_A)?.file.states.map((s) => [s.state, s.by.session]), [["received", INTEG], ["dropped", NEXT]]);
+});
+
+test("a handover while the server runs: a train opened for the successor lands the car its predecessor received", async () => {
+	const { w, pushed } = await handedOver();
+	w.book.noteTrain({ project: "acme", code: CODE, session: TRAIN, pane: "wA:p2", integrator: NEXT, base: "develop", heads: [SHA_A], url: PUBLIC_URL });
+	w.merged(pushed);
+	await w.train.set({ car: { head: SHA_A }, state: "landed", fields: { version: "1", commit: pushed } });
+	assert.deepEqual(w.book.viewOf("acme", "web", SHA_A)?.file.states.map((s) => s.state), ["received", "landed"]);
+});
+
+test("a receipt stays with its receiver while the session that asks is not the project's live integrator", async () => {
+	const { w, client, dropped } = await handedOver("somebody-else");
+	await assert.rejects(client.set(dropped));
+	assert.deepEqual(w.book.viewOf("acme", "web", SHA_A)?.file.states.map((s) => s.state), ["received"]);
+});

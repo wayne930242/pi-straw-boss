@@ -1,0 +1,48 @@
+# Parking a waiting conversation
+
+A coordinator idle for 30 minutes gets one reminder if all its unfinished todos wait and none is due within an hour.
+A main waiting for a person through the boss stays open, including a decision, a test, a file, a credential or a customer's reply.
+The reminder names waits it cannot verify and offers parking only after the same checks as the call.
+Each open todo needs an open `waitsOn` link, or `waitsOn: "timer"` with `until` for a date that needs nobody's answer.
+A check command can cover a dated todo without a marker.
+A date alone proves nothing about what the main needs.
+A question in any assistant message since the last user message or answer keeps the pane open, even if a reminder or intercom message followed it. So does a page opened for the boss with no answer from it. Only quoted lines are left out when looking for a question; a question mark in code counts.
+An open boss card blocks both parking and wrapping.
+Ready work, an unclear wait, a lead or another duty, a draft, queued input, an occupied resource line, a dirty checkout or anything the wrap probe finds running rules out parking.
+The coordinator checks its current folder and recorded worktrees. It must be able to reach the server, with tower runs enabled, and the existing revive checks must accept the session file in this workspace.
+
+## From the last turn to the next
+
+1. `boss_wrap {park: {until, why, watch?}}` requests a pause, not a wrap.
+   The main keeps the request in memory until the turn settles.
+   New input or `park: false` cancels it until pi commits to quitting.
+   After that, incoming text wakes the session: pi keeps a started message in the transcript, and sb saves input it intercepted before the message started.
+   Above 100,000 context tokens, try one compaction before closing. Failure does not cancel the pause.
+   Recheck the blockers, atomically record `ended.reason: parked` and the wait in the existing role file, then close only this pane.
+   A crash before the write is an ordinary interruption. After it the server can recover the wait; it never opens a second copy over a live session.
+2. The server reads parked roles on its minute sweep. The topic, tickets and pool claims still belong to this session.
+   An absolute deadline within 30 days always wins. An earlier todo deadline, a settled `waitsOn` link, a message, a card answer or **Wake now** can end the wait first.
+   `watch` can add links or a check in the main's working directory. A check runs every 5 to 60 minutes, with a 60-second limit on its process group.
+   Under the revive lock, record the next check before starting this one. If the server dies, a watchdog ends the group and the next server waits for that recorded time.
+   Exit 75 means wait, 0 means wake, two consecutive errors mean wake with the error. At seven days wake even if the check still says wait.
+   After sleep or restart, compare absolute times and run at most one due check, never a backlog of checks.
+3. The first wake reason sticks. At red pressure the board says the main is waiting for room.
+   The server uses the workspace opener, the revive lock, pi file and identity checks, not a tower run or a new main. This path spends no crash retries.
+   A failed open retains the wait for one retry.
+   After two failures, tell the tower and show the boss the recovery command.
+   If the workspace has no live tower on two checks at least a minute apart, notify the head tower once, as soon as one is available.
+   Retry when service returns.
+   Never substitute a different conversation for a missing or damaged file.
+   A successful reopen restores the same session, name, role, tools and todo ledger. Its first message names the wait and why it ended. Check output is untrusted data; monitors and loops do not restart. No permission changes.
+
+A local pi send, a tower delivery or a Straw Link delivery through sb can wake the main.
+If the broker has forgotten the session, sb saves the text before requesting a wake.
+It sends kept messages to that session id even if the user reopened the conversation by hand outside Herdr.
+Before each send, sb saves the batch text and length so a retry uses the same message id and text and leaves later arrivals for the next batch.
+Direct broker mail from a plain CLI or another machine cannot: the broker holds it in memory for at most 24 hours and loses it on restart.
+It delivers retained mail to the same session on reconnect. Refuse a pause that depends on such a reply and show this limit on every parked row.
+Retain the role, topic and claim lease until the owner returns, the boss drops the wait, or final recovery fails past the deadline without a successor.
+No handoff file, ticket or pool post is made.
+A plain wrap still ends the role. An ordinary quit still needs an explicit revive.
+After a rollback to 0.192.1, sb reports parked mains as ended; use `/boss revive` or `pi --session` to reopen the same conversations.
+`tests/park-conversation.test.ts` runs pi and the extension in an isolated state folder with an offline model and simulated Herdr and broker transports. It closes the pane, lets a shell check return 75 then 0 and verifies one reopen with the previous turn and todo intact.

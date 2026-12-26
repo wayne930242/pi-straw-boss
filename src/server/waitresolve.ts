@@ -2,9 +2,9 @@ import { releaseReached } from '../pool/releases.ts';
 import { constants } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { MainCap } from '../capacity.ts';
+import { capDir, type MainCap, readCaps } from '../capacity.ts';
 import type { Item } from '../pool/rule.ts';
-import { poolLinks } from '../pool/store.ts';
+import { devicePool, poolLinks } from '../pool/store.ts';
 import type { PoolRound } from '../pool/round.ts';
 import { projectLinks } from '../pool/waitstore.ts';
 import { parseLinks } from '../pool/links.ts';
@@ -50,6 +50,10 @@ export function ticketProgress(cars: readonly CarFile[]) {
 		}
 	}
 	return byTicket;
+}
+
+export function parkResolver(dir: string, now: number, cars: readonly CarFile[], todoFate?: TodoFate) {
+	return waitResolver(dir, readCaps(capDir(join(dir, 'board')), now, true), devicePool(dir) ?? [], cars, undefined, todoFate);
 }
 
 export function waitResolver(stateDir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], round?: PoolRound, todoFate?: TodoFate) {

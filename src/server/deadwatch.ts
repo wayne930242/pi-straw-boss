@@ -1,4 +1,6 @@
 import { join } from "node:path";
+import { checkParked, parkChecks, type ParkingHost } from './parkwatch.ts';
+import { parkedRoles } from '../roles.ts';
 import type { HerdrRun, Session } from "../herdr.ts";
 import { changeCloseout, closeoutKey, listCloseouts, writeCloseout } from "../closeout.ts";
 import { closedText, due } from "../closeoutrule.ts";
@@ -8,6 +10,7 @@ import { type DeadRow, diedText, failedIn, gatherDead, LOOP_MS, readLedger, upda
 // Herdr's recovery window, becomes one `main_died` notice on that workspace's queue, once per death. The notice wakes a run, which decides (D1 A): the code never revives on its own.
 
 export interface DeadWatchDeps {
+	parking?: ParkingHost;
 	stateDir: string;
 	run: HerdrRun;
 	now(): number;
@@ -30,22 +33,33 @@ export function createDeadWatch(d: DeadWatchDeps) {
 	const seen = new Map<string, { first: number; looks: number }>();
 	/** What the last sweep found, by workspace: the brief's section. */
 	const last = new Map<string, DeadRow[]>();
+	const checks = parkChecks(d, sweep, e => d.log('park-check-failed', { why: e.message.slice(0, 200) }));
 	let busy = false;
 	async function sweep(): Promise<void> {
 		if (busy) return;
 		busy = true;
 		try {
 			const served = await d.workspaces();
-			const rows = new Map<string, DeadRow[]>();
+			const rows = new Map<string, DeadRow[]>(), pending: DeadRow[] = [];
 			const sessions = await d.sessions();
 			for (const { workspace, checkout } of served) {
 				const found = await gatherDead({ stateDir: d.stateDir, run: d.run, now: d.now(), sessions: async () => sessions, sessionList: sessions, root: d.root, workspace, ...(checkout ? { checkout } : {}), recovering: d.recovering(), seen: (file) => seen.get(file) ?? { first: d.now(), looks: 0 } });
 				rows.set(workspace, found);
 			}
+			// Losing a tower must not lose its parked mains. Do not announce ordinary deaths outside the served workspaces.
+			if (d.parking) {
+				const unserved = new Set(parkedRoles(d.stateDir).map(r => r.workspace).filter(ws => !rows.has(ws)));
+				for (const workspace of unserved) {
+					const found = await gatherDead({ stateDir: d.stateDir, run: d.run, now: d.now(), sessions: async () => sessions, sessionList: sessions, root: d.root, workspace });
+					await checkParked(d, found, pending, false);
+				}
+			}
 			const now = d.now(), dying = new Set<string>();
 			for (const [workspace, found] of rows) {
-				last.set(workspace, found.filter((r) => r.verdict.state !== "closed" && r.verdict.state !== "live" && r.verdict.state !== "handed"));
+				await checkParked(d, found, pending);
+				last.set(workspace, found.filter((r) => !r.record.park && r.verdict.state !== "closed" && r.verdict.state !== "live" && r.verdict.state !== "handed"));
 				for (const r of found) {
+					if (r.record.park) continue;
 					if (r.verdict.state === "restoring" && !d.recovering()) {
 						// Seen dead but not confirmed yet: this look counts.
 						const was = seen.get(r.file);
@@ -73,6 +87,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			}
 			for (const file of [...seen.keys()]) if (!dying.has(file)) seen.delete(file);
 			await closeouts(served);
+			checks.start(pending);
 		} catch (cause) {
 			d.log("dead-sweep-failed", { why: (cause as Error).message.slice(0, 200) });
 		} finally {
@@ -103,6 +118,6 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			});
 		}
 	}
-	return { sweep, rows: (workspace: string): DeadRow[] => last.get(workspace) ?? [], ledgerDir: join(d.stateDir, "revive") };
+	return { sweep, checksSettled: checks.settled, rows: (workspace: string): DeadRow[] => last.get(workspace) ?? [], ledgerDir: join(d.stateDir, "revive") };
 }
 export type DeadWatch = ReturnType<typeof createDeadWatch>;

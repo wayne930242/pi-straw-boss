@@ -2,6 +2,7 @@ import type { BoardViewRow, CapView } from "../src/boardview.ts";
 import type { ClaimSum } from "../src/claims.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
+import { getLocale } from './paraglide/runtime.js';
 import { m } from "./sentences.ts"; import { noun } from "./nouns.ts";
 import { type Answer, post } from "./post.ts";
 import { choose } from "./quit.ts";
@@ -29,6 +30,12 @@ export const io = { choose, post: (path: string, body: Record<string, unknown>):
 const asked = new Map<string, number>(), sending = new Set<string>(), latest = new WeakMap<HTMLElement, Net | undefined>(), notes = new WeakMap<HTMLElement, string>(), unfolded = new WeakMap<HTMLElement, Set<string>>(), trays = new WeakMap<HTMLElement, HTMLElement>();
 type Opts = { locale?: "en" | "zh-TW" };
 const nameOf = (r: BoardViewRow) => r.main || r.session.slice(0, 8);
+function parkedLine(p: NonNullable<BoardViewRow['parked']>) {
+	const time = new Date(p.until).toLocaleString(getLocale(), { dateStyle: 'short', timeStyle: 'short' });
+	const status = p.status === 'failed' ? m.board_park_failed({ error: p.unserved ? m.board_park_unserved() : p.error ?? '', command: p.command ?? '' })
+		: p.status === 'red' ? m.board_park_red() : p.status === 'wake' ? m.board_park_waking() : '';
+	return [m.board_park_until({ why: p.why, time }), status, m.board_park_mail()].filter(Boolean).join(' ');
+}
 const live = (r: BoardViewRow) => r.state !== "ended";
 
 /** The fold's counts: `12 lines (2 idle, 1 ended, 3 not written, 2 no sign of work)`. A line is a row that has text; a live main with none is "not written". */
@@ -80,7 +87,7 @@ function lineWords(b: Extract<NonNullable<BoardViewRow["background"]>, { kind: "
 	return b.state === "running" ? m.turn_using({ line }) : b.state === "offered" ? m.turn_offered({ line }) : b.place ? m.turn_place({ line, n: b.place }) : m.turn_waiting({ line });
 }
 function activityLine(b: NonNullable<BoardViewRow["background"]>) { const el = h("p", { class: "board-activity" }); activityFacts.set(el, b); return el; }
-const stateWord = (r: BoardViewRow) => (!live(r) ? (r.open ? m.board_open_word() : m.board_ended_word()) : r.stale ? m.board_idle_word() : (LABEL[r.state as Mark] ?? LABEL.unknown)());
+const stateWord = (r: BoardViewRow) => r.state === 'parked' ? m.board_parked() : (!live(r) ? (r.open ? m.board_open_word() : m.board_ended_word()) : r.stale ? m.board_idle_word() : (LABEL[r.state as Mark] ?? LABEL.unknown)());
 
 const say = (box: HTMLElement, text: string) => {
 	notes.set(box, text);
@@ -95,7 +102,8 @@ async function ask(box: HTMLElement, row: BoardViewRow) {
 	if (sending.has(row.session) || (asked.get(row.session) ?? 0) > io.now()) return;
 	sending.add(row.session);
 	redraw(box);
-	const r = await io.post(`sessions/${row.session}/input`, { text: ASK_PROMPT, as: "send" }).catch((): Answer => ({ ok: false, status: 0, body: {} }));
+	const post = row.state === 'parked' ? io.post('board/wake', { session: row.session }) : io.post(`sessions/${row.session}/input`, { text: ASK_PROMPT, as: 'send' });
+	const r = await post.catch((): Answer => ({ ok: false, status: 0, body: {} }));
 	sending.delete(row.session);
 	if (r.ok) (asked.set(row.session, io.now() + ASKED_MS), io.later(() => redraw(box), ASKED_MS + 50), say(box, ""));
 	else say(box, failure(r));
@@ -111,7 +119,8 @@ function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: num
 	const hit = live(r) ? locate(net, r.session) : undefined, name = nameOf(r);
 	const route = hit ? formatRoute({ view: "session", ws: hit.base.id, key: r.session }) : undefined, count = r.count ?? (r.items.length ? { done: r.items.filter((i) => i.done).length, total: r.items.length } : undefined);
 	const wait = (asked.get(r.session) ?? 0) > now, busy = sending.has(r.session);
-	const askButton = h("button", { type: "button", class: "pair-btn board-ask", title: m.board_ask_title({ name }), ...(wait || busy ? { disabled: "" } : {}) }, wait ? m.board_asked() : m.board_ask());
+	const parked = r.state === 'parked';
+	const askButton = h('button', { type: 'button', class: parked ? 'pair-btn board-wake' : 'pair-btn board-ask', title: parked ? m.board_wake() : m.board_ask_title({ name }), ...(wait || busy ? { disabled: '' } : {}) }, parked ? wait ? m.board_waking() : m.board_wake() : wait ? m.board_asked() : m.board_ask());
 	askButton.onclick = () => void ask(box, r);
 	// An auto line's plan with graph data takes the checklist's place (gui/plangraph.ts); an older main's line, and one with none, keeps the checklist.
 	const done = count ? m.board_done({ done: count.done, total: count.total }) : "", plan = graphed(r.plan, now) ? r.plan : undefined;
@@ -134,7 +143,7 @@ function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: num
 			...(snoozeText(r) ? [h("span", { class: "board-snooze" }, snoozeText(r))] : []),
 			...(r.updated !== undefined ? [h("span", { class: "board-age", "data-updated": String(r.updated) }, ageText(now - r.updated))] : [])),
 		...(r.background ? [activityLine(r.background)] : []),
-		r.now === undefined ? h("p", { class: "board-none" }, m.board_no_line()) : h("p", { class: "board-now" }, r.now),
+		r.now === undefined ? h("p", { class: "board-none" }, m.board_no_line()) : h("p", { class: "board-now" }, r.parked ? parkedLine(r.parked) : r.now),
 		...(r.steers ?? []).map(s => h("p", { class: "board-steer" }, m.board_child_steered({ name: s.name, at: s.at }))),
 		...(supply ? [supply] : []),
 		...(items ? [items] : []),

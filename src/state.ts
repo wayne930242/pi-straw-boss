@@ -21,8 +21,7 @@ import type { HerdrEvents, HerdrWatch } from "./server-watch.ts";
 
 // Modules share a fixed Config and one mutable State. Timers, in-flight work and fields read by only one module stay local.
 
-/** The session entry the extension writes to the pi session (a tower's mark, an orphan nudge) and the key of its system prompt section. */
-export const ENTRY = "straw-boss";
+export { ENTRY } from "./sessionentry.ts";
 /** The entry an ally run writes into its own session: a mark that outlives the server's run records, so a pi that later resumes the session is told to quit (the server grants nothing else on its word). */
 export const ALLY_ENTRY = "straw-boss-ally";
 // pi-intercom's extension API as constants and minimal types: intercom is a runtime requirement, not an import.
@@ -113,7 +112,7 @@ export interface State {
 	remoteOrigin: string | undefined;
 	// Closing: `quit` is pi's shutdown for this session, `closing` says it was asked for (and whether the pane stays).
 	quit: (() => void) | undefined;
-	closing: { keepPane: boolean; wrapSession?: string; /** A close-out started and wrote no record: the role record stays, so the main is no silent `closed` (closeout.ts). */ keepRole?: true } | undefined;
+	closing: { keepPane: boolean; quitRequested?: boolean; wrapSession?: string; parking?: boolean; /** A close-out started and wrote no record: the role record stays, so the main is no silent `closed` (closeout.ts). */ keepRole?: true } | undefined;
 	/** Whether auto mode is on as this session last read it (auto.ts); the Straw Link gate asks it. */
 	autoOn: () => boolean;
 }

@@ -157,7 +157,7 @@ export async function pruneState(d: PruneDeps, dryRun = false): Promise<PruneRep
 		}
 		const recent = records.map(({ path, record }) => {
 			const file = stat(record.file), stored = stat(path), id = idOfName(record.file) ?? sessionHeader(record.file)?.id;
-			const kept = !stored?.isFile() || !Number.isFinite(record.at) || now - Math.max(record.at, stored.mtimeMs, record.ended?.at ?? 0, record.handedOver?.at ?? 0) <= ROLE_AGE ||
+			const kept = (record.park && (!record.park.failed || record.park.until > now)) || !stored?.isFile() || !Number.isFinite(record.at) || now - Math.max(record.at, stored.mtimeMs, record.ended?.at ?? 0, record.handedOver?.at ?? 0) <= ROLE_AGE ||
 				paneIds.has(record.pane) || paneFiles.has(record.file) || (id !== undefined && active.has(id)) || protectedIds.has(fileId(record.file)) ||
 				(file !== undefined && now - file.mtimeMs <= STALE_MS) ||
 				(record.train !== undefined && record.role === "train" && trainRestoreNeeded(root, record.train, now));

@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
+import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
+import { noteMissed, readLedger, takeLock } from '../src/revive.ts';
+import { writeCap } from '../src/capacity.ts';
+import { directRoute } from '../src/server/towerdirect.ts';
+import { boardSeam, boardText } from '../src/boardview.ts';
+import { lookupOwners } from '../src/ownersources.ts';
+import { purgeTopics, readTopic, topicsDir, writeTopic } from '../src/topic.ts';
+import { DAY, HOUR, type Parked } from '../src/waitparking.ts';
+import { opener, type ReviveRequest } from '../src/opener.ts';
+
+const id = 'beefface-0000-4000-8000-000000000000';
+function rig(check?: string) {
+	const dir = mkdtempSync(join(tmpdir(), 'sb-park-wake-')), root = join(dir, 'sessions'), file = join(root, `stamp_${id}.jsonl`), path = recordPath(dir, file);
+	mkdirSync(root); mkdirSync(rolesDir(dir));
+	const at = Date.now(), clock = { now: at }, notices: string[] = [], calls: ReviveRequest[] = [], data = { red: false, live: false, fail: false, recovering: false, settled: false };
+	writeFileSync(file, JSON.stringify({ type: 'session', id, cwd: dir }) + '\n');
+	writeFileSync(path, JSON.stringify({ role: 'main', workspace: 'wA', tab: 't', pane: 'p', file, at }));
+	const park: Parked = { session: id, name: 'Build', why: 'CI', until: at + 10 * DAY, tickets: [], links: [], ...(check && { check: { command: check, cwd: dir, minutes: 5 }, next: at }) };
+	parkRole(dir, file, 'p', at, park);
+	const d = { stateDir: dir, root, now: () => clock.now, run: async () => JSON.stringify({ result: { panes: [] } }), sessions: async () => data.live ? [{ id, name: 'Build' }] : [], recovering: () => data.recovering,
+		workspaces: async () => [{ workspace: 'wA', checkout: dir }], notice: (_ws: string, text: string) => !!notices.push(text), log(event: string, fields: { why?: string }) { if (event === 'dead-sweep-failed') assert.fail(fields.why); },
+		parking: { red: () => data.red, answered: () => data.settled, revive: async (_ws: string, request: ReviveRequest) => {
+			calls.push(request); if (data.fail) throw new Error('launcher down'); data.live = true;
+		} },
+	} as unknown as DeadWatchDeps;
+	const restart = () => {
+		const server = createDeadWatch(d);
+		return { sweep: async () => { await server.sweep(); await server.checksSettled(); } };
+	}, read = () => loadRecord(path)?.park;
+	return { d, data, calls, clock, at, restart, read, file, dir, notices, edit: (patch: Partial<Parked>) => changePark(dir, file, at, p => ({ ...p, ...patch })) };
+}
+
+test('each parked record ends with the same conversation open and every kept message delivered, or one recovery notice, never silence', async () => {
+	for (const how of ['gone', 'unserved']) {
+		const w = rig(), notices: string[] = [];
+		w.d.workspaces = async () => []; w.d.head = () => 'head'; w.d.existing = async () => new Set(how === 'gone' ? [] : ['wA']);
+		w.d.notice = (ws, text) => !!notices.push(`${ws}: ${text}`);
+		await w.restart().sweep(); assert.deepEqual(notices, []);
+		if (how === 'gone') w.clock.now += 12 * DAY; else wakeParked(w.dir, id, 'Wake now');
+		await w.restart().sweep(); w.clock.now += 59999; await w.restart().sweep();
+		assert.deepEqual(notices, []); assert.equal(w.read()?.failed, undefined);
+		w.clock.now++; await w.restart().sweep(); await w.restart().sweep();
+		assert.equal(notices.length, 1, how); assert.match(notices[0]!, /^head: .*pi --session/); assert.equal(w.calls.length, 0);
+		assert.ok(w.read()?.failed); assert.equal(w.read()?.told, true);
+	}
+});
+
+test('an unserved wait tells the next head just once and retries when its own tower returns', async () => {
+	const w = rig(), served = w.d.workspaces;
+	w.d.workspaces = async () => []; wakeParked(w.dir, id, 'Start');
+	await w.restart().sweep(); w.clock.now += 60000; await w.restart().sweep();
+	assert.match(w.read()?.failed ?? '', /No tower/); assert.deepEqual(w.notices, []); assert.ok(!w.read()?.told);
+	w.d.head = () => 'head'; await w.restart().sweep(); await w.restart().sweep(); assert.equal(w.notices.length, 1);
+	w.d.workspaces = served; await w.restart().sweep(); await w.restart().sweep();
+	assert.equal(w.calls.length, 1); assert.equal(w.read(), undefined);
+});
+
+test('the local board, owner lookup and topic purge still see the parked main after a week', async () => {
+	const w = rig('echo not-for-display'); w.edit({ tickets: ['DEMO-23'] });
+	const dir = topicsDir(w.dir); writeTopic(dir, { v: 1, name: 'Build', scope: 'CI', repos: ['demo'], session: id, at: w.at, by: 'tower' });
+	w.clock.now += 8 * DAY; purgeTopics(dir, new Set(), w.clock.now);
+	assert.equal(readTopic(dir, id)?.name, 'Build');
+	const b = boardSeam({ dir: join(w.dir, 'board'), now: () => w.clock.now }).rows({ bases: [] });
+	assert.equal(b?.[0]?.state, 'parked'); const text = boardText(b!, w.clock.now);
+	assert.match(text, /Build.*CI.*24h/); assert.doesNotMatch(text, /not-for-display/);
+	const got = await lookupOwners({ ticket: 'DEMO-23', key: 'demo-23' }, { stateDir: w.dir, live: new Map(), now: w.clock.now });
+	assert.ok(got.owners.some(o => o.session === id && o.state === 'parked' && o.relation === 'waiting'));
+});
+
+test('a route for the parked topic wakes its owner and keeps the original event until a confirmed delivery', async () => {
+	const w = rig(), notices: string[] = [];
+	writeTopic(topicsDir(w.dir), { v: 1, name: 'Build', scope: 'CI', repos: ['demo/api'], session: id, at: w.at, by: 'tower' });
+	await directRoute({ stateDir: w.dir, read: async () => ({ sessions: [], ps: [] }), handOff: async () => assert.fail('no offline hand-off'), book: () => assert.fail('nothing delivered') },
+		{ ws: 'wA', from: { id: 'sender' }, message: { id: 'req-1', text: 'Run checks.' }, reply: async () => {}, queue: note => notices.push(note), seen: () => assert.fail('still pending'), log() {} }, 'demo/api');
+	assert.match(w.read()?.wake ?? '', /route/i); assert.equal(notices.length, 1);
+	assert.ok(notices[0]!.includes(id)); assert.doesNotMatch(notices[0]!, /open one with boss_open_main/);
+});
+
+test('a second request for the parked topic wakes its owner and cannot create a duplicate', async () => {
+	const w = rig();
+	writeTopic(topicsDir(w.dir), { v: 1, name: 'Build', scope: 'CI', repos: ['demo'], session: id, at: w.at, by: 'tower' });
+	const open = opener({ stateDir: w.dir, workspaceId: 'wA', cwd: w.dir, sessions: async () => [{ id: 'sender' }], tower: () => ({ id: 'tower', name: 'Tower' }), sleep: async () => {}, send: async () => ({ status: 'sent' }),
+		run: async args => { assert.equal(args.join(' '), 'workspace list'); return JSON.stringify({ result: { workspaces: [{ workspace_id: 'wA', label: 'Demo' }] } }); } });
+	await assert.rejects(open({ request: 'Continue after CI', topic: { name: 'Build' }, sender: 'sender' }), /waking|wake requested/i);
+	assert.match(w.read()?.wake ?? '', /Build/);
+});
+
+test('the command survives restart, returns 75 then 0, and wakes once even on concurrent looks', async () => {
+	const w = rig('echo look >> count; if [ -f flag ]; then echo "done"; exit 0; fi; touch flag; exit 75');
+	const server = w.restart(); await Promise.all([server.sweep(), server.sweep()]);
+	assert.ok(existsSync(join(w.dir, 'flag'))); assert.equal(w.calls.length, 0);
+	await w.restart().sweep(); assert.equal(w.calls.length, 0);
+	w.clock.now += HOUR; await w.restart().sweep(); await server.sweep();
+	assert.equal(readFileSync(join(w.dir, 'count'), 'utf8'), 'look\nlook\n'); assert.equal(w.calls.length, 1);
+	assert.equal(w.calls[0]?.session, id); assert.equal(w.read(), undefined);
+});
+test('time and message together, red pressure, restore and sleep: remember the first cause, one reopen', async () => {
+	const w = rig(); w.clock.now += 12 * DAY; w.data.red = true;
+	noteMissed(w.dir, w.file, w.clock.now, 'tower', 'finish build');
+	await w.restart().sweep(); assert.equal(w.read()?.red, true); assert.equal(w.calls.length, 0);
+	w.data.red = false; w.data.recovering = true; await w.restart().sweep(); assert.equal(w.calls.length, 0);
+	w.data.recovering = false; await w.restart().sweep(); assert.equal(w.calls.length, 1);
+});
+test('a closed todo link wakes once without the deadline or a pool copy', async () => {
+	const w = rig(); w.edit({ links: ['todo:t_abcdefghij'] });
+	await w.restart().sweep(); assert.equal(w.calls.length, 0);
+	writeCap(join(w.dir, 'capacity'), { v: 1, session: 'project-a', updated: w.clock.now, open: 0, doing: [], ready: [], closed: [{ id: 1, uid: 't_abcdefghij' }] });
+	await w.restart().sweep(); assert.equal(w.calls.length, 1);
+});
+
+test('a message alone and a settled card each wake before the deadline', async () => {
+	for (const how of ['message', 'card', 'click']) {
+		const w = rig();
+		if (how === 'message') noteMissed(w.dir, w.file, w.clock.now, 'tower', 'hello');
+		else if (how === 'card') w.data.settled = true;
+		else wakeParked(w.dir, id, 'Wake now');
+		await w.restart().sweep(); assert.equal(w.calls.length, 1, how);
+	}
+});
+test('two bad checks wake; the seven-day cutoff does not run a stale command', async () => {
+	const w = rig('echo error >&2; exit 3'); await w.restart().sweep(); assert.equal(w.calls.length, 0);
+	w.clock.now += HOUR; await w.restart().sweep(); assert.equal(w.calls.length, 1);
+	const stale = rig('touch stale; exit 75'); stale.clock.now += 8 * DAY; await stale.restart().sweep();
+	assert.equal(stale.calls.length, 1); assert.equal(existsSync(join(stale.dir, 'stale')), false);
+});
+test('an occupied revive lock is not a failed wake, even on the second sweep', async () => {
+	const w = rig(), release = takeLock(w.dir, w.file, w.at); wakeParked(w.dir, id, 'Wake now');
+	w.d.parking!.revive = async (_ws, request) => { const done = takeLock(w.dir, w.file, w.clock.now); w.calls.push(request); done(); };
+	try {
+		await w.restart().sweep(); w.clock.now += 60000; await w.restart().sweep();
+		assert.equal(w.read()?.failures ?? 0, 0); assert.deepEqual(w.notices, []);
+	} finally { release(); }
+	await w.restart().sweep(); assert.equal(w.calls.length, 1);
+});
+
+test('a handed-over todo wakes on the car book’s landing before the deadline', async () => {
+	const w = rig(), uid = 't_abcdefghij'; w.edit({ links: [`todo:${uid}`] });
+	w.d.parking!.todoFate = ref => ref === uid ? { holder: 'other', where: { is: 'landed', at: w.at, slip: { from: 'other', app: 'demo', branch: 'topic', head: 'acbacba', tickets: [], at: w.at } } } : undefined;
+	await w.restart().sweep(); assert.equal(w.calls.length, 1);
+});
+
+test('two checks can run beside the sweep without blocking a wake or starting the same session twice', async () => {
+	const w = rig('exit 75'), gate = Promise.withResolvers<void>(), running: string[] = [];
+	for (const n of [1, 2, 3]) {
+		const session = id.slice(0, -1) + n, file = w.file.replace(id, session), r = loadRecord(recordPath(w.dir, w.file))!;
+		writeFileSync(file, JSON.stringify({ type: 'session', id: session, cwd: w.dir }) + '\n');
+		writeFileSync(recordPath(w.dir, file), JSON.stringify({ ...r, file, park: { ...r.park, session, check: { ...r.park!.check, command: `exit 75 #${n}` }, ...(n === 3 && { wake: 'ready' }) } }));
+	}
+	// This world has four sessions: only the one the opener actually returned is live.
+	w.d.sessions = async () => w.calls.map(({ session }) => ({ id: session, name: 'Build' }));
+	w.d.parking!.run = async check => { running.push(check.command); await gate.promise; return { code: 75, output: '' }; };
+	const server = createDeadWatch(w.d);
+	try {
+		await server.sweep(); assert.equal(w.calls.length, 1); assert.equal(running.length, 2);
+		w.clock.now += HOUR; await server.sweep(); assert.equal(new Set(running).size, 2); assert.equal(running.length, 2);
+	} finally { gate.resolve(); await server.checksSettled(); }
+	await server.sweep(); await server.checksSettled(); assert.equal(new Set(running).size, 3);
+});
+
+test('normal check exit kills the remaining process group even with output redirected', async () => {
+	const w = rig('sleep 60 </dev/null >/dev/null 2>&1 & echo $! > child; exit 75');
+	const server = createDeadWatch(w.d); await server.sweep(); await server.checksSettled();
+	const pid = Number(readFileSync(join(w.dir, 'child'), 'utf8').trim()); assert.ok(pid > 1);
+	try { assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }); }
+	finally { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
+});
+
+test('a failed launch retries once then notifies the workspace and leaves recovery on the board', async () => {
+	const w = rig(); w.data.fail = true; wakeParked(w.dir, id, 'Wake now');
+	for (let i = 0; i < 4; i++) { w.clock.now += HOUR; await w.restart().sweep(); }
+	assert.equal(w.calls.length, 2); assert.equal(w.notices.length, 1); assert.match(w.notices[0]!, /pi --session/); assert.match(w.read()?.failed ?? '', /launcher down/);
+});
+test('the original pane is draining; a non-main outside it with the same id gets the kept message', async () => {
+	const w = rig(), seen: string[] = [];
+	noteMissed(w.dir, w.file, w.at, 'tower', 'For the current owner');
+	w.d.parking!.deliver = async (_ws, to, text) => { assert.equal(to, id); seen.push(text); return { status: 'sent' }; };
+	w.d.sessions = async () => [{ id, herdrLocation: { status: 'current', paneId: 'p' } }]; await w.restart().sweep(); assert.equal(seen.length, 0);
+	w.d.sessions = async () => [{ id }]; await w.restart().sweep(); await w.restart().sweep();
+	assert.equal(seen.length, 1); assert.match(seen[0]!, /For the current owner/); assert.equal(w.read(), undefined);
+});
+
+test('a lost receipt and a new arrival retry the exact original batch and id, then send the new one', async () => {
+	const w = rig(), sent: { text: string; key: string }[] = [];
+	w.edit({ joined: true }); w.data.live = true; noteMissed(w.dir, w.file, w.at, 'tower', 'Blue.');
+	w.d.parking!.deliver = async (_ws, _to, text, key) => {
+		sent.push({ text, key });
+		if (sent.length === 1) { noteMissed(w.dir, w.file, w.at + 1, 'tower', 'Green.'); return { status: 'failed' }; }
+		return { status: 'sent' };
+	};
+	await w.restart().sweep(); w.clock.now += 60000; await w.restart().sweep();
+	assert.deepEqual(sent[1], sent[0]); assert.match(sent[1]!.text, /Blue\./); assert.doesNotMatch(sent[1]!.text, /Green\./);
+	assert.match(sent[2]!.text, /Green\./); assert.notEqual(sent[2]!.key, sent[1]!.key);
+	assert.deepEqual(readLedger(w.dir, w.file).missed, []); assert.equal(w.read(), undefined);
+});
+
+test('a late tower reply during hand delivery is not discarded; a restart does not repeat the welcome', async () => {
+	const w = rig(), seen: string[] = [];
+	const path = recordPath(w.dir, w.file);
+	writeFileSync(path, JSON.stringify({ ...loadRecord(path), at: w.at + 1 }));
+	w.data.live = true; noteMissed(w.dir, w.file, w.at, 'tower', 'One.');
+	w.d.parking!.deliver = async (_ws, _to, text) => {
+		assert.ok(w.read(), 'hold until confirmed'); seen.push(text);
+		if (seen.length === 1) noteMissed(w.dir, w.file, w.at + 1, 'tower', 'Two.');
+		return { status: 'sent' };
+	};
+	await w.restart().sweep(); await w.restart().sweep();
+	assert.equal(seen.join('').match(/parked this conversation/g)?.length, 1);
+	assert.equal(seen.join('').match(/One\./g)?.length, 1); assert.equal(seen.join('').match(/Two\./g)?.length, 1);
+	assert.equal(w.read(), undefined);
+});
+
+test('a moved or damaged session file and an already-open session never start a command or another pi', async () => {
+	for (const how of ['moved', 'damaged', 'live']) {
+		const w = rig('touch ran');
+		if (how === 'moved') renameSync(w.file, w.file + '.moved');
+		if (how === 'damaged') writeFileSync(w.file, '{');
+		if (how === 'live') w.data.live = true;
+		await w.restart().sweep(); w.clock.now += HOUR; await w.restart().sweep();
+		assert.equal(w.calls.length, 0); assert.equal(existsSync(join(w.dir, 'ran')), false);
+		if (how !== 'live') assert.match(w.read()?.failed ?? '', /file/);
+	}
+});

@@ -14,7 +14,7 @@ import { poolMark } from "./waits.ts";
 const ledgerRows = (snapshot: unknown): unknown[] => { const tasks = (snapshot as { tasks?: unknown } | undefined)?.tasks; return Array.isArray(tasks) ? tasks : []; };
 /** These duties can exist before a todo is imported or after it disappears. Never infer ownership
  * from a board projection, an owner label, or the wording of a wait. */
-export function checkObligations({ s, guiDir, me, cfg }: Kit, session: string) {
+export function checkObligations({ s, guiDir, me, cfg }: Kit, session: string, parking = false) {
 	const branch = s.branch(), now = cfg.now(), main = me();
 	if (s.saved.successor || s.saved.handoverFrom || s.rotating) throw new Error("Resolve the existing main handoff first");
 	if (runningChildren()?.length) throw new Error("A subagent still runs");
@@ -36,10 +36,10 @@ export function checkObligations({ s, guiDir, me, cfg }: Kit, session: string) {
 	};
 	for (const { key } of readPools(guiDir)) {
 		for (const it of readItems(guiDir, key)) {
-			if (it.state === "claimed" && it.claim && mine(it.claim.by) && !rides.has(it.id)) throw new Error(`Resolve pool claim ${it.id} before wrapping`);
+			if (!parking && it.state === "claimed" && it.claim && mine(it.claim.by) && !rides.has(it.id)) throw new Error(`Resolve pool claim ${it.id} before wrapping`);
 			const offer = it.state === "open" && it.dispatch && pendingOffer(it.dispatch);
 			if (offer && mine(offer.to)) throw new Error(`Resolve dispatch ${it.id} before wrapping`);
 		}
-		if (heldTickets(guiDir, key, mine)) throw new Error("Resolve the outstanding ticket claim before wrapping");
+		if (!parking && heldTickets(guiDir, key, mine)) throw new Error("Resolve the outstanding ticket claim before wrapping");
 	}
 }

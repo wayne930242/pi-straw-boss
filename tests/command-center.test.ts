@@ -87,3 +87,11 @@ test("restart and handover restore only the last holder; delivery follows the ne
 	await b.stop(); await a.stop();
 	await main("alpha", 1); assert.equal(owner(), undefined);
 });
+
+test("the command center does not park: the boss's way in stays open until the seat is given up", async () => {
+	const a = await main("alpha", 1); await change(a);
+	const park = () => a.tool("boss_wrap", { park: { until: new Date(Date.now() + 5 * 3600_000).toISOString(), why: "CI" } });
+	await assert.rejects(park(), /command center/);
+	await change(a, false);
+	await assert.rejects(park(), (e: Error) => !/command center/.test(e.message));
+});
