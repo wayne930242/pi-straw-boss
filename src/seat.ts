@@ -18,12 +18,12 @@ const CHEAP: LockDeps = { startOf: () => undefined };
 export const seatOwner = (dir: string, folder: SeatFolder, project: string, deps?: LockDeps) => holderOf(directory(dir, folder, project), "main", deps)?.train;
 
 /** What outlives the lock: when the seat was last given (`at`), and the successor (`heir`) a holder that handed over passed it to, until the next holder sits down. */
-interface Given { at: number; heir?: string; holder?: string; until?: number; turn?: string }
+interface Given { at: number; heir?: string; holder?: string; until?: number; turn?: string; rounds?: number[] }
 const givenFile = (dir: string, folder: SeatFolder, project: string) => join(directory(dir, folder, project), "seat.json");
 function given(dir: string, folder: SeatFolder, project: string): Given {
 	try {
-		const { at, heir, holder, until, turn } = JSON.parse(readFileSync(givenFile(dir, folder, project), "utf8")) as Record<keyof Given, unknown>;
-		return { at: typeof at === "number" ? at : 0, ...(typeof heir === "string" && heir ? { heir } : {}), ...(typeof holder === "string" && holder ? { holder } : {}), ...(typeof until === "number" ? { until } : {}), ...(typeof turn === "string" && { turn }) };
+		const { at, heir, holder, until, turn, rounds } = JSON.parse(readFileSync(givenFile(dir, folder, project), "utf8")) as Record<keyof Given, unknown>;
+		return { at: typeof at === "number" ? at : 0, ...(typeof heir === "string" && heir ? { heir } : {}), ...(typeof holder === "string" && holder ? { holder } : {}), ...(typeof until === "number" ? { until } : {}), ...(typeof turn === "string" && { turn }), ...(Array.isArray(rounds) && rounds.every(Number.isFinite) && { rounds }) };
 	} catch { return { at: 0 }; }
 }
 function give(dir: string, folder: SeatFolder, project: string, to: Given) {
@@ -35,7 +35,7 @@ function give(dir: string, folder: SeatFolder, project: string, to: Given) {
 /** The computer's one seat. Only its lock holder writes the grant, including the heir before releasing the lock. */
 export const commandRecord = (dir: string) => ({
 	read: () => given(dir, "command", "local"),
-	write: (record: Given) => give(dir, "command", "local", record),
+	write: (record: Given) => give(dir, "command", "local", { rounds: given(dir, "command", "local").rounds, ...record }),
 	owner: () => seatOwner(dir, "command", "local", CHEAP),
 	lock: (id: string) => takeLock(directory(dir, "command", "local"), "main", { train: id, step: 0 }),
 });

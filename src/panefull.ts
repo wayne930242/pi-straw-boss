@@ -67,6 +67,7 @@ import { registerSameWork } from "./samework.ts";
 import { registerPoolFence } from "./pool/fence.ts";
 import { poolEnabled } from "./pool/store.ts";
 import { registerTicketClaims } from "./pool/teamwork.ts";
+import { parkedQuestions } from './parkdialog.ts';
 import { createParking, type Parking } from "./park.ts";
 import { createReloadSelf } from "./reloadself.ts";
 import { resultDelivery } from "./host/result-delivery.ts";
@@ -144,6 +145,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		const capFill = createCapFill(kit); // a main's capacity facts for the board, and its snoozes (capfill.ts)
 		const collect = createAutoCollect(kit, { ask: cfg.ask ?? look?.ask, here: fn => host.here(fn), remote: () => Boolean(link.remoteScope()), attended: () => link.attended() });
 		const dialogs = countDialogs(pi, now); // the dialogs open here, for the idle messages (opendialogs.ts)
+		parkedQuestions(kit, fn => host.here(fn), () => link.attended() && !link.remoteScope() && !dialogs.open());
 		const ownCards = createOwnCards(kit, { dialogs, ask: cfg.ask ?? look?.ask, attended: () => link.attended(), remote: () => Boolean(link.remoteScope()), rows: () => (lately(asks.answered()) ? asks.rows() : undefined), refresh: () => asks.refresh(), ownWake: () => wrap.ownWake() }); // this session's open wait cards (owncards.ts)
 		const tools = createTools(kit, { ...reach, rides: carRows.rides, mainDuty, leaveFactory: (why, to) => leaveFactory(why, to), priorityProof, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), accept: (to, active, through) => control.notify(to, { active, through }, 'take-handoff'), blockers: transferring => bridge.turn?.blockers(transferring), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, { collect, ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto, left: ownCards.left, settled: ownCards.settled }), cards: ownCards.rows, bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
 		const capAdjust = createCapAdjustTool({ pi, standing: () => kit.role() === "main" && !s.isTower && !runMode.active() && mainDuty.now() === "standing" && link.inUse() && link.attended(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // a box's worker cap moved by a standing main (capadjusttool.ts)

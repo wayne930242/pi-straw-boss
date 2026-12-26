@@ -1,3 +1,4 @@
+import { keptReceipt } from './commandmail.ts';
 import { heldHere, holderName } from './hold.ts';
 import { heldLine } from './moments.ts';
 import { type DeadRow, keptText, keyOf, parkWelcome, readLedger, updateLedger } from './revive.ts';
@@ -13,8 +14,8 @@ export async function deliverPark(dir: string, row: DeadRow, send: ParkSend, now
 		const { missed, parkedDelivery } = readLedger(dir, file);
 		const n = parkedDelivery?.since === since ? parkedDelivery.batches : 0;
 		if (n && !missed.length) {
-			changePark(dir, file, since, () => undefined);
-			return;
+			if (!changePark(dir, file, since, p => readLedger(dir, file).missed.length ? p : undefined)) return;
+			continue;
 		}
 		// pi-intercom rejects a different payload under a replayed id. Freeze even the welcome and hold line before sending.
 		let pending = parkedDelivery?.since === since ? parkedDelivery.pending : undefined;
@@ -27,7 +28,7 @@ export async function deliverPark(dir: string, row: DeadRow, send: ParkSend, now
 		const result = await send(session, text, `park-${keyOf(file)}-${since}-${n}`);
 		if (result.status !== 'sent') throw new Error(`The reopened main did not take its message: ${result.detail ?? result.status}`);
 		updateLedger(dir, file, now(), ledger => {
-			ledger.missed.splice(0, count);
+			for (const m of ledger.missed.splice(0, count)) if (m.dlv) keptReceipt(dir, session, m.dlv, m.text, now());
 			ledger.parkedDelivery = { since, batches: n + 1 };
 		});
 	}

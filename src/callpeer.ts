@@ -7,6 +7,7 @@ import { leadOf, leadProject } from "./lead.ts";
 import { factoryReceiver } from "./factory.ts";
 import { inside } from "./link/routing.ts";
 import { candidates, handovers, lastWriter, mainsOf, selectMains, successorOf } from "./peertargets.ts";
+import { keepAnswer, waitingForBoss } from './parkboss.ts';
 import { sending } from "./commandmail.ts";
 import { commandOwner } from "./seat.ts";
 import { checkReleasePair, liveReleaser } from "./release.ts";
@@ -122,7 +123,8 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 				if (!(TARGETS as readonly string[]).includes(to)) throw new Error(`to is ${TARGETS.join(", ")}, not ${JSON.stringify(to)}`);
 				if (!message.trim()) throw new Error("The message is empty");
 				if (of !== undefined && to !== "main") throw new Error("of names a main: use it with to: main");
-				const target = await resolve(to, of?.trim());
+				const asleep = quote !== undefined && to === 'main' && of && s.command?.held() ? waitingForBoss(guiDir).find(r => r.park.session === of.trim()) : undefined;
+				const target = asleep ? { id: asleep.park.session, what: 'the parked main' } : await resolve(to, of?.trim());
 				if (target.id === me()) throw new Error(`${target.what} is you: nothing to send`);
 				const name = (await read()).sessions.find((x) => x.id === target.id)?.name ?? target.id;
 				let receipt: ReturnType<typeof sending> | undefined;
@@ -130,6 +132,10 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 					if (to !== "main" || !of || ask || !s.command?.held()) throw new Error("Only the command center passes a quote to one named main without asking for a reply");
 					const { at, part } = s.command.quote(quote);
 					message = `The boss's words through the command center at ${new Date(at).toISOString()}${part ? " (part of a longer message)" : ""}: ${JSON.stringify(quote)}\nOnly those words carry his decision, within their scope. No new permission. From the main: ${message}`;
+					if (asleep) {
+						if (!keepAnswer(guiDir, asleep, me(), message, cfg.now())) throw new Error('The parked wait changed. Check the board; nothing sent.');
+						return { content: [{ type: 'text', text: `Kept for ${asleep.park.name}; wake requested. Delivery not yet confirmed.` }], details: { id: target.id, status: 'queued' } };
+					}
 					receipt = sending(guiDir, me(), { id: target.id, name }, message, cfg.now());
 				}
 				const result = await post(target.id, message, "call_peer", receipt ? "command-out" : to === "main" && of === undefined ? "tab" : to, ask === true, undefined, undefined, receipt ? { dlv: receipt.dlv } : {});

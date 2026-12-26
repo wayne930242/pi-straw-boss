@@ -7,6 +7,7 @@ import { UNATTENDED } from "./autoops.ts";
 import type { AnsweredBy } from "./ledger.ts";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
+import { keepCard } from '../parkboss.ts';
 import { cut, type Entry, findWait, hhmm, iso, MEM, type Memory, memoryView, Refused, updateMemory } from "./towermemory.ts";
 import { ACTS, type Act, CARD, type Card, type Delivery, DONE_LABEL, type Press, secretShaped } from "./waitcard.ts";
 
@@ -58,9 +59,10 @@ export interface PressDeps {
 export const raiserOf = (d: Pick<PressDeps, "successor">, id: string | undefined) => (id && !id.startsWith("link:") && d.successor ? d.successor(id) : id);
 
 /** One `wait_card` message to a session by its id, given up on after `waitMs`: what became of it. */
-export async function deliver(d: Pick<PressDeps, "live" | "send" | "waitMs">, to: string, text: string, wait: string): Promise<Delivery> {
+export async function deliver(d: Pick<PressDeps, "live" | "send" | "waitMs" | "slot" | "now">, to: string, text: string, wait: string): Promise<Delivery> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
+		if (keepCard(d.slot.stateDir, to, text, d.now())) return 'queued';
 		if (!(await d.live(to))) return "gone";
 		const cutOff = new Promise<{ status?: string }>((resolve) => { timer = setTimeout(() => resolve({ status: "failed" }), d.waitMs ?? NOTICE_WAIT_MS); timer.unref?.(); });
 		return deliveryOf((await Promise.race([d.send(to, text, wait), cutOff])).status);

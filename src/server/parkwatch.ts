@@ -19,6 +19,7 @@ export async function sendWake(client: IntercomLike, to: string, text: string, m
 
 
 export interface ParkingHost {
+	present?(): boolean;
 	red(): boolean;
 	answered(workspace: string, session: string, since: number): boolean;
 	revive(workspace: string, request: ReviveRequest): Promise<unknown>;

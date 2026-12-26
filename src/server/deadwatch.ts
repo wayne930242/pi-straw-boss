@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { checkParked, parkChecks, type ParkingHost } from './parkwatch.ts';
 import { parkedRoles } from '../roles.ts';
+import { remindBoss, wakeVacant } from '../parkboss.ts';
 import type { HerdrRun, Session } from "../herdr.ts";
 import { changeCloseout, closeoutKey, listCloseouts, writeCloseout } from "../closeout.ts";
 import { closedText, due } from "../closeoutrule.ts";
@@ -39,6 +40,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 		if (busy) return;
 		busy = true;
 		try {
+			if (d.parking && !d.recovering()) wakeVacant(d.stateDir, d.now());
 			const served = await d.workspaces();
 			const rows = new Map<string, DeadRow[]>(), pending: DeadRow[] = [];
 			const sessions = await d.sessions();
@@ -86,6 +88,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 				}
 			}
 			for (const file of [...seen.keys()]) if (!dying.has(file)) seen.delete(file);
+			if (d.parking?.present?.() && d.parking.deliver && !d.recovering()) await remindBoss(d.stateDir, d.now(), d.parking.deliver);
 			await closeouts(served);
 			checks.start(pending);
 		} catch (cause) {

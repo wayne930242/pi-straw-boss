@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { recordPath } from "../src/roles.ts";
+import { loadRecord, parkRole, recordPath } from "../src/roles.ts";
+import { readLedger } from '../src/revive.ts';
 import { afterEach, beforeEach, test } from "node:test";
 import { callControl } from "../src/server/socket.ts";
 import { addCardWait, loadMemory, memorySummary, updateMemory } from "../src/server/towermemory.ts";
@@ -46,6 +47,16 @@ async function dialog(a: Agent) {
 	await Promise.race([until(() => a.dialogs.length > count, "the card"), result.then(r => assert.fail(words(r)))]);
 	return { result, dialog: a.dialogs.at(-1)! };
 }
+
+for (const op of ['press', 'reply']) test(`a ${op} from another pane keeps the answer before it wakes the parked raiser`, async () => {
+	const dir = tw.slot.stateDir, file = join(dir, 'session_charlie.jsonl'), path = recordPath(dir, file), at = Date.now();
+	mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, JSON.stringify({ role: 'main', workspace: 'wA', pane: 'p', tab: 't', file, at }));
+	parkRole(dir, file, 'p', at, { name: 'Colors', session: 'charlie', why: question, until: at + 2 * 3600000, boss: { card: 'W1', need: question, next: at }, links: [], tickets: [] });
+	tw.sessions = [];
+	const json = op === 'press' ? { op, id: 'W1', act: 'choose', option: 0 } : { op, id: 'W1', text: 'Blue' };
+	assert.equal((await ask({ cmd: 'tower-memory', workspace: 'wA', json, via: 'ask' })).status, 200);
+	assert.ok(loadRecord(path)?.park?.wake); assert.match(readLedger(dir, file).missed[0]!.text, /Blue/);
+});
 
 test("one question in three panes: the command center presses, both other dialogs close with the answer, the todo keeps unrelated waits", async () => {
 	const { a } = await takeSeat(), { c, ledger } = await raiser();

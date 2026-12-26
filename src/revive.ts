@@ -127,7 +127,7 @@ export const deathKey = (file: string): string | undefined => {
 
 export interface Attempt { at: number; key: string; by: string; outcome: "revived" | "failed" | "refused"; asked?: boolean; reason?: string; error?: string; tab?: string; pane?: string }
 /** A message a tower could not deliver to the session while it was dead, kept for its revive handoff. */
-export interface Missed { at: number; from: string; text: string }
+export interface Missed { at: number; from: string; text: string; dlv?: string }
 export interface Ledger { v: 1; file: string; session: string; parkedDelivery?: { since: number; batches: number; pending?: { text: string; count: number } }; detections: { key: string; at: number }[]; attempts: Attempt[]; missed: Missed[] }
 
 export function readLedger(stateDir: string, file: string, session = idOfName(file) ?? ""): Ledger {
@@ -160,9 +160,9 @@ export const revivedIn = (l: Ledger, now: number) => l.attempts.filter((a) => a.
  */
 export const failedIn = (l: Ledger, now: number) => l.attempts.filter((a) => a.outcome === "failed" && now - a.at < DAY_MS);
 /** A message to `session` that could not be delivered while it was dead: kept for its revive handoff, at most 16, each cut to 2,000 characters. */
-export function noteMissed(stateDir: string, file: string, now: number, from: string, text: string): void {
+export function noteMissed(stateDir: string, file: string, now: number, from: string, text: string, dlv?: string): void {
 	const parked = loadRecord(recordPath(stateDir, file))?.park;
-	updateLedger(stateDir, file, now, (l) => void l.missed.push({ at: now, from: from.slice(0, 80), text: parked ? text : text.slice(0, 2000) }));
+	updateLedger(stateDir, file, now, (l) => void l.missed.push({ at: now, from: from.slice(0, 80), text: parked ? text : text.slice(0, 2000), ...(dlv && { dlv }) }));
 }
 
 /** The lock that keeps a pi tower and the server's tower from reviving one file at once: created with `wx`, and taken over only when it is older than 5 minutes (a revive waits 60 s at most for its pi). */

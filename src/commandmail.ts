@@ -77,6 +77,12 @@ export function received(dir: string, me: string, event: unknown, now: number, n
 	}
 	save(dir, key, { ...mark, to: me, ...(incoming && name && { name }), received: now });
 }
+/** A parked tab accepted the kept batch by id under its revive lock. */
+export function keptReceipt(dir: string, to: string, dlv: string, text: string, now: number) {
+	if (!/^[a-f0-9]{16}$/.test(dlv)) return;
+	const key = `out-${dlv}`, mark = read(dir, key);
+	if (mark?.to === to && mark.hash === fingerprint(text) && !mark.received) save(dir, key, { ...mark, received: now });
+}
 export function latestReceipt(dir: string, key: "in" | "out") {
 	const mark = read(dir, key);
 	if (!mark || !/^[0-9a-f]{16}$/.test(mark.dlv)) return;
