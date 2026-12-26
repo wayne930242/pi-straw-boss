@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bodyOf, fieldsOf } from "./headerfields.ts";
+import { fieldsOf, stampedBody } from "./headerfields.ts";
 
 // The broker alone keeps messages. These marks contain no text: a receipt for the page and a fingerprint of what the receiving session must see.
 export const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -17,12 +17,29 @@ function save(dir: string, kind: string, data: Receipt) {
 function read(dir: string, kind: string): Receipt | undefined {
 	try { return JSON.parse(readFileSync(path(dir, kind), "utf8")) as Receipt; } catch { return; }
 }
-/** One latest outgoing mark per recipient. Separate receipt marks keep an earlier delivery from erasing a later one. */
+/** The broker keeps a disconnected session's mailbox for 24 hours. Keep the proof at least that long, but not an ever-growing history of where the boss wrote. */
+let pruned = 0;
+function prune(dir: string, at: number) {
+	if (at - pruned < 86_400_000) return;
+	pruned = at;
+	try {
+		for (const name of readdirSync(folder(dir))) {
+			if (!/^(in|out)-[a-f0-9]{16}\.json$/.test(name)) continue;
+			const key = name.slice(0, -5), r = read(dir, key);
+			if (r && at - r.at > 2 * 86_400_000) unlinkSync(path(dir, key));
+		}
+	} catch { /* Cleanup must not lose a send. */ }
+}
+/** One latest mark per leg. Separate receipt marks keep an earlier delivery from overwriting a later one. */
 export function sending(dir: string, from: string, target: { id: string; name?: string }, text: string, at: number, head = false) {
 	const mark: Receipt = { dlv: randomBytes(8).toString("hex"), from, to: target.id, name: target.name || target.id.slice(0, 8), at, hash: fingerprint(text) };
 	const key = head ? "in" : "out";
+	prune(dir, at);
 	save(dir, `${key}-${mark.dlv}`, mark);
-	return { dlv: mark.dlv, sent: () => save(dir, key, mark) };
+	return { dlv: mark.dlv, sent: () => {
+		// A display write after delivery cannot be a failed send: the caller must not try the same message again.
+		try { if ((read(dir, key)?.at ?? 0) <= at) save(dir, key, mark); } catch { /* unconfirmed on this page */ }
+	} };
 }
 export function received(dir: string, me: string, event: unknown, now: number) {
 	const m = event as { customType?: string; details?: { from?: { id?: string }; message?: { content?: { text?: string } }; bodyText?: string } } | undefined;
@@ -31,8 +48,8 @@ export function received(dir: string, me: string, event: unknown, now: number) {
 	if (typeof text !== "string") return;
 	const header = fieldsOf(text), dlv = header?.dlv;
 	if (!dlv || !/^[0-9a-f]{16}$/.test(dlv) || !["command-in", "command-out"].includes(header?.scope ?? "")) return;
-	const incoming = header!.scope === "command-in", key = `${incoming ? "in" : "out"}-${dlv}`, mark = read(dir, key), body = bodyOf(text);
-	if (!mark || mark.from !== m.details?.from?.id || mark.to !== me || mark.hash !== fingerprint(body)) return;
+	const incoming = header!.scope === "command-in", key = `${incoming ? "in" : "out"}-${dlv}`, mark = read(dir, key), body = stampedBody(text);
+	if (!mark || body === undefined || mark.from !== m.details?.from?.id || mark.to !== me || mark.hash !== fingerprint(body)) return;
 	if (!mark.received) save(dir, key, { ...mark, received: now });
 	return incoming ? { text: body, at: mark.at } : undefined;
 }

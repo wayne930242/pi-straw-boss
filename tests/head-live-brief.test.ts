@@ -164,6 +164,10 @@ test("the two texts of one input: the same parts as the whole brief, cut as it i
 	});
 	assert.ok(buildHeadBrief(input({ asks: [{ id: "H4", label: "Beta", age: "2m", first: "run the nightly check", unconfirmed: true }] })).includes("Open asks:\n- H4 Beta, 2m: run the nightly check [delivery unconfirmed: it may not have reached that tower; forward it again to make sure]"), "MIDRUN6: an unconfirmed delivery says so");
 	const whole = buildHeadBrief(input()), { fixed, live } = buildHeadSplit(input());
+	const occupied = buildHeadSplit(input({ command: "main-bravo" }));
+	assert.equal(occupied.fixed, fixed);
+	assert.match(occupied.live, /Command center: main-bravo.*background watch.*evening list.*pool placement.*ledger sweep.*Do not answer/);
+	assert.doesNotMatch(occupied.live, /tell him in one line/);
 	for (const part of ["Workspaces now:\n- Alpha (wA), /w/alpha: tower running\n  work: main docs-main working; now: docs: ship the guide (2 open)", "Open asks:\n- H3 Alpha, 4m: start MP-4129 → landed", "Memory:\n- [S1] Standing: forward MP work to MP Center", "Lapsed waits (the boss no longer sees them on the page): W2.", "Handoff note from the last run (12m ago):\nrouted two", "Auto mode: on since 23:10", "A run woken by a tower's answer ends after 20 minutes"]) {
 		assert.ok(whole.includes(part), `the whole brief has: ${part}`);
 		assert.ok(live.includes(part), `the live text has: ${part}`);

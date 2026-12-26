@@ -9,25 +9,28 @@ import type { Kit } from "./state.ts";
 export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed: () => void) {
 	const seat = commandRecord(guiDir);
 	let release: (() => void) | undefined, rotating = false, asking = false;
-	let current: { text: string; at: number; typed?: true } | undefined;
+	let typedHere: { text: string; at: number } | undefined;
+	// While pi is busy, more than one head message can arrive in the same turn.
+	const inbox = new Map<string, number>();
 	const held = () => !!release;
 	const clear = () => {
-		if (release && current?.typed) {
+		if (release && typedHere) {
 			const { turn: _turn, ...r } = seat.read();
 			seat.write(r);
 		}
-		current = undefined;
+		typedHere = undefined;
+		inbox.clear();
 	};
 	const receive = (message: unknown) => {
 		try {
 			const incoming = received(guiDir, me(), message, cfg.now());
-			if (release && incoming) { clear(); current = incoming; }
+			if (release && incoming) inbox.set(incoming.text, incoming.at);
 		} catch (error) { tell(`Cannot record command delivery: ${String(error)}`, "warning"); }
 	};
 	pi.on("message_start", e => receive(e.message));
 	pi.on("agent_settled", clear);
 	pi.on("session_tree", clear);
-	const leave = () => { release?.(); release = undefined; current = undefined; };
+	const leave = () => { release?.(); release = undefined; clear(); };
 	const eligible = () => s.isMain && !s.stopped && !s.closing && !s.isTower && !s.isTrain && !s.openedBy?.startsWith("link:") && (!s.duty || s.duty === "coordinator" || s.duty === "standing");
 	const pass = (to: string) => {
 		if (!release) return;
@@ -69,13 +72,14 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 			clear();
 			if (release && text) {
 				seat.write({ ...seat.read(), turn: fingerprint(text) });
-				current = { text, at: cfg.now(), typed: true };
+				typedHere = { text, at: cfg.now() };
 			}
 			receive(message);
 		},
 		quote(text: string, typed = false) {
-			if (!release || !current || !text.trim() || text !== current.text || (typed && !current.typed) || s.remoteOrigin) throw new Error("Quote the boss's verbatim words typed in this pane this turn");
-			return current.at;
+			const at = text === typedHere?.text ? typedHere.at : typed ? undefined : inbox.get(text);
+			if (!release || at === undefined || !text.trim() || s.remoteOrigin) throw new Error("Quote the boss's verbatim words typed in this pane this turn");
+			return at;
 		},
 		rotation() {
 			if (!release) return;

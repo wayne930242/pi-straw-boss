@@ -5,6 +5,9 @@ import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type Agent, until, World } from "./fakes.ts";
 import { attachLedger } from "./ledger-fake.ts";
+import { StubClient } from "./intercom-fakes.ts";
+import { routeCommand } from "../src/server/commandroute.ts";
+import { latestReceipt } from "../src/commandmail.ts";
 import { active, adopted, manual, monitor, transferId } from './transfer-world.ts';
 import { repos } from "./topic-fixture.ts";
 import { forksDir, readFork } from "../src/fork.ts";
@@ -113,7 +116,19 @@ test("the command lock survives teardown until setup knows the heir; the new mai
 	const runtime = piRuntime(m, { moves, between: async () => assert.equal(JSON.parse(readFileSync(file, "utf8")).train, m.id) });
 	await rotate(m, { handoff, reason: "next context" });
 	assert.equal(JSON.parse(readFileSync(file, "utf8")).train, NEXT);
-	assert.equal(runtime.next()!.dialogs.length, 0);
+	const holder = runtime.next()!;
+	assert.equal(holder.dialogs.length, 0);
+	const client = new StubClient(), quote = "Use the new sample.";
+	client.sessionId = "sb-head";
+	await routeCommand(world.stateDir, client, quote, Date.now);
+	assert.deepEqual(client.sent.map(x => x.to), [NEXT]);
+	await holder.fire("message_start", { message: { role: "custom", customType: "intercom_message", details: { from: { id: client.sessionId }, message: { content: { text: client.sent[0]!.text } } } } });
+	assert.equal(latestReceipt(world.stateDir, "in")?.received, true);
+	const c = world.agent({ id: "sample-owner", pane: "wA:p2", tab: "wA:t2" });
+	await c.start(); await c.promote();
+	await holder.tool("call_peer", { to: "main", of: c.id, quote, message: "Apply this." });
+	assert.equal(world.broker.delivered.at(-1)!.to, c.id);
+	assert.ok(world.broker.delivered.at(-1)!.message.includes(quote));
 });
 
 test("F008 a main a tower opened stays the boss's after a rotation once he wrote in it: its wrap asks him, and closes by itself only when he never did", async () => {

@@ -9,6 +9,7 @@ import { trustDir } from "../trust/files.ts";
 import { leadOpen } from "./leadopen.ts";
 import { towerId } from "./record.ts";
 import { createHead } from "./head.ts";
+import { routeCommand } from "./commandroute.ts";
 import { parkedRows, parkedText, parkOpen, showParked, type Target } from "./autotower.ts";
 import { createStanding } from "./standing.ts";
 import { createKids } from "./runkids.ts";
@@ -299,6 +300,8 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 			ensure: ensureHead,
 			event: async (text, requester, door) => {
 				const got = await ensureHead();
+				const sent = await routeCommand(slot.stateDir, headLive()?.client, text, now);
+				if (sent) return { workspace: got.workspace, ...sent };
 				return { workspace: got.workspace, id: runs.boss(got.workspace, text, "the boss", { present: true, ...(door ? { door } : {}), ...(requester ? { requester } : {}) }).id };
 			},
 			close: async () => {
