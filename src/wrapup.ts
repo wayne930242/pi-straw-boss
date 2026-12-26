@@ -5,12 +5,13 @@ import { mainName } from "./closeoutrule.ts";
 import type { NormalEnd } from "./closing.ts";
 import { Type } from "typebox";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { armWake, idleClock as clockOf, idleWake, idleWakes } from "./idlewake.ts";
+import { armWake, idleClock as clockOf, idleWake, idleWakes, type Wake } from "./idlewake.ts";
 import { engaged, watchEngaged } from "./engaged.ts";
 import { heldHere } from "./hold.ts";
 import { leadWrap } from "./leadwrap.ts";
 import { AWAY_NUDGE, HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } from "./moments.ts";
 import { capTasksOf } from "./capacity.ts";
+import { tidy } from "./tidy.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { todoDeadlines } from "./todoledger.ts";
 import type { Reach } from "./reach.ts";
@@ -63,7 +64,9 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), ready, customType: WRAP_MESSAGE, text, underAuto: true });
 	const worker = idleWake(cfg.now, { idleMs: WORKER_IDLE_MS, eligible: () => d.duty() === "worker", ready: async () => !(await probe.strict()).length, customType: WRAP_MESSAGE, text: WORKER_NUDGE, underAuto: true, forLink: true });
 	watchEngaged(kit); // the nudge waits for the session to enter sb's workflow (engaged.ts; boss 2026-12-05)
-	const wakes = [nudge, armWake(cfg.now, d.duty, probe, held), worker];
+	// Todos to settle go first, also beside a monitor or a loop (tidy.ts). Without one the wake's own rule decides.
+	const chores = tidy(kit), tidied = (w: Wake): Wake => ({ ...w, ready: async (ctx) => await chores.found() || w.ready(ctx), text: () => chores.take() ?? (typeof w.text === "function" ? w.text() : w.text) });
+	const wakes = [tidied(nudge), tidied(armWake(cfg.now, d.duty, probe, held)), worker];
 	const look = idleWakes(kit, wakes, d.first);
 
 	const refusal = (text: string, command = false): string | undefined => {
