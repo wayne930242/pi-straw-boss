@@ -27,8 +27,10 @@ export async function waitReply(d: PressDeps, workspace: string, json: Record<st
 export function noteWaitAnswer(slot: Slot, workspace: string, now: number, json: Record<string, unknown>) {
 	try {
 		updateMemory(slot, workspace, now, m => {
-			const e = findWait(m, json.id), owner = e.item?.session;
-			if (!owner || e.item?.uid !== json.item || !e.response || e.response.at !== json.at || successorOf(owner, handovers(slot.stateDir), "") !== json.session) throw new Refused("Not the current answer or its todo");
+			const e = findWait(m, json.id), owner = e.item?.session ?? e.card?.from?.id;
+			if (!owner || owner.startsWith("link:") || typeof json.item !== "string" || !/^t_[a-z2-7]{10}$/.test(json.item) || (e.item && e.item.uid !== json.item) || !e.response || e.response.at !== json.at || successorOf(owner, handovers(slot.stateDir), "") !== json.session) throw new Refused("Not the current answer or its todo");
+			// A token-only match has just lost its wait token. Keep the binding for corrections.
+			e.item ??= { session: owner, uid: json.item };
 			e.todoNoted = e.response.at;
 		});
 		return { status: 200, body: { noted: true } };

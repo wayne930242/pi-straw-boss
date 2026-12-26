@@ -49,7 +49,7 @@ export async function syncWaitAnswers(kit: Kit, ask: Ask | undefined, ctx?: Pick
 					if (result.isError || result.result.isError) continue;
 				}
 			}
-			if (r.wait.item) await ask({ cmd: "tower-memory", workspace: request.workspace, via: "ask", json: { op: "wait-noted", id: request.card, session: sessionId, item: t.uid, at: answer.at } }, { start: "never" });
+			await ask({ cmd: "tower-memory", workspace: request.workspace, via: "ask", json: { op: "wait-noted", id: request.card, session: sessionId, item: t.uid, at: answer.at } }, { start: "never" });
 		} catch { /* The card still holds the answer and shows the pending mark. A later look retries. */ }
 	}
 }

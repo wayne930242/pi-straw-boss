@@ -160,6 +160,16 @@ test("F008: after a reply the raiser can ask back on the same card with a new qu
 	assert.equal(value.item?.uid, uid); assert.equal(value.card?.do, again);
 });
 
+test("F012: an answer without an explicit binding stays pending until the wait token's todo confirms it", async () => {
+	const { c, ledger } = await raiser();
+	updateMemory(tw.slot, "wA", Date.now(), m => { delete m.entries[0]!.item; });
+	const press = await ask({ cmd: "tower-memory", workspace: "wA", json: { op: "press", id: "W1", act: "choose", option: 1 } });
+	assert.equal(press.status, 200); assert.equal(pending(), true);
+	assert.match(words(await c.tool("boss_wait_ask", { ids })), /Red/);
+	assert.match(JSON.stringify(ledger.state.tasks[0]!.metadata?.waitAnswers), /Red/);
+	assert.equal(pending(), undefined);
+});
+
 for (const mode of ["event", "old", "failed"]) test(`a passive answer marks the todo only after a ledger receipt: ${mode}`, async () => {
 	const { c } = await raiser();
 	const calls: Record<string, unknown>[] = [];
