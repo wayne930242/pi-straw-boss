@@ -61,6 +61,7 @@ const KINDS: Record<string, readonly ("read" | "act" | "send" | "link")[]> = {
 	tower_topic: ["act"], // a main's topic file (docs/specs/2026-11-30-topic-mains.md), no message
 	tower_line: ["act"], // a resource line's table (docs/specs/2026-12-23-baton.md); what a session has to hear is written there and sent by the server's line look (server/linewatch.ts)
 	workspace_open: ["act"], // the head's last resort (server/headopen.ts): a new workspace and its tower; its tower's notice is queued by the server, keyed per item and round
+	pool_drop: ["act"],
 	pool_unplaceable: ["act"], // a pool item's mark (docs/specs/2026-12-02-todo-pool.md §4); the server's look tells the head tower, keyed per mark
 };
 

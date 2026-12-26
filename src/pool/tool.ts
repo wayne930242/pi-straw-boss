@@ -4,6 +4,7 @@ import { poolList } from './list.ts';
 import { ticketField } from '../boardticket.ts';
 import { checkPushWaits, postWaits, poolWait, postWhat } from './waittool.ts';
 import { done } from './done.ts';
+import { dropPost } from './drop.ts';
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { Type } from "typebox";
@@ -43,7 +44,7 @@ export const poolParameters = () => Type.Object({
 	keep: Type.Optional(Type.Array(Type.Object({ id: Type.Number(), after: Type.String(), until: Type.Optional(Type.String()) }))), back: Type.Optional(Type.Array(Type.Number())),
 });
 
-/** A local tower run's one pool call (it has no `pool` tool): the mark `pool {action: "unplaceable"}` makes in a pi tower, checked and written by the sb server (server/runtools.ts). */
+/** A local tower run has no `pool` tool: the mark `pool {action: "unplaceable"}` makes in a pi tower, checked and written by the sb server (server/runtools.ts). */
 export const POOL_UNPLACEABLE_DESCRIPTION = "A pool_waits item no main of your workspace can take, and none you can open for it: mark it with why (what you tried); the head tower is told once.";
 export const poolUnplaceableParameters = () => Type.Object({ item: Type.String({ description: "The pool item id from the pool_waits notice." }), why: Type.String({ description: "One line: what you tried and why no main here can take it." }) });
 
@@ -234,10 +235,10 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			return { text: `Withdrew ${id}${offer ? `; its offered main ${offer.to.slice(0, 8)} is told the offer is void at the server's next look` : ""}.`, details: { item: id } };
 		}
 		if (p.action === "drop") {
-			if (!(it.posted.by === `session:${me()}` || who() === "tower")) throw new Error(`Pool item ${id} is dropped by its poster, a tower of the project, or the boss`);
-			if (it.posted.by !== `session:${me()}`) await towerMay(key, project); // a tower of the project: its workspace's panes are in it (review F009)
-			updateItem(guiDir, key, id, undefined, (x) => (x.state === "done" || x.state === "dropped" ? undefined : { ...x, state: "dropped", history: [...x.history, { at: now, what: "dropped", by: me(), ...(why ? { why } : {}) }].slice(-20) }));
-			return { text: `Dropped ${id}${it.state === "claimed" ? `; its holder ${it.claim?.by.slice(0, 8)} is told once at the server's next look` : ""}.`, details: { item: id } };
+			const tower = who() === "tower", by = me();
+			if (tower && it.posted.by !== `session:${by}`) await towerMay(key, project);
+			if (by !== me() || d.remote() || (tower && who() !== "tower")) throw new Error("The dropping session changed");
+			return dropPost(guiDir, key, id, { by, now, why, tower, todos: who() === "main" ? ledger() : undefined });
 		}
 		throw new Error(`unknown action ${String(p.action)}`);
 	}
