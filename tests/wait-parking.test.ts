@@ -110,6 +110,23 @@ test('late input after the quit request does not undo an ordinary wrap', async (
 	assert.ok(loadRecord(w.role)?.wrapped);
 });
 
+test('a pure timer has no waiting words; an outside reply or an unanswered question stays here', async () => {
+	const w = await rig();
+	for (const subject of ['等業主回信', '等廠商報價', '等 Molly 給檔案', '待主管決定', '等負責人看過', "wait for the vendor’s quote", 'after the owner decides', 'until the other side answers', 'await the quote', 'quote pending']) {
+		w.ledger.commit([{ id: 1, subject, metadata: { until: w.when(6) }, status: 'pending' }]);
+		await assert.rejects(w.ask(), /waitsOn/, subject);
+	}
+	w.ledger.commit([{ id: 1, subject: 'Build window', metadata: { until: w.when(6) }, status: 'pending' }]);
+	const text = String((await w.look())[0]?.content);
+	assert.match(text, /outside person/); assert.match(text, /last.*question/);
+	w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: '你想用哪一份？' }] } });
+	await assert.rejects(w.ask(), /unanswered question/);
+	w.a.transcript.push({ type: 'message', message: { role: 'user', content: '第二份。' } });
+	await w.ask(); await w.a.tool('boss_wrap', { park: false });
+	w.ledger.commit([{ id: 1, subject: '等待建置', metadata: { waitsOn: 'car:abcd123' }, status: 'pending' }]);
+	await w.ask();
+});
+
 test('a tower that cannot reopen this file never lets it close', async () => {
 	const w = await rig();
 	writeFileSync(join(w.dir, 'config.json'), JSON.stringify({ towerRuns: { enabled: false } }));

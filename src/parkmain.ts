@@ -42,7 +42,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	const list = () => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now());
 	const eligible = () => role() === 'main' && !s.isTower && !s.isTrain && !s.lead && !s.remoteOrigin && !d.remote() && !s.openedBy?.startsWith('link:') && d.duty() === 'coordinator' && !leadSessions(guiDir).has(me());
 	const bossReason = async (strict = false) => {
-		try { return mustStayForBoss({ questions: await d.questions?.() ?? [] }); }
+		try { return mustStayForBoss({ questions: await d.questions?.() ?? [], branch: s.branch() }, strict ? 'park' : 'wrap'); }
 		catch { return strict ? 'cannot check for open boss questions' : undefined; }
 	};
 	const checkBoss = async (strict = false) => {
@@ -52,7 +52,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	const hint = async () => {
 		if (!eligible() || !towerRunsEnabled(guiDir)) return;
 		const text = reminder(list(), cfg.now()); if (!text) return;
-		const reason = await bossReason();
+		const reason = await bossReason(true);
 		return reason ? `Stay open: ${reason}. Correct stale cards, do not ask again.` : text;
 	};
 	let pending: { input: unknown; file: string; session: string; closingAt?: number; settling?: boolean } | undefined;
@@ -93,7 +93,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		const why = probe.verdict(facts);
 		if (why.length) throw new Error(`Stay open: ${why.join('; ')}; monitors and loops do not come back`);
 		checkObligations(kit, session, true); // keep claims, but never abandon a handoff, offer, child or reply
-		poolAtWrap(guiDir, session, file, s.branch(), cfg.now());
+		poolAtWrap(guiDir, session, file, s.branch(), cfg.now(), 'park');
 		if (s.hasUI && s.ui?.getEditorText?.()?.trim()) throw new Error('Stay open: unsent draft');
 		if (c.hasPendingMessages()) throw new Error('Stay open: queued message');
 		if (waitsInQueue(guiDir, session, file, cfg.now())) throw new Error('Stay open: you hold a place in a resource line or launch queue');
