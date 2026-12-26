@@ -83,15 +83,16 @@ export function registerThreadTools(pi: ExtensionAPI, env: NodeJS.ProcessEnv, de
 		},
 	});
 
-	/** Whether the dispatcher paired this child: asked once per session, at its first run. */
-	let member: boolean | undefined;
-	pi.on("session_start", () => { member = undefined; seen.clear(); });
-	pi.on("before_agent_start", async () => {
+	/** Whether the dispatcher paired this child: asked at its first run, and again at the next while the server gave no answer (one that stalls under load). Without an answer the task's own `Thread: T<n>` line decides; the server checks every post. */
+	let member: boolean | undefined, named = false;
+	pi.on("session_start", () => { member = undefined; named = false; seen.clear(); });
+	pi.on("before_agent_start", async ({ prompt }) => {
 		if (member === undefined) {
 			const reply = tied ? await call({ cmd: "thread-member", ...tie }, MEMBER_MS).catch(() => undefined) : undefined;
-			member = Boolean(reply?.ok && reply.member);
+			if (!tied || reply) member = Boolean(reply?.ok && reply.member);
+			else named ||= /^Thread: T\d+\b/m.test(prompt);
 		}
-		const active = pi.getActiveTools(), want = member ? [...new Set([...active, ...THREAD_TOOLS])] : active.filter((name) => !THREAD_TOOLS.includes(name));
+		const active = pi.getActiveTools(), want = member ?? named ? [...new Set([...active, ...THREAD_TOOLS])] : active.filter((name) => !THREAD_TOOLS.includes(name));
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
 }
