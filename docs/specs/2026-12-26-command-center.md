@@ -48,10 +48,11 @@ An older server still uses the head tower and older sessions need not understand
 
 ## 4. Parked tabs (after wait parking)
 
-A tab waiting for the boss may park only with an occupied seat and a plain description in his language of what to give, to whom and, if known, when to ask.
+A tab waiting for the boss may park only if the holder supports reminders and the tab says in his language what he should give it. The park record identifies the recipient. Without a first reminder time, wait at least 30 minutes.
 The seat owns the list across handovers; the server's minute sweep wakes its holder for due rows, not a loop in the session.
-Ask once for everything due, at most twice a day, only while the boss is present and auto mode is off; catch up on return.
-Offer done, not yet and drop per row.
+Ask once for everything due, at most twice a day from 09:00 to before 21:00 local time, only while the boss is present, auto mode is off and the editor is empty.
+Start on Not now. It, Escape and a minute without input postpone unanswered rows for three hours. After two rounds, defer further reminders to the next working morning unless a deadline comes first.
+Offer done, not yet and drop per row. For a card, offer its own choices and reply instead of done and drop.
 For not yet, ask when; default to 10:00 the next working morning, bringing the question forward for a deadline.
 An answer anywhere, solicited or not, closes the row and reopens the same conversation with the answer or file path.
 On vacancy reopen parked tabs in batches as capacity allows.

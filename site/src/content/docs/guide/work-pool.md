@@ -43,12 +43,13 @@ A deadline, a settled link or a message through sb also wakes it. To wake it you
 The same conversation reopens. Monitors and loops do not restart.
 
 A tab that needs something from you normally stays open.
-If a main holds the command center and the server supports reminders, the waiting tab can include `boss: {for: "Review", need: "Please send the path to the sample file.", todo: 3}` in `park`.
-`for` names the waiting tab, `need` says what to give it in your language, and `todo` names the waiting task, if any.
+If a main holds the command center and the server supports reminders, the waiting tab can include `boss: {need: "Please send the path to the sample file.", todo: 3}` in `park`.
+The reply goes back to that tab. `need` says what to give it in your language, and `todo` names the waiting task, if any.
 Include `card: "W7"` for an open card and `askAt` for a known first reminder time.
 Other unanswered questions keep the tab open.
 
-The command center groups reminders while you’re here, at most twice a day.
+The command center groups reminders while you’re here, at most twice a day between 09:00 and 21:00. Unless the tab sets a time, the first reminder waits at least 30 minutes.
+**Not now**, Escape or a minute without input puts off unanswered questions for three hours, subject to the daily limit and any earlier deadline. **View card** opens the original choices and reply box.
 Choose **Done** to send a reply or file path, **Not yet** to choose another time, or **Drop it** to tell the tab to stop waiting.
 A blank time means 10:00 the next weekday, or earlier if the wait expires first.
 You can still answer the original card or use **Wake now** on the board or in `/boss wait`.

@@ -1,13 +1,13 @@
 # Parking a waiting conversation
 
 A coordinator idle for 30 minutes gets one reminder if all its unfinished todos wait and none is due within an hour.
-A main waiting for a person through the boss stays open, including a decision, a test, a file, a credential or a customer's reply.
+A main waiting for a decision, test, file, login or customer's reply through the boss stays open unless it delegates that wait to a [command center that can ask for it](2026-12-26-command-center.md#4-parked-tabs-after-wait-parking).
 The reminder names waits it cannot verify and offers parking only after the same checks as the call.
 Each open todo needs an open `waitsOn` link, or `waitsOn: "timer"` with `until` for a date that needs nobody's answer.
 A check command can cover a dated todo without a marker.
 A date alone proves nothing about what the main needs.
 A question in any assistant message since the last user message or answer keeps the pane open, even if a reminder or intercom message followed it. So does a page opened for the boss with no answer from it. Only quoted lines are left out when looking for a question; a question mark in code counts.
-An open boss card blocks both parking and wrapping.
+An open boss card blocks ordinary wrap. To park, the main must name that card in `park.boss.card` and cover every outstanding question in `need`.
 Ready work, an unclear wait, a lead or another duty, a draft, queued input, an occupied resource line, a dirty checkout or anything the wrap probe finds running rules out parking.
 The coordinator checks its current folder and recorded worktrees. It must be able to reach the server, with tower runs enabled, and the existing revive checks must accept the session file in this workspace.
 
