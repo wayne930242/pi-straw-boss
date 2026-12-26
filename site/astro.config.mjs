@@ -67,6 +67,7 @@ export default defineConfig({
 						"guide/work-pool",
 						"guide/merge-train",
 						"guide/straw-link",
+						"guide/skylink",
 						"guide/unattended-device",
 						"guide/herdr-plugins",
 						"guide/orca-plugin",
