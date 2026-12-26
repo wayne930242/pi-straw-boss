@@ -25,8 +25,15 @@ You post as yourself with `/boss pool post <subject> [--points N] [--project DIR
 ## Wrapping up before a wait ends
 
 If a build finishes in 45 minutes, leave the conversation open.
-If every open todo is waiting and none is due within an hour, sb reminds a local coordinator after 30 idle minutes that it can park the conversation.
-The coordinator calls `boss_wrap {park: {until, why, watch?}}` and ends its turn. New input or `boss_wrap {park: false}` cancels the pause before the pane closes.
+After 30 idle minutes, sb suggests parking if it can verify every wait and none ends within an hour.
+Give each open todo a `waitsOn` link to work that is still open.
+If only time must pass, set `waitsOn: "timer"` and `until` on that todo.
+Never use `timer` for a reply, even if you know when to expect it.
+A check command can cover a dated todo with no `waitsOn`.
+
+The local coordinator calls `boss_wrap {park: {until, why, watch?}}` and ends its turn.
+New input or `boss_wrap {park: false}` cancels the pause until pi commits to quitting.
+Later input wakes the conversation.
 The todos, topic and claims stay with the conversation. Parking posts nothing and opens no ticket.
 
 Set `until` to a date or ISO timestamp at most 30 days ahead and `why` to one line naming the wait.
