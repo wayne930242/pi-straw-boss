@@ -302,6 +302,13 @@ export function createLink({ pi, cfg, s, guiDir, me, tell }: Kit) {
 		},
 		/** Whether this computer is attended (no unattended policy file). */
 		attended,
+		reportTo(): string | undefined {
+			if (!s.isMain || s.isTower || s.isTrain || s.duty === 'worker' || s.remoteOrigin || remote.scope()) return;
+			const policy = readPolicy(policyDeps), device = policy.mode === 'unattended' && policy.delegate?.device;
+			if (!device || policy.mode !== 'unattended' || policy.trust.get(device) !== 'dispatch') return;
+			if (s.openedBy?.startsWith('link:') && s.openedBy !== `link:${device}`) return;
+			return device;
+		},
 		/** Whether Straw Link is set up here: an unattended policy, a team in config.json or a team file, or the link enabled. */
 		inUse,
 		/**

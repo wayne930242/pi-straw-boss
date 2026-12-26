@@ -1,3 +1,6 @@
+import { slotOf } from './record.ts';
+import { HEAD_KEY, towerKeys } from './towerstore.ts';
+import { readWaits, isOpen, type LinkWait } from './linkwaits.ts';
 import { releaseReached } from '../pool/releases.ts';
 import { constants } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
@@ -57,6 +60,7 @@ export function parkResolver(dir: string, now: number, cars: readonly CarFile[],
 }
 
 export function waitResolver(stateDir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], round?: PoolRound, todoFate?: TodoFate) {
+	let threads: LinkWait[] | undefined;
 	const root = trainboardDir(stateDir); let projects: Promise<string[]> | undefined;
 	const yards = new Map<string, Promise<Yard | undefined>>();
 	const train = async (code: string): Promise<Fact> => {
@@ -111,6 +115,18 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 			return { state: 'open', unknown: true };
 		}
 		switch (link.slice(0, i)) {
+			case 'wait': {
+				if (!threads) {
+					// Only the primary Herdr slot holds Straw Link, even for a reader on a secondary socket.
+					const slot = slotOf(stateDir, {});
+					threads = [...new Set([...towerKeys(slot), HEAD_KEY])].flatMap(ws => readWaits(slot,ws).entries.filter(w => w.dir === 'out' && w.report));
+				}
+				const matches = threads.filter(w => w.wait?.startsWith(ref));
+				if (matches.length > 1) return ambiguous('more than one question has that prefix');
+				const w = matches[0];
+				if (!w) return {state:'open',unknown:true};
+				return isOpen(w) ? {state:'open',knownOpen:true} : w.state === 'done' || w.state === 'declined' ? LANDED : {state:'dropped'};
+			}
 			case 'car': {
 				const matches = cars.filter(c => c.car.head.startsWith(ref));
 				if (matches.length > 1) return ambiguous(new Set(matches.map(c => c.car.head)).size === matches.length ? 'use a longer unique car SHA' : 'the same head names more than one car; use a unique train:<code> or todo:<uid>');
@@ -126,10 +142,12 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 				if (ref.startsWith('t_')) {
 					const item = moved.get(ref);
 					if (item) return item.state === 'done' ? LANDED : { state: 'open', knownOpen: true };
+					if (caps.some(c => c.waitTodos?.some(t => t.uid === ref))) return {state:'open',knownOpen:true};
 					return caps.some(c => c.closed?.some(t => t.uid === ref)) ? LANDED : handed(ref);
 				}
 				const [s, id] = ref.split('#'), matches = caps.filter(c => c.session.slice(0, 8) === s);
 				if (matches.length > 1) return ambiguous('more than one session has this prefix; use todo:<uid>');
+				if (matches[0]?.waitTodos?.some(t => t.id === Number(id))) return {state:'open',knownOpen:true};
 				return matches[0]?.closed?.some(t => t.id === Number(id)) ? LANDED : handed(ref);
 			}
 			case 'release': return await releaseReached(stateDir,link) ? LANDED : OPEN;

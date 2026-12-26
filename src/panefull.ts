@@ -61,7 +61,7 @@ import { registerForkImport } from "./forkimport.ts";
 import { registerCarry } from "./carry.ts";
 import { countDialogs } from "./opendialogs.ts";
 import { createOwnCards } from "./owncards.ts";
-import { registerLinkGuard } from './pool/linkguard.ts';
+import { registerReportWaits } from './pool/reportwait.ts';
 import { createPool } from "./pool/tool.ts";
 import { registerSameWork } from "./samework.ts";
 import { registerPoolFence } from "./pool/fence.ts";
@@ -85,7 +85,6 @@ export function createStrawBoss(deps: Deps = {}) {
 		if (env.PI_SUBAGENT_ID) registerChild(pi, cfg);
 		if (!env.HERDR_PANE_ID) return void (env.STRAW_BOSS_RUN_NONCE && headlessRun(pi, cfg));
 		if (env.PI_SUBAGENT_ID) return;
-		registerLinkGuard(pi.events);
 		const kit = createKit(pi, cfg), { s, guiDir } = kit;
 		const roles = createRoles(kit);
 		registerTrainSigns(kit, roles); // before even the bridge: pi awaits each session_start handler
@@ -110,10 +109,11 @@ export function createStrawBoss(deps: Deps = {}) {
 		auto.attach(); // the follow of auto.json and its transition come after it
 		const doctor = registerDoctor(pi, { env, role: () => kit.role() ?? "none", tell: kit.tell }); // after the train's sign, which no session_start handler may come before
 		const holdsTopic = () => kit.role() === "main" && !s.isTrain && !s.isTower && mainDuty.now() !== "integrator" && !runMode.active();
-		const mainDuty = createMainDuty(kit), topics = createTopics(kit, holdsTopic, () => void (kit.role() === "main" && !runMode.active() && mainDuty.migrate(pi.getSessionName()))), link = createLink(kit), briefing = createBriefing(kit, mainDuty), look = cfg.server ? createServerLook(kit, cfg.server) : undefined, runMode = createRunMode(kit, look, cfg.runSide, link), reach = createReach(kit, look), election = createElection(kit), presence = createPresence(kit, mainDuty), digest = createDigest(run, now);
+		const mainDuty = createMainDuty(kit), topics = createTopics(kit, holdsTopic, () => void (kit.role() === "main" && !runMode.active() && mainDuty.migrate(pi.getSessionName()))), link = createLink(kit), briefing = createBriefing(kit, mainDuty, link.reportTo), look = cfg.server ? createServerLook(kit, cfg.server) : undefined, runMode = createRunMode(kit, look, cfg.runSide, link), reach = createReach(kit, look), election = createElection(kit), presence = createPresence(kit, mainDuty), digest = createDigest(run, now);
 		s.command?.forwardWith(reach.post);
 		lookAsk = look?.ask;
 		// The topic gate (docs/specs/2026-11-30-topic-mains.md): a tab's main only; a tower, a train, an integrator, a member, and a tower run keep their own rules.
+		registerReportWaits(kit, link.reportTo, cfg.ask ?? look?.ask);
 		registerOwed(kit, () => kit.role() === "main" && !runMode.active()); // owed replies (same spec): reminded at the next turn, shown on the board
 		registerTopicGate(kit, { topic: (cwd) => topics.current(cwd) }); // topics.current is none for whoever holds no topic
 		// boss_fork (docs/specs/2026-11-30-boss-fork.md): the ledger guard that keeps a todo whose child still runs, for every move; the tool, added at the join beside boss_topic; the new main's import.

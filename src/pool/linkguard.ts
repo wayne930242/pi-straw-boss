@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { line } from '../safetext.ts';
 import { GUARD_EVENT, type LedgerChange, READY_EVENT } from '../todoledger.ts';
+import { untilOf } from '../todo/deadline.ts';
 import { parseLinks } from './links.ts';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -11,7 +12,7 @@ function validate(value: unknown): string | undefined {
 	const bad = value.trim().split(/\s+/).find(token => typeof parseLinks(token) !== 'object')!;
 	const text = line(bad.slice(0, 101));
 	const shown = text.length > 100 ? `${text.slice(0, 100)}…` : text;
-	return `First bad link in waitsOn: ${JSON.stringify(shown)}. Use whitespace-separated links: car:<sha> (7–40 hex digits), train:<code> (e.g. 2026-12-09-a), ticket:<id>, release:<app>/<env>@<version>, todo:<session8>#<id>, todo:<uid> (t_…) or item:<p_id> (p_…). For plain text, start with a word without a link prefix.`;
+	return `First bad link in waitsOn: ${JSON.stringify(shown)}. Use whitespace-separated links: car:<sha> (7–40 hex digits), wait:<12 lowercase hex digits>, train:<code> (e.g. 2026-12-09-a), ticket:<id>, release:<app>/<env>@<version>, todo:<session8>#<id>, todo:<uid> (t_…) or item:<p_id> (p_…). For plain text, start with a word without a link prefix.`;
 }
 
 function writtenWait(spec: Record<string, unknown>): unknown {
@@ -35,9 +36,33 @@ function check({ op, params, after }: LedgerChange): string | undefined {
 	if (isRecord(task) && isRecord(task.metadata)) return validate(task.metadata.waitsOn);
 }
 
+interface BoxGuard { active(): boolean; now(): number; known(links: string[]): Promise<boolean> }
+const NEED = 'waitsOn needs a link, or a name with `until` within 24 h. Waiting for the duty or anyone on its computer: call_tower {why: "blocked", message: "<what you need, from whom, by when>"}, then set waitsOn to the wait: link it returns.';
+function boxCheck({op, params, after}: LedgerChange, box: BoxGuard) {
+	if (params.action === 'import' || (op !== 'create' && op !== 'update')) return;
+	const metadata = (spec: Record<string,unknown>) => isRecord(spec.metadata) ? spec.metadata : {};
+	if (op === 'update' && writtenWait(params) === undefined && params.until === undefined && metadata(params).until === undefined) return;
+	const writes = op === 'update' ? after.filter(t => isRecord(t) && t.id === params.id) : Array.isArray(params.tasks) ? params.tasks : [params];
+	const links = new Set<string>();
+	for (const spec of writes) {
+		if (!isRecord(spec) || spec.status === 'completed' || spec.status === 'deleted') continue;
+		const on = writtenWait(spec);
+		if (typeof on !== 'string' || !on.trim()) continue;
+		// These two are events with a ledger witness, not prose or sb links.
+		if (/^(?:monitor|loop):[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(on.trim())) continue;
+		const until = untilOf(spec.until !== undefined ? spec.until : metadata(spec).until);
+		if (until !== undefined && until > box.now() && until <= box.now() + 86400000) continue;
+		const parsed = parseLinks(on);
+		if (!parsed || parsed === 'invalid') return NEED;
+		for (const link of parsed.links) links.add(link);
+	}
+	if (links.size) return box.known([...links]).then(ok => ok ? undefined : `No open record for one or more links. ${NEED}`, () => NEED);
+}
+
 /** The ledger may already be listening, or ask for registrations when it loads. */
-export function registerLinkGuard(events: Partial<ExtensionAPI['events']> | undefined): void {
-	const register = () => events?.emit?.(GUARD_EVENT, { v: 1, id: 'sb-wait-links', imports: true, moves: true, check });
+export function registerLinkGuard(events: Partial<ExtensionAPI['events']> | undefined, box?: BoxGuard): void {
+	const guard = (change: LedgerChange) => check(change) ?? (box?.active() ? boxCheck(change, box) : undefined);
+	const register = () => events?.emit?.(GUARD_EVENT, { v: 1, id: 'sb-wait-links', imports: true, moves: true, check: guard });
 	register();
 	events?.on?.(READY_EVENT, data => {
 		if (isRecord(data) && data.v === 1) register();

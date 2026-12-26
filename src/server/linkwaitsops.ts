@@ -234,20 +234,31 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						// D13: a main's `call_tower` `standing`: a question (why blocked) or a notice (milestone) for a teammate device's standing main, sent by the code as the workspace's tower identity; an opened main reaches only its opener.
 						const n = await net(), me = n.sessions.find((s) => s.id === from), pane = me && n.ps.find((p) => p.pane_id === me.herdrLocation?.paneId), ws = pane?.workspace_id, identity = ws ? o.towers()?.identityOf(ws) : undefined;
 						if (!me || pane?.tokens?.sb_role !== "main" || !ws) return { ok: false, error: "Only a main of this computer calls a teammate's standing main this way" };
-						const link = o.link(), target = resolve(body.device), kind = body.kind === "question" || body.kind === "notice" ? body.kind : undefined;
+						const link = o.link(), target = resolve(body.device), kind = body.kind === "question" || body.kind === "notice" || body.kind === 'approval' ? body.kind : undefined;
 						if (!target.ok) return target;
 						if (!kind) return { ok: false, error: "standing is a question (why blocked) or a notice (why milestone)" };
 						const no = raiserRefusal(o.slot, from, target, o.now());
 						if (no) return { ok: false, error: no };
 						if (!identity || !link || !o.asks?.open) return { ok: false, error: "The sb server runs no tower for your workspace or no link holder, so nothing was sent" };
 						const asks = { open: o.asks.open.bind(o.asks) };
+						const isReport = body.report === true && pane.tokens.sb_duty !== 'worker' && report(from, pane.tokens.sb_opened_by, target.team, target.id);
+						if (body.report === true && !isReport) throw new Error('Only a report may ask its attended dispatch delegate');
+						const direct = isReport && link.holder?.capsFor(target.team, target.id).includes(REPORT_CAP) === true;
+						if (kind === 'approval') {
+							if (!isReport) throw new Error('An approval goes only to this box’s delegate');
+							if (!direct || ['integrator','releaser'].includes(pane.tokens.sb_duty ?? '')) return {ok:true,legacy:true};
+							const question = String(body.message ?? '').trim();
+							if (!question) throw new Error('An approval needs a question');
+							const result = await router.reportApproval(ws, {id:from, name:nameOf(me) || from}, question);
+							return {ok:true,...result};
+						}
 						const owner = typeof body.main === 'string' ? body.main.trim() : '';
 						if (body.main !== undefined) {
 							if (seatMain(o.slot.stateDir, 'boxes', 'local', 'standing', n.sessions, n.ps)?.session.id !== from && !seatSessions(o.slot.stateDir, 'leads').has(from)) throw new Error('Only the box duty or a lead names a box main here');
 							if (!owner || owner.length > 40 || /[\p{C}]/u.test(owner)) throw new Error('Name one box main in at most 40 characters');
 							if (link.holder?.attendedOf(target.team, target.id) !== false || !link.holder.capsFor(target.team,target.id).includes(REPORT_CAP)) throw new Error('Named delivery needs a newer unattended device');
 						}
-						const sent = await sendStanding({ now: o.now, ws, identity, link: (b) => link.request(b, identity, true), asks, waits: router, log: o.log }, target, kind, String(body.message ?? ""), String(body.what ?? ""), { id: from, name: nameOf(me) || from }, owner);
+						const sent = await sendStanding({ now: o.now, ws, identity, link: (b) => link.request(b, identity, true), asks, waits: router, log: o.log }, target, kind, String(body.message ?? ""), String(body.what ?? ""), { id: from, name: nameOf(me) || from }, owner, direct);
 						// The moment a notice goes past a wait the sender holds from that device (field 2026-11-26: box 1 told the Mac's standing main each step of nine of its questions): say where a note on it goes.
 						const held = kind === "notice" ? router.ofDevice(target.id).filter((w) => w.dir === "in" && w.wait && (w.kind === "wait" || w.kind === "question") && (w.claimedBy ? w.claimedBy.id === from : !!w.toldTo?.some((m) => m.id === from))).map((w) => `L${w.n}`) : [];
 						return { ok: true, ...sent, ...(held.length ? { text: `${sent.text} You hold ${held.join(", ")} from ${restrictLabel(target.label)}: a note on one goes in its thread (linkWait state note), to the main there that waits on it, not to its standing main; done or declined closes it.` } : {}) };

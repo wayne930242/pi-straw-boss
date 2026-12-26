@@ -56,7 +56,7 @@ export const callTowerParameters = (towerCall: boolean) => {
 	});
 };
 /** `bossAsk` (bossask.ts) draws a `boss` question in a local main's pane; without it (a tower run) the question goes to the tower in the message. `slips` names the todo each car slip of a message carries (sliptodo.ts). */
-export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["callTower"], link: Pick<Link, "waitOp"> & Partial<Pick<Link, 'remoteScope'>>, bossAsk?: BossAsk, slips?: SlipTodos): void {
+export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["callTower"], link: Pick<Link, "waitOp"> & Partial<Pick<Link, 'remoteScope' | 'reportTo'>>, bossAsk?: BossAsk, slips?: SlipTodos): void {
 	tool("call_tower", CALL_TOWER_DESCRIPTION, callTowerParameters(towerCall),
 		async ({ waitsOn, linkWait, standing, boss, ...call }, signal, ctx, id) => {
 			prepareTowerCall(call);
@@ -65,6 +65,17 @@ export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["
 			const m: Modes = { callTower, link, bossAsk, slips };
 			if ((call.route !== undefined || call.why === "route") && [waitsOn, linkWait, standing, boss].some(Boolean)) throw new Error("why route goes alone: no waitsOn, linkWait, standing, or boss");
 			if (call.route !== undefined || call.why === "route") return routeMode(m, call);
+			const delegate = !towerCall && call.why === 'blocked' && !linkWait && !waitsOn?.cancel && link.reportTo?.();
+			if (delegate) {
+				const target = waitsOn ?? standing;
+				const device = target ? (await link.waitOp({op:'device-resolve', device:target.device, raise:true})).id : delegate;
+				if (device === delegate) {
+					if (waitsOn?.wait) throw new Error('waitsOn.wait goes with cancel: true');
+					const message = boss ? withBoss(call.message, bossOf(boss)) : call.message;
+					const result = await link.waitOp({op:'standing-send', report:true, device, kind:boss ? 'approval' : 'question', what:target?.what ?? '', message});
+					if (!result.legacy) return {text:String(result.text),details:result.details};
+				}
+			}
 			if (boss) return bossMode(m, call, boss, signal, ctx, id);
 			if (standing) return standingMode(m, call, standing);
 			if (linkWait) return linkWaitMode(m, call, linkWait);
