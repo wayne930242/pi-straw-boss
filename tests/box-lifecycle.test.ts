@@ -7,6 +7,9 @@ import {createPoolBox,NoTowerYet,type PoolBoxDeps} from '../src/server/poolbox.t
 import {createPoolWatch} from '../src/server/poolwatch.ts';
 import {createPoolLink} from '../src/pool/away.ts';
 import {recordPath} from '../src/roles.ts';
+import {dropPost} from '../src/pool/drop.ts';
+import {bossPool} from '../src/pool/boss.ts';
+import {done} from '../src/pool/done.ts';
 import {giveWorld,boxLedger,deskId,team} from './box-ledger.ts';
 import {writeCloseout,closeoutPath} from '../src/closeout.ts';
 import {decide,sendDecision} from '../src/server/giveverdict.ts';
@@ -36,7 +39,7 @@ function rig(to='alpha'){
   await createPoolBox(d).tick();
   if(!offline)await seatReporter(mac)('duty',now,{device:'box',label:'box',at:now,reports:{sb:'1',points:1,more:0,rows:[]}},async text=>{seat.push(text);return true;});
  };
- return {dir,mac,project,key,news,seat,messages,mains,item,desk,...env,tick,step:(n:number)=>now+=n*min,now:d.now,sleep:(s:boolean)=>offline=s,tower:(up:boolean)=>tower=up,
+ return {dir,mac,project,key,news,seat,messages,mains,item,desk,...env,tick,deps:d,step:(n:number)=>now+=n*min,now:d.now,sleep:(s:boolean)=>offline=s,tower:(up:boolean)=>tower=up,
  begin:async()=>{await (await ledger()).begin();assert.ok(item().from?.begun,'real ledger imported');},
  change:async(status:string,results='red')=>{const l=await ledger(),n=item().claim!.n;await l.execute(status==='deleted'?{action:'delete',id:n}:{action:'update',id:n,status,metadata:{report:{...result,results}}});}};
 }
@@ -112,7 +115,71 @@ for(const completed of [false,true])test(`a previous car bounced; rework complet
  journal(w,{}, {status:completed?'completed':'in_progress'});
  const watch=createPoolWatch({stateDir:w.dir,now:w.now,log(){},live:()=>new Set(w.mains),slips:()=>[slip],cwdOf:()=>w.project,tell:async()=>true,tellTower:async()=>true,budget:()=>9} as never);
  for(const missing of [false,true,false]){w.step(1);w.mains[0]=missing?'other':'alpha';await watch.tick(w.facts(),[]);await w.tick();assert.equal(w.item().state,'claimed');}
- if(completed)assert.equal(w.desk().away?.finished?.results,'red');else assert.deepEqual(w.seat,[]);
+ if(completed)assert.match(w.desk().away?.finished?.results??'',/red.*car:abcdef.*came back/);else assert.deepEqual(w.seat,[]);
+});
+type World=ReturnType<typeof rig>;
+async function started(){const w=rig();await w.tick();await w.begin();await w.tick();return w;}
+function watchGive(w:World,options:object={}){
+ const watch=createPoolWatch({stateDir:w.dir,now:w.now,log(){},live:()=>new Set(w.mains),slips:()=>[],cwdOf:()=>w.project,tell:async()=>true,tellTower:async()=>true,budget:()=>9,...options} as never);
+ return async()=>{w.step(1);await watch.tick(w.facts(),[]);await w.tick();};
+}
+const receipt=(w:World,state:string)=>({from:'alpha',app:'web',branch:'feat/x',head:car.slice(4),tickets:[],todo:w.item().claim!.uid,at:w.now(),life:{file:{states:[{state,reason:'tests failed',at:new Date(w.now()).toISOString()}]}}});
+const linked=(w:World)=>({status:'completed',handedOver:{to:car,line:'rides',at:new Date(w.now()).toISOString()}});
+for(const action of ['delete','return'])test(`completion wins over a subsequent ${action} before the next look`,async()=>{
+ const w=await started();await w.change('completed');
+ if(action==='delete')await w.change('deleted');else returnItem(w.dir,w.key,id,{n:1,now:w.now(),why:'too late'});
+ await watchGive(w)();assert.equal(w.desk().away?.finished?.results,'red');assert.equal(w.item().state,'claimed');assert.equal(w.news.length,1);
+});
+test('retake does not put a landed claim back on a returned give while its main is away',async()=>{
+ const w=await started();w.step(1);const slip=receipt(w,'landed');journal(w,{},linked(w));
+ const look=watchGive(w,{slips:()=>[slip],fate:()=>({is:'landed',at:slip.at,slip})});await look();w.mains.shift();
+ const later:Promise<unknown>[]=[],box=createPoolBox(w.deps);
+ const sink=createPoolLink({stateDir:w.dir,now:w.now,log(){},project:()=>w.project,giveAllowed:()=>true,confirmed:it=>{later.push(box.confirmed(it));}});
+ await sendDecision(w.mac,decide(w.mac,id,'return','fix it'),{sendPool:async(_,__,m)=>{sink.take({team,from:deskId,fromLabel:'duty',fromAttended:true,level:'dispatch',message:decodePool(encodePool(m))});}},w.now);await Promise.all(later);
+ await look();assert.equal(w.item().state,'open');assert.equal(w.item().claim,undefined);w.mains.push('alpha');await look();assert.equal(w.item().claim?.n,2);
+ await w.begin();await w.change('completed','second run');await w.tick();assert.equal(w.desk().away?.finished?.results,'second run');
+});
+for(const open of [true,false])test(`missing journal during rotation retains ${open?'reopened work':'the report'}`,async()=>{
+ const w=await started();w.step(1);const slip=receipt(w,'landed');let landed=open;
+ journal(w,{},open?{status:'in_progress'}:linked(w));
+ const look=watchGive(w,{slips:()=>landed?[slip]:[],fate:()=>({is:landed?'landed':'rides',at:slip.at,slip})});await look();assert.equal(w.desk().away?.finished,undefined);
+ journal(w,{handedOver:{at:w.now(),to:'next',rotated:true}});w.mains[0]='next';landed=true;await look();
+ if(open)assert.equal(w.desk().away?.finished,undefined);else assert.match(w.desk().away?.finished?.results??'',/Landed: car:abcdef.*red/);
+});
+for(const known of [true,false])test(`settled handover with no report, landing known=${known}`,async()=>{
+ const w=await started();const at=w.now();updateItem(w.dir,w.key,id,1,x=>({...x,claim:{...x.claim!,cars:[car]}}));
+ journal(w,{},{...linked(w),metadata:{pool:{key:w.key,item:id,claim:1}},settled:[{link:car,line:'landed',at:new Date(at).toISOString()}]});
+ await watchGive(w,{fate:()=>known?{is:'landed',at}:undefined})();assert.match(w.desk().away?.finished?.results??'',/car:abcdef.*no report was written/);
+});
+test('a completed copy deleted during a ride retains its report, but not a stale ride',async()=>{
+ const w=await started();w.step(1);let slip=receipt(w,'rides');journal(w,{}, {status:'completed'});
+ const look=watchGive(w,{slips:()=>[slip]});await look();assert.equal(w.item().from?.observed?.car,'flying');
+ await w.change('deleted');journal(w,{}, {status:'deleted'});slip=receipt(w,'returned');await look();
+ assert.match(w.desk().away?.finished?.results??'',/red.*car:abcdef.*came back/);
+});
+test('a completion event cannot erase the known ride before the lease looks again',async()=>{
+ const w=await started();w.step(1);let slip=receipt(w,'rides');journal(w,{}, {status:'in_progress'});
+ const look=watchGive(w,{slips:()=>[slip]});await look();await w.change('completed');await w.tick();assert.equal(w.desk().away?.finished,undefined);
+ slip=receipt(w,'returned');journal(w,{}, {status:'completed'});await look();assert.match(w.desk().away?.finished?.results??'',/red.*car:abcdef.*came back/);
+});
+test('an unread second slip is named even when no car was on the claim',async()=>{
+ const w=await started();const first=receipt(w,'landed'),second={...receipt(w,'rides'),app:'api',head:'1234567abcdef',unread:true,life:undefined};
+ journal(w,{},{status:'in_progress'});w.mains.shift();const look=watchGive(w,{slips:()=>[first,second]});for(let n=0;n<20;n++)await look();
+ assert.match(w.seat[0]!,/check whether it landed: car:1234567abcdef/);
+});
+test('loss of trust between selection and claim is reported by the give tick, not a plain drop',async()=>{
+ const w=rig();let checks=0;w.deps.checkReceived=()=>++checks===1?undefined:'sender lost dispatch';await w.tick();assert.equal(w.item().state,'open');
+ await w.tick();assert.equal(w.item().state,'dropped');assert.match(w.seat[0]!,/sender lost dispatch/);
+});
+test('ordinary local drop paths do not bypass the seat verdict',async()=>{
+ const w=await started();assert.match(bossPool(`drop ${id}`,w.dir,w.project,w.now()),/duty/);
+ assert.throws(()=>dropPost(w.dir,w.key,id,{by:'tower',tower:true,now:w.now()}),/duty/);
+ await w.change('completed');await w.tick();assert.equal(w.desk().away?.finished?.results,'red');
+});
+for(const imported of [false,true])test(`pool done cannot bypass a give report, imported=${imported}`,async()=>{
+ const w=rig();await w.tick();if(imported)await w.begin();const kit={guiDir:w.dir,cfg:{now:w.now,cwd:()=>w.project},me:()=>'alpha',pi:{events:{emit(){}}},s:{branch:()=>[]}} as never;
+ await assert.rejects(done(kit,w.key,id,true,h=>h==='alpha','work finished as asked, see release'),/complete .*todo.*metadata.report/);
+ if(!imported)await w.begin();await w.change('completed');await w.tick();assert.equal(w.desk().away?.finished?.results,'red');
 });
 test('a slip landed while the todo was reopened: only the later ledger completion reaches the seat',async()=>{
  const w=rig();await w.tick();await w.begin();await w.tick();journal(w,{}, {status:'in_progress'});w.step(40);

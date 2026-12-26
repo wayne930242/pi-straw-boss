@@ -9,7 +9,7 @@ import {living} from './living.ts';
 import {holdsPark} from '../waitparking.ts';
 import {backWord,inFlight,type Where} from './carplace.ts';
 import {receivedRefusal,rosterSender,heldRefusal} from '../pool/target.ts';
-import {ridingLinks} from '../todo/handed.ts';
+import {linksIn,ridingLinks} from '../todo/handed.ts';
 import type {Item} from '../pool/rule.ts';
 import {handleOf} from './unitstop.ts';
 import type {PoolBoxDeps} from './poolbox.ts';
@@ -49,6 +49,12 @@ export function giveEnd({car,copy,main,name,reason,report,refused}:GiveFacts):En
  }
  if(copy==='completed'||(copy==='linked'&&car!=='back'&&car!=='unknown')){
   if(!report)throw Error('completed give lacks a report');
+  if(car==='back'){
+   const note=`${name} came back: ${reason}`;
+   const combined={...report,results:`${report.results}; ${note}`};
+   return {kind:'finish',report:Buffer.byteLength(JSON.stringify(combined))<=32000?combined:
+    {branch:'none',sha:'none',review:'see the original report',open:'',results:note}};
+  }
   return {kind:'finish',report};
  }
  if(!gone)return {kind:'hold'};
@@ -65,12 +71,26 @@ export function recoveredGive(dir:string,key:string,it:Item,copy:Record<string,u
  const observed:GiveObservation={car,copy:'none'};
  if(cars.length)observed.name=cars.join(', ');
  else if(place?.slip?.head)observed.name=`car:${place.slip.head}`;
- if(place?.is==='back')observed.reason=backWord(place);
- if(copy?.status==='completed'){
+ if(place?.is==='back'){
+  observed.reason=backWord(place);
+  observed.name=`car:${place.slip.head}`;
+ }
+ if(!copy||(copy.status==='deleted'&&f.observed?.copy==='completed')){
+  // Absence says nothing about the last copy; deletion cannot revoke a completion.
+  // A new car result still counts even when the old copy has been tidied away.
+  if(!place&&!cars.length&&f.observed)return;
+  if(f.observed){observed.copy=f.observed.copy;observed.report=f.observed.report;}
+ }else if(copy.status==='completed'){
   observed.copy=ridingLinks(copy).length?'linked':'completed';
-  try{observed.report=finishOf(copy);}catch(e){if(!cars.length)throw e;}
- }else if(copy&&copy.status!=='deleted')observed.copy='open';
- else if(f.observed?.copy==='completed')return; // a clear may have already removed the report
+  try{observed.report=finishOf(copy);}catch(e){
+   // A handover needs no report. Even after settlement it still names its car.
+   const hand=copy.handedOver;
+   const name=observed.name??(hand&&typeof hand==='object'&&'to' in hand?linksIn(hand.to).join(', '):undefined);
+   if(!name)throw e;
+   observed.name=name;
+   observed.report={branch:'none',sha:'none',review:'none',open:'',results:car==='landed'?'no report was written':`${name}: no report was written`};
+  }
+ }else if(copy.status!=='deleted')observed.copy='open';
  if(JSON.stringify(observed)===JSON.stringify(f.observed))return;
  updateItem(dir,key,it.id,c.n,x=>{
   if(x.from?.finished||x.from?.ending||x.claim?.by!==c.by||JSON.stringify(x.claim.cars)!==JSON.stringify(c.cars)||JSON.stringify(x.from?.observed)!==JSON.stringify(f.observed))return;

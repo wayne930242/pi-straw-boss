@@ -275,7 +275,7 @@ export function returnItem(stateDir: string, key: string, id: string, o: { /** P
 		if (o.place && (!it.dispatch || o.drop || o.release || !it.claim)) return undefined;
 		if (o.unlessImported && it.claim?.imported !== undefined) return undefined;
 		// Keep the claim fenced until the give tick tells its home. A return is not another offer.
-		if(it.from?.give)return it.from.ending||it.from.finished?undefined:{...it,from:{...it.from,ending:o.why,recipient:it.claim?.by}};
+		if(it.from?.give)return it.from.ending||it.from.finished||it.from.observed?.copy==='completed'?undefined:{...it,from:{...it.from,ending:o.why,recipient:it.claim?.by}};
 		const ticket = it.task.metadata?.ticket;
 		if (!o.drop) it = { ...it, ...queueStamp(it, o.now) };
 		if (o.copy && !o.drop) it = returnedCopy(it, o.copy);
@@ -292,7 +292,7 @@ export function returnItem(stateDir: string, key: string, id: string, o: { /** P
 }
 /** A session-held record whose sidecar claim is gone (a hand-edited or partly restored folder): an expired lease, so it goes back to the pool (§6, Order). */
 export const returnUnheld = (stateDir: string, key: string, id: string, now: number, why: string) => updateItem(stateDir, key, id, undefined, (it) => {
-	if (it.state !== "claimed" || it.claim || it.foreign || it.holder?.kind !== "session") return undefined;
+	if (it.from?.give || it.state !== "claimed" || it.claim || it.foreign || it.holder?.kind !== "session") return undefined;
 	const { holder: _h, ...rest } = it, by = it.holder.session;
 	return { ...rest, state: "open", last: { at: now, outcome: "returned", by }, history: withHistory(it, { at: now, what: "returned", by, why }) };
 });

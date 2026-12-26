@@ -13,6 +13,7 @@ function replacement(it: Item, actor: Actor) {
 export function dropPost(dir: string, key: string, id: string, actor: Actor) {
 	const next = updateItem(dir, key, id, undefined, it => {
 		if (it.state === "done" || it.state === "dropped") return;
+		if (it.from?.give) throw new Error('Ask the duty to withdraw this give.');
 		let why = actor.why;
 		if (!actor.tower && it.posted.by !== `session:${actor.by}`) {
 			const todo = replacement(it, actor);

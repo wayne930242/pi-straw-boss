@@ -58,8 +58,11 @@ export async function done(kit: Kit, key: string, id: string, main: boolean, min
 		return { text: `Recorded ${id}; waiters are notified at the next look.`, details: { link: id, state: 'landed' } };
 	}
 	const was = readItem(guiDir, key, id);
+	const giveStep = 'For a give, complete the imported todo with evidence and metadata.report instead of pool done.';
+	if (was?.from?.give) throw new Error(giveStep);
 	if (was?.claim?.imported !== undefined && was.state === 'claimed') return doneImported(kit, key, was, mine, why, cars);
 	const result = updateItem(guiDir, key, id, undefined, it => {
+		if (it.from?.give) throw new Error(giveStep);
 		if (it.posted.by !== `session:${me()}` && !(it.claim && mine(it.claim.by))) throw new Error('only the poster or holder can finish this item');
 		if (it.claim?.imported !== undefined) throw new Error('finish the imported todo instead');
 		if (it.state !== 'open' && it.state !== 'claimed') throw new Error(`item is ${it.state}`);

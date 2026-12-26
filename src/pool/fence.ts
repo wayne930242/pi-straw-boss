@@ -87,7 +87,11 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 				} else if (t.status === "deleted" && it.claim!.cars?.length) continue; // tidied away while its work rides: the item ends with the car (server/poolwatch.ts)
 				else if (t.status === "deleted") returnItem(guiDir, m.key, m.item, { n: m.claim, now, why: "its holder deleted its copy", copy: t, ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
 				else if (cars.length) noteCars(guiDir, held, cars); // handed over with its car: what waits for the item waits until the landing, and a return opens the copy again
-				else if(t.status==='completed'&&it.from?.give)updateItem(guiDir,m.key,m.item,m.claim,x=>x.from?.ending||x.from?.finished?undefined:({...x,from:{...x.from!,observed:{car:'none',copy:'completed',report:finishOf(t)}}}));
+				else if(t.status==='completed'&&it.from?.give)updateItem(guiDir,m.key,m.item,m.claim,x=>{
+					if(!x.from?.give||x.from.ending||x.from.finished)return;
+					// The ledger updates the copy, not the fate of a slip the lease observed.
+					return {...x,from:{...x.from,observed:{car:'none',...x.from.observed,copy:'completed',report:finishOf(t)}}};
+				});
 				else if (t.status === "completed") finishItem(guiDir, m.key, m.item, { n: m.claim, now, ...((sha) => (sha ? { sha } : {}))(shaOf(t)), evidence: t.evidence });
 				else noteCars(guiDir, held, []), mirrorCopy(guiDir, m.key, it, { subject: it.task.subject, metadata: isObject(t.metadata) ? t.metadata : undefined }, now);
 			} catch { /* the server's lease look reads the journal */ }

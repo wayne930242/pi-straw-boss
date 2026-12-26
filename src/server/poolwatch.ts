@@ -121,7 +121,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	 */
 	function retake(key: string, it: Item, now: number, sent: ReadonlySet<string>): void {
 		const { last } = it, at = last?.at ?? it.posted.at;
-		if (!sent.size || it.state !== "open" || it.source || it.forUser !== undefined || last?.outcome === "done" || timeBlocked(it.until, now)) return;
+		if (it.from?.give || !sent.size || it.state !== "open" || it.source || it.forUser !== undefined || last?.outcome === "done" || timeBlocked(it.until, now)) return;
 		const slips = d.slips?.() ?? [];
 		for (const uid of uidsOf(d.stateDir, key, it)) {
 			const place = sent.has(uid) ? whereIs(slips.filter((s) => s.todo === uid && s.at > at), slips) : undefined;
@@ -130,7 +130,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			const claim: Claim = { n, by, at, uid, inherited: itemWaits(it), cars: [`car:${place!.slip.head}`], ...(mark?.item === it.id && copy!.status !== "deleted" ? { imported: at } : {}) };
 			let offer: Offer | undefined;
 			const taken = updateItem(d.stateDir, key, it.id, undefined, (was) => {
-				if (was.state !== "open" || was.claims !== it.claims) return undefined;
+				if (was.from?.give || was.state !== "open" || was.claims !== it.claims) return undefined;
 				// The main it was offered to meanwhile has not answered: that offer is over, or it would count as taken when this claim ends.
 				offer = [was.dispatch && pendingOffer(was.dispatch)].find((o) => o && lineageHead(d.stateDir, o.to) !== by);
 				const { declines: _d, unplaceable: _u, ...x } = isDispatched(was) && offer ? withOutcome(was, "closed", now, REWORKED) : was;
@@ -149,7 +149,9 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			const {copy}=holderOf(it,now);
 			const task=copy??latestCopy(fileOf(lineageHead(d.stateDir,it.claim!.by)),it.id,n);
 			const cars=[...new Set([...carried,...ridingLinks(task)])];
-			recoveredGive(d.stateDir,key,it,task,cars,cars.length===carried.length?place:placeOf(it.claim!,cars));
+			const where=cars.length===carried.length?place:placeOf(it.claim!,cars);
+			const unread=where?[]:sentFor(it.claim!,d.slips?.()??[]).filter(s=>s.unread).map(s=>`car:${s.head}`);
+			recoveredGive(d.stateDir,key,it,task,[...new Set([...unread,...cars])],where);
 			return;
 		}
 		if (inFlight(place)) return;

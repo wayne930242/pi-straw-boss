@@ -33,6 +33,7 @@ for(const [car,copy,row] of cases)for(const [i,main] of mains.entries())test(`${
  if(answer.kind==='home')assert.match(answer.why,car==='back'?/came back: tests failed/:car==='unknown'?/check whether it landed/:/closed|absent/);
  if(answer.kind==='finish'){
   if(car==='landed')assert.match(answer.report.results,/car:abcdef0/);
+  else if(car==='back')assert.match(answer.report.results,/checks passed.*car:abcdef0.*came back: tests failed/);
   else assert.deepEqual(answer.report,report);
  }
 });

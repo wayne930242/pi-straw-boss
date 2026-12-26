@@ -50,6 +50,7 @@ export function mayOfferReceived(update: typeof updateItem, dir: string, key: st
 
 export function refuseClaim(dir: string, it: Item, now: number, check: ReceivedCheck = receivedRefusal, write: (next: Item) => void): string | undefined {
 	const why = it.from && check(dir, it.from, now);
-	if (why) write(rejected(it, now, why));
+	// Refuse the claim, but leave a give for giveTick to recheck and report home.
+	if (why && !it.from?.give) write(rejected(it, now, why));
 	return why;
 }
