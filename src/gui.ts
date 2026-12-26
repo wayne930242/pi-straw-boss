@@ -2,6 +2,7 @@ export { browserCommand, openBrowser } from "./openbrowser.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { staticAssets } from "./guiassets.ts";
 import { createGuiReadings } from "./server/guireadings.ts";
+import { createWire } from "./server/guiwire.ts";
 import { statSync } from "node:fs";
 import { type JobMeter, metered } from "./server/costmeter.ts";
 import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from "node:http";
@@ -148,7 +149,7 @@ export async function startGui({ meter, stateDir, toolbox, auto, asks, board, li
 	const clients = new Map<ServerResponse, Watch | undefined>(), remotes = new Map<ServerResponse, { device: string; net: Network }>();
 	// A device's streams end with it (`device` names it), or all of a network's when only `net` is named, or every remote one when neither is (a new token).
 	const access = createAccess(token, (device, net) => {
-		remotes.forEach((d, c) => (!device || d.device === device) && (!net || d.net === net) && c.end());
+		remotes.forEach((d, c) => (!device || d.device === device) && (!net || d.net === net) && (wire.close(c), c.end()));
 		if (net !== "tailnet") docs?.revoke(device); // a LAN device's document tickets and answer nonces end with it (Unpair, Unpair all, Wi-Fi access off, a new token)
 	}, paired, { ...(lan ? { file: lan.file } : {}), ...(lan?.notify ? { notify: lan.notify } : {}), ...(lan?.log ? { log: lan.log } : {}) });
 	const pair = (code = access.pair(), host = access.remote?.host, url = `https://${host}/${token}/pair/${code}`) => (code && host ? { url, rows: qr(url).map((row) => row.map(Number).join("")), code: access.pairCode() } : undefined);
@@ -162,9 +163,10 @@ export async function startGui({ meter, stateDir, toolbox, auto, asks, board, li
 	const control = createControl({ stateDir, loaded: hub?.loaded, toolbox, ...(auto ? { auto } : {}), ...(asks ? { asks: { answer: async (id, json, remote) => { const done = await asks.answer(id, json, remote); await tick(); return done; } } } : {}), ...(board?.drop ? { board: { drop: async (json) => { const done = await board.drop!(json); await tick(); return done; } } } : {}), ...(line ? { line: async (op, json) => { const done = await line(op, json); await tick(); return done; } } : {}), bridge: host?.bridge, grants, ...(lan ? { lan: lan.panel, overlay: lan.overlay } : {}), link, server: panel, tower: tower?.memory ? { ...tower, memory: async (ws, json) => { const done = await tower.memory!(ws, json); await tick(); return done; } } : tower, lookup: (key) => net?.lookup(key), call, csrf, canonical, pair, remoteOn: onRemote, remoteOff: onRemoteOff, paired: { on: () => Boolean(access.remote), ...access.devices, unsaved: access.unsaved }, saveFailed: onSaveFailed, spawn, close: close && (async (kind, json) => (await tick(), close(kind, json, tick))), dismiss: async (key) => typeof key === "string" && Boolean(net?.dismiss?.(key)) && (await tick(), true), dismissAll, mirrors, stop, secret: waitsForSecret, linkRequest: waitsForLinkRequest, trust: trust?.answer, answers: hub && { has: hub.has, replay: hub.replay, ended: hub.ended, send: hub.send, probe: hub.probe, commands: hub.commands, pull: hub.pull, target: async (key) => (await tick(), hub.target(key)) }, docs, answered });
 	let problem: string | undefined, inflight: Promise<void> | undefined, local: Net | undefined;
 	let poll: ReturnType<typeof setInterval> | undefined, stopPages: (() => void) | undefined, stopped = false;
-	const send = (to: ServerResponse, data: string, event?: string) => to.writableEnded || to.write(`${event ? `event: ${event}\n` : ""}data: ${data}\n\n`); // a reading in flight at stop ends after the streams
+	const wire = createWire();
+	const send = (to: ServerResponse, data: string, event?: string) => to.writableEnded || wire.write(to, `${event ? `event: ${event}\n` : ""}data: ${data}\n\n`); // a reading in flight at stop ends after the streams
 	const push = (data: string, event?: string) => clients.forEach((_, c) => send(c, data, event));
-	const readings = createGuiReadings(send);
+	const readings = createGuiReadings(send, wire.behind);
 	// Every headless run's dialogs (docs/specs/2026-11-24-zen-f.md §7.3): a `run-dialogs` event to this computer's own pages only, whatever they watch, sent when they changed. A paired device's stream never gets one (`NO_RELAY`).
 	const runSeen = new Map<ServerResponse, string>();
 	const runDialogs = () => {
@@ -217,7 +219,7 @@ export async function startGui({ meter, stateDir, toolbox, auto, asks, board, li
 		},
 	});
 	const events = (req: IncomingMessage, res: ServerResponse, target: string | null, delta: boolean, remote?: { device: string; net: Network }) => {
-		res.writeHead(200, { ...HEADERS, "content-type": "text/event-stream", connection: "keep-alive" });
+		res.writeHead(200, { ...HEADERS, "content-type": "text/event-stream", connection: "keep-alive", ...(remote ? wire.open(res, req.headers["accept-encoding"]) : {}) });
 		if (remote) remotes.set(res, remote);
 		// `hello` names this stream for the terminal mirrors it attaches (mirror.ts), which end with it; before the net's first reading, after it.
 		const to = (event: string, data: unknown) => send(res, JSON.stringify(data), event), stream = randomBytes(16).toString("hex"), hello = () => to("hello", { stream, build, view });
@@ -236,6 +238,7 @@ export async function startGui({ meter, stateDir, toolbox, auto, asks, board, li
 		req.on("close", () => {
 			clients.delete(res);
 			detach();
+			wire.close(res);
 			remotes.delete(res);
 			runSeen.delete(res);
 			mirrors.close(stream);
@@ -359,7 +362,7 @@ export async function startGui({ meter, stateDir, toolbox, auto, asks, board, li
 			operate.stop();
 			mirrors.stop();
 			clearInterval(idle);
-			clients.forEach((_, c) => c.end());
+			clients.forEach((_, c) => (wire.close(c), c.end()));
 			let open = 2;
 			for (const srv of [server, remoteServer]) {
 				srv.close(() => --open || done());
