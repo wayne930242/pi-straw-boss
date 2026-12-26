@@ -69,7 +69,7 @@ function movedOf(was: string | undefined, is: string | undefined, at: number): "
 	return n(due2) !== n(due) ? (n(due2) < n(due) ? "up" : "down") : n(age2) !== n(age) ? (n(age2) < n(age) ? "up" : "down") : undefined;
 }
 export interface Entry extends TurnRequest {
-	/** A live command trying Skylink: let others pass without giving up its place or marking its process gone. */ away?: true;
+	/** A live command trying Skylink: let others pass without giving up its place or marking its process gone. */ away?: string;
 	v: 1; id: string; line: string; kind: "command" | "join"; state: "waiting" | "offered" | "held"; pid: number; /** When a joined entry's pi started: another process may have its pid later. */ started?: string; /** Linux: that pi's birth, with its pid (procs/proc.ts `bornAs`). */ born?: string; queuedAt: number;
 	/** When its process left the line, or was told to by `turn attach`, or when a joined entry's session was found gone; the place is kept for 15 minutes. */ left?: number;
 	takenAt?: number; program?: Leader; /** The process that ends the program when the wrapper dies. */ guard?: Leader; /** The groups that what the program started leads, where they are not the program's own. */ groups?: Leader[];

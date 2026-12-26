@@ -1,7 +1,10 @@
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { folder, type Host, install, type IO, key, ssh, uninstall } from "./install.ts";
-import { hash, id, load, name, type Reply, save, version } from "./protocol.ts";
+import { hash, id, load, name, type Reply, save, setupDefault, version } from "./protocol.ts";
+import { setTimeout as sleep } from "node:timers/promises";
+import { awakeStep, LATE_MS } from "../server/awake.ts";
+import { resetCommand } from "./project.ts";
 
 const valid = (s: string) => /^[a-zA-Z0-9_][\w.@:-]*$/.test(s);
 const path = (io: IO, host: string) => join(folder(io), `${hash(host)}.host`);
@@ -23,27 +26,41 @@ export async function request(io: IO, h: Host, q: object, file?: string, signal?
 }
 
 /** Only start once. A lost reply, even the first one, can only lead to follow or stop. */
-export async function start(io: IO, h: Host, q: { run: string; cap: number }, file?: string, signal?: AbortSignal) {
-	const end = Date.now() + q.cap + 30000;
+export async function start(io: IO, h: Host, q: { run: string; cap: number; setupMs?: number }, file?: string, signal?: AbortSignal) {
+	const stamp = () => ({ wall: Date.now(), mono: performance.now() });
+	let last = stamp(), awake = 0, woke = false, reconnect: number | undefined;
+	const tick = () => {
+		const now = stamp();
+		if (now.wall - last.wall > 1000 + LATE_MS) woke = true;
+		awake += awakeStep(last, now, 1000); last = now;
+	};
+	const timer = setInterval(tick, 1000);
 	try {
 		for (let tries = 0; ; tries++) {
+			tick(); woke = false;
 			try {
-				return await request(io, h, tries ? { op: "follow", run: q.run } : { op: "start", ...q }, tries ? undefined : file, signal, Math.max(1, end - Date.now()));
+				return await request(io, h, tries ? { op: "follow", run: q.run } : { op: "start", ...q }, tries ? undefined : file, signal, q.cap + (q.setupMs ?? setupDefault) + 30000);
 			} catch (e) {
-				if (e instanceof Refused || signal?.aborted || tries >= 2 || Date.now() >= end) throw e;
+				tick(); reconnect ??= awake;
+				if (e instanceof Refused || signal?.aborted || (!woke && awake - reconnect >= 300000)) throw e;
 				io.err(`skylink: reconnecting to ${h.host} for ${q.run}\n`);
+				if (!woke) await sleep(Math.min(250 * 2 ** tries, 10000), undefined, { signal });
 			}
 		}
 	} catch (e) {
 		if (!(e instanceof Refused)) await request(io, h, { op: "stop", run: q.run }, undefined, undefined, 12000).catch(() => {});
 		throw e;
-	}
+	} finally { clearInterval(timer); }
 }
 
 export async function runSkylink([op, host, flag, ...rest]: string[], io: IO) {
+	if (op === "reset" && host) {
+		try { await resetCommand(io, [host, ...(flag !== undefined ? [flag] : []), ...rest], hosts(io.stateDir)); return 0; }
+		catch (e) { io.err(`skylink: ${(e as Error).message}\n`); return 1; }
+	}
 	if (rest.length || (host && !valid(host)) || !(
 		(op === "add" && host && (!flag || flag === "--closed")) || (op === "remove" && host && (!flag || flag === "--stop")) || (op === "status" && !flag)
-	)) return (io.err("usage: skylink add HOST [--closed] | status [HOST] | remove HOST [--stop]\n"), 2);
+	)) return (io.err("usage: skylink add HOST [--closed] | status [HOST] | remove HOST [--stop] | reset COMMAND [ARG...]\n"), 2);
 	try {
 		if (op === "add") {
 			const h = { host: host!, closed: !!flag, box: "", ready: false };

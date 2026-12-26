@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Readable } from "node:stream";
 
-export const version = 1;
+export const version = 1, setupDefault = 600_000;
 export const id = () => randomBytes(16).toString("hex");
 export const hash = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
 export const name = (x: unknown): x is string => typeof x === "string" && /^[a-f0-9]{32}$/.test(x);
@@ -14,7 +14,7 @@ export function save(file: string, value: unknown) {
 }
 export function load(file: string) { return JSON.parse(readFileSync(file, "utf8")); }
 export interface Grants { connect: boolean; lend: boolean; duty: boolean }
-export interface Check { run: string; cache: string; sha: string; program: string[]; install?: string[]; fresh: boolean; cap: number; bytes: number; trial?: boolean }
+export interface Check { run: string; cache: string; sha: string; program: string[]; install?: string[]; fresh: boolean; cap: number; setupMs?: number; bytes: number; trial?: boolean }
 export interface Reply { v: number; box: string; error?: string; grants?: Grants; pid?: number; base?: string; code?: number; sha?: string; output?: string; busy?: string }
 export const limit = 512 * 1024 * 1024;
 
