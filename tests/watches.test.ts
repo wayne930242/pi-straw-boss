@@ -388,15 +388,15 @@ test("a session missing from a reading for a moment under load keeps its watch; 
 		if (known) w.gone.set("u1", { key: "u1", base: "w1", name: "build", role: "main", live: false });
 		await w.beat(netOf([]));
 		for (let i = 0; i < 3; i++) await w.pass(10_000);
-		assert.deepEqual([w.sent.length, w.watches.list("s1").watches.length], [0, 1]);
+		assert.deepEqual([w.sent.length, (w.watches.list("s1").watches as unknown[]).length], [0, 1]);
 		await w.beat(netOf([unit()]));
 		for (let i = 0; i < 12; i++) await w.pass(10_000);
-		assert.deepEqual([w.sent.length, w.watches.list("s1").watches.length], [0, 1], "back: the next absence counts from its own start");
+		assert.deepEqual([w.sent.length, (w.watches.list("s1").watches as unknown[]).length], [0, 1], "back: the next absence counts from its own start");
 		await w.beat(netOf([unit({ mark: "waiting" })])); await w.pass(RATE_MS);
 		assert.match(w.sent[0]!.text, /mark waiting/, "still watched");
 		await w.beat(netOf([]));
 		for (let i = 0; i < 12; i++) await w.pass(10_000);
-		assert.deepEqual([w.sent.map((x) => x.state).at(-1), w.sent.length, w.watches.list("s1").watches.length], ["gone", 2, 0]);
+		assert.deepEqual([w.sent.map((x) => x.state).at(-1), w.sent.length, (w.watches.list("s1").watches as unknown[]).length], ["gone", 2, 0]);
 		w.watches.stopAll();
 	}
 	const w = world(); await w.add();
