@@ -1,4 +1,5 @@
 import { iso } from "./phrase.ts";
+import { changePark, roleFiles } from '../roles.ts';
 import { addEntry, cutText } from "./logbook.ts";
 import { createHash } from "node:crypto";
 import type { IntercomLike } from "./kit.ts";
@@ -31,6 +32,7 @@ export type Intercom = Pick<IntercomLike, "listSessions" | "send">;
 
 export interface NoticeDeps {
 	book: CarBook;
+	stateDir?: string;
 	wrap?: { ended(id: string): Promise<boolean>; logDir: string };
 	now(): number;
 	/** The server's own intercom connection; undefined while the broker is not connected. */
@@ -126,6 +128,16 @@ export class CarNotices {
 		if (gone && now < gone.next && !towerDue) return;
 		let live: boolean;
 		try { live = (await intercom.listSessions()).some((s) => s.id === file.coordinator); } catch { return; } // the broker cannot be asked: not the coordinator's absence
+		// Keep the notice due while the server waits for room to reopen its owner. The usual delivery resumes after it joins.
+		if (!live && !this.needsNobody(item) && this.d.stateDir) {
+			const records = await roleFiles(this.d.stateDir);
+			const owner = records.find(r => r.record.park?.session === file.coordinator)?.record;
+			if (owner?.park && owner.ended) {
+				this.away.delete(key);
+				changePark(this.d.stateDir, owner.file, owner.ended.at, p => p.wake || p.failed ? p : { ...p, wake: `Your car ${file.car.head.slice(0, 12)} ${state}. A notice is waiting.` });
+				return;
+			}
+		}
 		if (live) this.away.delete(key);
 		else { const wait = gone ? Math.min(gone.wait * 2, MAX_AWAY_MS) : AWAY_MS; this.away.set(key, { next: now + wait, wait }); }
 		const over = record.escalatedAt ?? (this.needsNobody(item) ? record.waivedAt : undefined), sends = record.attempts.filter((a) => a.outcome !== "not-live");

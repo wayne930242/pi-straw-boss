@@ -14,6 +14,7 @@ import { noticeSatisfied, noticeStatus } from "../src/train/cars.ts";
 import { slipBlock } from "./train-guard-rig.ts";
 import { type CarWorld, carWorld, COORD, INTEG, repo } from "./train-car-rig.ts";
 import { SHA_A, SHA_B } from "./train-fixtures.ts";
+import { changePark, loadRecord, parkRole, recordPath, rolesDir } from '../src/roles.ts';
 
 // The table of docs/specs/2026-12-23-car-settle.md over the real car book, its commands and its notice sender: what the sender of a car hears of each state, and what becomes of its todo.
 
@@ -37,7 +38,7 @@ async function world(o: { then?: string[]; todo?: string; successor?: Record<str
 	const start = (book: CarBook) => {
 		w.cars.book = book;
 		const todos = (w.cars.todos = new CarTodos({ book, now: w.now, successor }));
-		return new CarNotices({ book, todos, successor, now: w.now, intercom: () => intercom, tower: () => "sb-tower-wa", wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file, book.slips()), post: async (file, entry, steps) => postSteps(w.stateDir, o.pool === false ? undefined : checkout, file, entry, steps, `session:${file.coordinator}`, w.now()) });
+		return new CarNotices({ book, todos, successor, stateDir: w.stateDir, now: w.now, intercom: () => intercom, tower: () => "sb-tower-wa", wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file, book.slips()), post: async (file, entry, steps) => postSteps(w.stateDir, o.pool === false ? undefined : checkout, file, entry, steps, `session:${file.coordinator}`, w.now()) });
 	};
 	let notices = start(w.book);
 	w.tick(60 * SECOND); // the sessions have had their time to ask since the start
@@ -148,6 +149,21 @@ test("a session without the new sb is told as before, each state with a wake, it
 	assert.deepEqual(t.sent.map((s) => [s.to, s.noWake]), [[COORD, undefined], [COORD, undefined]]);
 	assert.match(t.sent[0]!.text, /Complete the car todo with this receipt as evidence/);
 	assert.match(t.sent[1]!.text, /You still do: check ws01$/);
+});
+
+for (const state of ['returned', 'landed'] as const) test(`a ${state} car wakes a parked coordinator, not the tower or the pool`, async () => {
+	const t = await world({ then: ['Check the release.'] });
+	await t.set('received'); await t.work(); await t.tick(); t.sent.length = 0; t.live.delete(COORD);
+	const dir = t.w.stateDir, file = join(t.w.root, 'main.jsonl'), path = recordPath(dir, file), at = t.w.now();
+	mkdirSync(rolesDir(dir), { recursive: true });
+	writeFileSync(path, JSON.stringify({ role: 'main', pane: 'p', tab: 't', workspace: 'wA', file, at }));
+	parkRole(dir, file, 'p', at, { session: COORD, name: 'Demo', until: at + 86400000, why: 'CI', links: [], tickets: [] });
+	await t.set(state); await t.tick();
+	for (let i = 0; i < 20; i++) await t.tick(60 * SECOND);
+	assert.match(loadRecord(path)?.park?.wake ?? '', new RegExp(state));
+	assert.deepEqual(t.sent, []); assert.deepEqual(readItems(dir, poolKey(t.checkout).key), []);
+	changePark(dir, file, at, () => undefined); t.live.add(COORD);
+	await t.work(); await t.tick(); await t.tick(); assert.deepEqual(t.sent.map(s => s.to), [COORD]);
 });
 
 for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a landing wakes nobody; its steps are one pool item, and a return goes to the tower`, async () => {
