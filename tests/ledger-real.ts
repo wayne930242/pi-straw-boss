@@ -6,8 +6,8 @@ import type { Agent } from "./fakes.ts";
 // pi-todo-ledger itself in place of its fake (ledger-fake.ts), for the random days of car-random.ts: SB_LEDGER names a checkout of it with its packages installed. It needs pi's own session file, since a move or an import reads that. Nothing in it is changed.
 
 export const realLedger = process.env.SB_LEDGER;
-export async function attachReal(agent: Pick<Agent, "id" | "on" | "emit" | "tools">, journals: string, cwd: string): Promise<{ file: string; branch(): unknown[] }> {
-	const { default: extension } = await import(pathToFileURL(join(realLedger!, "src/index.ts")).href), handlers = new Map<string, ((e: unknown, ctx: unknown) => unknown)[]>();
+export async function attachReal(agent: Pick<Agent, "id" | "on" | "emit" | "tools">, journals: string, cwd: string, source = realLedger): Promise<{ file: string; branch(): unknown[] }> {
+	const { default: extension } = await import(pathToFileURL(join(source!, "src/index.ts")).href), handlers = new Map<string, ((e: unknown, ctx: unknown) => unknown)[]>();
 	const manager = SessionManager.create(cwd, journals, { id: agent.id });
 	manager.appendMessage({ role: "user", content: "start", timestamp: Date.now() }); // pi writes the journal from here on
 	const ctx = { hasUI: false, cwd, ui: { notify: () => {} }, sessionManager: manager };

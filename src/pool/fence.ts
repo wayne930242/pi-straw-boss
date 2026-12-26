@@ -32,7 +32,7 @@ function heldBy(stateDir: string, t: unknown, session: string): { m: PoolMark; i
 /** The claim says which cars its work rides in, as its copy does. */
 function noteCars(stateDir: string, { m, it }: { m: PoolMark; it: Item }, cars: string[]): void {
 	if (JSON.stringify(it.claim!.cars ?? []) === JSON.stringify(cars)) return;
-	updateItem(stateDir, m.key, m.item, m.claim, (x) => (({ cars: _c, ...claim }) => ({ ...x, claim: { ...claim, ...(cars.length ? { cars } : {}) } }))(x.claim!));
+	updateItem(stateDir, m.key, m.item, m.claim, (x) => (({ cars: _c, ...claim }) => ({ ...x, ...(x.from?.give&&{from:{...x.from,carHeld:cars.length?true:undefined,carBack:undefined}}), claim: { ...claim, ...(cars.length ? { cars } : {}) } }))(x.claim!));
 }
 /** A closing session's last word on its claims: its list goes with it, and a write that was busy at the hand-over is made now. Throws when one still cannot be written. */
 export function keepCars(stateDir: string, session: string, branch: readonly unknown[]): void {

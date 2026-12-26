@@ -1,5 +1,5 @@
 import { test } from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, utimesSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, utimesSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -57,10 +57,26 @@ test('eight-day room and todo ages, notice marks and last accepted give survive 
  };
  await run();now+=8*86400000;await run();S.updateItem(slot.stateDir,key,id,1,x=>({...x,state:'done',claim:undefined}));const p=(await run())!;assert.equal(p.room,first);assert.equal(p.rows[0]!.todos[0]!.at,first);assert.equal(p.rows[0]!.old,1);assert.equal(p.rows[0]!.lastGive,first);assert.equal(sent,1);
 });
+test('digest lines can return and earlier duty owners disappear',()=>{
+ let size=0;const d=seatDigest([],marks=>size=JSON.stringify(marks).length);assert.ok(d('box:one',0,['absent']));d('box:one',61000,[]);assert.ok(d('box:one',122000,['absent']));
+ for(let i=0;i<30;i++)d(`box:${i}`,i*61000,['line']);assert.ok(size<500);
+});
+test('reports shed 300 sessions and their 6000 todos after 60 days',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'marks-')),slot=slotOf(root,{HOME:root}),dir=join(slot.stateDir,'capacity');mkdirSync(dir,{recursive:true});let now=Date.now();const sample=boxSampler(slot,'1',()=>now);
+ for(let i=0;i<=300;i++){
+  const session=`s${i}`;now+=i===300?60*86400000:3600000;if(i)rmSync(join(dir,`s${i-1}.json`));
+  if(i<300)writeCap(dir,{v:1,session,updated:now,doing:[],ready:[],open:20,todos:Array.from({length:20},(_,k)=>({id:k+1,subject:`Test module ${k}`}))});
+  const mains=i===300?[]:[{session,name:'m',workspace:'w',state:'idle',points:0,ready:0,moved:now}];
+  writeFileSync(join(dir,'_device.json'),JSON.stringify({v:1,at:now,points:0,budget:4,load1:0,cores:8,ready:0,open:1,unattended:true,mains}));
+  await sample('box','desk',mains.map(m=>({...m,role:'main',workers:[],worked:now})),mains.map(m=>({id:m.session})),()=>true,async()=>'delivered',new Set());
+ }
+ assert.ok(statSync(join(dir,'_box.json')).size<1024);
+});
 test('a child launched after the report blocks closing immediately',()=>{
  const root=mkdtempSync(join(tmpdir(),'close-give-')),parent={workspace_id:'w',tab_id:'t',pane_id:'p',agent_session:{value:join(root,'time_main.jsonl')}};
  assert.equal(reportChildren(parent,[parent],Date.now()),false);
  const folder=join(root,'artifacts','main','subagent-activity');mkdirSync(folder,{recursive:true});writeFileSync(join(folder,'child.json'),'{}');
  const child={...parent,pane_id:'c',agent:'pi',agent_status:'working',agent_session:{value:join(root,'time_child.jsonl')}};
  assert.equal(reportChildren(parent,[parent,child],Date.now()),true);
+ const old=new Date(Date.now()-3*86400000);writeFileSync(child.agent_session.value,'{}');utimesSync(child.agent_session.value,old,old);utimesSync(join(folder,'child.json'),old,old);child.agent_status='idle';assert.equal(reportChildren(parent,[parent,child],Date.now()),false);
 });

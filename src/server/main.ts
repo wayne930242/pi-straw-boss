@@ -15,6 +15,7 @@ import { createGuiLink, elsewhereLink, type GuiLink, inProcessLink, NO_LINK } fr
 import { herdrListens, intercomOf, RESTART_EVERY_MS, runsAs, serverEnv } from "./client.ts";
 import { serverAttention } from "./attention.ts";
 import { createAllows } from "./allows.ts";
+import {readCaps} from '../capacity.ts';
 import {reportChildren} from './gives.ts';
 import {handleOf} from './unitstop.ts';
 import {reportCloseRefusal} from '../pool/give.ts';
@@ -862,7 +863,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 				if(!f||!waitsHub?.delegateHears(f.session,f.openedFor))return;
 				const id=f.session,member=(await client?.listSessions())?.find(x=>x.id===id),all=await panes(cfg.run),pane=all.find(p=>p.pane_id===member?.herdrLocation?.paneId);
 				if(!pane||pane.tokens?.sb_role!=='main'||pane.tokens.sb_opened_by?.startsWith('link:')&&pane.tokens.sb_opened_by!==`link:${a.from}`)return;
-				const why=reportCloseRefusal({standing:pane.tokens.sb_duty==='standing'||f.duty==='standing',turn:!['idle','done'].includes(pane.agent_status??''),child:reportChildren(pane,all,now()),dialog:hub.answerable().some(x=>x.key===id),item:devicePool(slot.stateDir)?.some(x=>!!x.from?.give&&x.claim?.by===id),car:cars?.book.carHolders().has(id)});
+				const why=reportCloseRefusal({standing:pane.tokens.sb_duty==='standing'||f.duty==='standing',turn:!['idle','done'].includes(pane.agent_status??''),child:reportChildren(pane,all,now(),readCaps(join(slot.stateDir,'capacity'),now(),true).find(c=>c.session===id)?.runs),dialog:hub.answerable().some(x=>x.key===id),item:devicePool(slot.stateDir)?.some(x=>!!x.from?.give&&x.claim?.by===id),car:cars?.book.carHolders().has(id)});
 				if(why){stopResults.set(id,why);return;}
 				if(a.reason==='report-wrap'){
 					const sent=await tellVia(()=>client,serverId(slot),'capacity_notice')(id,'Your duty asks you to wrap up. Use boss_wrap when your work is clear.');stopResults.set(id,sent?'wrap requested':'wrap not delivered');return;

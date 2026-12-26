@@ -142,7 +142,7 @@ const entries: RosterEntry[] = (() => {
 	for (const who of ["dave", "eve"] as const) log.push(addEntry({ state: view(log), signer: alice, record: DEVICES[who], label: LABELS[who], attended: false, ...det(`add-${who}`) }));
 	return log;
 })();
-function rig(who: "alice" | "dave" | "eve", o: { pool?: boolean; share?: 'presence'|'status' } = {}) {
+function rig(who: "alice" | "dave" | "eve", o: { pool?: boolean; share?: 'presence'|'status'; gives?:boolean } = {}) {
 	const keys = DEVICES[who], dir = join(root, who, "link"), project = join(root, `${who}-projects`), stateDir = join(root, who, "state");
 	mkdirSync(join(project, "app"), { recursive: true });
 	mkdirSync(stateDir, { recursive: true });
@@ -150,17 +150,31 @@ function rig(who: "alice" | "dave" | "eve", o: { pool?: boolean; share?: 'presen
 	store.ensure();
 	writeDevice(store, keys, LABELS[who]);
 	writeTeam(store, entries, keys);
-	const sink = createPoolLink({ stateDir, now: () => Date.now(), log: () => {}, project: () => project });
+	const sink = createPoolLink({ stateDir, now: () => Date.now(), log: () => {}, project: () => project, giveAllowed:m=>o.gives===true&&m.from===alice.id });
 	const holder = new LinkHolder({
 		runsOn: () => true, store, isHolder: () => true, attended: () => who === "alice", net: async () => netOf([[`tower-${who}`, `w-${who}`, `label-${who}`, project]]), relay: clientFor(relay),
 		config: () => ({ teams: new Map([[TEAM_HEX, { project, share: o.share??'status' as const, name: "moldplan" }]]), trust: new Map([[alice.id, "dispatch" as const]]), problems: [] }),
 		boardDir:join(stateDir,'board'),boardMinMs:10,offer: () => {}, notify: () => {}, backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000, capsMs: 3600_000, capsMinMs: 5,
 		...(o.pool !== false ? { pool: sink } : {}),
+		...(o.gives&&{waits:{take:async()=>true} as never}),
 	});
 	cleanup.push(() => holder.stop());
 	return { holder, stateDir, project };
 }
 
+test('a sleeping duty holder receives the finish from the relay after restarting',async()=>{
+ relay.addTeam(TEAM,[alice.id,dave.id,eve.id],entries);
+ const a=rig('alice',{gives:true}),box=rig('dave',{gives:true}),other=rig('eve',{gives:true});
+ await Promise.all([a.holder.start(),box.holder.start(),other.holder.start()]);
+ await until(()=>[a,box].every((peer,i)=>[i?alice:dave,eve].every(device=>peer.holder.capsFor(TEAM_HEX,device.id).includes('report.v1'))),5000,'report caps');
+ const project=join(a.project,'app'),key=poolKey(project).key,posted=postItem(a.stateDir,{project,by:'session:duty',task:{subject:'Review'},now:Date.now(),device:{to:'box',give:{to:'alpha',brief:'check'}}});
+ await pushItem({stateDir:a.stateDir,key,id:posted.id,target:{team:TEAM_HEX,device:dave.id,label:'box'},now:Date.now(),send:(...args)=>a.holder.sendPool(...args)});
+ await until(()=>readItem(a.stateDir,key,posted.id)?.state==='sent',5000,'give accepted');
+ const pushId=readItem(a.stateDir,key,posted.id)!.away!.pushId;
+ await a.holder.stop();await box.holder.sendPool(TEAM_HEX,alice.id,{op:'finished',round:1,item:posted.id,pushId,report:{branch:'test',sha:'none',review:'ok',open:'',results:'passed'}});
+ assert.equal(readItem(a.stateDir,key,posted.id)?.away?.finished,undefined);
+ const next=rig('alice',{gives:true});await next.holder.start();await until(()=>readItem(next.stateDir,key,posted.id)?.away?.finished?.results==='passed',5000,'replayed finish');
+});
 test('a presence team with a pool sink sends no pool fields',async()=>{
  relay.addTeam(TEAM,[alice.id,dave.id,eve.id],entries);const a=rig('alice'),policy={share:'status' as 'presence'|'status'},d=rig('dave',policy),e=rig('eve');
  postItem(d.stateDir,{project:d.project,by:'boss',now:1,task:{subject:'Private'}});await Promise.all([a.holder.start(),d.holder.start(),e.holder.start()]);

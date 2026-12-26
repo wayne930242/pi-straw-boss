@@ -3,7 +3,7 @@ import { test, type TestContext } from 'node:test';
 import { mkdtempSync, mkdirSync, rmSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {createLinkWaits} from '../src/server/linkwaits.ts';
+import {createLinkWaits,readWaits} from '../src/server/linkwaits.ts';
 import {slotOf} from '../src/server/record.ts';
 import {loadMemory} from '../src/server/towermemory.ts';
 import {takeLock} from '../src/server/trainlock.ts';
@@ -11,18 +11,25 @@ import {waitList} from '../src/server/waitlist.ts';
 import {opener} from '../src/opener.ts';
 import {claimItem,putItem,findItem} from '../src/pool/store.ts';
 import {World} from './fakes.ts';
+import {boxRecord} from '../src/seat.ts';
 import {giveOf} from '../src/pool/give.ts';
 const hour=3600000;
-function rig(t: TestContext, live:()=>string[]) {
+function rig(t: TestContext, live:()=>string[],read:()=>string=()=> 'ok') {
 	const root = mkdtempSync(join(tmpdir(), 'duty-')), slot = slotOf(root, { HOME: root }); t.after(() => rmSync(root, { recursive: true, force: true }));
 	let now = Date.now(), seq = 0; const posts:any[]=[];
 	const router = createLinkWaits({ slot, now: () => now, log() {}, locale: () => 'en', workspaces: live, deviceId: () => 'local', selfLabel: () => 'local', caps: () => ['tower.wait','tower.standing'], box: (_:any, d:any) => d === 'box',
-		net: async () => ({ sessions: ['beta'].map(id => ({ id, name: id, herdrLocation: { paneId: id } })), ps: ['beta'].map(id => ({ pane_id: id, workspace_id: 'w2', tokens: {sb_role: 'main', sb_duty: 'standing'} })) }),
+		net: async () => {if(read()==='failed')throw Error('net unavailable'); return { sessions: (read()==='partial'?[]:['beta']).map(id => ({ id, name: id, herdrLocation: { paneId: id } })), ps: ['beta'].map(id => ({ pane_id: id, workspace_id: 'w2', tokens: {sb_role: 'main', sb_duty: 'standing'} })) };},
 		post: async (_:any,to:any,x:any)=>(posts.push([to,x]),true), send: async () => ({ ok: true }) } as never);
 	const lock = takeLock(join(root,'boxes','local'),'main',{train:'beta',step:0});assert.ok(lock.ok);
 	const take = () => router.take({ team:'team', from:'box', fromShort:'peer', fromLabel:'l', text:'x', wait:{ id:(++seq).toString(16).padStart(32,'0'), state:'open', kind:'question', owner:'', what:'t', handle:'' } } as never, 'w1');
 	return { slot, router, take, posts, step:(ms:number)=>{now+=ms;}, now:()=>now, cards:(ws:string)=>loadMemory(slot,ws).memory.entries.map((e:any)=>[e.state,e.card?.happened]) };
 }
+for(const gap of ['reload','failed','partial'])test(`open warning survives ${gap} until a complete reading`,async t=>{
+ let read='ok';const r=rig(t,()=>['w1','w2'],()=>read);await r.take();r.step(5*hour);await r.router.tick();assert.equal(r.cards('w1')[0][0],'open');
+ const seat=boxRecord(r.slot.stateDir);read=gap;if(gap==='reload')seat.write({...seat.read(),heir:'beta',until:r.now()+60000});await r.router.tick();assert.equal(r.cards('w1')[0][0],'open');
+ answer(r,1);await r.router.tick();assert.equal(r.cards('w1')[0][0],'open');read='ok';r.step(hour);await r.router.tick();assert.equal(r.cards('w1')[0][0],'resolved');assert.equal(readWaits(r.slot,'w1').entries[0]?.boxWarned,undefined);
+ await r.take();r.step(5*hour);await r.router.tick();assert.equal(r.cards('w1').filter((c:string[])=>c[0]==='open').length,1);
+});
 test('C1 the workspace of the open card closes; more questions become overdue',async t=>{
 	let live=['w1','w2'];const r=rig(t,()=>live);await r.take();r.step(5*hour);await r.router.tick();assert.equal(r.cards('w1').length,1);
 	live=['w2'];await r.take();await r.take();r.step(5*hour);await r.router.tick();await r.router.tick();assert.equal(r.cards('w2').filter((c:string[])=>c[0]==='open').length,1);

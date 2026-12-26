@@ -144,12 +144,16 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	async function lease(key: string, it: Item, now: number): Promise<void> {
 		const n = it.claim!.n, carried = it.claim!.cars ?? [], place = placeOf(it.claim!, carried);
 		// Asked before its holder: from the receipt on the work is the train's, whoever is here.
-		if (inFlight(place)) return;
-		const { facts, file, copy, parked } = holderOf(it, now), verdict = leaseVerdict(facts, now);
 		if(it.from?.give){
-			if(!parked&&!it.from.finished)recoveredGive(d.stateDir,key,it,copy??latestCopy(fileOf(lineageHead(d.stateDir,it.claim!.by)),it.id,n),place?.is==='landed'&&now-place.at>=DEAD_HOLD_MS);
+			if(it.from.finished||it.from.ending)return;
+			const {parked,copy}=holderOf(it,now);if(parked)return;
+			const task=copy??latestCopy(fileOf(lineageHead(d.stateDir,it.claim!.by)),it.id,n);
+			const cars=[...new Set([...carried,...ridingLinks(task)])];
+			recoveredGive(d.stateDir,key,it,task,cars,cars.length===carried.length?place:placeOf(it.claim!,cars),now);
 			return;
 		}
+		if (inFlight(place)) return;
+		const { facts, file, copy, parked } = holderOf(it, now), verdict = leaseVerdict(facts, now);
 		if ((facts.kind === "live" || facts.kind === "handed") && it.claim!.deadSince !== undefined) updateItem(d.stateDir, key, it.id, n, (x) => (({ deadSince: _d, ...c }) => ({ ...x, claim: c }))(x.claim!)); // seen live again: a later death gets its own 30 minutes (review F006)
 		if (parked) return; // not even a car result releases a claim while its copy is parked
 		if (facts.kind === "dead" && it.claim!.deadSince === undefined) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, deadSince: now } }));

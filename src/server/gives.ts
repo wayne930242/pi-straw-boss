@@ -1,12 +1,15 @@
-import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
+import {mkdirSync,writeFileSync,readFileSync,statSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {readTopic,topicsDir,topicCovers,taskTargets} from '../topic.ts';
 import {claimItem,devicePool,findItem,poolKey,updateItem} from '../pool/store.ts';
 import type {Pane} from '../herdr.ts';
-import {subagents} from '../netdata.ts';
+import {subagentsOfAll} from '../netdata.ts';
+import {living} from './living.ts';
+import {holdsPark} from '../waitparking.ts';
+import {backWord,inFlight,type Where} from './carplace.ts';
 import {receivedRefusal,rosterSender,heldRefusal} from '../pool/target.ts';
-import type {Item} from '../pool/rule.ts';
+import {DEAD_HOLD_MS,type Item} from '../pool/rule.ts';
 import {handleOf} from './unitstop.ts';
 import type {PoolBoxDeps} from './poolbox.ts';
 import {readWorkers,modelRefusal} from './workeropen.ts';
@@ -18,17 +21,30 @@ import {readRecords} from '../roles.ts';
 import {idOfFile} from '../stragglerscan.ts';
 import {finishOf} from '../pool/give.ts';
 import {handItem} from '../pool/store.ts';
-export const reportChildren=(pane:Pane,all:Pane[],now:number)=>subagents(pane,all,now,Infinity).some(row=>!row.ended);
+export function reportChildren(pane:Pane,all:Pane[],now:number,runs?:readonly string[]){
+ const rows=subagentsOfAll(all,now,Infinity)(pane).filter(r=>!r.ended);
+ return living(rows,all,runs,now,file=>{try{return statSync(file).mtimeMs;}catch{return undefined;}}).live.length>0;
+}
 export class NoTowerYet extends Error {}
 export const TOWER_WAIT_MS=15*60000;
 
 /** The lease supplies evidence only. A give is never released into the ordinary pool. */
-export function recoveredGive(dir:string,key:string,it:Item,copy:Record<string,unknown>|undefined,landed:boolean){
- if(!it.claim||it.from?.finished||it.from?.ending)return;
+export function recoveredGive(dir:string,key:string,it:Item,copy:Record<string,unknown>|undefined,cars:readonly string[],place:Where|undefined,now:number){
+ const f=it.from,c=it.claim;
+ if(!c||!f?.give||f.finished||f.ending)return;
+ const open=copy&&copy.status!=='deleted'&&copy.status!=='completed';
+ const inCar=!!cars.length||!!place;
+ const carHeld=inFlight(place)||undefined,carBack=place?.is==='back'?backWord(place):undefined;
  let finished:ReturnType<typeof finishOf>|undefined;
- if(copy?.status==='completed')try{finished=finishOf(copy);}catch(e){if(!landed)throw e;}
- if(!finished&&landed)finished={branch:'none',sha:'none',review:'car landed',open:'',results:`Landed: ${it.claim.cars?.join(', ')}`};
- if(finished)updateItem(dir,key,it.id,it.claim.n,x=>x.from?.finished||x.from?.ending?undefined:{...x,from:{...x.from!,finished}});
+ if(!open&&(!inCar||place?.is==='landed')){
+  if(copy?.status==='completed')try{finished=finishOf(copy);}catch(e){if(!cars.length)throw e;}
+  if(!finished&&cars.length&&place?.is==='landed'&&now-place.at>=DEAD_HOLD_MS)
+   finished={branch:'none',sha:'none',review:'car landed',open:'',results:`Landed: ${cars.join(', ')}`};
+ }
+ if(finished||carHeld!==f.carHeld||carBack!==f.carBack)updateItem(dir,key,it.id,c.n,x=>{
+  if(x.from?.finished||x.from?.ending||x.claim?.by!==c.by||JSON.stringify(x.claim.cars)!==JSON.stringify(c.cars))return;
+  return {...x,from:{...x.from!,carHeld,carBack,finished}};
+ });
 }
 
 export interface GiveDeps {box:string; facts:readonly Pick<MainFacts,'session'|'role'|'duty'|'name'|'openedFor'>[];allowed(id:string,opener?:string):boolean;cwd(id:string):string|undefined;tell(id:string,text:string):Promise<unknown>}
@@ -46,7 +62,7 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
    }
   }
   if(f.reported===undefined&&f.ending){
-   await d.send(f.team,f.device,{op:'refuse',item:it.id,pushId:f.pushId,why:f.ending});
+   if(rosterSender(dir,f)!=='absent')await d.send(f.team,f.device,{op:'refuse',item:it.id,pushId:f.pushId,why:f.ending});
    updateItem(dir,key,it.id,undefined,x=>x.from?.pushId===f.pushId?{...x,from:{...x.from,reported:now}}:undefined);
   }
   return;
@@ -59,22 +75,28 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  if(end)return home(it,end);
  if(!local)return;
  const missing=(session?:string)=>{
-  const out=session&&closeoutOf(dir,session)?.record;
-  if((out&&out.step==='closed'&&out.taken?.how!=='reopen')||(session&&readRecords(dir).some(r=>idOfFile(r.record.file)===session&&r.record.wrapped)))return home(it,'its main closed');
-  if(f.missingSince===undefined)updateItem(dir,key,it.id,it.claim?.n,x=>x.from?.pushId===f.pushId&&!x.from.finished?{...x,from:{...x.from,missingSince:now}}:undefined);
-  else if(now-f.missingSince>=OPENING_MS)return home(it,'its main was absent for 15 minutes');
+  const since=it.claim?.at??f.at,out=session&&closeoutOf(dir,session)?.record;
+  const rec=session?readRecords(dir).find(r=>idOfFile(r.record.file)===session)?.record:undefined;
+  if(rec?.park&&rec.park.session===session&&holdsPark(rec.park,now))return present();
+  if(f.carBack)return home(it,`its car came back: ${f.carBack}`);
+  if((out&&out.at>=since&&out.step==='closed'&&out.taken?.how!=='reopen')||(rec?.wrapped!==undefined&&rec.wrapped>=since))return home(it,'its main closed');
+  const gap=Math.max(0,now-(f.missingSince??now)),absentMs=(f.absentMs??0)+(gap<=180000?gap:0);
+  if(absentMs>=OPENING_MS)return home(it,'its main was absent for 15 minutes');
+  updateItem(dir,key,it.id,it.claim?.n,x=>x.from?.pushId===f.pushId&&!x.from.finished?{...x,from:{...x.from,missingSince:now,absentMs}}:undefined);
  };
- const present=()=>{if(f.missingSince!==undefined)updateItem(dir,key,it.id,it.claim?.n,x=>x.from?.pushId===f.pushId?{...x,from:{...x.from,missingSince:undefined}}:undefined);};
+ const present=()=>{if(f.missingSince!==undefined)updateItem(dir,key,it.id,it.claim?.n,x=>x.from?.pushId===f.pushId?{...x,from:{...x.from,missingSince:undefined,absentMs:undefined}}:undefined);};
  if(g.line&&!f.granted&&!it.claim)return;
  const targets=local.facts.filter(m=>m.role==='main'&&m.duty!=='worker'&&local.allowed(m.session,m.openedFor));
  const main=it.claim?.by,existing=main&&lineageHead(dir,main);
  if(it.claim){
  const c=it.claim;
  const who=targets.find(m=>m.session===existing);
- if(!f.finished&&!c.cars?.length){
-  if(!who)return missing(existing);
-  present();
-  if(who.session!==c.by)handItem(dir,key,it.id,c.n,who.session,now,c.by);
+ if(!f.finished){
+  if(!who&&!f.carHeld)return missing(existing);
+  if(who){
+   present();
+   if(who.session!==c.by)handItem(dir,key,it.id,c.n,who.session,now,c.by);
+  }
  }
  if(f.finished||f.begun){
  if(f.delivered===2)return;
@@ -91,8 +113,10 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  }
  return;
  }
- const fresh=g.to==='new',targetId=(f.round??1)>1?lineageHead(dir,g.to):g.to;
- const matches=targets.filter(m=>m.session===targetId||m.name===targetId||handleOf(local.box,m.session).startsWith(targetId));
+ const fresh=g.to==='new';
+ const original=readRecords(dir).flatMap(({record})=>record.role==='main'&&record.file?[idOfFile(record.file)]:[]).filter(id=>id===g.to||handleOf(local.box,id).startsWith(g.to));
+ const targetId=lineageHead(dir,original.length===1?original[0]!:g.to);
+ const matches=targets.filter(m=>m.session===targetId||m.name===g.to||handleOf(local.box,m.session).startsWith(g.to));
  if(!fresh&&!matches.length)return missing(targetId);
  if(!fresh&&matches.length>1)return home(it,'no unique report matches the requested main');
  present();

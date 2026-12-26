@@ -7,7 +7,11 @@ import {createPoolBox,NoTowerYet,type PoolBoxDeps} from '../src/server/poolbox.t
 import {createPoolWatch} from '../src/server/poolwatch.ts';
 import {createPoolLink} from '../src/pool/away.ts';
 import {recordPath} from '../src/roles.ts';
-import {registerPoolFence} from '../src/pool/fence.ts';
+import {giveWorld,boxLedger,deskId,team} from './box-ledger.ts';
+import {writeCloseout,closeoutPath} from '../src/closeout.ts';
+import {decide,sendDecision} from '../src/server/giveverdict.ts';
+import {seatReporter} from '../src/server/seatdigest.ts';
+import {handleOf} from '../src/server/unitstop.ts';
 import {handOnClaims} from '../src/pool/lineage.ts';
 import {claimFile,findItem,putItem,returnItem,updateItem} from '../src/pool/store.ts';
 import {applyGive} from '../src/pool/give.ts';
@@ -16,41 +20,52 @@ import type {Item} from '../src/pool/rule.ts';
 const min=60000,id='p_abcdefghij',pushId='c'.repeat(32),result={branch:'none',sha:'none',review:'checked',open:'',results:'red'};
 function rig(to='alpha'){
  const dir=mkdtempSync(join(tmpdir(),'give-life-')),mac=join(dir,'desk'),project=join(dir,'repo');mkdirSync(project);mkdirSync(mac);
- let now=Date.now(),no:string|undefined,offline=false,tower=true;
+ let now=Date.now(),offline=false,tower=true;
  const news:string[]=[],messages:PoolWire[]=[],mains=['alpha','beta'];
+ const env=giveWorld(dir,()=>now,mains);
  const post:Item={v:1,id,project:join(mac,'repo'),state:'open',kind:'once',task:{subject:'test'},history:[],runs:0,device:{to:'box',give:{to,brief:'check'}},posted:{at:now,by:'session:duty'}};mkdirSync(post.project);
- const head={pushId,item:id},peer={team:'t',label:'box',device:'box',now,pushId};
+ const head={pushId,item:id},peer={team,label:'box',device:'box',now,pushId};
  putItem(mac,post.project,id,()=>homeTake(pushed(post,peer),{...head,op:'ack'},'box',now).item);
- putItem(dir,project,id,()=>targetTake(receivedItem(pushBody(post),{...peer,item:id,device:'desk',project}),{...head,op:'confirm'},'desk',now).item);
+ putItem(dir,project,id,()=>targetTake(receivedItem(pushBody(post),{...peer,item:id,device:deskId,project}),{...head,op:'confirm'},deskId,now).item);
  const key=findItem(dir,id)!.key,item=()=>findItem(dir,id)!.item,desk=()=>findItem(mac,id)!.item;
- const d:PoolBoxDeps={stateDir:dir,now:()=>now,log(){},checkReceived:()=>no,reports:()=>({box:'box',facts:mains.map(session=>({role:'main',session,name:session})),cwd:()=>project,allowed:()=>true,tell:async(_,s)=>{news.push(s);return 'delivered';}}),send:async(_,__,raw)=>{if(offline)throw Error('asleep');const m=decodePool(encodePool(raw));messages.push(m);updateItem(mac,findItem(mac,id)!.key,id,undefined,x=>'round' in m?applyGive(x,m,'box',now):homeTake(x,m,'box',now).item);},open:async w=>{if(!tower)throw new NoTowerYet('not up');return {main:w.claim.id};}};
- const listeners=new Map<string,((v:unknown)=>void)[]>();const events={on:(e:string,f:(v:unknown)=>void)=>listeners.set(e,[...listeners.get(e)??[],f]),emit:(e:string,v:unknown)=>listeners.get(e)?.forEach(f=>f(v))};
- registerPoolFence({pi:{events},cfg:{now:d.now,cwd:()=>project},guiDir:dir,me:()=>mains[0],s:{}} as never);
- return {dir,project,key,news,messages,mains,item,desk,tick:()=>createPoolBox(d).tick(),step:(n:number)=>now+=n*min,now:d.now,refuse:(s:string)=>no=s,sleep:(s:boolean)=>offline=s,tower:(up:boolean)=>tower=up,
- begin:()=>updateItem(dir,key,id,1,x=>({...x,claim:{...x.claim!,imported:now},from:{...x.from!,begun:now}})),
- change:(status:string)=>events.emit('todo:changed',{sessionId:mains[0],tasks:[{id:1,uid:item().claim!.uid,status,subject:'test',metadata:{pool:{key,item:id,claim:1},report:result}}]})};
+ const d:PoolBoxDeps={stateDir:dir,now:()=>now,log(){},reports:()=>({box:'box',facts:env.facts(),cwd:()=>project,allowed:()=>true,tell:async(_,s)=>{news.push(s);return 'delivered';}}),send:async(_,__,raw)=>{if(offline)throw Error('asleep');const m=decodePool(encodePool(raw));messages.push(m);updateItem(mac,findItem(mac,id)!.key,id,undefined,x=>'round' in m?applyGive(x,m,'box',now):homeTake(x,m,'box',now).item);},open:async w=>{if(!tower)throw new NoTowerYet('not up');return {main:w.claim.id};}};
+ const ledgers=new Map<string,Awaited<ReturnType<typeof boxLedger>>>();
+ const ledger=async()=>{const by=item().claim!.by;if(!ledgers.has(by))ledgers.set(by,await boxLedger(dir,project,by,d.now));return ledgers.get(by)!;};
+ const seat:string[]=[];
+ const tick=async()=>{
+  await createPoolBox(d).tick();
+  if(!offline)await seatReporter(mac)('duty',now,{device:'box',label:'box',at:now,reports:{sb:'1',points:1,more:0,rows:[]}},async text=>{seat.push(text);return true;});
+ };
+ return {dir,mac,project,key,news,seat,messages,mains,item,desk,...env,tick,step:(n:number)=>now+=n*min,now:d.now,sleep:(s:boolean)=>offline=s,tower:(up:boolean)=>tower=up,
+ begin:async()=>{await (await ledger()).begin();assert.ok(item().from?.begun,'real ledger imported');},
+ change:async(status:string,results='red')=>{const l=await ledger(),n=item().claim!.n;await l.execute(status==='deleted'?{action:'delete',id:n}:{action:'update',id:n,status,metadata:{report:{...result,results}}});}};
 }
+function journal(w:ReturnType<typeof rig>,extra:object={},copy?:object){
+ const file=join(w.dir,'2026-12-02T00-00-00-000Z_alpha.jsonl');mkdirSync(join(w.dir,'roles'),{recursive:true});writeFileSync(recordPath(w.dir,file),JSON.stringify({role:'main',file,pane:'w:p',tab:'w:t',workspace:'w',at:1,...extra}));
+ if(copy)writeFileSync(file,JSON.stringify({type:'custom',customType:'todo/v1',data:{v:1,nextId:2,tasks:[{id:1,uid:w.item().claim?.uid,subject:'test',metadata:{pool:{key:w.key,item:id,claim:1},report:result},...copy}]}})+'\n');return file;
+}
+for(const to of ['alpha',handleOf('box','alpha')])test(`rotation before claim: successor imports ${to}`,async()=>{const w=rig(to);journal(w,{handedOver:{at:1,to:'next',rotated:true}});w.mains[0]='next';await w.tick();assert.equal(w.item().claim?.by,'next');await w.begin();await w.tick();assert.ok(w.desk().away?.begun);assert.equal(w.news.length,1);assert.match(w.news[0]!,/Given/);assert.deepEqual(w.seat,[]);});
 test('reload, staggered reboot and sleep: only a continuous 15-minute absence ends a give',async()=>{
- for(const claimed of [false,true]){const w=rig();if(claimed){await w.tick();w.begin();w.step(300);}w.mains.shift();await w.tick();w.step(14);await w.tick();assert.notEqual(w.item().state,'dropped');w.mains.unshift('alpha');await w.tick();assert.equal(w.item().state,'claimed');w.mains.shift();w.step(20);await w.tick();assert.equal(w.item().state,'claimed');w.step(15);await w.tick();assert.equal(w.item().state,'dropped');assert.equal(w.desk().state,'open');assert.equal(w.messages.filter(m=>m.op==='refuse').length,1);}
+ for(const claimed of [false,true]){const w=rig();if(claimed){await w.tick();await w.begin();w.step(300);}w.mains.shift();await w.tick();w.step(14);await w.tick();assert.notEqual(w.item().state,'dropped');w.mains.unshift('alpha');await w.tick();assert.equal(w.item().state,'claimed');w.mains.shift();w.step(20);await w.tick();assert.equal(w.item().state,'claimed');w.step(3);await w.tick();w.step(480);await w.tick();assert.equal(w.item().state,'claimed');assert.equal(w.news.length,1);assert.deepEqual(w.seat,[]);for(let i=0;i<4;i++){w.step(3);await w.tick();}assert.equal(w.item().state,'dropped');assert.equal(w.desk().state,'open');assert.equal(w.messages.filter(m=>m.op==='refuse').length,1);}
 });
 for(const how of ['return','delete','lost trust'] as const)test(`${how} does not re-claim; seat and main each hear once after retry`,async()=>{
- const w=rig();await w.tick();w.begin();await w.tick();w.news.length=0;w.sleep(true);
- if(how==='return')returnItem(w.dir,w.key,id,{n:1,now:w.now(),why:'wrong project'});else if(how==='delete')w.change('deleted');else w.refuse('lost trust');
+ const w=rig();await w.tick();await w.begin();await w.tick();w.news.length=0;w.sleep(true);
+ if(how==='return')returnItem(w.dir,w.key,id,{n:1,now:w.now(),why:'wrong project'});else if(how==='delete')await w.change('deleted');else w.trust('forward');
  await w.tick();w.sleep(false);await w.tick();await w.tick();assert.equal(w.item().state,'dropped');assert.equal(w.desk().state,'open');assert.equal(w.news.length,1);assert.equal(w.messages.filter(m=>m.op==='refuse').length,1);
- const reason=how==='delete'?'deleted':how==='return'?'wrong project':'lost trust';assert.ok(w.desk().history.at(-1)?.why?.includes(reason));assert.ok(w.news[0]?.includes(reason));
+ const reason=how==='delete'?'deleted':how==='return'?'wrong project':'needs dispatch';assert.ok(w.desk().history.at(-1)?.why?.includes(reason));assert.ok(w.news[0]?.includes(reason));assert.equal(w.seat.length,1);assert.ok(w.seat[0]?.includes(reason));
 });
 test('holds only refuse unclaimed gives; finished survives absence and retry',async()=>{
- const fresh=rig();fresh.refuse('this computer is held by another controller');await fresh.tick();assert.equal(fresh.item().state,'dropped');assert.equal(fresh.news.length,0);assert.equal(fresh.messages[0]?.op,'refuse');
- const w=rig();await w.tick();w.begin();w.refuse('this computer is held by another controller');await w.tick();assert.equal(w.item().state,'claimed');w.change('completed');w.mains.shift();w.sleep(true);await w.tick();w.step(60);w.sleep(false);await w.tick();await w.tick();assert.equal(w.desk().away?.finished?.results,'red');assert.equal(w.messages.filter(m=>m.op==='finished').length,1);
+ const fresh=rig();fresh.hold();await fresh.tick();assert.equal(fresh.item().state,'dropped');assert.equal(fresh.news.length,0);assert.equal(fresh.messages[0]?.op,'refuse');
+ const w=rig();await w.tick();await w.begin();w.hold();await w.tick();assert.equal(w.item().state,'claimed');await w.change('completed');w.mains.shift();w.sleep(true);await w.tick();w.step(60);w.sleep(false);await w.tick();await w.tick();assert.equal(w.desk().away?.finished?.results,'red');assert.equal(w.messages.filter(m=>m.op==='finished').length,1);
 });
 test('rotation before or after import keeps one move and a landing produces a finish',async()=>{
- for(const imported of [false,true]){const w=rig();await w.tick();if(imported)w.begin();handOnClaims(w.dir,'alpha','next',w.now());w.mains[0]='next';assert.equal(w.item().claim?.by,'next');if(!imported)assert.equal(JSON.parse(readFileSync(claimFile(w.dir,w.key,id,1),'utf8')).to,'next');
- w.begin();updateItem(w.dir,w.key,id,1,x=>({...x,claim:{...x.claim!,cars:['car:abcdef1234567']}}));w.step(180);
+ for(const imported of [false,true]){const w=rig();await w.tick();if(imported)await w.begin();handOnClaims(w.dir,'alpha','next',w.now());w.mains[0]='next';assert.equal(w.item().claim?.by,'next');if(!imported)assert.equal(JSON.parse(readFileSync(claimFile(w.dir,w.key,id,1),'utf8')).to,'next');
+ if(!imported)await w.begin();updateItem(w.dir,w.key,id,1,x=>({...x,claim:{...x.claim!,cars:['car:abcdef1234567']}}));w.step(180);
  const watch=createPoolWatch({stateDir:w.dir,now:w.now,log(){},live:()=>new Set(['next']),fate:()=>({is:'landed',at:w.now()-60*min}),slips:()=>[],cwdOf:()=>w.project,tell:async()=>true,tellTower:async()=>true,checkReceived:()=>undefined,budget:()=>9} as never);
- await watch.tick(w.mains.map(session=>({session,name:session,role:'main',workspace:'w',state:'idle',workers:[]})),[],undefined);await w.tick();assert.ok(w.desk().away?.finished);assert.equal(w.item().state,'claimed');}
+ await watch.tick(w.mains.map(session=>({session,name:session,role:'main',workspace:'w',state:'idle',workers:[]})),[],undefined);await w.tick();assert.ok(w.desk().away?.finished);assert.equal(w.item().state,'claimed');assert.equal(w.news.length,1);assert.match(w.seat[0]!,/finished .*Landed: car:abcdef/);}
 });
 test('a completed ledger copy repairs a busy-store miss, only once while its holder is live',async()=>{
- const w=rig();await w.tick();w.begin();await w.tick();const file=join(w.dir,'2026-12-02T00-00-00-000Z_alpha.jsonl');mkdirSync(join(w.dir,'roles'),{recursive:true});writeFileSync(recordPath(w.dir,file),JSON.stringify({role:'main',file,pane:'w:p',tab:'w:t',workspace:'w',at:1}));
+ const w=rig();await w.tick();await w.begin();await w.tick();const file=journal(w);
  const task={id:1,subject:'test',status:'completed',metadata:{pool:{key:w.key,item:id,claim:1},report:result}};
  writeFileSync(file,JSON.stringify({type:'custom',customType:'todo/v1',data:{v:1,nextId:2,tasks:[task]}})+'\n');
  const watch=createPoolWatch({stateDir:w.dir,now:w.now,log(){},live:()=>new Set(w.mains),slips:()=>[],cwdOf:()=>w.project,tell:async()=>true,tellTower:async()=>true,budget:()=>9} as never);
@@ -58,16 +73,50 @@ test('a completed ledger copy repairs a busy-store miss, only once while its hol
  assert.equal(w.desk().away?.finished?.results,'red');assert.equal(w.messages.filter(m=>m.op==='finished').length,1);
 });
 test('withdraw is fenced, not a refusal; duplicate cancel tells the main once',async()=>{
- const w=rig();await w.tick();w.begin();await w.tick();w.news.length=0;
+ const w=rig();await w.tick();await w.begin();await w.tick();w.news.length=0;
  const sink=createPoolLink({stateDir:w.dir,now:w.now,log(){},project:()=>w.project,giveAllowed:()=>true});
- for(let i=0;i<2;i++){sink.take({team:'t',from:'desk',fromLabel:'duty',fromAttended:true,level:'dispatch',message:{op:'cancel',item:id,pushId}});await w.tick();}
+ for(let i=0;i<2;i++){sink.take({team,from:deskId,fromLabel:'duty',fromAttended:true,level:'dispatch',message:{op:'cancel',item:id,pushId}});await w.tick();}
  assert.equal(w.item().state,'dropped');assert.equal(w.news.length,1);assert.match(w.news[0]!,/withdr|took it back/);assert.deepEqual(w.messages.map(m=>m.op),['begun']);
 });
 test('a wrap without successor ends the claim; no hold or absence removes finished work',async()=>{
- const w=rig();await w.tick();w.begin();await w.tick();const file=join(w.dir,'2026-12-02T00-00-00-000Z_alpha.jsonl');mkdirSync(join(w.dir,'roles'),{recursive:true});writeFileSync(recordPath(w.dir,file),JSON.stringify({role:'main',file,pane:'w:p',tab:'w:t',workspace:'w',at:1,wrapped:w.now()}));w.mains.shift();await w.tick();assert.equal(w.item().state,'dropped');assert.match(w.desk().history.at(-1)!.why!,/closed/);
+ const w=rig();await w.tick();await w.begin();await w.tick();journal(w,{wrapped:w.now()});w.mains.shift();await w.tick();assert.equal(w.item().state,'dropped');assert.match(w.desk().history.at(-1)!.why!,/closed/);
+});
+const car='car:abcdef1234567';
+for(const fate of ['back','unknown','rides','waits','landed'] as const)for(const gone of [false,true])test(`car ${fate}, gone=${gone}: no stale completion`,async()=>{
+ const w=rig();await w.tick();await w.begin();await w.tick();updateItem(w.dir,w.key,id,1,x=>({...x,claim:{...x.claim!,cars:[car]}}));
+ journal(w,{},fate==='landed'?{status:'in_progress'}:{status:'completed',handedOver:{to:car,line:'rides',at:new Date(w.now()).toISOString()}});if(gone)w.mains.shift();
+ const slip={branch:'feat/x',head:car.slice(4),life:{file:{states:[{state:'returned',at:new Date(w.now()).toISOString(),reason:'tests failed'}]}}};
+ const watch=createPoolWatch({stateDir:w.dir,now:w.now,log(){},live:()=>new Set(w.mains),slips:()=>[],fate:()=>fate==='unknown'?undefined:{is:fate,at:w.now()-35*min,slip},cwdOf:()=>w.project,tell:async()=>true,tellTower:async()=>true,budget:()=>9} as never);
+ await watch.tick(w.facts(),[]);await w.tick();assert.equal(w.desk().away?.finished,undefined);assert.equal(w.messages.filter(m=>m.op==='finished').length,0);assert.ok(!w.seat.some(s=>s.includes('finished')));
+ if(gone&&fate==='back'){assert.equal(w.item().state,'dropped');assert.match(w.desk().history.at(-1)?.why??'',/tests failed/);}else assert.equal(w.item().state,'claimed');
+});
+test('a slip landed while the todo was reopened: only the later ledger completion reaches the seat',async()=>{
+ const w=rig();await w.tick();await w.begin();await w.tick();journal(w,{}, {status:'in_progress'});w.step(40);
+ const at=w.now()-35*min,slip={from:'alpha',app:'web',branch:'feat/x',head:car.slice(4),tickets:[],todo:w.item().claim!.uid,at,life:{file:{states:[{state:'landed',at:new Date(at).toISOString()}]}}};
+ const watch=createPoolWatch({stateDir:w.dir,now:w.now,log(){},live:()=>new Set(w.mains),slips:()=>[slip],cwdOf:()=>w.project,tell:async()=>true,tellTower:async()=>true,budget:()=>9} as never);
+ await watch.tick(w.facts(),[]);await w.tick();assert.equal(w.desk().away?.finished,undefined);assert.equal(w.seat.length,0);
+ await w.change('completed','new result');await w.tick();assert.match(w.seat[0]!,/new result/);assert.ok(!w.seat[0]!.includes('undefined'));
+});
+test('a returned car still reaches the seat after a wrap and removal of the todo copy',async()=>{
+ const w=rig();await w.tick();await w.begin();await w.tick();updateItem(w.dir,w.key,id,1,x=>({...x,claim:{...x.claim!,cars:[car]}}));journal(w,{wrapped:w.now()});w.mains.shift();
+ const slip={branch:'feat/x',head:car.slice(4),life:{file:{states:[{state:'returned',at:new Date(w.now()).toISOString(),reason:'tests failed'}]}}};
+ const watch=createPoolWatch({stateDir:w.dir,now:w.now,log(){},live:()=>new Set(w.mains),slips:()=>[],fate:()=>({is:'back',slip,at:w.now()}),cwdOf:()=>w.project,tell:async()=>true,tellTower:async()=>true,budget:()=>9} as never);
+ await watch.tick(w.facts(),[]);await w.tick();assert.equal(w.item().state,'dropped');assert.match(w.seat[0]!,/tests failed/);assert.equal(w.news.length,1);
+});
+test('old close-out and planned park do not release the claim',async()=>{
+ const w=rig();const file=journal(w);writeCloseout(closeoutPath(w.dir,file),{v:1,at:w.now()-86400000,step:'closed',main:{session:'alpha',file,name:'a',workspace:'w'},role:null,lineage:[file],runs:[]} as never);
+ await w.tick();await w.begin();await w.tick();w.mains.shift();await w.tick();assert.equal(w.item().state,'claimed');const at=w.now();journal(w,{ended:{at,reason:'parked'},park:{session:'alpha',name:'a',at,until:at+360*min,file,cwd:w.project,tickets:[],links:['ticket:MP-1'],why:'x'}});
+ for(let i=0;i<10;i++){w.step(2);await w.tick();}assert.equal(w.item().state,'claimed');assert.deepEqual(w.messages.map(m=>m.op),['begun']);
+});
+test('removed sender: stop retries but tell the main once',async()=>{const w=rig();await w.tick();await w.begin();await w.tick();w.news.length=0;w.sleep(true);w.roster(false);await w.tick();await w.tick();assert.equal(w.item().state,'dropped');assert.ok(w.item().from?.reported);assert.equal(w.news.length,1);});
+test('return and accept: successor round has one new import, one acceptance and no second decision',async()=>{
+ const w=rig();await w.tick();await w.begin();await w.change('completed');await w.tick();assert.equal(w.desk().away?.finished?.results,'red');
+ const link={sendPool:async(_:string,__:string,m:PoolWire)=>{updateItem(w.dir,w.key,id,undefined,it=>applyGive(it,decodePool(encodePool(m)),deskId,w.now()));}};
+ assert.match(w.seat[0]!,/#1 finished .*red/);w.step(2);await sendDecision(w.mac,decide(w.mac,id,'return','fix it'),link,w.now);await w.tick();assert.equal(w.item().claim?.n,2);await w.begin();await w.change('completed','green');w.step(2);await w.tick();assert.equal(w.desk().away?.finished?.results,'green');assert.match(w.seat.at(-1)!,/#2 finished .*green/);
+ await sendDecision(w.mac,decide(w.mac,id,'accept'),link,w.now);await w.tick();assert.throws(()=>decide(w.mac,id,'accept'));await w.tick();assert.equal(w.news.filter(s=>s.includes('accepted')).length,1);assert.equal(w.item().state,'done');assert.equal(w.desk().state,'done');
 });
 test('one reminder and a retryable tower startup',async()=>{
  const w=rig();for(let i=0;i<12;i++){await w.tick();w.step(11);}assert.equal(w.news.length,2);
- const fresh=rig('new');writeFileSync(join(fresh.dir,'config.json'),JSON.stringify({workers:{models:['small']}}));fresh.tower(false);await fresh.tick();assert.equal(fresh.item().state,'open');fresh.tower(true);await fresh.tick();assert.equal(fresh.item().claim?.n,1);
- const timeout=rig('new');writeFileSync(join(timeout.dir,'config.json'),JSON.stringify({workers:{models:['small']}}));timeout.tower(false);await timeout.tick();timeout.step(15);await timeout.tick();assert.equal(timeout.item().state,'dropped');assert.equal(timeout.messages[0]?.op,'refuse');
+ const fresh=rig('new');fresh.trust('dispatch',['small']);fresh.tower(false);await fresh.tick();assert.equal(fresh.item().state,'open');fresh.tower(true);await fresh.tick();assert.equal(fresh.item().claim?.n,1);
+ const timeout=rig('new');timeout.trust('dispatch',['small']);timeout.tower(false);await timeout.tick();timeout.step(15);await timeout.tick();assert.equal(timeout.item().state,'dropped');assert.equal(timeout.messages[0]?.op,'refuse');
 });

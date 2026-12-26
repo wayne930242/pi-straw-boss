@@ -41,11 +41,17 @@ export function seatDigest(saved:DigestMarks=[],save?:(marks:DigestMarks)=>void)
  const seen=new Map(saved);
  const id=(line:string)=>createHash('sha256').update(line).digest('hex');
  return (key:string,now:number,lines:string[],defer?:(commit:()=>void)=>void)=>{
-  const old=seen.get(key),known=new Set(old?.lines),fresh=[...new Set(lines)].filter(x=>!known.has(id(x)));
+  const duty=key.indexOf(':');let changed=false;
+  if(duty>=0)for(const k of seen.keys())if(!k.endsWith(key.slice(duty)))changed=seen.delete(k)||changed;
+  const old=seen.get(key),current=new Set(lines.map(id));
+  const kept=old?.lines.filter(h=>current.has(h))??[];
+  if(old&&old.lines.length!==kept.length){old.lines=kept;changed=true;}
+  if(changed)save?.([...seen]);
+  const known=new Set(kept),fresh=[...new Set(lines)].filter(x=>!known.has(id(x)));
   if(!fresh.length||old&&now-old.at<minute)return;
   const sent:string[]=[];let text=boxWarning;
   for(const line of fresh){const next=text+' '+quoted(line,380);if(Buffer.byteLength(next)>1800)break;sent.push(id(line));text=next;}
-  const commit=()=>{seen.set(key,{at:now,lines:[...new Set([...old?.lines??[],...sent])].slice(-512)});save?.([...seen]);};
+  const commit=()=>{seen.set(key,{at:now,lines:[...kept,...sent]});save?.([...seen]);};
   if(defer)defer(commit);else commit();return text;
  };
 }

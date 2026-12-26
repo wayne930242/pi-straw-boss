@@ -17,7 +17,8 @@ export function boxSampler(slot:Slot,version:string,now:()=>number,stops:Readonl
  return async (box:string,device:string,facts:readonly MainFacts[],sessions:Session[],allowed:(f:MainFacts)=>boolean,tell:(id:string,text:string)=>Promise<unknown>,monitors:ReadonlySet<string>):Promise<Reports|undefined>=>{
  const dir=join(slot.stateDir,'capacity'),at=now(),dev=readDevice(dir,at);if(!dev)return;
  const caps=readCaps(dir,at,true), rows:ReportRow[]=[], pool=devicePool(slot.stateDir)??[];
- const current=new Set<string>();
+ const current=new Set<string>(),listed=new Set<string>();
+ const retained=new Set([...sessions.map(s=>s.id),...caps.map(c=>c.session)]);
  room=dev.points<(dev.budget??1)?room??at:undefined;
  for(const f of facts){
  if(f.role!=='main'||f.duty==='worker'||!allowed(f))continue;
@@ -29,11 +30,16 @@ export function boxSampler(slot:Slot,version:string,now:()=>number,stops:Readonl
  if(['none','wake','watch','wait','stopped'].includes(why)&&!f.workers.length&&!r?.line&&!r?.paused)idle.set(s.id,since);else if(why!=='turn'||told.get(s.id)!==since)idle.set(s.id,at);
  const resting=!r?.paused&&reportIdle(why,since,at,f.workers.length,!!r?.line);
  if(resting&&told.get(s.id)!==since){const result=await tell(s.id,`capacity idle · No progress for ${Math.floor((at-since)/60000)} min (${why}). Check ready work and outstanding questions. Your duty has the same report.`);if(result==='delivered'||result==='queued')told.set(s.id,since);}
+ if(c)listed.add(s.id);
  const todos=(c?.todos??[]).map(t=>{const k=`${s.id}:${t.uid??t.id}:${t.subject}`,first=ages.get(k)??c!.updated;current.add(k);ages.set(k,first);return {id:t.id,subject:t.subject,at:first,on:t.on};}).sort((a,b)=>a.at-b.at);
  const lastGive=Math.max(0,...pool.filter(it=>it.from?.device===device&&it.from.give).flatMap(it=>[...(it.claim?.by===s.id?[it.claim.at]:[]),...it.history.filter(h=>h.what==='claimed'&&h.by===s.id).map(h=>h.at)]));
  rows.push({stop:stops.get(s.id),handle:handleOf(box,s.id),name:f.name,why,workers:f.workers.length,ready:r?.ready??0,moved,...(resting&&{idle:since}),lastGive:lastGive||undefined,model:s.model,pi:piOf?.(s.id),started:s.startedAt,line:r?.line,doing:todos.find(t=>t.id===c?.doing[0]?.todo)?.subject,todos,old:todos.filter(t=>at-t.at>=7*86400000).length});
  }
- for(const [k,atFirst] of ages)if(!current.has(k)&&at-atFirst>31*86400000&&caps.some(c=>k.startsWith(c.session+':')&&rows.some(r=>r.handle===handleOf(box,c.session))))ages.delete(k);
+ for(const marks of [idle,told])for(const session of marks.keys())if(!retained.has(session))marks.delete(session);
+ for(const k of ages.keys()){
+  const session=k.slice(0,k.indexOf(':'));
+  if(!retained.has(session)||(listed.has(session)&&!current.has(k)))ages.delete(k);
+ }
  saveReportMarks(folder,{idle:[...idle],told:[...told],ages:[...ages],room});
  const absent=waitFolders(slot).flatMap(ws=>readWaits(slot,ws).entries.filter(w=>w.report&&w.device===device&&w.raiser&&!sessions.some(s=>s.id===w.raiser!.id)));
  const missing=absent.filter(isOpen).map(w=>w.handle!).filter(Boolean),undelivered=absent.filter(w=>w.pendingLine&&!isOpen(w)).map(w=>w.handle!).filter(Boolean);

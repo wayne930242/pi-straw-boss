@@ -8,9 +8,8 @@ import {devicePool,findItem,updateItem} from '../pool/store.ts';
 import {giveOf} from '../pool/give.ts';
 import {decide,sendDecision} from './giveverdict.ts';
 import {encodePool} from '../link/pool.ts';
-import {join as reportPath} from 'node:path';
-import {readReportMarks,saveReportMarks} from './boxnotice.ts';
-import { boxWarning, reportList, seatDigest } from '../link/reports.ts';
+import {seatReporter} from './seatdigest.ts';
+import { boxWarning, reportList } from '../link/reports.ts';
 import { dutyOf } from './boxwaits.ts';
 import { REPORT_CAP, type HolderOptions } from "../link/holdertypes.ts";
 import type { LinkService } from "../link/service.ts";
@@ -102,8 +101,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		const link = o.link();
 		return link?.policyMode?.() === 'unattended' && link.config().delegate?.device === device && link.levelOf(device) === 'dispatch' && link.holder?.attendedOf?.(team,device) === true && delegateHears(id, opener?.startsWith('link:') ? opener.slice(5) : undefined) === true;
 	};
-	const folder=reportPath(o.slot.stateDir,'capacity');
-	const boxDigest=seatDigest(readReportMarks(folder).digest,digest=>saveReportMarks(folder,{digest}));
+	const notifySeat=seatReporter(o.slot.stateDir);
 	const reports=()=>o.link()?.holder?.boxReports?.()??[];
 	const tellSeat=async()=>{
 		const all=reports(),h=o.link()?.holder;
@@ -113,23 +111,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		}
 		if(!all.length)return;
 		const duty=dutyOf({slot:o.slot} as Parameters<typeof dutyOf>[0],{sessions:await o.sessions(),ps:await panes(o.run)});if(!duty)return;
-		for(const {device,label,reports:p,at} of all){
-			if(o.now()-at>180000)continue;
-			const events=(devicePool(o.slot.stateDir)??[]).flatMap(it=>{
-				const a=it.away;
-				if(!a?.give||a.device!==device||it.state!=='sent'){
-					const last=it.history.at(-1);return it.device?.give&&last?.what==='returned'&&last.by===label?[`${it.id} refused: ${last.why}`]:[];
-				}
-				if(!a.begun&&at!==(a.seen??0)){
-					const rec=findItem(o.slot.stateDir,it.id),elapsed=Math.max(0,at-(a.seen??a.acked??a.at));
-					if(rec)updateItem(o.slot.stateDir,rec.key,it.id,undefined,x=>x.away?.pushId===a.pushId?{...x,away:{...x.away,seen:at,online:(a.online??0)+(elapsed<=180000?elapsed:0)}}:undefined);
-				}
-				return a.finished?[`${it.id} #${a.round} finished ${a.finished.last?'(last item) ':''}${a.finished.branch}@${a.finished.sha}: ${a.finished.results}; review ${a.finished.review}; open ${a.finished.open}`]:!a.begun&&(a.online??0)>=900000?[`${it.id} #${a.round} not begun`]:a.reason?[`${it.id} #${a.round} returned: ${a.reason}`]:[];
-			});
-			let commit:(()=>void)|undefined;
-			const text=boxDigest(`${device}:${duty.id}`,o.now(),[...events,...p.rows.filter(r=>r.idle).map(r=>`${r.handle} idle since ${new Date(r.idle!).toISOString()}`),...(p.missing??[]).map(h=>`${h} absent`),...(p.undelivered??[]).map(h=>`${h} absent: nobody received the answer`)],ack=>commit=ack);
-			if(text&&await o.towers()?.post(duty.ws,[duty.id],`${JSON.stringify(restrictLabel(label))}: ${text}. Read board_read {only:"boxes"}.`,'box_report',{}))commit?.();
-		}
+		for(const sample of all)await notifySeat(duty.id,o.now(),sample,text=>o.towers()?.post(duty.ws,[duty.id],text,'box_report',{}));
 	};
 	const router = createLinkWaits({
 		report,

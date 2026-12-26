@@ -623,20 +623,26 @@ export function createLinkWaits(d: WaitsDeps) {
 	const sweep = async (): Promise<void> => {
 		const now = d.now();
 		const boxes: BoxRow[] = [];
+		const warned = {boxWarned:new Set<string>(),vacancyWarned:new Set<string>()};
 		const live = d.workspaces();
 		let targets: WaitTargets | undefined;
-		let net: Awaited<ReturnType<WaitsDeps['net']>> | undefined;
+		let net: Awaited<ReturnType<WaitsDeps['net']>> | undefined, complete=true;
 		for (const ws of waitFolders(d.slot,live)) {
 			try {
 				await receipts.drain(ws).catch((e: Error) => d.log("link-wait-ack-retry-failed", { ws, error: e.message.slice(0, 160) }));
-				const ledger = readWaits(d.slot, ws);
+				const {ledger,problem}=loadWaits(d.slot,ws);
+				if(problem)complete=false;
+				for(const w of ledger.entries){
+					if(w.boxWarned)warned.boxWarned.add(ws);
+					if(w.vacancyWarned)warned.vacancyWarned.add(ws);
+				}
 				// A parked main can sleep for 30 days, including across a server restart.
 				const retain = (w: LinkWait) => isOpen(w) || now - w.at <= (w.report ? 31 * CLOSED_KEEP_MS : w.pendingLine ? WAIT_KEEP_MS : CLOSED_KEEP_MS);
 				if (!ledger.entries.every(retain)) change(ws, (l) => void (l.entries = l.entries.filter(retain)));
 				const active = ledger.entries.filter(w => (isOpen(w) || w.pendingLine) && (live.includes(ws) || boxMatter(d,w) || w.report));
 				if (!active.length) continue;
 				targets ??= await waitTargets(d);
-				net ??= await d.net().catch(() => undefined);
+				net ??= await d.net().catch(() => {complete=false;return undefined;});
 				const mains = net && waitMains(ws, net, d.deviceId());
 				for (const { n } of active) {
 					// Read again: an await of this sweep let a synchronous change (`sent`, `answered`) land.
@@ -740,11 +746,17 @@ export function createLinkWaits(d: WaitsDeps) {
 					}
 				}
 			} catch (cause) {
+				complete=false;
 				d.log("link-wait-sweep-failed", { ws, error: (cause as Error).message.slice(0, 160) });
 			}
 		}
-		if (!boxes.length && !net) net={sessions:[],ps:[]};
-		if (net) await sweepBoxes(d, boxes, net, ({ws,w}, patch) => change(ws, l => void Object.assign(l.entries.find(e => e.n === w.n) ?? {}, patch)), boxTold);
+		if(!complete||dutyReserved(d))return;
+		net ??= await d.net().catch(()=>undefined);
+		if (net) await sweepBoxes(d, boxes, net, ({ws,w}, patch) => change(ws, l => void Object.assign(l.entries.find(e => e.n === w.n) ?? {}, patch)), boxTold, kind=>{
+			// Include rows answered since the last look: they no longer appear in boxes.
+			const flag=kind==='unanswered'?'boxWarned':'vacancyWarned';
+			for(const ws of warned[flag])change(ws,l=>{for(const row of l.entries)delete row[flag];});
+		});
 	};
 
 	return {

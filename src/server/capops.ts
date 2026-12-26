@@ -8,10 +8,11 @@ import { capDir, type MainFacts, readBudget, readCaps, readStale } from "../capa
 import { readAdjust } from "../capadjust.ts";
 import type { WatchFact } from "../snooze.ts";
 import type { LineReading } from "../lineboard.ts";
-import { type HerdrRun, type Pane, panes as herdrPanes, type Session, workspaces as herdrWorkspaces } from "../herdr.ts";
+import { type HerdrRun, panes as herdrPanes, type Session, workspaces as herdrWorkspaces } from "../herdr.ts";
 import { readHolds } from "../link/holds.ts";
 import { AWAY_CAP_HINT, HELD_CAP_HINT, HELD_STANDING_HINT, MAIN_CAP_HINT, SNOOZE_HINT } from "../moments.ts";
-import { commanding, type Row, sessionMark, subagentsOfAll } from "../netdata.ts";
+import {living} from './living.ts';
+import { commanding, sessionMark, subagentsOfAll } from "../netdata.ts";
 import { nameOf, netMembers } from "../reach.ts";
 import { type AllySeen, type CapDeps, type CapEvent, createCapWatch, loadOf } from "./capwatch.ts";
 import { startLoadSampler } from "./loadsampler.ts";
@@ -34,17 +35,6 @@ export { workerPointsOf } from "./workerwire.ts";
 // The server's side of the capacity watch (capwatch.ts): what it reads of this machine (pi-intercom's list, Herdr's panes, the board and capacity files, the load, `capacity.budget`), and whom it tells:
 // the tower of the main's workspace (as the stall watch finds it), this device's standing main, and for `under` and `stale` the main itself. Kept out of main.ts.
 
-const DAY = 24 * 3600_000;
-/**
- * The children of a main that count on an unattended device, and those known dead (boss 2026-12-25): one counts while its host marks its pane live, its pi works, or its main's record holds its run open. A Herdr restart opens every
- * pane again as a plain pi on the same session file, which the join matches to the launch: that pane proves nothing, and the run it stands for ended with the restart. Such a one counts for a day after the last entry of its file, and
- * one whose file cannot be read counts, as nothing is known of it.
- */
-function living(rows: Row[], ps: readonly Pane[], runs: readonly string[] | undefined, now: number, mtime: (file: string) => number | undefined): { live: Row[]; dead: Row[] } {
-	const proven = (r: Row) => r.mark === "working" || ps.find((p) => p.pane_id === r.pane)?.tokens?.piha_delegated_v1 === "live" || (r.id !== undefined && runs?.includes(r.id) === true);
-	const dead = rows.filter((r) => !proven(r) && ((sign) => sign !== undefined && now - sign >= DAY)(r.file ? mtime(r.file) : undefined));
-	return { live: rows.filter((r) => !dead.includes(r)), dead };
-}
 
 /** `runs`: only on an unattended device, the runs a main's host record holds open, by its capacity file (`living`).
  * The live mains and trains of one reading, with every running subagent of each main's pane (no dashboard limit), when its session file last moved (and its own last move there, `worked`), and when its board entry was written. */
