@@ -48,13 +48,13 @@ beforeEach(() => {
 });
 
 /** The focus views as main.ts mounts them; `writes` are the requests the page sent, by session. */
-async function views(route: NetRoute, first: Net, answer: Answer = { ok: true, status: 200, body: {} }, ade = false, more: { /** The page before the first. */ older?: object[]; commands?: object[]; /** Answers in place of `answer`, when the test says. */ reply?(): Promise<Answer> } = {}) {
+async function views(route: NetRoute, first: Net, answer: Answer = { ok: true, status: 200, body: {} }, ade = false, more: { sheet?: Pick<import("../gui/views.ts").FocusDeps, "reading" | "loadSheet">; /** The page before the first. */ older?: object[]; commands?: object[]; /** Answers in place of `answer`, when the test says. */ reply?(): Promise<Answer> } = {}) {
 	const ids = ["ws-view", "session-view", "dossier", "crumbs", "stage"].map((id) => { const el = new El("div"); el.setAttribute("id", id); return el; });
 	page.body.replaceChildren(...ids); // one page at a time
 	const writes: string[] = [], followed: NetRoute[] = [], terminals: string[] = [];
 	const data = (key: string) => ({ older: async () => ({ items: more.older ?? [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async (action: string) => (action === "commands" ? { ok: true, status: 200, body: more.commands ? { commands: more.commands } : {} } : (writes.push(`${key} ${action}`), more.reply?.() ?? answer)) });
 	let now = route;
-	const focus = mountFocus({ follow: (next) => { followed.push(next); const before = now; focus.show((now = next), before); }, data: data as never, restart() {}, openTile() {}, embedTerminal: async (key, _name, host) => {
+	const focus = mountFocus({ ...more.sheet, follow: (next) => { followed.push(next); const before = now; focus.show((now = next), before); }, data: data as never, restart() {}, openTile() {}, embedTerminal: async (key, _name, host) => {
 		const sink = new El("textarea");
 		sink.setAttribute("class", "term-sink");
 		(host as unknown as El).replaceChildren(sink);
@@ -67,6 +67,22 @@ async function views(route: NetRoute, first: Net, answer: Answer = { ok: true, s
 	const field = () => ids[1]!.querySelector(".composer textarea")!, open = (to: NetRoute) => { const before = now; focus.show((now = to), before); return settle(); };
 	return { focus, snapshot, open, view: ids[1]!, sheet: ids[2]!, row: () => ids[1]!.querySelector(".cmp-row")!, crumbs: () => ids[3]!.textContent, enter: () => field().bubble("keydown", { key: "Enter" }), writes, followed, terminals, box: field, note: () => ids[1]!.querySelector(".cmp-note")!.textContent, type: (text: string) => { field().value = text; field().bubble("input"); } };
 }
+
+test("a tab that dropped over 200 turns still wakes the dirty context sheet before restarting history", async () => {
+	const { mountLoaded } = await import("../gui/loaded.ts");
+	let reads = 0;
+	const v = await views({ view: "session", ws: "w", key: "loaded" }, netOf(unit("loaded")), undefined, true, { sheet: {
+		loadSheet: async () => mountLoaded, reading: { labels: async () => undefined, read: async () => { ++reads; return { old: "pi" }; } },
+	} });
+	v.focus.details(true); await settle(); assert.equal(reads, 1);
+	page.hidden = true;
+	try {
+		v.sheet.querySelector(".load-open")!.click(); await settle();
+		for (let i = 0; i < 201; ++i) v.focus.history({ key: "loaded", items: [{ kind: "assistant", id: String(i) }] });
+		assert.equal(reads, 1);
+	} finally { page.hidden = false; }
+	v.focus.wake(); await settle(); assert.equal(reads, 2); v.focus.details(false);
+});
 
 test("a page left open on a main through a rotation and then a handover shows the live session with its draft, and sends nothing", async () => {
 	const v = await views({ view: "session", ws: "w", key: "s1" }, netOf(unit("s1")));

@@ -18,6 +18,14 @@ export function extraTitle(name: string) {
 	return pair && say(...pair);
 }
 
+// Only sb's message types have a known owner. Other extensions' section names stand as written.
+const extensionNames = new Map<string, () => string>([
+	["straw-tower", m.load_tower], ["straw-link", m.load_link], ["straw-auto", m.auto_chip_off], ["straw-boss", m.load_role],
+	["straw-boss-ally", m.load_link], ["straw-boss-topic", m.load_topic], ["straw-boss-factory", m.load_role], ["straw-boss-rotation-user-input", m.load_rotation],
+	["straw-boss-train-step", m.load_train], ["straw-boss-long-run", m.load_long],
+]);
+export const extensionName = (name: string) => extensionNames.get(name)?.() ?? (/^(straw-boss-|subagent_|sb-)/.test(name) ? "Straw Boss" : undefined);
+
 type RoleText = [name: string, line: string, detail: string];
 interface Role { en: RoleText; zh: RoleText; tasks: string[] }
 export const roles = new Map<string, Role>([

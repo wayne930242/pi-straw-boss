@@ -67,9 +67,22 @@ test("an opening estimate and identifiable extension names, even with no definit
 	panel.dispose();
 });
 
+test("unlisted sb message families name Straw Boss and keep the source in the open row", async () => {
+	const names = ["straw-boss-something", "sb-news", "subagent_report"];
+	const panel = mountLoaded({ ...options, reading: { labels: async () => undefined, read: async (): Promise<LoadedList> => ({ total: 30, window: 200, estimated: false,
+		groups: [{ kind: "extensions", tokens: 30, rows: names.map(name => ({ kind: "extension", name, source: name, id: name, tokens: 10, preview: "abc" })) }] }) } });
+	await tick();
+	for (const name of names) assert.match(panel.el.querySelector(`[data-fold="${name}"]`)!.textContent!, /Straw Boss/);
+	panel.el.querySelector<HTMLElement>('[data-fold="sb-news"]')!.click();
+	assert.match(panel.el.querySelector(".load-detail")!.textContent!, /Straw Boss/);
+	assert.doesNotMatch(panel.el.textContent!, /unknown source|分不出是誰加的/i); panel.dispose();
+});
+
 test("an unchanged reply leaves the DOM alone; reordering keeps the reading position, selection and action focus", async t => {
-	let first = true;
-	const panel = mountLoaded({ ...options, reading: { folds: ["rules", "stable"], labels: async () => demoToolbox(), read: async () => list(first) } });
+	let first = true, changed = false;
+	const panel = mountLoaded({ ...options, reading: { folds: ["rules", "stable"], labels: async () => demoToolbox(), read: async () => {
+		const result = list(first); if (changed) result.groups[1].rows[0].preview = "new preview"; return result;
+	} } });
 	page.body.replaceChildren(panel.el as never); await tick();
 	const row = page.querySelector(".load-row")!, preview = page.querySelector(".load-preview")!, action = page.querySelector(".load-full")!;
 	preview.scrollTop = 32; action.focus();
@@ -81,6 +94,9 @@ test("an unchanged reply leaves the DOM alone; reordering keeps the reading posi
 	first = false; panel.refresh(); await tick();
 	assert.equal(page.querySelector(".load-preview")!.scrollTop, 32); assert.equal(page.activeElement === page.querySelector(".load-full"), true);
 	assert.ok(restore.length || preview.isConnected);
+	changed = true; panel.refresh(); await tick();
+	assert.equal(page.querySelector(".load-preview")!.textContent, "new preview");
+	assert.equal(page.querySelector(".load-preview")!.scrollTop, 32); assert.equal(page.activeElement === page.querySelector(".load-full"), true);
 });
 
 test("a failed refresh keeps the last list with a retry until the next success", async () => {
@@ -94,11 +110,24 @@ test("a failed refresh keeps the last list with a retry until the next success",
 
 test("Details asks once on open, shows the live share, and falls back to length alone", async () => {
 	const host = new El("div"); let calls = 0;
-	const scene = { route: { view: "session", ws: "w", key: "a" }, ctx: 15, net: { bases: [{ id: "w", label: "W", tabs: [], outside: [{ key: "a", name: "a", role: "main", mark: "working", subs: [] }] }] }, cards: {} } as never;
+	const scene = { route: { view: "session", ws: "w", key: "a" }, ctx: 93, net: { bases: [{ id: "w", label: "W", tabs: [], outside: [{ key: "a", name: "a", role: "main", mark: "working", subs: [] }] }] }, cards: {} } as never;
 	const draw = mountDossier(host as never, scene, { openTile() {}, fullScreen() {}, ade: () => true, reading: { read: async () => ++calls === 1 ? list(true) : undefined, labels: async () => undefined } });
 	const show = () => draw(subject(scene)!); show(); assert.equal(calls, 0);
 	host.classList.add("full"); show(); show(); await tick(); assert.equal(calls, 1); assert.match(host.textContent, /15%/);
-	draw.reset(); show(); await tick(); assert.equal(calls, 2); assert.doesNotMatch(host.textContent, /%/); assert.match(host.textContent, /15/);
+	Object.assign(scene, { ctx: 19 }); show(); assert.match(host.textContent, /19%/);
+	draw.reset(); show(); await tick(); assert.equal(calls, 2); assert.doesNotMatch(host.textContent, /%/); assert.match(host.textContent, /19/);
+});
+
+test("a pending read for another agent cannot seed this sheet", async () => {
+	const host = new El("div"), calls: string[] = [], route = { view: "session", ws: "w", key: "a" };
+	const scene = { route, net: { bases: [{ id: "w", label: "W", tabs: [], outside: ["a", "b"].map(key => ({ key, name: key, role: "main", mark: "working", subs: [] })) }] }, cards: {} } as never;
+	let release!: () => void;
+	const draw = mountDossier(host as never, scene, { openTile() {}, fullScreen() {}, ade: () => true, loadSheet: async () => mountLoaded,
+		reading: { read: async key => { calls.push(key); if (key === "a") await new Promise<void>(done => { release = done; }); return list(key === "a"); }, labels: async () => undefined } });
+	host.classList.add("full"); draw(subject(scene)!); route.key = "b";
+	page.hidden = true; try { draw(subject(scene)!); } finally { page.hidden = false; }
+	host.querySelector(".load-open")!.click(); await tick(); release(); await tick();
+	assert.deepEqual(calls, ["a", "b"]); assert.equal(host.querySelector(".load-row")?.dataset.fold, "rest"); draw.reset();
 });
 
 test("the history slice counts successful writes without inventing line deltas", async () => {

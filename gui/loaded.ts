@@ -4,6 +4,7 @@ import { h } from "./dom.ts";
 import { post } from "./post.ts";
 import { readLoaded, usageShare as share } from "./loadread.ts";
 import { m } from "./sentences.ts";
+import { extensionName } from "./toolcopy.ts";
 import { loadedEntry, packageTitle, title } from "./toolentries.ts";
 
 export interface Reading {
@@ -26,11 +27,6 @@ interface Options {
 const groups = { talk: m.load_talk, tools: m.load_tools, skills: m.tb_skills, rules: m.load_rules, extensions: m.load_extensions, rest: m.load_rest };
 const number = (n: number) => n.toLocaleString("en-US");
 const button = (cls: string, label: string, act: () => void) => Object.assign(h("button", { type: "button", class: cls }, label), { onclick: act });
-const extensionNames = new Map<string, () => string>([
-	["straw-tower", m.load_tower], ["straw-link", m.load_link], ["straw-auto", m.auto_chip_off], ["straw-boss", m.load_role],
-	["straw-boss-ally", m.load_link], ["straw-boss-topic", m.load_topic], ["straw-boss-factory", m.load_role], ["straw-boss-rotation-user-input", m.load_rotation],
-	["straw-boss-train-step", m.load_train], ["straw-boss-long-run", m.load_long],
-]);
 function gauge(total: number, window?: number, at?: number, estimate = false, opening = false) {
 	const top = h("div", { class: "load-total" }, h("b", null, m.load_count({ n: number(total) })), !!window && m.load_usage({ share: share(total, window) }));
 	if (!window) return top;
@@ -57,14 +53,14 @@ export function mountLoaded({ key, total, initial, reading = live, back, close, 
 			case "user": return m.load_user();
 			case "summary": return r.name === "branchSummary" ? m.load_branch() : m.load_summary();
 			case "package": return r.name === "builtin" ? "pi" : packageTitle(r.name);
-			case "extension": return extensionNames.get(r.name)?.() ?? r.name;
+			case "extension": return extensionName(r.name) ?? r.name;
 			default: return r.name;
 		}
 	}
 	function detail(r: LoadedRow, count: number) {
 		const summary = r.kind === "summary" && r.name !== "branchSummary";
 		const source = summary && r.time ? m.load_origin({ time: new Date(r.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) }) : r.kind === "skill" ? r.name : r.source;
-		const note = r.kind === "extension" && !extensionNames.has(r.name) ? m.load_unknown() : summary ? m.load_saved() : r.kind === "rule" ? m.load_rule() : r.kind === "skill" ? m.load_skills({ n: number(count) }) : undefined;
+		const note = r.kind === "extension" ? (extensionName(r.name) ? "Straw Boss" : m.load_unknown()) : summary ? m.load_saved() : r.kind === "rule" ? m.load_rule() : r.kind === "skill" ? m.load_skills({ n: number(count) }) : undefined;
 		const target = r.target, entry = target && labels.get(target.project ?? "");
 		const link = target && (!entry || loadedEntry(entry, target)) && button("ade-act", r.kind === "rule" ? m.load_edit() : m.load_off(), () => tools(target));
 		const read = button(`load-full${link ? "" : " ade-act"}`, m.load_full(), async () => {
@@ -110,16 +106,22 @@ export function mountLoaded({ key, total, initial, reading = live, back, close, 
 		const selected = globalThis.getSelection?.();
 		const range = selected && !selected.isCollapsed && body.contains(selected.anchorNode) && body.contains(selected.focusNode)
 			? [selected.anchorNode!, selected.anchorOffset, selected.focusNode!, selected.focusOffset] as const : undefined;
+		const restore: (() => void)[] = [];
 		const rows = groups.flatMap(group).map(row => {
 			const prior = old.get(row.dataset.detail);
 			if (!prior) return row;
-			if (prior.textContent === row.textContent) return prior;
-			row.querySelector<HTMLElement>(".load-preview")!.scrollTop = prior.querySelector<HTMLElement>(".load-preview")!.scrollTop;
-			return row;
+			const next = prior.textContent === row.textContent ? prior : row;
+			const top = prior.querySelector("pre")!.scrollTop;
+			const action = active && prior.contains(active) ? active.classList.contains("load-full") ? ".load-full" : ".ade-act" : undefined;
+			restore.push(() => {
+				next.querySelector("pre")!.scrollTop = top;
+				if (action && !keep) next.querySelector<HTMLElement>(action)?.focus({ preventScroll: true });
+			});
+			return next;
 		});
 		body.replaceChildren(gauge(total, window, at, estimated, opening), h("div", null, ...rows), h("small", { class: "load-foot" }, m.load_hidden()));
 		if (keep) [...body.querySelectorAll<HTMLElement>("[data-fold]")].find(b => b.dataset.fold === keep)?.focus({ preventScroll: true });
-		else if (active && body.contains(active)) active.focus({ preventScroll: true });
+		for (const putBack of restore) putBack();
 		if (range && range[0].isConnected && range[2].isConnected) selected?.setBaseAndExtent(...range);
 	}
 	// A waking tab can replay a whole history synchronously. Keep one dirty bit, not a queue of reads.

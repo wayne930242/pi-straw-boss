@@ -114,9 +114,18 @@ test('a closing section tag quoted inside a rule is still part of that file', as
 	assert.equal(rows.find(r => r.kind === 'extension')?.preview, 'real extension');
 });
 
+test('appended plain prose does not hide the last section, and a rule may quote its own closer', async t => {
+	const w = world(t);
+	w.ctx.getSystemPrompt = () => '<team_work>\nUseful info\n</team_work>\n\nExtra instructions.';
+	assert.equal((await w.list()).groups.find(g => g.kind === 'extensions')?.rows[0].preview, 'Useful info');
+	const body = 'Before\n</project_instructions>\nAfter';
+	w.ctx.getSystemPrompt = () => prompt.replace(rule, body);
+	assert.equal((await w.list()).groups.find(g => g.kind === 'rules')?.rows[0].preview, body);
+});
+
 test('tools name the actual file, folder or Git repository, not the transport', async t => {
 	const w = world(t, [{ source: 'auto', path: '/mine/one.ts' }, { source: 'auto', path: '/mine/two.ts' },
-		{ source: 'local', path: '/mine/calendar/index.ts' }, { source: 'cli', path: '/mine/extra.js' }, { source: 'git:github.com/org/clock.git@main', path: '/src/index.ts' }]);
+		{ source: 'local', path: '/mine/calendar/src/index.ts' }, { source: 'cli', path: '/mine/extra.js' }, { source: 'git:github.com/org/clock.git@feature/session', path: '/src/index.ts' }]);
 	const rows = (await w.list()).groups.find(g => g.kind === 'tools')!.rows;
 	assert.deepEqual(rows.map(r => r.name).sort(), ['calendar', 'clock', 'extra.js', 'one.ts', 'two.ts']);
 });

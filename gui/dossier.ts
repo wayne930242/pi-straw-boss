@@ -33,7 +33,7 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 	/** A document he asked for, in the facts or in the conversation: in ADE inside the sheet, elsewhere a tile beside the comms; a phone's full-screen dossier steps aside for it. */
 	const show = (unit: string, card: DocCard) => (ade?.() ? sheet.show(unit, card) : (fullScreen(false), openTile(docTile(unit, card))));
 	let panel: ReturnType<typeof mountLoaded> | undefined, opening = 0, owner: string | undefined;
-	let usage: { key: string; window?: number; total?: number; pending?: ReturnType<Reading["read"]> } | undefined;
+	let usage: { key: string; ctx?: number; window?: number; total?: number; pending?: ReturnType<Reading["read"]> } | undefined;
 	function reset() {
 		++opening; owner = undefined; usage = undefined; panel?.dispose(); panel = undefined; host.removeAttribute("data-reading");
 	}
@@ -74,7 +74,7 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 					if (usage !== request) return;
 					usage = { key };
 					if (got && "window" in got && got.window) {
-						usage = { key, window: got.window, total: got.total };
+						usage = { key, ctx, window: got.window, total: got.total };
 						const current = subject(scene);
 						if (current?.key === key && !panel) draw(current);
 					}
@@ -86,7 +86,7 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 				try {
 					const mount = await loadSheet();
 					if (mine !== opening || entry.hidden || sheet.shows()) return;
-					panel = mount({ key, total: ctx, initial: usage?.pending, reading, back, close: () => fullScreen(false), tools: target => tools?.(target), text: sheet.text });
+					panel = mount({ key, total: ctx, initial: usage?.key === key ? usage.pending : undefined, reading, back, close: () => fullScreen(false), tools: target => tools?.(target), text: sheet.text });
 					host.setAttribute("data-reading", ""); host.append(panel.el); host.scrollTop = 0; panel.focus();
 				} catch { if (mine === opening) { reset(); entry.textContent = m.load_failed(); } }
 			};
@@ -95,7 +95,7 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 		const changed = ade?.() && host.classList.contains("full") ? files?.() : undefined;
 		edits.hidden = !changed?.length;
 		if (changed?.length) edits.replaceChildren(h("h4", null, m.load_files()), ...changed.map(([path, plus, minus]) => h("div", null, h("code", null, path), plus !== undefined && h("small", null, `+${plus} −${minus}`))));
-		const window = usage?.key === key && usage.window, length = ctx ?? (usage?.key === key ? usage.total : undefined);
+		const window = usage?.key === key && usage.window, length = usage?.key === key && usage.ctx === ctx ? usage.total ?? ctx : ctx;
 		const rows: [string, string | Node | undefined][] = ade?.() ? [
 			[m.ade_project(), hit?.base.label], [m.load_folder(), info?.header?.cwd && h("code", null, info.header.cwd)], [m.spec_model(), model],
 			[m.load_length(), length !== undefined ? [m.load_count({ n: length.toLocaleString() }), window && m.load_usage({ share: usageShare(length, window) })].filter(Boolean).join(" · ") : undefined],

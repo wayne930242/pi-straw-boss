@@ -20,10 +20,10 @@ import { drawWorkspace } from "./workspace.ts";
 // place with the map's keyed `sync` and unit plates, so state changes animate the same way on every route. This file is their coordinator: it owns the
 // Scene they draw from (route, net, cards, the open session's header, model, and context), applies what the page tells it, and calls them to draw.
 
-export interface FocusDeps extends Pick<DossierDeps, "rest" | "reading" | "tools"> { /** Goes to a session in place of the history entry shown. */ follow(route: NetRoute): void; data(key: string): Data; restart(): void; openTile(tile: Tile, focus?: boolean): void; embedTerminal(key: string, name: string, host: HTMLElement): Promise<() => void>; online(): boolean; /** The page is in ADE (ade.ts). */ ade?(): boolean }
+export interface FocusDeps extends Pick<DossierDeps, "rest" | "reading" | "tools" | "loadSheet"> { /** Goes to a session in place of the history entry shown. */ follow(route: NetRoute): void; data(key: string): Data; restart(): void; openTile(tile: Tile, focus?: boolean): void; embedTerminal(key: string, name: string, host: HTMLElement): Promise<() => void>; online(): boolean; /** The page is in ADE (ade.ts). */ ade?(): boolean }
 const MAX_QUEUE = 200;
 
-export function mountFocus({ follow, data, restart, openTile, embedTerminal, online, ade, rest, reading, tools }: FocusDeps) {
+export function mountFocus({ follow, data, restart, openTile, embedTerminal, online, ade, rest, reading, tools, loadSheet }: FocusDeps) {
 	const $ = (id: string) => document.getElementById(id)!;
 	const [wsView, sessionView, dossierView] = ["ws-view", "session-view", "dossier"].map($) as HTMLElement[];
 	const scene: Scene = { route: { view: "map" }, cards: {} };
@@ -37,7 +37,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 		if (now) { api.refreshDetails(); dossierView.querySelector<HTMLElement>(".d-x")?.focus(); } // ADE's sheet takes the focus, and gives it back to its button unless he is somewhere else
 		else if (!at || at === document.body || dossierView.contains(at)) sessionView.querySelector<HTMLElement>(".head-info")?.focus({ preventScroll: true });
 	};
-	const dossier = mountDossier(dossierView, scene, { openTile, fullScreen, ade, online, rest, reading, tools, files: () => reading?.files ?? session.chat?.files?.() ?? [], post: (key) => answerPost(key, () => data(key).post) });
+	const dossier = mountDossier(dossierView, scene, { openTile, fullScreen, ade, online, rest, reading, tools, loadSheet, files: () => reading?.files ?? session.chat?.files?.() ?? [], post: (key) => answerPost(key, () => data(key).post) });
 	const session = mountSession(scene, {
 		view: sessionView, data, openTile, embedTerminal, online, fullScreen, ade, openDoc: (unit, card) => dossier.show(unit, card),
 		opened: () => (queue.splice(0).forEach(apply), drawSession()),
@@ -134,9 +134,9 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 		},
 		/** The page is visible again: replay what waited, or ask for a fresh history when too much did. */
 		wake() {
+			dossier.wake();
 			if (stale) return (stale = false), (queue = []), restart();
 			queue.splice(0).forEach((e) => session.chat && apply(e));
-			dossier.wake();
 			draw();
 		},
 	};

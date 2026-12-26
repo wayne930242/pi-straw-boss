@@ -17,11 +17,14 @@ interface Part extends Omit<LoadedRow, "id" | "preview"> { group: LoadedGroup["k
 /** Consume one whole outer section at a time. In particular a block of examples in AGENTS.md
  * is opaque: never run the outer matcher on it. Unrecognised prose and pi's framing stay together. */
 function promptParts(prompt: string, cwd: string, add: (p: Part) => void) {
-	// pi separates top-level sections with a blank line. A closer in a quoted example is not enough.
-	const block = /(?:^|\n)<([a-z][a-z0-9_-]*)>\n([\s\S]*?)\n<\/\1>(?=\n\n<[a-z][a-z0-9_-]*>\n|\s*$)/g;
-	for (const [, tag, body] of prompt.matchAll(block)) {
+	// Prefer the closer at a real boundary. If an extension appended free prose, use the first standalone closer.
+	const block = /(?:^|\n)<([a-z][a-z0-9_-]*)>\n(?:([\s\S]*?)\n<\/\1>(?=\n\n<[a-z][a-z0-9_-]*>\n|\s*$)|([\s\S]*?)\n<\/\1>(?=\n|$))/g;
+	const file = /(?:^|\n)<project_instructions path="(.*)">\n(?:([\s\S]*?)\n<\/project_instructions>(?=\n\n<project_instructions |\s*$)|([\s\S]*?)\n<\/project_instructions>(?=\n|$))/g;
+	for (const [, tag, section, fallback] of prompt.matchAll(block)) {
+		const body = section ?? fallback;
 		if (tag === "project_context") {
-			for (const [, path, text] of body.matchAll(/^<project_instructions path="(.*)">\n([\s\S]*?)\n<\/project_instructions>$/gm)) {
+			for (const [, path, contents, first] of body.matchAll(file)) {
+				const text = contents ?? first;
 				const name = basename(path), personal = dirname(path) === getAgentDir(), project = dirname(path) === cwd;
 				add({ group: "rules", kind: "rule", name, text, source: short(path), tokens: size(text),
 					...((personal || project) && /^(AGENTS|CLAUDE)\.md$/.test(name) && { target: { kind: "rules", name, id: digest(["rule", path]), ...(!personal && { project: digest(cwd) }) } }) });
@@ -41,11 +44,13 @@ function promptParts(prompt: string, cwd: string, add: (p: Part) => void) {
 
 function toolOrigin(source: string | undefined, path: string, name: string) {
 	if (source === "local" || source === "auto" || source === "cli") {
-		const file = path && basename(path);
-		return { name: file ? (/^index\.[cm]?[jt]s$/.test(file) ? basename(dirname(path)) : file) : name, source: path && short(path) };
+		const file = path && basename(path), dir = path && dirname(path);
+		const folder = dir && (/^(src|dist)$/.test(basename(dir)) ? dirname(dir) : dir);
+		return { name: (/^index\.[cm]?[jt]s$/.test(file) ? basename(folder) : file) || name, source: path && short(path) };
 	}
 	if (source?.startsWith("git:")) {
-		const repo = basename(source.slice(4).split(/[?#]/)[0]).split("@")[0].replace(/\.git$/, "");
+		const url = source.slice(4).split(/[?#]/)[0].replace(/(\/[^/@]+)@.*$/, "$1");
+		const repo = basename(url).replace(/\.git$/, "");
 		return { name: repo || name, source };
 	}
 	return { name: source ?? name, source };
