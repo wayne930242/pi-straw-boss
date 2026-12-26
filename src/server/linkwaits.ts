@@ -568,7 +568,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		// DGR-F001: the answer counts only while that device is still the delegate here, and at dispatch.
 		if (state === "done" && d.level?.(w.device) === DELEGATE_LEVEL && d.delegate?.()?.device === w.device && (!w.report || d.member?.(w.device)?.attended === true && d.stillMember?.(w.team,w.device))) return approved(ws, w, who, words);
 		if (w.report && w.raiser) {
-			const pendingLine = {ids:[w.raiser.id], text:`Approval L${w.n} was not granted. Check the delegate and ask again if needed.`};
+			const pendingLine = {ids:[w.raiser.id], text:state === 'declined' ? `Approval L${w.n} was refused. Read board_read {only:"waits", wait:"L${w.n}"} for the decision.` : `Approval L${w.n} was not granted. Check the delegate and ask again if needed.`};
 			set(ws,w.n,{state:'declined',answer:words,pendingLine});
 			return flushLine(ws,{...w,pendingLine});
 		}
@@ -687,9 +687,14 @@ export function createLinkWaits(d: WaitsDeps) {
 						continue;
 					}
 					if (w.dir === "out") {
+						if (w.kind === 'notice') {
+							if (now - w.since >= CLOSED_KEEP_MS) set(ws,n,{state:'expired'});
+							continue;
+						}
 						if (w.report && w.raiser) {
 							const id = w.raiser.id, to = targets.moved(id) ? targets.terminal(id) : id;
-							if (to && (await endedByWrap(d.slot.stateDir,to) || (!net?.sessions.some(s => s.id === to) && closeoutOf(d.slot.stateDir,to)?.record.step === 'closed'))) await cancelNow(id,w.device,'raiser closed',w.wait);
+							const record = to && net?.sessions.length && !net.sessions.some(s => s.id === to) ? closeoutOf(d.slot.stateDir,to)?.record : undefined;
+							if (to && (await endedByWrap(d.slot.stateDir,to) || (record?.step === 'closed' && record.taken?.how !== 'reopen' && record.at >= w.since))) await cancelNow(id,w.device,'raiser closed',w.wait);
 							continue;
 						}
 						if (!w.raiser || !net?.sessions.length || !mains) continue;
@@ -821,7 +826,7 @@ export function createLinkWaits(d: WaitsDeps) {
 					const w = held.w, r = held.w.raiser, id = `L${w.n}`, targets = await waitTargets(d);
 					if (!isOpen(readWaits(d.slot, at).entries.find(e => e.n === w.n) ?? w)) return true;
 					const line = `${restrictLabel(w.label)} (${w.short}): your ${w.kind === "question" ? "question" : "wait"} ${id} (${w.what}) is ${wire.state}. It is closed. Read its report with board_read {only:"waits", wait:"${id}"}.`;
-					if (w.report || targets.moved(r.id)) {
+					if (w.report || w.kind === 'notice' || targets.moved(r.id)) {
 						const closed = set(at, w.n, { state: wire.state, text: cut(item.text, TEXT_SHOWN), pendingLine: { ids: [r.id], text: line } });
 						if (closed) await signals.flush(at, closed, targets, await mainsOf(at).catch(() => []));
 						return true;
@@ -972,7 +977,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		/** The open waits on a key of `watch_read` (src/server/watchlink.ts): a device's, both ways. */
 		ofDevice: (device: string): LinkWait[] => d.workspaces().flatMap((ws) => readWaits(d.slot, ws).entries.filter((w) => isOpen(w) && w.device === device)),
 		/** Out (§2.1): a tower run sent a wait for its raiser. One synchronous change of the ledger, so it needs no turn in the queue. */
-		sent(ws: string, w: { wait: string; ask?: string; envelope?: string; device: string; team: string; label: string; short: string; raiser: Who; owner: string; what: string; event?: string; plain: boolean; kind?: "question"; report?: true }): string {
+		sent(ws: string, w: { wait: string; ask?: string; envelope?: string; device: string; team: string; label: string; short: string; raiser: Who; owner: string; what: string; event?: string; plain: boolean; kind?: "question" | "notice"; report?: true }): string {
 			const n = change(ws, (l) => {
 				const id = l.next++;
 				l.entries.push({ n: id, dir: "out", wait: w.wait, ...(w.ask ? { ask: w.ask } : {}), ...(w.envelope ? { envelope: w.envelope } : {}), kind: w.kind ?? "wait", device: w.device, team: w.team, label: w.label, short: w.short, owner: w.owner, what: w.what, text: "", handle: handle(w.raiser.id), since: d.now(), at: d.now(), state: w.plain ? "sent-plain" : "open", raiser: w.raiser, ...(w.report && {report:true as const}), ...(w.event ? { event: w.event } : {}) });

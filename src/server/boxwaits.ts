@@ -5,7 +5,7 @@ import { HEAD_KEY, towerDir, towerKeys } from './towerstore.ts';
 import type { Slot } from './record.ts';
 import { awakeBetween, readSlept } from './awake.ts';
 import type { LinkWait, WaitsDeps, Who } from './linkwaits.ts';
-import { addCardWait, updateMemory } from './towermemory.ts';
+import { addCardWait, readMemory, updateMemory } from './towermemory.ts';
 
 export type Net = Awaited<ReturnType<WaitsDeps['net']>>;
 export interface BoxRow { ws: string; w: LinkWait }
@@ -53,11 +53,14 @@ export async function sweepBoxes(d: WaitsDeps, rows: BoxRow[], net: Net, mark: (
 			for (const row of due) if (age(row.w.since) >= TWO) mark(row, { boxReminder: true });
 		}
 	}
-	const overdue = rows.filter(({w}) => w.kind !== 'notice' && (duty ? !w.boxWarned && age(w.since) >= 2*TWO : !w.vacancyWarned && age(w.vacantSince ?? w.since) >= TWO));
-	if (!overdue.length) return;
+	const overdue = rows.filter(({w}) => w.kind !== 'notice' && (duty ? age(w.since) >= 2*TWO : age(w.vacantSince ?? w.since) >= TWO));
+	const fresh = overdue.filter(({w}) => !(duty ? w.boxWarned : w.vacancyWarned));
 	const lang = d.locale(), n = rows.filter(r => r.w.kind !== 'notice').length;
-	for (const ws of new Set([overdue[0]!.ws, ...d.workspaces()])) {
-		if (!d.workspaces().includes(ws)) continue;
+	const kind = duty ? 'unanswered' : 'vacant';
+	const live = d.workspaces();
+	const existing = waitFolders(d.slot,live).find(ws => readMemory(d.slot,ws,now).memory.entries.some(e => e.run === 'box-duty' && e.state === 'open' && e.boxWarning === kind));
+	if (!existing && !fresh.length) return;
+	for (const ws of existing ? [existing] : live) {
 		const body = lang === 'en' ? {
 			happened: duty ? `The duty has not answered ${overdue.length} box matters for 4 h.` : `Nobody holds the duty seat. ${n} box matters wait.`,
 			do: 'Check the duty main or appoint one. Mark this reminder done when checked.', after: 'The box matters stay open. No answer goes to a device.',
@@ -66,12 +69,18 @@ export async function sweepBoxes(d: WaitsDeps, rows: BoxRow[], net: Net, mark: (
 			do: '請查看值守或指派一位值守，確認後按完成。', after: '原事項仍待處理，不會回覆任何裝置。',
 		};
 		try {
-			updateMemory(d.slot, ws, now, m => addCardWait(m, now, 'box-duty', { ok: true, card: { type: 'action', lang, ...body }, from: 'self' }, undefined, d.autoOn?.() === true));
+			if (existing && readMemory(d.slot,ws,now).memory.entries.some(e=>e.run==='box-duty' && e.state==='open' && e.boxWarning===kind && e.card?.happened===body.happened)) {
+				// The count may be unchanged when one question replaced another.
+			} else updateMemory(d.slot, ws, now, m => {
+				const current=m.entries.find(e=>e.run==='box-duty' && e.state==='open' && e.boxWarning===kind);
+				if (current?.card) current.card.happened=body.happened;
+				else if (fresh.length) addCardWait(m, now, 'box-duty', { ok: true, card: { type: 'action', lang, ...body }, from: 'self' }, undefined, d.autoOn?.() === true).boxWarning=kind;
+			});
 		} catch (error) {
 			d.log('box-duty-warning-deferred', {ws, error:String(error).slice(0,160)});
 			continue;
 		}
-		for (const row of overdue) mark(row, duty ? {boxWarned:true} : {vacancyWarned:true});
+		for (const row of fresh) mark(row, duty ? {boxWarned:true} : {vacancyWarned:true});
 		return;
 	}
 }

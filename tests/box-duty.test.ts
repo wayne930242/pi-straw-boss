@@ -26,7 +26,32 @@ test('both guides and references tell the duty how to read and address a box',()
 		for(const term of ['boxes:true','only:"boxes"','standing.main']) assert.ok(text.includes(term),`${locale}${page}: ${term}`);
 	}
 });
+import { World, until } from './fakes.ts';
+import { writeCloseout, closeoutPath } from '../src/closeout.ts';
+import { sendStanding } from '../src/server/standingsend.ts';
 const hour = 3600000;
+test('a deliberate close identifies the report after intercom has stopped',async t=>{
+	const world=new World(), home=mkdtempSync(join(tmpdir(),'report-')), device='a'.repeat(26), from:string[]=[];
+	t.after(async()=>{await world.stopAll();rmSync(home,{recursive:true,force:true});});
+	const policy={path:'/etc/straw-link/policy.json',uid:501,stat:()=>({uid:0,symlink:false}),writable:()=>false,read:()=>JSON.stringify({unattended:true,trust:{[device]:'dispatch'},delegate:{device},teams:{}})};
+	const a=world.agent({id:'alpha',name:'alpha',pane:'wA:p1',tab:'wA:t1',ui:true,deps:{link:{home,policy,tickMs:1e6,ask:async(op,who)=>{if(op.op==='report-close')from.push(who);return {ok:true};}}}});
+	await a.start();await a.promote();await a.command('close');await until(()=>a.stopped,'close');await a.stop();assert.deepEqual(from,['alpha']);
+});
+test('a named notice has a sender for a refusal and lapses in one day',async t=>{
+	const r=rig(t); const send=()=>sendStanding({now:Date.now,ws:'w1',identity:'tower',link:async()=>({ok:true,details:{team:'team',waited:true}}),asks:{open(){throw Error();}},waits:r.router,log(){}},{id:'box',label:'box',short:'box'},'notice','note','note',{id:'alpha',name:'alpha'},'missing');
+	await send(); const id=r.entries()[0]!.wait;await r.router.take({team:'team',from:'box',text:'not found',wait:{id,state:'declined',owner:'',what:'note',handle:''}} as InboxItem,'w2');assert.deepEqual(r.posts.at(-1)?.to,['alpha']);
+	await send();r.step(25*hour);await r.router.tick();assert.equal(r.entries().find(w=>w.n===2)?.state,'expired');
+});
+test('a reopened main keeps its question across an absence',async t=>{
+	const r=rig(t), id='11111111-1111-4111-8111-111111111111',file=join(r.root,`2026-12-26T00-00-00-000Z_${id}.jsonl`);
+	writeCloseout(closeoutPath(r.root,file),{v:1,at:Date.now()-hour,step:'closed',main:{session:id,file,name:'m',workspace:'w1'},role:null,lineage:[file],runs:[],taken:{how:'reopen',by:'tower',at:Date.now()-hour/2}} as never);
+	r.router.sent('w1',{wait:'e'.repeat(32),device:'controller',team:'team',label:'c',short:'c',raiser:{id,name:'m'},owner:'',what:'choose',plain:false,kind:'question',report:true});await r.router.tick();assert.equal(r.entries()[0]?.state,'open');
+});
+test('a refusal tells the asker how to read the decision',async t=>{
+	const r=rig(t,false,{caps:()=>['tower.wait','tower.approval','report.v1'],delegate:()=>({device:'mac'}),level:()=>'dispatch',member:()=>({team:'team',label:'mac',short:'mac',attended:true}),stillMember:()=>true,send:async()=>({ok:true,details:{team:'team'}})});
+	await r.router.reportApproval('w1',{id:'alpha',name:'alpha'},'Proceed?');const w=r.entries()[0]!;
+	await r.router.take({team:'team',from:'mac',wait:{id:w.wait,state:'declined',owner:'beta',what:w.what,handle:'',kind:'approval'},text:'no'} as InboxItem,'w1');assert.match(r.posts.at(-1)!.text,/refused.*board_read.*L1/);
+});
 function rig(t: TestContext, standing = false, extra: Partial<WaitsDeps> = {}) {
 	const root = mkdtempSync(join(tmpdir(), 'duty-')), slot = slotOf(root, { HOME: root });
 	t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -154,7 +179,9 @@ test('a refusal travels as declined even to an old box, never approval or escala
 test('notices lapse without a card; a new overdue question and a vacancy have independent warnings',async t=>{
 	const r=rig(t), leave=r.seat(); await r.take('notice'); r.step(5*hour); await r.router.tick(); assert.equal(r.cards().length,0);
 	r.step(20*hour); await r.router.tick(); assert.equal(r.entries()[0]?.state,'expired');
-	for(let i=1;i<=2;i++) {await r.take(); r.step(5*hour); await r.router.tick(); await r.router.tick(); assert.equal(r.cards().length,i);}
+	for(let i=1;i<=2;i++) {await r.take(); r.step(5*hour); await r.router.tick(); await r.router.tick(); assert.equal(r.cards().length,1);assert.match(r.cards()[0]!.card!.happened,new RegExp(`${i} box`));}
+	updateMemory(r.slot,'w1',Date.now(),m=>{m.entries[0]!.state='resolved';});await r.router.tick();assert.equal(r.cards().length,1);
+	await r.take();r.step(5*hour);await r.router.tick();assert.equal(r.cards().length,2);
 	leave(); await r.router.tick(); await r.router.tick(); r.step(3*hour); await r.router.tick(); await r.router.tick(); assert.equal(r.cards().length,3);
 });
 

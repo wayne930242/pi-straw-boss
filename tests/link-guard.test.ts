@@ -20,6 +20,7 @@ test('a delegated box refuses 13 silent waits and dead links, bounds prose, pres
 		active: () => true, now: () => now, known: async links => links.every(l => l === 'wait:123456abcdef'),
 	});
 	assert.match(String(await check(change('create',{subject:'x',until:new Date(now+86400001).toISOString()},[]))), /24 h/);
+	assert.equal(await check(change('update',{id:1,waitsOn:null},[{...task(1),metadata:{until:new Date(now+7*86400000).toISOString()}}])),undefined);
 	for (let i=0;i<13;i++) assert.match(String(await check(create(`person ${i}`))), /call_tower.*blocked.*wait:/);
 	for (const link of ['car:1234567','item:p_abcdefghij','ticket:EX-1','todo:12345678#1','train:2026-01-01-a','release:demo/test@1','wait:000000000000']) assert.match(String(await check(create(link))), /24 h/, link);
 	assert.equal(await check(create('wait:123456abcdef')), undefined);

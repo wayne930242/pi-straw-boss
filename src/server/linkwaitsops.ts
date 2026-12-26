@@ -289,7 +289,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 					default: return { ok: false, error: "unknown request" };
 				}
 			} catch (error) {
-				return { ok: false, error: (error as Error).message };
+				return { ok: false, error: (error as Error).message, ...((error as NodeJS.ErrnoException).code === 'not_sent' && {code:'not_sent'}) };
 			}
 		},
 	};

@@ -158,12 +158,12 @@ export function createLink({ pi, cfg, s, guiDir, me, tell }: Kit) {
 	// ---- Requests to the holder, over the sb server's control socket ------------------------------------------------------------------
 
 	/** The server's answer to a request: its holder's, or a failure told in words (the server is not running, is restarting, did not answer in time). */
-	const askServer = async (op: Record<string, unknown>, ms: number): Promise<Answer> => {
+	const askServer = async (op: Record<string, unknown>, ms: number, from: string): Promise<Answer> => {
 		const record = readRecord(slotOf(stateDir, cfg.env));
 		if (!record?.socket || !record.secret) throw new Error(NO_HOLDER);
 		let reply;
 		try {
-			reply = (await callControl(record.socket, record.secret, { cmd: "link", from: sid(), body: op }, ms)).reply;
+			reply = (await callControl(record.socket, record.secret, { cmd: "link", from, body: op }, ms)).reply;
 		} catch (error) {
 			if (error instanceof ControlError) {
 				if (error.failure === "timeout") {
@@ -188,9 +188,9 @@ export function createLink({ pi, cfg, s, guiDir, me, tell }: Kit) {
 	};
 	/** An ally run (runmode.ts) puts its requests to the server with its own token: the gate's `forward` confirm goes through here. */
 	let route: ((op: Record<string, unknown>) => Promise<Answer>) | undefined;
-	const ask = async (op: Record<string, unknown>, ms = ASK_MS): Promise<Answer> => {
+	const ask = async (op: Record<string, unknown>, ms = ASK_MS, from = sid()): Promise<Answer> => {
 		if (route) return route(op);
-		const answer = await (opts.ask ? within(opts.ask(op, sid(), ms), ms) : askServer(op, ms));
+		const answer = await (opts.ask ? within(opts.ask(op, from, ms), ms) : askServer(op, ms, from));
 		// The server has no holder (yet): told as the missing holder is, so a caller can tell "not there" from "refused".
 		if (!answer.ok && answer.code === "no_holder") throw new Error(NO_HOLDER);
 		return answer;
@@ -234,12 +234,12 @@ export function createLink({ pi, cfg, s, guiDir, me, tell }: Kit) {
 	pi.on("before_agent_start", (_event, ctx) => void (lastCtx = ctx));
 	pi.on("agent_end", (_event, ctx) => void ((lastCtx = ctx), schedule(0)));
 	pi.on("agent_settled", (_event, ctx) => void ((lastCtx = ctx), schedule(0)));
-	pi.on("session_shutdown", async event => {
+	pi.on("session_shutdown", async (event, ctx) => {
 		// A deliberate close can remove the role without a close-out record. A reload, park,
 		// handover or broker gap is never a withdrawal.
 		if (event.reason === 'quit' && s.closing && !s.closing.keepRole && !s.saved.successor?.main) {
 			const device = api.reportTo();
-			if (device) await ask({op:'report-close',device}).catch(failed('withdraw reports on close'));
+			if (device) await ask({op:'report-close',device}, ASK_MS, ctx.sessionManager.getSessionId()).catch(failed('withdraw reports on close'));
 		}
 		stopped = true;
 		clearInterval(ticker);
@@ -283,7 +283,7 @@ export function createLink({ pi, cfg, s, guiDir, me, tell }: Kit) {
 		async waitOp(op: Record<string, unknown>): Promise<Record<string, unknown>> {
 			if (!inUse()) throw new Error("Straw Link is not set up on this computer");
 			const answer = await waitSend(stateDir, sid(), op, () => ask(op));
-			if (!answer.ok) throw new Error(String(answer.error));
+			if (!answer.ok) throw Object.assign(new Error(String(answer.error)), {code:answer.code});
 			return answer;
 		},
 		/** The allies' work boards for `board_read`; undefined when Straw Link is not set up here. A device that is not found, or is ambiguous, is an error that says so. */

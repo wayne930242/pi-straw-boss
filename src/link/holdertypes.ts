@@ -152,7 +152,7 @@ export const CONFIRM_MAX = 20;
 /** `wait`: a link wait or its state (docs/specs/2026-11-21-box-mac-waits.md §2.3), written as the sixth field to a peer whose `caps` list `tower.wait`; to any other an open wait goes as text whose first line is `[waits on you: <what>]`, and a state is not sent. */
 /** `served`: as in `ConfirmRequestInput`. */
 export interface SendRequest { report?: true; fromSession: string; served?: boolean; team?: string; device: string; workspace?: string; text: string; reply: boolean; awaitsReply?: string; inReplyTo?: string; wait?: WaitWire }
-export type SendResult = { ok: true; text: string; details: Record<string, unknown> } | { ok: false; error: string; code?: "no_tower" | "no_holder" };
+export type SendResult = { ok: true; text: string; details: Record<string, unknown> } | { ok: false; error: string; code?: "no_tower" | "no_holder" | "not_sent" };
 /** What the GUI shows as a notice. `data` is plain text and numbers: the page puts them in text nodes. */
 export type AlertKind = "join-request" | "confirm" | "dialog" | "fork" | "mismatch" | "unreachable" | "inbox" | "held" | "served" | "notice";
 /** A tower the sb server runs (src/server/towers.ts) is an identity, not a session: it takes no offer, so what is for it waits in the inbox until an ally run takes it (B6). */

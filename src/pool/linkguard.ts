@@ -49,6 +49,7 @@ function boxCheck({op, params, after}: LedgerChange, box: BoxGuard) {
 		const on = writtenWait(spec);
 		const until = untilOf(spec.until !== undefined ? spec.until : metadata(spec).until);
 		if (typeof on !== 'string' || !on.trim()) {
+			if (op === 'update' && writtenWait(params) !== undefined && params.until === undefined && metadata(params).until === undefined) continue;
 			if (until !== undefined && until > box.now() + 86400000) return NEED;
 			continue;
 		}

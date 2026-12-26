@@ -388,7 +388,16 @@ export class LinkHolder {
 			// The word is the sender's own start, not a feature of it: a peer that just started has missed ours (the relay replays a `caps` only past the cursor it resumes from, and a queued envelope moves that past ours), so ours goes once.
 			// The answer has no word, so two devices never answer each other more than once, and it keeps the minimum spacing.
 			const features = (opened.message as Caps).features;
-			run.caps.set(opened.header.from, { at: this.now(), features: features.filter((f) => f !== HELLO) });
+			const from = opened.header.from;
+			if (this.o.attended?.() === false && from !== this.device?.keys.id) {
+				const store = this.o.store, saved = features.filter(f => f === 'report.v1' || f.startsWith('tower.'));
+				await store.withLock(() => {
+					const file = store.readTeam(run.team);
+					if (JSON.stringify(file.reportCaps?.[from]) === JSON.stringify(saved)) return;
+					store.writeTeam({...file,reportCaps:{...file.reportCaps,[from]:saved}});
+				});
+			}
+			run.caps.set(from, { at: this.now(), features: features.filter((f) => f !== HELLO) });
 			if (features.includes(HELLO) && opened.header.from !== this.device?.keys.id) run.capsSent.due = true;
 		}
 		if (opened.header.kind === "presence") {

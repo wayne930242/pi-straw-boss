@@ -12,7 +12,7 @@ function rig(answers: Record<string, (op: Record<string, unknown>) => Record<str
 	let body: Body | undefined;
 	callTowerTool(((_name: string, _d: string, _p: unknown, b: Body) => void (body = b)) as never, false,
 		(async (message: string, _ws: string | undefined, _reply: boolean, why?: string, extra?: unknown) => (calls.push({ message, ...(why ? { why } : {}), ...(extra ? { extra } : {}) }), { text: "Sent to the tower of Alpha.", details: { towerId: "sb-tower-wa" } })) as never,
-		{ reportTo: () => delegate, waitOp: async (op: Record<string, unknown>) => { ops.push(op); const a = answers[String(op.op)]?.(op); if (!a || a.ok === false) throw new Error(String(a?.error ?? "refused")); return a; } });
+		{ reportTo: () => delegate, waitOp: async (op: Record<string, unknown>) => { ops.push(op); const a = answers[String(op.op)]?.(op); if (!a || a.ok === false) throw Object.assign(new Error(String(a?.error ?? "refused")),{code:a?.code}); return a; } });
 	return { calls, ops, call: (p: Record<string, unknown>) => body!(p) };
 }
 test('a delegated main sends blocked, approval and controller waits through the router without a tower run', async () => {
@@ -26,6 +26,8 @@ test('a delegated main sends blocked, approval and controller waits through the 
 test('a pre-send refusal records blocked locally; uncertain delivery never duplicates', async () => {
 	const r = rig({'standing-send':()=>({ok:false,error:'No link holder is running'})},'controller');
 	assert.match((await r.call({why:'blocked',message:'help'})).text,/No link holder/); assert.equal(r.calls.length,1);
+	const denied=rig({'standing-send':()=>({ok:false,error:'relay refused',code:'not_sent'})},'controller');
+	assert.match((await denied.call({why:'blocked',message:'help'})).text,/relay refused/);assert.equal(denied.calls.length,1);
 	const u=rig({'standing-send':()=>({ok:false,error:'Delivery is uncertain'})},'controller');
 	await assert.rejects(u.call({why:'blocked',message:'help'}),/uncertain/); assert.equal(u.calls.length,0);
 });

@@ -20,7 +20,7 @@ export interface StandingDeps {
 	waits: Pick<LinkWaits, "sent" | "newId" | "handleOf">;
 	log(event: string, facts: Record<string, string>): void;
 }
-type Sent = { ok: boolean; text?: string; error?: string; details?: { team?: string; device?: string; id?: string; asked?: boolean; waited?: boolean } };
+type Sent = { ok: boolean; code?: string; text?: string; error?: string; details?: { team?: string; device?: string; id?: string; asked?: boolean; waited?: boolean } };
 
 /** Sends one question or notice to `target`'s standing main; a question needs the main that asks, whose answer it is. Throws with the holder's reason when nothing was sent. */
 export async function sendStanding(d: StandingDeps, target: { id: string; short: string; label: string }, kind: StandingKind, message: string, what: string, asker?: Who, owner = '', report = false): Promise<{ text: string; details: Record<string, unknown> }> {
@@ -30,10 +30,11 @@ export async function sendStanding(d: StandingDeps, target: { id: string; short:
 	const ask = kind === "question" && !report ? randomBytes(16).toString("hex") : undefined;
 	const wait = { id: d.waits.newId(), state: "open" as const, owner, what: summary, handle: asker ? d.waits.handleOf(asker.id) : "", kind };
 	const sent = (await d.link({ op: "send", device: target.id, text: message, reply: kind === "question", ...(ask ? { awaitsReply: ask } : {}), wait }).catch((e: Error) => ({ ok: false, error: e.message }))) as Sent;
-	if (!sent.ok) throw new Error(`Not sent to ${label}: ${String(sent.error ?? "no reason").slice(0, 300)}`);
+	if (!sent.ok) throw Object.assign(new Error(`Not sent to ${label}: ${String(sent.error ?? "no reason").slice(0, 300)}`),{code:sent.code});
 	const x = sent.details ?? {}, routed = x.waited === true, asked = !!ask && x.asked === true && !!x.team && !!x.device && !!x.id;
 	d.log("standing-sent", { workspace: d.ws, kind, device: target.short, routed: String(routed) });
 	const how = routed ? `went to the wait router of ${label}; no receiving session confirmed yet` : `went to the tower of ${label} as a plain message: no standing route was confirmed; check delivery before retrying`;
+	if (kind === 'notice' && owner && asker && routed) d.waits.sent(d.ws,{wait:wait.id,device:x.device ?? target.id,team:x.team ?? '',label:target.label,short:target.short,raiser:asker,owner,what:summary,plain:false,kind});
 	if (kind === "notice") return { text: `Your notice ${how}. ${owner ? 'A refusal comes back if no eligible main takes it.' : 'Nothing comes back for it.'}`, details: { ...x, standing: kind } };
 	if (asked) d.asks.open({ ask: ask!, envelope: x.id!, device: x.device!, team: x.team!, for: asker!.id, forName: asker!.name, workspace: d.ws, tower: d.identity, at: d.now(), expires: d.now() + ASK_KEEP_MS });
 	const id = d.waits.sent(d.ws, { wait: wait.id, ...(asked ? { ask } : {}), ...(x.id ? { envelope: x.id } : {}), device: x.device ?? target.id, team: x.team ?? "", label: target.label, short: target.short, raiser: asker!, owner, what: summary, plain: !routed, kind: "question", ...(report && routed && {report:true}) });

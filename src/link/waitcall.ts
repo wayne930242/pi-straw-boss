@@ -79,7 +79,7 @@ export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["
 				} catch (error) {
 					// Never repeat a write whose delivery is uncertain, even via the local tower.
 					const reason = (error as Error).message;
-					if (!/^(?:No link holder|Straw Link is not set up|Only a report may|The sb server (?:runs no tower|is restarting|did not take)|No device is named|No teammate)|the request was not written/i.test(reason) || /delivery is uncertain/i.test(reason)) throw error;
+					if ((error as NodeJS.ErrnoException).code !== 'not_sent' && !/^(?:No link holder|Straw Link is not set up|Only a report may|The sb server (?:runs no tower|is restarting|did not take)|No device is named|No teammate)|the request was not written/i.test(reason) || /delivery is uncertain/i.test(reason)) throw error;
 					const local = await plainMode(m,{...call,message});
 					return {...local,text:`Delegate not reached: ${reason}. ${local.text}`};
 				}
