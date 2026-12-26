@@ -23,7 +23,7 @@ export class LoaderError extends Error {
 
 type TsImport = (specifier: string, parent: string) => Promise<Record<string, unknown>>;
 interface ClientModule { IntercomClient: new () => IntercomLike }
-interface SpawnModule { spawnBrokerIfNeeded(command: string, args: string[]): Promise<unknown> }
+interface SpawnModule { spawnBrokerIfNeeded(command: string, args: string[]): Promise<unknown>; getTsxLoaderPath?(): string }
 interface ConfigModule { loadConfig(): { brokerCommand: string; brokerArgs: string[] } }
 
 /**
@@ -137,7 +137,10 @@ export async function loadIntercom({ env, root, from, tsImport, startBroker = tr
 			const { client, spawn, config } = await loaded();
 			if (startBroker) {
 				const { brokerCommand, brokerArgs } = config.loadConfig();
-				await spawn.spawnBrokerIfNeeded(brokerCommand, brokerArgs);
+				// pi-intercom's default launch keeps the broker's stderr as a pipe to its starter. Once that process has ended (each restart of this server), the next client that fails makes the broker write there, and the write ends it with
+				// the mail it holds (12/26, twice). The same program named outright gets no pipe.
+				const loader = brokerCommand === "npx" && brokerArgs.join(" ") === "--no-install tsx" ? spawn.getTsxLoaderPath?.() : undefined;
+				await (loader ? spawn.spawnBrokerIfNeeded(process.execPath, ["--import", pathToFileURL(loader).href]) : spawn.spawnBrokerIfNeeded(brokerCommand, brokerArgs));
 			}
 			heartbeatWindow(clientEnv);
 			return new client.IntercomClient();

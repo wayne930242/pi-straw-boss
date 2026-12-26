@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -98,4 +99,19 @@ test("a load that fails names the Node version in its one error line", async () 
 		const m = (e as Error).message;
 		return !m.includes("\n") && m.includes(`Node ${process.version}`) && m.includes("Cannot find module '/x/index.mjs'") && m.includes("broker/client.ts");
 	});
+});
+
+test("the broker sb starts keeps no pipe to sb: pi-intercom's default launch ties its stderr to the starter, and after the starter's end one failed client ends the broker with the mail it holds", async () => {
+	const l = layout(), started: [string, string[]][] = [];
+	let config = { brokerCommand: "npx", brokerArgs: ["--no-install", "tsx"] };
+	const tsImport = async (specifier: string) => {
+		if (specifier.endsWith("client.ts")) return { IntercomClient: class {} };
+		if (specifier.endsWith("spawn.ts")) return { spawnBrokerIfNeeded: async (command: string, args: string[]) => void started.push([command, args]), getTsxLoaderPath: () => "/pkg/tsx/loader.mjs" };
+		return { loadConfig: () => config };
+	};
+	const mod = await loadIntercom({ env: l.env, root: l.root, tsImport });
+	await mod.connect();
+	config = { brokerCommand: "mine", brokerArgs: ["--x"] };
+	await mod.connect();
+	assert.deepEqual(started, [[process.execPath, ["--import", pathToFileURL("/pkg/tsx/loader.mjs").href]], ["mine", ["--x"]]], "the same program, named outright, runs without the pipe; his own command stays");
 });
