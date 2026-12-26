@@ -553,9 +553,42 @@ test("Enter scrolls to unseen options, never marks a hidden one", async () => {
 	const t = await terminal(1), c = t.cards[0]!; c.questions![0]!.question = "中文".repeat(235);
 	Object.assign(c.need!, { why: "因".repeat(150), because: "果".repeat(150), without: "停".repeat(150) });
 	const { done } = await t.open(); assert.doesNotMatch(t.draw(), /❯/); assert.match(t.draw(), /↓ PgUp/);
-	t.key(enter); assert.match(t.draw(), /影響範圍/); assert.doesNotMatch(t.draw(), /■/);
 	t.key(enter); assert.match(t.draw(), /↑ PgUp/); assert.match(t.draw(), /❯ 1\. 修改/); assert.doesNotMatch(t.draw(), /■/);
+	t.key(enter); assert.match(t.draw(), /影響範圍/); assert.match(t.draw(), /❯ 1\. 修改/); assert.doesNotMatch(t.draw(), /■/);
 	t.key(enter, send); await done; assert.equal(t.answers().length, 1);
+});
+
+test("custom Enter pages through unseen context without ever switching to the recommendation", async () => {
+	for (const arrow of [up, down]) {
+		const t = await terminal(1), c = t.cards[0]; c.questions![0].question = "問".repeat(500);
+		Object.assign(c.need!, { why: "因".repeat(160), because: "果".repeat(160), without: "停".repeat(160) });
+		const { done } = await t.open(); t.key(arrow, arrow, "先不要做"); let before = "";
+		for (let i = 0; i < 10 && !/■/.test(t.draw()); i++) {
+			before = t.draw(); assert.doesNotMatch(before, /❯ 1\./); t.key(enter);
+		}
+		assert.match(before, /❯ 3\. 先不要做/); t.key(pg, pg, pg); assert.match(t.draw(), /→ 先不要做/);
+		t.key(send); await done; assert.deepEqual(t.answers()[0].replies, [{ text: "先不要做" }]);
+	}
+});
+
+test("a digit first reveals its distant row, then pages through any missing context before marking", async () => {
+	const t = await terminal(1), q = t.cards[0].questions![0]; q.question = "問".repeat(500);
+	q.options = Array.from({ length: 8 }, (_, i) => `${i}` + "選".repeat(118));
+	const { done } = await t.open(); t.key("8"); assert.match(t.draw(), /\s8\. /); assert.doesNotMatch(t.draw(), /■/);
+	let before = "", seen = "";
+	for (let i = 0; i < 12 && !/■/.test(t.draw()); i++) { before = t.draw(); seen += before; t.key("8"); }
+	assert.match(seen, /影響範圍/); assert.match(before, /\s8\. /); assert.match(t.draw(), /■ Q1/);
+	t.key(send); await done; assert.deepEqual(t.answers()[0].replies, [{ choices: [7] }]);
+});
+
+test("even after reading every option, a hidden sheet row needs a fresh press after it is drawn", async () => {
+	for (const key of [enter, "1", "n"]) {
+		const t = await terminal(1); t.cards[0].questions![0].options = Array.from({ length: 8 }, (_, i) => `${i}` + "選".repeat(65));
+		const { done } = await t.open(); t.key(pg, pg, pg, pg); assert.doesNotMatch(t.draw(), /❯\s+1\./);
+		t.key(key); assert.doesNotMatch(t.draw(), /■|備註：/); assert.match(t.draw(), /❯\s+1\./);
+		t.key(key); if (key === "n") { assert.match(t.draw(), /備註：/); t.key(esc, esc); } else assert.match(t.draw(), /■ Q1/);
+		t.key(esc); await done;
+	}
 });
 
 test("arrows into custom text cannot bypass unseen options, and scrolling to them keeps the draft", async () => {
@@ -564,7 +597,7 @@ test("arrows into custom text cannot bypass unseen options, and scrolling to the
 	const { done } = await t.open(); assert.doesNotMatch(t.draw(), /❯/);
 	t.component!.handleInput!(down); t.component!.handleInput!(down); t.pause(50); // no intermediate paint of the options
 	t.key("自訂", enter); assert.doesNotMatch(t.draw(), /■/); assert.match(t.draw(), /修改（建議）[\s\S]*自訂/);
-	t.key("3", enter, send); await done; assert.deepEqual(t.answers()[0].replies, [{ text: "自訂" }]);
+	t.key(enter, send); await done; assert.deepEqual(t.answers()[0].replies, [{ text: "自訂" }]);
 });
 
 test("bulk skips both kinds of unfinished draft, counts cards, and leaves the words for later", async () => {
@@ -579,6 +612,15 @@ test("a note follows its exact option, not a later number or a different marked 
 	const t = await terminal(2), { done } = await t.open();
 	t.key(down, "n", "只給第二項", enter, "1", "2", prev, up, "n", "只給第一項", enter, tab);
 	t.key(send); await done; assert.deepEqual(t.answers().map(a => a.replies), [[{ choices: [1] }], [{ choices: [0] }]]);
+});
+
+test("only accepted cards print and drop their unsent drafts; refused drafts stay resumable", async () => {
+	const t = await terminal(2); t.state.fail = "id-2"; const { done } = await t.open();
+	t.key("3", "原來的想法", up, "1", "n", "再問一次", enter, "4", send); await done;
+	assert.match(t.notes(), /Q1[\s\S]*原來的想法/); assert.doesNotMatch(t.notes(), /再問一次/); assert.match(t.notes(), /草稿已保留/);
+	t.cards.shift(); t.state.fail = ""; const again = await t.open(); t.key(tab); assert.match(t.draw(), /草稿不會送出.*再問一次/);
+	t.key(send); await again.done; assert.equal(t.notes().split("原來的想法").length, 2); assert.match(t.notes(), /Q2[\s\S]*再問一次/);
+	assert.doesNotMatch(t.a.notices.at(-1)!.text, /草稿已保留|重開同一張卡/); assert.doesNotMatch(JSON.stringify(t.sends()), /原來的想法|再問一次/);
 });
 
 test("declining instead of the marked option leaves its condition in the unsent draft list", async () => {
@@ -692,7 +734,8 @@ for (const [field, limit] of [["note", 2048], ["text", 8192]] as const) test(`${
 	const t = await terminal(1), { done } = await t.open(), text = "字".repeat(Math.floor(limit / 3)) + "a".repeat(limit % 3);
 	t.key(field === "note" ? "n" : "3", text); assert.match(t.draw(), /剩 0 字/);
 	t.key("多"); assert.match(t.draw(), /超過.*1 字/); t.key(enter); assert.match(t.draw(), /超過.*1 字/);
-	t.key("\x7f", enter, ...(field === "note" ? [enter] : []), send); await done; assert.equal((t.answers()[0]!.replies![0] as Record<string, string>)[field], text);
+	t.key("\x7f", enter); assert.match(t.draw(), /❯/); assert.doesNotMatch(t.draw(), /■/);
+	t.key(enter, ...(field === "note" ? [enter] : []), send); await done; assert.equal((t.answers()[0]!.replies![0] as Record<string, string>)[field], text);
 });
 
 test("the status follows a rotation recorded after session_start and comes back after a teammate's turn", async () => {

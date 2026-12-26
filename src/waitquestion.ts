@@ -58,18 +58,21 @@ function localQuestion(ui: Pick<ExtensionContext["ui"], "custom">, status: (acti
 				return {
 					invalidate: () => editor.invalidate(),
 					render(width) {
-						return drawAsk(theme, width, Math.floor(tui.terminal.rows * .7), page, { ...q, index, collapsed, tabs: tabs?.labels.map((label, i) => ({ label, answered: tabs.answered?.[i] })), at: tabs?.at,
+						return drawAsk(theme, width, tui.terminal.rows, page, { ...q, wait: true, index, collapsed, tabs: tabs?.labels.map((label, i) => ({ label, answered: tabs.answered?.[i] })), at: tabs?.at,
 							options: q.text ? [...options, { label: editor.getText() || typeLabel(q.lang) }] : options,
 							input: editing() ? editor : undefined, context: q.editing && q.text ? [q.text] : undefined });
 					},
 					handleInput(data) {
 						if (settled || opts.signal?.aborted || isKeyRelease(data)) return;
 						if (matchesKey(data, "escape")) return finish();
-						if (matchesKey(data, "ctrl+]")) { collapsed = !collapsed; return tui.requestRender(); }
+						if (matchesKey(data, "ctrl+]")) { collapsed = !collapsed; page.fits = false; return tui.requestRender(); }
 						if (collapsed) return;
 						const step = stepOf(data), tab = tabOf(data), digit = digitOf(data);
 						const enter = !keys.matches?.(data, "tui.input.newLine") && (keys.matches?.(data, "tui.select.confirm") || keys.matches?.(data, "tui.input.submit") || matchesKey(data, "enter"));
 						if (isKeyRepeat(data) && (enter || (!editing() && digit >= 0))) return;
+						if (enter || (!editing() && digit >= 0 && digit < count)) {
+							if (!page.press(enter ? index : digit)) return tui.requestRender();
+						}
 						if (editing() && (!step || movesInText(editor, step))) {
 							if (enter) {
 								const answer = editor.getExpandedText();

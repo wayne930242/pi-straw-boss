@@ -119,7 +119,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 	let locked = d.tool || !!memory.draft, unlocking = false, collapsed = false, drawn = false;
 	let confirm: Marks | undefined, confirmAt: number | undefined, pendingSend: Marks | undefined, previous = 0;
 	let page = new AskPage(), widthSeen = 0, shown = new Set<number>(), unseen: number | undefined;
-	let edit: { field: Draft["field"]; row: Row; editor: ReturnType<typeof sheetField>; closed?: boolean } | undefined;
+	let edit: { field: Draft["field"]; row: Row; editor: ReturnType<typeof sheetField>; closed?: boolean; reading?: boolean } | undefined;
 	const current = () => edit?.row ?? list[at];
 	const optionsOf = (r: Row) => [...choices(r, lang), ...(marks.has(r.key) ? [{ label: zh ? "清除答案，保留問題" : "Clear answer and leave open", clear: true } as Option] : [])];
 	const selected = (r: Row, o: Option) => {
@@ -287,6 +287,11 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (failedSince === undefined && confirm?.size) void refresh(confirm);
 			};
 			const confirmKey = (data: string) => !keys.matches?.(data, "tui.input.newLine") && (keys.matches?.(data, "tui.select.confirm") || keys.matches?.(data, "tui.input.submit") || matchesKey(data, "enter"));
+			const canPress = (target: number) => {
+				if (page.press(target, edit?.field === "note" ? undefined : unseen)) return true;
+				if (edit?.field === "text" && unseen !== undefined) edit.reading = true;
+				drawn = false; return false;
+			};
 			const key = (data: string, waited = false) => {
 				const r = current(), back = matchesKey(data, "escape"), enter = confirmKey(data), step = stepOf(data), tab = tabOf(data);
 				if (edit) {
@@ -299,9 +304,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 						if (closed || failedSince !== undefined || (!drawn && !waited)) return;
 						const text = editor.words();
 						if (!editor.valid() && !(field === "note" && !text.trim())) return;
+						if (!canPress(index)) return;
 						if (field === "text") {
-							// Arrows can focus the inline input before every option has been drawn.
-							if (unseen !== undefined) { saveDraft(false); index = 0; page.scroll = Math.max(0, unseen - page.pinned); drawn = false; return; }
 							const prior = reply(marks.get(r.key)), note = prior?.text ? prior.note : undefined;
 							mark(r, text, { replies: [{ text, ...(note ? { note } : {}) }] }, "text"); edit = undefined; return advance();
 						}
@@ -315,6 +319,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 					}
 					if (step && (closed || field === "note" || movesInText(editor.view, step))) return editor.view.handleInput(data);
 					if (!step) {
+						page.scroll = undefined;
 						if (matchesKey(data, "ctrl+u")) editor.set(""); else editor.input(data);
 						return;
 					}
@@ -324,7 +329,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (!list.length) return;
 				if (tab) { hint = ""; return visit((at + tab + list.length + 1) % (list.length + 1)); }
 				if (!drawn && !step && !waited) return;
-				if (confirm) return reviewKey(step, enter);
+				if (confirm) { if (!enter || canPress(index)) reviewKey(step, enter); return; }
 				hint = "";
 				const options = optionsOf(r), digit = digitOf(data);
 				if (step) {
@@ -334,7 +339,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 				}
 				const note = matchesKey(data, "n");
 				if (!enter && !note && !options[digit]) return;
-				if (unseen !== undefined) { page.scroll = Math.max(0, unseen - page.pinned); drawn = false; return; }
+				if (!canPress(digit >= 0 ? digit : index)) return;
 				if (digit >= 0) index = digit;
 				const o = options[index];
 				if (note) { if (r.card && (o.index !== undefined || selected(r, o))) begin("note"); return; }
@@ -373,6 +378,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 					} else if ((repeat || burst) && (!arrow || confirm)) {
 						if (confirm && !(d.tool && arrow)) backToCard();
 					} else if (drawn && (enter || (!confirm && !edit && digitOf(data) >= 0))) {
+						// The target must be visible both at the key and after the burst guard, even across a resize.
+						if (!canPress(enter ? index : digitOf(data))) return tui.requestRender();
 						// Wait for the trailing edge too: the first key of a burst must not act on its own.
 						waiting = { on: actsOn() };
 						stopKey = d.every(() => {
@@ -413,7 +420,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 						noteDraft: noteDraft && plain(noteDraft.text),
 						input: edit?.field === "text" ? edit.editor.view : undefined, noteEditor: edit?.field === "note" ? edit.editor.view : undefined });
 					drawn = page.fits;
-					if (drawn && !edit) {
+					// Keep the inline editor and cursor while Enter pages through missing context.
+					if (drawn && (!edit || (edit.reading && unseen !== undefined))) {
 						if (widthSeen !== width) { shown.clear(); widthSeen = width; }
 						for (let i = Math.max(page.first, page.start + page.pinned); i < Math.min(page.last, page.end); i++) shown.add(i);
 						let missing = page.first; while (shown.has(missing)) missing++;

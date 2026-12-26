@@ -125,7 +125,13 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 	async function send(batch: Marks, signal: AbortSignal, zh: boolean) {
 		const entries = [...batch], failures: string[] = [], left = new Set(batch.keys());
 		const needs = entries.flatMap(([id, m]) => "press" in m.answer ? [] : [{ id, digest: m.digest, answerId: m.answerId, ...m.answer }]);
-		const accepted = (id: string) => { marks.delete(id); left.delete(id); };
+		const accepted = (id: string) => {
+			marks.delete(id); left.delete(id);
+			// Only a receipt closes the card. Its unused words can no longer be resumed.
+			for (const [key, draft] of drafts) if (draft.key === id) {
+				showDraft(draft.name, draft.text); drafts.delete(key);
+			}
+		};
 		const refused = (id: string, why: string) => { failures.push(`${batch.get(id)!.name}: ${why}`); left.delete(id); };
 		const check = () => { const no = stopped(); if (signal.aborted || no) throw new Error(no ?? (zh ? "已中止，沒有送出" : "Stopped, not sent")); };
 		let sent = 0;

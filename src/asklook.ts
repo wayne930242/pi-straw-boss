@@ -11,7 +11,7 @@ interface Common {
 	status?: string; warnings?: string[]; hint?: string; collapsed?: boolean;
 }
 interface Card extends Common {
-	header?: string; question: string; context?: string[]; options: Choice[];
+	header?: string; question: string; context?: string[]; options: Choice[]; wait?: boolean;
 	input?: Editor; note?: string; noteDraft?: string; noteEditor?: Editor;
 }
 interface Submit extends Common {
@@ -60,6 +60,20 @@ function tabBar(t: Paint, tabs: Tab[], at: number, submit: boolean, width: numbe
 export class AskPage {
 	start = 0; end = 0; first = 0; last = 0; max = 0; pinned = 0; fits = false;
 	scroll: number | undefined = 0;
+	// The numbered line, not a wrapped continuation or description. Review actions live in the fixed footer.
+	options: number[] = [];
+	actions = 0;
+	press(index: number, unseen?: number) {
+		if (!this.fits) return false;
+		if (this.actions) return index >= 0 && index < this.actions;
+		const line = this.options[index];
+		if (line === undefined) return false;
+		const visible = line >= this.start + this.pinned && line < this.end;
+		const reveal = visible ? unseen : line;
+		if (reveal === undefined) return true;
+		this.scroll = Math.max(0, reveal - this.pinned);
+		return false;
+	}
 	page(data: string) {
 		const step = matchesKey(data, "pageDown") ? 1 : matchesKey(data, "pageUp") ? -1 : 0;
 		// Several repeats can arrive before the next paint. Accumulate them from the requested offset.
@@ -72,7 +86,7 @@ export function drawAsk(theme: Paint, width: number, height: number, page: AskPa
 	const cut = (s: string) => truncateToWidth(s, cols, "…"), dim = (s: string) => theme.fg("dim", s), muted = (s: string) => theme.fg("muted", s);
 	const accent = (s: string) => theme.fg("accent", s), selected = (s: string) => accent(theme.bold(s));
 	const wrap = (s: string) => wrapTextWithAnsi(s, Math.max(2, cols - 2)).map(line => ` ${line}`);
-	page.fits = false;
+	page.fits = false; page.options = []; page.actions = review ? v.actions.length : 0;
 	if (v.collapsed) return [cut(dim(zh ? " Ctrl+] 展開 · Esc 取消 " : " Ctrl+] to expand · Esc to cancel "))];
 	const small = () => [cut(accent(zh ? "請放大終端機 · Esc 離開" : "Enlarge the terminal · Esc leave"))];
 	if (cols < 18 || rows < 7) return small();
@@ -102,6 +116,7 @@ export function drawAsk(theme: Paint, width: number, height: number, page: AskPa
 		const digits = String(v.options.length).length, indent = " ".repeat(4 + digits), room = cols - indent.length;
 		v.options.forEach((o, i) => {
 			const active = v.index === i, prefix = `${active ? "❯" : " "} ${String(i + 1).padStart(digits)}. `, before = body.length;
+			page.options.push(heading.length + before);
 			const label = active && v.input ? inline(v.input) : o.label + (o.confirmed ? " ✔" : "");
 			wrapTextWithAnsi(label, room).forEach((s, j) => {
 				const line = (j ? indent : prefix) + s;
@@ -128,7 +143,9 @@ export function drawAsk(theme: Paint, width: number, height: number, page: AskPa
 	if (!review && v.input) hints.push(zh ? "Ctrl+U 清空" : "Ctrl+U to clear");
 	foot.push(` ${truncateToWidth(dim(v.hint ?? hints.join(" · ")), cols - 1, "…")}`);
 	for (const warning of v.warnings ?? []) foot.push(...wrap(accent(warning)));
-	const room = rows - top.length - foot.length;
+	const available = rows - top.length - foot.length;
+	// Leave the conversation visible when possible, but never hide the first option just to meet the 70% cap.
+	const room = !review && v.wait ? Math.min(available, Math.max(2, Math.floor(rows * .7) - top.length - foot.length, (page.options[0] ?? 0) + 1)) : available;
 	if (room < 2 || (review && foot.some(l => visibleWidth(l) > cols))) return small();
 	const pin = room >= heading.length + 3 ? heading.length : 0, window = room - pin;
 	const all = [...heading, ...body];
