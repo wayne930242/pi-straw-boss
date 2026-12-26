@@ -7,6 +7,9 @@ import { answerOk, type BlockAnswer, type Doc, type Fields, fieldsOk, listenDocs
 import { type Answer, type Bus, type Dialog, OWNERS, type OwnerAdapter, takesCancel, type Verdict } from "./owners.ts";
 import { type Ask, type Cmd, listCommands, MAX_PREFIX, namesOk } from "./commands.ts";
 import { inPi } from "./picommands.ts";
+import { loaded } from "./loaded.ts";
+import type { LoadedReply } from "./contracts/loaded.ts";
+import { type LoadedPart, rowId, sendParts } from "./loadedwire.ts";
 import { compactPoint } from "./compactpoint.ts";
 import type { Compact } from "./contracts/snapshot.ts";
 import type { Queued } from "./net.ts";
@@ -59,7 +62,7 @@ export type Outcome = "accepted" | "rejected" | "stale" | "busy" | "unknown";
 export interface Ack { version: 1; type: "ack"; bridgeId: string; id: string; answerId: string; outcome: Outcome; reason?: string; by?: string }
 /** `closed`: dialogs closed in the last 2 minutes (at most 16), so an answer that comes late hears who closed it, and a resent one that won, that it won. */
 /** `documents`: what the document owner lists now; `docsCut` when they did not fit the message (they are dropped first). `queued`: the session's queue, oldest first. `monitors`: its background monitors. `todo`: its todo list in short. */
-export interface Dialogs { version: 1; type: "dialogs"; bridgeId: string; pane: string; file: string | null; dialogs: Dialog[]; secretOpen?: boolean; closed: Closed[]; documents?: Doc[]; docsCut?: true; queued?: Queued[]; monitors?: Monitor[]; background?: Background; todo?: TodoSum; /** What it knows of why it rests (restfacts.ts). */ rest?: RestWire; /** From how many tokens pi compacts, and whether it does now. */ compact?: Compact; /** The verbs this bridge answers beyond the first ones (`park`: /boss park all; `reload`: the reload pass), so a hub tells an older session apart from one that did not answer. */ can?: ("park" | "reload")[]; /** This session's sb: the version it loaded, how its runtime started, and the pass that reloaded it (reloadself.ts). */ sb?: SbFacts }
+export interface Dialogs { version: 1; type: "dialogs"; loaded?: string; bridgeId: string; pane: string; file: string | null; dialogs: Dialog[]; secretOpen?: boolean; closed: Closed[]; documents?: Doc[]; docsCut?: true; queued?: Queued[]; monitors?: Monitor[]; background?: Background; todo?: TodoSum; /** What it knows of why it rests (restfacts.ts). */ rest?: RestWire; /** From how many tokens pi compacts, and whether it does now. */ compact?: Compact; /** The verbs this bridge answers beyond the first ones (`park`: /boss park all; `reload`: the reload pass), so a hub tells an older session apart from one that did not answer. */ can?: ("park" | "reload")[]; /** This session's sb: the version it loaded, how its runtime started, and the pass that reloaded it (reloadself.ts). */ sb?: SbFacts }
 /** `allow`: the dialog was a gate or an approval and ended with an explicit yes, whoever gave it (the page, the terminal, the sender's device). */
 export interface Closed { id: string; by: string; answerId?: string; allow?: true }
 export interface ProbeResult extends Editor { version: 1; type: "probe-result"; bridgeId: string; probeId: string }
@@ -73,7 +76,7 @@ export interface PullResult extends Pull { version: 1; type: "pull-result"; brid
 export interface ParkResult extends Omit<ParkReport, "op"> { version: 1; type: "park-result"; bridgeId: string; reqId: string }
 /** The answer to the reload pass's ask (reloadself.ts): taken, or why not now. */
 export interface ReloadResult { version: 1; type: "reload-result"; bridgeId: string; reqId: string; accepted: boolean; reason?: string }
-export type ToHub = { version: 1; type: "retry-turn-result"; bridgeId: string; reqId: string; local: boolean } | Dialogs | Ack | ProbeResult | FormReply | CommandsResult | CloseResult | CloseCheckResult | PullResult | ParkResult | ReloadResult;
+export type ToHub = LoadedPart | { version: 1; type: "retry-turn-result"; bridgeId: string; reqId: string; local: boolean } | Dialogs | Ack | ProbeResult | FormReply | CommandsResult | CloseResult | CloseCheckResult | PullResult | ParkResult | ReloadResult;
 export interface FormMessage { version: 1; type: "form"; to: string; id: string; answerId: string; fields: Fields; /** The block's Answer, for a document of contract v2 (the owner reads it, not the fields). */ answer?: BlockAnswer }
 /** An answer on the wire: never a secret's `value`. */
 export interface AnswerMessage extends Omit<Answer, "value"> { version: 1; type: "answer"; to: string }
@@ -82,7 +85,7 @@ export interface LocalHub { receive(from: string, msg: ToHub): void }
 /** What the hub calls on the bridge of its own session. */
 /** A wait that auto mode ended or could not end (auto.ts): the tool whose call opened it, that call, and the dialog. */
 export interface Ended { tool: string; toolCallId?: string; dialog: Dialog }
-export interface Bridge { /** Ends the open waits for auto mode (docs/specs/2026-11-09-auto-mode.md, §5): an owner that takes a cancel gets one, the rest are `stuck` and need the turn aborted. `skip` leaves a dialog alone (the boss's own command's). */ cancelWaits?(skip?: (d: Dialog) => boolean): { cancelled: Ended[]; stuck: Ended[] }; deliver(msg: AnswerMessage, reply: (ack: Ack) => void): void; sync(): void; probe(nonce?: string, flags?: boolean): Editor; commands(prefix: string, more?: Ask): Cmd[]; form(msg: FormMessage, reply: (r: FormReply) => void): void; close(keepPane: boolean, checkBeforeClose?: boolean): { accepted: boolean; reason?: string }; closeCheck(transferred?: boolean): string | undefined; /** What an `interrupt` of a stop uses (closemain.ts): whether a turn runs, what an abort does not end, and the abort. */ turn?: { running(): boolean; blockers(transferring?: boolean): string | undefined; abort(): void }; pull(step: "begin" | "finish", ref?: string, deadline?: number): Pull | Promise<Pull> }
+export interface Bridge { loaded?(session: string, id?: string): LoadedReply | undefined; /** Ends the open waits for auto mode (docs/specs/2026-11-09-auto-mode.md, §5): an owner that takes a cancel gets one, the rest are `stuck` and need the turn aborted. `skip` leaves a dialog alone (the boss's own command's). */ cancelWaits?(skip?: (d: Dialog) => boolean): { cancelled: Ended[]; stuck: Ended[] }; deliver(msg: AnswerMessage, reply: (ack: Ack) => void): void; sync(): void; probe(nonce?: string, flags?: boolean): Editor; commands(prefix: string, more?: Ask): Cmd[]; form(msg: FormMessage, reply: (r: FormReply) => void): void; close(keepPane: boolean, checkBeforeClose?: boolean): { accepted: boolean; reason?: string }; closeCheck(transferred?: boolean): string | undefined; /** What an `interrupt` of a stop uses (closemain.ts): whether a turn runs, what an abort does not end, and the abort. */ turn?: { running(): boolean; blockers(transferring?: boolean): string | undefined; abort(): void }; pull(step: "begin" | "finish", ref?: string, deadline?: number): Pull | Promise<Pull> }
 interface Channel { snapshot(): { connected: boolean; owner?: { sessionId: string; epoch: string } }; publish(payload: unknown, options?: { audience?: "owner" | "capable" }): void }
 interface Rec { adapter: OwnerAdapter; d: Dialog; state: "open" | "settling" | "unknown" | "closed"; answerId?: string; accepted?: boolean; by?: string; allow?: true; won?: string; at?: number; last?: Ack; waiting: ((ack: Ack) => void)[] }
 type Event = { type: string; fromSessionId?: string; owner?: { sessionId: string; epoch: string }; payload?: Record<string, unknown> };
@@ -96,6 +99,9 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	let file: () => string | undefined = () => undefined, tell = (_text: string) => {}, editor = (_nonce?: unknown, _flags?: unknown): Editor => ({ editor: "unknown" }), docs: Doc[] = [];
 	let ticket: { id: string; before: string; expected: string; at: number; take?: string } | undefined, taken: { take: string; text: string; at: number } | undefined, ui: Pick<ExtensionContext, "hasUI" | "ui"> | undefined;
 	let queued: Queued[] = [], waits = () => false, idle = () => true, abort = () => {}, todo: TodoSum | undefined, compact: Compact | undefined, branch = (): readonly unknown[] => [];
+	// Changes with /new and /resume even when this bridge survives both. An old binding cannot read the next session.
+	let reading: { session: string; ctx: ExtensionContext } | undefined;
+	const readLoaded = (session: string, id?: string) => reading?.session === session ? loaded(pi, reading.ctx, id) : undefined;
 	const open = () => [...recs.values()].filter((r) => r.state !== "closed");
 	const pidAlive = (pid: number) => { try { return pid > 0 && (process.kill(pid, 0), true); } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } };
 	const alive = () => pidAlive(gpid); // a server that died without removing gui.json gets no probe answers
@@ -118,7 +124,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		const closed = final ? [] : [...recs.values()].filter((r) => r.state === "closed" && !r.d.secret).map((r) => ({ id: r.d.id, by: r.by!, ...(r.by === "remote" && (r.won ?? r.answerId) ? { answerId: r.won ?? r.answerId } : {}), ...(r.allow ? { allow: true as const } : {}) }));
 		const queue = final ? [] : queued.slice(0, MAX_QUEUED).map((q) => ({ ...q, text: clipQueued(q.text) }));
 		const mons = final ? [] : (monitors?.list() ?? []);
-		let msg: Dialogs = { version: 1, type: "dialogs", bridgeId, pane: env.HERDR_PANE_ID!, file: file() ?? null, dialogs, secretOpen: !final && open().some(r => r.state === "open" && r.d.secret), closed, documents: final ? [] : docs, ...(queue.length ? { queued: queue } : {}), ...(mons.length ? { monitors: mons } : {}), ...(!final && background?.current() ? { background: background.current() } : {}), ...(todo && !final ? { todo } : {}), ...(rest && !final ? { rest: rest.wire() } : {}), ...(compact && !final ? { compact } : {}), ...(park || reload ? { can: [...(park ? ["park" as const] : []), ...(reload ? ["reload" as const] : [])] } : {}), ...(reload ? { sb: reload.facts() } : {}) };
+		let msg: Dialogs = { version: 1, type: "dialogs", loaded: reading?.session, bridgeId, pane: env.HERDR_PANE_ID!, file: file() ?? null, dialogs, secretOpen: !final && open().some(r => r.state === "open" && r.d.secret), closed, documents: final ? [] : docs, ...(queue.length ? { queued: queue } : {}), ...(mons.length ? { monitors: mons } : {}), ...(!final && background?.current() ? { background: background.current() } : {}), ...(todo && !final ? { todo } : {}), ...(rest && !final ? { rest: rest.wire() } : {}), ...(compact && !final ? { compact } : {}), ...(park || reload ? { can: [...(park ? ["park" as const] : []), ...(reload ? ["reload" as const] : [])] } : {}), ...(reload ? { sb: reload.facts() } : {}) };
 		const big = () => Buffer.byteLength(JSON.stringify(msg)) > MAX_MESSAGE; // in bytes, as the broker counts
 		if (big()) msg = { ...msg, documents: [], docsCut: true }; // the documents go first: they stay in the terminal, and the unit says so
 		if (big() && msg.rest) { // then why it rests: not known. The two times stay: without them the server would go on with the last ones it heard, and a successor could count as stopped while a reply is due
@@ -164,7 +170,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	const onEvent = (from: string, ch: Channel, e: Event) => {
 		if (e.type === "owner" || e.type === "connection") return from === g && push();
 		const owner = ch.snapshot().owner, p = e.payload;
-		if (p?.type === "retry-turn" || p?.type === "probe" || p?.type === "commands" || p?.type === "close" || p?.type === "close-check" || p?.type === "park" || p?.type === "reload") follow(); // a probe goes only to the server gui.json names at this moment
+		if (p?.type === "loaded" || p?.type === "retry-turn" || p?.type === "probe" || p?.type === "commands" || p?.type === "close" || p?.type === "close-check" || p?.type === "park" || p?.type === "reload") follow(); // a probe goes only to the server gui.json names at this moment
 		// Only G's own session, as the broker's current owner of this channel and the server gui.json names now, may answer, probe, or ask for a sync.
 		if (e.type !== "message" || p?.version !== 1 || e.fromSessionId !== from || owner?.sessionId !== from || e.owner?.epoch !== owner.epoch) return;
 		if (p.type === "sync" && from === g) push();
@@ -178,6 +184,10 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		if (p.type === "pull" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && ((p.step === "begin" && (p.take === undefined || (typeof p.take === "string" && p.take.length <= 64))) || (p.step === "finish" && typeof p.ticket === "string" && p.ticket.length <= 64 && typeof p.deadline === "number" && Number.isFinite(p.deadline)))) void pull(p.step, (p.step === "begin" ? p.take : p.ticket) as string | undefined, p.deadline as number | undefined).then((r) => send(from, { version: 1, type: "pull-result", bridgeId, reqId: p.reqId as string, ...r }));
 		if (p.type === "park" && park && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && (p.op === "park" || p.op === "unpark")) void parked(from, p.reqId, p.op);
 		if (p.type === "reload" && reload && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && typeof p.pass === "string" && p.pass.length <= 16 && typeof p.armed === "boolean" && (p.note === undefined || (typeof p.note === "string" && p.note.length <= 2000))) void reloaded(from, p.reqId, { pass: p.pass, armed: p.armed, ...(typeof p.note === "string" ? { note: p.note } : {}), ...(p.noteOnly === true ? { noteOnly: true } : {}) });
+		if (p.type === "loaded" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && typeof p.session === "string" && (p.id === undefined || rowId(p.id))) {
+			const reqId = p.reqId;
+			sendParts(readLoaded(p.session, p.id as string | undefined), part => send(from, { version: 1, type: "loaded-result", bridgeId, reqId, ...part }));
+		}
 		if (p.type === "commands" && p.to === bridgeId && from === g && alive() && typeof p.reqId === "string" && p.reqId.length <= 64 && typeof p.prefix === "string" && p.prefix.length <= MAX_PREFIX) send(from, { version: 1, type: "commands-result", bridgeId, reqId: p.reqId, commands: commands(p.prefix, { builtins: p.builtins === true, ...(namesOk(p.names) && { names: p.names }) }) });
 	};
 	/** A park asked by the hub: its answer once every cancel or the resume request went, each list cut to 32 names. */
@@ -380,6 +390,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		waits = () => { try { return ctx.hasPendingMessages(); } catch { return false; } }; // a replaced session's context throws
 		idle = () => { try { return ctx.isIdle(); } catch { return false; } };
 		abort = () => { try { ctx.abort(); } catch { /* a replaced session's context throws: nothing is running there */ } };
+		reading = { session: randomUUID(), ctx };
 		file = () => ctx.sessionManager.getSessionFile();
 		branch = () => { try { return ctx.sessionManager.getBranch(); } catch { return []; } }; // a replaced session's context throws
 		entries = () => { try { return ctx.sessionManager.getBranch(); } catch { return undefined; } };
@@ -411,6 +422,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		open().filter((r) => r.d.toolCallId === e.toolCallId).forEach((r) => report.closed(r.d.id, r.accepted ? "remote" : "error")); // the owner failed to say so
 	});
 	pi.on("session_shutdown", () => {
+		reading = undefined;
 		docs = [];
 		queued = [];
 		todo = undefined;
@@ -422,5 +434,5 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		offs.splice(0).forEach((off) => off());
 		(clearInterval(poll), (poll = undefined));
 	});
-	return { cancelWaits, deliver, sync: () => ((seen = -1), follow()), probe: (nonce, flags) => editor(nonce, flags), commands, form, close: shut, closeCheck, turn: { running: () => !idle(), blockers, abort: () => abort() }, pull };
+	return { loaded: readLoaded, cancelWaits, deliver, sync: () => ((seen = -1), follow()), probe: (nonce, flags) => editor(nonce, flags), commands, form, close: shut, closeCheck, turn: { running: () => !idle(), blockers, abort: () => abort() }, pull };
 }

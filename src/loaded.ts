@@ -1,0 +1,106 @@
+import { homedir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { buildSessionContext, estimateTokens, type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { compactPoint } from "./compactpoint.ts";
+import { type LoadedGroup, type LoadedReply, type LoadedRow, TEXT_LIMIT } from "./contracts/loaded.ts";
+import { digest } from "./toolbox/files.ts";
+
+// All the source text lives on this stack, in the session, for the duration of one request.
+const size = (content: string) => estimateTokens({ role: "user", timestamp: 0, content });
+const plain = (s: string) => s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&apos;", "'").replaceAll("&amp;", "&");
+const short = (s: string) => s.startsWith(homedir() + "/") ? "~" + s.slice(homedir().length) : s;
+const clip = (s: string, limit: number) => s.slice(0, limit).replace(/[\ud800-\udbff]$/, "");
+interface Part extends Omit<LoadedRow, "id" | "preview"> { group: LoadedGroup["kind"]; text?: string }
+
+/** Consume one whole outer section at a time. In particular a block of examples in AGENTS.md
+ * is opaque: never run the outer matcher on it. Unrecognised prose and pi's framing stay together. */
+function promptParts(prompt: string, cwd: string, add: (p: Part) => void) {
+	const block = /^<([a-z][a-z0-9_-]*)>\n([\s\S]*?)\n<\/\1>$/gm;
+	for (const [, tag, body] of prompt.matchAll(block)) {
+		if (tag === "project_context") {
+			for (const [, path, text] of body.matchAll(/^<project_instructions path="(.*)">\n([\s\S]*?)\n<\/project_instructions>$/gm)) {
+				const name = basename(path), personal = dirname(path) === getAgentDir(), project = dirname(path) === cwd;
+				add({ group: "rules", kind: "rule", name, text, source: short(path), tokens: size(text),
+					...((personal || project) && /^(AGENTS|CLAUDE)\.md$/.test(name) && { target: { kind: "rules", name, id: digest(["rule", path]), ...(!personal && { project: digest(cwd) }) } }) });
+			}
+		} else if (tag === "skills") {
+			for (const [, n, d, loc] of body.matchAll(/<skill>\s*<name>([^<]+)<\/name>\s*<description>([^<]*)<\/description>\s*<location>([^<]+)<\/location>\s*<\/skill>/g)) {
+				const name = plain(n), text = plain(d), path = plain(loc);
+				add({ group: "skills", kind: "skill", name, source: short(path), text, tokens: size(`${name}\n${text}`),
+					target: { kind: "skills", name, folder: dirname(path), ...(path.startsWith(join(cwd, "/")) && { project: digest(cwd) }) } });
+			}
+		} else if (!["tools", "rules", "docs", "model", "cwd"].includes(tag)) {
+			// A section name identifies the text, not the package that supplied it.
+			add({ group: "extensions", kind: "extension", name: tag, source: `<${tag}>`, tokens: size(body), text: body });
+		}
+	}
+}
+
+function parts(pi: ExtensionAPI, ctx: ExtensionContext) {
+	const rows = new Map<string, Part>();
+	function add(p: Part) {
+		const key = digest([p.kind, p.name, p.source]), prior = rows.get(key);
+		if (!prior) rows.set(key, p);
+		else {
+			prior.tokens += p.tokens;
+			if (p.text && (prior.text?.length ?? 0) <= TEXT_LIMIT) prior.text = `${prior.text}\n\n${p.text}`;
+		}
+	}
+	const prompt = ctx.getSystemPrompt();
+	promptParts(prompt, ctx.cwd, add);
+	const own = Math.max(0, size(prompt) - [...rows.values()].reduce((n, p) => n + p.tokens, 0));
+	const active = new Set(pi.getActiveTools());
+	for (const tool of pi.getAllTools()) {
+		if (!active.has(tool.name)) continue;
+		const source = tool.sourceInfo?.source, npm = source?.match(/^npm:((?:@[^/]+\/)?[^@]+)(?:@.*)?$/)?.[1];
+		const text = `${tool.name}\n${tool.description}\n${JSON.stringify(tool.parameters)}`;
+		add({ group: "tools", kind: "package", name: npm ?? source ?? tool.name, source, text, tokens: size(text),
+			...(npm && { target: { kind: "packages", name: npm, id: digest(`npm:${npm}`), ...(tool.sourceInfo.scope === "project" && { project: digest(ctx.cwd) }) } }) });
+	}
+	// pi applies the last checkpoint, its retained tail and later context edits. System entries
+	// are patches to the prompt above, not a second copy. Conversation counts need no transcript.
+	for (const m of buildSessionContext(ctx.sessionManager.getBranch()).messages) {
+		if (m.role === "system" || (m.role === "bashExecution" && m.excludeFromContext)) continue;
+		const tokens = estimateTokens(m);
+		if (m.role === "custom") {
+			const text = typeof m.content === "string" ? m.content : m.content.map(b => b.type === "text" ? b.text : "").join("\n");
+			add({ group: "extensions", kind: "extension", name: m.customType, source: m.customType, text, tokens });
+		} else if (m.role === "branchSummary" || m.role === "compactionSummary") {
+			add({ group: "talk", kind: "summary", name: m.role, time: m.timestamp, tokens, text: m.summary });
+		} else if (tokens) {
+			add({ group: "talk", kind: m.role === "user" || m.role === "assistant" ? m.role : "result", name: "", tokens });
+		}
+	}
+	return { rows, own };
+}
+
+/** The same read for the local hub and the broker. Fail closed: not even an exception message
+ * (which can include the prompt, tool input, a path or a piece of JSON) goes to the hub. */
+export function loaded(pi: ExtensionAPI, ctx: ExtensionContext, id?: string): LoadedReply | undefined {
+	try {
+		if (!ctx.getSystemPrompt || !ctx.getContextUsage || !pi.getAllTools || !pi.getActiveTools || !ctx.sessionManager.getBranch) return { old: "pi" };
+		const usage = ctx.getContextUsage();
+		if (!usage?.contextWindow) return;
+		const { rows, own } = parts(pi, ctx);
+		if (id !== undefined) {
+			const text = rows.get(id)?.text;
+			return text === undefined ? undefined : { text: clip(text, TEXT_LIMIT), cut: text.length > TEXT_LIMIT };
+		}
+		const sum = [...rows.values()].reduce((n, p) => n + p.tokens, 0), total = usage.tokens ?? sum + own;
+		const groups = new Map<LoadedGroup["kind"], LoadedGroup>();
+		// Round cumulative boundaries, not independent shares, so the last one lands on total.
+		let raw = 0, used = 0;
+		for (const [id, { group, text, ...row }] of rows) {
+			raw += row.tokens;
+			const end = sum > total ? Math.round(raw * total / sum) : raw, tokens = end - used;
+			used = end;
+			const g = groups.get(group) ?? { kind: group, rows: [] as LoadedRow[], tokens: 0 };
+			g.rows.push({ ...row, id, tokens, ...(text !== undefined && { preview: clip(text, 400) }) });
+			g.tokens += tokens; groups.set(group, g);
+		}
+		groups.set("rest", { kind: "rest", tokens: total - used, rows: [] });
+		const biggest = (a: { tokens: number }, b: { tokens: number }) => b.tokens - a.tokens;
+		for (const g of groups.values()) g.rows.sort(biggest);
+		return { total, window: usage.contextWindow, at: compactPoint(ctx), estimated: usage.tokens == null, groups: [...groups.values()].sort(biggest) };
+	} catch { return; }
+}
