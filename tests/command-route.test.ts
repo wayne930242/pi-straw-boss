@@ -14,7 +14,7 @@ import { type Agent, until, World } from "./fakes.ts";
 import type { Running } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
 
-let tw: TowerWorld, server: Running, mains: World, a: Agent, c: Agent;
+let tw: TowerWorld, server: Running, mains: World, a: Agent, c: Agent, submit: (text: string) => void;
 const ask = async (r: Record<string, unknown>) => (await callControl(server.handle.endpoint, tw.record()!.secret, r as { cmd: string })).reply as { ok: boolean; error?: string };
 const deps = () => ({ stateDir: tw.stateDir, ask });
 const page = async (text: string, phone = false) => (await headRoutes(towerPanel(() => tw.expose), ["sessions", "sb-head", "input"], { text, as: "send" }, v => String(v), phone))!;
@@ -27,6 +27,7 @@ async function appointed(agent: Agent, command = true) {
 async function main(id: string, n: number) {
 	const m = mains.agent({ id, name: id, pane: `wA:p${n}`, tab: `wA:t${n}`, ui: true, deps: deps() });
 	m.file = join(tw.stateDir, `session_${id}.jsonl`);
+	if (id === "alpha") submit = m.terminalEditor();
 	await m.start(); await m.promote(); return m;
 }
 beforeEach(async () => {
@@ -82,7 +83,7 @@ test("F002: a page line in flight during handover goes through the former holder
 	};
 	const handoff = join(tw.stateDir, "handoff.md"); writeFileSync(handoff, "Continue here.");
 	await a.tool("boss_handover", { handoff, reason: "long context" });
-	await b.fire("agent_settled"); await mains.quiet();
+	// It is still working its first turn: the forwarded message arrives before agent_settled.
 	assert.equal(commandOwner(tw.stateDir), b.id);
 	const sent = delivered()[0]!; assert.equal(sent.to, a.id);
 	const message = incoming(sent.from, sent.text);
@@ -146,6 +147,38 @@ test("two messages injected while the holder is busy remain quotable in that tur
 	}
 	await a.fire("agent_settled");
 	await assert.rejects(a.tool("call_peer", { to: "main", of: c.id, quote: words[0], message: "Replay" }), /verbatim/);
+});
+
+for (const source of ["head page", "phone", "pane", "steer", "reply", "button"]) test(`the boss's words reach the owning tab once: ${source}`, async () => {
+	const quote = "Blue";
+	if (source === "reply" || source === "button") {
+		await tw.expose!.head.ensure();
+		updateMemory(tw.slot, HEAD_KEY, Date.now(), m => m.entries.push({ id: "W1", kind: "wait", by: "run", via: "run", text: "Color?", at: new Date().toISOString(), for: "boss", state: "open", card: { type: "choice", lang: "en", happened: "Samples ready.", do: "Color?", from: { id: c.id, name: c.name, role: "main" }, options: [{ label: quote, then: "Use blue." }, { label: "Red", then: "Use red." }] } }));
+		const route = source === "reply" ? ["sessions", "sb-head", "input"] : ["head", "memory"];
+		const body = source === "reply" ? { answers: "W1", text: quote } : { op: "press", id: "W1", act: "choose", option: 0 };
+		assert.equal((await headRoutes(towerPanel(() => tw.expose), route, body, String, true))?.status, 200);
+		assert.deepEqual(delivered(), [], "the holder does not receive a second copy");
+		const notices = tw.clients.flatMap(client => client.sent.filter(x => fieldsOf(x.text)?.kind === "wait_card"));
+		assert.deepEqual(notices.map(x => x.to), [c.id]); assert.match(notices[0]!.text, /blue/i);
+		return;
+	}
+	if (source === "pane" || source === "steer") {
+		submit(quote); await a.fire("input", { source: "interactive", text: quote });
+		if (source === "pane") await a.fire("before_agent_start", { messageType: "user", prompt: quote, systemPromptOptions: { sections: {} } });
+		await a.fire("message_start", { message: { role: "user", content: quote } });
+	} else {
+		assert.equal((await page(quote, source === "phone")).status, 200);
+		assert.deepEqual(delivered().map(x => x.to), [a.id]);
+		const msg = delivered()[0]!;
+		await a.fire("message_start", { message: incoming(msg.from, msg.text) });
+		assert.equal(latestReceipt(tw.stateDir, "in")?.received, true);
+	}
+	await a.tool("call_peer", { to: "main", of: c.id, quote, message: "Proceed." });
+	const relays = mains.broker.delivered.filter(x => fieldsOf(x.message)?.scope === "command-out");
+	assert.deepEqual(relays.map(x => x.to), [c.id]); assert.match(relays[0]!.message, /Blue/);
+	assert.equal(latestReceipt(tw.stateDir, "out")?.received, false);
+	await c.fire("message_start", { message: incoming(a.id, relays[0]!.message) });
+	assert.equal(latestReceipt(tw.stateDir, "out")?.received, true);
 });
 
 test("an unknown delivery never falls back to a second recipient", async () => {

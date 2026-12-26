@@ -53,7 +53,7 @@ export function sending(dir: string, from: string, target: { id: string; name?: 
 		} catch { /* unconfirmed on this page */ }
 	} };
 }
-export function received(dir: string, me: string, event: unknown, now: number, name: string) {
+export function received(dir: string, me: string, event: unknown, now: number, name: string, accept: (text: string, at: number) => boolean) {
 	const m = event as { customType?: string; details?: { from?: { id?: string }; message?: { content?: { text?: string } }; bodyText?: string } } | undefined;
 	if (m?.customType !== "intercom_message") return;
 	const text = m.details?.message?.content?.text ?? m.details?.bodyText;
@@ -73,9 +73,9 @@ export function received(dir: string, me: string, event: unknown, now: number, n
 			save(dir, key, { ...mark, from: me, to: owner, name: owner.slice(0, 8) });
 			return { forward: owner, dlv, text: body };
 		}
+		if (!accept(body, mark.at)) return;
 	}
 	save(dir, key, { ...mark, to: me, ...(incoming && name && { name }), received: now });
-	return incoming ? { text: body, at: mark.at } : undefined;
 }
 export function latestReceipt(dir: string, key: "in" | "out") {
 	const mark = read(dir, key);

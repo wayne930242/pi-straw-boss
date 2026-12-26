@@ -26,12 +26,16 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 	let post: Reach["post"] | undefined;
 	const receive = async (message: unknown) => {
 		try {
-			const incoming = received(guiDir, me(), message, cfg.now(), pi.getSessionName() || s.ownName || "");
+			const incoming = received(guiDir, me(), message, cfg.now(), pi.getSessionName() || s.ownName || "", (text, at) => {
+				// The successor may already be working when its predecessor commits the pass.
+				if (!release) resume();
+				if (!release) return false;
+				inbox.set(text, at);
+				return true;
+			});
 			if (!incoming) return;
-			if (incoming.forward) {
-				const result = await post?.(incoming.forward, incoming.text, "call_peer", "command-in", false, undefined, undefined, { dlv: incoming.dlv });
-				if (result?.status !== "sent") tell("Delivery to the new command center is unconfirmed.", "warning");
-			} else if (release && incoming.at !== undefined) inbox.set(incoming.text, incoming.at);
+			const result = await post?.(incoming.forward, incoming.text, "call_peer", "command-in", false, undefined, undefined, { dlv: incoming.dlv });
+			if (result?.status !== "sent") tell("Delivery to the new command center is unconfirmed.", "warning");
 		} catch (error) { tell(`Cannot record command delivery: ${String(error)}`, "warning"); }
 	};
 	pi.on("message_start", e => receive(e.message));
