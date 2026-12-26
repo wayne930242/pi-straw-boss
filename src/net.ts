@@ -144,13 +144,17 @@ export function joinOf(net: Net): YardJoin {
 	return { trains: units.flatMap((u) => (u.role === "train" && u.train ? [{ key: u.key, project: u.train.project, code: u.train.code }] : [])), mains: new Set(units.filter((u) => u.role === "main").map((u) => u.key)), integrators: new Set(units.filter((u) => u.role === "main" && (u.duty === "integrator" || u.duty === undefined)).map((u) => u.key)) };
 }
 
-export function netSource(env: { command?: () => string | null | undefined; agents?: Agents; /** The plain terminals, for a source that pages draw from. */ plain?: PlainPanes; leads?: () => ReadonlySet<string>; auto?: () => AutoSnap | undefined; autoable?: () => boolean; /** The resource lines (lineview.ts), from the server's one reading of them. */ lines?: () => LinesView | undefined; /** The server's watches, for why a unit rests (restnet.ts). */ watches?: () => WatchBook | undefined; waking?: () => ReadonlySet<string>; board?: BoardSeam; trainyard?: { yards(join: YardJoin): Yards | undefined; load(): NetLoad | undefined }; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; sessionDir?: string; hub?: { relayed(sessions: Session[], refs: Map<string, Ref>): Relayed }; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }) {
+export function netSource(env: { commandReceipts?: () => import("./contracts/snapshot.ts").CommandReceipt[]; command?: () => string | null | undefined; agents?: Agents; /** The plain terminals, for a source that pages draw from. */ plain?: PlainPanes; leads?: () => ReadonlySet<string>; auto?: () => AutoSnap | undefined; autoable?: () => boolean; /** The resource lines (lineview.ts), from the server's one reading of them. */ lines?: () => LinesView | undefined; /** The server's watches, for why a unit rests (restnet.ts). */ watches?: () => WatchBook | undefined; waking?: () => ReadonlySet<string>; board?: BoardSeam; trainyard?: { yards(join: YardJoin): Yards | undefined; load(): NetLoad | undefined }; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; sessionDir?: string; hub?: { relayed(sessions: Session[], refs: Map<string, Ref>): Relayed }; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }) {
 	let refs = new Map<string, Ref>(), live: Session[] = [];
 	const gone = new Map<string, { ref: Ref; at: number }>(), sessions = async () => (live = await env.sessions()), dismissed = new Set<string>(), ended = new Set<string>();
 	const lately = trackActivity(), activity = displayJson();
 	const drop = (u: { subs: Unit[] }) => (u.subs.forEach((c) => c.ended && ended.add(c.key)), (u.subs = u.subs.filter((c) => !(c.ended && dismissed.has(c.key))))); // finished subagents the page dismissed
 	async function read(lite = false): Promise<Net> {
 		const next = new Map<string, Ref>(), at = Date.now(), net = await collectNet({ ...env, sessions, refs: next }, activity());
+		if (net.head?.command && env.commandReceipts) {
+			const receipts = env.commandReceipts();
+			if (receipts.length) net.head.commandReceipts = receipts;
+		}
 		const relayed = env.hub?.relayed(live, next);
 		await withPending(net, (key) => next.get(key), relayed, env.board?.waits?.()); // what waiting units wait on, and the dialogs bridges relay; a subagent watching a monitor is not finished, so this comes before the finished are counted
 		ended.clear();

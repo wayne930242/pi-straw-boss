@@ -53,7 +53,11 @@ export function fillHeadTitle(root: HTMLElement, head: HeadUnit) {
 	if (icon) (icon.dataset.icon = "crown", icon.setAttribute("href", iconRef("crown")));
 	const kicker = root.querySelector<HTMLElement>(".head-kicker"); if (kicker) delete kicker.dataset.m; set(".head-kicker", ""); // the comms template's word: retranslate() would write it back
 	set(".head-title", noun("head_tower"));
-	set(".head-line", headLine(head));
+	const receipts = (head.commandReceipts ?? []).map(({ name, at, received }) => {
+		const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+		return received ? m.command_received({ name, time }) : m.command_unconfirmed({ name, time });
+	});
+	set(".head-line", [headLine(head), ...receipts].join(" · "));
 	const absent = root.querySelector<HTMLElement>(".head-absent");
 	if (absent) (absent.hidden = head.state !== "absent" || !!head.command, set(".head-absent", m.head_absent()));
 }

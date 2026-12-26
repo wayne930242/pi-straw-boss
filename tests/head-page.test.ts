@@ -184,6 +184,11 @@ test("the header says Head tower with its state, or that the first message opens
 	assert.deepEqual([title.textContent, small.textContent, absent.hidden, absent.textContent, icon.getAttribute("href")], ["Head tower", "", false, "The head tower opens with your first message", "#i-crown"]);
 	fillHeadTitle(root as unknown as HTMLElement, head({ state: "standing" }));
 	assert.equal(absent.hidden, true, "the line is for the head that is not open");
+	fillHeadTitle(root as unknown as HTMLElement, head({ state: "absent", command: "Sketches", commandReceipts: [{ name: "Sketches", at: NOW, received: true }, { name: "Print", at: NOW, received: false }] }));
+	assert.match(line.textContent, /Messages go to Sketches.*Sketches received it.*delivery to Print unconfirmed/);
+	assert.equal(absent.hidden, true);
+	assert.match(headLine(head({ command: "Sketches" }), zh), /指揮中心：Sketches/);
+	assert.match(headLine(head({ command: null }), zh), /目前沒人接手/);
 });
 
 test("the session view finds the head by its key as a tower of its own: a stand-in base that is not a base of the net, no Quit tower, and its buttons are api/head/…", () => {

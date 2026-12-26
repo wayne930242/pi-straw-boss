@@ -18,6 +18,7 @@ import type { Session } from "../intercom/session.ts";
 import { type GuiLink, homeLink } from "../link/guiport.ts";
 import type { OperateHost } from "./operatehost.ts";
 import type { AskOps } from "./askops.ts";
+import { latestReceipt } from "../commandmail.ts";
 import { commandOwner } from "../seat.ts";
 import { leadSessions } from "../lead.ts";
 import { type Found, type Net, netSource, type Ref, type TowerView } from "../net.ts";
@@ -275,7 +276,7 @@ export function createGuiHost(o: GuiHostOptions) {
 		if (current) return current;
 		const board = boardSeam({ dir: boardDir, now: () => cfg.now(), ...(o.lines ? { lines: () => o.lines!()?.reading() } : {}) });
 		const trainyard = trainyardSeam({ env: cfg.env, stateDir: slot.stateDir, ...(o.trainCars ? { book: o.trainCars } : {}), ...o.trainyard });
-		return current = netSource({ plain: createPlainPanes(), ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.watches ? { watches: o.watches } : {}), ...(o.waking ? { waking: o.waking } : {}), ...(o.lines ? { lines: () => ((rows) => rows && linesView(rows, () => heavyLook(slot.stateDir, cfg.now())))(o.lines!()?.reading()) } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), command: () => commandOwner(slot.stateDir, cfg.now()), hub: theHub(), agents: createAgents({ stateDir: slot.stateDir, primary: slot.primary, now: () => cfg.now(), log: (event, facts) => log.line(event, facts) }),
+		return current = netSource({ plain: createPlainPanes(), ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.watches ? { watches: o.watches } : {}), ...(o.waking ? { waking: o.waking } : {}), ...(o.lines ? { lines: () => ((rows) => rows && linesView(rows, () => heavyLook(slot.stateDir, cfg.now())))(o.lines!()?.reading()) } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), command: () => commandOwner(slot.stateDir, cfg.now()), commandReceipts: () => (["in", "out"] as const).flatMap(key => latestReceipt(slot.stateDir, key) ?? []), hub: theHub(), agents: createAgents({ stateDir: slot.stateDir, primary: slot.primary, now: () => cfg.now(), log: (event, facts) => log.line(event, facts) }),
 			board: { ...board, pool: metered(o.meter, "gui-pool", board.pool) },
 			trainyard: { ...trainyard, yards: metered(o.meter, "gui-trains", trainyard.yards), load: metered(o.meter, "gui-load", trainyard.load) },
 		});
