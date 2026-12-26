@@ -40,7 +40,7 @@ test("N+1 cannot set a car of N, and the integrator cannot name N+1 as the carri
 	assert.match(received.text, /is received/);
 	await refused(trainCar(trainDeps(w), { car: "T-15", head: SHA_A, state: "dropped", round: 1, reason: "x", evidence: "/r/x.log" } as CarParams, ctx()), /T-15|not|manifest/i);
 	w.gone(TRAIN);
-	await refused(trainCar(integratorDeps(w), { car: "T-15", head: SHA_A, state: "landed", carrier: CODE, version: "1.0.0", commit: pushed, project: "acme" } as CarParams, ctx(forwardEntry(COORD, slipBlock({ tickets: "T-15", head: SHA_A })))), /not in the manifest of carrier 2026-11-06-m|train 2026-11-06-a is live|carrier/);
+	await refused(trainCar(integratorDeps(w), { car: "T-15", head: SHA_A, state: "landed", carrier: CODE, version: "1.0.0", commit: pushed, project: "acme" } as CarParams, ctx(forwardEntry(COORD, slipBlock({ tickets: "T-15", head: SHA_A })))), /received head .* is not an ancestor of landed\.commit/);
 	assert.deepEqual(w.book.read("acme").find((v) => v.file.car.head === SHA_A)?.file.states.map((s) => s.state), ["received"], "the N car keeps its state");
 });
 

@@ -2024,7 +2024,7 @@ A car has one owner at a time ([spec](specs/2026-12-23-car-settle.md)): until `r
 <details>
 <summary>Details</summary>
 
-If another train carried the car, give its code in `carrier` when setting `landed` or `dropped`. sb must hold that train's open and find the car's full head on its manifest. Neither the restart resend list nor the unreceived-slip reminder asks for the car again once it has landed or been dropped. When the integrator hands over, its open receipts pass to the successor at the next `train_car` read or set, once the successor is the project's live integrator; no server restart is needed.
+If another train carried the car, give its code in `carrier` when setting `landed` or `dropped`. sb must hold that train's open, or that train must have ended. For `dropped` the car's full head must be on its manifest. For `landed` git decides: a ticket that landed at a newer head counts when the merge contains the received one. Neither the restart resend list nor the unreceived-slip reminder asks for the car again once it has landed or been dropped. When the integrator hands over, its open receipts pass to the successor at the next `train_car` read or set, once the successor is the project's live integrator; no server restart is needed.
 
 Upgrade sb between trains. Without a saved deployment plan, sb cannot tell whether an older train had any required targets.
 On the slip's `deploy:` line, list target names separated by commas or write `none` alone.

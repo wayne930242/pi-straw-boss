@@ -114,7 +114,7 @@ for (const state of ["landed", "dropped"] as const) test(`the integrator sets ${
 	if (state === "landed") await refused(trainCar(deps, end, ctx), /holds no open of train .*carrier/);
 	await refused(trainCar(deps, { ...end, carrier: CODE }, ctx), `holds no open of train ${CODE}`);
 	await w.opened("develop", [SHA_C]);
-	await refused(trainCar(deps, { ...end, carrier: CODE }, ctx), /head .*not in the manifest/);
+	if (state === "dropped") await refused(trainCar(deps, { ...end, carrier: CODE }, ctx), /head .*not in the manifest/); // landed: git answers
 	const carrier = "2026-11-06-r";
 	w.book.noteTrain({ project: "acme", code: carrier, heads: [SHA_A], base: "develop", url: repo(w).url, integrator: INTEG, session: TRAIN, pane: "wA:p2" });
 	await refused(trainCar(deps, { ...end, carrier }, ctx), `train ${carrier} is live`);
