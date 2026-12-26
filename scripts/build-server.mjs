@@ -30,6 +30,11 @@ export async function buildServer({ root = join(here, ".."), entries = { main: "
 		rmSync(outdir, { recursive: true, force: true });
 		throw new Error(`the sb server must not load pi's own packages (they are not on disk when pi installs this package); a value import of one reaches the server from:\n  ${bad.join("\n  ")}`);
 	}
+	if (entries.cli === "src/server/cli.ts") {
+		// A host gets only this file: no shared chunks, no packages from the client.
+		const sky = await build({ absWorkingDir: root, entryPoints: ["src/skylink/main.ts"], outfile: join(outdir, "skylink.mjs"), bundle: true, platform: "node", target: "node24", format: "esm", metafile: true });
+		Object.assign(result.metafile.outputs, sky.metafile.outputs);
+	}
 	return result.metafile;
 }
 
