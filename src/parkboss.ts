@@ -51,5 +51,9 @@ export function deferBoss(dir: string, r: Sleeping, now: number, at?: number) {
 	});
 }
 export function wakeVacant(dir: string, now: number) {
-	if (!commandOwner(dir, now)) for (const r of waitingForBoss(dir).slice(0, 3)) wakeParked(dir, r.park.session, 'The command center is vacant.');
+	if (commandOwner(dir, now)) return;
+	const reason = 'The command center is vacant.';
+	// Red sweeps can leave the last batch queued. Count it until those tabs reopen or fail.
+	const queued = parkedRoles(dir).filter(r => r.park.wake === reason && !r.park.failed && !r.park.unservedAt).length;
+	for (const r of waitingForBoss(dir).slice(0, Math.max(0, 3 - queued))) wakeParked(dir, r.park.session, reason);
 }

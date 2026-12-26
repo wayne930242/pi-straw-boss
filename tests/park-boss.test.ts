@@ -99,6 +99,12 @@ test('/boss wait shows which tab needs a file and can wake that tab only', async
 	await h.a.command('wait'); assert.match(h.menus[0]?.join(' ') ?? '', /Wake now.*Build 2.*File 2/);
 	assert.deepEqual(w.rows().map(r => !!r.park.wake), [false, true]);
 });
+test('several red sweeps must not build a backlog of immediate vacancy wakes', async () => {
+	const w = rig(); for (let i = 1; i <= 7; i++) w.add(i);
+	w.clock.red = true; await w.sweep(); await w.sweep(); await w.sweep();
+	w.clock.red = false; await w.sweep(); assert.ok(w.deliveries.length > 0 && w.deliveries.length <= 3);
+	await w.sweep(); await w.sweep(); assert.equal(w.deliveries.length, 7);
+});
 test('vacancy reopens a few at a time; red pressure delays both conversations', async () => {
 	const w = rig(); w.add(1); w.add(2); w.clock.red = true; await w.sweep();
 	assert.equal(w.deliveries.length, 0); assert.ok(w.rows().every(r => r.park.red));
