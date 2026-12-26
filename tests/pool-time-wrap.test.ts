@@ -194,7 +194,7 @@ test("mixed open todos: keep timed waits, and scope the old deletion advice to u
 test('an unclaimed pool post waiting on the boss blocks an otherwise automatic wrap', async () => {
 	const w = await rig(); w.auto();
 	const item = w.post('Waiting for a customer choice through the boss', start + 5 * minute);
-	await assert.rejects(w.wrap(), (e: Error) => e.message.includes(item.id) && /boss/.test(e.message));
+	await assert.rejects(w.wrap(), (e: Error) => e.message.includes(item.id) && /name the boss/.test(e.message) && /nothing is due from him now, drop them and post them again/.test(e.message) && /park/.test(e.message));
 	assert.equal(w.a.stopped, false); assert.equal(w.sent('milestone'), '');
 });
 

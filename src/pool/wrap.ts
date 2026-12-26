@@ -5,14 +5,12 @@ import { artifacts, readJson } from "../netdata.ts";
 import { posterLineages } from "./lineage.ts";
 import { readItems, readPools } from "./store.ts";
 import { timeBlocked } from "./timeblock.ts";
-import { mustStayForBoss } from '../waitparking.ts';
 export function poolAtWrap(state: string, session: string, file: string | undefined, branch: readonly unknown[], now: number, use: 'wrap' | 'park' = 'wrap') {
 	const open = readPools(state).flatMap(p => readItems(state, p.key)).filter(it => it.state === "open"), posters = posterLineages(state, open);
 	const items = open.filter(it => posters.get(it.posted.by)?.includes(session));
 	// A wrap ends the role. A pause keeps it and never uses a post's subject to classify a todo.
 	const questions = use === 'wrap' ? items.filter(it => (it.until || it.waitsOn?.length || it.task.metadata?.waitsOn) && /\bboss\b|老闆/i.test(`${it.task.subject} ${it.task.description ?? ''} ${it.task.metadata?.waitsOn ?? ''}`)).map(it => it.id) : [];
-	const owed = mustStayForBoss({ questions });
-	if (owed) throw new Error(`Stay open: ${owed}`);
+	if (questions.length) throw new Error(`Stay open: your pool posts ${questions.join(", ")} wait and name the boss. If he owes an answer, park with boss_wrap {park: {boss: {need}}}. If nothing is due from him now, drop them and post them again without naming him.`);
 	const timed = items.filter(it => timeBlocked(it.until, now)).map(it => `${it.id}: blocked until ${new Date(it.until!).toISOString()}`).sort().join("\n");
 	const lines = items.filter(it => !timeBlocked(it.until, now)).map(it => `${it.id}: ${it.task.subject} (posted for: ${it.for?.session ?? "any main"})`).sort();
 	if (!lines.length) return { timed, pool: "" };
