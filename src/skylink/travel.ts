@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { hosts, request, start } from "./client.ts";
+import { hosts, request, start, UnconfirmedStop } from "./client.ts";
 import type { IO } from "./install.ts";
 import { argv, hash, id, limit, name, save, setupDefault } from "./protocol.ts";
 import { local, projectFor, reason, records } from "./project.ts";
@@ -48,8 +48,10 @@ export async function prepare(io: IO, program: string[], fresh: boolean): Promis
 						io.err(`skylink: ${host.host} exit ${code}, local exit ${local}; disabled for ${JSON.stringify(program)}\n`);
 					} else if (await clean()) save(join(trials, run), { sha, code });
 				} };
-			} catch (e) { return local(io, reason(e)); }
-			finally { try { rmSync(file, { force: true }); } catch (e) { io.err(`skylink: cleanup: ${reason(e)}\n`); } }
+			} catch (e) {
+				if (e instanceof UnconfirmedStop) throw e;
+				return local(io, reason(e));
+			} finally { try { rmSync(file, { force: true }); } catch (e) { io.err(`skylink: cleanup: ${reason(e)}\n`); } }
 		} };
 	} catch (e) { return local(io, reason(e)); }
 }

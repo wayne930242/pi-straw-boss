@@ -262,18 +262,19 @@ test("a busy mac line keeps the place for comparison, then only a remote check r
 
 const unix = { skip: process.platform === "win32" };
 test("repeated long drops get only one final follow beyond the total awake budget", unix, async t => {
-	const w = await world(t), { start } = await import("../src/skylink/client.ts");
-	writeFileSync(join(w.home, "hang"), "");
+	const w = await world(t), trip = await w.borrow(); assert.ok(trip);
 	t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
 	t.mock.method(performance, "now", () => Date.now());
 	const cancel = new AbortController(); let attempts = 0, stops = 0;
-	const io = { ...w.io, err(s: string) {
+	w.io.err = (s: string) => {
+		if (s.startsWith("skylink: box ")) writeFileSync(join(w.home, "hang"), "");
 		if (s.includes("stopped")) stops++;
 		if (!s.includes("dropped")) return;
 		if (++attempts > 3) cancel.abort();
-		if (attempts === 2) for (let i = 0; i < 303; i++) t.mock.timers.tick(1000);
-	} };
-	await assert.rejects(start(io, w.box, { run: "6".repeat(32), cap: 1000, setupMs: 1000 }, undefined, cancel.signal));
+		if (attempts === 2) for (let i = 0; i < 902; i++) t.mock.timers.tick(1000);
+	};
+	// Returning undefined would authorize the caller to repeat the check at home without a stop reply.
+	await assert.rejects(trip.run(1000, cancel.signal), /could not confirm/);
 	assert.equal(attempts, 3, "one start, one long follow and one last follow"); assert.equal(stops, 1);
 });
 

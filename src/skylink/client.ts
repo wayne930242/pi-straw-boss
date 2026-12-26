@@ -14,6 +14,8 @@ export function hosts(stateDir: string): Host[] {
 }
 
 class Refused extends Error {}
+/** No result and no acknowledgement of the stop: a local retry could overlap the host. */
+export class UnconfirmedStop extends Error {}
 export async function request(io: IO, h: Host, q: object, file?: string, signal?: AbortSignal, timeout?: number): Promise<Reply> {
 	if (!valid(h.host)) throw new Refused("bad host");
 	const text = await ssh(io, ["-o", "ControlPath=none", "-o", "BatchMode=yes", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "PreferredAuthentications=publickey", "-i", key(io), ...(h.closed ? ["-l", "skylink"] : []), h.host, "false"], {
@@ -59,7 +61,10 @@ export async function start(io: IO, h: Host, q: { run: string; cap: number; setu
 			}
 		}
 	} catch (e) {
-		if (!(e instanceof Refused)) await request(io, h, { op: "stop", run: q.run }, undefined, undefined, 12000).catch(() => {});
+		if (!(e instanceof Refused)) {
+			try { await request(io, h, { op: "stop", run: q.run }, undefined, undefined, 12000); }
+			catch { throw new UnconfirmedStop(`could not confirm ${h.host} stopped ${q.run}; not repeating it locally`); }
+		}
 		throw e;
 	} finally { clearInterval(timer); }
 }

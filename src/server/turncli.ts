@@ -14,6 +14,7 @@ import { codeOf, type Exit, guardProgram, startProgram } from "../procs/program.
 import { beganOf } from "../startof.ts";
 import { bornAs } from "../procs/proc.ts";
 import { prepare, type Result } from "../skylink/travel.ts";
+import { UnconfirmedStop } from "../skylink/client.ts";
 import { local, reason } from "../skylink/project.ts";
 import { heldTurns, TURN_BOSS, TURN_HELD, TURN_TODO } from "../turnmark.ts";
 import { awakeStep, type Stamp } from "./awake.ts";
@@ -85,7 +86,10 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	let remote: Result | undefined;
 	if (asked.anywhere && !req.after && !req.carries && !stop.came()) {
 		try { remote = await borrow(line, ticket, { ...asked, program: original }, io, stop); }
-		catch (e) { return broken(io, asked.line, e); }
+		catch (e) {
+			if (e instanceof UnconfirmedStop) return (ticket.leave(), io.err(`skylink: ${e.message}\n`), STOPPED);
+			return broken(io, asked.line, e);
+		}
 		if (stop.came()) return (ticket.leave(), STOPPED);
 		if (remote && !remote.compare) return remote.code;
 	} else if (asked.anywhere) local(io, "booking, prerequisite, attached work or stop");
