@@ -191,6 +191,13 @@ test("mixed open todos: keep timed waits, and scope the old deletion advice to u
 	});
 });
 
+test('an unclaimed pool post waiting on the boss blocks an otherwise automatic wrap', async () => {
+	const w = await rig(); w.auto();
+	const item = w.post('Waiting for a customer choice through the boss', start + 5 * minute);
+	await assert.rejects(w.wrap(), (e: Error) => e.message.includes(item.id) && /boss/.test(e.message));
+	assert.equal(w.a.stopped, false); assert.equal(w.sent('milestone'), '');
+});
+
 test("both guides limit the wrap rule to the main's own and inherited posts", () => {
 	for (const [lang, scope] of [["", /your posts and your predecessors’ posts/i], ["zh-tw/", /你和前任放進工作池的項目/]] as const) {
 		const guide = readFileSync(new URL(`../site/src/content/docs/${lang}guide/work-pool.md`, import.meta.url), "utf8");

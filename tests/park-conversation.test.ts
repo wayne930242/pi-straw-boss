@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
@@ -55,6 +55,7 @@ test('park and resume the same pi file after two looks; the first answer reads a
 		return { session, faux, manager, id, shutdown: () => shutdown };
 	};
 	const first = await start('wA:p1');
+	writeFileSync(join(stateDir, 'config.json'), '{}');
 	const due = new Date(now + 24 * 3600000).toISOString();
 	first.faux.setResponses([fauxAssistantMessage('Noted.')]);
 	await first.session.prompt('The crate number is ORCHID-781. Remember it for the next shift.');

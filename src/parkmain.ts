@@ -1,10 +1,13 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { execFileExe } from './exe.mjs';
-import { readLines } from './lineboard.ts';
+import { checkObligations } from './pool/wrapobligations.ts';
 import { leadSessions } from './lead.ts';
 import { changePark, dropWrapped, parkRole, parkedRoles, wakeParked } from './roles.ts';
 import { fileRefusal, sessionHeader, sessionsDir } from './revive.ts';
 import { waitsInQueue } from './queued.ts';
+import { towerRunsEnabled } from './server/towerruns.ts';
+import { report } from './herdr.ts';
+import { poolAtWrap, sessionWorktrees } from './pool/wrap.ts';
 import type { Kit } from './state.ts';
 import type { Probe } from './stillruns.ts';
 import type { WrapDeps } from './wrapup.ts';
@@ -46,7 +49,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (open.length) throw new Error(`Stay open: waiting for the boss on ${open.join(', ')}`);
 	};
 	const hint = async () => {
-		if (!eligible()) return;
+		if (!eligible() || !towerRunsEnabled(guiDir)) return;
 		const text = reminder(list(), cfg.now()); if (!text) return;
 		const open = await questions();
 		return open.length ? `Stay open: waiting for the boss on ${open.join(', ')}. Correct stale cards, do not ask again.` : text;
@@ -59,6 +62,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		pending = undefined;
 		if (s.closing?.wrapSession || s.closing?.parking) {
 			s.closing = undefined;
+			if (s.at?.paneId) void report(cfg.run, 'pane', s.at.paneId, { sb_closing: null }).catch(() => {});
 			if (s.saved.wrapped) dropWrapped(kit);
 		}
 	};
@@ -66,15 +70,20 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (!eligible() || s.saved.successor || s.saved.wrapped || s.stopped || s.closing || s.handing || s.rotating) throw new Error('Only a local coordinator main, not the lead, can park');
 		const file = s.file, session = me(), epoch = generation, cwd = c.cwd ?? cfg.cwd();
 		parkRequest(input, list(), cfg.now(), cwd, session, name());
-		const problem = file && fileRefusal(file, { root: sessionsDir(cfg.env) });
+		if (!towerRunsEnabled(guiDir)) throw new Error('Stay open: tower runs are off; this server cannot wake you');
+		const workspace = (await d.reach.read()).all.find(w => w.workspace_id === s.at.workspaceId);
+		if (!workspace) throw new Error('Stay open: the workspace is missing');
+		const problem = file && fileRefusal(file, { root: sessionsDir(cfg.env), checkout: workspace.worktree?.checkout_path });
 		if (!file || problem || sessionHeader(file)?.id !== session || sessionHeader(file)?.cwd !== cwd) throw new Error(`Cannot reopen this session: ${problem ?? 'session id or folder differs'}`);
-		await cleanTree(cwd);
+		for (const dir of new Set([cwd, ...sessionWorktrees(file, s.branch())])) await cleanTree(dir);
 		const [facts] = await Promise.all([probe.gather(), checkBoss(true)]);
 		const why = probe.verdict(facts);
 		if (why.length) throw new Error(`Stay open: ${why.join('; ')}; monitors and loops do not come back`);
+		checkObligations(kit, session, true); // keep claims, but never abandon a handoff, offer, child or reply
+		poolAtWrap(guiDir, session, file, s.branch(), cfg.now());
 		if (s.hasUI && s.ui?.getEditorText?.()?.trim()) throw new Error('Stay open: unsent draft');
-		if (c.hasPendingMessages() || waitsInQueue(guiDir, session, file, cfg.now())) throw new Error('Stay open: queued message');
-		if (readLines(guiDir, cfg.env, cfg.now).some(({ look }) => [...look.holders, ...look.waiters].some(x => x.entry?.session === session))) throw new Error('Stay open: you hold a place in a resource line');
+		if (c.hasPendingMessages()) throw new Error('Stay open: queued message');
+		if (waitsInQueue(guiDir, session, file, cfg.now())) throw new Error('Stay open: you hold a place in a resource line or launch queue');
 		if (epoch !== generation || session !== me() || s.file !== file || !eligible() || s.stopped || s.closing) throw new Error('The session changed while parking');
 		return { file, session, park: parkRequest(input, list(), cfg.now(), cwd, session, name()) };
 	}
@@ -89,10 +98,13 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		return 'Parking accepted. End your turn now; new input or boss_wrap {park:false} cancels before close. No pool post or ticket.';
 	}
 	pi.on('input', () => cancel());
+	pi.on('message_start', ({ message }) => {
+		if ((pending || s.closing?.wrapSession) && (message.role === 'user' || message.role === 'custom')) cancel();
+	});
 	pi.on('agent_start', () => { if (pending || s.closing?.wrapSession) cancel(); });
 	pi.on('tool_result', e => {
 		if (e.toolName !== 'intercom' || e.isError || (e.details as {delivery?: string} | undefined)?.delivery !== 'queued') return;
-		const to = (e.input as {to?: unknown})?.to;
+		const to = (e.input as {to?: unknown})?.to ?? (e.details as {recipientLabel?: unknown})?.recipientLabel;
 		if (typeof to !== 'string' || to.includes('@')) return;
 		const rows = parkedRoles(guiDir).filter(r => r.park.session === to || r.park.name === to || to.length >= 8 && r.park.session.startsWith(to));
 		if (rows.length === 1) wakeParked(guiDir, rows[0]!.park.session, 'A local intercom message is waiting in the broker mailbox.');

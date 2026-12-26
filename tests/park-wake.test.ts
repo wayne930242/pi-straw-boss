@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { noteMissed } from '../src/revive.ts';
+import { writeCap } from '../src/capacity.ts';
 import { boardSeam, boardText } from '../src/boardview.ts';
 import { lookupOwners } from '../src/ownersources.ts';
 import { purgeTopics, readTopic, topicsDir, writeTopic } from '../src/topic.ts';
@@ -68,6 +69,13 @@ test('time and message together, red pressure, restore and sleep: remember the f
 	w.data.red = false; w.data.recovering = true; await w.restart().sweep(); assert.equal(w.calls.length, 0);
 	w.data.recovering = false; await w.restart().sweep(); assert.equal(w.calls.length, 1);
 });
+test('a closed todo link wakes once without the deadline or a pool copy', async () => {
+	const w = rig(); w.edit({ links: ['todo:t_abcdefghij'] });
+	await w.restart().sweep(); assert.equal(w.calls.length, 0);
+	writeCap(join(w.dir, 'capacity'), { v: 1, session: 'project-a', updated: w.clock.now, open: 0, doing: [], ready: [], closed: [{ id: 1, uid: 't_abcdefghij' }] });
+	await w.restart().sweep(); assert.equal(w.calls.length, 1);
+});
+
 test('a message alone and a settled card each wake before the deadline', async () => {
 	for (const how of ['message', 'card', 'click']) {
 		const w = rig();
