@@ -167,7 +167,8 @@ test('normal check exit kills the remaining process group even with output redir
 	const w = rig('sleep 60 </dev/null >/dev/null 2>&1 & echo $! > child; exit 75');
 	const server = createDeadWatch(w.d); await server.sweep(); await server.checksSettled();
 	const pid = Number(readFileSync(join(w.dir, 'child'), 'utf8').trim()); assert.ok(pid > 1);
-	try { assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }); }
+	const gone = () => { try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === 'ESRCH'; } };
+	try { for (let i = 0; i < 100 && !gone(); i++) await new Promise(r => setTimeout(r, 20)); assert.ok(gone()); } // the kernel reaps an orphan a moment after SIGKILL
 	finally { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
 });
 
