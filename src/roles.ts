@@ -178,6 +178,10 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 		},
 		/** The main record of a tab, whichever session left it: the main a Herdr restore may be bringing back there. */
 		mainOf,
+		parked(session: string) {
+			const record = s.file && load(path(s.file), true);
+			return !!record && record.file === s.file && record.park?.session === session;
+		},
 		remember(role: RoleRecord["role"]) {
 			const openedBy = role === "main" || role === TRAIN ? s.openedBy ?? s.restoredOpener : undefined;
 			if (s.file) {
@@ -186,7 +190,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 					const file = path(s.file), temp = `${file}.${process.pid}.tmp`, at = cfg.now();
 					// A revive that fails after pi has joined must not consume the wait. Its server clears it after the first message is accepted.
 					const prior = role === 'main' ? load(file, true) : undefined;
-					const resuming = prior?.park && prior.park.wake && prior.file === s.file ? { park: prior.park, ended: prior.ended } : {};
+					const resuming = prior?.park && prior.file === s.file ? { park: { ...prior.park, joined: true }, ended: prior.ended } : {};
 					writeFileSync(temp, JSON.stringify({ ...resuming, role, pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.at.terminalId ? { terminal: s.at.terminalId } : {}), file: s.file, ...(openedBy ? { openedBy } : {}), ...(role === TRAIN && s.train ? { train: s.train } : {}), ...(role === "main" && isMainKind(s.duty) ? { duty: s.duty } : {}), ...(role === "main" && s.saved.successor?.main ? { handedOver: { at: s.saved.successor.at, to: s.saved.successor.main, tab: s.saved.successor.tab, pane: s.saved.successor.pane } } : {}), ...(role === "main" && s.saved.wrapped ? { wrapped: s.saved.wrapped } : {}), at } satisfies RoleRecord), { mode: 0o600 });
 					renameSync(temp, file);
 				} catch (error) {

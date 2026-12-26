@@ -11,6 +11,7 @@ import { createHeadlessKit, type Incoming, type IntercomLike } from "./kit.ts";
 import { createCloseMain } from "../closemain.ts";
 import { report, type Session, workspaces } from "../herdr.ts";
 import { opener } from "../opener.ts";
+import { sendWake } from './parkwatch.ts';
 import { netTokens } from "../order.ts";
 import { createReach } from "../reach.ts";
 import { integrationOff } from "../trainswitch.ts";
@@ -180,7 +181,7 @@ export function createTowerIdentity(core: TowersCore) {
 					if (!isHeadL(l)) (l.control = createCloseMain(kit, { closeSelf: () => "A tower service closes no mains for itself; ask it to close one.", check: () => undefined }), l.control.register());
 					// Two openers over the same tower: the local run's, whose ledger the local brief lists, and the ally runs', whose ledger is their own (allyroute.ts).
 					const openerFor = (file?: string) => opener({
-						run, sleep, workspaceId: l.record.workspace, cwd: l.record.cwd ?? slot.stateDir, sessions: () => (l.client ?? client).listSessions(), send: (to, message) => l.reach!.send(to, message),
+						run, sleep, workspaceId: l.record.workspace, cwd: l.record.cwd ?? slot.stateDir, sessions: () => (l.client ?? client).listSessions(), send: (to, message, parkId) => parkId ? sendWake(l.client ?? client, to, message, parkId) : l.reach!.send(to, message),
 						tower: () => ({ id: l.record.id, name: l.record.name }), trustDir: trustDir(slot.stateDir), integrationOff: () => integrationOff(core.o.env, slot.stateDir), stateDir: slot.stateDir,
 						sessionsRoot: sessionsDir(core.o.env), recovering: () => now() < core.n.recoverUntil, waitsOf: (session) => waitsHeld(l.record.workspace, session), workerPanes: () => workerPanes(slot, l.record.workspace, now()),
 						pendingRouteEvent: (runId, senderId) => pendingRouteEvent(slot, l.record.workspace, runId, senderId),

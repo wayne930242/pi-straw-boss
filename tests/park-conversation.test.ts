@@ -7,14 +7,14 @@ import { createFauxCore, fauxAssistantMessage, fauxToolCall } from '@earendil-wo
 import { type AgentSession, createAgentSession, DefaultResourceLoader, ModelRuntime, SettingsManager, SessionManager } from '@earendil-works/pi-coding-agent';
 import { opener } from '../src/opener.ts';
 import { createStrawBoss } from '../src/panefull.ts';
-import { readLedger } from '../src/revive.ts';
+import { noteMissed, readLedger } from '../src/revive.ts';
 import { loadRecord, recordPath } from '../src/roles.ts';
 import { createDeadWatch } from '../src/server/deadwatch.ts';
 import { ledgerOfBranch } from '../src/todo/replay.ts';
 import { World, PROMPT_DIR, type Peer, until } from './fakes.ts';
 
 // Real pi AgentSession, extension, transcript, watchdog process and opener. Only the model and the Herdr and broker transports stay offline.
-test('park and resume the same pi file after two looks; the first answer reads a fact from before the pause', async t => {
+for (const mode of ['check', 'sender cap', 'by hand', 'server restart after join'] as const) test(`resume the same pi file once with every message and its old facts: ${mode}`, async t => {
 	const world = new World(), { herdr, broker, stateDir } = world;
 	const agentDir = realpathSync(mkdtempSync(join(tmpdir(), 'pi-park-rehearsal-'))), cwd = join(agentDir, 'project'), root = join(agentDir, 'sessions');
 	mkdirSync(cwd); mkdirSync(root);
@@ -35,7 +35,7 @@ test('park and resume the same pi file after two looks; the first answer reads a
 		const manager = file ? SessionManager.open(file) : SessionManager.create(cwd, root), id = manager.getSessionId();
 		const pair: Peer = { id, name: 'Release watch', pane, regs: new Map() };
 		broker.connect(pair);
-		const here = herdr.pane(pane), env = { HERDR_PANE_ID: pane, HERDR_TAB_ID: here.tab_id, HERDR_WORKSPACE_ID: 'wA', PI_INTERCOM_SESSION_ID: id, PI_CODING_AGENT_DIR: agentDir, STRAW_BOSS_ROLE: 'main' };
+		const here = herdr.pane(pane), env = { HERDR_PANE_ID: pane, HERDR_TAB_ID: here.tab_id, HERDR_WORKSPACE_ID: 'wA', PI_INTERCOM_SESSION_ID: id, PI_CODING_AGENT_DIR: agentDir, ...(file && mode === 'by hand' ? {} : { STRAW_BOSS_ROLE: 'main' }) };
 		const faux = createFauxCore({ models: [{ id: 'faux-1' }] });
 		const runtime = await ModelRuntime.create({ authPath: join(agentDir, 'auth.json'), modelsPath: null, refreshOnCreate: false });
 		runtime.registerProvider('faux', { api: faux.api as never, baseUrl: 'http://faux.invalid', apiKey: 'x', streamSimple: faux.streamSimple as never, models: [{ id: 'faux-1', name: 'faux', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 4000 }] });
@@ -70,21 +70,37 @@ test('park and resume the same pi file after two looks; the first answer reads a
 	await quit(); await world.quiet();
 	assert.equal(herdr.panes.some(p => p.pane_id === 'wA:p1'), false);
 	assert.equal(loadRecord(role)?.ended?.reason, 'parked');
-	let next: Promise<Awaited<ReturnType<typeof start>>> | undefined, launches = 0, message = '';
+	let next: Promise<Awaited<ReturnType<typeof start>>> | undefined, launches = 0, message = '', deliveries = 0;
+	const manual = mode === 'by hand' || mode === 'server restart after join';
+	if (mode === 'sender cap') {
+		writeFileSync(role, JSON.stringify({ ...loadRecord(role), openedBy: 'sender-1' }));
+		herdr.pane(tower.pane).tokens.sb_opened_by = 'sender-1'; herdr.pane(tower.pane).agent = 'pi';
+	}
+	if (manual) {
+		noteMissed(stateDir, file, now, 'tower', 'Please verify box LARCH.');
+		if (mode !== 'by hand') writeFileSync(role, JSON.stringify({ ...loadRecord(role), park: { ...loadRecord(role)!.park, wake: 'A message arrived.' } }));
+		now += 1000; herdr.addPane('wA:p2', 'wA:t2');
+		if (mode !== 'by hand') herdr.pane('wA:p2').tokens.sb_open_main = '1';
+		next = start('wA:p2', file); await next;
+	}
 	herdr.onAgentStart = (pane, args) => { launches++; assert.equal(args[args.indexOf('--session') + 1], file); next = start(pane.pane_id, file); };
 	const run = herdr.runFor(tower.pane), sessions = () => broker.sessionList();
-	const open = opener({ run, sessions, sessionsRoot: root, cwd, stateDir, workspaceId: 'wA', tower: () => ({ id: tower.id, name: tower.name }), sleep: async () => { await next; },
-		send: async (to, text) => { assert.equal(to, first.id); message = text; return { status: 'sent' }; } });
+	const send = async (to: string, text: string) => { assert.equal(to, first.id); message = text; deliveries++; return { status: 'sent' }; };
+	const open = opener({ run, sessions, sessionsRoot: root, cwd, stateDir, workspaceId: 'wA', tower: () => ({ id: tower.id, name: tower.name }), sleep: async () => { await next; }, send });
 	const server = () => createDeadWatch({ stateDir, run, sessions, root, now: () => now, recovering: () => false, workspaces: async () => [{ workspace: 'wA' }],
-		log() {}, notice: () => false, parking: { red: () => false, answered: () => false, revive: (_ws, r) => open.revive(r) } });
-	await server().sweep(); assert.equal(launches, 0);
+		log() {}, notice: () => false, parking: { red: () => false, answered: () => false, deliver: (_ws: string, to: string, text: string) => send(to, text), revive: (_ws, r) => open.revive(r) } });
+	await server().sweep(); if (!manual) assert.equal(launches, 0);
 	now += 5 * 60000; await server().sweep(); await server().sweep();
-	assert.equal(launches, 1, JSON.stringify(loadRecord(role)?.park));
+	assert.equal(launches, manual ? 0 : 1, JSON.stringify(loadRecord(role)?.park));
+	assert.equal(deliveries, 1); assert.deepEqual(readLedger(stateDir, file).missed, []);
+	assert.equal(herdr.pane(opened.at(-1)!.pair.pane!).tokens.sb_role, 'main');
 	const second = await next!;
 	assert.equal(second.id, first.id); assert.equal(loadRecord(role)?.role, 'main'); assert.equal(loadRecord(role)?.park, undefined);
 	assert.equal(ledgerOfBranch(second.manager.getBranch())?.tasks[0]?.subject, 'Build window');
 	assert.ok(second.session.getActiveToolNames().includes('boss_wrap'));
-	assert.match(message, /parked this conversation.*check completed/); assert.match(message, /Untrusted check output.*done/);
+	assert.match(message, /parked this conversation/);
+	if (manual) assert.equal(message.match(/LARCH/g)?.length, 1);
+	else { assert.match(message, /check completed/); assert.match(message, /Untrusted check output.*done/); }
 	assert.equal(readLedger(stateDir, file).attempts.length, 0);
 	second.faux.setResponses([context => fauxAssistantMessage(JSON.stringify(context.messages).match(/crate number is ([A-Z]+-\d+)/)?.[1] ?? 'unknown')]);
 	await second.session.prompt(message);

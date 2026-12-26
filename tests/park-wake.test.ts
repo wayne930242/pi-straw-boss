@@ -119,6 +119,22 @@ test('a failed launch retries once then notifies the workspace and leaves recove
 	for (let i = 0; i < 4; i++) { w.clock.now += HOUR; await w.restart().sweep(); }
 	assert.equal(w.calls.length, 2); assert.equal(w.notices.length, 1); assert.match(w.notices[0]!, /pi --session/); assert.match(w.read()?.failed ?? '', /launcher down/);
 });
+test('a late tower reply during hand delivery is not discarded; a restart does not repeat the welcome', async () => {
+	const w = rig(), seen: string[] = [];
+	const path = recordPath(w.dir, w.file);
+	writeFileSync(path, JSON.stringify({ ...loadRecord(path), at: w.at + 1 }));
+	w.data.live = true; noteMissed(w.dir, w.file, w.at, 'tower', 'One.');
+	w.d.parking!.deliver = async (_ws, _to, text) => {
+		assert.ok(w.read(), 'hold until confirmed'); seen.push(text);
+		if (seen.length === 1) noteMissed(w.dir, w.file, w.at + 1, 'tower', 'Two.');
+		return { status: 'sent' };
+	};
+	await w.restart().sweep(); await w.restart().sweep();
+	assert.equal(seen.join('').match(/parked this conversation/g)?.length, 1);
+	assert.equal(seen.join('').match(/One\./g)?.length, 1); assert.equal(seen.join('').match(/Two\./g)?.length, 1);
+	assert.equal(w.read(), undefined);
+});
+
 test('a moved or damaged session file and an already-open session never start a command or another pi', async () => {
 	for (const how of ['moved', 'damaged', 'live']) {
 		const w = rig('touch ran');

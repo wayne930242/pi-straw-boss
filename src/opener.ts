@@ -56,7 +56,7 @@ export interface OpenerEnv {
 	/** Where the new pi runs when the workspace has no checkout path of its own. */
 	cwd: string;
 	sessions(): Promise<Session[]>;
-	send(to: string, message: string): Promise<{ status: string; code?: string; detail?: string }>;
+	send(to: string, message: string, parkId?: string): Promise<{ status: string; code?: string; detail?: string }>;
 	/** The tower itself: the main reports to it as well as to the sender, and it closes the main afterwards (closemain.ts). */
 	tower(): { id: string; name: string };
 	/** <state>/trust: a trust question the new pi waits on (trust/ask.ts) stops the wait counting, and ten minutes without an answer fail the opening. */

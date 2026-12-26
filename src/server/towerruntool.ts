@@ -18,6 +18,7 @@ import { workspaceOpen } from "./headopen.ts";
 import { runApprover } from "./runapprove.ts";
 import { addRoute, answeredAsks, dropAsk, type Peer, openedFor, routedAsk } from "./allyroute.ts";
 import { gatherDead, noteMissed, sessionsDir } from "../revive.ts";
+import { wakeParked } from '../roles.ts';
 import type { LinkWaits } from "./linkwaits.ts";
 import { kindOfPane } from "./unitstop.ts";
 import { addExpect } from "./towerrunstore.ts";
@@ -122,7 +123,10 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 					if (matches.length !== 1) return undefined;
 					const row = matches[0]!;
 					noteMissed(slot.stateDir, row.file, now(), l.record.name, text);
-					if (row.record.park) return `Message kept for ${row.session}; the server will wake this parked main.`;
+					if (row.record.park) {
+						wakeParked(slot.stateDir, row.session, 'A message arrived.', ws);
+						return `Message kept for ${row.session}; the server will wake this parked main.`;
+					}
 					return `Not delivered: ${row.name ?? row.session.slice(0, 8)} (session ${row.session.slice(0, 8)}) is ${row.verdict.state}: ${row.verdict.reason}. The message is kept, and its revive handoff carries it; revive it with boss_revive_main {action: "revive", session: "${row.session}", reason} if its work is not done.`;
 				},
 			} : {}),

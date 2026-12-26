@@ -6,6 +6,16 @@ import { type DeadRow, readLedger, sessionHeader, takeLock } from '../revive.ts'
 import { changePark, loadRecord, recordPath } from '../roles.ts';
 import type { ReviveRequest } from '../opener.ts';
 import { recovery } from '../parkboard.ts';
+import { deliverPark } from '../parkdelivery.ts';
+import { confirmSend } from './confirmsend.ts';
+import type { IntercomLike } from './kit.ts';
+
+/** A queued envelope is no receipt. The same id lets intercom deduplicate a replay after a server restart. */
+export async function sendWake(client: IntercomLike, to: string, text: string, messageId: string) {
+	const target = (await client.listSessions()).find(s => s.id === to);
+	if (!target) throw new Error('The parked conversation disconnected before delivery');
+	return confirmSend(client, target, messageId, () => client.send(to, { messageId, text }));
+}
 import type { CarFile } from '../train/cars.ts';
 import { DAY, type Check, type Parked } from '../waitparking.ts';
 import { waitResolver } from './waitresolve.ts';
@@ -14,6 +24,7 @@ export interface ParkingHost {
 	red(): boolean;
 	answered(workspace: string, session: string, since: number): boolean;
 	revive(workspace: string, request: ReviveRequest): Promise<unknown>;
+	deliver?(workspace: string, to: string, text: string, id: string): Promise<{ status: string; detail?: string }>;
 	cars?(): readonly CarFile[];
 }
 interface Dependencies {
@@ -54,10 +65,6 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], served = tru
 		if (!r.record.park || r.record.ended?.reason !== 'parked') continue;
 		const { file, session } = r, { workspace } = r.record, since = r.record.ended.at;
 		const edit = (fn: (p: Parked) => Parked | undefined) => changePark(dir, file, since, fn);
-		if (r.verdict.state === 'live') {
-			if (r.record.at > since) edit(() => undefined);
-			continue;
-		}
 		const announce = (p: Parked) => {
 			const to = served ? workspace : d.head?.();
 			if (to && p.failed && !p.told && d.notice(to, failureLine(p, file), `park-failed:${session}:${since}`)) edit(x => x.failed === p.failed ? { ...x, told: true } : x);
@@ -67,6 +74,20 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], served = tru
 			return { ...p, failures, ...(failures >= 2 && { failed: reason.slice(0, 300) }) };
 		});
 		let p = r.record.park;
+		if (r.verdict.state === 'live') {
+			// The original pi may still be draining the terminal. A fresh role write proves the new one joined.
+			if (!p.joined && r.record.at <= since) continue;
+			let release: () => void;
+			try { release = takeLock(dir, file, d.now()); } catch { continue; }
+			try {
+				if (!host.deliver) throw new Error('No tower can deliver the pending message');
+				await deliverPark(dir, r, (to, text, id) => host.deliver!(workspace, to, text, id), d.now);
+			} catch (err) {
+				const changed = fail((err as Error).message);
+				if (changed) announce(changed);
+			} finally { release(); }
+			continue;
+		}
 		if (!p.failed) {
 			try {
 				const header = sessionHeader(file);

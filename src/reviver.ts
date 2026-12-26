@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { deliverPark } from './parkdelivery.ts';
 import { alive } from "./remote.ts";
 import { readTrain } from "./train/archive.ts";
 import { boardState } from "./train/board.ts";
@@ -115,7 +116,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt }: Reviv
 		const here = rivals.filter((p) => p.workspace_id === workspace.workspace_id);
 		// A fork's main takes no place (2026-12-04): its record names its session, the one revived here or a rival's.
 		const forked = forkPanes(env.stateDir, first.sessions);
-		if (!train && row.openedBy && !integratorOf(row.openedBy) && !readFork(forksDir(env.stateDir), row.session)) {
+		if (!parking && !train && row.openedBy && !integratorOf(row.openedBy) && !readFork(forksDir(env.stateDir), row.session)) {
 			const ofSender = here.filter((p) => !forked.has(p.pane_id) && p.tokens?.sb_opened_by === row.openedBy && p.tokens!.sb_role !== TRAIN && !(p.tokens!.sb_role === undefined && p.tokens!.sb_train)).length;
 			if (ofSender) throw new ReviveRefused(`its sender ${row.openedBy.slice(0, 40)} already has an opened main running in workspace ${workspace.label} (a sender gets one at a time): close one first`);
 		}
@@ -143,11 +144,14 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt }: Reviv
 			// Two pis on one session file: a restore or a hand start raced this one, and the other pi wins.
 			const twins = (await panes(run)).filter((p) => p.pane_id !== paneId && p.agent_session?.value === row.file);
 			if (twins.length) throw new ReviveRefused(`another pane (${twins.map((p) => p.pane_id).join(", ")}) runs this session file now; the revived pi was closed, and that one keeps it`);
-			const missed = readLedger(env.stateDir, row.file, row.session).missed;
-			const sent = await env.send(main.id, reviveHandoff({ row, tower: env.tower(), tab: tabId, workspace: workspace.label, reason: why, waits: env.waitsOf?.(row.session) ?? [], missed, now: Date.now(), ...(origin ? { origin } : {}), ...((h) => (h ? { held: heldLine(holderName(h)) } : {}))(heldHere(env.stateDir!, Date.now())) }));
-			if (sent.status !== "sent") throw new Error(`The revived ${wanted} ${main.name ?? main.id} did not take the handoff: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
-			updateLedger(env.stateDir, row.file, Date.now(), l => { l.missed = l.missed.filter(m => !missed.some(old => m.at === old.at && m.from === old.from && m.text === old.text)); });
-			if (!parking) attempt("revived", { tab: tabId, pane: paneId });
+			if (parking) await deliverPark(env.stateDir, row, env.send, Date.now);
+			else {
+				const missed = readLedger(env.stateDir, row.file, row.session).missed;
+				const sent = await env.send(main.id, reviveHandoff({ row, tower: env.tower(), tab: tabId, workspace: workspace.label, reason: why, waits: env.waitsOf?.(row.session) ?? [], missed, now: Date.now(), ...(origin ? { origin } : {}), ...((h) => (h ? { held: heldLine(holderName(h)) } : {}))(heldHere(env.stateDir!, Date.now())) }));
+				if (sent.status !== "sent") throw new Error(`The revived ${wanted} ${main.name ?? main.id} did not take the handoff: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
+				updateLedger(env.stateDir, row.file, Date.now(), l => { l.missed = l.missed.filter(m => !missed.some(old => m.at === old.at && m.from === old.from && m.text === old.text)); });
+				attempt("revived", { tab: tabId, pane: paneId });
+			}
 			const closedOld = await closeOldTab(env, row, paneId).catch(() => undefined);
 			return { tab: tabId, pane: paneId, main: main.id, file: row.file, ...(row.name ? { name: row.name } : {}), ...(row.kind ? { kind: row.kind } : {}), ...(train ? { train } : {}), ...(row.openedBy ? { openedBy: row.openedBy } : {}), ...(closedOld ? { closedOld } : {}) };
 		} catch (error) {

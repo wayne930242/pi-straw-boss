@@ -13,6 +13,7 @@ import type { SeatVerdict } from "./typegate.ts";
 import type { workerEndsOf } from "./workerwire.ts";
 import type { createRevoker } from "./revoke.ts";
 import { createDeadWatch } from "./deadwatch.ts";
+import { sendWake } from './parkwatch.ts';
 import { redNow } from './reloadwire.ts';
 import { sessionsDir } from "../revive.ts";
 import { isOpen, readWaits } from "./linkwaits.ts";
@@ -84,6 +85,11 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 			red: () => redNow(slot.stateDir, now()),
 			cars: () => o.cars?.waitCars?.() ?? [],
 			answered: (_ws, session, since) => [...services.keys()].some(ws => readMemory(slot, ws, now()).memory.entries.some(e => e.kind === 'wait' && e.card?.from?.id === session && e.press && Date.parse(e.press.at) >= since)),
+			deliver: async (ws, to, text, id) => {
+				const live = services.get(ws) ?? headLive();
+				if (!live?.client || live.stopped || n.stopped) throw new Error('The delivery tower is not running');
+				return sendWake(live.client, to, text, id);
+			},
 			revive: async (ws, request) => {
 				const live = services.get(ws);
 				if (!live?.revive || live.stopped || n.stopped) throw new Error('The workspace opener is not running');

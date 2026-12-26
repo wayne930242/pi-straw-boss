@@ -84,6 +84,7 @@ test("a local run lists the dead main, revives it as the tower identity, and the
 test('a tower reply by short id wakes a parked main on the server sweep without a revive tool or another run', async () => {
 	const file = crash(), now = Date.now();
 	parkRole(world.stateDir, file, 'wA:p40', now, { session: DEAD, name: 'Build', why: 'CI', until: now + 4 * 3600000, links: [], tickets: [] });
+	writeFileSync(recordPath(world.stateDir, file), JSON.stringify({ ...loadRecord(recordPath(world.stateDir, file)), park: { ...loadRecord(recordPath(world.stateDir, file))!.park, failed: 'temporary problem', failures: 2, told: true } }));
 	const s = await started(100), token = await localToken(s);
 	const inner = world.herdr.onAgentStart;
 	world.herdr.onAgentStart = (pane, args) => {
@@ -95,6 +96,7 @@ test('a tower reply by short id wakes a parked main on the server sweep without 
 	};
 	const reply = await tool(s, token, 'tower_reply', { to: DEAD.slice(0, 8), message: 'The build finished.' });
 	assert.match(String(reply.error), /will wake/);
+	assert.equal(loadRecord(recordPath(world.stateDir, file))?.park?.failed, undefined, 'new tower message restarts recovery');
 	await until(() => !loadRecord(recordPath(world.stateDir, file))?.park, 'the parked main to take the wake');
 	const messages = world.client('sb-tower-wa')!.sent.filter(m => m.to === DEAD);
 	assert.equal(messages.length, 1); assert.match(messages[0]!.text, /parked this conversation[\s\S]*The build finished/);
