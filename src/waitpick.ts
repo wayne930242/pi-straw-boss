@@ -10,7 +10,9 @@ const COPY = {
 };
 interface Pick { chosen?: Act; text?: string; tab?: number }
 export async function pickAct(ui: WaitUi, lang: Lang, auto: boolean, tower: Tower, e: ViewEntry, nav: Nav, opts: { signal?: AbortSignal }, tabs?: Tabs): Promise<Pick> {
-	const acts = actsOf(lang, auto, tower, e, nav), question = cardTitle(lang, auto, tower, e);
+	const acts = actsOf(lang, auto, tower, e, nav);
+	// The questionnaire draws these choices and their consequences itself. The plain select still needs the full title.
+	const question = cardTitle(lang, auto, tower, ui.question && e.card?.options && !e.press ? { ...e, card: { ...e.card, options: [] } } : e);
 	if (!ui.question) {
 		const label = await ui.select(question, acts.map((a) => a.label), opts);
 		return { chosen: acts.find((a) => a.label === label)?.act };
@@ -29,7 +31,7 @@ export async function pickAct(ui: WaitUi, lang: Lang, auto: boolean, tower: Towe
 
 export async function readText(ui: WaitUi, lang: Lang, header: string, title: string, skip: boolean, opts: { signal?: AbortSignal }) {
 	if (!ui.question) return ui.input(title, undefined, opts);
-	const a = await ui.question({ lang, header, question: title, options: [], editing: true, text: COPY[lang][skip ? "reason" : "reply"] }, opts);
+	const a = await ui.question({ lang, header, question: title, options: [], editing: true, reason: skip, text: COPY[lang][skip ? "reason" : "reply"] }, opts);
 	return !opts.signal?.aborted && a?.kind === "text" ? a.answer : undefined;
 }
 export async function confirmSkip(ui: WaitUi, lang: Lang, tower: Tower, e: ViewEntry, reason: string, opts: { signal?: AbortSignal }) {

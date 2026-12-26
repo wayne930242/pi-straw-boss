@@ -128,6 +128,7 @@ test("no source file starts a program by a bare name: every child_process call i
 	const root = new URL("..", import.meta.url).pathname, files: string[] = [];
 	const walk = (dir: string) => { for (const e of readdirSync(join(root, dir), { withFileTypes: true })) e.isDirectory() ? walk(join(dir, e.name)) : /\.(ts|mjs)$/.test(e.name) && files.push(join(dir, e.name)); };
 	walk("src");
+	assert.ok(files.includes("src/asklook.ts"), "the local questionnaire is included in the source walk");
 	const allowed = new Set(["src/exe.mjs"]);
 	// A name that stands for the program, in the files that start one themselves, each read for where the value comes from (todo #155: hygiene.ts passed a `file` that was the bare word "git"). A file not
 	// listed passes no name: it starts programs through exe.mjs. closing.ts: `resolveExe`. hidden.ts, winprep.ts: `system32Path`. acl.ts, breakaway.ts, lineage.ts, startof.ts: `powershellPath`.

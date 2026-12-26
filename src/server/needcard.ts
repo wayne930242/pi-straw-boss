@@ -26,8 +26,12 @@ export const WHERE_TEXT = ["`where` lists every place in which the act changes s
 export const UNDO_TEXT = "`undo`: begin with what one does, such as `git revert <commit>` or 還原 <file>; false when there is no way back.";
 /** What an agent needs to know to fill in a card. */
 export const CARD_TEXT = `${WHERE_TEXT}\n${UNDO_TEXT}`;
-/** The places as the boss reads them, in both languages; a list written before the field was there says `elsewhere`. */
-export const placesText = (where: Place[] | undefined): string => (where?.length ? where : (["elsewhere"] as const)).map((p) => `${p} (${PLACE[p]?.zh ?? "?"})`).join(", ");
+const english: Record<Place, string> = { own: "Your files and branches", test: "a test environment with no customers", ticket: "a team-only ticket", elsewhere: "other places" };
+/** Agent-facing lists keep the codes. The terminal sheet asks for plain labels in one language. */
+export function placesText(where: Place[] | undefined, lang?: "en" | "zh-TW") {
+	const places = where?.length ? where : (["elsewhere"] as const);
+	return places.map(p => lang === "en" ? english[p] ?? "?" : lang ? PLACE[p]?.zh ?? "?" : `${p} (${PLACE[p]?.zh ?? "?"})`).join(lang === "zh-TW" ? "、" : ", ");
+}
 /** The question and the options hold what an Ask holds (askstore.ts), so nothing is cut when the card is stored. */
 export const NEED = { question: 500, option: 120, optionsMin: 2, optionsMax: 8, text: 160 } as const;
 

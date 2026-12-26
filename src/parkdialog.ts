@@ -43,13 +43,13 @@ export function parkedQuestions({ pi, s, guiDir: dir, me, cfg, tell }: Kit, here
 				for (const r of remaining) if (!waiting.some(w => w.file === r.file && w.ended.at === r.ended.at)) remaining.delete(r);
 				return remaining.size;
 			};
-			let touched = now, editing = false, typed = false, yielding = false;
+			let touched = now, editing = false, typed = false, yielding = false, local = false;
 			const left = Promise.withResolvers<void>();
 			const release = makeWay(ctx.ui, ac.signal, () => { yielding = true; if (!editing) ac.abort(); return left.promise; });
-			const activity = (on: boolean) => { editing = on; touched = cfg.now(); if (!on) typed = false; };
+			const activity = (on: boolean, draft = false) => { editing = on; touched = cfg.now(); typed = draft; };
 			const off = ctx.ui.onTerminalInput?.(key => {
 				touched = cfg.now();
-				if (!editing) return;
+				if (!editing || local) return; // The local editor reports its actual draft, including after arrows.
 				if (matchesKey(key, 'escape') || matchesKey(key, 'enter')) typed = false;
 				else if (key.startsWith('\x1b[200~') || /^[^\x00-\x1f\x7f]/.test(key)) typed = true;
 			});
@@ -67,7 +67,9 @@ export function parkedQuestions({ pi, s, guiDir: dir, me, cfg, tell }: Kit, here
 			const question = base.question;
 			if (question) ui.question = async (q, o) => {
 				if (yielding) return;
-				activity(!!q.editing); try { const result = await question(q, { ...o, activity }); if (result) typed = false; return result; } finally { endInput(); }
+				local = true; activity(!!q.editing);
+				try { return await question(q, { ...o, activity }); }
+				finally { local = false; activity(false); } // card() prints unsent words once, including on abort.
 			};
 			try {
 				while (!yielding && !ac.signal.aborted && free() && refresh()) {

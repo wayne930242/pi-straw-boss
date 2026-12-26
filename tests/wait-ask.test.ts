@@ -20,7 +20,9 @@ import { serverSource } from "../src/towerprompt/serversource.ts";
 import { askRefused, lateNotice, pressRequest } from "../src/server/waitpress.ts";
 import { PARENT_ONLY } from "../src/tools.ts";
 import { createWaitAsk, type Scope, WAIT_ASK, type WaitAskDeps, waitAskParameters } from "../src/waitask.ts";
-import type { WaitUi } from "../src/waitcmd.ts";
+import { waitUi, type WaitUi } from "../src/waitcmd.ts";
+import type { Component } from "@earendil-works/pi-tui";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { settle, World } from "./fakes.ts";
 import { type Answer, rig as makeRig, type Request, scratchRoot } from "./run-rig.ts";
 import { type Running, until } from "./server-world.ts";
@@ -167,6 +169,20 @@ test("the result says per card what the boss did: an option, done, a skip with i
 	const none = harness();
 	assert.equal(await none.text({}), "No open wait card in your scope.");
 	assert.equal(none.dialogs.length, 0);
+});
+
+test("boss_wait_ask: a draft protects the whole dialog from quiet close; the five-minute cap prints it locally only", async () => {
+	const h = harness(); let view: Component | undefined;
+	for (const id of ["W1", "W2"]) h.plant("wA", { id, card: card() as never });
+	const custom = (factory: Parameters<ExtensionContext["ui"]["custom"]>[0]) => new Promise(resolve => {
+		view = factory({ requestRender() {}, terminal: { rows: 32 } } as never, {} as never, {} as never, resolve) as Component;
+	});
+	h.ui.question = waitUi({ events: { emit() {} }, getAllTools: () => [{ name: "ask_user_question", sourceInfo: { source: "npm:@juicesharp/rpiv-ask-user-question" } }] } as never, { mode: "tui", ui: { ...h.ui, custom } } as never).question;
+	const result = h.text({}); await until(() => !!view, "first card"); const first = view!;
+	for (const k of ["\x1b[A", "unsubmitted words", "\x1b[A", "\t"]) first.handleInput!(k);
+	await until(() => view !== first, "second card"); h.advance(61000); await h.look(); assert.equal(h.stops(), 1);
+	h.advance(240000); await h.look(); assert.doesNotMatch(await result, /unsubmitted words/); assert.match(h.told.join("\n"), /not sent[\s\S]*unsubmitted words/i);
+	assert.doesNotMatch(JSON.stringify(h.asked), /unsubmitted words/);
 });
 
 test("boss_wait_ask: a local tab switch presses neither card; starting auto before the next poll discards the questionnaire answer", async () => {

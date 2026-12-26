@@ -1375,16 +1375,36 @@ A second alert amends the round and keeps the plans, cards, answers and target. 
 Collection ends at the target, 12 hours after his last words, or when he ends it with `/boss auto off`.
 
 `/boss auto ask` in a local terminal opens the same sheet as `boss_wait_ask` without ids in the collecting main (`src/autocollect.ts`, `src/autosheet.ts`).
-The sheet is locked, and only a fresh ↑ or ↓ unlocks it, when the tool opens it, a draft reopens, a refresh closes a detail or confirmation, the card under the cursor changes or closes, or cards arrive in an empty list.
-A repeat of a held arrow does not unlock it.
-Space toggles a card. `a` marks recommendations in the project and `A` across projects, only for versions already shown on screen and leaving individual answers intact.
-A later card or a changed version stays unmarked. Wait cards have no recommended answer and require a separate choice each.
-Enter opens the full card. On a need card he can pick an option, add a condition with `n`, write his own answer or decline.
-If options have not appeared yet, Enter scrolls to them before it can mark an answer.
-`s` shows counts by kind. In a sheet he opened himself Enter confirms, ← returns to editing, Esc leaves without sending and any other key returns to the list.
-In a sheet the tool opened, he moves to the send row with ↓ before Enter sends, since what he types for elsewhere can hold an `s` and an Enter but no arrow.
-In both, an Enter within a second of the confirmation appearing returns to the list, which then waits for ↑ or ↓. A sheet he asked for that took over a second to appear counts as one the tool opened.
-Marks survive ten idle minutes and a reload in the same session.
+The sheet groups the cards by project, one tab per card, with **Submit** at the end.
+Outside the editor, Tab and Shift+Tab or → and ← switch tabs without answering.
+The heading names the project and shows the full question; PgUp and PgDn scroll long cards and the review.
+On a need card the recommended choice comes first, followed by the alternatives, **Type something.** and **Decline**.
+Use ↑ and ↓ and press Enter, or type a row number from 1 to 9.
+The text row opens as soon as it has focus; Shift+Enter adds a line and Ctrl+U clears the draft.
+Tab does nothing while he types, but pasted tabs stay in the text.
+On an option, `n` opens a note for that option only. Enter or Esc closes the note without choosing the option.
+After writing his own answer, he can return to the card and press `n` to add a note to that answer.
+A decline sends no note. The review shows any unfinished draft separately and says it will not be sent.
+If the explanation, risks or options have not all appeared yet, Enter scrolls to the first unseen line before marking anything.
+Choosing an answer marks the tab and moves to the next unanswered card, or to **Submit** when all are marked.
+To leave a marked card open, return to its tab and choose **Clear answer and leave open**.
+
+**Submit** shows the answers by project and the number of cards still open.
+It counts marked cards involving production, deletion, access, money or an external action, as well as irreversible actions and declines.
+One card can count in several categories.
+**Use seen recommendations** fills in only unanswered need cards whose context and options he has seen in this version.
+It skips cards with unfinished answers or notes. The review counts those cards.
+A tab label alone does not count, and wait cards always require an individual choice.
+Only Enter on **Submit answers** sends anything; unanswered cards stay open.
+**Back to edit** returns to the cards and Esc leaves without sending.
+
+When the tool opens the sheet, or his own command takes over a second to open it, the sheet starts locked and the review starts on **Back to edit**.
+Only a fresh ↑ or ↓ unlocks the sheet.
+After the counts have been visible for a second, ↓ moves to **Submit answers**.
+If his command opened the sheet within a second, the review starts on **Submit answers** instead.
+Pressing Enter there in the first second returns to the cards and locks the sheet.
+A draft reopening, a change to the current card or a marked card under review, or the first arrival on an empty sheet also locks it.
+The sheet closes after ten idle minutes but keeps marks and drafts, even across a reload in the same session.
 A failed look pauses sending. After a minute without a reply the sheet closes, keeping the draft for the same card and digest.
 What the sheet still has to say when its session ends (a draft, his words inside marks, the result of answers on their way) waits in the process for the next `session_start`, or goes to stdout when the process ends (`src/sheetwords.ts`).
 The server checks each answer against the version he saw and sends the recorded words directly to each asker. A refusal names the card and leaves other answers alone.
@@ -5097,7 +5117,14 @@ Only the wait's own box marks it: an answer typed in the tower's comms composer 
 
 The brief marks a lapsed boss wait for the tower to resolve without renewing it; a wait `for: "agent"` names a live session, and a message from it marks the wait *answered* (the run judges whether it answers). An open wait expires after 7 days (shown once in the next brief as expired); a resolved or expired one stays 24 hours, struck through in the panel. The standing pane's "waits for you" line comes with the tower prompt. The demo's `?waits=cards` shows one card of each kind and state, and `?waits=cards&head=waiting` adds the head tower's own card on its page.
 
-**Pressing a card in a terminal** (todo #144, [spec](specs/2026-11-10-wait-cards-tui.md)). Every press the page offers is also typed: `/boss wait [-w workspace | label | head]` in any joined pi lists the open cards of every tower and the head (this tower's first; `-w` one tower's) and shows the acts of each card. With rpiv's `ask_user_question` installed, the terminal opens on the first card. Tab and Shift+Tab switch cards without answering; ↑↓ chooses a row and Enter acts on it. The choice descriptions say what happens next. Without rpiv, pi shows its usual list and action menus. After a press, a skip, or a reply the dialog of the next card that still waits opens, not the list; a card among others also offers **Next card** and **All cards**, and the list comes back for the way back, a refused press, and a skip or reply not gone through with.
+**Pressing a card in a terminal** (todo #144, [spec](specs/2026-11-10-wait-cards-tui.md)). Every press the page offers is also typed: `/boss wait [-w workspace | label | head]` in any joined pi lists the open cards of every tower and the head (this tower's first; `-w` one tower's) and shows the acts of each card.
+With rpiv's `ask_user_question` installed, the terminal opens on the first card in the same local dialog as [tonight's sheet](#the-round) (`src/asklook.ts`).
+Tab and Shift+Tab switch cards without answering; each numbered choice says what happens next.
+Unlike the sheet, a wait card sends each press at once: use ↑ or ↓ and Enter, or type the row number.
+PgUp and PgDn scroll a long card, and Ctrl+] collapses or restores the dialog.
+Switching cards keeps each draft with its card until the dialog ends. The terminal then shows any unsent words so he can copy them.
+Without rpiv, pi shows its usual list and action menus.
+After a press, a skip, or a reply the dialog of the next card that still waits opens, not the list; a card among others also offers **Next card** and **All cards**, and the list comes back for the way back, a refused press, and a skip or reply not gone through with.
 
 Use the free-text row to reply to the tower (`answers`), or choose Skip, type an optional reason and confirm. On a secret card, choose Reply explicitly to write a message; the secret itself goes only in the separate entry box. The questionnaire reads the local keyboard, not rpiv's answer channel. The stand-in prompt still takes numbers and `y/N` without a dialog (the standing pane, above). The server lists them with `boss-waits` (a control command refused to every run token, as `tower-memory` is), each card cleaned again when read, with `parked` and the server's `auto` flag.
 
