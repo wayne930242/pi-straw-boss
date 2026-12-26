@@ -208,7 +208,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		// A main's kind (docs/specs/2026-11-09-agent-kinds.md §3). `integrator` is left out while integration is off.
 		addDuty() {
 			const kinds = COORDINATOR_DUTIES.filter((d) => (d !== "integrator" && d !== "releaser") || mainDuty.integrationOn());
-			tool("boss_duty", `Switch duty: coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches, not finishing tasks. lead: project seat. command: take/leave this computer's command center (boss confirms).`,
+			tool("boss_duty", `Switch duty: coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches one system or machine indefinitely, not finishing tasks. lead: project seat. command: take/leave this computer's command center (boss confirms).`,
 				Type.Object({ duty: Type.Optional(Type.String({ enum: kinds })), reason: Type.String(), lead: Type.Optional(Type.Boolean()), command: Type.Optional(Type.Boolean()), to: Type.Optional(Type.String()) }),
 				async ({ duty, reason, lead, command, to }, signal, ctx) => {
 					if (command !== undefined) {

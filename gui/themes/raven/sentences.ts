@@ -81,6 +81,8 @@ export const SENTENCES: SentencePack = {
 		wc_p_words: "管家的原話",
 		wc_b_restate: "請管家重寫成卡片",
 		wc_b_reply: "回覆管家",
+		command_empty: "指揮中心目前沒人接手，訊息交給鴉閣。",
+		board_park_unserved: "這個工作區沒有管家值守",
 		wc_skip_tells: "略過會告訴管家和 {name} 你不做這件事。",
 		wc_skip_tells_tower: "略過會告訴管家你不做這件事。",
 		wc_pressed_restate: "已請管家重寫",
