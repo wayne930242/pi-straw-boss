@@ -31,5 +31,7 @@ export const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout S
        cli.mjs capacity load | waits [--since 24h] [--json]   (the load monitor's samples: hourly load and memory, hours per level, admission waits)
        cli.mjs heavy run --class C --tier T --session ID [--name N] [--label L] [--bypass boss|tower] -- PROGRAM [ARG...]   (a heavy MonitorCreate's wrapper: waits for a heavy slot and holds it)
        cli.mjs heavy list [--json]   (the heavy slots' holders and waiters)
+       cli.mjs skylink add HOST [--closed] | status [HOST] | remove HOST [--stop] | reset COMMAND [ARG...]   (pair, inspect, remove or reset a disabled check)
+       cli.mjs turn run --line mac --anywhere [--fresh] -- PROGRAM [ARG...]   (try a configured host when the line is busy)
        cli.mjs turn run --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--after 08:00|ENTRY] [--urgent WHY] -- PROGRAM [ARG...]   (waits for its turn on a shared machine or database, runs the program, stops it at its cap, passes the turn on)
        cli.mjs turn list [--line NAME] [--json]   (the lines: who has the turn, who waits, and the forecast)`;

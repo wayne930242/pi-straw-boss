@@ -41,6 +41,27 @@ function world() {
 }
 const req = (what: string, over: Partial<TurnRequest> = {}): TurnRequest => ({ what, key: what, session: `s-${what}`, est: { low: 10 * MIN, high: 20 * MIN }, cap: 30 * MIN, tier: "normal", head: "npm test", ...over });
 
+test("a live borrower outlasts a twenty-minute sleep, but a reused pid is not the borrower", () => {
+	const w = world(), a = w.join("borrow");
+	a.ticket.pulse();
+	a.line.change(t => t.put({ ...a.ticket.entry, away: "box", started: "start" }));
+	w.wall.advance(20 * MIN);
+	assert.equal(a.line.look().waiters[0]?.entry.away, "box");
+	a.line.change(t => { assert.equal(t.find(a.ticket.entry.id)?.entry.away, "box"); });
+	const reused = openLine({ root: w.root, line: "box2", now: w.wall.now, alive: () => true, startOf: () => "another" });
+	assert.equal(reused.look().waiters.length, 0);
+	a.ticket.pulse(); assert.ok(existsSync(join(w.dir, "wake")));
+});
+
+test("a borrowed entry whose file is fresh asks no process for its start time", () => {
+	const w = world(), a = w.join("borrow");
+	a.line.change(t => t.put({ ...a.ticket.entry, away: "box", started: "start" })); a.ticket.pulse();
+	let asked = 0;
+	const other = openLine({ root: w.root, line: "box2", now: w.wall.now, alive: () => true, startOf: () => { asked++; return "start"; } });
+	assert.equal(other.look().waiters[0]?.entry.away, "box"); assert.equal(asked, 0);
+	w.wall.advance(4 * MIN); assert.equal(other.look().waiters[0]?.entry.away, "box"); assert.ok(asked > 0);
+});
+
 test("a turn passes in the order of arrival, and one ends before the next begins", () => {
 	const w = world(), a = w.join("a");
 	w.wall.advance(1000);

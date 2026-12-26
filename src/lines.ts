@@ -11,7 +11,7 @@ import { groupRuns } from "./procs/group.ts";
 import type { Stamp } from "./server/awake.ts";
 import { LOCK_NAME, lockDirOf, takeLock } from "./server/trainlock.ts";
 import { beatWatch, HEARTBEAT_MS, hex, lookInWake, lookWatch, mtimeOf, pidAlive, type SlotLog, slotFiles, WAKE_ROW_MS } from "./slotfiles.ts";
-import { bornAs } from "./procs/proc.ts";
+import { bornAs, bornOf } from "./procs/proc.ts";
 import { birthsFor, sameNow, startOf as realStartOf } from "./startof.ts";
 export { ANSWER_MS, able, bookedAt } from "./lineforecast.ts";
 
@@ -69,6 +69,7 @@ function movedOf(was: string | undefined, is: string | undefined, at: number): "
 	return n(due2) !== n(due) ? (n(due2) < n(due) ? "up" : "down") : n(age2) !== n(age) ? (n(age2) < n(age) ? "up" : "down") : undefined;
 }
 export interface Entry extends TurnRequest {
+	/** A live command trying Skylink: let others pass without giving up its place or marking its process gone. */ away?: string;
 	v: 1; id: string; line: string; kind: "command" | "join"; state: "waiting" | "offered" | "held"; pid: number; /** When a joined entry's pi started: another process may have its pid later. */ started?: string; /** Linux: that pi's birth, with its pid (procs/proc.ts `bornAs`). */ born?: string; queuedAt: number;
 	/** When its process left the line, or was told to by `turn attach`, or when a joined entry's session was found gone; the place is kept for 15 minutes. */ left?: number;
 	takenAt?: number; program?: Leader; /** The process that ends the program when the wrapper dies. */ guard?: Leader; /** The groups that what the program started leads, where they are not the program's own. */ groups?: Leader[];
@@ -112,7 +113,7 @@ export interface Turn {
 	/** Leaves the lock to what is left of the program: the next look frees the turn once that is gone. Until it is written, the turn would be kept as `dead`. */ leave(how: End, ms?: number): true | undefined;
 }
 export interface Attempt { turn?: Turn; /** The entry waits here no longer: dropped (`end`), attached to another's run, or in the hands of another process (`pid`). */ over?: Entry; /** 1 for the next; the kept and the unmet are not counted. */ place: number; waiting: number; look: LineLook; /** Another process was in the line's step: look again at once. */ busy?: true; /** The computer just woke: no turn passes yet. */ wake?: true }
-export interface Ticket { entry: Entry; /** Its earlier place was taken back. */ back: boolean; /** One look: takes the turn when it has come. */ try(): Attempt; /** Leaves the line; the place is kept. */ leave(): void }
+export interface Ticket { entry: Entry; /** Its earlier place was taken back. */ back: boolean; /** Notice a wake without trying to take a local turn while borrowing. */ pulse(): void; /** One look: takes the turn when it has come. */ try(): Attempt; /** Leaves the line; the place is kept. */ leave(): void }
 
 export interface LineDeps {
 	/** The folder of the lines. */ root: string; line: string;
@@ -212,6 +213,8 @@ export function openLine(d: LineDeps) {
 		if (!groupRuns(p.pid)) return false;
 		return sameNow(p, { startOf, birthOf }) !== false; // the group's id is another process's by now when that one started at another time
 	});
+	// A sleeping borrower still owns the result even when another process scans before its first pulse.
+	const borrowerAlive = (e: Entry) => alive(e.pid) && sameNow({ pid: e.pid, started: e.started, ...bornOf(e) }, { startOf, birthOf }) !== false;
 	const publish = (file: string, folder: string, name: string, value: unknown) => finished(folder, name, JSON.stringify(value), (temp) => renameSync(temp, file));
 	const remove = (file: string) => { try { unlinkSync(file); } catch { /* gone */ } };
 
@@ -239,9 +242,12 @@ export function openLine(d: LineDeps) {
 			const joined = entry.kind === "join" && entry.left === undefined;
 			if (entry.end) { if (kept) over.push(entry); else expired.push(file); }
 			else if (entry.kind === "command" && entry.with !== undefined) waiters.push({ entry }); // it has no process any more, and stands for as long as the run that is to carry it
-			else if (joined ? alive(entry.pid) : entry.left === undefined && live(entry.pid, file, pass)) waiters.push({ entry });
+			else if (joined ? alive(entry.pid) : entry.left === undefined && (live(entry.pid, file, pass) || !!entry.away && borrowerAlive(entry))) waiters.push(entry.away ? { entry, kept: true } : { entry });
 			else if (entry.final) expired.push(file);
-			else if (kept || joined) { waiters.push({ entry, kept: true, ...(parted(entry) ? { parted: true } : {}) }); if (joined) away.push({ entry }); }
+			else if (kept || joined) {
+				delete entry.away; // only a live borrower can still report the remote result
+				waiters.push({ entry, kept: true, ...(parted(entry) ? { parted: true } : {}) }); if (joined) away.push({ entry });
+			}
 			else expired.push(file);
 		}
 		for (const name of list(folder)) {
@@ -594,7 +600,7 @@ export function openLine(d: LineDeps) {
 		}
 		const other = req.booked === undefined || (req.booked === was && req.cap <= old!.cap) ? undefined : clash(req.booked, req.cap, old?.id);
 		if (other) throw new Refused(clashText(other, d.line, now()));
-		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, folder: _fo, with: _w, carries: _c, started: _st, born: _bo, booked: _bk, toldOf: _tf, final: _f, unbooked, ...rest } = old ?? ({} as Partial<Entry>), { dated: _d, ...asks } = req, had = _bk ?? unbooked, { lateAt: _la, late: _lt, ...anew } = rest, kept = req.booked === _bk ? rest : anew;
+		const { away: _away, after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, folder: _fo, with: _w, carries: _c, started: _st, born: _bo, booked: _bk, toldOf: _tf, final: _f, unbooked, ...rest } = old ?? ({} as Partial<Entry>), { dated: _d, ...asks } = req, had = _bk ?? unbooked, { lateAt: _la, late: _lt, ...anew } = rest, kept = req.booked === _bk ? rest : anew;
 		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...asks, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), ...bornAs(by.pid, by.birth), ...(kind === "command" ? { sorts: by.pid } : {}), queuedAt: old?.queuedAt ?? now(), ...(req.booked === undefined && had !== undefined ? { unbooked: had } : {}) };
 		put(unasked(entry));
 		log(old ? "turn-back" : "turn-joined", { id: entry.id, kind, tier: lineTier(entry), key: entry.key, lowMs: entry.est.low, highMs: entry.est.high, capMs: entry.cap });
@@ -609,6 +615,7 @@ export function openLine(d: LineDeps) {
 		let looks = lookWatch(wakes, id);
 		return {
 			entry, back,
+			pulse() { looks.waking(stamp(), d.rowAt?.()); },
 			try(): Attempt {
 				const wake = looks.waking(stamp(), d.rowAt?.()), waits = parse(read(file)), theirs = isEntry(waits) ? waits : table.find(id)?.entry;
 				if (theirs && theirs.pid !== pid) { const look = lookOf(scan(dir, wake)); return { ...judge(look, id), look, over: theirs }; } // attached, and started again before this look
