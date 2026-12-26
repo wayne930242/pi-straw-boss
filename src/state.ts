@@ -97,6 +97,7 @@ export interface State {
 	/** The project whose lead seat this main holds now (mainduty.ts). */
 	lead?: string;
 	command?: CommandSeat;
+	boxes?: ReturnType<typeof import('./boxseat.ts').createBoxSeat>;
 	/** The session's branch of entries now (set at each start), for the todo list a plan and a train sign are read from. */
 	branch: () => readonly unknown[];
 	/** The pi session file, the key of this session's role record (roles.ts), and whether the role being taken is one a Herdr restore gave back. */

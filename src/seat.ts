@@ -9,7 +9,7 @@ import { isName } from "./train/spec.ts";
 
 // A duty only one main of a project may hold: the releaser's (release.ts) and the lead's (lead.ts). Cross-process and independent of pane names or
 // token TTL: the gate's atomic link and dead-process recovery, in a directory of its own (never a train gate or a heavy slot).
-export type SeatFolder = "releasers" | "leads" | "command";
+export type SeatFolder = "releasers" | "leads" | "command" | "boxes";
 const directory = (dir: string, folder: SeatFolder, project: string) => join(dir, folder, project);
 /** No `ps` for the start time: a lookup also asks for a live session of that id, and the server looks on its main thread. */
 const CHEAP: LockDeps = { startOf: () => undefined };
@@ -33,12 +33,14 @@ function give(dir: string, folder: SeatFolder, project: string, to: Given) {
 	renameSync(temp, file);
 }
 /** The computer's one seat. Only its lock holder writes the grant, including the heir before releasing the lock. */
-export const commandRecord = (dir: string) => ({
-	read: () => given(dir, "command", "local"),
-	write: (record: Given) => give(dir, "command", "local", { rounds: given(dir, "command", "local").rounds, ...record }),
-	owner: () => seatOwner(dir, "command", "local", CHEAP),
-	lock: (id: string) => takeLock(directory(dir, "command", "local"), "main", { train: id, step: 0 }),
+const computerRecord = (dir: string, folder: 'command' | 'boxes') => ({
+	read: () => given(dir, folder, "local"),
+	write: (record: Given) => give(dir, folder, "local", { rounds: given(dir, folder, "local").rounds, ...record }),
+	owner: () => seatOwner(dir, folder, "local", CHEAP),
+	lock: (id: string) => takeLock(directory(dir, folder, "local"), "main", { train: id, step: 0 }),
 });
+export const commandRecord = (dir: string) => computerRecord(dir, 'command');
+export const boxRecord = (dir: string) => computerRecord(dir, 'boxes');
 /** Undefined before the first appointment, null on vacancy. During a reload or pass, hold the address briefly for the same main. */
 export function commandOwner(dir: string, now = Date.now(), forRounds = false): string | null | undefined {
 	const seat = commandRecord(dir), record = seat.read();

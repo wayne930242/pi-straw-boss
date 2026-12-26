@@ -80,7 +80,7 @@ test("D13: a tower run's question for the Mac's standing main: the wait goes wit
 	const { world, send } = await boxRun();
 	const done = await send({ standing: "question", message: QUESTION });
 	assert.equal(done.ok, true, JSON.stringify(done));
-	assert.match(String(done.text), /^Your question L1 went to the standing main of mac \(ibzkd5\)\. Its answer comes to work-on directly, and each step is told to it\./);
+	assert.match(String(done.text), /^Your question L1 went to the wait router of mac \(ibzkd5\); no receiving session confirmed yet\. Its answer comes to work-on directly, and each step is told to it\./);
 	const body = world.linkCalls.filter((c) => c.body.op === "send").at(-1)!.body, wire = body.wait as WaitWire;
 	assert.deepEqual([body.device, body.text, body.reply, wire.kind, wire.owner, wire.what, wire.state], [MAC, QUESTION, true, "question", "", QUESTION, "open"]);
 	assert.match(String(body.awaitsReply), /^[0-9a-f]{32}$/);
@@ -115,7 +115,7 @@ test("D13: a notice goes with no ask and is recorded nowhere; a question needs a
 	assert.equal(world.client("sb-tower-wa")!.sent.length, sentBefore, "no local tower got it");
 	const told = await send({ standing: "notice", message: "The box train 1121 landed." });
 	assert.equal(told.ok, true, JSON.stringify(told));
-	assert.match(String(told.text), /^Your notice went to the standing main of mac \(ibzkd5\)\. Nothing comes back for it\./);
+	assert.match(String(told.text), /^Your notice went to the wait router of mac \(ibzkd5\); no receiving session confirmed yet\. Nothing comes back for it\./);
 	const body = world.linkCalls.filter((c) => c.body.op === "send").at(-1)!.body;
 	assert.deepEqual([body.reply, body.awaitsReply, (body.wait as WaitWire).kind], [false, undefined, "notice"]);
 	assert.deepEqual([readWaits(world.slot, "wA").entries, createAsks(world.slot).openOf("wA")], [[], []]);
