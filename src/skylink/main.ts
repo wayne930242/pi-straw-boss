@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, openSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, rmdirSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -14,13 +14,16 @@ process.umask(0o077);
 if (op === "guest") process.stdout.write(JSON.stringify(await guest()));
 else if (op === "prune") prune();
 else {
-	process.chdir(join(homedir(), ".skylink"));
+	const root = join(homedir(), ".skylink"), info = lstatSync(root);
+	if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o022)) throw new Error("unsafe Skylink directory");
+	process.chdir(root);
 	if (op === "serve") {
 		const { DatabaseSync } = await import("node:sqlite");
 		const db = new DatabaseSync("runner.lock");
 		try { db.exec("BEGIN EXCLUSIVE"); } catch { process.exit(0); }
-		process.on("exit", () => db.close());
-		serve();
+		const release = () => { if (db.isOpen) db.close(); };
+		process.on("exit", release);
+		serve(release);
 	} else if (op === "pair" && flag && as) await pair(flag, as);
 	else if (op === "link" && flag === "--as" && name(as)) {
 		const socket = await connect();
@@ -33,11 +36,13 @@ else {
 		let text = ""; for await (const chunk of socket) text += chunk;
 		const result = JSON.parse(text);
 		if (result.error) throw new Error(result.error);
+		process.chdir("..");
+		try { rmdirSync(root); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw e; }
 	} else throw new Error("unknown command or missing Skylink installation");
 }
 
 async function connect(): Promise<Socket> {
-	for (let attempt = 0; attempt < 100; attempt++) {
+	for (let attempt = 0; attempt < 300; attempt++) {
 		const socket = await new Promise<Socket | undefined>(done => {
 			const s = createConnection("runner.sock", () => done(s));
 			s.on("error", () => done(undefined));

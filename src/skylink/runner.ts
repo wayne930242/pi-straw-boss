@@ -1,21 +1,25 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { openFamily, type Family } from "../procs/family.ts";
+import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname, resolve } from "node:path";
 import { guardProgram } from "../procs/program.ts";
 import { beganOf } from "../startof.ts";
 import { closed, grants, keys } from "./owner.ts";
-import { argv, type Check, header, limit, load, name, save, version } from "./protocol.ts";
+import { argv, type Check, hash, header, limit, load, name, save, version } from "./protocol.ts";
 import { unavailable } from "./probe.ts";
 
 const helper = "/usr/local/sbin/skylink-check";
 interface Active { cache: string; stop: AbortController; done: Promise<void> }
 const active = new Map<string, Active>();
-let removing = false;
+let removing = false, cleaning: Promise<void> | undefined;
 
-export function serve() {
+export function serve(release: () => void) {
 	const box = load("box.json");
 	if (!name(box)) throw new Error("invalid installation");
+	// The preceding runner may have died while systemd still held its guest services.
+	if (closed) execFileSync("/usr/bin/sudo", ["-n", helper, "sweep"], { timeout: 12000, killSignal: "SIGKILL", stdio: "ignore" });
 	rmSync("runner.sock", { force: true }); // only the holder of the SQLite lock gets here, even after SIGKILL
 	const server = createServer({ allowHalfOpen: true }, socket => {
 		socket.on("error", () => {});
@@ -31,13 +35,25 @@ export function serve() {
 			removing = true;
 			for (const a of active.values()) a.stop.abort();
 			await Promise.all([...active.values()].map(a => a.done));
-			keys(); server.close();
-			rmSync(resolve("."), { recursive: true, force: true });
+			try {
+				await cleaning;
+				if (closed) await prune();
+				keys();
+			} catch (e) { removing = false; throw e; }
+			server.close();
+			// Only our own names: never recursively remove an existing folder on an owner's machine.
+			for (const file of ["current", "box.json", "keys.json", "permissions.json", "runner.log", "runner.sock", "guest", "repositories", "runs", "runner.lock"]) rmSync(file, { recursive: true, force: true });
+			release();
+			process.chdir("..");
 			return {};
 		}
 		const g = grants(as);
 		if (!name(as) || !g.connect) throw new Error("connect denied");
-		if (q.op === "hello") return { grants: g, pid: process.pid, busy: unavailable() ?? (active.size >= 2 ? "full" : undefined) };
+		if (q.op === "hello") {
+			const busy = unavailable() ?? (active.size >= 2 || cleaning ? "full" : undefined);
+			if (g.lend && busy === "low disk") reclaim();
+			return { grants: g, pid: process.pid, busy };
+		}
 		if (!g.lend || q.box !== box) throw new Error("lend denied or installation changed");
 		const home = `runs/${as}`;
 		if (q.op === "base" && name(q.cache)) return { base: base(home, q.cache) };
@@ -47,8 +63,8 @@ export function serve() {
 		if (q.op === "start" && !existsSync(dir)) {
 			validate(q);
 			const why = unavailable();
-			if (why || active.size >= 2 || [...active.values()].some(x => x.cache === q.cache)) {
-				if (!active.size && why === "low disk") prune();
+			if (why || cleaning || active.size >= 2 || [...active.values()].some(x => x.cache === q.cache)) {
+				if (why === "low disk") reclaim();
 				throw new Error(why ?? "busy");
 			}
 			mkdirSync(dir, { recursive: true });
@@ -56,7 +72,10 @@ export function serve() {
 			const done = execute(socket, as, dir, q, stop).then(result => {
 				if (!q.trial) save(`${home}/${q.cache}.base`, q.sha);
 				save(exit, result);
-			}).catch(e => { try { save(exit, { error: String(e.message) }); } catch { /* no exit file means lost */ } }).finally(() => active.delete(dir));
+			}).catch(e => { try {
+				rmSync(`${home}/${q.cache}.base`, { force: true });
+				save(exit, { error: String(e.message) });
+			} catch { /* no exit file means lost */ } }).finally(() => active.delete(dir));
 			active.set(dir, { stop, done, cache: q.cache });
 		} else if (!["start", "follow"].includes(q.op)) throw new Error("unknown operation");
 		socket.setTimeout(0);
@@ -74,15 +93,28 @@ function validate(q: Check) {
 	if (!name(q.cache) || !/^[0-9a-f]{40}$/.test(q.sha) || !argv(q.program) || (q.install !== undefined && !argv(q.install)) ||
 		!Number.isSafeInteger(q.cap) || q.cap < 1 || q.cap > 86400000 || !Number.isSafeInteger(q.bytes) || q.bytes < 0 || q.bytes > limit) throw new Error("invalid check");
 }
-function prune() {
-	const child = closed ? spawn("sudo", ["-n", helper, "prune"]) : spawn(process.execPath, [process.argv[1]!, "prune"]);
-	child.on("error", () => {});
+function reclaim() {
+	if (!active.size && !cleaning) cleaning = prune().catch(() => {}).finally(() => { cleaning = undefined; });
 }
-function control(op: "stop", run: string) {
-	return new Promise<void>(done => {
-		const p = spawn("sudo", ["-n", helper, op, run], { stdio: "ignore", timeout: 9000, killSignal: "SIGKILL" });
-		p.on("error", () => {}).on("close", () => done());
+async function prune() {
+	if (existsSync("runs")) for (const who of readdirSync("runs").filter(name)) {
+		for (const f of readdirSync(`runs/${who}`)) if (f.endsWith(".base")) rmSync(`runs/${who}/${f}`);
+	}
+	const [file, ...args] = closed ? ["/usr/bin/sudo", "-n", helper, "prune"] : [process.execPath, process.argv[1]!, "prune"];
+	await new Promise<void>((done, fail) => {
+		spawn(file!, args, { stdio: "ignore", timeout: 125000, killSignal: "SIGKILL" }).on("error", fail).on("close", code => code === 0 ? done() : fail(new Error("guest cleanup failed")));
 	});
+}
+async function stopUnit(run: string, child: ChildProcess) {
+	// An early stop may race creation of the transient systemd unit.
+	for (let tries = 0; tries < 8 && child.exitCode === null && !child.signalCode; tries++) {
+		const stopped = await new Promise<boolean>(done => {
+			spawn("/usr/bin/sudo", ["-n", helper, "stop", run], { stdio: "ignore", timeout: 5000, killSignal: "SIGKILL" })
+				.on("error", () => done(false)).on("close", code => done(code === 0));
+		});
+		if (stopped) return;
+		await delay(150);
+	}
 }
 async function execute(socket: Socket, as: string, dir: string, q: Check, stop: AbortController) {
 	const file = `${dir}/input`, log = openSync(`${dir}/out.log`, "wx");
@@ -90,11 +122,10 @@ async function execute(socket: Socket, as: string, dir: string, q: Check, stop: 
 		const g = grants(as);
 		if (!g.connect || !g.lend) stop.abort();
 	}, 500);
-	let child: ChildProcess | undefined, stopping: Promise<void> | undefined;
+	let child: ChildProcess | undefined, family: Family | undefined, stopping: Promise<unknown> | undefined;
 	const kill = () => {
 		if (!child) { socket.destroy(); return; }
-		if (closed) stopping = control("stop", q.run);
-		else if (child.pid && child.exitCode === null && !child.signalCode) try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ }
+		stopping = closed ? stopUnit(q.run, child) : family?.end(1000);
 	};
 	stop.signal.addEventListener("abort", kill);
 	try {
@@ -111,9 +142,12 @@ async function execute(socket: Socket, as: string, dir: string, q: Check, stop: 
 		stop.signal.throwIfAborted();
 		const env = { PATH: `${dirname(process.execPath)}:/usr/bin:/bin:/usr/local/bin`, HOME: resolve("guest"), LANG: "en_US.UTF-8", SB_JOB_THREADS: "4", OMP_NUM_THREADS: "4" };
 		if (!closed) mkdirSync(env.HOME, { recursive: true });
-		const [exe, ...args] = closed ? ["/usr/bin/sudo", "-n", helper, "run", q.run] : [process.execPath, process.argv[1]!, "guest"];
+		const [exe, ...args] = closed ? ["/usr/bin/sudo", "-n", helper, "run", q.run, String(Math.ceil(q.cap / 1000))] : [process.execPath, process.argv[1]!, "guest"];
 		const p = child = spawn(exe!, args, { env, detached: true, stdio: "pipe" });
-		const guard = !closed && p.pid ? guardProgram({ pid: p.pid, ...beganOf(p.pid) }) : undefined;
+		const leader = !closed && p.pid ? { pid: p.pid, ...beganOf(p.pid) } : undefined;
+		const guard = leader && guardProgram(leader);
+		if (leader) family = openFamily({ ...leader, held: () => p.exitCode === null && !p.signalCode, looked: () => guard?.tell(family!.known()) });
+		const watch = family && setInterval(() => void family!.look(), 1000);
 		let answer = "", size = 0, disk = false;
 		p.stdout.on("data", chunk => { if (answer.length < 4096) answer += chunk; else stop.abort(); });
 		p.stderr.on("data", (chunk: Buffer) => {
@@ -124,7 +158,7 @@ async function execute(socket: Socket, as: string, dir: string, q: Check, stop: 
 		p.stdin.on("error", () => {});
 		const stream = createReadStream(file).on("error", () => stop.abort()); stream.pipe(p.stdin);
 		const code = await new Promise<number | null>(done => p.once("error", () => done(null)).once("close", done));
-		stream.destroy(); guard?.ended(); await stopping;
+		clearInterval(watch); stream.destroy(); await stopping; guard?.ended();
 		if (stop.signal.aborted || code !== 0 || disk || unavailable() === "low disk") throw new Error("host stopped or could not prepare check");
 		const result = JSON.parse(answer);
 		if (!Number.isInteger(result.code) || (!q.trial && result.sha !== q.sha)) throw new Error("no program exit");
@@ -133,5 +167,4 @@ async function execute(socket: Socket, as: string, dir: string, q: Check, stop: 
 		clearTimeout(timer); clearInterval(check); closeSync(log); rmSync(file, { force: true });
 	}
 }
-import { hash } from "./protocol.ts";
 const cacheOf = (as: string, cache: string) => hash(as + cache).slice(0, 32);

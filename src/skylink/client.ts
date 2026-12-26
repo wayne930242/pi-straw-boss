@@ -46,7 +46,7 @@ export async function runSkylink([op, host, flag, ...rest]: string[], io: IO) {
 	)) return (io.err("usage: skylink add HOST [--closed] | status [HOST] | remove HOST [--stop]\n"), 2);
 	try {
 		if (op === "add") {
-			const h = { host: host!, closed: !!flag, box: "" };
+			const h = { host: host!, closed: !!flag, box: "", ready: false };
 			await install(io, h);
 			save(path(io, h.host), h);
 			const hello = await request(io, h, { op: "hello" });
@@ -55,7 +55,8 @@ export async function runSkylink([op, host, flag, ...rest]: string[], io: IO) {
 				const trial = { trial: true, run: id(), cache: id(), program: ["git", "--version"], bytes: 0, cap: 30000, sha: "0".repeat(40) };
 				if ((await start(io, h, trial)).code !== 0) throw new Error("trial failed");
 			}
-			io.out(`${JSON.stringify({ ...h, grants: hello.grants, ready: !!hello.grants?.lend })}\n`);
+			h.ready = !!hello.grants?.lend; save(path(io, h.host), h);
+			io.out(`${JSON.stringify({ ...h, grants: hello.grants })}\n`);
 		} else {
 			const list = hosts(io.stateDir).filter(h => !host || host === h.host);
 			if (host && !list.length) throw new Error("no such host");
@@ -64,8 +65,8 @@ export async function runSkylink([op, host, flag, ...rest]: string[], io: IO) {
 				rmSync(path(io, host!));
 			} else {
 				const rows = await Promise.all(list.map(async h => {
-					try { return { ...h, ...await request(io, h, { op: "hello" }) }; }
-					catch (e) { return { ...h, error: (e as Error).message }; }
+					try { const hello = await request(io, h, { op: "hello" }); return { ...h, ...hello, ready: h.ready && !!hello.grants?.lend }; }
+					catch (e) { return { ...h, ready: false, error: (e as Error).message }; }
 				}));
 				io.out(`${JSON.stringify(rows)}\n`);
 			}

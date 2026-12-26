@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -39,6 +39,8 @@ export async function pair(key: string, mode: string) {
 export function keys(line?: string, as?: string) {
 	const dir = join(homedir(), ".ssh"), path = join(dir, "authorized_keys");
 	if (!existsSync(path) && !line) return;
+	const created = existsSync("keys.json") ? load("keys.json") : { dir: !existsSync(dir), file: !existsSync(path) };
+	if (line && !existsSync("keys.json")) save("keys.json", created);
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	if (existsSync(path) && !lstatSync(path).isFile()) throw new Error("authorized_keys must be a regular file");
 	const old = existsSync(path) ? readFileSync(path, "utf8") : "";
@@ -46,6 +48,11 @@ export function keys(line?: string, as?: string) {
 		const match = /^restrict,command="\.skylink\/current\/bin\/node \.skylink\/current\/skylink\.mjs link --as ([a-f0-9]{32})" ssh-ed25519 [\w+/]+ skylink:\1$/.exec(row.trimEnd());
 		return !match || (as && match[1] !== as);
 	}).join("");
+	if (!line && !kept && created.file) {
+		unlinkSync(path);
+		if (created.dir) try { rmdirSync(dir); } catch { /* other keys have since arrived */ }
+		return;
+	}
 	const tmp = `${path}.${id()}`;
 	writeFileSync(tmp, kept + (line ? `${kept && !kept.endsWith("\n") ? "\n" : ""}${line}\n` : ""), { flag: "wx", mode: 0o600 });
 	renameSync(tmp, path);

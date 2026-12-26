@@ -18,7 +18,7 @@ export async function prepare(io: IO, program: string[], fresh: boolean): Promis
 		const project = projects.find(p => p.root === cwd && p.commands.some(c => argv(c) && JSON.stringify(c) === JSON.stringify(program)));
 		if (!project || !project.lockfile || (project.install !== undefined && !argv(project.install))) return;
 		const host = hosts(io.stateDir).find(h => h.host === project.host);
-		if (!host || !name(host.box)) return;
+		if (!host?.ready || !name(host.box)) return;
 		const git = async (...args: string[]) => (await promisify(execFile)("git", args, {
 			cwd, env: { HOME: io.env.HOME, PATH: io.env.PATH, GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
 			timeout: 120000, killSignal: "SIGKILL", encoding: "utf8",
