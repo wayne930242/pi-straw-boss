@@ -265,7 +265,7 @@ test("repair: read completes before a pending install", async () => {
 });
 test("repair: install timeout arms a process group kill", async t => {
 	const w = world(), script = join(w.home, "pack.cjs"), trace = join(w.home, "trace.json");
-	put(script, `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(trace)}, JSON.stringify(process.pid)); setTimeout(() => process.exit(3), 5000);`);
+	put(script, `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(`${trace}.part`)}, JSON.stringify(process.pid)); fs.renameSync(${JSON.stringify(`${trace}.part`)}, ${JSON.stringify(trace)}); setTimeout(() => process.exit(3), 5000);`);
 	const started = Promise.withResolvers<void>(), watcher = watch(w.home, (_, name) => { if (name === "trace.json") started.resolve(); });
 	t.after(() => watcher.close()); t.mock.timers.enable({ apis: ["setTimeout"] });
 	const install = registry(w.env, w.stateDir).install("npm:sample@1.2.3", w.agent, { npmCommand: [process.execPath, script] });
