@@ -599,9 +599,12 @@ test("pool_unplaceable: a tower run marks an item of its workspace's project; an
 	const { runTool } = await import("../src/server/runtools.ts");
 	const r = repos(), key = poolKey(r.sb).key, now = Date.now();
 	const here = postItem(world.stateDir, { project: r.sb, task: { subject: "here" }, by: "boss", now }), there = postItem(world.stateDir, { project: r.ttt, task: { subject: "there" }, by: "boss", now });
-	const host = { boardDir: join(world.stateDir, "board"), identity: "tower-wR", now: () => now, who: { workspace: "wR" }, took: () => undefined, reach: { read: async () => ({ ps: [{ pane_id: "wR:p1", workspace_id: "wR", cwd: r.wt }] }) } } as never;
+	const elsewhere = [{ pane_id: "wT:p1", workspace_id: "wT", cwd: r.ttt }];
+	const host = { boardDir: join(world.stateDir, "board"), identity: "tower-wR", now: () => now, who: { workspace: "wR" }, took: () => undefined, reach: { read: async () => ({ ps: [{ pane_id: "wR:p1", workspace_id: "wR", cwd: r.wt }, ...elsewhere] }) } } as never;
 	await assert.rejects(runTool(host, "local", "pool_unplaceable", { item: there.id, why: "x" }), /own workspace's panes/);
 	assert.equal(readItem(world.stateDir, poolKey(r.ttt).key, there.id)!.unplaceable, undefined);
+	elsewhere.length = 0; // no workspace has a pane in it, so this tower got its notice and is the one to mark it
+	assert.match((await runTool(host, "local", "pool_unplaceable", { item: there.id, why: "nobody works there" })).text, /Marked/);
 	const ok = await runTool(host, "local", "pool_unplaceable", { item: here.id, why: "no main covers billing" });
 	assert.match(ok.text, /head tower/);
 	assert.deepEqual([readItem(world.stateDir, key, here.id)!.unplaceable?.by, readItem(world.stateDir, key, here.id)!.unplaceable?.why], ["tower-wR", "no main covers billing"]);

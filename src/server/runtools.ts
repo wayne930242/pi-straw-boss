@@ -764,7 +764,9 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			// A tower of the project (its workspace's panes are in it) marks it, as `pool {action: "unplaceable"}` in a pi tower; the server's pool look tells the head tower once.
 			const id = str(args, "item", 32), stateDir = dirname(host.boardDir), found = findItem(stateDir, id);
 			if (!found) throw new Error(`No pool item ${id} on this computer`);
-			if (!(await host.reach.read()).ps.some((p) => p.workspace_id === host.who.workspace && p.cwd !== undefined && poolKey(p.cwd).key === found.key)) throw new Error(`A workspace tower marks only items of the projects its own workspace's panes are in, and none is in ${found.item.project}; ask that workspace's tower (tower_send)`);
+			const inProject = (await host.reach.read()).ps.filter((p) => p.cwd !== undefined && poolKey(p.cwd).key === found.key);
+			// With no pane in the project anywhere, its notice came to this tower: it may mark the item, or the notice returns every two hours. A drop stays with the project's own tower.
+			if (!inProject.some((p) => p.workspace_id === host.who.workspace) && (name === "pool_drop" || inProject.length > 0)) throw new Error(`A workspace tower marks only items of the projects its own workspace's panes are in, and none is in ${found.item.project}; ask that workspace's tower (tower_send)`);
 			if (name === "pool_drop") {
 				if (!poolEnabled(stateDir)) throw new Error("The work pool is off");
 				return { ...dropPost(stateDir, found.key, id, { tower: true, by: host.identity, now: host.now(), why: str(args, "why", 300) }), settles: turnAct(host, extra) };
