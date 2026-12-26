@@ -51,7 +51,7 @@ if test -x .skylink/current/bin/node && test -f .skylink/current/skylink.mjs; th
 	const pub = readFileSync(`${key(io)}.pub`, "utf8").split(" ")[1]!;
 	if (!/^AAAA[\w+/]{64}$/.test(pub)) throw new Error("bad public key");
 	await ssh(io, owner(h, `${program} pair ${pub} ${h.closed ? "closed" : "ordinary"}`), { tty: true });
-	if (h.closed) await ssh(io, [h.host, `sudo /usr/local/sbin/skylink-grant ${hash(pub).slice(0, 32)}`], { tty: true });
+	if (h.closed) await ssh(io, [h.host, `sudo /usr/local/sbin/skylink-grant ${hash(pub).slice(0, 32)} ${pub} "\${SSH_CONNECTION%% *}"`], { tty: true });
 }
 
 async function sendRelease(io: IO, h: Host, target: string) {

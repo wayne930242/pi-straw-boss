@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { guest, prune } from "./guest.ts";
-import { manage, pair } from "./owner.ts";
+import { closed, manage, pair } from "./owner.ts";
 import { name, version } from "./protocol.ts";
 import { serve } from "./runner.ts";
 
@@ -43,7 +43,7 @@ else {
 		const result = JSON.parse(text);
 		if (result.error) throw new Error(result.error);
 		process.chdir("..");
-		try { rmdirSync(root); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw e; }
+		try { rmdirSync(root); } catch (e) { const { code } = e as NodeJS.ErrnoException; if (code !== "ENOTEMPTY" && !(closed && code === "EACCES")) throw e; }
 	} else throw new Error("unknown command or missing Skylink installation");
 }
 

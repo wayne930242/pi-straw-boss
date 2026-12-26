@@ -37,7 +37,7 @@ if [[ ${1-} == --undo ]]; then
   if [[ -x $check && -f $state/skylink-guest.uid ]] && id skylink-guest >/dev/null 2>&1; then "$check" purge; fi
   if [[ -e $unit ]]; then systemctl disable --now skylink-filter.service; fi
   if [[ -e $state/filter.nft ]] && nft list table inet skylink >/dev/null 2>&1; then nft delete table inet skylink; fi
-  rm -f "$rule" "$unit" "$grant" "$check"
+  rm -f "$rule" "$unit" "$grant" "$check" /home/skylink/.ssh/authorized_keys
   systemctl daemon-reload
   for user in skylink-guest skylink; do
     [[ -f $state/$user.uid ]] || continue
@@ -45,13 +45,18 @@ if [[ ${1-} == --undo ]]; then
     while IFS= read -r dir; do
       if [[ -d $dir ]] && getfacl -cpn -- "$dir" | grep -q "^user:$uid:---$"; then setfacl -n -x "u:$uid" -- "$dir"; fi
     done < "$state/protected"
-    if getent passwd "$user" >/dev/null; then userdel "$user"; fi
+    if getent passwd "$user" >/dev/null; then
+      # A past SSH login can leave its systemd user manager running.
+      systemctl stop "user@$uid.service" 2>/dev/null || true
+      if pgrep -u "$uid" >/dev/null; then timeout -k 1 5 pidwait -u "$uid" || true; fi
+      userdel "$user"
+    fi
   done
   # The first named entry added a mask. Drop it when no other named or default entry needs it.
   while IFS= read -r dir; do
     if [[ -d $dir ]] && ! getfacl -cpn -- "$dir" | grep -Eq '^(default:|(user|group):[^:]+:)'; then setfacl -b -- "$dir"; fi
   done < "$state/protected"
-  for dir in "$home" /home/skylink; do
+  for dir in "$home" /home/skylink/{.skylink,.ssh} /home/skylink; do
     if [[ -d $dir ]]; then rmdir "$dir" || die "left nonempty folder for inspection: $dir"; fi
   done
   rm -f -- "$state"/{skylink-check,skylink-grant,skylink-filter.service,skylink,skylink.uid,skylink-guest.uid,protected,filter.nft,filter.source,filter.live,permissions.json,computer,grants.lock,sweep.lock}
@@ -98,19 +103,24 @@ useradd --system --no-create-home --user-group --home-dir /home/skylink --shell 
 id -u skylink > "$state/skylink.uid"
 useradd --system --no-create-home --user-group --home-dir /nonexistent --shell /usr/sbin/nologin skylink-guest
 id -u skylink-guest > "$state/skylink-guest.uid"
-install -d -m 0700 -o skylink -g skylink /home/skylink
+# Root owns the login folder and its key file: the runner's account can never add a login of its own.
+install -d -m 0750 -o root -g skylink /home/skylink
+install -d -m 0755 /home/skylink/.ssh
+install -d -m 0700 -o skylink -g skylink /home/skylink/.skylink
 install -d -m 0700 -o skylink-guest -g skylink-guest "$home"
 setfacl -n -m u:skylink:---,u:skylink-guest:--- "${@:2}"
 printf '{}\n' > "$state/permissions.json"
 cat > "$state/skylink-grant" <<'GRANT'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $EUID == 0 && $# == 1 ]]
+[[ $EUID == 0 && ( $# == 1 || $# == 3 ) ]]
 cd /etc/skylink
+keys=/home/skylink/.ssh/authorized_keys
 exec 9>grants.lock
 flock -n 9
 if [[ $1 == --clear ]]; then
   printf '{}\n' > permissions.json
+  rm -f "$keys"
   /usr/local/sbin/skylink-check purge
   rm -f computer
   exit 0
@@ -130,6 +140,14 @@ lend=$(ask 'Allow arbitrary code as skylink-guest, including access to its other
 duty=$(ask 'Allow remote duty (reserved; grants nothing yet)?')
 if [[ $connect == true && $lend == true && ! -e computer ]]; then /usr/local/sbin/skylink-check verify; fi
 printf '%s\n' "$1" > computer
+if [[ $# == 3 ]]; then
+  # Pairing: the id is its key's hash. A login that came over the tailnet stays bound to that address.
+  [[ $2 =~ ^AAAA[A-Za-z0-9+/]{64}$ && $(printf %s "$2" | sha256sum) == "$1"* ]] || { echo 'wrong key' >&2; exit 1; }
+  from=''
+  if [[ $3 =~ ^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}$ || $3 =~ ^fd7a:115c:a1e0:[0-9a-f:]+$ ]]; then from="from=\"$3\","; fi
+  printf 'restrict,%scommand=".skylink/current/bin/node .skylink/current/skylink.mjs link --as %s" ssh-ed25519 %s skylink:%s\n' "$from" "$1" "$2" "$1" > "$keys"
+  chmod 0644 "$keys"
+fi
 tmp=$(mktemp ./permissions.XXXXXXXX)
 printf '{"%s":{"connect":%s,"lend":%s,"duty":%s}}\n' "$1" "$connect" "$lend" "$duty" > "$tmp"
 chmod 0644 "$tmp"

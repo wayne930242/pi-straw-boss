@@ -96,7 +96,9 @@ node "$cli" turn run --line mac --anywhere --what tests --est 5-10m -- npm test
 3. 趁沒有訪客工作時執行 `sudo systemctl reload skylink-filter`，再執行 `sudo bash prepare-linux.sh --self-test`。
    它會在沙箱外測試兩個帳號、核對已安裝的檔案和生效的防火牆規則，再測試登出後常駐、私有位址、DNS、npm 套件來源和撤權後的清理。
    比對生效的規則與 `/etc/skylink/filter.nft`，確認其他防火牆規則沒變。
-4. 在用戶端執行 `node "$cli" skylink add HOST --closed`。
+4. SSH 若設有 `AllowUsers`，另加一個只含 `AllowUsers skylink` 的設定檔，用 `sshd -t` 檢查，並保留第二個登入連線再重新載入。
+   在用戶端執行 `node "$cli" skylink add HOST --closed`。
+   金鑰檔歸 root 所有；經 tailnet 配對的金鑰只能從該位址使用。
    允許連線和借用算力，不允許遠端值守。
 5. 用臨時測試設定和尚未推送的提交，分別試跑會成功、會失敗和中途切斷 SSH 的檢查。
    從檢查內確認讀不到擁有者的檔案，也連不上本機和虛擬內網。

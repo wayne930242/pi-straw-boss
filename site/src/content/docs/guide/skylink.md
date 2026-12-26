@@ -96,7 +96,9 @@ The filter can still allow LAN hosts with public IPv6 addresses and outside serv
 3. With no guest work running, run `sudo systemctl reload skylink-filter`, then `sudo bash prepare-linux.sh --self-test`.
    It tests both accounts outside the sandbox, checks the installed files and live filter, then tests linger, private addresses, DNS, the npm registry and cleanup after revocation.
    Compare the live table with `/etc/skylink/filter.nft` and confirm no other firewall rules changed.
-4. On the client run `node "$cli" skylink add HOST --closed`.
+4. If SSH uses `AllowUsers`, add a drop-in with `AllowUsers skylink`, check `sshd -t` and reload with a second login held open.
+   On the client run `node "$cli" skylink add HOST --closed`.
+   Root owns the key file; a key paired over the tailnet works from that address only.
    Answer yes to connection and lending, no to duty.
 5. With a temporary test entry and an unpushed commit, try a passing check, a failing check and one interrupted SSH connection.
    Confirm from inside a check that the owner's files, localhost and the private overlay are inaccessible.

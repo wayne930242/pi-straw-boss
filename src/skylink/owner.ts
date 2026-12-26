@@ -50,6 +50,7 @@ export async function pair(key: string, mode: string) {
 }
 
 export function keys(line?: string, as?: string) {
+	if (closed) return; // on a shared host root's skylink-grant owns the key file
 	const dir = join(homedir(), ".ssh"), path = join(dir, "authorized_keys");
 	if (!existsSync(path) && !line) return;
 	const created = existsSync("keys.json") ? load("keys.json") : { dir: !existsSync(dir), file: !existsSync(path) };
