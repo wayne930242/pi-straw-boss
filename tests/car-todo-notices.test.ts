@@ -173,7 +173,7 @@ for (const state of ['returned', 'landed'] as const) for (const how of ['absent'
 		assert.equal(readItems(dir, poolKey(t.checkout).key).length, state === 'landed' ? 1 : 0);
 		return;
 	}
-	assert.deepEqual(t.sent, []); assert.deepEqual(readItems(dir, poolKey(t.checkout).key), []);
+	assert.equal(t.sent.length, 0); assert.deepEqual(readItems(dir, poolKey(t.checkout).key), []);
 	changePark(dir, file, at, () => undefined); t.live.add(COORD);
 	await t.work(); await t.tick(); await t.tick(); assert.deepEqual(t.sent.map(s => s.to), [COORD]);
 });

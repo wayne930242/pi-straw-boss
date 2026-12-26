@@ -67,7 +67,7 @@ for (const mode of ['check', 'sender cap', 'by hand', 'server restart after join
 	assert.match(result, /Parking accepted/);
 	await until(first.shutdown, 'pi shutdown after settle');
 	const file = first.manager.getSessionFile()!, role = recordPath(stateDir, file);
-	if (mode === 'late input') await first.session.extensionRunner.emit({ type: 'input', text: 'Please verify box LARCH.', source: 'interactive' });
+	if (mode === 'late input') await first.session.extensionRunner.emitInput('Please verify box LARCH.', undefined, 'interactive');
 	if (mode === 'late saved message') {
 		first.faux.setResponses([fauxAssistantMessage('Noted.')]);
 		await first.session.sendCustomMessage({ customType: 'intercom_message', content: 'Please verify box LARCH.', display: true }, { triggerTurn: true });
