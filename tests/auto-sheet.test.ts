@@ -571,6 +571,16 @@ test("custom Enter pages through unseen context without ever switching to the re
 	}
 });
 
+test("Esc closes a note at once also when its option has scrolled off, and keeps the words", async () => {
+	const t = await terminal(1), q = t.cards[0].questions![0]; q.question = "問".repeat(150);
+	q.options = Array.from({ length: 4 }, (_, i) => `${i}` + "選".repeat(60));
+	const { done } = await t.open();
+	for (let i = 0; i < 12 && !/備註：/.test(t.draw()); i++) t.key("n");
+	t.key("只在週五"); assert.match(t.draw(), /備註：/); assert.doesNotMatch(t.draw(), /❯\s+1\./, "the option is off screen");
+	t.key(esc); assert.doesNotMatch(t.draw(), /備註：/);
+	t.key(esc); await done;
+});
+
 test("a digit first reveals its distant row, then pages through any missing context before marking", async () => {
 	const t = await terminal(1), q = t.cards[0].questions![0]; q.question = "問".repeat(500);
 	q.options = Array.from({ length: 8 }, (_, i) => `${i}` + "選".repeat(118));

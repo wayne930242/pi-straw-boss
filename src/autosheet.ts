@@ -304,7 +304,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 						if (closed || failedSince !== undefined || (!drawn && !waited)) return;
 						const text = editor.words();
 						if (!editor.valid() && !(field === "note" && !text.trim())) return;
-						if (!canPress(index)) return;
+						if (enter && !canPress(index)) return;
 						if (field === "text") {
 							const prior = reply(marks.get(r.key)), note = prior?.text ? prior.note : undefined;
 							mark(r, text, { replies: [{ text, ...(note ? { note } : {}) }] }, "text"); edit = undefined; return advance();
