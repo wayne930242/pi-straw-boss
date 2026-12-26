@@ -90,8 +90,9 @@ for (const mode of ['check', 'sender cap', 'by hand', 'server restart after join
 	const open = opener({ run, sessions, sessionsRoot: root, cwd, stateDir, workspaceId: 'wA', tower: () => ({ id: tower.id, name: tower.name }), sleep: async () => { await next; }, send });
 	const server = () => createDeadWatch({ stateDir, run, sessions, root, now: () => now, recovering: () => false, workspaces: async () => [{ workspace: 'wA' }],
 		log() {}, notice: () => false, parking: { red: () => false, answered: () => false, deliver: (_ws: string, to: string, text: string) => send(to, text), revive: (_ws, r) => open.revive(r) } });
-	await server().sweep(); if (!manual && mode !== 'late input') assert.equal(launches, 0);
-	now += 5 * 60000; await server().sweep(); await server().sweep();
+	const look = async () => { const s = server(); await s.sweep(); await s.checksSettled(); };
+	await look(); if (!manual && mode !== 'late input') assert.equal(launches, 0);
+	now += 5 * 60000; await look(); await look();
 	assert.equal(launches, manual ? 0 : 1, JSON.stringify(loadRecord(role)?.park));
 	assert.equal(deliveries, 1); assert.deepEqual(readLedger(stateDir, file).missed, []);
 	assert.equal(herdr.pane(opened.at(-1)!.pair.pane!).tokens.sb_role, 'main');

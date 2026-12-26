@@ -28,6 +28,7 @@ export interface ParkingHost {
 	deliver?(workspace: string, to: string, text: string, id: string): Promise<{ status: string; detail?: string }>;
 	cars?(): readonly CarFile[];
 	todoFate?: TodoFate;
+	run?(check: Check): Promise<{ code: number | string; output: string }>;
 }
 interface Dependencies {
 	stateDir: string;
@@ -49,17 +50,54 @@ wait "$watchdog" 2>/dev/null
 exit "$result"`;
 async function run(check: Check) {
 	return new Promise<{ code: number | string; output: string }>(done => {
-		execFileExe('sh', ['-c', guarded, 'park-check', resolveExe('sh'), check.command, process.execPath], { cwd: check.cwd, deadline: 60000, maxBuffer: 65536 }, (err, out, stderr) => {
+		const child = execFileExe('sh', ['-c', guarded, 'park-check', resolveExe('sh'), check.command, process.execPath], { cwd: check.cwd, deadline: 60000, maxBuffer: 65536 }, (err, out, stderr) => {
 			const code = err ? err.code ?? 'timeout' : 0;
 			const output = `${out}\n${stderr}`.trim().replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(-1200);
 			done({ code, output });
+		});
+		// The shell may finish while a grandchild holds a pipe open. End its group on exit, not on close or the next timeout.
+		child?.once('exit', () => {
+			if (child.pid && process.platform !== 'win32') try { process.kill(-child.pid, 'SIGKILL'); } catch { /* group already empty */ }
 		});
 	});
 }
 const failureLine = (p: Parked, file: string) => `Parked main ${p.name} (${p.session}): ${recovery(p, file)}`;
 
+/** Two slots for the whole server. No backlog: choose the oldest due checks on each fresh look. */
+export function parkChecks(d: Dependencies, wake: () => Promise<void>, error: (cause: Error) => void) {
+	const running = new Map<string, Promise<void>>();
+	async function check(r: DeadRow) {
+		const { file, record, session } = r, since = record.ended!.at, dir = d.stateDir, now = d.now();
+		if (d.recovering()) return;
+		let release: () => void;
+		try { release = takeLock(dir, file, now); } catch (err) { if (err instanceof ReviveBusy) return; throw err; }
+		let ready = false;
+		try {
+			const current = loadRecord(recordPath(dir, file)), p = current?.park;
+			if (current?.ended?.at !== since || !p?.check || p.session !== session || p.wake || p.failed || now < (p.next ?? 0)) return;
+			const check = p.check;
+			if (!changePark(dir, file, since, x => ({ ...x, next: now + check.minutes * 60000 }))) return;
+			const { code, output } = await (d.parking?.run ?? run)(check);
+			const errors = code === 0 || code === 75 ? 0 : (p.errors ?? 0) + 1;
+			const reason = code === 0 ? 'The check completed.' : errors >= 2 ? `The check failed twice (last: ${code}).` : undefined;
+			ready = !!changePark(dir, file, since, x => ({ ...x, output, errors, wake: x.wake ?? reason }))?.wake;
+		} finally { release(); }
+		if (ready) await wake(); // re-read the workspace and live sessions before opening anything
+	}
+	return {
+		start(due: DeadRow[]) {
+			for (const r of due.sort((a, b) => (a.record.park?.next ?? 0) - (b.record.park?.next ?? 0))) {
+				if (running.size >= 2) break;
+				if (running.has(r.session)) continue;
+				running.set(r.session, check(r).catch(error).finally(() => running.delete(r.session)));
+			}
+		},
+		async settled() { while (running.size) await Promise.all(running.values()); },
+	};
+}
+
 /** One pass per absolute time, never replaying the checks a sleeping machine missed. */
-export async function checkParked(d: Dependencies, rows: DeadRow[], served = true) {
+export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow[], served = true) {
 	const host = d.parking, dir = d.stateDir;
 	if (!host || d.recovering()) return;
 	let resolve: ReturnType<typeof waitResolver> | undefined;
@@ -107,21 +145,7 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], served = tru
 						if (fact.state !== 'open') { wake = `${link}: ${fact.state}${fact.detail ?? ''}`; break; }
 					}
 				}
-				if (!wake && p.check && now >= (p.next ?? 0)) {
-					let release: () => void;
-					try { release = takeLock(dir, file, now); } catch { continue; }
-					try {
-						const current = loadRecord(recordPath(dir, file));
-						if (current?.ended?.at !== since || !current.park || current.park.wake || now < (current.park.next ?? 0)) continue;
-						if (!edit(x => ({ ...x, next: now + p.check!.minutes * 60000 }))) continue;
-						const { code, output } = await run(p.check);
-						const errors = code === 0 || code === 75 ? 0 : (p.errors ?? 0) + 1;
-						wake = code === 0 ? 'The check completed.' : errors >= 2 ? `The check failed twice (last: ${code}).` : undefined;
-						const changed = edit(x => ({ ...x, output, errors, wake: x.wake ?? wake }));
-						if (!changed) continue;
-						wake = changed.wake;
-					} finally { release(); }
-				}
+				if (!wake && p.check && now >= (p.next ?? 0)) due.push(r);
 				if (!wake) continue;
 				if (!served) {
 					const failed = edit(x => ({ ...x, wake: x.wake ?? wake, failed: `No tower serves workspace ${workspace}` }));

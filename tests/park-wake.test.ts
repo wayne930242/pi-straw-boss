@@ -29,7 +29,10 @@ function rig(check?: string) {
 			calls.push(request); if (data.fail) throw new Error('launcher down'); data.live = true;
 		} },
 	} as unknown as DeadWatchDeps;
-	const restart = () => createDeadWatch(d), read = () => loadRecord(path)?.park;
+	const restart = () => {
+		const server = createDeadWatch(d);
+		return { sweep: async () => { await server.sweep(); await server.checksSettled(); } };
+	}, read = () => loadRecord(path)?.park;
 	return { d, data, calls, clock, at, restart, read, file, dir, notices, edit: (patch: Partial<Parked>) => changePark(dir, file, at, p => ({ ...p, ...patch })) };
 }
 
@@ -128,6 +131,30 @@ test('a handed-over todo wakes on the car book’s landing before the deadline',
 	const w = rig(), uid = 't_abcdefghij'; w.edit({ links: [`todo:${uid}`] });
 	w.d.parking!.todoFate = ref => ref === uid ? { holder: 'other', where: { is: 'landed', at: w.at, slip: { from: 'other', app: 'demo', branch: 'topic', head: 'acbacba', tickets: [], at: w.at } } } : undefined;
 	await w.restart().sweep(); assert.equal(w.calls.length, 1);
+});
+
+test('two checks can run beside the sweep without blocking a wake or starting the same session twice', async () => {
+	const w = rig('exit 75'), gate = Promise.withResolvers<void>(), running: string[] = [];
+	for (const n of [1, 2, 3]) {
+		const session = id.slice(0, -1) + n, file = w.file.replace(id, session), r = loadRecord(recordPath(w.dir, w.file))!;
+		writeFileSync(file, JSON.stringify({ type: 'session', id: session, cwd: w.dir }) + '\n');
+		writeFileSync(recordPath(w.dir, file), JSON.stringify({ ...r, file, park: { ...r.park, session, check: { ...r.park!.check, command: `exit 75 #${n}` }, ...(n === 3 && { wake: 'ready' }) } }));
+	}
+	w.d.parking!.run = async check => { running.push(check.command); await gate.promise; return { code: 75, output: '' }; };
+	const server = createDeadWatch(w.d);
+	try {
+		await server.sweep(); assert.equal(w.calls.length, 1); assert.equal(running.length, 2);
+		w.clock.now += HOUR; await server.sweep(); assert.equal(new Set(running).size, 2); assert.equal(running.length, 2);
+	} finally { gate.resolve(); await server.checksSettled(); }
+	await server.sweep(); await server.checksSettled(); assert.equal(new Set(running).size, 3);
+});
+
+test('normal check exit kills the remaining process group even with output redirected', async () => {
+	const w = rig('sleep 60 </dev/null >/dev/null 2>&1 & echo $! > child; exit 75');
+	const server = createDeadWatch(w.d); await server.sweep(); await server.checksSettled();
+	const pid = Number(readFileSync(join(w.dir, 'child'), 'utf8').trim()); assert.ok(pid > 1);
+	try { assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }); }
+	finally { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
 });
 
 test('a failed launch retries once then notifies the workspace and leaves recovery on the board', async () => {
