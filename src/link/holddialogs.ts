@@ -210,7 +210,7 @@ export class HolderDialogs {
 		});
 	}
 	/** A `unit-status` to one device of a team (ephemeral: no queue, no acknowledgement; the receiver keeps the latest). A relay that does not know the kind refuses it, and the reporter's next pass tries again. */
-	async sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[]): Promise<void> {
+	async sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[], reports?:import('./reports.ts').Reports): Promise<void> {
 		const run = this.c.runs().get(team);
 		if (!run || run.dead || !this.c.running() || !this.device) throw new Error("That team is not running on this device");
 		const { state } = this.c.loadTeam(team), key = state.keys.get(state.epoch);
@@ -219,7 +219,7 @@ export class HolderDialogs {
 		// `ts` rises by at least 1 per status, so a receiver's per-sender guard never drops one for an equal clock reading.
 		const ts = (run.unitTs = Math.max(this.c.now(), run.unitTs + 1));
 		const visible = mainsForCaps(mains, this.sender.capsOf(run, device));
-		await run.client.postEnvelope(run.teamId, buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device.keys, seq: 0, ts, kind: "unit-status", to: [device], plaintext: encodePlaintext("unit-status", { units, ...(visible ? { mains: visible } : {}) }) }));
+		await run.client.postEnvelope(run.teamId, buildEnvelope({ team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device.keys, seq: 0, ts, kind: "unit-status", to: [device], plaintext: encodePlaintext("unit-status", { units, ...(visible ? { mains: visible } : {}), ...(reports && this.c.o.config().delegate?.device===device && this.sender.capsOf(run,device).includes('report.v1') && {reports}) }) }));
 	}
 	/**
 	 * An `operate` message to one device of a team, as a live envelope (spec §5.1): not queued, not stored, answered with how many streams took it. Sends are serial per team and `ts` rises by
@@ -260,11 +260,11 @@ export class HolderDialogs {
 		run.liveChain = next.catch(() => undefined);
 		return next;
 	}
-	takeUnitStatus(run: TeamRun, roster: RosterState, header: Header, p: { units: UnitStatus[]; mains?: MainStatus[] }): void {
+	takeUnitStatus(run: TeamRun, roster: RosterState, header: Header, p: { units: UnitStatus[]; mains?: MainStatus[]; reports?:import('./reports.ts').Reports }): void {
 		const sender = roster.members.get(header.from);
 		// Only an attended device shows an unattended one's units; the envelope check enforces the kind's sender rule, this keeps the receiver honest on its own.
 		if (!(this.c.o.attended?.() ?? true) || !sender || sender.attended) return void this.c.o.store.log({ event: "drop", team: run.team, reason: "unit-status-unexpected", from: header.from, kind: "unit-status" });
-		run.units.set(header.from, { at: this.c.now(), units: p.units.slice(0, UNITS_MAX), ...(p.mains ? { mains: p.mains } : {}) });
+		run.units.set(header.from, { at: this.c.now(), units: p.units.slice(0, UNITS_MAX), ...(p.reports && {reports:p.reports}), ...(p.mains ? { mains: p.mains } : {}) });
 	}
 	/** A notice from an unattended device, kept in memory (the last `NOTICES_KEPT`, a day each) until the boss clears it on this page; clearing is local. */
 	private notices: { id: string; team: string; device: string; at: number; kind: string; unit: string; text: string }[] = [];

@@ -120,16 +120,16 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					level: Type.Optional(Type.Union([Type.Literal("list"), Type.Literal("query"), Type.Literal("detail")])),
 					name: Type.Optional(Type.String()), topic: Type.Optional(Type.String()), repo: Type.Optional(Type.String()),
 					scope: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("remote"), Type.Literal("all")])), device: Type.Optional(Type.String()),
-					only: Type.Optional(Type.String({ description: "boxes/waits/towers/capacity/pool/lines/priority" })), wait: Type.Optional(Type.String({ description: "L<n>" })), ticket: Type.Optional(Type.String()),
+					main:Type.Optional(Type.String()), only: Type.Optional(Type.String({ description: "boxes/waits/towers/capacity/pool/lines/priority" })), wait: Type.Optional(Type.String({ description: "L<n>" })), ticket: Type.Optional(Type.String()),
 					...(pair ? { thread: Type.Optional(Type.String({ description: "T<n>, or <owner8>/T<n> of another main." })) } : {}), // a tower run has no review threads
 				}),
 				async (params, _signal, ctx) => {
 					const { scope, device, thread, ticket } = params;
 					if (params.only === 'boxes' || params.wait?.includes('@')) {
 						if (towerCall || role() !== 'main' || s.remoteOrigin || link.remoteScope() || !s.boxes?.held()) throw new Error('Only the local box duty seat can read box waits across workspaces');
-						const result = await link.waitOp({ op: 'waits-read', boxes: true, device, wait: params.wait });
+						const result = await link.waitOp({ op: 'waits-read', boxes: true, device, wait: params.wait, main:params.main });
 						if (!result.boxes) throw new Error('The server does not support box duty');
-						return { text: JSON.stringify(result), details: result };
+						return { text: typeof result.summary==='string' && result.summary ? result.summary : JSON.stringify(result), details: result };
 					}
 					if (params.only === "priority") return priorityView({ session: me(), dir: guiDir, localMain: !towerCall && role() === "main" && !s.remoteOrigin && !link.remoteScope(), manager: ctx?.sessionManager, bossTurn: priorityProof?.(undefined) === "boss-turn", now: cfg.now() }, params);
 					if (params.level !== "query" && ticket !== undefined && !link.remoteScope() && role() !== "member") return ((owners) => ({ text: JSON.stringify({ owners }, null, 2), details: { owners } }))(await ownersFor(ticket, { ask: cfg.ask ?? server?.ask, stateDir: guiDir, now: cfg.now(), net: () => read() })); // docs/specs/2026-12-09-owner-lookup.md: never in a remote turn

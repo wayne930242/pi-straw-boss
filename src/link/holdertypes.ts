@@ -287,7 +287,7 @@ export interface TeamRun {
 	/** The last `caps` of each peer, in memory only: the relay gives it back on the next stream. */
 	caps: Map<string, { at: number; features: string[] }>;
 	/** The last `unit-status` of each unattended peer, in memory only, and the `ts` of the last one this device sent (an ephemeral kind's `ts` has to rise). */
-	units: Map<string, { at: number; units: UnitStatus[]; mains?: MainStatus[] }>;
+	units: Map<string, { at: number; units: UnitStatus[]; mains?: MainStatus[]; reports?:import('./reports.ts').Reports }>;
 	unitTs: number;
 	/** `operate`: the `ts` of the last live envelope sent (it has to rise), what is in flight (sends are serial per team), and until when a relay that refused the kind is not tried. */
 	liveTs: number;

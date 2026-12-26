@@ -133,7 +133,7 @@ export interface Towers {
 	/** The wait router's seams (linkwaits.ts): a workspace's tower identity, and a code-written line from it to local sessions. */
 	/** A watch line to a session (watches.ts), on the control channel as the workspace's tower identity: whether the session took it. */
 	watchSend(workspace: string, session: string, text: string, facts: { key: string; state: string; id?: string }): Promise<boolean>;
-	identityOf(workspace: string): string | undefined; post(workspace: string, to: string[], text: string, kind: "link_wait" | "link_wait_state" | "link_notice", extra: Pick<import("../header.ts").Stamp, "wait" | "peer"> & { /** A note the session reads on its next turn, which starts none (B1). */ quiet?: true }): Promise<boolean>;
+	identityOf(workspace: string): string | undefined; post(workspace: string, to: string[], text: string, kind: "link_wait" | "link_wait_state" | "link_notice" | "box_report", extra: Pick<import("../header.ts").Stamp, "wait" | "peer"> & { /** A note the session reads on its next turn, which starts none (B1). */ quiet?: true }): Promise<boolean>;
 	/** The runs of the services (runs.ts): claims, the run's requests, the boss's events. */
 	runs: Runs;
 	/** Auto mode (autotower.ts): the open boss waits that are parked, for the watch and the tests. */

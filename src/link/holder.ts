@@ -630,7 +630,11 @@ export class LinkHolder {
 	sendAdjust(team: string, device: string, message: AdjustWire): Promise<void> { return this.adjust.send(team, device, message); }
 	/** A link job message to a teammate (holdjob.ts): a request only to a device that lists `job.v1`. */
 	sendJob(team: string, device: string, message: JobWire): Promise<void> { return this.job.send(team, device, message); }
-	sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[]): Promise<void> { return this.dialogs.sendUnitStatus(team, device, units, mains); }
+	sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[],reports?:import('./reports.ts').Reports): Promise<void> { return this.dialogs.sendUnitStatus(team, device, units, mains,reports); }
+	/** Kept out of deviceUnits and the GUI summary. */
+	boxReports() {
+		return [...this.runs.values()].flatMap(run=>run.dead?[]:[...run.units].flatMap(([device,u])=>u.reports && this.attendedOf(run.team,device)===false ? [{device,team:run.team,label:this.dialogs.memberLabel(run.team,device),at:u.at,reports:u.reports}] : []));
+	}
 	sendLive(team: string, device: string, message: OperateMessage): Promise<{ delivered: number }> { return this.dialogs.sendLive(team, device, message); }
 	private takeUnitStatus(run: TeamRun, roster: RosterState, header: Header, p: { units: UnitStatus[]; mains?: MainStatus[] }): void { return this.dialogs.takeUnitStatus(run, roster, header, p); }
 	private takeNotice(run: TeamRun, roster: RosterState, header: Header, p: Notice): void { return this.dialogs.takeNotice(run, roster, header, p); }

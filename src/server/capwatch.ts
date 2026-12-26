@@ -60,7 +60,7 @@ const WAKE = "wake:", NOTICE = "notice:", NOTICE_MOVED = "notice-moved:", NOTICE
  *  when it overrides the usual hint (`subjectStanding` rules out a local question); `held`, a `stale` of a held box, whose copies end with the held hints. */
 /** `every`: the flag's own throttle in place of the 30 minutes (a stale reminder's interval). */
 export interface CapEvent { kind: CapKind; key: string; text: string; subject?: string; subjectStanding?: true; workspace?: string; standing?: string; main?: string; tag?: string; also?: string[]; mainOnly?: true; mainText?: string; held?: true; every?: number }
-export interface CapDeps extends Pick<BoxDeps, "toDelegate" | "delegateHears" | "cars" | "leftOpen"> {
+export interface CapDeps extends Pick<BoxDeps, "reportOn" | "toDelegate" | "delegateHears" | "cars" | "leftOpen"> {
 	/** The capacity folder (`<state dir>/capacity`). */
 	dir: string;
 	/** The heavy queue lives in the machine's state folder, not the capacity folder. */

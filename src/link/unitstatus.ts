@@ -20,7 +20,8 @@ export interface UnitReporterDeps {
 	/** The last `tower_done` summary of the unit, or the last `tower_send` text to this controller, whichever came later. */
 	report(unit: string, device: string, team: string): string;
 	/** The unit-status to one controller; `mains` are the mains it may stop (src/server/unitstop.ts `mainsFor`), sent only against its `caps`. */
-	status(team: string, device: string, units: UnitStatus[], mains?: MainStatus[]): Promise<void>;
+	reports?(team:string,device:string):Promise<import('./reports.ts').Reports|undefined>;
+	status(team: string, device: string, units: UnitStatus[], mains?: MainStatus[], reports?:import('./reports.ts').Reports): Promise<void>;
 	/** The mains this controller may stop: its own, or every main of the team for an admin. Absent: none are told (an old box, a test). */
 	mains?(team: string, device: string): Promise<MainStatus[]>;
 	/** The controller's fresh capabilities; without them none of the mains go on the wire. */
@@ -60,10 +61,11 @@ export class UnitReporter {
 			// A controller's mains depend on who it is; a failed look at them leaves the status without (and a changed list is a changed status).
 			const scoped = this.d.mains ? await this.d.mains(c.team, c.device).catch((error: Error) => (this.d.log({ event: "unit-mains-failed", error: String(error.message).slice(0, 200) }), undefined)) : undefined;
 			const mains = mainsForCaps(scoped, this.d.caps?.(c.team, c.device) ?? []);
-			const sig = JSON.stringify(mains ? { units, mains } : units), before = this.sent.get(k);
+			const reports = this.d.caps?.(c.team,c.device).includes('report.v1') ? await this.d.reports?.(c.team,c.device) : undefined;
+			const sig = JSON.stringify(mains || reports ? { units, mains, reports } : units), before = this.sent.get(k);
 			if (before && before.sig === sig && now - before.at < STATUS_EVERY_MS) continue;
 			try {
-				await this.d.status(c.team, c.device, units, mains);
+				await this.d.status(c.team, c.device, units, mains, reports);
 				this.sent.set(k, { at: now, sig });
 			} catch (error) {
 				this.d.log({ event: "unit-status-post-failed", device: c.device, error: String((error as Error).message).slice(0, 200) });

@@ -80,6 +80,7 @@ export interface StartCap {
 	toDelegate?: CapDeps["toDelegate"];
 	/** Whether that device may read of a main (linkwaitsops.ts `delegateHears`). */
 	delegateHears?: CapDeps["delegateHears"];
+	reportOn?():boolean;
 	/** The session's `boss_watch` watches (server/watches.ts `facts`), which hold its stale reminder until their first change (docs/specs/2026-11-28-stale-snooze.md). */
 	watches(session: string): WatchFact[];
 	/** This server's reading of the resource lines (linewatch.ts), when it keeps one. */
@@ -154,7 +155,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 	const watch = createCapWatch({
 		dir: capDir(boardDir), stateDir: o.stateDir, lines: () => o.lines?.()?.map((r) => r.look), now: o.now, mono: () => performance.now(), every: o.every ?? 60_000, log: o.log, budget: () => readBudget(o.stateDir), adjust: () => ((a) => a && (({ v: _v, ...rest }) => rest)(a))(readAdjust(o.stateDir)), stale: () => readStale(o.stateDir), unattended: o.unattended, allies: o.allies,
 		load: (slept) => loadOf(sampler?.latest(), o.now(), () => ({ load1: loadavg()[0] ?? 0, cores: availableParallelism() }), process.platform, performance.now(), slept), holds: () => readHolds(join(o.stateDir, "link"), o.now()),
-		...(o.toDelegate && { toDelegate: o.toDelegate }), ...(o.delegateHears && { delegateHears: o.delegateHears }), leftOpen: (session) => wrapHeld(o.stateDir, session),
+		reportOn:o.reportOn, ...(o.toDelegate && { toDelegate: o.toDelegate }), ...(o.delegateHears && { delegateHears: o.delegateHears }), leftOpen: (session) => wrapHeld(o.stateDir, session),
 		// A slip that has not ended, also one a restart holds without its answer: its main waits for a car.
 		cars: () => new Set(o.cars?.book.slips().flatMap((s) => (s.life && endOf(s.life.file) ? [] : [s.from])) ?? []),
 		mains: async () => {

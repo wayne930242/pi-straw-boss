@@ -29,6 +29,7 @@ interface Known { seen: number; acted?: number; list?: number; listAt?: number; 
 interface File { v: 1; mains: Record<string, Known>; /** Children that no longer count, by run id, since when the log said so. */ dead?: Record<string, number>; pending: BoxNotice[] }
 
 export interface BoxDeps {
+	reportOn?():boolean;
 	dir: string;
 	now(): number;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
@@ -115,6 +116,7 @@ export function openBox(d: BoxDeps) {
 		// A main can keep working without using the spare capacity. Only the end of that spell cancels the escalation.
 		if (p.kind === "under-30m") return last!.under.has(p.session) ? "goes" : { over: "there is no room for it now" };
 		if (lastMove(m, r) > p.at) return { over: "the main moved" };
+		if (p.kind === 'idle' && d.reportOn?.()) return {over:'reported to duty'};
 		if (p.kind === "idle") return (r.listAt ?? 0) <= p.at && resting(row, c, m) ? "goes" : { over: "its todos changed, or it has free work or runs" };
 		if (p.kind === "waits") return (r.listAt ?? 0) <= p.at && wordWaits(c, d.now())?.length ? "goes" : { over: "its todos changed" };
 		if (p.kind === "finished") return c.open ? { over: "it has work" } : closable(row, c, m, r, last!.cars) ? "goes" : "waits";
@@ -155,7 +157,7 @@ export function openBox(d: BoxDeps) {
 				if (miss && r.model !== miss) flags.push({ kind: "model", row, text: `capacity model · main ${q(row.name)} · runs on ${c.model!.runs}, not on ${c.model!.wanted}${c.model!.why ? `: ${c.model!.why}` : ""}`, episode: miss });
 				else if (!miss) delete r.model;
 				const still = now - (lastMove(m, r) || now);
-				if (room && still >= IDLE_MS && resting(row, c, m)) box.raise("idle", row, `${lastMove(m, r)}:${Math.floor((still - IDLE_MS) / IDLE_AGAIN_MS)}`, idleText(row.name, c, still), m.openedFor);
+				if (!d.reportOn?.() && room && still >= IDLE_MS && resting(row, c, m)) box.raise("idle", row, `${lastMove(m, r)}:${Math.floor((still - IDLE_MS) / IDLE_AGAIN_MS)}`, idleText(row.name, c, still), m.openedFor);
 				if (closable(row, c, m, r, cars)) box.raise("finished", row, String(lastMove(m, r)), "", m.openedFor);
 			}
 			return flags;

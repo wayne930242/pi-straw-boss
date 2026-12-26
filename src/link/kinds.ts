@@ -1,5 +1,6 @@
 import type { BoardItem } from "../board.ts";
 import { ticketField } from "../boardticket.ts";
+import {parseReports, type Reports} from './reports.ts';
 import { CanonError, bool, cutBytes, cutChars, dec, enc, int, list, readBool, readInt, readList, readStr, str } from "./canon.ts";
 import { activityMinute } from "./activity.ts";
 import { idOk } from "./device.ts";
@@ -208,7 +209,7 @@ export interface Plaintexts {
 	"dialog-answer": DialogAnswer;
 	"dialog-close": DialogClose;
 	/** `mains` is the optional second field, written only to a controller whose `caps` list `unit-status.mains`; its optional `kind` and `active` fields each need their own cap. */
-	"unit-status": { units: UnitStatus[]; mains?: MainStatus[] };
+	"unit-status": { units: UnitStatus[]; mains?: MainStatus[]; reports?:Reports };
 	notice: Notice;
 	caps: Caps;
 	"tower-reply": TowerReply;
@@ -297,8 +298,8 @@ const encoders: { [K in Kind]: (p: Plaintexts[K]) => Buffer } = {
 	"dialog-close": (p) => enc(str(short(p.dialogId)), str(short(p.by))),
 	"unit-status": (p) => {
 		const units = list(p.units.map((u) => enc(str(short(u.unit)), str(short(u.state)), list(u.monitors.map((m) => str(short(m)))), str(cutBytes(u.report, LIMITS.report)))));
-		if (p.mains === undefined) return enc(units);
-		return enc(units, list(p.mains.slice(0, LIMITS.mains).map((m) => enc(str(short(m.handle)), str(short(m.unit)), str(cutChars(m.name, LIMITS.boardLabel)), str(short(m.state)), str(short(m.by)), bool(m.stopping), ...(m.kind !== undefined || m.active !== undefined ? [str(cutBytes(m.kind ?? "", LIMITS.mainKind))] : []), ...(m.active !== undefined ? [int(activityMinute(m.active))] : [])))));
+		if (p.mains === undefined && !p.reports) return enc(units);
+		return enc(units, list((p.mains??[]).slice(0, LIMITS.mains).map((m) => enc(str(short(m.handle)), str(short(m.unit)), str(cutChars(m.name, LIMITS.boardLabel)), str(short(m.state)), str(short(m.by)), bool(m.stopping), ...(m.kind !== undefined || m.active !== undefined ? [str(cutBytes(m.kind ?? "", LIMITS.mainKind))] : []), ...(m.active !== undefined ? [int(activityMinute(m.active))] : [])))), ...(p.reports?[str(JSON.stringify(p.reports))]:[]));
 	},
 	notice: (p) => {
 		if (p.ref !== undefined && !askIdOk(p.ref)) throw new RangeError("a notice's ref is an ask id, 32 lowercase hex digits");
@@ -405,12 +406,13 @@ const decoders: { [K in Kind]: (b: Buffer) => Plaintexts[K] } = {
 	},
 	"unit-status": (b) => {
 		const fields = dec(b);
-		if (fields.length !== 1 && fields.length !== 2) throw new CanonError(`a unit-status has 1 or 2 fields, got ${fields.length}`);
+		if (!fields.length || fields.length>3) throw new CanonError(`bad unit-status field count ${fields.length}`);
 		const [units, mains] = fields as [Buffer, Buffer | undefined];
 		const out: Plaintexts["unit-status"] = { units: readList(units).map((u) => {
 			const [unit, state, monitors, report] = dec(u, 4) as [Buffer, Buffer, Buffer, Buffer];
 			return { unit: s(unit), state: s(state), monitors: readList(monitors).map((m) => s(m)), report: s(report, LIMITS.report) };
 		}) };
+		if(fields[2]) out.reports=parseReports(readStr(fields[2]));
 		if (mains) {
 			out.mains = readList(mains).slice(0, LIMITS.mains).map((m) => {
 				const fields = dec(m);
