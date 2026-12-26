@@ -26,9 +26,8 @@ export async function guest() {
 	await git("checkout", "-qf", "--detach", q.sha);
 	await git("clean", "-ffd");
 	// Keep individual install outputs, not entire ignored directories where a later build may add files.
-	const ignored = () => execFileSyncExe("git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
-		cwd, encoding: "utf8", maxBuffer: 128 << 20, timeout: 120000, killSignal: "SIGKILL",
-	}).toString().split("\0").filter(Boolean);
+	const listIgnored = ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"];
+	const ignored = () => execFileSyncExe("git", listIgnored, { cwd, maxBuffer: 128 << 20, timeout: 120000, killSignal: "SIGKILL" }).toString().split("\0").filter(Boolean);
 	const warm = existsSync(marker), keep = new Set<string>(warm ? load(marker) : []);
 	for (const path of ignored()) if (!keep.has(path)) {
 		rmSync(join(cwd, path), { recursive: true, force: true });
