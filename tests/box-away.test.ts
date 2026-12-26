@@ -60,7 +60,7 @@ test('real minute look: stale versions, capacity, pauses, queue, dialog, work, t
  };
  for(let i=0;i<8;i++)await tick();assert.equal(said.length,0);capable=true;
  for(let i=0;i<5;i++)await tick();assert.equal(said.length,0);await tick(0);for(const block of ['quota','line','dialog','worker','work'])await tick(1,block);
- assert.equal(said.length,0);await tick();assert.equal(said.length,1);assert.match(said[0]!,/claim=yes/);now+=2*86400000;await tick();assert.equal(said.length,1);
+ assert.equal(said.length,0);await tick();assert.equal(said.length,1);assert.match(said[0]!,/claim=yes/);now+=2*86400000;await tick();assert.equal(said.length,2);
  look=boxLook(slot,()=>now);await tick(1,'',true);assert.equal(nightState(slot.stateDir).clocks[handle]?.closed,true);assert.deepEqual(revived,[]);
  await tick(1,'work');look=boxLook(slot,()=>now);await tick(1,'',true);await tick(1,'',true);assert.deepEqual(revived,['main']);
 });
@@ -68,7 +68,7 @@ test('vacancy and silence clocks follow a handover and do not overwrite an exist
  const dir=tmp(),main='a'.repeat(16),said:string[]=[];let now=Date.now();
  const take=(seat:string)=>receiveNight(dir,{team:'a',from:'mac',fromLabel:'desk',fromAttended:true,level:'dispatch',message:wire({...head,op:'got',what:'status',seat,signals:[{main,token:'idle:1'}],lines:['mac']})},true,false,now);
  const tick=async()=>{await nightLook(dir,{device:'mac',now,heard:now,capable:true,rows:[{id:'m',handle:main,free:true,open:false}],tell:async(_,s)=>{said.push(s);return true;},revive:async()=>{assert.fail();}});now+=minute;};
- take('-');for(let i=0;i<5;i++)await tick();assert.equal(said.length,0);take(main);await tick();for(let i=1;i<30;i++){take(main);await tick();}assert.equal(said.length,0);await tick();assert.equal(said.length,1);assert.match(said[0]!,/silent.*mac/);take('b'.repeat(16));for(let i=0;i<35;i++)await tick();assert.equal(said.length,1);
+ take('-');for(let i=0;i<5;i++)await tick();assert.equal(said.length,0);take(main);await tick();for(let i=1;i<30;i++){take(main);await tick();}assert.equal(said.length,0);await tick();assert.equal(said.length,1);assert.match(said[0]!,/silent.*mac/);take('b'.repeat(16));for(let i=0;i<35;i++)await tick();assert.equal(said.length,2);
 });
 test('a free spell survives restart, activity rearms it; a new death is a new revive',async()=>{
  const dir=tmp(),said:string[]=[],revived:string[]=[];let now=1000;

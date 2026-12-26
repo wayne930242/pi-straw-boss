@@ -24,7 +24,7 @@ export interface PushBody { give?:Give; repo: string; task: PoolTask; posted: { 
 export type PoolWire = { pushId: string; item: string } & (
 	| {op:'rule';round:number;text:string;at:number}
 	| {op:'self';round:number;main:string;ticket:string;at:number;ended?:true}
-	| {op:'got';round:number;what:'finished'|'self'|'status';seat?:string;signals?:{main:string;token:string}[];lines?:string[]}
+	| {op:'got';round:number;what:'finished'|'self'|'status'|'rule';seat?:string;signals?:{main:string;token:string}[];lines?:string[]}
 	| {op:'line';round:number;line:string;est:string;cap:string;name:string}
 	| {op:'begun'|'finished'|'grant';round:number;report?:Finish;back?:string}
 	| {op:'verdict';round:number;decision:'accept'|'return';why?:string}
@@ -90,7 +90,7 @@ export function decodePool(b: Uint8Array): PoolWire {
 		if(!isObject(v)||typeof v.round!=='number'||!Number.isSafeInteger(v.round)||v.round<1)throw new CanonError('invalid give round');
 		const round=v.round;
 		if(op==='got'){
-			if(v.what!=='self'&&v.what!=='finished'&&v.what!=='status')throw new CanonError('invalid receipt');
+			if(v.what!=='rule'&&v.what!=='self'&&v.what!=='finished'&&v.what!=='status')throw new CanonError('invalid receipt');
 			if(v.what!=='status')return {...head,op,round,what:v.what};
 			if(typeof v.seat!=='string'||!/^([a-f0-9]{16}|-)$/.test(v.seat)||!Array.isArray(v.signals)||v.signals.length>100||!Array.isArray(v.lines)||!v.lines.every(l=>typeof l==='string'&&/^[-_a-z0-9]{1,40}$/.test(l)))throw new CanonError('invalid duty status');
 			const signals=v.signals.map(s=>{if(!isObject(s)||typeof s.main!=='string'||!/^[a-f0-9]{16}$/.test(s.main)||typeof s.token!=='string'||s.token.length>128)throw new CanonError('invalid duty signal');return {main:s.main,token:s.token};});

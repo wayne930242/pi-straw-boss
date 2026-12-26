@@ -20,7 +20,7 @@ import {reportChildren} from './gives.ts';
 import {handleOf} from './unitstop.ts';
 import {reportCloseRefusal} from '../pool/give.ts';
 import {devicePool} from '../pool/store.ts';
-import {boxLook} from './boxlook.ts';
+import {boxLook,pickupOn} from './boxlook.ts';
 import { boxSampler } from './boxreports.ts';
 import { tellVia } from "./boardpanel.ts";
 import { allyPort } from "./allyport.ts";
@@ -771,7 +771,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// The stall watch (stallwatch.ts): a pi that froze is told to its workspace's tower from the registry's tick; it signals nothing.
 	const stall = startStall({ dir: slot.dir, stateDir: slot.stateDir, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, ...(o.stall ? { over: o.stall } : {}) });
 	let reportFacts:import('../capacity.ts').MainFacts[]=[];
-	const night=boxLook(slot,now);
+	const night=boxLook(slot,now,pickupOn);
 	const stopResults=new Map<string,string>();
 	const sampleReports=boxSampler(slot,version,now,stopResults,id=>guiHost?.dialogs().hub.bridgeOf(id)?.sb?.pi);
 	const reportOn=()=>{const device=link?.config().delegate?.device,holder=link?.holder,target=device&&holder?.resolveTeammate(device);return !!(device&&target&&target.ok&&unattended()&&link?.levelOf(device)==='dispatch'&&holder?.attendedOf(target.team,device)&&holder.capsFor(target.team,device).includes('report.v1'));};

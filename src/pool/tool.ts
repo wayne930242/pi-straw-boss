@@ -2,7 +2,7 @@ import { checkReceiver, passDispatch } from './pass.ts';
 import type { Reach } from '../reach.ts';
 import { poolList } from './list.ts';
 import {reportedClaim} from './tickets.ts';
-import {ticketPattern} from './night.ts';
+import {claimCommands,claimIds,ticketPattern} from './night.ts';
 import { ticketField } from '../boardticket.ts';
 import { checkPushWaits, postWaits, poolWait, postWhat } from './waittool.ts';
 import { done } from './done.ts';
@@ -277,18 +277,21 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
 	// A successful tracker call, not a claim attempt, is the event reported home.
-	const commandTicket=(p:unknown)=>typeof p==='string'?/^\s*ttt\s+claim\s+([\w#./-]+)(?:\s+[\w#./-]+)*\s*$/.exec(p)?.[1]:undefined;
 	pi.on('tool_call',e=>{
-		if(d.remote()||!d.attended()||!d.linked?.())return;
-		const p=e.input as Json,ticket=e.toolName==='bash'?commandTicket(p.command):e.toolName==='team_work'&&p.action==='start'?p.ticket:undefined;
+		if(d.remote()||!d.linked?.())return;
+		const p=e.input as Json,ticket=e.toolName==='bash'?claimCommands(p.command).find(id=>reportedClaim(guiDir,id)):e.toolName==='team_work'&&p.action==='start'?p.ticket:undefined;
 		if(typeof ticket==='string'&&reportedClaim(guiDir,ticket))return {block:true,reason:`A box already claimed ${ticket}. Read the box report.`};
 	});
 	pi.on('tool_result',async e=>{
-		if(e.isError||!d.give||d.remote()||!['pool','team_work','bash'].includes(e.toolName))return;
+		if((e.isError&&e.toolName!=='bash')||!d.give||d.remote()||!['pool','team_work','bash'].includes(e.toolName))return;
 		const device=d.reportTo?.();if(!device)return;
 		const p=e.input as Json,detail=e.details as Json|undefined;
-		const ticket=e.toolName==='bash'?commandTicket(p.command):e.toolName==='team_work'?detail?.claimed===true&&detail.action==='start'&&detail.ticket:p.action==='claim'&&detail?.ticket;
-		if(typeof ticket==='string'&&ticketPattern.test(ticket))await d.give({op:'box-self',device,ticket});
+		const tickets=e.toolName==='bash'?claimIds(p.command,e.content.map(c=>c.type==='text'?c.text:'').join('\n')):[e.toolName==='team_work'?detail?.claimed===true&&detail.action==='start'&&detail.ticket:p.action==='claim'&&detail?.ticket];
+		const lost:string[]=[];
+		for(const ticket of tickets)if(typeof ticket==='string'&&ticketPattern.test(ticket)){
+			const answer=await d.give({op:'box-self',device,ticket});if(answer?.startsWith('Stop '))lost.push(answer);
+		}
+		if(lost.length)return {content:[...e.content,{type:'text' as const,text:lost.join('\n')}],isError:true};
 	});
 	// Unposted moves get the defaults at turn end. A held move stays pending until this session or the server posts it.
 	pi.on("tool_result", (event, ctx) => {

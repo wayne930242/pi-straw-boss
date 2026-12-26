@@ -158,7 +158,7 @@ function rig(who: "alice" | "dave" | "eve", o: { pool?: boolean; share?: 'presen
 	const sink = createPoolLink({ stateDir, now: () => Date.now(), log: () => {}, project: () => project, giveAllowed:m=>o.gives===true&&m.from===alice.id });
 	const holder:LinkHolder = new LinkHolder({
 		runsOn: () => true, store, isHolder: () => true, attended: () => who === "alice", net: async () => netOf([[`tower-${who}`, `w-${who}`, `label-${who}`, project]]), relay: clientFor(relay),
-		config: () => ({ ...(o.night&&who!=='alice'&&{delegate:{device:alice.id}}),teams: new Map([[TEAM_HEX, { project, share: o.share??'status' as const, name: "moldplan" }]]), trust: new Map([[alice.id, "dispatch" as const]]), problems: [] }),
+		config: () => ({ ...(o.night&&who!=='alice'&&{delegate:{device:alice.id}}),teams: new Map([[TEAM_HEX, { project, share: o.share??'status' as const, name: "moldplan" }]]), trust: new Map([[alice.id, "dispatch" as const],...(o.night?[[dave.id,'dispatch'],[eve.id,'dispatch']] as [string,'dispatch'][]:[])]), problems: [] }),
 		boardDir:join(stateDir,'board'),boardMinMs:10,offer: () => {}, notify: () => {}, backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000, capsMs: 3600_000, capsMinMs: 5,
 		...(o.pool !== false ? { pool: o.night?poolSink({stateDir,attended:()=>who==='alice',now:Date.now,holder:()=>holder,log(){}}):sink } : {}),
 		...(o.gives&&{waits:{take:async()=>true} as never}),
@@ -174,11 +174,14 @@ test('a real link queues an own claim over a duty restart; the desk checks it be
  await until(()=>[a,b].every((peer,i)=>[i?alice:dave,eve].every(device=>peer.holder.capsFor(TEAM_HEX,device.id).includes('report.v1'))),5000,'report caps');
  await a.holder.sendPool(TEAM_HEX,dave.id,{...nightHead(),op:'rule',text:'docs only',at:1});
  await until(()=>nightState(b.stateDir).rule?.text==='docs only',5000,'rule on box');
- await a.holder.stop();await sendSelf(b.stateDir,TEAM_HEX,alice.id,'a'.repeat(16),'DEMO-7',Date.now(),(...args)=>b.holder.sendPool(...args));
+ await until(()=>e.holder.boxPeers(TEAM_HEX).includes(dave.id),5000,'trusted peer');
+ await a.holder.stop();const claim=sendSelf(b.stateDir,TEAM_HEX,alice.id,'a'.repeat(16),'DEMO-7',Date.now(),(...args)=>b.holder.sendPool(...args),false,b.holder.boxPeers(TEAM_HEX),'main',dave.id);
+ await until(()=>nightState(e.stateDir).received.length===1,5000,'peer sees claim before work');
+ assert.match((reserveTicket(e.stateDir,{session:'main',cwd:e.project,ticket:'demo-7',now:Date.now()}) as {refusal:string}).refusal,/already claimed/);
  const next=rig('alice',opts);await next.holder.start();
  await until(()=>nightState(next.stateDir).received.length===1,5000,'claim replayed');
  assert.match((reserveTicket(next.stateDir,{session:'main',cwd:next.project,ticket:'DEMO-7',now:Date.now()}) as {refusal:string}).refusal,/already claimed/);
- await until(()=>!!nightState(b.stateDir).sent[0]?.got,5000,'receipt stops retries');
+ await until(()=>nightState(b.stateDir).sent.length===2&&nightState(b.stateDir).sent.every(r=>r.got),5000,'both receipts stop retries');assert.equal(await claim,true);
 });
 test('a sleeping duty holder receives the finish from the relay after restarting',async()=>{
  relay.addTeam(TEAM,[alice.id,dave.id,eve.id],entries);

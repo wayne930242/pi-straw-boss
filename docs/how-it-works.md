@@ -479,6 +479,12 @@ If the server restarts while sending a queued answer or note, it reports the unc
 **Box duty.** One local main takes responsibility for unattended devices with `boss_duty {duty:"standing", boxes:true, reason}` after the boss confirms.
 The seat passes on handover and rotation and survives a reload. `boxes:false` gives it up.
 This seat is independent of the command center and the project lead.
+
+**When the duty is away.** After five minutes without word from the controller or without anyone in the seat, or thirty minutes without a reply to a confirmed report, a box may ask one free main a minute to take the next Todo ticket. A main waiting for an answer can still take a ticket. The box checks `tower-mode` first. A hold or freeze still stops pickup.
+The duty can narrow the choice with `pool {action:"rule", device, text}` (up to 1,024 bytes). `board_read {only:"boxes"}` shows whether the box confirmed the rule. The main sees its date and text with the wake. If it finds nothing, the box asks again after an hour and then every two hours.
+A box reports each successful claim to the controller and its trusted boxes. If two boxes claim the same ticket, the earlier claim wins, with device id breaking a tie. The other main stops without releasing the ticket at the tracker.
+
+**Questions from boxes.**
 For a roster member marked unattended, the following rules replace the usual workspace routing and time limits for questions, notices, waits and approvals without a named owner.
 The holder reads `board_read {only:"boxes"}` and adds `wait:"L12@w3"` for the message from workspace `w3`.
 Use the exact id shown in the list with `call_tower` `linkWait`; the answer leaves through the workspace that received the question.

@@ -1,3 +1,8 @@
+import {execFile} from 'node:child_process';
+import {uptime} from 'node:os';
+import {heldHere} from '../hold.ts';
+import {lineageHead} from '../pool/lineage.ts';
+import {readTopic,topicsDir} from '../topic.ts';
 import {join} from 'node:path';
 import {readCaps,readDevice,type MainFacts} from '../capacity.ts';
 import type {LinkHolder} from '../link/holder.ts';
@@ -10,9 +15,11 @@ import type {Towers} from './towertypes.ts';
 import {flushSelf,nightLook,nightState,type NightRow} from './boxnight.ts';
 
 /** Called after the capacity and give look; never infer idle from a missing cap. */
-export function boxLook(slot:Slot,now:()=>number){
+export const pickupOn=()=>new Promise<boolean>(resolve=>execFile('tower-mode',[],{timeout:10000,maxBuffer:4096},(err,out)=>resolve(!err&&/^mode=(?:run|unknown) claim=yes read=\S+ board=".*"\s*$/.test(out))));
+export function boxLook(slot:Slot,now:()=>number,pickup?:()=>Promise<boolean>){
  const dir=slot.stateDir,cap=join(dir,'capacity');
- const prior=new Set(Object.keys(nightState(dir).clocks));
+ const saved=nightState(dir),boot=now()-uptime()*1000;
+ const prior=new Set(Object.keys(saved.clocks));
  return async(h:LinkHolder|undefined,device:string|undefined,facts:MainFacts[],towers:Towers|undefined,allowed:(id:string,opened?:string)=>boolean,tell:(id:string,text:string)=>Promise<unknown>)=>{
   if(!h?.deviceId||!device)return;
   const t=h.resolveTeammate(device);
@@ -29,25 +36,30 @@ export function boxLook(slot:Slot,now:()=>number){
    if(f.role!=='main'||f.duty==='worker'||!allowed(f.session,f.openedFor))continue;
    const id=f.session,handle=handleOf(box,id),c=caps.find(x=>x.session===id),r=dev?.mains.find(x=>x.session===id);
    prior.delete(handle);
-   if(!dev||!c||!r||r.stale)continue;
+   if(!dev||!c||!r)continue;
    const own=c.tickets?.filter(x=>x.status==='pending'||x.status==='in_progress').map(x=>x.id)??[];
-   const busy=!!(own.length||f.workers.length||c.doing.length||c.ready.length||c.open>(c.todos??[]).filter(t=>t.on).length||work(id).some(it=>!it.claim?.imported||!c.todos?.some(x=>x.uid===it.claim?.uid&&x.on)));
-   const queued=items.some(it=>it.state==='open'&&it.from?.give&&(it.from.give.to===id||it.from.give.to===f.name||handle.startsWith(it.from.give.to)));
+   const waiting=(c.todos??[]).filter(x=>(x.until??0)>at);
+   const active=(j:{todo?:number;uid?:string;until?:number})=>(j.until??0)<=at&&!waiting.some(x=>x.id===j.todo||!!j.uid&&j.uid===x.uid);
+   const job=!!(c.tickets?.some(x=>['pending','in_progress'].includes(x.status)&&!waiting.some(w=>w.id===x.todo))||work(id).some(it=>!it.claim?.imported||!waiting.some(x=>x.uid===it.claim?.uid)));
+   const busy=!!(job||f.workers.length||c.doing.some(active)||c.ready.some(active)||c.open>waiting.length);
+   const queued=items.some(it=>it.state==='open'&&it.from?.give&&(!it.from.give.line||it.from.granted)&&(it.from.give.to===id||it.from.give.to===f.name||handle.startsWith(it.from.give.to)));
    const free=!busy&&!queued&&!r.paused&&!c.pause&&!r.line&&!f.places?.length&&!f.commanding&&!['blocked','working'].includes(f.paneStatus??'')&&f.state==='idle'&&(dev.budget===undefined||dev.points+1<=dev.budget);
    const contact=Math.max(0,...items.filter(it=>it.from?.device===device&&it.from.give&&(it.claim?.by===id||it.from.recipient===id)).map(it=>Math.max(it.claim?.at??0,it.from?.reported??0)),...questions.filter(w=>w.raiser?.id===id&&(!isOpen(w)||w.noted)).map(w=>w.noted??w.at));
-   rows.push({id,name:f.name,handle,free,working:busy,open:c.open>0||open(id),own,contact});
+   const exclude=!!(f.duty&&f.duty!=='coordinator'||r.standing||readTopic(topicsDir(dir),id)?.by==='tower');
+   rows.push({id,name:f.name,handle,free,exclude,frozen:!!heldHere(dir,at),rest:r.moved??f.worked??f.fileMtime,job,open:c.open>0||open(id),own,contact});
   }
   const deaths=towers?.reportDeaths?.()??[];
   for(const d of deaths){
-   if(d.record.role!=='main'||d.kind==='worker'||d.verdict.state!=='dead'||!d.key||!allowed(d.session,d.openedBy?.startsWith('link:')?d.openedBy.slice(5):undefined))continue;
+   if(d.record.role!=='main'||d.kind==='worker'||!['dead','stale'].includes(d.verdict.state)||!allowed(d.session,d.openedBy?.startsWith('link:')?d.openedBy.slice(5):undefined))continue;
    const id=d.session,handle=handleOf(box,id),clock=nightState(dir).clocks[handle];
    if((!clock&&!open(id))||facts.some(f=>f.session===id))continue;
-   rows.push({id,handle,free:false,working:false,open:!!clock?.work||open(id),death:d.key,restart:prior.has(handle)});
+   rows.push({id,name:d.name,handle,free:false,working:false,open:!!clock?.work||open(id),death:d.key??`stale:${id}`,stale:d.verdict.state==='stale',restart:prior.has(handle)&&(!clock?.work&&!open(id)||(saved.last??Infinity)<boot)});
   }
-  await nightLook(dir,{device,now:at,heard:h.lastHeard(t.team,device),capable:true,rows,tell:async(id,text)=>['delivered','queued'].includes(String(await tell(id,text))),revive:async id=>{
-   const d=deaths.find(x=>x.session===id);if(!d?.key||!towers?.reviveReport||!h.reportDelegate(t.team,device))return;
+  const peers=h.boxPeers?.(t.team)??[];
+  await nightLook(dir,{device,now:at,pickup,offset:peers.filter(p=>p<box).length,room:dev?(dev.budget??Infinity)-dev.points:0,present:id=>facts.some(f=>f.session===id)||deaths.some(d=>d.session===id&&d.verdict.state==='restoring'),successor:id=>lineageHead(dir,id),heard:h.lastHeard(t.team,device),capable:true,rows,tell:async(id,text)=>['delivered','queued'].includes(String(await tell(id,text))),revive:async id=>{
+   const d=deaths.find(x=>x.session===id);if(!d?.key||!towers?.reviveReport||!h.reportDelegate(t.team,device))throw Error('report opener unavailable');
    await towers.reviveReport(d.record.workspace,id,device,d.key);
   }});
-  await flushSelf(dir,at,(team,to,m)=>team===t.team&&to===device?h.sendPool(team,to,m):Promise.reject(Error('delegate changed')));
+  await flushSelf(dir,at,(team,to,m)=>team===t.team&&(to===device||peers.includes(to))?h.sendPool(team,to,m):Promise.reject(Error('delegate changed')));
  };
 }

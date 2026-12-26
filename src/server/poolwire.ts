@@ -20,7 +20,8 @@ export const poolSink = (o: Wire & { attended():boolean; confirmed?(it: Item): v
 	contact:(id,receipt)=>{const box=o.holder()?.deviceId;if(box)noteContact(o.stateDir,handleOf(box,id),o.now(),receipt);},
 	night:m=>{
 		const h=o.holder();if(!h?.capsFor(m.team,m.from,true).includes('report.v1'))return [];
-		return receiveNight(o.stateDir,m,!o.attended()&&h.reportDelegate(m.team,m.from),o.attended()&&h.attendedOf(m.team,m.from)===false&&h.policyOf(m.team)?.share==='status',o.now());
+		const peer=!o.attended()&&h.deviceId&&h.boxPeers(m.team).includes(m.from)?{box:h.deviceId,tell:o.tell}:undefined;
+		return receiveNight(o.stateDir,m,!o.attended()&&h.reportDelegate(m.team,m.from),o.attended()&&h.attendedOf(m.team,m.from)===false&&h.policyOf(m.team)?.share==='status',o.now(),peer);
 	},
 	giveAllowed:m=>!o.attended()&&m.fromAttended&&m.level==='dispatch'&&o.holder()?.reportDelegate(m.team,m.from)===true,
 	stateDir: o.stateDir, now: o.now, log: o.log, project: (team) => o.holder()?.policyOf(team)?.project,

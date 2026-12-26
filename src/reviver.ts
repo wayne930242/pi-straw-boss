@@ -96,10 +96,10 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 	try {
 		const now = Date.now(), ledger = readLedger(env.stateDir, row.file, row.session);
 		key ??= deathKey(row.file) ?? ""; // a reopened main's death is its close-out's
-		const tried = ledger.attempts.find((a) => a.key === key && a.outcome !== "refused");
+		const tried = ledger.attempts.find((a) => a.key === key && a.outcome !== "refused" && (!box||a.outcome==='revived'));
 		if (!parking && tried) throw new ReviveRefused(`this death was already tried at ${new Date(tried.at).toISOString()} (${tried.outcome}${tried.error ? `: ${tried.error}` : ""}); a tower tries each death once, and the boss decides a retry`);
 		const failed = failedIn(ledger, now).at(-1);
-		if (!parking && failed) throw new ReviveRefused(`a revive of it failed at ${new Date(failed.at).toISOString()} (${failed.error ?? "no reason kept"}); a tower does not try it again for 24 h, and the boss decides a retry`);
+		if (!parking && !box && failed) throw new ReviveRefused(`a revive of it failed at ${new Date(failed.at).toISOString()} (${failed.error ?? "no reason kept"}); a tower does not try it again for 24 h, and the boss decides a retry`);
 		const recent = revivedIn(ledger, now);
 		if (!parking && recent.length >= MAX_REVIVES) throw new ReviveRefused(`it was revived ${recent.length} times in the last 24 h (the limit is ${MAX_REVIVES}): it keeps dying, so the boss looks at it first`);
 		// A train has its own checks (§4, P4): its board says it is still under way, its writer is gone, and no pane carries its code; the open's "a code is used once" is set aside on this path, and on the opener's take-back of a train whose session still runs (train/takeback.ts).
@@ -117,7 +117,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 		const here = rivals.filter((p) => p.workspace_id === workspace.workspace_id);
 		// A fork's main takes no place (2026-12-04): its record names its session, the one revived here or a rival's.
 		const forked = forkPanes(env.stateDir, first.sessions);
-		if (!parking && !train && row.openedBy && !integratorOf(row.openedBy) && !readFork(forksDir(env.stateDir), row.session)) {
+		if (!parking && !box && !train && row.openedBy && !integratorOf(row.openedBy) && !readFork(forksDir(env.stateDir), row.session)) {
 			const ofSender = here.filter((p) => !forked.has(p.pane_id) && p.tokens?.sb_opened_by === row.openedBy && p.tokens!.sb_role !== TRAIN && !(p.tokens!.sb_role === undefined && p.tokens!.sb_train)).length;
 			if (ofSender) throw new ReviveRefused(`its sender ${row.openedBy.slice(0, 40)} already has an opened main running in workspace ${workspace.label} (a sender gets one at a time): close one first`);
 		}
