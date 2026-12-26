@@ -140,6 +140,8 @@ test('two checks can run beside the sweep without blocking a wake or starting th
 		writeFileSync(file, JSON.stringify({ type: 'session', id: session, cwd: w.dir }) + '\n');
 		writeFileSync(recordPath(w.dir, file), JSON.stringify({ ...r, file, park: { ...r.park, session, check: { ...r.park!.check, command: `exit 75 #${n}` }, ...(n === 3 && { wake: 'ready' }) } }));
 	}
+	// This world has four sessions: only the one the opener actually returned is live.
+	w.d.sessions = async () => w.calls.map(({ session }) => ({ id: session, name: 'Build' }));
 	w.d.parking!.run = async check => { running.push(check.command); await gate.promise; return { code: 75, output: '' }; };
 	const server = createDeadWatch(w.d);
 	try {
