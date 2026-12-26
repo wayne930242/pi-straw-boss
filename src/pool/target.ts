@@ -8,11 +8,14 @@ import { LinkStore } from "../link/store.ts";
 import type { updateItem } from "./store.ts";
 import { type Item, type From, withHistory } from "./rule.ts";
 
+const HOLD = 'this computer is held by another controller';
+/** Capacity holds govern admission, not a give that already has a claimant. */
+export const heldRefusal=(reason:string|undefined)=>reason===HOLD||reason?.startsWith(`${HOLD}:`)===true;
 export function targetRefusal(m: { from: string; fromLabel: string; fromAttended: boolean | undefined; level: string }, heldBy: string | undefined): string | undefined {
 	if (m.fromAttended === undefined) return "the sender is not in this team's current roster";
 	if (!m.fromAttended) return "a box posts no work to another device: pool items come from an attended controller";
 	if (m.level !== "dispatch") return `this computer trusts ${m.fromLabel} at ${m.level}; a pool item needs dispatch`;
-	if (heldBy && heldBy !== m.from) return "this computer is held by another controller: its capacity is that device's";
+	if (heldBy && heldBy !== m.from) return `${HOLD}: its capacity is that device's`;
 	return undefined;
 }
 

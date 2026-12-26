@@ -258,7 +258,7 @@ export function handItem(stateDir: string, key: string, id: string, n: number, t
 				writeSide(p.folder, id, { ...side, claim: { ...side.claim!, by: to } });
 				out = itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir));
 				// A factory exit also hands over claims with no ledger row yet. Keep the move id and the original task so a retry uses the same receipt.
-				if (from && out?.claim && out.claim.imported === undefined) {
+				if ((from || out?.from?.give) && out?.claim && out.claim.imported === undefined) {
 					const file = claimFile(stateDir, key, id, n), move = JSON.parse(readFileSync(file, "utf8"));
 					if (move?.kind !== "todo/move-v1" || move.from !== `pool:${key}` || move.tasks?.[0]?.uid !== out.claim.uid) throw new Error(`Invalid pool claim file ${file}`);
 					put(file, { ...move, to });
@@ -274,6 +274,8 @@ export function returnItem(stateDir: string, key: string, id: string, o: { /** P
 	return updateItem(stateDir, key, id, o.n, (it) => {
 		if (o.place && (!it.dispatch || o.drop || o.release || !it.claim)) return undefined;
 		if (o.unlessImported && it.claim?.imported !== undefined) return undefined;
+		// Keep the claim fenced until the give tick tells its home. A return is not another offer.
+		if(it.from?.give)return it.from.ending||it.from.finished?undefined:{...it,from:{...it.from,ending:o.why,recipient:it.claim?.by}};
 		const ticket = it.task.metadata?.ticket;
 		if (!o.drop) it = { ...it, ...queueStamp(it, o.now) };
 		if (o.copy && !o.drop) it = returnedCopy(it, o.copy);

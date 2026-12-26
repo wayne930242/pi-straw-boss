@@ -165,6 +165,7 @@ const pushedHere = (it: Item | undefined, m: { pushId: string }, from: string) =
 export function targetTake(it: Item | undefined, m: PoolWire, from: string, now: number): { item?: Item; confirmed?: true } {
 	if (!pushedHere(it, m, from)) return {};
 	if (m.op === "confirm" && it!.from!.confirmed === undefined) return { item: { ...it!, from: { ...it!.from!, confirmed: now }, history: withHistory(it!, { at: now, what: "confirmed", by: it!.from!.label }) }, confirmed: true };
+	if(m.op==='cancel'&&it!.from!.give&&(it!.state==='open'||it!.state==='claimed'))return {item:{...it!,state:'dropped',claim:undefined,from:{...it!.from!,ending:'its home withdrew the give',recipient:it!.claim?.by,reported:now},history:withHistory(it!,{at:now,what:'dropped',by:it!.from!.label,why:'its home took it back'})}};
 	if (m.op === "cancel" && (it!.state === "open" || (it!.from!.confirmed !== undefined && it!.state === "claimed"))) return { item: { ...it!, state: "dropped", history: withHistory(it!, { at: now, what: "dropped", by: it!.from!.label, why: "its home took it back" }) } };
 	return {};
 }

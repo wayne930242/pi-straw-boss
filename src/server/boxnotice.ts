@@ -82,6 +82,14 @@ const idleText = (name: string, c: MainCap, since: number) => {
 /** One flag of a look, beside the ones the watch raises itself: `episode` is what makes it the same notice at the next look. */
 export interface BoxFlag { kind: "waits" | "model"; row: MainRow; text: string; episode: string }
 
+export function readReportMarks(dir:string){
+	try{return JSON.parse(readFileSync(join(dir,'_box.json'),'utf8')).reports??{};}catch{return {};}
+}
+export function saveReportMarks(dir:string,fields:Record<string,unknown>){
+	let file;try{file=JSON.parse(readFileSync(join(dir,'_box.json'),'utf8'));}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;file={v:1,mains:{},pending:[]};}
+	const reports={...file.reports,...fields};
+	if(JSON.stringify(file.reports)!==JSON.stringify(reports))writeJson(dir,'_box.json',{...file,reports});
+}
 export function openBox(d: BoxDeps) {
 	const read = (): File => {
 		const none: File = { v: 1, mains: {}, pending: [] };
@@ -208,7 +216,7 @@ export function openBox(d: BoxDeps) {
 	function save() {
 		const next = JSON.stringify(file);
 		if (next === wrote) return;
-		try { writeJson(d.dir, "_box.json", file); wrote = next; } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
+		try { writeJson(d.dir, "_box.json", {...file,reports:readReportMarks(d.dir)}); wrote = next; } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 	}
 	return box;
 }

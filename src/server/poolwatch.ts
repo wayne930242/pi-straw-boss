@@ -2,6 +2,7 @@ import { isDispatched, type Offer, pendingOffer, releasesOnClose, voidLine, with
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { DeviceCap, MainCap, MainFacts } from "../capacity.ts";
+import {recoveredGive} from './gives.ts';
 import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
 import { lineageHead, posterLineages, sessionFile } from "../pool/lineage.ts";
@@ -141,11 +142,14 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		}
 	}
 	async function lease(key: string, it: Item, now: number): Promise<void> {
-		if(it.from?.give)return;
 		const n = it.claim!.n, carried = it.claim!.cars ?? [], place = placeOf(it.claim!, carried);
 		// Asked before its holder: from the receipt on the work is the train's, whoever is here.
 		if (inFlight(place)) return;
 		const { facts, file, copy, parked } = holderOf(it, now), verdict = leaseVerdict(facts, now);
+		if(it.from?.give){
+			if(!parked&&!it.from.finished)recoveredGive(d.stateDir,key,it,copy??latestCopy(fileOf(lineageHead(d.stateDir,it.claim!.by)),it.id,n),place?.is==='landed'&&now-place.at>=DEAD_HOLD_MS);
+			return;
+		}
 		if ((facts.kind === "live" || facts.kind === "handed") && it.claim!.deadSince !== undefined) updateItem(d.stateDir, key, it.id, n, (x) => (({ deadSince: _d, ...c }) => ({ ...x, claim: c }))(x.claim!)); // seen live again: a later death gets its own 30 minutes (review F006)
 		if (parked) return; // not even a car result releases a claim while its copy is parked
 		if (facts.kind === "dead" && it.claim!.deadSince === undefined) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, deadSince: now } }));

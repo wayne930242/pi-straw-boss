@@ -313,7 +313,7 @@ export function opener(env: OpenerEnv) {
 		const capped = !train && !integ && !worker && !plan, forked = capped ? forkPanes(env.stateDir, await env.sessions()) : new Set<string>();
 		// A workspace has no limit of opened mains (2026-12-04, the boss: 「用意是防止協調台不停地自動開新主代理 不需要這個防護，這件事情完全沒發生過」); a sender gets one at a time.
 		// An open backed by a dispatched item does not count toward the sender's one (docs/specs/2026-12-11-tower-dispatch.md M7); every other open keeps the rule.
-		const workers = env.workerPanes?.() ?? new Set<string>(), ofSender = capped && !dispatched ? here.filter((p) => !workers.has(p.pane_id) && !forked.has(p.pane_id) && p.tokens?.sb_opened_by === sender.id && p.tokens.sb_role !== TRAIN && !(p.tokens.sb_role === undefined && p.tokens.sb_train)).length : 0;
+		const workers = env.workerPanes?.() ?? new Set<string>(), ofSender = capped && !dispatched && !poolClaim?.item.from?.give ? here.filter((p) => !workers.has(p.pane_id) && !forked.has(p.pane_id) && p.tokens?.sb_opened_by === sender.id && p.tokens.sb_role !== TRAIN && !(p.tokens.sb_role === undefined && p.tokens.sb_train)).length : 0;
 		if (ofSender) throw new OpenLimitError(`Sender ${sender.name ?? sender.id} already has ${ofSender === 1 ? "an opened main" : `${ofSender} opened mains`} running in workspace ${workspace.label}; a sender gets one at a time. Wait for it to finish, or send the request to it.`);
 		const launchDir = door?.launchDir ?? dir;
 		await assertSettingsSafe([dir, launchDir]); // keep the project check and also check the settings pi actually loads
@@ -385,7 +385,7 @@ export function opener(env: OpenerEnv) {
 			queue = pending.catch(() => {});
 			return pending;
 		}
-		const key = input.role === TRAIN ? requestKey(input.sender, input.request) : createHash("sha256").update(JSON.stringify([input.sender, input.request])).digest("hex");
+		const key = input.role === TRAIN ? requestKey(input.sender, input.request) : createHash("sha256").update(JSON.stringify([input.sender, input.poolClaim?.item.from?.give ? input.poolClaim.item.id : input.request])).digest("hex");
 		const prior = seen.get(key);
 		if (input.retry) {
 			const { session } = input.retry;

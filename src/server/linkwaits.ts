@@ -743,6 +743,7 @@ export function createLinkWaits(d: WaitsDeps) {
 				d.log("link-wait-sweep-failed", { ws, error: (cause as Error).message.slice(0, 160) });
 			}
 		}
+		if (!boxes.length && !net) net={sessions:[],ps:[]};
 		if (net) await sweepBoxes(d, boxes, net, ({ws,w}, patch) => change(ws, l => void Object.assign(l.entries.find(e => e.n === w.n) ?? {}, patch)), boxTold);
 	};
 

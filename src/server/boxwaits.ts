@@ -5,7 +5,7 @@ import { HEAD_KEY, towerDir, towerKeys } from './towerstore.ts';
 import type { Slot } from './record.ts';
 import { awakeBetween, readSlept } from './awake.ts';
 import type { LinkWait, WaitsDeps, Who } from './linkwaits.ts';
-import { addCardWait, readMemory, updateMemory } from './towermemory.ts';
+import { resolveWait, addCardWait, readMemory, updateMemory } from './towermemory.ts';
 
 export type Net = Awaited<ReturnType<WaitsDeps['net']>>;
 export interface BoxRow { ws: string; w: LinkWait }
@@ -33,7 +33,6 @@ export function dutyOf(d: WaitsDeps, net: Net) {
 const TWO = 2 * 3600000;
 /** One sweep across arrival ledgers. The receipt belongs to the arrival workspace, never the recipient's. */
 export async function sweepBoxes(d: WaitsDeps, rows: BoxRow[], net: Net, mark: (row: BoxRow, patch: Partial<LinkWait>) => void, told: (row: BoxRow, duty: Who) => Promise<void>) {
-	if (!rows.length) return;
 	const duty = dutyOf(d, net), now = d.now(), slept = readSlept(join(d.slot.stateDir, 'capacity'));
 	const age = (at: number) => awakeBetween(slept, at, now);
 	const catchup: BoxRow[] = [], remind: BoxRow[] = [];
@@ -58,9 +57,17 @@ export async function sweepBoxes(d: WaitsDeps, rows: BoxRow[], net: Net, mark: (
 	const lang = d.locale(), n = rows.filter(r => r.w.kind !== 'notice').length;
 	const kind = duty ? 'unanswered' : 'vacant';
 	const live = d.workspaces();
-	const existing = waitFolders(d.slot,live).find(ws => readMemory(d.slot,ws,now).memory.entries.some(e => e.run === 'box-duty' && e.state === 'open' && e.boxWarning === kind));
+	const visible=waitFolders(d.slot,live).filter(ws=>live.includes(ws)||ws===HEAD_KEY);
+	let existing:string|undefined;
+	for(const ws of visible){
+		const cards=readMemory(d.slot,ws,now).memory.entries.filter(e=>e.run==='box-duty'&&e.state==='open'&&e.boxWarning);
+		for(const e of cards){
+			if(e.boxWarning===kind&&overdue.length&&!existing){existing=ws;continue;}
+			updateMemory(d.slot,ws,now,m=>resolveWait(m,e.id,'No longer overdue',now));
+		}
+	}
 	if (!existing && !fresh.length) return;
-	for (const ws of existing ? [existing] : live) {
+	for (const ws of existing ? [existing] : visible) {
 		const body = lang === 'en' ? {
 			happened: duty ? `The duty has not answered ${overdue.length} box matters for 4 h.` : `Nobody holds the duty seat. ${n} box matters wait.`,
 			do: 'Check the duty main or appoint one. Mark this reminder done when checked.', after: 'The box matters stay open. No answer goes to a device.',
