@@ -9,7 +9,8 @@ import {living} from './living.ts';
 import {holdsPark} from '../waitparking.ts';
 import {backWord,inFlight,type Where} from './carplace.ts';
 import {receivedRefusal,rosterSender,heldRefusal} from '../pool/target.ts';
-import {DEAD_HOLD_MS,type Item} from '../pool/rule.ts';
+import {ridingLinks} from '../todo/handed.ts';
+import type {Item} from '../pool/rule.ts';
 import {handleOf} from './unitstop.ts';
 import type {PoolBoxDeps} from './poolbox.ts';
 import {readWorkers,modelRefusal} from './workeropen.ts';
@@ -19,7 +20,7 @@ import {lineageHead} from '../pool/lineage.ts';
 import {closeoutOf} from '../closeout.ts';
 import {readRecords} from '../roles.ts';
 import {idOfFile} from '../stragglerscan.ts';
-import {finishOf} from '../pool/give.ts';
+import {finishOf,type GiveObservation,type Finish} from '../pool/give.ts';
 import {handItem} from '../pool/store.ts';
 export function reportChildren(pane:Pane,all:Pane[],now:number,runs?:readonly string[]){
  const rows=subagentsOfAll(all,now,Infinity)(pane).filter(r=>!r.ended);
@@ -28,22 +29,52 @@ export function reportChildren(pane:Pane,all:Pane[],now:number,runs?:readonly st
 export class NoTowerYet extends Error {}
 export const TOWER_WAIT_MS=15*60000;
 
+export interface GiveFacts extends GiveObservation {
+ main:'present'|'parked'|'brief'|'absent'|'closed'|'succeeded';
+ /** An explicit return, deletion or refusal to open, not an inferred absence. */
+ refused?:string;
+}
+type End={kind:'hold'}|{kind:'finish';report:Finish}|{kind:'home';why:string};
+
+/** The sole decision for the end of a give. See the 120 cells in give-end.test.ts. */
+export function giveEnd({car,copy,main,name,reason,report,refused}:GiveFacts):End {
+ if(refused)return {kind:'home',why:refused};
+ if(car==='flying')return {kind:'hold'};
+ const gone=main==='closed'||main==='absent';
+ if(copy==='open'&&!gone)return {kind:'hold'};
+ if(car==='landed'&&copy!=='open'){
+  const landing={branch:'none',sha:'none',review:'car landed',open:'',results:`Landed: ${name}`};
+  const combined=report&&{...report,results:`${landing.results}; ${report.results}`};
+  return {kind:'finish',report:combined&&Buffer.byteLength(JSON.stringify(combined))<=32000?combined:landing};
+ }
+ if(copy==='completed'||(copy==='linked'&&car!=='back'&&car!=='unknown')){
+  if(!report)throw Error('completed give lacks a report');
+  return {kind:'finish',report};
+ }
+ if(!gone)return {kind:'hold'};
+ const why=car==='back'?`its car came back: ${reason}`:car==='unknown'?`check whether it landed: ${name}`:
+  main==='closed'?'its main closed':'its main was absent for 15 minutes';
+ return {kind:'home',why};
+}
+
 /** The lease supplies evidence only. A give is never released into the ordinary pool. */
-export function recoveredGive(dir:string,key:string,it:Item,copy:Record<string,unknown>|undefined,cars:readonly string[],place:Where|undefined,now:number){
+export function recoveredGive(dir:string,key:string,it:Item,copy:Record<string,unknown>|undefined,cars:readonly string[],place:Where|undefined){
  const f=it.from,c=it.claim;
  if(!c||!f?.give||f.finished||f.ending)return;
- const open=copy&&copy.status!=='deleted'&&copy.status!=='completed';
- const inCar=!!cars.length||!!place;
- const carHeld=inFlight(place)||undefined,carBack=place?.is==='back'?backWord(place):undefined;
- let finished:ReturnType<typeof finishOf>|undefined;
- if(!open&&(!inCar||place?.is==='landed')){
-  if(copy?.status==='completed')try{finished=finishOf(copy);}catch(e){if(!cars.length)throw e;}
-  if(!finished&&cars.length&&place?.is==='landed'&&now-place.at>=DEAD_HOLD_MS)
-   finished={branch:'none',sha:'none',review:'car landed',open:'',results:`Landed: ${cars.join(', ')}`};
- }
- if(finished||carHeld!==f.carHeld||carBack!==f.carBack)updateItem(dir,key,it.id,c.n,x=>{
-  if(x.from?.finished||x.from?.ending||x.claim?.by!==c.by||JSON.stringify(x.claim.cars)!==JSON.stringify(c.cars))return;
-  return {...x,from:{...x.from!,carHeld,carBack,finished}};
+ const car=inFlight(place)?'flying':place?.is==='landed'?'landed':place?.is==='back'?'back':cars.length?'unknown':'none';
+ const observed:GiveObservation={car,copy:'none'};
+ if(cars.length)observed.name=cars.join(', ');
+ else if(place?.slip?.head)observed.name=`car:${place.slip.head}`;
+ if(place?.is==='back')observed.reason=backWord(place);
+ if(copy?.status==='completed'){
+  observed.copy=ridingLinks(copy).length?'linked':'completed';
+  try{observed.report=finishOf(copy);}catch(e){if(!cars.length)throw e;}
+ }else if(copy&&copy.status!=='deleted')observed.copy='open';
+ else if(f.observed?.copy==='completed')return; // a clear may have already removed the report
+ if(JSON.stringify(observed)===JSON.stringify(f.observed))return;
+ updateItem(dir,key,it.id,c.n,x=>{
+  if(x.from?.finished||x.from?.ending||x.claim?.by!==c.by||JSON.stringify(x.claim.cars)!==JSON.stringify(c.cars)||JSON.stringify(x.from?.observed)!==JSON.stringify(f.observed))return;
+  return {...x,from:{...x.from!,observed,carHeld:undefined,carBack:undefined}};
  });
 }
 
@@ -71,18 +102,34 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  // Unreadable is not a verified removal; keep the claim until a roster can be read.
  if(!d.checkReceived&&!f.ending&&rosterSender(dir,f)===undefined)return;
  const no=(d.checkReceived??receivedRefusal)(dir,f,now);
- const end=f.ending??(it.claim&&heldRefusal(no)?undefined:no);
- if(end)return home(it,end);
+ const observation=f.observed??{car:f.carHeld?'flying':f.carBack?'back':'none',copy:'none',reason:f.carBack} as const;
+ // Do not apply a look after a concurrent journal event or a handover.
+ const settle=async(main:GiveFacts['main'],refused?:string,item=it)=>{
+  const answer=giveEnd({...observation,main,refused});
+  if(answer.kind==='hold')return false;
+  if(answer.kind==='home')await home(item,answer.why);
+  else if(item.claim){
+   const done=updateItem(dir,key,item.id,item.claim.n,x=>{
+    if(x.from?.ending||x.from?.finished||x.claim?.by!==item.claim?.by||JSON.stringify(x.from?.observed)!==JSON.stringify(f.observed))return;
+    return {...x,from:{...x.from!,observed:undefined,finished:answer.report}};
+   });
+   if(done)await giveTick(d,done,home);
+  }
+  return true;
+ };
+ const refuse=async(why:string,item=it)=>{await settle('present',why,item);};
+ if(no&&!(it.claim&&heldRefusal(no)))return refuse(no);
+ if(f.ending)return refuse(f.ending);
  if(!local)return;
- const missing=(session?:string)=>{
+ const missing=(session?:string):GiveFacts['main']=>{
   const since=it.claim?.at??f.at,out=session&&closeoutOf(dir,session)?.record;
   const rec=session?readRecords(dir).find(r=>idOfFile(r.record.file)===session)?.record:undefined;
-  if(rec?.park&&rec.park.session===session&&holdsPark(rec.park,now))return present();
-  if(f.carBack)return home(it,`its car came back: ${f.carBack}`);
-  if((out&&out.at>=since&&out.step==='closed'&&out.taken?.how!=='reopen')||(rec?.wrapped!==undefined&&rec.wrapped>=since))return home(it,'its main closed');
+  if(rec?.park&&rec.park.session===session&&holdsPark(rec.park,now)){present();return 'parked';}
+  if((out&&out.at>=since&&out.step==='closed'&&out.taken?.how!=='reopen')||(rec?.wrapped!==undefined&&rec.wrapped>=since))return 'closed';
   const gap=Math.max(0,now-(f.missingSince??now)),absentMs=(f.absentMs??0)+(gap<=180000?gap:0);
-  if(absentMs>=OPENING_MS)return home(it,'its main was absent for 15 minutes');
+  if(absentMs>=OPENING_MS)return 'absent';
   updateItem(dir,key,it.id,it.claim?.n,x=>x.from?.pushId===f.pushId&&!x.from.finished?{...x,from:{...x.from,missingSince:now,absentMs}}:undefined);
+  return 'brief';
  };
  const present=()=>{if(f.missingSince!==undefined)updateItem(dir,key,it.id,it.claim?.n,x=>x.from?.pushId===f.pushId?{...x,from:{...x.from,missingSince:undefined,absentMs:undefined}}:undefined);};
  if(g.line&&!f.granted&&!it.claim)return;
@@ -92,7 +139,7 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  const c=it.claim;
  const who=targets.find(m=>m.session===existing);
  if(!f.finished){
-  if(!who&&!f.carHeld)return missing(existing);
+  if(await settle(who?(who.session===main?'present':'succeeded'):missing(existing)))return;
   if(who){
    present();
    if(who.session!==c.by)handItem(dir,key,it.id,c.n,who.session,now,c.by);
@@ -116,16 +163,19 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  const fresh=g.to==='new';
  const original=readRecords(dir).flatMap(({record})=>record.role==='main'&&record.file?[idOfFile(record.file)]:[]).filter(id=>id===g.to||handleOf(local.box,id).startsWith(g.to));
  const targetId=lineageHead(dir,original.length===1?original[0]!:g.to);
- const matches=targets.filter(m=>m.session===targetId||m.name===g.to||handleOf(local.box,m.session).startsWith(g.to));
- if(!fresh&&!matches.length)return missing(targetId);
- if(!fresh&&matches.length>1)return home(it,'no unique report matches the requested main');
+ const matches=targets.filter(m=>(m.session===targetId||m.name===g.to||handleOf(local.box,m.session).startsWith(g.to))&&lineageHead(dir,m.session)===m.session);
+ if(!fresh&&!matches.length){
+  await settle(missing(targetId));
+  return;
+ }
+ if(!fresh&&matches.length>1)return refuse('no unique report matches the requested main');
  present();
  if(!fresh){
  const target=matches[0]!,topic=readTopic(topicsDir(dir),target.session),cwd=local.cwd(target.session),paths=taskTargets({...it.task},it.project);
- if((target.duty&&target.duty!=='coordinator'&&target.duty!=='standing')||!(paths.length?paths:[it.project]).every(path=>topic?topicCovers(topic,path):cwd&&poolKey(cwd).project===poolKey(path).project))return home(it,'the report does not cover this task or its project');
+ if((target.duty&&target.duty!=='coordinator'&&target.duty!=='standing')||!(paths.length?paths:[it.project]).every(path=>topic?topicCovers(topic,path):cwd&&poolKey(cwd).project===poolKey(path).project))return refuse('the report does not cover this task or its project');
  }
  const models=readWorkers(dir)?.models??[],model=g.model??models[0];
- if(fresh&&(!model||modelRefusal(models,model)))return home(it,'choose a model in workers.models');
+ if(fresh&&(!model||modelRefusal(models,model)))return refuse('choose a model in workers.models');
  if(g.files?.length){const folder=join(dir,'give-files',it.id,f.pushId);mkdirSync(folder,{recursive:true,mode:0o700});for(const file of g.files){const path=join(folder,file.name);try{writeFileSync(path,file.text,{flag:'wx',mode:0o400});}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST'||readFileSync(path,'utf8')!==file.text)throw e;}}
  updateItem(dir,key,it.id,undefined,x=>({...x,task:{...x.task,metadata:{...x.task.metadata,files:folder}}}));}
  const id=fresh?randomUUID():matches[0]!.session,got=claimItem(dir,key,it.id,{by:id,give:f.pushId,now,checkReceived:d.checkReceived,...(fresh&&{opening:now+OPENING_MS})});
@@ -134,7 +184,7 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
   if(e instanceof NoTowerYet&&d.now()-f.confirmed!<TOWER_WAIT_MS){
    updateItem(dir,key,it.id,got.n,x=>x.claim?.by===id&&!x.claim.imported?{...x,state:'open',claim:undefined,claims:got.n-1}:undefined);return;
   }
-  await home(got.item,(e as Error).message);
+  await refuse((e as Error).message,got.item);
  }}
  else await giveTick(d,got.item,home);
 }

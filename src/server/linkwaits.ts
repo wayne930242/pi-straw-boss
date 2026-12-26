@@ -750,9 +750,9 @@ export function createLinkWaits(d: WaitsDeps) {
 				d.log("link-wait-sweep-failed", { ws, error: (cause as Error).message.slice(0, 160) });
 			}
 		}
-		if(!complete||dutyReserved(d))return;
+		if(dutyReserved(d))return;
 		net ??= await d.net().catch(()=>undefined);
-		if (net) await sweepBoxes(d, boxes, net, ({ws,w}, patch) => change(ws, l => void Object.assign(l.entries.find(e => e.n === w.n) ?? {}, patch)), boxTold, kind=>{
+		if (net) await sweepBoxes(d, boxes, net, complete, ({ws,w}, patch) => change(ws, l => void Object.assign(l.entries.find(e => e.n === w.n) ?? {}, patch)), boxTold, kind=>{
 			// Include rows answered since the last look: they no longer appear in boxes.
 			const flag=kind==='unanswered'?'boxWarned':'vacancyWarned';
 			for(const ws of warned[flag])change(ws,l=>{for(const row of l.entries)delete row[flag];});

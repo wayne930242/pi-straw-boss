@@ -46,7 +46,7 @@ export function createPoolBox(d: PoolBoxDeps) {
 		why = cutBytes(why, 300);
 		const found = findItem(d.stateDir, it.id), f = it.from!, now = d.now();
 		if(!found)return;
-		const dropped=updateItem(d.stateDir,found.key,it.id,undefined,x=>x.state==='done'||x.state==='dropped'||x.from?.pushId!==f.pushId||x.claim?.n!==it.claim?.n||(!f.finished&&x.from.finished)?undefined:{...x,claim:undefined,state:'dropped',from:f.give?{...x.from,recipient:x.claim?.by,ending:why}:x.from,history:withHistory(x,{at:now,what:f.give?'refused':'dropped',by:f.label,why:f.give?why:`sent home: ${why}`.slice(0,200)})});
+		const dropped=updateItem(d.stateDir,found.key,it.id,undefined,x=>x.state==='done'||x.state==='dropped'||x.from?.pushId!==f.pushId||x.claim?.n!==it.claim?.n||(!f.finished&&x.from.finished)||(f.give&&(x.claim?.by!==it.claim?.by||JSON.stringify(x.from.observed)!==JSON.stringify(f.observed)))?undefined:{...x,claim:undefined,state:'dropped',from:f.give?{...x.from,recipient:x.claim?.by,ending:why}:x.from,history:withHistory(x,{at:now,what:f.give?'refused':'dropped',by:f.label,why:f.give?why:`sent home: ${why}`.slice(0,200)})});
 		if(!dropped)return;
 		if(f.give)return giveTick(d,dropped,sendHome);
 		d.log("pool-sent-home", { item: it.id, why: why.slice(0, 160) });

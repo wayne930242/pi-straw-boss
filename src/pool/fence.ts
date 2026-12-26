@@ -32,7 +32,7 @@ function heldBy(stateDir: string, t: unknown, session: string): { m: PoolMark; i
 /** The claim says which cars its work rides in, as its copy does. */
 function noteCars(stateDir: string, { m, it }: { m: PoolMark; it: Item }, cars: string[]): void {
 	if (JSON.stringify(it.claim!.cars ?? []) === JSON.stringify(cars)) return;
-	updateItem(stateDir, m.key, m.item, m.claim, (x) => (({ cars: _c, ...claim }) => ({ ...x, ...(x.from?.give&&{from:{...x.from,carHeld:cars.length?true:undefined,carBack:undefined}}), claim: { ...claim, ...(cars.length ? { cars } : {}) } }))(x.claim!));
+	updateItem(stateDir, m.key, m.item, m.claim, (x) => (({ cars: _c, ...claim }) => ({ ...x, ...(x.from?.give&&{from:{...x.from,observed:{copy:cars.length?'linked':'open',car:cars.length?'flying':'none'},carHeld:undefined,carBack:undefined}}), claim: { ...claim, ...(cars.length ? { cars } : {}) } }))(x.claim!));
 }
 /** A closing session's last word on its claims: its list goes with it, and a write that was busy at the hand-over is made now. Throws when one still cannot be written. */
 export function keepCars(stateDir: string, session: string, branch: readonly unknown[]): void {
@@ -87,7 +87,7 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 				} else if (t.status === "deleted" && it.claim!.cars?.length) continue; // tidied away while its work rides: the item ends with the car (server/poolwatch.ts)
 				else if (t.status === "deleted") returnItem(guiDir, m.key, m.item, { n: m.claim, now, why: "its holder deleted its copy", copy: t, ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
 				else if (cars.length) noteCars(guiDir, held, cars); // handed over with its car: what waits for the item waits until the landing, and a return opens the copy again
-				else if(t.status==='completed'&&it.from?.give)updateItem(guiDir,m.key,m.item,m.claim,x=>x.from?.ending||x.from?.finished?undefined:({...x,from:{...x.from!,finished:finishOf(t)}}));
+				else if(t.status==='completed'&&it.from?.give)updateItem(guiDir,m.key,m.item,m.claim,x=>x.from?.ending||x.from?.finished?undefined:({...x,from:{...x.from!,observed:{car:'none',copy:'completed',report:finishOf(t)}}}));
 				else if (t.status === "completed") finishItem(guiDir, m.key, m.item, { n: m.claim, now, ...((sha) => (sha ? { sha } : {}))(shaOf(t)), evidence: t.evidence });
 				else noteCars(guiDir, held, []), mirrorCopy(guiDir, m.key, it, { subject: it.task.subject, metadata: isObject(t.metadata) ? t.metadata : undefined }, now);
 			} catch { /* the server's lease look reads the journal */ }

@@ -32,7 +32,7 @@ export function dutyOf(d: WaitsDeps, net: Net) {
 }
 const TWO = 2 * 3600000;
 /** One sweep across arrival ledgers. The receipt belongs to the arrival workspace, never the recipient's. */
-export async function sweepBoxes(d: WaitsDeps, rows: BoxRow[], net: Net, mark: (row: BoxRow, patch: Partial<LinkWait>) => void, told: (row: BoxRow, duty: Who) => Promise<void>, clear:(kind:'unanswered'|'vacant')=>void) {
+export async function sweepBoxes(d: WaitsDeps, rows: BoxRow[], net: Net, complete:boolean, mark: (row: BoxRow, patch: Partial<LinkWait>) => void, told: (row: BoxRow, duty: Who) => Promise<void>, clear:(kind:'unanswered'|'vacant')=>void) {
 	const duty = dutyOf(d, net), now = d.now(), slept = readSlept(join(d.slot.stateDir, 'capacity'));
 	const age = (at: number) => awakeBetween(slept, at, now);
 	const catchup: BoxRow[] = [], remind: BoxRow[] = [];
@@ -63,7 +63,8 @@ export async function sweepBoxes(d: WaitsDeps, rows: BoxRow[], net: Net, mark: (
 		const cards=readMemory(d.slot,ws,now).memory.entries.filter(e=>e.run==='box-duty'&&e.state==='open'&&e.boxWarning);
 		for(const e of cards){
 			if(e.boxWarning===kind&&!existing)existing=ws;
-			if(!duty||overdue.length||dutyReserved(d))continue;
+			if(!complete||dutyReserved(d))continue;
+			if(e.boxWarning==='vacant'?(!duty&&n>0):(!duty||overdue.length))continue;
 			updateMemory(d.slot,ws,now,m=>resolveWait(m,e.id,'No longer overdue',now));
 			clear(e.boxWarning!);
 			if(existing===ws)existing=undefined;

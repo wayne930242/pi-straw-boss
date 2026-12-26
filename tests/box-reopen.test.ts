@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {createLinkWaits,readWaits} from '../src/server/linkwaits.ts';
 import {slotOf} from '../src/server/record.ts';
 import {loadMemory} from '../src/server/towermemory.ts';
+import {towerDir} from '../src/server/towerstore.ts';
 import {takeLock} from '../src/server/trainlock.ts';
 import {waitList} from '../src/server/waitlist.ts';
 import {opener} from '../src/opener.ts';
@@ -29,6 +30,16 @@ for(const gap of ['reload','failed','partial'])test(`open warning survives ${gap
  const seat=boxRecord(r.slot.stateDir);read=gap;if(gap==='reload')seat.write({...seat.read(),heir:'beta',until:r.now()+60000});await r.router.tick();assert.equal(r.cards('w1')[0][0],'open');
  answer(r,1);await r.router.tick();assert.equal(r.cards('w1')[0][0],'open');read='ok';r.step(hour);await r.router.tick();assert.equal(r.cards('w1')[0][0],'resolved');assert.equal(readWaits(r.slot,'w1').entries[0]?.boxWarned,undefined);
  await r.take();r.step(5*hour);await r.router.tick();assert.equal(r.cards('w1').filter((c:string[])=>c[0]==='open').length,1);
+});
+test('an unreadable ledger stops only closures, not reminders or new warnings',async t=>{
+ const r=rig(t,()=>['w1','w2','w3']);await r.take();await r.router.tick();r.posts.length=0;
+ const dir=towerDir(r.slot,'w3'),file=join(dir,'linkwaits.json');mkdirSync(dir,{recursive:true});writeFileSync(file,'{');
+ r.step(5*hour);await r.router.tick();assert.equal(r.posts.length,1);assert.equal(r.cards('w1')[0][0],'open');
+ answer(r,1);await r.router.tick();assert.equal(r.cards('w1')[0][0],'open');rmSync(file);await r.router.tick();assert.equal(r.cards('w1')[0][0],'resolved');
+});
+for(const seated of [true,false])test(`vacancy warning closes when ${seated?'a duty sits down':'the last question ends'}`,async t=>{
+ let read='partial';const r=rig(t,()=>['w1','w2'],()=>read);await r.take();r.step(5*hour);await r.router.tick();assert.equal(r.cards('w1')[0][0],'open');
+ if(seated)read='ok';else answer(r,1);await r.router.tick();assert.equal(r.cards('w1')[0][0],'resolved');assert.equal(r.cards('w1').filter((c:string[])=>c[0]==='open').length,Number(seated));
 });
 test('C1 the workspace of the open card closes; more questions become overdue',async t=>{
 	let live=['w1','w2'];const r=rig(t,()=>live);await r.take();r.step(5*hour);await r.router.tick();assert.equal(r.cards('w1').length,1);

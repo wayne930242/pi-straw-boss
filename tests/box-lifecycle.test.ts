@@ -88,7 +88,31 @@ for(const fate of ['back','unknown','rides','waits','landed'] as const)for(const
  const slip={branch:'feat/x',head:car.slice(4),life:{file:{states:[{state:'returned',at:new Date(w.now()).toISOString(),reason:'tests failed'}]}}};
  const watch=createPoolWatch({stateDir:w.dir,now:w.now,log(){},live:()=>new Set(w.mains),slips:()=>[],fate:()=>fate==='unknown'?undefined:{is:fate,at:w.now()-35*min,slip},cwdOf:()=>w.project,tell:async()=>true,tellTower:async()=>true,budget:()=>9} as never);
  await watch.tick(w.facts(),[]);await w.tick();assert.equal(w.desk().away?.finished,undefined);assert.equal(w.messages.filter(m=>m.op==='finished').length,0);assert.ok(!w.seat.some(s=>s.includes('finished')));
- if(gone&&fate==='back'){assert.equal(w.item().state,'dropped');assert.match(w.desk().history.at(-1)?.why??'',/tests failed/);}else assert.equal(w.item().state,'claimed');
+ assert.equal(w.item().state,'claimed');
+ if(gone){
+  for(let minute=0;minute<20;minute++){w.step(1);await watch.tick(w.facts(),[]);await w.tick();}
+  if(fate==='rides'||fate==='waits'){assert.equal(w.item().state,'claimed');assert.deepEqual(w.seat,[]);}
+  else {assert.equal(w.item().state,'dropped');assert.match(w.seat[0]!,fate==='back'?/came back: .*tests failed/:fate==='unknown'?/check whether it landed/:/absent/);}
+ }
+});
+for(const target of ['alpha',handleOf('box','alpha')])test(`predecessor still listed: ${target} goes to its successor`,async()=>{
+ const w=rig(target);journal(w,{handedOver:{at:w.now(),to:'next'}});w.mains.push('next');await w.tick();assert.equal(w.item().claim?.by,'next');await w.begin();await w.tick();assert.ok(w.desk().away?.begun);
+});
+for(const wrapped of [true,false])test(`landing after tidying the copy, wrapped=${wrapped}`,async()=>{
+ const w=rig();await w.tick();await w.begin();await w.tick();updateItem(w.dir,w.key,id,1,x=>({...x,claim:{...x.claim!,cars:[car]}}));journal(w,wrapped?{wrapped:w.now()}:{});w.mains.shift();
+ let landed:number|undefined;
+ const watch=createPoolWatch({stateDir:w.dir,now:w.now,log(){},live:()=>new Set(w.mains),slips:()=>[],fate:()=>landed?{is:'landed',at:landed}:{is:'rides',at:w.now()},cwdOf:()=>w.project,tell:async()=>true,tellTower:async()=>true,budget:()=>9} as never);
+ const minute=async()=>{w.step(1);await watch.tick(w.facts(),[]);await w.tick();assert.equal(w.item().state,'claimed');};
+ for(let i=0;i<20;i++)await minute();assert.deepEqual(w.messages.map(m=>m.op),['begun']);landed=w.now();
+ for(let i=0;i<31;i++)await minute();assert.match(w.desk().away?.finished?.results??'',/Landed: car:abcdef/);assert.equal(w.seat.length,1);
+});
+for(const completed of [false,true])test(`a previous car bounced; rework completed=${completed}`,async()=>{
+ const w=rig();await w.tick();await w.begin();await w.tick();w.step(2);const at=w.now();
+ const slip={from:'alpha',app:'web',branch:'feat/x',head:car.slice(4),tickets:[],todo:w.item().claim!.uid,at,life:{file:{states:[{state:'returned',reason:'tests failed',at:new Date(at).toISOString()}]}}};
+ journal(w,{}, {status:completed?'completed':'in_progress'});
+ const watch=createPoolWatch({stateDir:w.dir,now:w.now,log(){},live:()=>new Set(w.mains),slips:()=>[slip],cwdOf:()=>w.project,tell:async()=>true,tellTower:async()=>true,budget:()=>9} as never);
+ for(const missing of [false,true,false]){w.step(1);w.mains[0]=missing?'other':'alpha';await watch.tick(w.facts(),[]);await w.tick();assert.equal(w.item().state,'claimed');}
+ if(completed)assert.equal(w.desk().away?.finished?.results,'red');else assert.deepEqual(w.seat,[]);
 });
 test('a slip landed while the todo was reopened: only the later ledger completion reaches the seat',async()=>{
  const w=rig();await w.tick();await w.begin();await w.tick();journal(w,{}, {status:'in_progress'});w.step(40);

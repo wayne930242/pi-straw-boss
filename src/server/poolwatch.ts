@@ -146,10 +146,10 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		// Asked before its holder: from the receipt on the work is the train's, whoever is here.
 		if(it.from?.give){
 			if(it.from.finished||it.from.ending)return;
-			const {parked,copy}=holderOf(it,now);if(parked)return;
+			const {copy}=holderOf(it,now);
 			const task=copy??latestCopy(fileOf(lineageHead(d.stateDir,it.claim!.by)),it.id,n);
 			const cars=[...new Set([...carried,...ridingLinks(task)])];
-			recoveredGive(d.stateDir,key,it,task,cars,cars.length===carried.length?place:placeOf(it.claim!,cars),now);
+			recoveredGive(d.stateDir,key,it,task,cars,cars.length===carried.length?place:placeOf(it.claim!,cars));
 			return;
 		}
 		if (inFlight(place)) return;
