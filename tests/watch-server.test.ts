@@ -23,7 +23,7 @@ const mainIn = (tab: string, pane: string, id: string): Session => {
 };
 
 test("a watch runs in the server: when the watched main leaves, the tower identity sends `gone` to the main that asked, which takes it, and the watch ends", async () => {
-	const s = await world.start({ watches: { readMs: 50, holdMs: 300 } });
+	const s = await world.start({ watches: { readMs: 50, holdMs: 300, lostMs: 0 } });
 	await s.handle.ready;
 	assert.equal((await ask(s, { cmd: "ensure-tower", workspace: "wA" })).ok, true);
 	const one = mainIn("wA:t8", "wA:p8", "main-1"), two = mainIn("wA:t9", "wA:p9", "main-2");

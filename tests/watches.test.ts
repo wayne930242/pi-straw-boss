@@ -310,6 +310,7 @@ test("a unit that leaves the net is sent as gone, and the watch ends", async () 
 	const w = world();
 	await w.add();
 	await w.beat(netOf([]));
+	for (let i = 0; i < 12; i++) await w.pass(10_000);
 	assert.equal(w.sent.length, 1);
 	assert.match(w.sent[0]!.text, /^watch u1: gone/);
 	assert.deepEqual((w.watches.list("s1").watches as unknown[]).length, 0);
@@ -381,6 +382,30 @@ test("a message the session did not take is tried again a minute later", async (
 	assert.match(w.sent[0]!.text, /mark waiting/);
 });
 
+test("a session missing from a reading for a moment under load keeps its watch; one that stays away ends it once", async () => {
+	for (const known of [true, false]) {
+		const w = world(); await w.add();
+		if (known) w.gone.set("u1", { key: "u1", base: "w1", name: "build", role: "main", live: false });
+		await w.beat(netOf([]));
+		for (let i = 0; i < 3; i++) await w.pass(10_000);
+		assert.deepEqual([w.sent.length, w.watches.list("s1").watches.length], [0, 1]);
+		await w.beat(netOf([unit()]));
+		for (let i = 0; i < 12; i++) await w.pass(10_000);
+		assert.deepEqual([w.sent.length, w.watches.list("s1").watches.length], [0, 1], "back: the next absence counts from its own start");
+		await w.beat(netOf([unit({ mark: "waiting" })])); await w.pass(RATE_MS);
+		assert.match(w.sent[0]!.text, /mark waiting/, "still watched");
+		await w.beat(netOf([]));
+		for (let i = 0; i < 12; i++) await w.pass(10_000);
+		assert.deepEqual([w.sent.map((x) => x.state).at(-1), w.sent.length, w.watches.list("s1").watches.length], ["gone", 2, 0]);
+		w.watches.stopAll();
+	}
+	const w = world(); await w.add();
+	w.gone.set("u1", { key: "u1", base: "w1", name: "build", role: "main", live: false, successor: "u2" } as Found);
+	await w.beat(netOf([])); await w.pass(RATE_MS);
+	assert.deepEqual(w.sent.map((x) => x.state), ["gone"], "a handover is certain at once");
+	w.watches.stopAll();
+});
+
 test("ward-review F010: a change a restart found waiting, on a unit gone by the first reading, ends the watch with gone", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "sb-watches-f010-")), file = join(dir, "watches.json");
 	dirs.push(dir);
@@ -394,7 +419,7 @@ test("ward-review F010: a change a restart found waiting, on a unit gone by the 
 	const b = world({ file, clock: a.clock, net: netOf([]) });
 	b.watches.start();
 	await b.beat(netOf([]));
-	await b.pass(RATE_MS);
+	for (let i = 0; i < 12; i++) await b.pass(10_000);
 	assert.deepEqual(b.sent.map((x) => x.state), ["gone"]);
 	assert.deepEqual(b.watches.list("s1").watches, []);
 });
