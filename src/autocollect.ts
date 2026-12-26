@@ -22,7 +22,7 @@ const KEPT = Symbol.for("pi-straw-boss.auto-sheet");
 interface Reload { dir: string; session: string; memory: SheetMemory }
 const processState = globalThis as Record<symbol, Reload | undefined>;
 export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps) {
-	const memory: SheetMemory = { marks: new Map() }, { marks } = memory, timer = cfg.face?.every ?? every, lang = () => localeOf(cfg.env, guiDir);
+	const memory: SheetMemory = { marks: new Map(), drafts: new Map() }, { marks, drafts } = memory, timer = cfg.face?.every ?? every, lang = () => localeOf(cfg.env, guiDir);
 	const identity = () => ({ session: me(), name: pi.getSessionName() || s.ownName || me().slice(0, 8), remote: Boolean(s.remoteOrigin || d.remote()), subagent: Boolean(cfg.env.PI_SUBAGENT_ID) });
 	const stopped = () => s.autoOn() ? "Auto mode is on. /boss auto off" : identity().remote || identity().subagent || s.isTower || !d.attended() ? "Only the boss at a local, attended terminal can do this." : undefined;
 	const ask = (request: Record<string, unknown>, start: "never" | "boss" = "never") => {
@@ -44,7 +44,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 	const showDraft = (name: string, text: string) => (shutdown ? say : show)(`${lang() === "zh-TW" ? `${name}：你寫的內容沒有保留，請複製：` : `${name}: your words were not kept. Copy them here:`}\n${text}`);
 	const kept = () => {
 		const zh = lang() === "zh-TW";
-		return [memory.draft ? zh ? "草稿已保留，重開同一張卡可繼續。" : "Draft kept. Reopen the same card to continue." : "",
+		return [memory.draft || drafts.size ? zh ? "草稿已保留，重開同一張卡可繼續。" : "Draft kept. Reopen the same card to continue." : "",
 			zh ? `保留 ${marks.size} 張勾選，/boss auto ask 可繼續。` : `${marks.size} marks kept. Resume with /boss auto ask.`].filter(Boolean).join("\n");
 	};
 	const hide = () => s.ui?.setStatus(STATUS, undefined);
@@ -80,6 +80,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			delete processState[KEPT];
 			for (const [key, mark] of saved.memory.marks) marks.set(key, mark);
 			memory.draft = saved.memory.draft;
+			for (const [id, draft] of saved.memory.drafts ?? []) drafts.set(id, draft);
 		}
 		const local = readRound(guiDir);
 		if (local?.state === "collecting") watch(collecting(local));
@@ -94,16 +95,16 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			await Promise.race([done, late.promise]); stop();
 			if (sending) say(zh ? `${cards} 張正在送出，還不知道結果。用 /boss auto ask 核對。` : `Sending ${cards}, result not known yet. Check with /boss auto ask.`);
 		}
-		if (event.reason === "reload" && (marks.size || memory.draft)) {
-			processState[KEPT] = { dir: guiDir, session: ctx.sessionManager.getSessionId(), memory: { marks: new Map(marks), draft: memory.draft } };
+		if (event.reason === "reload" && (marks.size || memory.draft || drafts.size)) {
+			processState[KEPT] = { dir: guiDir, session: ctx.sessionManager.getSessionId(), memory: { marks: new Map(marks), draft: memory.draft, drafts: new Map(drafts) } };
 			say(kept());
 		} else {
 			const words = new Map([...marks.values()].map(m => [m.name, wordsOf(m)]));
-			if (memory.draft && words.get(memory.draft.name) !== memory.draft.text) showDraft(memory.draft.name, memory.draft.text);
+			for (const draft of [memory.draft, ...drafts.values()]) if (draft && words.get(draft.name) !== draft.text) showDraft(draft.name, draft.text);
 			for (const [name, text] of words) if (text) showDraft(name, text);
 			if (marks.size) say(zh ? `${marks.size} 張勾選未保留。` : `${marks.size} marks not kept.`);
 		}
-		marks.clear(); memory.draft = undefined;
+		marks.clear(); drafts.clear(); memory.draft = undefined;
 	});
 
 	async function alert(ctx: ExtensionContext, words: string) {
@@ -178,7 +179,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 				const out = await drawSheet({ showDraft, blocked: (active, label) => questionStatus(pi, active, label), tool: tool || cfg.now() - asked > 1000, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
 				if (out.batch) { batch = true; sending = { cards: out.batch.size, done: over.promise }; }
 				const result = out.batch ? await send(out.batch, ac.signal, zh) : out.reason;
-				return [...out.changed, result, ...(!shutdown && (!out.batch || marks.size) ? [kept()] : [])].join("\n");
+				return [...out.changed, result, ...(!shutdown && (!out.batch || marks.size || drafts.size) ? [kept()] : [])].join("\n");
 			}));
 		} catch (e) { message = `${String(e)}\n${kept()}`; } finally { signal?.removeEventListener("abort", abort); active = undefined; void status(); }
 		if (!shutdown) tell(message); else if (batch) say(message);
