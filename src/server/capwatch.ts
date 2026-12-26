@@ -312,7 +312,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				if (await send(e, now)) sent[UESCALATED + r.session] = now;
 			}
 			// An unattended device's mains: waits nobody was asked about for a day, and a model a main could not get; then all that is new goes to the controller's side.
-			for (const f of own?.look(dev.mains, bySession, caps, underKeys) ?? []) {
+			for (const f of own?.look(dev.mains, bySession, caps, underKeys, !held && (dev.budget ? dev.points * 2 < dev.budget : dev.points === 0)) ?? []) {
 				own!.raise(f.kind, f.row, f.episode, f.text, bySession.get(f.row.session)?.openedFor);
 				if (await send({ ...of(f.kind, f.row), text: f.text, ...(f.kind === "waits" ? { mainText: f.text } : {}) }, now)) own!.told(f);
 			}

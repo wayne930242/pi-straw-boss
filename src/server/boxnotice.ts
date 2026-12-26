@@ -13,13 +13,16 @@ const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 export const WAITS_MS = DAY;
 /** A main with nothing open rests this long before it is named as one that can be closed. */
 export const FINISHED_MS = 2 * HOUR;
+/** A main whose todos all wait, on a device with room, is named after this long without work, and then again each `IDLE_AGAIN_MS`: a wait nobody can end otherwise leaves the device standing still in silence (boss 2026-12-27). */
+export const IDLE_MS = 30 * MIN;
+const IDLE_AGAIN_MS = 4 * HOUR;
 /** A notice that could not go for this long is dropped, with a line in the log. */
 export const BOX_KEEP_MS = 7 * DAY;
 /** `waitsOn` alone, without a date: `todoDeadlines` gives it the last instant there is. */
 const NEVER = 8.64e15;
 const NAMED = 3;
 
-export type BoxKind = "stale" | "under-30m" | "waits" | "model" | "finished";
+export type BoxKind = "stale" | "under-30m" | "waits" | "model" | "finished" | "idle";
 export interface BoxNotice { kind: BoxKind; session: string; name: string; workspace: string; text: string; at: number }
 /** What the looks know of one main: when it was last on the net, its last move, its todo list and since when it is that list, when it was last asked about its waits, the model miss that was told, and the last episode raised of each kind. */
 interface Known { seen: number; acted?: number; list?: number; listAt?: number; asked?: number; model?: string; raised?: Partial<Record<BoxKind, string>>; leftOut?: true }
@@ -69,6 +72,12 @@ const q = (s: string) => JSON.stringify(s);
 const span = (ms: number) => (ms >= 2 * DAY ? `${Math.floor(ms / DAY)} d` : ms >= 2 * HOUR ? `${Math.floor(ms / HOUR)} h` : `${Math.max(1, Math.floor(ms / MIN))} min`);
 export const waitsText = (name: string, waits: ReturnType<typeof wordWaits> & object, since: number) => `capacity waits · main ${q(name)} · every open todo waits, and its list has not changed for ${span(since)} · ${waits.slice(0, NAMED).map((t) => `#${t.id} ${q(t.subject.slice(0, 60))} waits for ${t.on !== undefined ? q(t.on) : "something in words"}`).join(", ")}${waits.length > NAMED ? `, +${waits.length - NAMED} more` : ""} · is it still so? Finish it, date it (until), link it (waitsOn todo:, ticket:, car:), or ask the one it names`;
 
+const idleText = (name: string, c: MainCap, since: number) => {
+	const links = new Map((c.waits ?? []).map((w) => [w.id, w.links.join(" ")])), todos = c.todos ?? [];
+	const named = todos.slice(0, NAMED).map((t) => `#${t.id} waits on ${cut(t.on ?? (links.get(t.id) || "a date or another todo"), 80)}`).join("; ");
+	return `capacity idle · main ${q(name)} · no work for ${span(since)}, the device has room · ${c.open} open, all waiting${named ? `: ${named}` : ""}${todos.length > NAMED ? "; …" : ""}`;
+};
+
 /** One flag of a look, beside the ones the watch raises itself: `episode` is what makes it the same notice at the next look. */
 export interface BoxFlag { kind: "waits" | "model"; row: MainRow; text: string; episode: string }
 
@@ -92,6 +101,8 @@ export function openBox(d: BoxDeps) {
 		const waiting = cars();
 		return waiting && !waiting.has(row.session);
 	};
+	/** Whether every open todo of a main waits while nothing of its own runs: no other notice speaks of it then. */
+	const resting = (row: MainRow, c: MainCap, m: MainFacts) => c.open > 0 && !row.stale && row.hold === "deferred" && !row.line && !row.standing && !m.workers.length && !m.commanding && m.paneStatus !== "working";
 	/** What a look read, for the notices that wait: `under`, the mains there is room for now. */
 	let last: { rows: ReadonlyMap<string, MainRow>; facts: ReadonlyMap<string, MainFacts>; files: ReadonlyMap<string, MainCap>; under: ReadonlySet<string>; cars: () => ReadonlySet<string> | undefined } | undefined;
 	/** A notice as things stand now: it goes, it is over (with the reason), or it waits for a look that can tell. */
@@ -104,6 +115,7 @@ export function openBox(d: BoxDeps) {
 		// A main can keep working without using the spare capacity. Only the end of that spell cancels the escalation.
 		if (p.kind === "under-30m") return last!.under.has(p.session) ? "goes" : { over: "there is no room for it now" };
 		if (lastMove(m, r) > p.at) return { over: "the main moved" };
+		if (p.kind === "idle") return (r.listAt ?? 0) <= p.at && resting(row, c, m) ? "goes" : { over: "its todos changed, or it has free work or runs" };
 		if (p.kind === "waits") return (r.listAt ?? 0) <= p.at && wordWaits(c, d.now())?.length ? "goes" : { over: "its todos changed" };
 		if (p.kind === "finished") return c.open ? { over: "it has work" } : closable(row, c, m, r, last!.cars) ? "goes" : "waits";
 		if (!c.open) return { over: "its todos are done" };
@@ -124,7 +136,7 @@ export function openBox(d: BoxDeps) {
 			});
 		},
 		/** What this look finds beyond the watch's own flags: the waits nobody was asked about for a day, a model a main could not get, and, raised here, the mains that can be closed. */
-		look(rows: readonly MainRow[], facts: ReadonlyMap<string, MainFacts>, caps: readonly MainCap[], under: ReadonlySet<string>): BoxFlag[] {
+		look(rows: readonly MainRow[], facts: ReadonlyMap<string, MainFacts>, caps: readonly MainCap[], under: ReadonlySet<string>, room = false): BoxFlag[] {
 			const now = d.now(), files = new Map(caps.map((c) => [c.session, c])), flags: BoxFlag[] = [];
 			let read = false, found: ReadonlySet<string> | undefined;
 			const cars = () => { if (!read) [read, found] = [true, d.cars ? d.cars() : new Set<string>()]; return found; }; // asked for only when a main could be named
@@ -142,6 +154,8 @@ export function openBox(d: BoxDeps) {
 				const miss = c.model && `${c.model.wanted}>${c.model.runs}`;
 				if (miss && r.model !== miss) flags.push({ kind: "model", row, text: `capacity model · main ${q(row.name)} · runs on ${c.model!.runs}, not on ${c.model!.wanted}${c.model!.why ? `: ${c.model!.why}` : ""}`, episode: miss });
 				else if (!miss) delete r.model;
+				const still = now - (lastMove(m, r) || now);
+				if (room && still >= IDLE_MS && resting(row, c, m)) box.raise("idle", row, `${lastMove(m, r)}:${Math.floor((still - IDLE_MS) / IDLE_AGAIN_MS)}`, idleText(row.name, c, still), m.openedFor);
 				if (closable(row, c, m, r, cars)) box.raise("finished", row, String(lastMove(m, r)), "", m.openedFor);
 			}
 			return flags;
@@ -203,7 +217,7 @@ const sizeOf = (text: string) => Array.from(text).length;
 export function message(pending: readonly BoxNotice[], now: number): { text: string; what: string; sent: BoxNotice[] } {
 	const ago = (p: BoxNotice) => (now - p.at >= 2 * MIN ? ` (found ${span(now - p.at)} ago)` : "");
 	const made = (sent: BoxNotice[], textOf = (p: BoxNotice) => p.text) => {
-		const count = (["stale", "under-30m", "waits", "model", "finished"] as const).flatMap((k) => ((n) => (n ? [`${n} ${k}`] : []))(sent.filter((p) => p.kind === k).length)).join(", "), mains = new Set(sent.map((p) => p.session)).size;
+		const count = (["stale", "under-30m", "waits", "model", "finished", "idle"] as const).flatMap((k) => ((n) => (n ? [`${n} ${k}`] : []))(sent.filter((p) => p.kind === k).length)).join(", "), mains = new Set(sent.map((p) => p.session)).size;
 		const what = `${mains} main${mains === 1 ? "" : "s"} of this unattended device: ${count}`, done = sent.filter((p) => p.kind === "finished").map((p) => `${q(p.name)} (session ${p.session})${ago(p)}`);
 		return { what, sent, text: [`sb: ${what}.`, ...sent.filter((p) => p.kind !== "finished").map((p) => `- ${textOf(p)}${ago(p)}`), ...(done.length ? [`- finished, can be closed: at rest for 2 h with no open todo, child or car: ${done.join(", ")}`] : []), "Each main was told what it can do itself. Yours is the rest: answer what a todo waits for on your side, give a main work, or have a finished one closed."].join("\n") };
 	};

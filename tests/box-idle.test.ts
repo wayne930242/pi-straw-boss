@@ -180,8 +180,9 @@ test("every todo waits, in words: after a day without a change of the list the m
 	assert.equal((e.at - at) / MIN, 24 * 60 + 1);
 	assert.equal(e.text, 'capacity waits · main "api" · every open todo waits, and its list has not changed for 24 h · #1 "Ship the export" waits for "the duty main on the Mac", #2 "Fix APP-12" waits for "acme\'s answer", #4 "Tidy up" waits for "Friday", +1 more · is it still so? Finish it, date it (until), link it (waitsOn todo:, ticket:, car:), or ask the one it names');
 	assert.deepEqual([e.main, e.mainText, e.standing], ["s-a", e.text, "s-st"], "the main and this device's standing main");
-	assert.equal(link.sent.length, 1);
-	assert.ok(link.sent[0]!.text.includes(e.text));
+	const asked = link.sent.filter((m) => /waits/.test(m.what)); // `idle` goes on its own clock (box-delegate.test.ts)
+	assert.equal(asked.length, 1);
+	assert.ok(asked[0]!.text.includes(e.text));
 	await pass(watch, 23 * 60);
 	assert.equal(w.of("s-a", "waits").length, 1);
 	await pass(make(), 62); // another server start in between repeats nothing

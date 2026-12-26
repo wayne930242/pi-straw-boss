@@ -1,12 +1,14 @@
 import { ticketField } from '../boardticket.ts';
 import { isCode, isName } from '../train/spec.ts';
 
+/** The first 8 digits of a session id made between 2025 and 2030 (UUIDv7, its clock first): in free text it names a main, not a commit. A link written as `car:` stays what it says. */
+const isSessionStart = (t: string) => /^01(9[4-9a-f]|[ab][0-9a-f])[0-9a-f]{4}$/i.test(t);
 /** Only these whole tokens are worth checking against the car book and train board. Never keep the prose. */
 export function waitLinks(value: unknown) {
 	const list = parseLinks(value);
 	if (list !== undefined) return list === 'invalid' ? undefined : list;
 	if (typeof value !== 'string') return;
-	const links = [...new Set(value.split(/\s+/).flatMap(t => /^[a-f\d]{7,40}$/i.test(t) ? [`car:${t.toLowerCase()}`] : isCode(t) ? [`train:${t}`] : []))];
+	const links = [...new Set(value.split(/\s+/).flatMap(t => /^[a-f\d]{7,40}$/i.test(t) && !isSessionStart(t) ? [`car:${t.toLowerCase()}`] : isCode(t) ? [`train:${t}`] : []))];
 	if (links.length) return { links, inferred: true as const };
 }
 

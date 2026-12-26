@@ -210,7 +210,7 @@ test("a change to the words of a wait alone ends the kept notice even when every
 	await pass(watch, 1);
 	w.clock.advance(24 * HOUR);
 	await pass(watch, 1);
-	assert.deepEqual(pending(w).map((p) => p.kind), ["waits"]);
+	assert.deepEqual(pending(w).map((p) => p.kind).sort(), ["idle", "waits"]);
 	w.cap("s-a", [{ id: 1, until: NEVER, on: "a merge" }]);
 	link.up = true;
 	await pass(watch, 1);
@@ -244,7 +244,7 @@ test("after nine hours offline only what is still true goes: a main that moved, 
 	for (const n of ["rests", "busy"]) w.cap(`s-${n}`, []);
 	link.up = false;
 	await pass(watch, 24 * 60 + 5);
-	assert.deepEqual(pending(w).map((p) => `${p.kind} ${p.name}`).sort(), ["finished busy", "finished rests", "stale closed", "stale finished", "stale moved", "stale still", "waits linked", "waits waits"]);
+	assert.deepEqual(pending(w).map((p) => `${p.kind} ${p.name}`).sort(), ["finished busy", "finished rests", "idle linked", "idle waits", "stale closed", "stale finished", "stale moved", "stale still", "waits linked", "waits waits"]);
 	const at = (n: string) => w.mains.find((m) => m.session === `s-${n}`)!;
 	at("moved").worked = w.clock.now(); // and rests again since
 	w.cap("s-finished", []); at("finished").worked = w.clock.now();
@@ -255,7 +255,7 @@ test("after nine hours offline only what is still true goes: a main that moved, 
 	link.up = true;
 	await pass(watch, 1);
 	assert.equal(link.sent.length, 1);
-	assert.equal(link.sent[0]!.what, "3 mains of this unattended device: 1 stale, 1 waits, 1 finished");
+	assert.equal(link.sent[0]!.what, "3 mains of this unattended device: 1 stale, 1 waits, 1 finished, 1 idle");
 	assert.deepEqual(["still", "moved", "finished", "closed", "waits", "linked", "rests", "busy"].filter((n) => link.sent[0]!.text.includes(`"${n}"`)), ["still", "waits", "rests"]);
 	await pass(watch, 31);
 	assert.equal(link.sent.length, 2, "the one that moved rests again: a new notice");
@@ -332,4 +332,36 @@ test("a main that turns out to be another device's, or a delegate that changes, 
 	[hears, link.up] = [false, true];
 	await pass(watch, 5);
 	assert.deepEqual([link.sent, pending(w)], [[], []]);
+});
+
+// ---- a box that stands still although every todo waits (boss 2026-12-27)
+
+test("a box main at rest whose todos all wait is named after 30 minutes and every 4 hours, whatever they wait for", async () => {
+	const { w, make, pass, link } = box({ budget: 16 }), watch = make();
+	w.cap("s-a", [{ id: 3, subject: "Send the change", until: NEVER, on: "car:0a1b2c3" }], { waits: [{ id: 3, links: ["car:0a1b2c3"], since: [0], rev: 0 }] } as never);
+	await pass(watch, 29);
+	assert.equal(link.sent.length, 0);
+	await pass(watch, 3);
+	assert.equal(link.sent.length, 1);
+	assert.match(link.sent[0]!.what, /1 idle/);
+	assert.match(link.sent[0]!.text, /capacity idle .* no work for 30 min.*#3 .*car:0a1b2c3/);
+	await pass(watch, 230);
+	assert.equal(link.sent.length, 1);
+	await pass(watch, 12);
+	assert.equal(link.sent.length, 2);
+	w.mains[0]!.worked = w.clock.now();
+	await pass(watch, 20);
+	assert.equal(link.sent.length, 2, "work ends the episode");
+});
+test("no idle notice while the box is half busy, or the main has a child or a running turn", async () => {
+	for (const busy of ["child", "turn", "points"] as const) {
+		const { w, make, pass, link } = box({ budget: 4 }), watch = make();
+		w.mains = [w.main("s-a"), w.main("s-b")];
+		for (const s of ["s-a", "s-b"]) w.cap(s, [{ id: 1, until: NEVER, on: "car:0a1b2c3" }]);
+		if (busy === "child") for (const m of w.mains) m.workers = ["builder"];
+		if (busy === "turn") for (const m of w.mains) m.paneStatus = "working";
+		if (busy === "points") w.mains[1]!.workers = ["b1", "b2"];
+		await pass(watch, 90);
+		assert.deepEqual(link.sent.filter((m) => /idle/.test(m.what)), [], busy);
+	}
 });

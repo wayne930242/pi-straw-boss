@@ -13,6 +13,13 @@ test('free text indexes only whole potential heads and codes for verification in
 	const index = waitIndexer()({ tasks: [{ id: 38, status: 'pending', metadata: { waitsOn: 'after MP-1 817D7EBF1 123abc 2026-12-09-a x817d7ebf1' } }] }, 50);
 	assert.deepEqual(index, { waits }); assert.deepEqual(readWaitIndex({ ...index }), index);
 });
+test('the short id of a session in free text is no car', () => {
+	const at = (waitsOn: string) => waitIndexer()({ tasks: [{ id: 3, status: 'pending', metadata: { waitsOn } }] }, 50).waits;
+	assert.equal(at('01a2a3ee pushes the branch'), undefined);
+	assert.equal(at('01a2a3ee-72cf-732c-9d65-37ae5c074d55 answers'), undefined);
+	assert.deepEqual(at('01a2a3ee7 lands')?.[0]?.links, ['car:01a2a3ee7'], 'a longer head stays one');
+	assert.deepEqual(parseLinks('car:01a2a3ee'), { links: ['car:01a2a3ee'] }, 'a link written as one stays one');
+});
 test('a fresh snapshot repairs old move proofs without evicting the most recent local closure on reload', () => {
 	const uid = 't_abcdefghij', moved = { moveId: 'm1', from: '01a253b4', to: 'pool', status: 'pending' };
 	const others = Array.from({ length: 70 }, (_, i) => ({ id: i + 2, status: 'completed' }));
