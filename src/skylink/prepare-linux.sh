@@ -209,8 +209,8 @@ sweep() {
   left=$(find /dev/shm -xdev -mindepth 1 -uid "$uid" -print -quit)
   [[ -z $left ]] || fail 'guest files remain in /dev/shm'
   local kind flag entries object
-  for kind in shm msg; do
-    if [[ $kind == shm ]]; then flag=-m; else flag=-q; fi
+  for kind in shm msg sem; do
+    case $kind in shm) flag=-m ;; msg) flag=-q ;; sem) flag=-s ;; esac
     entries=$(ipc_ids "$kind")
     while read -r object; do
       [[ $object =~ ^[0-9]+$ ]] || continue
@@ -290,6 +290,7 @@ getent ahosts registry.npmjs.org >/dev/null
 curl -qfsS --max-time 15 https://registry.npmjs.org/-/ping >/dev/null
 ipcmk -M 4096 >/dev/null
 ipcmk -Q >/dev/null
+ipcmk -S 1 >/dev/null
 shm=$(mktemp /dev/shm/skylink.XXXXXXXX)
 printf x > "$shm"
 printf '%s\n' "$shm"

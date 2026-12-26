@@ -53,6 +53,15 @@ test("a live borrower outlasts a twenty-minute sleep, but a reused pid is not th
 	a.ticket.pulse(); assert.ok(existsSync(join(w.dir, "wake")));
 });
 
+test("a borrowed entry whose file is fresh asks no process for its start time", () => {
+	const w = world(), a = w.join("borrow");
+	a.line.change(t => t.put({ ...a.ticket.entry, away: "box", started: "start" })); a.ticket.pulse();
+	let asked = 0;
+	const other = openLine({ root: w.root, line: "box2", now: w.wall.now, alive: () => true, startOf: () => { asked++; return "start"; } });
+	assert.equal(other.look().waiters[0]?.entry.away, "box"); assert.equal(asked, 0);
+	w.wall.advance(4 * MIN); assert.equal(other.look().waiters[0]?.entry.away, "box"); assert.ok(asked > 0);
+});
+
 test("a turn passes in the order of arrival, and one ends before the next begins", () => {
 	const w = world(), a = w.join("a");
 	w.wall.advance(1000);

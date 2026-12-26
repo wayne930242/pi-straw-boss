@@ -91,9 +91,9 @@ The filter can still allow LAN hosts with public IPv6 addresses and outside serv
 1. First pass the interrupted SSH test on Linux.
    On the host, check that DNS uses `127.0.0.53` and SSH admits only `skylink` of the two new accounts, by forced command only.
    Check that production services neither rely on free space in `/dev/shm` nor trust this host's public IP.
-   Save `sudo nft list ruleset` and `sudo getfacl -p OWNER_HOME WORK_DIRECTORY` using both physical paths.
+   Save `sudo nft list ruleset`, `sudo ipcs -a` and `sudo getfacl -p OWNER_HOME WORK_DIRECTORY` using both physical paths.
 2. Run `sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY` on the host and wait for the `Skylink guest:` success line.
-3. Run `sudo bash prepare-linux.sh --self-test` with no guest work running.
+3. With no guest work running, run `sudo systemctl reload skylink-filter`, then `sudo bash prepare-linux.sh --self-test`.
    It tests both accounts outside the sandbox, checks the installed files and live filter, then tests linger, private addresses, DNS, the npm registry and cleanup after revocation.
    Compare the live table with `/etc/skylink/filter.nft` and confirm no other firewall rules changed.
 4. On the client run `node "$cli" skylink add HOST --closed`.
@@ -102,7 +102,11 @@ The filter can still allow LAN hosts with public IPv6 addresses and outside serv
    Confirm from inside a check that the owner's files, localhost and the private overlay are inaccessible.
 6. During a check, run `sudo /usr/local/sbin/skylink-grant ID` on the host and answer no to all three questions.
    `pgrep -u skylink-guest` must find nothing, `/var/lib/systemd/linger/skylink-guest` must not exist and `sudo find /dev/shm -user skylink-guest` must print nothing.
+   Compare `sudo ipcs -a` with the saved copy: nothing of the guest may remain.
    Only then restore the intended grants and list a reviewed project.
+
+**Do not reload or restart nftables, or run `nft -f` by hand, while a check runs.**
+That can leave the running check without its filter; new checks are refused until the filter is back.
 
 **Stop and undo** if a protected folder or private address is reachable, a guest process survives, another firewall rule or service changes, or production load or disk space suffers.
 Revoke first, run `node "$cli" skylink remove HOST --stop` on the client if paired, then `sudo bash prepare-linux.sh --undo` on the host.

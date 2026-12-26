@@ -91,9 +91,9 @@ node "$cli" turn run --line mac --anywhere --what tests --est 5-10m -- npm test
 1. 先在 Linux 通過 SSH 中途斷線的測試。
    確認主機的 DNS 使用 `127.0.0.53`，兩個新帳號中只有 `skylink` 能登入 SSH，而且只能執行指定指令。
    確認正式服務不依賴 `/dev/shm` 的剩餘空間，也不會憑這台主機的公開 IP 放行。
-   把擁有者的家目錄和工作目錄換成實際路徑，保存 `sudo nft list ruleset` 和 `sudo getfacl -p OWNER_HOME WORK_DIRECTORY` 的輸出。
+   把擁有者的家目錄和工作目錄換成實際路徑，保存 `sudo nft list ruleset`、`sudo ipcs -a` 和 `sudo getfacl -p OWNER_HOME WORK_DIRECTORY` 的輸出。
 2. 在主機執行 `sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY`，等到出現以 `Skylink guest:` 開頭的成功訊息。
-3. 趁沒有訪客工作時執行 `sudo bash prepare-linux.sh --self-test`。
+3. 趁沒有訪客工作時執行 `sudo systemctl reload skylink-filter`，再執行 `sudo bash prepare-linux.sh --self-test`。
    它會在沙箱外測試兩個帳號、核對已安裝的檔案和生效的防火牆規則，再測試登出後常駐、私有位址、DNS、npm 套件來源和撤權後的清理。
    比對生效的規則與 `/etc/skylink/filter.nft`，確認其他防火牆規則沒變。
 4. 在用戶端執行 `node "$cli" skylink add HOST --closed`。
@@ -102,7 +102,11 @@ node "$cli" turn run --line mac --anywhere --what tests --est 5-10m -- npm test
    從檢查內確認讀不到擁有者的檔案，也連不上本機和虛擬內網。
 6. 在檢查執行期間，於主機執行 `sudo /usr/local/sbin/skylink-grant ID`，三項都回答否。
    `pgrep -u skylink-guest` 必須找不到行程，`/var/lib/systemd/linger/skylink-guest` 不得存在，`sudo find /dev/shm -user skylink-guest` 也不應列出任何檔案。
+   比對 `sudo ipcs -a` 與先前的紀錄，不得留下訪客的項目。
    確認後才恢復需要的權限，加入已審查的專案。
+
+**檢查執行期間，不要重新載入或重啟 nftables，也不要手動執行 `nft -f`。**
+這可能讓執行中的檢查失去防火牆限制；規則恢復前，新的檢查一律拒絕。
 
 **遇到以下任一情況就停止並還原**：能讀取受保護的目錄或連上私有位址，撤權後還有訪客行程，其他防火牆規則或服務有變，或正式主機的負載或磁碟空間受到影響。
 先撤權；若已配對，在用戶端執行 `node "$cli" skylink remove HOST --stop`，再於主機執行 `sudo bash prepare-linux.sh --undo`。

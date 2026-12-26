@@ -63,7 +63,7 @@ export async function start(io: IO, h: Host, q: { run: string; cap: number; setu
 	} catch (e) {
 		if (!(e instanceof Refused)) {
 			try { await request(io, h, { op: "stop", run: q.run }, undefined, undefined, 12000); }
-			catch { throw new UnconfirmedStop(`could not confirm ${h.host} stopped ${q.run}; not repeating it locally`); }
+			catch { throw new UnconfirmedStop(`could not confirm ${h.host} stopped ${q.run}; not repeating it locally. There is no result: check ${h.host} before you run it again. Your place stands for 15 minutes`); }
 		}
 		throw e;
 	} finally { clearInterval(timer); }
