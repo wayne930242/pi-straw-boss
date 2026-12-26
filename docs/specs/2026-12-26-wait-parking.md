@@ -31,4 +31,5 @@ It delivers retained mail to the same session on reconnect. Refuse a pause that 
 Retain the role, topic and claim lease until the owner returns, the boss drops the wait, or final recovery fails past the deadline without a successor.
 No handoff file, ticket or pool post is made.
 A plain wrap still ends the role. An ordinary quit still needs an explicit revive.
+After a rollback to 0.192.1, sb reports parked mains as ended; use `/boss revive` or `pi --session` to reopen the same conversations.
 `tests/park-conversation.test.ts` runs pi and the extension in an isolated state folder with an offline model and simulated Herdr and broker transports. It closes the pane, lets a shell check return 75 then 0 and verifies one reopen with the previous turn and todo intact.
