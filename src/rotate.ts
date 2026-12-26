@@ -113,6 +113,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 		const now = cfg.now(), claims = recordOf(claimHistory()(s.branch(), now)), from = me(), o = { from, ...(s.file ? { file: s.file } : {}), name: pi.getSessionName() || s.ownName || from.slice(0, 8), pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), ...(bossWrote(s) && { bossWrote: true as const }), owed: owedOf(s.branch(), from, now), now };
 		const topic = d.topics.current();
 		let transferId: string | undefined, asked = false, resigned = false;
+		let command: ReturnType<NonNullable<typeof s.command>["rotation"]>;
 		const live = checked.inventory && liveSource(k, checked.inventory, checked.monitor, checked.active, p.handoff);
 		const rollback = async (why: string): Promise<void> => {
 			delete s.fence?.switching;
@@ -142,18 +143,20 @@ export function createRotate(k: Kit, d: RotateDeps) {
 				saveRotation(pi, s, { from, file: o.file!, transferId });
 			}
 			if (s.fence) s.fence.switching = true;
+			command = s.command?.rotation();
 			resigned = true;
 			d.membership.resign(); // inside the try (rotate review round 4, F009): a throw here is a stop before the teardown, rolled back as one; nothing awaits between it and newSession
 			asked = true;
 			const out = await c.newSession({ ...(o.file ? { parentSession: o.file } : {}), setup: async sm => {
 				const write = () => handOn(sm, { ...p, claims, carry, ...manual, ...(live && { restored: true }), ...(transferId && { transferId }), ...(todosPath ? { todosPath } : {}) }, { ...o, ...(topic ? { topic } : {}) });
 				if (live) live.bind(sm, write); else write();
+				command?.pass(sm.getSessionId());
 			} });
 			if (out?.cancelled && !torn) return rollback("pi cancelled the new session (an extension's session_before_switch refused it)");
 		} catch (error) {
 			if (!torn) return rollback(`${asked ? "pi could not start the new session" : resigned ? "this main could not step down" : "rotation preparation failed"}: ${clean((error as Error).message, 200)}`);
 			process.stderr.write(`straw-boss: the rotation of session ${from} failed after pi ended it: ${(error as Error).message} ${live ? 'Do not reclaim or replay commands. Verify the same transfer with the tower.' : transferId ? recovery(from, transferId) : ''}\n`);
-		}
+		} finally { command?.finish(torn); }
 	}
 
 	pi.registerCommand(ROTATE_COMMAND, {

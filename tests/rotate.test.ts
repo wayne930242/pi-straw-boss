@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
-import { type Agent, World } from "./fakes.ts";
+import { type Agent, until, World } from "./fakes.ts";
 import { attachLedger } from "./ledger-fake.ts";
 import { active, adopted, manual, monitor, transferId } from './transfer-world.ts';
 import { repos } from "./topic-fixture.ts";
@@ -103,6 +103,18 @@ async function main(o: { watches?: unknown[]; teamWork?: boolean; entries?: { cu
 	writeFileSync(handoff, "# Handoff\n- goal: mind the box\n");
 	return { m, r, moves, handoff, runtime: piRuntime(m, { moves }) };
 }
+
+test("the command lock survives teardown until setup knows the heir; the new main needs no confirmation", async () => {
+	const { m, moves, handoff } = await main(), file = join(world.stateDir, "command", "local", "main.lock");
+	ctxOf(m).hasUI = true;
+	const claim = m.tool("boss_duty", { command: true, reason: "receive questions" });
+	await Promise.race([claim.then(() => assert.fail("no confirm")), until(() => m.dialogs.length === 1, "the command confirm")]);
+	m.dialogs.at(-1)!.settle(true); await claim;
+	const runtime = piRuntime(m, { moves, between: async () => assert.equal(JSON.parse(readFileSync(file, "utf8")).train, m.id) });
+	await rotate(m, { handoff, reason: "next context" });
+	assert.equal(JSON.parse(readFileSync(file, "utf8")).train, NEXT);
+	assert.equal(runtime.next()!.dialogs.length, 0);
+});
 
 test("F008 a main a tower opened stays the boss's after a rotation once he wrote in it: its wrap asks him, and closes by itself only when he never did", async () => {
 	for (const typed of [undefined, "here", "before an earlier rotation"]) {

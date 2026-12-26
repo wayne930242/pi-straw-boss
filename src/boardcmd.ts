@@ -1,3 +1,4 @@
+import { commandOwner } from "./seat.ts";
 import { clean } from "./board.ts";
 import { lineEntries } from "./boardline.ts";
 import { capDir, readCaps, readDevice } from "./capacity.ts";
@@ -17,5 +18,6 @@ export function boardCommand(o: { dir: string; now: number; net: BoardReadInput[
 	const caps = readCaps(capDir(o.dir), o.now), mains = liveMains(o.net, o.now, (text) => clean(text, 40), caps, queueActivities(dirname(o.dir), o.now)).map((m) => (m.commanding ? { ...m, state: "commanding" } : m));
 	const dev = readDevice(capDir(o.dir), o.now); // the capacity row the sb server writes (docs/specs/2026-11-24-capacity.md)
 	const pool = poolRows(dirname(o.dir)); // the work pool's open and claimed items (docs/specs/2026-12-02-todo-pool.md)
-	return [boardText(boardRows(lineEntries(o.dir, o.now, caps), mains, o.now, new Set(o.net.sessions.map((s) => s.id)), dev), o.now, dev, [...boardHeavy(dirname(o.dir), o.now), ...holdLines(capDir(o.dir), o.now), ...jobLines(dirname(o.dir), o.now)]), ...(pool.length ? [`Pool: ${pool.length} item${pool.length === 1 ? "" : "s"}`, ...poolText(pool, o.now)] : [])].join("\n");
+	const command = commandOwner(dirname(o.dir), o.now);
+	return [...(command === undefined ? [] : [command ? `Command center: ${clean(o.net.sessions.find(s => s.id === command)?.name ?? command, 80)}` : "Command center vacant. Appoint a local main with boss_duty command: true."]), boardText(boardRows(lineEntries(o.dir, o.now, caps), mains, o.now, new Set(o.net.sessions.map((s) => s.id)), dev), o.now, dev, [...boardHeavy(dirname(o.dir), o.now), ...holdLines(capDir(o.dir), o.now), ...jobLines(dirname(o.dir), o.now)]), ...(pool.length ? [`Pool: ${pool.length} item${pool.length === 1 ? "" : "s"}`, ...poolText(pool, o.now)] : [])].join("\n");
 }

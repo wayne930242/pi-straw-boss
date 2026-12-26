@@ -66,6 +66,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (role() === "train") return "A train does not wrap up: it ends with its milestone report and the tower closes it";
 		if (role() !== "main") return "Only a tab's main agent wraps up; a chatter's work ends with its main's";
 		if (s.remoteOrigin || d.remote()) return "A teammate's turn cannot wrap up this main";
+		if (s.command?.held()) return "Hand over the command center or give it up with boss_duty command: false before wrapping up";
 		if (d.duty() === "standing") return "A standing main has no end: only the boss closes it (/boss close)";
 		if (d.duty() === "worker") return "A worker ends with its one call_tower why: milestone, its final report: the tower closes it then";
 		if (s.openedBy?.startsWith("link:")) return `A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) is closed by that device's stop or the tower, not by ${command ? "/boss wrap" : "boss_wrap"}`;

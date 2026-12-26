@@ -126,7 +126,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		auto.running(() => runMode.active());
 		runKind = () => runMode.kind;
 		mainDuty.promptsOff(() => briefing.off());
-		mainDuty.onPass(() => void presence.publish()); // the sidebar's star goes with the seat
+		mainDuty.onPass(() => { briefing.rebrief(); void presence.publish(); });
 		mainDuty.onWrite(({ from, to, why, lead }) => (kit.s.isMain && roles.remember("main"), briefing.rebrief(), void presence.publish(), void digest.note(kit.s.at.workspaceId, `${kit.s.ownName || pi.getSessionName() || kit.me().slice(0, 8)} kind ${from ?? "none"}→${to}${lead ? " (project lead)" : ""}: ${why}`).catch(() => {})));
 		look?.holdWhile(() => runMode.mode === "run" || Boolean(pi.getFlag("sb-run")));
 		const guard = createGuard(kit, { ...election, openTower: reach.openTower, roles });

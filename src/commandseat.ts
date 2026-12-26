@@ -1,0 +1,82 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { asBoss } from "./autoscope.ts";
+import type { Session } from "./herdr.ts";
+import { commandOwner, commandRecord } from "./seat.ts";
+import type { Kit } from "./state.ts";
+
+/** The id in seat.json is the grant, not an entry on a session branch: returning to an old branch can never restore a surrendered seat. */
+export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed: () => void) {
+	const seat = commandRecord(guiDir);
+	let release: (() => void) | undefined, rotating = false, asking = false;
+	const held = () => !!release;
+	const leave = () => { release?.(); release = undefined; };
+	const eligible = () => s.isMain && !s.stopped && !s.closing && !s.isTower && !s.isTrain && !s.openedBy?.startsWith("link:") && (!s.duty || s.duty === "coordinator" || s.duty === "standing");
+	const pass = (to: string) => {
+		if (!release) return;
+		const at = cfg.now();
+		seat.write({ at, heir: to, until: at + 60_000 });
+		leave();
+		if (!rotating) changed();
+	};
+	const take = (restore: boolean) => {
+		const id = me();
+		if (!id || !eligible()) throw new Error("Only a local coordinator or standing main can hold the command center");
+		const lock = seat.lock(id);
+		if (!lock.ok) throw new Error(`Command center unavailable${lock.holder ? `: session ${lock.holder.train}` : ""}`);
+		try {
+			const record = seat.read(), at = cfg.now();
+			if (restore && (record.heir ?? record.holder) !== id) return;
+			if (record.heir && record.heir !== id && at < (record.until ?? 0)) throw new Error(`The command center is passing to ${record.heir}`);
+			seat.write({ at, holder: id });
+			release = lock.release;
+		} finally { if (!release) lock.release(); }
+		changed();
+	};
+	const resume = () => {
+		if (rotating) return;
+		if (!eligible()) return leave();
+		if (release || s.saved.successor) return;
+		const record = seat.read();
+		if ((record.heir ?? record.holder) === me()) try { take(true); } catch (error) { tell(`Cannot restore the command center: ${(error as Error).message}`, "warning"); }
+	};
+	pi.on("session_shutdown", e => {
+		if (rotating) return; // newSession.setup is the first point where pi knows the new id
+		try { if (release && e.reason === "reload") pass(seat.read().holder!); } finally { leave(); }
+	});
+	// A successor can start its first turn before the predecessor has committed the handover.
+	for (const event of ["before_agent_start", "agent_settled", "tool_result"] as const) pi.on(event as "agent_settled", () => { if (!release && (s.saved.handoverFrom || event === "before_agent_start")) resume(); });
+	return {
+		held, resume, pass,
+		rotation() {
+			if (!release) return;
+			rotating = true;
+			return { pass, finish(torn: boolean) { rotating = false; if (torn) leave(); else resume(); } };
+		},
+		async change(want: boolean, reason: string, signal: AbortSignal | undefined, ctx: ExtensionContext | undefined, remote: () => boolean, read: () => Promise<{ sessions: Session[] }>) {
+			const id = me(), check = () => {
+				if (remote()) throw new Error("A teammate's turn cannot change the command center");
+				if (!eligible() || id !== me() || s.saved.successor || s.handing || rotating) throw new Error("Only a local coordinator or standing main can change the command center before handover");
+			};
+			check();
+			if (asking) throw new Error("The boss is already asked about the command center");
+			const owner = commandOwner(guiDir, cfg.now());
+			if (owner && owner !== id) {
+				const name = (await read()).sessions.find(x => x.id === owner)?.name;
+				throw new Error(`The command center is held by ${name || owner} (session ${owner})`);
+			}
+			if (want === held()) return;
+			if (!ctx?.hasUI) throw new Error("No screen here to confirm the command center");
+			asking = true;
+			const late = AbortSignal.timeout(cfg.leadAskMs ?? 600_000), stop = signal ? AbortSignal.any([signal, late]) : late;
+			try {
+				const name = pi.getSessionName() || s.ownName || id.slice(0, 8);
+				const yes = await asBoss(() => ctx.ui.confirm(want ? `Make ${name} the command center?` : `Have ${name} give up the command center?`, `${reason}\n\n${want ? "This main takes your words for other tabs and can show their wait cards. It gets no new permission." : "The head tower will take your messages until you appoint another main."}`, { signal: stop }));
+				check();
+				if (!yes || stop.aborted) throw new Error("No confirmation from the boss: nothing changed.");
+				if (want) take(false);
+				else if (release) { seat.write({ at: cfg.now() }); leave(); changed(); }
+			} finally { asking = false; }
+		},
+	};
+}
+export type CommandSeat = ReturnType<typeof createCommandSeat>;

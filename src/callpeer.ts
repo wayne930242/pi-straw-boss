@@ -7,6 +7,7 @@ import { leadOf, leadProject } from "./lead.ts";
 import { factoryReceiver } from "./factory.ts";
 import { inside } from "./link/routing.ts";
 import { candidates, handovers, lastWriter, mainsOf, selectMains, successorOf } from "./peertargets.ts";
+import { commandOwner } from "./seat.ts";
 import { checkReleasePair, liveReleaser } from "./release.ts";
 import type { Reach } from "./reach.ts";
 import type { Kit, Role } from "./state.ts";
@@ -15,9 +16,9 @@ import { checkoutProject, repoRoot } from "./train/appsconfig.ts";
 // `call_peer`: a session's way to a peer of the sb net, found by sb when it is called (the boss, 2026-11-26: 「sb 包一個工具，當下找 main」, then 「agent 在同一個 sb net 找彼此，應該都可以有語法糖包好吧？intercom 直接呼叫通常是備用的」).
 
 export const PEER_TOOL = "call_peer";
-const TARGETS = ["sender", "caller", "main", "integrator", "releaser", "lead"] as const;
+const TARGETS = ["sender", "caller", "main", "integrator", "releaser", "lead", "command"] as const;
 type To = (typeof TARGETS)[number];
-export const PEER_DESCRIPTION = "Message sender (last writer), caller (opener), main (your tab; of: name/item/tab/board_read session ID or unique 8+ prefix), or project integrator/releaser/lead. ask for reply.";
+export const PEER_DESCRIPTION = "Message sender, caller, main (of: name/item/tab/session ID or 8+ prefix), project role or command (boss questions only). ask for reply.";
 export const peerParameters = () => Type.Object({
 	// An enum, not a union of literals: 89 bytes fewer on every turn (pi-ai's validator checks `enum`).
 	to: Type.Unsafe<To>(Type.String({ enum: TARGETS })),
@@ -44,6 +45,12 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 	const resolve = async (to: To, of: string | undefined): Promise<{ id: string; what: string }> => {
 		const handed = handovers(guiDir), next = (id: string) => successorOf(id, handed, me());
 		const after = (id: string, what: string) => ((now) => ({ id: now, what: now === id ? what : `${what} (the successor of ${id.slice(0, 8)})` }))(next(id));
+		if (to === "command") {
+			if (s.remoteOrigin) throw new Error("A teammate's turn cannot reach the command center");
+			const id = commandOwner(guiDir, cfg.now());
+			if (!id) throw new Error("No command center on this computer. No message sent.");
+			return { id, what: "the command center" };
+		}
 		if (to === "sender") {
 			const w = lastWriter(s.branch(), me());
 			if (!w) throw new Error("No session has written to you in this session yet, so there is no sender. Name the main with to: main and of, or use call_tower.");

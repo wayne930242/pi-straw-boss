@@ -1,4 +1,5 @@
 import { releaseSeat } from "./release.ts";
+import { createCommandSeat } from "./commandseat.ts";
 import { leadSeat } from "./lead.ts";
 import { isCoordinatorDuty, isMainKind, type MainKind } from "./duty.ts";
 import { ENTRY, type Kit } from "./state.ts";
@@ -45,6 +46,7 @@ export function createMainDuty(kit: Kit): MainDuty {
 	const listeners: Parameters<MainDuty["onWrite"]>[0][] = [], passed: (() => void)[] = [];
 	let off: () => boolean | undefined = () => undefined, guarded: (() => boolean) | undefined;
 	const integrationOn = () => (guarded ? guarded() : !integrationOff(cfg.env, guiDir)) && off() !== true;
+	const command = s.command = createCommandSeat(kit, () => passed.forEach(cb => cb()));
 	const seat = releaseSeat(kit), leading = leadSeat(kit), trains = () => (todosOfBranch(s.branch()) ?? []).filter((t) => t.sb?.kind === "train");
 	const available = (duty: string) => (duty !== "integrator" && duty !== "releaser") || integrationOn();
 	const claim = () => (s.saved.lead && s.saved.lead.at === s.saved.dutyAt ? s.saved.lead : undefined); // a kind entry an older sb wrote since has no seat, so it ends the claim
@@ -88,6 +90,7 @@ export function createMainDuty(kit: Kit): MainDuty {
 		trainOn: (read) => void (guarded = read),
 		now: () => s.duty && available(s.duty) ? s.duty : "coordinator",
 		mainChanged() {
+			command.resume();
 			if (!s.isMain) return (seat.leave(), giveUp());
 			resume(this);
 			if (this.now() !== "releaser") return seat.leave();
@@ -113,6 +116,7 @@ export function createMainDuty(kit: Kit): MainDuty {
 			if (s.duty === "worker" || duty === "worker") throw new Error("A worker's kind is fixed: a worker is opened for a teammate's device and ends with its final report");
 			if (!isCoordinatorDuty(duty) || !available(duty)) throw new Error(`Integration is off on this computer: no ${duty}`);
 			if (!why || why.length > 200) throw new Error("reason is required: one line of 1 to 200 characters");
+			if (command.held() && duty !== "standing" && duty !== "coordinator") throw new Error("Hand over or give up the command center first");
 			if (lead && duty !== "standing") throw new Error("The lead seat goes with duty standing");
 			const open = s.duty === "integrator" && duty !== "integrator" && trains().filter(t => t.status !== "completed").length;
 			if (open) throw new Error(`${open} of your trains are forming or departing: depart or return them first`);
@@ -141,7 +145,7 @@ export function createMainDuty(kit: Kit): MainDuty {
 			return { from };
 		},
 		migrate(name) {
-			if (s.duty !== undefined || !integrationOn() || kit.role() !== "main") return undefined;
+			if (s.duty !== undefined || command.held() || !integrationOn() || kit.role() !== "main") return undefined;
 			const sign = name !== undefined && INTEG_NAME.test(name) ? "name" : trains().length ? "train todos" : undefined;
 			if (sign) this.write("integrator", `migrated: ${sign}`);
 			return sign;
