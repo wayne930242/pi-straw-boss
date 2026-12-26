@@ -146,6 +146,37 @@ test("only a live main's name opens its session page, by the route the net's own
 	assert.equal(rowEl(lonely, "s-1").querySelector("a.board-name"), null);
 });
 
+test('a parked row uses the page language and local time for the wait, recovery and broker limit', async t => {
+	reset(); const b = box(), { getLocale, overwriteGetLocale } = await import('../gui/paraglide/runtime.js');
+	const saved = getLocale(); t.after(() => overwriteGetLocale(() => saved));
+	const parked = { why: 'CI', until: NOW, status: 'wake' as const };
+	const render = (locale: 'zh-TW' | 'en', info: NonNullable<BoardViewRow['parked']>) => {
+		overwriteGetLocale(() => locale);
+		fillBoard(b as never, { bases: [], board: [row({ session: 'sleeping', state: 'parked', now: 'Wake requested. UTC', parked: info })] } as never);
+		const text = rowEl(b, 'sleeping').querySelector('.board-now')!.textContent;
+		assert.ok(text.includes(new Date(NOW).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })), text);
+		return text;
+	};
+	assert.match(render('en', parked), /Wake requested.*24/i);
+	assert.match(render('en', { ...parked, status: 'failed', unserved: true, command: 'pi --session demo' }), /workspace\. Check/);
+	assert.match(render('zh-TW', parked), /已要求喚醒.*24 小時.*重啟/);
+	assert.match(render('zh-TW', { ...parked, status: 'red' }), /紅燈/);
+	assert.match(render('zh-TW', { ...parked, status: 'failed', command: 'pi --session demo', error: 'problem' }), /重開失敗.*problem.*pi --session demo/);
+});
+
+test('a parked row wakes its own session, never sending a progress question', async () => {
+	reset();
+	const posts: [string, Record<string, unknown>][] = [];
+	io.post = async (path, body) => (posts.push([path, body]), { ok: true, status: 200, body: {} });
+	io.later = () => {};
+	const b = box();
+	fillBoard(b as never, { bases: [], board: [row({ session: 'sleeping', state: 'parked', now: 'Build' })] } as never);
+	const btn = rowEl(b, 'sleeping').querySelector('.board-wake') as El;
+	assert.equal(btn.textContent, 'Wake now');
+	btn.click(); await until(() => posts.length, 'wake requested');
+	assert.deepEqual(posts, [['board/wake', { session: 'sleeping' }]]);
+});
+
 test("Ask progress is on live mains only; it posts the exact prompt to the main's input, then reads Asked and cannot be pressed for 60 seconds", async () => {
 	reset();
 	const posts: [string, Record<string, unknown>][] = [];

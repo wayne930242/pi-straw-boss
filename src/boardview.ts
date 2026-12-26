@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import type { PoolFacts } from "./pool/cap.ts";
 import { createPoolReader } from "./pool/reader.ts";
 import { type PoolRow, poolRows } from "./pool/view.ts";
-import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, type Src } from "./board.ts";
+import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, type ParkLine, type Src } from "./board.ts";
 import { cachedWaits } from "./heavy/waits.ts";
 import { queueActivities } from "./queued.ts";
 import type { LineReading } from "./lineboard.ts";
@@ -14,6 +14,7 @@ import { lineEntries } from "./boardline.ts";
 import type { Plan } from "./boardplan.ts";
 import { type ClaimSum, claimsText } from "./claims.ts";
 import { capDir, capLine, type DeviceCap, readDevice, rowCap, snoozeLine, underFor } from "./capacity.ts";
+import { showParked } from './parkboard.ts';
 import { isCoordinatorDuty } from "./duty.ts";
 import { displayJson, stamp } from "./displayfiles.ts";
 import { readHold, readHolding } from "./hold.ts";
@@ -32,6 +33,7 @@ type Keyed = { key: string; subs: Keyed[] };
  * (as `board_read`); `open`: see below. A live main with no line is a row with its name and tab only.
  */
 export interface BoardViewRow {
+	parked?: ParkLine;
 	pick?: Pick<MainPick, "by" | "key" | "model" | "thinking">;
 	activity?: string; background?: Background;
 	steers?: LiveMain["steers"];
@@ -150,6 +152,7 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 				for (const id of live) open.add(id);
 				const mains = mainsOfNet(net), dir = topicsDir(dirname(o.dir));
 				const rows = boardRows(entries(o.dir), mains, o.now(), open, readDevice(capDir(o.dir), o.now(), undefined, read));
+				showParked(dirname(o.dir), rows, open);
 				const owners = new Set(mains.filter(m => holdsTopic({ role: m.role ?? "main", duty: m.duty })).map(m => m.session));
 				for (const row of rows) {
 					const p = owners.has(row.session) && readTopic(dir, row.session, undefined, read)?.pick;

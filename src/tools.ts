@@ -208,9 +208,16 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		// A main's kind (docs/specs/2026-11-09-agent-kinds.md §3). `integrator` is left out while integration is off.
 		addDuty() {
 			const kinds = COORDINATOR_DUTIES.filter((d) => (d !== "integrator" && d !== "releaser") || mainDuty.integrationOn());
-			tool("boss_duty", `Switch duty: coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches one system or machine indefinitely, not finishing tasks. lead: take (boss confirms) or leave the project seat.`,
-				Type.Object({ duty: Type.String({ enum: kinds }), reason: Type.String({ description: "Why now, one line, ≤200 chars." }), lead: Type.Optional(Type.Boolean()), to: Type.Optional(Type.String()) }),
-				async ({ duty, reason, lead, to }, signal, ctx) => {
+			tool("boss_duty", `Switch duty: coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches one system or machine indefinitely, not finishing tasks. lead: project seat. command: take/leave this computer's command center (boss confirms).`,
+				Type.Object({ duty: Type.Optional(Type.String({ enum: kinds })), reason: Type.String(), lead: Type.Optional(Type.Boolean()), command: Type.Optional(Type.Boolean()), to: Type.Optional(Type.String()) }),
+				async ({ duty, reason, lead, command, to }, signal, ctx) => {
+					if (command !== undefined) {
+						if (!s.command || lead !== undefined || to !== undefined || (duty !== undefined && duty !== mainDuty.now())) throw new Error("Change the command center separately from duty or lead");
+						const why = mainDuty.check(mainDuty.now(), reason);
+						await s.command.change(command, why, signal, ctx, () => Boolean(s.remoteOrigin || link.remoteScope()), read);
+						return { text: `You ${command ? "hold" : "do not hold"} the command center. Your kind stays ${mainDuty.now()}.`, details: { duty: mainDuty.now(), command } };
+					}
+					if (!duty) throw new Error("Name duty or command");
 					const why = mainDuty.check(duty, reason, lead);
 					if (lead && !s.lead) await askLead(why, signal, ctx);
 					const exit = s.lead && (lead === false || duty !== "standing") ? await leaveFactory?.(why, to?.trim()) : undefined;
@@ -263,6 +270,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 						const next = await deliverHandoff({ pi, s, guiDir, me, cfg }, {
 							listen, accept, blockers, send: (to, message) => post(to, message, 'handoff', 'main', true), inherit: next => void topics?.inherit(next),
 						}, { from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), ...(bossWrote(s) && { bossWrote: true as const }) });
+						s.command?.pass(next.main);
 						let unled = "";
 						const seat = s.lead;
 						try { mainDuty.passLead(next.main); } catch (error) { // the handover is committed: the rest of it goes on

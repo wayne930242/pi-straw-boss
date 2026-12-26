@@ -47,6 +47,12 @@ export function bodyOf(message: string): string {
 	return scanned ? message.slice(scanned.end).replace(/^[ \t]*/, "") : message;
 }
 
+/** Undo stamp's one separating space, without eating indentation from quoted input. */
+export function stampedBody(message: string): string | undefined {
+	const header = scan(message);
+	return header && message[header.end] === " " ? message.slice(header.end + 1) : undefined;
+}
+
 /** The message with every field named `key` taken out of its leading header (untouched when it has none); the text under the header is never read. */
 export function withoutField(message: string, key: string): string {
 	const scanned = scan(message);

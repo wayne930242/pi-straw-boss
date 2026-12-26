@@ -29,7 +29,7 @@ export interface Ref { key: string; base: string; name: string; role: string; fi
 export interface Found extends Ref { live: boolean; successor?: string }
 /** Which sessions are one agent (server/agents.ts). `look` takes the sessions of a reading; `of` gives a session's agent, its step and the session before it, and nothing for one that is the first of its agent; `heir` is the live session that goes on for one that left. */
 export interface Agents { look(live: ReadonlySet<string>): Promise<void>; of(id: string): Pick<Unit, "agent" | "step" | "from">; /** Just one link, without rebuilding the whole line at every step. */ before?(id: string): string | undefined; heir(id: string): string | undefined }
-export interface NetInput { /** The tower service of a workspace, when the sb server runs towers there. */ services?(workspace: string): TowerView | undefined; /** The head tower: its key, asks, and chapters. */ head?: HeadSeam; sessions: Session[]; panes: Pane[]; workspaces: Workspace[]; children(pane: Pane | undefined): Row[]; sessionDir?: string; /** The sessions that hold a project's lead seat (lead.ts). */ leads?: ReadonlySet<string> }
+export interface NetInput { command?: string | null; /** The tower service of a workspace, when the sb server runs towers there. */ services?(workspace: string): TowerView | undefined; /** The head tower: its key, asks, and chapters. */ head?: HeadSeam; sessions: Session[]; panes: Pane[]; workspaces: Workspace[]; children(pane: Pane | undefined): Row[]; sessionDir?: string; /** The sessions that hold a project's lead seat (lead.ts). */ leads?: ReadonlySet<string> }
 
 const RECENT_MS = 10 * 60_000;
 
@@ -51,7 +51,7 @@ function follow(net: Net, agents: Agents | undefined) {
 }
 // A base needs a tower or a joined session. Its other pi panes appear under `outside` unless they are closing (`sb_closing`).
 // `refs` allows only files under pi's session directory or files verified by the tower's event reader.
-export function buildNet({ sessions, panes: ps, workspaces: all, children, services, head, leads, sessionDir = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions") }: NetInput, refs = new Map<string, Ref>()): Net {
+export function buildNet({ sessions, panes: ps, workspaces: all, children, services, head, leads, command, sessionDir = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions") }: NetInput, refs = new Map<string, Ref>()): Net {
 	// Readable: a .jsonl really under pi's sessions directory (symlinks resolved), named for its intercom session (during /new the pane names the
 	// next file first). The registry keeps the resolved path, so the reader and the input check compare like with like.
 	const root = canonical(sessionDir), readable = (file?: string, id?: string, real = file?.endsWith(".jsonl") ? canonical(file) : undefined) => (real && real.startsWith(root + sep) && (!id || basename(real).endsWith(`_${id}.jsonl`)) ? real : undefined);
@@ -83,7 +83,7 @@ export function buildNet({ sessions, panes: ps, workspaces: all, children, servi
 			units: members.map(({ s, pane, role }): Unit => {
 				const subs = subsOf(s.id, w.workspace_id), mark = commanding(sessionMark(s, pane), subs.map((c) => c.mark));
 				const key = keep({ key: s.id, base: w.workspace_id, name: s.name ?? s.id, role, file: piFile(pane, s.id), pane: pane?.pane_id }), train = role === "train" ? trainFromToken(pane?.tokens?.sb_train) : undefined, duty = role === "main" && isCoordinatorDuty(pane?.tokens?.sb_duty) ? pane!.tokens!.sb_duty as CoordinatorDuty : undefined;
-				return { id: key, key, control: pane?.agent === "pi", name: s.name ?? s.id, role, ...(train ? { train } : {}), ...(duty ? { duty } : {}), ...(duty === "standing" && leads?.has(s.id) ? { lead: true as const } : {}), mark, note: note(mark, s.status), subs };
+				return { id: key, key, control: pane?.agent === "pi", name: s.name ?? s.id, role, ...(train ? { train } : {}), ...(duty ? { duty } : {}), ...(role === "main" && command === s.id && { command: true as const }), ...(duty === "standing" && leads?.has(s.id) ? { lead: true as const } : {}), mark, note: note(mark, s.status), subs };
 			}),
 		}));
 		const outposts = all.filter((x) => isSub(x) && parentOf(all, x) === w && !claimed.has(x.workspace_id)).map((x): Outpost => ({ id: x.workspace_id, label: x.label, mark: markOf(x.agent_status) }));
@@ -122,13 +122,14 @@ export function buildNet({ sessions, panes: ps, workspaces: all, children, servi
 	const holders = [...bases.flatMap((b) => (b.tower?.service?.memory ? [b.tower.service] : [])), ...(headed?.head.service?.memory ? [headed.head.service] : [])];
 	const keyed = holders.map((h) => ({ ...h.memory!, bossWaits: h.memory!.bossWaits.map((w): BossWait => (w.card?.from ? { ...w, card: { ...w.card, from: raiserView(w.card.from, keys) } } : w)) }));
 	cutCards(keyed).forEach((memory, i) => void (holders[i]!.memory = memory));
+	if (headed && command !== undefined) headed.head.command = command && (sessions.find(x => x.id === command)?.name || command.slice(0, 8));
 	return { bases, ...(headed ?? {}) };
 }
 
 /** One reading of Herdr and intercom as a net. */
-export async function collectNet({ run, world = worldOf(run), sessions, now = Date.now(), refs, sessionDir, trust, services, head, leads, plain }: { plain?: Pick<PlainPanes, "read">; leads?: () => ReadonlySet<string>; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; now?: number; refs?: Map<string, Ref>; sessionDir?: string; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }, activity?: (file: string) => unknown): Promise<Net> {
+export async function collectNet({ run, world = worldOf(run), sessions, now = Date.now(), refs, sessionDir, trust, services, head, leads, command, plain }: { command?: () => string | null | undefined; plain?: Pick<PlainPanes, "read">; leads?: () => ReadonlySet<string>; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; now?: number; refs?: Map<string, Ref>; sessionDir?: string; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }, activity?: (file: string) => unknown): Promise<Net> {
 	const [live, { panes: ps, workspaces: all }] = await Promise.all([sessions(), world()]);
-	const net = buildNet({ sessions: live, panes: ps, workspaces: all, children: subagentsOfAll(ps, now, undefined, false, activity), sessionDir, ...(services ? { services } : {}), ...(head ? { head } : {}), ...(leads ? { leads: leads() } : {}) }, refs), asks = trust?.asks(ps, all) ?? [];
+	const net = buildNet({ sessions: live, panes: ps, workspaces: all, children: subagentsOfAll(ps, now, undefined, false, activity), sessionDir, ...(services ? { services } : {}), ...(head ? { head } : {}), ...(leads ? { leads: leads() } : {}), command: command?.() }, refs), asks = trust?.asks(ps, all) ?? [];
 	const rows = plain?.read(ps, new Set(net.bases.map((b) => b.id)), new Set([...(refs?.values() ?? [])].flatMap((r) => r.pane ?? [])));
 	return { ...net, ...(rows?.length ? { plain: rows } : {}), ...(asks.length ? { trust: asks } : {}) };
 }
@@ -143,13 +144,17 @@ export function joinOf(net: Net): YardJoin {
 	return { trains: units.flatMap((u) => (u.role === "train" && u.train ? [{ key: u.key, project: u.train.project, code: u.train.code }] : [])), mains: new Set(units.filter((u) => u.role === "main").map((u) => u.key)), integrators: new Set(units.filter((u) => u.role === "main" && (u.duty === "integrator" || u.duty === undefined)).map((u) => u.key)) };
 }
 
-export function netSource(env: { agents?: Agents; /** The plain terminals, for a source that pages draw from. */ plain?: PlainPanes; leads?: () => ReadonlySet<string>; auto?: () => AutoSnap | undefined; autoable?: () => boolean; /** The resource lines (lineview.ts), from the server's one reading of them. */ lines?: () => LinesView | undefined; /** The server's watches, for why a unit rests (restnet.ts). */ watches?: () => WatchBook | undefined; waking?: () => ReadonlySet<string>; board?: BoardSeam; trainyard?: { yards(join: YardJoin): Yards | undefined; load(): NetLoad | undefined }; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; sessionDir?: string; hub?: { relayed(sessions: Session[], refs: Map<string, Ref>): Relayed }; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }) {
+export function netSource(env: { commandReceipts?: () => import("./contracts/snapshot.ts").CommandReceipt[]; command?: () => string | null | undefined; agents?: Agents; /** The plain terminals, for a source that pages draw from. */ plain?: PlainPanes; leads?: () => ReadonlySet<string>; auto?: () => AutoSnap | undefined; autoable?: () => boolean; /** The resource lines (lineview.ts), from the server's one reading of them. */ lines?: () => LinesView | undefined; /** The server's watches, for why a unit rests (restnet.ts). */ watches?: () => WatchBook | undefined; waking?: () => ReadonlySet<string>; board?: BoardSeam; trainyard?: { yards(join: YardJoin): Yards | undefined; load(): NetLoad | undefined }; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; sessionDir?: string; hub?: { relayed(sessions: Session[], refs: Map<string, Ref>): Relayed }; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }) {
 	let refs = new Map<string, Ref>(), live: Session[] = [];
 	const gone = new Map<string, { ref: Ref; at: number }>(), sessions = async () => (live = await env.sessions()), dismissed = new Set<string>(), ended = new Set<string>();
 	const lately = trackActivity(), activity = displayJson();
 	const drop = (u: { subs: Unit[] }) => (u.subs.forEach((c) => c.ended && ended.add(c.key)), (u.subs = u.subs.filter((c) => !(c.ended && dismissed.has(c.key))))); // finished subagents the page dismissed
 	async function read(lite = false): Promise<Net> {
 		const next = new Map<string, Ref>(), at = Date.now(), net = await collectNet({ ...env, sessions, refs: next }, activity());
+		if (net.head?.command && env.commandReceipts) {
+			const receipts = env.commandReceipts();
+			if (receipts.length) net.head.commandReceipts = receipts;
+		}
 		const relayed = env.hub?.relayed(live, next);
 		await withPending(net, (key) => next.get(key), relayed, env.board?.waits?.()); // what waiting units wait on, and the dialogs bridges relay; a subagent watching a monitor is not finished, so this comes before the finished are counted
 		ended.clear();

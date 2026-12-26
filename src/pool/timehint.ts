@@ -8,6 +8,7 @@ import { poolEnabled } from "./store.ts";
 import { untilOf } from "./timeblock.ts";
 import { moveWaitRefusal } from "./waitguard.ts";
 import { poolMark } from "./waits.ts";
+import { waiting } from '../waitparking.ts';
 
 type Task = Snapshot["tasks"][number];
 const metadata = (t: Task) => t.metadata as Record<string, unknown> | undefined;
@@ -48,7 +49,8 @@ export async function timedMoves(kit: Kit, cwd: string, tasks: Task[], now: numb
 		}) : free;
 		const ids = wholeGroups(tasks, candidates), selected = new Set(ids);
 		for (const t of candidates) if (!selected.has(t.id)) reasons.set(t.id, "a dependency would cross the move; resolve it first");
-		const hint = ids.length ? `sb: More than 30 minutes left. Move these waits to the pool: todo ${JSON.stringify({ action: "move", ids, to: "pool" })}, then pool {"action":"post","move":"<movePath from todo>"}` : undefined;
+		const list = waiting(tasks, now);
+		const hint = !ids.length ? undefined : list.keep.length ? list.refusal : list.earliest <= now + 3600000 ? 'sb: A timer is due within one hour. Stay open.' : list.ready.length ? 'sb: Finish ready work first; keep the waits in this conversation.' : `sb: Only long waits remain (${ids.map(id => `#${id}`).join(', ')}). A coordinator can use boss_wrap {park:{until,why,watch?}}. Stay open for boss input, outside replies, unanswered questions in your last message or unclear waits.`;
 		return { reasons, hint, selected };
 	} catch { return { reasons }; } // A failed eligibility read must not turn a successful todo into an error.
 }

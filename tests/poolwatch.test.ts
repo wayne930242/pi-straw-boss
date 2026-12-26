@@ -11,7 +11,7 @@ import { repos } from "./topic-fixture.ts";
 import type { MainCap, MainFacts } from "../src/capacity.ts";
 import { writeHeir } from "../src/carry.ts";
 import { closeoutPath } from "../src/closeout.ts";
-import { recordPath } from "../src/roles.ts";
+import { parkRole, recordPath } from "../src/roles.ts";
 import { claimItem, finishItem, homeOf, poolDir, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
 import { staleText } from "../src/pool/rule.ts";
 import { CarBook } from "../src/server/carbook.ts";
@@ -206,6 +206,21 @@ test("a 15-minute wait with no idle main raises one pool_waits to the project's 
 	w.step(30 * MIN);
 	await watch.tick(w.facts, w.caps);
 	assert.equal(w.towers.length, 1, "once per 2 hours");
+});
+
+test('a parked holder retains its claim after the ordinary revive window, including a server restart', async () => {
+	const w = world(), task = { subject: 'Build' }, id = 'parked-1';
+	const item = postItem(w.dir, { project: w.r.sb, task, by: 'boss', now: w.now() });
+	claimItem(w.dir, w.key, item.id, { by: id, now: w.now() });
+	updateItem(w.dir, w.key, item.id, 1, x => ({ ...x, claim: { ...x.claim!, imported: w.now() } }));
+	const file = journal(w, id, { id: 1, ...task, status: 'pending', metadata: { pool: { key: w.key, item: item.id, claim: 1 } } });
+	parkRole(w.dir, file, 'w1:p9', w.now(), { session: id, name: 'Build', until: w.now() + 4 * 60 * MIN, why: 'CI', links: [], tickets: [] });
+	for (let i = 0; i < 3; ++i) {
+		await createPoolWatch(w.deps).tick(w.facts, w.caps);
+		const held = readItem(w.dir, w.key, item.id)!;
+		assert.equal(held.state, 'claimed'); assert.equal(held.claim?.deadSince, undefined);
+		w.step(45 * MIN);
+	}
 });
 
 test("a dead holder's claim returns at 30 minutes with its journal's progress; a completed one is marked done", async () => {

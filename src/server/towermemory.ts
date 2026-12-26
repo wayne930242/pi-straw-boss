@@ -65,6 +65,10 @@ export interface Entry {
 	returned?: "raiser" | "tower" | "gone";
 	/** The raiser wrote down that the boss answered it elsewhere (waitsettle.ts): the wait is resolved, and only a press of his own takes its place. */
 	settled?: Settled;
+	/** Private binding and answer for the raiser's ledger, not the GUI card or a run's memory view. */
+	item?: import("./waitcard.ts").WaitItem;
+	response?: import("./waitcard.ts").WaitAnswer;
+	todoNoted?: string;
 	/** When its words were last changed by a card that restates it: `at` keeps the first one's time, and words from after he left cannot have been answered. */
 	restated?: string;
 	/** The quotes of settles he took back (waitsettle.ts `reopenWait`): none of them settles this card again. */
@@ -260,8 +264,11 @@ export function addCardWait(m: Memory, now: number, run: string, checked: Extrac
 	const card: Card = { ...checked.card, ...(from ? { from } : {}) };
 	// After the boss answers, a follow-up is a new decision even when it carries the same raiser.
 	const pending = old?.state === "open" ? old : undefined;
+	// A clarification by the same raiser keeps the card and todo, but not the reply or deadline of the earlier question.
+	const follow = old?.state === "answered" && old.response && !old.press && old.card?.from?.id === from?.id ? old : undefined;
 	const due = Math.min(pending?.due ? Date.parse(pending.due) : Infinity, checked.dueMin === undefined ? Infinity : now + checked.dueMin * 60_000);
-	const entry: Entry = { id: idFor(m, "wait"), kind: "wait", text: card.do, by: "run", via: "run", at: pending?.at ?? iso(now), run, for: "boss", state: "open", card,
+	const entry: Entry = { id: follow?.id ?? idFor(m, "wait"), kind: "wait", text: card.do, by: "run", via: "run", at: pending?.at ?? iso(now), run, for: "boss", state: "open", card,
+		...(checked.item ? { item: checked.item } : follow?.item ? { item: follow.item } : pending?.item && pending.item.session === from?.id ? { item: pending.item } : {}),
 		...(Number.isFinite(due) ? { due: iso(due) } : {}), ...(pending?.listed || pending?.reminded ? { listed: true } : {}), ...(pending?.reminded ? { reminded: true } : {}), ...(pending?.strayTold ? { strayTold: true } : {}), ...(pending?.takenBack ? { takenBack: pending.takenBack } : {}), ...(pending ? { restated: iso(now) } : {}),
 		...(parked ? { parked: true, ...(from && !from.gone ? { parkedTold: true } : {}) } : {}) };
 	m.entries.push(entry);
@@ -485,7 +492,7 @@ export function memorySummary(m: Memory, now: number): MemorySummary {
 		...(raisers.length ? { [restRaisers]: raisers } : {}),
 		rev: m.rev, standing: m.entries.filter((e) => e.kind === "standing").length, decisions: m.entries.filter((e) => e.kind === "decision").length, waits: m.entries.filter(shown).length,
 		// A boss wait that was resolved or declined stays until the sweep drops it (24 h): the page draws it struck through, with what became of it.
-		bossWaits: m.entries.filter((e) => e.for === "boss" && (shown(e) || (e.kind === "wait" && e.state === "resolved"))).map((e) => ({ id: e.id, text: waitSubject(e), at: e.at, ...(e.state === "answered" && e.answered ? { answered: e.answered } : {}), ...(e.state === "resolved" ? { state: "resolved" as const, ...(e.outcome ? { outcome: e.outcome } : {}), ...(e.ended ? { ended: e.ended } : {}), ...(e.settled ? { settled: settledView(e.settled) } : {}) } : {}), ...(e.card ? { card: e.card } : {}), ...(e.press ? { press: e.press } : {}), ...(e.parked ? { parked: true as const } : {}), ...(e.listed ? { listed: true as const } : {}), ...(e.returned ? { returned: e.returned } : {}) })), proposals: m.proposals.map(proposalView),
+		bossWaits: m.entries.filter((e) => e.for === "boss" && (shown(e) || (e.kind === "wait" && e.state === "resolved"))).map((e) => ({ id: e.id, text: waitSubject(e), at: e.at, ...(e.response && e.todoNoted !== e.response.at && { todoPending: true as const }), ...(e.state === "answered" && e.answered ? { answered: e.answered } : {}), ...(e.state === "resolved" ? { state: "resolved" as const, ...(e.outcome ? { outcome: e.outcome } : {}), ...(e.ended ? { ended: e.ended } : {}), ...(e.settled ? { settled: settledView(e.settled) } : {}) } : {}), ...(e.card ? { card: e.card } : {}), ...(e.press ? { press: e.press } : {}), ...(e.parked ? { parked: true as const } : {}), ...(e.listed ? { listed: true as const } : {}), ...(e.returned ? { returned: e.returned } : {}) })), proposals: m.proposals.map(proposalView),
 	};
 }
 /** The memory as the panel reads it, swept as of `now`. */
@@ -631,7 +638,7 @@ export async function memoryTool(env: ToolEnv, args: Record<string, unknown>): P
 		logged("add", value);
 		if (lapsed(value, now)) return { text: `Noted [${value.id}]: ${checked.restates} was replaced, but the wait has lapsed. Resolve it; do not ask again.`, details: { id: value.id } };
 		if (value.parked && value.parkedTold) await env.auto!.told(value).catch((cause: Error) => env.log.line("error", { code: "wait-parked", text: cause.message.slice(0, 200) }));
-		return { text: `Noted [${value.id}]: the boss sees it as a card (${value.card!.type}) and it shows in your brief until you resolve or drop it${checked.restates ? `; ${checked.restates} was replaced` : ""}.`, details: { id: value.id } };
+		return { text: `Noted [${value.id}]: the boss sees it as a card (${value.card!.type}) and it shows in your brief until you resolve or drop it${checked.restates && checked.restates !== value.id ? `; ${checked.restates} was replaced` : ""}.`, details: { id: value.id } };
 	}
 	if (op === "add" && args.kind === "wait") {
 		const on = args.on === undefined ? undefined : await env.session(str(args, "on"));

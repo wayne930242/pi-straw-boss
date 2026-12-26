@@ -43,7 +43,7 @@ This record changes **Tower memory → Waits** of `2026-10-26-sb-backend.md` (th
 | `options` | `{ label, then }[]` | choice: 2 to 4; others: refused | label 24, then 120 | One button per option. `then` says what that pick leads to. Labels are unique. |
 | `secret` | `{ name }` | secret: yes; others: refused | name 60 | What the secret is (「acme-staging 的 Tailscale auth key」), never its value. |
 | `from` | string | yes, unless `restates` names a wait that has one | 200 | The raiser's session id as the `[intercom from <name> (<id>)]` line shows it, or `"self"`. |
-| `restates` | `"W<n>"` | no | | An open or answered boss wait (legacy or card) that this one replaces. The old one is dropped in the same write, and its `from` is carried when `from` is not given. |
+| `restates` | `"W<n>"` | no | | An open or answered boss wait (legacy or card) that this one replaces. Omit `from` to keep the same raiser. A clarification by that raiser after a typed reply keeps the card id; other replacements get a new id. |
 | `due` | number | no | 5 to 10080 | Unchanged. |
 
 **`from` is checked against what the run received, not taken from the model.** The server accepts a session id only when it is the `from.id` of an intercom event this run took (a new `runs.intercomEvents(token)`, alongside `bossEvents`). That is the id the code wrote into the `[intercom from …]` marker (`eventText`, `src/runmode.ts:77`), taken from the broker, not from the sender's header. At the write, the server reads the raiser's name, role, workspace label, and tab from the net (`reach.read()`, by id; never by name, since a subagent shows on intercom as `subagent-chat-<id>`, todo #49) and stores them. A raiser that has left the net since the event is still stored, with the event's name, and marked `gone`. `self` stores no raiser. A `secret` wait refuses `self`: only a session can call `secret_drop`, and a tower run cannot (it never asks the boss).
@@ -116,7 +116,12 @@ A new op on the memory route (`memoryRequest`, `src/server/towermemory.ts`): `{ 
 | `decline` | every card, legacy too | open or answered | `resolved`, outcome `declined by the boss[: <reason>]`, kept 24 h | `The boss declined wait W9 (<do>)[: "<reason>"]. Do not ask again unless something changed; tell the raiser what happens instead.` | `The boss will not do what wait W9 asked (<do>)[: "<reason>"]. The tower decides what comes next.` |
 | `restate` | legacy | open | `answered` | `The boss asks you to record wait W9 again as a card (tower_memory add kind wait with restates: "W9"); its old text: <text>` | none (a legacy wait has no raiser) |
 
-- A **reply in the card's box** (回覆塔台) is `answer`, not a press: it marks the wait `answered` with no `press`, the card stays pressable, and the brief's row reads `answered by the boss at <hh:mm>, check their message: <do>` until a press changes it.
+- A **reply in the card's box** goes to that card's tower and raiser, even when a main holds the command center.
+  The reply marks the card `answered` without a `press`, takes it off the boss's list immediately and shows “Answered, with the raiser”.
+  The buttons stay available until the raiser closes the card.
+  A press after a reply corrects the answer: the raiser gets the new choice, and the waiting todo records it in place of the earlier reply.
+  If the raiser needs clarification, the tower uses `restates` with the new question and the same raiser before a press.
+  That question returns to the boss's list under the same card id and todo, with no answer carried over.
 - The route refuses a `value` (400): a press carries none.
 - `reason` is at most 120 characters and goes through the same secret-shape check, which refuses it with "a reason never carries a secret".
 - A second press on an answered wait is refused, 409 `refused` (`W9 was pressed already: 我做完了 at 10:58`), except `decline`. A wait that is gone is `No such wait W9` as now.

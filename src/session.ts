@@ -277,7 +277,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			}
 			const rotated = rotationOf(s.saved, event, s.at, cfg.now());
 			if (!rotated && event.reason === 'new' && s.saved.rotation?.transferId && !s.saved.rotation.live) tell(recovery(s.saved.rotation.from, s.saved.rotation.transferId, s.saved.rotation.to), 'error');
-			if (!claimed && !resumed && !rotated) return;
+			// A manual pi --session has no opener token. Claim the role in its new tab, but keep the parked record until the server delivers the wake.
+			if (!claimed && !resumed && !rotated && !roles.parked(ctx.sessionManager.getSessionId())) return;
 			const missed = claimed || rotated ? checkModel?.() : undefined;
 			if (missed && rotated) rotated.prompt = `${missed}\n${rotated.prompt}`;
 			else if (missed) pi.sendMessage({ customType: MODEL_MESSAGE, content: missed, display: true }, { triggerTurn: false }); // what its opener sends next starts the turn

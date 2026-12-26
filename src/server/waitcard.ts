@@ -16,6 +16,8 @@ export interface Raiser {
 	kind?: string;
 }
 export interface Option { label: string; then: string }
+export interface WaitItem { session: string; uid: string }
+export interface WaitAnswer { text: string; at: string; where: string }
 export interface Card {
 	type: CardType;
 	/** The locale the brief named when the card was written, for display only. */
@@ -91,7 +93,7 @@ export interface CheckContext {
 	restates(id: string): { from?: Raiser } | undefined;
 }
 export type Checked =
-	| { ok: true; card: Omit<Card, "from">; from: "self" | { id: string } | { carried: Raiser } | { none: true }; restates?: string; dueMin?: number }
+	| { ok: true; item?: WaitItem; card: Omit<Card, "from">; from: "self" | { id: string } | { carried: Raiser } | { none: true }; restates?: string; dueMin?: number }
 	| { ok: false; lines: string[] };
 
 const NO_SECRET = "looks like a secret or a key. A wait never carries one: name it in secret.name and use type secret";
@@ -214,6 +216,13 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 	} else if (!ctx.senders.has(given)) fail("from", `${clean(given, 80)} sent you nothing in this run. Name the session id from the [intercom from …] line of the message that raised it, or "self" when you raised it yourself`);
 	else from = { id: given };
 
+	let item: WaitItem | undefined;
+	if (args.item !== undefined) {
+		const i = args.item as Partial<WaitItem> | null;
+		const raiser = typeof from === "object" ? ("id" in from ? from.id : "carried" in from ? from.carried.id : undefined) : undefined;
+		if (!raiser || raiser.startsWith("link:") || i?.session !== raiser || typeof i.uid !== "string" || !/^t_[a-z2-7]{10}$/.test(i.uid)) fail("item", "name the raising session and its todo uid: {session, uid}");
+		else item = { session: raiser, uid: i.uid };
+	}
 	if (args.text !== undefined) fail("text", "a wait for the boss takes the card fields (happened, do, …), not text");
 	if (args.on !== undefined) fail("on", "a wait for the boss names no session");
 	let dueMin: number | undefined;
@@ -224,7 +233,7 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 
 	if (lines.length) return { ok: false, lines };
 	return {
-		ok: true, from: from!, ...(restates ? { restates } : {}), ...(dueMin !== undefined ? { dueMin } : {}),
+		ok: true, from: from!, ...(item && { item }), ...(restates ? { restates } : {}), ...(dueMin !== undefined ? { dueMin } : {}),
 		card: { type: type!, lang: ctx.lang ?? "en", happened: happened!, do: doing!, ...(url ? { url } : {}), ...(command ? { command } : {}), ...(after ? { after } : {}), ...(options ? { options } : {}), ...(secret ? { secret } : {}) },
 	};
 }

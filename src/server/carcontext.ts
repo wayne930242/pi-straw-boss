@@ -47,6 +47,9 @@ export interface BookDeps {
 	keepTrain?(project: string, code: string): () => void;
 	/** One message from the server to a train's session (boardpanel.ts `tellVia`): how it was taken, false when it was not. A car that joined the train is told this way (carjoin.ts). */
 	tellTrain?(session: string, text: string): Promise<string | false>;
+	/** The last session in the handover chain of a session, itself when none (peertargets.ts `successorOf`), and the project's one live integrator: together they move a receipt on when its integrator handed over. Left out, only a restart does. */
+	successor?(id: string, path?: string[]): Promise<string>;
+	integrator?(project: string): Promise<string | undefined>;
 	/** Called when a state was added or a slip came in: the sender looks at once. */
 	onChange?(): void;
 	/** The saved copy of the book (carstore.ts): read when the book is made, written after each change. Left out, the book keeps everything in memory only. */

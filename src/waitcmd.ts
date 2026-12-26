@@ -113,7 +113,22 @@ async function picker(d: WaitCmdDeps, only: string | undefined): Promise<void> {
 		}
 		list = false;
 		const row = rows[at]!, single = rows.length === 1;
-		const end = await card(d, auto, row.tower, row.wait, { ...(single ? {} : { all: true }), ...(rows.some((r, i) => i !== at && waits(r)) ? { next: true } : {}) }, opts, d.ui.question ? tabsOf(rows, at) : undefined);
+		const cancel = new AbortController();
+		let looking = false, closed = false;
+		const timer = setInterval(async () => {
+			if (looking || closed || !pending(row.wait)) return;
+			looking = true;
+			try {
+				const fresh = await read(d, only, { history: true });
+				const got = fresh.rows.find(r => keyOf(r) === keyOf(row));
+				if (!closed && (!got || !pending(got.wait))) {
+					if (got?.wait.response) d.tell(`${row.wait.id}: ${got.wait.response.text}`);
+					cancel.abort();
+				}
+			} catch { /* No answer is inferred from a failed read. */ } finally { looking = false; }
+		}, 2000);
+		timer.unref?.();
+		const end = await card(d, auto, row.tower, row.wait, { ...(single ? {} : { all: true }), ...(rows.some((r, i) => i !== at && waits(r)) ? { next: true } : {}) }, { ...opts, signal: cancel.signal }, d.ui.question ? tabsOf(rows, at) : undefined).finally(() => { closed = true; clearInterval(timer); });
 		from = undefined;
 		if (end.kind === "tab") { const target = rows[end.at]; if (!target) return; tab = keyOf(target); continue; }
 		if (end.kind === "cancelled") return;

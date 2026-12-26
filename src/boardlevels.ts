@@ -8,7 +8,7 @@ import { ownTickets } from "./ticketindex.ts";
 
 /** Rows reach this projection after the project, team and sharing gates. Only a local reader gets a session or repo to match. */
 export interface BoardEntry extends Record<string, unknown> {
-	main: string; model?: string; kind: string | null; lead?: true; role?: string; workspace: string; tab: string; state: string; now?: string; activity?: string; stale?: boolean;
+	main: string; model?: string; kind: string | null; lead?: true; command?: true; role?: string; workspace: string; tab: string; state: string; now?: string; activity?: string; stale?: boolean;
 	session?: string; repo?: string; count?: Count; items: BoardItem[]; topic?: { name: string; scope: string; repos: string[] };
 }
 export interface BoardData extends Record<string, unknown> {
@@ -20,8 +20,8 @@ const folded = (s: string) => s.trim().toLowerCase();
 const term = (args: Record<string, unknown>, key: string) => typeof args[key] === "string" ? folded(args[key]) : "";
 const matchesId = (id: string | undefined, q: string, prefix: boolean) => !!id && (folded(id) === q || (prefix && q.length >= 8 && folded(id).startsWith(q)));
 
-export function summary({ main, model, session, workspace, tab, kind, lead, role, state, now, activity, count, items, stale }: BoardEntry) {
-	return { main, ...(session && model && { model }), ...(session && { session, ...(activity && { activity }) }), workspace, tab, kind, ...(lead && { lead }), ...(role && { role }), state, ...(now && { now }), count: count ?? { done: items.filter(i => i.done).length, total: items.length }, ...(stale && { stale }) };
+export function summary({ main, model, session, workspace, tab, kind, lead, command, role, state, now, activity, count, items, stale }: BoardEntry) {
+	return { main, ...(session && model && { model }), ...(session && { session, ...(activity && { activity }) }), workspace, tab, kind, ...(lead && { lead }), ...(command && { command }), ...(role && { role }), state, ...(now && { now }), count: count ?? { done: items.filter(i => i.done).length, total: items.length }, ...(stale && { stale }) };
 }
 
 /** JSON with one physical line per listed entry, not one per field or checklist item. Tool details contain exactly what the text shows. */

@@ -158,6 +158,7 @@ export function startCars(o: StartCars): Cars {
 		checkoutOf, acceptance: receiptAcceptance,
 		startOf: o.startOf, birthOf: o.birthOf, pendingStart: o.pendingStart, onChange: () => notices?.kick(),
 		// Restart restores a private resend list, rechecks open receipts and resumes outstanding terminal notices without restoring car authority.
+		successor: (id, path) => successor(id, path), integrator: (project) => integrator(project),
 		store: carStore(o.slot.dir), ...o.over,
 	});
 	o.stops.push(() => book.flush());
@@ -171,7 +172,7 @@ export function startCars(o: StartCars): Cars {
 		try { return postSteps(o.slot.stateDir, checkout, file, entry, steps, `session:${file.coordinator}`, o.now()); } catch (error) { o.log("cars-steps", { error: (error as Error).message.slice(0, 200) }); return false; }
 	};
 	const releaser = async (project: string) => ((sessions) => (!sessions ? null : panes(o.run).then((ps) => seatMain(o.slot.stateDir, "releasers", project, "releaser", sessions, ps)?.session.id)))(await o.client()?.listSessions());
-	notices = new CarNotices({ book, todos, post, item: (file) => ridingItem(o.slot.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(o.slot.stateDir, file, steps), after: landingWord({ book, now: o.now, intercom: () => o.client(), releaser, tower: (workspace) => towerId(o.slot, workspace), log: o.log }), wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
+	notices = new CarNotices({ book, todos, post, stateDir: o.slot.stateDir, item: (file) => ridingItem(o.slot.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(o.slot.stateDir, file, steps), after: landingWord({ book, now: o.now, intercom: () => o.client(), releaser, tower: (workspace) => towerId(o.slot, workspace), log: o.log }), wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
 	notices.start();
 	o.stops.push(() => notices?.stop());
 	// The received cars the saved copy brought back are taken back, or returned, once the broker can say who is live (todo #256); the look stops when none is left.

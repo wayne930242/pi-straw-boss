@@ -9,6 +9,7 @@ import { defaultDequeue, keyLabel } from "./dequeuekey.ts";
 import { createKeys } from "./keys.ts";
 import { createRuns } from "./runs.ts";
 import { writeDraft } from "./topicpending.ts";
+import { wakeParked } from './roles.ts';
 import type { Asked } from "./gui.ts";
 import type { Overlay } from "./lan/faces.ts";
 import { linkRequest as linkRequestOwner } from "./owners.ts";
@@ -264,6 +265,10 @@ export function createControl({ stateDir, loaded, toolbox, auto, asks, board, li
 		if (scope === "asks") return asks && action === "answer" && !operate ? asks.answer(key, json, remote === true) : no(asks ? 404 : 503, asks ? "not_found" : "unavailable", asks ? "No such action." : "This server keeps no questions.");
 		if (scope === "pool") return board?.drop && key === "drop" && !action ? board.drop(json) : no(board?.drop ? 404 : 503, board?.drop ? "not_found" : "unavailable", board?.drop ? "No such action." : "This server shows no work pool.");
 		if (scope === "line") return line && key && !action ? line(key, json) : no(line ? 404 : 503, line ? "not_found" : "unavailable", line ? "No such action." : "This server keeps no lines.");
+		if (scope === 'board' && key === 'wake' && !action && !operate && stateDir) {
+			if (typeof json.session !== 'string' || !wakeParked(stateDir, json.session, 'The boss requested a wake on the board.')) return no(409, 'refused', 'That session is not parked.');
+			return { status: 200, body: { accepted: true } };
+		}
 		if (scope === "board") return no(404, "not_found", "No such action: a main's line is its todo list's, and Clear went with the hand-written line (todo pool B3)."); // the scope stays known, so an older page's Clear is answered
 		if (scope === "doc") return docs && action === "answer" ? docs.answer(key, json) : no(docs ? 404 : 503, docs ? "not_found" : "unavailable", docs ? "No such action." : "This server shows no documents.");
 		if (scope === "trust") return trust && key === "answer" && !action ? trust(json) : no(trust ? 404 : 503, trust ? "not_found" : "unavailable", trust ? "No such action." : "This server takes no trust answers.");
@@ -313,7 +318,7 @@ export function createControl({ stateDir, loaded, toolbox, auto, asks, board, li
 				const command = await commandReply(tower, ws, text, answers, "The tower refused it.");
 				if (command) return command;
 				const done = await tower.event(ws, text, remote || operate ? undefined : "page");
-				return done.ok ? { status: 200, body: { accepted: true, woke: true, ...(answers ? await markAnswered(tower, ws, answers) : {}) } } : no(409, "refused", done.error ?? "The tower did not take it.");
+				return done.ok ? { status: 200, body: { accepted: true, woke: true, ...(answers ? await markAnswered(tower, ws, answers, text, operate ? "box" : remote ? "phone" : "gui") : {}) } } : no(409, "refused", done.error ?? "The tower did not take it.");
 			}
 			if (action === "dequeue") return no(409, "server_queue", "These messages wait in the sb server's queue for the tower's next run; they are taken when it runs.");
 			if (["keys", "mirror", "focus"].includes(action) && !tower.live(ws)) return no(409, "standing", "The tower is standing by: no run is live, so there is no terminal. Write to it in the composer; that wakes it.");

@@ -7,6 +7,7 @@ import { OWN_CARDS_ANSWERED, OWN_CARDS_IDLE } from "./moments.ts";
 import { waitsInQueue } from "./queued.ts";
 import { rotatedFrom } from "./rotationmarks.ts";
 import type { Kit } from "./state.ts";
+import { offerWaitItem, registerWaitAnswers } from "./waitledger.ts";
 import { keyOf, read } from "./waitcmd.ts";
 import { LEFT_MS, raisedBy, type Scope, WAIT_ASK } from "./waitask.ts";
 import { type Listed, pending } from "./waitview.ts";
@@ -45,6 +46,7 @@ export interface OwnCardsDeps {
 
 export function createOwnCards(kit: Kit, d: OwnCardsDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit;
+	registerWaitAnswers(kit, d.ask, d.remote);
 	/** The cards he left unanswered in this session's dialog, and when: `boss_wait_ask` writes it, and the idle check keeps to it. */
 	const left = new Map<string, number>();
 	const clock = idleClock(cfg.now, CARDS_IDLE_MS);
@@ -124,7 +126,7 @@ export function createOwnCards(kit: Kit, d: OwnCardsDeps) {
 		/** For `board_read` (AC6). */
 		async rows(): Promise<Record<string, unknown>[]> {
 			const rows = await list().catch((): Row[] => []);
-			return rows.map((r) => ({ card: r.wait.id, for: "boss", type: r.wait.card?.type ?? "text", do: r.wait.card?.do ?? r.wait.text, since: r.wait.at, state: r.wait.state, tower: r.tower.label, settle: `${WAIT_ASK} {ids: ["${r.wait.id}"], quote, where} once he has answered` }));
+			return rows.map((r) => ({ card: r.wait.id, ...((item) => item ? { item } : {})(offerWaitItem(kit, r, rows)), for: "boss", type: r.wait.card?.type ?? "text", do: r.wait.card?.do ?? r.wait.text, since: r.wait.at, state: r.wait.state, tower: r.tower.label, settle: `${WAIT_ASK} {ids: ["${r.wait.id}"], quote, where} once he has answered` }));
 		},
 		/** The minute's look: one message per idle period while he is here and a card of this session waits. */
 		async idle(ctx: ExtensionContext): Promise<boolean> {

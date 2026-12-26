@@ -156,7 +156,7 @@ export function fillUnit(el: HTMLElement, u: Omit<Unit, "id" | "key" | "control"
 	mark(el, mk);
 	fillPlate(el.querySelector(".plate")!, u.role, mk, u.docs, u.duty, u.asks);
 	text(el, ".name", u.name);
-	text(el, ".role", roleWord(u.role, u.duty, u.todo?.graph, u.lead));
+	text(el, ".role", roleWord(u.role, u.duty, u.todo?.graph, u.lead, u.command));
 	const line = (u.key && !closed(u) && trainNote.get(u.key)) || undefined, noteEl = el.querySelector<HTMLElement>(".note")!;
 	say(el, ".note", note, mk, line);
 	const steer = el.querySelector<HTMLElement>(".steer")!; steer.hidden = !u.steeredAt;

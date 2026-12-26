@@ -37,6 +37,17 @@ const press = (act: WaitPressView["act"], extra: Partial<WaitPressView> = {}): W
 const base = { phase: "open" as const, remote: false, open: true, now: NOW };
 const ids = (w: BossWait, extra: Partial<Parameters<typeof cardModel>[0]> = {}, o?: { locale: "en" | "zh-TW" }) => cardModel({ ...base, wait: w, ...extra }, o).buttons.map((b) => b.id);
 
+test("F008: a reply is with the raiser while the boss can still correct it", () => {
+	const model = cardModel({ ...base, wait: { ...wait(choice()), answered: new Date(NOW).toISOString() } });
+	assert.match(model.line, /Answered.*raiser/);
+	assert.equal(model.buttons.filter(b => b.id === "choose" && !b.disabled).length, 2);
+});
+
+test("F011: a reply on the card is not a chat with the head tower", () => {
+	assert.doesNotMatch(m.wc_b_reply_head(), /head tower/i);
+	assert.doesNotMatch(m.wc_b_reply_head({}, { locale: "zh-TW" }), /主塔台/);
+});
+
 test("the model: each kind has its buttons in order, the primary first, then the raiser, the reply box, and Skip", () => {
 	assert.deepEqual(ids(wait(acme())), ["done", "main", "reply", "skip"]);
 	assert.deepEqual(ids(wait(choice())), ["choose", "choose", "main", "reply", "skip"]);
@@ -513,6 +524,22 @@ test("a card the snapshot cut is read whole from the memory route once, and draw
 	assert.ok(text(card).includes(acme().happened));
 	assert.equal(card.el.dataset.kind, "action");
 	assert.equal((card.el as unknown as El).dump().includes("raw-session-id"), false, "a raw session id never reaches the page");
+	// Asked again under the same id: the whole text it had read is the old question.
+	const next = { ...acme(), happened: "Second question." };
+	reply = { ok: true, status: 200, body: { rev: 3, proposals: [], entries: [{ ...wait(next), card: next }] } };
+	card.update({ ...wait(undefined, { cut: true }), at: "2099-01-01T00:00:00Z" });
+	await settle();
+	assert.ok(text(card).includes("Second question."));
+	assert.equal(text(card).includes(acme().happened), false);
+});
+
+test("RV3-F003: the old question's text, still on its way when the card is asked again, is not put back", async () => {
+	reply = { ok: true, status: 200, body: { rev: 2, proposals: [], entries: [{ ...wait(acme()), card: acme() }] } };
+	const card = rig(wait(undefined, { cut: true }));
+	card.update({ ...wait({ ...acme(), happened: "Second question." }), at: "2099-01-01T00:00:00Z" });
+	await settle();
+	assert.ok(text(card).includes("Second question."));
+	assert.equal(text(card).includes(acme().happened), false);
 });
 
 test("Enter on a card takes the chosen act, else the first row", () => {

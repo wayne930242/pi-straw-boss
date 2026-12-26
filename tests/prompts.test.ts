@@ -472,18 +472,18 @@ test("box-mac waits: main.md blocks with waitsOn and names standing, tower-run.m
 	}
 	assert.ok(!run.includes("A teammate's device never answers you"), "the old rule is gone");
 	assert.ok(ally.includes("call `ally_escalate` once per item") && ally.includes("\"Mains here\""), "ally-run.md");
-	assert.ok(standing.includes("Watch with `boss_watch` (`quiet`, `idle`, `until`), not by checking in your own turns") && !/watchdog|\{\{cli\}\} watch/.test(standing), "standing.md");
+	assert.ok(standing.includes("Watch with `boss_watch` (`quiet`, `idle`, `until`), not by polling") && !/watchdog|\{\{cli\}\} watch/.test(standing), "standing.md");
 	assert.ok(tower.includes("A `waits-on=` blocked needs a tower run"), "tower.md");
 });
 
 test("D9 (0.81.3): standing.md says the workspace's link waits come to the standing main, answered with linkWait or taken to the boss with why blocked; the tower's prompts gain no clause to answer them", () => {
 	const standing = read("standing.md");
-	assert.ok(standing.includes("This workspace's link waits come to you (`kind=link_wait`)") && standing.includes("answer each with `call_tower` `linkWait`") && standing.includes("what the boss should decide: `escalated` with `why: blocked`"), "standing.md");
+	assert.ok(standing.includes("Answer this workspace's `kind=link_wait`") && standing.includes("with `call_tower` `linkWait`") && standing.includes("what the boss should decide: `escalated` with `why: blocked`"), "standing.md");
 	for (const file of ["tower.md", "tower-run.md"]) assert.ok(!read(file).includes("linkWait"), `${file} does not answer link waits`);
 });
 
 test("D13 (0.81.3): one clause each says a device's standing main is reached with tower_send standing, and that its questions and notices come to the standing main as link waits", () => {
-	assert.ok(read("standing.md").includes("and so do a device's standing questions and notices"), "standing.md");
+	assert.ok(read("standing.md").includes("and a device's standing questions, notices and approvals for the boss"), "standing.md");
 	assert.ok(read("tower-run.md").includes("For the device's standing main instead of its tower, add `standing: \"question\"` (bound as above) or `standing: \"notice\"`."), "tower-run.md");
 	assert.ok(read("ally-run.md").includes("(`standing: \"notice\"` tells its standing main instead)"), "ally-run.md");
 });

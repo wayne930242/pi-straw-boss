@@ -97,7 +97,7 @@ export interface StartWatches {
 	/** What a ward reads besides the session file (ward.ts), and the session a registration secret is (carregistration.ts `sessionOf`); none keeps no wards. */
 	ward?: Omit<WardDeps, "now"> & Pick<WardRoutes, "owner">;
 	/** The seams of a test: the hold's length, the read interval, the timer. */
-	over?: Partial<Pick<WatchReadDeps, "holdMs" | "readMs" | "timer">>;
+	over?: Partial<Pick<WatchReadDeps, "holdMs" | "readMs" | "timer"> & Pick<WatchesDeps, "lostMs">>;
 }
 /** The watch routes of this server: the holds on the GUI host's readings, and the watches over them, which come back from `watches.json`. Both stop with the server. */
 export function startWatches(o: StartWatches): WatchRoutes {
@@ -109,7 +109,7 @@ export function startWatches(o: StartWatches): WatchRoutes {
 	const ward = o.ward ? createWardRead({ ...o.ward, now: o.now, watching: (session) => watches.has(session) }) : undefined;
 	// The trusted identity of a ward's main is the server's reading of the net: the session's pane carries `sb_role=main` (the net's role), and the unit is live; its workspace is the unit's base.
 	const judgeMain = (session: string): { workspace: string; pane?: string } | string => ((f) => (!f || !f.live ? "your session is not a live unit of the net the server reads (a ward is a main's; join the net, or wait for the next reading)" : f.role !== "main" ? `only a tab's main wards a worker; your session is a ${f.role}` : { workspace: f.base, ...(f.pane ? { pane: f.pane } : {}) }))(o.net.lookup(session));
-	const watches = createWatches({ read: (q) => (q.ward && ward ? ward.read({ ...q, ward: q.ward, ...(q.live ? { live: q.live } : {}) }) : read.read(q)), now: o.now, timer, send: o.send, owner, file: join(slot.dir, "watches.json"), log: o.log, ended: (w) => void (w.ward && ward?.forget(w.live)) });
+	const watches = createWatches({ read: (q) => (q.ward && ward ? ward.read({ ...q, ward: q.ward, ...(q.live ? { live: q.live } : {}) }) : read.read(q)), now: o.now, timer, ...(o.over?.lostMs !== undefined && { lostMs: o.over.lostMs }), send: o.send, owner, file: join(slot.dir, "watches.json"), log: o.log, ended: (w) => void (w.ward && ward?.forget(w.live)) });
 	watches.start();
 	o.stops.push(() => (watches.stopAll(), read.stop()));
 	const mainOf = async (session: string, fresh = false) => {

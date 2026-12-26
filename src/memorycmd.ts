@@ -48,7 +48,7 @@ export function parseMemoryArgs(input: string): ({ workspace?: string } & Memory
 /** A raiser as a card names it: `tab` and `workspace` are what `/boss wait`'s switch-to row focuses. */
 export interface ViewFrom { name: string; id?: string; role?: string; workspace?: string; tab?: string; gone?: true }
 export interface ViewCard { type: string; lang?: string; happened?: string; do: string; url?: string; command?: string; after?: string; options?: { label: string; then: string }[]; secret?: { name: string }; from?: ViewFrom }
-export interface ViewEntry { id: string; kind: "standing" | "decision" | "wait"; text: string; at?: string; for?: "boss" | "agent"; on?: string; state?: string; answered?: string; outcome?: string; /** Its raiser wrote down that he answered it elsewhere. */ settled?: { name: string; quote: string; where: string; at: string }; card?: ViewCard; press?: { act: string; option?: number; reason?: string; at?: string; secretAsked?: string }; parked?: true }
+export interface ViewEntry { item?: import("./server/waitcard.ts").WaitItem; response?: import("./server/waitcard.ts").WaitAnswer; id: string; kind: "standing" | "decision" | "wait"; text: string; at?: string; for?: "boss" | "agent"; on?: string; state?: string; answered?: string; outcome?: string; /** Its raiser wrote down that he answered it elsewhere. */ settled?: { name: string; quote: string; where: string; at: string }; card?: ViewCard; press?: { act: string; option?: number; reason?: string; at?: string; secretAsked?: string }; parked?: true }
 export interface View {
 	rev: number;
 	entries: ViewEntry[];

@@ -85,7 +85,7 @@ export interface TowersOptions {
 	/** The asks the towers made for their mains. */
 	asks?: Asks;
 	/** The car book (carbook.ts): a forward the tower stamps and a train it opens are noted there, for the checks of the server to rest on. */
-	cars?: Pick<CarBook, "noteForward" | "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "restartHint">>;
+	cars?: Pick<CarBook, "noteForward" | "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "restartHint" | "waitCars" | "todoFate">>;
 	/** Auto mode (automode.ts): the head's `boss_auto` acts through it. `report`, the last return list, is the primary's alone: a secondary server follows the switch and has no list. */
 	auto?: Pick<AutoMode, "view" | "decided" | "bossAuto" | "onSwitch"> & Partial<Pick<AutoMode, "report">>;
 	/** Hands the service to a test as soon as it is built. */
@@ -144,7 +144,7 @@ export interface Towers {
 		close(): Promise<{ workspace: string; id: string } | undefined>;
 		status(): TowerRow | undefined;
 		/** The boss's words to the head, from any channel: the head workspace is made when it is missing, and a boss event with `present` wakes a run (or goes into the live one). */
-		event(text: string, requester?: Requester, door?: "pane" | "viewer" | "page"): Promise<{ workspace: string; id: string }>;
+		event(text: string, requester?: Requester, door?: "pane" | "viewer" | "page", answers?: string): Promise<{ workspace: string; id: string; command?: string }>;
 	};
 	/** The tower prompt in a standing pane (standing.ts): its poll, Ctrl+D, and exit. */
 	prompt(cmd: "prompt-poll" | "prompt-leave" | "prompt-gone", workspace: string, pid: number, answering?: boolean, draft?: boolean): Promise<PromptReply | { ok: true }>;
@@ -154,7 +154,7 @@ export interface Towers {
 	/** The boss's request on a tower's memory; a `press` waits for the raiser's notice (waitpress.ts), the rest answer at once. */
 	memory(workspace: string, json: Record<string, unknown>, via?: PressDoor): { status: number; body: Record<string, unknown> } | Promise<{ status: number; body: Record<string, unknown> }>;
 	/** The boss's open waits of every tower and the head, or of one workspace (or `head`): the read behind `boss-waits` (waitlist.ts). Throws for a workspace nobody serves. */
-	waitList(only?: string, own?: string): WaitList;
+	waitList(only?: string, own?: string, history?: boolean): WaitList;
 	waitWorkspaces(): { keys: string[]; complete: boolean };
 	/** The digest of one workspace's own waits that its standing prompt's and its runs' polls carry; undefined when the server stands in for no tower there. */
 	waitDigest(workspace: string): WaitDigest | undefined;

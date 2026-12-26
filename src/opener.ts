@@ -19,6 +19,9 @@ import type { TrainOpening } from "./train/takeback.ts";
 import { isRoleLabel, TRAIN, type TrainId, trainFromRequest, trainLabel, trainToken } from "./trainrole.ts";
 import { waitPastTrust } from "./trust/wait.ts";
 import { reviveMain } from "./reviver.ts";
+import { parkedRoles, wakeParked } from './roles.ts';
+import { tokenIn } from './owner.ts';
+import { holdsPark } from './waitparking.ts';
 import { ownWork, wantsResult } from "./moments.ts";
 import { claimNote } from "./samework.ts";
 import { type WorkerOpen, workerHandoff } from "./workerhandoff.ts";
@@ -53,7 +56,7 @@ export interface OpenerEnv {
 	/** Where the new pi runs when the workspace has no checkout path of its own. */
 	cwd: string;
 	sessions(): Promise<Session[]>;
-	send(to: string, message: string): Promise<{ status: string; code?: string; detail?: string }>;
+	send(to: string, message: string, parkId?: string): Promise<{ status: string; code?: string; detail?: string }>;
 	/** The tower itself: the main reports to it as well as to the sender, and it closes the main afterwards (closemain.ts). */
 	tower(): { id: string; name: string };
 	/** <state>/trust: a trust question the new pi waits on (trust/ask.ts) stops the wait counting, and ten minutes without an answer fail the opening. */
@@ -82,7 +85,7 @@ export interface OpenerEnv {
 	workerPanes?(): ReadonlySet<string>;
 }
 /** `boss_revive_main revive` (docs/specs/2026-11-23-tower-revive.md §4): the session by id, prefix, or name; the run's reason; `by` is the tower that asks. */
-export interface ReviveRequest { session: string; reason: string; /** The remote turn a pi tower was asked in (`s.remoteOrigin`): the handoff frames the reason as a peer's words (RVR-F011). */ origin?: string }
+export interface ReviveRequest { session: string; reason: string; /** Server wake only, matched to the parked role under the revive lock. */ parkAt?: number; /** The remote turn a pi tower was asked in (`s.remoteOrigin`): the handoff frames the reason as a peer's words (RVR-F011). */ origin?: string }
 export interface Revived { tab: string; pane: string; main: string; file: string; name?: string; kind?: MainKind; train?: TrainId; openedBy?: string; /** The old tab was the tower's and held only the dead pane at a bare shell, so it was closed (D3). */ closedOld?: string }
 /** A request's outcome as the ledger keeps it: the key is the hash of the sender and the request. A train's `opened.kept` is what its open went on (train/takeback.ts `TrainOpening`). */
 export interface LedgerRow { key: string; sender: string; outcome: "opened" | "failed"; at: number; opened?: Opened; error?: string; retired?: { session: string; pane: string; tab: string; at: number }[] }
@@ -211,6 +214,15 @@ export function opener(env: OpenerEnv) {
 		const opening = plan && await claimOpen(env, plan.fork, turn);
 		const workspace = (await workspaces(run)).find((w) => w.workspace_id === env.workspaceId);
 		if (!workspace) throw new Error(`Workspace ${env.workspaceId} is not open any more`);
+		if (env.stateDir && !role && !peer && !within && !plan && !adopted && !dry && !pool && openDuty !== 'standing') {
+			const key = String(topic?.name ?? label ?? '').trim().toLowerCase(), topics = topicsDir(env.stateDir);
+			const owners = parkedRoles(env.stateDir).filter(r => r.workspace === env.workspaceId && holdsPark(r.park, Date.now()) && (
+				key && (key === r.park.name.toLowerCase() || key === readTopic(topics, r.park.session)?.name.toLowerCase()) ||
+				r.park.tickets.some(t => tokenIn(request, t))));
+			if (owners.length > 1) throw new OpenLimitError('Several parked owners match. Check the board and send the work to one owner.');
+			const owner = owners[0]?.park;
+			if (owner && wakeParked(env.stateDir, owner.session, `The tower has new work for ${owner.name}.`, env.workspaceId)) throw new OpenLimitError(`Nothing opened: wake requested for the parked owner ${owner.name} (${owner.session}). Send it the request; no work was transferred.`);
+		}
 		// Limits survive tower restarts: serialised opens count and mark live panes; closing a pane removes its marker, and a dead main's marker expires with its token.
 		if (adopted && label === undefined && !isRoleLabel(adopted.record.main.name.trim())) label = adopted.record.main.name;
 		if (pool !== undefined && (role !== undefined || peer || fork !== undefined || adopt !== undefined)) throw new OpenLimitError("A pool item opens a coordinator main of this computer: no role, no teammate's device, no fork or adopt");

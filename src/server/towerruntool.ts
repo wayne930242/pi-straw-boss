@@ -18,6 +18,7 @@ import { workspaceOpen } from "./headopen.ts";
 import { runApprover } from "./runapprove.ts";
 import { addRoute, answeredAsks, dropAsk, type Peer, openedFor, routedAsk } from "./allyroute.ts";
 import { gatherDead, noteMissed, sessionsDir } from "../revive.ts";
+import { wakeParked } from '../roles.ts';
 import type { LinkWaits } from "./linkwaits.ts";
 import { kindOfPane } from "./unitstop.ts";
 import { addExpect } from "./towerrunstore.ts";
@@ -116,9 +117,16 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 				closedOut: () => closedOutLines(slot.stateDir, ws, now()),
 				dead: async () => gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(core.o.env), workspace: ws, ...((c) => (c ? { checkout: c } : {}))((await workspaces(run)).find((w) => w.workspace_id === ws)?.worktree?.checkout_path), recovering: now() < core.n.recoverUntil, allNotes: true }),
 				missed: async (to: string, text: string) => {
-					const row = (await gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(core.o.env), workspace: ws, allNotes: true })).find((r) => (r.session === to || r.name === to) && (r.verdict.state === "dead" || r.verdict.state === "quit" || r.verdict.state === "restoring"));
-					if (!row) return undefined;
+					const rows = (await gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(core.o.env), workspace: ws, allNotes: true })).filter(r => ['dead', 'quit', 'restoring'].includes(r.verdict.state));
+					const exact = rows.filter(r => r.session === to || r.name === to || r.record.park?.name === to);
+					const matches = exact.length || to.length < 8 ? exact : rows.filter(r => r.record.park && r.session.startsWith(to));
+					if (matches.length !== 1) return undefined;
+					const row = matches[0]!;
 					noteMissed(slot.stateDir, row.file, now(), l.record.name, text);
+					if (row.record.park) {
+						wakeParked(slot.stateDir, row.session, 'A message arrived.', ws);
+						return `Message kept for ${row.session}; the server will wake this parked main.`;
+					}
 					return `Not delivered: ${row.name ?? row.session.slice(0, 8)} (session ${row.session.slice(0, 8)}) is ${row.verdict.state}: ${row.verdict.reason}. The message is kept, and its revive handoff carries it; revive it with boss_revive_main {action: "revive", session: "${row.session}", reason} if its work is not done.`;
 				},
 			} : {}),

@@ -16,6 +16,7 @@ import { itemWaits, poolMark } from "../pool/waits.ts";
 import { migratePools } from "../pool/migrate.ts";
 import { VERSION } from "./version.ts";
 import { readRecords } from "../roles.ts";
+import { holdsPark } from '../waitparking.ts';
 import { idOfFile } from "../stragglerscan.ts";
 import { fromJournal } from "../todo/journal.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
@@ -83,7 +84,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	/** Whether code offers the item to a main: it covers the item's own targets; an item with none is offered to nobody (the project's tower decides). */
 	const offers = (session: string, it: Item) => ((x) => x.length > 0 && coversAll(session, x))(ownTargets(it));
 	/** The holder's state, read through its lineage head (§4, the lease table), and the journal it wrote. */
-	const holderOf = (it: Item, now: number): { facts: HolderFacts; file?: string; copy?: Json } => {
+	const holderOf = (it: Item, now: number): { facts: HolderFacts; file?: string; copy?: Json; parked?: boolean } => {
 		const claim = it.claim!;
 		if (isJobClaim(claim.by)) return { facts: { kind: "handed", claim } }; // a link job's: its runner and its job exec end it, whatever its pid looks like from here
 		if (isScript(claim.by)) return { facts: { kind: "script", claim, pidAlive: pidAlive(claim.pid) } };
@@ -91,6 +92,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		if (live.has(head)) return { facts: { kind: head === claim.by ? "live" : "handed", claim } };
 		if (claim.opening !== undefined && now < claim.opening) return { facts: { kind: "handed", claim } }; // its main is still opening (review F007)
 		const rec = readRecords(d.stateDir).find((r) => idOfFile(r.record.file) === head)?.record, out = closeoutOf(d.stateDir, head)?.record, file = rec?.file ?? out?.main.file;
+		if (rec?.park?.session === head && holdsPark(rec.park, now)) return { facts: { kind: 'handed', claim }, parked: true };
 		const copy = latestCopy(file, it.id, claim.n), completed = copy?.status === "completed", read = { ...(file ? { file } : {}), ...(copy ? { copy } : {}) };
 		if (out) return { facts: { kind: "closedout", claim, completed, closeout: { at: out.at, taken: Boolean(out.taken), expired: Boolean(out.expired) } }, ...read };
 		if (rec) return { facts: { kind: "dead", claim, completed, deadSince: claim.deadSince ?? now }, ...read };
@@ -142,8 +144,9 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		const n = it.claim!.n, carried = it.claim!.cars ?? [], place = placeOf(it.claim!, carried);
 		// Asked before its holder: from the receipt on the work is the train's, whoever is here.
 		if (inFlight(place)) return;
-		const { facts, file, copy } = holderOf(it, now), verdict = leaseVerdict(facts, now);
+		const { facts, file, copy, parked } = holderOf(it, now), verdict = leaseVerdict(facts, now);
 		if ((facts.kind === "live" || facts.kind === "handed") && it.claim!.deadSince !== undefined) updateItem(d.stateDir, key, it.id, n, (x) => (({ deadSince: _d, ...c }) => ({ ...x, claim: c }))(x.claim!)); // seen live again: a later death gets its own 30 minutes (review F006)
+		if (parked) return; // not even a car result releases a claim while its copy is parked
 		if (facts.kind === "dead" && it.claim!.deadSince === undefined) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, deadSince: now } }));
 		const bare = (facts.kind === "live" || facts.kind === "handed") && it.claim!.imported === undefined && carried.length > 0; // its sender is here, but no list has a copy (retake)
 		const gone = bare || facts.kind === "dead" || facts.kind === "closed" || facts.kind === "closedout", cars = !gone ? [] : copy && copy.status !== "deleted" ? ridingLinks(copy) : carried;

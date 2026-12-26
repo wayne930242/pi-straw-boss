@@ -1650,6 +1650,10 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .head-acts:not([hidden]) + .composer-root .composer { padding-top: 8px; }
 @media (max-width: 640px) { .head-acts { padding: 6px 10px 0; } }
 .tx.skip[hidden] { display: none; }
+html:not([data-mode="ade"]) .comms-head[data-head] .head-line { white-space: normal; overflow-wrap: anywhere; }
+.command-state { display: none; }
+.command-state, .command-receipts { min-width: 0; margin: 6px 16px; color: var(--dim); font-size: 13px; white-space: normal; overflow-wrap: anywhere; }
+.command-receipts:empty { display: none; }
 .head-absent { margin: 0 0 8px; color: var(--dim); font-size: 13px; }
 .comms-head[data-head] .head-info { display: none !important; }
 .comms-head[data-head] .head-menu { display: none; } /* nothing behind it: the head's Close is in the conversation box */

@@ -273,13 +273,16 @@ export function waitCard(o: WaitCardOptions) {
 	function fetchWhole() {
 		if (!cur.cut || full || read) return;
 		read = true;
+		const { at } = cur;
 		void o.actions.read().then((r) => {
+			if (cur.at !== at) return;
 			const e = (r.body.entries as (BossWait & { card?: WaitCardView })[] | undefined)?.find((x) => x.id === cur.id);
 			if (e?.card) (full = { card: { ...e.card, ...(e.card.from ? { from: { ...e.card.from, id: undefined } } : {}) } as WaitCardView, ...(e.press ? { press: e.press } : {}) }), render();
 		}, () => {});
 	}
 	/** `why`: the card is off because its unit's box is away (the reason), not because the stream is down. */
 	function update(next: BossWait, on = true, ended = false, why?: string) {
+		if (next.at !== cur.at) (full = undefined), (read = false); // asked again: the whole text it read belongs to the question before
 		cur = next;
 		[live, over, blocked] = [on, ended, on ? undefined : why];
 		if (cur.press && local && cur.press.at >= local.at) local = undefined; // the snapshot caught up

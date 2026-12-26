@@ -45,6 +45,7 @@ const WORDS = {
 		crashes: (n: number) => `${n} recent crash${n === 1 ? "" : "es"}`,
 		notices: "Notices:",
 		opened: "Opened the head tower and focused its tab.", already: "Focused the head tower.",
+		command: (name: string) => `Sent to the command center (${name}).`,
 		handed: () => `Handed to the head tower: it reads the words as the boss's instruction in its one conversation and forwards the work to the towers.`,
 		left: "Left the boss conversation: it ends with a note; what it did not take waits for the next run.", leftAlready: "The boss conversation is closing already.",
 		fresh: (left: boolean) => (left ? "Started over: the conversation ended, and the next one is a new session." : "Started over: the next conversation is a new session."),
@@ -62,6 +63,7 @@ const WORDS = {
 		crashes: (n: number) => `近期當機 ${n} 次`,
 		notices: "通知：",
 		opened: "已開啟主塔台並切到它的分頁。", already: "已切到主塔台。",
+		command: (name: string) => `已傳給指揮中心（${name}）。`,
 		handed: () => "已交給主塔台：它會把這段話當成老闆的指示，在唯一的對話裡讀，再把工作轉給各塔台。",
 		left: "已離開老闆對話：它會留下交接再結束，沒處理到的事件留給下一次執行。", leftAlready: "老闆對話已在收尾。",
 		fresh: (left: boolean) => (left ? "已重新開始：對話已結束，下一次是新的工作階段。" : "已重新開始：下一次對話是新的工作階段。"),
@@ -117,7 +119,7 @@ export async function runHeadCommand(parsed: HeadArgs, d: HeadCmdDeps): Promise<
 			}
 			case "say": {
 				const r = await call({ cmd: "head-event", text: parsed.text, ...(parsed.answers ? { answers: parsed.answers } : {}) }, "boss");
-				return d.tell([w.handed(), ...(parsed.answers ? [r.answered === parsed.answers ? w.answered(parsed.answers) : w.notAnswered(parsed.answers)] : [])].join(" "));
+				return d.tell([typeof r.command === "string" ? w.command(clean(r.command, 80)) : w.handed(), ...(parsed.answers ? [r.answered === parsed.answers ? w.answered(parsed.answers) : w.notAnswered(parsed.answers)] : [])].join(" "));
 			}
 			case "leave": return d.tell((await call({ cmd: "head-leave" })).already === true ? w.leftAlready : w.left);
 			case "new": return d.tell(w.fresh((await call({ cmd: "head-new" })).left === true));

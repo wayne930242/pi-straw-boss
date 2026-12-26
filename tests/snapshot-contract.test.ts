@@ -72,7 +72,7 @@ test("the assemblers re-export the original names from one type-only browser con
 			}), ["bases", "plain?", "head?", "trust?", "events?", "link?", "linkStatus?", "yards?", "load?", "board?", "capacity?", "pool?", "auto?", "lines?", "autoable?", "asks?"]);
 		}
 	}
-	assert.deepEqual(exposed.sort(), [...Object.values(paths).flat(), "PlainPane"].sort()); // a plain terminal has no older name to re-export
+	assert.deepEqual(exposed.sort(), [...Object.values(paths).flat(), "PlainPane", "CommandReceipt"].sort()); // a plain terminal and a receipt have no older name to re-export
 	const privateFields = new Set(["queue", "file", "eventReader", "allyFiles", "eventFiles", "guard", "chapters", "sessionDir"]);
 	new Visitor({
 		TSImportType: node => dependency(node.source.value),
