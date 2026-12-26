@@ -97,8 +97,13 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		poolAtWrap(guiDir, session, file, s.branch(), cfg.now(), 'park');
 		if (c.hasPendingMessages()) throw new Error('Stay open: queued message');
 		if (waitsInQueue(guiDir, session, file, cfg.now())) throw new Error('Stay open: you hold a place in a resource line or launch queue');
+		const park = parkRequest(input, list(input), cfg.now(), cwd, session, name());
+		if (park.links.length) {
+			const facts = await d.ask?.({ cmd: 'park-links', sessions: [session], links: park.links }, { start: 'never' });
+			if (!facts?.ok || facts.refusal) throw new Error(`Stay open: ${facts?.refusal ?? facts?.error ?? 'cannot verify open links'}`);
+		}
 		if (epoch !== generation || session !== me() || s.file !== file || !eligible() || s.stopped || s.closing) throw new Error('The session changed while parking');
-		return { file, session, park: parkRequest(input, list(input), cfg.now(), cwd, session, name()) };
+		return { file, session, park };
 	}
 	async function request(c: ExtensionContext, input: unknown) {
 		if (input === false) {
@@ -120,11 +125,19 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	});
 	pi.on('agent_start', () => { if (pending || s.closing?.wrapSession) cancel(); });
 	pi.on('tool_result', e => {
-		if (e.toolName !== 'intercom' || e.isError || (e.details as {delivery?: string} | undefined)?.delivery !== 'queued') return;
-		const to = (e.input as {to?: unknown})?.to ?? (e.details as {recipientLabel?: unknown})?.recipientLabel;
-		if (typeof to !== 'string' || to.includes('@')) return;
+		if (e.toolName !== 'intercom') return;
+		const details = e.details as { delivery?: string; reason?: string; recipientLabel?: string } | undefined;
+		const input = e.input as { to?: unknown; action?: string; noWake?: boolean; message?: unknown; attachments?: unknown[] };
+		const to = input?.to ?? details?.recipientLabel;
+		if (typeof to !== 'string' || to.includes('@') || input?.noWake || details?.delivery !== 'queued' && details?.reason !== 'Session not found') return;
 		const rows = parkedRoles(guiDir).filter(r => r.park.session === to || r.park.name === to || to.length >= 8 && r.park.session.startsWith(to));
-		if (rows.length === 1) wakeParked(guiDir, rows[0]!.park.session, 'A local intercom message is waiting in the broker mailbox.');
+		if (rows.length !== 1) return;
+		const owner = rows[0]!;
+		if (details.delivery === 'queued') { wakeParked(guiDir, owner.park.session, 'A local intercom message is waiting in the broker mailbox.'); return; }
+		if (input.action !== 'send' || typeof input.message !== 'string') return;
+		noteMissed(guiDir, owner.file, cfg.now(), me(), input.message);
+		wakeParked(guiDir, owner.park.session, 'A local intercom message is waiting in sb.');
+		return { content: [{ type: 'text', text: `sb kept the text for ${owner.park.session} and requested a wake.${input.attachments?.length ? ' The broker did not accept the attachments; send those again when it is online.' : ''}` }] };
 	});
 	pi.on('agent_settled', (_, c) => {
 		const p = pending; if (!p || p.settling) return;

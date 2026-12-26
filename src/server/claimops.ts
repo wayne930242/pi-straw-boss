@@ -4,11 +4,11 @@ import { parseLinks } from "../pool/links.ts";
 import { devicePool } from "../pool/store.ts";
 import { type CarFile, endOf } from "../train/cars.ts";
 import { type LinkWait, readWaits } from "./linkwaits.ts";
-import { inFlight, type Slip, whereOf } from "./carplace.ts";
+import { inFlight, type Slip, todoPlace, whereOf } from "./carplace.ts";
 import type { Slot } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
 import { listServices } from "./towerstore.ts";
-import { waitResolver } from "./waitresolve.ts";
+import { parkResolver, waitResolver } from "./waitresolve.ts";
 
 // What a main's own look cannot read by itself (claimlook.ts, docs/specs/2026-12-24-claims.md): what stands behind the links its todos wait on, and the link waits that were taken and then left (R9). It reads what the server
 // already holds, on that look's request; it grants nothing and changes nothing.
@@ -54,10 +54,18 @@ export const flyingWork = (slips: readonly Slip[], sessions: ReadonlySet<string>
 
 /** `claim-facts {sessions, links}`: undefined for another command. */
 export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | undefined {
-	if (request.cmd !== "claim-facts") return undefined;
+	if (request.cmd !== 'claim-facts' && request.cmd !== 'park-links') return undefined;
 	const { sessions, links } = request as { sessions?: unknown; links?: unknown };
 	if (!Array.isArray(sessions) || !sessions.length || sessions.length > 16 || !sessions.every((x) => typeof x === "string" && SESSION.test(x)) || !Array.isArray(links) || links.length > LINKS || !links.every((x) => typeof x === "string" && x.length <= 300 && ![undefined, "invalid"].includes(parseLinks(x) as never)))
 		return Promise.resolve({ ok: false, error: `sb: claim-facts takes sessions, and at most ${LINKS} links` });
 	const cars = o.cars() ?? [], mine = new Set(sessions as string[]);
+	if (request.cmd === 'park-links') {
+		const slips = o.slips?.() ?? [], resolve = parkResolver(o.slot.stateDir, Date.now(), cars, ref => todoPlace(ref, slips));
+		return Promise.all(links.map(async link => {
+			const fact = await resolve(link);
+			if (fact.unknown || fact.state === 'ambiguous') return `${link} is unclear or unknown`;
+			if (fact.state !== 'open') return `${link} already settled (${fact.state})`;
+		})).then(problems => ({ ok: true, refusal: problems.find(Boolean) }));
+	}
 	return linkFacts(o.slot.stateDir, cars, links as string[]).then((facts) => ({ ok: true, links: facts, taken: takenWaits(o, sessions as string[]), ended: endedCars(cars, mine), ...((slips) => slips && { flying: flyingWork(slips, mine) })(o.slips?.()) }), (error: Error) => ({ ok: false, error: error.message }));
 }

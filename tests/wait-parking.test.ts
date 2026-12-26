@@ -7,6 +7,9 @@ import { World, until } from './fakes.ts';
 import { attachLedger } from './ledger-fake.ts';
 import { loadRecord, recordPath, parkRole } from '../src/roles.ts';
 import { resolveExe } from '../src/exe.mjs';
+import { writeCap } from '../src/capacity.ts';
+import { readLedger } from '../src/revive.ts';
+import { claimsReply } from '../src/server/claimops.ts';
 import { execFileSync } from 'node:child_process';
 import { IDLE_MS, WRAP_MESSAGE } from '../src/wrapup.ts';
 import { readItems, poolKey } from '../src/pool/store.ts';
@@ -23,7 +26,7 @@ async function rig(wait = 'timer', hours = 4, card = false) {
 	await world.tower('tower-wA', 'wA:t9', 'wA:p9').start();
 	const a = world.agent({ id, name: 'Release watch', pane: 'wA:p1', tab: 'wA:t1', ui: true, env: { PI_CODING_AGENT_DIR: root }, deps: {
 		now: () => clock.now, idleLook: f => (looks.push(f), () => {}),
-		ask: async (r: Record<string, unknown>) => r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] },
+		ask: async (r: Record<string, unknown>) => r.cmd === 'park-links' ? claimsReply({ slot: { stateDir: dir } as never, cars: () => [{ car: { head: 'aabbccd' }, states: [] }, { car: { head: 'abcd123' }, states: [] }, { project: 'demo', car: { head: 'eeeeeee' }, states: [{ state: 'received', train: '2026-12-26-a', by: { role: 'main' } }] }] as never }, r as never)! : r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] },
 	} });
 	a.cwd = cwd; a.file = file;
 	const ledger = attachLedger(a, join(dir, 'moves'));
@@ -83,6 +86,24 @@ test('a queued local intercom message asks to wake the parked owner but is not c
 	assert.match(loadRecord(path)?.park?.wake ?? '', /intercom/); assert.doesNotMatch(readFileSync(path, 'utf8'), /private text/);
 });
 
+test('local send to a pruned parked session keeps the message before waking it', async () => {
+	const w = await rig(), to = 'abcdef01-0000-4000-8000-000000000000', file = join(w.root, 'other.jsonl'), path = recordPath(w.dir, file);
+	writeFileSync(path, JSON.stringify({ role: 'main', pane: 'other', workspace: 'wA', tab: 'wA:t10', file, at: w.now }));
+	parkRole(w.dir, file, 'other', w.now, { session: to, name: 'Build', until: w.now + 2 * hour, why: 'CI', tickets: [], links: [] });
+	await w.a.fire('tool_result', { toolName: 'intercom', input: { action: 'send', to, message: 'private text' }, details: { delivery: 'failed', reason: 'Session not found' } });
+	assert.match(loadRecord(path)?.park?.wake ?? '', /message/); assert.deepEqual(readLedger(w.dir, file).missed.map(m => m.text), ['private text']);
+});
+
+test('settled todo links block the reminder and the call, including extra watch links', async () => {
+	const w = await rig('todo:t_abcdefghij');
+	writeCap(join(w.dir, 'capacity'), { v: 1, session: 'project-a', updated: w.now, open: 0, doing: [], ready: [], closed: [{ id: 1, uid: 't_abcdefghij' }] });
+	assert.doesNotMatch(String((await w.look())[0]?.content), /boss_wrap/);
+	await assert.rejects(w.ask(), /already settled/);
+	w.ledger.commit([{ id: 1, subject: 'timer', metadata: { until: w.when(6), waitsOn: 'timer' }, status: 'pending' }]);
+	await assert.rejects(w.ask({ watch: ['todo:t_abcdefghij'] }), /already settled/);
+	await assert.rejects(w.ask({ watch: ['car:dead777'] }), /unknown|unclear/);
+});
+
 test('an uncommitted file known only to this session blocks parking', async () => {
 	const w = await rig(); execFileSync(resolveExe('git'), ['init', '-q', w.cwd]);
 	writeFileSync(join(w.cwd, 'pending.txt'), 'draft');
@@ -113,7 +134,7 @@ test('late input after the quit request does not undo an ordinary wrap', async (
 test('both reviews: prose cannot prove a timer, in either language or even for dates', async () => {
 	const w = await rig(''), accepted: string[] = [];
 	for (const subject of [
-		'等業主回信', '等廠商報價', '等 Molly 給檔案', '待主管決定', '等小葵看過', "wait for the vendor's quote", 'after the owner decides', '業主簽約後接續',
+		'等業主回信', '等廠商報價', '等 Molly 給檔案', '待主管決定', '等洪偉看過', '等窗口回報', "waiting on Molly's email", '等客戶回信', 'waiting for approval', "wait for the vendor's quote", 'after the owner decides', '業主簽約後接續',
 		'業主週五給圖檔後匯入', '跟 Molly 拿新版報價單', '收到廠商報價後更新成本表', '催林經理簽核報銷單', '1/6 問業主圖面改好了沒',
 		'Import the CAD files once Molly sends them', 'Hear back from Acme on the contract', 'Follow up with Legal on the NDA', '等客戶確認樣品照片', "Wait for Kevin's go-ahead before the migration",
 		'1/5 早上看夜間備份有沒有成功', '元旦後把維護公告撤下', '下週一重跑效能測試，比對數字', 'Check the error rate a week into the rollout', 'Rotate the staging certificate on Jan 8', '1/8 更新 staging 憑證',

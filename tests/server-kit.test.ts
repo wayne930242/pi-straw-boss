@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { loadRecord, parkRole, recordPath, rolesDir } from '../src/roles.ts';
 import { createHeadlessKit } from "../src/server/kit.ts";
+import { readLedger } from '../src/revive.ts';
 import { type Channel, type Config, REGISTER } from "../src/state.ts";
 import { FakeClient, StubClient } from "./intercom-fakes.ts";
 import { FakeBroker, FakeHerdr, until } from "./fakes.ts";
@@ -95,6 +96,19 @@ test('a Straw Link notice can wake its offline owner by id, but never counts as 
 	await until(() => results.length === 2, 'notice');
 	assert.equal(results[1]?.status, 'sent'); assert.match(loadRecord(path)?.park?.wake ?? '', /message/);
 	assert.deepEqual(client.sent.map(s => s.text), ['Link state']);
+});
+
+test('a broker that has pruned a parked id leaves exact Link mail with sb and starts a wake', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'sb-pruned-')), file = join(dir, 'old.jsonl'), path = recordPath(dir, file), at = Date.now() - 25 * 3600000;
+	mkdirSync(rolesDir(dir));
+	writeFileSync(path, JSON.stringify({ role: 'main', workspace: 'wA', tab: 't', pane: 'p', file, at }));
+	parkRole(dir, file, 'p', at, { session: 'main-2', name: 'Build', why: 'CI', until: at + 48 * 3600000, links: [], tickets: [] });
+	const { client, results, request } = setup(dir);
+	client.deliver = { delivered: false, reason: 'Session not found', delivery: 'failed' };
+	request({ requestId: 'notice', to: 'main-2', exact: true, message: 'Link state after 25 hours' });
+	await until(() => results.length === 1, 'notice');
+	assert.deepEqual(readLedger(dir, file).missed.map(m => m.text), ['Link state after 25 hours']);
+	assert.ok(loadRecord(path)?.park?.wake); assert.equal(results[0]?.status, 'sent');
 });
 
 test("an outbox request resolves the target by id, name, or id prefix, sends it with the request id, and answers sent", async () => {

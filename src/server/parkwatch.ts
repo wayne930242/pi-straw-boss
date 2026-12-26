@@ -1,7 +1,4 @@
-import { join } from 'node:path';
-import { capDir, readCaps } from '../capacity.ts';
 import { execFileExe, resolveExe } from '../exe.mjs';
-import { devicePool } from '../pool/store.ts';
 import { type DeadRow, readLedger, ReviveBusy, sessionHeader, takeLock } from '../revive.ts';
 import { changePark, loadRecord, recordPath } from '../roles.ts';
 import type { ReviveRequest } from '../opener.ts';
@@ -11,7 +8,7 @@ import { confirmSend } from './confirmsend.ts';
 import type { IntercomLike } from './kit.ts';
 import type { CarFile } from '../train/cars.ts';
 import { DAY, type Check, type Parked } from '../waitparking.ts';
-import { type TodoFate, waitResolver } from './waitresolve.ts';
+import { type TodoFate, parkResolver } from './waitresolve.ts';
 
 /** A queued envelope is no receipt. The same id lets intercom deduplicate a replay after a server restart. */
 export async function sendWake(client: IntercomLike, to: string, text: string, messageId: string) {
@@ -100,7 +97,7 @@ export function parkChecks(d: Dependencies, wake: () => Promise<void>, error: (c
 export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow[], served = true) {
 	const host = d.parking, dir = d.stateDir;
 	if (!host || d.recovering()) return;
-	let resolve: ReturnType<typeof waitResolver> | undefined;
+	let resolve: ReturnType<typeof parkResolver> | undefined;
 	for (const r of rows) {
 		if (!r.record.park || r.record.ended?.reason !== 'parked') continue;
 		const { file, session } = r, { workspace } = r.record, since = r.record.ended.at;
@@ -145,7 +142,7 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 				if (!wake && host.answered(workspace, session, since)) wake = 'A wait card was answered.';
 				if (!wake && p.check && now >= since + 7 * DAY) wake = 'Still waiting after seven days of checks.';
 				if (!wake && p.links.length) {
-					resolve ??= waitResolver(dir, readCaps(capDir(join(dir, 'board')), now, true), devicePool(dir) ?? [], host.cars?.() ?? [], undefined, host.todoFate);
+					resolve ??= parkResolver(dir, now, host.cars?.() ?? [], host.todoFate);
 					for (const link of p.links) {
 						const fact = await resolve(link);
 						if (fact.state !== 'open') { wake = `${link}: ${fact.state}${fact.detail ?? ''}`; break; }
