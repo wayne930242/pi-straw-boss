@@ -49,7 +49,7 @@ Include `card: "W7"` for an open card and `askAt` for a known first reminder tim
 Other unanswered questions keep the tab open.
 
 The command center groups reminders while you’re here, at most twice a day between 09:00 and 21:00. Unless the tab sets a time, the first reminder waits at least 30 minutes.
-**Not now**, Escape or a minute without input puts off unanswered questions for three hours, subject to the daily limit and any earlier deadline. **View card** opens the original choices and reply box.
+**Not now**, Escape or a minute without input (five in a reply box) puts off unanswered questions for three hours, subject to the daily limit and any earlier deadline. **View card** opens the original choices and reply box.
 Choose **Done** to send a reply or file path, **Not yet** to choose another time, or **Drop it** to tell the tab to stop waiting.
 A blank time means 10:00 the next weekday, or earlier if the wait expires first.
 You can still answer the original card or use **Wake now** on the board or in `/boss wait`.
