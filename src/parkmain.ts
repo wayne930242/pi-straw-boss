@@ -12,7 +12,7 @@ import type { Kit } from './state.ts';
 import type { Probe } from './stillruns.ts';
 import type { WrapDeps } from './wrapup.ts';
 import { ledgerOfBranch } from './todo/replay.ts';
-import { parkRequest, reminder, waiting } from './waitparking.ts';
+import { mustStayForBoss, parkRequest, reminder, waiting } from './waitparking.ts';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -41,18 +41,19 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	const { s, pi, role, cfg, guiDir, me } = kit;
 	const list = () => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now());
 	const eligible = () => role() === 'main' && !s.isTower && !s.isTrain && !s.lead && !s.remoteOrigin && !d.remote() && !s.openedBy?.startsWith('link:') && d.duty() === 'coordinator' && !leadSessions(guiDir).has(me());
-	const questions = async (strict = false) => {
-		try { return await d.questions?.() ?? []; } catch { if (strict) throw new Error('Stay open: cannot check for open boss questions'); return []; }
+	const bossReason = async (strict = false) => {
+		try { return mustStayForBoss({ questions: await d.questions?.() ?? [] }); }
+		catch { return strict ? 'cannot check for open boss questions' : undefined; }
 	};
 	const checkBoss = async (strict = false) => {
-		const open = await questions(strict);
-		if (open.length) throw new Error(`Stay open: waiting for the boss on ${open.join(', ')}`);
+		const reason = await bossReason(strict);
+		if (reason) throw new Error(`Stay open: ${reason}`);
 	};
 	const hint = async () => {
 		if (!eligible() || !towerRunsEnabled(guiDir)) return;
 		const text = reminder(list(), cfg.now()); if (!text) return;
-		const open = await questions();
-		return open.length ? `Stay open: waiting for the boss on ${open.join(', ')}. Correct stale cards, do not ask again.` : text;
+		const reason = await bossReason();
+		return reason ? `Stay open: ${reason}. Correct stale cards, do not ask again.` : text;
 	};
 	let pending: { input: unknown; file: string; session: string; closingAt?: number; settling?: boolean } | undefined;
 	let generation = 0;

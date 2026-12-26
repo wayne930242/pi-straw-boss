@@ -16,7 +16,12 @@ interface Row { id: number; subject: string; status: string; metadata?: unknown;
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const person = /\b(?:boss|user|customer|client|people|person|human|password|credential|approval|approve|permission|decision|manual|uat|sign[- ]?off|login|confirmation|consent|feedback|otp|2fa|answer|reply|response|upload)\b|老闆|使用者|本人|客戶|對方|客人|密碼|驗證碼|核准|批准|同意|決策|授權|交付檔案|人工|驗收|轉達|回覆|回應|提供檔案|人選|選擇|等(?:你|他|她)|確認|答覆|裁示|選方案/i;
 const direct = /\b(?:cli|direct broker|broker mail|another (?:machine|device|computer)|other (?:machine|device|computer)|remote intercom|remote broker)\b|跨機直送|外機直送|另一台|命令列/i;
-export const humanWait = (text: string) => direct.test(text) ? 'a direct CLI or broker reply cannot wake you' : person.test(text) ? 'may need the boss' : undefined;
+/** One decision for a todo, a parking reason, a pool post or the session's open cards/questions. Broker delivery and unrecognised waits are independent blockers. */
+export function mustStayForBoss(facts: { text: string } | { questions: readonly string[] }): string | undefined {
+	if ('questions' in facts) return facts.questions.length ? `waiting for the boss on ${facts.questions.join(', ')}` : undefined;
+	return person.test(facts.text) ? 'may need the boss' : undefined;
+}
+export const humanWait = (text: string) => direct.test(text) ? 'a direct CLI or broker reply cannot wake you' : mustStayForBoss({ text });
 
 /** Never infer that a prose wait is machine-observable. A date beside it does not turn it into a timer. */
 export function waiting(tasks: readonly Row[], now: number) {
