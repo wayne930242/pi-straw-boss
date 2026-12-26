@@ -201,7 +201,7 @@ export class CarLanding {
 		const booked = this.trainOf(project, String(receipt.train)), code = String(fields.carrier ?? receipt.train);
 		const record = fields.carrier === undefined ? booked : this.trainOf(project, code);
 		const landing = state === 'landed', outcome = !record || landing && fields.carrier !== undefined ? this.trainEnd(project, code, landing) : undefined;
-		if (landing && outcome === 'none') throw refusal(`sb: carrier ${code} did not land`);
+		if (landing && fields.carrier !== undefined && outcome === 'none') throw refusal(`sb: carrier ${code} did not land`);
 		const byEnd = !record && !!outcome && (landing || code === receipt.train);
 		const check = new Set<string>();
 		if (byEnd || (state === 'received' && !booked && this.d.openOf?.(project, String(receipt.train)))) check.add(code);
