@@ -122,12 +122,14 @@ test("F010: pass an exact part of a witnessed message, not the other owner's sen
 test("RV2-F001: a piece that can turn his words round is not a quote; whole sentences and lines are", async () => {
 	const { a, say } = await takeSeat(); await raiser();
 	const pass = (text: string) => a.tool("call_peer", { to: "main", of: "Colors", quote: text, message: "Proceed." }), settle = (text: string) => a.tool("boss_wait_ask", { ids, quote: text, where: "here" });
-	for (const [said, piece] of [["Do not use the blue sample.", "use the blue sample."], ["不同意用藍色。", "同意用藍色。"], ["I disapprove", "approve"], ["用藍色嗎？", "用藍色"], ["用藍色，不對，先別用。", "用藍色"], ["1. 同意\n2. 不同意", "同意"], ["If it rains. Use blue", "Use"]] as const) {
+	for (const [said, piece] of [["Do not use the blue sample.", "use the blue sample."], ["不同意用藍色。", "同意用藍色。"], ["I disapprove", "approve"], ["用藍色嗎？", "用藍色"], ["用藍色，不對，先別用。", "用藍色"], ["1. 同意\n2. 不同意", "同意"], ["If it rains. Use blue", "Use"],
+		["不要。。。用藍色。", "用藍色。"], ["Do not... use the blue sample.", "use the blue sample."], ["以下都不要做：\n用藍色\n刪舊檔", "用藍色"], ["以下都不要做：\n用藍色\n刪舊檔", "刪舊檔"], ["Do not do these:\n\n- delete the old files", "- delete the old files"]] as const) {
 		await say(said);
 		await assert.rejects(pass(piece), /whole sentences/, said); await assert.rejects(settle(piece), /whole sentences/, said);
 	}
 	await say("用紅色。不要動藍色。\n檔案在 /tmp/a.png");
 	for (const piece of ["不要動藍色。", "檔案在 /tmp/a.png", "用紅色。不要動藍色。"]) { await pass(piece); assert.match(world.broker.delivered.at(-1)!.message, /part of a longer message/); }
+	await say("檔案：\n/tmp/b.png\n\n用紅色。"); await pass("/tmp/b.png"); await pass("用紅色。"); await pass("檔案：\n/tmp/b.png");
 	await say(quote); await pass(quote); assert.doesNotMatch(world.broker.delivered.at(-1)!.message, /part of a longer/);
 });
 test("RV2-F008: two cards settled in one turn with different sentences both count", async () => {

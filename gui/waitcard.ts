@@ -273,7 +273,9 @@ export function waitCard(o: WaitCardOptions) {
 	function fetchWhole() {
 		if (!cur.cut || full || read) return;
 		read = true;
+		const { at } = cur;
 		void o.actions.read().then((r) => {
+			if (cur.at !== at) return;
 			const e = (r.body.entries as (BossWait & { card?: WaitCardView })[] | undefined)?.find((x) => x.id === cur.id);
 			if (e?.card) (full = { card: { ...e.card, ...(e.card.from ? { from: { ...e.card.from, id: undefined } } : {}) } as WaitCardView, ...(e.press ? { press: e.press } : {}) }), render();
 		}, () => {});

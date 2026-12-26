@@ -533,6 +533,15 @@ test("a card the snapshot cut is read whole from the memory route once, and draw
 	assert.equal(text(card).includes(acme().happened), false);
 });
 
+test("RV3-F003: the old question's text, still on its way when the card is asked again, is not put back", async () => {
+	reply = { ok: true, status: 200, body: { rev: 2, proposals: [], entries: [{ ...wait(acme()), card: acme() }] } };
+	const card = rig(wait(undefined, { cut: true }));
+	card.update({ ...wait({ ...acme(), happened: "Second question." }), at: "2099-01-01T00:00:00Z" });
+	await settle();
+	assert.ok(text(card).includes("Second question."));
+	assert.equal(text(card).includes(acme().happened), false);
+});
+
 test("Enter on a card takes the chosen act, else the first row", () => {
 	const a = rig(wait(acme()));
 	assert.equal(a.enter(), true);
