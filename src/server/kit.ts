@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Session } from "../intercom/session.ts";
 import { type Channel, type Config, createKit, type Kit, REGISTER } from "../state.ts";
+import { parkedRoles, wakeParked } from '../roles.ts';
 import { confirmSend, failedCode } from "./confirmsend.ts";
 
 // The sb server is no pi session, so the modules that run the net (membership, election, guard, presence, reach) get the two things they
@@ -109,6 +110,14 @@ export function createHeadlessKit({ client, env, cfg, log = () => {}, receiptWai
 				// An exact request is for the session with that id: when it is gone no name or prefix stands in for it (FWD-F003); any other resolves as pi-intercom's outbox does.
 				const exact = r.exact === true || r.confirm === true, byId = sessions.find((x) => x.id === to), byName = byId || exact ? [] : sessions.filter((x) => x.name?.toLowerCase() === to.toLowerCase());
 				const matches = byId ? [byId] : exact ? [] : byName.length ? byName : sessions.filter((x) => x.id.startsWith(to));
+				// Preserve the broker envelope and the original sender. A confirmed forward still needs a live recipient.
+				if (!matches.length && exact && r.confirm !== true && parkedRoles(kit.guiDir).some(x => x.park.session === to)) {
+					const sent = await active.send(to, { messageId: requestId, text: message, provenance: { type: 'extension_outbox', extensionId, extensionName, requestId }, ...(r.noWake === true && { noWake: true }) });
+					if (sent.delivered) {
+						wakeParked(kit.guiDir, to, 'A message arrived through the sb server.');
+						return settle(trace, 'sent', { messageId: sent.id });
+					}
+				}
 				if (!matches.length) return settle(trace, "blocked", { code: "target_not_found", detail: `Session "${to}" is not currently connected.` });
 				if (matches.length > 1) return settle(trace, "blocked", { code: "target_ambiguous", detail: `Multiple sessions match "${to}".` });
 				if (matches[0]!.id === active.sessionId) return settle(trace, "blocked", { code: "self_target", detail: "Cannot message the current session." });
@@ -117,6 +126,7 @@ export function createHeadlessKit({ client, env, cfg, log = () => {}, receiptWai
 				// A send that must be confirmed (a car slip's forward, a reply that settles one) counts only when that session took it; any other keeps the broker's mailbox, which delivers it when the session reconnects (FWD-F005).
 				if (r.confirm === true) return ((got) => settle(trace, got.status, { messageId: got.id, ...(got.code ? { code: got.code } : {}), ...(got.detail ? { detail: got.detail } : {}) }))(await confirmSend(active, matches[0]!, requestId, send, receiptWait));
 				const sent = await send();
+				if (sent.delivery === 'queued') wakeParked(kit.guiDir, matches[0]!.id, 'A message arrived through the sb server.');
 				settle(trace, sent.delivered ? "sent" : "failed", sent.delivered ? { messageId: sent.id } : { code: failedCode(sent), messageId: sent.id, detail: sent.reason ?? "Delivery failed" });
 			} catch (error) {
 				settle(trace, "failed", { code: "session_unavailable", detail: (error as Error).message });

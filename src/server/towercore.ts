@@ -13,6 +13,7 @@ import type { SeatVerdict } from "./typegate.ts";
 import type { workerEndsOf } from "./workerwire.ts";
 import type { createRevoker } from "./revoke.ts";
 import { createDeadWatch } from "./deadwatch.ts";
+import { redNow } from './reloadwire.ts';
 import { sessionsDir } from "../revive.ts";
 import { isOpen, readWaits } from "./linkwaits.ts";
 import type { Runs } from "./runs.ts";
@@ -79,6 +80,16 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 	const deadWatch = createDeadWatch({
 		stateDir: slot.stateDir, run, now, root: sessionsDir(o.env), recovering: () => now() < n.recoverUntil,
 		sessions: () => o.sessions(),
+		parking: {
+			red: () => redNow(slot.stateDir, now()),
+			cars: () => o.cars?.waitCars?.() ?? [],
+			answered: (_ws, session, since) => [...services.keys()].some(ws => readMemory(slot, ws, now()).memory.entries.some(e => e.kind === 'wait' && e.card?.from?.id === session && e.press && Date.parse(e.press.at) >= since)),
+			revive: async (ws, request) => {
+				const live = services.get(ws);
+				if (!live?.revive || live.stopped || n.stopped) throw new Error('The workspace opener is not running');
+				await live.revive(request);
+			},
+		},
 		workspaces: async () => {
 			const all = await workspaces(run);
 			return [...services.values()].filter((l) => !isHeadL(l) && l.state === "live" && !l.stopped).map((l) => ({ workspace: l.record.workspace, ...((w) => ({ ...(w?.worktree?.checkout_path ? { checkout: w.worktree.checkout_path } : {}), ...(w?.label !== undefined ? { label: w.label } : {}) }))(all.find((w) => w.workspace_id === l.record.workspace)) }));

@@ -182,7 +182,10 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 				try {
 					mkdirSync(dir, { recursive: true, mode: 0o700 });
 					const file = path(s.file), temp = `${file}.${process.pid}.tmp`, at = cfg.now();
-					writeFileSync(temp, JSON.stringify({ role, pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.at.terminalId ? { terminal: s.at.terminalId } : {}), file: s.file, ...(openedBy ? { openedBy } : {}), ...(role === TRAIN && s.train ? { train: s.train } : {}), ...(role === "main" && isMainKind(s.duty) ? { duty: s.duty } : {}), ...(role === "main" && s.saved.successor?.main ? { handedOver: { at: s.saved.successor.at, to: s.saved.successor.main, tab: s.saved.successor.tab, pane: s.saved.successor.pane } } : {}), ...(role === "main" && s.saved.wrapped ? { wrapped: s.saved.wrapped } : {}), at } satisfies RoleRecord), { mode: 0o600 });
+					// A revive that fails after pi has joined must not consume the wait. Its server clears it after the first message is accepted.
+					const prior = role === 'main' ? load(file, true) : undefined;
+					const resuming = prior?.park && prior.park.wake && prior.file === s.file ? { park: prior.park, ended: prior.ended } : {};
+					writeFileSync(temp, JSON.stringify({ ...resuming, role, pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.at.terminalId ? { terminal: s.at.terminalId } : {}), file: s.file, ...(openedBy ? { openedBy } : {}), ...(role === TRAIN && s.train ? { train: s.train } : {}), ...(role === "main" && isMainKind(s.duty) ? { duty: s.duty } : {}), ...(role === "main" && s.saved.successor?.main ? { handedOver: { at: s.saved.successor.at, to: s.saved.successor.main, tab: s.saved.successor.tab, pane: s.saved.successor.pane } } : {}), ...(role === "main" && s.saved.wrapped ? { wrapped: s.saved.wrapped } : {}), at } satisfies RoleRecord), { mode: 0o600 });
 					renameSync(temp, file);
 				} catch (error) {
 					return void tell(`Straw Boss: could not record this session's role, so a Herdr restore will not bring it back: ${(error as Error).message}`, "warning");
@@ -237,7 +240,7 @@ export function changePark(dir: string, file: string, at: number, change: (p: Pa
 	return park;
 }
 export function wakeParked(dir: string, target: string, reason: string, workspace?: string) {
-	const matches = parkedRoles(dir).filter(r => (!workspace || r.workspace === workspace) && (r.park.session === target || r.park.name === target || target.length >= 8 && r.park.session.startsWith(target)));
+	const matches = parkedRoles(dir).filter(r => (!workspace || r.workspace === workspace) && r.park.session === target);
 	if (matches.length !== 1) return;
 	const r = matches[0]!;
 	return changePark(dir, r.file, r.ended.at, p => p.wake && !p.failed ? p : { ...p, wake: reason, failed: undefined, told: undefined, failures: 0 });

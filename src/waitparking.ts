@@ -10,6 +10,7 @@ export interface Parked {
 	check?: Check; next?: number; errors?: number; output?: string;
 	wake?: string; red?: boolean; failures?: number; failed?: string; told?: boolean;
 }
+export const holdsPark = (p: Parked, now: number) => !p.failed || now < p.until;
 interface Row { id: number; subject: string; status: string; metadata?: unknown; description?: unknown }
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const person = /\b(?:boss|user|customer|client|people|person|human|password|credential|approval|approve|permission|decision|manual|uat|sign[- ]?off|login|confirmation|consent|feedback|otp|2fa)\b|老闆|使用者|本人|客戶|對方|客人|密碼|驗證碼|核准|批准|同意|決策|授權|交付檔案|人工|驗收|轉達|回覆|回應|提供檔案|人選|選擇/i;

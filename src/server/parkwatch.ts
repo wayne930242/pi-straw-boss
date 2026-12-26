@@ -1,0 +1,111 @@
+import { join } from 'node:path';
+import { capDir, readCaps } from '../capacity.ts';
+import { execFileExe, resolveExe } from '../exe.mjs';
+import { devicePool } from '../pool/store.ts';
+import { type DeadRow, readLedger, sessionHeader, takeLock } from '../revive.ts';
+import { changePark, loadRecord, recordPath } from '../roles.ts';
+import type { ReviveRequest } from '../opener.ts';
+import { recovery } from '../parkboard.ts';
+import type { CarFile } from '../train/cars.ts';
+import { DAY, type Check, type Parked } from '../waitparking.ts';
+import { waitResolver } from './waitresolve.ts';
+
+export interface ParkingHost {
+	red(): boolean;
+	answered(workspace: string, session: string, since: number): boolean;
+	revive(workspace: string, request: ReviveRequest): Promise<unknown>;
+	cars?(): readonly CarFile[];
+}
+interface Dependencies {
+	stateDir: string;
+	now(): number;
+	recovering(): boolean;
+	notice(workspace: string, text: string, key: string): boolean;
+	parking?: ParkingHost;
+}
+
+/** execFileExe owns the process group and a hard deadline. The watchdog also ends the group if the server itself dies. */
+const guarded = `
+"$3" -e 'setTimeout(() => process.kill(-Number(process.argv[1]), "SIGKILL"), 65000)' "$$" </dev/null >/dev/null 2>&1 &
+watchdog=$!
+"$1" -c "$2" </dev/null
+result=$?
+kill "$watchdog" 2>/dev/null
+wait "$watchdog" 2>/dev/null
+exit "$result"`;
+async function run(check: Check) {
+	return new Promise<{ code: number | string; output: string }>(done => {
+		execFileExe('sh', ['-c', guarded, 'park-check', resolveExe('sh'), check.command, process.execPath], { cwd: check.cwd, deadline: 60000, maxBuffer: 65536 }, (err, out, stderr) => {
+			const code = err ? err.code ?? 'timeout' : 0;
+			const output = `${out}\n${stderr}`.trim().replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(-1200);
+			done({ code, output });
+		});
+	});
+}
+const failureLine = (p: Parked, file: string) => `Parked main ${p.name} (${p.session}): ${recovery(p, file)}`;
+
+/** One pass per absolute time, never replaying the checks a sleeping machine missed. */
+export async function checkParked(d: Dependencies, rows: DeadRow[]) {
+	const host = d.parking, dir = d.stateDir;
+	if (!host || d.recovering()) return;
+	let resolve: ReturnType<typeof waitResolver> | undefined;
+	for (const r of rows) {
+		if (!r.record.park || r.record.ended?.reason !== 'parked') continue;
+		const { file, session } = r, { workspace } = r.record, since = r.record.ended.at;
+		const edit = (fn: (p: Parked) => Parked | undefined) => changePark(dir, file, since, fn);
+		if (r.verdict.state === 'live') {
+			if (r.record.at > since) edit(() => undefined);
+			continue;
+		}
+		const fail = (reason: string) => edit(p => {
+			const failures = (p.failures ?? 0) + 1;
+			return { ...p, failures, ...(failures >= 2 && { failed: reason.slice(0, 300) }) };
+		});
+		let p = r.record.park;
+		if (!p.failed) {
+			try {
+				const header = sessionHeader(file);
+				if (r.verdict.state === 'invalid' || p.session !== session || !header || header.id !== session || p.check && header.cwd !== p.check.cwd) throw new Error(`session file: ${r.verdict.reason}`);
+				const now = d.now();
+				let wake = p.wake;
+				if (!wake && now >= p.until) wake = 'The wake deadline arrived.';
+				if (!wake && readLedger(dir, file, session).missed.some(m => m.at >= since)) wake = 'A message arrived.';
+				if (!wake && host.answered(workspace, session, since)) wake = 'A wait card was answered.';
+				if (!wake && p.check && now >= since + 7 * DAY) wake = 'Still waiting after seven days of checks.';
+				if (!wake && p.links.length) {
+					resolve ??= waitResolver(dir, readCaps(capDir(join(dir, 'board')), now, true), devicePool(dir) ?? [], host.cars?.() ?? []);
+					for (const link of p.links) {
+						const fact = await resolve(link);
+						if (fact.state !== 'open') { wake = `${link}: ${fact.state}${fact.detail ?? ''}`; break; }
+					}
+				}
+				if (!wake && p.check && now >= (p.next ?? 0)) {
+					let release: () => void;
+					try { release = takeLock(dir, file, now); } catch { continue; }
+					try {
+						const current = loadRecord(recordPath(dir, file));
+						if (current?.ended?.at !== since || !current.park || current.park.wake || now < (current.park.next ?? 0)) continue;
+						if (!edit(x => ({ ...x, next: now + p.check!.minutes * 60000 }))) continue;
+						const { code, output } = await run(p.check);
+						const errors = code === 0 || code === 75 ? 0 : (p.errors ?? 0) + 1;
+						wake = code === 0 ? 'The check completed.' : errors >= 2 ? `The check failed twice (last: ${code}).` : undefined;
+						const changed = edit(x => ({ ...x, output, errors, wake: x.wake ?? wake }));
+						if (!changed) continue;
+						wake = changed.wake;
+					} finally { release(); }
+				}
+				if (!wake) continue;
+				const waiting = edit(x => ({ ...x, wake: x.wake ?? wake, red: host.red() }));
+				if (!waiting || waiting.red || d.recovering()) continue;
+				await host.revive(workspace, { session, reason: 'Resume parked conversation', parkAt: since });
+				edit(() => undefined);
+				continue;
+			} catch (err) {
+				const changed = fail((err as Error).message);
+				if (!changed) continue;
+				p = changed;
+			}
+		}
+		if (p.failed && !p.told && d.notice(workspace, failureLine(p, file), `park-failed:${session}:${since}`)) edit(x => ({ ...x, told: true }));
+	}
+}

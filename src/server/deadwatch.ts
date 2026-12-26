@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { checkParked, type ParkingHost } from './parkwatch.ts';
 import type { HerdrRun, Session } from "../herdr.ts";
 import { changeCloseout, closeoutKey, listCloseouts, writeCloseout } from "../closeout.ts";
 import { closedText, due } from "../closeoutrule.ts";
@@ -8,6 +9,7 @@ import { type DeadRow, diedText, failedIn, gatherDead, LOOP_MS, readLedger, upda
 // Herdr's recovery window, becomes one `main_died` notice on that workspace's queue, once per death. The notice wakes a run, which decides (D1 A): the code never revives on its own.
 
 export interface DeadWatchDeps {
+	parking?: ParkingHost;
 	stateDir: string;
 	run: HerdrRun;
 	now(): number;
@@ -44,8 +46,10 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			}
 			const now = d.now(), dying = new Set<string>();
 			for (const [workspace, found] of rows) {
-				last.set(workspace, found.filter((r) => r.verdict.state !== "closed" && r.verdict.state !== "live" && r.verdict.state !== "handed"));
+				await checkParked(d, found);
+				last.set(workspace, found.filter((r) => !r.record.park && r.verdict.state !== "closed" && r.verdict.state !== "live" && r.verdict.state !== "handed"));
 				for (const r of found) {
+					if (r.record.park) continue;
 					if (r.verdict.state === "restoring" && !d.recovering()) {
 						// Seen dead but not confirmed yet: this look counts.
 						const was = seen.get(r.file);

@@ -43,6 +43,7 @@ export function classify(f: DeadFacts): DeadVerdict {
 	if (f.mtimeMs === undefined) return { state: "invalid", reason: "its session file is gone" };
 	if (f.held) return { state: "live", reason: "a pane runs its session file" };
 	if (f.listed) return { state: "live", reason: "the broker lists its session" };
+	if (f.record.ended?.reason === 'parked' && !f.record.handedOver) return f.recovering ? { state: 'restoring', reason: 'Herdr is restoring its panes' } : { state: 'quit', reason: 'parked until the server wakes it' };
 	if (f.now - f.mtimeMs < LIVE_MS) return { state: "live", reason: "its session file moved in the last minute" };
 	const handed = f.record.handedOver;
 	if (handed) return { state: "handed", reason: `it handed over to session ${handed.to.slice(0, 8)} at ${new Date(handed.at).toISOString()}; its successor holds its work` };

@@ -2,7 +2,7 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { execFileExe } from './exe.mjs';
 import { readLines } from './lineboard.ts';
 import { leadSessions } from './lead.ts';
-import { changePark, dropWrapped, parkRole, wakeParked } from './roles.ts';
+import { changePark, dropWrapped, parkRole, parkedRoles, wakeParked } from './roles.ts';
 import { fileRefusal, sessionHeader, sessionsDir } from './revive.ts';
 import { waitsInQueue } from './queued.ts';
 import type { Kit } from './state.ts';
@@ -93,7 +93,9 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	pi.on('tool_result', e => {
 		if (e.toolName !== 'intercom' || e.isError || (e.details as {delivery?: string} | undefined)?.delivery !== 'queued') return;
 		const to = (e.input as {to?: unknown})?.to;
-		if (typeof to === 'string' && !to.includes('@')) wakeParked(guiDir, to, 'A local intercom message is waiting in the broker mailbox.');
+		if (typeof to !== 'string' || to.includes('@')) return;
+		const rows = parkedRoles(guiDir).filter(r => r.park.session === to || r.park.name === to || to.length >= 8 && r.park.session.startsWith(to));
+		if (rows.length === 1) wakeParked(guiDir, rows[0]!.park.session, 'A local intercom message is waiting in the broker mailbox.');
 	});
 	pi.on('agent_settled', (_, c) => {
 		const p = pending; if (!p || p.settling) return;

@@ -119,6 +119,7 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 					const row = (await gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(core.o.env), workspace: ws, allNotes: true })).find((r) => (r.session === to || r.name === to) && (r.verdict.state === "dead" || r.verdict.state === "quit" || r.verdict.state === "restoring"));
 					if (!row) return undefined;
 					noteMissed(slot.stateDir, row.file, now(), l.record.name, text);
+					if (row.record.park) return `Message kept for ${row.session}; the server will wake this parked main.`;
 					return `Not delivered: ${row.name ?? row.session.slice(0, 8)} (session ${row.session.slice(0, 8)}) is ${row.verdict.state}: ${row.verdict.reason}. The message is kept, and its revive handoff carries it; revive it with boss_revive_main {action: "revive", session: "${row.session}", reason} if its work is not done.`;
 				},
 			} : {}),

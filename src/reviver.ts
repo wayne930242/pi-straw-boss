@@ -55,7 +55,7 @@ export async function reviveMain(env: OpenerEnv, req: ReviveRequest): Promise<Re
 		throw error;
 	}
 }
-async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest, undo: { fn?: () => void }): Promise<Revived> {
+async function revive(env: OpenerEnv, { session, reason, origin, parkAt }: ReviveRequest, undo: { fn?: () => void }): Promise<Revived> {
 	const { run, sleep, terminal = herdrOperations(run) } = env;
 	if (!env.stateDir) throw new ReviveRefused("this tower keeps no state folder, so it reads no role record");
 	const why = reason.trim();
@@ -73,6 +73,7 @@ async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest
 		row = pick(first.rows, session);
 	} catch (error) {
 		// A main closed for good with unfinished subagent runs (docs/specs/2026-12-01-straggler-rescue.md §5, Reopen): its role record comes back from its close-out record, and it is revived as a quit main.
+		if (parkAt !== undefined) throw error;
 		const reopened = error instanceof ReviveRefused ? reopenClosed(env.stateDir, session, workspace.workspace_id, first.everywhere, first.sessions, env.tower().id, { label: workspace.label, existing: new Set((await workspaces(run)).map((w) => w.workspace_id)) }) : undefined;
 		if (!reopened) throw error;
 		[undo.fn, key] = [reopened.undo, reopened.key];
@@ -83,6 +84,9 @@ async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest
 	if (row.record.workspace !== workspace.workspace_id) throw new ReviveRefused(`it is a session of workspace ${row.record.workspace}; that workspace's tower revives it`);
 	if (row.record.role === TRAIN && !row.train) throw new ReviveRefused("its record names no train");
 	if (!REVIVABLE.includes(row.verdict.state)) throw new ReviveRefused(`it is ${row.verdict.state}: ${row.verdict.reason}`);
+	const parking = parkAt !== undefined;
+	const samePark = (r: DeadRow) => parking ? r.record.park?.session === session && r.record.ended?.at === parkAt && !!r.record.park.wake : !r.record.park;
+	if (!samePark(row)) throw new ReviveRefused('A parked main resumes from its own wake on the board, not as a crash');
 	const rivals = livePanes(first.everywhere, first.sessions, row.record.pane);
 	const refusal = roleRefusal(row, { integrationOff: env.integrationOff?.() ?? false, live: rivals, sessions: first.sessions });
 	if (refusal) throw new ReviveRefused(refusal);
@@ -91,11 +95,11 @@ async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest
 		const now = Date.now(), ledger = readLedger(env.stateDir, row.file, row.session);
 		key ??= deathKey(row.file) ?? ""; // a reopened main's death is its close-out's
 		const tried = ledger.attempts.find((a) => a.key === key && a.outcome !== "refused");
-		if (tried) throw new ReviveRefused(`this death was already tried at ${new Date(tried.at).toISOString()} (${tried.outcome}${tried.error ? `: ${tried.error}` : ""}); a tower tries each death once, and the boss decides a retry`);
+		if (!parking && tried) throw new ReviveRefused(`this death was already tried at ${new Date(tried.at).toISOString()} (${tried.outcome}${tried.error ? `: ${tried.error}` : ""}); a tower tries each death once, and the boss decides a retry`);
 		const failed = failedIn(ledger, now).at(-1);
-		if (failed) throw new ReviveRefused(`a revive of it failed at ${new Date(failed.at).toISOString()} (${failed.error ?? "no reason kept"}); a tower does not try it again for 24 h, and the boss decides a retry`);
+		if (!parking && failed) throw new ReviveRefused(`a revive of it failed at ${new Date(failed.at).toISOString()} (${failed.error ?? "no reason kept"}); a tower does not try it again for 24 h, and the boss decides a retry`);
 		const recent = revivedIn(ledger, now);
-		if (recent.length >= MAX_REVIVES) throw new ReviveRefused(`it was revived ${recent.length} times in the last 24 h (the limit is ${MAX_REVIVES}): it keeps dying, so the boss looks at it first`);
+		if (!parking && recent.length >= MAX_REVIVES) throw new ReviveRefused(`it was revived ${recent.length} times in the last 24 h (the limit is ${MAX_REVIVES}): it keeps dying, so the boss looks at it first`);
 		// A train has its own checks (§4, P4): its board says it is still under way, its writer is gone, and no pane carries its code; the open's "a code is used once" is set aside on this path, and on the opener's take-back of a train whose session still runs (train/takeback.ts).
 		const train = row.train;
 		if (train) {
@@ -119,7 +123,7 @@ async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest
 		await assertSettingsSafe([cwd]);
 		// The second look, just before the start: a Herdr restore or a hand `pi --session` that came meanwhile wins.
 		const again = (await look()).rows.find((r) => r.file === row.file);
-		if (!again || !REVIVABLE.includes(again.verdict.state)) throw new ReviveRefused(`it is ${again?.verdict.state ?? "gone"} now${again ? `: ${again.verdict.reason}` : ""}`);
+		if (!again || !samePark(again) || !REVIVABLE.includes(again.verdict.state)) throw new ReviveRefused(`it is ${again?.verdict.state ?? "gone"} now${again ? `: ${again.verdict.reason}` : ""}`);
 		const { tabId, paneId } = await createTab(run, workspace.workspace_id, cwd, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], reviveLabel(row));
 		const attempt = (outcome: "revived" | "failed", more: { error?: string; tab?: string; pane?: string } = {}) => updateLedger(env.stateDir!, row.file, Date.now(), (l) => void l.attempts.push({ at: Date.now(), key: key!, by: env.tower().id, outcome, reason: why, ...more }));
 		try {
@@ -142,13 +146,13 @@ async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest
 			const missed = readLedger(env.stateDir, row.file, row.session).missed;
 			const sent = await env.send(main.id, reviveHandoff({ row, tower: env.tower(), tab: tabId, workspace: workspace.label, reason: why, waits: env.waitsOf?.(row.session) ?? [], missed, now: Date.now(), ...(origin ? { origin } : {}), ...((h) => (h ? { held: heldLine(holderName(h)) } : {}))(heldHere(env.stateDir!, Date.now())) }));
 			if (sent.status !== "sent") throw new Error(`The revived ${wanted} ${main.name ?? main.id} did not take the handoff: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
-			updateLedger(env.stateDir, row.file, Date.now(), (l) => void (l.missed = []));
-			attempt("revived", { tab: tabId, pane: paneId });
+			updateLedger(env.stateDir, row.file, Date.now(), l => { l.missed = l.missed.filter(m => !missed.some(old => m.at === old.at && m.from === old.from && m.text === old.text)); });
+			if (!parking) attempt("revived", { tab: tabId, pane: paneId });
 			const closedOld = await closeOldTab(env, row, paneId).catch(() => undefined);
 			return { tab: tabId, pane: paneId, main: main.id, file: row.file, ...(row.name ? { name: row.name } : {}), ...(row.kind ? { kind: row.kind } : {}), ...(train ? { train } : {}), ...(row.openedBy ? { openedBy: row.openedBy } : {}), ...(closedOld ? { closedOld } : {}) };
 		} catch (error) {
 			await terminal.closePane(paneId).catch(() => {}); // the pane it made, never the tab: a split the boss made there meanwhile stays (Herdr closes an emptied tab)
-			if (!(error instanceof ReviveRefused)) attempt("failed", { error: (error as Error).message.slice(0, 300) });
+			if (!parking && !(error instanceof ReviveRefused)) attempt("failed", { error: (error as Error).message.slice(0, 300) });
 			throw error;
 		}
 	} finally {
