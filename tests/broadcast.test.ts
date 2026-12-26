@@ -51,6 +51,27 @@ test("scope all reaches every other pi session on the machine, joined or not, wo
 	assert.deepEqual(await sent(a1, "all"), ["a2", "a3", "c", "d", "outside", "tower-wA", "tower-wB", "worker"]);
 });
 
+test("a broadcast to many goes out a few at a time, and a send whose answer came too late reads as unconfirmed, not failed", async () => {
+	for (let i = 0; i < 20; i++) { const x = world.agent({ id: `x${i}`, pane: "none", outsideHerdr: true }); await x.start(); }
+	world.broker.delivered.length = 0;
+	const real = world.broker.outbox.bind(world.broker);
+	let open = 0, most = 0;
+	world.broker.outbox = (from, request) => {
+		most = Math.max(most, ++open);
+		setTimeout(() => {
+			open--;
+			if (request.to !== "x3") return real(from, request);
+			world.broker.delivered.push({ to: "x3" } as never);
+			from.emit("intercom:outbox-result", { version: 1, requestId: request.requestId, status: "failed", code: "session_unavailable", detail: "Send timeout" });
+		}, 2);
+	};
+	const error = await a1.tool("boss_broadcast", { scope: "all", message: "lunch" }).then(() => assert.fail("one is unconfirmed"), (e: Error) => e);
+	assert.match(error.message, /x3: unconfirmed/); assert.match(error.message, /do not send it again/i);
+	assert.doesNotMatch(error.message, /session_unavailable|x3: failed/);
+	assert.equal(world.broker.delivered.length, 28);
+	assert.ok(most > 1 && most <= 6, `${most} at once`);
+});
+
 test("one failed recipient fails the call after the others were reported, and the message is sent once each", async () => {
 	world.broker.failing.add("c");
 	await assert.rejects(a1.tool("boss_broadcast", { message: "lunch" }), /Not every recipient received it:\n.*c: failed \(delivery_failed\)/s);
