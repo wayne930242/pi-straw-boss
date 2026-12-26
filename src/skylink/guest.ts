@@ -1,4 +1,5 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
+import { execFileSyncExe, resolveExe } from "../exe.mjs";
 import { existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { type Check, header, load, name, save } from "./protocol.ts";
@@ -25,9 +26,9 @@ export async function guest() {
 	await git("checkout", "-qf", "--detach", q.sha);
 	await git("clean", "-ffd");
 	// Keep individual install outputs, not entire ignored directories where a later build may add files.
-	const ignored = () => execFileSync("git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
+	const ignored = () => execFileSyncExe("git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
 		cwd, encoding: "utf8", maxBuffer: 128 << 20, timeout: 120000, killSignal: "SIGKILL",
-	}).split("\0").filter(Boolean);
+	}).toString().split("\0").filter(Boolean);
 	const warm = existsSync(marker), keep = new Set<string>(warm ? load(marker) : []);
 	for (const path of ignored()) if (!keep.has(path)) {
 		rmSync(join(cwd, path), { recursive: true, force: true });
@@ -45,7 +46,8 @@ export async function guest() {
 
 function run([file, ...args]: string[], cwd: string, check = false) {
 	return new Promise<number>((done, fail) => {
-		const child = spawn(file!, args, { cwd, stdio: ["ignore", 2, 2] });
+		const exe = resolveExe(/[\\/]/.test(file!) ? resolve(cwd, file!) : file!);
+		const child = spawn(exe, args, { cwd, stdio: ["ignore", 2, 2] });
 		child.once("error", fail);
 		child.once("exit", (code, signal) => code !== null && (check || !code) ? done(code) : fail(new Error(`${file}: ${signal ?? code}`)));
 	});

@@ -10,7 +10,7 @@ import { closed, grants, keys } from "./owner.ts";
 import { argv, type Check, hash, header, limit, load, name, save, setupDefault, version } from "./protocol.ts";
 import { lowDisk, unavailable } from "./probe.ts";
 
-const helper = "/usr/local/sbin/skylink-check";
+const sudo = "/usr/bin/sudo", helper = "/usr/local/sbin/skylink-check";
 interface Active { cache: string; stop: AbortController; done: Promise<void> }
 const active = new Map<string, Active>();
 let removing = false, cleaning: Promise<void> | undefined;
@@ -19,7 +19,7 @@ export function serve(release: () => void) {
 	const box = load("box.json");
 	if (!name(box)) throw new Error("invalid installation");
 	// The preceding runner may have died while systemd still held its guest services.
-	if (closed) execFileSync("/usr/bin/sudo", ["-n", helper, "sweep"], { timeout: 12000, killSignal: "SIGKILL", stdio: "ignore" });
+	if (closed) execFileSync(sudo, ["-n", helper, "sweep"], { timeout: 12000, killSignal: "SIGKILL", stdio: "ignore" });
 	rmSync("runner.sock", { force: true }); // only the holder of the SQLite lock gets here, even after SIGKILL
 	const server = createServer({ allowHalfOpen: true }, socket => {
 		socket.on("error", () => {});
@@ -37,7 +37,7 @@ export function serve(release: () => void) {
 			await Promise.all([...active.values()].map(a => a.done));
 			try {
 				await cleaning;
-				if (closed) execFileSync("/usr/bin/sudo", ["-n", helper, "purge"], { timeout: 120000, killSignal: "SIGKILL", stdio: "ignore" });
+				if (closed) execFileSync(sudo, ["-n", helper, "purge"], { timeout: 120000, killSignal: "SIGKILL", stdio: "ignore" });
 				keys();
 			} catch (e) { removing = false; throw e; }
 			server.close();
@@ -106,16 +106,16 @@ async function prune() {
 	if (existsSync("runs")) for (const who of readdirSync("runs").filter(name)) {
 		for (const f of readdirSync(`runs/${who}`)) if (f.endsWith(".base")) rmSync(`runs/${who}/${f}`);
 	}
-	const [file, ...args] = closed ? ["/usr/bin/sudo", "-n", helper, "prune"] : [process.execPath, process.argv[1]!, "prune"];
+	const exe = closed ? sudo : process.execPath, args = closed ? ["-n", helper, "prune"] : [process.argv[1]!, "prune"];
 	await new Promise<void>((done, fail) => {
-		spawn(file!, args, { stdio: "ignore", timeout: 125000, killSignal: "SIGKILL" }).on("error", fail).on("close", code => code === 0 ? done() : fail(new Error("guest cleanup failed")));
+		spawn(exe, args, { stdio: "ignore", timeout: 125000, killSignal: "SIGKILL" }).on("error", fail).on("close", code => code === 0 ? done() : fail(new Error("guest cleanup failed")));
 	});
 }
 async function stopUnit(run: string, child: ChildProcess) {
 	// An early stop may race creation of the transient systemd unit.
 	for (let tries = 0; tries < 8 && child.exitCode === null && !child.signalCode; tries++) {
 		const stopped = await new Promise<boolean>(done => {
-			spawn("/usr/bin/sudo", ["-n", helper, "stop", run], { stdio: "ignore", timeout: 5000, killSignal: "SIGKILL" })
+			spawn(sudo, ["-n", helper, "stop", run], { stdio: "ignore", timeout: 5000, killSignal: "SIGKILL" })
 				.on("error", () => done(false)).on("close", code => done(code === 0));
 		});
 		if (stopped) return;
@@ -136,7 +136,7 @@ async function execute(socket: Socket, as: string, dir: string, q: Check, stop: 
 		if (!child) { socket.destroy(); return; }
 		if (closed && stop.signal.reason?.message === "permission revoked") {
 			stopping = new Promise<void>(done => {
-				spawn("/usr/bin/sudo", ["-n", helper, "sweep"], { stdio: "ignore", timeout: 12000, killSignal: "SIGKILL" })
+				spawn(sudo, ["-n", helper, "sweep"], { stdio: "ignore", timeout: 12000, killSignal: "SIGKILL" })
 					.on("error", () => {}).on("close", code => { if (code === 0) done(); else void stopUnit(q.run, child!).then(done); });
 			});
 		} else stopping = closed ? stopUnit(q.run, child) : family?.end(1000);
@@ -157,8 +157,8 @@ async function execute(socket: Socket, as: string, dir: string, q: Check, stop: 
 		stop.signal.throwIfAborted();
 		const env = { PATH: `${dirname(process.execPath)}:/usr/bin:/bin:/usr/local/bin`, HOME: resolve("guest"), LANG: "en_US.UTF-8", SB_JOB_THREADS: "4", OMP_NUM_THREADS: "4" };
 		if (!closed) mkdirSync(env.HOME, { recursive: true });
-		const [exe, ...args] = closed ? ["/usr/bin/sudo", "-n", helper, "run", q.run, String(Math.ceil((setup + q.cap) / 1000))] : [process.execPath, process.argv[1]!, "guest"];
-		const p = child = spawn(exe!, args, { env, detached: true, stdio: "pipe" });
+		const exe = closed ? sudo : process.execPath, args = closed ? ["-n", helper, "run", q.run, String(Math.ceil((setup + q.cap) / 1000))] : [process.argv[1]!, "guest"];
+		const p = child = spawn(exe, args, { env, detached: true, stdio: "pipe" });
 		const leader = !closed && p.pid ? { pid: p.pid, ...beganOf(p.pid) } : undefined;
 		const guard = leader && guardProgram(leader);
 		if (leader) family = openFamily({ ...leader, held: () => p.exitCode === null && !p.signalCode, looked: () => guard?.tell(family!.known()) });

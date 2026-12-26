@@ -242,7 +242,10 @@ export function openLine(d: LineDeps) {
 			else if (entry.kind === "command" && entry.with !== undefined) waiters.push({ entry }); // it has no process any more, and stands for as long as the run that is to carry it
 			else if (joined ? alive(entry.pid) : entry.left === undefined && live(entry.pid, file, pass)) waiters.push(entry.away ? { entry, kept: true } : { entry });
 			else if (entry.final) expired.push(file);
-			else if (kept || joined) { waiters.push({ entry, kept: true, ...(parted(entry) ? { parted: true } : {}) }); if (joined) away.push({ entry }); }
+			else if (kept || joined) {
+				delete entry.away; // only a live borrower can still report the remote result
+				waiters.push({ entry, kept: true, ...(parted(entry) ? { parted: true } : {}) }); if (joined) away.push({ entry });
+			}
 			else expired.push(file);
 		}
 		for (const name of list(folder)) {

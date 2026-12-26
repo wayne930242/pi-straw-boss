@@ -19,6 +19,7 @@ export async function request(io: IO, h: Host, q: object, file?: string, signal?
 	const text = await ssh(io, ["-o", "ControlPath=none", "-o", "BatchMode=yes", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "PreferredAuthentications=publickey", "-i", key(io), ...(h.closed ? ["-l", "skylink"] : []), h.host, "false"], {
 		prefix: JSON.stringify({ ...q, v: version, box: h.box }) + "\n", file, signal, timeout,
 	});
+	if (!text.trim()) throw new Error("connection closed");
 	const reply: Reply = JSON.parse(text);
 	if (reply.v !== version || !name(reply.box) || (h.box && h.box !== reply.box)) throw new Refused("installation changed; add again");
 	if (reply.error) throw new Refused(reply.error);
@@ -38,10 +39,13 @@ export async function start(io: IO, h: Host, q: { run: string; cap: number; setu
 	try {
 		for (let tries = 0; ; tries++) {
 			tick(); woke = false;
+			const began = awake;
 			try {
 				return await request(io, h, tries ? { op: "follow", run: q.run } : { op: "start", ...q }, tries ? undefined : file, signal, q.cap + (q.setupMs ?? setupDefault) + 30000);
 			} catch (e) {
-				tick(); reconnect ??= awake;
+				tick();
+				if (tries && awake - began >= 30000) { reconnect = undefined; tries = 0; } // a new outage, still follow the same run
+				reconnect ??= awake;
 				if (e instanceof Refused || signal?.aborted || (!woke && awake - reconnect >= 300000)) throw e;
 				io.err(`skylink: reconnecting to ${h.host} for ${q.run}\n`);
 				if (!woke) await sleep(Math.min(250 * 2 ** tries, 10000), undefined, { signal });

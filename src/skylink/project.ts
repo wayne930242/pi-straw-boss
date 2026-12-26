@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFileExe } from "../exe.mjs";
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { folder, type IO } from "./install.ts";
@@ -12,9 +12,9 @@ export const local = (io: IO, why: string) => { io.err(`skylink: staying local: 
 export async function projectFor(io: IO, program: string[], reset = false) {
 	const cwd = realpathSync(io.cwd ?? process.cwd());
 	const invoke = (dir: string, args: string[], input?: string) => new Promise<string>((done, fail) => {
-		const p = execFile("git", args, { cwd: dir, env: { HOME: io.env.HOME, PATH: io.env.PATH, GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
-			timeout: 120000, killSignal: "SIGKILL", encoding: "utf8", maxBuffer: 64 << 20 }, (e, text) => e ? fail(e) : done(text));
-		p.stdin?.on("error", () => {}).end(input);
+		const p = execFileExe("git", args, { cwd: dir, env: { HOME: io.env.HOME, PATH: io.env.PATH, GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
+			deadline: 120000, encoding: "utf8", maxBuffer: 64 << 20 }, (e, text) => e ? fail(e) : done(text));
+		p?.stdin?.on("error", () => {}).end(input);
 	});
 	const git = async (...args: string[]) => (await invoke(cwd, args)).trim();
 	const commonOf = async (dir: string) => {

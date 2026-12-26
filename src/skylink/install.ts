@@ -1,4 +1,5 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
+import { execFileSyncExe, resolveExe } from "../exe.mjs";
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { packageRoot } from "../server/version.ts";
@@ -13,7 +14,8 @@ const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
 export function ssh(io: IO, args: string[], opts: { tty?: boolean; file?: string; prefix?: string; signal?: AbortSignal; timeout?: number } = {}) {
 	return new Promise<string>((done, fail) => {
-		const p = spawn("ssh", [opts.tty ? "-tt" : "-T", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", ...args], {
+		const sshPath = resolveExe("ssh", { env: io.env });
+		const p = spawn(sshPath, [opts.tty ? "-tt" : "-T", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", ...args], {
 			env: io.env, stdio: opts.tty ? "inherit" : ["pipe", "pipe", "pipe"], timeout: opts.timeout ?? 150000, killSignal: "SIGKILL", signal: opts.signal,
 		});
 		let output = "";
@@ -45,7 +47,7 @@ if test -x .skylink/current/bin/node && test -f .skylink/current/skylink.mjs; th
 	const [, system, cpu, state] = /^(Linux|Darwin) (x86_64|aarch64|arm64) (new|installed)$/.exec(probe.trim()) ?? [];
 	if (!system) throw new Error("expected macOS or glibc Linux on x64 or arm64");
 	if (state === "new") await sendRelease(io, h, `${system.toLowerCase()}-${cpu === "x86_64" ? "x64" : "arm64"}`);
-	if (!existsSync(key(io))) execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "skylink", "-f", key(io)], { env: io.env, stdio: "ignore", timeout: 10000, killSignal: "SIGKILL" });
+	if (!existsSync(key(io))) execFileSyncExe("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "skylink", "-f", key(io)], { env: io.env, stdio: "ignore", timeout: 10000, killSignal: "SIGKILL" });
 	const pub = readFileSync(`${key(io)}.pub`, "utf8").split(" ")[1]!;
 	if (!/^AAAA[\w+/]{64}$/.test(pub)) throw new Error("bad public key");
 	await ssh(io, owner(h, `${program} pair ${pub} ${h.closed ? "closed" : "ordinary"}`), { tty: true });
@@ -66,7 +68,7 @@ async function sendRelease(io: IO, h: Host, target: string) {
 		writeFileSync(join(dir, "node.tgz"), bytes);
 		writeFileSync(join(dir, "skylink.mjs"), readFileSync(io.releaseFile ?? join(packageRoot(), "dist/server/skylink.mjs")));
 		const file = join(dir, "release.tar");
-		execFileSync("tar", ["-cf", file, "node.tgz", "skylink.mjs"], { cwd: dir, timeout: 30000, killSignal: "SIGKILL" });
+		execFileSyncExe("tar", ["-cf", file, "node.tgz", "skylink.mjs"], { env: io.env, cwd: dir, timeout: 30000, killSignal: "SIGKILL" });
 		await ssh(io, owner(h, `umask 077; mkdir -p .skylink; mkdir ${tmp}; trap 'rm -rf ${tmp}' EXIT
 cat > ${tmp}/release.tar
 if command -v sha256sum >/dev/null; then sum=$(sha256sum ${tmp}/release.tar); else sum=$(shasum -a 256 ${tmp}/release.tar); fi

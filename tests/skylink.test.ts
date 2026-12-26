@@ -8,7 +8,7 @@ import { whyText } from "../src/linetext.ts";
 import { hash } from "../src/skylink/protocol.ts";
 import { unavailable } from "../src/skylink/probe.ts";
 import { build } from "esbuild";
-import { lineOf } from "../src/lines.ts";
+import { lineOf, openLine } from "../src/lines.ts";
 import { runTurn } from "../src/server/turncli.ts";
 import type { TestContext } from "node:test";
 import { tmpdir } from "node:os";
@@ -50,6 +50,19 @@ async function world(t: TestContext, fresh = false) {
 	});
 	await build({ entryPoints: ["src/skylink/main.ts"], bundle: true, outfile: bundle, platform: "node", format: "esm", plugins: [{ name: "probe", setup(b) {
 		b.onLoad({ filter: /skylink\/probe\.ts$/ }, () => ({ contents: `import {existsSync} from 'node:fs'; export function unavailable(){return existsSync('full') ? 'disk full' : undefined} export function lowDisk(){return existsSync('full')}` }));
+		// Publish the actual Node link's pid by operation and run, only once it has the request header.
+		b.onLoad({ filter: /skylink\/main\.ts$/ }, a => ({ loader: "ts", contents: `import {writeFileSync,renameSync} from 'node:fs';\n` + readFileSync(a.path, "utf8").replace("process.stdin.pipe(socket);", `
+			let pending = '';
+			process.stdin.on('data', function mark(chunk) {
+				pending += chunk; if (!pending.includes('\\n')) return;
+				process.stdin.off('data', mark);
+				const {run,op} = JSON.parse(pending.split('\\n')[0]);
+				if (run && (op === 'start' || op === 'follow')) {
+					const file = '../' + op + '-' + run;
+					writeFileSync(file + '.tmp', String(process.pid)); renameSync(file + '.tmp', file);
+				}
+			});
+			process.stdin.pipe(socket);`) }));
 		// A half-upload is idle as soon as we ask the test runner to fire its timer.
 		b.onLoad({ filter: /skylink\/runner\.ts$/ }, a => ({ loader: "ts", contents: readFileSync(a.path, "utf8").replace("const g = grants(as);", `if (existsSync('idle')) setImmediate(() => { if (socket.timeout) socket.emit('timeout'); }); const g = grants(as);`) }));
 	} }] });
@@ -76,7 +89,7 @@ case " $* " in
   cmd=$(awk -F'"' '/skylink:/ {print $2; exit}' .ssh/authorized_keys)
   [[ -n "$cmd" ]] || exit 98
   for i in 1 2 3; do if [[ -f offline-$i ]]; then rm "offline-$i"; exit 255; fi; done
-  echo $$ > link-pid
+  if [[ -f empty ]]; then exit 0; fi
   exec bash -c "exec $cmd" ;;
  *" -tt "*) printf 'y\\ny\\nn\\n' | bash -c "\${!#}" ;;
  *) exec bash -c "\${!#}" ;;
@@ -159,11 +172,26 @@ fs.appendFileSync(home+'/running','x');`);
 		await started; rmSync(marker);
 		return { controller, result };
 	};
+	t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
+	const mono = t.mock.method(performance, "now", () => Date.now());
 	const lost = await begin();
-	for (let i = 1; i <= 3; i++) writeFileSync(join(w.home, `offline-${i}`), "");
-	process.kill(Number(readFileSync(join(w.home, "link-pid"), "utf8")), "SIGKILL");
-	writeFileSync(join(dir, "go"), "");
-	assert.equal((await lost.result)?.code, 0, w.log()); assert.match(w.log(), /reconnecting/); assert.ok(!existsSync(marker));
+	try {
+		const run = /skylink: box ([a-f0-9]{32}) /.exec(w.log())![1]!;
+		const cut = (op: string) => {
+			const pid = Number(readFileSync(join(w.home, `${op}-${run}`), "utf8"));
+			assert.ok(Number.isSafeInteger(pid) && pid > 1); process.kill(pid, "SIGKILL");
+		};
+		await w.call({ op: "hello" }); // a status request must not change which link the test cuts
+		for (let i = 1; i <= 3; i++) writeFileSync(join(w.home, `offline-${i}`), "");
+		cut("start");
+		await created(join(w.home, `follow-${run}`));
+		for (let s = 0; s < 301; s++) t.mock.timers.tick(1000); // healthy after rejoin, then a second outage
+		cut("follow"); writeFileSync(join(dir, "go"), "");
+		assert.equal((await lost.result)?.code, 0, w.log()); assert.match(w.log(), /reconnecting/); assert.ok(!existsSync(marker));
+	} catch (e) {
+		lost.controller.abort(); await lost.result;
+		assert.fail(`${e}\n${w.log()}`);
+	} finally { mono.mock.restore(); t.mock.timers.reset(); }
 	rmSync(join(dir, "go"));
 	const cancelled = await begin(); cancelled.controller.abort(); assert.equal(await cancelled.result, undefined);
 	const grants = join(w.host, "permissions.json"), old = readFileSync(grants), revoked = await begin();
@@ -209,6 +237,22 @@ test("a busy mac line keeps the place for comparison, then only a remote check r
 });
 
 const unix = { skip: process.platform === "win32" };
+test("an empty reply means the connection closed", unix, async t => {
+	const w = await world(t); writeFileSync(join(w.home, "empty"), "");
+	await assert.rejects(w.call({ op: "hello" }), /connection closed/);
+});
+
+test("a dead borrower keeps its place but is no longer running on the host", unix, t => {
+	const root = mkdtempSync(join(tmpdir(), "dead-borrower-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	let alive = true;
+	const line = openLine({ root, line: "mac", alive: () => alive });
+	const req = parseTurn("run", args, { PI_SESSION_ID: "test" }, Date.now()); assert.ok(typeof req !== "string");
+	const ticket = line.enter(req.req)!; line.change(t => t.put({ ...ticket.entry, away: "box" }));
+	const text = () => { const l = line.look(); return whyText(l.waiters[0]!, l, Date.now()).join(" "); };
+	assert.match(text(), /runs on box/); alive = false;
+	assert.doesNotMatch(text(), /runs on box/); assert.match(text(), /place stands/);
+});
 test("repair: linked roots match, LFS and gitlinks explain the refusal", unix, async t => {
 	const w = await world(t), dir = join(w.cwd, "..", "linked");
 	w.git("worktree", "add", "--quiet", "--detach", dir); w.io.cwd = dir;
