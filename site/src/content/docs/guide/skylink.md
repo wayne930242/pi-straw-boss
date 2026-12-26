@@ -19,6 +19,7 @@ node dist/server/cli.mjs skylink status box
 
 An ordinary install lets a borrower run arbitrary code as the owner, including reading the owner's files and changing permissions.
 Use it only for your own trusted checks.
+If a check starts a detached child and exits immediately, the runner can miss the child and leave it running even after removal.
 For a shared Linux host see below **before pairing**.
 
 SSH handles host keys and the owner's login.
@@ -63,6 +64,9 @@ Without `--what` and `--est`, this form uses the command and two minutes (a thre
 Unlisted commands, dirty checkouts, trees with gitlinks or Git LFS inputs and turns with bookings, dependencies or attached work stay local.
 Older versions of sb ignore `away` and may wait behind a borrowed entry until it returns.
 The host keeps ignored paths created by installation and removes other ignored outputs before a check; add `--fresh` before `--` to reinstall.
+`install` must depend on the lockfile alone: a change to tracked sources does not trigger a reinstall.
+Run generators in the check command, not in `install`.
+For example, do not list sb's `check:fast` alone: the command must run `npm run gui:i18n` first.
 Upload and installation have their own limit (`setupMs`, ten minutes by default); only then does the program's cap begin.
 Only list checks that need no secrets, local scripts or persistent side effects.
 Each command runs both ways for its first ten comparisons; a different exit code disables that command and the local result stands.
@@ -70,6 +74,7 @@ Stops and caps do not count as comparisons.
 After fixing a difference, run `node "$cli" skylink reset npm test` from the checkout to start that command's ten comparisons again.
 After that, a program's own exit counts, even a failure.
 After disconnection the client retries the same run for up to five minutes of awake time, including a retry after waking.
+After 30 seconds back online, another outage gets a new five minutes.
 The host removes records older than seven days when it starts another check for that computer.
 A lost run, a cap or a host fault sends the entry back to its place.
 
@@ -77,24 +82,33 @@ A lost run, a cap or a host fault sends the entry back to its place.
 
 Review `src/skylink/prepare-linux.sh` on the host first.
 Without arguments it prints the changes; applying them requires root, two new accounts, systemd with cgroup v2, ACLs, nftables and sudo.
-Substitute the two physical directory paths below.
-Installation tests the restrictions as the guest and refuses to finish if any test fails.
-Repeat the test when no guest work is running:
+The sandbox serves one borrowing computer.
+Use an owner login that can run `sudo -n -Hu skylink` and authorize `/usr/local/sbin/skylink-grant`.
+The filter can still allow LAN hosts with public IPv6 addresses and outside services that trust the host's public IP.
 
-```sh
-sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY
-sudo bash prepare-linux.sh --self-test
-```
+### Supervised first install
 
-The test checks denial of linger, both protected directories, firewall rejection of private and overlay traffic, DNS, access to the npm registry and whether any guest process survives revocation.
-The filter does not exclude every LAN host with a public IPv6 address or external services that trust this host's public IP.
-Check those exceptions before lending.
-Allow SSH public-key login for `skylink` in the host's access policy if necessary; never give it an ordinary shell key.
-Use `skylink add box --closed` through an owner login that can run `sudo -n -Hu skylink` and authorize `/usr/local/sbin/skylink-grant`.
-The guest sandbox serves one borrowing computer.
-Verify access to the protected folders is denied and package registry access works before listing a project.
+1. First pass the interrupted SSH test on Linux.
+   On the host, check that DNS uses `127.0.0.53` and SSH admits only `skylink` of the two new accounts, by forced command only.
+   Check that production services neither rely on free space in `/dev/shm` nor trust this host's public IP.
+   Save `sudo nft list ruleset` and `sudo getfacl -p OWNER_HOME WORK_DIRECTORY` using both physical paths.
+2. Run `sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY` on the host and wait for the `Skylink guest:` success line.
+3. Run `sudo bash prepare-linux.sh --self-test` with no guest work running.
+   It tests both accounts outside the sandbox, checks the installed files and live filter, then tests linger, private addresses, DNS, the npm registry and cleanup after revocation.
+   Compare the live table with `/etc/skylink/filter.nft` and confirm no other firewall rules changed.
+4. On the client run `node "$cli" skylink add HOST --closed`.
+   Answer yes to connection and lending, no to duty.
+5. With a temporary test entry and an unpushed commit, try a passing check, a failing check and one interrupted SSH connection.
+   Confirm from inside a check that the owner's files, localhost and the private overlay are inaccessible.
+6. During a check, run `sudo /usr/local/sbin/skylink-grant ID` on the host and answer no to all three questions.
+   `pgrep -u skylink-guest` must find nothing, `/var/lib/systemd/linger/skylink-guest` must not exist and `sudo find /dev/shm -user skylink-guest` must print nothing.
+   Only then restore the intended grants and list a reviewed project.
 
-`skylink remove box` removes the host runner, its records, warm checkouts and marked keys through the owner login.
-It refuses while checks run unless you add `--stop`.
-On a shared host removal also clears the grant and guest caches.
-After removal or a failed setup, the administrator can run `sudo bash prepare-linux.sh --undo` to remove the two accounts, their ACL entries, the firewall table, boot unit, sudo rule and helpers.
+**Stop and undo** if a protected folder or private address is reachable, a guest process survives, another firewall rule or service changes, or production load or disk space suffers.
+Revoke first, run `node "$cli" skylink remove HOST --stop` on the client if paired, then `sudo bash prepare-linux.sh --undo` on the host.
+Compare the ruleset and ACLs with the saved copies.
+If undo stops, follow its message and retry; do not delete `/etc/skylink` by hand.
+
+`skylink remove HOST` alone refuses while checks run and otherwise removes the runner, its records, warm checkouts and marked keys.
+On a shared host it also clears the grant and guest caches.
+`--undo` removes the two accounts, their ACL entries, the firewall table, boot unit, sudo rule and helpers.

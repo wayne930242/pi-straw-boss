@@ -19,6 +19,7 @@ node dist/server/cli.mjs skylink status box
 
 一般安裝會讓借用者以主機擁有者的身分執行任意程式，能讀取擁有者的檔案，也能改權限。
 這種裝法只適合自己信任的檢查。
+如果檢查啟動獨立的子行程後立即結束，執行器可能來不及記下子行程，移除後它仍會繼續跑。
 若多人共用 Linux 主機，**配對前**先看下方的隔離設定。
 
 SSH 負責核對主機金鑰和登入身分。
@@ -63,6 +64,9 @@ node "$cli" turn run --line mac --anywhere --what tests --est 5-10m -- npm test
 指令未列入設定、目錄有未提交的變動、含有 Git 子模組或 Git LFS 檔案、預約了時間、要等別項工作或要代跑別項工作，都留在本機。
 舊版 sb 不認得 `away`，可能會一直排在借出去的工作後面，等它回來才能跑。
 主機會保留安裝時產生而由 Git 忽略的路徑，每次檢查前清掉其他被忽略的產物；要重裝可在 `--` 前加上 `--fresh`。
+`install` 只能依賴鎖定檔，因為只改原始碼不會觸發重裝。
+產生檔案的步驟要寫在檢查指令裡，不要放進 `install`。
+例如 sb 不能只列 `check:fast`，檢查指令得先執行 `npm run gui:i18n`。
 上傳及安裝另有時限（`setupMs`，預設十分鐘），之後才開始計算程式的執行時間。
 只列入不需要密鑰或本機腳本、重跑也不會留下額外影響的檢查。
 每道指令的前十次都會在兩邊執行，比對結束代碼；若不同，以本機為準，該指令也不再外送。
@@ -70,6 +74,7 @@ node "$cli" turn run --line mac --anywhere --what tests --est 5-10m -- npm test
 修正差異後，在工作樹執行 `node "$cli" skylink reset npm test`，便可重新開始這道指令的十次比對。
 之後只要程式自行結束，就採用遠端結果，失敗也算。
 斷線後會按執行編號找回原來的工作，最多重試五分鐘，休眠時間不計，喚醒後至少再試一次。
+重新連線滿三十秒後，若再斷線，五分鐘會重新計算。
 主機替這台電腦開始新檢查時，會刪除超過七天的紀錄。
 找不到結果、超時或主機故障，工作就回到原來的順位。
 
@@ -77,24 +82,33 @@ node "$cli" turn run --line mac --anywhere --what tests --est 5-10m -- npm test
 
 先在主機上檢視 `src/skylink/prepare-linux.sh`。
 不帶參數時只列出變更；套用需有 root 權限、兩個新帳號、支援 cgroup v2 的 systemd、ACL、nftables 和 sudo。
-請把以下兩個路徑換成擁有者的家目錄和工作目錄，兩者都要填實際路徑。
-安裝時會以訪客身分測試限制，任一項失敗就不會完成安裝。
-沒有訪客工作在跑時也能重新測試：
-
-```sh
-sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY
-sudo bash prepare-linux.sh --self-test
-```
-
-測試會確認訪客不能啟用登出後常駐、讀取受保護的目錄或連上私有網路及虛擬內網，也會確認 DNS 和 npm 套件來源可用、收回權限後沒有訪客行程殘留。
-區域網路裡有公開 IPv6 位址的主機，以及信任這台主機公開 IP 的外部服務，仍可能連得到。
-開放借用前請先確認這兩類例外。
-若主機限制 SSH 登入帳號，請允許 `skylink` 以公鑰登入，但不要給這個帳號一般的 shell 金鑰。
-用擁有者的登入身分執行 `skylink add box --closed`，該身分須能執行 `sudo -n -Hu skylink`，也要能授權 `/usr/local/sbin/skylink-grant`。
 一個隔離環境只供一台電腦借用。
-先確認訪客讀不到受保護的目錄，也能連上套件來源，再把專案加入設定。
+擁有者的登入身分須能執行 `sudo -n -Hu skylink`，也要能授權 `/usr/local/sbin/skylink-grant`。
+區域網路裡有公開 IPv6 位址的主機，以及信任這台主機公開 IP 的外部服務，仍可能連得到。
 
-`skylink remove box` 會以擁有者的身分移除遠端執行器、紀錄、保留的工作目錄和標有 Skylink 的金鑰。
-若還有檢查在跑，必須加上 `--stop` 才會停止檢查並移除。
-共用主機也會清除授權及訪客快取。
-移除後或安裝失敗時，管理員可執行 `sudo bash prepare-linux.sh --undo`，移除兩個帳號、這兩個帳號的 ACL 項目、防火牆表、開機服務、sudo 規則和輔助程式。
+### 首次安裝時逐步確認
+
+1. 先在 Linux 通過 SSH 中途斷線的測試。
+   確認主機的 DNS 使用 `127.0.0.53`，兩個新帳號中只有 `skylink` 能登入 SSH，而且只能執行指定指令。
+   確認正式服務不依賴 `/dev/shm` 的剩餘空間，也不會憑這台主機的公開 IP 放行。
+   把擁有者的家目錄和工作目錄換成實際路徑，保存 `sudo nft list ruleset` 和 `sudo getfacl -p OWNER_HOME WORK_DIRECTORY` 的輸出。
+2. 在主機執行 `sudo bash prepare-linux.sh --apply OWNER_HOME WORK_DIRECTORY`，等到出現以 `Skylink guest:` 開頭的成功訊息。
+3. 趁沒有訪客工作時執行 `sudo bash prepare-linux.sh --self-test`。
+   它會在沙箱外測試兩個帳號、核對已安裝的檔案和生效的防火牆規則，再測試登出後常駐、私有位址、DNS、npm 套件來源和撤權後的清理。
+   比對生效的規則與 `/etc/skylink/filter.nft`，確認其他防火牆規則沒變。
+4. 在用戶端執行 `node "$cli" skylink add HOST --closed`。
+   允許連線和借用算力，不允許遠端值守。
+5. 用臨時測試設定和尚未推送的提交，分別試跑會成功、會失敗和中途切斷 SSH 的檢查。
+   從檢查內確認讀不到擁有者的檔案，也連不上本機和虛擬內網。
+6. 在檢查執行期間，於主機執行 `sudo /usr/local/sbin/skylink-grant ID`，三項都回答否。
+   `pgrep -u skylink-guest` 必須找不到行程，`/var/lib/systemd/linger/skylink-guest` 不得存在，`sudo find /dev/shm -user skylink-guest` 也不應列出任何檔案。
+   確認後才恢復需要的權限，加入已審查的專案。
+
+**遇到以下任一情況就停止並還原**：能讀取受保護的目錄或連上私有位址，撤權後還有訪客行程，其他防火牆規則或服務有變，或正式主機的負載或磁碟空間受到影響。
+先撤權；若已配對，在用戶端執行 `node "$cli" skylink remove HOST --stop`，再於主機執行 `sudo bash prepare-linux.sh --undo`。
+把還原後的防火牆規則和 ACL 與先前的紀錄比對。
+若還原中斷，依訊息處理後再執行一次，不要自行刪除 `/etc/skylink`。
+
+`skylink remove HOST` 會移除執行器、紀錄、保留的工作目錄和標有 Skylink 的金鑰；若檢查仍在執行，則拒絕移除。
+共用主機也會清除授權和訪客快取。
+`--undo` 會移除兩個帳號、對應的 ACL 項目、防火牆表、開機服務、sudo 規則和輔助程式。
