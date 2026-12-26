@@ -10,7 +10,9 @@ const COPY = {
 };
 interface Pick { chosen?: Act; text?: string; tab?: number }
 export async function pickAct(ui: WaitUi, lang: Lang, auto: boolean, tower: Tower, e: ViewEntry, nav: Nav, opts: { signal?: AbortSignal }, tabs?: Tabs): Promise<Pick> {
-	const acts = actsOf(lang, auto, tower, e, nav), question = cardTitle(lang, auto, tower, e);
+	const acts = actsOf(lang, auto, tower, e, nav);
+	// The questionnaire draws these choices and their consequences itself. The plain select still needs the full title.
+	const question = cardTitle(lang, auto, tower, ui.question && e.card?.options && !e.press ? { ...e, card: { ...e.card, options: [] } } : e);
 	if (!ui.question) {
 		const label = await ui.select(question, acts.map((a) => a.label), opts);
 		return { chosen: acts.find((a) => a.label === label)?.act };

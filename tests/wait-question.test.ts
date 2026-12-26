@@ -8,7 +8,7 @@ const rpiv = "npm:@juicesharp/rpiv-ask-user-question@2.16.0";
 function terminal(source = rpiv, mode = "tui") {
 	let shown: Component | undefined, settle: (() => void) | undefined;
 	const ui = { select() {}, input() {}, confirm() {}, custom: (factory: Parameters<ExtensionContext["ui"]["custom"]>[0]) => new Promise((resolve) => {
-		settle = () => { shown = factory({ requestRender() {}, terminal: { rows: 40 } } as never, { fg: (_c: string, s: string) => s } as never, {} as never, resolve) as Component; };
+		settle = () => { shown = factory({ requestRender() {}, terminal: { rows: 40 } } as never, { fg: (_c: string, s: string) => s, bg: (_c: string, s: string) => s, bold: (s: string) => s } as never, {} as never, resolve) as Component; };
 	}) };
 	const statuses: [string, unknown][] = [];
 	const w = waitUi({ events: { emit: (name: string, payload: unknown) => statuses.push([name, payload]), on: () => { throw new Error("wait cards have no inbound answer channel"); } }, getAllTools: () => source ? [{ name: "ask_user_question", sourceInfo: { source } }] as never : [] }, { mode, ui } as never);
@@ -21,12 +21,22 @@ test("only a terminal with rpiv registered gets the local questionnaire; a same-
 	assert.ok(terminal().w.question);
 });
 
+test("wrap into the inline editor, type digits, leave and return, collapse and restore without acting", async () => {
+	const t = terminal(), ask = t.w.question!, done = ask(q, {}); t.mount();
+	t.key("\x1b[A"); assert.match(t.draw().join("\n"), /❯ 3\. .*\x1b_pi:c/);
+	t.key("\r"); t.key("1"); t.key("\x1b[A"); assert.match(t.draw().join("\n"), /❯ 2\. Skip[\s\S]*3\. 1/);
+	t.key("\x1d"); assert.equal(t.draw().length, 1); t.key("1"); t.key("\x1d");
+	t.key("\x1b[B"); t.key("\x15"); t.key("Hold"); t.key("\r"); assert.deepEqual(await done, { kind: "text", answer: "Hold" });
+	const blank = ask({ ...q, tabs: undefined, options: [], editing: true }, {}); t.mount(); t.key("\r");
+	assert.deepEqual(await blank, { kind: "text", answer: "" }, "a skip reason is optional");
+});
+
 test("real component: tabs, described options, keyboard selection and the typed row; no key after abort can settle a card", async () => {
 	const t = terminal(), ask = t.w.question!;
 	const first = ask(q, {}); t.mount();
 	assert.deepEqual(t.statuses, [["herdr:blocked", { active: true, label: "Waiting for your answer" }]]);
 	const screen = t.draw().join("\n");
-	for (const s of ["[W1 · Alpha]", "W1 · Beta", "What you do:", "❯ 1. Done", "Notify Alpha.", "Type something."]) assert.ok(screen.includes(s), s);
+	for (const s of ["─".repeat(80), "□ W1 · Alpha", "□ W1 · Beta", "What you do:", "❯ 1. Done", "Notify Alpha.", "Type something.", "Tab to switch questions"]) assert.ok(screen.includes(s), s);
 	t.key("\t"); assert.deepEqual(await first, { kind: "tab", at: 1 }); assert.deepEqual(t.statuses.at(-1), ["herdr:blocked", { active: false }]);
 	const second = ask(q, {}); t.mount(); t.key("\x1b[B"); t.key("\r");
 	assert.deepEqual(await second, { kind: "option", answer: "Skip" });
