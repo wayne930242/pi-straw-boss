@@ -4,6 +4,7 @@ import { asBoss } from "./autoscope.ts";
 import type { Session } from "./herdr.ts";
 import { commandOwner, commandRecord } from "./seat.ts";
 import type { Kit } from "./state.ts";
+import type { Reach } from "./reach.ts";
 
 /** The id in seat.json is the grant, not an entry on a session branch: returning to an old branch can never restore a surrendered seat. */
 export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed: () => void) {
@@ -22,10 +23,15 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 		typedHere.clear();
 		inbox.clear();
 	};
-	const receive = (message: unknown) => {
+	let post: Reach["post"] | undefined;
+	const receive = async (message: unknown) => {
 		try {
-			const incoming = received(guiDir, me(), message, cfg.now());
-			if (release && incoming) inbox.set(incoming.text, incoming.at);
+			const incoming = received(guiDir, me(), message, cfg.now(), pi.getSessionName() || s.ownName || "");
+			if (!incoming) return;
+			if (incoming.forward) {
+				const result = await post?.(incoming.forward, incoming.text, "call_peer", "command-in", false, undefined, undefined, { dlv: incoming.dlv });
+				if (result?.status !== "sent") tell("Delivery to the new command center is unconfirmed.", "warning");
+			} else if (release && incoming.at !== undefined) inbox.set(incoming.text, incoming.at);
 		} catch (error) { tell(`Cannot record command delivery: ${String(error)}`, "warning"); }
 	};
 	pi.on("message_start", e => receive(e.message));
@@ -69,6 +75,7 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 	for (const event of ["before_agent_start", "agent_settled", "tool_result"] as const) pi.on(event as "agent_settled", () => { if (!release && (s.saved.handoverFrom || event === "before_agent_start")) resume(); });
 	return {
 		held, resume, pass, typed,
+		forwardWith(send: Reach["post"]) { post = send; },
 		start(text: string | undefined, message: unknown) {
 			clear();
 			if (text) typed(text);

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { latestReceipt } from "../src/commandmail.ts";
 import { bodyOf, fieldsOf } from "../src/headerfields.ts";
+import { HEAD_KEY } from "../src/headkey.ts";
 import { headRoutes } from "../src/headroutes.ts";
 import { commandOwner } from "../src/seat.ts";
 import { callControl } from "../src/server/socket.ts";
@@ -70,6 +71,41 @@ test("A hands over to B; B answers C's card and relays a head-page line to C, wi
 	await c.fire("message_start", { message: incoming(b.id, outgoing.message) });
 	assert.equal(latestReceipt(tw.stateDir, "out")?.received, true);
 	assert.equal(mains.broker.delivered.length, before, "a receipt sends no message");
+});
+
+test("F002: a page line in flight during handover goes through the former holder once; the new holder alone acknowledges it", async () => {
+	const text = "Use the blue layout.";
+	let b!: Agent;
+	mains.herdr.onAgentStart = p => {
+		b = mains.agent({ id: "bravo", name: "bravo", pane: p.pane_id, env: { STRAW_BOSS_ROLE: "main" }, ui: true, deps: deps() });
+		void page(text).then(() => b.start());
+	};
+	const handoff = join(tw.stateDir, "handoff.md"); writeFileSync(handoff, "Continue here.");
+	await a.tool("boss_handover", { handoff, reason: "long context" });
+	await b.fire("agent_settled"); await mains.quiet();
+	assert.equal(commandOwner(tw.stateDir), b.id);
+	const sent = delivered()[0]!; assert.equal(sent.to, a.id);
+	const message = incoming(sent.from, sent.text);
+	await a.fire("before_agent_start", { messageType: "custom", message, systemPromptOptions: { sections: {} } });
+	await a.fire("message_start", { message });
+	assert.equal(latestReceipt(tw.stateDir, "in")?.received, false);
+	const hops = mains.broker.delivered.filter(x => fieldsOf(x.message)?.scope === "command-in");
+	assert.deepEqual(hops.map(h => h.to), [b.id]);
+	await b.fire("message_start", { message: incoming(a.id, hops[0]!.message) });
+	assert.equal(latestReceipt(tw.stateDir, "in")?.name, b.name);
+	assert.equal(latestReceipt(tw.stateDir, "in")?.received, true);
+	await b.tool("call_peer", { to: "main", of: c.id, quote: text, message: "Proceed." });
+	assert.equal(mains.broker.delivered.at(-1)!.to, c.id);
+});
+
+for (const source of ["phone", "command"]) test(`F003: a ${source} reply to a head card never goes to the seat as chat`, async () => {
+	await tw.expose!.head.ensure();
+	updateMemory(tw.slot, HEAD_KEY, Date.now(), m => m.entries.push({ id: "W1", kind: "wait", by: "run", via: "run", text: "Use blue?", at: new Date().toISOString(), for: "boss", state: "open", card: { type: "action", lang: "en", happened: "Ready", do: "Use blue?", command: "show" } }));
+	const reply = { text: "Use blue.", answers: "W1" };
+	if (source === "command") assert.ok((await ask({ cmd: "head-event", ...reply })).ok);
+	else assert.equal((await headRoutes(towerPanel(() => tw.expose), ["sessions", "sb-head", "input"], reply, String, true))?.status, 200);
+	assert.equal(delivered().length, 0);
+	await until(() => tw.pis.size === 1, "the head receives the answer");
 });
 
 test("the phone and command send to the holder, even during reload, and no run is woken; vacancy restores the old route", async () => {

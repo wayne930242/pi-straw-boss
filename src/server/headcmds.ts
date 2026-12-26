@@ -18,7 +18,7 @@ export async function headCommand(t: Towers, cmd: string, text: string | undefin
 	}
 	if (cmd === "head-event") {
 		if (!text) throw new Error("head-event needs text");
-		const { id: queued, command } = await t.head.event(text, extra.requester, extra.door);
+		const { id: queued, command } = await t.head.event(text, extra.requester, extra.door, extra.answers);
 		return { queued, ...(command && { command }), ...(extra.answers ? { answered: await markWaitAnswered(t, HEAD_KEY, extra.answers, text) } : {}) };
 	}
 	if (cmd === "head-close") return { closed: Boolean(await t.head.close()) };

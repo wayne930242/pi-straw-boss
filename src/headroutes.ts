@@ -49,7 +49,7 @@ export async function headRoutes(tower: TowerPanel | undefined, [scope, key = ""
 			}
 			const command = await commandReply(tower, HEAD_KEY, typed, answers, "The head tower refused it.");
 			if (command) return command;
-			const sent = await tower.event(HEAD_KEY, typed, far ? undefined : "page");
+			const sent = await tower.event(HEAD_KEY, typed, far ? undefined : "page", answers);
 			return done(sent, { status: 200, body: { accepted: true, woke: true, ...(answers && sent.ok ? await markAnswered(tower, HEAD_KEY, answers, typed, door) : {}) } }, "The head tower did not take it.");
 		}
 		if (action === "dequeue") return no(409, "server_queue", "These messages wait in the sb server's queue for the head tower's next run; they are taken when it runs.");

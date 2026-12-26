@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { commandOwner } from "./seat.ts";
 import { fieldsOf, stampedBody } from "./headerfields.ts";
 
 // The broker alone keeps messages. These marks contain no text: a receipt for the page and a fingerprint of what the receiving session must see.
@@ -41,7 +42,7 @@ export function sending(dir: string, from: string, target: { id: string; name?: 
 		try { if ((read(dir, key)?.at ?? 0) <= at) save(dir, key, mark); } catch { /* unconfirmed on this page */ }
 	} };
 }
-export function received(dir: string, me: string, event: unknown, now: number) {
+export function received(dir: string, me: string, event: unknown, now: number, name: string) {
 	const m = event as { customType?: string; details?: { from?: { id?: string }; message?: { content?: { text?: string } }; bodyText?: string } } | undefined;
 	if (m?.customType !== "intercom_message") return;
 	const text = m.details?.message?.content?.text ?? m.details?.bodyText;
@@ -50,7 +51,18 @@ export function received(dir: string, me: string, event: unknown, now: number) {
 	if (!dlv || !/^[0-9a-f]{16}$/.test(dlv) || !["command-in", "command-out"].includes(header?.scope ?? "")) return;
 	const incoming = header!.scope === "command-in", key = `${incoming ? "in" : "out"}-${dlv}`, mark = read(dir, key), body = stampedBody(text);
 	if (!mark || body === undefined || mark.from !== m.details?.from?.id || mark.to !== me || mark.hash !== fingerprint(body)) return;
-	if (!mark.received) save(dir, key, { ...mark, received: now });
+	if (mark.received) return;
+	if (incoming) {
+		const owner = commandOwner(dir, now);
+		if (!owner) return;
+		if (owner !== me) {
+			// Keep the same proof and timestamp. Move the address before sending, so the
+			// second pi hook for this message cannot forward it a second time.
+			save(dir, key, { ...mark, from: me, to: owner, name: owner.slice(0, 8) });
+			return { forward: owner, dlv, text: body };
+		}
+	}
+	save(dir, key, { ...mark, ...(incoming && name && { name }), received: now });
 	return incoming ? { text: body, at: mark.at } : undefined;
 }
 export function latestReceipt(dir: string, key: "in" | "out") {

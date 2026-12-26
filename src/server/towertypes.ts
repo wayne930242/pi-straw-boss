@@ -144,7 +144,7 @@ export interface Towers {
 		close(): Promise<{ workspace: string; id: string } | undefined>;
 		status(): TowerRow | undefined;
 		/** The boss's words to the head, from any channel: the head workspace is made when it is missing, and a boss event with `present` wakes a run (or goes into the live one). */
-		event(text: string, requester?: Requester, door?: "pane" | "viewer" | "page"): Promise<{ workspace: string; id: string; command?: string }>;
+		event(text: string, requester?: Requester, door?: "pane" | "viewer" | "page", answers?: string): Promise<{ workspace: string; id: string; command?: string }>;
 	};
 	/** The tower prompt in a standing pane (standing.ts): its poll, Ctrl+D, and exit. */
 	prompt(cmd: "prompt-poll" | "prompt-leave" | "prompt-gone", workspace: string, pid: number, answering?: boolean, draft?: boolean): Promise<PromptReply | { ok: true }>;

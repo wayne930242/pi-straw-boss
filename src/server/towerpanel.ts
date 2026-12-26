@@ -61,9 +61,9 @@ export function towerPanel(towers: () => Towers | undefined, run?: HerdrRun): { 
 		live: (workspace) => Boolean(towers() && (workspace !== HEAD_KEY || towers()!.head.status()) && ((t, ws) => (t.runs.headless() ? t.runs.view(ws)?.viewer : t.runs.status(ws)?.run))(towers()!, at(towers()!, workspace))),
 		// The composer is the boss at a keyboard: the same boss event as the tower prompt's (`present`), so a conversation starts or goes on (docs/how-it-works.md, The boss conversation). With headless runs this
 		// computer's own page is a door (`page`), as a viewer is: a run may then show the boss a card (runmode.ts `boss_wait_ask`). With them off the page names none, as in 0.84.0.
-		event: (workspace, text, door) => asked(async (t) => {
+		event: (workspace, text, door, answers) => asked(async (t) => {
 			const at = door && t.runs.headless() ? door : undefined;
-			return (workspace === HEAD_KEY ? await t.head.event(text, undefined, at) : t.runs.boss(workspace, text, "the boss (GUI)", { present: true, ...(at ? { door: at } : {}) }), {});
+			return (workspace === HEAD_KEY ? await t.head.event(text, undefined, at, answers) : t.runs.boss(workspace, text, "the boss (GUI)", { present: true, ...(at ? { door: at } : {}) }), {});
 		}),
 		// Headless runs (docs/specs/2026-11-23-f-entry.md §2.8): what a run writes now, its dialogs and their answer from this page, a viewer tab, and the head composer's `@<workspace>`. Each is refused or empty with the switch off.
 		liveText: (workspace) => { const t = towers(); try { return t?.runs.headless() ? t.runs.kids()?.liveText(at(t, workspace)) ?? "" : ""; } catch { return ""; } },

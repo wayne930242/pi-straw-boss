@@ -9,7 +9,7 @@ export interface TowerPanel {
 	has(workspace: string): boolean;
 	live(workspace: string): boolean;
 	/** `door`: written on this computer's own page (with headless runs a run may then show the boss a card). */
-	event(workspace: string, text: string, door?: "page"): Promise<{ ok: boolean; error?: string }>;
+	event(workspace: string, text: string, door?: "page", answers?: string): Promise<{ ok: boolean; error?: string }>;
 	act(workspace: string, what: "retry" | "deliver" | "drop", id?: string): Promise<{ ok: boolean; error?: string }>;
 	/** The boss leaves the conversation, or starts a fresh one (runs.ts `leave`, `fresh`): the pi twins are `/boss tower leave` and `/boss tower new`, which reach the same functions over the control socket. */
 	conversation?(workspace: string, what: "leave" | "new"): Promise<{ ok: boolean; error?: string; left?: boolean; fresh?: boolean; already?: boolean }>;
