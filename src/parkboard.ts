@@ -14,8 +14,9 @@ export function showParked(dir: string, rows: LocalRow[], live: ReadonlySet<stri
 		if (live.has(session)) continue;
 		const prior = rows.findIndex(r => r.session === session);
 		const status = park.failed ? recovery(park, file) : park.red ? 'Waiting for room: device red.' : park.wake ? 'Wake requested.' : '';
-		const now = [`${why}; until ${new Date(until).toISOString()}.`, status, MAIL_LIMIT].filter(Boolean).join(' ');
-		const parked: ParkLine = { why, until, status: park.failed ? 'failed' : park.red ? 'red' : park.wake ? 'wake' : 'waiting',
+		const need = !status && park.boss ? [park.boss.card, park.boss.need].filter(Boolean).join(' · ') : undefined;
+		const now = [need && `Waits for you: ${need}`, `${why}; until ${new Date(until).toISOString()}.`, status, MAIL_LIMIT].filter(Boolean).join(' ');
+		const parked: ParkLine = { why, until, ...(need && { need }), status: park.failed ? 'failed' : park.red ? 'red' : park.wake ? 'wake' : 'waiting',
 			...(park.failed && { error: park.failed, command: command(file), unserved: park.failed === `No tower serves workspace ${workspace}` }) };
 		const row = { session, main: name, workspace, tab: '', state: 'parked', parked, now, items: rows[prior]?.items ?? [] };
 		if (prior === -1) rows.push(row); else rows[prior] = row;

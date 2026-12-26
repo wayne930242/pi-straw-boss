@@ -157,6 +157,8 @@ test('a parked row uses the page language and local time for the wait, recovery 
 		assert.ok(text.includes(new Date(NOW).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })), text);
 		return text;
 	};
+	assert.match(render('en', { ...parked, status: 'waiting', need: 'File path' }), /waits for you.*File path/i);
+	assert.match(render('zh-TW', { ...parked, status: 'waiting', need: '檔案路徑' }), /等你.*檔案路徑/);
 	assert.match(render('en', parked), /Wake requested.*24/i);
 	assert.match(render('en', { ...parked, status: 'failed', unserved: true, command: 'pi --session demo' }), /workspace\. Check/);
 	assert.match(render('zh-TW', parked), /已要求喚醒.*24 小時.*重啟/);

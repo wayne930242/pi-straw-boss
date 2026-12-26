@@ -94,6 +94,11 @@ test('an answer begun at one holder finishes at the original tab even across a h
 	assert.equal(commandRecord(w.dir).owner(), b.id); finish('The blue sample.'); await showing; await w.sweep();
 	assert.deepEqual(w.deliveries.map(x => x.to), [id]); assert.match(w.deliveries[0]!.text, /The blue sample/);
 });
+test('/boss wait shows which tab needs a file and can wake that tab only', async t => {
+	const w = rig(); t.after(() => w.world.stopAll()); const h = await holder(w, ['Build 2']); w.add(1); w.add(2);
+	await h.a.command('wait'); assert.match(h.menus[0]?.join(' ') ?? '', /Wake now.*Build 2.*File 2/);
+	assert.deepEqual(w.rows().map(r => !!r.park.wake), [false, true]);
+});
 test('vacancy reopens a few at a time; red pressure delays both conversations', async () => {
 	const w = rig(); w.add(1); w.add(2); w.clock.red = true; await w.sweep();
 	assert.equal(w.deliveries.length, 0); assert.ok(w.rows().every(r => r.park.red));

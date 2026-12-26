@@ -42,7 +42,18 @@ Checks run every 5 to 60 minutes. Exit 75 means keep waiting. Exit 0, two consec
 A deadline, a settled link or a message through sb also wakes it. To wake it yourself, select **Wake now** on the work board.
 The same conversation reopens. Monitors and loops do not restart.
 
-Stay open for a decision, file, test, password or reply the boss must provide or relay, and whenever the wait is unclear.
+A tab that needs something from you normally stays open.
+If a main holds the command center and the server supports reminders, the waiting tab can include `boss: {for: "Review", need: "Please send the path to the sample file.", todo: 3}` in `park`.
+`for` names the waiting tab, `need` says what to give it in your language, and `todo` names the waiting task, if any.
+Include `card: "W7"` for an open card and `askAt` for a known first reminder time.
+Other unanswered questions keep the tab open.
+
+The command center groups reminders while you’re here, at most twice a day.
+Choose **Done** to send a reply or file path, **Not yet** to choose another time, or **Drop it** to tell the tab to stop waiting.
+A blank time means 10:00 the next weekday, or earlier if the wait expires first.
+You can still answer the original card or use **Wake now** on the board or in `/boss wait`.
+If the command center becomes vacant, sb reopens these tabs as room allows.
+
 Direct broker mail from a plain CLI or a different computer cannot wake a session. The broker keeps it in memory for at most 24 hours and loses it on restart.
 An open todo still blocks ordinary `boss_wrap`.
 

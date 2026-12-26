@@ -24,6 +24,7 @@ export interface WaitUi {
 }
 type Reply = { ok: boolean; error?: string; [key: string]: unknown };
 export interface WaitCmdDeps {
+	parked?(only?: string): { text: string; wake(): void }[];
 	lang: Lang;
 	/** True when the pi session has a screen (`ctx.hasUI`). */
 	interactive: boolean;
@@ -94,6 +95,13 @@ export async function read(d: Pick<WaitCmdDeps, "ask" | "own">, only: string | u
  */
 async function picker(d: WaitCmdDeps, only: string | undefined): Promise<void> {
 	const w = WORDS[d.lang], opts = terminalOnlyOpts(), answered = new Set<string>();
+	const parked = d.parked?.(only);
+	if (parked?.length) {
+		const zh = d.lang === 'zh-TW', cards = zh ? '查看等待卡片' : 'Show wait cards';
+		const labels = parked.map((r, i) => `${i + 1}. ${zh ? '立即喚醒' : 'Wake now'} · ${r.text}`);
+		const choice = await d.ui.select(zh ? '這些分頁在等你' : 'Tabs waiting for you', [cards, ...labels], opts);
+		if (choice !== cards) return choice && parked[labels.indexOf(choice)] ? void parked[labels.indexOf(choice)]!.wake() : undefined;
+	}
 	let from: { key: string; at: number } | undefined, tab: string | undefined, list = false;
 	for (;;) {
 		const { auto, rows } = await read(d, only);
