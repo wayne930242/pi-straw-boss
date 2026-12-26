@@ -154,7 +154,7 @@ export interface Towers {
 	/** The boss's request on a tower's memory; a `press` waits for the raiser's notice (waitpress.ts), the rest answer at once. */
 	memory(workspace: string, json: Record<string, unknown>, via?: PressDoor): { status: number; body: Record<string, unknown> } | Promise<{ status: number; body: Record<string, unknown> }>;
 	/** The boss's open waits of every tower and the head, or of one workspace (or `head`): the read behind `boss-waits` (waitlist.ts). Throws for a workspace nobody serves. */
-	waitList(only?: string, own?: string): WaitList;
+	waitList(only?: string, own?: string, history?: boolean): WaitList;
 	waitWorkspaces(): { keys: string[]; complete: boolean };
 	/** The digest of one workspace's own waits that its standing prompt's and its runs' polls carry; undefined when the server stands in for no tower there. */
 	waitDigest(workspace: string): WaitDigest | undefined;

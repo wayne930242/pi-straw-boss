@@ -1592,6 +1592,7 @@
 	"lead_mark": "專案統籌",
 	"command_mark": "指揮中心",
 	"command_who": "訊息交給指揮中心：{name}",
+	"command_todo_pending": "回答已記下，待辦事項還沒更新。",
 	"command_empty": "指揮中心目前沒人接手，訊息交給主塔台。",
 	"command_received": "{name} 已收到",
 	"command_pending": "已排隊，等 {name} 接收",

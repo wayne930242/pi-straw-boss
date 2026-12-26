@@ -1,0 +1,34 @@
+import { handovers, successorOf } from "../peertargets.ts";
+import type { Slot } from "./record.ts";
+import { answerBossWait, findWait, Refused, updateMemory } from "./towermemory.ts";
+import { secretShaped } from "./waitcard.ts";
+import { deliver, failure, type PressDeps, type PressDoor, raiserOf } from "./waitpress.ts";
+
+/** A reply typed in the card box has already reached its tower. The text belongs on the card it answers, not in the log or in a second dialog. */
+export async function waitReply(d: PressDeps, workspace: string, json: Record<string, unknown>, via: PressDoor) {
+	const text = json.text;
+	if (typeof text !== "string" || !text.trim() || text.length > 16_384) return failure(new Refused("No answer text"));
+	try {
+		const now = d.now(), { value: e } = updateMemory(d.slot, workspace, now, m => {
+			const entry = answerBossWait(m, json.id, now);
+			if (entry.response || entry.press && entry.press.act !== "secret") throw new Refused("Already answered");
+			if (entry.card && entry.card.type !== "secret" && !secretShaped(text)) entry.response = { text, where: via, at: entry.answered! };
+			return entry;
+		});
+		const to = raiserOf(d, e.card?.from?.id);
+		if (e.response && to && !to.startsWith("link:")) await deliver(d, to, `The boss replied to ${e.id} (${e.card!.do}): ${JSON.stringify(text)}`, e.id);
+		return { status: 200, body: { id: e.id } };
+	} catch (error) { return failure(error); }
+}
+
+/** Only an acknowledgement of the same answer on the bound todo clears the page's pending mark. A reopened card may already have a different answer. */
+export function noteWaitAnswer(slot: Slot, workspace: string, now: number, json: Record<string, unknown>) {
+	try {
+		updateMemory(slot, workspace, now, m => {
+			const e = findWait(m, json.id), owner = e.item?.session;
+			if (!owner || e.item?.uid !== json.item || !e.response || e.response.at !== json.at || successorOf(owner, handovers(slot.stateDir), "") !== json.session) throw new Refused("Not the current answer or its todo");
+			e.todoNoted = e.response.at;
+		});
+		return { status: 200, body: { noted: true } };
+	} catch (error) { return failure(error); }
+}

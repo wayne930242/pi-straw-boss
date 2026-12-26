@@ -3,6 +3,7 @@ import { HEAD_KEY } from "../headkey.ts";
 import type { HerdrRun } from "../herdr.ts";
 import type { RunDialog, TowerView } from "../net.ts";
 import { directLine } from "./entrycmds.ts";
+import { markWaitAnswered } from "./headcmds.ts";
 import type { Towers } from "./towertypes.ts";
 
 /** What the server's own closes need of the service (closer.ts): the tower it runs has no pi to ask, so its Quit tower is the boss closing it. */
@@ -84,6 +85,7 @@ export function towerPanel(towers: () => Towers | undefined, run?: HerdrRun): { 
 		}),
 		conversation: (workspace, what) => asked((t) => (what === "leave" ? t.runs.leave(at(t, workspace)) : t.runs.fresh(at(t, workspace)))),
 		// The GUI's route is the one door that is the page (a paired device's, `phone`; a box controller's, `box`: control.ts); the control socket's `tower-memory` says which of pi's, the prompt's, or a run pane's it is (main.ts).
+		answerWait: (workspace, id, text, door) => markWaitAnswered(towers()!, workspace, id, text, door),
 		memory: (workspace, json, door) => towers()!.memory(workspace, json, door ?? "gui"),
 		act: (workspace, what, id) => asked((t) => ((ws) => (what === "retry" ? t.runs.retry(ws) : what === "deliver" ? t.runs.deliverAgain(ws, id!) : t.runs.dropParked(ws, id!), {}))(at(t, workspace))),
 	};

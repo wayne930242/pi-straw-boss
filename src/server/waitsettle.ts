@@ -1,3 +1,5 @@
+import { commandRecord } from "../seat.ts";
+import { fingerprint } from "../commandmail.ts";
 import { clean } from "../board.ts";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
@@ -12,7 +14,7 @@ import { deliver, failure, type PressDeps, type PressDoor, raiserOf } from "./wa
 // `wait_card` is sent, and a press of his that comes after it takes its place (waitpress.ts). He reads it for a day in the tower's memory, and takes it back there: then the card asks him again.
 
 /** What the raiser wrote down; `by` is its session id and stays on this computer's server, `name` is what the page shows. */
-export interface Settled { by: string; name: string; quote: string; where: string; at: string }
+export interface Settled { command?: true; by: string; name: string; quote: string; where: string; at: string }
 export const SETTLE = { quote: 300, where: 80 } as const;
 
 function line(what: string, value: unknown, max: number): string {
@@ -30,18 +32,24 @@ const wordsOf = (quote: string) => quote.normalize("NFKC").toLowerCase().replace
 export interface Away { on: boolean; since?: string }
 
 /** The memory change of one settle, run inside `updateMemory`: a refusal writes nothing. `head` is the session a raiser's cards are now (rotationmarks.ts); a card raised while he is `away` cannot have been answered yet. */
-export function settleWait(m: Memory, now: number, json: Record<string, unknown>, head: (id: string) => string | undefined, away: Away = { on: false }): Entry {
+export function settleWait(m: Memory, now: number, json: Record<string, unknown>, head: (id: string) => string | undefined, away: Away = { on: false }, command = false): Entry {
 	const e = findWait(m, json.id), card = e.card, from = card?.from;
-	if (e.for !== "boss" || !card || !from || from.id.startsWith("link:") || typeof json.asker !== "string" || head(from.id) !== json.asker) throw new Refused(`${e.id} is not a card you raised: only its raiser, or the session the raiser rotated into, settles it`);
+	if (e.for !== "boss" || !card || !from || from.id.startsWith("link:") || typeof json.asker !== "string" || (!command && head(from.id) !== json.asker)) throw new Refused(`${e.id} is not a card you raised: only its raiser, or the session the raiser rotated into, settles it`);
+	if (command && e.state !== "open" || e.response && !e.settled && !e.press) throw new Refused(`${e.id} was answered already`);
 	if (card.type === "secret") throw new Refused(`${e.id} asks for a secret: only the boss answers it`);
 	if (e.settled) throw new Refused(`${e.id} was settled already at ${hhmm(e.settled.at)}`);
 	if (e.press) throw new Refused(`${e.id} was pressed by the boss at ${hhmm(e.press.at)}: his press is the answer`);
 	if (e.state !== "open" && e.state !== "answered") throw new Refused(`${e.id} is ${e.state} already`);
 	const told = e.restated ?? e.at;
 	if (away.on && !(Date.parse(told) <= Date.parse(away.since ?? ""))) throw new Refused(`${e.id} was ${e.restated ? "restated" : "raised"} at ${hhmm(told)}, after he had left (auto mode is on${away.since ? ` since ${hhmm(away.since)}` : ""}), so he cannot have answered it. It stays on his list for his return`);
-	const at = iso(now), settled: Settled = { by: json.asker, name: from.name, quote: line("quote", json.quote, SETTLE.quote), where: line("where", json.where, SETTLE.where), at };
+	const at = iso(now), settled: Settled = { by: json.asker, name: command ? "command center" : from.name, quote: line("quote", json.quote, SETTLE.quote), where: line("where", json.where, SETTLE.where), at, ...(command && { command: true as const }) };
+	if (command) {
+		if (typeof json.quote !== "string" || /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(json.quote)) throw new Refused("Quote the boss's verbatim input");
+		settled.quote = json.quote;
+		settled.where = "command center pane";
+	}
 	if (e.takenBack?.some((quote) => wordsOf(quote) === wordsOf(settled.quote))) throw new Refused(`${e.id}: he took these very words back and wants to be asked: only new words of his about this card settle it`);
-	Object.assign(e, { state: "resolved", ended: at, settled, outcome: outcomeOf(card, settled) });
+	Object.assign(e, { state: "resolved", ended: at, settled, outcome: outcomeOf(card, settled), response: { text: settled.quote, at, where: settled.where } });
 	delete e.shown;
 	return e;
 }
@@ -49,12 +57,28 @@ export function settleWait(m: Memory, now: number, json: Record<string, unknown>
 /** Every card that stands ended this way, of each tower and the head, for the return list (nightlist.ts). A memory that does not read has none. */
 export const settledCards = (slot: Slot): SettledRow[] => [...towerKeys(slot), HEAD_KEY].flatMap((workspace) => loadMemory(slot, workspace).memory.entries.flatMap(({ id, settled: s, state, card }) => (s && state === "resolved" ? [{ workspace, id, at: s.at, by: s.name, card: card?.do ?? "", quote: s.quote, where: s.where }] : [])));
 
+/** A foreign card is settled only against the current holder's witnessed terminal submission. The request itself cannot supply the witness. */
+export async function commandSettle(d: SettleDeps & Pick<PressDeps, "send" | "live">, workspace: string, json: Record<string, unknown>, via: PressDoor) {
+	const record = commandRecord(d.slot.stateDir);
+	const who = record.read();
+	if (via !== "ask" || !who.holder || who.holder !== json.asker || record.owner() !== who.holder || typeof json.quote !== "string" || who.turn !== fingerprint(json.quote)) return failure(new Refused("Only the command center can quote the boss's verbatim words typed in its current turn"));
+	let e: Entry;
+	try {
+		e = updateMemory(d.slot, workspace, d.now(), m => settleWait(m, d.now(), json, id => raiserOf(d, id), d.away?.(), true), undefined, "elsewhere").value;
+	} catch (error) { return failure(error); }
+	const s = e.settled!, from = e.card!.from!, to = raiserOf(d, from.id)!;
+	const text = `The boss's words through the command center at ${s.at} for ${e.id} (${e.card!.do}): ${JSON.stringify(s.quote)}. His decision applies only within those words. No new permission.`;
+	const delivery = await deliver(d, to, text, e.id);
+	note(d, workspace, "wait-settled", s.at, e.id, `${text} Delivery to ${from.name}: ${delivery}.`);
+	return { status: 200, body: { id: e.id, state: "resolved", to, name: from.name, delivery } };
+}
+
 /** He takes a settle back: the card is open again as it was, for a day from now. A deadline that has passed goes, or the card would lapse at once; while he is away it is parked, as every open card is. Answers what was settled. */
 export function reopenWait(m: Memory, now: number, id: unknown, away: boolean): { entry: Entry; was: Settled } {
 	const e = findWait(m, id), was = e.settled;
 	if (!was || e.state !== "resolved") throw new Refused(`${e.id} was not ended by its raiser with words of his: there is nothing to take back`);
 	Object.assign(e, { state: "open", at: iso(now), takenBack: [...(e.takenBack ?? []), was.quote] });
-	for (const key of ["settled", "outcome", "ended", "answered", "listed", "reminded", "strayTold", "parked", "parkedTold", "restated"] as const) delete e[key];
+	for (const key of ["settled", "response", "outcome", "ended", "answered", "listed", "reminded", "strayTold", "parked", "parkedTold", "restated"] as const) delete e[key];
 	if (e.due !== undefined && !(Date.parse(e.due) > now)) delete e.due;
 	if (away) e.parked = true;
 	return { entry: e, was };
@@ -93,7 +117,7 @@ export async function reopenRequest(d: Pick<PressDeps, "slot" | "now" | "log" | 
 		return failure(cause);
 	}
 	const { id, at } = entry, what = `${id} (${entry.card?.do ?? entry.text})`;
-	const delivery = await deliver(d, raiserOf(d, was.by)!, `The boss took back what you wrote down as his answer to wait ${what}: "${was.quote}" (${was.where}). Nothing was answered: the card waits for him again. Stop what rests on those words, and end the card only with new words of his about it.`, id);
+	const delivery = await deliver(d, raiserOf(d, was.command ? entry.card?.from?.id : was.by)!, `The boss took back what you wrote down as his answer to wait ${what}: "${was.quote}" (${was.where}). Nothing was answered: the card waits for him again. Stop what rests on those words, and end the card only with new words of his about it.`, id);
 	const told = delivery === "delivered" || delivery === "queued";
 	note(d, workspace, "wait-reopened", at, id, `Wait ${what} is on the boss's list again: he took back what ${was.name} had written down as his answer. Nothing was answered. ${told ? `${was.name} was told.` : `${was.name} was not reached (${delivery}).`}`);
 	d.log.line("tower-memory", { workspace, op: "reopen", id, by: "boss", via, delivery });

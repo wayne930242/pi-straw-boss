@@ -313,7 +313,7 @@ export function createControl({ stateDir, loaded, toolbox, auto, asks, board, li
 				const command = await commandReply(tower, ws, text, answers, "The tower refused it.");
 				if (command) return command;
 				const done = await tower.event(ws, text, remote || operate ? undefined : "page");
-				return done.ok ? { status: 200, body: { accepted: true, woke: true, ...(answers ? await markAnswered(tower, ws, answers) : {}) } } : no(409, "refused", done.error ?? "The tower did not take it.");
+				return done.ok ? { status: 200, body: { accepted: true, woke: true, ...(answers ? await markAnswered(tower, ws, answers, text, operate ? "box" : remote ? "phone" : "gui") : {}) } } : no(409, "refused", done.error ?? "The tower did not take it.");
 			}
 			if (action === "dequeue") return no(409, "server_queue", "These messages wait in the sb server's queue for the tower's next run; they are taken when it runs.");
 			if (["keys", "mirror", "focus"].includes(action) && !tower.live(ws)) return no(409, "standing", "The tower is standing by: no run is live, so there is no terminal. Write to it in the composer; that wakes it.");

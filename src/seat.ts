@@ -18,12 +18,12 @@ const CHEAP: LockDeps = { startOf: () => undefined };
 export const seatOwner = (dir: string, folder: SeatFolder, project: string, deps?: LockDeps) => holderOf(directory(dir, folder, project), "main", deps)?.train;
 
 /** What outlives the lock: when the seat was last given (`at`), and the successor (`heir`) a holder that handed over passed it to, until the next holder sits down. */
-interface Given { at: number; heir?: string; holder?: string; until?: number }
+interface Given { at: number; heir?: string; holder?: string; until?: number; turn?: string }
 const givenFile = (dir: string, folder: SeatFolder, project: string) => join(directory(dir, folder, project), "seat.json");
 function given(dir: string, folder: SeatFolder, project: string): Given {
 	try {
-		const { at, heir, holder, until } = JSON.parse(readFileSync(givenFile(dir, folder, project), "utf8")) as Record<keyof Given, unknown>;
-		return { at: typeof at === "number" ? at : 0, ...(typeof heir === "string" && heir ? { heir } : {}), ...(typeof holder === "string" && holder ? { holder } : {}), ...(typeof until === "number" ? { until } : {}) };
+		const { at, heir, holder, until, turn } = JSON.parse(readFileSync(givenFile(dir, folder, project), "utf8")) as Record<keyof Given, unknown>;
+		return { at: typeof at === "number" ? at : 0, ...(typeof heir === "string" && heir ? { heir } : {}), ...(typeof holder === "string" && holder ? { holder } : {}), ...(typeof until === "number" ? { until } : {}), ...(typeof turn === "string" && { turn }) };
 	} catch { return { at: 0 }; }
 }
 function give(dir: string, folder: SeatFolder, project: string, to: Given) {

@@ -575,7 +575,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 				if (request.answers !== undefined && !answers) return Promise.resolve({ ok: false, error: "answers names a wait: W and its number" });
 				const refusal = notAnAnswer(answers, body);
 				if (refusal) return Promise.resolve(refusal);
-				return workspace && body ? answer(async (t) => ({ queued: t.runs.boss(workspace, body, "the boss", { present: request.present === true, ...(bossDoor(request.door) ? { door: bossDoor(request.door)! } : {}), ...(requesterFrom(request) ? { requester: requesterFrom(request)! } : {}) }).id, ...(answers ? { answered: await markWaitAnswered(t, workspace, answers) } : {}) })) : Promise.resolve({ ok: false, error: "tower-event needs a workspace and text" });
+				return workspace && body ? answer(async (t) => ({ queued: t.runs.boss(workspace, body, "the boss", { present: request.present === true, ...(bossDoor(request.door) ? { door: bossDoor(request.door)! } : {}), ...(requesterFrom(request) ? { requester: requesterFrom(request)! } : {}) }).id, ...(answers ? { answered: await markWaitAnswered(t, workspace, answers, body) } : {}) })) : Promise.resolve({ ok: false, error: "tower-event needs a workspace and text" });
 			}
 			// The tower prompt in the standing pane (towerprompt/, standing.ts): it polls for the state it shows and for the order to leave, says Ctrl+D, and says it is gone. It starts nothing and holds no run token;
 			// its requests are a session's or a shell's, as the CLI's, and a server that is still loading tells it to wait.
@@ -590,7 +590,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			// `via: "ask"` is the press of a dialog sb drew for an agent's `boss_wait_ask` (waitask.ts); the GUI's door is its own route's, never a client's word (`doorOf`).
 			case "tower-memory": return workspace && typeof request.json === "object" && request.json !== null ? answer(async (t) => ({ ...(await t.memory(workspace, request.json as Record<string, unknown>, doorOf(request.via))) })) : Promise.resolve({ ok: false, error: "tower-memory needs a workspace and a request" });
 			// The boss's open wait cards, every tower's and the head's or one's (waitlist.ts): `/boss wait` and the tower prompt's picker. A run's token never gets here (rungate.ts).
-			case "boss-waits": return answer(async (t) => ({ ...t.waitList(workspace, text(request.own)) }));
+			case "boss-waits": return answer(async (t) => ({ ...t.waitList(workspace, text(request.own), request.history === true) }));
 			case "lead-open": return answer(async t => {
 				const owner = await cars?.book.sessionOf(request.secret);
 				if (typeof owner === "string") throw new Error(owner);

@@ -193,6 +193,10 @@ export interface GateDeps {
 export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: TopicGateQuery): string | undefined } {
 	const { pi, cfg, s, me, guiDir, tell } = kit;
 	const boss = recordTopicInput(pi, guiDir, cfg.env?.HERDR_PANE_ID);
+	pi.on("before_agent_start", e => {
+		const typed = boss.takeSubmit(e.messageType === "user" ? e.prompt : "");
+		s.command?.start(typed && e.messageType === "user" ? e.prompt : undefined, e.messageType === "custom" ? e.message : undefined);
+	});
 	const append = (row: Json) => {
 		try {
 			mkdirSync(topicsDir(guiDir), { recursive: true, mode: 0o700 });

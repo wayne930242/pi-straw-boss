@@ -103,9 +103,11 @@ export function pressWait(m: Memory, now: number, json: Record<string, unknown>,
 	}
 	// His own press outranks what his raiser wrote down of his words (AC3): the settled card is taken as open again, and both are told which one counts.
 	const over = e.settled;
+	if (over?.command || (e.response && !over && !e.press)) throw new Refused(`${id} was answered already: ${e.response?.text ?? over?.quote}`);
+	if (act === "decline" && e.response && e.press) throw new Refused(`${id} was pressed already: ${e.response.text}`);
 	if (over && act !== "restate") {
 		Object.assign(e, { state: "open" });
-		for (const key of ["settled", "outcome", "ended"] as const) delete e[key];
+		for (const key of ["settled", "outcome", "ended", "response"] as const) delete e[key];
 	}
 	const instead = over ? ` This takes the place of the answer ${over.name} had written down for him: "${over.quote}".` : "";
 	const plan = pressed(e, now, act, json, reason, locale);
@@ -223,7 +225,14 @@ export async function pressRequest(d: PressDeps, workspace: string, json: Record
 	let plan: Plan;
 	const now = d.now();
 	try {
-		plan = updateMemory(d.slot, workspace, now, (m) => pressWait(m, now, json, d.locale), undefined, byOf(via)).value;
+		plan = updateMemory(d.slot, workspace, now, (m) => {
+			const next = pressWait(m, now, json, d.locale), p = next.entry.press!;
+			if (next.card && p.act !== "secret" && p.act !== "restate") {
+				const text = p.act === "choose" ? next.card.options![p.option!]!.label : p.act === "decline" ? `Declined${quoted(p.reason)}` : DONE_LABEL[next.card.lang];
+				next.entry.response = { text, at: p.at, where: via };
+			}
+			return next;
+		}, undefined, byOf(via)).value;
 	} catch (cause) {
 		return failure(cause);
 	}

@@ -1,4 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { fingerprint, received } from "./commandmail.ts";
 import { asBoss } from "./autoscope.ts";
 import type { Session } from "./herdr.ts";
 import { commandOwner, commandRecord } from "./seat.ts";
@@ -8,8 +9,25 @@ import type { Kit } from "./state.ts";
 export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed: () => void) {
 	const seat = commandRecord(guiDir);
 	let release: (() => void) | undefined, rotating = false, asking = false;
+	let current: { text: string; at: number; typed?: true } | undefined;
 	const held = () => !!release;
-	const leave = () => { release?.(); release = undefined; };
+	const clear = () => {
+		if (release && current?.typed) {
+			const { turn: _turn, ...r } = seat.read();
+			seat.write(r);
+		}
+		current = undefined;
+	};
+	const receive = (message: unknown) => {
+		try {
+			const incoming = received(guiDir, me(), message, cfg.now());
+			if (release && incoming) { clear(); current = incoming; }
+		} catch (error) { tell(`Cannot record command delivery: ${String(error)}`, "warning"); }
+	};
+	pi.on("message_start", e => receive(e.message));
+	pi.on("agent_settled", clear);
+	pi.on("session_tree", clear);
+	const leave = () => { release?.(); release = undefined; current = undefined; };
 	const eligible = () => s.isMain && !s.stopped && !s.closing && !s.isTower && !s.isTrain && !s.openedBy?.startsWith("link:") && (!s.duty || s.duty === "coordinator" || s.duty === "standing");
 	const pass = (to: string) => {
 		if (!release) return;
@@ -47,6 +65,18 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 	for (const event of ["before_agent_start", "agent_settled", "tool_result"] as const) pi.on(event as "agent_settled", () => { if (!release && (s.saved.handoverFrom || event === "before_agent_start")) resume(); });
 	return {
 		held, resume, pass,
+		start(text: string | undefined, message: unknown) {
+			clear();
+			if (release && text) {
+				seat.write({ ...seat.read(), turn: fingerprint(text) });
+				current = { text, at: cfg.now(), typed: true };
+			}
+			receive(message);
+		},
+		quote(text: string, typed = false) {
+			if (!release || !current || !text.trim() || text !== current.text || (typed && !current.typed) || s.remoteOrigin) throw new Error("Quote the boss's verbatim words typed in this pane this turn");
+			return current.at;
+		},
 		rotation() {
 			if (!release) return;
 			rotating = true;

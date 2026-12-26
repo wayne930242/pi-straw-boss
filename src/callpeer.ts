@@ -7,6 +7,7 @@ import { leadOf, leadProject } from "./lead.ts";
 import { factoryReceiver } from "./factory.ts";
 import { inside } from "./link/routing.ts";
 import { candidates, handovers, lastWriter, mainsOf, selectMains, successorOf } from "./peertargets.ts";
+import { sending } from "./commandmail.ts";
 import { commandOwner } from "./seat.ts";
 import { checkReleasePair, liveReleaser } from "./release.ts";
 import type { Reach } from "./reach.ts";
@@ -18,12 +19,13 @@ import { checkoutProject, repoRoot } from "./train/appsconfig.ts";
 export const PEER_TOOL = "call_peer";
 const TARGETS = ["sender", "caller", "main", "integrator", "releaser", "lead", "command"] as const;
 type To = (typeof TARGETS)[number];
-export const PEER_DESCRIPTION = "Message sender, caller, main (of: name/item/tab/session ID or 8+ prefix), project role or command (boss questions only). ask for reply.";
+export const PEER_DESCRIPTION = "Message a peer. main of: name/item/tab/session. command: boss questions only. ask for reply.";
 export const peerParameters = () => Type.Object({
 	// An enum, not a union of literals: 89 bytes fewer on every turn (pi-ai's validator checks `enum`).
 	to: Type.Unsafe<To>(Type.String({ enum: TARGETS })),
 	of: Type.Optional(Type.String()),
 	message: Type.String(),
+	quote: Type.Optional(Type.String()),
 	ask: Type.Optional(Type.Boolean()),
 });
 /** The roles that send to peers: not a tower (tower_send, tower_reply), and a subagent never registers it. */
@@ -115,7 +117,7 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 		registered = true;
 		pi.registerTool({
 			name: PEER_TOOL, label: PEER_TOOL, description: PEER_DESCRIPTION, parameters: peerParameters(), defaultActive: false,
-			execute: async (_id, { to, of, message, ask }) => {
+			execute: async (_id, { to, of, message, ask, quote }) => {
 				if (!HAS.has(role())) throw new Error(`${PEER_TOOL} is for the sessions of a tab's net; this session is ${role() ?? "in no tab's net"}. ${role() === "tower" ? "Use tower_send or tower_reply." : "Use intercom."}`);
 				if (!(TARGETS as readonly string[]).includes(to)) throw new Error(`to is ${TARGETS.join(", ")}, not ${JSON.stringify(to)}`);
 				if (!message.trim()) throw new Error("The message is empty");
@@ -123,8 +125,16 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 				const target = await resolve(to, of?.trim());
 				if (target.id === me()) throw new Error(`${target.what} is you: nothing to send`);
 				const name = (await read()).sessions.find((x) => x.id === target.id)?.name ?? target.id;
-				const result = await post(target.id, message, "call_peer", to === "main" && of === undefined ? "tab" : to, ask === true);
+				let receipt: ReturnType<typeof sending> | undefined;
+				if (quote !== undefined) {
+					if (to !== "main" || !of || ask || !s.command?.held()) throw new Error("Only the command center passes a quote to one named main without asking for a reply");
+					const at = s.command.quote(quote);
+					message = `The boss's words through the command center at ${new Date(at).toISOString()}: ${JSON.stringify(quote)}\nOnly those words carry his decision, within their scope. No new permission. From the main: ${message}`;
+					receipt = sending(guiDir, me(), { id: target.id, name }, message, cfg.now());
+				}
+				const result = await post(target.id, message, "call_peer", receipt ? "command-out" : to === "main" && of === undefined ? "tab" : to, ask === true, undefined, undefined, receipt ? { dlv: receipt.dlv } : {});
 				if (result.status !== "sent") throw new Error(`${name} (${target.id.slice(0, 8)}), ${target.what}, did not take the message: ${[result.status, result.code, result.detail].filter(Boolean).join(" ")}`);
+				receipt?.sent();
 				return {
 					content: [{ type: "text", text: `Sent to ${name}, ${target.what}. ${ask ? "Its reply comes by intercom." : "No reply is expected."}` }],
 					details: { to, id: target.id, name, status: result.status, ask: ask === true },

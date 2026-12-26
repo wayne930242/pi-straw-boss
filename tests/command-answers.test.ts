@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { callControl } from "../src/server/socket.ts";
+import { loadMemory, memorySummary, updateMemory } from "../src/server/towermemory.ts";
+import { createWaitAsk } from "../src/waitask.ts";
+import { type Agent, until, World } from "./fakes.ts";
+import { attachLedger } from "./ledger-fake.ts";
+import type { Running } from "./server-world.ts";
+import { TowerWorld } from "./tower-world.ts";
+
+let tw: TowerWorld, server: Running, world: World;
+const ask = async (r: Record<string, unknown>) => (await callControl(server.handle.endpoint, tw.record()!.secret, r as { cmd: string })).reply as { ok: boolean; status?: number; body?: Record<string, unknown> };
+const ticks: (() => void)[] = [];
+const uid = "t_abcdefghij", question = "Which color?", quote = "Use the blue sample.", ids = ["W1"];
+const deps = () => ({ stateDir: tw.slot.stateDir, ask, face: { every: (fn: () => void) => { ticks.push(fn); return () => {}; } } });
+beforeEach(async () => {
+	ticks.length = 0; world = new World(); tw = new TowerWorld(); tw.setFlag(true);
+	server = await tw.start(); await server.handle.ready; await ask({ cmd: "ensure-tower", workspace: "wA" });
+	tw.sessions = [{ id: "charlie", name: "Colors", herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t2", label: "colors" }, paneId: "wA:p2" } }] as never;
+	updateMemory(tw.slot, "wA", Date.now(), m => m.entries.push({ id: "W1", kind: "wait", by: "run", via: "run", text: question, at: new Date().toISOString(), for: "boss", state: "open", item: { session: "charlie", uid }, card: { type: "choice", lang: "en", happened: "Samples arrived.", do: question, from: { id: "charlie", name: "Colors", role: "main" }, options: [{ label: "Blue", then: "Use blue." }, { label: "Red", then: "Use red." }] } }));
+});
+afterEach(async () => { await world.stopAll(); await tw.close(); });
+const pending = () => memorySummary(loadMemory(tw.slot, "wA").memory, Date.now()).bossWaits[0]?.todoPending;
+const words = (r: Awaited<ReturnType<Agent["tool"]>>) => r.content.map(c => c.type === "text" ? c.text : "").join("");
+async function takeSeat() {
+	const a = world.agent({ id: "alpha", pane: "wA:p1", tab: "wA:t1", ui: true, deps: deps() as never });
+	const submit = a.terminalEditor();
+	a.file = join(world.stateDir, "session_alpha.jsonl");
+	await a.start(); await a.promote();
+	const got = a.tool("boss_duty", { command: true, reason: "take questions" });
+	await until(() => !!a.dialogs.length, "seat confirmation"); a.dialogs[0]!.settle(true); await got;
+	return { a, say: async (text: string) => { submit(text); await a.fire("input", { source: "interactive", text }); await a.fire("before_agent_start", { messageType: "user", prompt: text, systemPromptOptions: { sections: {} } }); } };
+}
+async function raiser() {
+	const c = world.agent({ id: "charlie", name: "Colors", pane: "wA:p2", tab: "wA:t2", ui: true, deps: deps() as never });
+	const ledger = attachLedger(c, join(world.stateDir, "moves"));
+	await c.start(); await c.promote();
+	ledger.commit([{ id: 1, uid, subject: "Sample", status: "in_progress", metadata: { waitsOn: "W1 ticket:EXAMPLE-1", until: "2099-01-01T00:00:00Z" } }]);
+	return { c, ledger };
+}
+async function dialog(a: Agent) {
+	const count = a.dialogs.length, result = a.tool("boss_wait_ask", { ids });
+	await Promise.race([until(() => a.dialogs.length > count, "the card"), result.then(r => assert.fail(words(r)))]);
+	return { result, dialog: a.dialogs.at(-1)! };
+}
+
+test("one question in three panes: the command center presses, both other dialogs close with the answer, the todo keeps unrelated waits", async () => {
+	const { a } = await takeSeat(), { c, ledger } = await raiser();
+	const first = await dialog(a), second = await dialog(c);
+	let drawn = false;
+	const third = createWaitAsk({ lang: "en", scope: () => ({ kind: "tower", workspace: "wA" }), refusal: () => undefined, auto: { on: () => false }, ask, here: async fn => fn(), now: Date.now, every: fn => (ticks.push(fn), () => {}), tell() {} })({ ids }, undefined, { hasUI: true, ui: { select: async (_title, _labels, o) => new Promise(done => { drawn = true; o?.signal?.addEventListener("abort", () => done(undefined)); }), input: async () => undefined, confirm: async () => false } });
+	await until(() => drawn, "tower dialog");
+	first.dialog.settle((first.dialog.second as string[]).find(x => x.includes("Blue")));
+	assert.match(words(await first.result), /Blue/);
+	ticks.forEach(fn => fn());
+	assert.match(words(await second.result), /Blue/); assert.match((await third).text, /Blue/);
+	const md = ledger.state.tasks[0]!.metadata!;
+	assert.equal(md.waitsOn, "ticket:EXAMPLE-1"); assert.equal(md.until, "2099-01-01T00:00:00Z");
+	assert.match(JSON.stringify(md.waitAnswers), /Blue/);
+	assert.equal(pending(), undefined);
+	assert.match(words(await c.tool("boss_wait_ask", { ids })), /Blue/);
+	const direct = await c.fireResult("tool_call", { toolName: "ask_user_question", toolCallId: "again", input: { questions: [{ question }] } }) as { block: boolean; reason: string };
+	assert.ok(direct.block); assert.match(direct.reason, /W1.*Blue/);
+	assert.equal(tw.client("sb-tower-wa")!.sent.filter(m => m.text.includes("kind=wait_card")).length, 1);
+});
+
+test("only an exact witnessed turn settles another main's card, and it tells the raiser once", async () => {
+	const { a, say } = await takeSeat(), { c } = await raiser();
+	const settle = (text: string) => a.tool("boss_wait_ask", { ids, quote: text, where: "this pane" });
+	await assert.rejects(settle(quote), /verbatim|typed/);
+	await say(quote); await assert.rejects(settle("Use the red sample."), /verbatim|typed/);
+	assert.match(words(await settle(quote)), /Colors/);
+	assert.equal(loadMemory(tw.slot, "wA").memory.entries[0]?.settled?.quote, quote);
+	assert.match(tw.client("sb-tower-wa")!.sent.at(-1)!.text, /Use the blue sample/);
+	assert.match(words(await c.tool("boss_wait_ask", { ids })), /Use the blue sample/);
+	assert.equal((await ask({ cmd: "tower-memory", workspace: "wA", json: { op: "press", id: "W1", act: "choose", option: 1 } })).status, 409);
+	await a.fire("agent_settled", {});
+	await assert.rejects(a.tool("call_peer", { to: "main", of: "Colors", quote, message: "Proceed" }), /verbatim|typed/);
+});
+
+test("a card box reply carries the boss's words once, with the original wait id", async () => {
+	const { c, ledger } = await raiser();
+	const result = await ask({ cmd: "tower-event", workspace: "wA", text: quote, answers: "W1" });
+	assert.ok(result.ok);
+	assert.match(words(await c.tool("boss_wait_ask", { ids })), /Use the blue sample/);
+	assert.match(JSON.stringify(ledger.state.tasks[0]?.metadata?.waitAnswers), /Use the blue sample/);
+	assert.equal(pending(), undefined);
+	assert.equal((await ask({ cmd: "tower-memory", workspace: "wA", json: { op: "press", id: "W1", act: "choose", option: 1 } })).status, 409);
+});
+
+for (const mode of ["event", "old", "failed"]) test(`a passive answer marks the todo only after a ledger receipt: ${mode}`, async () => {
+	const { c } = await raiser();
+	const calls: Record<string, unknown>[] = [];
+	if (mode !== "old") c.on("todo:wait-answer", payload => {
+		const req = payload as Record<string, unknown>;
+		calls.push({ ...req });
+		req.out = mode === "event" ? Promise.resolve({ ok: true }) : Promise.reject(new Error("write failed"));
+	});
+	const result = await ask({ cmd: "tower-memory", workspace: "wA", json: { op: "press", id: "W1", act: "choose", option: 1 } });
+	assert.equal(result.status, 200); assert.equal(pending(), true);
+	const text = tw.client("sb-tower-wa")!.sent.at(-1)!.text;
+	await c.fire("message_start", { message: { role: "custom", customType: "intercom_message", details: { message: { content: { text } } } } });
+	assert.equal(pending(), mode === "event" ? undefined : true);
+	if (mode !== "old") assert.deepEqual(calls[0], { v: 1, sessionId: "charlie", item: uid, workspace: "wA", card: "W1", answer: { text: "Red", at: loadMemory(tw.slot, "wA").memory.entries[0]!.press!.at, where: "pi" }, out: undefined });
+	if (mode === "old") {
+		assert.match(words(await c.tool("boss_wait_ask", { ids })), /Red/);
+		assert.equal(pending(), undefined);
+	}
+});
+
+test("a command relay marks his words, not the sender's instructions; a gone main is not reported as reached", async () => {
+	const { a, say } = await takeSeat(), { c } = await raiser();
+	await say(quote);
+	const pass = () => a.tool("call_peer", { to: "main", of: "Colors", quote, message: "The path is /tmp/sample." });
+	await pass();
+	assert.match(world.broker.delivered.at(-1)!.message, /boss's words through the command center.*Use the blue sample/s);
+	await c.stop(); await assert.rejects(pass(), /No live main/);
+});

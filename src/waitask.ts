@@ -8,6 +8,7 @@ import { terminalOnlyOpts } from "./intercept.ts";
 import type { Ask } from "./host.ts";
 import { every } from "./lanface.ts";
 import { type Locale as Lang, localeOf } from "./locale.ts";
+import { syncWaitAnswers } from "./waitledger.ts";
 import { rotatedFrom } from "./rotationmarks.ts";
 import type { Kit } from "./state.ts";
 import { card, type CardEnd, keyOf, read, tabsOf, waitUi, type WaitUi } from "./waitcmd.ts";
@@ -19,7 +20,7 @@ import { type Listed, pending, pressedWord } from "./waitview.ts";
 // neither words it nor presses it. The first answer wins everywhere: while a dialog is open the list is read again every 2 s, and a card pressed or resolved elsewhere, or auto mode starting, aborts the dialog through its signal.
 
 export const WAIT_ASK = "boss_wait_ask";
-export const WAIT_ASK_DESCRIPTION = "Re-ask open wait cards in this terminal, never ask_user_question. ids: W<n>, 1–4; omit for all in scope (main: its own; tower run: its tower's; head: all). No ids in the auto alert collector opens the whole sheet. sb draws fixed wording/buttons; only the boss acts. First answer anywhere wins; returns each action. Requires a screen, attended mode, auto off, and for tower runs the boss's last words from this pane. Unanswered cards (60 s untouched or kept 5 min) cool down for 10 min. quote + where settle a main's own cards he answered elsewhere, no dialog: only words he actually said about this card, and where.";
+export const WAIT_ASK_DESCRIPTION = "Show wait cards here, never ask_user_question. ids: W<n>, 1–4; omit for all in scope (main: own; tower: its own; head/command: all). No ids in the auto alert collector opens the whole sheet. Only the boss presses; first answer wins. Needs a screen, attended, auto off; tower runs need his last words here. Unanswered (60 s quiet or 5 min): wait 10 min. quote + where: his words about your card and where he answered; command needs verbatim input this turn for another main's.";
 export const waitAskParameters = () => Type.Object({
 	ids: Type.Optional(Type.Array(Type.String({ pattern: "^W[0-9]+$" }), { minItems: 1, maxItems: 4 })),
 	quote: Type.Optional(Type.String()), where: Type.Optional(Type.String()),
@@ -32,6 +33,8 @@ export interface WaitAskDeps {
 	collect?: AutoCollect;
 	lang: Lang;
 	scope(): Scope;
+	command?(): { by: string; verify(quote: string): void } | undefined;
+	writeBack?(ctx: import("@earendil-works/pi-coding-agent").ExtensionToolContext): Promise<void>;
 	/** Why this session may not ask now (not a main, the boss not at this pane), or undefined: checked before anything is read or drawn. */
 	refusal(): string | undefined;
 	auto: { on(): boolean; since?(): string | undefined; kind?(): AgentKind };
@@ -69,18 +72,27 @@ export function createWaitAsk(d: WaitAskDeps) {
 	 */
 	const settleCards = async (ids: string[] | undefined, quote: unknown, where: unknown): Promise<{ text: string; details: unknown }> => {
 		const scope = d.scope();
-		if (scope.kind !== "raised") throw new Error("A tower ends a card of its memory with tower_memory op resolve; quote and where are for the main that raised it");
+		const command = d.command?.();
+		if (scope.kind !== "raised" && !command) throw new Error("A tower ends a card of its memory with tower_memory op resolve; quote and where are for the main that raised it");
 		if (!ids) throw new Error("ids names the cards his words answer");
 		if (typeof quote !== "string" || !quote.trim() || typeof where !== "string" || !where.trim()) throw new Error("quote (the boss's own words) and where (a form, this pane, a message of which main) go together");
-		const mine = (await read({ ask: d.ask, own: undefined }, undefined, { ask: true })).rows.filter((r) => raisedBy(scope, r));
+		const mine = (await read({ ask: d.ask, own: undefined }, undefined, { ask: true })).rows.filter((r) => scope.kind !== "raised" || raisedBy(scope, r));
 		let settled = 0;
 		const lines: string[] = [];
 		for (const id of ids) {
 			const found = mine.filter((r) => r.wait.id === id);
 			if (found.length !== 1) { lines.push(found.length ? `${id}: two towers keep a card of yours under this id; show them to him with ids alone.` : `${id}: ${NOT_OPEN.raised}`); continue; }
-			const r = await d.ask({ cmd: "tower-memory", workspace: found[0]!.tower.workspace, json: { op: "settle", id, quote, where, asker: scope.by }, via: "ask" });
+			const row = found[0]!;
+			if (row.wait.response) { lines.push(`${id}: answered already: ${row.wait.response.text}`); continue; }
+			const foreign = command && row.wait.card?.from?.id !== command.by;
+			if (foreign) command.verify(quote);
+			const r = await d.ask({ cmd: "tower-memory", workspace: row.tower.workspace, json: { op: "settle", id, quote, where, asker: scope.kind === "raised" ? scope.by : command!.by, ...(foreign && { command: true }) }, via: "ask" });
 			const why = String((r.body as { reason?: unknown } | undefined)?.reason ?? r.error ?? "the sb server did not answer");
-			if (r.ok && r.status === 200) { settled++; lines.push(`${id}: settled with his words; it is off his list, and the tower reads it with its next run.`); }
+			if (r.ok && r.status === 200) {
+				settled++;
+				const receipt = r.body as { name?: string; delivery?: string; to?: string };
+				lines.push(foreign ? `${id}: settled with his words; ${receipt.name ?? row.wait.card?.from?.name} (${receipt.to}): ${receipt.delivery ?? "unconfirmed"}.` : `${id}: settled with his words; it is off his list, and the tower reads it with its next run.`);
+			}
 			// A server from before `settle` names the ops it knows.
 			else if (/^op is /.test(why)) lines.push(`${id}: not settled, still open: the sb server runs a version from before this. It takes the new one when it restarts; until then he answers it at the card (${WAIT_ASK} with ids alone, or /boss wait), or the tower resolves it.`);
 			else lines.push(`${id}: not settled: ${why}`);
@@ -159,7 +171,9 @@ export function createWaitAsk(d: WaitAskDeps) {
 				if (selecting && d.now() - opened >= QUIET_MS) return (left.set(key, d.now()), end({ line: `${id}: no answer (the dialog stood ${Math.round((d.now() - opened) / 1000)} s with no key); ${STAYS}`, stop: "the dialog stood quiet" }));
 				if (d.now() - began >= CAP_MS) return (left.set(key, d.now()), end({ line: `${id}: no answer (the card stood ${Math.round((d.now() - began) / 60_000)} min open); ${STAYS}`, stop: "the dialog stood quiet" }));
 				// A server that does not answer changes nothing: the dialog stays, and a press that lost the race is refused by the server.
-				const now = (await list().catch(() => undefined))?.rows.find((r) => keyOf(r) === key);
+				const fresh = await list().catch(() => undefined);
+				if (!fresh) return;
+				const now = fresh.rows.find((r) => keyOf(r) === key);
 				if (now && pending(now.wait)) return;
 				end({ line: `${id}: answered elsewhere first: ${now ? pressedWord("en", now.wait) : "it is no longer open"}.` });
 			};
@@ -232,11 +246,14 @@ function pressedLine(row: Row, json: Record<string, unknown>, raiser: boolean): 
 }
 
 /** `boss_wait_ask` of a joined session (tools.ts): only a tab's main agent asks, only the cards it raised, and its own result is the answer (no `wait_card` follows). */
-export function mainWaitAsk({ pi, cfg, s, me, role, tell, guiDir }: Kit, o: { collect?: AutoCollect; ask?: Ask; here: Here; auto: WaitAskDeps["auto"] } & Pick<WaitAskDeps, "left" | "settled">): void {
+export function mainWaitAsk(kit: Kit, o: { collect?: AutoCollect; ask?: Ask; here: Here; auto: WaitAskDeps["auto"] } & Pick<WaitAskDeps, "left" | "settled">): void {
+	const { pi, cfg, s, me, role, tell, guiDir } = kit;
 	registerWaitAsk(pi, {
-		collect: o.collect, lang: localeOf(cfg.env, guiDir), scope: () => ({ kind: "raised", by: me(), from: rotatedFrom(guiDir, me()) }), auto: o.auto, here: o.here, ...(o.left ? { left: o.left } : {}), ...(o.settled ? { settled: o.settled } : {}), now: cfg.now, every: cfg.face?.every ?? every, tell,
+		command: () => s.command?.held() ? { by: me(), verify: text => s.command!.quote(text, true) } : undefined,
+		writeBack: ctx => syncWaitAnswers(kit, o.ask, ctx),
+		collect: o.collect, lang: localeOf(cfg.env, guiDir), scope: () => s.command?.held() ? { kind: "all" } : ({ kind: "raised", by: me(), from: rotatedFrom(guiDir, me()) }), auto: o.auto, here: o.here, ...(o.left ? { left: o.left } : {}), ...(o.settled ? { settled: o.settled } : {}), now: cfg.now, every: cfg.face?.every ?? every, tell,
 		refusal: () => (role() !== "main" ? "Only a tab's main agent has sb ask the boss its wait cards again (the ones it raised); a chatter's go through its main, and a train's stay with the tower." : s.remoteOrigin ? "A teammate's turn does not ask the boss of this computer." : undefined),
-		ask: async (request) => (o.ask ? o.ask(request, { start: "never" }) : { ok: false, error: "The sb server is not available in this session." }),
+		ask: async (request) => (o.ask ? o.ask(request.cmd === "boss-waits" ? { ...request, history: true } : request, { start: "never" }) : { ok: false, error: "The sb server is not available in this session." }),
 	});
 }
 
@@ -251,6 +268,7 @@ export function registerWaitAsk(pi: Pick<ExtensionAPI, "registerTool" | "getAllT
 				if (text !== undefined) return { content: [{ type: "text", text }], details: { sheet: true } };
 			}
 			const { text, details } = await run(params, signal, { hasUI: ctx.hasUI, ui: waitUi(pi, ctx) });
+			await d.writeBack?.(ctx);
 			return { content: [{ type: "text", text }], details };
 		},
 	});

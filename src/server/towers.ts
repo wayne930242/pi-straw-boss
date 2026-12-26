@@ -25,7 +25,8 @@ import { namedOnly, unforwardedSlip, unforwardedWait } from "./runevents.ts";
 import { allyReceipts } from "./linkreceipts.ts";
 import { localeOf } from "../locale.ts";
 import { lateNotice, pressRequest } from "./waitpress.ts";
-import { reopenRequest, settleRequest } from "./waitsettle.ts";
+import { commandSettle, reopenRequest, settleRequest } from "./waitsettle.ts";
+import { noteWaitAnswer, waitReply } from "./waitanswer.ts";
 import { type Entry, memoryRequest } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { createGate } from "./towergate.ts";
@@ -186,9 +187,9 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 	const cardsElsewhere = (): number => listed().reduce((n, t) => n + openCards(waitRows(slot, t.workspace, now()).rows), 0);
 	const api: Towers = {
 		waitWorkspaces: () => ({ keys: [HEAD_KEY, ...listed().map(t => t.workspace)], complete: core.n.loadedAll && now() >= core.n.recoverUntil }),
-		waitList: (only, own) => {
+		waitList: (only, own, history) => {
 			const h = headLive();
-			return waitList({ slot, now, locale: localeOf(core.o.env, slot.stateDir), auto: autoView }, listed(), h ? { at: h.record.workspace } : waitRows(slot, HEAD_KEY, now()).rows.length ? {} : undefined, only, own);
+			return waitList({ slot, now, locale: localeOf(core.o.env, slot.stateDir), auto: autoView }, listed(), h ? { at: h.record.workspace } : waitRows(slot, HEAD_KEY, now(), history).rows.length ? {} : undefined, only, own, history);
 		},
 		waitDigest: (workspace) => {
 			const l = services.get(workspace);
@@ -205,18 +206,22 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		memory: (workspace, json, via) => {
 			// The head's constant key reaches head/ whether or not a head service stands (towerstore.ts `HEAD_KEY`).
 			if (workspace !== HEAD_KEY && !services.has(workspace)) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
-			if (json.op === "settle") return settleRequest({ slot, now, log, successor: (id) => rotatedTo(slot.stateDir, id), away: autoView }, workspace, json, via);
-			if (json.op === "press" || json.op === "wait-notice" || json.op === "reopen") {
+			if (json.op === "wait-noted" && via === "ask") return noteWaitAnswer(slot, workspace, now(), json);
+			if (json.op === "settle" && json.command !== true) return settleRequest({ slot, now, log, successor: (id) => rotatedTo(slot.stateDir, id), away: autoView }, workspace, json, via);
+			if (json.op === "press" || json.op === "wait-notice" || json.op === "reopen" || json.op === "settle" || json.op === "reply") {
 				const l = workspace === HEAD_KEY ? headLive() : services.get(workspace);
 				if (!l) return Promise.resolve({ status: 409, body: { error: "refused", reason: "The tower service is not running, so nothing can be pressed" } });
-				return (json.op === "press" ? pressRequest : json.op === "reopen" ? reopenRequest : lateNotice)({
+				const deps: import("./waitpress.ts").PressDeps = {
 					slot, now, log, locale: localeOf(core.o.env, slot.stateDir), autoOn: () => core.o.auto?.view().on === true,
 					live: async (id) => (await l.reach!.read()).sessions.some((x) => x.id === id),
 					send: (to, text, wait) => l.reach!.post(to, text, "wait_card", "session", false, undefined, undefined, { wait }),
 					boss: (text) => void runs.boss(l.record.workspace, text, "the boss (wait card)", { press: true }),
 					...(core.o.waits ? { linkPress: (card: string, act: string) => core.o.waits!.pressed(workspace, card, act) } : {}),
 					successor: (id: string) => rotatedTo(slot.stateDir, id), // a raiser that rotated in its own pane (docs/specs/2026-11-30-boss-rotate.md)
-				}, workspace, json, via);
+				};
+				if (json.op === "reply") return waitReply(deps, workspace, json, via ?? "pi");
+				if (json.op === "settle") return commandSettle({ ...deps, away: autoView }, workspace, json, via ?? "pi");
+				return (json.op === "press" ? pressRequest : json.op === "reopen" ? reopenRequest : lateNotice)(deps, workspace, json, via);
 			}
 			return memoryRequest(slot, workspace, now(), json, log);
 		},
