@@ -134,7 +134,7 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 					message = `The boss's words through the command center at ${new Date(at).toISOString()}${part ? " (part of a longer message)" : ""}: ${JSON.stringify(quote)}\nOnly those words carry his decision, within their scope. No new permission. From the main: ${message}`;
 					if (asleep) {
 						if (!keepAnswer(guiDir, asleep, me(), message, cfg.now())) throw new Error('The parked wait changed. Check the board; nothing sent.');
-						return { content: [{ type: 'text', text: `Kept for ${asleep.park.name}; wake requested. Delivery not yet confirmed.` }], details: { id: target.id, status: 'queued' } };
+						return { content: [{ type: 'text', text: `Kept for ${asleep.park.name}; wake requested. Delivery not yet confirmed.` }], details: { to, id: target.id, name: asleep.park.name, status: 'queued', ask: false } };
 					}
 					receipt = sending(guiDir, me(), { id: target.id, name }, message, cfg.now());
 				}

@@ -42,8 +42,8 @@ function rig() {
 
 test('two file waits, no question while away; one wake at return even after a server restart, addressed to the new seat after a pass', async t => {
 	const w = rig(), leave = w.grant('A'); t.after(leave); w.add(1); w.add(2);
-	await w.sweep(); assert.deepEqual(w.prompts, []);
-	w.clock.now += HOUR; w.clock.away = true; await w.sweep(); assert.deepEqual(w.prompts, []);
+	await w.sweep(); assert.equal(w.prompts.length, 0);
+	w.clock.now += HOUR; w.clock.away = true; await w.sweep(); assert.equal(w.prompts.length, 0);
 	w.clock.away = false; await w.sweep(); await w.sweep();
 	assert.deepEqual(w.prompts.map(x => x.to), ['A']);
 	leave(); t.after(w.grant('B')); await w.sweep(); assert.deepEqual(w.prompts.map(x => x.to), ['A', 'B']);

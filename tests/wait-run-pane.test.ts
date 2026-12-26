@@ -98,7 +98,7 @@ test("in a run's pane a press goes on to the next card's dialog, with no list be
 	assert.match(agent.dialogs[2]!.title, /^\[Alpha\] W2\n/, "the second card, not the list");
 	await pick(agent, 2, "All cards");
 	await until(() => agent.dialogs.length > 3, "the list");
-	assert.equal(agent.dialogs[3]!.title, "Waits for you (2)");
+	assert.equal(agent.dialogs[3]!.title, "Waits for you (1)", "the pressed one is listed, not counted");
 	agent.dialogs[3]!.settle(undefined);
 	await done;
 	assert.deepEqual(srv.requests.filter((r) => r.cmd === "tower-memory").map((r) => r.json), [{ op: "press", id: "W1", act: "done" }]);
