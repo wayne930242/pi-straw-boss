@@ -142,6 +142,8 @@ test("no source file starts a program by a bare name: every child_process call i
 		// src/jobs/proc.ts (Straw Link A3, A4): `file`, process.execPath for a job's `job exec`, or an evidence target's program through exe.mjs `resolveExe`.
 		"src/jobs/proc.ts": /^file$/,
 		"src/server/lineage.ts": /^file$/, "src/server/traingate.ts": /^file$/, "src/server/winprep.ts": /^file$/, "src/startof.ts": /^file$/, "src/trust/settings.ts": /^node$/, "src/server/runchild.ts": /^(o\.pi\.node|file)$/,
+		// src/toolbox: `pi.node` from exe.mjs `searchPath("node")` (`resolvePi`), else `process.execPath`; taskkill is `system32Path`.
+		"src/toolbox/inventory.ts": /^pi\.node$/, "src/toolbox/registry.ts": /^(pi\.node|system32Path\("taskkill\.exe")$/, "src/toolbox/words.ts": /^pi\.node$/,
 	};
 	const offenders: string[] = [];
 	for (const file of files) {

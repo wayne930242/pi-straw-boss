@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { cpSync, renameSync, utimesSync, watch } from "node:fs";
 import { resolvePi } from "../src/server/runchild.ts";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { test } from "node:test";
 import { request } from "node:http";
@@ -22,6 +23,7 @@ const put = (path: string, value: unknown) => {
 };
 const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const filtered = { source: "npm:pi-code@1.0.0", extensions: ["!**", "+extensions/a.ts"], prompts: [] };
+const piBin = fileURLToPath(new URL("../node_modules/.bin", import.meta.url));
 const disabled = { extensions: [], skills: [], prompts: [], themes: [] };
 function world(seen: Seen[] = [], runWords?: (model: string, inputs: { id: string; text: string; notes: boolean }[]) => Promise<string>, notes?: typeof releaseNotes) {
 	const home = realpathSync(mkdtempSync(join(homedir(), "box-"))), agent = join(home, ".pi/agent"), stateDir = join(agent, "straw-boss");
@@ -41,7 +43,8 @@ function world(seen: Seen[] = [], runWords?: (model: string, inputs: { id: strin
 		request: async id => { requests.push(id); return { accepted: true }; }, editor: async () => "empty", type: async () => assert.fail(),
 		red: () => false, hold: () => false, trainsRun: () => false, every: () => () => {},
 	});
-	const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: agent };
+	// The package's own pi: a build machine has none on its PATH.
+	const env = { ...process.env, PATH: `${piBin}${delimiter}${process.env.PATH}`, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: agent };
 	let latest = "2.0.0";
 	const hooks: { install?: () => Promise<void>; read?: () => void; look?: () => Promise<Seen[]>; lookup?: (name: string) => void } = {}, sessions = [{ id: "session", cwd: project }];
 	const toolbox = createToolbox({ env, stateDir, runWords, notes, sessions: async () => { hooks.read?.(); return sessions; }, reloads: () => passes,

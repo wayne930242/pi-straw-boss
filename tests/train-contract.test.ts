@@ -79,7 +79,9 @@ test("an undeclared skill is refused, also inside a pi-anchorloop 2.15.x package
 
 test("src and prompts name no skills package", () => {
 	const files = (dir: string): string[] => readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
-	const naming = [...files("src"), ...files("prompts")].filter((file) => /pi-anchorloop/i.test(readFileSync(join(root, file), "utf8")));
+	// The toolbox lists packages a person can install, by name; nothing there runs a skill or asks for one.
+	const catalogue = ["src/contracts/toolbox.ts", "src/toolbox/changes.ts", "src/toolbox/purposes.ts"];
+	const naming = [...files("src"), ...files("prompts")].filter((file) => !catalogue.includes(file.split("\\").join("/"))).filter((file) => /pi-anchorloop/i.test(readFileSync(join(root, file), "utf8")));
 	assert.deepEqual(naming, []);
 	for (const file of files("prompts")) assert.doesNotMatch(readFileSync(join(root, file), "utf8"), /anchorloop/i, `${file} names the contract, not who implements it`);
 });

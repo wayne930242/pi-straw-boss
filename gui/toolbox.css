@@ -1,4 +1,6 @@
 @layer standard, theme;
+/* Keep the layer order statement in minified CSS, as in style.css. */
+@media all {
 @layer standard {
 /* The same header and mode switch, above the toolbox instead of the live conversation. */
 html[data-mode="ade"] .shell[data-tools] {
@@ -154,5 +156,6 @@ html[data-mode="ade"] .toolbox > .ade-set { position: absolute; bottom: 8px; lef
 	.tb-hit span { font-size: 14px; }
 	.tb-bar > .tb-line:has(p) > p { flex-basis: 100%; }
 	.tb-bar > .tb-line:has(p) { justify-content: start; }
+}
 }
 }
