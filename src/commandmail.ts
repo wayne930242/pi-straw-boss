@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commandOwner } from "./seat.ts";
+import { handovers, successorOf } from "./peertargets.ts";
 import { fieldsOf, stampedBody } from "./headerfields.ts";
 
 // The broker alone keeps messages. These marks contain no text: a receipt for the page and a fingerprint of what the receiving session must see.
@@ -50,8 +51,9 @@ export function received(dir: string, me: string, event: unknown, now: number, n
 	const header = fieldsOf(text), dlv = header?.dlv;
 	if (!dlv || !/^[0-9a-f]{16}$/.test(dlv) || !["command-in", "command-out"].includes(header?.scope ?? "")) return;
 	const incoming = header!.scope === "command-in", key = `${incoming ? "in" : "out"}-${dlv}`, mark = read(dir, key), body = stampedBody(text);
-	if (!mark || body === undefined || mark.from !== m.details?.from?.id || mark.to !== me || mark.hash !== fingerprint(body)) return;
-	if (mark.received) return;
+	if (!mark || mark.received || body === undefined || mark.from !== m.details?.from?.id || mark.hash !== fingerprint(body)) return;
+	// The broker can replace the old id by the same-named successor while a rotation is in flight.
+	if (mark.to !== me && (!incoming || commandOwner(dir, now) !== me || successorOf(mark.to, handovers(dir), "") !== me)) return;
 	if (incoming) {
 		const owner = commandOwner(dir, now);
 		if (!owner) return;
@@ -62,7 +64,7 @@ export function received(dir: string, me: string, event: unknown, now: number, n
 			return { forward: owner, dlv, text: body };
 		}
 	}
-	save(dir, key, { ...mark, ...(incoming && name && { name }), received: now });
+	save(dir, key, { ...mark, to: me, ...(incoming && name && { name }), received: now });
 	return incoming ? { text: body, at: mark.at } : undefined;
 }
 export function latestReceipt(dir: string, key: "in" | "out") {

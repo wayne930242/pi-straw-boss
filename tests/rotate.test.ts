@@ -113,17 +113,19 @@ test("the command lock survives teardown until setup knows the heir; the new mai
 	const claim = m.tool("boss_duty", { command: true, reason: "receive questions" });
 	await Promise.race([claim.then(() => assert.fail("no confirm")), until(() => m.dialogs.length === 1, "the command confirm")]);
 	m.dialogs.at(-1)!.settle(true); await claim;
-	const runtime = piRuntime(m, { moves, between: async () => assert.equal(JSON.parse(readFileSync(file, "utf8")).train, m.id) });
+	const client = new StubClient(), quote = "Use the new sample.";
+	client.sessionId = "sb-head";
+	const runtime = piRuntime(m, { moves, between: async () => {
+		assert.equal(JSON.parse(readFileSync(file, "utf8")).train, m.id);
+		await routeCommand(world.stateDir, client, quote, Date.now);
+	} });
 	await rotate(m, { handoff, reason: "next context" });
 	assert.equal(JSON.parse(readFileSync(file, "utf8")).train, NEXT);
 	const holder = runtime.next()!;
 	assert.equal(holder.dialogs.length, 0);
-	const client = new StubClient(), quote = "Use the new sample.";
-	client.sessionId = "sb-head";
-	await routeCommand(world.stateDir, client, quote, Date.now);
-	assert.deepEqual(client.sent.map(x => x.to), [NEXT]);
+	assert.deepEqual(client.sent.map(x => x.to), [m.id], "F009: the broker accepts the old address before setup");
 	await holder.fire("message_start", { message: { role: "custom", customType: "intercom_message", details: { from: { id: client.sessionId }, message: { content: { text: client.sent[0]!.text } } } } });
-	assert.equal(latestReceipt(world.stateDir, "in")?.received, true);
+	assert.equal(latestReceipt(world.stateDir, "in")?.received, true, "F009: the same-named successor acknowledges its predecessor's mail");
 	const c = world.agent({ id: "sample-owner", pane: "wA:p2", tab: "wA:t2" });
 	await c.start(); await c.promote();
 	await holder.tool("call_peer", { to: "main", of: c.id, quote, message: "Apply this." });
