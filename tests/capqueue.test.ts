@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { capDir, capLine, type MainCap, type MainFacts, type Pressure, readDevice, rowCap, writeCap } from "../src/capacity.ts";
+import { launchFacts } from "../src/queue/launch.ts";
 import { createQueue, createQueueWatch, placeOf, QUEUE, queueDir, type Ticket } from "../src/capqueue.ts";
 import type { Tier } from "../src/priority.ts";
 import { type Item, pickOffer, type PoolMain } from "../src/pool/rule.ts";
@@ -124,6 +125,23 @@ test("a blocked ticket is skipped, and a prerequisite another ticket launches go
 	assert.deepEqual(tickV("green").notices, []);
 	v.caps = [{ session: "s-web", open: 1 }]; // a file that lists no todos: nothing can be known, so the prerequisite counts open
 	assert.deepEqual(tickV("green").notices, []);
+});
+
+test("a prerequisite the todo lost after its launch was queued holds nothing any more, and one it gained does (2026-12-27: 9 hours in the queue for a dependency that was gone)", () => {
+	const { w, tick } = world(), U = ["t_aaaaaaaaaa", "t_bbbbbbbbbb"] as const;
+	w.queue.add({ session: "s-api", name: "api-endpoint", tier: "normal", points: 1, todo: 2, uid: U[1], needs: [1] });
+	const facts = (blockedBy: number[]) => {
+		const tasks = [{ id: 1, uid: U[0], subject: "schema", status: "pending" as const }, { id: 2, uid: U[1], subject: "endpoint", status: "pending" as const, blockedBy }];
+		w.caps = [{ session: "s-api", open: 2, updated: w.clock.now(), todos: tasks.map(({ id, subject }) => ({ id, subject })), ...launchFacts({ schema: "pi-todo-snapshot", v: 1, sessionId: "s-api", nextId: 3, tasks }, tasks, "s-api") }] as never;
+	};
+	facts([1]);
+	assert.ok((w.caps[0] as { launchTiers?: unknown }).launchTiers, "a whole ledger is read");
+	assert.deepEqual(tick("green").notices, []);
+	facts([]);
+	assert.deepEqual(tick("green").notices.map((n) => [n.kind, n.text.match(/«(.+)»/)![1]]), [["grant", "api-endpoint"]]);
+	w.queue.add({ session: "s-api", name: "api-late", tier: "normal", points: 1, todo: 1, uid: U[0] });
+	const tasks = [{ id: 1, uid: U[0], subject: "schema", status: "pending" as const, blockedBy: [2] }, { id: 2, uid: U[1], subject: "endpoint", status: "pending" as const }];
+	assert.deepEqual(launchFacts({ schema: "pi-todo-snapshot", v: 1, sessionId: "s-api", nextId: 3, tasks }, tasks, "s-api").launchTiers?.[0]?.needs, [2]);
 });
 
 test("an unused grant returns to the queue with its queue time kept, and two unused grants drop the ticket", () => {

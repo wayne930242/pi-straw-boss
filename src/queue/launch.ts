@@ -21,8 +21,8 @@ export function ownLedger(snapshot: unknown, session: string) {
 
 export function launchFacts(snapshot: unknown, tasks: readonly CapTask[], session: string): { launchTiers?: LaunchTier[] } {
 	if (!ownLedger(snapshot, session)) return {};
-	const { open, tierOf } = launchGraph(tasks);
-	return open.length ? { launchTiers: open.map(t => ({ id: t.id, uid: t.uid!, tier: tierOf(t.id) })) } : {};
+	const { open, tierOf, chain } = launchGraph(tasks);
+	return open.length ? { launchTiers: open.map(t => ({ id: t.id, uid: t.uid!, tier: tierOf(t.id), needs: chain(t.id) })) } : {};
 }
 
 /** A dependent lends its tier to each unfinished prerequisite, including through todos with no launch. */
@@ -33,20 +33,24 @@ export function launchGraph(tasks: readonly CapTask[]) {
 	const tierOf = (id: number) => ranks.get(String(id))?.tier ?? "normal";
 	// A todo handed over has no launch to lend a tier to, but still holds its dependents until it lands.
 	const blockers = (id: number) => (byId.get(id)?.blockedBy ?? []).filter(n => n !== id && (byId.has(n) || riding.has(n))).sort((a, b) => a - b);
-	return { open, byId, needsOf, tierOf, blockers };
+	/** Up to 50 open prerequisites, transitive. */
+	const chain = (id: number) => {
+		const needs = new Set<number>(), stack = needsOf(id);
+		while (stack.length && needs.size < 50) {
+			const n = stack.pop()!;
+			if (n !== id && !needs.has(n)) { needs.add(n); stack.push(...needsOf(n)); }
+		}
+		return [...needs];
+	};
+	return { open, byId, needsOf, tierOf, blockers, chain };
 }
 
 export interface Launch { tier: Tier; points: number; todo?: number; uid?: string; needs: number[]; blockers: number[] }
 /** Resolve item before owner. Store up to 50 transitive prerequisites on the ticket; the refusal lists direct blockers. */
 export function launchOf(tasks: readonly CapTask[], name: unknown, uid: string | undefined): Launch {
-	const { open, needsOf, tierOf, blockers } = launchGraph(tasks);
+	const { open, tierOf, blockers, chain } = launchGraph(tasks);
 	const mine = open.filter(t => typeof name === "string" && t.owner !== undefined && nameKey(t.owner) === nameKey(name));
 	const todo = (uid ? open.find(t => t.uid === uid) : undefined) ?? mine.find(t => t.status === "in_progress") ?? mine[0];
 	if (!todo) return { tier: "normal", points: DEFAULT_POINTS, needs: [], blockers: [] };
-	const needs = new Set<number>(), stack = needsOf(todo.id);
-	while (stack.length && needs.size < 50) {
-		const n = stack.pop()!;
-		if (n !== todo.id && !needs.has(n)) { needs.add(n); stack.push(...needsOf(n)); }
-	}
-	return { tier: tierOf(todo.id), points: todo.points ?? DEFAULT_POINTS, todo: todo.id, ...(todo.uid && { uid: todo.uid }), needs: [...needs], blockers: blockers(todo.id) };
+	return { tier: tierOf(todo.id), points: todo.points ?? DEFAULT_POINTS, todo: todo.id, ...(todo.uid && { uid: todo.uid }), needs: chain(todo.id), blockers: blockers(todo.id) };
 }
