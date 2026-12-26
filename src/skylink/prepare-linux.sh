@@ -39,12 +39,15 @@ if [[ ${1-} == --undo ]]; then
   if [[ -e $state/filter.nft ]] && nft list table inet skylink >/dev/null 2>&1; then nft delete table inet skylink; fi
   rm -f "$rule" "$unit" "$grant" "$check" /home/skylink/.ssh/authorized_keys
   systemctl daemon-reload
+  # Without this record an earlier --undo, or one before the ACLs were set, has nothing left to do here.
+  acls=$state/protected
+  [[ -f $acls ]] || acls=/dev/null
   for user in skylink-guest skylink; do
     [[ -f $state/$user.uid ]] || continue
     uid=$(<"$state/$user.uid")
     while IFS= read -r dir; do
       if [[ -d $dir ]] && getfacl -cpn -- "$dir" | grep -q "^user:$uid:---$"; then setfacl -n -x "u:$uid" -- "$dir"; fi
-    done < "$state/protected"
+    done < "$acls"
     if getent passwd "$user" >/dev/null; then
       # A past SSH login can leave its systemd user manager running.
       systemctl stop "user@$uid.service" 2>/dev/null || true
@@ -55,7 +58,7 @@ if [[ ${1-} == --undo ]]; then
   # The first named entry added a mask. Drop it when no other named or default entry needs it.
   while IFS= read -r dir; do
     if [[ -d $dir ]] && ! getfacl -cpn -- "$dir" | grep -Eq '^(default:|(user|group):[^:]+:)'; then setfacl -b -- "$dir"; fi
-  done < "$state/protected"
+  done < "$acls"
   for dir in "$home" /home/skylink/{.skylink,.ssh} /home/skylink; do
     if [[ -d $dir ]]; then rmdir "$dir" || die "left nonempty folder for inspection: $dir"; fi
   done
@@ -126,6 +129,8 @@ if [[ $1 == --clear ]]; then
   exit 0
 fi
 [[ $1 =~ ^[a-f0-9]{32}$ ]]
+# Pairing: the id is its key's hash.
+if [[ $# == 3 && ! ( $2 =~ ^AAAA[A-Za-z0-9+/]{64}$ && $(printf %s "$2" | sha256sum) == "$1"* ) ]]; then echo 'wrong key' >&2; exit 1; fi
 if [[ -f computer && $(<computer) != "$1" ]]; then
   echo 'Only one guest computer per sandbox. Do not share its cache with another computer.' >&2
   exit 1
@@ -141,8 +146,7 @@ duty=$(ask 'Allow remote duty (reserved; grants nothing yet)?')
 if [[ $connect == true && $lend == true && ! -e computer ]]; then /usr/local/sbin/skylink-check verify; fi
 printf '%s\n' "$1" > computer
 if [[ $# == 3 ]]; then
-  # Pairing: the id is its key's hash. A login that came over the tailnet stays bound to that address.
-  [[ $2 =~ ^AAAA[A-Za-z0-9+/]{64}$ && $(printf %s "$2" | sha256sum) == "$1"* ]] || { echo 'wrong key' >&2; exit 1; }
+  # A login that came over the tailnet stays bound to that address.
   from=''
   if [[ $3 =~ ^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}$ || $3 =~ ^fd7a:115c:a1e0:[0-9a-f:]+$ ]]; then from="from=\"$3\","; fi
   printf 'restrict,%scommand=".skylink/current/bin/node .skylink/current/skylink.mjs link --as %s" ssh-ed25519 %s skylink:%s\n' "$from" "$1" "$2" "$1" > "$keys"
@@ -224,6 +228,8 @@ sweep() {
     setpriv --reuid="$uid" --regid=skylink-guest --clear-groups /bin/kill -KILL "$pid" || true
   done < <(pgrep -u "$uid" || true)
   if ! empty; then timeout -k 1 3 pidwait -u "$uid" || true; fi
+  # pidwait returns at death; pgrep still counts a process that nobody has reaped yet.
+  for _ in {1..60}; do if empty; then break; fi; sleep 0.05; done
   empty && [[ ! -e $linger ]] || fail 'guest processes or linger remain after revoke'
   # Only this uid's entries, children first. Never descend through a symlink or erase a foreign child.
   find /dev/shm -xdev -depth -mindepth 1 -uid "$uid" ! -type d -execdir rm -f -- {} +
@@ -271,9 +277,9 @@ case ${1-} in
       for dir in "${protected[@]}"; do
         [[ -d $dir ]] || fail "missing protected directory: $dir"
         getfacl -cpn -- "$dir" | grep -Fx "user:$id_number:---" >/dev/null || fail "missing ACL for $who: $dir"
-        for access in -r -x; do
-          setpriv --reuid="$who" --regid="$who" --clear-groups /usr/bin/test ! "$access" "$dir" || fail "$who can access $dir"
-        done
+        # Bash asks the kernel. The test of uutils reads only the mode bits and misses the ACL.
+        # shellcheck disable=SC2016
+        setpriv --reuid="$who" --regid="$who" --clear-groups /bin/bash -c '[[ ! -r $1 && ! -x $1 ]]' _ "$dir" || fail "$who can access $dir"
       done
     done
     private=$(count private_denied); overlay=$(count overlay_denied)
