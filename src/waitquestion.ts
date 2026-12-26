@@ -6,7 +6,7 @@ import type { WaitUi } from "./waitcmd.ts";
 
 // rpiv 2.16's prompt event is outbound; its only inbound event can answer an open tool from anywhere.
 // Mirror the questionnaire here instead: no tool invocation, bus listener, or route from a remote answer to `done`.
-export interface Tabs { labels: string[]; at: number }
+export interface Tabs { labels: string[]; at: number; answered?: boolean[] }
 export interface Question {
 	lang: Lang; header: string; question: string; options: { label: string; description: string }[];
 	tabs?: Tabs; text?: string; editing?: boolean; confirm?: boolean;
@@ -47,7 +47,7 @@ function localQuestion(ui: Pick<ExtensionContext["ui"], "custom">, status: (acti
 				return {
 					invalidate: () => editor.invalidate(),
 					render(width) {
-						return drawAsk(theme, width, tui.terminal.rows, page, { ...q, index, collapsed, tabs: tabs?.labels.map(label => ({ label })), at: tabs?.at,
+						return drawAsk(theme, width, tui.terminal.rows, page, { ...q, index, collapsed, tabs: tabs?.labels.map((label, i) => ({ label, answered: tabs.answered?.[i] })), at: tabs?.at,
 							options: q.text ? [...options, { label: editor.getText() || typeLabel(q.lang), description: q.editing ? undefined : q.text }] : options,
 							input: editing() ? editor : undefined, context: q.editing && q.text ? [q.text] : undefined });
 					},

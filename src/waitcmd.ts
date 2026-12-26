@@ -161,7 +161,10 @@ export function nextOf(rows: Row[], from: { key: string; at: number }, waits: (r
 }
 
 /** How a card's dialog ended: a press that went through (`json` is the request), one the server refused, a reply the tower took, a skip or a reply not gone through with (`kept`), Escape or the way back (`left`), the next card, or a switch to the raiser's tab. */
-export const tabsOf = (rows: Row[], at: number): Tabs => ({ labels: rows.map((r) => `${r.wait.id} · ${r.tower.label}`), at });
+export const tabsOf = (rows: Row[], at: number): Tabs => {
+	const answered = rows.map(r => r.wait.state === "answered" || !pending(r.wait));
+	return { labels: rows.map((r) => `${r.wait.id} · ${r.tower.label}`), at, ...(answered.some(Boolean) ? { answered } : {}) };
+};
 export type CardEnd =
 	| { kind: "tab"; at: number } | { kind: "cancelled" }
 	| { kind: "pressed"; json: Record<string, unknown>; body?: Record<string, unknown> } | { kind: "refused"; why: string } | { kind: "replied"; text: string; marked: boolean }

@@ -105,6 +105,16 @@ test('RV2-F004: an answered row is available for correction, not counted as a wa
 	await h.run(''); assert.match(h.dialogs[0]!.title, /\b1\b/);
 });
 
+test("question tabs distinguish a replied card still available for correction from an open one", async () => {
+	const h = harness(); h.plant("wA", { id: "W1", card: card() as never, state: "answered", response: { at: iso(NOW), text: "Hold", where: "pi" } });
+	h.plant("wA", { id: "W2", card: card() as never });
+	let checked = false;
+	h.deps.ui.question = async ({ tabs }) => {
+		assert.deepEqual(tabs?.answered, tabs?.labels.map(label => label.startsWith("W1"))); checked = true; return undefined;
+	};
+	await h.run(""); assert.ok(checked);
+});
+
 test("the arguments: nothing, or -w with one workspace; anything else is the usage", () => {
 	assert.deepEqual(parseWaitArgs(""), {});
 	assert.deepEqual(parseWaitArgs("  "), {});
