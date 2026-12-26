@@ -46,13 +46,17 @@ export function fillHeadButton(button: HTMLElement, head: HeadUnit | undefined, 
 export const headMemory = (memory: MemorySummary | undefined) => (memory && (memory.standing || memory.decisions || memory.proposals.length || memory.problem) ? memory : undefined);
 
 export function receiptLine(head?: HeadUnit) {
-	return (head?.commandReceipts ?? []).map(({ name, at, received }) => {
+	return [...(head?.commandReceipts ?? [])].sort((a, b) => Number(a.received) - Number(b.received) || a.at - b.at).map(({ name, at, received }) => {
 		const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 		return received ? m.command_received({ name, time }) : m.command_unconfirmed({ name, time });
 	}).join(" · ");
 }
 
-export const headLine = (head: HeadUnit, o?: Opts) => head.command === null ? m.command_empty({}, o) : head.command ? m.command_who({ name: head.command }, o) : (head.state === "absent" ? m.head_state_absent({}, o) : statusLine(head.service, head.mark, undefined, o));
+export function headLine(head: HeadUnit, o?: Opts) {
+	const state = head.state === "absent" ? m.head_state_absent({}, o) : statusLine(head.service, head.mark, undefined, o);
+	const seat = head.command === null ? m.command_empty({}, o) : head.command && m.command_who({ name: head.command }, o);
+	return [state, seat].filter(Boolean).join(" · ");
+}
 /** The page header: the crown where the comms logo is, the title, the state line, and the one line a head that is not open shows. */
 export function fillHeadTitle(root: HTMLElement, head: HeadUnit) {
 	const set = (sel: string, text: string) => { const el = root.querySelector(sel); if (el && el.textContent !== text) el.textContent = text; };
@@ -60,7 +64,9 @@ export function fillHeadTitle(root: HTMLElement, head: HeadUnit) {
 	if (icon) (icon.dataset.icon = "crown", icon.setAttribute("href", iconRef("crown")));
 	const kicker = root.querySelector<HTMLElement>(".head-kicker"); if (kicker) delete kicker.dataset.m; set(".head-kicker", ""); // the comms template's word: retranslate() would write it back
 	set(".head-title", noun("head_tower"));
-	set(".head-line", headLine(head));
+	const line = headLine(head);
+	set(".head-line", line);
+	set(".command-state", head.command === undefined ? "" : line);
 	set(".command-receipts", receiptLine(head));
 	const absent = root.querySelector<HTMLElement>(".head-absent");
 	if (absent) (absent.hidden = head.state !== "absent" || !!head.command, set(".head-absent", m.head_absent()));

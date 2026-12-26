@@ -168,6 +168,14 @@ test("the head's conversation actions are one row: End and New while a conversat
 	globalThis.fetch = real;
 });
 
+test("F014: naming an occupied or vacant seat never hides a held or crashed head", () => {
+	for (const command of ["Sketches", null]) {
+		const line = headLine(head({ command, state: "held", service: svc({ state: "held", lastRun: { endedAt: new Date(NOW).toISOString(), outcome: "crashed" } }) }));
+		assert.match(line, /held.*last run crashed/);
+		assert.match(line, command ? /Sketches/ : /vacant/);
+	}
+});
+
 test("the header says Head tower with its state, or that the first message opens it; the title is the same in zh-TW", () => {
 	assert.equal(headLine(head({ state: "absent", service: undefined })), m.head_state_absent());
 	assert.equal(headLine(head({ state: "absent", service: undefined })), "not open");
@@ -188,7 +196,7 @@ test("the header says Head tower with its state, or that the first message opens
 	fillHeadTitle(root as unknown as HTMLElement, head({ state: "absent", command: "Sketches", commandReceipts: [{ name: "Sketches", at: NOW, received: true }, { name: "Print", at: NOW, received: false }] }));
 	assert.match(line.textContent, /Messages go to Sketches/);
 	assert.doesNotMatch(line.textContent, /received|unconfirmed/, "F005: neither receipt lives in the ellipsized title line");
-	assert.match(receipts.textContent, /Sketches received it.*delivery to Print unconfirmed/);
+	assert.match(receipts.textContent, /delivery to Print unconfirmed.*Sketches received it/, "F013: an unconfirmed leg comes first");
 	fillHeadTitle(root as unknown as HTMLElement, head({ command: null }));
 	assert.equal(receipts.textContent, "");
 	assert.equal(absent.hidden, true);

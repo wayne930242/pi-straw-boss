@@ -146,7 +146,7 @@ test("F011: the Zen strip names the holder and never awaits a head echo for a de
 test("F005: even on the resting strip, both receipts live outside the fading, clamped chat lines", async () => {
 	const r = rig({ head: head({ command: "Sketches", commandReceipts: [{ name: "Sketches", at: 12345, received: true }, { name: "Print", at: 12346, received: false }] }) });
 	await r.start();
-	assert.match(r.by("command-receipts")[0]?.textContent ?? "", /Sketches received it.*delivery to Print unconfirmed/);
+	assert.match(r.by("command-receipts")[0]?.textContent ?? "", /delivery to Print unconfirmed.*Sketches received it/);
 	r.feed(net(head())); assert.equal(r.by("command-receipts")[0]?.textContent, "");
 });
 

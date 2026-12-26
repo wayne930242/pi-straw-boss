@@ -121,6 +121,11 @@ test("the phone and command send to the holder, even during reload, and no run i
 	assert.equal(tw.pis.size, 0);
 	a = await main("alpha", 1); const queued = delivered().at(-1)!;
 	await a.fire("message_start", { message: incoming(queued.from, queued.text) });
+	assert.equal(latestReceipt(tw.stateDir, "in")?.received, false, "F013: confirmation of the last send cannot hide the two earlier ones");
+	const [first, second] = delivered();
+	await a.fire("message_start", { message: incoming(second!.from, second!.text) });
+	assert.equal(latestReceipt(tw.stateDir, "in")?.received, false);
+	await a.fire("message_start", { message: incoming(first!.from, first!.text) });
 	assert.equal(latestReceipt(tw.stateDir, "in")?.received, true);
 	await appointed(a, false); assert.equal((await page("tower")).status, 200);
 	await until(() => tw.pis.size === 1, "head tower when vacant");

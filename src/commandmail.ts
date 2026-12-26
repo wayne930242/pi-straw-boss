@@ -7,7 +7,7 @@ import { fieldsOf, stampedBody } from "./headerfields.ts";
 
 // The broker alone keeps messages. These marks contain no text: a receipt for the page and a fingerprint of what the receiving session must see.
 export const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
-export interface Receipt { dlv: string; from: string; to: string; name: string; at: number; hash: string; received?: number }
+export interface Receipt { dlv: string; from: string; to: string; name: string; at: number; hash: string; received?: number; pending?: string[] }
 const folder = (dir: string) => join(dir, "command", "local");
 const path = (dir: string, kind: string) => join(folder(dir), `${kind}.json`);
 function save(dir: string, kind: string, data: Receipt) {
@@ -32,7 +32,13 @@ function prune(dir: string, at: number) {
 		}
 	} catch { /* Cleanup must not lose a send. */ }
 }
-/** One latest mark per leg. Separate receipt marks keep an earlier delivery from overwriting a later one. */
+/** Only the sender writes the index. The recipient updates its individual proof, even if the send has not returned yet. */
+function outstanding(dir: string, key: string, index?: Receipt) {
+	return (index?.pending ?? []).flatMap(id => {
+		const r = /^[0-9a-f]{16}$/.test(id) && read(dir, `${key}-${id}`);
+		return r && !r.received ? [r] : [];
+	});
+}
 export function sending(dir: string, from: string, target: { id: string; name?: string }, text: string, at: number, head = false) {
 	const mark: Receipt = { dlv: randomBytes(8).toString("hex"), from, to: target.id, name: target.name || target.id.slice(0, 8), at, hash: fingerprint(text) };
 	const key = head ? "in" : "out";
@@ -40,7 +46,11 @@ export function sending(dir: string, from: string, target: { id: string; name?: 
 	save(dir, `${key}-${mark.dlv}`, mark);
 	return { dlv: mark.dlv, sent: () => {
 		// A display write after delivery cannot be a failed send: the caller must not try the same message again.
-		try { if ((read(dir, key)?.at ?? 0) <= at) save(dir, key, mark); } catch { /* unconfirmed on this page */ }
+		try {
+			const last = read(dir, key), pending = outstanding(dir, key, last);
+			pending.push(mark);
+			save(dir, key, { ...(last && last.at > at ? last : mark), pending: pending.sort((a, b) => a.at - b.at).map(r => r.dlv) });
+		} catch { /* unconfirmed on this page */ }
 	} };
 }
 export function received(dir: string, me: string, event: unknown, now: number, name: string) {
@@ -70,6 +80,6 @@ export function received(dir: string, me: string, event: unknown, now: number, n
 export function latestReceipt(dir: string, key: "in" | "out") {
 	const mark = read(dir, key);
 	if (!mark || !/^[0-9a-f]{16}$/.test(mark.dlv)) return;
-	const r = read(dir, `${key}-${mark.dlv}`);
+	const r = outstanding(dir, key, mark)[0] ?? read(dir, `${key}-${mark.dlv}`);
 	return r && { name: r.name, at: r.at, received: !!r.received };
 }

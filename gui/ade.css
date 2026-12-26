@@ -207,6 +207,7 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] :is(.ade-set, .ade-list > .roster-btn) { padding: 0 14px; font-size: 14px; line-height: 44px; }
 	html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { padding-left: 200px; }
 	html[data-mode="ade"] .head-id > p { display: none; }
+	html[data-mode="ade"] .command-state:not(:empty) { display: block; }
 	html[data-mode="ade"] .comms-head [data-mode="term"] { min-height: 44px; }
 	html[data-mode="ade"] .modes { padding: 0; border: 0; }
 	html[data-mode="ade"] .comms-head .head-info, html[data-mode="ade"] body:has(#dossier.full) .head-info { position: absolute; top: calc(var(--ade-c) + 2px); left: 196px; right: 84px; height: 44px; background: none; color: transparent; }
