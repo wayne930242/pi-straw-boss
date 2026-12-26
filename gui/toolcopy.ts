@@ -6,7 +6,7 @@ export const localWords = (words?: Words) => getLocale() === "zh-TW" ? words?.zh
 const say = (en: string, zh: string) => getLocale() === "zh-TW" ? zh : en;
 const packages = new Map<string, [string, string]>([
 	["pi-claude-bridge", ["Use Claude", "使用 Claude"]], ["pi-intercom", ["Talk to another agent", "和其他智慧體說話"]],
-	["@sherif-fanous/pi-catppuccin", ["Terminal colours", "終端機配色"]], ["pi-open-tui", ["Open terminal apps", "打開終端機程式"]],
+	["@sherif-fanous/pi-catppuccin", ["Terminal colours", "終端機配色"]], ["pi-open-tui", ["Terminal look", "終端機畫面"]],
 	["@latentminds/pi-quotas", ["Check model quota", "查看剩餘額度"]], ["pi-jev-picks", ["Choose thinking time", "決定要想多久"]],
 	["pi-prose-watch", ["Check the writing", "檢查文句"]], ["pi-auto-tab-name", ["Name tabs", "替分頁取名"]],
 	["pi-evals", ["Check tool results", "檢查工具成效"]], ["pi-team-work", ["Share tickets", "交接工單"]],

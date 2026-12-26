@@ -13,9 +13,10 @@ export interface Actions {
 	flip(id: string): void;
 }
 export function failure(error: ToolboxError, retry: () => void, dismiss: (() => void) | undefined, install = false, write = false) {
+	const message = errors[error.error]?.() ?? m.tb_unread({ files: error.reason });
 	return h("section", { class: "tb-error", role: "alert" },
-		group(h("h3", null, install ? m.tb_failed() : errors[error.error]()), h("b", null, m.ade_tag_error())),
-		install && note(errors[error.error]()), write && !install && error.error !== "unavailable" && note(m.tb_unsaved()), error.reason && note(`${m.ade_raw()} · ${error.reason}`),
+		group(h("h3", null, install ? m.tb_failed() : message), h("b", null, m.ade_tag_error())),
+		install && note(message), write && !install && error.error !== "unavailable" && note(m.tb_unsaved()), error.error !== "unreadable" && error.reason && note(`${m.ade_raw()} · ${error.reason}`),
 		group(error.error !== "filter" && button("tb-need tb-retry", m.ade_retry(), retry), dismiss && button("tb-quiet", install ? m.tb_skip() : m.close(), dismiss)));
 }
 export function switchFor(row: Entry, a: Actions, detail = false) {
@@ -25,7 +26,7 @@ export function switchFor(row: Entry, a: Actions, detail = false) {
 	if (row.kind !== "packages") return;
 	const p = row.data;
 	if (p.protected) return label(m.tb_always());
-	if (!p.installed) return;
+	if (!p.installed || p.personalOnly) return;
 	return toggle(title(row), p.state !== "off", () => a.change({ op: "switch", id, on: p.state === "off" }), which);
 }
 export function tag(row: Entry, v: ToolboxView) {
@@ -99,7 +100,7 @@ export function readEntry(v: ToolboxView, row: Entry, a: Actions, problem?: HTML
 			if (text) actions.push(author());
 			if (actions.some(Boolean)) col.append(group(...actions));
 			if (text && a.menu === "author") col.append(excerpt(text));
-			if (inherited && !p.protected) col.append(note(m.tb_global()));
+			if (inherited && !p.protected) col.append(note(p.personalOnly ? m.tb_personal_only() : m.tb_global()));
 			break;
 		}
 		case "skills": {
@@ -123,9 +124,9 @@ export function readEntry(v: ToolboxView, row: Entry, a: Actions, problem?: HTML
 			for (const model of v.models) items.push([model, modelName(v, model), provider(model)]);
 			const task = taskNote(v, role), detail = role.source === "shipped" && roleText(role.name)?.[2];
 			col.append(lead(detail || line(row)), h("section", null, h("h3", null, m.tb_model()),
-				picker("model", selected ? modelName(v, selected) : `${m.tb_default()} · ${fallback}`, selected, items, a.menu === "model", () => a.flip("model"), model => {
+				role.modelReadOnly ? note(modelName(v, role.model)) : picker("model", selected ? modelName(v, selected) : `${m.tb_default()} · ${fallback}`, selected, items, a.menu === "model", () => a.flip("model"), model => {
 					a.flip("model"); if (selected !== model) a.change(model ? { op: "model", id, model } : { op: "default", id });
-				}), note(m.tb_when())));
+				}), !role.modelReadOnly && note(m.tb_when())));
 			if (task) col.append(h("section", null, note(task), a.local && group(button("tb-quiet tb-table", m.tb_table(), () => a.change({ op: "edit", id: "task-table" })))));
 			col.append(h("section", null, h("h3", null, m.tb_role_text()), role.words && role.description && note(m.tb_author_line({ text: role.description })),
 				excerpt(role.excerpt || role.description || m.tb_description()), a.local && group(edit()))); break;

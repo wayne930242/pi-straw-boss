@@ -108,19 +108,20 @@ export async function change(inv: Inventory, ask: ToolboxRequest, remote: boolea
 			if (ask.op === "switch") {
 				if (ask.on === (p.row.state !== "off")) return none;
 				if (ask.on) {
-					const inherited = !scoped(inv, p);
-					const last = text(remembered(ask.id, inherited ? digest(join(inv.agent, "settings.json")) : scope));
-					if (!last && inv.cwd && p.row.override) {
+					const inherited = !scoped(inv, p), personalOff = inherited || !!(p.base && offFilter(p.base));
+					const local = inherited ? undefined : text(remembered(ask.id));
+					const last = local ?? (personalOff ? text(remembered(ask.id, digest(join(realpathSync(inv.agent), "settings.json")))) : undefined);
+					if (!last && !personalOff && inv.cwd && p.row.override) {
 						step = { kind: "packages", entries: [{ ...entryStep(inv, p), duplicates: p.duplicates }] }; break;
 					}
 					if (!last) throw new ToolboxFailure(409, "filter", "Choose the parts to enable in pi config.");
 					const previous = JSON.parse(last) as PackageStep;
 					if (previous.id !== ask.id) conflict();
-					if (inherited) {
+					if (personalOff) {
 						// The personal declaration stays off. A delta must include exactly the files
 						// that were enabled before it went off, not all files in a later release.
 						if (!previous.enabled?.length) throw new ToolboxFailure(409, "filter", "Choose the parts to enable in pi config.");
-						const f = here(inv, p);
+						const f: Filter = inherited ? here(inv, p) : { source: source(p.entry), autoload: false };
 						for (const { part, path } of previous.enabled) (f[part] ??= []).push(`+${path}`);
 						after = f;
 					} else after = previous.before && withSource(previous.before, source(p.entry));

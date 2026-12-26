@@ -17,7 +17,7 @@ export function npmSpec(value: string) {
 export const author = (v: unknown) => typeof v === "string" ? v.split(/[<(]/)[0].trim() : record(v) && typeof v.name === "string" ? v.name : undefined;
 export function installError(error: unknown) {
 	const message = error instanceof Error ? error.message : String(error);
-	const reason = message.replace(/^Command failed:.*$/gm, "").replace(/npm:[^\s]+/g, "");
+	const reason = message.replace(/^Command failed:.*$|^.* failed with code \d+\s*$/gm, "").replace(/npm:[^\s]+/g, "");
 	const code = /ENOSPC|no space left|disk full/i.test(reason) ? "space" : /E404|\b404\b|not found|ETARGET/i.test(reason) ? "not_found"
 		: /EBADENGINE|unsupported engine|requires (?:a newer )?pi|peer .*pi-coding-agent/i.test(reason) ? "pi_version"
 		: /(?:^|\s)network\b|fetch failed|ECONN|EAI_AGAIN|ENOTFOUND|ETIMEDOUT|\btimeout\b|timed out|EPIPE|socket hang up/i.test(reason) ? "network" : "install";

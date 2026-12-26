@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Reply } from "../control.ts";
@@ -46,11 +47,15 @@ export function createToolbox(o: Options) {
 	const npm = o.registry ?? registry(o.env, dir, o.stateDir), latest = new Map<string, string>();
 	const words = createWords(o.stateDir, o.runWords ?? piWords(o.env, o.stateDir)), notes = new Map<string, string>();
 	const revisions = new Map<string, Record<string, Stamp>>(), old = new Map<string, string | undefined>();
-	let queue = Promise.resolve(), pass: string | undefined;
+	const checked = new Map<string, string>();
+	let queue = Promise.resolve(), pass: string | undefined, generation = 0;
+	let lastQuestion: ToolboxQuestion = { idle: 0, busy: 0, agents: [] };
 	async function agents(cwd: string | undefined, changed: boolean, reload: boolean, sessions: Session[]): Promise<ToolboxQuestion> {
 		const passes = o.reloads();
 		if (!passes || (!changed && !old.size)) return { idle: 0, busy: 0, agents: [] };
+		const started = changed ? ++generation : generation;
 		const seen = (await passes.look()).filter(s => targetGate(s).in);
+		if (started !== generation) return lastQuestion;
 		const live = new Set(seen.map(s => s.session));
 		for (const key of old.keys()) if (!live.has(key)) old.delete(key);
 		for (const s of seen) {
@@ -62,7 +67,8 @@ export function createToolbox(o: Options) {
 		if (changed || !pending.length) pass = undefined;
 		if (reload && pending.length) pass = (await passes.start({ starter: { kind: "boss" }, settingsSessions: pending.map(s => s.session), why: "Toolbox settings" })).pass.id;
 		const busy = agents.filter(a => a.busy).length;
-		return { agents, idle: agents.length - busy, busy, pass };
+		lastQuestion = { agents, idle: agents.length - busy, busy, pass };
+		return lastQuestion;
 	}
 	async function serve(ask: ToolboxRequest, remote: boolean): Promise<Reply> {
 		if (ask.op === "search" || ask.op === "lookup") {
@@ -74,19 +80,27 @@ export function createToolbox(o: Options) {
 			} catch (e) { throw e instanceof ToolboxFailure ? e : installError(e); }
 		}
 		const sessions = await o.sessions(), folders = new Map<string, string>();
-		for (const s of sessions) if (s.cwd && isAbsolute(s.cwd)) folders.set(digest(s.cwd), s.cwd);
+		for (const s of sessions) if (s.cwd && isAbsolute(s.cwd)) {
+			try { if (statSync(s.cwd, { throwIfNoEntry: false })?.isDirectory()) folders.set(digest(s.cwd), s.cwd); }
+			catch { /* A session can outlive its working directory. */ }
+		}
 		const cwd = ask.project && folders.get(ask.project);
 		if (ask.project && !cwd) refuse("Choose a project on this computer.");
 		const location = { env: o.env, agent, cwd, pi: readTowerRuns(o.stateDir).pi };
 		let inv = await inventory(location, latest);
 		const elsewhere = ask.revision && ask.revision !== inv.revision ? differences(revisions.get(ask.revision), inv.stamps) : [];
 		let result: Change = { changed: [] };
+		const checkKey = () => digest([...inv.packages.values()].filter(p => p.row.updatable).map(p => p.npm).sort());
 		if (ask.op === "check") {
-			const entries = [...inv.packages.values()].filter(p => p.row.updatable);
+			const entries = [...inv.packages.values()].filter(p => p.row.updatable), key = checkKey();
+			let completed = !entries.length;
 			const next = async () => {
 				for (let p; (p = entries.shift());) {
-					try { const name = npmSpec(p.npm!).name; latest.set(name, (await npm.lookup(name)).version); }
-					catch { /* An unavailable registry is not evidence of a newer version. */ }
+					try { const name = npmSpec(p.npm!).name; latest.set(name, (await npm.lookup(name)).version); completed = true; }
+					catch (e) {
+						// A registry 404 is an answer. A check with no answers must not claim zero updates.
+						if (installError(e).error === "not_found") completed = true;
+					}
 				}
 			};
 			await Promise.all(Array.from({ length: Math.min(4, entries.length) }, next));
@@ -100,6 +114,7 @@ export function createToolbox(o: Options) {
 				}
 			};
 			await Promise.all(Array.from({ length: Math.min(4, updates.length) }, load));
+			if (completed) checked.set(inv.file, key); else checked.delete(inv.file);
 		} else if (ask.op === "skip") {
 			skip(dir, inv, ask.id, ask.version);
 		} else if (ask.op !== "read" && ask.op !== "reload") {
@@ -120,7 +135,7 @@ export function createToolbox(o: Options) {
 				const name = basename(path) || path;
 				return { id, name: [...folders.values()].some(other => other !== path && basename(other) === name) ? `${basename(dirname(path))}/${name}` : name };
 			}), canInstall: !remote, warnings: inv.warnings,
-			checked: [...inv.packages.values()].every(p => !p.row.updatable || (p.npm && latest.has(p.npm))),
+			checked: checked.get(inv.file) === checkKey(),
 			packages: [...inv.packages.values()].map(p => p.row), skills: [...inv.skills.values()].map(s => s.row), roles: [...inv.roles.values()].map(r => r.row),
 			rules: inv.rules, models: inv.models, modelNames: inv.modelNames, tasks: inv.tasks, revision: inv.revision, elsewhere, ...result,
 			question: await agents(cwd, !!result.changed.length, ask.op === "reload", sessions),
@@ -131,7 +146,12 @@ export function createToolbox(o: Options) {
 	return async (op: string, body: Json, remote: boolean): Promise<Reply> => {
 		try {
 			const ask = request(op, body, remote);
-			if (ask.op === "read") return await serve(ask, remote);
+			if (ask.op === "read") {
+				try { return await serve(ask, remote); } catch (e) {
+					if (!(e instanceof ToolboxFailure) || e.error !== "conflict") throw e;
+					return await serve(ask, remote);
+				}
+			}
 			const task = queue.then(() => serve(ask, remote));
 			queue = task.then(() => {}, () => {});
 			return await task;

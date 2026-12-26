@@ -73,7 +73,8 @@ export function entries(v: ToolboxView, kind: Kind, query: string, found: Packag
 	if (kind === "packages") for (const data of found) if (!v.packages.some(p => p.name === data.name)) shown.push({ kind: "preview", data });
 	return shown;
 }
-export const errors: Record<ToolboxError["error"], () => string> = {
+export const errors: Record<ToolboxError["error"], (() => string) | null> = {
+	unreadable: null,
 	filter: m.tb_filter, network: m.tb_network, not_found: m.tb_not_found, pi_version: m.tb_pi_version, space: m.tb_space, install: m.tb_problem,
 	refused: m.tb_refused, invalid: m.tb_invalid, conflict: m.tb_conflict, unavailable: m.tb_unavailable,
 };

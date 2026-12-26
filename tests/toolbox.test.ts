@@ -37,16 +37,16 @@ function world(seen: Seen[] = [], runWords?: (model: string, inputs: { id: strin
 	put(config, { models: { agents: { worker: "test/one" }, tasks: { coding: ["test/two"] } } });
 	put(join(project, "AGENTS.md"), "Rules");
 	const requests: string[] = [];
-	const passes = createReloadPasses({ dir: join(stateDir, "reload"), version: () => "1.0.0", now: () => 10, log() {}, look: async () => seen,
+	const passes = createReloadPasses({ dir: join(stateDir, "reload"), version: () => "1.0.0", now: () => 10, log() {}, look: async () => hooks.look?.() ?? seen,
 		request: async id => { requests.push(id); return { accepted: true }; }, editor: async () => "empty", type: async () => assert.fail(),
 		red: () => false, hold: () => false, trainsRun: () => false, every: () => () => {},
 	});
 	const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: agent };
 	let latest = "2.0.0";
-	const hooks: { install?: () => Promise<void>; read?: () => void } = {}, sessions = [{ id: "session", cwd: project }];
+	const hooks: { install?: () => Promise<void>; read?: () => void; look?: () => Promise<Seen[]>; lookup?: (name: string) => void } = {}, sessions = [{ id: "session", cwd: project }];
 	const toolbox = createToolbox({ env, stateDir, runWords, notes, sessions: async () => { hooks.read?.(); return sessions; }, reloads: () => passes,
 		registry: {
-			async lookup(name, version) { calls.push(`lookup ${name}@${version}`); return { name, version: version ?? latest, downloads: 15, purpose: { by: "author", text: "Test." } }; },
+			async lookup(name, version) { hooks.lookup?.(name); calls.push(`lookup ${name}@${version}`); return { name, version: version ?? latest, downloads: 15, purpose: { by: "author", text: "Test." } }; },
 			async search() { return []; },
 			async install(source, base) {
 				calls.push(`install ${source}`); await hooks.install?.();
@@ -65,6 +65,103 @@ function world(seen: Seen[] = [], runWords?: (model: string, inputs: { id: strin
 	};
 	return { hooks, sessions, home, agent, stateDir, project, settings, local, config, calls, pkg, send, ok, passes, requests, env, toolbox, publish: (v: string) => { latest = v; } };
 }
+
+test("delta: project skill switch survives an inherited package override", async () => {
+	const w = world(), v = await w.ok("read"), project = v.projects[0].id, id = v.skills[0].id;
+	const off = await w.ok("skill", { project, id, on: false });
+	const skill = (view: { skills: { id: string; on: boolean; linked?: boolean }[] }) => view.skills.find(s => s.id === id)!;
+	assert.equal(skill(off).on, false); assert.ok(!skill(off).linked);
+	assert.equal(skill(await w.ok("skill", { project, id, on: true })).on, true);
+	assert.deepEqual(read(w.settings).packages[0], filtered);
+});
+test("delta: package enabled only here exposes its own skills but not outside links", async () => {
+	const w = world(), v = await w.ok("read"), project = v.projects[0].id, id = v.packages[0].id;
+	const file = join(w.agent, "npm/node_modules/pi-code/skills/two/SKILL.md");
+	renameSync(file, join(w.home, "outside.md")); symlinkSync(join(w.home, "outside.md"), file);
+	await w.ok("switch", { id, on: false }); const here = await w.ok("switch", { project, id, on: true });
+	const rows = here.skills.filter((s: { packageId: string }) => s.packageId === id);
+	assert.deepEqual(rows.map((s: { linked: boolean }) => !!s.linked), [false, true]); assert.equal(rows[0].description, "Test.");
+});
+test("delta: nested sessions admit repository rules and skills only within the checkout", async () => {
+	const w = world(), sub = join(w.project, "sub"); mkdirSync(sub); mkdirSync(join(w.project, ".git")); w.sessions[0].cwd = sub;
+	put(join(w.project, ".agents/skills/own/SKILL.md"), "---\nname: own\ndescription: In repo.\n---\n");
+	symlinkSync("../AGENTS.md", join(sub, "AGENTS.md")); put(join(w.home, "outside"), "SECRET"); symlinkSync(join(w.home, "outside"), join(sub, "CLAUDE.md"));
+	const v = await w.ok("read", { project: (await w.ok("read")).projects[0].id });
+	assert.equal(v.rules[0].excerpt, "Rules"); assert.equal(v.rules[1].linked, true); assert.doesNotMatch(JSON.stringify(v), /SECRET/);
+	assert.equal(v.skills.find((s: { name: string }) => s.name === "own").description, "In repo.");
+});
+for (const name of ["settings", "config"] as const) test(`delta: malformed ${name}.json is named and not overwritten`, async () => {
+	const w = world(); put(w[name], "{broken");
+	for (const op of ["read", "install"]) {
+		const r = await w.send(op, op === "install" ? { source: "sample" } : {});
+		assert.deepEqual(r.body, { error: "unreadable", reason: `${name}.json` }); assert.equal(readFileSync(w[name], "utf8"), "{broken");
+	}
+	assert.deepEqual(w.calls, []);
+});
+test("delta: removed project disappears from choices", async () => {
+	const w = world(); w.sessions.push({ id: "missing", cwd: join(w.home, "gone") }); assert.equal((await w.ok("read")).projects.length, 1);
+});
+test("delta: a bad package manifest retains its declaration and cannot be installed again", async () => {
+	const w = world(); put(join(w.agent, "npm/node_modules/pi-code/package.json"), "{"); const v = await w.ok("read");
+	assert.equal(v.packages[0].name, "pi-code"); assert.equal(v.packages[0].version, undefined); assert.match(v.warnings.join(), /pi-code.*package.json/);
+	assert.equal((await w.send("install", { source: "pi-code" })).status, 409); assert.deepEqual(w.calls, []);
+});
+test("delta: personal local package and its skills are personal-only in project scope", async () => {
+	const w = world(); put(w.settings, { packages: [join(w.agent, "npm/node_modules/pi-code")] });
+	const v = await w.ok("read", { project: (await w.ok("read")).projects[0].id });
+	assert.ok(v.packages[0].personalOnly); assert.equal(v.skills.length, 2); assert.ok(v.skills.every((s: { personalOnly: boolean }) => s.personalOnly));
+});
+test("delta: a read retries one concurrent settings change", async () => {
+	const w = world(); w.hooks.read = () => { delete w.hooks.read; setImmediate(() => put(w.settings, { packages: [] })); };
+	assert.deepEqual((await w.ok("read")).packages, []);
+});
+test("delta: an older agent look cannot clear marks made by a later change", async () => {
+	const seen: Seen[] = [{ session: "session", name: "main", role: "main", status: "idle", remote: false, focused: false, loops: false, subagents: 0, monitors: 0, bridge: { id: "one", reload: true } }];
+	const w = world(seen), id = (await w.ok("read")).packages[0].id; await w.ok("switch", { id, on: false });
+	const begun = Promise.withResolvers<void>(), release = Promise.withResolvers<Seen[]>();
+	w.hooks.look = () => { delete w.hooks.look; begun.resolve(); return release.promise; };
+	const earlier = w.ok("read"); await begun.promise; seen[0].bridge = { id: "two", reload: true };
+	try { assert.equal((await w.ok("switch", { id, on: true })).question.idle, 1); } finally { release.resolve([]); }
+	await earlier; assert.equal((await w.ok("read")).question.idle, 1);
+});
+test("delta: off here and personally can be turned on only here", async () => {
+	const w = world(), v = await w.ok("read"), project = v.projects[0].id, id = v.packages[0].id;
+	await w.ok("switch", { project, id, on: false }); await w.ok("switch", { id, on: false });
+	const here = await w.ok("switch", { project, id, on: true }); assert.equal(here.packages[0].state, "partial");
+	assert.deepEqual(here.packages[0].off, v.packages[0].off); assert.equal((await w.ok("read")).packages[0].state, "off");
+});
+test("delta: linked agent folder uses the same personal filter backup in a project", async () => {
+	const w = world(), real = join(w.home, "actual"); renameSync(w.agent, real); symlinkSync(real, w.agent, "dir");
+	const v = await w.ok("read"), project = v.projects[0].id, id = v.packages[0].id;
+	await w.ok("switch", { id, on: false }); assert.equal((await w.ok("switch", { project, id, on: true })).packages[0].state, "partial");
+});
+test("delta: one missing package does not suppress a completed update check", async () => {
+	const w = world(); w.hooks.lookup = name => { if (name === "pi-code") throw new Error("404 Not Found"); };
+	assert.equal((await w.ok("check")).checked, true); assert.equal((await w.ok("read")).checked, true);
+});
+test("delta: a missing-only check is complete, a disconnected check is not", async () => {
+	const w = world(); w.hooks.lookup = () => { throw new Error("404 Not Found"); };
+	assert.equal((await w.ok("check")).checked, true);
+	w.hooks.lookup = () => { throw new Error("ECONNRESET"); };
+	assert.equal((await w.ok("check")).checked, false); assert.equal((await w.ok("read")).checked, false);
+});
+test("delta: a linked project role inside the checkout is readable but has no model control", async () => {
+	const w = world(), dir = join(w.project, ".pi/agents"); mkdirSync(dir, { recursive: true });
+	put(join(w.project, "worker.md"), "---\nname: worker\ndescription: Inside\n---\nBody"); symlinkSync("../../worker.md", join(dir, "worker.md"));
+	const v = await w.ok("read", { project: (await w.ok("read")).projects[0].id });
+	const role = v.roles.find((r: { name: string }) => r.name === "worker"); assert.equal(role.description, "Inside"); assert.ok(role.modelReadOnly);
+});
+test("delta: linked role hides the same shipped name and its unusable picker", async () => {
+	const w = world(), dir = join(w.project, ".pi/agents"); mkdirSync(dir, { recursive: true }); symlinkSync(w.config, join(dir, "worker.md"));
+	const v = await w.ok("read", { project: (await w.ok("read")).projects[0].id });
+	assert.deepEqual(v.roles.filter((r: { name: string }) => r.name === "worker").map((r: { linked?: boolean }) => r.linked), [true]);
+});
+for (const name of ["pi-timeout", "network-map"]) test(`delta: pi's final install line for ${name} is not a network error`, () => {
+	assert.equal(installError(new Error(`build failed\nnpm install ${name}@1.0.0 failed with code 1`)).error, "install");
+});
+for (const [name, en, zh] of [["pi-open-tui", "Gives pi's terminal a clearer header, footer and editor.", "讓 pi 的終端機畫面更清楚"], ["pi-prose-watch", "Tells the agent once when its writing sounds machine-made.", "文章讀起來像機器寫的，會提醒智慧體一次"]]) test(`delta: ${name} describes what it actually does`, () => {
+	const p = purpose(name, ""); assert.ok(p.by === "sb"); assert.deepEqual([p.en, p.zh], [en, zh]);
+});
 
 test("repair: JSONC models and empty settings", async () => {
 	const w = world(); put(w.settings, ""); put(join(w.agent, "models.json"), '// custom\n{"providers":{"test":{"models":[{"id":"one","name":"Fast"},]},},}');
@@ -136,7 +233,7 @@ test("repair: configured pi works without pi on PATH", async () => {
 	const bin = join(w.home, "bin"); mkdirSync(bin); symlinkSync(process.execPath, join(bin, "node")); Object.assign(w.env, { PATH: bin }); await w.ok("read");
 });
 test("repair: unchecked versions, matching folder names and install reasons", async () => {
-	const w = world(); w.sessions.push({ id: "other", cwd: join(w.home, "other/work") }); const v = await w.ok("read");
+	const w = world(); mkdirSync(join(w.home, "other/work"), { recursive: true }); w.sessions.push({ id: "other", cwd: join(w.home, "other/work") }); const v = await w.ok("read");
 	assert.equal(v.checked, false); assert.equal((await w.ok("check")).checked, true); assert.equal(v.projects[1].name, "other/work");
 });
 test("repair: read completes before a pending install", async () => {

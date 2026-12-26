@@ -19,6 +19,7 @@ export interface Wording { name: string; line: string; points?: string[] }
 export interface Words { en: Wording; zh: Wording }
 export interface ReleaseNotes { text: string; words?: Words }
 export interface ToolboxPackage {
+	personalOnly?: boolean;
 	words?: Words; notes?: ReleaseNotes; current?: boolean; contents?: Partial<Record<Part, number>>;
 	id: string; name: string; version?: string; author?: string; purpose: Purpose; scope: Scope;
 	installed: boolean; protected: boolean; state: "on" | "off" | "partial";
@@ -35,7 +36,7 @@ export interface ToolboxRule {
 	excerpt: string; when?: "always" | "needed"; words?: Words;
 }
 export interface ToolboxRole {
-	linked?: boolean;
+	linked?: boolean; modelReadOnly?: boolean;
 	id: string; name: string; description: string; source: Scope | "shipped"; model?: string;
 	excerpt: string; words?: Words; fallback?: string;
 	/** A model in the role text wins over models.agents. */
@@ -54,4 +55,4 @@ export interface ToolboxView {
 }
 export interface PackagePreview { name: string; version: string; author?: string; purpose: Purpose; downloads: number | null }
 export interface ToolboxSearch { results: PackagePreview[] }
-export interface ToolboxError { error: "filter" | "network" | "not_found" | "pi_version" | "space" | "install" | "refused" | "invalid" | "conflict" | "unavailable"; reason: string }
+export interface ToolboxError { error: "unreadable" | "filter" | "network" | "not_found" | "pi_version" | "space" | "install" | "refused" | "invalid" | "conflict" | "unavailable"; reason: string }

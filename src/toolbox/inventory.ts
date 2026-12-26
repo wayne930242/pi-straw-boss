@@ -1,14 +1,15 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { discoverAgentDefinitions } from "@weihung1017/maestro/core/roles/discovery";
 import { parseModelConfig, resolveModelDefault } from "@weihung1017/maestro/core/config/model-config";
 import type { Part, Scope, ToolboxPackage, ToolboxRole, ToolboxRule, ToolboxSkill } from "../contracts/toolbox.ts";
+import { gitRoot } from "../train/appsconfig.ts";
 import { resolvePi } from "../server/runchild.ts";
 import { packageRoot, PACKAGE } from "../server/version.ts";
 import { newer } from "../semver.ts";
-import { conflict, digest, filter, json, modelFileJson, parts, projectRoot, record, settings, strings, text, type Entry, type Settings } from "./files.ts";
+import { conflict, digest, filter, json, modelFileJson, parts, projectRoot, record, settings, strings, text, ToolboxFailure, type Entry, type Settings } from "./files.ts";
 import { author } from "./registry.ts";
 import { purpose } from "./purposes.ts";
 
@@ -71,14 +72,22 @@ export const offFilter = (entry: Entry) => parts.every(k => {
  * when the projected fields are unchanged. No settings from an earlier read drive a write. */
 export async function inventory(location: Location, latest: Map<string, string>) {
 	const { agent } = location, cwd = location.cwd && projectRoot(location.cwd), dir = cwd ? join(cwd, ".pi") : existsSync(agent) ? realpathSync(agent) : agent;
-	const warnings = new Set<string>();
+	const repository = cwd && gitRoot(cwd), warnings = new Set<string>();
+	function required<T>(path: string, parse: (raw?: string) => T) {
+		try {
+			const raw = text(path);
+			return { raw, value: parse(raw) };
+		} catch { throw new ToolboxFailure(503, "unreadable", basename(path)); }
+	}
 	function optional<T>(path: string, read: () => T) {
 		try { return read(); } catch { warnings.add(basename(path)); }
 	}
 	const md = (dir: string) => optional(dir, () => existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".md")).map(f => join(dir, f)) : []) ?? [];
 	const file = join(dir, "settings.json"), globalFile = join(agent, "settings.json"), config = join(agent, "herdr-agents/config.json");
-	const rawUser = text(globalFile), rawProject = cwd ? text(file) : undefined, rawConfig = text(config);
-	const user = settings(rawUser), project = settings(rawProject), target = cwd ? project : user;
+	const { raw: rawUser, value: user } = required(globalFile, settings);
+	const { raw: rawProject, value: project } = cwd ? required(file, settings) : { raw: undefined, value: settings(undefined) };
+	const { raw: rawConfig, value: modelConfig } = required(config, raw => parseModelConfig(json(raw)));
+	const target = cwd ? project : user;
 	const stamps: Record<string, Stamp> = {}, mark = (key: string, name: string, data: unknown) => { stamps[key] = { name, hash: digest(data) }; };
 	const result = await discover({ ...location, cwd }, user, project);
 	const packages = new Map<string, PackageData>(), skills = new Map<string, SkillData>();
@@ -89,14 +98,20 @@ export async function inventory(location: Location, latest: Map<string, string>)
 		if (prior?.row.scope === p.scope) { (prior.duplicates ??= []).push({ index, entry }); continue; }
 		const base = filter(entry).autoload === false ? prior : undefined;
 		const root = base?.root ?? p.installedPath, fileName = join(root ?? "", "package.json");
-		const manifest = root && optional(fileName, () => statSync(root).isDirectory() ? text(fileName) : undefined);
-		const meta = optional(fileName, () => json(manifest)), npm = p.identity.startsWith("npm:") ? p.identity.slice(4) : undefined;
-		if (!meta) continue;
-		const name = npm ?? (typeof meta.name === "string" ? meta.name : basename(p.identity)), version = typeof meta.version === "string" ? meta.version : undefined;
+		const npm = p.identity.startsWith("npm:") ? p.identity.slice(4) : undefined;
+		const fallback = npm ?? basename(p.identity), warning = `${fallback} · package.json`;
+		let manifest: string | undefined, meta: Record<string, unknown> = {};
+		try {
+			if (root && statSync(root).isDirectory()) manifest = text(fileName);
+			if (manifest !== undefined && !manifest.trim()) warnings.add(warning);
+			meta = json(manifest);
+		} catch { warnings.add(warning); }
+		const name = npm ?? (typeof meta.name === "string" ? meta.name : fallback), version = typeof meta.version === "string" ? meta.version : undefined;
 		const protectedPackage = name === PACKAGE || meta.name === PACKAGE || (!!root && realpathSync(root) === realpathSync(packageRoot()));
 		const state = offFilter(entry) || (base?.row.state === "off" && !parts.some(k => filter(entry)[k]?.some(s => !/^[!-]/.test(s)))) ? "off" : "on";
 		const next = npm && latest.get(npm), installed = !!root && (!npm || (!!version && meta.name === npm));
-		const row: ToolboxPackage = { id, name, version, author: author(meta.author), purpose: purpose(name, meta.description), scope: p.scope, installed, protected: protectedPackage,
+		const personalOnly = !!cwd && !scoped && p.identity.startsWith("local:");
+		const row: ToolboxPackage = { id, name, version, personalOnly, author: author(meta.author), purpose: purpose(name, meta.description), scope: p.scope, installed, protected: protectedPackage,
 			state, off: [], current: !!(next && version && next === version), override: !!prior, updatable: !!npm && installed && (!cwd || (scoped && !base)), ...(next && version && newer(next, version) && { newer: next }) };
 		const data: PackageData = { row, identity: p.identity, entry, index, root, npm, repository: meta.repository, base: base?.entry, enabled: [] };
 		packages.set(id, data); bindings.set(`${p.scope}:${p.source}`, data);
@@ -107,11 +122,15 @@ export async function inventory(location: Location, latest: Map<string, string>)
 		const pkg = bound && packages.get(bound.row.id), pattern = pkg?.root ? posix(relative(pkg.root, path)) : posix(path);
 		if (pkg) (enabled ? pkg.enabled : pkg.row.off).push({ part, path: pattern });
 		if (part !== "skills" || pkg?.row.state === "off") continue;
-		const linked = !!cwd && m.scope === "project" && optional(path, () => outside(cwd, path)) !== false;
+		// A project delta changes selection, not ownership of the inherited package's files.
+		const linked = !!repository && m.scope === "project" && optional(path, () => {
+			if (pkg?.base) return !pkg.root || outside(realpathSync(pkg.root), path);
+			return outside(repository, path);
+		}) !== false;
 		const raw = linked ? "" : optional(path, () => text(path)), id = digest([pkg?.row.id, pattern]);
 		if (raw === undefined) continue;
 		const name = field(raw, "name") || (basename(path) === "SKILL.md" ? basename(dirname(path)) : basename(path, ".md"));
-		const row: ToolboxSkill = { id, name, on: enabled, description: skillDescription(raw), scope: m.scope, packageId: pkg?.row.id, folder: linked ? "" : dirname(path), linked, personalOnly: !!cwd && m.scope === "user" && !pkg };
+		const row: ToolboxSkill = { id, name, on: enabled, description: skillDescription(raw), scope: m.scope, packageId: pkg?.row.id, folder: linked ? "" : dirname(path), linked, personalOnly: pkg ? pkg.row.personalOnly : !!cwd && m.scope === "user" };
 		skills.set(id, { row, path, pattern, relative: posix(relative(m.baseDir ?? dir, path)) }); mark(id, name, [raw, row]);
 	}
 	for (const { row, enabled } of packages.values()) {
@@ -126,7 +145,7 @@ export async function inventory(location: Location, latest: Map<string, string>)
 	function rule(path: string, scope: Scope) {
 		if (!existsSync(path)) return;
 		const name = basename(path), id = digest(["rule", path]);
-		if (cwd && scope === "project" && outside(cwd, path)) {
+		if (repository && scope === "project" && outside(repository, path)) {
 			rules.push({ id, name, scope, linked: true, original: "", generated: false, excerpt: "" }); mark(id, name, "linked"); return;
 		}
 		if (!statSync(path).isFile()) { warnings.add(name); return; }
@@ -144,7 +163,7 @@ export async function inventory(location: Location, latest: Map<string, string>)
 	}
 	for (const path of [join(agent, "AGENTS.md"), join(agent, "CLAUDE.md"), ...linked]) optional(path, () => rule(path, "user"));
 	if (cwd) for (const path of [join(cwd, "AGENTS.md"), join(cwd, "CLAUDE.md"), ...md(join(dir, "rules")), ...md(join(cwd, ".claude/rules"))]) optional(path, () => rule(path, "project"));
-	const modelConfig = parseModelConfig(json(rawConfig)), tasks: Record<string, string[]> = { ...modelConfig.tasks };
+	const tasks: Record<string, string[]> = { ...modelConfig.tasks };
 	const models = new Set([modelConfig.default, ...Object.values(modelConfig.agents), ...Object.values(tasks).flat()]);
 	for (const s of [user, project]) {
 		if (typeof s.defaultProvider === "string" && typeof s.defaultModel === "string") models.add(`${s.defaultProvider}/${s.defaultModel}`);
@@ -161,18 +180,21 @@ export async function inventory(location: Location, latest: Map<string, string>)
 		}
 	}
 	const roles = new Map<string, { row: ToolboxRole; path: string; raw: string }>();
-	const safe = new Map<string, string>();
-	if (cwd) for (const path of md(join(dir, "agents"))) {
-		if (optional(path, () => outside(cwd, path)) !== false) {
+	const safe = new Map<string, string>(), shadowed = new Set<string>();
+	if (repository) for (const path of md(join(dir, "agents"))) {
+		if (optional(path, () => outside(repository, path)) !== false) {
 			const name = basename(path, ".md"), id = digest(["linked-role", path]);
+			shadowed.add(name);
 			roles.set(id, { row: { id, name, linked: true, description: "", excerpt: "", source: "project", from: "parent" }, path, raw: "" }); mark(id, name, "linked");
 		} else { const raw = optional(path, () => text(path)); if (raw !== undefined) safe.set(path, raw); }
 	}
 	for (const def of definitions(agent, cwd, roles.size ? safe : undefined)) {
+		if (shadowed.has(def.name)) continue;
 		const { name } = def, path = def.source === "project" ? join(dir, "agents", basename(def.path)) : def.path, id = digest(["role", name]), raw = text(path)!;
 		const model = resolveModelDefault(name, def.model, modelConfig);
 		const fallback = def.model ? resolveModelDefault(name, undefined, modelConfig) : modelConfig.default;
-		const row: ToolboxRole = { id, name, description: def.description ?? "", model, fallback, excerpt: excerpt(raw), source: def.source === "package" ? "shipped" : def.source === "global" ? "user" : "project",
+		const modelReadOnly = def.source === "project" && (lstatSync(path).isSymbolicLink() || lstatSync(dirname(path)).isSymbolicLink());
+		const row: ToolboxRole = { id, name, modelReadOnly, description: def.description ?? "", model, fallback, excerpt: excerpt(raw), source: def.source === "package" ? "shipped" : def.source === "global" ? "user" : "project",
 			from: def.model ? "role" : Object.hasOwn(modelConfig.agents, name) ? "agents" : model ? "default" : "parent" };
 		models.add(model); roles.set(id, { row, path, raw }); mark(id, name, [row, raw]);
 	}

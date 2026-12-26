@@ -124,6 +124,25 @@ test("a pasted source has an exact preview, a failed install can retry only that
 	await w.click(".tb-install"); assert.match(w.part('[role=alert]').textContent, /ECONNRESET/);
 	await w.click(".tb-retry"); assert.deepEqual(asked.flatMap(a => a.op === "install" ? [a.source] : []), ["sample-charts@1.2.3", "sample-charts@1.2.3"]);
 });
+test("delta: a personal local package points to All projects instead of a broken switch", async t => {
+	const v = demoToolbox("canal"); Object.assign(v.packages[0], { personalOnly: true });
+	const w = await open(t, async () => v); await w.click(rowHit("@pify/memory"));
+	assert.ok(!w.shell.querySelector(`${entry("@pify/memory")} .tb-switch`)); assert.ok(!w.shell.querySelector(".tb-read .tb-switch"));
+	assert.match(w.part(".tb-read").textContent, /Switch to All projects/);
+});
+test("delta: linked project role shows its body without an unusable picker", async t => {
+	const v = demoToolbox("canal"); Object.assign(v.roles.find(r => r.name === "worker")!, { source: "project", modelReadOnly: true });
+	const w = await open(t, async () => v); await w.click('.tb-kind[data-kind=roles]'); await w.click(rowHit("worker"));
+	assert.match(w.part('.tb-read').textContent, /You are a worker/); assert.ok(!w.shell.querySelector('.tb-read .tb-pick'));
+});
+test("delta: pi-open-tui has a screen label", async t => {
+	const v = demoToolbox(); v.packages[0].name = "pi-open-tui"; const w = await open(t, async () => v);
+	assert.match(w.part(".tb-hit").textContent, /Terminal look/);
+});
+test("delta: broken settings name the file instead of blaming the connection", async t => {
+	const w = await open(t, async () => ({ error: "unreadable", reason: "settings.json" }));
+	assert.match(w.part('[role=alert]').textContent, /Couldn’t read: settings.json/); assert.doesNotMatch(w.part('[role=alert]').textContent, /connection/);
+});
 test("repair: linked rows have no edit or switch; model notices name the task", async t => {
 	const v = demoToolbox(); v.skills[0].linked = true; v.elsewhere = ["models", "task:coding"];
 	const w = await open(t, async () => v); assert.match(w.part('.tb-bar').textContent, /Model list.*routine coding/); assert.doesNotMatch(w.part('.tb-bar').textContent, /task:coding/);
