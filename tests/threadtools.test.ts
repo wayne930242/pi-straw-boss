@@ -3,7 +3,7 @@ import test from "node:test";
 import { registerThreadTools, THREAD_TOOLS } from "../src/threadtools.ts";
 
 /** A child's pi with only what the tools need; `answers` are the server's replies to `thread-member`, in order, undefined for none in time. */
-function child(answers: (Record<string, unknown> | undefined)[]) {
+function child(answers: ({ ok: boolean; [key: string]: unknown } | undefined)[]) {
 	const handlers = new Map<string, (event: unknown) => unknown>();
 	let active = ["bash", ...THREAD_TOOLS], asked = 0;
 	registerThreadTools({ on: (type: string, handler: (event: unknown) => unknown) => void handlers.set(type, handler), registerTool() {}, getActiveTools: () => [...active], setActiveTools: (names: string[]) => void (active = names) } as never,
