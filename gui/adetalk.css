@@ -92,9 +92,15 @@
 		:is(.ade-more, .cmp-yes, .cmd-item), :is(.ade-tail, .composer) :is(.ask-send, .ask-cancel, .cmp-link, .cmp-send, .cmp-alt) { min-height: 44px; }
 		.composer { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
 		/* The box alone has the border; at rest it is one row: + and / before it, Send after it. */
-		.cmp-row { padding: 0; border: 0; } .cmp-row:has(textarea:focus-visible) { outline: 0; } .composer textarea, .composer textarea:is(:focus, :focus-visible) { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; } .composer textarea:focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
+		.cmp-row { padding: 0; border: 0; } .cmp-row:has(textarea:focus-visible) { outline: 0; } .composer textarea, .composer textarea:is(:focus, :focus-visible) { min-height: 44px; max-height: min(calc(6lh + 24px), calc(var(--vvh, 100dvh) * 0.4)); border: 1px solid var(--line); border-radius: 8px; } .composer textarea:focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
 		.composer:has(textarea:placeholder-shown:not(:focus)) { .cmp-row { flex-wrap: nowrap; } textarea { order: 0; flex: 1 1 0; } .cmp-row > .cmp-alt { order: -1; } .cmp-acts { order: 1; margin-left: 0; } }
 		.cmd-list { right: 0; left: 0; bottom: 0; width: auto; }
+	}
+	/* The keyboard leaves half a phone: the log gives way to the box, and while he types the rows of facts fold; one he is on stays under his finger. */
+	[data-mode="ade"][data-kbd] .comms-in {
+		> .chat-root { min-height: 0; }
+		> .tower-notes { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+		&:has(.composer:focus-within) > :is(.queue-bar, .queue-list, .queue-act, .todos, .monitors):not(:focus-within, :active) { display: none; }
 	}
 }
 }

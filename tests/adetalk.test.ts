@@ -368,3 +368,17 @@ test("P3-7: a card he has answered is quiet: neither its mark nor its border say
 	assert.match(wide, /\.ade-tail > \.ask-root:has\(> \.ask\[data-over\]\) \{ border-color: var\(--line\); \} \.ade-tail > \.ask-root:has\(> \.ask\[data-over\]\)::before \{ content: none; \}/);
 	assert.match(wide, /\.ade-tail \.wait-card\[data-pressed="true"\] \.wc-tag \{ display: none; \}/);
 });
+
+test("on a phone the message box stops at six lines, or at 40 % of what the keyboard leaves, on both ways the box grows", () => {
+	assert.match(phone, /\.composer textarea, \.composer textarea:is\(:focus, :focus-visible\) \{[^}]*max-height: min\(calc\(6lh \+ 24px\), calc\(var\(--vvh, 100dvh\) \* 0\.4\)\)/);
+	assert.doesNotMatch(phone, /@supports/, "one rule for a box that sizes itself and one that composer.ts grows");
+});
+
+test("on a phone with the keyboard open the log gives way to the box, and while he types the queue, the todo list and the monitors fold, but for one he is on", () => {
+	const at = phone.indexOf('[data-mode="ade"][data-kbd] .comms-in {');
+	assert.ok(at >= 0, "the phone block has the keyboard's rules");
+	const kbd = phone.slice(at, phone.indexOf("\n\t}", at));
+	assert.match(kbd, /> \.chat-root \{ min-height: 0; \}/, "no six lines kept for the log: +, / and Send stay in view");
+	assert.match(kbd, /> \.tower-notes \{ flex: 0 1 auto; min-height: 0; overflow-y: auto; \}/);
+	assert.match(kbd, /&:has\(\.composer:focus-within\) > :is\(\.queue-bar, \.queue-list, \.queue-act, \.todos, \.monitors\):not\(:focus-within, :active\) \{ display: none; \}/);
+});

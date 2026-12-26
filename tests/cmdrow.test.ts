@@ -392,3 +392,24 @@ test("in ADE the list of commands is one step of the history: Back shuts it, and
 	assert.deepEqual([list().hidden, h.sheets()], [true, 0]);
 	store.clear();
 });
+
+test("the page says when a touch screen's keyboard is open, for the look to fold by", () => {
+	const root = new El("html"), was = (document as any).documentElement, listeners: (() => void)[] = [];
+	const vv = { width: 390, height: 844, scale: 1, offsetTop: 0, addEventListener: (_: string, on: () => void) => void listeners.push(on) };
+	Object.assign(document, { documentElement: root });
+	Object.assign(globalThis, { window: { visualViewport: vv, innerHeight: 844 }, matchMedia: () => ({ matches: true }) });
+	try {
+		mounted();
+		const open = () => root.hasAttribute("data-kbd");
+		assert.equal(open(), false);
+		vv.height = 480;
+		listeners.forEach((on) => on());
+		assert.equal(open(), true);
+		vv.height = 844;
+		listeners.forEach((on) => on());
+		assert.equal(open(), false);
+	} finally {
+		Object.assign(document, { documentElement: was });
+		Object.assign(globalThis, { window: {}, matchMedia: () => ({ matches: false }) });
+	}
+});
