@@ -5,9 +5,12 @@ import { artifacts, readJson } from "../netdata.ts";
 import { posterLineages } from "./lineage.ts";
 import { readItems, readPools } from "./store.ts";
 import { timeBlocked } from "./timeblock.ts";
+import { humanWait } from '../waitparking.ts';
 export function poolAtWrap(state: string, session: string, file: string | undefined, branch: readonly unknown[], now: number) {
 	const open = readPools(state).flatMap(p => readItems(state, p.key)).filter(it => it.state === "open"), posters = posterLineages(state, open);
 	const items = open.filter(it => posters.get(it.posted.by)?.includes(session));
+	const owed = items.filter(it => humanWait(`${it.task.subject} ${it.task.description ?? ''} ${it.task.metadata?.waitsOn ?? ''}`));
+	if (owed.length) throw new Error(`Stay open: a pool post may need the boss (${owed.map(it => it.id).join(', ')})`);
 	const timed = items.filter(it => timeBlocked(it.until, now)).map(it => `${it.id}: blocked until ${new Date(it.until!).toISOString()}`).sort().join("\n");
 	const lines = items.filter(it => !timeBlocked(it.until, now)).map(it => `${it.id}: ${it.task.subject} (posted for: ${it.for?.session ?? "any main"})`).sort();
 	if (!lines.length) return { timed, pool: "" };

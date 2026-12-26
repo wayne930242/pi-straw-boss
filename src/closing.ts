@@ -27,18 +27,19 @@ export const afterExit = (pid: number, args: string[]) => {
  * and a pane Herdr still lists as a pi with no session would show in the net as an unjoined agent that finished (net.ts `outside`).
  */
 /** A close that is a normal end (the boss: 「Wrap up or handoff 掉的，記得都要當成正常結束」): a wrap-up, a handover's close, a tower's close after a done report. It runs no close-out. */
-export type NormalEnd = "wrap" | "handover" | "done";
+export type NormalEnd = "wrap" | "handover" | "done" | "park";
 export function createClosing({ cfg, s, me }: Kit, closeout?: () => Promise<unknown>) {
 	return (keepPane: boolean, normal?: NormalEnd): string | undefined => {
 		if (!s.quit) return "This session has not started yet.";
 		if (s.handing || s.rotating || s.saved?.pendingTransfer || s.saved?.pendingRotation || s.saved?.rotation?.transferId) return 'Unresolved handoff: check MonitorList and LoopList before closing.';
 		if (s.closing) return undefined; // a close under way already waits for its close-out and quits once (SR-F001)
-		s.closing = { keepPane, ...(normal === "wrap" ? { wrapSession: me() } : {}) };
+		const close = s.closing = { keepPane, ...(normal === 'park' ? { keepRole: true as const, parking: true } : normal === "wrap" ? { wrapSession: me() } : {}) };
 		const out = Promise.race([Promise.resolve().then(() => (normal ? undefined : closeout?.())).catch(() => {}), cfg.sleep(CLOSEOUT_MS)]);
 		void out.then(() => {
+			if (close !== s.closing) return;
 			const pane = cfg.env.HERDR_PANE_ID, marked = pane ? report(cfg.run, "pane", pane, { sb_closing: "1" }).catch(() => {}) : undefined;
 			return Promise.race([marked, cfg.sleep(MARK_MS)]);
-		}).then(() => setTimeout(() => s.quit?.(), 50)); // after the answer has gone out, and the mark has (a Herdr that does not answer holds the quit for MARK_MS at most)
+		}).then(() => setTimeout(() => { if (close === s.closing) s.quit?.(); }, 50)); // after the answer has gone out, and the mark has (a Herdr that does not answer holds the quit for MARK_MS at most)
 		return undefined;
 	};
 }

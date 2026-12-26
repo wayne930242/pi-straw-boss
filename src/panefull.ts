@@ -159,7 +159,11 @@ export function createStrawBoss(deps: Deps = {}) {
 		});
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn, acceptsAbort: proof => trainGuard?.acceptsAbort(proof) === true });
 		const factory = factoryChannel(kit), leaveFactory = factoryExit(kit, reach, factory, () => Boolean(s.remoteOrigin || link.remoteScope()));
-		const wrap = createWrapUp(kit, { reach, factory, closeSelf, here: host.here, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
+		const wrap = createWrapUp(kit, { reach, factory, closeSelf, here: host.here,
+			questions: async () => {
+				const [cards] = await Promise.all([ownCards.list(), asks.refresh()]);
+				return [...cards.filter(r => r.wait.state === 'open').map(r => r.wait.id), ...asks.rows().filter(r => r.mine && !r.wait).map(r => r.subject)];
+			}, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
 			if (!s.isTrain) return await rot.look(c) || await ownCards.idle(c) || await claims(c) || remind(c);
 			if (!s.closing && c.isIdle() && !c.hasPendingMessages()) trainGuard?.remind(c, content => pi.sendMessage({ customType: "straw-boss-train-step", content, display: true }, { triggerTurn: true }));
 			return true;

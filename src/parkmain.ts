@@ -1,0 +1,116 @@
+import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { execFileExe } from './exe.mjs';
+import { readLines } from './lineboard.ts';
+import { leadSessions } from './lead.ts';
+import { changePark, dropWrapped, parkRole, wakeParked } from './roles.ts';
+import { fileRefusal, sessionHeader, sessionsDir } from './revive.ts';
+import { waitsInQueue } from './queued.ts';
+import type { Kit } from './state.ts';
+import type { Probe } from './stillruns.ts';
+import type { WrapDeps } from './wrapup.ts';
+import { ledgerOfBranch } from './todo/replay.ts';
+import { parkRequest, reminder, waiting } from './waitparking.ts';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+/** A clean non-repository is a valid session folder. Failure to inspect an actual checkout is not evidence of a clean tree. */
+async function cleanTree(cwd: string) {
+	for (let dir = cwd; ; dir = dirname(dir)) {
+		if (existsSync(join(dir, '.git'))) break;
+		if (dirname(dir) === dir) return;
+	}
+	await new Promise<void>((ok, no) => execFileExe('git', ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'], { cwd, deadline: 10000, maxBuffer: 65536 }, (err, out) => {
+		if (err || out.trim()) no(new Error('Stay open: uncommitted work or checkout status unknown')); else ok();
+	}));
+}
+
+/** Manual compaction aborts a running turn. Start it only after settle, outside the event callback. */
+function small(c: ExtensionContext) {
+	return new Promise<void>(done => {
+		try {
+			if ((c.getContextUsage?.()?.tokens ?? 0) <= 100000) return done();
+			c.compact({ onComplete: () => done(), onError: () => done() });
+		} catch { done(); }
+	});
+}
+
+export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string) {
+	const { s, pi, role, cfg, guiDir, me } = kit;
+	const list = () => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now());
+	const eligible = () => role() === 'main' && !s.isTower && !s.isTrain && !s.lead && !s.remoteOrigin && !d.remote() && !s.openedBy?.startsWith('link:') && d.duty() === 'coordinator' && !leadSessions(guiDir).has(me());
+	const questions = async (strict = false) => {
+		try { return await d.questions?.() ?? []; } catch { if (strict) throw new Error('Stay open: cannot check for open boss questions'); return []; }
+	};
+	const checkBoss = async (strict = false) => {
+		const open = await questions(strict);
+		if (open.length) throw new Error(`Stay open: waiting for the boss on ${open.join(', ')}`);
+	};
+	const hint = async () => {
+		if (!eligible()) return;
+		const text = reminder(list(), cfg.now()); if (!text) return;
+		const open = await questions();
+		return open.length ? `Stay open: waiting for the boss on ${open.join(', ')}. Correct stale cards, do not ask again.` : text;
+	};
+	let pending: { input: unknown; file: string; session: string; closingAt?: number; settling?: boolean } | undefined;
+	let generation = 0;
+	const cancel = () => {
+		generation++;
+		if (pending?.closingAt !== undefined) changePark(guiDir, pending.file, pending.closingAt, () => undefined);
+		pending = undefined;
+		if (s.closing?.wrapSession || s.closing?.parking) {
+			s.closing = undefined;
+			if (s.saved.wrapped) dropWrapped(kit);
+		}
+	};
+	async function check(c: ExtensionContext, input: unknown) {
+		if (!eligible() || s.saved.successor || s.saved.wrapped || s.stopped || s.closing || s.handing || s.rotating) throw new Error('Only a local coordinator main, not the lead, can park');
+		const file = s.file, session = me(), epoch = generation, cwd = c.cwd ?? cfg.cwd();
+		parkRequest(input, list(), cfg.now(), cwd, session, name());
+		const problem = file && fileRefusal(file, { root: sessionsDir(cfg.env) });
+		if (!file || problem || sessionHeader(file)?.id !== session || sessionHeader(file)?.cwd !== cwd) throw new Error(`Cannot reopen this session: ${problem ?? 'session id or folder differs'}`);
+		await cleanTree(cwd);
+		const [facts] = await Promise.all([probe.gather(), checkBoss(true)]);
+		const why = probe.verdict(facts);
+		if (why.length) throw new Error(`Stay open: ${why.join('; ')}; monitors and loops do not come back`);
+		if (s.hasUI && s.ui?.getEditorText?.()?.trim()) throw new Error('Stay open: unsent draft');
+		if (c.hasPendingMessages() || waitsInQueue(guiDir, session, file, cfg.now())) throw new Error('Stay open: queued message');
+		if (readLines(guiDir, cfg.env, cfg.now).some(({ look }) => [...look.holders, ...look.waiters].some(x => x.entry?.session === session))) throw new Error('Stay open: you hold a place in a resource line');
+		if (epoch !== generation || session !== me() || s.file !== file || !eligible() || s.stopped || s.closing) throw new Error('The session changed while parking');
+		return { file, session, park: parkRequest(input, list(), cfg.now(), cwd, session, name()) };
+	}
+	async function request(c: ExtensionContext, input: unknown) {
+		if (input === false) {
+			if (!pending && !s.closing?.wrapSession) throw new Error('No parking or wrap to cancel');
+			cancel(); return 'Cancelled. This session stays open.';
+		}
+		if (pending) throw new Error('Parking already requested; cancel with park:false');
+		const { file, session } = await check(c, input);
+		pending = { input, file, session };
+		return 'Parking accepted. End your turn now; new input or boss_wrap {park:false} cancels before close. No pool post or ticket.';
+	}
+	pi.on('input', () => cancel());
+	pi.on('agent_start', () => { if (pending || s.closing?.wrapSession) cancel(); });
+	pi.on('tool_result', e => {
+		if (e.toolName !== 'intercom' || e.isError || (e.details as {delivery?: string} | undefined)?.delivery !== 'queued') return;
+		const to = (e.input as {to?: unknown})?.to;
+		if (typeof to === 'string' && !to.includes('@')) wakeParked(guiDir, to, 'A local intercom message is waiting in the broker mailbox.');
+	});
+	pi.on('agent_settled', (_, c) => {
+		const p = pending; if (!p || p.settling) return;
+		p.settling = true;
+		setImmediate(async () => {
+			try {
+				if (p !== pending || !c.isIdle() || c.hasPendingMessages()) return void (p === pending && cancel());
+				await small(c);
+				if (p !== pending) return;
+				const { file, session, park } = await check(c, p.input);
+				if (p !== pending || file !== p.file || session !== p.session || !c.isIdle() || !s.at.paneId) throw new Error('The session is no longer idle');
+				parkRole(guiDir, file, s.at.paneId, p.closingAt = cfg.now(), park);
+				const refused = d.closeSelf(false, 'park'); if (refused) throw new Error(refused);
+			} catch (e) {
+				if (p === pending) { cancel(); kit.tell(`Not parked: ${(e as Error).message}`, 'warning'); }
+			}
+		});
+	});
+	return { hint, request, checkBoss, requested: () => !!pending };
+}

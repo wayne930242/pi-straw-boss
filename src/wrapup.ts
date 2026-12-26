@@ -19,6 +19,7 @@ import type { Control } from "./closemain.ts";
 import { dropWrapped, markWrapped } from "./roles.ts";
 import { bossWrote, ENTRY, type Kit } from "./state.ts";
 import { createProbe, type ProbeDeps } from "./stillruns.ts";
+import { parkMain } from './parkmain.ts';
 
 // Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md): a nudge is not permission to wrap. Only boss_wrap reports and closes.
 
@@ -31,6 +32,7 @@ export interface WrapDeps extends ProbeDeps {
 	here: Here;
 	reach: Pick<Reach, "callTower" | "read">;
 	flushMoves(cwd: string): string;
+	questions?(): Promise<string[]>;
 	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	duty(): string;
 	remote(): boolean;
@@ -48,13 +50,16 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const note = (why: string) => noteLedger(guiDir, { kind: "wrap", id: me(), session: me(), workspace: s.at?.workspaceId, why }, cfg.now(), (text) => kit.tell(text, "warning"));
 	const noted = <T extends { details: unknown }>(how: Promise<T>) => how.then((r) => { const o = r.details as { wrapped?: boolean; auto?: boolean }; note(o.wrapped ? (o.auto ? "auto-wrapped" : "wrapped") : "refused"); return r; }, (error: unknown) => { note("refused"); throw error; });
 	const probe = createProbe({ cfg, s, me }, d); // what still runs for this session (stillruns.ts)
-	const lead = leadWrap(kit, d, probe);
+	const lead = leadWrap(kit, d, probe), parking = parkMain(kit, d, probe, name);
+	let parkHint: string | undefined;
 	const ready = async (): Promise<boolean> => {
 		if ((await probe.nudge()).length) return false;
+		parkHint = await parking.hint();
+		if (parkHint) return true;
 		const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed");
 		return open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now()) || lead.nudge(open.length > 0, nudge.clock.dueAt());
 	};
-	const text = () => held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT;
+	const text = () => parkHint ?? (held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT);
 	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), ready, customType: WRAP_MESSAGE, text, underAuto: true });
 	const worker = idleWake(cfg.now, { idleMs: WORKER_IDLE_MS, eligible: () => d.duty() === "worker", ready: async () => !(await probe.strict()).length, customType: WRAP_MESSAGE, text: WORKER_NUDGE, underAuto: true, forLink: true });
 	watchEngaged(kit); // the nudge waits for the session to enter sb's workflow (engaged.ts; boss 2026-12-05)
@@ -73,6 +78,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (!text || text.length > SUMMARY_MAX) return `summary is required: one paragraph of 1 to ${SUMMARY_MAX} characters`;
 	};
 	const finish = async (text: string, auto: boolean, unattended: boolean | "tower" = false, cleanup?: string, delivery?: WrapDelivery) => {
+		await parking.checkBoss();
 		const { saved, command } = delivery ?? {};
 		const line = `${name()} (session ${me()}) wrapped up, ${delivery?.lead ? "the project lead requesting a clean wrap" : unattended === "tower" ? "its work done" : unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
 		try { await d.reach.callTower(line, undefined, false, "milestone", { wrapped: true }); } catch (error) {
@@ -107,6 +113,8 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (wrapping) throw new Error("A wrap is already in progress");
 		wrapping = true;
 		try {
+			if (parking.requested()) throw new Error('Cancel the pending pause with park:false before wrapping');
+			await parking.checkBoss();
 			const result = flow(c, request, signal);
 			return await (request.backlog === "preview" && request.mode === undefined ? result : noted(result));
 		} finally { wrapping = false; }
@@ -134,8 +142,12 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			pi.registerTool({
 				name: "boss_wrap", label: "boss_wrap", description: WRAP_DESCRIPTION,
 				executionMode: "sequential",
-				parameters: Type.Object({ summary: Type.String(), mode: Type.Optional(Type.Unsafe<WrapMode>(Type.String({ enum: ["save", "leave"] }))), backlog: Type.Optional(Type.String()) }),
-				execute: (_id, { summary, mode, backlog }, signal, _update, c) => wrap(c, { summary, mode, backlog }, signal),
+				parameters: Type.Object({ park: Type.Optional(Type.Unknown()), summary: Type.Optional(Type.String()), mode: Type.Optional(Type.Unsafe<WrapMode>(Type.String({ enum: ["save", "leave"] }))), backlog: Type.Optional(Type.String()) }),
+				execute: async (_id, { park, summary, mode, backlog }, signal, _update, c) => {
+					if (park === undefined) return wrap(c, { summary: summary ?? '', mode, backlog }, signal);
+					if (summary !== undefined || mode !== undefined || backlog !== undefined || wrapping || s.remoteOrigin || d.remote()) throw new Error('Use park alone in a local turn');
+					return reply(await parking.request(c, park), { parked: park !== false });
+				},
 			});
 			if (closer || !d.control) return;
 			closer = true;
