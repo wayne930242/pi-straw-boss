@@ -9,7 +9,7 @@ import type { Here } from "../src/heremark.ts";
 import type { Slot } from "../src/server/record.ts";
 import { type Entry, iso, loadMemory, memoryRequest, updateMemory } from "../src/server/towermemory.ts";
 import { pressRequest } from "../src/server/waitpress.ts";
-import { waitList } from "../src/server/waitlist.ts";
+import { openCards, waitList, waitRows } from "../src/server/waitlist.ts";
 import { World } from "./fakes.ts";
 import { parseWaitArgs, runWaitCommand, type WaitCmdDeps } from "../src/waitcmd.ts";
 
@@ -60,7 +60,7 @@ function harness(over: { lang?: "en" | "zh-TW"; interactive?: boolean; auto?: bo
 			if (request.cmd === "boss-waits") {
 				reads++;
 				try {
-					return { ok: true, ...waitList({ slot, now: () => NOW, locale: over.lang ?? "en", auto: () => ({ on: auto }) }, [{ workspace: "wA", label: "Alpha" }, { workspace: "wB", label: "Beta" }], over.head ? { at: "wH" } : undefined, typeof request.workspace === "string" ? request.workspace : undefined, typeof request.own === "string" ? request.own : undefined) };
+					return { ok: true, ...waitList({ slot, now: () => NOW, locale: over.lang ?? "en", auto: () => ({ on: auto }) }, [{ workspace: "wA", label: "Alpha" }, { workspace: "wB", label: "Beta" }], over.head ? { at: "wH" } : undefined, typeof request.workspace === "string" ? request.workspace : undefined, typeof request.own === "string" ? request.own : undefined, request.history === true) };
 				} catch (error) {
 					return { ok: false, error: (error as Error).message };
 				}
@@ -83,6 +83,27 @@ function harness(over: { lang?: "en" | "zh-TW"; interactive?: boolean; auto?: bo
 	};
 }
 const cardSelects = (h: ReturnType<typeof harness>) => h.dialogs.filter((d) => d.kind === "select");
+
+test('RV2-F004: polling a replied card keeps its correction buttons until the answer changes', async t => {
+	const h = harness();
+	h.plant('wA', { id: 'W1', card: card({ ...CHOICE }) as never, state: 'answered', answered: iso(NOW), response: { at: iso(NOW), text: 'Hold', where: 'pi' } });
+	t.mock.timers.enable({ apis: ['setInterval'] });
+	let open = false;
+	h.deps.ui.select = async (_title, options, opts) => {
+		assert.ok(options.some(x => x.includes('Deploy'))); open = true;
+		const tick = async () => { t.mock.timers.tick(2001); await new Promise<void>(resolve => setImmediate(resolve)); };
+		await tick(); assert.equal(opts?.signal?.aborted, false, 'the reply predates the dialog');
+		updateMemory(h.slot, 'wA', NOW + 1, m => { m.entries[0]!.response = { at: iso(NOW + 1), text: 'Deploy', where: 'pi' }; });
+		await tick(); return;
+	};
+	await h.run(''); assert.ok(open); assert.ok(h.told.some(x => x.text.includes('Deploy')), JSON.stringify(h.told));
+});
+test('RV2-F004: an answered row is available for correction, not counted as a wait for you', async () => {
+	const h = harness(); h.plant('wA', { id: 'W1', card: card() as never, state: 'answered', response: { at: iso(NOW), text: 'Hold', where: 'pi' } });
+	h.plant('wA', { id: 'W2', card: card() as never });
+	const rows = waitRows(h.slot, 'wA', NOW).rows; assert.equal(rows.length, 2); assert.equal(openCards(rows), 1);
+	await h.run(''); assert.match(h.dialogs[0]!.title, /\b1\b/);
+});
 
 test("the arguments: nothing, or -w with one workspace; anything else is the usage", () => {
 	assert.deepEqual(parseWaitArgs(""), {});
@@ -112,7 +133,7 @@ test("the list: one row per card across the towers and the head, the pane's own 
 	h.plant(HEAD_KEY, { id: "W1", card: card({ do: "Head thing" }) as never });
 	await h.run("", undefined);
 	const list = h.dialogs[0]!;
-	assert.equal(list.title, "Waits for you (4)");
+	assert.equal(list.title, "Waits for you (3)", "the replied card is still selectable for correction");
 	assert.deepEqual(list.options, [
 		"1. [Beta] Needs you: Beta thing · from app12-print · 12 min ago (you replied)",
 		"2. [head tower] Needs you: Head thing · from app12-print · 12 min ago",
@@ -338,7 +359,7 @@ test("a skip and a reply go on to the next card too; a card that already carries
 	h.plant("wA", { id: "W4", card: card({ do: "pressed before" }) as never, state: "answered", press: { act: "done", at: iso(NOW) } as never });
 	// the list: W4 (pressed), W3, W2, W1. Skip W3, reply to W2, then W1 is the only one left; after it nothing is.
 	await h.run("", /third/, "Skip", "", true, /^Reply to the tower/, "on Monday", "I'm done");
-	assert.deepEqual(h.dialogs.filter((d) => d.kind === "select").map((d) => cardOf(d) ?? d.title), ["Waits for you (4)", "W3", "W2", "W1"]);
+	assert.deepEqual(h.dialogs.filter((d) => d.kind === "select").map((d) => cardOf(d) ?? d.title), ["Waits for you (3)", "W3", "W2", "W1"]);
 	assert.deepEqual(h.sent.map((s) => [s.id, s.act]), [["W3", "decline"], ["W1", "done"]]);
 	assert.equal(h.asked.filter((r) => r.cmd === "tower-event").length, 1);
 });

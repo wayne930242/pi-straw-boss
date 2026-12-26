@@ -100,13 +100,16 @@ async function picker(d: WaitCmdDeps, only: string | undefined): Promise<void> {
 		const zh = d.lang === 'zh-TW', cards = zh ? '查看等待卡片' : 'Show wait cards';
 		const labels = parked.map((r, i) => `${i + 1}. ${zh ? '立即喚醒' : 'Wake now'} · ${r.text}`);
 		const choice = await d.ui.select(zh ? '這些分頁在等你' : 'Tabs waiting for you', [cards, ...labels], opts);
-		if (choice !== cards) return choice && parked[labels.indexOf(choice)] ? void parked[labels.indexOf(choice)]!.wake() : undefined;
+		if (choice !== cards) {
+			if (choice) parked[labels.indexOf(choice)]?.wake();
+			return;
+		}
 	}
 	let from: { key: string; at: number } | undefined, tab: string | undefined, list = false;
 	for (;;) {
 		const { auto, rows } = await read(d, only);
 		if (!rows.length) return from ? undefined : d.tell(w.none);
-		const waits = (r: Row) => pending(r.wait) && !answered.has(keyOf(r));
+		const waits = (r: Row) => r.wait.state !== 'answered' && pending(r.wait) && !answered.has(keyOf(r));
 		let at = 0;
 		if (from) {
 			at = nextOf(rows, from, waits);
@@ -115,21 +118,22 @@ async function picker(d: WaitCmdDeps, only: string | undefined): Promise<void> {
 			at = rows.findIndex((r) => keyOf(r) === tab); tab = undefined;
 			if (at < 0) { list = true; continue; }
 		} else if (rows.length > 1 && (!d.ui.question || list)) {
-			const labels = rows.map((r, i) => rowText(d.lang, d.now(), i + 1, r.tower, r.wait)), pick = await d.ui.select(w.title(rows.length), labels, opts);
+			const labels = rows.map((r, i) => rowText(d.lang, d.now(), i + 1, r.tower, r.wait)), pick = await d.ui.select(w.title(rows.filter(waits).length), labels, opts);
 			at = pick === undefined ? -1 : labels.indexOf(pick);
 			if (at < 0) return;
 		}
 		list = false;
 		const row = rows[at]!, single = rows.length === 1;
+		const version = (r: Row) => r.wait.response?.at ?? r.wait.answered ?? r.wait.press?.at;
 		const cancel = new AbortController();
 		let looking = false, closed = false;
 		const timer = setInterval(async () => {
-			if (looking || closed || !pending(row.wait)) return;
+			if (looking || closed) return;
 			looking = true;
 			try {
 				const fresh = await read(d, only, { history: true });
 				const got = fresh.rows.find(r => keyOf(r) === keyOf(row));
-				if (!closed && (!got || !pending(got.wait))) {
+				if (!closed && (!got || got.wait.at !== row.wait.at || version(got) !== version(row))) {
 					if (got?.wait.response) d.tell(`${row.wait.id}: ${got.wait.response.text}`);
 					cancel.abort();
 				}

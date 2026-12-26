@@ -193,7 +193,7 @@ export function createWaitAsk(d: WaitAskDeps) {
 			const unwatch = d.every(() => void (!looking && !cut && ((looking = true), look().catch(() => {}).finally(() => (looking = false)))), LOOK_MS);
 			try {
 				for (;;) {
-					const done: CardEnd = await card({ lang: d.lang, tell: d.tell, ask: d.ask, memory, ui: shown, workspaces: none, tabs: none, focus: async () => {} }, listed.auto, row.tower, row.wait, { ask: true, ...(remaining.length > 1 ? { next: true } : {}) }, { ...terminalOnlyOpts(), signal: ac.signal }, question ? tabsOf(remaining, at) : undefined);
+					const done: CardEnd = await card({ lang: d.lang, tell: d.tell, ask: q => d.ask(asker ? { ...q, asker } : q), memory, ui: shown, workspaces: none, tabs: none, focus: async () => {} }, listed.auto, row.tower, row.wait, { ask: true, ...(remaining.length > 1 ? { next: true } : {}) }, { ...terminalOnlyOpts(), signal: ac.signal }, question ? tabsOf(remaining, at) : undefined);
 					if (done.kind === "pressed") {
 						const mine = !!own && raisedBy(own, row);
 						if (mine) pressedAt.push({ workspace: row.tower.workspace, id: row.wait.id });

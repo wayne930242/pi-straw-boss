@@ -18,7 +18,7 @@ export async function waitReply(d: PressDeps, workspace: string, json: Record<st
 			return entry;
 		});
 		const to = raiserOf(d, e.card?.from?.id);
-		if (e.response && !secretShaped(text) && to && !to.startsWith("link:")) await deliver(d, to, `The boss replied to ${e.id} (${e.card!.do}): ${JSON.stringify(text)}`, e.id);
+		if (e.response && !secretShaped(text) && to && !to.startsWith("link:") && !(via === 'ask' && json.asker === to)) await deliver(d, to, `The boss replied to ${e.id} (${e.card!.do}): ${JSON.stringify(text)}`, e.id);
 		return { status: 200, body: { id: e.id } };
 	} catch (error) { return failure(error); }
 }
@@ -28,9 +28,12 @@ export function noteWaitAnswer(slot: Slot, workspace: string, now: number, json:
 	try {
 		updateMemory(slot, workspace, now, m => {
 			const e = findWait(m, json.id), owner = e.item?.session ?? e.card?.from?.id;
-			if (!owner || owner.startsWith("link:") || typeof json.item !== "string" || !/^t_[a-z2-7]{10}$/.test(json.item) || (e.item && e.item.uid !== json.item) || !e.response || e.response.at !== json.at || successorOf(owner, handovers(slot.stateDir), "") !== json.session) throw new Refused("Not the current answer or its todo");
-			// A token-only match has just lost its wait token. Keep the binding for corrections.
-			e.item ??= { session: owner, uid: json.item };
+			if (!owner || owner.startsWith("link:") || !e.response || e.response.at !== json.at || successorOf(owner, handovers(slot.stateDir), "") !== json.session) throw new Refused("Not the current answer or its todo");
+			// A negative lookup cannot clear an explicit binding. A token match keeps the binding for corrections.
+			if (json.noItem !== true || e.item) {
+				if (typeof json.item !== 'string' || !/^t_[a-z2-7]{10}$/.test(json.item) || e.item && e.item.uid !== json.item) throw new Refused('Not the current todo');
+				e.item ??= { session: owner, uid: json.item };
+			}
 			e.todoNoted = e.response.at;
 		});
 		return { status: 200, body: { noted: true } };

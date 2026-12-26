@@ -59,6 +59,11 @@ export function waitRows(slot: Slot, key: string, now: number, history = false):
 	const { memory, problem } = readMemory(slot, key, now);
 	if (problem) return { rows: [], problem };
 	const rows = rowsFromMemory(memory, now);
+	// The normal picker needs the answer version, not the text from a history read.
+	for (const row of rows) {
+		const at = memory.entries.find(e => e.id === row.id)?.response?.at;
+		if (at) row.answered = at;
+	}
 	if (history) for (const e of memory.entries) {
 		if (e.kind !== "wait" || e.for !== "boss" || !e.card) continue;
 		const row = rows.find(r => r.id === e.id);
@@ -110,7 +115,7 @@ export function waitList(d: ListDeps, towers: Target[], head: { at?: string } | 
 }
 
 /** How many of the rows wait for the boss: open, and not pressed (a secret's first step still waits for its entry). */
-export const openCards = (rows: readonly WaitRow[]): number => rows.filter((r) => r.state === "open" && (!r.press || r.press.act === "secret")).length;
+export const openCards = (rows: readonly WaitRow[]): number => rows.filter((r) => r.state === "open" && !r.response && (!r.press || r.press.act === "secret")).length;
 
 /** The lines a poll carries for one tower's rows. */
 export function digestOf(rows: WaitRow[], auto: boolean): WaitDigest {

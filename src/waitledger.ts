@@ -25,7 +25,7 @@ export function offerWaitItem(kit: Kit, r: Row, rows: Row[]) {
 }
 /** No writer ever edits another session's file. A ledger can handle the event itself; older ones use the nested todo tool while a tool is running. */
 export async function syncWaitAnswers(kit: Kit, ask: Ask | undefined, ctx?: Pick<ExtensionToolContext, "executeTool">) {
-	if (!ask || !local(kit) || !tasks(kit).length) return;
+	if (!ask || !local(kit)) return;
 	const sessionId = kit.me(), found = await history(ask).catch(() => undefined);
 	if (!found) return;
 	const handed = handovers(kit.guiDir);
@@ -33,8 +33,14 @@ export async function syncWaitAnswers(kit: Kit, ask: Ask | undefined, ctx?: Pick
 		const answer = r.wait.response, from = r.wait.card?.from?.id, key = keyOf(r);
 		if (!answer || !from || (from !== sessionId && successorOf(from, handed, "") !== sessionId)) continue;
 		if (!local(kit) || kit.me() !== sessionId) return;
-		const t = match(r, found.rows, tasks(kit));
-		if (!t) continue;
+		const all = tasks(kit), t = match(r, found.rows, all);
+		if (!t) {
+			// An unbound answer is pending only until its raiser has checked. Ambiguous tokens stay pending.
+			if (!r.wait.item && !all.some(x => tokens(x).some(token => names(r, [r]).has(token)))) {
+				await ask({ cmd: 'tower-memory', workspace: r.tower.workspace, via: 'ask', json: { op: 'wait-noted', id: r.wait.id, session: sessionId, noItem: true, at: answer.at } }, { start: 'never' }).catch(() => undefined);
+			}
+			continue;
+		}
 		const request = { v: 1, sessionId, item: t.uid, workspace: r.tower.workspace, card: r.wait.id, answer, out: undefined as Promise<{ ok: boolean }> | undefined };
 		try {
 			if (t.metadata?.waitAnswers?.[key]?.at !== answer.at) {

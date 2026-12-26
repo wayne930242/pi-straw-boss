@@ -1,4 +1,5 @@
 import { iso } from "./phrase.ts";
+import { rotatedTo } from '../rotationmarks.ts';
 import { attentionChanged } from "../attention/change.ts";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -253,7 +254,7 @@ export const restatable = (m: Memory, id: string): Entry | undefined => m.entrie
  * A wait for the boss as a card (docs/specs/2026-11-07-wait-cards.md): `checked` is `checkCard`'s pass, `raiser` the session the net named for its `from` (undefined for `self`). `text` is the card's `do`, so every reader of `text` keeps working.
  * A card that `restates` a wait drops the old one in the same write, and the old one's place is free for it under the cap.
  */
-export function addCardWait(m: Memory, now: number, run: string, checked: Extract<ReturnType<typeof checkCard>, { ok: true }>, raiser: Raiser | undefined, parked = false): Entry {
+export function addCardWait(m: Memory, now: number, run: string, checked: Extract<ReturnType<typeof checkCard>, { ok: true }>, raiser: Raiser | undefined, parked = false, current = (id: string) => id): Entry {
 	const old = checked.restates ? restatable(m, checked.restates) : undefined;
 	if (checked.restates) {
 		if (!old) throw new Refused(`No such wait ${checked.restates} to restate`);
@@ -265,7 +266,8 @@ export function addCardWait(m: Memory, now: number, run: string, checked: Extrac
 	// After the boss answers, a follow-up is a new decision even when it carries the same raiser.
 	const pending = old?.state === "open" ? old : undefined;
 	// A clarification by the same raiser keeps the card and todo, but not the reply or deadline of the earlier question.
-	const follow = old?.state === "answered" && old.response && !old.press && old.card?.from?.id === from?.id ? old : undefined;
+	const same = old?.card?.from?.id === from?.id || old?.card?.from && from && current(old.card.from.id) === current(from.id);
+	const follow = old?.state === "answered" && old.response && !old.press && same ? old : undefined;
 	const due = Math.min(pending?.due ? Date.parse(pending.due) : Infinity, checked.dueMin === undefined ? Infinity : now + checked.dueMin * 60_000);
 	const entry: Entry = { id: follow?.id ?? idFor(m, "wait"), kind: "wait", text: card.do, by: "run", via: "run", at: pending?.at ?? iso(now), run, for: "boss", state: "open", card,
 		...(checked.item ? { item: checked.item } : follow?.item ? { item: follow.item } : pending?.item && pending.item.session === from?.id ? { item: pending.item } : {}),
@@ -492,7 +494,7 @@ export function memorySummary(m: Memory, now: number): MemorySummary {
 		...(raisers.length ? { [restRaisers]: raisers } : {}),
 		rev: m.rev, standing: m.entries.filter((e) => e.kind === "standing").length, decisions: m.entries.filter((e) => e.kind === "decision").length, waits: m.entries.filter(shown).length,
 		// A boss wait that was resolved or declined stays until the sweep drops it (24 h): the page draws it struck through, with what became of it.
-		bossWaits: m.entries.filter((e) => e.for === "boss" && (shown(e) || (e.kind === "wait" && e.state === "resolved"))).map((e) => ({ id: e.id, text: waitSubject(e), at: e.at, ...(e.response && e.todoNoted !== e.response.at && { todoPending: true as const }), ...(e.state === "answered" && e.answered ? { answered: e.answered } : {}), ...(e.state === "resolved" ? { state: "resolved" as const, ...(e.outcome ? { outcome: e.outcome } : {}), ...(e.ended ? { ended: e.ended } : {}), ...(e.settled ? { settled: settledView(e.settled) } : {}) } : {}), ...(e.card ? { card: e.card } : {}), ...(e.press ? { press: e.press } : {}), ...(e.parked ? { parked: true as const } : {}), ...(e.listed ? { listed: true as const } : {}), ...(e.returned ? { returned: e.returned } : {}) })), proposals: m.proposals.map(proposalView),
+		bossWaits: m.entries.filter((e) => e.for === "boss" && (shown(e) || (e.kind === "wait" && e.state === "resolved"))).map((e) => ({ id: e.id, text: waitSubject(e), at: e.at, ...(e.response && e.todoNoted !== e.response.at && (e.item || e.card?.from && !e.card.from.id.startsWith('link:')) && { todoPending: true as const }), ...(e.state === "answered" && e.answered ? { answered: e.answered } : {}), ...(e.state === "resolved" ? { state: "resolved" as const, ...(e.outcome ? { outcome: e.outcome } : {}), ...(e.ended ? { ended: e.ended } : {}), ...(e.settled ? { settled: settledView(e.settled) } : {}) } : {}), ...(e.card ? { card: e.card } : {}), ...(e.press ? { press: e.press } : {}), ...(e.parked ? { parked: true as const } : {}), ...(e.listed ? { listed: true as const } : {}), ...(e.returned ? { returned: e.returned } : {}) })), proposals: m.proposals.map(proposalView),
 	};
 }
 /** The memory as the panel reads it, swept as of `now`. */
@@ -633,7 +635,7 @@ export async function memoryTool(env: ToolEnv, args: Record<string, unknown>): P
 		const { value } = updateMemory(slot, workspace, now, (m) => {
 			const again = checkCard(args, ctxOf(m));
 			if (!again.ok) throw new Error(refusalText(again.lines));
-			return addCardWait(m, now, env.run, note ? { ...again, card: { ...again.card, happened: cut(`${again.card.happened} ${note}`, CARD_HAPPENED_NOTE) } } : again, raiser, env.auto?.on() === true);
+			return addCardWait(m, now, env.run, note ? { ...again, card: { ...again.card, happened: cut(`${again.card.happened} ${note}`, CARD_HAPPENED_NOTE) } } : again, raiser, env.auto?.on() === true, id => rotatedTo(slot.stateDir, id));
 		});
 		logged("add", value);
 		if (lapsed(value, now)) return { text: `Noted [${value.id}]: ${checked.restates} was replaced, but the wait has lapsed. Resolve it; do not ask again.`, details: { id: value.id } };

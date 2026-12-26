@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadRecord, parkRole, recordPath } from "../src/roles.ts";
 import { readLedger } from '../src/revive.ts';
+import { rotatedTo } from '../src/rotationmarks.ts';
 import { afterEach, beforeEach, test } from "node:test";
 import { callControl } from "../src/server/socket.ts";
 import { addCardWait, loadMemory, memorySummary, updateMemory } from "../src/server/towermemory.ts";
@@ -180,6 +181,32 @@ test("a card box reply carries the boss's words once, with the original wait id"
 	assert.match(tw.client("sb-tower-wa")!.sent.at(-1)!.text, /Red|red/);
 	assert.match(words(await c.tool("boss_wait_ask", { ids })), /Red/);
 	assert.match(JSON.stringify(ledger.state.tasks[0]?.metadata?.waitAnswers), /Red/);
+});
+
+test('RV2-F003: the raiser hears a reply in its own dialog only once', async () => {
+	const { c } = await raiser(), q = await dialog(c);
+	q.dialog.settle((q.dialog.second as string[]).find(x => x.includes('Reply')));
+	assert.match(words(await q.result), /typed/); assert.equal(loadMemory(tw.slot, 'wA').memory.entries[0]?.response?.text, 'typed');
+	assert.equal(tw.client('sb-tower-wa')!.sent.filter(m => m.text.includes('kind=wait_card')).length, 0);
+});
+test('RV2-F005: no pending mark for a tower card or once the raiser reports no matching todo', async () => {
+	const { c, ledger } = await raiser(); ledger.commit([]);
+	updateMemory(tw.slot, 'wA', Date.now(), m => { delete m.entries[0]!.item; });
+	await ask({ cmd: 'tower-event', workspace: 'wA', answers: 'W1', text: 'Use blue' });
+	await c.tool('boss_wait_ask', { ids }); assert.equal(pending(), undefined);
+});
+test('RV2-F005: a tower-only card has no session to acknowledge a todo', async () => {
+	updateMemory(tw.slot, 'wA', Date.now(), m => { delete m.entries[0]!.item; delete m.entries[0]!.card!.from; });
+	await ask({ cmd: 'tower-event', workspace: 'wA', answers: 'W1', text: 'Use blue' });
+	assert.equal(pending(), undefined);
+});
+test('RV2-F009: a rotated raiser asking back keeps the question id and todo binding', async () => {
+	await ask({ cmd: 'tower-event', workspace: 'wA', answers: 'W1', text: 'Which size?' }); transfer('charlie', 'delta', true);
+	const { value } = updateMemory(tw.slot, 'wA', Date.now(), m => {
+		m.next.W = 2; const { from, ...card } = m.entries[0]!.card!;
+		return addCardWait(m, Date.now(), 'run', { ok: true, restates: 'W1', from: { id: 'delta' }, card: { ...card, do: 'Which size?' } }, { ...from!, id: 'delta' }, false, id => rotatedTo(tw.stateDir, id));
+	});
+	assert.equal(value.id, 'W1'); assert.equal(value.item?.uid, uid); assert.equal(value.response, undefined);
 });
 
 test("F008: after a reply the raiser can ask back on the same card with a new question", async () => {
