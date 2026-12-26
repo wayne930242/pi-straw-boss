@@ -13,7 +13,7 @@ import type { LoadedList } from "../src/contracts/loaded.ts";
 const rule = 'Always read this.\n<team_work>\nnot an extension\n</team_work>\n' + '字'.repeat(70000);
 const prompt = ['Forced preface', '<tools>\npi\n</tools>', `<project_context>\n<project_instructions path="/work/AGENTS.md">\n${rule}\n</project_instructions>\n</project_context>`,
 	'<skills>\n<available_skills>\n  <skill>\n    <name>lookup</name>\n    <description>A &amp; B</description>\n    <location>/work/SKILL.md</location>\n  </skill>\n</available_skills>\n</skills>', '<team_work>\nreal extension\n</team_work>', '<cwd>\n/work\n</cwd>'].join('\n\n');
-function world(t: TestContext) {
+function world(t: TestContext, sources?: { source: string; path: string }[]) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), 'loaded-'))), file = join(dir, 'agent.jsonl');
 	writeFileSync(join(dir, 'gui.json'), JSON.stringify({ ownerSession: 'G', pid: process.pid }));
 	writeFileSync(file, '');
@@ -29,8 +29,8 @@ function world(t: TestContext) {
 			(gui ? ask : receive)({ type: 'message', owner, fromSessionId: gui ? 'G' : 'S', payload });
 		} });
 	} }, on: (name: string, h: (e: object, ctx: object) => void) => handlers.set(name, [...(handlers.get(name) ?? []), h]),
-	getActiveTools: () => ['a', 'b'], getAllTools: () => ['a', 'b', 'disabled'].map(name => ({ name, description: name + ' description', parameters: { type: 'object' }, sourceInfo: { source: 'npm:@a/pkg@7.2.1' } })) }) as unknown as ExtensionAPI;
-	const ctx = { cwd: '/work', getContextUsage: () => ({ tokens: 30000 as number | null, contextWindow: 50000 }), getSystemPrompt: () => (++reads, prompt), sessionManager: { getSessionFile: () => file, getBranch: (): object[] => [] } };
+	getActiveTools: () => sources?.map(s => s.path) ?? ['a', 'b'], getAllTools: () => (sources?.map(s => s.path) ?? ['a', 'b', 'disabled']).map((name, i) => ({ name, description: name + ' description', parameters: { type: 'object' }, sourceInfo: sources?.[i] ?? { source: 'npm:@a/pkg@7.2.1' } })) }) as unknown as ExtensionAPI;
+	const ctx = { cwd: '/work', getContextUsage: () => ({ tokens: 30000 as number | null, contextWindow: 50000 }), getSystemPrompt: () => (++reads, prompt), sessionManager: { getSessionFile: () => file, getBranch: (): object[] => [{ id: '1', type: 'message', parentId: null, message: { role: 'user', content: 'hello' } }] } };
 	const fire = (name: string) => handlers.get(name)?.forEach(h => h({}, ctx));
 	const bridge = startBridge(api(false), { dir, env: { HERDR_PANE_ID: 'p', PI_INTERCOM_SESSION_ID: 'S' }, local: () => undefined, close: () => undefined });
 	const hub = createHub(api(true), 'G', bridge);
@@ -82,18 +82,43 @@ test('compaction keeps the tail, one summary, and custom messages apart by type;
 	assert.deepEqual(a.groups.find(g => g.kind === 'extensions')?.rows.map(r => r.tokens), [2, 2]);
 });
 
-test('opaque forced prompts and bare text stay unattributed; estimates scale down, including to zero', async t => {
+test('before a first message and at zero usage, count the opening material and say this is not a compaction', async t => {
+	const w = world(t);
+	for (const tokens of [0, 50]) {
+		if (tokens) w.ctx.sessionManager.getBranch = () => [];
+		w.ctx.getContextUsage = () => ({ tokens, contextWindow: 50000 });
+		const a = await w.list(); assert.ok(a.total > 500); assert.equal(a.estimated, true); assert.equal(a.opening, true);
+		assert.equal(a.groups.reduce((n, g) => n + g.tokens, 0), a.total);
+	}
+});
+
+test('opaque forced prompts and bare text stay unattributed; positive estimates scale down', async t => {
 	const w = world(t);
 	for (const text of ['forced <skill>xxx</skill>', 'bare text', '']) {
 		w.ctx.getSystemPrompt = () => text;
-		assert.deepEqual((await w.list()).groups.map(g => g.kind).sort(), ['rest', 'tools']);
+		assert.deepEqual((await w.list()).groups.map(g => g.kind).sort(), ['rest', 'talk', 'tools']);
 	}
 	w.ctx.getSystemPrompt = () => prompt;
-	for (const tokens of [0, 1, 97, 15000]) {
+	for (const tokens of [1, 97, 15000]) {
 		w.ctx.getContextUsage = () => ({ tokens, contextWindow: 50000 }); const a = await w.list();
 		assert.equal(a.total, tokens); assert.equal(a.groups.reduce((n, g) => n + g.tokens, 0), tokens);
 		for (const g of a.groups) { assert.ok(g.tokens >= 0); if (g.kind !== 'rest') assert.equal(g.rows.reduce((n, r) => n + r.tokens, 0), g.tokens); }
 	}
+});
+
+test('a closing section tag quoted inside a rule is still part of that file', async t => {
+	const w = world(t), body = 'Before\n</project_context>\nAfter';
+	w.ctx.getSystemPrompt = () => prompt.replace(rule, body);
+	const rows = (await w.list()).groups.flatMap(g => g.rows);
+	assert.equal(rows.find(r => r.kind === 'rule')?.preview, body);
+	assert.equal(rows.find(r => r.kind === 'extension')?.preview, 'real extension');
+});
+
+test('tools name the actual file, folder or Git repository, not the transport', async t => {
+	const w = world(t, [{ source: 'auto', path: '/mine/one.ts' }, { source: 'auto', path: '/mine/two.ts' },
+		{ source: 'local', path: '/mine/calendar/index.ts' }, { source: 'cli', path: '/mine/extra.js' }, { source: 'git:github.com/org/clock.git@main', path: '/src/index.ts' }]);
+	const rows = (await w.list()).groups.find(g => g.kind === 'tools')!.rows;
+	assert.deepEqual(rows.map(r => r.name).sort(), ['calendar', 'clock', 'extra.js', 'one.ts', 'two.ts']);
 });
 
 test('before reload, missing APIs and failures stay distinct; no text in errors, notices or logs', async t => {

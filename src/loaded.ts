@@ -17,7 +17,8 @@ interface Part extends Omit<LoadedRow, "id" | "preview"> { group: LoadedGroup["k
 /** Consume one whole outer section at a time. In particular a block of examples in AGENTS.md
  * is opaque: never run the outer matcher on it. Unrecognised prose and pi's framing stay together. */
 function promptParts(prompt: string, cwd: string, add: (p: Part) => void) {
-	const block = /^<([a-z][a-z0-9_-]*)>\n([\s\S]*?)\n<\/\1>$/gm;
+	// pi separates top-level sections with a blank line. A closer in a quoted example is not enough.
+	const block = /(?:^|\n)<([a-z][a-z0-9_-]*)>\n([\s\S]*?)\n<\/\1>(?=\n\n<[a-z][a-z0-9_-]*>\n|\s*$)/g;
 	for (const [, tag, body] of prompt.matchAll(block)) {
 		if (tag === "project_context") {
 			for (const [, path, text] of body.matchAll(/^<project_instructions path="(.*)">\n([\s\S]*?)\n<\/project_instructions>$/gm)) {
@@ -38,6 +39,18 @@ function promptParts(prompt: string, cwd: string, add: (p: Part) => void) {
 	}
 }
 
+function toolOrigin(source: string | undefined, path: string, name: string) {
+	if (source === "local" || source === "auto" || source === "cli") {
+		const file = path && basename(path);
+		return { name: file ? (/^index\.[cm]?[jt]s$/.test(file) ? basename(dirname(path)) : file) : name, source: path && short(path) };
+	}
+	if (source?.startsWith("git:")) {
+		const repo = basename(source.slice(4).split(/[?#]/)[0]).split("@")[0].replace(/\.git$/, "");
+		return { name: repo || name, source };
+	}
+	return { name: source ?? name, source };
+}
+
 function parts(pi: ExtensionAPI, ctx: ExtensionContext) {
 	const rows = new Map<string, Part>();
 	function add(p: Part) {
@@ -56,12 +69,13 @@ function parts(pi: ExtensionAPI, ctx: ExtensionContext) {
 		if (!active.has(tool.name)) continue;
 		const source = tool.sourceInfo?.source, npm = source?.match(/^npm:((?:@[^/]+\/)?[^@]+)(?:@.*)?$/)?.[1];
 		const text = `${tool.name}\n${tool.description}\n${JSON.stringify(tool.parameters)}`;
-		add({ group: "tools", kind: "package", name: npm ?? source ?? tool.name, source, text, tokens: size(text),
+		add({ group: "tools", kind: "package", ...(npm ? { name: npm, source } : toolOrigin(source, tool.sourceInfo?.path, tool.name)), text, tokens: size(text),
 			...(npm && { target: { kind: "packages", name: npm, id: digest(`npm:${npm}`), ...(tool.sourceInfo.scope === "project" && { project: digest(ctx.cwd) }) } }) });
 	}
 	// pi applies the last checkpoint, its retained tail and later context edits. System entries
 	// are patches to the prompt above, not a second copy. Conversation counts need no transcript.
-	for (const m of buildSessionContext(ctx.sessionManager.getBranch()).messages) {
+	const { messages } = buildSessionContext(ctx.sessionManager.getBranch());
+	for (const m of messages) {
 		if (m.role === "system" || (m.role === "bashExecution" && m.excludeFromContext)) continue;
 		const tokens = estimateTokens(m);
 		if (m.role === "custom") {
@@ -73,7 +87,7 @@ function parts(pi: ExtensionAPI, ctx: ExtensionContext) {
 			add({ group: "talk", kind: m.role === "user" || m.role === "assistant" ? m.role : "result", name: "", tokens });
 		}
 	}
-	return { rows, own };
+	return { rows, own, empty: !messages.some(m => m.role !== "system" && m.role !== "custom") };
 }
 
 /** The same read for the local hub and the broker. Fail closed: not even an exception message
@@ -85,12 +99,13 @@ export function loaded(pi: ExtensionAPI, ctx: ExtensionContext, id?: string): Lo
 			return { old: "pi", ...(usage && { window: usage.contextWindow, total: usage.tokens ?? undefined, at: compactPoint(ctx) }) };
 		}
 		if (!usage?.contextWindow) return;
-		const { rows, own } = parts(pi, ctx);
+		const { rows, own, empty } = parts(pi, ctx);
 		if (id !== undefined) {
 			const text = rows.get(id)?.text;
 			return text === undefined ? undefined : { text: clip(text, TEXT_LIMIT), cut: text.length > TEXT_LIMIT };
 		}
-		const sum = [...rows.values()].reduce((n, p) => n + p.tokens, 0), total = usage.tokens ?? sum + own;
+		const opening = empty || usage.tokens === 0, estimated = opening || usage.tokens == null;
+		const sum = [...rows.values()].reduce((n, p) => n + p.tokens, 0), total = estimated ? sum + own : usage.tokens!;
 		const groups = new Map<LoadedGroup["kind"], LoadedGroup>();
 		// Round cumulative boundaries, not independent shares, so the last one lands on total.
 		let raw = 0, used = 0;
@@ -105,6 +120,6 @@ export function loaded(pi: ExtensionAPI, ctx: ExtensionContext, id?: string): Lo
 		groups.set("rest", { kind: "rest", tokens: total - used, rows: [] });
 		const biggest = (a: { tokens: number }, b: { tokens: number }) => b.tokens - a.tokens;
 		for (const g of groups.values()) g.rows.sort(biggest);
-		return { total, window: usage.contextWindow, at: compactPoint(ctx), estimated: usage.tokens == null, groups: [...groups.values()].sort(biggest) };
+		return { total, window: usage.contextWindow, at: compactPoint(ctx), estimated, ...(opening && { opening: true }), groups: [...groups.values()].sort(biggest) };
 	} catch { return; }
 }
