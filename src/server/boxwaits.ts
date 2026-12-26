@@ -1,15 +1,31 @@
 import { join } from 'node:path';
 import { nameOf } from '../reach.ts';
-import { seatMain } from '../seat.ts';
+import { boxRecord, seatMain } from '../seat.ts';
+import { HEAD_KEY, towerDir, towerKeys } from './towerstore.ts';
+import type { Slot } from './record.ts';
 import { awakeBetween, readSlept } from './awake.ts';
 import type { LinkWait, WaitsDeps, Who } from './linkwaits.ts';
 import { addCardWait, updateMemory } from './towermemory.ts';
 
 export type Net = Awaited<ReturnType<WaitsDeps['net']>>;
 export interface BoxRow { ws: string; w: LinkWait }
-export interface BoxMarks { boxOrigin?: true; boxReminder?: boolean; boxWarned?: boolean; vacantSince?: number; dutyId?: string }
+export interface BoxMarks { boxOrigin?: true; boxReminder?: boolean; boxWarned?: boolean; vacancyWarned?: boolean; vacantSince?: number; dutyId?: string }
 export const boxId = (ws: string, n: number, home: string) => `L${n}${ws === home ? '' : `@${ws}`}`;
-export const boxMatter = (d: WaitsDeps, w: LinkWait) => w.dir === 'in' && !w.owner && !w.recipient && !w.noteOn && !w.noteSlot && !w.delegated && !w.card && (d.box?.(w.team, w.device) ?? w.boxOrigin) === true;
+export const boxMatter = (d: WaitsDeps, w: LinkWait) => w.dir === 'in' && !w.owner && w.re === undefined && !w.reportFor && !w.recipient && !w.noteOn && !w.noteSlot && !w.delegated && !w.card && (d.box?.(w.team, w.device) ?? w.boxOrigin) === true;
+/** Active head aliases and HEAD_KEY can address the same ledger. Prefer the live address. */
+export function waitFolders(slot: Slot, live: string[] = []) {
+	const paths = new Set<string>();
+	const keys = towerKeys(slot).map(key => key.replace(/\.([0-9a-f]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16))));
+	return [...live, ...keys, HEAD_KEY].filter(ws => {
+		const path = towerDir(slot, ws);
+		if (paths.has(path)) return false;
+		paths.add(path); return true;
+	});
+}
+export function dutyReserved(d: WaitsDeps) {
+	const record = boxRecord(d.slot.stateDir).read();
+	return !!record.heir && (record.until ?? 0) > d.now();
+}
 export function dutyOf(d: WaitsDeps, net: Net) {
 	const seat = seatMain(d.slot.stateDir, 'boxes', 'local', 'standing', net.sessions, net.ps);
 	if (seat?.pane.workspace_id && !seat.pane.tokens?.sb_opened_by?.startsWith('link:')) return { ws: seat.pane.workspace_id, id: seat.session.id, name: nameOf(seat.session) || seat.session.id };
@@ -23,9 +39,10 @@ export async function sweepBoxes(d: WaitsDeps, rows: BoxRow[], net: Net, mark: (
 	const catchup: BoxRow[] = [], remind: BoxRow[] = [];
 	for (const row of rows) {
 		const { w } = row;
+		if (duty && (w.vacantSince !== undefined || w.gone)) mark(row, {vacantSince:undefined, vacancyWarned:undefined, gone:0});
 		if (duty && w.dutyId !== duty.id) catchup.push(row);
-		else if (duty && !w.boxReminder && age(w.since) >= TWO) remind.push(row);
-		else if (!duty && w.vacantSince === undefined) mark(row, { vacantSince: w.dutyId ? now : w.since, dutyId: undefined });
+		else if (duty && w.kind !== 'notice' && !w.boxReminder && age(w.since) >= TWO) remind.push(row);
+		else if (!duty && w.vacantSince === undefined) mark(row, { vacantSince: w.since });
 	}
 	const due = [...catchup, ...remind];
 	if (duty && due.length) {
@@ -36,10 +53,11 @@ export async function sweepBoxes(d: WaitsDeps, rows: BoxRow[], net: Net, mark: (
 			for (const row of due) if (age(row.w.since) >= TWO) mark(row, { boxReminder: true });
 		}
 	}
-	const overdue = rows.filter(({w}) => duty ? age(w.since) >= 2*TWO : age(w.vacantSince ?? (w.dutyId ? now : w.since)) >= TWO);
+	const overdue = rows.filter(({w}) => w.kind !== 'notice' && (duty ? !w.boxWarned && age(w.since) >= 2*TWO : !w.vacancyWarned && age(w.vacantSince ?? w.since) >= TWO));
 	if (!overdue.length) return;
-	if (!rows.some(r => r.w.boxWarned)) {
-		const lang = d.locale(), n = rows.length;
+	const lang = d.locale(), n = rows.filter(r => r.w.kind !== 'notice').length;
+	for (const ws of new Set([overdue[0]!.ws, ...d.workspaces()])) {
+		if (!d.workspaces().includes(ws)) continue;
 		const body = lang === 'en' ? {
 			happened: duty ? `The duty has not answered ${overdue.length} box matters for 4 h.` : `Nobody holds the duty seat. ${n} box matters wait.`,
 			do: 'Check the duty main or appoint one. Mark this reminder done when checked.', after: 'The box matters stay open. No answer goes to a device.',
@@ -47,7 +65,13 @@ export async function sweepBoxes(d: WaitsDeps, rows: BoxRow[], net: Net, mark: (
 			happened: duty ? `值守已有 4 小時未回覆 ${overdue.length} 件無人機器的事項。` : `值守席目前空缺，有 ${n} 件無人機器的事項待處理。`,
 			do: '請查看值守或指派一位值守，確認後按完成。', after: '原事項仍待處理，不會回覆任何裝置。',
 		};
-		updateMemory(d.slot, overdue[0]!.ws, now, m => addCardWait(m, now, 'box-duty', { ok: true, card: { type: 'action', lang, ...body }, from: 'self' }, undefined, d.autoOn?.() === true));
+		try {
+			updateMemory(d.slot, ws, now, m => addCardWait(m, now, 'box-duty', { ok: true, card: { type: 'action', lang, ...body }, from: 'self' }, undefined, d.autoOn?.() === true));
+		} catch (error) {
+			d.log('box-duty-warning-deferred', {ws, error:String(error).slice(0,160)});
+			continue;
+		}
+		for (const row of overdue) mark(row, duty ? {boxWarned:true} : {vacancyWarned:true});
+		return;
 	}
-	for (const row of rows) if (!row.w.boxWarned) mark(row, { boxWarned: true });
 }

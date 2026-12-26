@@ -46,6 +46,6 @@ test('deleting a pool copy preserves a witnessed completion, but a return closes
 	assert.deepEqual(returned(snapshot('deleted')).closed, [{ id: key.id }]);
 });
 test('no partial, inferred or malformed link lists', () => {
-	for (const s of ['CI car:817d7ebf1', '817d7ebf1', '2026-12-09-a', 'unknown:x', undefined]) assert.equal(parseLinks(s), undefined);
+	for (const s of ['wait:W12','wait:123456789ab','wait:123456789ABC','wait:123456abcdef0','CI car:817d7ebf1', '817d7ebf1', '2026-12-09-a', 'unknown:x', undefined]) assert.equal(parseLinks(s), undefined);
 	for (const s of ['car:123456', 'car:1234567 later', 'car:1234567 foo:bar', 'car:1234567 ticketX', 'train:2026-02-31-z', 'item:../escape', 'todo:123#1', 'todo:abcdefff#0', 'ticket:', 'ticket:a@b', 'release:a/../b@1.0']) assert.equal(parseLinks(s), 'invalid', s);
 });

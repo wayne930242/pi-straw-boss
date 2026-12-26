@@ -1,5 +1,6 @@
 import type { LinkFact, Say, Taken } from "../claims.ts";
 import { restrictLabel } from "../link/text.ts";
+import { tracksRelease } from '../pool/releases.ts';
 import { parseLinks } from "../pool/links.ts";
 import { devicePool, poolLinks } from "../pool/store.ts";
 import { type CarFile, endOf } from "../train/cars.ts";
@@ -24,7 +25,7 @@ export async function linkFacts(stateDir: string, cars: readonly CarFile[], link
 		if (f.state === "open") return [link, { state: f.knownOpen || (!f.unknown && !link.startsWith("todo:")) ? "open" : "unknown" }];
 		if (f.state === "ambiguous") return [link, { state: "unknown" }];
 		const end = link.startsWith("car:") ? cars.flatMap((c) => (c.car.head.startsWith(link.slice(4)) ? Date.parse(endOf(c)?.at ?? "") : [])).find(Number.isFinite) : undefined;
-		return [link, { state: "ended", ...(end !== undefined && { at: end }) }];
+		return [link, { state: "ended", ...(link.startsWith('wait:') && {outcome:f.detail?.slice(2)}), ...(end !== undefined && { at: end }) }];
 	})));
 }
 
@@ -64,7 +65,7 @@ export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | und
 		const slips = o.slips?.() ?? [], known = poolLinks(o.slot.stateDir), items = devicePool(o.slot.stateDir) ?? [], resolve = parkResolver(o.slot.stateDir, Date.now(), cars, ref => todoPlace(ref, slips));
 		return Promise.all(links.map(async link => {
 			const fact = await resolve(link);
-			if (strict && link.startsWith('release:') && fact.state === 'open') return `${link} has no confirmed release yet`;
+			if (strict && link.startsWith('release:') && fact.state === 'open' && !await tracksRelease(o.slot.stateDir,link)) return `${link} has no tracked app and environment`;
 			if (strict && link.startsWith('todo:') && fact.state === 'open' && !fact.knownOpen) return `${link} has no live todo`;
 			if (fact.unknown || fact.state === 'ambiguous') return `${link} is unclear or unknown`;
 			// The store says nothing of a ticket that is still open: its record does.

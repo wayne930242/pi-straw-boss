@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { commandOwner, commandRecord } from "../src/seat.ts";
+import { boxRecord, commandOwner, commandRecord } from "../src/seat.ts";
 import { quoted } from '../src/commandseat.ts';
 import { boardCommand } from "../src/boardcmd.ts";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
@@ -38,6 +38,7 @@ test('box duty is a separate confirmed standing seat and passes to the successor
 	await assert.rejects(take(b), /alpha/);
 	const next = await handover(a);
 	assert.equal(holder(), next.id); assert.equal(next.dialogs.length, 0);
+	await next.stop('reload'); assert.equal(boxRecord(world.stateDir).read().heir,next.id);
 });
 const ask = (a: Agent) => a.tool("call_peer", { to: "command", message: "Can you ask about the blue version?" });
 const handover = async (a: Agent) => {

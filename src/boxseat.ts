@@ -1,5 +1,5 @@
 import { asBoss } from './autoscope.ts';
-import { boxRecord } from './seat.ts';
+import { boxRecord, onSeatShutdown } from './seat.ts';
 import type { Kit } from './state.ts';
 import type { ToolCtx } from './link/waitcall.ts';
 
@@ -34,7 +34,7 @@ export function createBoxSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed: ()
 		const r = seat.read();
 		if ((r.heir ?? r.holder) === me()) try { take(true); } catch (e) { tell(`Cannot restore box duty: ${String(e)}`, 'warning'); }
 	};
-	pi.on('session_shutdown', () => { if (!rotating) leave(); });
+	onSeatShutdown(pi, seat, () => rotating, () => !!release, pass, leave);
 	for (const event of ['before_agent_start','agent_settled','tool_result'] as const) pi.on(event as 'agent_settled', () => { if (!release && (s.saved.handoverFrom || event === 'before_agent_start')) resume(); });
 	return {
 		held: () => !!release, resume, pass,

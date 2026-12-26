@@ -100,9 +100,9 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		send: async (ws, req) => {
 			const link = o.link(), identity = o.towers()?.identityOf(ws);
 			if (!link || !identity) return { ok: false, code: "no_tower", error: "no tower or link holder runs for this workspace" };
-			return link.request({ op: "send", device: req.device, ...(req.team ? { team: req.team } : {}), text: req.text, reply: false, ...(req.wait ? { wait: req.wait } : {}), ...(req.inReplyTo ? { inReplyTo: req.inReplyTo } : {}) }, identity, true);
+			return link.request({ op: "send", device: req.device, ...(req.report && {report:true}), ...(req.team ? { team: req.team } : {}), text: req.text, reply: false, ...(req.wait ? { wait: req.wait } : {}), ...(req.inReplyTo ? { inReplyTo: req.inReplyTo } : {}) }, identity, true);
 		},
-		caps: (team, device) => o.link()?.holder?.capsFor(team, device) ?? [],
+		caps: (team, device, report) => o.link()?.holder?.capsFor(team, device, report) ?? [],
 		deviceId: () => o.link()?.holder?.deviceId,
 		selfLabel: () => restrictLabel(o.link()?.holder?.deviceLabel ?? "this computer"),
 		workspaces: () => listServices(o.slot).map((r) => r.workspace),
@@ -208,6 +208,11 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						return reach ? { ...target, warning: reach.warn } : target;
 					}
 					case "wait-act": return { ok: true, text: await router.act(from, String(body.id ?? ""), body.state, typeof body.message === "string" ? body.message : undefined) };
+					case 'report-close': {
+						const target = resolve(body.device);
+						if (!target.ok) return target;
+						return {ok:true, count:await router.closeReports(from,target.id)};
+					}
 					case "wait-cancel-one":
 					case "wait-cancel": {
 						const target = resolve(body.device);
@@ -243,7 +248,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						const asks = { open: o.asks.open.bind(o.asks) };
 						const isReport = body.report === true && pane.tokens.sb_duty !== 'worker' && report(from, pane.tokens.sb_opened_by, target.team, target.id);
 						if (body.report === true && !isReport) throw new Error('Only a report may ask its attended dispatch delegate');
-						const direct = isReport && link.holder?.capsFor(target.team, target.id).includes(REPORT_CAP) === true;
+						const direct = isReport && link.holder?.capsFor(target.team, target.id, true).includes(REPORT_CAP) === true;
 						if (kind === 'approval') {
 							if (!isReport) throw new Error('An approval goes only to this box’s delegate');
 							if (!direct || ['integrator','releaser'].includes(pane.tokens.sb_duty ?? '')) return {ok:true,legacy:true};
@@ -258,7 +263,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 							if (!owner || owner.length > 40 || /[\p{C}]/u.test(owner)) throw new Error('Name one box main in at most 40 characters');
 							if (link.holder?.attendedOf(target.team, target.id) !== false || !link.holder.capsFor(target.team,target.id).includes(REPORT_CAP)) throw new Error('Named delivery needs a newer unattended device');
 						}
-						const sent = await sendStanding({ now: o.now, ws, identity, link: (b) => link.request(b, identity, true), asks, waits: router, log: o.log }, target, kind, String(body.message ?? ""), String(body.what ?? ""), { id: from, name: nameOf(me) || from }, owner, direct);
+						const sent = await sendStanding({ now: o.now, ws, identity, link: (b) => link.request(isReport ? {...b,report:true} : b, identity, true), asks, waits: router, log: o.log }, target, kind, String(body.message ?? ""), String(body.what ?? ""), { id: from, name: nameOf(me) || from }, owner, direct);
 						// The moment a notice goes past a wait the sender holds from that device (field 2026-11-26: box 1 told the Mac's standing main each step of nine of its questions): say where a note on it goes.
 						const held = kind === "notice" ? router.ofDevice(target.id).filter((w) => w.dir === "in" && w.wait && (w.kind === "wait" || w.kind === "question") && (w.claimedBy ? w.claimedBy.id === from : !!w.toldTo?.some((m) => m.id === from))).map((w) => `L${w.n}`) : [];
 						return { ok: true, ...sent, ...(held.length ? { text: `${sent.text} You hold ${held.join(", ")} from ${restrictLabel(target.label)}: a note on one goes in its thread (linkWait state note), to the main there that waits on it, not to its standing main; done or declined closes it.` } : {}) };

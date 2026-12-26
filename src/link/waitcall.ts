@@ -67,13 +67,21 @@ export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["
 			if (call.route !== undefined || call.why === "route") return routeMode(m, call);
 			const delegate = !towerCall && call.why === 'blocked' && !linkWait && !waitsOn?.cancel && link.reportTo?.();
 			if (delegate) {
+				if (waitsOn?.wait) throw new Error('waitsOn.wait goes with cancel: true');
 				const target = waitsOn ?? standing;
-				const device = target ? (await link.waitOp({op:'device-resolve', device:target.device, raise:true})).id : delegate;
-				if (device === delegate) {
-					if (waitsOn?.wait) throw new Error('waitsOn.wait goes with cancel: true');
-					const message = boss ? withBoss(call.message, bossOf(boss)) : call.message;
-					const result = await link.waitOp({op:'standing-send', report:true, device, kind:boss ? 'approval' : 'question', what:target?.what ?? '', message});
-					if (!result.legacy) return {text:String(result.text),details:result.details};
+				const message = boss ? withBoss(call.message, bossOf(boss)) : call.message;
+				try {
+					const device = target ? (await link.waitOp({op:'device-resolve', device:target.device, raise:true})).id : delegate;
+					if (device === delegate) {
+						const result = await link.waitOp({op:'standing-send', report:true, device, kind:boss ? 'approval' : 'question', what:target?.what ?? '', message});
+						if (!result.legacy) return {text:String(result.text),details:result.details};
+					}
+				} catch (error) {
+					// Never repeat a write whose delivery is uncertain, even via the local tower.
+					const reason = (error as Error).message;
+					if (!/^(?:No link holder|Straw Link is not set up|Only a report may|The sb server (?:runs no tower|is restarting|did not take)|No device is named|No teammate)|the request was not written/i.test(reason) || /delivery is uncertain/i.test(reason)) throw error;
+					const local = await plainMode(m,{...call,message});
+					return {...local,text:`Delegate not reached: ${reason}. ${local.text}`};
 				}
 			}
 			if (boss) return bossMode(m, call, boss, signal, ctx, id);

@@ -16,7 +16,7 @@ export function waitLinks(value: unknown) {
 export function parseLinks(value: unknown): { links: string[] } | 'invalid' | undefined {
 	if (typeof value !== 'string') return;
 	const tokens = value.trim().split(/\s+/);
-	if (!/^(car|train|item|todo|ticket|release|wait):/.test(tokens[0] ?? '')) return;
+	if (!/^(?:(?:car|train|item|todo|ticket|release):|wait:[a-f\d]{12}$)/.test(tokens[0] ?? '')) return;
 	const links = new Set<string>();
 	for (const token of tokens) {
 		const i = token.indexOf(':'), kind = token.slice(0, i), ref = token.slice(i + 1);

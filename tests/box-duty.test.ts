@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createLinkWaits, readWaits, type WaitsDeps } from '../src/server/linkwaits.ts';
 import { slotOf } from '../src/server/record.ts';
-import { loadMemory } from '../src/server/towermemory.ts';
+import { HolderSend } from '../src/link/holdsend.ts';
+import { recordRelease, settleReleases } from '../src/pool/releases.ts';
+import { addCardWait, MEM, updateMemory, loadMemory } from '../src/server/towermemory.ts';
 import { writeSlept } from '../src/server/awake.ts';
 import { startLinkWaits } from '../src/server/linkwaitsops.ts';
 import { writeService } from '../src/server/towerstore.ts';
@@ -13,10 +15,17 @@ import { createAsks } from '../src/server/asks.ts';
 import { parkResolver } from '../src/server/waitresolve.ts';
 import { registerReportWaits } from '../src/pool/reportwait.ts';
 import { claimsReply } from '../src/server/claimops.ts';
+import { setWrapEnd } from '../src/wraprecord.ts';
 import { waiting } from '../src/waitparking.ts';
 import { takeLock } from '../src/server/trainlock.ts';
 import type { InboxItem } from '../src/link/store.ts';
 
+test('both guides and references tell the duty how to read and address a box',()=>{
+	for(const locale of ['', 'zh-tw/']) for(const page of ['reference/commands','guide/box-duty']) {
+		const text=readFileSync(new URL(`../site/src/content/docs/${locale}${page}.md`,import.meta.url),'utf8');
+		for(const term of ['boxes:true','only:"boxes"','standing.main']) assert.ok(text.includes(term),`${locale}${page}: ${term}`);
+	}
+});
 const hour = 3600000;
 function rig(t: TestContext, standing = false, extra: Partial<WaitsDeps> = {}) {
 	const root = mkdtempSync(join(tmpdir(), 'duty-')), slot = slotOf(root, { HOME: root });
@@ -60,11 +69,13 @@ test('old box, two standing mains: only the seat gets unowned matters across wor
 });
 
 test('a delegate addresses a box main without a standing main in the receiving workspace; another teammate cannot', async t => {
-	const r = rig(t, false, {unattended:()=>true, report:(id,_opener,_team,device)=>id === 'beta' && device === 'controller'});
+	const declines: string[] = [];
+	const r = rig(t, false, {send:async (_,q)=>{if(q.wait?.state==='declined') declines.push(q.text); return {ok:true};}, unattended:()=>true, report:(id,_opener,_team,device)=>id === 'beta' && device === 'controller'});
 	assert.equal(await r.take('notice','controller','beta'),true);
 	assert.deepEqual(r.posts.map(p=>p.to),[['beta']]);
-	assert.equal(await r.take('notice','peer','beta'),false);
-	assert.equal(await r.take('notice','controller','gamma'),false);
+	assert.equal(await r.take('notice','peer','beta'),true);
+	assert.equal(await r.take('notice','controller','gamma'),true);
+	assert.equal(declines.length,2); for (const reason of declines) assert.match(reason,/No eligible box main/);
 	assert.equal(r.posts.length,1);
 });
 
@@ -72,7 +83,7 @@ test('no holder: no bounce, no expiry, one anonymous card and one catch-up for t
 	const r = rig(t); await r.take(); await r.take('approval'); await r.take('notice');
 	assert.equal(r.cards().length, 0); r.step(2*hour); await r.router.tick();
 	r.step(8*24*hour); await r.router.tick(); assert.equal(r.cards().length, 1);
-	assert.doesNotMatch(JSON.stringify(r.cards()), /secret/); assert.equal(r.entries().filter(w => w.state === 'open').length, 3);
+	assert.doesNotMatch(JSON.stringify(r.cards()), /secret/); assert.equal(r.entries().filter(w => w.state === 'open').length, 2);
 	r.seat(); await r.router.tick(); assert.equal(r.posts.length, 1); assert.deepEqual(r.posts[0]!.to, ['beta']);
 });
 
@@ -90,7 +101,7 @@ test('a parked report waits for a real wire answer, not a told receipt; its ques
 	const pi = {on: (_:string,fn:typeof before) => {before=fn;}, events:{emit: (name:string, q:Record<string,unknown>) => {
 		if (name === 'todo:waits') q.out = {sessionId:'alpha', waits:[todo.metadata]};
 		if (name === 'todo:settle') {
-			assert.equal(q.sessionId,'alpha'); assert.equal(q.link,link);
+			assert.equal(q.sessionId,'alpha'); assert.equal(q.link,link); assert.match(String(q.line),/answered/);
 			todo.metadata.waitsOn = todo.metadata.waitsOn.split(' ').filter(v => v !== q.link).join(' ');
 			q.out = Promise.resolve({ok:true});
 		}
@@ -107,7 +118,7 @@ test('new box uses ordinary standing questions for an old controller, durable qu
 	let dispatch = true, now = Date.now();
 	const sent: Record<string,unknown>[] = [];
 	const link = {policyMode: () => 'unattended', config: () => ({delegate:{device}}), levelOf: () => dispatch ? 'dispatch' : 'reply',
-		holder: {deviceId:'box', resolveTeammate: () => ({ok:true,id:device,team:'a',label:'desk',short:'aaaaaa'}), member: () => ({attended:true}), attendedOf: () => true, capsFor: () => caps},
+		holder: {deviceId:'box', resolveTeammate: () => ({ok:true,id:device,team:'a',label:'desk',short:'aaaaaa'}), member: () => ({attended:true}), attendedOf: () => true, capsFor: (_team:string,_id:string,report?:boolean) => caps.includes('report.v1') && !report ? [] : caps},
 		request: async (body:Record<string,unknown>) => {sent.push(body);return {ok:true,details:{team:'a',device,id:'1'.repeat(32),waited:true,asked:!!body.awaitsReply}};}};
 	writeService(slot,{workspace:'w1',id:'test-tower',label:'unit',name:'tower',pane:'p0',tab:'t0',created:new Date().toISOString(),seq:1});
 	const panes = [{pane_id:'p',workspace_id:'w1',tokens:{sb_role:'main',sb_duty:'coordinator'}}];
@@ -122,6 +133,79 @@ test('new box uses ordinary standing questions for an old controller, durable qu
 	now += 11*60000; await hub.router.tick(); assert.equal(readWaits(slot,'w1').entries[2]?.state,'open');
 	assert.equal(loadMemory(slot,'w1').memory.entries.length,0);
 	dispatch=false; assert.equal((await ask('question')).ok,false); assert.equal(sent.length,3);
+	assert.equal((await hub.op({op:'report-close',device},who)).count,2);
+	assert.deepEqual(readWaits(slot,'w1').entries.map(w=>w.state),['open','cancelled','cancelled']);
+});
+
+test('report sends retain only the last tower capabilities overnight', () => {
+	const run = {caps:new Map([['controller',{at:0,features:['tower.wait','report.v1','operate/1']} ]])};
+	const sender = new HolderSend({now:()=>5*hour,runs:()=>new Map([['team',run]])} as never);
+	assert.deepEqual(sender.capsFor('team','controller'),[]);
+	assert.deepEqual(sender.capsFor('team','controller',true),['tower.wait','report.v1']);
+});
+
+test('a refusal travels as declined even to an old box, never approval or escalation', async t => {
+	const states:string[]=[];
+	const r=rig(t,false,{caps:()=>['tower.wait','tower.standing','tower.approval'],send:async (_,q)=>{states.push(q.wait!.state);return {ok:true};}}); r.seat(); await r.take('approval');
+	await assert.rejects(r.router.act('beta','L1@w1','escalated'));
+	await r.router.act('beta','L1@w1','declined','No'); assert.equal(states.at(-1),'declined');
+});
+
+test('notices lapse without a card; a new overdue question and a vacancy have independent warnings',async t=>{
+	const r=rig(t), leave=r.seat(); await r.take('notice'); r.step(5*hour); await r.router.tick(); assert.equal(r.cards().length,0);
+	r.step(20*hour); await r.router.tick(); assert.equal(r.entries()[0]?.state,'expired');
+	for(let i=1;i<=2;i++) {await r.take(); r.step(5*hour); await r.router.tick(); await r.router.tick(); assert.equal(r.cards().length,i);}
+	leave(); await r.router.tick(); await r.router.tick(); r.step(3*hour); await r.router.tick(); await r.router.tick(); assert.equal(r.cards().length,3);
+});
+
+test('a closed arrival workspace keeps its ledger and the duty answers from its own tower',async t=>{
+	let ws=['w1','w2']; const r=rig(t,false,{workspaces:()=>ws}); r.seat(); await r.take(); ws=['w2'];
+	r.step(5*hour); await r.router.tick(); assert.equal((await r.router.boxes('beta')).length,1); assert.equal(r.posts.length,2);
+	await r.router.act('beta','L1@w1','done','ok'); assert.equal(r.sends.at(-1),'w2'); assert.equal(r.entries()[0]?.state,'done');
+});
+
+test('overflow notes and a closing answer retried after one missed post stay with the asker', async t=>{
+	const to:string[]=[]; let fail=false;
+	const r=rig(t,false,{post:async(_,ids)=>{if(fail){fail=false;return false;}to.push(...ids);return true;}}); r.seat(); const wire='a'.repeat(32);
+	r.router.sent('w1',{wait:wire,device:'box',team:'team',label:'box',short:'peer',raiser:{id:'alpha',name:'alpha'},owner:'',what:'my wait',plain:false,kind:'question'});
+	for(let i=0;i<5;i++) await r.router.take({team:'team',from:'box',fromShort:'peer',fromLabel:'l',text:'note',wait:{id:String(i).repeat(32),state:'open',kind:'notice',owner:'',what:'note',handle:'',re:wire}} as InboxItem,'w1');
+	fail=true; await r.router.take({team:'team',from:'box',fromShort:'peer',fromLabel:'l',text:'answer',wait:{id:wire,state:'done',owner:'',what:'x',handle:''}} as InboxItem,'w1'); await r.router.tick();
+	assert.deepEqual(to,Array(6).fill('alpha'));
+});
+
+test('a reboot does not withdraw a question; its raiser can still cancel',async t=>{
+	const r=rig(t); const wire='a'.repeat(32);
+	r.router.sent('w1',{wait:wire,device:'controller',team:'team',label:'c',short:'c',raiser:{id:'absent',name:'absent'},owner:'',what:'choose',plain:false,kind:'question',report:true});
+	for(let i=0;i<3;i++) await r.router.tick(); assert.equal(r.entries()[0]?.state,'open');
+	await r.router.cancel('absent','controller',wire); assert.equal(r.entries()[0]?.state,'cancelled');
+});
+
+test('a confirmed wrap withdraws the report even with an empty broker',async t=>{
+	const r=rig(t,false,{net:async()=>({sessions:[],ps:[]})});
+	r.router.sent('w1',{wait:'b'.repeat(32),device:'controller',team:'team',label:'c',short:'c',raiser:{id:'alpha',name:'alpha'},owner:'',what:'choose',plain:false,kind:'question',report:true});
+	await setWrapEnd(r.root,'alpha',true); await r.router.tick(); assert.equal(r.entries()[0]?.state,'cancelled');
+});
+
+test('a todo riding a car remains a known open target',async t=>{
+	const r=rig(t); const resolve=parkResolver(r.root,Date.now(),[],()=>({holder:'alpha',where:{is:'rides'}} as never));
+	assert.equal((await resolve('todo:t_abcdefghij')).knownOpen,true);
+});
+
+test('a future release is known only for a tracked app and environment',async t=>{
+	const r=rig(t); await recordRelease(r.root,{link:'release:demo/web@1',at:Date.now(),workspace:'w1',from:{id:'alpha',name:'alpha'}}); await settleReleases(r.root,Date.now());
+	const check=async (l:string)=>(await claimsReply({slot:r.slot,cars:()=>[]},{cmd:'park-links',box:true,sessions:['alpha'],links:[l]} as never))?.refusal;
+	assert.ok(await check('release:demo/other@2')); assert.equal(await check('release:demo/web@2'),undefined);
+});
+
+test('a full list does not abort a sweep or lose the warning',async t=>{
+	const r=rig(t); r.seat(); await r.take();
+	updateMemory(r.slot,'w1',Date.now(),m=>{for(let i=0;i<MEM.wait;i++) addCardWait(m,Date.now(),'x',{ok:true,card:{type:'action',lang:'en',happened:'h'+i,do:'d'+i,after:'a'},from:'self'},undefined,false);});
+	r.step(5*hour); await r.router.tick(); await r.router.tick(); assert.equal(loadMemory(r.slot,'w2').memory.entries.length,1);
+});
+
+test('one missed look keeps the duty claim',async t=>{
+	const r=rig(t,true);const leave=r.seat();await r.take();await r.router.act('beta','L1@w1','taken');leave();await r.router.tick();r.seat();await r.router.tick();
+	assert.equal(r.entries()[0]?.state,'taken');assert.equal(r.posts.length,1);
 });
 
 test('sleep does not count toward the two-hour reminder or the four-hour card', async t => {

@@ -29,8 +29,9 @@ export function registerReportWaits({pi, cfg, me}: Kit, reportTo: () => string |
 		const facts = await ask({cmd:'claim-facts',sessions:[session],links}, {start:'never'}).catch(() => undefined);
 		if (!facts?.ok) return;
 		for (const link of links) {
-			if (session !== me() || (facts.links as Record<string,{state:string}> | undefined)?.[link]?.state !== 'ended') continue;
-			const change: Record<string,unknown> = {v:1,sessionId:session,link,line:'Box question closed',at:new Date(cfg.now()).toISOString()};
+			const fact = (facts.links as Record<string,{state:string;outcome?:string}> | undefined)?.[link];
+			if (session !== me() || fact?.state !== 'ended') continue;
+			const change: Record<string,unknown> = {v:1,sessionId:session,link,line:`Box question ${fact.outcome ?? 'closed'}`,at:new Date(cfg.now()).toISOString()};
 			pi.events.emit('todo:settle',change);
 			const reply = await change.out as {ok?:boolean} | undefined;
 			if (!reply?.ok) pi.sendMessage({customType:'sb-box-wait',content:`${link} ended. The ledger could not clear it. Remove just that link from waitsOn and resume the todo if ready.`, display:true},{deliverAs:'steer'});

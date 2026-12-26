@@ -47,10 +47,13 @@ function boxCheck({op, params, after}: LedgerChange, box: BoxGuard) {
 	for (const spec of writes) {
 		if (!isRecord(spec) || spec.status === 'completed' || spec.status === 'deleted') continue;
 		const on = writtenWait(spec);
-		if (typeof on !== 'string' || !on.trim()) continue;
+		const until = untilOf(spec.until !== undefined ? spec.until : metadata(spec).until);
+		if (typeof on !== 'string' || !on.trim()) {
+			if (until !== undefined && until > box.now() + 86400000) return NEED;
+			continue;
+		}
 		// These two are events with a ledger witness, not prose or sb links.
 		if (/^(?:monitor|loop):[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(on.trim())) continue;
-		const until = untilOf(spec.until !== undefined ? spec.until : metadata(spec).until);
 		if (until !== undefined && until > box.now() && until <= box.now() + 86400000) continue;
 		const parsed = parseLinks(on);
 		if (!parsed || parsed === 'invalid') return NEED;

@@ -23,6 +23,12 @@ test('a delegated main sends blocked, approval and controller waits through the 
 	assert.equal(r.calls.length,0);
 	assert.deepEqual(r.ops.filter(o => o.op === 'standing-send').map(o => o.kind), ['question','question','question','approval']);
 });
+test('a pre-send refusal records blocked locally; uncertain delivery never duplicates', async () => {
+	const r = rig({'standing-send':()=>({ok:false,error:'No link holder is running'})},'controller');
+	assert.match((await r.call({why:'blocked',message:'help'})).text,/No link holder/); assert.equal(r.calls.length,1);
+	const u=rig({'standing-send':()=>({ok:false,error:'Delivery is uncertain'})},'controller');
+	await assert.rejects(u.call({why:'blocked',message:'help'}),/uncertain/); assert.equal(u.calls.length,0);
+});
 const MAC = { ok: true, id: "ibzkd5ijmtravej475kmrykvye", short: "ibzkd5", label: "mac", team: "t1" };
 
 test("waitsOn goes with why blocked and a what; the device resolves before anything is sent, and the header carries waits-on, waits-owner, and waits-what", async () => {

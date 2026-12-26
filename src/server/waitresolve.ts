@@ -1,5 +1,5 @@
 import { slotOf } from './record.ts';
-import { HEAD_KEY, towerKeys } from './towerstore.ts';
+import { waitFolders } from './boxwaits.ts';
 import { readWaits, isOpen, type LinkWait } from './linkwaits.ts';
 import { releaseReached } from '../pool/releases.ts';
 import { constants } from 'node:fs';
@@ -100,6 +100,7 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 	const handed = (ref: string): Fact => {
 		const at = todoFate?.(ref), where = at?.where;
 		if (where?.is === 'landed') return LANDED;
+		if (where?.is === 'rides' || where?.is === 'waits') return {state:'open',knownOpen:true};
 		return where?.is === 'back' && !caps.some(c => c.session === at!.holder) ? { state: 'returned', detail: `: ${clean(backWord(where))}` } : OPEN;
 	};
 	for (const item of items) if (item.movedUid) moved.set(item.movedUid, item);
@@ -119,13 +120,14 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 				if (!threads) {
 					// Only the primary Herdr slot holds Straw Link, even for a reader on a secondary socket.
 					const slot = slotOf(stateDir, {});
-					threads = [...new Set([...towerKeys(slot), HEAD_KEY])].flatMap(ws => readWaits(slot,ws).entries.filter(w => w.dir === 'out' && w.report));
+					threads = waitFolders(slot).flatMap(ws => readWaits(slot,ws).entries.filter(w => w.dir === 'out' && w.report));
 				}
 				const matches = threads.filter(w => w.wait?.startsWith(ref));
 				if (matches.length > 1) return ambiguous('more than one question has that prefix');
 				const w = matches[0];
 				if (!w) return {state:'open',unknown:true};
-				return isOpen(w) ? {state:'open',knownOpen:true} : w.state === 'done' || w.state === 'declined' ? LANDED : {state:'dropped'};
+				if (isOpen(w)) return {state:'open',knownOpen:true};
+				return w.state === 'done' || w.state === 'declined' ? {state:'landed',detail:w.state === 'done' ? ': answered' : ': declined'} : {state:'dropped',detail:': withdrawn'};
 			}
 			case 'car': {
 				const matches = cars.filter(c => c.car.head.startsWith(ref));

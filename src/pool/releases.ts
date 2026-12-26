@@ -39,6 +39,12 @@ function order(a: string, b: string) {
 	for (let i = 0; i < Math.min(p.length,q.length); i++) { const l = p[i]!, r = q[i]!; if (/^\d+$/.test(l) && /^\d+$/.test(r)) { const d = BigInt(l)-BigInt(r); if (d) return d > 0 ? 1 : -1; } else if (l !== r) return /^\d+$/.test(l) ? -1 : /^\d+$/.test(r) || l > r ? 1 : -1; }
 	return p.length-q.length;
 }
+/** A previous receipt for this exact app and environment witnesses a tracked target. */
+export async function tracksRelease(dir: string, link: string) {
+	if (!valid(link)) return false;
+	const [target] = parts(link);
+	return (await readdir(join(root(dir), hash(target))).catch(() => [])).some(v => valid(`${target}@${v}`));
+}
 export async function releaseReached(dir: string, link: string) {
 	if (!valid(link)) return false;
 	const [target, wanted] = parts(link); return (await readdir(join(root(dir), hash(target))).catch(() => [])).some(v => valid(`${target}@${v}`) && order(v,wanted) >= 0);

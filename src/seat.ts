@@ -39,6 +39,13 @@ const computerRecord = (dir: string, folder: 'command' | 'boxes') => ({
 	owner: () => seatOwner(dir, folder, "local", CHEAP),
 	lock: (id: string) => takeLock(directory(dir, folder, "local"), "main", { train: id, step: 0 }),
 });
+/** Keep the address through a reload; rotation instead passes it once the successor has an id. */
+export function onSeatShutdown(pi: Kit['pi'], seat: ReturnType<typeof computerRecord>, rotating: () => boolean, held: () => boolean, pass: (id: string) => void, leave: () => void) {
+	pi.on('session_shutdown', e => {
+		if (rotating()) return;
+		try { if (held() && e.reason === 'reload') pass(seat.read().holder!); } finally { leave(); }
+	});
+}
 export const commandRecord = (dir: string) => computerRecord(dir, 'command');
 export const boxRecord = (dir: string) => computerRecord(dir, 'boxes');
 /** Undefined before the first appointment, null on vacancy. During a reload or pass, hold the address briefly for the same main. */

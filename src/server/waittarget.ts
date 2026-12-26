@@ -67,6 +67,15 @@ export async function waitTargets(d: WaitsDeps) {
 		const id = candidates[0]!, main = resolve(ws, peer, id, mains);
 		return main && { main, moved: id !== main.id };
 	}
-	return { resolve, moved, handle, trusted };
+	function terminal(id: string): string | undefined {
+		const seen = new Set<string>();
+		while (moved(id)) {
+			const edges = byId.get(id)!;
+			if (seen.has(id) || edges.length !== 1) return;
+			seen.add(id); id = edges[0]!.record.handedOver!.to;
+		}
+		return id;
+	}
+	return { resolve, moved, handle, trusted, terminal };
 }
 export type WaitTargets = Awaited<ReturnType<typeof waitTargets>>;

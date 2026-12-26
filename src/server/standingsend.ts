@@ -33,13 +33,13 @@ export async function sendStanding(d: StandingDeps, target: { id: string; short:
 	if (!sent.ok) throw new Error(`Not sent to ${label}: ${String(sent.error ?? "no reason").slice(0, 300)}`);
 	const x = sent.details ?? {}, routed = x.waited === true, asked = !!ask && x.asked === true && !!x.team && !!x.device && !!x.id;
 	d.log("standing-sent", { workspace: d.ws, kind, device: target.short, routed: String(routed) });
-	const how = routed ? `went to the wait router of ${label}; no receiving session confirmed yet` : `went to the tower of ${label} as a plain message: its build has no standing route, so its ally run reads it`;
-	if (kind === "notice") return { text: `Your notice ${how}. Nothing comes back for it.`, details: { ...x, standing: kind } };
+	const how = routed ? `went to the wait router of ${label}; no receiving session confirmed yet` : `went to the tower of ${label} as a plain message: no standing route was confirmed; check delivery before retrying`;
+	if (kind === "notice") return { text: `Your notice ${how}. ${owner ? 'A refusal comes back if no eligible main takes it.' : 'Nothing comes back for it.'}`, details: { ...x, standing: kind } };
 	if (asked) d.asks.open({ ask: ask!, envelope: x.id!, device: x.device!, team: x.team!, for: asker!.id, forName: asker!.name, workspace: d.ws, tower: d.identity, at: d.now(), expires: d.now() + ASK_KEEP_MS });
 	const id = d.waits.sent(d.ws, { wait: wait.id, ...(asked ? { ask } : {}), ...(x.id ? { envelope: x.id } : {}), device: x.device ?? target.id, team: x.team ?? "", label: target.label, short: target.short, raiser: asker!, owner, what: summary, plain: !routed, kind: "question", ...(report && routed && {report:true}) });
 	if (report && routed) {
 		const link = `wait:${wait.id.slice(0,12)}`;
 		return { text: `Your question ${id} ${how}. Set the todo's waitsOn to ${link}. Read the answer with board_read {only:"waits", wait:"${id}"}.`, details: {...x, standing:kind, wait:id, link} };
 	}
-	return { text: `Your question ${id} ${how}. ${asked ? `Its answer comes to ${asker!.name} directly${routed ? ", and each step is told to it" : ""}.` : "That build takes no ask ids, so the answer reaches an ally run here, not the main."}`, details: { ...x, standing: kind, wait: id } };
+	return { text: `Your question ${id} ${how}. ${asked ? `Its answer comes to ${asker!.name} directly${routed ? ", and each step is told to it" : ""}.` : "No ask id was confirmed. Check the board for an answer and give your todo a deadline."}`, details: { ...x, standing: kind, wait: id } };
 }

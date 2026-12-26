@@ -596,7 +596,7 @@ export class LinkHolder {
 	taken(id: string, tower: string): Promise<void> { return this.inbox.taken(id, tower); }
 	lastSentTo(workspace: string, device: string): { text: string; at: number } | undefined { return this.sender.lastSentTo(workspace, device); }
 	send(req: SendRequest): Promise<SendResult> { return this.sender.send(req); }
-	capsFor(team: string, device: string): string[] { return this.sender.capsFor(team, device); }
+	capsFor(team: string, device: string, report = false): string[] { return this.sender.capsFor(team, device, report); }
 	private sendCaps(): Promise<void> { return this.sender.sendCaps(); }
 	servedFor(identity: string): InboxItem[] { return this.sender.servedFor(identity); }
 	rosterKnown(team: string): boolean { return this.sender.rosterKnown(team); }

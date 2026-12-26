@@ -234,7 +234,13 @@ export function createLink({ pi, cfg, s, guiDir, me, tell }: Kit) {
 	pi.on("before_agent_start", (_event, ctx) => void (lastCtx = ctx));
 	pi.on("agent_end", (_event, ctx) => void ((lastCtx = ctx), schedule(0)));
 	pi.on("agent_settled", (_event, ctx) => void ((lastCtx = ctx), schedule(0)));
-	pi.on("session_shutdown", async () => {
+	pi.on("session_shutdown", async event => {
+		// A deliberate close can remove the role without a close-out record. A reload, park,
+		// handover or broker gap is never a withdrawal.
+		if (event.reason === 'quit' && s.closing && !s.closing.keepRole && !s.saved.successor?.main) {
+			const device = api.reportTo();
+			if (device) await ask({op:'report-close',device}).catch(failed('withdraw reports on close'));
+		}
 		stopped = true;
 		clearInterval(ticker);
 		clearTimeout(pumpTimer);
