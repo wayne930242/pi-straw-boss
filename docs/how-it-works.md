@@ -1381,15 +1381,19 @@ The heading names the project and shows the full question; PgUp and PgDn scroll 
 On a need card the recommended choice comes first, followed by the alternatives, **Type something.** and **Decline**.
 Use ↑ and ↓ and press Enter, or type a row number from 1 to 9.
 The text row opens as soon as it has focus; Shift+Enter adds a line and Ctrl+U clears the draft.
-On an option, `n` opens its note; Enter or Esc closes the note without choosing an answer.
-If some options have not appeared yet, Enter scrolls to them first.
+Tab does nothing while he types, but pasted tabs stay in the text.
+On an option, `n` opens a note for that option only. Enter or Esc closes the note without choosing the option.
+After writing his own answer, he can return to the card and press `n` to add a note to that answer.
+A decline sends no note. The review shows any unfinished draft separately and says it will not be sent.
+If the explanation, risks or options have not all appeared yet, Enter scrolls to the first unseen line before marking anything.
 Choosing an answer marks the tab and moves to the next unanswered card, or to **Submit** when all are marked.
 To leave a marked card open, return to its tab and choose **Clear answer and leave open**.
 
 **Submit** shows the answers by project and the number of cards still open.
 It counts marked cards involving production, deletion, access, money or an external action, as well as irreversible actions and declines.
 One card can count in several categories.
-**Use seen recommendations** fills in only unanswered need cards whose options he has seen in this version.
+**Use seen recommendations** fills in only unanswered need cards whose context and options he has seen in this version.
+It skips cards with unfinished answers or notes. The review counts those cards.
 A tab label alone does not count, and wait cards always require an individual choice.
 Only Enter on **Submit answers** sends anything; unanswered cards stay open.
 **Back to edit** returns to the cards and Esc leaves without sending.
@@ -5118,6 +5122,7 @@ With rpiv's `ask_user_question` installed, the terminal opens on the first card 
 Tab and Shift+Tab switch cards without answering; each numbered choice says what happens next.
 Unlike the sheet, a wait card sends each press at once: use ↑ or ↓ and Enter, or type the row number.
 PgUp and PgDn scroll a long card, and Ctrl+] collapses or restores the dialog.
+Switching cards keeps each draft with its card until the dialog ends. The terminal then shows any unsent words so he can copy them.
 Without rpiv, pi shows its usual list and action menus.
 After a press, a skip, or a reply the dialog of the next card that still waits opens, not the list; a card among others also offers **Next card** and **All cards**, and the list comes back for the way back, a refused press, and a skip or reply not gone through with.
 

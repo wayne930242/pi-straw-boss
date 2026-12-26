@@ -24,7 +24,7 @@ export interface Mark {
 export type Marks = Map<string, Mark>;
 const reply = (m?: Mark) => m && "replies" in m.answer ? m.answer.replies[0] : undefined;
 /** What he typed himself inside a mark. */
-export const wordsOf = (m: Mark) => reply(m)?.note ?? reply(m)?.text;
+export const wordsOf = (m: Mark) => [reply(m)?.text, reply(m)?.note].filter(Boolean).join("\n");
 const risk = { production: "正式區", delete: "刪除", access: "權限", money: "花錢", outside: "對外" };
 const english = { production: "production", delete: "delete", access: "access", money: "money", outside: "external" };
 const plain = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, " ");
@@ -92,10 +92,10 @@ function context(r: Row, lang: Locale) {
 		return cardTitle(lang, false, tower, wait.card ? { ...wait, card: { ...wait.card, options: [] } } : wait).split("\n").slice(1);
 	}
 	const n = r.card!.need!, undo = n.undo === false ? zh ? "不能復原" : "irreversible" : `${zh ? "可復原" : "reversible"}: ${n.undo}`;
-	return [`${zh ? "原因" : "Why"}: ${n.why}`, `${zh ? "影響範圍" : "Where"}: ${placesText(n.where)}`,
+	return [`${zh ? "原因" : "Why"}: ${n.why}`, `${zh ? "影響範圍" : "Where"}: ${placesText(n.where, lang)}`,
 		[...n.touches.map(k => kinds[k]), undo].join(" · "), `${zh ? "建議理由" : "Because"}: ${n.because}`, `${zh ? "未答" : "If unanswered"}: ${n.without}`];
 }
-function reviewOf(list: Row[], batch: Marks, zh: boolean) {
+function reviewOf(list: Row[], batch: Marks, zh: boolean, unfinished: Draft[]) {
 	const picked = list.filter(r => batch.has(r.key)), many = (test: (r: Row) => boolean) => picked.filter(test).length, kinds = zh ? risk : english;
 	const declined = many(r => { const a = batch.get(r.key)!.answer; return "cancel" in a || ("press" in a && a.press.act === "decline"); });
 	const counts = [TOUCHES.map(k => `${kinds[k]} ${many(r => !!r.card?.need?.touches.includes(k))}`).join(zh ? "、" : ", "),
@@ -106,7 +106,10 @@ function reviewOf(list: Row[], batch: Marks, zh: boolean) {
 		const m = batch.get(r.key)!, note = reply(m)?.note;
 		return { group: picked[i - 1]?.group === r.group ? undefined : plain(r.label), label: plain(`${r.name} · ${r.question}`), answer: plain(m.label), note: note && plain(note) };
 	});
-	return { review, counts, prompt };
+	const held = new Set(unfinished.map(d => d.key)).size;
+	if (held) counts.push(zh ? `${held} 張有未完成的草稿，草稿不會送出` : `${held} cards with unfinished drafts. Drafts will not be sent.`);
+	const drafts = unfinished.map(d => `${d.name} · ${zh ? "草稿不會送出" : "Draft not sent"}: ${plain(d.text)}`);
+	return { review, counts, prompt, drafts };
 }
 
 export async function drawSheet(d: Screen): Promise<End> {
@@ -130,8 +133,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 		if (!confirm) previous = at;
 		at = to; pendingSend = undefined; confirmAt = undefined; drawn = false;
 		confirm = list.length && at === list.length ? new Map(marks) : undefined;
-		const r = list[at]; index = r ? Math.max(0, optionsOf(r).findIndex(o => o.answer && selected(r, o))) : 0;
-		page = new AskPage(); shown = new Set(); unseen = undefined;
+		const r = list[at]; index = r ? Math.max(0, optionsOf(r).findIndex(o => selected(r, o))) : 0;
+		page = new AskPage(); shown = new Set(); unseen = 0; // Arrows can reach the editor before the first card paint.
 	};
 	const backToCard = () => visit(Math.max(0, Math.min(previous, list.length - 1)));
 	const lose = (key: string) => { const m = marks.get(key), words = m && wordsOf(m); if (words) d.showDraft(m.name, words); };
@@ -139,18 +142,32 @@ export async function drawSheet(d: Screen): Promise<End> {
 		const draft = drafts.get(id); if (draft && keepWords) d.showDraft(draft.name, draft.text);
 		drafts.delete(id);
 	};
+	// A note belongs to a displayed option of one digest, never to whichever row is chosen next.
+	const draftId = (r: Row, field: Draft["field"], i = index) => field === "text" ? `text:${r.key}` : `note:${i}:${r.key}`;
+	const unfinished = () => [...drafts.values()].filter(d => d.text.trim());
 	const mark = (r: Row, label: string, answer: Mark["answer"], edited?: Draft["field"]) => {
-		const old = reply(marks.get(r.key));
-		if ((old?.text && edited !== "text") || (old?.note && edited !== "note")) lose(r.key);
-		for (const field of ["text", "note"] as const) removeDraft(`${field}:${r.key}`, field !== edited);
+		const old = reply(marks.get(r.key)), next = "replies" in answer ? answer.replies[0] : undefined;
+		if ((old?.text && edited !== "text" && old.text !== next?.text) || (old?.note && edited !== "note" && old.note !== next?.note)) lose(r.key);
 		marks.set(r.key, { name: r.name, digest: r.digest, answerId: randomUUID(), label, answer });
 	};
 	const pick = (r: Row, o: Option) => {
-		const note = drafts.get(`note:${r.key}`)?.text ?? reply(marks.get(r.key))?.note;
-		if (o.index !== undefined && note) mark(r, o.label, { replies: [{ choices: [o.index], note }] }, "note");
-		else mark(r, o.label, o.answer!);
+		if (o.answer && "cancel" in o.answer) {
+			const prior = reply(marks.get(r.key));
+			if (prior?.note) {
+				const i = optionsOf(r).findIndex(option => selected(r, option));
+				drafts.set(draftId(r, "note", i), { key: r.key, digest: r.digest, name: r.name, field: "note", index: i, text: prior.note });
+			}
+			return mark(r, o.label, o.answer, "note");
+		}
+		if (o.index === undefined) return mark(r, o.label, o.answer!);
+		const id = draftId(r, "note"), note = drafts.get(id)?.text ?? (selected(r, o) ? reply(marks.get(r.key))?.note : undefined);
+		drafts.delete(id);
+		mark(r, o.label, { replies: [{ choices: [o.index], ...(note?.trim() ? { note } : {}) }] });
 	};
-	const eligible = () => list.filter(r => r.card && seen.get(r.key) === r.digest && !marks.has(r.key));
+	const eligible = () => {
+		const held = new Set(unfinished().map(d => d.key));
+		return list.filter(r => r.card && seen.get(r.key) === r.digest && !marks.has(r.key) && !held.has(r.key));
+	};
 	const actsOn = () => confirm ? index === 2 ? versions(eligible()) : versions(list.filter(r => confirm!.has(r.key))) : current() ? versions([current()]) : "";
 	const lock = () => { locked = true; unlocking = false; };
 	const update = (s: Snapshot) => {
@@ -186,9 +203,9 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (!edit) return;
 				const { row, field, editor, closed } = edit, text = editor.words();
 				const draft = { key: row.key, name: row.name, digest: row.digest, index, field, text };
-				if (text && closed) d.showDraft(row.name, text);
-				else if (text && leaving) memory.draft = draft;
-				else if (text && text !== reply(marks.get(row.key))?.[field]) drafts.set(`${field}:${row.key}`, draft);
+				if (text.trim() && closed) d.showDraft(row.name, text);
+				else if (text.trim() && leaving) memory.draft = draft;
+				else if (text.trim() && (field === "note" || text !== reply(marks.get(row.key))?.text)) drafts.set(draftId(row, field), draft);
 				edit = undefined;
 			};
 			const finish = (reason?: string, batch?: Marks) => {
@@ -226,9 +243,11 @@ export async function drawSheet(d: Screen): Promise<End> {
 			};
 			stop = d.every(() => void refresh(), 2000);
 			const begin = (field: Draft["field"], value?: string) => {
-				const row = current(), editor = sheetField(askEditor(tui, theme), field, zh), id = `${field}:${row.key}`;
+				const row = current(), editor = sheetField(askEditor(tui, theme), field, zh), id = draftId(row, field);
 				editor.view.focused = focused;
-				editor.set(value ?? drafts.get(id)?.text ?? reply(marks.get(row.key))?.[field] ?? "");
+				const prior = reply(marks.get(row.key));
+				const saved = field === "text" ? prior?.text : selected(row, optionsOf(row)[index]) ? prior?.note : undefined;
+				editor.set(value ?? drafts.get(id)?.text ?? saved ?? "");
 				drafts.delete(id); edit = { field, row, editor }; page.scroll = undefined;
 			};
 			const draft = memory.draft;
@@ -251,14 +270,14 @@ export async function drawSheet(d: Screen): Promise<End> {
 			const reviewKey = (step: number, enter: boolean) => {
 				if (step) {
 					if (!drawn) return;
-					const next = (index + step + 3) % 3;
+					const next = d.tool && index === 2 && step < 0 ? backRow : (index + step + 3) % 3;
 					// Only a fresh ↓ from Back after the counts were visible can select Send in a tool-opened sheet.
-					if (d.tool && ((next === sendRow && (step < 0 || confirmAt === undefined || lastKey - confirmAt < 1000)) || (pendingSend && index === sendRow && step > 0))) return;
+					if (d.tool && ((next === sendRow && (confirmAt === undefined || lastKey - confirmAt < 1000)) || (pendingSend && index === sendRow && step > 0))) return;
 					index = next; pendingSend = undefined; drawn = false; return;
 				}
 				if (!enter || index === backRow) return backToCard();
 				if (index === 2) {
-					for (const r of eligible()) pick(r, choices(r, lang)[0]);
+					for (const r of eligible()) { const o = choices(r, lang)[0]; mark(r, o.label, o.answer!); }
 					visit(list.length); return;
 				}
 				if (confirmAt === undefined || lastKey - confirmAt < 1000) {
@@ -270,10 +289,9 @@ export async function drawSheet(d: Screen): Promise<End> {
 			const confirmKey = (data: string) => !keys.matches?.(data, "tui.input.newLine") && (keys.matches?.(data, "tui.select.confirm") || keys.matches?.(data, "tui.input.submit") || matchesKey(data, "enter"));
 			const key = (data: string, waited = false) => {
 				const r = current(), back = matchesKey(data, "escape"), enter = confirmKey(data), step = stepOf(data), tab = tabOf(data);
-				if (matchesKey(data, "ctrl+]")) { collapsed = !collapsed; drawn = false; pendingSend = undefined; return; }
-				if (collapsed) { if (back) finish(left); return; }
 				if (edit) {
 					const { field, editor, closed } = edit;
+					if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) return;
 					if (closed && back) { saveDraft(false); visit(Math.max(0, Math.min(at, list.length - 1))); return; }
 					// A note which cannot be applied must not trap Esc or become part of an answer.
 					if (back && (field === "text" || failedSince !== undefined || !drawn || (editor.words().trim() && !editor.valid()))) return finish(left);
@@ -284,10 +302,14 @@ export async function drawSheet(d: Screen): Promise<End> {
 						if (field === "text") {
 							// Arrows can focus the inline input before every option has been drawn.
 							if (unseen !== undefined) { saveDraft(false); index = 0; page.scroll = Math.max(0, unseen - page.pinned); drawn = false; return; }
-							mark(r, text, { replies: [{ text }] }, "text"); edit = undefined; return advance();
+							const prior = reply(marks.get(r.key)), note = prior?.text ? prior.note : undefined;
+							mark(r, text, { replies: [{ text, ...(note ? { note } : {}) }] }, "text"); edit = undefined; return advance();
 						}
-						const prior = marks.get(r.key), choice = reply(prior)?.choices;
-						if (prior && choice) { mark(r, prior.label, { replies: [{ choices: choice, ...(text.trim() ? { note: text } : {}) }] }, "note"); edit = undefined; }
+						const prior = marks.get(r.key), saved = reply(prior);
+						if (prior && saved && selected(r, optionsOf(r)[index])) {
+							const answer = saved.text ? { text: saved.text } : { choices: saved.choices };
+							mark(r, prior.label, { replies: [{ ...answer, ...(text.trim() ? { note: text } : {}) }] }, "note"); edit = undefined;
+						}
 						else saveDraft(false);
 						page.scroll = undefined; drawn = false; return;
 					}
@@ -301,7 +323,6 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (back) return finish(left);
 				if (!list.length) return;
 				if (tab) { hint = ""; return visit((at + tab + list.length + 1) % (list.length + 1)); }
-				if (page.page(data)) return;
 				if (!drawn && !step && !waited) return;
 				if (confirm) return reviewKey(step, enter);
 				hint = "";
@@ -316,7 +337,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (unseen !== undefined) { page.scroll = Math.max(0, unseen - page.pinned); drawn = false; return; }
 				if (digit >= 0) index = digit;
 				const o = options[index];
-				if (note) { if (o.index !== undefined) begin("note"); return; }
+				if (note) { if (r.card && (o.index !== undefined || selected(r, o))) begin("note"); return; }
 				if (o.clear) { lose(r.key); marks.delete(r.key); visit(at); return; }
 				if (!o.answer) return begin("text");
 				pick(r, o); advance();
@@ -331,6 +352,13 @@ export async function drawSheet(d: Screen): Promise<End> {
 					const repeat = isKeyRepeat(data), arrow = !!stepOf(data), enter = confirmKey(data);
 					const adjacent = active - lastKey < 30, burst = adjacent || (data.length > 1 && !parseKey(data));
 					lastKey = active;
+					if (matchesKey(data, "ctrl+]")) {
+						collapsed = !collapsed; drawn = false; pendingSend = undefined; confirmAt = undefined;
+						tui.requestRender(); return;
+					}
+					if (collapsed) { if (matchesKey(data, "escape")) finish(left); return; }
+					if (confirm && (digitOf(data) >= 0 || matchesKey(data, "0"))) return;
+					if (!locked && !edit && page.page(data)) { tui.requestRender(); return; }
 					// Only a run of arrows can unlock, and none that began before the lock. Text on either edge of the same burst keeps the gate shut.
 					if (!adjacent) unlocking = false;
 					if (locked || unlocking) {
@@ -367,7 +395,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 						if (d.tool) [actions[0], actions[1]] = [actions[1], actions[0]];
 						if (pendingSend) warnings.push(zh ? "檢查中" : "Checking…");
 						const hint = d.tool ? zh ? "↓ 移到「送出答案」，再按 Enter · Esc 取消" : "↓ to Submit answers, then Enter · Esc to cancel" : undefined;
-						const lines = drawAsk(theme, width, height, page, { ...common, ...reviewOf(list, confirm, zh), actions, hint });
+						const lines = drawAsk(theme, width, height, page, { ...common, ...reviewOf(list, confirm, zh, unfinished()), actions, hint });
 						drawn = page.fits;
 						if (drawn) confirmAt ??= d.now(); else confirmAt = undefined;
 						return lines;
@@ -377,10 +405,12 @@ export async function drawSheet(d: Screen): Promise<End> {
 					const prior = reply(marks.get(r.key)), draft = drafts.get(`text:${r.key}`)?.text;
 					const options = optionsOf(r).map(o => ({ label: plain(!o.answer && !o.clear ? draft ?? prior?.text ?? o.label : o.label),
 						description: o.description && plain(o.description), confirmed: selected(r, o) && !(!o.answer && draft && draft !== prior?.text) }));
+					const noteDraft = drafts.get(draftId(r, "note"));
 					if (edit) warnings.push(edit.editor.status());
 					if (edit?.closed) warnings.push(zh ? "這張卡已回答或撤回，未送出。可複製文字 · Esc 返回" : "Already answered or withdrawn. Not sent. Copy your text · Esc back");
 					const lines = drawAsk(theme, width, height, page, { ...common, question: plain(`${r.label} · ${r.name}${r.card ? ` · ${r.card.asker.name}` : ""}　${r.question}`),
-						context: context(r, lang).map(plain), options, notes: !!r.card, note: drafts.get(`note:${r.key}`)?.text ?? prior?.note,
+						context: context(r, lang).map(plain), options, notes: !!r.card, note: prior?.note,
+						noteDraft: noteDraft && plain(noteDraft.text),
 						input: edit?.field === "text" ? edit.editor.view : undefined, noteEditor: edit?.field === "note" ? edit.editor.view : undefined });
 					drawn = page.fits;
 					if (drawn && !edit) {

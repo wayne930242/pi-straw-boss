@@ -219,6 +219,19 @@ for (const [prefix, suffix, gap] of [
 	assert.match(t.draw(), lock); t.key(esc); await done;
 });
 
+test("stray prose with digits and several Enters reaches the tool review and attempts Enter there without sending", async () => {
+	for (const count of [1, 2]) for (const arrow of [up, down]) {
+		const t = await terminal(count), { done } = await t.open(true); t.key(arrow);
+		let attempts = 0;
+		for (const key of "改第1\r再改第2\r\r\r") {
+			if (key === enter && /❯ 1\. 返回修改/.test(t.draw())) attempts++;
+			t.component!.handleInput!(key); t.pause(1200); await settle();
+			assert.equal(t.sends().length, 0);
+		}
+		t.key(esc); await done; assert.ok(attempts, `did not reach the send step with ${count} cards`);
+	}
+});
+
 const nine = ["please run all the tests", "wait for all tests", "go slow", "run the tests", "", "\r", "今天先不要動", "commit and push", "use the staging database"];
 for (const delay of [0, 50, 300]) for (const gap of [150, 400, 1200]) test(`a stray arrow ${delay} ms after the tool opened the sheet, then nine texts at ${gap} ms a key: nothing is sent`, async () => {
 	for (const words of nine) for (const arrow of [up, down]) for (const rest of [0, 1100]) {
@@ -290,7 +303,7 @@ test("a tab that appears during the bulk key's 30 ms is not eligible; changing a
 
 test("his own answer replaced by a condition, or the other way round, is printed; a text he edits is not", async () => {
 	const t = await terminal(1), { done } = await t.open(); t.key("3", "自己的答案", enter); assert.match(t.draw(), /自己的答案/);
-	t.key(prev, "n", "只限週五", enter, enter); assert.match(t.notes(), /Q1[\s\S]*自己的答案/);
+	t.key(prev, "1", prev, "n", "只限週五", enter, enter); assert.match(t.notes(), /Q1[\s\S]*自己的答案/);
 	t.key(prev, "n", "之前", enter); assert.doesNotMatch(t.notes(), /只限週五/); assert.match(t.draw(), /只限週五之前/);
 	t.key("3", "改寫", enter); assert.match(t.notes(), /只限週五之前/); t.key(esc); await done;
 });
@@ -441,7 +454,8 @@ test("at the end of the process the words nobody showed go to stdout, after ever
 test("a card that changed, and a mark his own key removes, print the words of that mark", async () => {
 	const t = await terminal(3), { done } = await t.open(); t.key("n", "只在週二之後做", enter, enter, "n", "只給乙", enter, enter, "n", "丙條件", enter, enter);
 	t.cards[0]!.digest = "new"; await t.tick(); assert.match(t.notes(), /Q1[\s\S]*只在週二之後做/); assert.doesNotMatch(t.notes(), /只給乙|丙條件/);
-	t.draw(); t.key(up, enter); assert.match(t.notes(), /Q3[\s\S]*丙條件/); t.key(prev, "4"); assert.match(t.notes(), /Q2[\s\S]*只給乙/); t.key(esc); await done;
+	t.draw(); t.key(up, enter); assert.match(t.notes(), /Q3[\s\S]*丙條件/); t.key(prev, "5"); assert.match(t.notes(), /Q2[\s\S]*只給乙/); // Clear, not Decline: a decline keeps the note as a draft.
+	t.key(esc); await done;
 	const again = await t.open(); t.key("n", "再一次", enter, enter, esc); await again.done; t.cards[0]!.digest = "newer";
 	const last = await t.open(); assert.match(t.notes(), /再一次/); t.key(esc); await last.done;
 });
@@ -539,6 +553,7 @@ test("Enter scrolls to unseen options, never marks a hidden one", async () => {
 	const t = await terminal(1), c = t.cards[0]!; c.questions![0]!.question = "中文".repeat(235);
 	Object.assign(c.need!, { why: "因".repeat(150), because: "果".repeat(150), without: "停".repeat(150) });
 	const { done } = await t.open(); assert.doesNotMatch(t.draw(), /❯/); assert.match(t.draw(), /↓ PgUp/);
+	t.key(enter); assert.match(t.draw(), /影響範圍/); assert.doesNotMatch(t.draw(), /■/);
 	t.key(enter); assert.match(t.draw(), /↑ PgUp/); assert.match(t.draw(), /❯ 1\. 修改/); assert.doesNotMatch(t.draw(), /■/);
 	t.key(enter, send); await done; assert.equal(t.answers().length, 1);
 });
@@ -552,13 +567,109 @@ test("arrows into custom text cannot bypass unseen options, and scrolling to the
 	t.key("3", enter, send); await done; assert.deepEqual(t.answers()[0].replies, [{ text: "自訂" }]);
 });
 
+test("bulk skips both kinds of unfinished draft, counts cards, and leaves the words for later", async () => {
+	const t = await terminal(3), { done } = await t.open();
+	t.key("3", "先停", up, tab, down, "n", "只改標題", enter, tab, tab, up, enter);
+	assert.match(t.draw(), /□ Q1 .*□ Q2 .*■ Q3 /); assert.match(t.draw(), /2 張有未完成的草稿/);
+	t.key(send); await done; assert.deepEqual(t.answers().map(a => a.id), ["id-3"]);
+	const again = await t.open(); assert.match(t.draw(), /先停/); t.key(tab, down, "n"); assert.match(t.draw(), /只改標題/); t.key(esc, esc); await again.done;
+});
+
+test("a note follows its exact option, not a later number or a different marked choice", async () => {
+	const t = await terminal(2), { done } = await t.open();
+	t.key(down, "n", "只給第二項", enter, "1", "2", prev, up, "n", "只給第一項", enter, tab);
+	t.key(send); await done; assert.deepEqual(t.answers().map(a => a.replies), [[{ choices: [1] }], [{ choices: [0] }]]);
+});
+
+test("declining instead of the marked option leaves its condition in the unsent draft list", async () => {
+	const t = await terminal(1), { done } = await t.open(); t.key("n", "只改一頁", enter, enter, prev, "4");
+	assert.match(t.draw(), /Q1.*草稿不會送出.*只改一頁/); assert.doesNotMatch(t.draw(), /此回答的備註/);
+	t.key(send); await done; assert.equal(t.answers()[0].cancel, true); assert.doesNotMatch(JSON.stringify(t.answers()), /只改一頁/);
+});
+
+test("a note added after custom text is reviewed and sent with the text", async () => {
+	const t = await terminal(1), { done } = await t.open();
+	t.key("3", "自己寫", enter, prev, "n", "只在週五", enter, tab);
+	assert.match(t.draw(), /自己寫[\s\S]*此回答的備註： 只在週五/); t.key(send); await done;
+	assert.deepEqual(t.answers()[0].replies, [{ text: "自己寫", note: "只在週五" }]);
+});
+
+test("notes on custom answers appear in review and travel with the text; decline notes remain unsent drafts", async () => {
+	const t = await terminal(2), { done } = await t.open();
+	t.key("3", "另印一份", enter, "4", prev, "n", "下週再問", enter);
+	assert.doesNotMatch(t.draw(), /此回答的備註： 下週再問/);
+	t.key(prev, "n", "只在週五", enter, prev); const frame = t.draw();
+	assert.match(frame, /另印一份[\s\S]*此回答的備註： 只在週五/); assert.match(frame, /Q2.*草稿.*不會送出.*下週再問/);
+	t.key(send); await done; assert.deepEqual(t.answers()[0].replies, [{ text: "另印一份", note: "只在週五" }]);
+	assert.equal(t.answers()[1].cancel, true); assert.doesNotMatch(JSON.stringify(t.answers()), /下週再問/);
+});
+
+test("bare Tab in either editor is neither a character nor a tab switch; paste keeps tabs", async () => {
+	const t = await terminal(2), { done } = await t.open();
+	for (const key of ["3", "n"]) {
+		t.key(key, "甲", tab, "\x1b[200~乙\t丙\x1b[201~"); assert.doesNotMatch(t.draw(160), /Tab 切換/);
+		t.key(enter);
+	}
+	t.key(enter, send); await done; assert.deepEqual(t.answers().map(a => a.replies), [[{ text: "甲乙\t丙" }], [{ choices: [1], note: "甲乙\t丙" }]]);
+});
+
+test("held and rapid page keys scroll the review both ways without leaving it", async () => {
+	const t = await terminal(16), { done } = await t.open(); t.key(...Array(16).fill("1"));
+	const first = t.draw(); t.key(pg); const second = t.draw(); assert.notEqual(first, second);
+	t.key("\x1b[6;1:2~"); assert.match(t.draw(), /檢查你的答案/); assert.notEqual(t.draw(), second);
+	t.component!.handleInput!("\x1b[5;1:2~"); t.pause(20); t.key("\x1b[5~"); assert.equal(t.draw(), first);
+	t.key(esc); await done;
+});
+
+test("fold and unfold do not unlock a tool sheet or trap a sheet locked by refresh", async () => {
+	const fold = "\x1d", t = await terminal(2), { done } = await t.open(true);
+	t.key(fold); assert.match(t.draw(), /展開/); t.key(down, fold, "1"); assert.match(t.draw(), lock);
+	t.key(down, fold); t.cards.shift(); await t.tick(); t.key(fold, "1"); assert.match(t.draw(), lock); assert.doesNotMatch(t.draw(), /■/); t.key(esc); await done;
+});
+
+test("a whitespace-only note never enters an answer or a draft count", async () => {
+	const t = await terminal(1), { done } = await t.open(); t.key("n", "  ", enter, enter, send); await done;
+	assert.deepEqual(t.answers()[0].replies, [{ choices: [1] }]);
+});
+
+test("an editor reached before the first paint of a new tab still has unseen context", async () => {
+	const t = await terminal(2), c = t.cards[1]; c.questions![0].question = "問".repeat(500);
+	Object.assign(c.need!, { why: "因".repeat(160), because: "果".repeat(160), without: "停".repeat(160), undo: false });
+	const { done } = await t.open();
+	for (const key of [tab, down, down]) { t.component!.handleInput!(key); t.state.now += 80; }
+	t.pause(); assert.doesNotMatch(t.draw(), /不能復原/); t.key("自訂", enter);
+	assert.doesNotMatch(t.draw(), /■/); t.key(esc); await done;
+});
+
+test("jumping from a long heading to choices never skips context for Enter or bulk", async () => {
+	const t = await terminal(2), c = t.cards[0]; c.questions![0].question = "問".repeat(500);
+	Object.assign(c.need!, { why: "因".repeat(160), because: "果".repeat(160), without: "停".repeat(160), undo: false, touches: ["production", "delete"] });
+	const { done } = await t.open(); t.key(down, up, prev); assert.match(t.draw(), /採用看過且未答的建議（0 張）/);
+	t.key(tab); let screens = t.draw();
+	for (let i = 0; i < 8 && !/■/.test(t.draw()); i++) { t.key(enter); if (!/■/.test(t.draw())) screens += t.draw(); }
+	assert.match(t.draw(), /■ Q1/); assert.match(screens, /正式區 · 刪除 · 不能復原/); t.key(esc); await done;
+});
+
+test("the place line uses only plain language in the terminal locale", async () => {
+	for (const [lang, expected] of [["zh_TW.UTF-8", /自己的檔案和分支、其他地方/], ["en_US.UTF-8", /Your files and branches, other places/]] as const) {
+		const t = await terminal(1, lang); t.cards[0].need!.where = ["own", "elsewhere"]; const { done } = await t.open();
+		assert.match(t.draw(), expected); assert.doesNotMatch(t.draw(), /\bown\b|elsewhere/); t.key(esc); await done;
+	}
+});
+
+test("digits leave Submit unchanged and Up from bulk skips the barred send row", async () => {
+	const t = await terminal(1), { done } = await t.open(true); t.key(down, "1"); t.pause(); const back = t.draw();
+	t.key("1", "2", "3", "0"); assert.equal(t.draw(), back); t.key(up); assert.match(t.draw(), /❯ 3\./); t.key(up); assert.equal(t.draw(), back);
+	t.key(esc); await done; assert.equal(t.sends().length, 0);
+});
+
 test("per-tab custom drafts and notes are not answers; both survive switching, closing and reload", async () => {
 	const t = await terminal(2), { done } = await t.open();
 	t.key("3", "開始", "\x1b[13;2u", "第二行", up, up, tab, "n", "條件", esc, tab);
 	assert.match(t.draw(), /送出 0 張 · 2 張未答/); t.key(esc); await done; await t.a.stop("reload");
 	const next = await nextSession(t, "boss"), open = await next.open(); assert.match(next.draw(), /開始[\s\S]*第二行/);
-	next.key("3", enter); assert.match(next.draw(), /此回答的備註： 條件/); next.key("2", send); await open.done;
-	assert.deepEqual(next.answers().map(a => a.replies), [[{ text: "開始\n第二行" }], [{ choices: [0], note: "條件" }]]);
+	next.key("3", enter); assert.match(next.draw(), /備註草稿，尚未附上: 條件/); next.key("1", send); await open.done;
+	assert.deepEqual(next.answers().map(a => a.replies), [[{ text: "開始\n第二行" }], [{ choices: [1], note: "條件" }]]);
 });
 
 test("Esc can leave an over-limit or offline note without attaching it or losing the words", async () => {
