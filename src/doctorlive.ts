@@ -72,7 +72,7 @@ export function registerDoctor(pi: ExtensionAPI, d: DoctorDeps): Doctor {
 	let pending = false;
 	pi.on("session_start", () => void (pending = true));
 	pi.on("before_agent_start", (_event, ctx) => {
-		if (!pending) return;
+		if (!pending || hostState()?.state === "pending") return; // the host registers its tools after an awaited load: a first turn right after a reload can come before it
 		pending = false;
 		const text = selfCheckText(report(ctx, false));
 		if (!text) return;
