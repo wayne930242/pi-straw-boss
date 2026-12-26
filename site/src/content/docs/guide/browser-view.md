@@ -209,6 +209,20 @@ For short English and Traditional Chinese descriptions of other entries, set `to
 Opening the toolbox or checking updates on your computer can then send descriptions and excerpts, including potentially private rules, to that model’s provider and use its quota.
 Paired devices can read saved descriptions without calling the model.
 
+### What it loaded
+
+In ADE, open **Details** for a running agent and choose **See what it loaded**.
+Each row estimates how much of the model’s context window that part takes up, with the largest first.
+**Tools** counts tool definitions; tool results count under **Conversation**.
+Skills start with short descriptions; full skill text counts under **Conversation** when read.
+**Rule files** count in full.
+
+If a skill or package you don’t need takes up space, turn it off in **Toolbox**.
+If a rule file is large, review it and shorten it on your computer.
+
+The breakdown misses last-minute changes by extensions and text added by the model provider.
+Only this computer and the owner’s paired devices can see it, not teammates or devices connected through remote operation.
+
 ## Zen
 
 Zen is for the hours when you are answering the net rather than steering it.
