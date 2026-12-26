@@ -2962,6 +2962,35 @@ A pi started in a folder with project resources (`.pi/settings.json`, `mcp.json`
 
 ### Serving the page
 
+#### What an agent loaded in ADE
+
+In a live agent’s **Details**, **See what it loaded** shows how much of the model’s context window each part takes up.
+The line on the gauge marks the point where pi automatically compacts the conversation, when that point is known.
+The largest items come first.
+The sheet reads the session when it opens and again after each turn, keeping the same rows open even when their order changes.
+
+Pi reports the total through `getContextUsage()`.
+For the parts, the session uses pi’s `estimateTokens` on the messages pi still sends, the active tools’ descriptions and parameters, and the text of the current system prompt.
+A skill contributes its name and description here.
+If the agent reads the file, that read counts as a tool result in the conversation.
+A rule file counts in full.
+Extension messages count separately by type, even when they do not appear in the chat.
+**What’s left over** includes pi’s own instructions and the difference between the estimates and the reported total.
+If the estimates exceed the total, the sheet scales them down proportionally.
+Right after compaction, pi may have no total yet.
+The sheet then adds up the estimates, counting the summary and the messages pi kept, not the messages the summary replaced.
+The breakdown cannot show last-minute changes an extension makes to the outgoing request or text the provider adds.
+
+Only this computer’s page and the owner’s paired devices can read the breakdown.
+An operate session or a teammate’s device cannot.
+`POST /<token>/api/loaded/<session key>` with `{}` returns the rows and up to 400 characters of each preview.
+**Read full text** sends the row’s `id` to the same route and opens up to 64,000 characters as plain text in the document sheet.
+The bridge reads the session again for that request.
+The server neither saves nor logs the text.
+The toolbox buttons open the corresponding entry without changing it.
+If the session still runs an older bridge, choose **Reload** below the message box.
+If pi itself lacks the required interfaces, update pi and resume the conversation.
+
 #### The ADE toolbox
 
 Opening **Toolbox** loads its own page chunk and leaves the conversation mounted, with its draft intact.
