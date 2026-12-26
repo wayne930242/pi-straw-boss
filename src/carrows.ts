@@ -5,7 +5,6 @@ import type { Kit } from "./state.ts";
 import { todosOf } from "./items.ts";
 import { snapshotScan } from "./todo.ts";
 import { rideOf } from "./sliptodo.ts";
-import { SENDER_KEYS } from "./train/accept.ts";
 import type { CarFact } from "./train/carfacts.ts";
 import { slipsInText } from "./train/cars.ts";
 import { strayWord } from "./pool/stray.ts";
@@ -67,7 +66,7 @@ export function registerCarRows(d: CarRowsDeps) {
 		if (event.toolName !== "call_tower" || event.isError || input?.why !== "shared" || typeof input.message !== "string" || !d.me()) return;
 		const mine = slipsInText(input.message).filter((s) => !s.over && !s.problems?.length && (s.coordinator ?? d.me()) === d.me());
 		if (!mine.length) return;
-		for (const s of mine) if (s.then || s.handoff) sentHere.add(rideOf(s.app, s.head));
+		for (const s of mine) sentHere.add(rideOf(s.app, s.head));
 		const list = sent().filter((s) => !mine.some((m) => m.app === s.app && m.head === s.head));
 		held.set(d.me(), [...list, ...mine.map((m) => ({ app: m.app, head: m.head, tickets: [...m.tickets], at: d.now() }))]);
 	});
@@ -116,12 +115,13 @@ export function registerCarRows(d: CarRowsDeps) {
 		/** `/boss cars`: asks the server first, so the text is the newest. */
 		async text(): Promise<string> { await refresh(); return carsText(rows(), todos(), d.me(), d.lang(), d.now()); },
 		answered: () => answered,
-		sentHere: () => [...sentHere],
+		sentHere: () => [...new Set([...sentHere, ...sent().map(s => rideOf(s.app, s.head))])],
 		/** This session's cars that ride or landed (`rideOf`), when the server that answers now takes the sender's own lines of a slip; asked at each slip, since an update waits for a train to end and a rollback does not. */
-		async rides(): Promise<ReadonlySet<string> | undefined> {
+		async rides(): Promise<(ReadonlySet<string> & { handoff?: boolean }) | undefined> {
 			const reply = d.me() ? await d.call({ cmd: "cars-rows", session: d.me() }).catch(() => undefined) : undefined, takes = reply?.ok ? reply.takes : undefined;
-			if (!Array.isArray(takes) || !SENDER_KEYS.every((k) => takes.includes(k))) return undefined;
-			return new Set((Array.isArray(reply!.cars) ? (reply!.cars as CarFact[]) : []).filter((f) => f.phase !== "returned" && f.phase !== "dropped").map((f) => rideOf(f.app, f.head)));
+			if (!Array.isArray(takes) || !takes.includes('then') || !takes.includes('todo')) return undefined;
+			const rides = new Set((Array.isArray(reply!.cars) ? (reply!.cars as CarFact[]) : []).filter((f) => f.phase !== "returned" && f.phase !== "dropped").map((f) => rideOf(f.app, f.head)));
+			return Object.assign(rides, { handoff: takes.includes('handoff') });
 		},
 	};
 }

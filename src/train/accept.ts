@@ -153,8 +153,8 @@ export function withSlipTodos(text: string, of: (slip: ParsedSlip) => string | u
 export const SENDER_KEYS = ["then", "todo", "handoff"] as const;
 const SENDERS = new RegExp(`^\\s*(?:${SENDER_KEYS.join("|")}):`, "i");
 /** A message whose slips leave out the keys of `SENDER_KEYS`. */
-export const withoutSenderKeys = (text: string): string => mapSlips(text, (block) => block.split("\n").flatMap((line) => {
-	const parts = /^\s*(?:risk|then):/i.test(line) ? [line] : segments(line).parts, kept = parts.filter((p) => !SENDERS.test(p));
+export const withoutSenderKeys = (text: string, onlyHandoff = false): string => mapSlips(text, (block) => block.split("\n").flatMap((line) => {
+	const parts = /^\s*(?:risk|then):/i.test(line) ? [line] : segments(line).parts, kept = parts.filter((p) => !(onlyHandoff ? /^\s*handoff:/i : SENDERS).test(p));
 	return kept.length === parts.length ? [line] : kept.length ? [kept.join(" | ")] : [];
 }).join("\n"));
 

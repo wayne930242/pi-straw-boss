@@ -31,7 +31,7 @@ export const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, TOWER = "sb-tower-wa";
 export interface Said { to: string; text: string; id: string; at: number; pool?: true; /** It is told to leave alone an item that it holds. */ own?: true; /** It wakes nobody. */ note?: true }
 const trainCode = (n: number) => `2026-11-${String(7 + Math.floor(n / 26)).padStart(2, "0")}-${String.fromCharCode(97 + (n % 26))}`;
 
-export async function scene(o: { pool?: boolean; duty?: { lead?: string } } = {}) {
+export async function scene(o: { pool?: boolean; duty?: { lead?: string; noCheckout?: boolean; head?: string } } = {}) {
 	const w = carWorld({ store: true }), sent: Said[] = [], wrapped = new Set<string>(), live = new Set([COORD, INTEG, TOWER]), heirs: Record<string, string> = {}, net = { off: false };
 	w.deps.git = async () => "";
 	const intercom = { listSessions: async () => [...live].map((id) => ({ id })), send: async (to: string, m: { text: string; messageId: string; noWake?: boolean }) => (live.has(to) ? (sent.push({ to, text: m.text.replace(/^\[[^\n]*?\] /, ""), id: m.messageId, at: w.now(), ...(m.noWake ? { note: true as const } : {}), ...(/do not rework/.test(m.text) && readItems(w.stateDir, key).some((it) => it.state === "claimed" && it.claim && m.text.includes(it.id) && holdsFor(w.stateDir, it.claim.by, to)) ? { own: true as const } : {}) }), { id: "m", delivered: true, delivery: "socket_delivered" }) : { id: "m", delivered: false, reason: "not live" }) } as unknown as Intercom;
@@ -40,6 +40,7 @@ export async function scene(o: { pool?: boolean; duty?: { lead?: string } } = {}
 	const say = (to: string, text: string) => (sent.push({ to, text, id: "", at: w.now(), pool: true }), true);
 	const start = (book: CarBook) => {
 		w.cars.book = book;
+		w.cars.handovers = async () => new Map(Object.entries(heirs));
 		Object.assign((book as unknown as { landing: object }).landing, { unlanded: async () => ({}), endsReceived: async () => {}, landed: async () => {} });
 		Object.assign(book, { deploymentFor: () => ({ targets: [] }) });
 		const todos = (w.cars.todos = new CarTodos({ book, now: w.now, successor, departures: () => book.departures(), over: linkEnds(w.stateDir, () => book.waitCars(), w.now), stray: (uid, session, copy) => strayWord(w.stateDir, uid, session, w.now(), copy) }));
@@ -47,7 +48,7 @@ export async function scene(o: { pool?: boolean; duty?: { lead?: string } } = {}
 		book.onState(() => void watch.kick()); // as capops.ts has it
 		return {
 			todos, back: rehydrator({ book, now: w.now, sessions: async () => [...live], successor: async (id) => successor(id), integrator: async () => INTEG, checkout: async () => project, check: () => [] }), whole: false,
-			notices: new CarNotices({ book, todos, successor, now: w.now, ...(o.duty && { stateDir: w.stateDir, duty: async () => ({ checkout: project, lead: o.duty?.lead }) }), intercom: () => (net.off ? undefined : intercom), tower: () => TOWER, wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(w.stateDir, file, steps), post: async (file, entry, steps) => o.pool !== false && postSteps(w.stateDir, project, file, entry, steps, `session:${file.coordinator}`, w.now()) }),
+			notices: new CarNotices({ book, todos, successor, now: w.now, ...(o.duty && { stateDir: w.stateDir, head: () => o.duty?.head, duty: async () => o.duty?.noCheckout ? undefined : ({ checkout: project, lead: o.duty?.lead }) }), intercom: () => (net.off ? undefined : intercom), tower: workspace => workspace === o.duty?.head ? workspace : TOWER, wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(w.stateDir, file, steps), post: async (file, entry, steps) => o.pool !== false && postSteps(w.stateDir, project, file, entry, steps, `session:${file.coordinator}`, w.now()) }),
 			watch,
 		};
 	};

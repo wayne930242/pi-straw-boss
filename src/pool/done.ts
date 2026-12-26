@@ -8,7 +8,7 @@ import { type CarRowV1, isWorkOf, ON_ITS_WAY } from '../carline.ts';
 import { ridingLinks } from '../todo/handed.ts';
 import { recordRelease, releaseRecorded } from './releases.ts';
 import { type Item, withHistory } from './rule.ts';
-import { finishItem, readItem, updateItem } from './store.ts';
+import { finishItem, missingAcceptance, readItem, updateItem } from './store.ts';
 import { poolMark } from './waits.ts';
 
 const WHY_MAX = 300, NEEDS = 'finish the imported todo instead. If its own gate can never pass though the work is finished, say so with why: the commit or release:<app>/<env>@<version> that holds the work, and why the gate cannot pass';
@@ -89,6 +89,8 @@ async function doneImported(kit: Kit, key: string, it: Item, mine: (holder: stri
 	// A row that names no todo is held against the work itself: its car went out before the todo was known.
 	const row = copy && rows?.find(r => ON_ITS_WAY.has(r.phase) && (r.item ? r.item === copy.uid || r.item === `${me().slice(0, 8)}#${copy.id}` : isWorkOf(work!, r.tickets)));
 	if (rides || row) throw new Error(`its car (${rides ?? (row!.tickets.join(', ') || row!.id)}) still rides: the item ends when it lands. If it comes back, end it then`);
+	const missing = missingAcceptance(it, copy?.evidence);
+	if (missing) throw new Error(missing);
 	const sha = await checked(guiDir, it.project, e);
 	if (!finishItem(guiDir, key, it.id, { n, now: cfg.now(), why: e.why, ...(sha && { sha }), evidence: copy?.evidence })) throw new Error(`Pool item ${it.id} changed meanwhile; read it again`);
 	const open = copy && copy.status !== 'completed', closed = open && copy.uid ? await closeCopy(kit, it.id, copy.uid, e.why).catch(() => false) : !open;

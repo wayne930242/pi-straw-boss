@@ -212,7 +212,7 @@ export interface StateNotice { id?: string; attempts: Attempt[]; deliveredAt?: s
 /** `<car file>.notice.json`: per state, what the server sent and what the broker answered (the server is its one writer). */
 export interface NoticeRecord { v: 1; states: Partial<Record<CarState, StateNotice>>; /** Where the sender's todo stands. */ todo?: CarTodo }
 /** What the session that holds the car's todo has made of each state (server/cartodos.ts): the todo it found when the slip named none (`none` when it found none), the session it is with now when it moved, and each move that is done; `releaser`: the project's releaser has the landing, `nobody`: a tower knows that there is none (server/landingword.ts); `left`: the first start that did not take the car back, from which its day counts; `unclaimed`: a tower knows that nobody took the car back after a start (server/carnotices.ts). */
-export interface Acceptance { item: string; state: 'waiting' | 'checking' | 'accepted' | 'failed'; since: number; by?: string; late?: true }
+export interface Acceptance { item: string; closed?: true; state: 'waiting' | 'checking' | 'accepted' | 'failed'; since: number; by?: string; late?: true }
 export const receiptId = (file: CarFile) => `${file.project}/${file.app}/${file.car.head}@${file.states[0]?.at}`;
 export interface CarTodo { acceptance?: Acceptance; uid?: string; holder?: string; /** The todo's own words, when the slip said nothing of it. */ text?: string; /** When the sender named another todo for a car that rode already, and the todos it went with until then, each to be given back. */ since?: string; was?: { uid: string; at: string; holder: string }[]; done: Partial<Record<CarState | "then" | "placed" | "late" | "rework" | "released" | "releaser" | "nobody" | "left" | "unclaimed", { at: string; how: string; id?: number }>> }
 const MAX_ATTEMPTS = 64, MAX_ANSWER = 600;
@@ -231,7 +231,7 @@ export function validateNoticeRecord(value: unknown): string[] {
 	if (!isObject(value.states)) return ["notice record states must be an object"];
 	const out: string[] = [], todo = value.todo;
 	const a = isObject(todo) ? todo.acceptance : undefined;
-	if (a !== undefined && !(isObject(a) && text(a.item, 128) && typeof a.since === 'number' && Number.isFinite(a.since) && ['waiting', 'checking', 'accepted', 'failed'].includes(String(a.state)) && (a.by === undefined || text(a.by, 128)) && (a.late === undefined || a.late === true))) out.push('invalid landing acceptance');
+	if (a !== undefined && !(isObject(a) && text(a.item, 128) && typeof a.since === 'number' && Number.isFinite(a.since) && ['waiting', 'checking', 'accepted', 'failed'].includes(String(a.state)) && (a.by === undefined || text(a.by, 128)) && (a.closed === undefined || a.closed === true) && (a.late === undefined || a.late === true))) out.push('invalid landing acceptance');
 	if (todo !== undefined && !(isObject(todo) && isObject(todo.done) && (todo.uid === undefined || isCarTodo(todo.uid)) && (todo.holder === undefined || text(todo.holder, 128)) && (todo.text === undefined || typeof todo.text === "string") && (todo.since === undefined || isoTime(todo.since)) && (todo.was === undefined || (Array.isArray(todo.was) && todo.was.every((w) => isObject(w) && isCarTodo(w.uid) && isoTime(w.at) && text(w.holder, 128)))) && Object.values(todo.done).every((d) => isObject(d) && isoTime(d.at)))) out.push("todo must say which todo and what was done of it");
 	for (const [state, entry] of Object.entries(value.states)) {
 		const path = `states.${state}`;

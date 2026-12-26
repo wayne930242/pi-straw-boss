@@ -38,7 +38,7 @@ import { type TrainArchiver, trainArchiver } from "./trainarchive.ts";
 // The server's side of the car book (carbook.ts) and the notice sender (carnotices.ts): the control-socket commands `cars-register`, `cars-check`, `cars-set`, `cars-read`, and the wiring of both to the broker, Herdr and a timer.
 // Kept out of main.ts.
 
-export interface Cars { /** Moves finished trains out of the live folder (trainarchive.ts); main.ts starts its timer in the primary server. */ archiver?: TrainArchiver; waitDelivery?: () => ReturnType<typeof waitDelivery>; book: CarBook; notices: CarNotices; /** The senders' todos, moved with their cars (docs/specs/2026-12-23-car-settle.md). */ todos?: CarTodos; /** The car rows of a session (docs/specs/2026-11-28-car-rows.md): the cars it coordinates or received, from the yards the page reads. */ rows?(session: string): CarFact[]; ended?(session: string, slip: unknown): boolean | null }
+export interface Cars { handovers?(): Promise<ReadonlyMap<string, string>>; /** Moves finished trains out of the live folder (trainarchive.ts); main.ts starts its timer in the primary server. */ archiver?: TrainArchiver; waitDelivery?: () => ReturnType<typeof waitDelivery>; book: CarBook; notices: CarNotices; /** The senders' todos, moved with their cars (docs/specs/2026-12-23-car-settle.md). */ todos?: CarTodos; /** The car rows of a session (docs/specs/2026-11-28-car-rows.md): the cars it coordinates or received, from the yards the page reads. */ rows?(session: string): CarFact[]; ended?(session: string, slip: unknown): boolean | null }
 
 /** How long one reading of the yards answers every session's `cars-rows` (each session asks every 15 s). */
 const ROWS_FRESH_MS = 5_000;
@@ -82,13 +82,7 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 		case "cars-rows":
 			if (typeof request.session !== "string" || !/^[\w.:-]{1,128}$/.test(request.session)) return Promise.resolve({ ok: false, error: "sb: cars-rows needs a session id" });
 			if (request.handoffs === true) {
-				const sent = new Set(Array.isArray(request.sent) ? request.sent : []);
-				const mine = cars.book.slips().filter(s => {
-					const end = s.life && endOf(s.life.file);
-					return s.from === request.session && (!end || end.state === 'landed' && sent.has(`${s.app} ${s.head}`));
-				});
-				const ready = mine.length && mine.every(s => s.life?.file.handoff && !s.unread && (s.todo === 'none' || s.life.notice?.todo?.done.received?.how === 'moved'));
-				return Promise.resolve({ ok: true, receipts: ready ? mine.map(s => ({ id: receiptId(s.life!.file), head: s.head, ticket: s.tickets[0], landed: !!endOf(s.life!.file) })) : [] });
+				return handoffs(cars, request.session, Array.isArray(request.sent) ? request.sent : []);
 			}
 			if (request.slip !== undefined) return Promise.resolve({ ok: true, ended: cars.ended?.(request.session, request.slip) ?? null });
 			// A session that moves its own todos asks for the moves with the rows; an older one gets the rows alone, and its notices as before. `takes`: the sender's own slip keys this server reads (sliptodo.ts); 0.186.0 names none and refuses them.
@@ -106,7 +100,20 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 	}
 }
 
+async function handoffs(cars: Cars, session: string, sent: unknown[]) {
+	const links = await cars.handovers?.() ?? new Map<string, string>();
+	const own = cars.book.slips().filter(s => successorOf(s.from, links, '') === session), unanswered = new Set(sent);
+	for (const s of own) if (s.life && !s.unread) unanswered.delete(`${s.app} ${s.head}`);
+	const current = own.filter(s => {
+		const end = s.life && endOf(s.life.file);
+		return !end || end.state === 'landed' && sent.includes(`${s.app} ${s.head}`);
+	});
+	const ready = !unanswered.size && current.every(s => s.life?.file.handoff && !s.unread && (s.todo === 'none' || ['closed', 'moved'].includes(s.life.notice?.todo?.done.received?.how ?? '')));
+	return { ok: true, receipts: ready ? current.map(s => ({ id: receiptId(s.life!.file), head: s.head, ticket: s.tickets[0], landed: !!endOf(s.life!.file) })) : [] };
+}
+
 export interface StartCars extends ProcessSource {
+	head?(): string | undefined;
 	slot: Slot;
 	now(): number;
 	/** When the server started: the book's refusal of a forward made before it names it (todo #154). */
@@ -190,7 +197,7 @@ export function startCars(o: StartCars): Cars {
 		const checkout = all.find(w => w.workspace_id === workspace)?.worktree?.checkout_path ?? lead?.pane.cwd ?? ps.find(p => p.workspace_id === workspace && p.tokens?.sb_duty === 'integrator')?.cwd;
 		return checkout ? { checkout, lead: lead?.session.id } : undefined;
 	};
-	notices = new CarNotices({ book, todos, post, duty, stateDir: o.slot.stateDir, item: (file) => ridingItem(o.slot.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(o.slot.stateDir, file, steps), after: landingWord({ book, now: o.now, intercom: () => o.client(), releaser, tower: (workspace) => towerId(o.slot, workspace), log: o.log }), wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
+	notices = new CarNotices({ book, todos, post, duty, head: o.head, stateDir: o.slot.stateDir, item: (file) => ridingItem(o.slot.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(o.slot.stateDir, file, steps), after: landingWord({ book, now: o.now, intercom: () => o.client(), releaser, tower: (workspace) => towerId(o.slot, workspace), log: o.log }), wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
 	notices.start();
 	o.stops.push(() => notices?.stop());
 	// The received cars the saved copy brought back are taken back, or returned, once the broker can say who is live (todo #256); the look stops when none is left.
@@ -210,5 +217,5 @@ export function startCars(o: StartCars): Cars {
 		if (!read || now - read.at > ROWS_FRESH_MS || now < read.at) read = { at: now, cars: (yards.yards({ trains: [], mains: new Set(), integrators: new Set() })?.projects ?? []).flatMap((p) => p.cars ?? []) };
 		return read.cars.filter((c) => c.coordinator === session || c.integrator === session);
 	};
-	return { archiver, book, notices, todos, waitDelivery: () => waitDelivery(o.slot, o.client()), rows, ended: (session, slip) => endedSlip(o.slot.stateDir, book, session, slip) };
+	return { archiver, book, notices, todos, handovers: async () => handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), waitDelivery: () => waitDelivery(o.slot, o.client()), rows, ended: (session, slip) => endedSlip(o.slot.stateDir, book, session, slip) };
 }

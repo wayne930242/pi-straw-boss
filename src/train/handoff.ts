@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
 const LIMIT = 64 * 1024;
-const template = `sb: steps after landing need handoff: <absolute path to a readable, nonempty text file, at most 64 KiB>. Write for a stranger:
+const template = `sb: Give one then: line per step and handoff: <absolute path to a readable, nonempty text file, at most 64 KiB>. Write for a stranger:
 Change and audience:
 URL, screen, account kind and test data (never a password):
 Each step and expected result:
@@ -15,7 +15,7 @@ Author session id:`;
 /** Read from the descriptor checked, without blocking on a pipe or trusting a size that may change. */
 export function handoffText(path: string | undefined, steps?: readonly string[]): string | undefined {
 	if ((!path || path === 'none') && !steps?.length && path !== '') return;
-	if (!path || !isAbsolute(path) || /[\p{Cc}\p{Cf}]/u.test(path)) throw new Error(template);
+	if (!steps?.length || !path || !isAbsolute(path) || /[\p{Cc}\p{Cf}]/u.test(path)) throw new Error(template);
 	try {
 		const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 		try {

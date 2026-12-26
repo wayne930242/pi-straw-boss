@@ -67,7 +67,7 @@ function outstanding(life: Aged) {
 	if (!file.handoff || life.endedAt && !life.delivery) return false;
 	const end = endOf(file);
 	if (!end) return true;
-	return end.state === 'landed' ? !!file.then?.length && notice?.todo?.acceptance?.state !== 'accepted' : !notice?.todo?.done.rework;
+	return end.state === 'landed' ? !!file.then?.length && !notice?.todo?.acceptance?.closed && notice?.todo?.acceptance?.state !== 'accepted' : !notice?.todo?.done.rework;
 }
 /** A landing stays as long as another life of its head: what follows it comes with the last one (cartodos.ts). */
 export const keptLife = (life: Aged, all: readonly Aged[], now: number): boolean => outstanding(life) || liveLife(life, now) || (endOf(life.delivery?.file ?? life.file)?.state === "landed" && all.some((o) => o !== life && o.file.car.head === life.file.car.head && liveLife(o, now)));

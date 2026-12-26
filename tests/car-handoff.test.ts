@@ -4,12 +4,13 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from '
 import { join } from 'node:path';
 import { Factory, confirm, ready } from './factory-world.ts';
 import { until, World } from './fakes.ts';
+import { artifacts } from '../src/netdata.ts';
 import { attachLedger } from './ledger-fake.ts';
 import { receiptId } from '../src/train/cars.ts';
 import { runTrain } from '../src/server/traincmds.ts';
 import { carBranches } from '../src/server/wrapprune.ts';
 import { mayOffer } from '../src/pool/dispatch.ts';
-import { claimItem, finishItem, returnItem } from '../src/pool/store.ts';
+import { claimItem, finishItem, missingAcceptance, returnItem } from '../src/pool/store.ts';
 import { loadRecord, recordPath } from '../src/roles.ts';
 import { checkParked } from '../src/server/parkwatch.ts';
 import { slipsOf } from '../src/sliptodo.ts';
@@ -46,6 +47,12 @@ test('train check and new senders require a readable file and give the template,
 		assert.equal(result, name === file ? 0 : 2, out);
 		if (name !== file) { assert.match(out, /handoff:.*password.*expected.*rollback.*approvals.*ticket.*session/i); await assert.rejects(send(text), /handoff:/); }
 		else assert.match((await send(text)).message, /handoff:/);
+	}
+	for (const then of ['', '\nthen: none']) {
+		const text = `${slip({ accept: 'none', coordinator: author })}${then}\nhandoff: ${file}`;
+		await assert.rejects(send(text), /then:.*handoff:/s);
+		t.slip(text, author); await assert.rejects(t.set('received', A), /then:.*handoff:/s);
+		assert.equal(t.lives().length, 0);
 	}
 	const forwarded = await send(`${slip({ coordinator: author, accept: 'none' })}\nthen: inspect page\nhandoff: ${file}`);
 	t.slip(forwarded.message, author); unlinkSync(file);
@@ -92,7 +99,10 @@ test('receipt releases the author, a restart before posting keeps both cars and 
 	assert.ok(t.sent.some(s => s.to === 'next' && s.text.includes('missing row on preview')));
 	const retry = take('next'); assert.ok('n' in retry);
 	assert.equal(finishItem(t.w.stateDir, t.key, item.id, { n: retry.n, now: t.w.now() }), undefined);
-	const done = finishItem(t.w.stateDir, t.key, item.id, { n: retry.n, now: t.w.now(), evidence: [{ command: 'independent reader checked both targets', result: 'pass', at: new Date(t.w.now()).toISOString() }] });
+	assert.equal(finishItem(t.w.stateDir, t.key, item.id, { n: retry.n, now: t.w.now(), why: 'checked independently', evidence: [{ command: 'preview and backstage', result: 'pass' }] }), undefined);
+	assert.match(missingAcceptance(item, [{ command: 'preview and backstage', result: 'pass' }])!, /stage$/);
+	assert.equal(missingAcceptance(item, [{ command: 'preview', result: 'pass' }, { command: 'stage', result: 'pass' }]), undefined);
+	const done = finishItem(t.w.stateDir, t.key, item.id, { n: retry.n, now: t.w.now(), evidence: [{ command: 'independent reader checked stage and preview', result: 'pass', at: new Date(t.w.now()).toISOString() }] });
 	assert.equal(done?.state, 'done'); await t.tick(); assert.equal(t.items().length, 1);
 	assert.equal(board().state, 'accepted'); assert.equal(t.items()[0]!.task.evidence?.length, 1);
 });
@@ -112,18 +122,27 @@ test('the idle main checks its receipt, wraps without a dialog and retains only 
 	await receive(B, 'inspect update');
 	const w = new Factory(); w.stateDir = t.w.stateDir;
 	writeFileSync(join(w.stateDir, 'config.json'), JSON.stringify({ towerRuns: { enabled: false } }));
-	const questions: object[] = [{ mine: true, subject: 'Confirm the change' }];
+	const questions: object[] = [{ mine: true, subject: 'Confirm the change' }], towers: object[] = [];
 	try {
-		w.carReply = async r => r.cmd === 'boss-waits' ? { ok: true, auto: { on: false }, towers: [] } : r.cmd === 'asks-rows' ? { ok: true, rows: questions } : (await t.w.call(r)) ?? { ok: false };
+		w.carReply = async r => r.cmd === 'boss-waits' ? { ok: true, auto: { on: false }, towers } : r.cmd === 'asks-rows' ? { ok: true, rows: questions } : (await t.w.call(r)) ?? { ok: false };
 		await w.tower('tower-wA', 'wA:t9', 'wA:p9').start();
 		const a = await w.tab(author, 1, 'coordinator', [...m.tasks(), { ...ready, id: 3 }]);
 		writeFileSync(a.file!, JSON.stringify({ type: 'session', id: author, cwd: t.project }) + '\n');
 		questions.length = 0;
-		await w.look(1, author); assert.ok(!a.stopped);
+		await w.look(11, author); assert.ok(!a.stopped);
 		a.entries.push({ customType: 'todo/v1', data: { v: 1, tasks: m.tasks(), nextId: 3 } });
 		questions.push({ mine: true, subject: 'Confirm the change' });
 		await w.look(1, author); assert.ok(!w.broker.delivered.some(msg => msg.message.includes('wrapped up')));
 		questions.length = 0;
+		towers.push({ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', state: 'open', card: { type: 'action', from: { id: author, name: 'Author', role: 'main' } } }] });
+		await w.look(1, author); assert.ok(!w.broker.delivered.some(msg => msg.message.includes('wrapped up')), 'open card');
+		towers.length = 0;
+		const children = join(artifacts(a.file!), 'subagent-activity'); mkdirSync(children, { recursive: true });
+		writeFileSync(join(children, 'child.json'), JSON.stringify({ phase: 'working' }));
+		w.herdr.addTab('wA:t5', 'child', 'wA:p5');
+		Object.assign(w.herdr.pane('wA:p5'), { agent: 'pi', agent_session: { value: join(w.stateDir, 'time_child.jsonl') }, agent_status: 'working' });
+		await w.look(1, author); assert.ok(!w.broker.delivered.some(msg => msg.message.includes('wrapped up')), 'running child');
+		unlinkSync(join(children, 'child.json'));
 		await w.look(1, author);
 		assert.ok(w.broker.delivered.some(msg => msg.to === 'tower-wA' && msg.message.includes(A) && msg.message.includes('wrapped up')));
 		await until(() => a.stopped, 'automatic car wrap'); await a.stop(); assert.equal(confirm(a).length, 0);
@@ -181,10 +200,27 @@ test('a new slip with then: none hands over even without a todo; a fast landing 
 		await a.fire('tool_result', { toolName: 'call_tower', input: { why: 'shared', message: text }, isError: false });
 		await w.look(1, author); assert.ok(!a.stopped);
 		await t.set('received', A, 'web', { train: code }); await t.set('landed', A); await t.tick();
+		await w.look(8, author); assert.ok(!w.broker.delivered.some(msg => msg.message.includes('wrapped up')));
+		await a.fire('input', { source: 'interactive', text: 'Question' });
+		await w.look(29, author); assert.ok(!w.broker.delivered.some(msg => msg.message.includes('wrapped up')));
+		await a.fire('agent_settled', {}); await w.look(9, author);
+		assert.ok(!w.broker.delivered.some(msg => msg.message.includes('wrapped up')));
 		await w.look(1, author);
 		assert.ok(w.broker.delivered.some(msg => msg.to === 'tower-wA' && msg.message.includes(A) && msg.message.includes('wrapped up')));
 		await until(() => a.stopped, 'automatic wrap after fast landing'); await a.stop();
 		assert.equal(loadRecord(recordPath(w.stateDir, a.file!)), undefined); assert.equal(t.items().length, 0);
+	} finally { await w.stopAll(); }
+});
+
+test('F005: the second slip is not even forwarded yet; keep its author open after the quiet period', async () => {
+	const { t, m, receive } = await world('lead'); await receive(); const w = new Factory();
+	try {
+		w.carReply = async r => r.cmd === 'boss-waits' ? { ok: true, auto: { on: false }, towers: [] } : r.cmd === 'asks-rows' ? { ok: true, rows: [] } : (await t.w.call(r)) ?? { ok: false };
+		await w.tower('tower-wA', 'wA:t9', 'wA:p9').start();
+		const a = await w.tab(author, 1, 'coordinator', m.tasks());
+		const second = `${slip({ head: B, coordinator: author, accept: 'none' })}\nthen: none\ntodo: none`;
+		await a.fire('tool_result', { toolName: 'call_tower', input: { why: 'shared', message: second }, isError: false });
+		await w.look(40, author); assert.ok(!w.broker.delivered.some(msg => msg.message.includes('wrapped up')));
 	} finally { await w.stopAll(); }
 });
 

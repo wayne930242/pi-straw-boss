@@ -56,7 +56,13 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 		const fields = { to: of.map((l) => carLinkOf(l.file)).join(" "), receipt: `received by ${entry.by.name} (${entry.by.session})`, line: `train ${trains.join(", ")}, ${of.map((l) => nameOf(l.file)).join(", ")}`, at: iso(Math.max(time(entry.at), ...of.map((l) => time(recordOf(l).since ?? entry.at)), ...over.map((x) => time(x.at)))) };
 		for (const holder of new Set([...of.filter((l) => !recordOf(l).done.received).map(holderOf), ...(over.length ? [newest] : [])])) add("received", "todo:hand-over", of, fields, { ...(item ? { item } : {}), holder, over: holder === newest ? over : [], lives: of.filter((l) => holderOf(l) === holder) });
 	};
-	const reopen = (life: TodoLife, end: StateEntry, item?: string) => add(end.state, "todo:reopen", [life], { link: carLinkOf(life.file), reason: `${end.state}: ${String(end.reason)}`, at: end.at }, item ? { item } : {});
+	const reopen = (life: TodoLife, end: StateEntry, item?: string) => {
+		const link = carLinkOf(life.file), reason = `${end.state}: ${String(end.reason)}`;
+		// The ledger refuses to reopen a manually completed row. Its replacement is idempotent by car and train.
+		if (life.file.handoff && recordOf(life).done.received?.how === 'closed') {
+			add(end.state, 'todo:follow-up', [life], { link: `${link} train:${received(life)!.train}`, subject: `Repair ${nameOf(life.file)}`, lines: [reason, life.file.car.branch] }, { item });
+		} else add(end.state, 'todo:reopen', [life], { link, reason, at: end.at }, item ? { item } : {});
+	};
 
 	for (const life of lives) {
 		const uid = uidOf(life), done = recordOf(life).done, back = cameBack(life), end = endOf(life.file);
@@ -281,7 +287,7 @@ export class CarTodos {
 	voice(entry: StateEntry, session: string): Voice {
 		const { lives, forwards } = this.d.book.todoRead(), life = lives.find((l) => l.file.states.includes(entry)), record: CarTodo = life ? recordOf(life) : { done: {} }, went = cargo(life), steps = this.dueSteps(entry);
 		const step: Step = entry.state === "landed" && (steps || record.done.then || (life && owes(landingOf(life)))) ? "then" : entry.state, quiet = went === "todo" || went === "none";
-		if (life?.file.handoff && entry.state === 'landed') return { quiet: true };
+		if (life?.file.handoff && entry.state === 'landed') return quiet ? { quiet: true } : { note: false, next: NO_TODO };
 		if (life?.file.handoff && entry.state === 'received') return { note: true, next: 'The duty owns acceptance. Continue ready work; sb wraps a finished sender.' };
 		if (entry.state === "landed" && step !== "then" && quiet) return { quiet: true };
 		// The train's departure waits for this word, and nobody has to act on it: it is said at once, ahead of the todo.

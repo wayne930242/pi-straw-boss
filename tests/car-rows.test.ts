@@ -193,7 +193,9 @@ test("a slip asks which of the session's cars ride or landed, and gets none from
 	let reply: Record<string, unknown> | undefined = { ok: true, takes: ["then", "todo", "handoff"], cars };
 	const rows = registerCarRows({ pi: { on() {}, events: { on() {}, emit() {} }, sendMessage() {} } as never, me: () => ME, enabled: () => true, call: (async () => reply) as never, branch: () => [], lang: () => "en", now: () => 0, every: 0, held: new Map() });
 	assert.deepEqual([...(await rows.rides())!], [`${fact().app} ${fact().head}`, `${fact().app} ${"b".repeat(40)}`]);
-	for (reply of [{ ok: true, cars }, { ok: true, takes: ["then", "todo"], cars }, { ok: true, takes: ["then"], cars }, { ok: false, error: "x" }, undefined]) assert.equal(await rows.rides(), undefined);
+	reply = { ok: true, takes: ['then', 'todo'], cars };
+	assert.deepEqual([...(await rows.rides())!], [`${fact().app} ${fact().head}`, `${fact().app} ${'b'.repeat(40)}`]);
+	for (reply of [{ ok: true, cars }, { ok: true, takes: ["then"], cars }, { ok: false, error: "x" }, undefined]) assert.equal(await rows.rides(), undefined);
 });
 
 test("the probe reads no branch while the session has no car and no slip, and reads the todo list again only when the branch changed (carrows-review-F004)", async () => {

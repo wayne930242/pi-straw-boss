@@ -26,8 +26,12 @@ function ownTodo({ tickets }: ParsedSlip, todos: readonly SlipTodo[]): SlipTodo 
 }
 
 /** How a session's slips go out. A server that has not shown it takes the sender's own lines (0.186.0, which stays while a train runs, refuses a slip for them) gets none, and what they say stays the sender's to do. `rides`: this session's cars that ride or landed (`rideOf`), from a server that takes them. */
-export const slipsOf = (o: { rides(): Promise<ReadonlySet<string> | undefined>; todos(): readonly SlipTodo[]; me(): string }) => async (message: string): Promise<{ message: string; note?: string }> => {
+export const slipsOf = (o: { rides(): Promise<(ReadonlySet<string> & { handoff?: boolean }) | undefined>; todos(): readonly SlipTodo[]; me(): string }) => async (message: string): Promise<{ message: string; note?: string }> => {
 	const rides = await o.rides();
+	if (rides?.handoff === false) {
+		const legacy = slipTodos(withoutSenderKeys(message, true), o.todos(), o.me(), rides);
+		return { ...legacy, note: [legacy.note, 'This server takes then: and todo: but not handoff:. Your steps stay yours after landing.'].filter(Boolean).join(' ') };
+	}
 	if (rides) return slipTodos(mapSlips(message, block => {
 		const { fields, then } = parseSlip(block);
 		handoffText(fields.handoff, then);

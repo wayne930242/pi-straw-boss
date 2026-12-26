@@ -22,6 +22,17 @@ function world(t: TestContext) {
 	return { home, repo, add, age, stateDir, root, now: () => now, panes: async () => [], sessions: async () => [] };
 }
 
+test('F014: an otherwise removable branch stays until its car lands', async t => {
+	const { main, scene } = await import('./car-scene.ts'), { SHA_A } = await import('./train-fixtures.ts');
+	const w = world(t), p = w.add('ready'), train = await scene({ duty: {} }); t.after(() => train.w.done());
+	const m = await main(train, 'author'); w.age(p);
+	m.send(SHA_A, { branch: 'ready', todo: 'none', then: 'none', handoff: 'none' });
+	await train.set('received', SHA_A); await train.tick();
+	const scan = () => scanWorktrees({ ...w, now: train.w.now, slot: { dir: train.w.dir } });
+	assert.equal((await scan()).skipped.find(r => r.path === p)?.reason, 'car on train');
+	await train.set('landed', SHA_A); await train.tick(); assert.ok((await scan()).candidates.some(r => r.path === p));
+});
+
 test("CLI reports one clean idle merged worktree; each independent veto keeps a checkout", async (t) => {
 	const w = world(t), ready = w.add("ready"); mkdirSync(join(ready, "dist")); writeFileSync(join(ready, "dist", "compiled"), "build"); w.age(ready);
 	for (const name of ["staged", "unstaged", "untracked", "index", "HEAD-time", "pane", "foreground", "session", "diverged", "locked"]) {

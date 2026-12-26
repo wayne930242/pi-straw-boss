@@ -21,6 +21,9 @@ export interface Dispatch {
 	v: 1;
 	/** A landing must be accepted outside these author sessions. */
 	authors?: string[];
+	/** Immutable after claim: the receipts actually shown and the deployment targets their evidence must name. */
+	receipts?: string[];
+	targets?: string[];
 	requester: Requester;
 	/** What the item was made from: a route call's derived id, the run's event id, or `item:<id>` for a converted pool_waits item. */
 	event: string;

@@ -135,6 +135,19 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			return await (request.backlog === "preview" && request.mode === undefined ? result : noted(result));
 		} finally { wrapping = false; }
 	};
+	let idleSince = cfg.now(), lastBoss = -Infinity;
+	pi.on('session_start', () => {
+		idleSince = cfg.now(); lastBoss = -Infinity;
+		for (const raw of s.branch()) {
+			const e = raw as { type?: string; timestamp?: string; message?: { role?: string; timestamp?: number } };
+			if (e.type !== 'message' || e.message?.role !== 'user') continue;
+			const at = e.message.timestamp ?? Date.parse(e.timestamp ?? '');
+			lastBoss = Number.isFinite(at) ? at : idleSince;
+		}
+	});
+	pi.on('input', e => { if (e.source === 'interactive' || e.source === 'rpc') lastBoss = cfg.now(); });
+	pi.on('agent_settled', () => { idleSince = cfg.now(); });
+	const quiet = () => cfg.now() - idleSince >= 10 * 60_000 && cfg.now() - lastBoss >= 30 * 60_000;
 	/** Only the server's receipts for this ledger authorize a silent wrap. Check again on both sides of the milestone. */
 	async function afterReceipt(c: ExtensionContext) {
 		if (!d.ask || !s.file || s.closing || s.saved.wrapped || wrapping || role() !== 'main' || d.duty() !== 'coordinator' || !c.isIdle() || c.hasPendingMessages() || refusal('receipt') || held() || drafting()) return false;
@@ -146,9 +159,10 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (wrapping || s.closing || session !== me() || !c.isIdle() || c.hasPendingMessages()) return false;
 		const action = await parking.afterReceipt(c);
 		if (action !== 'done') return action === 'parking';
+		if (!quiet()) return true;
 		const verify = async () => {
 			await parking.checkBoss(true);
-			if (JSON.stringify(await receiptsOf(session)) !== JSON.stringify(receipts) || held() || drafting() || waitsInQueue(guiDir, session, s.file, cfg.now())) throw new Error('Handoff or queue changed');
+			if (JSON.stringify(await receiptsOf(session)) !== JSON.stringify(receipts) || !quiet() || held() || drafting() || waitsInQueue(guiDir, session, s.file, cfg.now())) throw new Error('Handoff or queue changed');
 			await approval();
 		};
 		wrapping = true;

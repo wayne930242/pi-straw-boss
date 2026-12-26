@@ -82,7 +82,11 @@ export class CarBook {
 		const out = new Map<string, NonNullable<CarTodo['acceptance']>>();
 		for (const { file, notice } of this.todoRead().lives) {
 			const status = notice?.todo?.acceptance, end = endOf(file);
-			if (status && end?.state === 'landed') out.set(`${file.project}/${end.carrier ?? file.states[0]?.train}`, status);
+			if (!status || end?.state !== 'landed') continue;
+			const key = `${file.project}/${end.carrier ?? file.states[0]?.train}`, prior = out.get(key);
+			// An earlier batch passing cannot hide a late receipt that still needs a checker.
+			const rank = (s: typeof status) => s.late ? 4 : s.state === 'waiting' ? 3 : s.state === 'checking' ? 2 : s.state === 'failed' ? 1 : 0;
+			if (!prior || rank(status) > rank(prior) || rank(status) === rank(prior) && status.since > prior.since) out.set(key, status);
 		}
 		return out;
 	}
@@ -243,7 +247,9 @@ export class CarBook {
 		const lives: Life[] = [];
 		for (const [project, held] of this.cars) for (const [key, h] of held) lives.push({ project, key, file: h.file, ...(h.notice ? { notice: h.notice } : {}), ...(h.slip ? { slip: h.slip } : {}) });
 		try {
-			store.save(savedOf(now, { forwards: this.forwards.filter(f => !f.inherited), lives, unconfirmed: [...this.unconfirmed.values()], held: this.held }, store.maxBytes));
+			const unconfirmed = [...this.unconfirmed.values()];
+			const retained = new Set([...lives, ...unconfirmed].flatMap(l => l.file.handoff ? [l.file.handoff] : []));
+			store.save(savedOf(now, { forwards: this.forwards.filter(f => !f.inherited), lives, unconfirmed, held: this.held }, store.maxBytes), retained);
 			this.writeFailed = undefined;
 		} catch (error) {
 			const message = (error as Error).message.slice(0, 200);

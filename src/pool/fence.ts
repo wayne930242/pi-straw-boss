@@ -60,7 +60,7 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 			if (!m || !isObject(t) || t.status === "deleted" || before.get(t.id) === JSON.stringify(t)) continue;
 			const it = readItem(guiDir, m.key, m.item);
 			if (!current(guiDir, it, m, session)) return staleText(it!, holder(it!));
-			if (it && t.status === 'completed' && missingAcceptance(it, t.evidence)) return 'Add passing evidence for the landing, or return the item with your observations.';
+			if (it && t.status === 'completed') { const why = missingAcceptance(it, t.evidence); if (why) return why; }
 			if (change.op === 'update') { const no = changedWaitRefusal(guiDir, m, prior, t); if (no) return no; }
 		}
 		return undefined;

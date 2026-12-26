@@ -25,6 +25,12 @@ async function sent(file: string, answer: (request: never) => Promise<unknown> |
 	return slipsOf({ rides: rows.rides, todos: () => doing, me: () => COORD })(NEW_SLIP.replace('\nthen:', `\nhandoff: ${file}\nthen:`));
 }
 
+test('F012: a 0.194 server still receives each then line and the selected todo, not the handoff path', async () => {
+	const old = await sent('/unused/handoff.md', async () => ({ ok: true, cars: [], takes: ['then', 'todo'] }));
+	assert.equal(old.message, `${NEW_SLIP}\ntodo: ${T1}`);
+	assert.match(old.note!, /steps stay yours/);
+});
+
 test(`F002 a slip of this sb passes the door of an sb ${OLD} server, and its sender is told what stays its own`, { skip }, async () => {
 	type Ops = typeof import("../src/server/carops.ts"); type Accept = typeof import("../src/train/accept.ts"); type Check = typeof import("../src/train/slipcheck.ts");
 	const [ops, accept, check] = [await oldSb<Ops>("src/server/carops.ts"), await oldSb<Accept>("src/train/accept.ts"), await oldSb<Check>("src/train/slipcheck.ts")];
