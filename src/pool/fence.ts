@@ -4,7 +4,7 @@ import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "../t
 import { ridingLinks } from "../todo/handed.ts";
 import { holdsFor } from "./lineage.ts";
 import { type Item, nextDue, staleText } from "./rule.ts";
-import { finishItem, handItem, readItem, returnItem, updateItem } from "./store.ts";
+import { finishItem, handItem, missingAcceptance, readItem, returnItem, updateItem } from "./store.ts";
 import { mirrorCopy } from './waitstore.ts';
 import { poolMark, type PoolMark } from './waits.ts';
 import { changedWaitRefusal, moveWaitRefusal } from './waitguard.ts';
@@ -60,6 +60,7 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 			if (!m || !isObject(t) || t.status === "deleted" || before.get(t.id) === JSON.stringify(t)) continue;
 			const it = readItem(guiDir, m.key, m.item);
 			if (!current(guiDir, it, m, session)) return staleText(it!, holder(it!));
+			if (it && t.status === 'completed' && missingAcceptance(it, t.evidence)) return 'Add passing evidence for the landing, or return the item with your observations.';
 			if (change.op === 'update') { const no = changedWaitRefusal(guiDir, m, prior, t); if (no) return no; }
 		}
 		return undefined;

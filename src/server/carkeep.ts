@@ -43,6 +43,7 @@ export function sameCargo(next: { file: CarFile; notice?: NoticeRecord }, u: Unc
 	const { file } = next, was = u.told?.todo, uid = was?.uid ?? u.file.todo;
 	if (u.endedAt || endOf(u.file) || next.notice?.todo) return;
 	if (!file.then && u.file.then) file.then = u.file.then;
+	if (!file.handoff && u.file.handoff) file.handoff = u.file.handoff;
 	if (!uid) return;
 	const at = iso(now), holder = was?.holder ?? u.file.coordinator, same = !file.todo || file.todo === uid;
 	next.notice = { ...(next.notice ?? { v: 1, states: {} }), todo: same ? { ...(was ?? { done: {} }), uid } : { uid: file.todo!, holder: file.coordinator, since: at, was: [...(was?.was ?? []).filter((w) => w.uid !== file.todo), ...(uid === "none" ? [] : [{ uid, at, holder }])], done: {} } };
@@ -59,9 +60,17 @@ export function liveLife({ file, endedAt }: { file: CarFile; slip?: string; ende
 	if (ended) return ageOf(ended, now) < ENDED_KEEP_MS;
 	return last !== undefined && ageOf(last, now) < LIVE_KEEP_MS;
 }
-type Aged = { file: CarFile; endedAt?: string; delivery?: { file: CarFile } };
+type Aged = { file: CarFile; endedAt?: string; notice?: NoticeRecord; delivery?: { file: CarFile; notice?: NoticeRecord } };
+/** Open handoffs and unaccepted landings still have an owner after the ordinary history expires. */
+function outstanding(life: Aged) {
+	const { file, notice } = life.delivery ?? life;
+	if (!file.handoff || life.endedAt && !life.delivery) return false;
+	const end = endOf(file);
+	if (!end) return true;
+	return end.state === 'landed' ? !!file.then?.length && notice?.todo?.acceptance?.state !== 'accepted' : !notice?.todo?.done.rework;
+}
 /** A landing stays as long as another life of its head: what follows it comes with the last one (cartodos.ts). */
-export const keptLife = (life: Aged, all: readonly Aged[], now: number): boolean => liveLife(life, now) || (endOf(life.delivery?.file ?? life.file)?.state === "landed" && all.some((o) => o !== life && o.file.car.head === life.file.car.head && liveLife(o, now)));
+export const keptLife = (life: Aged, all: readonly Aged[], now: number): boolean => outstanding(life) || liveLife(life, now) || (endOf(life.delivery?.file ?? life.file)?.state === "landed" && all.some((o) => o !== life && o.file.car.head === life.file.car.head && liveLife(o, now)));
 /** Pruning must retain the chain from the original receipt, even after a successor took it over. */
 export function receiptSessions({ file, endedAt }: { file: CarFile; endedAt?: string }): string[] {
 	const first = file.states[0];

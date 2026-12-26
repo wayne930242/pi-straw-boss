@@ -42,7 +42,8 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 		const project = projectOf(cfg.cwd());
 		if (project) return currentLead(guiDir, project, await d.reach.read());
 	};
-	const invalidate = () => { grant = undefined; };
+	let epoch = 0;
+	const invalidate = () => { epoch++; grant = undefined; };
 	pi.on("session_start", (_e, c) => { ctx = c; holding = grant = undefined; refused = false; });
 	pi.on("session_shutdown", invalidate);
 	pi.on("session_tree", invalidate);
@@ -67,7 +68,7 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 	pi.on("agent_start", (_e, c) => {
 		ctx = c;
 		if (grant?.pending) { grant.pending = false; return; }
-		grant = holding = undefined;
+		invalidate(); holding = undefined;
 	});
 	d.factory?.on("wrap-request", async from => {
 		if (await readLead() !== from || !local() || d.duty() !== "coordinator" || s.saved.wrapped) throw new Error("Only the current project lead may ask this local coordinator to wrap");
@@ -104,8 +105,9 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 			return cfg.now() - holding.since >= HOLD_MS && !wrote(s.branch(), lead, holding.since);
 		},
 		/** Capture one grant. A later request cannot renew an approval already in flight. */
-		approval(c: ExtensionContext, session: string) {
-			const g = grant;
+		approval(c: ExtensionContext, session: string, receipt = false) {
+			if (receipt && (veto() || !local() || s.lead || s.command?.held())) return;
+			const start = epoch, g = receipt ? { session, from: '', expires: cfg.now() + GRANT_MS, todos: structuredClone(snapshotOfBranch(s.branch())) } : grant;
 			if (!g) return;
 			return async () => {
 				const branches = await askBranches(pi.events, session, true, undefined, true);
@@ -118,7 +120,8 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 				const blockers = probe.verdict(facts);
 				if (blockers.length) throw new Error(blockers.join("; "));
 				if (c.hasPendingMessages()) throw new Error("messages wait in your queue");
-				if (!local() || d.duty() !== "coordinator" || veto() || g !== grant || g.session !== me() || session !== c.sessionManager.getSessionId() || lead !== g.from || cfg.now() >= g.expires) throw new Error("lead approval expired or work changed");
+				const stale = receipt ? start !== epoch || !c.isIdle() || s.lead || s.command?.held() : g !== grant || lead !== g.from;
+				if (!local() || d.duty() !== "coordinator" || veto() || stale || g.session !== me() || session !== c.sessionManager.getSessionId() || cfg.now() >= g.expires) throw new Error("wrap approval expired or work changed");
 				const snapshot = snapshotOfBranch(s.branch());
 				if (!isDeepStrictEqual(snapshot, g.todos)) throw new Error("todo list changed after the lead's request");
 				if (snapshot !== undefined && !isSnapshotV1(snapshot)) throw new Error("unreadable todo list");

@@ -1,4 +1,5 @@
 import { iso } from "./phrase.ts";
+import { carDuty } from './carduty.ts';
 import { roleFiles, wakeParked } from '../roles.ts';
 import { addEntry, cutText } from "./logbook.ts";
 import { createHash } from "node:crypto";
@@ -33,6 +34,7 @@ export type Intercom = Pick<IntercomLike, "listSessions" | "send">;
 export interface NoticeDeps {
 	book: CarBook;
 	stateDir?: string;
+	duty?(project: string, workspace: string): Promise<{ checkout: string; lead?: string } | undefined>;
 	wrap?: { ended(id: string): Promise<boolean>; logDir: string };
 	now(): number;
 	/** The server's own intercom connection; undefined while the broker is not connected. */
@@ -92,6 +94,7 @@ export class CarNotices {
 				await this.d.todos?.correct();
 				for (const item of this.d.book.pending()) await this.step(item);
 				for (const u of this.d.book.lapsed()) await this.lapsed(u);
+				await carDuty(this.d);
 				await this.d.after?.();
 			} while (this.again);
 		} finally { this.busy = false; }
@@ -102,6 +105,7 @@ export class CarNotices {
 		const now = this.d.now();
 		// What somebody must act on and nobody was told stays due for as long as the book has the car: the computer may have slept, and steps after a landing may wait days for the last landing of its head.
 		if (record.deliveredAt || (noticeDropped(file, entry, now) && (record.escalatedAt || this.needsNobody(item)))) return;
+		if (file.handoff && state === 'landed') return this.record(item);
 		const wrap = this.d.wrap;
 		const wrapped = async (id: string, ended: (session: string) => Promise<boolean>) => {
 			if (await ended(id)) return true;
@@ -109,6 +113,8 @@ export class CarNotices {
 			return !!next && next !== id && ended(next);
 		};
 		if (wrap && await wrapped(file.coordinator, wrap.ended)) {
+			// The duty sweep owns rework and the single wake. Leave the reopen move for the revived ledger.
+			if (file.handoff && state !== 'received' && this.d.duty) return this.record(item);
 			// Its list is closed: a receipt or a landing needs nobody, what is still to do goes to the pool, and only a car that came back (or steps the pool did not take) wakes the tower.
 			if (this.needsNobody(item) || (state === "landed" && await this.toPool(item))) this.record(item, true);
 			else if (entry.by.workspace) await this.escalate(item, "", "wrapped");
@@ -139,6 +145,8 @@ export class CarNotices {
 			// One retry per notice, even across restart. A second failure takes the normal absent-owner path below.
 			if (owner?.park && !owner.park.failed) return;
 		}
+		// After receipt the duty already owns rework. An absent author must not cause a second tower assignment.
+		if (!live && file.handoff && state !== 'received' && this.d.duty) return this.record(item);
 		if (live) this.away.delete(key);
 		else { const wait = gone ? Math.min(gone.wait * 2, MAX_AWAY_MS) : AWAY_MS; this.away.set(key, { next: now + wait, wait }); }
 		const over = record.escalatedAt ?? (this.needsNobody(item) ? record.waivedAt : undefined), sends = record.attempts.filter((a) => a.outcome !== "not-live");

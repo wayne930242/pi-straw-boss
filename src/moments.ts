@@ -39,7 +39,7 @@ export const handedNote = (sender: string, wanted: boolean) => wanted
 	? `(sb: handed to you because your topic covers this work. Send the result to session ${sender}, which asked for it, with intercom send (to: "${sender}"), not to the tower.)`
 	: `(sb: handed to you because your topic covers this work. ${YOURS_NOTE} Write to session ${sender}, which gave it away, with intercom send (to: "${sender}"), only to give it back with a reason or to ask what it alone can answer.)`;
 /** After a `shared` call whose message carries a car slip (link/waitcall.ts `withMoment`): the main that sent the slip. */
-export const SLIP_NOTE = "Slip sent. On the integrator's receipt, not this forward, sb hands the slip's todo over; it reopens it if the car comes back, and brings the then: lines back as a new todo after the landing. Report nothing on the car.";
+export const SLIP_NOTE = "Slip sent. On the integrator's receipt, not this forward, sb hands the slip's todo over. With handoff: the duty owns acceptance; otherwise your steps stay yours. Continue ready work. If done after handoff, sb wraps naming car and head. A return can reopen the todo. No reports.";
 const capHint = (route: string) => ` · ${route} ${SCOPE} · your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) in your todos, and reply to whoever asked`;
 export const MAIN_CAP_HINT = capHint(ASK), AWAY_CAP_HINT = capHint(PARK);
 /** The stale reminder's own copy ends with how to snooze it, in the same line (docs/specs/2026-11-28-stale-snooze.md). */

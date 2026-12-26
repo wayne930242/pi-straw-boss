@@ -146,7 +146,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		wakeParked(guiDir, owner.park.session, 'A local intercom message is waiting in sb.');
 		return { content: [{ type: 'text', text: `sb kept the text for ${owner.park.session} and requested a wake.${input.attachments?.length ? ' The broker did not accept the attachments; send those again when it is online.' : ''}` }] };
 	});
-	pi.on('agent_settled', (_, c) => {
+	const settle = (c: ExtensionContext) => {
 		const p = pending; if (!p || p.settling) return;
 		p.settling = true;
 		setImmediate(async () => {
@@ -162,6 +162,15 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 				if (p === pending) { cancel(); kit.tell(`Not parked: ${(e as Error).message}`, 'warning'); }
 			}
 		});
-	});
-	return { hint, request, checkBoss, requested: () => !!pending };
+	};
+	pi.on('agent_settled', (_, c) => settle(c));
+	async function afterReceipt(c: ExtensionContext) {
+		const waits = list();
+		if (!waits.open.length) return 'done';
+		if (waits.refusal || !c.isIdle() || pending) return 'busy';
+		await request(c, { until: deadline(waits, cfg.now()), why: 'The train owns the car; only independent waits remain.' });
+		settle(c);
+		return 'parking';
+	}
+	return { hint, request, checkBoss, afterReceipt, requested: () => !!pending };
 }

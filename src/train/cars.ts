@@ -70,7 +70,9 @@ export interface CarFile {
 	coordinator: string;
 	/** The sender's todo this car carries, by its uid; `none` when the slip says that no todo goes with it (docs/specs/2026-12-23-car-settle.md). */
 	todo?: string;
-	/** What the sender still does after the landing, one line each; empty when the slip says none. */
+	/** Private copy for the duty, or `none` for a new sender with no steps. Absent on legacy receipts. */
+	handoff?: string;
+	/** What remains after landing, one line each; empty when the slip says none. */
 	then?: string[];
 	/** When the slip was sent (its forward): a returned todo goes again only with a car sent since. */
 	sent?: string;
@@ -85,12 +87,12 @@ export function emptyCar(car: { project: string; app: string; tickets: string[];
 }
 
 /** What sb 0.186.0 does not know of a car file: it refuses a file that has one of these, and so lost the car after a rollback. They are kept beside the file wherever that version reads one (the saved copy, carkeep.ts) and left out of the journal. */
-const LATER = ["todo", "then", "sent", "bumped"] as const;
+const LATER = ["todo", "then", "handoff", "sent", "bumped"] as const;
 export type LaterFields = Partial<Pick<CarFile, (typeof LATER)[number]>> & { /** The targets of the landing (`landed.verified`). */ verified?: unknown };
 /** A car file as 0.186.0 reads it, and what it does not know of it. */
 export function plainCar(file: CarFile): { file: CarFile; later?: LaterFields } {
-	const { todo, then, sent, bumped, ...plain } = file, verified = endOf(file)?.verified;
-	const later = Object.fromEntries(Object.entries({ todo, then, sent, bumped, verified }).filter(([, v]) => v !== undefined)) as LaterFields;
+	const { todo, then, handoff, sent, bumped, ...plain } = file, verified = endOf(file)?.verified;
+	const later = Object.fromEntries(Object.entries({ todo, then, handoff, sent, bumped, verified }).filter(([, v]) => v !== undefined)) as LaterFields;
 	return { file: verified === undefined ? plain : { ...plain, states: plain.states.map(({ verified: _v, ...s }) => s as StateEntry) }, ...(Object.keys(later).length ? { later } : {}) };
 }
 /** A car file with what was kept beside it, unchecked: `validateCarFile` reads the whole. */
@@ -132,13 +134,14 @@ export function addState(file: CarFile, set: { state: CarState; fields: Record<s
 /** What a car file is refused for: its shape, each state's fields, and the order of the states. */
 export function validateCarFile(value: unknown): string[] {
 	if (!isObject(value)) return ["sb: car file must be an object"];
-	const out = Object.keys(value).filter((k) => present(value[k]) && !["v", "project", "app", "car", "coordinator", "states", "retained", "effectiveTier", "bumped", "clash", "todo", "then", "sent"].includes(k)).map((k) => `sb: car.${k} is not a field`);
+	const out = Object.keys(value).filter((k) => present(value[k]) && !["v", "project", "app", "car", "coordinator", "states", "retained", "effectiveTier", "bumped", "clash", "todo", "then", "handoff", "sent"].includes(k)).map((k) => `sb: car.${k} is not a field`);
 	if (value.clash !== undefined && !validClash(value.clash)) out.push('sb: car.clash is not a clash result');
 	if (value.effectiveTier !== undefined && (typeof value.effectiveTier !== "string" || !Object.hasOwn(points, value.effectiveTier))) out.push("sb: car.effectiveTier must be light, medium or heavy");
 	if (value.retained !== undefined && (!isObject(value.retained) || typeof value.retained.head !== "string" || !SHA_RE.test(value.retained.head) || typeof value.retained.tier !== "string" || !Object.hasOwn(points, value.retained.tier))) out.push("sb: car.retained needs the previous head and tier");
 	if (value.bumped !== undefined && !isCode(value.bumped)) out.push("sb: car.bumped must name a train code");
 	if (value.todo !== undefined && !isCarTodo(value.todo)) out.push("sb: car.todo must be a todo's uid or none");
 	if (value.then !== undefined && !(Array.isArray(value.then) && value.then.length <= MAX_THEN && value.then.every((s) => text(s, MAX_THEN_CHARS)))) out.push(`sb: car.then must be a list of at most ${MAX_THEN} steps`);
+	if (value.handoff !== undefined && !text(value.handoff, 4096)) out.push('sb: car.handoff must name a saved file or none');
 	if (value.sent !== undefined && !isoTime(value.sent)) out.push("sb: car.sent must be an ISO time with its zone");
 	if (value.v !== 1) out.push("sb: car.v must be 1");
 	for (const key of ["project", "app"]) if (!(typeof value[key] === "string" && isName(value[key]))) out.push(`sb: car.${key} must be a path-safe name`);
@@ -209,7 +212,9 @@ export interface StateNotice { id?: string; attempts: Attempt[]; deliveredAt?: s
 /** `<car file>.notice.json`: per state, what the server sent and what the broker answered (the server is its one writer). */
 export interface NoticeRecord { v: 1; states: Partial<Record<CarState, StateNotice>>; /** Where the sender's todo stands. */ todo?: CarTodo }
 /** What the session that holds the car's todo has made of each state (server/cartodos.ts): the todo it found when the slip named none (`none` when it found none), the session it is with now when it moved, and each move that is done; `releaser`: the project's releaser has the landing, `nobody`: a tower knows that there is none (server/landingword.ts); `left`: the first start that did not take the car back, from which its day counts; `unclaimed`: a tower knows that nobody took the car back after a start (server/carnotices.ts). */
-export interface CarTodo { uid?: string; holder?: string; /** The todo's own words, when the slip said nothing of it. */ text?: string; /** When the sender named another todo for a car that rode already, and the todos it went with until then, each to be given back. */ since?: string; was?: { uid: string; at: string; holder: string }[]; done: Partial<Record<CarState | "then" | "releaser" | "nobody" | "left" | "unclaimed", { at: string; how: string; id?: number }>> }
+export interface Acceptance { item: string; state: 'waiting' | 'checking' | 'accepted' | 'failed'; since: number; by?: string; late?: true }
+export const receiptId = (file: CarFile) => `${file.project}/${file.app}/${file.car.head}@${file.states[0]?.at}`;
+export interface CarTodo { acceptance?: Acceptance; uid?: string; holder?: string; /** The todo's own words, when the slip said nothing of it. */ text?: string; /** When the sender named another todo for a car that rode already, and the todos it went with until then, each to be given back. */ since?: string; was?: { uid: string; at: string; holder: string }[]; done: Partial<Record<CarState | "then" | "placed" | "late" | "rework" | "released" | "releaser" | "nobody" | "left" | "unclaimed", { at: string; how: string; id?: number }>> }
 const MAX_ATTEMPTS = 64, MAX_ANSWER = 600;
 function attemptRefusals(value: unknown, path: string): string[] {
 	if (!isObject(value)) return [`${path} must be an object`];
@@ -225,6 +230,8 @@ export function validateNoticeRecord(value: unknown): string[] {
 	if (value.v !== 1) return ["notice record v must be 1"];
 	if (!isObject(value.states)) return ["notice record states must be an object"];
 	const out: string[] = [], todo = value.todo;
+	const a = isObject(todo) ? todo.acceptance : undefined;
+	if (a !== undefined && !(isObject(a) && text(a.item, 128) && typeof a.since === 'number' && Number.isFinite(a.since) && ['waiting', 'checking', 'accepted', 'failed'].includes(String(a.state)) && (a.by === undefined || text(a.by, 128)) && (a.late === undefined || a.late === true))) out.push('invalid landing acceptance');
 	if (todo !== undefined && !(isObject(todo) && isObject(todo.done) && (todo.uid === undefined || isCarTodo(todo.uid)) && (todo.holder === undefined || text(todo.holder, 128)) && (todo.text === undefined || typeof todo.text === "string") && (todo.since === undefined || isoTime(todo.since)) && (todo.was === undefined || (Array.isArray(todo.was) && todo.was.every((w) => isObject(w) && isCarTodo(w.uid) && isoTime(w.at) && text(w.holder, 128)))) && Object.values(todo.done).every((d) => isObject(d) && isoTime(d.at)))) out.push("todo must say which todo and what was done of it");
 	for (const [state, entry] of Object.entries(value.states)) {
 		const path = `states.${state}`;
@@ -366,7 +373,7 @@ export const forwardsFor = (forwards: readonly Forward[], head: string): Forward
 export const headsIn = (text: string): string[] => [...new Set([...text.matchAll(/(?:^|[\s|])head:\s*([0-9a-f]{40})(?![0-9a-f])/gim)].map((m) => m[1]!))];
 
 /** One slip of a forwarded text, as the server reads it: the car's app, tickets, branch and head, and the coordinator the slip names. */
-export interface SlipFacts { accept?: string; risk?: string; app: string; tickets: string[]; branch: string; head: string; coordinator?: string; /** The sender's todo this car carries (a uid, or `none`), and its steps after the landing. */ todo?: string; then?: string[]; /** The refusal when the slip is over the bound of a car; its tickets are then kept only up to the bound, for the word, and the slip is never received. */ over?: string; /** What the parse refused in the slip (a key that is no slip field, a repeated key, `app:` and `car:` that differ): the door refuses such a slip with these words, so nothing in it is dropped unsaid (0.77.3). */ problems?: string[] }
+export interface SlipFacts { handoff?: string; accept?: string; risk?: string; app: string; tickets: string[]; branch: string; head: string; coordinator?: string; /** The sender's todo this car carries (a uid, or `none`), and its steps after the landing. */ todo?: string; then?: string[]; /** The refusal when the slip is over the bound of a car; its tickets are then kept only up to the bound, for the word, and the slip is never received. */ over?: string; /** What the parse refused in the slip (a key that is no slip field, a repeated key, `app:` and `car:` that differ): the door refuses such a slip with these words, so nothing in it is dropped unsaid (0.77.3). */ problems?: string[] }
 
 /** The slips a forwarded text carries: a `car: <app> | tickets: …` that follows the tower's own words starts a block of its own line (`slipLines`). Only a slip that names app, tickets, branch and a 40-hex head is returned, with what its parse refused. */
 export function slipsInText(body: string, use?: "receipt"): SlipFacts[] {
@@ -379,7 +386,7 @@ export function slipFacts(block: string, use?: "receipt"): SlipFacts | undefined
 	if (use === "receipt") parsed.problems.push(...missingSlipFields(f));
 	if (!f.car || !isName(f.car) || !parsed.tickets.length || !f.branch || !SHA_RE.test(f.head ?? "")) return undefined;
 	const over = ticketBound(parsed.tickets).join("; "), tickets = over ? parsed.tickets.slice(0, MAX_CAR_TICKETS).map((t) => t.slice(0, MAX_TICKET_CHARS)) : parsed.tickets;
-	return { app: f.car, tickets, ...(f.accept !== undefined ? { accept: f.accept } : {}), ...(f.risk && !parsed.problems.length ? {risk:f.risk} : {}), ...(over ? { over } : {}), branch: f.branch, head: f.head!, ...(f.coordinator ? { coordinator: f.coordinator } : {}), ...(isCarTodo(f.todo) ? { todo: f.todo } : {}), ...(parsed.then ? { then: parsed.then } : {}), ...(parsed.problems.length ? { problems: parsed.problems } : {}) };
+	return { app: f.car, tickets, ...(f.accept !== undefined ? { accept: f.accept } : {}), ...(f.risk && !parsed.problems.length ? {risk:f.risk} : {}), ...(over ? { over } : {}), branch: f.branch, head: f.head!, ...(f.coordinator ? { coordinator: f.coordinator } : {}), ...(isCarTodo(f.todo) ? { todo: f.todo } : {}), ...(parsed.then ? { then: parsed.then } : {}), ...(f.handoff !== undefined ? { handoff: f.handoff } : {}), ...(parsed.problems.length ? { problems: parsed.problems } : {}) };
 }
 
 /** The word for a slip whose `coordinator` is not the session that sent it (§5.5). */

@@ -3,6 +3,7 @@ import type { ExtensionContext, SessionStartEvent } from "@earendil-works/pi-cod
 import type { Briefing } from "./briefing.ts";
 import type { Control } from "./closemain.ts";
 import { setWrapEnd } from "./wraprecord.ts";
+import { retainCarRole } from './roles.ts';
 import type { Digest } from "./digest.ts";
 import type { Guard } from "./guard.ts";
 import { isHead, isSub, type Place, panes, place, report, tabs, TOWER_LABEL, waitFor, workspaces } from "./herdr.ts";
@@ -158,7 +159,12 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		s.duty = isMainKind(s.saved.duty) ? s.saved.duty : undefined; // the migration's guard is this live value (docs/specs/2026-11-09-agent-kinds.md §2)
 		s.branch = () => ctx.sessionManager.getBranch();
 		s.file = ctx.sessionManager.getSessionFile();
-		if (s.saved.wrapped) await setWrapEnd(guiDir, ctx.sessionManager.getSessionId(), false);
+		if (s.saved.wrapped) {
+			const id = ctx.sessionManager.getSessionId();
+			await setWrapEnd(guiDir, id, false);
+			// Reopening a returned car must preserve its pending wake until the welcome is delivered.
+			if (roles.parked(id)) pi.appendEntry(ENTRY, { wrapped: (s.saved.wrapped = null) });
+		}
 		const unresolved = event.reason !== 'new' && s.saved.rotation;
 		if (unresolved && unresolved.transferId && !unresolved.live) tell(recovery(unresolved.from, unresolved.transferId, unresolved.to), 'error');
 		armSignals(); // pi has its signal handlers by now; a SIGHUP or SIGTERM is told apart from a typed /quit at the shutdown (signalseen.ts)
@@ -431,6 +437,10 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		if (s.closing?.wrapSession && event.reason === "quit" && !signalSeen()) await setWrapEnd(guiDir, s.closing.wrapSession, true).catch(e => tell(`Could not record wrap: ${e.message}`, "warning"));
 		if (s.closing && !s.closing.keepRole) try { keepCars(guiDir, self, s.branch()); } catch (e) { tell(`Could not note which cars this session's pool items ride in: ${(e as Error).message}`, "warning"); }
 		if (s.closing && !s.closing.keepRole && !s.saved.successor?.main && !s.isTower && event.reason === "quit") await leavesForGood(guiDir, env, self); // nobody comes back for its places in the resource lines
+		if (s.closing?.handedCars?.length && s.file && event.reason === 'quit' && !signalSeen()) {
+			try { if (retainCarRole(guiDir, s.file, s.closing.handedCars, cfg.now())) s.closing.keepRole = true; }
+			catch (error) { s.closing.keepRole = true; tell(`Could not retain the car role: ${(error as Error).message}`, 'warning'); }
+		}
 		if (s.closing && !s.closing.keepRole) roles.forget(Boolean(s.saved.successor?.main)); // closed on purpose: a Herdr restore does not bring it back (roles.ts)
 		// Ended without a close: how is kept on the record, so a tower's revive tells a quit from a death (dead.ts). A crash or a pane Herdr closed runs none of this, and leaves no mark.
 		else if (!s.closing && event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit");

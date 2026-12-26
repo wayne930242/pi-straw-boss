@@ -84,7 +84,7 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 	}
 	// A list knows the todo of a landing by its link, so the steps of every app a sender's head lands in come as one, and the train tells them from those of a head that lands once more, however much later.
 	const landings = new Map<string, TodoLife[]>();
-	for (const life of lives) if (endOf(life.file)?.state === "landed" && !recordOf(life).done.then) { const key = `${life.file.car.head} ${life.file.coordinator}`; landings.set(key, [...(landings.get(key) ?? []), life]); }
+	for (const life of lives) if (!life.file.handoff && endOf(life.file)?.state === "landed" && !recordOf(life).done.then) { const key = `${life.file.car.head} ${life.file.coordinator}`; landings.set(key, [...(landings.get(key) ?? []), life]); }
 	for (const of of landings.values()) {
 		const [{ file }] = of as [TodoLife], { head } = file.car, cars = of.sort((a, b) => time(endOf(a.file)!.at) - time(endOf(b.file)!.at)).map(landingOf);
 		if (!cars.some(owes) || slips.some((s) => s.head === head && s.from === file.coordinator && flying(s))) continue;
@@ -96,7 +96,7 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 /** A car that landed, with what its sender still does. */
 interface Landing { file: CarFile; end: StateEntry; rest?: Rest }
 const landingOf = (life: TodoLife): Landing => { const rest = left(life); return { file: life.file, end: endOf(life.file)!, ...(rest ? { rest } : {}) }; };
-const owes = ({ file, rest }: Landing) => Boolean(file.then?.length || rest);
+const owes = ({ file, rest }: Landing) => !file.handoff && Boolean(file.then?.length || rest);
 /** Whether a car landed whose sender's steps are no todo and no pool item yet. */
 export const stillOwes = (life: TodoLife): boolean => endOf(life.file)?.state === "landed" && !recordOf(life).done.then && owes(landingOf(life));
 /**
@@ -281,6 +281,8 @@ export class CarTodos {
 	voice(entry: StateEntry, session: string): Voice {
 		const { lives, forwards } = this.d.book.todoRead(), life = lives.find((l) => l.file.states.includes(entry)), record: CarTodo = life ? recordOf(life) : { done: {} }, went = cargo(life), steps = this.dueSteps(entry);
 		const step: Step = entry.state === "landed" && (steps || record.done.then || (life && owes(landingOf(life)))) ? "then" : entry.state, quiet = went === "todo" || went === "none";
+		if (life?.file.handoff && entry.state === 'landed') return { quiet: true };
+		if (life?.file.handoff && entry.state === 'received') return { note: true, next: 'The duty owns acceptance. Continue ready work; sb wraps a finished sender.' };
 		if (entry.state === "landed" && step !== "then" && quiet) return { quiet: true };
 		// The train's departure waits for this word, and nobody has to act on it: it is said at once, ahead of the todo.
 		if (entry.state === "received") return { note: true, next: RECEIVED[went ?? (life && uidOf(life) ? "todo" : "asked")] };

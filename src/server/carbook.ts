@@ -7,6 +7,8 @@ import { checkDeployment } from "./carproof.ts";
 import { join as joinTrain, type Joined, joining, tellJoined } from "./carjoin.ts";
 import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontext.ts";
 import { isAbsolute, join } from "node:path";
+import { randomUUID } from 'node:crypto';
+import { handoffText } from '../train/handoff.ts';
 import { trainRestartRule } from "./carrestartrule.ts";
 import type { TodoLife } from "./cartodos.ts";
 import { type Slip, slipOf, slipsOf, todoPlace, type Where, whereIs } from "./carplace.ts";
@@ -75,6 +77,15 @@ export class CarBook {
 	private readonly cars = new Map<string, Map<string, Held>>();
 	private readonly listeners = new Set<() => void>();
 	onState(fn: () => void) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+	/** Show delivery status even after restart; it confers no authority on a receipt. */
+	acceptances() {
+		const out = new Map<string, NonNullable<CarTodo['acceptance']>>();
+		for (const { file, notice } of this.todoRead().lives) {
+			const status = notice?.todo?.acceptance, end = endOf(file);
+			if (status && end?.state === 'landed') out.set(`${file.project}/${end.carrier ?? file.states[0]?.train}`, status);
+		}
+		return out;
+	}
 	/** Only confirmed current lives; archived rides and unconfirmed restart history are not board facts. */
 	waitCars(): CarFile[] { return [...this.cars.values()].flatMap(held => [...held].flatMap(([k, h]) => k.includes(PAST) ? [] : [h.file])); }
 	/** Every slip that counts, for who asks where a sender's work is (carplace.ts). */
@@ -468,7 +479,7 @@ export class CarBook {
 		keepLive(project, ...(setter.role === "train" ? [train!.code] : [fields.train, fields.carrier]));
 		await this.inherit(project, setter.role === "train" ? this.trainOf(project, train!.code)?.integrator : setter.session, head);
 
-		let rebook: StateEntry | undefined, weight: ReceiptWeight = {}, file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, slipText: string | undefined, joins: Joined | undefined;
+		let rebook: StateEntry | undefined, weight: ReceiptWeight = {}, file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, slipText: string | undefined, source: string | undefined, joins: Joined | undefined;
 		if (setter.role === "main") {
 			// The integrator's: the slip arrived as a tower's forward to this session; the car is what that slip says, and the session that sent it to the tower is the coordinator. Nothing of the car comes from the caller.
 			const sent = this.receivedSlip(project, head, car.app, setter.session) ?? this.forwardOf(head, setter.session, project, car.app);
@@ -522,6 +533,7 @@ export class CarBook {
 			const code = String(fields.train), record = this.trainOf(project, code);
 			if (state === "received") joins = joining(this.d, { project, code }, record, { ticket: label, app: slip.app, head, session: setter.session, label }, [...(this.cars.get(project)?.values() ?? [])].map((h) => h.file).filter((f) => f.states.some((s) => s.state === "received" && s.train === code)), record !== undefined && this.registration.registered(record.session));
 			if (!file) (file = emptyCar({ project, app: slip.app, tickets: slip.tickets, branch: slip.branch, head, coordinator: sent.from, todo: slip.todo, then: slip.then, sent: iso(sent.at) })), (slipText = sent.blocks?.[blockKey(slip.app, head)]);
+			if (state === 'received' && !receipt) source = slip.handoff;
 			const prior = state === "received" && !record ? this.d.openOf?.(project, code) : undefined;
 			const plan = record?.deployment ?? prior?.kept?.deployment;
 			if (state === "received" && plan && (record?.integrator ?? prior?.sender) === setter.session) {
@@ -568,6 +580,13 @@ export class CarBook {
 		if (state === 'received' && checked?.app === file.app && checked.clash) file = {...file, clash:checked.clash};
 		if (rebook) next = file; // keep the receipt's notice and identity, including a delivery in flight
 		else try { next = addState(file, { state, fields, by: setter, at: iso(this.d.now()) }); } catch (error) { throw refusal((error as Error).message); }
+		if (source !== undefined) {
+			try {
+				const text = handoffText(source, next.then);
+				next.handoff = text ? join(this.d.dir, 'carbook', `${carFileName(next.app, head)}-${randomUUID()}.md`) : 'none';
+				if (text) writePrivate(next.handoff, text, this.d.dir);
+			} catch (error) { throw refusal(`sb: cannot save handoff: ${(error as Error).message}`); }
+		}
 		Object.assign(next, weight);
 		// The tier it rode with stays with the car: a later slip of it is weighed by that once the yard lists its train no more.
 		if (state === "returned" || state === "dropped") Object.assign(next, rideTier(() => readYard(yardPath(this.d.stateDir, project)), next));

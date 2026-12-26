@@ -190,6 +190,9 @@ export async function dispatchLook(h: LookHost, round = poolRound(h.stateDir)): 
 	}
 	async function returned(it: Dispatched, key: string, outcome: string): Promise<void> {
 		const d = it.dispatch, at = d.returned?.at ?? now;
+		// The car book routes a lead's offer timeout and an acceptor's give-back to the current duty.
+		// A tower's own placement, a failed open and a hold still use the normal dispatch route.
+		if (d.authors?.length && !d.held && !d.handed && (d.returned?.giveBack || (!d.opened && d.offers.at(-1)?.by === 'sb'))) return;
 		const ok = await toTower(it, (pi) => returnedNotice(it, pi), `dispatch:${it.id}#${d.round}:${outcome}:${at}${outcome === "again" ? `:${now}` : ""}`);
 		if (ok) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.round === d.round && x.dispatch.returned?.at === at ? { ...x, dispatch: { ...x.dispatch, returned: { ...x.dispatch.returned, told: now } } } : undefined));
 		if (outcome === "held" || outcome === "returned") book(it, outcome, it.claim?.by ?? d.offers.at(-1)?.to ?? d.tower);

@@ -19,6 +19,8 @@ export interface Offer { /** Session which held the previous round, if it offere
 export interface Requester { id: string; name?: string; tower?: true; /** A tower requester's workspace, named in the result line (RV-F018). */ workspace?: string }
 export interface Dispatch {
 	v: 1;
+	/** A landing must be accepted outside these author sessions. */
+	authors?: string[];
 	requester: Requester;
 	/** What the item was made from: a route call's derived id, the run's event id, or `item:<id>` for a converted pool_waits item. */
 	event: string;
@@ -114,6 +116,7 @@ const related = (a: string, b: string, lineage: LineageOf) => a === b || lineage
 
 /** Why `tower` may not offer `it` to `to` now, or none (§4 step 1, the refusals that depend on the item alone). */
 export function mayOffer(it: Item, to: string, tower: string, lineage: LineageOf, now: number): string | undefined {
+	if (it.dispatch?.authors?.some(id => id === to || lineage(id).includes(to))) return 'a car author cannot accept this landing';
 	const d = it.dispatch;
 	if (!d) return "not a dispatched item";
 	const st = stateOf(it)!;

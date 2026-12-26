@@ -13,6 +13,9 @@ import { AWAY_NUDGE, HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } fr
 import { capTasksOf } from "./capacity.ts";
 import { tidy } from "./tidy.ts";
 import { snapshotOfBranch } from "./todo.ts";
+import { ledgerOfBranch } from './todo/replay.ts';
+import { ridingLinks } from './todo/handed.ts';
+import { waitsInQueue } from './queued.ts';
 import { todoDeadlines } from "./todoledger.ts";
 import type { Reach } from "./reach.ts";
 import { noteLedger } from "./server/ledger.ts";
@@ -34,6 +37,7 @@ export interface WrapDeps extends ProbeDeps {
 	reach: Pick<Reach, "callTower" | "read">;
 	flushMoves(cwd: string): string;
 	questions?(): Promise<string[]>;
+	sentHere?(): string[];
 	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	duty(): string;
 	remote(): boolean;
@@ -67,7 +71,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	// Todos to settle go first, also beside a monitor or a loop (tidy.ts). Without one the wake's own rule decides.
 	const chores = tidy(kit), tidied = (w: Wake): Wake => ({ ...w, ready: async (ctx) => await chores.found() || w.ready(ctx), text: () => chores.take() ?? (typeof w.text === "function" ? w.text() : w.text) });
 	const wakes = [tidied(nudge), tidied(armWake(cfg.now, d.duty, probe, held)), worker];
-	const look = idleWakes(kit, wakes, d.first);
+	const look = idleWakes(kit, wakes, async c => await d.first?.(c) || await afterReceipt(c));
 
 	const refusal = (text: string, command = false): string | undefined => {
 		if (s.isTower || role() === "tower") return "A tower does not wrap up: it ends with its runs";
@@ -81,10 +85,17 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (s.closing) return "This session is already closing";
 		if (!text || text.length > SUMMARY_MAX) return `summary is required: one paragraph of 1 to ${SUMMARY_MAX} characters`;
 	};
+	const ridingLinksHere = () => ledgerOfBranch(s.branch())?.tasks.flatMap(ridingLinks).filter(l => l.startsWith('car:')) ?? [];
+	const receiptsOf = async (session: string) => {
+		const reply = await d.ask?.({ cmd: 'cars-rows', session, handoffs: true, sent: d.sentHere?.() }, { start: 'never' });
+		if (reply?.ok && Array.isArray(reply.receipts)) return reply.receipts as { id: string; head: string; ticket: string; landed: boolean }[];
+	};
 	const finish = async (text: string, auto: boolean, unattended: boolean | "tower" = false, cleanup?: string, delivery?: WrapDelivery) => {
 		await parking.checkBoss();
 		const { saved, command } = delivery ?? {};
-		const line = `${name()} (session ${me()}) wrapped up, ${delivery?.lead ? "the project lead requesting a clean wrap" : unattended === "tower" ? "its work done" : unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
+		// A normal wrap can beat the first idle look. Retain the same receipts for a possible return.
+		const cars = delivery?.cars ?? (d.sentHere?.().length || ridingLinksHere().length ? (await receiptsOf(me()).catch(() => undefined))?.filter(r => !r.landed).map(r => r.id) : undefined);
+		const line = `${name()} (session ${me()}) wrapped up, ${delivery?.cars ? 'its cars handed over' : delivery?.lead ? "the project lead requesting a clean wrap" : unattended === "tower" ? "its work done" : unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
 		try { await d.reach.callTower(line, undefined, false, "milestone", { wrapped: true }); } catch (error) {
 			const retry = saved ? `${saved} Retry ${command ? "/boss wrap save with the same summary" : "the same request"}.` : `Try ${command ? "/boss wrap" : "boss_wrap"} again later.`;
 			return reply(`The tower did not take the wrap-up milestone (${(error as Error).message}): nothing closed. ${retry}`, { wrapped: false });
@@ -100,6 +111,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			try { d.control?.register(); } catch { /* no pi-intercom channel: the close is asked and goes unanswered, and says so */ }
 			const refused = d.closeSelf(false, "wrap"); // a normal end: no close-out (closing.ts)
 			if (refused) throw new Error(refused);
+			if (s.closing && cars?.length) s.closing.handedCars = cars;
 			const closing = command ? ". This pane is closing." : ": your board line goes with this session, which quits when this turn ends and its pane closes: end your turn now.";
 			return reply(`Wrapped up: the tower has your summary${closing}${cleanup ? `\n${cleanup}` : ""}`, { wrapped: true, ...(auto && { auto }) });
 		} catch (error) {
@@ -123,6 +135,29 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			return await (request.backlog === "preview" && request.mode === undefined ? result : noted(result));
 		} finally { wrapping = false; }
 	};
+	/** Only the server's receipts for this ledger authorize a silent wrap. Check again on both sides of the milestone. */
+	async function afterReceipt(c: ExtensionContext) {
+		if (!d.ask || !s.file || s.closing || s.saved.wrapped || wrapping || role() !== 'main' || d.duty() !== 'coordinator' || !c.isIdle() || c.hasPendingMessages() || refusal('receipt') || held() || drafting()) return false;
+		const riding = ridingLinksHere();
+		if (!riding.length && !d.sentHere?.().length) return false;
+		const session = me(), approval = lead.approval(c, session, true);
+		const receipts = await receiptsOf(session);
+		if (!approval || !receipts?.length || !riding.every(link => receipts.some(r => `car:${r.head}`.startsWith(link)))) return false;
+		if (wrapping || s.closing || session !== me() || !c.isIdle() || c.hasPendingMessages()) return false;
+		const action = await parking.afterReceipt(c);
+		if (action !== 'done') return action === 'parking';
+		const verify = async () => {
+			await parking.checkBoss(true);
+			if (JSON.stringify(await receiptsOf(session)) !== JSON.stringify(receipts) || held() || drafting() || waitsInQueue(guiDir, session, s.file, cfg.now())) throw new Error('Handoff or queue changed');
+			await approval();
+		};
+		wrapping = true;
+		try {
+			const summary = receipts.map(r => `Handed over ${r.ticket} at ${r.head}`).join('; ').slice(0, SUMMARY_MAX);
+			await noted(flow(c, { summary }, undefined, { cars: receipts.filter(r => !r.landed).map(r => r.id), verify }));
+			return true;
+		} finally { wrapping = false; }
+	}
 	// RV-F001: a turn after the wrap's is new work: the main is no longer done, and the mark goes.
 	pi.on("agent_start", () => { if (!s.closing?.quitRequested) dropWrapped({ pi, s, guiDir }); });
 	// boss_close_wrapped is registered with the net tools and active only for a standing main (as sb_ward follows its role, wardtool.ts).

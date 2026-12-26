@@ -31,7 +31,7 @@ export const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, TOWER = "sb-tower-wa";
 export interface Said { to: string; text: string; id: string; at: number; pool?: true; /** It is told to leave alone an item that it holds. */ own?: true; /** It wakes nobody. */ note?: true }
 const trainCode = (n: number) => `2026-11-${String(7 + Math.floor(n / 26)).padStart(2, "0")}-${String.fromCharCode(97 + (n % 26))}`;
 
-export async function scene(o: { pool?: boolean } = {}) {
+export async function scene(o: { pool?: boolean; duty?: { lead?: string } } = {}) {
 	const w = carWorld({ store: true }), sent: Said[] = [], wrapped = new Set<string>(), live = new Set([COORD, INTEG, TOWER]), heirs: Record<string, string> = {}, net = { off: false };
 	w.deps.git = async () => "";
 	const intercom = { listSessions: async () => [...live].map((id) => ({ id })), send: async (to: string, m: { text: string; messageId: string; noWake?: boolean }) => (live.has(to) ? (sent.push({ to, text: m.text.replace(/^\[[^\n]*?\] /, ""), id: m.messageId, at: w.now(), ...(m.noWake ? { note: true as const } : {}), ...(/do not rework/.test(m.text) && readItems(w.stateDir, key).some((it) => it.state === "claimed" && it.claim && m.text.includes(it.id) && holdsFor(w.stateDir, it.claim.by, to)) ? { own: true as const } : {}) }), { id: "m", delivered: true, delivery: "socket_delivered" }) : { id: "m", delivered: false, reason: "not live" }) } as unknown as Intercom;
@@ -47,7 +47,7 @@ export async function scene(o: { pool?: boolean } = {}) {
 		book.onState(() => void watch.kick()); // as capops.ts has it
 		return {
 			todos, back: rehydrator({ book, now: w.now, sessions: async () => [...live], successor: async (id) => successor(id), integrator: async () => INTEG, checkout: async () => project, check: () => [] }), whole: false,
-			notices: new CarNotices({ book, todos, successor, now: w.now, intercom: () => (net.off ? undefined : intercom), tower: () => TOWER, wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(w.stateDir, file, steps), post: async (file, entry, steps) => o.pool !== false && postSteps(w.stateDir, project, file, entry, steps, `session:${file.coordinator}`, w.now()) }),
+			notices: new CarNotices({ book, todos, successor, now: w.now, ...(o.duty && { stateDir: w.stateDir, duty: async () => ({ checkout: project, lead: o.duty?.lead }) }), intercom: () => (net.off ? undefined : intercom), tower: () => TOWER, wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(w.stateDir, file, steps), post: async (file, entry, steps) => o.pool !== false && postSteps(w.stateDir, project, file, entry, steps, `session:${file.coordinator}`, w.now()) }),
 			watch,
 		};
 	};
@@ -96,9 +96,9 @@ export async function main(t: Scene, id = COORD) {
 	return {
 		id, file, call, tasks, task, msgs, record, todos, net,
 		look: async () => { await todos.answered((await w.call({ cmd: "cars-rows", session: id, ...todos.question() })) as never); },
-		send: (head: string, x: { app?: string; todo?: string; then?: string; branch?: string } = {}): string => {
+		send: (head: string, x: { app?: string; todo?: string; then?: string; handoff?: string; branch?: string } = {}): string => {
 			const rides = new Set(t.lives().filter((l) => l.file.coordinator === id && !["returned", "dropped"].includes(endOf(l.file)?.state ?? "")).map((l) => rideOf(l.file.app, l.file.car.head)));
-			const text = [slipBlock({ head, coordinator: id, ...(x.app ? { car: x.app } : {}), ...(x.branch ? { branch: x.branch } : {}) }), ...(x.todo ? [`todo: ${x.todo}`] : []), ...(x.then ? [`then: ${x.then}`] : [])].join("\n");
+			const text = [slipBlock({ head, coordinator: id, ...(x.app ? { car: x.app } : {}), ...(x.branch ? { branch: x.branch } : {}) }), ...(x.todo ? [`todo: ${x.todo}`] : []), ...(x.then ? [`then: ${x.then}`] : []), ...(x.handoff ? [`handoff: ${x.handoff}`] : [])].join("\n");
 			w.tick(SEC);
 			const { message } = slipTodos(text, capTasksOf(snapshot() as never), id, rides);
 			t.slip(message, id);

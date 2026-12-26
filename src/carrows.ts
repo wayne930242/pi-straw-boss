@@ -44,6 +44,8 @@ export interface CarRowsDeps {
 
 export function registerCarRows(d: CarRowsDeps) {
 	const held = d.held ?? heldSlips(), every = d.every ?? ASK_MS;
+	// A fast landing, or a slip sent without a todo, may leave no riding link in the ledger.
+	const sentHere = new Set<string>();
 	let ctx: ExtensionContext | undefined;
 	let facts: CarFact[] = [], answered: number | undefined, timer: ReturnType<typeof setInterval> | undefined, running: Promise<void> | undefined;
 	const sent = () => held.get(d.me()) ?? [];
@@ -65,6 +67,7 @@ export function registerCarRows(d: CarRowsDeps) {
 		if (event.toolName !== "call_tower" || event.isError || input?.why !== "shared" || typeof input.message !== "string" || !d.me()) return;
 		const mine = slipsInText(input.message).filter((s) => !s.over && !s.problems?.length && (s.coordinator ?? d.me()) === d.me());
 		if (!mine.length) return;
+		for (const s of mine) if (s.then || s.handoff) sentHere.add(rideOf(s.app, s.head));
 		const list = sent().filter((s) => !mine.some((m) => m.app === s.app && m.head === s.head));
 		held.set(d.me(), [...list, ...mine.map((m) => ({ app: m.app, head: m.head, tickets: [...m.tickets], at: d.now() }))]);
 	});
@@ -106,13 +109,14 @@ export function registerCarRows(d: CarRowsDeps) {
 		timer = setInterval(() => void refresh(), every);
 		timer.unref?.();
 	});
-	d.pi.on("session_shutdown", () => { ctx = undefined; if (timer) clearInterval(timer); timer = undefined; });
+	d.pi.on("session_shutdown", () => { sentHere.clear(); ctx = undefined; if (timer) clearInterval(timer); timer = undefined; });
 	return {
 		refresh,
 		rows,
 		/** `/boss cars`: asks the server first, so the text is the newest. */
 		async text(): Promise<string> { await refresh(); return carsText(rows(), todos(), d.me(), d.lang(), d.now()); },
 		answered: () => answered,
+		sentHere: () => [...sentHere],
 		/** This session's cars that ride or landed (`rideOf`), when the server that answers now takes the sender's own lines of a slip; asked at each slip, since an update waits for a train to end and a rollback does not. */
 		async rides(): Promise<ReadonlySet<string> | undefined> {
 			const reply = d.me() ? await d.call({ cmd: "cars-rows", session: d.me() }).catch(() => undefined) : undefined, takes = reply?.ok ? reply.takes : undefined;

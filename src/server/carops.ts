@@ -5,6 +5,7 @@ import { join, parse, resolve } from "node:path";
 import type { IntercomLike } from "./kit.ts";
 import { panes, workspaces } from "../herdr.ts";
 import { liveIntegrator } from "../integrator.ts";
+import { leadOf } from '../lead.ts';
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { trainFromToken } from "../trainrole.ts";
 import { SENDER_KEYS } from "../train/accept.ts";
@@ -25,7 +26,7 @@ import { type Slot, serverId, towerId } from "./record.ts";
 import { tellVia } from "./boardpanel.ts";
 import { endedSlip, trainyardSeam } from "./trainyard.ts";
 import type { CarFact } from "../train/carfacts.ts";
-import type { CarFile, StateEntry } from "../train/cars.ts";
+import { type CarFile, type StateEntry, endOf, receiptId } from "../train/cars.ts";
 import { isObject } from "../train/spec.ts";
 import type { Reply, Request } from "./socket.ts";
 import { handovers, successorOf } from "../peertargets.ts";
@@ -80,6 +81,15 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 		case 'cars-clash': return Promise.resolve(typeof request.project === 'string' && /^[\w.-]+$/.test(request.project) ? {ok:true, candidates:cars.book.candidates(request.project)} : {ok:false,error:'cars-clash needs a project'});
 		case "cars-rows":
 			if (typeof request.session !== "string" || !/^[\w.:-]{1,128}$/.test(request.session)) return Promise.resolve({ ok: false, error: "sb: cars-rows needs a session id" });
+			if (request.handoffs === true) {
+				const sent = new Set(Array.isArray(request.sent) ? request.sent : []);
+				const mine = cars.book.slips().filter(s => {
+					const end = s.life && endOf(s.life.file);
+					return s.from === request.session && (!end || end.state === 'landed' && sent.has(`${s.app} ${s.head}`));
+				});
+				const ready = mine.length && mine.every(s => s.life?.file.handoff && !s.unread && (s.todo === 'none' || s.life.notice?.todo?.done.received?.how === 'moved'));
+				return Promise.resolve({ ok: true, receipts: ready ? mine.map(s => ({ id: receiptId(s.life!.file), head: s.head, ticket: s.tickets[0], landed: !!endOf(s.life!.file) })) : [] });
+			}
 			if (request.slip !== undefined) return Promise.resolve({ ok: true, ended: cars.ended?.(request.session, request.slip) ?? null });
 			// A session that moves its own todos asks for the moves with the rows; an older one gets the rows alone, and its notices as before. `takes`: the sender's own slip keys this server reads (sliptodo.ts); 0.186.0 names none and refuses them.
 			if (request.todos === true && cars.todos) return cars.todos.ask(request.session, request.links).then((due) => ({ ok: true, takes: SENDER_KEYS, cars: cars.rows?.(String(request.session)) ?? [], ...due }), reply);
@@ -172,7 +182,15 @@ export function startCars(o: StartCars): Cars {
 		try { return postSteps(o.slot.stateDir, checkout, file, entry, steps, `session:${file.coordinator}`, o.now()); } catch (error) { o.log("cars-steps", { error: (error as Error).message.slice(0, 200) }); return false; }
 	};
 	const releaser = async (project: string) => ((sessions) => (!sessions ? null : panes(o.run).then((ps) => seatMain(o.slot.stateDir, "releasers", project, "releaser", sessions, ps)?.session.id)))(await o.client()?.listSessions());
-	notices = new CarNotices({ book, todos, post, stateDir: o.slot.stateDir, item: (file) => ridingItem(o.slot.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(o.slot.stateDir, file, steps), after: landingWord({ book, now: o.now, intercom: () => o.client(), releaser, tower: (workspace) => towerId(o.slot, workspace), log: o.log }), wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
+	const duty = async (project: string, workspace: string) => {
+		const sessions = await o.client()?.listSessions();
+		if (!sessions) return;
+		const [ps, all] = await Promise.all([panes(o.run), workspaces(o.run)]);
+		const lead = leadOf(o.slot.stateDir, project, sessions, ps);
+		const checkout = all.find(w => w.workspace_id === workspace)?.worktree?.checkout_path ?? lead?.pane.cwd ?? ps.find(p => p.workspace_id === workspace && p.tokens?.sb_duty === 'integrator')?.cwd;
+		return checkout ? { checkout, lead: lead?.session.id } : undefined;
+	};
+	notices = new CarNotices({ book, todos, post, duty, stateDir: o.slot.stateDir, item: (file) => ridingItem(o.slot.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(o.slot.stateDir, file, steps), after: landingWord({ book, now: o.now, intercom: () => o.client(), releaser, tower: (workspace) => towerId(o.slot, workspace), log: o.log }), wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
 	notices.start();
 	o.stops.push(() => notices?.stop());
 	// The received cars the saved copy brought back are taken back, or returned, once the broker can say who is live (todo #256); the look stops when none is left.
