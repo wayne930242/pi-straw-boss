@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { hash } from "../src/skylink/protocol.ts";
+import { unavailable } from "../src/skylink/probe.ts";
 import { build } from "esbuild";
 import { lineOf } from "../src/lines.ts";
 import { runTurn } from "../src/server/turncli.ts";
@@ -16,6 +18,7 @@ test("only a mac command can opt into a fresh borrowed check", () => {
 	const a = parseTurn("run", args, {}, 0);
 	assert.ok(typeof a !== "string", String(a));
 	assert.deepEqual(a.program, ["npm", "test"]);
+	assert.equal(typeof parseTurn("run", ["--line", "mac", "--anywhere", "--", "npm", "test"], {}, 0), "object");
 	assert.equal(typeof parseTurn("join", args, {}, 0), "string");
 	assert.equal(typeof parseTurn("run", args.map(x => x === "mac" ? "gpu" : x), {}, 0), "string");
 	assert.equal(typeof parseTurn("run", args.filter(x => x !== "--anywhere"), {}, 0), "string");
@@ -29,13 +32,13 @@ test("the sb CLI lists an empty set before any pairing", async t => {
 });
 
 // The fake ssh runs the ordinary login's command or the forced command installed for the test key, never a real connection.
-async function world(t: TestContext) {
+async function world(t: TestContext, fresh = false) {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "sky-"))), home = join(root, "host"), stateDir = join(root, "client"), cwd = join(root, "repo");
 	const host = join(home, ".skylink"), bin = join(host, "current", "bin"), bundle = join(host, "current", "skylink.mjs");
 	for (const path of [bin, stateDir, cwd]) mkdirSync(path, { recursive: true });
 	symlinkSync(process.execPath, join(bin, "node"));
 	const env = { HOME: stateDir, PATH: `${root}:${process.env.PATH}`, HOST_HOME: home, PI_SESSION_ID: "test", DONT_COPY: "private" };
-	const io = { stateDir, env, cwd, err: (s: string) => { log += s; }, out: (s: string) => { output += s; }, signals() {} };
+	const io = { stateDir, env, cwd, releaseFile: join(root, "release.mjs"), err: (s: string) => { log += s; }, out: (s: string) => { output += s; }, signals() {} };
 	let log = "", output = "";
 	t.after(() => {
 		if (existsSync(bundle)) execFileSync(process.execPath, [bundle, "uninstall", "--stop"], { env: { HOME: home, PATH: env.PATH }, timeout: 10000, killSignal: "SIGKILL" });
@@ -44,6 +47,19 @@ async function world(t: TestContext) {
 	await build({ entryPoints: ["src/skylink/main.ts"], bundle: true, outfile: bundle, platform: "node", format: "esm", plugins: [{ name: "probe", setup(b) {
 		b.onLoad({ filter: /skylink\/probe\.ts$/ }, () => ({ contents: `import {existsSync} from 'node:fs'; export function unavailable(){return existsSync('full') ? 'disk full' : undefined}` }));
 	} }] });
+	if (fresh) {
+		writeFileSync(io.releaseFile, readFileSync(bundle));
+		rmSync(host, { recursive: true });
+		mkdirSync(join(root, "runtime/bin"), { recursive: true });
+		writeFileSync(join(root, "runtime/bin/node"), `#!/usr/bin/env bash\nset -euo pipefail\nif [[ $1 == -v ]]; then echo v24.22.1; else exec '${process.execPath}' "$@"; fi\n`, { mode: 0o755 });
+		writeFileSync(join(root, "df"), "#!/usr/bin/env bash\nset -euo pipefail\necho disk 100000000 1 99999999\n", { mode: 0o755 });
+		const archive = execFileSync("tar", ["-czf", "-", "runtime"], { cwd: root });
+		const target = `${process.platform}-${process.arch}`;
+		t.mock.method(globalThis, "fetch", async (url: string) => {
+			assert.ok(url.startsWith("https://nodejs.org/dist/v24.22.1/"));
+			return new Response(url.endsWith(".txt") ? `${hash(archive)}  node-v24.22.1-${target}.tar.gz\n` : new Uint8Array(archive));
+		});
+	}
 	writeFileSync(join(root, "ssh"), `#!/usr/bin/env bash
 set -euo pipefail
 export HOME="$HOST_HOME"
@@ -55,7 +71,8 @@ case " $* " in
   [[ -n "$cmd" ]] || exit 98
   echo $$ > link-pid
   exec bash -c "exec $cmd" ;;
- *) printf 'y\\ny\\nn\\n' | bash -c "\${!#}" ;;
+ *" -tt "*) printf 'y\\ny\\nn\\n' | bash -c "\${!#}" ;;
+ *) exec bash -c "\${!#}" ;;
 esac
 `, { mode: 0o700 });
 	const git = (...argv: string[]) => execFileSync("git", argv, { cwd, env, encoding: "utf8" }).trim();
@@ -76,6 +93,21 @@ esac
 	const borrow = (code = "0") => prepare(io, ["node", "check.cjs", code], false);
 	return { io, host, home, cwd, stateDir, cli, call, config, borrow, project, commit, sha, log: () => log, output: () => output };
 }
+
+test("a new host receives and verifies the release, and reuses it on re-pair", { skip: process.platform === "win32" }, async t => {
+	const w = await world(t, true);
+	const id = (await w.call({ op: "hello" })).box;
+	assert.equal(await w.cli("add", "box"), 0, w.log());
+	assert.equal((await w.call({ op: "hello" })).box, id);
+	assert.equal(await w.cli("status", "box"), 0, w.log());
+});
+
+test("a disk below either floor and the maintenance window refuse starts", () => {
+	const disk = { bsize: 1e6, frsize: 1e6, bavail: 30000, blocks: 200000, bfree: 30000, type: 0, files: 42, ffree: 42 };
+	assert.equal(unavailable(new Date(2026, 4, 2, 4), disk, 0, Infinity), "03:45–05:45 maintenance");
+	assert.equal(unavailable(new Date(), { ...disk, bavail: 19999 }, 0, Infinity), "low disk");
+	assert.equal(unavailable(new Date(), { ...disk, blocks: 500000 }, 0, Infinity), "low disk");
+});
 
 function created(path: string) {
 	return new Promise<void>((resolve, reject) => {
@@ -105,7 +137,7 @@ test("fake SSH: unpushed green and red, warm install, full disk, revocation, rem
 	assert.equal(await green.run(30000, new AbortController().signal), undefined);
 	map[id].connect = false; writeFileSync(perms, JSON.stringify(map));
 	await assert.rejects(w.call({ op: "hello" }), /connect/);
-	assert.equal(await w.cli("remove", "box"), 0, w.log()); assert.ok(!existsSync(w.host));
+	assert.equal(await w.cli("remove", "box"), 0, w.log()); assert.equal(existsSync(w.host) ? readdirSync(w.host).join(",") : null, null);
 });
 
 test("a disconnected check finishes once; a stop, a lost runner and a cap are not program exits", { skip: process.platform === "win32" }, async t => {
@@ -126,6 +158,8 @@ fs.appendFileSync(home+'/running','x');`);
 	assert.equal((await lost.result)?.code, 0, w.log()); assert.match(w.log(), /reconnecting/); assert.ok(!existsSync(marker));
 	rmSync(join(dir, "go"));
 	const cancelled = await begin(); cancelled.controller.abort(); assert.equal(await cancelled.result, undefined);
+	const grants = join(w.host, "permissions.json"), old = readFileSync(grants), revoked = await begin();
+	writeFileSync(grants, "{}"); assert.equal(await revoked.result, undefined); writeFileSync(grants, old);
 	const pid = (await w.call({ op: "hello" })).pid!;
 	const dead = await begin(); process.kill(pid, "SIGKILL"); assert.equal(await dead.result, undefined);
 	assert.notEqual((await w.call({ op: "hello" })).pid, pid);
@@ -149,6 +183,10 @@ test("a busy mac line keeps the place for comparison, then only a remote check r
 	const turn = () => runTurn(["run", ...args.slice(0, -2), "node", "check.cjs", "7"], { ...w.io, sleep: async () => { holder.end("done"); } });
 	writeFileSync(join(w.cwd, "warm"), "local");
 	assert.equal(await turn(), 7, w.log()); assert.match(w.log(), /comparing locally/);
+	holder = line.enter({ ...req.req, key: "fault", session: "someone" })!.try().turn!;
+	writeFileSync(join(w.host, "full"), "");
+	assert.equal(await turn(), 7); assert.equal(line.look().waiters.length, 0);
+	rmSync(join(w.host, "full"));
 	const trip = await w.borrow("7"); assert.ok(trip);
 	for (let i = 1; i < 10; i++) {
 		const r = await trip.run(30000, new AbortController().signal); assert.ok(r?.compare, w.log()); await r.local(7);

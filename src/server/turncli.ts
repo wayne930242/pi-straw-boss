@@ -49,7 +49,7 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	if (sub !== "run") return usage(io, sub === undefined ? "turn needs run, join, start, end, extend, attach, order or list" : `unknown command turn ${sub}`);
 	const asked = parseTurn("run", rest, io.env, now(), io.cwd ?? process.cwd());
 	if (typeof asked === "string") return usage(io, asked);
-	const { program, req } = asked;
+	const { program, req } = asked, original = [...program];
 	// A program nobody can start waits for no turn. A path may be made by a turn ahead of this one, so it is looked for at its own; a relative one is meant from here.
 	if (/[\\/]/.test(program[0]!)) program[0] = resolve(io.cwd ?? process.cwd(), program[0]!);
 	else try { resolveExe(program[0]!, { env: io.env }); } catch (error) { return (io.err(`${(error as Error).message}\n`), 127); }
@@ -81,7 +81,7 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	if (carries) io.err(`sb: ${withCli(carries, cliCommand())}\n`);
 	let remote: Result | undefined;
 	if (asked.anywhere && !req.after && !req.carries && !stop.came()) {
-		try { remote = await borrow(line, ticket, asked, io, stop); }
+		try { remote = await borrow(line, ticket, { ...asked, program: original }, io, stop); }
 		catch (e) { return broken(io, asked.line, e); }
 		if (stop.came()) return (ticket.leave(), STOPPED);
 		if (remote && !remote.compare) return remote.code;
