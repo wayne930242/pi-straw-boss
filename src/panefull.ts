@@ -137,7 +137,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		const cars = carLink(kit), carRows = carRowsOf(kit, cars.enabled); // and where each car of this session is (carrows.ts): the todo panel's probe and /boss cars
 		pi.on("session_start", () => void (kit.s.toolSet ??= { link: link.inUse() && link.attended(), cars: cars.enabled(), carApp: hasIntegrationApp(cfg.cwd()) }));
 		let trainGuard: TrainGuard | undefined;
-		const addPeer = createPeerTool(kit, { post: reach.post, read: reach.read, openTower: reach.openTower, sync: () => membership.sync() }); // call_peer (callpeer.ts)
+		const addPeer = createPeerTool(kit, { request: cfg.ask ?? look?.ask, post: reach.post, read: reach.read, openTower: reach.openTower, sync: () => membership.sync() }); // call_peer (callpeer.ts)
 		const addTrainCar = trainCarTool(kit, () => trainGuard, cars, (text) => reach.callTower(text, undefined, false, "blocked"));
 		const membership = createMembership(kit, { presence, election, guard, briefing, roles, mainChanged: () => mainDuty.mainChanged(), openTower: reach.openTower, register: () => (netTools(), s.isTower || (watch.addTool(), ward.addTool(), pair.addTool(), wrap.addTool(), topics.addTool(), forks.addTool()), tools.addPromote(), tools.addDuty(), tools.addHandover(), rotate.addTool(), pool.addTool(), addTrainCar(), addPeer()), onMain: () => { link.look(); capFill.onMain(); factory.register(); leaveFactory.resume(); }, control: () => control });
 		// `look` (above) starts and upgrades the sb server (src/server/) and is the way to it; a session that is no part of that has none.
@@ -145,7 +145,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		const capFill = createCapFill(kit); // a main's capacity facts for the board, and its snoozes (capfill.ts)
 		const collect = createAutoCollect(kit, { ask: cfg.ask ?? look?.ask, here: fn => host.here(fn), remote: () => Boolean(link.remoteScope()), attended: () => link.attended() });
 		const dialogs = countDialogs(pi, now); // the dialogs open here, for the idle messages (opendialogs.ts)
-		parkedQuestions(kit, fn => host.here(fn), () => link.attended() && !link.remoteScope() && !dialogs.open());
+		parkedQuestions(kit, fn => host.here(fn), () => link.attended() && !link.remoteScope() && !dialogs.open(), cfg.ask ?? look?.ask);
 		const ownCards = createOwnCards(kit, { dialogs, ask: cfg.ask ?? look?.ask, attended: () => link.attended(), remote: () => Boolean(link.remoteScope()), rows: () => (lately(asks.answered()) ? asks.rows() : undefined), refresh: () => asks.refresh(), ownWake: () => wrap.ownWake() }); // this session's open wait cards (owncards.ts)
 		const tools = createTools(kit, { ...reach, rides: carRows.rides, mainDuty, leaveFactory: (why, to) => leaveFactory(why, to), priorityProof, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), accept: (to, active, through) => control.notify(to, { active, through }, 'take-handoff'), blockers: transferring => bridge.turn?.blockers(transferring), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, { collect, ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto, left: ownCards.left, settled: ownCards.settled }), cards: ownCards.rows, bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
 		const capAdjust = createCapAdjustTool({ pi, standing: () => kit.role() === "main" && !s.isTower && !runMode.active() && mainDuty.now() === "standing" && link.inUse() && link.attended(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // a box's worker cap moved by a standing main (capadjusttool.ts)
@@ -164,9 +164,12 @@ export function createStrawBoss(deps: Deps = {}) {
 		const factory = factoryChannel(kit), leaveFactory = factoryExit(kit, reach, factory, () => Boolean(s.remoteOrigin || link.remoteScope()));
 		const wrap = createWrapUp(kit, { reach, factory, closeSelf, here: host.here,
 			questions: async () => {
-				const [cards, answer] = await Promise.all([ownCards.list(), (cfg.ask ?? look?.ask)?.({ cmd: 'asks-rows', session: kit.me() }, { start: 'never' })]);
+				const [cards, answer] = await Promise.all([ownCards.list(), (cfg.ask ?? look?.ask)?.({ cmd: 'asks-rows', session: kit.me() }, { start: 'never' }).catch(() => undefined)]);
 				const ids = cards.filter(r => r.wait.state === 'open').map(r => r.wait.id);
-				if (!answer?.ok || !Array.isArray(answer.rows)) throw new Error('Cannot read open questions');
+				if (!answer?.ok || !Array.isArray(answer.rows)) {
+					if (ids.length) return [...ids, 'other questions (unreadable)'];
+					throw new Error('Cannot read open questions');
+				}
 				return [...ids, ...answer.rows.filter(r => r.mine && !ids.includes(r.wait)).map(r => r.subject)];
 			}, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
 			if (!s.isTrain) return await rot.look(c) || await ownCards.idle(c) || await claims(c) || remind(c);

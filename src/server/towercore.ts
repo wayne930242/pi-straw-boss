@@ -22,6 +22,7 @@ import type { ServiceRef } from "./runtypes.ts";
 import { type Entry, readMemory } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import type { createGate } from "./towergate.ts";
+import { rotatedFrom } from '../rotationmarks.ts';
 import { type ServiceRecord, towerDir } from "./towerstore.ts";
 
 /** What `residentOf` names when it could not read who holds the workspace. */
@@ -69,6 +70,27 @@ export interface TowersHub {
 	ensure: (request: { workspace: string; pane?: string; cwd?: string; pid?: number; made?: { pane: string; at: number; }; view?: boolean | "attended"; }) => Promise<Ensured>;
 }
 
+export function wakeCarrier<T extends { client?: unknown; stopped: boolean }>(choices: (T | undefined)[]) {
+	return choices.find(l => l?.client && !l.stopped);
+}
+
+export function parkAnswer(slot: TowersOptions['slot'], workspaces: Iterable<string>, now: number, session: string, since: number, card?: string) {
+	const owners = card ? [session, ...rotatedFrom(slot.stateDir, session)] : [session];
+	let closed: string | undefined, unreadable = false;
+	for (const ws of workspaces) {
+		const { memory, problem } = readMemory(slot, ws, now);
+		if (problem) unreadable = true;
+		for (const e of memory.entries) {
+			if (e.kind !== 'wait' || !owners.includes(e.card?.from?.id ?? '')) continue;
+			if (card && e.id === card) {
+				if (e.state === 'open') return false;
+				closed = `${card} ${e.state}: ${e.outcome ?? e.response?.text ?? e.press?.act ?? ''}`;
+			} else if (!card && Date.parse(e.response?.at ?? e.press?.at ?? '') >= since) return true;
+		}
+	}
+	return closed ?? (card && !unreadable ? `${card} is no longer open.` : false);
+}
+
 export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 	const { slot, cfg, log } = o, { run, sleep, now } = cfg;
 	const retry = o.retryMs ?? RETRY_MS;
@@ -86,9 +108,9 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 			red: () => redNow(slot.stateDir, now()),
 			cars: () => o.cars?.waitCars?.() ?? [],
 			todoFate: ref => o.cars?.todoFate?.(ref),
-			answered: (_ws, session, since) => [...services.keys()].some(ws => readMemory(slot, ws, now()).memory.entries.some(e => e.kind === 'wait' && e.card?.from?.id === session && Date.parse(e.response?.at ?? e.press?.at ?? '') >= since)),
+			answered: (workspace, session, since, card) => parkAnswer(slot, new Set([workspace, ...services.keys()]), now(), session, since, card),
 			deliver: async (ws, to, text, id) => {
-				const live = services.get(ws) ?? headLive();
+				const live = wakeCarrier([services.get(ws), headLive(), ...services.values()]);
 				if (!live?.client || live.stopped || n.stopped) throw new Error('The delivery tower is not running');
 				return sendWake(live.client, to, text, id);
 			},

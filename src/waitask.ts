@@ -56,7 +56,11 @@ export interface WaitAskDeps {
 export const raisedBy = (scope: Pick<Extract<Scope, { kind: "raised" }>, "by" | "from">, r: Row) => r.wait.card?.from?.id !== undefined && (r.wait.card.from.id === scope.by || (scope.from ?? []).includes(r.wait.card.from.id));
 type Row = Listed["rows"][number];
 export const LEFT_MS = 10 * 60_000;
-const LOOK_MS = 2000, QUIET_MS = 60_000, CAP_MS = 5 * 60_000;
+export const QUIET_MS = 60_000;
+const CAP_MS = 5 * 60_000;
+export function watchDialog(schedule: WaitAskDeps['every'], look: () => void) {
+	return schedule(look, 2000);
+}
 const STAYS = "it stays open for the GUI and /boss wait; do not ask it again for 10 minutes.";
 const NOT_OPEN: Record<Scope["kind"], string> = { raised: "not an open wait card you raised.", tower: "not an open wait card of your tower.", all: "not an open wait card of any tower." };
 const none = async () => [];
@@ -190,7 +194,7 @@ export function createWaitAsk(d: WaitAskDeps) {
 			if (signal?.aborted) stopped();
 			signal?.addEventListener("abort", stopped, { once: true });
 			await d.shown?.({ workspace: row.tower.workspace, id: row.wait.id }).catch(() => {});
-			const unwatch = d.every(() => void (!looking && !cut && ((looking = true), look().catch(() => {}).finally(() => (looking = false)))), LOOK_MS);
+			const unwatch = watchDialog(d.every, () => void (!looking && !cut && ((looking = true), look().catch(() => {}).finally(() => (looking = false)))));
 			try {
 				for (;;) {
 					const done: CardEnd = await card({ lang: d.lang, tell: d.tell, ask: q => d.ask(asker ? { ...q, asker } : q), memory, ui: shown, workspaces: none, tabs: none, focus: async () => {} }, listed.auto, row.tower, row.wait, { ask: true, ...(remaining.length > 1 ? { next: true } : {}) }, { ...terminalOnlyOpts(), signal: ac.signal }, question ? tabsOf(remaining, at) : undefined);

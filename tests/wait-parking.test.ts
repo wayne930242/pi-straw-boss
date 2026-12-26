@@ -9,7 +9,7 @@ import { loadRecord, recordPath, parkRole } from '../src/roles.ts';
 import { commandRecord } from '../src/seat.ts';
 import { resolveExe } from '../src/exe.mjs';
 import { writeCap } from '../src/capacity.ts';
-import { readLedger } from '../src/revive.ts';
+import { keptText, readLedger } from '../src/revive.ts';
 import { claimsReply } from '../src/server/claimops.ts';
 import { execFileSync } from 'node:child_process';
 import { openStore, storeDirFor } from '@weihung1017/work-store';
@@ -20,7 +20,7 @@ import { postItem, readItems, poolKey } from '../src/pool/store.ts';
 let world = new World();
 afterEach(async () => { await world.stopAll(); world = new World(); });
 const id = 'faceb00c-0000-4000-8000-000000000000', hour = 3600000;
-async function rig(wait = 'timer', hours = 4, card = false, legacy = false) {
+async function rig(wait = 'timer', hours = 4, card = false, legacy = false, unreadable = false) {
 	const dir = world.stateDir, root = mkdtempSync(join(tmpdir(), 'sb-park-')), cwd = join(root, 'checkout'), now = Date.now(), clock = { now };
 	mkdirSync(cwd); mkdirSync(join(root, 'sessions'));
 	world.herdr.workspaces[0]!.worktree = { checkout_path: cwd };
@@ -29,7 +29,7 @@ async function rig(wait = 'timer', hours = 4, card = false, legacy = false) {
 	await world.tower('tower-wA', 'wA:t9', 'wA:p9').start();
 	const a = world.agent({ id, name: 'Release watch', pane: 'wA:p1', tab: 'wA:t1', ui: true, env: { PI_CODING_AGENT_DIR: root }, deps: {
 		now: () => clock.now, idleLook: f => (looks.push(f), () => {}),
-		ask: async (r: Record<string, unknown>) => r.cmd === 'park-links' ? legacy ? { ok: true } : claimsReply({ slot: { stateDir: dir } as never, cars: () => [{ car: { head: 'aabbccd' }, states: [] }, { car: { head: 'abcd123' }, states: [] }, { project: 'demo', car: { head: 'eeeeeee' }, states: [{ state: 'received', train: '2026-12-26-a', by: { role: 'main' } }] }] as never }, r as never)! : r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] },
+		ask: async (r: Record<string, unknown>) => r.cmd === 'asks-rows' && unreadable ? { ok: false } : r.cmd === 'park-links' ? legacy ? { ok: true } : claimsReply({ slot: { stateDir: dir } as never, cars: () => [{ car: { head: 'aabbccd' }, states: [] }, { car: { head: 'abcd123' }, states: [] }, { project: 'demo', car: { head: 'eeeeeee' }, states: [{ state: 'received', train: '2026-12-26-a', by: { role: 'main' } }] }] as never }, r as never)! : r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] },
 	} });
 	a.cwd = cwd; a.file = file;
 	const ledger = attachLedger(a, join(dir, 'moves'));
@@ -66,17 +66,37 @@ test('a main with an unanswered card neither parks nor wraps, even after clearin
 	w.ledger.commit([]);
 	await assert.rejects(w.a.tool('boss_wrap', { summary: 'Done' }), /W7/);
 });
-const boss = { need: '請交付檔案。', for: 'Release watch' };
+const boss = { need: '請交付檔案。' };
+test('ordinary wrap keeps the known open card when the other questions are unreadable', async () => {
+	const w = await rig('timer', 4, true, false, true); w.ledger.commit([]);
+	const wrap = w.a.tool('boss_wrap', { summary: 'Done' });
+	await Promise.race([assert.rejects(wrap, /W7/), until(() => w.a.dialogs.length, 'unexpected confirm').then(() => assert.fail('offered wrap'))]);
+});
+test('a holder without round support cannot receive a delegated wait', async t => {
+	const w = await rig(); t.after(seat(w.dir)); commandRecord(w.dir).write({ at: w.now, holder: 'holder' });
+	await assert.rejects(w.ask({ boss: { ...boss, for: 'Release watch' } }), /command center/);
+});
+test('a parked reply through the command center covers the earlier question, ordinary mail does not', async () => {
+	const w = await rig();
+	const mail = (text: string, dlv?: string) => ({ type: 'custom_message', customType: 'intercom_message', details: { message: { content: { text: `sb: you parked this conversation at noon.\n${keptText([{ from: 'center', at: w.now, text, dlv }])}` } } } });
+	w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: 'Which file?' } }, mail('Other news.'));
+	await assert.rejects(w.ask(), /unanswered/);
+	w.a.transcript.push(mail(`The boss's words through the command center at noon: "blue.csv"`, '0123456789abcdef'));
+	await w.ask(); await w.a.tool('boss_wrap', { park: false });
+});
+test('card alone gets an idle parking hint', async t => {
+	const w = await rig('timer', 4, true); t.after(seat(w.dir)); w.ledger.commit([]); await w.look();
+	assert.ok(w.a.sent.some(m => /boss_wrap.*boss:.*card/.test(m.content)));
+});
 function seat(dir: string) {
 	const r = commandRecord(dir), lock = r.lock('holder'); assert.ok(lock.ok);
-	r.write({ at: Date.now(), holder: 'holder' }); return lock.release;
+	r.write({ at: Date.now(), holder: 'holder', parkRounds: true }); return lock.release;
 }
 test('only his named wait moves to the seat; an uncovered question, another todo, or vacancy keeps the tab', async t => {
 	const w = await rig('boss'), input = { boss: { ...boss, todo: 1, askAt: w.when(3) } };
 	await assert.rejects(w.ask(input), /command center/i);
 	const leave = seat(w.dir); t.after(leave);
 	await assert.rejects(w.ask(), /unclear/);
-	await assert.rejects(w.ask({ boss: { ...boss, todo: 1, for: 'Another' } }), /recipient|tab/);
 	await assert.rejects(w.ask({ boss: { ...boss, todo: 1, need: '' } }), /need/);
 	await assert.rejects(w.ask({ boss }), /unclear/);
 	w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: 'Which file?\nWhich account?' } });
@@ -91,6 +111,7 @@ test('the open card is a wait even with no todo; only naming that card covers it
 	await assert.rejects(w.ask({ boss: { ...boss, card: 'W3' } }), /W7/);
 	await w.ask({ boss: { ...boss, card: 'W7' } }); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'card parked');
 	assert.equal(loadRecord(w.role)?.park?.boss?.card, 'W7');
+	assert.equal(loadRecord(w.role)?.park?.boss?.next, w.now + hour / 2);
 });
 test('an old server does not close a tab with a delegated wait, even when there are no links', async t => {
 	const w = await rig('timer', 4, false, true); t.after(seat(w.dir));

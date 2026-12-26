@@ -3,6 +3,7 @@ import type { Ask } from "./host.ts";
 import { handovers, successorOf } from "./peertargets.ts";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
+import { parkedAnswer } from './waitparking.ts';
 import { keyOf, read } from "./waitcmd.ts";
 import type { Listed } from "./waitview.ts";
 
@@ -65,6 +66,6 @@ export function registerWaitAnswers(kit: Kit, ask: Ask | undefined, remote: () =
 	kit.pi.on("message_start", async e => {
 		if (remote() || e.message.role !== "custom" || e.message.customType !== "intercom_message") return;
 		const text = (e.message.details as { message?: { content?: { text?: string } } } | undefined)?.message?.content?.text;
-		if (text?.includes("kind=wait_card")) await syncWaitAnswers(kit, ask);
+		if (text && (text.includes("kind=wait_card") || parkedAnswer(text))) await syncWaitAnswers(kit, ask);
 	});
 }

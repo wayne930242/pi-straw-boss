@@ -60,14 +60,14 @@ export function registerBoss(kit: Kit, { collect, mainDuty, leaveFactory, runMod
 		? runMemoryCommand(args, { lang: localeOf(cfg.env, guiDir), interactive, own: s.at?.workspaceId, workspaces: () => workspaces(cfg.run), tell, ask: memoryAsk })
 		: Promise.resolve(tell("The sb server is not available in this session.", "warning"));
 	// `/boss wait` (waitcmd.ts): the picker of the same presses, over the cards `boss-waits` lists. Its dialogs are terminal-only, under the boss mark and the here mark; an event it sends names this pane as its sender.
-	const waitCommand = (args: string, ctx: ExtensionContext) => server || waitingForBoss(guiDir).length
+	const waitCommand = (args: string, ctx: ExtensionContext) => server
 		? runWaitCommand(args, {
 			parked: only => waitingForBoss(guiDir).filter(r => !only || r.workspace === only).map(r => ({
 				text: line([r.park.name, r.park.boss!.card, r.park.boss!.need].filter(Boolean).join(' · ')),
 				wake: () => changePark(guiDir, r.file, r.ended.at, p => p.wake ? p : { ...p, wake: 'The boss requested a wake in /boss wait.' }),
 			})),
 			lang: localeOf(cfg.env, guiDir), interactive: ctx.hasUI, own: s.at?.workspaceId, tell, memory: memoryAsk, workspaces: () => workspaces(cfg.run), ui: waitUi(pi, ctx), here: host.here, now: cfg.now,
-			ask: async (request) => server ? server.ask(request.cmd === "tower-event" || request.cmd === "head-event" ? { ...request, ...sender() } : request, { start: "never" }) : { ok: false, error: 'The sb server is not available in this session.' },
+			ask: async (request) => server.ask(request.cmd === "tower-event" || request.cmd === "head-event" ? { ...request, ...sender() } : request, { start: "never" }),
 			tabs: (workspace) => tabs(cfg.run, workspace), focus,
 		})
 		: Promise.resolve(tell("The sb server is not available in this session.", "warning"));

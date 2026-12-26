@@ -7,7 +7,10 @@ import { leadOf, leadProject } from "./lead.ts";
 import { factoryReceiver } from "./factory.ts";
 import { inside } from "./link/routing.ts";
 import { candidates, handovers, lastWriter, mainsOf, selectMains, successorOf } from "./peertargets.ts";
-import { keepAnswer, waitingForBoss } from './parkboss.ts';
+import { keepAnswer } from './parkboss.ts';
+import { parkedRoles } from './roles.ts';
+import { parkedCard } from './parkcard.ts';
+import type { Ask } from './host.ts';
 import { sending } from "./commandmail.ts";
 import { commandOwner } from "./seat.ts";
 import { checkReleasePair, liveReleaser } from "./release.ts";
@@ -35,10 +38,11 @@ const HAS: ReadonlySet<Role | undefined> = new Set<Role | undefined>(["member", 
 export interface PeerDeps extends Pick<Reach, "post" | "read" | "openTower"> {
 	/** The membership's refresh: reads the broker's record of the tab's main and the live sessions again. */
 	sync: () => Promise<void>;
+	request?: Ask;
 }
 
 /** Returns the registration, made once at the join (a joined session's tools come then); the active set follows the role at every run's start. */
-export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, read, openTower, sync }: PeerDeps): () => void {
+export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, read, openTower, sync, request }: PeerDeps): () => void {
 	let registered = false;
 	pi.on("before_agent_start", () => {
 		if (!registered) return;
@@ -123,7 +127,10 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 				if (!(TARGETS as readonly string[]).includes(to)) throw new Error(`to is ${TARGETS.join(", ")}, not ${JSON.stringify(to)}`);
 				if (!message.trim()) throw new Error("The message is empty");
 				if (of !== undefined && to !== "main") throw new Error("of names a main: use it with to: main");
-				const asleep = quote !== undefined && to === 'main' && of && s.command?.held() ? waitingForBoss(guiDir).find(r => r.park.session === of.trim()) : undefined;
+				const parked = quote !== undefined && to === 'main' && of && s.command?.held() ? parkedRoles(guiDir) : [];
+				const named = parked.filter(r => r.park.name === of?.trim());
+				const asleep = parked.find(r => r.park.session === of?.trim()) ?? named[0];
+				if (asleep && asleep.park.session !== of?.trim() && (named.length > 1 || (await read()).sessions.some(x => x.name === of?.trim() && x.id !== asleep.park.session))) throw new Error('Ambiguous name. Use the full session ID.');
 				const target = asleep ? { id: asleep.park.session, what: 'the parked main' } : await resolve(to, of?.trim());
 				if (target.id === me()) throw new Error(`${target.what} is you: nothing to send`);
 				const name = (await read()).sessions.find((x) => x.id === target.id)?.name ?? target.id;
@@ -133,8 +140,12 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 					const { at, part } = s.command.quote(quote);
 					message = `The boss's words through the command center at ${new Date(at).toISOString()}${part ? " (part of a longer message)" : ""}: ${JSON.stringify(quote)}\nOnly those words carry his decision, within their scope. No new permission. From the main: ${message}`;
 					if (asleep) {
+						const card = asleep.park.boss?.card;
+						if (card && await parkedCard(guiDir, request, asleep).then(c => c?.reply(quote)).catch(() => false)) {
+							return { content: [{ type: 'text', text: `Answered ${card} for ${asleep.park.name}. Delivery not yet confirmed.` }], details: { to, id: target.id, name: asleep.park.name, status: 'queued', ask: false } };
+						}
 						if (!keepAnswer(guiDir, asleep, me(), message, cfg.now())) throw new Error('The parked wait changed. Check the board; nothing sent.');
-						return { content: [{ type: 'text', text: `Kept for ${asleep.park.name}; wake requested. Delivery not yet confirmed.` }], details: { to, id: target.id, name: asleep.park.name, status: 'queued', ask: false } };
+						return { content: [{ type: 'text', text: `Kept for ${asleep.park.name}; wake requested. Delivery not yet confirmed.${card ? ` This relay did not settle ${card}; check whether it stays open.` : ''}` }], details: { to, id: target.id, name: asleep.park.name, status: 'queued', ask: false } };
 					}
 					receipt = sending(guiDir, me(), { id: target.id, name }, message, cfg.now());
 				}

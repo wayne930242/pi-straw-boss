@@ -26,13 +26,15 @@ export function mustStayForBoss(facts: { questions: readonly string[]; branch?: 
 }
 /** Only quoted lines are left out. A question mark in code keeps the tab open too: a parser that skips code can skip his question. */
 const question = (text: string, covered?: string[]) => text.split('\n').some(line => !/^\s*>/.test(line) && /[?？]/.test(line) && !covered?.includes(line.trim()));
+/** A parking welcome or a later batch contains one escaped line per kept message. */
+export const parkedAnswer = (text: string) => (text.startsWith('sb: you parked this conversation at ') || text.startsWith('Message from ')) && /^Message from (?:wait card|command center \([^\n]+\)): /m.test(text);
 function unanswered(branch: readonly unknown[], covered?: string[]) {
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const e = branch[i];
 		if (!object(e)) continue;
 		if (e.type === 'custom_message' && e.customType === 'intercom_message' && object(e.details) && object(e.details.message)) {
 			const c = e.details.message.content;
-			if (object(c) && typeof c.text === 'string' && fieldsOf(c.text)?.kind === 'wait_card') return false;
+			if (object(c) && typeof c.text === 'string' && (fieldsOf(c.text)?.kind === 'wait_card' || parkedAnswer(c.text))) return false;
 		}
 		// A form or a comment the boss sent from a page.
 		if (e.type === 'custom_message' && e.customType === 'better-show') return false;
@@ -82,14 +84,13 @@ function checkOf(value: unknown): Check {
 	if (process.platform === 'win32') throw new Error('check commands require process groups on this device');
 	return { command: value.command, cwd: value.cwd, minutes };
 }
-export function delegation(input: unknown, now: number, name: string) {
+export function delegation(input: unknown, now: number) {
 	if (!object(input) || input.boss === undefined) return;
 	const b = input.boss;
 	if (!object(b) || typeof b.need !== 'string' || !b.need.trim() || b.need.length > 1000 || /[\p{Cc}\p{Cf}]/u.test(b.need.replaceAll('\n', ''))) throw new Error('park.boss needs what he must give, in his language');
-	if (b.for !== name) throw new Error(`Name this tab as the recipient: for: ${JSON.stringify(name)}`);
 	if (b.card !== undefined && (typeof b.card !== 'string' || !/^W\d+$/.test(b.card))) throw new Error('Name the open card by id');
 	if (b.todo !== undefined && (typeof b.todo !== 'number' || !Number.isSafeInteger(b.todo) || b.todo <= 0)) throw new Error('Name just the waiting todo by number');
-	const next = b.askAt === undefined ? now : untilOf(b.askAt);
+	const next = b.askAt === undefined ? now + HOUR / 2 : untilOf(b.askAt);
 	if (!next) throw new Error('boss.askAt must be an ISO time');
 	return { need: b.need.trim(), next, card: b.card, todo: b.todo };
 }
@@ -109,9 +110,9 @@ export function parkRequest(input: unknown, list: ReturnType<typeof waiting>, no
 		check = checkOf(watch);
 		if (resolve(check.cwd) !== resolve(cwd)) throw new Error('the check must run in this session’s folder');
 	}
-	const b = delegation(input, now, name), end = Math.min(until, list.earliest);
+	const b = delegation(input, now), end = Math.min(until, list.earliest);
 	if (b?.todo && !list.open.some(t => t.id === b.todo)) throw new Error('No such waiting todo');
-	return { session, name, cwd, why: input.why.trim(), until: end, ...(b && { boss: { need: b.need, next: Math.min(b.next, end - HOUR), card: b.card } }), tickets: list.tickets, links: [...links], ...(check && { check, next: now }) };
+	return { session, name, cwd, why: input.why.trim(), until: end, ...(b && { boss: { need: b.need, next: object(input.boss) && input.boss.askAt !== undefined ? Math.min(b.next, end - HOUR) : b.next, card: b.card } }), tickets: list.tickets, links: [...links], ...(check && { check, next: now }) };
 }
 export function validPark(p: unknown, at: number): p is Parked {
 	if (!object(p) || typeof p.session !== 'string' || !p.session || typeof p.name !== 'string' || typeof p.why !== 'string' || typeof p.until !== 'number' || p.until <= at || p.until > at + 30 * DAY) return false;

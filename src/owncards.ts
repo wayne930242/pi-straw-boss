@@ -6,6 +6,7 @@ import { ARM_MESSAGE, idleClock } from "./idlewake.ts";
 import { OWN_CARDS_ANSWERED, OWN_CARDS_IDLE } from "./moments.ts";
 import { waitsInQueue } from "./queued.ts";
 import { rotatedFrom } from "./rotationmarks.ts";
+import { commandOwner } from './seat.ts';
 import type { Kit } from "./state.ts";
 import { offerWaitItem, registerWaitAnswers } from "./waitledger.ts";
 import { keyOf, read } from "./waitcmd.ts";
@@ -137,7 +138,9 @@ export function createOwnCards(kit: Kit, d: OwnCardsDeps) {
 			if (!rows.length || !free()) return false;
 			clock.sent();
 			d.ownWake();
-			pi.sendMessage({ customType: CARDS_MESSAGE, content: OWN_CARDS_IDLE(names(rows), rows.slice(0, 4).map((r) => r.wait.id)), display: true }, { triggerTurn: true });
+			const hint = rows.length === 1 && !s.command?.held() && commandOwner(guiDir, cfg.now(), true)
+				? ` If this card is your only wait and nothing else needs you here, you may instead call boss_wrap {park:{until:ISO,why:"waiting for the boss",boss:{need:"what he should give, in his language",card:"${rows[0]!.wait.id}"}}}.` : '';
+			pi.sendMessage({ customType: CARDS_MESSAGE, content: OWN_CARDS_IDLE(names(rows), rows.slice(0, 4).map((r) => r.wait.id)) + hint, display: true }, { triggerTurn: true });
 			return true;
 		},
 	};

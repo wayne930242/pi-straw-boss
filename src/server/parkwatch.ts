@@ -21,7 +21,7 @@ export async function sendWake(client: IntercomLike, to: string, text: string, m
 export interface ParkingHost {
 	present?(): boolean;
 	red(): boolean;
-	answered(workspace: string, session: string, since: number): boolean;
+	answered(workspace: string, session: string, since: number, card?: string): boolean | string;
 	revive(workspace: string, request: ReviveRequest): Promise<unknown>;
 	deliver?(workspace: string, to: string, text: string, id: string): Promise<{ status: string; detail?: string }>;
 	cars?(): readonly CarFile[];
@@ -140,7 +140,8 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 				let wake = p.wake;
 				if (!wake && now >= p.until) wake = 'The wake deadline arrived.';
 				if (!wake && readLedger(dir, file, session).missed.some(m => m.at >= since)) wake = 'A message arrived.';
-				if (!wake && host.answered(workspace, session, since)) wake = 'A wait card was answered.';
+				const answer = !wake && host.answered(workspace, session, since, p.boss?.card);
+				if (answer) wake = typeof answer === 'string' ? answer : 'A wait card was answered.';
 				if (!wake && p.check && now >= since + 7 * DAY) wake = 'Still waiting after seven days of checks.';
 				if (!wake && p.links.length) {
 					resolve ??= parkResolver(dir, now, host.cars?.() ?? [], host.todoFate);

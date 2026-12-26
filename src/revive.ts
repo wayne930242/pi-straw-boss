@@ -323,7 +323,7 @@ export function roleRefusal(r: DeadRow, o: { integrationOff: boolean; live: Pane
 }
 
 export { REARM_TEXT }; // moments.ts
-export const keptText = (missed: Missed[]) => missed.map(m => `Message from ${line(m.from)}: ${line(m.text)}`).join('\n');
+export const keptText = (missed: Missed[]) => missed.map(m => `Message from ${m.dlv ? `command center (${line(m.from)})` : line(m.from)}: ${line(m.text)}`).join('\n');
 export function parkWelcome(r: DeadRow, missed: Missed[], held?: string) {
 	const park = r.record.park!;
 	return [

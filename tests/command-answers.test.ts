@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadRecord, parkRole, recordPath } from "../src/roles.ts";
-import { readLedger } from '../src/revive.ts';
+import { ROUND } from '../src/parkboss.ts';
+import { mustStayForBoss } from '../src/waitparking.ts';
+import { keptText, readLedger } from '../src/revive.ts';
 import { rotatedTo } from '../src/rotationmarks.ts';
 import { afterEach, beforeEach, test } from "node:test";
 import { callControl } from "../src/server/socket.ts";
@@ -27,8 +29,8 @@ beforeEach(async () => {
 afterEach(async () => { await world.stopAll(); await tw.close(); });
 const pending = () => memorySummary(loadMemory(tw.slot, "wA").memory, Date.now()).bossWaits[0]?.todoPending;
 const words = (r: Awaited<ReturnType<Agent["tool"]>>) => r.content.map(c => c.type === "text" ? c.text : "").join("");
-async function takeSeat() {
-	const a = world.agent({ id: "alpha", pane: "wA:p1", tab: "wA:t1", ui: true, deps: deps() as never });
+async function takeSeat(now = Date.now) {
+	const a = world.agent({ id: "alpha", pane: "wA:p1", tab: "wA:t1", ui: true, deps: { ...deps(), now } });
 	const submit = a.terminalEditor();
 	a.file = join(world.stateDir, "session_alpha.jsonl");
 	await a.start(); await a.promote();
@@ -49,14 +51,49 @@ async function dialog(a: Agent) {
 	return { result, dialog: a.dialogs.at(-1)! };
 }
 
-for (const op of ['press', 'reply']) test(`a ${op} from another pane keeps the answer before it wakes the parked raiser`, async () => {
-	const dir = tw.slot.stateDir, file = join(dir, 'session_charlie.jsonl'), path = recordPath(dir, file), at = Date.now();
+for (const op of ['round', 'round reply', 'quote', 'welcome', 'press', 'reply']) test(`a ${op} from another pane keeps the answer before it wakes the parked raiser`, async () => {
+	const dir = tw.slot.stateDir, file = join(dir, 'session_charlie.jsonl'), path = recordPath(dir, file), at = new Date().setHours(11, 0, 0, 0);
 	mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, JSON.stringify({ role: 'main', workspace: 'wA', pane: 'p', tab: 't', file, at }));
-	parkRole(dir, file, 'p', at, { name: 'Colors', session: 'charlie', why: question, until: at + 2 * 3600000, boss: { card: 'W1', need: question, next: at }, links: [], tickets: [] });
+	parkRole(dir, file, 'p', at, { name: 'Colors', session: 'charlie', why: question, until: at + 2 * 3600000, boss: { card: 'W1', need: question, next: at, round: 'round', owner: 'alpha' }, links: [], tickets: [] });
 	tw.sessions = [];
-	const json = op === 'press' ? { op, id: 'W1', act: 'choose', option: 0 } : { op, id: 'W1', text: 'Blue' };
+	const incoming = (text: string) => ({ role: 'custom', customType: 'intercom_message', details: { message: { content: { text } } } });
+	if (op.startsWith('round') || op === 'quote') {
+		const { a, say } = await takeSeat(() => at);
+		if (op.startsWith('round')) {
+			const choices: string[][] = [];
+			Object.assign(a.ui, { input: async () => quote, select: async (_: string, items: string[]) => { choices.push(items); return items.find(i => i.includes(choices.length === 1 ? 'W1' : op === 'round' ? 'Blue' : 'Reply')); } });
+			await a.fire('message_start', { message: incoming(ROUND + 'round') });
+			await until(() => choices.length === 2, 'choice card'); assert.match(choices[1]!.join(' '), /Blue.*Red/);
+		} else {
+			await say(quote); await a.tool('call_peer', { to: 'main', of: 'Colors', quote, message: 'Sample' });
+		}
+		await until(() => loadRecord(path)?.park?.wake, 'card wake');
+		assert.equal(loadMemory(tw.slot, 'wA').memory.entries[0]!.state, 'answered');
+		const kept = readLedger(dir, file).missed; assert.equal(kept.length, 1); assert.match(kept[0]!.text, /blue/i); return;
+	}
+	const json = op === 'reply' ? { op, id: 'W1', text: 'Blue' } : { op: 'press', id: 'W1', act: 'choose', option: 0 };
 	assert.equal((await ask({ cmd: 'tower-memory', workspace: 'wA', json, via: 'ask' })).status, 200);
 	assert.ok(loadRecord(path)?.park?.wake); assert.match(readLedger(dir, file).missed[0]!.text, /Blue/);
+	if (op === 'welcome') {
+		const { c } = await raiser(), text = `sb: you parked this conversation at noon.\n${keptText(readLedger(dir, file).missed)}`;
+		c.on('todo:wait-answer', payload => {
+			assert.ok(payload && typeof payload === 'object' && 'item' in payload && payload.item === uid);
+			Object.assign(payload, { out: Promise.resolve({ ok: true }) });
+		});
+		assert.equal(pending(), true); await c.fire('message_start', { message: incoming(text) });
+		assert.equal(pending(), undefined);
+		assert.equal(mustStayForBoss({ questions: [], branch: [{ type: 'message', message: { role: 'assistant', content: question } }, { type: 'custom_message', ...incoming(text) }] }), undefined);
+	}
+});
+
+test('a tower resolution wakes the parked raiser with its outcome; an open card is not an answer', async () => {
+	const { parkAnswer } = await import('../src/server/towercore.ts');
+	const answer = () => parkAnswer(tw.slot, ['wA'], Date.now(), 'charlie', 0, 'W1');
+	assert.equal(answer(), false);
+	updateMemory(tw.slot, 'wA', Date.now(), m => Object.assign(m.entries[0]!, { state: 'resolved', outcome: 'No sample needed.' }));
+	assert.equal(answer(), 'W1 resolved: No sample needed.');
+	updateMemory(tw.slot, 'wA', Date.now(), m => { m.entries = []; });
+	assert.match(String(answer()), /W1.*no longer open/);
 });
 
 test("one question in three panes: the command center presses, both other dialogs close with the answer, the todo keeps unrelated waits", async () => {

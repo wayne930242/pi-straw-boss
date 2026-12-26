@@ -40,7 +40,7 @@ function small(c: ExtensionContext) {
 
 export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string) {
 	const { s, pi, role, cfg, guiDir, me } = kit;
-	const list = (input?: unknown) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string', delegation(input, cfg.now(), name()));
+	const list = (input?: unknown) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string', delegation(input, cfg.now()));
 	const eligible = () => role() === 'main' && !s.isTower && !s.isTrain && !s.lead && !s.command?.held() && !s.remoteOrigin && !d.remote() && !s.openedBy?.startsWith('link:') && d.duty() === 'coordinator' && !leadSessions(guiDir).has(me());
 	const bossReason = async (strict = false, boss?: BossWait) => {
 		try { return mustStayForBoss({ questions: await d.questions?.() ?? [], ...(strict && { branch: s.branch(), draft: s.hasUI ? s.ui?.getEditorText?.() : undefined }) }, boss); }
@@ -53,7 +53,8 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	const hint = async (c: ExtensionContext) => {
 		if (!eligible() || !towerRunsEnabled(guiDir)) return;
 		const waits = list(), text = reminder(waits, cfg.now());
-		const route = commandOwner(guiDir, cfg.now()) ? ` Only for a wait on the boss: boss_wrap {park:{until:"${deadline(waits, cfg.now())}",why:"what to watch",boss:{for:${JSON.stringify(name())},need:"what he should give in his language, including any outstanding question verbatim",todo:the waiting todo number,card:the open card id,askAt:first ISO time}}}. Omit absent fields; never leave another question behind.` : '';
+		const route = commandOwner(guiDir, cfg.now(), true) ? ` Only for a wait on the boss: boss_wrap {park:{until:"${deadline(waits, cfg.now())}",why:"what to watch",boss:{need:"what he should give in his language, including any outstanding question verbatim",todo:the waiting todo number,card:the open card id,askAt:first ISO time}}}. Omit absent fields; never leave another question behind.` : '';
+		if (!waits.open.length && route && /^waiting for the boss on W\d+$/.test(await bossReason() ?? '')) return `sb: idle with one open card.${route}`;
 		if (!text || waits.refusal) return text && text + route;
 		try { await check(c, { until: deadline(waits, cfg.now()), why: 'wait' }); return text + route; }
 		catch (e) { return `${(e as Error).message}. Stay open; do not ask again.${route}`; }
@@ -83,7 +84,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (!eligible() || s.saved.successor || s.saved.wrapped || s.stopped || s.closing || s.handing || s.rotating) throw new Error('Only a local coordinator main that is neither the lead nor the command center can park');
 		const file = s.file, session = me(), epoch = generation, cwd = c.cwd ?? cfg.cwd();
 		const { boss } = parkRequest(input, list(input), cfg.now(), cwd, session, name());
-		const requireSeat = () => { if (boss && !commandOwner(guiDir, cfg.now())) throw new Error('Stay open: no command center holds the seat'); };
+		const requireSeat = () => { if (boss && !commandOwner(guiDir, cfg.now(), true)) throw new Error('Stay open: no command center holds the seat'); };
 		requireSeat();
 		if (!towerRunsEnabled(guiDir)) throw new Error('Stay open: tower runs are off; this server cannot wake you');
 		const { all, ps, sessions } = await d.reach.read();
