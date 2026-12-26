@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ ec874159 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 758d586f -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -2962,6 +2962,70 @@ Herdr 會重用已關閉工作區的 id，所以記錄只在它的工作區還�
 
 ### 提供頁面
 
+#### ADE 工具箱
+
+按**工具箱**才會載入這個頁面的程式。原來的對話不會卸載，草稿也會保留。
+工具箱顯示時，每次收到回覆後再等十秒，就重新讀取設定。
+第一次從本機桌面打開時，只有套件清單和技能清單裡沒有 `pi-straw-boss`、`pi-intercom` 及其技能以外的項目，才會出現起始選項。
+只要有規則、個人角色、角色模型設定或各類工作的模型設定，也不會出現起始選項。
+瀏覽器只記住已經走過起始選項，不會留一份設定副本。
+**在編輯器打開**透過 `vscode:` URL 叫起編輯器，頁面也會顯示原檔路徑。
+
+`POST /<token>/api/toolbox/read` 依設定檔順序傳回套件，並列出各套件停用的部分、個別技能、規則檔、角色與模型選項。
+讀個人設定時送 `{}`；要讀某個專案時，送 `{ "project": "…" }`，其中的值從回覆的 `projects` 清單選取。
+專案設定寫入該資料夾的 `.pi/settings.json`，同事可能共用這份檔案。
+讀取或變更時附上上次的 `revision`，回覆的 `elsewhere` 就會列出在別處改過的項目名稱。
+伺服器重新讀取 pi 的檔案，只保留名稱和雜湊供比對。
+`check` 向 npm 查詢已安裝的套件有沒有新版。
+如果套件資訊指向 GitHub 儲存庫，伺服器就找目前安裝版本之後、到可更新版本為止的作者說明，先查 GitHub Releases，再查 `CHANGELOG.md`。
+`skip` 接受套件的 `id` 和這次提供的 `version`，將這個範圍的選擇記在 `<state dir>/toolbox/` 下。
+清單和 `updateAll` 不再提供這一版；再有新版時則照常列出。
+請求和回覆的型別定義在 `src/contracts/toolbox.ts`。
+
+**選用簡介。** 工具箱為常見套件和內建角色附上英文與繁體中文簡介。
+其他項目預設顯示作者原文；若要另外產生簡介，在 `<state dir>/config.json` 設定 `toolbox.model`，例如 `"toolbox": { "model": "provider/model-id" }`，並選用 pi 不載入擴充套件也能使用的小型模型。
+這會用到該模型的額度，也會把文字送到模型供應商，可能包含未公開的規則。
+在這台電腦打開工具箱時，每項最多傳送 800 個字元，取自套件說明、技能簡介、個人角色說明或規則開頭；沒寫說明時就取原文開頭。
+在這台電腦檢查更新時，每個套件的更新說明也可能送出最多 2,400 個字元。
+配對裝置可以讀取已儲存的簡介，但不會叫模型產生新簡介。
+
+伺服器在暫存資料夾一次執行一個 `pi --print`，每次最多處理十個項目，逾時上限為 45 秒。
+它使用指定的供應商和模型，不載入工具、MCP、擴充套件、技能、提示範本、專案內容或已儲存的工作階段。
+英文和繁體中文一起以純文字傳回，可以在閱讀區和作者原文一起看。
+伺服器依來源文字的雜湊把結果存到 `<state dir>/toolbox/words/`，不寫進 pi 或專案的設定。
+產生失敗的項目隔一天再試；成功的結果會沿用到來源文字有所變動為止。
+移除 `toolbox.model` 就會改回只顯示作者原文，不會清除已存的簡介。
+
+所有呼叫都會檢查頁面的來源與 CSRF 憑證，`read` 也不例外。
+只有這台電腦的頁面能用 `search` 搜尋 npm、用 `lookup` 查套件名稱或 `npm:` 來源、用 `install` 安裝，或用 `edit` 取得要在編輯器開啟的原檔。
+對內建角色呼叫 `edit` 時，會先建立一份個人副本。
+安裝前會顯示作者、用途和確切版本；查得到時，也會列出上個月的下載次數。
+要安裝這一版，請把 `source` 指定為 `name@version`。
+伺服器向 npm 確認名稱與版本，再以私有的設定檔和目標範圍的 npm 資料夾執行 `pi install`。
+指令若失敗，原有設定不變，回覆會帶上原因與原始訊息。
+選**最少**不會送出請求。
+只有這台電腦能選**完整**（`full`），已經在設定中的套件不會再裝，`workflow` 為 false 時也不會裝 `pi-anchorloop`。
+
+配對裝置也可以讀取設定（`read`）、檢查更新（`check`）、跳過版本（`skip`）、開關套件（`switch`）或技能（`skill`）、設定角色的模型（`model`）或改用預設（`default`）、更新一個（`update`）或全部（`updateAll`）npm 套件，以及移除（`remove`）、改回沿用個人設定（`inherit`）、復原（`undo`）或重新載入（`reload`）。
+配對裝置只能用識別碼指定已安裝的套件，不能提供套件來源。
+代操作的工作階段和隊友的裝置連工具箱都不能讀取。
+本機頁面和配對裝置都不能停用或移除 `pi-straw-boss`。
+
+伺服器一次處理一筆變更，先在 `<state dir>/toolbox/` 儲存私有備份，再以重新命名的方式替換設定檔。
+`remove` 只移除設定裡的項目，留下快取中的套件檔供復原。
+送回回覆中的 `undo` 憑證，就能在目前的檔案上只還原受影響的項目。
+停用套件時，`extensions`、`skills`、`prompts` 和 `themes` 都設成 `[]`。
+沿用個人設定的套件是例外：pi 會忽略 `autoload: false` 的專案覆寫設定中的空清單，因此這種情況會把 `!**` 放進每個清單。
+重新啟用會還原原來的篩選條件；`inherit` 則刪除該專案的設定項目。
+
+若明確指定 `task:`，就優先採用 `models.tasks` 的設定，而不是角色預設的模型。
+角色檔的設定優先於 `herdr-agents/config.json` 的 `models.agents`。
+**跟預設一樣**只移除目前生效的設定：角色檔前置資料的 `model`，或 `models.agents` 中這個角色的設定。
+選單會顯示接下來改用哪個模型；角色本身和 `models.default` 都沒指定時，就跟指派工作的智慧體用同一個模型。
+子智慧體宿主在啟動角色時讀取角色檔，但只在擴充套件載入時讀取上述設定檔。
+變更後，`question` 會分別列出仍用舊設定的閒置與忙碌工作階段數量。
+`reload` 只為這些工作階段啟動或加入既有的重新載入流程；忙碌中的會等這一輪結束，照常通過重新載入前的檢查。
+
 #### 伺服器
 
 伺服器一次在一個 session 中執行，也就是開啟它的那個，或接手它的倖存者（見每台機器一個伺服器），在 `127.0.0.1` 上以兩個隨機的空閒 port 執行：本機 listener 供這台電腦的瀏覽器使用，遠端 listener 則是 `tailscale serve` 唯一指向的目標。哪個請求是本機的，由它到達的 listener 決定，而不是它自己宣稱的：遠端 listener 上的請求不論它的 `Host` 或標頭怎麼說都是遠端的，而本機 listener 只放行帶有 `Host: 127.0.0.1:<port>`、且沒有 `tailscale serve` 加上的任何轉送標頭（`X-Forwarded-*`、`Tailscale-*`、`Forwarded`、`Via`）的請求，其餘以 403 拒絕（第二道防護）。兩個 listener 執行同一個 handler。
@@ -2969,7 +3033,7 @@ Herdr 會重用已關閉工作區的 id，所以記錄只在它的工作區還�
 <details>
 <summary>細節</summary>
 
-兩個 listener 執行同一個 handler。每個 URL 都以隨機 token 開頭（`http://127.0.0.1:<port>/<token>/`）；沒有它或帶有另一個 `Host` 標頭的請求會被以 403 拒絕，所以其他本機頁面讀不到網。唯一的寫入是 `/<token>/api/sessions/<key>/` 底下的 POST：`input`；`keys`，它接受來自即時顯示該終端機的頁面的一個按鍵板按鍵，或 Stop 的 Escape；`commands`，它向 session 的 bridge 詢問符合所打 `/name` 的指令，不呼叫任何 Herdr 方法；`answer`，它把對話框的答案交給它的擁有者，不送任何按鍵；以及 `mirror`，它在頁面自己的串流上顯示 pane 的畫面。只有這台電腦的頁面還可以送出（已配對裝置會得到 403）`server/stop`、`remote/pair`（新的一次性配對碼：配對屬於桌面）、`remote/on`、`remote/off`、`remote/devices`、`remote/unpair`、`remote/unpair-all`，以及 `/<token>/api/dismiss`（一個已完成的子智慧體，或 `all`）。每一個都需要頁面自己的 `Origin`、有送時的 `Sec-Fetch-Site: same-origin`、最多 64 KB 的 JSON 內容，以及寫進頁面的 CSRF secret；對 `input`、`keys` 和 `answer`，伺服器還會當場向 Herdr 確認該 pane 仍在該 session 的檔案上執行 pi（鏡像在第一次讀取之前和每 2 秒檢查一次，session 移到另一個 pane 時重新開始）。
+兩個 listener 執行同一個 handler。每個 URL 都以隨機 token 開頭（`http://127.0.0.1:<port>/<token>/`）；沒有它或帶有另一個 `Host` 標頭的請求會被以 403 拒絕，所以其他本機頁面讀不到網。工作階段的寫入走 `/<token>/api/sessions/<key>/` 底下的 POST：`input`；`keys`，它接受來自即時顯示該終端機的頁面的一個按鍵板按鍵，或 Stop 的 Escape；`commands`，它向 session 的 bridge 詢問符合所打 `/name` 的指令，不呼叫任何 Herdr 方法；`answer`，它把對話框的答案交給它的擁有者，不送任何按鍵；以及 `mirror`，它在頁面自己的串流上顯示 pane 的畫面。只有這台電腦的頁面還可以送出（已配對裝置會得到 403）`server/stop`、`remote/pair`（新的一次性配對碼：配對屬於桌面）、`remote/on`、`remote/off`、`remote/devices`、`remote/unpair`、`remote/unpair-all`，以及 `/<token>/api/dismiss`（一個已完成的子智慧體，或 `all`）。每一個都需要頁面自己的 `Origin`、有送時的 `Sec-Fetch-Site: same-origin`、最多 64 KB 的 JSON 內容，以及寫進頁面的 CSRF secret；對 `input`、`keys` 和 `answer`，伺服器還會當場向 Herdr 確認該 pane 仍在該 session 的檔案上執行 pi（鏡像在第一次讀取之前和每 2 秒檢查一次，session 移到另一個 pane 時重新開始）。
 
 打字的文字絕不記錄。頁面是建置好的靜態 bundle；任何路由都回答同一個頁面，它帶有 `<base href>`，所以從任何深度都能載入。串流（`/<token>/events`）先報上自己的名字（`hello`，一個頁面用來附掛終端機鏡像的隨機 id；還沒讀過網的伺服器在第一次讀取後才報名），並在連線時送出完整快照。預設每次變動也都送完整快照。頁面若開啟 `events?delta=1`，而只傳變動的部分比較省，就會收到 `event: delta`；內容是 `[from, to, text]`，起訖位置以 UTF-16 碼元計算。串流每 15 秒送出一個 `ping`；讀不到 Herdr 或 intercom 時送出 `problem` 事件，恢復讀取後的第一份快照仍是完整的。`events?watch=<session key>` 加上該 session 的歷史，`events?watch=w:<workspace id>` 加上那裡每個單位的最後一行。
 

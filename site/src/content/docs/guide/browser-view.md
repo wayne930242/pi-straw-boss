@@ -191,24 +191,23 @@ On a phone the button beside the switch opens the list, and a swipe to the right
 
 ### Toolbox
 
-Open **Toolbox** above **Settings** in the agent list. **Back to chat** takes you back to your draft.
-Choose **All projects** or one project under **Use in** before you change a package, skill or role’s model.
-A project’s settings file may be shared with the people you work with.
+Open **Toolbox** above **Settings** in the agent list to see what agents can do, which skills and rules they use, which models their roles use, and which packages have updates.
+**Back to chat** takes you back to your draft.
+
+Under **Use in**, choose **All projects** for personal settings or pick a project to edit its settings file, which your team may share.
+To turn a skill in your personal folder on or off, switch to **All projects** first.
 On your computer, search for a package or paste its name to check the author and version before installing it.
-A paired device can update or remove packages, but it can’t install new ones or open files in an editor.
+A paired phone can switch packages or skills on and off and update packages, but it can’t install new ones or open files in an editor.
 
-Under **Updates**, open a package to see what changed and read the author’s notes.
-**Skip this version** leaves it out of **Update all** until a newer version appears.
+Under **Updates**, open a package to read the author’s notes; **Skip this version** leaves it out of **Update all** until a newer version appears.
 Under **Roles and models**, **Use the default** shows which model takes over if you remove the role’s own setting.
-Open a rule to see where its original lives, or a skill to see what turning it off does.
+The toolbox backs up settings before it changes them, and **Undo** reverses the change.
+Running sessions keep their old settings until they reload: **Switch now** reloads idle sessions right away and busy ones after their turn.
 
-For entries without a built-in description, the toolbox shows the author’s words.
-To get short descriptions in English and Traditional Chinese, set `toolbox.model` to `provider/model-id` in the sb state folder’s `config.json`.
-Opening the toolbox on this computer then sends descriptions and excerpts, including rule text, to that model’s provider and uses some quota.
-The toolbox saves the answers on this computer and reuses them on paired devices.
-
-Changes to your settings are saved as you make them. **Undo** reverses the last change.
-Choose **Switch now** to reload idle agents right away. Busy agents finish their turn first.
+By default, the toolbox uses built-in descriptions where available and the author’s words elsewhere.
+For short English and Traditional Chinese descriptions of other entries, set `toolbox.model` to `provider/model-id` in the sb state folder’s `config.json`.
+Opening the toolbox or checking updates on your computer can then send descriptions and excerpts, including potentially private rules, to that model’s provider and use its quota.
+Paired devices can read saved descriptions without calling the model.
 
 ## Zen
 
