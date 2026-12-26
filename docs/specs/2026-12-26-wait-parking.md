@@ -6,7 +6,7 @@ The reminder names waits it cannot verify and offers parking only after the same
 Each open todo needs an open `waitsOn` link, or `waitsOn: "timer"` with `until` for a date that needs nobody's answer.
 A check command can cover a dated todo without a marker.
 A date alone proves nothing about what the main needs.
-A question in any assistant message since the last user message or answer keeps the pane open, even if a reminder or intercom message followed it. So does a page opened for the boss with no answer from it. Only closed code fences and quoted lines are left out when looking for a question.
+A question in any assistant message since the last user message or answer keeps the pane open, even if a reminder or intercom message followed it. So does a page opened for the boss with no answer from it. Only quoted lines are left out when looking for a question; a question mark in code counts.
 An open boss card blocks both parking and wrapping.
 Ready work, an unclear wait, a lead or another duty, a draft, queued input, an occupied resource line, a dirty checkout or anything the wrap probe finds running rules out parking.
 The coordinator checks its current folder and recorded worktrees. It must be able to reach the server, with tower runs enabled, and the existing revive checks must accept the session file in this workspace.

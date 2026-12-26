@@ -21,10 +21,8 @@ export function mustStayForBoss(facts: { questions: readonly string[]; branch?: 
 	if (facts.draft?.trim()) return 'unsent draft';
 	if (facts.branch && unanswered(facts.branch)) return 'unanswered question or open page to the boss';
 }
-/** Only a closed code fence and quoted lines are left out. Indented text can be a nested list, and text after an unclosed fence can be prose. */
-function question(text: string) {
-	return text.replace(/^[ \t]*(`{3,}(?=[^`\n]*\n)|~{3,})[^\n]*\n(?:[^\n]*\n)*?[ \t]*\1[`~]*[ \t]*$/gm, '').split('\n').some(line => !/^\s*>/.test(line) && /[?？]/.test(line));
-}
+/** Only quoted lines are left out. A question mark in code keeps the tab open too: a parser that skips code can skip his question. */
+const question = (text: string) => text.split('\n').some(line => !/^\s*>/.test(line) && /[?？]/.test(line));
 function unanswered(branch: readonly unknown[]) {
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const e = branch[i];

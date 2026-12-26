@@ -11,6 +11,8 @@ import { writeCap } from '../src/capacity.ts';
 import { readLedger } from '../src/revive.ts';
 import { claimsReply } from '../src/server/claimops.ts';
 import { execFileSync } from 'node:child_process';
+import { openStore, storeDirFor } from '@weihung1017/work-store';
+import { claimOp } from '@weihung1017/work-store/rules';
 import { IDLE_MS, WRAP_MESSAGE } from '../src/wrapup.ts';
 import { postItem, readItems, poolKey } from '../src/pool/store.ts';
 
@@ -128,7 +130,9 @@ test('late input after the quit request does not undo an ordinary wrap', async (
 	await until(() => w.a.dialogs.length, 'confirm wrap'); w.a.dialogs.at(-1)!.settle(true); await call;
 	await until(() => w.a.stopped, 'irreversible quit');
 	await w.a.fire('input', { source: 'interactive', text: 'late' }); await w.a.fire('agent_start');
-	assert.ok(loadRecord(w.role)?.wrapped);
+	// The role record goes with this close, so only the session's own marks say whether the wrap stands.
+	const marks = w.a.entries.flatMap(e => e.data && typeof e.data === 'object' && 'wrapped' in e.data ? [e.data.wrapped] : []);
+	assert.equal(typeof marks.at(-1), 'number');
 });
 
 test('both reviews: prose cannot prove a timer, in either language or even for dates', async () => {
@@ -157,7 +161,7 @@ test('a timer requires until; a timer or a valid link decides without reading th
 	}
 });
 
-for (const texts of [['要直接部署到正式機嗎？', '收到，車已落地。'], ['要直接部署到正式機嗎？', '好，我留著等。'], ['要用哪個方案？\n1. A\n2. B'], ['要直接部署到正式機嗎？你決定後我就動手。'], ['請決定：\n1. 部署\n    - 要直接部署到正式機嗎？'], ['請決定：\n- 部署\n\t- 要直接部署到正式機嗎？'], ['```npm run x```\n要部署到正式機嗎？'], ['```\nnpm run x\n要部署到正式機嗎？']]) test(`an unanswered question survives other messages: ${texts.join(' ')}`, async () => {
+for (const texts of [['要直接部署到正式機嗎？', '收到，車已落地。'], ['要直接部署到正式機嗎？', '好，我留著等。'], ['要用哪個方案？\n1. A\n2. B'], ['要直接部署到正式機嗎？你決定後我就動手。'], ['請決定：\n1. 部署\n    - 要直接部署到正式機嗎？'], ['請決定：\n- 部署\n\t- 要直接部署到正式機嗎？'], ['```npm run x```\n要部署到正式機嗎？'], ['```\nnpm run x\n要部署到正式機嗎？'], ['1. ```sh\n   x\n   ```\n   要部署到正式機嗎？\n2. ```sh\n   y\n   ```']]) test(`an unanswered question survives other messages: ${texts.join(' ')}`, async () => {
 	const w = await rig();
 	for (const text of texts) w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text }] } }, { type: 'custom_message', customType: 'intercom' });
 	assert.doesNotMatch(String((await w.look())[0]?.content), /boss_wrap/);
@@ -175,17 +179,21 @@ test('a page opened for the boss keeps the tab until his answer comes back; a sk
 	say({ role: 'toolResult', toolName: 'ask_user', details: {} }); await w.ask();
 });
 
-test('a ticket or pool item without a record here is refused, a pool item with one parks', async () => {
+test('a ticket or pool item without a record here is refused; an open one with a record parks, a claimed ticket too', async () => {
 	const w = await rig(), item = postItem(w.dir, { project: w.cwd, task: { subject: 'Build' }, by: 'boss', now: w.now });
 	for (const link of ['ticket:DEMO-99999', 'item:p_abcdefghij']) await assert.rejects(w.ask({ watch: [link] }), /no record on this computer/);
-	await w.ask({ watch: [`item:${item.id}`] });
+	const store = openStore(storeDirFor(w.cwd).dir), bound = { target: 'EX', source: 'linear' as const, cache: { type: 'unstarted' } };
+	store.setBinding({ source: 'linear', targets: ['EX'] });
+	const [, claimed] = ['EX-4', 'EX-5'].map(id => store.create('sync', { local: { title: 'Issue', state: 'open' }, remote: { id, ...bound } }).uid);
+	store.transactSteps(claimed!, 'ttt', [x => claimOp(x, { kind: 'user', user: 'me' }, { now: w.now, who: { user: 'me' }, link: () => undefined })]);
+	for (const link of [`item:${item.id}`, 'ticket:EX-4', 'ticket:EX-5']) { await w.ask({ watch: [link] }); await w.a.tool('boss_wrap', { park: false }); }
 });
 
-test('code and quotations are not questions; a real tool or card answer counts, a cancellation does not', async () => {
+test('quotations are not questions; a real tool or card answer counts, a cancellation does not', async () => {
 	const w = await rig();
 	const say = (message: unknown) => w.a.transcript.push({ type: 'message', message });
 	const accept = async () => { await w.ask(); await w.a.tool('boss_wrap', { park: false }); };
-	say({ role: 'assistant', content: '```ts\na ? b : c\n```\n> 何時？' }); await accept();
+	say({ role: 'assistant', content: '```ts\na + b\n```\n> 何時？' }); await accept();
 	for (const toolName of ['ask_user_question', 'boss_wait_ask']) {
 		say({ role: 'assistant', content: 'Why?' }); say({ role: 'toolResult', toolName, details: { cancelled: true } });
 		await assert.rejects(w.ask(), /unanswered question/);
