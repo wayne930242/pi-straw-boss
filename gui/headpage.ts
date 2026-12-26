@@ -45,7 +45,7 @@ export function fillHeadButton(button: HTMLElement, head: HeadUnit | undefined, 
 /** The head's memory as its footer shows it: only when it holds a standing instruction, a decision, or a pending proposal (or cannot be read); waits alone, or nothing, leave no footer. */
 export const headMemory = (memory: MemorySummary | undefined) => (memory && (memory.standing || memory.decisions || memory.proposals.length || memory.problem) ? memory : undefined);
 
-export const headLine = (head: HeadUnit, o?: Opts) => (head.state === "absent" ? m.head_state_absent({}, o) : statusLine(head.service, head.mark, undefined, o));
+export const headLine = (head: HeadUnit, o?: Opts) => head.command === null ? m.command_empty({}, o) : head.command ? m.command_who({ name: head.command }, o) : (head.state === "absent" ? m.head_state_absent({}, o) : statusLine(head.service, head.mark, undefined, o));
 /** The page header: the crown where the comms logo is, the title, the state line, and the one line a head that is not open shows. */
 export function fillHeadTitle(root: HTMLElement, head: HeadUnit) {
 	const set = (sel: string, text: string) => { const el = root.querySelector(sel); if (el && el.textContent !== text) el.textContent = text; };
@@ -55,7 +55,7 @@ export function fillHeadTitle(root: HTMLElement, head: HeadUnit) {
 	set(".head-title", noun("head_tower"));
 	set(".head-line", headLine(head));
 	const absent = root.querySelector<HTMLElement>(".head-absent");
-	if (absent) (absent.hidden = head.state !== "absent", set(".head-absent", m.head_absent()));
+	if (absent) (absent.hidden = head.state !== "absent" || !!head.command, set(".head-absent", m.head_absent()));
 }
 
 /** One tower's line in a broadcast: the newest word it gave (visible text, not a tooltip), the route to its comms when the net knows the tower, and the message the head sent it. */
