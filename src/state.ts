@@ -20,8 +20,7 @@ import type { HerdrEvents, HerdrWatch } from "./server-watch.ts";
 
 // Modules share a fixed Config and one mutable State. Timers, in-flight work and fields read by only one module stay local.
 
-/** The session entry the extension writes to the pi session (a tower's mark, an orphan nudge) and the key of its system prompt section. */
-export const ENTRY = "straw-boss";
+export { ENTRY } from "./sessionentry.ts";
 /** The entry an ally run writes into its own session: a mark that outlives the server's run records, so a pi that later resumes the session is told to quit (the server grants nothing else on its word). */
 export const ALLY_ENTRY = "straw-boss-ally";
 // pi-intercom's extension API as constants and minimal types: intercom is a runtime requirement, not an import.

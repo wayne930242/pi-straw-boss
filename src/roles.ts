@@ -6,7 +6,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isMainKind, type MainKind } from "./duty.ts";
 import { TOWER_LABEL } from "./terminal/seats.ts";
-import { ENTRY, type Kit } from "./state.ts";
+import type { Kit } from "./state.ts";
+import { ENTRY } from "./sessionentry.ts";
 import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
 
 // What a Herdr restore cannot keep. After `herdr server stop` and a new server, Herdr resumes each pi pane into its session file, but a role lives in
