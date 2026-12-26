@@ -72,7 +72,8 @@ export const offFilter = (entry: Entry) => parts.every(k => {
  * when the projected fields are unchanged. No settings from an earlier read drive a write. */
 export async function inventory(location: Location, latest: Map<string, string>) {
 	const { agent } = location, cwd = location.cwd && projectRoot(location.cwd), dir = cwd ? join(cwd, ".pi") : existsSync(agent) ? realpathSync(agent) : agent;
-	const repository = cwd && gitRoot(cwd), warnings = new Set<string>();
+	// A home folder kept in git holds the personal settings too: it is no project's boundary.
+	const root = cwd && gitRoot(cwd), repository = root && existsSync(agent) && !outside(root, agent) ? cwd : root, warnings = new Set<string>();
 	function required<T>(path: string, parse: (raw?: string) => T) {
 		try {
 			const raw = text(path);

@@ -47,7 +47,7 @@ export function createToolbox(o: Options) {
 	const npm = o.registry ?? registry(o.env, dir, o.stateDir), latest = new Map<string, string>();
 	const words = createWords(o.stateDir, o.runWords ?? piWords(o.env, o.stateDir)), notes = new Map<string, string>();
 	const revisions = new Map<string, Record<string, Stamp>>(), old = new Map<string, string | undefined>();
-	const checked = new Map<string, string>();
+	const answered = new Set<string>();
 	let queue = Promise.resolve(), pass: string | undefined, generation = 0;
 	let lastQuestion: ToolboxQuestion = { idle: 0, busy: 0, agents: [] };
 	async function agents(cwd: string | undefined, changed: boolean, reload: boolean, sessions: Session[]): Promise<ToolboxQuestion> {
@@ -75,6 +75,7 @@ export function createToolbox(o: Options) {
 			try {
 				if (ask.op === "search") return { status: 200, body: { results: await npm.search(ask.query) } };
 				const { name, version } = npmSpec(ask.source), body = await npm.lookup(name, version);
+				if (!version) { latest.set(name, body.version); answered.add(name); }
 				if (!version) latest.set(name, body.version);
 				return { status: 200, body };
 			} catch (e) { throw e instanceof ToolboxFailure ? e : installError(e); }
@@ -90,16 +91,15 @@ export function createToolbox(o: Options) {
 		let inv = await inventory(location, latest);
 		const elsewhere = ask.revision && ask.revision !== inv.revision ? differences(revisions.get(ask.revision), inv.stamps) : [];
 		let result: Change = { changed: [] };
-		const checkKey = () => digest([...inv.packages.values()].filter(p => p.row.updatable).map(p => p.npm).sort());
 		if (ask.op === "check") {
-			const entries = [...inv.packages.values()].filter(p => p.row.updatable), key = checkKey();
-			let completed = !entries.length;
+			const entries = [...inv.packages.values()].filter(p => p.row.updatable);
 			const next = async () => {
 				for (let p; (p = entries.shift());) {
-					try { const name = npmSpec(p.npm!).name; latest.set(name, (await npm.lookup(name)).version); completed = true; }
+					const name = npmSpec(p.npm!).name;
+					try { latest.set(name, (await npm.lookup(name)).version); answered.add(name); }
 					catch (e) {
-						// A registry 404 is an answer. A check with no answers must not claim zero updates.
-						if (installError(e).error === "not_found") completed = true;
+						// A registry 404 is an answer. A dropped one must not claim that nothing is newer.
+						if (installError(e).error === "not_found") answered.add(name); else answered.delete(name);
 					}
 				}
 			};
@@ -114,7 +114,6 @@ export function createToolbox(o: Options) {
 				}
 			};
 			await Promise.all(Array.from({ length: Math.min(4, updates.length) }, load));
-			if (completed) checked.set(inv.file, key); else checked.delete(inv.file);
 		} else if (ask.op === "skip") {
 			skip(dir, inv, ask.id, ask.version);
 		} else if (ask.op !== "read" && ask.op !== "reload") {
@@ -135,7 +134,7 @@ export function createToolbox(o: Options) {
 				const name = basename(path) || path;
 				return { id, name: [...folders.values()].some(other => other !== path && basename(other) === name) ? `${basename(dirname(path))}/${name}` : name };
 			}), canInstall: !remote, warnings: inv.warnings,
-			checked: checked.get(inv.file) === checkKey(),
+			checked: [...inv.packages.values()].every(p => !p.row.updatable || answered.has(npmSpec(p.npm!).name)),
 			packages: [...inv.packages.values()].map(p => p.row), skills: [...inv.skills.values()].map(s => s.row), roles: [...inv.roles.values()].map(r => r.row),
 			rules: inv.rules, models: inv.models, modelNames: inv.modelNames, tasks: inv.tasks, revision: inv.revision, elsewhere, ...result,
 			question: await agents(cwd, !!result.changed.length, ask.op === "reload", sessions),

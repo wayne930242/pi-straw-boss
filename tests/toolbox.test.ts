@@ -145,6 +145,20 @@ test("delta: a missing-only check is complete, a disconnected check is not", asy
 	w.hooks.lookup = () => { throw new Error("ECONNRESET"); };
 	assert.equal((await w.ok("check")).checked, false); assert.equal((await w.ok("read")).checked, false);
 });
+test("delta: one dropped answer leaves the check unfinished, a removal keeps it finished", async () => {
+	const w = world(); w.hooks.lookup = name => { if (name === "pi-code") throw new Error("ECONNRESET"); };
+	assert.equal((await w.ok("check")).checked, false);
+	w.hooks.lookup = undefined;
+	const v = await w.ok("check"); assert.equal(v.checked, true);
+	const gone = v.packages.find((p: { updatable: boolean; protected: boolean }) => p.updatable && !p.protected);
+	assert.equal((await w.ok("remove", { id: gone.id })).checked, true);
+});
+test("delta: a home folder that is a repository does not open the rest of home to a project", async () => {
+	const w = world(); mkdirSync(join(w.home, ".git")); put(join(w.home, "key"), "SECRET");
+	mkdirSync(join(w.project, ".claude/rules"), { recursive: true }); symlinkSync(join(w.home, "key"), join(w.project, ".claude/rules/x.md"));
+	const v = await w.ok("read", { project: (await w.ok("read")).projects[0].id });
+	assert.equal(v.rules.find((r: { name: string }) => r.name === "x.md").linked, true); assert.doesNotMatch(JSON.stringify(v), /SECRET/);
+});
 test("delta: a linked project role inside the checkout is readable but has no model control", async () => {
 	const w = world(), dir = join(w.project, ".pi/agents"); mkdirSync(dir, { recursive: true });
 	put(join(w.project, "worker.md"), "---\nname: worker\ndescription: Inside\n---\nBody"); symlinkSync("../../worker.md", join(dir, "worker.md"));
