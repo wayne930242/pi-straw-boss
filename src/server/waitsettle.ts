@@ -1,5 +1,6 @@
 import { commandRecord } from "../seat.ts";
 import { fingerprint } from "../commandmail.ts";
+import { PART } from "../commandseat.ts";
 import { clean } from "../board.ts";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
@@ -32,7 +33,7 @@ const wordsOf = (quote: string) => quote.normalize("NFKC").toLowerCase().replace
 export interface Away { on: boolean; since?: string }
 
 /** The memory change of one settle, run inside `updateMemory`: a refusal writes nothing. `head` is the session a raiser's cards are now (rotationmarks.ts); a card raised while he is `away` cannot have been answered yet. */
-export function settleWait(m: Memory, now: number, json: Record<string, unknown>, head: (id: string) => string | undefined, away: Away = { on: false }, command = false): Entry {
+export function settleWait(m: Memory, now: number, json: Record<string, unknown>, head: (id: string) => string | undefined, away: Away = { on: false }, command?: "whole" | "part"): Entry {
 	const e = findWait(m, json.id), card = e.card, from = card?.from;
 	if (e.for !== "boss" || !card || !from || from.id.startsWith("link:") || typeof json.asker !== "string" || (!command && head(from.id) !== json.asker)) throw new Refused(`${e.id} is not a card you raised: only its raiser, or the session the raiser rotated into, settles it`);
 	if (command && e.state !== "open" || e.response && !e.settled && !e.press) throw new Refused(`${e.id} was answered already`);
@@ -46,7 +47,7 @@ export function settleWait(m: Memory, now: number, json: Record<string, unknown>
 	if (command) {
 		if (typeof json.quote !== "string" || /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(json.quote)) throw new Refused("Quote the boss's verbatim input");
 		settled.quote = json.quote;
-		settled.where = "command center pane";
+		settled.where = `command center pane${command === "part" ? " (part of a longer message)" : ""}`;
 	}
 	if (e.takenBack?.some((quote) => wordsOf(quote) === wordsOf(settled.quote))) throw new Refused(`${e.id}: he took these very words back and wants to be asked: only new words of his about this card settle it`);
 	Object.assign(e, { state: "resolved", ended: at, settled, outcome: outcomeOf(card, settled), response: { text: settled.quote, at, where: settled.where } });
@@ -61,13 +62,14 @@ export const settledCards = (slot: Slot): SettledRow[] => [...towerKeys(slot), H
 export async function commandSettle(d: SettleDeps & Pick<PressDeps, "send" | "live">, workspace: string, json: Record<string, unknown>, via: PressDoor) {
 	const record = commandRecord(d.slot.stateDir);
 	const who = record.read();
-	if (via !== "ask" || !who.holder || who.holder !== json.asker || record.owner() !== who.holder || typeof json.quote !== "string" || who.turn !== fingerprint(json.quote)) return failure(new Refused("Only the command center can quote the boss's verbatim words typed in its current turn"));
+	let mark: string | undefined;
+	if (via !== "ask" || !who.holder || who.holder !== json.asker || record.owner() !== who.holder || typeof json.quote !== "string" || !(mark = who.turn?.split(" ").find(x => x.split(PART)[0] === fingerprint(json.quote as string)))) return failure(new Refused("Only the command center can quote the boss's verbatim words typed in its current turn"));
 	let e: Entry;
 	try {
-		e = updateMemory(d.slot, workspace, d.now(), m => settleWait(m, d.now(), json, id => raiserOf(d, id), d.away?.(), true), undefined, "elsewhere").value;
+		e = updateMemory(d.slot, workspace, d.now(), m => settleWait(m, d.now(), json, id => raiserOf(d, id), d.away?.(), mark!.endsWith(PART) ? "part" : "whole"), undefined, "elsewhere").value;
 	} catch (error) { return failure(error); }
 	const s = e.settled!, from = e.card!.from!, to = raiserOf(d, from.id)!;
-	const text = `The boss's words through the command center at ${s.at} for ${e.id} (${e.card!.do}): ${JSON.stringify(s.quote)}. His decision applies only within those words. No new permission.`;
+	const text = `The boss's words through the command center at ${s.at} (${s.where}) for ${e.id} (${e.card!.do}): ${JSON.stringify(s.quote)}. His decision applies only within those words. No new permission.`;
 	const delivery = await deliver(d, to, text, e.id);
 	note(d, workspace, "wait-settled", s.at, e.id, `${text} Delivery to ${from.name}: ${delivery}.`);
 	return { status: 200, body: { id: e.id, state: "resolved", to, name: from.name, delivery } };

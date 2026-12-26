@@ -6,6 +6,22 @@ import { commandOwner, commandRecord } from "./seat.ts";
 import type { Kit } from "./state.ts";
 import type { Reach } from "./reach.ts";
 
+/** After a mark in the seat's `turn`: the quote is only part of what he wrote. */
+export const PART = "+";
+/** Where a sentence or a line of his can begin. A list number ends nothing, so "1. yes" stays with its number. */
+const BEGINS = /(?:^|[\n。！？!?]|(?<!\d)\.\s)\s*$/u;
+/** Whether `text` is one or more whole sentences or lines of `message`: `whole` is the message itself. A shorter piece can say the opposite of what he wrote. */
+export function quoted(message: string, text: string): 'whole' | 'part' | undefined {
+	const t = text.trim();
+	if (!t) return undefined;
+	if (message.trim() === t) return 'whole';
+	for (let i = message.indexOf(t); i >= 0; i = message.indexOf(t, i + 1)) {
+		const after = message.slice(i + t.length);
+		if (BEGINS.test(message.slice(0, i)) && (/^[^\S\n]*(?:\n|$)/.test(after) || /[。！？!?]$/u.test(t) && !/^[。！？!?」』”"'’)）]/u.test(after) || t.endsWith('.') && /^\s/.test(after))) return 'part';
+	}
+	return undefined;
+}
+
 /** The id in seat.json is the grant, not an entry on a session branch: returning to an old branch can never restore a surrendered seat. */
 export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed: () => void) {
 	const seat = commandRecord(guiDir);
@@ -86,11 +102,14 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 			return receive(message);
 		},
 		quote(text: string, local = false) {
-			const witnessed = (messages: Map<string, number>) => [...messages].reverse().find(([line]) => line.includes(text))?.[1];
-			const at = witnessed(typedHere) ?? (local ? undefined : witnessed(inbox));
-			if (!release || at === undefined || !text.trim() || s.remoteOrigin) throw new Error("Quote the boss's verbatim words typed in this pane this turn");
-			if (local) seat.write({ ...seat.read(), turn: fingerprint(text) });
-			return at;
+			const witnessed = (messages: Map<string, number>) => [...messages].reverse().flatMap(([line, at]) => ((kind) => (kind ? [{ at, part: kind === "part" }] : []))(quoted(line, text)))[0];
+			const found = witnessed(typedHere) ?? (local ? undefined : witnessed(inbox));
+			if (!release || !found || s.remoteOrigin) throw new Error("Quote the boss's verbatim words typed in this pane this turn, whole sentences or lines only: a cut one can say the opposite");
+			if (local) {
+				const now = seat.read(), mark = fingerprint(text) + (found.part ? PART : ""), marks = now.turn?.split(" ") ?? [];
+				if (!marks.includes(mark)) seat.write({ ...now, turn: [...marks, mark].join(" ") }); // two calls of one turn each keep theirs
+			}
+			return found;
 		},
 		rotation() {
 			if (!release) return;

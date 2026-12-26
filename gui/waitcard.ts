@@ -280,6 +280,7 @@ export function waitCard(o: WaitCardOptions) {
 	}
 	/** `why`: the card is off because its unit's box is away (the reason), not because the stream is down. */
 	function update(next: BossWait, on = true, ended = false, why?: string) {
+		if (next.at !== cur.at) (full = undefined), (read = false); // asked again: the whole text it read belongs to the question before
 		cur = next;
 		[live, over, blocked] = [on, ended, on ? undefined : why];
 		if (cur.press && local && cur.press.at >= local.at) local = undefined; // the snapshot caught up

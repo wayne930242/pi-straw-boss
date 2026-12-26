@@ -253,7 +253,7 @@ function pressedLine(row: Row, json: Record<string, unknown>, raiser: boolean): 
 export function mainWaitAsk(kit: Kit, o: { collect?: AutoCollect; ask?: Ask; here: Here; auto: WaitAskDeps["auto"] } & Pick<WaitAskDeps, "left" | "settled">): void {
 	const { pi, cfg, s, me, role, tell, guiDir } = kit;
 	registerWaitAsk(pi, {
-		command: () => s.command?.held() ? { by: me(), from: rotatedFrom(guiDir, me()), verify: text => s.command!.quote(text, true) } : undefined,
+		command: () => s.command?.held() ? { by: me(), from: rotatedFrom(guiDir, me()), verify: text => { s.command!.quote(text, true); } } : undefined,
 		writeBack: ctx => syncWaitAnswers(kit, o.ask, ctx),
 		collect: o.collect, lang: localeOf(cfg.env, guiDir), scope: () => s.command?.held() ? { kind: "all" } : ({ kind: "raised", by: me(), from: rotatedFrom(guiDir, me()) }), auto: o.auto, here: o.here, ...(o.left ? { left: o.left } : {}), ...(o.settled ? { settled: o.settled } : {}), now: cfg.now, every: cfg.face?.every ?? every, tell,
 		refusal: () => (role() !== "main" ? "Only a tab's main agent has sb ask the boss its wait cards again (the ones it raised); a chatter's go through its main, and a train's stay with the tower." : s.remoteOrigin ? "A teammate's turn does not ask the boss of this computer." : undefined),

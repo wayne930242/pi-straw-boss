@@ -128,8 +128,8 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 				let receipt: ReturnType<typeof sending> | undefined;
 				if (quote !== undefined) {
 					if (to !== "main" || !of || ask || !s.command?.held()) throw new Error("Only the command center passes a quote to one named main without asking for a reply");
-					const at = s.command.quote(quote);
-					message = `The boss's words through the command center at ${new Date(at).toISOString()}: ${JSON.stringify(quote)}\nOnly those words carry his decision, within their scope. No new permission. From the main: ${message}`;
+					const { at, part } = s.command.quote(quote);
+					message = `The boss's words through the command center at ${new Date(at).toISOString()}${part ? " (part of a longer message)" : ""}: ${JSON.stringify(quote)}\nOnly those words carry his decision, within their scope. No new permission. From the main: ${message}`;
 					receipt = sending(guiDir, me(), { id: target.id, name }, message, cfg.now());
 				}
 				const result = await post(target.id, message, "call_peer", receipt ? "command-out" : to === "main" && of === undefined ? "tab" : to, ask === true, undefined, undefined, receipt ? { dlv: receipt.dlv } : {});

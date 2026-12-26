@@ -26,6 +26,7 @@ The holder can show open cards of any tower with `boss_wait_ask`.
 The ordinary terminal and attendance checks still apply.
 A card is identified by workspace and number; an ambiguous number alone cannot settle one by quotation.
 Only the boss's verbatim input from the current turn in this pane can settle another main's card by quotation.
+A quote is one or more whole sentences or lines of that input. When it is not the whole message, the receiver and the card say so, since a cut piece can say the opposite of what he wrote.
 A direct answer wins once; the existing rule allowing the boss to correct a raiser's secondhand account still applies to those accounts.
 Other open dialogs withdraw and report the same answer; a later ask returns it.
 A card may name the blocked todo by session and uid; offer a unique waiting match.

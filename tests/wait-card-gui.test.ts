@@ -524,6 +524,13 @@ test("a card the snapshot cut is read whole from the memory route once, and draw
 	assert.ok(text(card).includes(acme().happened));
 	assert.equal(card.el.dataset.kind, "action");
 	assert.equal((card.el as unknown as El).dump().includes("raw-session-id"), false, "a raw session id never reaches the page");
+	// Asked again under the same id: the whole text it had read is the old question.
+	const next = { ...acme(), happened: "Second question." };
+	reply = { ok: true, status: 200, body: { rev: 3, proposals: [], entries: [{ ...wait(next), card: next }] } };
+	card.update({ ...wait(undefined, { cut: true }), at: "2099-01-01T00:00:00Z" });
+	await settle();
+	assert.ok(text(card).includes("Second question."));
+	assert.equal(text(card).includes(acme().happened), false);
 });
 
 test("Enter on a card takes the chosen act, else the first row", () => {
