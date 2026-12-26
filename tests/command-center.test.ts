@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { commandOwner } from "../src/seat.ts";
+import { commandOwner, commandRecord } from "../src/seat.ts";
 import { quoted } from '../src/commandseat.ts';
 import { boardCommand } from "../src/boardcmd.ts";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
@@ -91,8 +91,12 @@ test("a dead process is vacant; a new appointment supersedes its restart", async
 test("restart and handover restore only the last holder; delivery follows the new seat", async () => {
 	let a = await main("alpha", 1); const c = await main("charlie", 2);
 	await change(a); await a.stop("reload");
-	a = await main("alpha", 1); assert.equal(owner(), a.id); assert.equal(a.dialogs.length, 0);
+	const seat = commandRecord(world.stateDir);
+	assert.equal(seat.read().parkRounds, true);
+	seat.write({ at: Date.now(), heir: a.id, until: Date.now() + 60000 }); // reload from the version before rounds
+	a = await main("alpha", 1); assert.equal(seat.read().parkRounds, true); assert.equal(owner(), a.id); assert.equal(a.dialogs.length, 0);
 	const b = await handover(a);
+	assert.equal(seat.read().parkRounds, true);
 	assert.equal(owner(), b.id); assert.equal(b.dialogs.length, 0);
 	assert.equal(((await ask(c)).details as { id: string }).id, b.id);
 	assert.match((await b.run())["straw-boss"]!, /command center/i);

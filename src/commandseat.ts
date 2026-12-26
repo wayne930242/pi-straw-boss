@@ -2,6 +2,8 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { fingerprint, received, sending } from "./commandmail.ts";
 import { asBoss } from "./autoscope.ts";
 import type { Session } from "./herdr.ts";
+import { DELIVERY_UNKNOWN } from './server/confirmsend.ts';
+import { localeOf } from './locale.ts';
 import { commandOwner, commandRecord } from "./seat.ts";
 import type { Kit } from "./state.ts";
 import type { Reach } from "./reach.ts";
@@ -55,7 +57,7 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 			const owner = commandOwner(guiDir, cfg.now());
 			if (!owner || owner === me()) return;
 			const mark = sending(guiDir, me(), { id: owner }, text, at, true);
-			await forward(owner, text, 'command-in', mark.dlv); mark.sent();
+			if (await forward(owner, text, 'command-in', mark.dlv)) mark.sent();
 		}
 	};
 	// While pi is busy, more than one head message can arrive in the same turn.
@@ -72,9 +74,14 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 	let post: Reach["post"] | undefined;
 	const forward = async (to: string, text: string, scope: string, dlv: string) => {
 		const result = await post?.(to, text, 'call_peer', scope, false, undefined, undefined, { dlv });
-		const status = result?.status === 'sent' ? `Passed to ${to}` : `Delivery to ${to} is unconfirmed`;
+		if (result?.status !== 'sent' && result?.code !== DELIVERY_UNKNOWN) {
+			const failed = localeOf(cfg.env, guiDir) === 'zh-TW' ? `未能轉交給 ${to}` : `Not delivered to ${to}`;
+			tell(`${failed}: ${JSON.stringify(text)}`, 'warning'); return false;
+		}
+		const status = result.status === 'sent' ? `Passed to ${to}` : `Delivery to ${to} is unconfirmed`;
 		pi.sendMessage({ customType: 'sb-command-passed', content: `${status}; do not act on this line: ${JSON.stringify(text)}`, display: false }, { deliverAs: 'steer' });
-		if (result?.status !== 'sent') tell(status, 'warning');
+		if (result.status !== 'sent') tell(`${status}: ${JSON.stringify(text)}`, 'warning');
+		return true;
 	};
 	const receive = async (message: unknown) => {
 		try {
@@ -97,7 +104,7 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 	const pass = (to: string) => {
 		if (!release) return;
 		const at = cfg.now();
-		seat.write({ at, heir: to, until: at + 60_000 });
+		seat.write({ at, parkRounds: true, heir: to, until: at + 60_000 });
 		leave();
 		if (!rotating) changed();
 	};
@@ -110,7 +117,7 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 			const record = seat.read(), at = cfg.now();
 			if (restore && (record.heir ?? record.holder) !== id) return;
 			if (record.heir && record.heir !== id && at < (record.until ?? 0)) throw new Error(`The command center is passing to ${record.heir}`);
-			seat.write({ at, holder: id });
+			seat.write({ at, parkRounds: true, holder: id });
 			release = lock.release;
 		} finally { if (!release) lock.release(); }
 		changed();

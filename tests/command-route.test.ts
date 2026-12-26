@@ -101,13 +101,18 @@ test("F002: a page line in flight during handover goes through the former holder
 	assert.equal(mains.broker.delivered.at(-1)!.to, c.id);
 });
 
-test('RV2-F002: a witnessed line queued in the former pane at handover belongs to the new holder only', async () => {
+for (const gone of [true, false]) test(`a witnessed line queued at handover (successor gone: ${gone})`, async () => {
 	const text = 'Use the second folder.'; submit(text); await a.fire('input', { source: 'interactive', text });
 	let b!: Agent;
 	mains.herdr.onAgentStart = p => { b = mains.agent({ id: 'bravo', name: 'bravo', pane: p.pane_id, env: { STRAW_BOSS_ROLE: 'main' }, ui: true, deps: deps() }); void b.start(); };
 	const handoff = join(tw.stateDir, 'handoff.md'); writeFileSync(handoff, 'Continue here.');
 	await a.tool('boss_handover', { handoff, reason: 'long context' });
+	if (gone) mains.broker.disconnect(b);
 	await a.fire('message_start', { message: { role: 'user', content: text } });
+	if (gone) {
+		assert.ok(a.notices.some(n => n.text.includes(text)));
+		assert.ok(!a.sent.some(m => /do not act/.test(m.content) && m.content.includes(text))); return;
+	}
 	const hops = mains.broker.delivered.filter(x => fieldsOf(x.message)?.scope === 'command-in');
 	assert.deepEqual(hops.map(x => x.to), [b.id]);
 	await b.fire('message_start', { message: incoming(a.id, hops[0]!.message) });

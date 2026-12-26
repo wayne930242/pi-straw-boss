@@ -18,12 +18,12 @@ const CHEAP: LockDeps = { startOf: () => undefined };
 export const seatOwner = (dir: string, folder: SeatFolder, project: string, deps?: LockDeps) => holderOf(directory(dir, folder, project), "main", deps)?.train;
 
 /** What outlives the lock: when the seat was last given (`at`), and the successor (`heir`) a holder that handed over passed it to, until the next holder sits down. */
-interface Given { at: number; heir?: string; holder?: string; until?: number; turn?: string; rounds?: number[] }
+interface Given { at: number; parkRounds?: boolean; heir?: string; holder?: string; until?: number; turn?: string; rounds?: number[] }
 const givenFile = (dir: string, folder: SeatFolder, project: string) => join(directory(dir, folder, project), "seat.json");
 function given(dir: string, folder: SeatFolder, project: string): Given {
 	try {
-		const { at, heir, holder, until, turn, rounds } = JSON.parse(readFileSync(givenFile(dir, folder, project), "utf8")) as Record<keyof Given, unknown>;
-		return { at: typeof at === "number" ? at : 0, ...(typeof heir === "string" && heir ? { heir } : {}), ...(typeof holder === "string" && holder ? { holder } : {}), ...(typeof until === "number" ? { until } : {}), ...(typeof turn === "string" && { turn }), ...(Array.isArray(rounds) && rounds.every(Number.isFinite) && { rounds }) };
+		const { at, heir, holder, until, turn, rounds, parkRounds } = JSON.parse(readFileSync(givenFile(dir, folder, project), "utf8")) as Record<keyof Given, unknown>;
+		return { ...(parkRounds === true && { parkRounds }), at: typeof at === "number" ? at : 0, ...(typeof heir === "string" && heir ? { heir } : {}), ...(typeof holder === "string" && holder ? { holder } : {}), ...(typeof until === "number" ? { until } : {}), ...(typeof turn === "string" && { turn }), ...(Array.isArray(rounds) && rounds.every(Number.isFinite) && { rounds }) };
 	} catch { return { at: 0 }; }
 }
 function give(dir: string, folder: SeatFolder, project: string, to: Given) {
@@ -40,9 +40,10 @@ export const commandRecord = (dir: string) => ({
 	lock: (id: string) => takeLock(directory(dir, "command", "local"), "main", { train: id, step: 0 }),
 });
 /** Undefined before the first appointment, null on vacancy. During a reload or pass, hold the address briefly for the same main. */
-export function commandOwner(dir: string, now = Date.now()): string | null | undefined {
+export function commandOwner(dir: string, now = Date.now(), forRounds = false): string | null | undefined {
 	const seat = commandRecord(dir), record = seat.read();
 	if (!record.at && !record.holder && !record.heir) return undefined;
+	if (forRounds && !record.parkRounds) return null;
 	return record.heir && now < (record.until ?? 0) ? record.heir : record.holder && seat.owner() === record.holder ? record.holder : null;
 }
 const seated = (dir: string, folder: SeatFolder, project: string) => seatOwner(dir, folder, project, CHEAP) ?? given(dir, folder, project).heir;
