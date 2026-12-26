@@ -121,7 +121,8 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 		docList(root.querySelector(".d-docs")!, u?.docs, u?.docsCut, (card) => show(name, card));
 		const drones = root.querySelector<HTMLElement>(".d-drones")!;
 		drones.hidden = !u?.subs.length;
-		sync(drones.querySelector(".formation")!, (u?.subs ?? []).map((s) => ({ ...s, id: s.key })), tokenEl, (el, s) => (droneOf(el), fillToken(el, s, ws), ade?.() && ((word) => word && text(el, ".note", word))(rest?.word(s))));
+		text(drones, "h4", ade?.() ? m.load_subs() : m.dispatched());
+		sync(drones.querySelector(".formation")!, (u?.subs ?? []).map((s) => ({ ...s, id: s.key })), tokenEl, (el, s) => (droneOf(el), fillToken(el, s, ws), ade?.() && ((word) => word !== undefined && text(el, ".note", word))(rest?.word(s) ?? (s.mark === "idle" && !s.note ? "" : undefined))));
 		const squads = root.querySelector<HTMLElement>(".d-squads")!, under = u?.role === "tower" ? hit?.base : undefined; // a tower's base: each squad and its units, as the map shows them
 		squads.hidden = !under?.tabs.length;
 		sync(squads.querySelector(".d-squad-list")!, under?.tabs ?? [], () => html(`<div class="d-squad"><small></small><div class="formation"></div></div>`), (el, t) => (text(el, "small", m.squad_label({ label: t.label })), sync(el.querySelector(".formation")!, t.units.flatMap((x) => [x, ...x.subs]).map((x) => ({ ...x, id: x.key })), tokenEl, (e, x) => (droneOf(e), fillToken(e, x, under!.id)))));

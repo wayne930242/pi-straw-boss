@@ -4,7 +4,7 @@ import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { mountDossier } from "../gui/dossier.ts";
 import { subject } from "../gui/scene.ts";
 import { mountToolbox } from "../gui/toolbox.ts";
-import { demoReading, sampleOf } from "../gui/demo-loaded.ts";
+import { demoReading, loadedNet, sampleOf } from "../gui/demo-loaded.ts";
 import { mountLoaded } from "../gui/loaded.ts";
 import { demoToolbox } from "../gui/demo-toolbox.ts";
 import { createPrefs } from "../gui/prefs.ts";
@@ -138,6 +138,7 @@ test("the history slice counts successful writes without inventing line deltas",
 });
 
 test("the seven demo links exercise the real sheet and distinguish a bridge reload from a pi update", async () => {
+	assert.deepEqual(loadedNet().link?.allies, [], "the demo's team snapshot needs a link, even on an unpaired machine");
 	for (const [i, sample] of ["info", "list", "rule", "skill", "compacted", "old", "phone", "bridge"].entries()) {
 		if (i < 7) assert.equal(sampleOf(`11${"abcdefg"[i]}`), sample);
 		const reading = demoReading(sample), data = await reading.read("a");

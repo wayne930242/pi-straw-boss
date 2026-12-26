@@ -109,6 +109,7 @@ export const SENTENCES: SentencePack = {
 		stat_agents: "眷屬",
 		ade_list: "眷屬",
 		load_tower: "管家的訊息",
+		load_subs: "它的子眷屬",
 		load_old_pi: "這位眷屬用的 pi 太舊，只說得出總量，說不出每一部分。",
 		load_reload: "這位眷屬還在用舊版。按訊息框下的「重新載入」，再打開這裡，就看得到。",
 		ade_search: "搜尋眷屬",

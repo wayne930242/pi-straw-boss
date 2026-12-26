@@ -285,6 +285,7 @@
 	"load_title": "What it loaded",
 	"load_folder": "Folder",
 	"load_files": "Files changed in the loaded messages",
+	"load_subs": "Its subagents",
 	"load_opening": "No messages yet. This is an estimate of what the agent starts with.",
 	"load_stale": "Showing the last reading. Couldn’t refresh it.",
 	"load_tower": "Tower messages",
