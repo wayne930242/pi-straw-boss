@@ -96,7 +96,8 @@ test("G's channel from the start when gui.json names another session (the server
 	s.own();
 	assert.deepEqual(s.published.map((p) => [p.ns, p.audience]), [[guiNamespace("G"), "owner"]]);
 	const list = s.published[0]!.payload as Dialogs;
-	assert.deepEqual({ ...list, bridgeId: "" }, { version: 1, type: "dialogs", bridgeId: "", pane: "wA:p1", file: "/s/2026_S.jsonl", secretOpen: false, dialogs: [{ owner: "robot-hand", id: "d1", toolCallId: "c1", digest: DIGEST, select: SELECT }], closed: [], documents: [] });
+	assert.match(list.loaded!, /^[0-9a-f-]{36}$/, "the name of this session's reader, for the context sheet");
+	assert.deepEqual({ ...list, bridgeId: "", loaded: "" }, { version: 1, type: "dialogs", loaded: "", bridgeId: "", pane: "wA:p1", file: "/s/2026_S.jsonl", secretOpen: false, dialogs: [{ owner: "robot-hand", id: "d1", toolCallId: "c1", digest: DIGEST, select: SELECT }], closed: [], documents: [] });
 	s.regs[0]!.onEvent({ type: "connection", connected: true });
 	assert.equal(s.lists().length, 2, "resent when the connection comes back");
 	s.events.emit("robot-hand:closed", { version: 1, id: "d1", by: "local" });
