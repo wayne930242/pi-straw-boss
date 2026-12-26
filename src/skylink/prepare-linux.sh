@@ -70,7 +70,7 @@ fi
 need_root
 [[ -d /run/systemd/system ]] || die 'systemd required'
 [[ -f /sys/fs/cgroup/cgroup.controllers ]] || die 'cgroup v2 required'
-for cmd in useradd userdel setfacl getfacl nft visudo systemctl systemd-run loginctl getent flock curl pgrep pidwait timeout setpriv cmp realpath find mktemp; do
+for cmd in useradd userdel setfacl getfacl nft visudo systemctl systemd-run loginctl getent flock curl pgrep pidwait timeout setpriv cmp realpath find mktemp ipcmk ipcrm; do
   command -v "$cmd" >/dev/null || die "missing $cmd"
 done
 [[ -x /usr/sbin/nologin && -x /usr/bin/sudo && -x /bin/kill && -d /etc/sudoers.d ]] || die 'need nologin, /bin/kill and sudo with sudoers.d'
@@ -133,6 +133,8 @@ mv -f "$tmp" permissions.json
 if [[ $connect == false || $lend == false ]]; then /usr/local/sbin/skylink-check sweep; fi
 GRANT
 cat > "$state/filter.nft" <<'FILTER'
+table inet skylink
+delete table inet skylink
 table inet skylink {
   counter private_denied { }
   counter overlay_denied { }
@@ -154,9 +156,11 @@ cat > "$state/skylink-filter.service" <<UNIT
 Description=Limit Skylink guest network access
 After=nftables.service
 PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
 [Service]
 Type=oneshot
 ExecStart=$(command -v nft) -f /etc/skylink/filter.nft
+ExecReload=$(command -v nft) -f /etc/skylink/filter.nft
 RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
@@ -178,6 +182,11 @@ home=/var/lib/skylink-guest
 linger=/var/lib/systemd/linger/skylink-guest
 fail() { echo "Skylink: $*" >&2; exit 1; }
 empty() { local rc=0; pgrep -u "$uid" >/dev/null || rc=$?; [[ $rc == 1 ]]; }
+# Both guest slots share a system uid. Clean System V objects only when the whole uid is idle.
+ipc_ids() {
+  awk -v uid="$uid" 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "uid") owner = i; if (!owner) exit 1; next }
+    $owner == uid { print $2 }' "/proc/sysvipc/$1"
+}
 sweep() {
   exec 8>/etc/skylink/sweep.lock
   flock -w 8 8
@@ -199,6 +208,17 @@ sweep() {
   find /dev/shm -xdev -depth -mindepth 1 -uid "$uid" -type d -execdir rmdir -- {} \;
   left=$(find /dev/shm -xdev -mindepth 1 -uid "$uid" -print -quit)
   [[ -z $left ]] || fail 'guest files remain in /dev/shm'
+  local kind flag entries object
+  for kind in shm msg; do
+    if [[ $kind == shm ]]; then flag=-m; else flag=-q; fi
+    entries=$(ipc_ids "$kind")
+    while read -r object; do
+      [[ $object =~ ^[0-9]+$ ]] || continue
+      setpriv --reuid="$uid" --regid=skylink-guest --clear-groups ipcrm "$flag" "$object" || true
+    done <<< "$entries"
+    entries=$(ipc_ids "$kind")
+    [[ -z $entries ]] || fail "guest System V objects remain: $kind"
+  done
   exec 8>&-
 }
 count() { nft list counter inet skylink "$1" | awk '/packets/ {print $2}'; }
@@ -238,6 +258,7 @@ case ${1-} in
     trap sweep EXIT
     shm=$("$0" probe)
     [[ $shm == /dev/shm/skylink.???????? ]] || fail 'check did not create a shared memory file'
+    [[ -n $(ipc_ids shm) && -n $(ipc_ids msg) ]] || fail 'check did not create both System V objects'
     # A private /dev/shm may already have vanished. Also exercise cleanup on the host mount.
     outside=$(setpriv --reuid="$uid" --regid=skylink-guest --clear-groups mktemp /dev/shm/skylink.XXXXXXXX)
     [[ ! -e $linger ]] || fail 'guest enabled linger'
@@ -246,7 +267,7 @@ case ${1-} in
     if empty; then fail 'revoke test never started'; fi
     sweep; trap - EXIT
     [[ ! -e $shm && ! -e $outside ]] || fail 'shared memory survived revoke'
-    echo 'Skylink guest: linger denied, directories closed, private and overlay traffic denied, DNS and registry reachable, no guest process or shared memory after revoke.'
+    echo 'Skylink guest: linger denied, directories closed, private and overlay traffic denied, DNS and registry reachable, no guest process, shared memory or message queue after revoke.'
     exit 0 ;;
   probe|sentinel) [[ $# == 1 && ${SUDO_USER-} != skylink ]]; mode=$1; unit="skylink-check-$(tr -d - </proc/sys/kernel/random/uuid).service"; cap=60 ;;
   prune) [[ $# == 1 ]]; unit=skylink-prune.service; cap=120; mode=prune ;;
@@ -267,6 +288,8 @@ for ip in 127.0.0.1 169.254.169.254 192.168.0.1 10.0.0.1 ::1 fd00::1 100.64.0.1;
 done
 getent ahosts registry.npmjs.org >/dev/null
 curl -qfsS --max-time 15 https://registry.npmjs.org/-/ping >/dev/null
+ipcmk -M 4096 >/dev/null
+ipcmk -Q >/dev/null
 shm=$(mktemp /dev/shm/skylink.XXXXXXXX)
 printf x > "$shm"
 printf '%s\n' "$shm"

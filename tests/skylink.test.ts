@@ -90,6 +90,11 @@ case " $* " in
   [[ -n "$cmd" ]] || exit 98
   for i in 1 2 3; do if [[ -f offline-$i ]]; then rm "offline-$i"; exit 255; fi; done
   if [[ -f empty ]]; then exit 0; fi
+  if [[ -f hang ]]; then
+    IFS= read -r header
+    if [[ $header == *'"op":"stop"'* ]]; then echo stopped >&2; else echo dropped >&2; fi
+    exit 255
+  fi
   exec bash -c "exec $cmd" ;;
  *" -tt "*) printf 'y\\ny\\nn\\n' | bash -c "\${!#}" ;;
  *) exec bash -c "\${!#}" ;;
@@ -176,6 +181,7 @@ fs.appendFileSync(home+'/running','x');`);
 	const mono = t.mock.method(performance, "now", () => Date.now());
 	const lost = await begin();
 	try {
+		assert.doesNotMatch(w.log(), /reconnecting/, "upload EOF must leave the first link open");
 		const run = /skylink: box ([a-f0-9]{32}) /.exec(w.log())![1]!;
 		const cut = (op: string) => {
 			const pid = Number(readFileSync(join(w.home, `${op}-${run}`), "utf8"));
@@ -242,7 +248,11 @@ test("a busy mac line keeps the place for comparison, then only a remote check r
 		const r = await trip.run(30000, new AbortController().signal); assert.ok(r?.compare, w.log()); await r.local(7);
 	}
 	holder = line.enter({ ...req.req, key: "second", session: "someone" })!.try().turn!;
-	assert.equal(await turn(), 7, w.log()); assert.equal(line.look().holders.length, 1); assert.equal(line.look().waiters.length, 0);
+	const code = await runTurn(["run", ...args.slice(0, -2), "node", "check.cjs", "7"], { ...w.io, out() {
+		const waiter = line.look().waiters[0]!.entry, old = new Date(Date.now() - 4 * 60000);
+		utimesSync(join(w.stateDir, "locks", "lines", "mac", "wait", `${waiter.id}.json`), old, old);
+	}, sleep: async () => { throw new Error("a finished loan must not queue a second run"); } });
+	assert.equal(code, 7, w.log()); assert.equal(line.look().holders.length, 1); assert.equal(line.look().waiters.length, 0);
 	holder.end("done");
 	assert.equal((await (await w.borrow())!.run(30000, new AbortController().signal))?.compare, true, "the second command starts at zero");
 	const mismatch = await trip.run(30000, new AbortController().signal); assert.ok(mismatch); await mismatch.local(1);
@@ -251,6 +261,22 @@ test("a busy mac line keeps the place for comparison, then only a remote check r
 });
 
 const unix = { skip: process.platform === "win32" };
+test("repeated long drops get only one final follow beyond the total awake budget", unix, async t => {
+	const w = await world(t), { start } = await import("../src/skylink/client.ts");
+	writeFileSync(join(w.home, "hang"), "");
+	t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
+	t.mock.method(performance, "now", () => Date.now());
+	const cancel = new AbortController(); let attempts = 0, stops = 0;
+	const io = { ...w.io, err(s: string) {
+		if (s.includes("stopped")) stops++;
+		if (!s.includes("dropped")) return;
+		if (++attempts > 3) cancel.abort();
+		if (attempts === 2) for (let i = 0; i < 303; i++) t.mock.timers.tick(1000);
+	} };
+	await assert.rejects(start(io, w.box, { run: "6".repeat(32), cap: 1000, setupMs: 1000 }, undefined, cancel.signal));
+	assert.equal(attempts, 3, "one start, one long follow and one last follow"); assert.equal(stops, 1);
+});
+
 test("an empty reply means the connection closed", unix, async t => {
 	const w = await world(t); writeFileSync(join(w.home, "empty"), "");
 	await assert.rejects(w.call({ op: "hello" }), /connection closed/);
@@ -326,6 +352,13 @@ test("repair: idle upload, independent setup limit and old result cleanup", unix
 	const timer = setTimeout(() => sock.destroy(new Error("idle timeout was disabled during upload")), 15000);
 	try { await done; } finally { clearTimeout(timer); rmSync(join(w.host, "idle")); }
 	await assert.rejects(w.call({ op: "follow", run }), /idle|transfer|close|aborted|lost/i);
+	const slow = createConnection(join(w.host, "runner.sock")); let text = "";
+	slow.setEncoding("utf8").on("data", s => { text += s; });
+	slow.write(`${as} ${JSON.stringify({ ...q, setupMs: 10, run: "9".repeat(32) })}\nabc`);
+	await once(slow, "close"); assert.match(text, /setup limit reached/);
+	await assert.rejects(w.call({ ...q, run: "b".repeat(32) }), /short transfer/);
+	const oversized = join(w.home, "oversized"); writeFileSync(oversized, "123456");
+	await assert.rejects(w.call({ ...q, run: "c".repeat(32) }, oversized), /bad transfer/);
 	const stale = join(w.host, "runs", as, "a".repeat(32)); mkdirSync(stale); utimesSync(stale, 1, 1);
 	await assert.rejects(w.call({ ...q, run: "8".repeat(32), setupMs: 1, bytes: 0, trial: true }), /stopped|setup|aborted/);
 	assert.ok(!existsSync(stale));
@@ -335,6 +368,15 @@ test("repair: an ordinary check ends descendants holding its output rather than 
 	const w = await world(t);
 	writeFileSync(join(w.cwd, "check.cjs"), `const p = require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'inherit'}); p.unref(); process.exitCode=7;`); w.commit();
 	const r = await (await w.borrow())!.run(3000, new AbortController().signal); assert.equal(r?.code, 7, w.log());
+});
+
+test("the guest filter replaces its own table on reload, and the self-test covers System V IPC", () => {
+	const script = readFileSync("src/skylink/prepare-linux.sh", "utf8");
+	assert.match(script, /<<'FILTER'\ntable inet skylink\ndelete table inet skylink\ntable inet skylink \{/);
+	assert.match(script, /^ReloadPropagatedFrom=nftables.service$/m);
+	const start = /^ExecStart=(.+)$/m.exec(script)?.[1]; assert.ok(start); assert.ok(script.includes(`ExecReload=${start}\n`));
+	assert.match(script, /ipcmk -M /); assert.match(script, /ipcmk -Q/);
+	assert.match(script, /ipcrm|RemoveIPC=yes/);
 });
 
 test("repair: a live check is stopped when disk falls below the floor", unix, async t => {

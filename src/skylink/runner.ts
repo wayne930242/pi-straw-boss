@@ -24,7 +24,9 @@ export function serve(release: () => void) {
 	const server = createServer({ allowHalfOpen: true }, socket => {
 		socket.on("error", () => {});
 		socket.setTimeout(60000, () => socket.destroy(new Error("idle upload")));
-		void dispatch(socket).catch(error => ({ error: String(error.message) })).then(reply => socket.end(JSON.stringify({ ...reply, v: version, box })));
+		void dispatch(socket).catch(error => ({ error: String(error.message) })).then(reply => {
+			if (!socket.writableEnded) socket.end(JSON.stringify({ ...reply, v: version, box }));
+		});
 	});
 	server.listen("runner.sock");
 	async function dispatch(socket: Socket) {
@@ -74,12 +76,12 @@ export function serve(release: () => void) {
 				if (!active.has(path) && Date.now() - statSync(path).mtimeMs > 7 * 86400000) rmSync(path, { recursive: true, force: true });
 			}
 			const stop = new AbortController();
-			const done = execute(socket, as, dir, q, stop).then(result => {
+			const done = execute(socket, as, dir, q, stop, box).then(result => {
 				if (!q.trial) save(`${home}/${q.cache}.base`, q.sha);
 				save(exit, result);
 			}).catch(e => { try {
 				rmSync(`${home}/${q.cache}.base`, { force: true });
-				save(exit, { error: String(e.message) });
+				save(exit, { error: String((stop.signal.aborted ? stop.signal.reason : e).message) });
 			} catch { /* no exit file means lost */ } }).finally(() => active.delete(dir));
 			active.set(dir, { stop, done, cache: q.cache });
 		} else if (["start", "follow"].includes(q.op)) socket.setTimeout(0);
@@ -122,7 +124,7 @@ async function stopUnit(run: string, child: ChildProcess) {
 		await delay(150);
 	}
 }
-async function execute(socket: Socket, as: string, dir: string, q: Check, stop: AbortController) {
+async function execute(socket: Socket, as: string, dir: string, q: Check, stop: AbortController, box: string) {
 	const file = `${dir}/input`, log = openSync(`${dir}/out.log`, "wx");
 	const setup = q.setupMs ?? setupDefault;
 	let timer = setTimeout(() => stop.abort(new Error("setup limit reached")), setup);
@@ -133,7 +135,11 @@ async function execute(socket: Socket, as: string, dir: string, q: Check, stop: 
 	}, 500);
 	let child: ChildProcess | undefined, family: Family | undefined, stopping: Promise<unknown> | undefined;
 	const kill = () => {
-		if (!child) { socket.destroy(); return; }
+		if (!child) {
+			// The sender may never finish uploading. Flush the refusal before breaking the pending read.
+			socket.end(JSON.stringify({ v: version, box, error: stop.signal.reason.message }), () => socket.destroy());
+			return;
+		}
 		if (closed && stop.signal.reason?.message === "permission revoked") {
 			stopping = new Promise<void>(done => {
 				spawn(sudo, ["-n", helper, "sweep"], { stdio: "ignore", timeout: 12000, killSignal: "SIGKILL" })
@@ -147,7 +153,8 @@ async function execute(socket: Socket, as: string, dir: string, q: Check, stop: 
 		const input = openSync(file, "wx");
 		try {
 			writeSync(input, JSON.stringify({ ...q, cache: cacheOf(as, q.cache) }) + "\n");
-			for await (const chunk of socket) {
+			// The peer half-closes after upload; the writable side still owes it a result (Node 24.24).
+			for await (const chunk of socket.iterator({ destroyOnReturn: false })) {
 				n += chunk.length;
 				if (n > q.bytes || writeSync(input, chunk) !== chunk.length) throw new Error("bad transfer");
 			}

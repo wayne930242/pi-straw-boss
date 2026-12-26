@@ -29,24 +29,31 @@ export async function request(io: IO, h: Host, q: object, file?: string, signal?
 /** Only start once. A lost reply, even the first one, can only lead to follow or stop. */
 export async function start(io: IO, h: Host, q: { run: string; cap: number; setupMs?: number }, file?: string, signal?: AbortSignal) {
 	const stamp = () => ({ wall: Date.now(), mono: performance.now() });
+	const runtime = q.cap + (q.setupMs ?? setupDefault), limit = new AbortController();
+	const active = signal ? AbortSignal.any([signal, limit.signal]) : limit.signal;
 	let last = stamp(), awake = 0, woke = false, reconnect: number | undefined;
 	const tick = () => {
 		const now = stamp();
 		if (now.wall - last.wall > 1000 + LATE_MS) woke = true;
 		awake += awakeStep(last, now, 1000); last = now;
+		if (awake >= runtime + 300000) limit.abort();
 	};
 	const timer = setInterval(tick, 1000);
 	try {
 		for (let tries = 0; ; tries++) {
 			tick(); woke = false;
+			// A series of long connections can reset the outage budget, never the lifetime of the run.
+			if (limit.signal.aborted) return await request(io, h, { op: "follow", run: q.run }, undefined, signal, 12000);
 			const began = awake;
 			try {
-				return await request(io, h, tries ? { op: "follow", run: q.run } : { op: "start", ...q }, tries ? undefined : file, signal, q.cap + (q.setupMs ?? setupDefault) + 30000);
+				return await request(io, h, tries ? { op: "follow", run: q.run } : { op: "start", ...q }, tries ? undefined : file, active, runtime + 30000);
 			} catch (e) {
 				tick();
 				if (tries && awake - began >= 30000) { reconnect = undefined; tries = 0; } // a new outage, still follow the same run
 				reconnect ??= awake;
-				if (e instanceof Refused || signal?.aborted || (!woke && awake - reconnect >= 300000)) throw e;
+				if (e instanceof Refused || signal?.aborted) throw e;
+				if (limit.signal.aborted) continue;
+				if (!woke && awake - reconnect >= 300000) throw e;
 				io.err(`skylink: reconnecting to ${h.host} for ${q.run}\n`);
 				if (!woke) await sleep(Math.min(250 * 2 ** tries, 10000), undefined, { signal });
 			}

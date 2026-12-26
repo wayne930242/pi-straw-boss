@@ -12,6 +12,7 @@ import { endGroup } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { codeOf, type Exit, guardProgram, startProgram } from "../procs/program.ts";
 import { beganOf } from "../startof.ts";
+import { bornAs } from "../procs/proc.ts";
 import { prepare, type Result } from "../skylink/travel.ts";
 import { local, reason } from "../skylink/project.ts";
 import { heldTurns, TURN_BOSS, TURN_HELD, TURN_TODO } from "../turnmark.ts";
@@ -122,10 +123,12 @@ async function borrow(line: Line, ticket: Ticket, asked: Asked, io: TurnIo, stop
 	if (!busy(line.look())) return local(io, "line not busy or entry not eligible");
 	const trip = await prepare(io, asked.program, asked.anywhere!.fresh);
 	if (!trip || stop.came()) return;
+	const { started, birth } = beganOf(pid);
+	ticket.pulse();
 	const parked = await settle(() => line.change(t => {
 		const e = t.find(id)?.entry;
 		if (!e || !busy(t.look()) || e.with || e.stop || e.carries || e.after) return false;
-		t.put({ ...e, away: trip.host }); return true;
+		t.put({ ...e, away: trip.host, ...(started ? { started } : {}), ...bornAs(pid, birth) }); return true;
 	}), PASS_MS, stop);
 	if (!parked?.done) return local(io, "local turn or line changed");
 	const controller = new AbortController(), began = Date.now();
@@ -133,6 +136,7 @@ async function borrow(line: Line, ticket: Ticket, asked: Asked, io: TurnIo, stop
 	const tell = setInterval(() => io.err(progress(`${asked.line}: «${asked.req.what}» runs on ${trip.host}`)), TELL_MS);
 	const pulse = setInterval(() => {
 		try {
+			ticket.pulse();
 			line.change(t => {
 				const e = t.find(id)?.entry;
 				if (!e?.away || e.pid !== pid || e.stop || e.left !== undefined || e.with) controller.abort();
@@ -144,9 +148,10 @@ async function borrow(line: Line, ticket: Ticket, asked: Asked, io: TurnIo, stop
 	try { result = await trip.run(ticket.entry.cap, controller.signal); }
 	finally {
 		clearInterval(pulse); clearInterval(tell);
+		ticket.pulse();
 		const release = () => line.change(t => {
 			const e = t.find(id)?.entry;
-			if (!e?.away || e.pid !== pid) return;
+			if (!e || e.pid !== pid) return;
 			const { away: _, ...back } = e;
 			if (result && !result.compare && !controller.signal.aborted) {
 				t.keep(back, endOf(result.code), Date.now() - began); t.out(back);
