@@ -1,3 +1,5 @@
+import type { ChangedFile } from "./chat.ts";
+import { readLoaded, usageShare } from "./loadread.ts";
 import type { LoadedTarget } from "../src/contracts/loaded.ts";
 import type { Reading, mountLoaded } from "./loaded.ts";
 import { h } from "./dom.ts";
@@ -8,7 +10,7 @@ import { m } from "./sentences.ts"; import { noun, roleName } from "./nouns.ts";
 import { fillPlate, html, mark, PLATE, say, sync, text } from "./render.ts";
 import { liveMark } from "./unitstate.ts";
 import { roleWord } from "./unitwords.ts";
-import { closed, locate, type Scene, type Subject, wsOf } from "./scene.ts";
+import { closed, locate, subject, type Scene, type Subject, wsOf } from "./scene.ts";
 import { aimSession } from "./quit.ts";
 import { fillToken, linkTo, tokenEl } from "./tokens.ts";
 import { statusLine } from "./towermodel.ts";
@@ -21,7 +23,7 @@ const DOSSIER = () => `<div class="dossier-in"><span class="tag">${m.unit_dossie
 const droneOf = (el: HTMLElement) => el.classList.add("drone");
 
 export interface DossierDeps {
-	files?(): readonly [string, number, number][];
+	files?(): readonly ChangedFile[];
 	loadSheet?(): Promise<typeof mountLoaded>; reading?: Reading; tools?(target: LoadedTarget): void;
 	rest?(): typeof mountRest | undefined; /** The way to a session, for the message that asks one that stopped to go on; none in a view that sends nothing. */ post?(key: string): SessionPost; online?(): boolean; openTile(tile: Tile, focus?: boolean): void; fullScreen(on: boolean): void; /** The page is in ADE (ade.ts), where this is the sheet that ends the agent too. */ ade?(): boolean }
 
@@ -31,8 +33,9 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 	/** A document he asked for, in the facts or in the conversation: in ADE inside the sheet, elsewhere a tile beside the comms; a phone's full-screen dossier steps aside for it. */
 	const show = (unit: string, card: DocCard) => (ade?.() ? sheet.show(unit, card) : (fullScreen(false), openTile(docTile(unit, card))));
 	let panel: ReturnType<typeof mountLoaded> | undefined, opening = 0, owner: string | undefined;
+	let usage: { key: string; window?: number; total?: number; pending?: ReturnType<Reading["read"]> } | undefined;
 	function reset() {
-		++opening; owner = undefined; panel?.dispose(); panel = undefined; host.removeAttribute("data-reading");
+		++opening; owner = undefined; usage = undefined; panel?.dispose(); panel = undefined; host.removeAttribute("data-reading");
 	}
 	function back() {
 		if (!owner) return false;
@@ -63,13 +66,27 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 		entry.hidden = !ade?.() || !u || !!hit?.base.box || closed(u, state);
 		if (owner && (entry.hidden || owner !== key)) { sheet.reset(); reset(); }
 		if (!entry.hidden) {
+			// One read per opening, not per snapshot. Keep the numbers alone, sharing an outstanding read with the next sheet.
+			if (host.classList.contains("full") && !sheet.shows() && !document.hidden && usage?.key !== key) {
+				const pending = (reading?.read ?? readLoaded)(key).catch(() => undefined);
+				const request = usage = { key, pending };
+				void pending.then(got => {
+					if (usage !== request) return;
+					usage = { key };
+					if (got && "window" in got && got.window) {
+						usage = { key, window: got.window, total: got.total };
+						const current = subject(scene);
+						if (current?.key === key && !panel) draw(current);
+					}
+				});
+			}
 			entry.textContent = m.load_open();
 			entry.onclick = async () => {
 				const mine = ++opening; owner = key;
 				try {
 					const mount = await loadSheet();
 					if (mine !== opening || entry.hidden || sheet.shows()) return;
-					panel = mount({ key, total: ctx, reading, back, close: () => fullScreen(false), tools: target => tools?.(target), text: sheet.text });
+					panel = mount({ key, total: ctx, initial: usage?.pending, reading, back, close: () => fullScreen(false), tools: target => tools?.(target), text: sheet.text });
 					host.setAttribute("data-reading", ""); host.append(panel.el); host.scrollTop = 0; panel.focus();
 				} catch { if (mine === opening) { reset(); entry.textContent = m.load_failed(); } }
 			};
@@ -77,10 +94,11 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 		const edits = root.querySelector<HTMLElement>(".load-files")!;
 		const changed = ade?.() && host.classList.contains("full") ? files?.() : undefined;
 		edits.hidden = !changed?.length;
-		if (changed?.length) edits.replaceChildren(h("h4", null, m.load_files()), ...changed.map(([path, plus, minus]) => h("div", null, h("code", null, path), h("small", null, `+${plus} −${minus}`))));
+		if (changed?.length) edits.replaceChildren(h("h4", null, m.load_files()), ...changed.map(([path, plus, minus]) => h("div", null, h("code", null, path), plus !== undefined && h("small", null, `+${plus} −${minus}`))));
+		const window = usage?.key === key && usage.window, length = ctx ?? (usage?.key === key ? usage.total : undefined);
 		const rows: [string, string | Node | undefined][] = ade?.() ? [
 			[m.ade_project(), hit?.base.label], [m.load_folder(), info?.header?.cwd && h("code", null, info.header.cwd)], [m.spec_model(), model],
-			[m.load_length(), ctx !== undefined ? [m.load_count({ n: ctx.toLocaleString() }), reading?.window && m.load_usage({ share: `${Math.round(ctx * 100 / reading.window)}%` })].filter(Boolean).join(" · ") : undefined],
+			[m.load_length(), length !== undefined ? [m.load_count({ n: length.toLocaleString() }), window && m.load_usage({ share: usageShare(length, window) })].filter(Boolean).join(" · ") : undefined],
 			[m.spec_launcher(), hit?.launcher && linkTo({ view: "session", ws, key: hit.launcher.key }, hit.launcher.name)],
 			[m.spec_unreadable(), info?.unreadable ? m.entry_count({ count: info.unreadable }) : undefined],
 		] : [

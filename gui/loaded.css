@@ -29,6 +29,8 @@
 .load-foot { margin-top: auto; }
 .load-old { padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; }
 .load-old strong { color: var(--text); }
+.load-stale { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--dim); }
+.load-stale button { flex: none; }
 .d-view .doc-pre { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
 	html[data-mode="ade"] .dossier.full[data-reading]:not([data-doc]) { padding-inline: 16px; }

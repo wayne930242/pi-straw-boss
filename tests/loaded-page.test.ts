@@ -56,6 +56,58 @@ test("Details reads once per opening and turn, keeps folds on reorder, opens pla
 	draw.reset(); draw.turn(); assert.equal(calls.length, 3); assert.ok(!host.textContent.includes("sample"));
 });
 
+test("an opening estimate and identifiable extension names, even with no definite package owner", async () => {
+	const reading = { labels: async () => undefined, read: async (): Promise<LoadedList> => ({ total: 30, window: 200, estimated: true, opening: true,
+		groups: [{ kind: "extensions", tokens: 30, rows: ["team_work", "memory-context", "straw-tower"].map(name => ({ kind: "extension", name, id: name, tokens: 10, preview: "abc" })) }] }) };
+	const panel = mountLoaded({ ...options, reading }); await tick();
+	assert.match(panel.el.textContent!, /no messages|還沒有對話/i);
+	for (const name of ["team_work", "memory-context"]) assert.ok(panel.el.textContent!.includes(name));
+	assert.doesNotMatch(panel.el.textContent!, /straw-tower|unknown source|分不出是誰加的/i);
+	panel.el.querySelector<HTMLElement>('[data-fold="team_work"]')!.click(); assert.match(panel.el.textContent!, /unknown source|分不出是誰加的/i);
+	panel.dispose();
+});
+
+test("an unchanged reply leaves the DOM alone; reordering keeps the reading position, selection and action focus", async t => {
+	let first = true;
+	const panel = mountLoaded({ ...options, reading: { folds: ["rules", "stable"], labels: async () => demoToolbox(), read: async () => list(first) } });
+	page.body.replaceChildren(panel.el as never); await tick();
+	const row = page.querySelector(".load-row")!, preview = page.querySelector(".load-preview")!, action = page.querySelector(".load-full")!;
+	preview.scrollTop = 32; action.focus();
+	const restore: unknown[][] = [];
+	const selection = { anchorNode: preview, focusNode: preview, anchorOffset: 0, focusOffset: 1, isCollapsed: false, setBaseAndExtent: (...args: unknown[]) => restore.push(args) };
+	Object.defineProperty(globalThis, "getSelection", { configurable: true, value: () => selection });
+	t.after(() => { Reflect.deleteProperty(globalThis, "getSelection"); panel.dispose(); });
+	panel.refresh(); await tick(); assert.equal(page.querySelector(".load-row") === row, true);
+	first = false; panel.refresh(); await tick();
+	assert.equal(page.querySelector(".load-preview")!.scrollTop, 32); assert.equal(page.activeElement === page.querySelector(".load-full"), true);
+	assert.ok(restore.length || preview.isConnected);
+});
+
+test("a failed refresh keeps the last list with a retry until the next success", async () => {
+	let ok = true;
+	const panel = mountLoaded({ ...options, reading: { labels: async () => undefined, read: async () => ok ? list(true) : undefined } });
+	await tick(); ok = false; panel.refresh(); await tick();
+	assert.ok(panel.el.querySelector(".load-row")); assert.ok(panel.el.querySelector(".load-stale"));
+	ok = true; panel.el.querySelector<HTMLElement>(".load-stale button")!.click(); await tick();
+	assert.equal(panel.el.querySelector(".load-stale"), null); panel.dispose();
+});
+
+test("Details asks once on open, shows the live share, and falls back to length alone", async () => {
+	const host = new El("div"); let calls = 0;
+	const scene = { route: { view: "session", ws: "w", key: "a" }, ctx: 15, net: { bases: [{ id: "w", label: "W", tabs: [], outside: [{ key: "a", name: "a", role: "main", mark: "working", subs: [] }] }] }, cards: {} } as never;
+	const draw = mountDossier(host as never, scene, { openTile() {}, fullScreen() {}, ade: () => true, reading: { read: async () => ++calls === 1 ? list(true) : undefined, labels: async () => undefined } });
+	const show = () => draw(subject(scene)!); show(); assert.equal(calls, 0);
+	host.classList.add("full"); show(); show(); await tick(); assert.equal(calls, 1); assert.match(host.textContent, /15%/);
+	draw.reset(); show(); await tick(); assert.equal(calls, 2); assert.doesNotMatch(host.textContent, /%/); assert.match(host.textContent, /15/);
+});
+
+test("the history slice counts successful writes without inventing line deltas", async () => {
+	const chat = await import("../gui/chat.ts");
+	const tools = ["write", "edit", "write"].map((name, i) => ({ id: String(i), name, summary: `file-${i}` }));
+	assert.deepEqual(chat.changedFiles([{ id: "a", kind: "assistant", tools },
+		{ id: "r", kind: "result", callId: "0" }, { id: "s", kind: "result", callId: "1", edits: [2, 3] }, { id: "t", kind: "result", callId: "2", isError: true }]), [["file-0"], ["file-1", 2, 3]]);
+});
+
 test("the seven demo links exercise the real sheet and distinguish a bridge reload from a pi update", async () => {
 	for (const [i, sample] of ["info", "list", "rule", "skill", "compacted", "old", "phone", "bridge"].entries()) {
 		if (i < 7) assert.equal(sampleOf(`11${"abcdefg"[i]}`), sample);

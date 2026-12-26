@@ -40,7 +40,7 @@ export function demoReading(sample: string): Reading {
 		...Array.from({ length: 50 }, (_, i) => row("skill", `sample-${i + 1}`, i < 20 ? 108 : 107, `Skill ${i + 1}`))]);
 	const rules = group("rules", [row("rule", "AGENTS.md", 2400, "Use the user's language; write prompts and agent instructions in English. Explain non-obvious decisions, report material problems promptly, and state expected behavior directly.", { source: "~/.pi/agent/AGENTS.md", target: { kind: "rules", name: "AGENTS.md", id: "rule-0" } }),
 		row("rule", "Harbor API 的約定", 1000, "Run the rounding tests.", { source: "~/work/harbor/AGENTS.md", target: { kind: "rules", name: "AGENTS.md", id: "harbor-rule", project: "harbor" } })]);
-	const extras = group("extensions", [row("extension", "memory", 2000, "Read the project notes.", { source: "@pify/memory", target: { kind: "packages", id: "@pify/memory", name: "@pify/memory" } }), row("extension", "extra", 1100)]);
+	const extras = group("extensions", [row("extension", "memory-context", 2000, "Read the project notes.", { source: "memory-context" }), row("extension", "straw-tower", 1100, "Review the rounding tests.", { source: "straw-tower" })]);
 	const groups: LoadedGroup[] = [talk, tools, skills, rules, extras, { kind: "rest", tokens: 2200, rows: [] }].sort((a, b) => b.tokens - a.tokens) as LoadedGroup[];
 	const result: LoadedList = { groups, total: groups.reduce((n, g) => n + g.tokens, 0), window, at, estimated: after };
 	const folds = new Map([["rule", ["rules", "AGENTS.md"]], ["phone", ["rules"]], ["skill", ["skills", "ego-browser"]], ["compacted", ["talk", "summary"]]]).get(sample);
