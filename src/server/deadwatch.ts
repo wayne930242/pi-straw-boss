@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { checkParked, type ParkingHost } from './parkwatch.ts';
+import { parkedRoles } from '../roles.ts';
 import type { HerdrRun, Session } from "../herdr.ts";
 import { changeCloseout, closeoutKey, listCloseouts, writeCloseout } from "../closeout.ts";
 import { closedText, due } from "../closeoutrule.ts";
@@ -43,6 +44,14 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			for (const { workspace, checkout } of served) {
 				const found = await gatherDead({ stateDir: d.stateDir, run: d.run, now: d.now(), sessions: async () => sessions, sessionList: sessions, root: d.root, workspace, ...(checkout ? { checkout } : {}), recovering: d.recovering(), seen: (file) => seen.get(file) ?? { first: d.now(), looks: 0 } });
 				rows.set(workspace, found);
+			}
+			// Losing a tower must not lose its parked mains. Do not announce ordinary deaths outside the served workspaces.
+			if (d.parking) {
+				const unserved = new Set(parkedRoles(d.stateDir).map(r => r.workspace).filter(ws => !rows.has(ws)));
+				for (const workspace of unserved) {
+					const found = await gatherDead({ stateDir: d.stateDir, run: d.run, now: d.now(), sessions: async () => sessions, sessionList: sessions, root: d.root, workspace });
+					await checkParked(d, found, false);
+				}
 			}
 			const now = d.now(), dying = new Set<string>();
 			for (const [workspace, found] of rows) {

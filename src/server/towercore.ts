@@ -92,7 +92,7 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 		},
 		workspaces: async () => {
 			const all = await workspaces(run);
-			return [...services.values()].filter((l) => !isHeadL(l) && l.state === "live" && !l.stopped).map((l) => ({ workspace: l.record.workspace, ...((w) => ({ ...(w?.worktree?.checkout_path ? { checkout: w.worktree.checkout_path } : {}), ...(w?.label !== undefined ? { label: w.label } : {}) }))(all.find((w) => w.workspace_id === l.record.workspace)) }));
+			return [...services.values()].filter((l) => !isHeadL(l) && l.state === "live" && !l.stopped && all.some(w => w.workspace_id === l.record.workspace)).map((l) => ({ workspace: l.record.workspace, ...((w) => ({ ...(w?.worktree?.checkout_path ? { checkout: w.worktree.checkout_path } : {}), ...(w?.label !== undefined ? { label: w.label } : {}) }))(all.find((w) => w.workspace_id === l.record.workspace)) }));
 		},
 		existing: async () => new Set((await workspaces(run)).map((w) => w.workspace_id)),
 		head: () => [...services.values()].find((l) => isHeadL(l) && l.state === "live" && !l.stopped)?.record.workspace,

@@ -30,8 +30,21 @@ function rig(check?: string) {
 		} },
 	} as unknown as DeadWatchDeps;
 	const restart = () => createDeadWatch(d), read = () => loadRecord(path)?.park;
-	return { data, calls, clock, at, restart, read, file, dir, notices, edit: (patch: Partial<Parked>) => changePark(dir, file, at, p => ({ ...p, ...patch })) };
+	return { d, data, calls, clock, at, restart, read, file, dir, notices, edit: (patch: Partial<Parked>) => changePark(dir, file, at, p => ({ ...p, ...patch })) };
 }
+
+test('each parked record ends with the same conversation open and every kept message delivered, or one recovery notice, never silence', async () => {
+	for (const how of ['gone', 'unserved']) {
+		const w = rig(), notices: string[] = [];
+		w.d.workspaces = async () => []; w.d.head = () => 'head'; w.d.existing = async () => new Set(how === 'gone' ? [] : ['wA']);
+		w.d.notice = (ws, text) => !!notices.push(`${ws}: ${text}`);
+		await w.restart().sweep(); assert.deepEqual(notices, []);
+		if (how === 'gone') w.clock.now += 12 * DAY; else wakeParked(w.dir, id, 'Wake now');
+		await w.restart().sweep(); await w.restart().sweep();
+		assert.equal(notices.length, 1, how); assert.match(notices[0]!, /^head: .*pi --session/); assert.equal(w.calls.length, 0);
+		assert.ok(w.read()?.failed); assert.equal(w.read()?.told, true);
+	}
+});
 
 test('the local board, owner lookup and topic purge still see the parked main after a week', async () => {
 	const w = rig('echo not-for-display'); w.edit({ tickets: ['DEMO-23'] });

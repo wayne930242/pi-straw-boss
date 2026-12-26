@@ -22,6 +22,7 @@ interface Dependencies {
 	recovering(): boolean;
 	notice(workspace: string, text: string, key: string): boolean;
 	parking?: ParkingHost;
+	head?(): string | undefined;
 }
 
 /** execFileExe owns the process group and a hard deadline. The watchdog also ends the group if the server itself dies. */
@@ -45,7 +46,7 @@ async function run(check: Check) {
 const failureLine = (p: Parked, file: string) => `Parked main ${p.name} (${p.session}): ${recovery(p, file)}`;
 
 /** One pass per absolute time, never replaying the checks a sleeping machine missed. */
-export async function checkParked(d: Dependencies, rows: DeadRow[]) {
+export async function checkParked(d: Dependencies, rows: DeadRow[], served = true) {
 	const host = d.parking, dir = d.stateDir;
 	if (!host || d.recovering()) return;
 	let resolve: ReturnType<typeof waitResolver> | undefined;
@@ -57,6 +58,10 @@ export async function checkParked(d: Dependencies, rows: DeadRow[]) {
 			if (r.record.at > since) edit(() => undefined);
 			continue;
 		}
+		const announce = (p: Parked) => {
+			const to = served ? workspace : d.head?.();
+			if (to && p.failed && !p.told && d.notice(to, failureLine(p, file), `park-failed:${session}:${since}`)) edit(x => x.failed === p.failed ? { ...x, told: true } : x);
+		};
 		const fail = (reason: string) => edit(p => {
 			const failures = (p.failures ?? 0) + 1;
 			return { ...p, failures, ...(failures >= 2 && { failed: reason.slice(0, 300) }) };
@@ -95,6 +100,11 @@ export async function checkParked(d: Dependencies, rows: DeadRow[]) {
 					} finally { release(); }
 				}
 				if (!wake) continue;
+				if (!served) {
+					const failed = edit(x => ({ ...x, wake: x.wake ?? wake, failed: `No tower serves workspace ${workspace}` }));
+					if (failed) announce(failed);
+					continue;
+				}
 				const waiting = edit(x => ({ ...x, wake: x.wake ?? wake, red: host.red() }));
 				if (!waiting || waiting.red || d.recovering()) continue;
 				await host.revive(workspace, { session, reason: 'Resume parked conversation', parkAt: since });
@@ -106,6 +116,6 @@ export async function checkParked(d: Dependencies, rows: DeadRow[]) {
 				p = changed;
 			}
 		}
-		if (p.failed && !p.told && d.notice(workspace, failureLine(p, file), `park-failed:${session}:${since}`)) edit(x => ({ ...x, told: true }));
+		announce(p);
 	}
 }

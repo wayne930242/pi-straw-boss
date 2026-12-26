@@ -72,8 +72,11 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		const file = s.file, session = me(), epoch = generation, cwd = c.cwd ?? cfg.cwd();
 		parkRequest(input, list(), cfg.now(), cwd, session, name());
 		if (!towerRunsEnabled(guiDir)) throw new Error('Stay open: tower runs are off; this server cannot wake you');
-		const workspace = (await d.reach.read()).all.find(w => w.workspace_id === s.at.workspaceId);
+		const { all, ps, sessions } = await d.reach.read();
+		const workspace = all.find(w => w.workspace_id === s.at.workspaceId);
 		if (!workspace) throw new Error('Stay open: the workspace is missing');
+		if (!workspace.tokens?.tower || !sessions.some(x => x.id === workspace.tokens?.tower)) throw new Error('Stay open: no live tower serves this workspace');
+		if (!ps.some(p => p.workspace_id === s.at.workspaceId && p.pane_id !== s.at.paneId && !p.tokens?.sb_closing)) throw new Error('Stay open: closing the last pane would close this workspace');
 		const problem = file && fileRefusal(file, { root: sessionsDir(cfg.env), checkout: workspace.worktree?.checkout_path });
 		if (!file || problem || sessionHeader(file)?.id !== session || sessionHeader(file)?.cwd !== cwd) throw new Error(`Cannot reopen this session: ${problem ?? 'session id or folder differs'}`);
 		for (const dir of new Set([cwd, ...sessionWorktrees(file, s.branch())])) await cleanTree(dir);

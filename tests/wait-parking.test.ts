@@ -89,6 +89,18 @@ test('an uncommitted file known only to this session blocks parking', async () =
 	await assert.rejects(w.ask(), /uncommitted/);
 });
 
+test('the workspace must have a second pane and its own live tower', async () => {
+	const w = await rig(), { herdr } = world, ws = herdr.workspaces[0]!;
+	ws.tokens = { tower: 'missing-service' };
+	await assert.rejects(w.ask(), /live tower/);
+});
+
+test('closing the last pane cannot strand the parked records', async () => {
+	const w = await rig(), { herdr } = world;
+	herdr.panes.splice(0, herdr.panes.length, herdr.pane('wA:p1'));
+	await assert.rejects(w.ask(), /last pane/);
+});
+
 test('a tower that cannot reopen this file never lets it close', async () => {
 	const w = await rig();
 	writeFileSync(join(w.dir, 'config.json'), JSON.stringify({ towerRuns: { enabled: false } }));
