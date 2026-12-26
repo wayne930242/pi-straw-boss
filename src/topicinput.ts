@@ -6,10 +6,10 @@ import { getKeybindings } from "@earendil-works/pi-tui";
 import { draftReader } from "./topicpending.ts";
 
 /** The transcript cannot tell who supplied a user message. Pi tags sendUserMessage inputs and fires input before template expansion, but a preceding input handler can already have rewritten event.text, and a CLI prompt defaults to interactive too. */
-export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string, mode: "quotes" | "turn-only" = "quotes") {
+export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string, mode: "quotes" | "turn-only" = "quotes", seatTime?: () => number | undefined) {
 	const dir = join(state, "typed"), words = new Set<string>();
 	// One candidate per submit, not per keystroke: compaction can defer pi's input events until several more prompts have been submitted. Each event consumes just its matching candidate.
-	const submitted: string[] = [], queued: string[] = [];
+	const submitted: string[] = [], queued: { text: string; at?: number }[] = [];
 	let file: string | undefined, off: (() => void) | undefined, generation = 0, witnessed: string | undefined;
 	const clear = () => { off?.(); off = undefined; generation++; submitted.length = queued.length = 0; file = witnessed = undefined; words.clear(); };
 	pi.on("session_shutdown", clear);
@@ -75,7 +75,7 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string,
 		if (i < 0) return;
 		const raw = submitted.splice(i, 1)[0]!;
 		witnessed = event.text;
-		if (mode === "quotes") queued.push(event.text);
+		if (mode === "quotes") queued.push({ text: event.text, at: seatTime?.() });
 		if (mode === "turn-only" || words.has(raw)) return;
 		try {
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -84,10 +84,8 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string,
 		} catch { /* do not attest a submission that could not be recorded */ }
 	});
 	const takeQueued = (text: string) => {
-		const i = queued.indexOf(text);
-		if (i < 0) return false;
-		queued.splice(i, 1);
-		return true;
+		const i = queued.findIndex(q => q.text === text);
+		return i < 0 ? undefined : queued.splice(i, 1)[0];
 	};
 	pi.on("agent_settled", () => { queued.length = 0; });
 	return Object.assign(() => [...words], { takeQueued, takeSubmit: (text: string) => { const own = witnessed !== undefined && witnessed === text; witnessed = undefined; return own; } });

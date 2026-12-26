@@ -63,19 +63,15 @@ export function received(dir: string, me: string, event: unknown, now: number, n
 	const incoming = header!.scope === "command-in", key = `${incoming ? "in" : "out"}-${dlv}`, mark = read(dir, key), body = stampedBody(text);
 	if (!mark || mark.received || body === undefined || mark.from !== m.details?.from?.id || mark.hash !== fingerprint(body)) return;
 	// The broker can replace the old id by the same-named successor while a rotation is in flight.
-	if (mark.to !== me && (!incoming || commandOwner(dir, now) !== me || successorOf(mark.to, handovers(dir), "") !== me)) return;
-	if (incoming) {
-		const owner = commandOwner(dir, now);
-		if (!owner) return;
-		if (owner !== me) {
-			// Keep the same proof and timestamp. Move the address before sending, so the
-			// second pi hook for this message cannot forward it a second time.
-			save(dir, key, { ...mark, from: me, to: owner, name: owner.slice(0, 8) });
-			return { forward: owner, dlv, text: body };
-		}
-		if (!accept(body, mark.at)) return;
+	const owner = incoming ? commandOwner(dir, now) : successorOf(mark.to, handovers(dir), '');
+	if (!owner || mark.to !== me && (owner !== me || incoming && successorOf(mark.to, handovers(dir), '') !== me)) return;
+	if (owner !== me) {
+		// Move the proof first: a repeated hook or broker replay may not forward twice.
+		save(dir, key, { ...mark, from: me, to: owner, name: owner.slice(0, 8) });
+		return { forward: owner, dlv, text: body, scope: incoming ? 'command-in' : 'command-out' };
 	}
-	save(dir, key, { ...mark, to: me, ...(incoming && name && { name }), received: now });
+	if (incoming && !accept(body, mark.at)) return;
+	save(dir, key, { ...mark, to: me, ...(name && { name }), received: now });
 }
 /** A parked tab accepted the kept batch by id under its revive lock. */
 export function keptReceipt(dir: string, to: string, dlv: string, text: string, now: number) {

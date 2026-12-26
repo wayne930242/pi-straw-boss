@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { recordPath } from '../src/roles.ts';
 import { afterEach, beforeEach, test } from "node:test";
 import { latestReceipt } from "../src/commandmail.ts";
 import { bodyOf, fieldsOf } from "../src/headerfields.ts";
@@ -92,11 +93,41 @@ test("F002: a page line in flight during handover goes through the former holder
 	assert.equal(latestReceipt(tw.stateDir, "in")?.received, false);
 	const hops = mains.broker.delivered.filter(x => fieldsOf(x.message)?.scope === "command-in");
 	assert.deepEqual(hops.map(h => h.to), [b.id]);
+	assert.ok(a.sent.some(m => /passed to bravo.*do not act/i.test(m.content) && m.content.includes(text)));
 	await b.fire("message_start", { message: incoming(a.id, hops[0]!.message) });
 	assert.equal(latestReceipt(tw.stateDir, "in")?.name, b.name);
 	assert.equal(latestReceipt(tw.stateDir, "in")?.received, true);
 	await b.tool("call_peer", { to: "main", of: c.id, quote: text, message: "Proceed." });
 	assert.equal(mains.broker.delivered.at(-1)!.to, c.id);
+});
+
+test('RV2-F002: a witnessed line queued in the former pane at handover belongs to the new holder only', async () => {
+	const text = 'Use the second folder.'; submit(text); await a.fire('input', { source: 'interactive', text });
+	let b!: Agent;
+	mains.herdr.onAgentStart = p => { b = mains.agent({ id: 'bravo', name: 'bravo', pane: p.pane_id, env: { STRAW_BOSS_ROLE: 'main' }, ui: true, deps: deps() }); void b.start(); };
+	const handoff = join(tw.stateDir, 'handoff.md'); writeFileSync(handoff, 'Continue here.');
+	await a.tool('boss_handover', { handoff, reason: 'long context' });
+	await a.fire('message_start', { message: { role: 'user', content: text } });
+	const hops = mains.broker.delivered.filter(x => fieldsOf(x.message)?.scope === 'command-in');
+	assert.deepEqual(hops.map(x => x.to), [b.id]);
+	await b.fire('message_start', { message: incoming(a.id, hops[0]!.message) });
+	await b.tool('call_peer', { to: 'main', of: c.id, quote: text, message: 'The folder.' });
+	assert.ok(a.sent.some(m => /passed to bravo.*do not act/i.test(m.content) && m.content.includes(text)));
+});
+for (const redirected of [true, false]) test(`RV2-F007: relay in flight to a main that handed over (broker redirect: ${redirected})`, async () => {
+	const quote = 'Use blue.'; submit(quote); await a.fire('input', { source: 'interactive', text: quote });
+	await a.fire('message_start', { message: { role: 'user', content: quote } });
+	await a.tool('call_peer', { to: 'main', of: c.id, quote, message: 'Check.' });
+	const sent = mains.broker.delivered.at(-1)!, b = await main('bravo', 3);
+	const file = c.file!, path = recordPath(tw.stateDir, file); mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, JSON.stringify({ role: 'main', pane: c.pane, tab: 'wA:t2', workspace: 'wA', file, at: 1, handedOver: { at: 2, to: b.id, rotated: redirected } }));
+	if (!redirected) {
+		for (let i = 0; i < 2; i++) await c.fire('message_start', { message: incoming(a.id, sent.message) });
+		assert.equal(latestReceipt(tw.stateDir, 'out')?.received, false);
+		const hops = mains.broker.delivered.filter(x => fieldsOf(x.message)?.scope === 'command-out' && x.to === b.id);
+		assert.equal(hops.length, 1); await b.fire('message_start', { message: incoming(c.id, hops[0]!.message) });
+	} else await b.fire('message_start', { message: incoming(a.id, sent.message) });
+	assert.equal(latestReceipt(tw.stateDir, 'out')?.received, true); assert.equal(latestReceipt(tw.stateDir, 'out')?.name, b.name);
 });
 
 for (const source of ["phone", "command"]) test(`F003: a ${source} reply to a head card never goes to the seat as chat`, async () => {

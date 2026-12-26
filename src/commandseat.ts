@@ -1,5 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { fingerprint, received } from "./commandmail.ts";
+import { fingerprint, received, sending } from "./commandmail.ts";
 import { asBoss } from "./autoscope.ts";
 import type { Session } from "./herdr.ts";
 import { commandOwner, commandRecord } from "./seat.ts";
@@ -9,7 +9,18 @@ import type { Reach } from "./reach.ts";
 /** After a mark in the seat's `turn`: the quote is only part of what he wrote. */
 export const PART = "+";
 /** Where a sentence or a line of his can begin. A list number ends nothing, so "1. yes" stays with its number, and "..." is a pause, not an end. */
-const BEGINS = /(?:^|[\n！？!?]|(?<!。)。|(?<![\d.])\.\s)\s*$/u;
+const BEGINS = /(?:^|[\n！？]|(?<!。)。|[!?]\s|(?<!\.)\.\s)\s*$/u;
+const LIST = /^\s*(?:[a-z]|[ivxlcdm]+|[a-z]?\d+)\.\s*$/iu;
+const CLOSER = /^(?:[。！？!?」』”"'’)）】\]》｣]|~~)/u;
+function boundary(before: string, piece: string, after: string) {
+	if (!BEGINS.test(before)) return false;
+	const line = before.slice(before.lastIndexOf('\n') + 1);
+	if (LIST.test(line) || /\b(?:e\.g|i\.e|vs)\.\s*$/iu.test(line)) return false;
+	if ((line.match(/"/g)?.length ?? 0) % 2 || /[「『“【《｢][^」』”】》｣]*$/u.test(line)) return false;
+	if (/^[^\S\n]*(?:\n|$)/.test(after)) return true;
+	if (CLOSER.test(after)) return false;
+	return /[。！？]$/u.test(piece) || /[.!?]$/u.test(piece) && /^\s/u.test(after);
+}
 /** Whether what follows `before` stands under a heading ("do none of these:"), up to the next blank line. */
 function headed(before: string): boolean {
 	const lines = before.split("\n").slice(0, -1).map((x) => x.trim());
@@ -27,7 +38,7 @@ export function quoted(message: string, text: string): 'whole' | 'part' | undefi
 	for (let i = message.indexOf(t); i >= 0; i = message.indexOf(t, i + 1)) {
 		const before = message.slice(0, i), after = message.slice(i + t.length);
 		if (headed(before) && !/^(?:~?\/|https?:)\S+$/.test(t)) continue; // a path under "file:" says the same alone
-		if (BEGINS.test(before) && (/^[^\S\n]*(?:\n|$)/.test(after) || /[。！？!?]$/u.test(t) && !/^[。！？!?」』”"'’)）]/u.test(after) || t.endsWith('.') && /^\s/.test(after))) return 'part';
+		if (boundary(before, t, after)) return 'part';
 	}
 	return undefined;
 }
@@ -37,7 +48,16 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 	const seat = commandRecord(guiDir);
 	let release: (() => void) | undefined, rotating = false, asking = false;
 	const typedHere = new Map<string, number>();
-	const typed = (text: string) => { if (release && text) typedHere.set(text, cfg.now()); };
+	const typed = async ({ text, at }: { text: string; at?: number }) => {
+		if (release && text) typedHere.set(text, at ?? cfg.now());
+		else if (at !== undefined && !s.remoteOrigin) {
+			// The submitting editor witnessed the line while we held the seat. It only became a message now.
+			const owner = commandOwner(guiDir, cfg.now());
+			if (!owner || owner === me()) return;
+			const mark = sending(guiDir, me(), { id: owner }, text, at, true);
+			await forward(owner, text, 'command-in', mark.dlv); mark.sent();
+		}
+	};
 	// While pi is busy, more than one head message can arrive in the same turn.
 	const inbox = new Map<string, number>();
 	const held = () => !!release;
@@ -50,6 +70,12 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 		inbox.clear();
 	};
 	let post: Reach["post"] | undefined;
+	const forward = async (to: string, text: string, scope: string, dlv: string) => {
+		const result = await post?.(to, text, 'call_peer', scope, false, undefined, undefined, { dlv });
+		const status = result?.status === 'sent' ? `Passed to ${to}` : `Delivery to ${to} is unconfirmed`;
+		pi.sendMessage({ customType: 'sb-command-passed', content: `${status}; do not act on this line: ${JSON.stringify(text)}`, display: false }, { deliverAs: 'steer' });
+		if (result?.status !== 'sent') tell(status, 'warning');
+	};
 	const receive = async (message: unknown) => {
 		try {
 			const incoming = received(guiDir, me(), message, cfg.now(), pi.getSessionName() || s.ownName || "", (text, at) => {
@@ -60,8 +86,7 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 				return true;
 			});
 			if (!incoming) return;
-			const result = await post?.(incoming.forward, incoming.text, "call_peer", "command-in", false, undefined, undefined, { dlv: incoming.dlv });
-			if (result?.status !== "sent") tell("Delivery to the new command center is unconfirmed.", "warning");
+			await forward(incoming.forward, incoming.text, incoming.scope, incoming.dlv);
 		} catch (error) { tell(`Cannot record command delivery: ${String(error)}`, "warning"); }
 	};
 	pi.on("message_start", e => receive(e.message));
@@ -106,9 +131,9 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 	return {
 		held, resume, pass, typed,
 		forwardWith(send: Reach["post"]) { post = send; },
-		start(text: string | undefined, message: unknown) {
+		start(text: { text: string; at?: number } | undefined, message: unknown) {
 			clear();
-			if (text) typed(text);
+			if (text) return typed(text);
 			return receive(message);
 		},
 		quote(text: string, local = false) {

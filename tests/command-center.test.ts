@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { commandOwner } from "../src/seat.ts";
+import { quoted } from '../src/commandseat.ts';
 import { boardCommand } from "../src/boardcmd.ts";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
 import { type Agent, until, World } from "./fakes.ts";
@@ -36,6 +37,17 @@ const handover = async (a: Agent) => {
 	await b.fire("agent_settled"); await world.quiet();
 	return b;
 };
+
+test('RV3-F004: a closer, list mark, abbreviation or punctuation inside a token cannot cut a quote', () => {
+	for (const closer of ['】', ']', '》', '｣', '~~']) assert.equal(quoted(`用藍色。${closer} 不要照做。`, '用藍色。'), undefined, closer);
+	for (const mark of ['a.', 'A.', 'ii.', 'iv.', 'IV.', '1.', 'W1.', 'e.g.', 'vs.']) assert.equal(quoted(`  ${mark} Use blue.`, 'Use blue.'), undefined, mark);
+	for (const before of ['!', 'do!', 'https://test.invalid/?', 'a?', 'He said "No. ']) assert.equal(quoted(`${before}Use blue. Bye."`, 'Use blue.'), undefined, before);
+	assert.equal(quoted('https://test.invalid/?yes', 'https://test.invalid/?'), undefined);
+});
+test('RV3-F005: a mid-line digit can end the previous sentence', () => {
+	assert.equal(quoted('Settle W248. Use the blue one.', 'Use the blue one.'), 'part');
+	assert.equal(quoted('Settle W248. Use the blue one.', 'Settle W248.'), 'part');
+});
 
 test("one local working main, independent of duty; never self-appointed, never wrapped without an heir", async () => {
 	const a = await main("alpha", 1), c = await main("charlie", 2);

@@ -192,15 +192,16 @@ export interface GateDeps {
 /** The gate's three hooks in a main's pi; the override log is `<state>/topics/overrides.jsonl`. */
 export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: TopicGateQuery): string | undefined } {
 	const { pi, cfg, s, me, guiDir, tell } = kit;
-	const boss = recordTopicInput(pi, guiDir, cfg.env?.HERDR_PANE_ID);
+	const boss = recordTopicInput(pi, guiDir, cfg.env?.HERDR_PANE_ID, 'quotes', () => s.command?.held() ? cfg.now() : undefined);
 	pi.on("before_agent_start", e => {
-		const text = e.messageType === "user" && boss.takeQueued(e.prompt) ? e.prompt : undefined;
+		const text = e.messageType === "user" ? boss.takeQueued(e.prompt) : undefined;
 		return s.command?.start(text, e.messageType === "custom" ? e.message : undefined);
 	});
 	pi.on("message_start", ({ message }) => {
 		if (message.role !== "user") return;
 		const text = typeof message.content === "string" ? message.content : message.content.filter(p => p.type === "text").map(p => p.text).join("\n");
-		if (boss.takeQueued(text)) s.command?.typed(text);
+		const queued = boss.takeQueued(text);
+		if (queued) return s.command?.typed(queued);
 	});
 	const append = (row: Json) => {
 		try {
