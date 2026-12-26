@@ -8,6 +8,8 @@ import { boardCommand } from "../src/boardcmd.ts";
 import { capDir, type Pressure, readDevice, writeDevice } from "../src/capacity.ts";
 import { heavyGuard, registerHeavy, towerRun } from "../src/heavyguard.ts";
 import { queueActivities } from "../src/queued.ts";
+import { join as joinLine, start as startTurn } from "../src/lineops.ts";
+import { lineOf } from "../src/lines.ts";
 import { heavySlots } from "../src/heavy.ts";
 import { heavyLines, type HeavyRequest, openTable, readHeavyConfig, serverLives, slotCountOf, slotsInForce, stateReadings } from "../src/heavyslots.ts";
 import type { Tier } from "../src/priority.ts";
@@ -662,6 +664,29 @@ test("a heavy bash call waits inside tool_call, shows its place, holds its slot 
 	assert.deepEqual(locks(w), [], "a call that never ran frees its slot at its end");
 	assert.equal(await pi.fire("tool_call", { toolName: "bash", toolCallId: "b4", input: { command: "git status" } }, ctxOf()), undefined);
 	assert.deepEqual(locks(w), [], "a light command takes nothing");
+});
+
+test("the holder of a joined turn, and a child it launched for a todo, take the next heavy slot before others: everyone behind the turn waits for them; before and after the turn they wait like anybody", async () => {
+	const w = world(1), other = w.table();
+	mkdirSync(join(w.base, "locks"), { recursive: true });
+	const line = lineOf(w.base, "mac", {}, () => w.t);
+	const place = async (id: string, env: NodeJS.ProcessEnv = {}) => {
+		const statuses: (string | undefined)[] = [], stop = new AbortController(), call = guard(w, { env }).fire("tool_call", { toolName: "bash", toolCallId: id, input: { command: "npm test" } }, { ...ctxOf(statuses, stop.signal), sessionManager: { getSessionId: () => env.PI_SUBAGENT_ID ?? "sess-1" } });
+		await until(() => statuses.length > 0, "the wait's status");
+		stop.abort();
+		await call;
+		return /(\d)\w\w of/.exec(statuses[0]!)![1];
+	};
+	other.ticket(req("x")).try();
+	other.ticket(req("early", "high")).try();
+	assert.equal(await place("b1"), "2");
+	const by = { session: "sess-1", pid: process.pid, name: "gate", owns: (h: string) => h === "sess-1" };
+	const id = line.change((t) => joinLine(t, "mac", { what: "gate", key: "gate", session: "sess-1", est: { low: MIN, high: MIN }, cap: 5 * MIN, tier: "normal", head: "gate" }, by, w.t))!.done.id;
+	assert.equal(await place("b2"), "2", "offered, not started");
+	assert.ok(line.change((t) => startTurn(t, "mac", by, id, w.t))!.done.started);
+	assert.equal(await place("b3"), "1");
+	assert.equal(await place("b4", { PI_SUBAGENT_ID: "kid", PI_SUBAGENT_PARENT_SESSION: "sess-1" }), "1");
+	assert.equal(await place("b5", { PI_SUBAGENT_ID: "kid2", PI_SUBAGENT_PARENT_SESSION: "sess-2" }), "2");
 });
 
 test("the waited line keeps the result's structuredContent, which pi drops when a handler replaces the content alone (review F004)", async () => {

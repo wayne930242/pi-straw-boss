@@ -46,6 +46,14 @@ export interface HeavyGuardDeps {
 	warn?(text: string): void;
 }
 
+/** Whether one of `sessions` holds a started turn of a resource line. Everybody behind that turn waits for its command, so the command goes first at the slots too: the two queues would else hold each other up
+ * (2026-12-27: 23 waited in line `mac` while its holder stood 20 minutes behind others' slots). */
+function inTurn(stateDir: string, sessions: readonly (string | undefined)[], env: NodeJS.ProcessEnv, now: () => number): boolean {
+	try {
+		return lineNames(stateDir).some((name) => lineOf(stateDir, name, env, now).look().holders.some((h) => h.entry?.state === "held" && !h.gone && sessions.includes(h.entry.session)));
+	} catch { return false; } // a line that does not read puts nobody first
+}
+
 export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 	const now = d.now ?? Date.now, sleep = d.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))), config = d.config ?? (() => readHeavyConfig(d.stateDir));
 	let table = d.table;
@@ -68,7 +76,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		let session = d.env.PI_SUBAGENT_ID || "session";
 		try { session = (!d.env.PI_SUBAGENT_ID && d.env.PI_INTERCOM_SESSION_ID) || ctx.sessionManager?.getSessionId() || session; } catch { /* a replaced session */ }
 		const bypass = d.tower() ? "tower" : d.bossTurn() ? "boss" : undefined, name = d.env.PI_SUBAGENT_NAME || pi.getSessionName?.() || session.slice(0, 8);
-		return { session, matched: matched(found), unit: d.env.PI_SUBAGENT_ID ?? session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), ...(bypass ? { bypass } : {}) };
+		return { session, matched: matched(found), unit: d.env.PI_SUBAGENT_ID ?? session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: inTurn(d.stateDir, [session, d.env.PI_SUBAGENT_PARENT_SESSION], d.env, now) ? "urgent" : isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), ...(bypass ? { bypass } : {}) };
 	};
 
 	// Reserve a ledger check before waiting for a slot. A refused sibling never takes a slot or runs a command.

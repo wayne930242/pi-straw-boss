@@ -317,6 +317,16 @@ test("a program that is heavy takes its slot inside its turn and gives it back; 
 	assert.deepEqual([w.table.look().holders, w.line().look().holders], [[], []]);
 });
 
+test("a program inside its turn stands first for a heavy slot: the whole line waits for it", { skip: SKIP }, async (t) => {
+	const w = world(t), x = w.table.ticket(slotReq("x")).try().held!, early = w.table.ticket(slotReq("early"));
+	early.try();
+	const a = w.turn("a", "", heavyJob(w, "a", "echo > ran\n"));
+	await until(() => a.progress().some((m) => m.startsWith("waiting for a heavy slot: 1st of 2")), "first of the two");
+	early.leave();
+	x.release();
+	assert.equal(await a.code, 0);
+});
+
 test("no deadlock: a turn's program that needs a slot runs on the one a heavy job holds idle while it waits for the same line", { skip: SKIP }, async (t) => {
 	const w = world(t), x = w.table.ticket(slotReq("monitor")).try().held!;
 	const a = w.turn("a", "", heavyJob(w, "a", 'echo "$SB_HEAVY_HELD $SB_HEAVY_ID" > a.held\n'));

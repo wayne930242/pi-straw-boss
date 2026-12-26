@@ -361,7 +361,7 @@ async function slotFor(program: readonly string[], line: string, req: TurnReques
 	const found = (() => { try { return heavyOf(quoted(program), readHeavyConfig(io.stateDir).rules); } catch { return undefined; } })();
 	if (!found) return {};
 	const waits = lineOf(io.stateDir, line, io.env, io.now), lend = (holders: readonly SlotHolder[]) => { try { return waits.look().waiters.map((w) => (w.kept ? undefined : w.entry.slot)).find((s) => s && holders.some((h) => h.k === s.k && h.id === s.id)); } catch { return undefined; } };
-	return takeSlot(program, { class: found.class, tier: req.tier, session: req.session, name: req.name ?? "", label: `${basename(io.cwd ?? process.cwd())} ${found.program}`.trim(), ...(req.boss ? { bypass: "boss" as const } : {}), lend }, { ...io, out: io.err }, stop);
+	return takeSlot(program, { class: found.class, tier: "urgent" /* the whole line waits for it (heavyguard.ts `inTurn`) */, session: req.session, name: req.name ?? "", label: `${basename(io.cwd ?? process.cwd())} ${found.program}`.trim(), ...(req.boss ? { bypass: "boss" as const } : {}), lend }, { ...io, out: io.err }, stop);
 }
 
 function list(argv: readonly string[], io: TurnIo, open: (name: string) => Line, now: number): number {
