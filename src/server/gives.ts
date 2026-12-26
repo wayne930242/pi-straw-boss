@@ -78,7 +78,7 @@ export function recoveredGive(dir:string,key:string,it:Item,copy:Record<string,u
  if(!copy||(copy.status==='deleted'&&f.observed?.copy==='completed')){
   // Absence says nothing about the last copy; deletion cannot revoke a completion.
   // A new car result still counts even when the old copy has been tidied away.
-  if(!place&&!cars.length&&f.observed)return;
+  if(!place&&!cars.length&&f.observed&&f.observed.car!=='flying')return;
   if(f.observed){observed.copy=f.observed.copy;observed.report=f.observed.report;}
  }else if(copy.status==='completed'){
   observed.copy=ridingLinks(copy).length?'linked':'completed';
@@ -140,6 +140,10 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  const refuse=async(why:string,item=it)=>{await settle('present',why,item);};
  if(no&&!(it.claim&&heldRefusal(no)))return refuse(no);
  if(f.ending)return refuse(f.ending);
+ if(it.state==='claimed'&&!it.claim){
+  const why='its claim record is missing';
+  d.log('give-claim-missing',{item:it.id,why});return refuse(why);
+ }
  if(!local)return;
  const missing=(session?:string):GiveFacts['main']=>{
   const since=it.claim?.at??f.at,out=session&&closeoutOf(dir,session)?.record;
@@ -164,6 +168,10 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
    present();
    if(who.session!==c.by)handItem(dir,key,it.id,c.n,who.session,now,c.by);
   }
+ }
+ if(who&&!f.finished&&observation.car==='back'&&observation.copy==='none'&&observation.reason&&f.backTold!==observation.reason){
+  await d.send(f.team,f.device,{op:'begun',item:it.id,pushId:f.pushId,round:c.n,back:observation.reason});
+  updateItem(dir,key,it.id,c.n,x=>({...x,from:{...x.from!,backTold:observation.reason,delivered:1}}));
  }
  if(f.finished||f.begun){
  if(f.delivered===2)return;

@@ -22,6 +22,6 @@ export async function sendDecision(dir:string,it:Item,h:Send,now:()=>number){
   if(x.state!=='sent'||x.away?.pushId!==a.pushId||x.away.round!==a.round||x.away.pending!==a.pending)return;
   const away={...x.away,pending:undefined};
   return a.pending==='accept'?{...x,away,state:'done',runs:x.runs+1,last:{at:now(),outcome:'done',by:it.posted.by}}:
-   {...x,away:{...away,round:(a.round??1)+1,begun:undefined,finished:undefined,granted:undefined,turn:undefined,online:0,seen:undefined,acked:now()}};
+   {...x,away:{...away,round:(a.round??1)+1,carBack:undefined,begun:undefined,finished:undefined,granted:undefined,turn:undefined,online:0,seen:undefined,acked:now()}};
  });
 }

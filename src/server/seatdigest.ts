@@ -22,6 +22,7 @@ export function seatReporter(dir:string){
     if(rec)updateItem(dir,rec.key,it.id,undefined,x=>x.away?.pushId===a.pushId?{...x,away:{...x.away,seen:at,online:(a.online??0)+(elapsed<=180000?elapsed:0)}}:undefined);
    }
    if(a.finished)return [`${it.id} #${a.round} finished ${a.finished.last?'(last item) ':''}${a.finished.branch}@${a.finished.sha}: ${a.finished.results}; review ${a.finished.review}; open ${a.finished.open}`];
+   if(a.carBack)return [`${it.id} #${a.round} car came back: ${a.carBack}; main still holds the work`];
    if(!a.begun&&(a.online??0)>=900000)return [`${it.id} #${a.round} not begun`];
    return a.reason?[`${it.id} #${a.round} returned: ${a.reason}`]:[];
   });

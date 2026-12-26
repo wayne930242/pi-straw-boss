@@ -22,7 +22,7 @@ export type PoolOp = (typeof OPS)[number];
 export interface PushBody { give?:Give; repo: string; task: PoolTask; posted: { name?: string; at: number }; worker?: PoolWorker; ask?: string }
 export type PoolWire = { pushId: string; item: string } & (
 	| {op:'line';round:number;line:string;est:string;cap:string;name:string}
-	| {op:'begun'|'finished'|'grant';round:number;report?:Finish}
+	| {op:'begun'|'finished'|'grant';round:number;report?:Finish;back?:string}
 	| {op:'verdict';round:number;decision:'accept'|'return';why?:string}
 	| { op: "push"; push: PushBody; approvedPull?:true }
 	| { op: "ack" | "confirm" | "cancel" | "pull" }
@@ -94,7 +94,7 @@ export function decodePool(b: Uint8Array): PoolWire {
 			return {...head,op,round,decision:v.decision,...(typeof v.why==='string'&&{why:line(v.why,2000)})};
 		}
 		if(op==='finished')return {...head,op,round,report:{...finishOf({metadata:{report:v.report}}),...(isObject(v.report)&&v.report.last===true&&{last:true})}};
-		return {...head,op,round};
+		return {...head,op,round,...(op==='begun'&&typeof v.back==='string'&&{back:line(v.back,300)})};
 	}
 	if (op === "refuse") return { ...head, op, why: line(isObject(v) && typeof v.why === "string" ? v.why : "", 300) };
 	return { ...head, op: "done", ...(isObject(v) && typeof v.sha === "string" && SHA.test(v.sha) ? { sha: v.sha } : {}), evidence: evidenceOf(isObject(v) ? v.evidence : undefined) };

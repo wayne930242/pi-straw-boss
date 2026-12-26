@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {createBoardPanel} from '../src/server/boardpanel.ts';
+import {mkdtempSync,mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createPoolBox,NoTowerYet,type PoolBoxDeps} from '../src/server/poolbox.ts';
@@ -170,6 +171,25 @@ test('an unread second slip is named even when no car was on the claim',async()=
 test('loss of trust between selection and claim is reported by the give tick, not a plain drop',async()=>{
  const w=rig();let checks=0;w.deps.checkReceived=()=>++checks===1?undefined:'sender lost dispatch';await w.tick();assert.equal(w.item().state,'open');
  await w.tick();assert.equal(w.item().state,'dropped');assert.match(w.seat[0]!,/sender lost dispatch/);
+});
+test('an expired slip stops holding a tidied completion',async()=>{
+ const w=await started();const slip=receipt(w,'rides');let active=true;const look=watchGive(w,{slips:()=>active?[slip]:[]});
+ journal(w,{}, {status:'completed'});await look();assert.equal(w.item().from?.observed?.car,'flying');journal(w,{}, {status:'deleted'});active=false;await look();assert.equal(w.desk().away?.finished?.results,'red');
+});
+test('a lost claim side record logs and returns the give instead of making a second claim',async()=>{
+ const w=await started(),root=join(w.dir,'pool');let lost=false;
+ for(const name of readdirSync(root,{recursive:true,encoding:'utf8'}))if(name.includes(id)&&name.endsWith('.json')){
+  const path=join(root,name),raw=JSON.parse(readFileSync(path,'utf8'));if(raw.claim){delete raw.claim;writeFileSync(path,JSON.stringify(raw));lost=true;}
+ }
+ assert.ok(lost);const log:string[]=[];w.deps.log=(e,f)=>log.push(`${e} ${f.why}`);await watchGive(w)();await w.tick();assert.equal(w.item().state,'dropped');assert.match(w.seat[0]!,/claim record is missing/);assert.equal(log.filter(x=>x.includes('claim record is missing')).length,1);
+});
+test('a returned car after deletion is told to the duty once without ending the claim',async()=>{
+ const w=await started();const slip=receipt(w,'returned');journal(w,{}, {status:'deleted'});const look=watchGive(w,{slips:()=>[slip]});
+ await look();await look();await look();assert.equal(w.item().state,'claimed');assert.equal(w.seat.length,1);assert.match(w.seat[0]!,/came back.*tests failed/);
+});
+for(const finished of [false,true])test(`head board cannot drop a give; finished=${finished}`,async()=>{
+ const w=await started();if(finished){await w.change('completed');await w.tick();}
+ const reply=await createBoardPanel({dir:join(w.dir,'capacity')} as never).drop({item:id});assert.equal(reply.status,409);assert.equal(w.item().state,'claimed');
 });
 test('ordinary local drop paths do not bypass the seat verdict',async()=>{
  const w=await started();assert.match(bossPool(`drop ${id}`,w.dir,w.project,w.now()),/duty/);
