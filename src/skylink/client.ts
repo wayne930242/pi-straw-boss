@@ -1,0 +1,75 @@
+import { existsSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { folder, type Host, install, type IO, key, ssh, uninstall } from "./install.ts";
+import { hash, id, load, name, type Reply, save, version } from "./protocol.ts";
+
+const valid = (s: string) => /^[a-zA-Z0-9_][\w.@:-]*$/.test(s);
+const path = (io: IO, host: string) => join(folder(io), `${hash(host)}.host`);
+export function hosts(stateDir: string): Host[] {
+	const dir = join(stateDir, "skylink");
+	return existsSync(dir) ? readdirSync(dir).filter(s => s.endsWith(".host")).map(s => load(join(dir, s))) : [];
+}
+
+class Refused extends Error {}
+export async function request(io: IO, h: Host, q: object, file?: string, signal?: AbortSignal, timeout?: number): Promise<Reply> {
+	if (!valid(h.host)) throw new Refused("bad host");
+	const text = await ssh(io, ["-o", "ControlPath=none", "-o", "BatchMode=yes", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "PreferredAuthentications=publickey", "-i", key(io), ...(h.closed ? ["-l", "skylink"] : []), h.host, "false"], {
+		prefix: JSON.stringify({ ...q, v: version, box: h.box }) + "\n", file, signal, timeout,
+	});
+	const reply: Reply = JSON.parse(text);
+	if (reply.v !== version || !name(reply.box) || (h.box && h.box !== reply.box)) throw new Refused("installation changed; add again");
+	if (reply.error) throw new Refused(reply.error);
+	return reply;
+}
+
+/** Only start once. A lost reply, even the first one, can only lead to follow or stop. */
+export async function start(io: IO, h: Host, q: { run: string; cap: number }, file?: string, signal?: AbortSignal) {
+	const end = Date.now() + q.cap + 30000;
+	try {
+		for (let tries = 0; ; tries++) {
+			try {
+				return await request(io, h, tries ? { op: "follow", run: q.run } : { op: "start", ...q }, tries ? undefined : file, signal, Math.max(1, end - Date.now()));
+			} catch (e) {
+				if (e instanceof Refused || signal?.aborted || tries >= 2 || Date.now() >= end) throw e;
+				io.err(`skylink: reconnecting to ${h.host} for ${q.run}\n`);
+			}
+		}
+	} catch (e) {
+		if (!(e instanceof Refused)) await request(io, h, { op: "stop", run: q.run }, undefined, undefined, 12000).catch(() => {});
+		throw e;
+	}
+}
+
+export async function runSkylink([op, host, flag, ...rest]: string[], io: IO) {
+	if (rest.length || (host && !valid(host)) || !(
+		(op === "add" && host && (!flag || flag === "--closed")) || (op === "remove" && host && (!flag || flag === "--stop")) || (op === "status" && !flag)
+	)) return (io.err("usage: skylink add HOST [--closed] | status [HOST] | remove HOST [--stop]\n"), 2);
+	try {
+		if (op === "add") {
+			const h = { host: host!, closed: !!flag, box: "" };
+			await install(io, h);
+			save(path(io, h.host), h);
+			const hello = await request(io, h, { op: "hello" });
+			h.box = hello.box; save(path(io, h.host), h);
+			if (hello.grants?.lend) {
+				const trial = { trial: true, run: id(), cache: id(), program: ["git", "--version"], bytes: 0, cap: 30000, sha: "0".repeat(40) };
+				if ((await start(io, h, trial)).code !== 0) throw new Error("trial failed");
+			}
+			io.out(`${JSON.stringify({ ...h, grants: hello.grants, ready: !!hello.grants?.lend })}\n`);
+		} else {
+			const list = hosts(io.stateDir).filter(h => !host || host === h.host);
+			if (host && !list.length) throw new Error("no such host");
+			if (op === "remove") {
+				await uninstall(io, list[0]!, !!flag);
+				rmSync(path(io, host!));
+			} else {
+				const rows = await Promise.all(list.map(async h => {
+					try { return { ...h, ...await request(io, h, { op: "hello" }) }; }
+					catch (e) { return { ...h, error: (e as Error).message }; }
+				}));
+				io.out(`${JSON.stringify(rows)}\n`);
+			}
+		}
+		return 0;
+	} catch (e) { io.err(`skylink: ${(e as Error).message}\n`); return 1; }
+}
