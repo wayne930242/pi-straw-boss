@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { type Parked, validPark } from './waitparking.ts';
+import { sideLock } from './pool/side.ts';
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -223,9 +224,11 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 export type Roles = ReturnType<typeof createRoles>;
 
 export function parkRole(dir: string, file: string, pane: string, at: number, park: Parked) {
-	const r = loadRecord(recordPath(dir, file));
-	if (r?.file !== file || r.pane !== pane || r.role !== 'main' || r.handedOver || r.wrapped || r.park || r.duty && r.duty !== 'coordinator' || !validPark(park, at)) throw new Error('No current coordinator role to park');
-	patchRecord(dir, file, { ended: { reason: 'parked', at }, park });
+	sideLock(rolesDir(dir), keyOf(file), () => {
+		const r = loadRecord(recordPath(dir, file));
+		if (r?.file !== file || r.pane !== pane || r.role !== 'main' || r.handedOver || r.wrapped || r.park || r.duty && r.duty !== 'coordinator' || !validPark(park, at)) throw new Error('No current coordinator role to park');
+		patchRecord(dir, file, { ended: { reason: 'parked', at }, park });
+	}, 500);
 }
 export function parkedRoles(dir: string) {
 	return readRecords(dir).flatMap(({ record: r }) => r.park && r.ended?.reason === 'parked' ? [{ ...r, park: r.park, ended: r.ended }] : []);
@@ -233,11 +236,14 @@ export function parkedRoles(dir: string) {
 export type Sleeping = ReturnType<typeof parkedRoles>[number];
 /** Always reread after an await. A cancellation or a newer park of the same conversation wins. */
 export function changePark(dir: string, file: string, at: number, change: (p: Parked) => Parked | undefined) {
-	const r = loadRecord(recordPath(dir, file));
-	if (r?.file !== file || !r.park || r.ended?.at !== at) return;
-	const park = change(r.park);
-	patchRecord(dir, file, { park, ended: park ? r.ended : undefined });
-	return park;
+	// The sender is another process. A sweep saving check output must not overwrite its wake.
+	return sideLock(rolesDir(dir), keyOf(file), () => {
+		const r = loadRecord(recordPath(dir, file));
+		if (r?.file !== file || !r.park || r.ended?.at !== at) return;
+		const park = change(r.park);
+		if (park !== r.park) patchRecord(dir, file, { park, ended: park ? r.ended : undefined });
+		return park;
+	}, 500);
 }
 export function wakeParked(dir: string, target: string, reason: string, workspace?: string) {
 	const matches = parkedRoles(dir).filter(r => (!workspace || r.workspace === workspace) && r.park.session === target);
