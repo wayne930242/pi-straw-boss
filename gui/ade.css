@@ -115,10 +115,14 @@ html[data-mode="ade"] .ds-bar button:hover { background: var(--raised); color: v
 html[data-mode="ade"] .ds-bar .ds-x { padding: 0; font-size: 16px; }
 html[data-mode="ade"] .d-view > .doc-tile { flex: 1; min-height: 0; height: auto; padding: 0 24px 24px; }
 html[data-mode="ade"] .d-view .doc-text { padding: 0; border: 0; border-radius: 0; background: none; }
-html[data-mode="ade"] .dossier-in { justify-items: stretch; gap: 16px; text-align: left; }
+html[data-mode="ade"] .dossier-in { justify-items: stretch; gap: 16px; text-align: left; min-height: 100%; display: flex; flex-direction: column; align-items: stretch; }
+html[data-mode="ade"] .dossier-in .load-open { align-self: flex-start; margin: 0; min-height: 32px; padding: 0 12px; font-size: 13px; }
+html[data-mode="ade"] .load-open::after { content: "  ›"; color: var(--dim); white-space: pre; }
+html[data-mode="ade"] .dossier-in .specs > div { grid-template-columns: 104px minmax(0, 1fr); }
+html[data-mode="ade"] .dossier-in .specs dd { overflow-wrap: anywhere; font: 13px/20px var(--sans); }
 html[data-mode="ade"] .dossier-in > :is(.portrait, h3, .d-line) { display: none; }
 html[data-mode="ade"] .dossier-in > .tag { color: var(--text); font: 600 15px/28px var(--sans); letter-spacing: 0; text-transform: none; }
-html[data-mode="ade"] .dossier.full .d-x { display: block; position: absolute; top: 0; right: -8px; width: 28px; height: 28px; min-height: 0; padding: 0; }
+html[data-mode="ade"] .dossier.full .d-x { display: block; position: absolute; top: 0; right: 0; width: auto; height: 28px; min-height: 0; padding: 0; font: 13px var(--sans); }
 html[data-mode="ade"] .dossier-in h4 { margin: 0; text-align: left; color: var(--dim); font: 600 12px/28px var(--sans); letter-spacing: 0; text-transform: none; }
 html[data-mode="ade"] :is(.specs, .d-facts) { gap: 0; font-size: 13px; }
 html[data-mode="ade"] :is(.specs, .d-facts) > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); min-height: 28px; padding: 4px 0; border: 0; background: none; text-align: left; }
@@ -142,10 +146,12 @@ html[data-mode="ade"] .d-rest li > span { flex: 1 1 60%; min-width: 0; overflow-
 html[data-mode="ade"] .d-rest li > small { flex: 0 1 auto; max-width: 50%; text-align: right; overflow-wrap: anywhere; }
 html[data-mode="ade"] .d-rest li.off > span { color: var(--dim); }
 /* The agents under this one: a row each, so that a name has the sheet's width. */
+html[data-mode="ade"] .load-files > div { display: flex; gap: 8px; justify-content: space-between; font: 13px/28px var(--mono); overflow-wrap: anywhere; }
+html[data-mode="ade"] .load-files small { color: var(--dim); white-space: nowrap; font-size: 12px; }
 html[data-mode="ade"] .dossier .formation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 html[data-mode="ade"] .dossier .token { grid-template-columns: 28px minmax(0, 1fr) fit-content(40%); align-items: center; justify-items: start; gap: 12px; box-sizing: border-box; width: calc(100% + 16px); margin-inline: -8px; min-height: 40px; padding: 4px 8px; border-radius: 6px; text-align: left; }
 html[data-mode="ade"] .dossier .token > .plate { --s: 28px; margin: 0; }
-html[data-mode="ade"] .d-quit:not([hidden]) { justify-self: start; min-height: 32px; margin: 0; padding: 0 12px; border-radius: 6px; font: 13px var(--sans); }
+html[data-mode="ade"] .d-quit:not([hidden]) { align-self: flex-start; min-height: 32px; margin: auto 0 0; padding: 0 12px; border-radius: 6px; font: 13px var(--sans); }
 /* A form or a document that he opened stands over the conversation. */
 html[data-mode="ade"] body:not([data-route="settings"]) .tiles:has(.tile) { position: fixed; z-index: 3; inset: var(--ade-h) 0 0 var(--ade-w); padding: 8px 24px 24px; background: var(--bg); }
 html[data-mode="ade"] body:not([data-route="settings"]) .tile { position: static; height: 100%; min-height: 0; border-radius: 8px; }
@@ -203,6 +209,7 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .term-root:not([hidden]) { flex: 1 1 0; height: auto; outline: 0; }
 	html[data-mode="ade"] :is(.term-root, .ade-shell) :is(.term-bar, .term-scroll, .pad) { padding-inline: 12px; }
 	html[data-mode="ade"] .dossier.full { inset: 0; z-index: 32; width: auto; padding-top: max(16px, env(safe-area-inset-top)); }
+	html[data-mode="ade"] .dossier-in .load-open { min-height: 44px; }
 	html[data-mode="ade"] .dossier.full .d-x { right: 0; width: 44px; height: 44px; }
 	html[data-mode="ade"] .dossier.full[data-doc] { z-index: 32; inset: var(--vvt, 0px) 0 auto; width: auto; height: var(--vvh, 100dvh); padding-top: env(safe-area-inset-top); } /* what the keyboard leaves */
 	html[data-mode="ade"] .ds-bar button { min-width: 44px; height: 44px; }

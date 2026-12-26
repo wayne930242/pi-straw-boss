@@ -19,6 +19,7 @@ import type { Answer } from "./post.ts";
 import { type Source, WATCHDOG_MS } from "./stream.ts";
 import { openThen } from "./terminalthen.ts";
 import { kindsFromUrl } from "./demo-kinds.ts";
+import { billing, demoReading, loadedHistory, loadedNet, sampleOf } from "./demo-loaded.ts";
 import { adeFromUrl, adeHistory, adeTodos, isAde } from "./demo-ade.ts";
 import { asksFromUrl } from "./demo-asks.ts";
 import { trainsFromUrl } from "./demo-trains.ts";
@@ -125,7 +126,8 @@ const zenState = (net: Net, extra: string | null) => {
 	return net;
 };
 
-export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: number }): { open(watch: string | null): Source; data(key: string): Data; control: Control; trust(body: { id: string }): Promise<Answer>; api(path: string): Promise<unknown>; start(): { key: string; ws: string } | undefined } {
+export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: number }): { reading?: ReturnType<typeof demoReading>; open(watch: string | null): Source; data(key: string): Data; control: Control; trust(body: { id: string }): Promise<Answer>; api(path: string): Promise<unknown>; start(): { key: string; ws: string } | undefined } {
+	const loaded = sampleOf(new URLSearchParams(location.search).get("loaded") ?? "list");
 	demoOpen(); // the opening tiles' folder picker and deploy, with no server
 	let towerNow: TowerState = "off", serverNow: string = "auto";
 	const zen = new URLSearchParams(location.search).get("zen"), cardParam = new URLSearchParams(location.search).get("card");
@@ -176,7 +178,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	if (allyScenes.includes("ask")) Object.assign(net.link!.alerts.find((x) => x.id === "dialog/d1/D1")!.data, { answered: undefined, closed: undefined, dialog: JSON.stringify({ cancel: true, questions: [{ question: "Deploy to staging?", header: "Deploy", multiple: false, options: [{ title: "Yes" }, { title: "No" }] }, { question: "Which region?", header: "Region", multiple: false, options: [{ title: "eu-west" }, { title: "us-east" }] }] }) });
 	/** The page of the chat that ends before `before` (the end of the history when absent), the way the server pages; the head's key has its own conversation. */
 	const page = (before?: string, key?: string): Page => {
-		const history = (key === "sb-head" || key === "@head") && headNow ? headHistory(headNow) : (adeHistory(key ?? "") ?? demoHistory0);
+		const history = key === billing ? loadedHistory(loaded) : (key === "sb-head" || key === "@head") && headNow ? headHistory(headNow) : (adeHistory(key ?? "") ?? demoHistory0);
 		const end = before ? history.findIndex((i) => i.id === before) : history.length, start = Math.max(0, end - 150);
 		return { items: history.slice(start, end), before: start > 0 ? history[start]!.id : undefined };
 	};
@@ -194,7 +196,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 			if (dropped) return;
 			if (watch?.startsWith("w:")) this.timers.push(setTimeout(() => this.send("cards", { a1: "I merged the billing branch and the tests pass.", a3: "Waiting for your answer about the deploy window." }), 250));
 			else if (watch) {
-				this.timers.push(setTimeout(() => this.send("history", { key: watch, state: "live", reset: true, ...page(undefined, watch), ...(watch.startsWith("run-") ? { role: "run", name: watch.slice(4, 12) } : {}), ...boxes.info(watch), header: { id: watch, ...(watch === "sb-head" ? {} : { cwd: "/work/harbor-api" }) }, unreadable: 0, todos: watch === "sb-head" ? undefined : adeTodos(watch) ?? demoTodos() ?? [{ id: 1, subject: "Find where the rounding happens", status: "completed" }, { id: 2, subject: "Fix the ledger rounding before tax", status: "in_progress", activeForm: "fixing the ledger rounding", points: 2, anchor: "Credit notes round before tax", evidence: { command: "npm test -- rounding", result: "pass", sha: "a13b21c", at: "2026-11-24T09:40:00Z" } }, { id: 3, subject: "Add a regression test for credit notes", status: "pending" }] }), 250));
+				this.timers.push(setTimeout(() => this.send("history", { key: watch, state: "live", reset: true, ...page(undefined, watch), ...(watch.startsWith("run-") ? { role: "run", name: watch.slice(4, 12) } : {}), ...boxes.info(watch), header: { id: watch, ...(watch === "sb-head" ? {} : { cwd: watch === billing ? "~/work/harbor" : "/work/harbor-api" }) }, unreadable: 0, todos: watch === "sb-head" ? undefined : adeTodos(watch) ?? demoTodos() ?? [{ id: 1, subject: "Find where the rounding happens", status: "completed" }, { id: 2, subject: "Fix the ledger rounding before tax", status: "in_progress", activeForm: "fixing the ledger rounding", points: 2, anchor: "Credit notes round before tax", evidence: { command: "npm test -- rounding", result: "pass", sha: "a13b21c", at: "2026-11-24T09:40:00Z" } }, { id: 3, subject: "Add a regression test for credit notes", status: "pending" }] }), 250));
 				// A new reply every few seconds, so the page shows a live chat.
 				if (watch !== "sb-head" && !isAde(watch)) this.timers.push(setInterval(() => {
 					const n = ++live, call = `live-c${n}`;
@@ -297,7 +299,8 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	if ((["item", "questions", "secret", "words", "trust", "long", "history", "pause", "blocking", "chain", "settled"].includes(zen ?? "") || isLinkState(zen)) && !new URLSearchParams(location.search).has("queued")) setTimeout(() => window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" })), 2000);
 	if (zen === "palette") press(/Mac|iPhone|iPad/.test(navigator.platform) ? { key: "k", metaKey: true } : { key: "k", ctrlKey: true });
 	if (zen === "pause") setTimeout(() => document.querySelector<HTMLElement>("#zen .zen-skip")?.click(), 2200);
-	if (!new URLSearchParams(location.search).has("toolbox")) mountToolbar(control);
+	if (params.has("loaded")) net = loadedNet();
+	else if (!params.has("toolbox")) mountToolbar(control);
 	const data = (key: string): Data => ({
 		older: async (before) => page(before, key),
 		latest: async () => page(undefined, key),
@@ -332,7 +335,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	/** The page's `api/<path>` reads the demo answers itself: the music folder (`?music=<n>`). */
 	const tracks = Array.from({ length: Math.min(6, Number(new URLSearchParams(location.search).get("music")) || 0) }, (_, i) => ({ file: ["Morning ink.mp3", "Rain on the roof.mp3", "Slow tea.mp3", "Temple bell.mp3", "Late harbour.mp3", "Paper lantern.mp3"][i]!, size: 3_400_000 + i * 410_000 }));
 	const api = async (path: string) => (path === "music" ? { tracks } : (boxes.api(path) ?? Promise.reject(new Error("404"))));
-	return { open: (watch) => new FixtureSource(watch), data, control, trust, api, start: zenStart };
+	return { open: (watch) => new FixtureSource(watch), data, control, trust, api, start: zenStart, ...(params.has("loaded") && { reading: demoReading(loaded) }) };
 }
 
 function mountToolbar(control: Control) {

@@ -19,6 +19,7 @@ const typing = (view: HTMLElement) => {
 export function mountDocSheet(host: HTMLElement, fullScreen: (on: boolean) => void) {
 	const back = h("button", { type: "button", class: "ds-back" }), name = h("b", { class: "ds-name" }), size = h("button", { type: "button", class: "ds-size" }), x = h("button", { type: "button", class: "ds-x" }, "×");
 	const bar = h("header", { class: "ds-bar" }, back, name, size, x), view = h("section", { class: "d-view", hidden: "" }, bar);
+	let plain: { el: HTMLElement; focus: HTMLElement | null } | undefined;
 	const tiles = new Map<string, Tile>(); // by capability: each document he opened
 	let tile: Tile | undefined, from: HTMLElement | undefined; // tile: the one shown last; from: what opened it in the conversation; none when he came from the facts
 	const wide = (on: boolean) => {
@@ -28,8 +29,9 @@ export function mountDocSheet(host: HTMLElement, fullScreen: (on: boolean) => vo
 	/** The focus goes along only from the sheet: he may be in the message box while a document is beside it. */
 	const free = () => !document.activeElement || document.activeElement === document.body || host.contains(document.activeElement);
 	const facts = () => {
-		const go = free();
+		const go = free(), prior = plain;
 		reset();
+		if (prior) { if (go) (prior.focus?.isConnected ? prior.focus : host.querySelector<HTMLElement>(".load-back"))?.focus(); return; }
 		if (go) ([...host.querySelectorAll<HTMLElement>(".d-doc")].find((b) => b.querySelector("b")?.textContent === tile?.path) ?? host.querySelector<HTMLElement>(".d-x"))?.focus();
 	};
 	const close = () => {
@@ -42,6 +44,7 @@ export function mountDocSheet(host: HTMLElement, fullScreen: (on: boolean) => vo
 		for (const [cap, t] of tiles) if (t !== tile && docGone(cap)) (t.closed?.(), t.body().remove(), tiles.delete(cap));
 	};
 	function reset() {
+		if (plain) { plain.el.remove(); plain = undefined; name.textContent = name.title = ""; }
 		delete host.dataset.doc;
 		view.hidden = true;
 	}
@@ -49,7 +52,19 @@ export function mountDocSheet(host: HTMLElement, fullScreen: (on: boolean) => vo
 	size.onclick = () => wide(host.dataset.doc !== "wide");
 	x.onclick = close;
 	return {
+		/** A private reading is never a cached document, Markdown, a URL, or a form. */
+		text(title: string, text: string, note?: string) {
+			reset(); from = undefined;
+			for (const t of tiles.values()) t.body().hidden = true;
+			const el = h("div", { class: "doc-tile" }, h("div", null, note), h("div", { class: "doc-text" }, h("pre", { class: "doc-pre" }, text)));
+			plain = { el, focus: document.activeElement as HTMLElement | null };
+			back.textContent = `‹ ${m.load_title()}`; name.textContent = name.title = title;
+			x.setAttribute("aria-label", m.close()); view.append(el);
+			if (!host.contains(view)) host.append(view);
+			view.hidden = false; wide(false); back.focus({ preventScroll: true });
+		},
 		show(unit: string, card: DocCard) {
+			if (plain) reset();
 			from = host.classList.contains("full") ? (host.dataset.doc ? from : undefined) : (document.activeElement as HTMLElement | null) ?? undefined;
 			tile = docTile(unit, card, true);
 			tiles.set(card.cap, tile);

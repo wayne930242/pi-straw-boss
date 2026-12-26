@@ -20,10 +20,10 @@ import { drawWorkspace } from "./workspace.ts";
 // place with the map's keyed `sync` and unit plates, so state changes animate the same way on every route. This file is their coordinator: it owns the
 // Scene they draw from (route, net, cards, the open session's header, model, and context), applies what the page tells it, and calls them to draw.
 
-export interface FocusDeps extends Pick<DossierDeps, "rest"> { /** Goes to a session in place of the history entry shown. */ follow(route: NetRoute): void; data(key: string): Data; restart(): void; openTile(tile: Tile, focus?: boolean): void; embedTerminal(key: string, name: string, host: HTMLElement): Promise<() => void>; online(): boolean; /** The page is in ADE (ade.ts). */ ade?(): boolean }
+export interface FocusDeps extends Pick<DossierDeps, "rest" | "reading" | "tools"> { /** Goes to a session in place of the history entry shown. */ follow(route: NetRoute): void; data(key: string): Data; restart(): void; openTile(tile: Tile, focus?: boolean): void; embedTerminal(key: string, name: string, host: HTMLElement): Promise<() => void>; online(): boolean; /** The page is in ADE (ade.ts). */ ade?(): boolean }
 const MAX_QUEUE = 200;
 
-export function mountFocus({ follow, data, restart, openTile, embedTerminal, online, ade, rest }: FocusDeps) {
+export function mountFocus({ follow, data, restart, openTile, embedTerminal, online, ade, rest, reading, tools }: FocusDeps) {
 	const $ = (id: string) => document.getElementById(id)!;
 	const [wsView, sessionView, dossierView] = ["ws-view", "session-view", "dossier"].map($) as HTMLElement[];
 	const scene: Scene = { route: { view: "map" }, cards: {} };
@@ -32,18 +32,22 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	/** A phone's Info opens the dossier over the full-screen comms, and its × closes it. */
 	const fullScreen = (on?: boolean) => {
 		const at = document.activeElement, was = dossierView.classList.contains("full"), now = dossierView.classList.toggle("full", on);
-		if (!now) dossier.sheet.reset();
+		if (!now) { dossier.sheet.reset(); dossier.reset(); }
 		if (!ade?.() || now === was) return;
-		if (now) dossierView.querySelector<HTMLElement>(".d-x")?.focus(); // ADE's sheet takes the focus, and gives it back to its button unless he is somewhere else
+		if (now) { api.refreshDetails(); dossierView.querySelector<HTMLElement>(".d-x")?.focus(); } // ADE's sheet takes the focus, and gives it back to its button unless he is somewhere else
 		else if (!at || at === document.body || dossierView.contains(at)) sessionView.querySelector<HTMLElement>(".head-info")?.focus({ preventScroll: true });
 	};
-	const dossier = mountDossier(dossierView, scene, { openTile, fullScreen, ade, online, rest, post: (key) => answerPost(key, () => data(key).post) });
+	const dossier = mountDossier(dossierView, scene, { openTile, fullScreen, ade, online, rest, reading, tools, files: () => reading?.files ?? session.chat?.files?.() ?? [], post: (key) => answerPost(key, () => data(key).post) });
 	const session = mountSession(scene, {
 		view: sessionView, data, openTile, embedTerminal, online, fullScreen, ade, openDoc: (unit, card) => dossier.show(unit, card),
 		opened: () => (queue.splice(0).forEach(apply), drawSession()),
 	});
+	let latest: string | undefined;
 	function apply(e: HistoryEvent) {
 		session.chat?.apply(e);
+		// History already streams the end of each model turn and each compaction. No second clock.
+		const turn = e.items?.findLast(it => it.kind === "assistant" || it.type === "compaction");
+		if (turn && latest !== turn.id) { latest = turn.id; void dossier.turn(); }
 		for (const it of e.items ?? []) if (it.kind === "assistant") [scene.model, scene.ctx] = [it.model ?? scene.model, it.ctx ?? scene.ctx];
 	}
 	function drawSession() {
@@ -74,7 +78,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 		refreshDetails: () => { const s = subject(scene); if (s) dossier(s); },
 		details: fullScreen,
 		/** Escape in a document that ADE's sheet shows (docsheet.ts); false when it shows none. */
-		docStep: () => dossier.sheet.step(),
+		docStep: () => dossier.sheet.step() || dossier.back(),
 		locate: (key: string) => locate(scene.net, key),
 		show(requested: NetRoute, before: NetRoute, from?: DOMRect) {
 			[asked, previous] = [requested, before];
@@ -91,6 +95,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 			if (!moving && (next.view !== "session" || next.key !== key)) dossier.sheet.drop();
 			if (next.view !== "session" || next.key !== key) session.leaveMode();
 			if (next.view === "session" && next.key !== key) {
+				latest = undefined;
 				[scene.info, scene.model, scene.ctx, queue, stale] = [undefined, undefined, undefined, [], false];
 				session.open(next.key);
 			} else if (next.view === "session" && next.at !== at) session.reveal(next.at);

@@ -52,12 +52,14 @@ const zenDemo = __LIVE__ ? null : new URLSearchParams(location.search).get("zen"
 const phaseDemo = __LIVE__ ? null : new URLSearchParams(location.search).get("phase");
 if (phaseDemo === "day" || phaseDemo === "night") forcePhase(phaseDemo);
 const toolsSample = __LIVE__ ? null : new URLSearchParams(location.search).get("toolbox"), toolsDemo = toolsSample !== null;
-const demoStore = new Map<string, string>([[KEYS.mode, toolsDemo ? "ade" : "1"]]);
-if (toolsDemo) {
+let loadedSample = __LIVE__ ? null : new URLSearchParams(location.search).get("loaded");
+const demoStore = new Map<string, string>([[KEYS.mode, toolsDemo || loadedSample !== null ? "ade" : "1"]]);
+if (loadedSample !== null) demoStore.set(KEYS.adeAgent, "ade/loaded");
+if (toolsDemo || loadedSample !== null) {
 	demoStore.set(KEYS.viewAde, phaseDemo === "day" ? "storybook" : "quiet");
 	demoStore.set(KEYS.toolboxStarted, "0");
 }
-const env = zenDemo || toolsDemo ? { ...domEnv(), storage: { getItem: (key: string) => demoStore.get(key) ?? localStorage.getItem(key), setItem: (key: string, value: string) => void demoStore.set(key, value) } } : domEnv();
+const env = zenDemo || toolsDemo || loadedSample !== null ? { ...domEnv(), storage: { getItem: (key: string) => demoStore.get(key) ?? localStorage.getItem(key), setItem: (key: string, value: string) => void demoStore.set(key, value) } } : domEnv();
 const mode = mountMode(env.storage);
 /** The mode's own look, when the page shows one: the mode alone says until the core knows the route (pagecore.ts `own`). */
 let own = () => ownFace({ mode: mode.now(), settings: false });
@@ -79,7 +81,7 @@ let focus: Focus | undefined, loading: Promise<Focus> | undefined;
 const withFocus = (call: (f: Focus) => void) => (focus ? call(focus) : void loading?.then(call));
 function loadFocus() {
 	loading ??= import("./views.ts").then(({ mountFocus }) => {
-		focus = mountFocus({ follow: (route) => router.go(route, true), data, restart: () => stream.restart(), openTile, embedTerminal: (key, name, host) => embed(key, name, host, { keys: false }), online: core.online, ade: inAde, rest: () => ade?.mountRest });
+		focus = mountFocus({ reading: fixture?.reading, tools: target => void ade?.openTools(target), follow: (route) => router.go(route, true), data, restart: () => stream.restart(), openTile, embedTerminal: (key, name, host) => embed(key, name, host, { keys: false }), online: core.online, ade: inAde, rest: () => ade?.mountRest });
 		focus.show(netOf(core.current), netOf(core.current));
 		if (core.latest) focus.net(core.latest);
 		return focus;
@@ -315,6 +317,13 @@ function forward(kind: "history" | "cards", raw: string) {
 		const value = JSON.parse(raw);
 		if (kind === "history") zen?.history(value as HistoryEvent);
 		withFocus((f) => (kind === "history" ? f.history(value as HistoryEvent) : f.cards(value)));
+		if (!__LIVE__ && loadedSample !== null && kind === "history") {
+			const sample = loadedSample; loadedSample = null;
+			withFocus(f => {
+				f.details(true);
+				if (sample !== "info" && sample !== "11a") el("dossier").querySelector<HTMLButtonElement>(".load-open")?.click();
+			});
+		}
 	} catch {} // the next event replaces it
 }
 

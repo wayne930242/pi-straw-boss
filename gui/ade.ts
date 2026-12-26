@@ -70,8 +70,8 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		list.el.hidden = false; menu.onclick = drawer; menu.setAttribute("aria-label", m.ade_list());
 		if (focus) (list.el.closest(".drawer") ? menu : list.tools).focus();
 	}
-	list.tools.onclick = openTools;
-	async function openTools() {
+	list.tools.onclick = () => openTools();
+	async function openTools(target?: import("../src/contracts/loaded.ts").LoadedTarget) {
 		if (tools || list.el.hidden) return;
 		const panel = list.el.closest<HTMLElement>(".drawer");
 		if (panel && !panel.inert) drawer();
@@ -83,7 +83,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		menu.onclick = () => leave(); menu.after(el);
 		try {
 			const mount = await loadTools();
-			if (tools === current) current.box = mount({ el, prefs, leave: () => leave() });
+			if (tools === current) current.box = mount({ el, prefs, target, leave: () => leave() });
 		} catch {
 			if (tools !== current) return;
 			leave(); list.tools.textContent = `${m.tb_title()} · ${m.ade_retry()}`;
@@ -119,7 +119,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		if (net) list.draw(net, term ? term.id : "key" in at ? at.key : at.view === "head" ? net.head?.key : undefined);
 	}
 	return {
-		mountRest,
+		mountRest, openTools,
 		/** `on`: the page is in ADE, and not on the settings page. `shown`: the session the route stands for (pagecore.ts `drawn`). */
 		draw(on: boolean, snap: Net | undefined, to: Route, shown: Route) {
 			if (!on || (tools && formatRoute(route) !== formatRoute(to))) leave(false);

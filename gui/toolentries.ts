@@ -4,6 +4,13 @@ import { getLocale } from "./paraglide/runtime.js";
 import { m } from "./sentences.ts";
 import { extraTitle, localWords, roleText, settingTitle } from "./toolcopy.ts";
 
+import type { LoadedTarget } from "../src/contracts/loaded.ts";
+
+/** Match a loaded file by its toolbox identity, not a label two entries might share. */
+export function loadedEntry(v: ToolboxView, target: LoadedTarget) {
+	const rows = entries(v, target.kind, "", []).filter(r => target.id ? key(r) === target.id : r.kind === "skills" && r.data.name === target.name && r.data.folder === target.folder);
+	return rows.length === 1 ? rows[0] : undefined;
+}
 export const kinds = { packages: m.tb_packages, skills: m.tb_skills, rules: m.tb_rules, roles: m.tb_roles, updates: m.tb_updates };
 export type Kind = keyof typeof kinds;
 export type Entry = { kind: "packages" | "updates"; data: ToolboxPackage } | { kind: "preview"; data: PackagePreview } |

@@ -224,6 +224,8 @@ export function createControl({ stateDir, loaded, toolbox, auto, asks, board, li
 		}
 		if (scope === "toolbox") {
 			if (operate) return no(403, OPERATE_REFUSED, "The toolbox belongs to this computer.");
+			// Read existing toolbox words without starting a description job, even on this computer.
+			if (!action && toolbox && key === "labels") return toolbox("read", json, true);
 			return !action && toolbox ? toolbox(key, json, remote) : no(404, "not_found", "No such action.");
 		}
 		// A unit of a box this computer operates (operatehost.ts): the guards that belong to this end come first (the composer's text as a paired device's, a secret never from a page), and the box runs its own again (§7).

@@ -24,11 +24,13 @@ export function demoToolbox(project?: string, paired = false): ToolboxView {
 		if (["pi-team-work", "pi-mcp-adapter"].includes(p.name)) p.scope = "project";
 		else p.updatable = false;
 	}
+	const rules = demoRules();
+	if (project === "harbor") rules.push({ ...rules[0], id: "harbor-rule", scope: "project", original: "~/work/harbor/AGENTS.md", generated: false, words: words("Harbor API rules", "Run the rounding tests.", "Harbor API 的約定", "執行捨入測試") });
 	const notes = demoNotes();
 	for (const p of packages) if (p.newer) p.notes = notes.shift();
 	return {
-		project, checked: true, projects: [{ id: "canal", name: "Canal Site" }, { id: "orchard", name: "Orchard" }], canInstall: !paired, packages,
-		skills: demoSkills(), rules: demoRules(), roles: demoRoles(),
+		project, checked: true, projects: [...(project === "harbor" ? [{ id: "harbor", name: "Harbor API" }] : []), { id: "canal", name: "Canal Site" }, { id: "orchard", name: "Orchard" }], canInstall: !paired, packages,
+		skills: demoSkills(), rules, roles: demoRoles(),
 		tasks: { coding: [models[1]], "complex-coding": [models[0]], review: [models[0]] }, models: [...models], modelNames,
 		revision: "demo-1", changed: [], elsewhere: [], question: { idle: 2, busy: 1, agents: [{ name: "main", busy: false }, { name: "review", busy: false }, { name: "images", busy: true }] },
 	};

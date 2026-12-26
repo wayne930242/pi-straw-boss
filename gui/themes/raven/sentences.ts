@@ -108,6 +108,8 @@ export const SENTENCES: SentencePack = {
 		zen_wait_placeholder_head: "回覆鴉閣",
 		stat_agents: "眷屬",
 		ade_list: "眷屬",
+		load_old_pi: "這位眷屬用的 pi 太舊，只說得出總量，說不出每一部分。",
+		load_reload: "這位眷屬還在用舊版。按訊息框下的「重新載入」，再打開這裡，就看得到。",
 		ade_search: "搜尋眷屬",
 		ade_none: "找不到符合的眷屬。改用名稱裡的幾個字，或清空搜尋。",
 		ade_new: "新增眷屬",

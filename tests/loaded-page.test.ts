@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { El, page, sessionGlobals } from "./fake-dom.ts";
+import { mountDossier } from "../gui/dossier.ts";
+import { subject } from "../gui/scene.ts";
+import { mountToolbox } from "../gui/toolbox.ts";
+import { demoToolbox } from "../gui/demo-toolbox.ts";
+import { createPrefs } from "../gui/prefs.ts";
+import type { LoadedList, LoadedTarget } from "../src/contracts/loaded.ts";
+
+sessionGlobals();
+const tick = () => new Promise<void>(r => setImmediate(r));
+const target: LoadedTarget = { kind: "rules", name: "AGENTS.md", id: "rule-0" };
+const second = { kind: "rest", tokens: 5, rows: [] } as const;
+const list = (first: boolean): LoadedList => {
+	const g = { kind: "rules" as const, tokens: first ? 10 : 2, rows: [{ kind: "rule" as const, tokens: first ? 10 : 2, name: target.name, id: "stable", preview: "<img> sample", target }] };
+	const rest = { ...second, rows: [] };
+	return { total: g.tokens + 5, window: 100, estimated: false, at: 80, groups: first ? [g, rest] : [rest, g] };
+};
+
+test("Details reads once per opening and turn, keeps folds on reorder, opens plain text on demand and forgets it on close", async () => {
+	const host = new El("div"), calls: (string | undefined)[] = []; page.body.replaceChildren(host);
+	const scene = { route: { view: "session", ws: "w", key: "a" }, net: { bases: [{ id: "w", label: "W", tabs: [], outside: [{ key: "a", name: "a", role: "main", mark: "working", subs: [] }] }] }, cards: {} } as never;
+	const deps = { openTile() {}, fullScreen() {}, ade: () => true, loadSheet: async () => (await import("../gui/loaded.ts")).mountLoaded,
+		reading: { read: async (_key: string, id?: string) => { calls.push(id); return id ? { text: "<script>private</script>", cut: true } : list(calls.length === 1); }, labels: async () => demoToolbox() } };
+	const draw = mountDossier(host as never, scene, deps);
+	const part = (selector: string) => { const el = host.querySelector(selector); assert.ok(el, selector); return el; };
+	draw(subject(scene)!); assert.deepEqual(calls, []); const open = part(".load-open");
+	await import("../gui/loaded.ts"); open.click(); await tick(); draw(subject(scene)!);
+	assert.deepEqual(calls, [undefined]); part('[data-fold="rules"]').click(); part('[data-fold="stable"]').click();
+	assert.equal(part(".load-preview").textContent, "<img> sample"); assert.ok(!host.querySelector("img"));
+	draw.turn(); await tick(); assert.deepEqual(calls, [undefined, undefined]); assert.equal(part(".load-row").dataset.fold, "rest");
+	assert.equal(part('[data-fold="stable"]').getAttribute("aria-expanded"), "true");
+	part(".load-full").click(); await tick(); assert.equal(calls.at(-1), "stable");
+	assert.match(part(".doc-tile").textContent, /64,000/); assert.equal(part(".doc-pre").textContent, "<script>private</script>");
+	assert.ok(draw.sheet.step()); assert.ok(!host.textContent.includes("private")); assert.ok(part(".load-preview"));
+	draw.reset(); draw.turn(); assert.equal(calls.length, 3); assert.ok(!host.textContent.includes("sample"));
+});
+
+test("a toolbox link selects that entry, including on a narrow screen, without sending a change", async t => {
+	const el = new El("section"), calls: string[] = []; page.body.replaceChildren(el);
+	const box = mountToolbox({ el: el as never, prefs: createPrefs(localStorage), leave() {}, target: { kind: "rules", name: "browser.md", id: "rule-2" } }, async ask => { calls.push(ask.op); return demoToolbox(); });
+	t.after(() => box.close()); await tick();
+	assert.ok(el.querySelector('[data-entry="rule-2"]')); assert.match(el.querySelector(".tb-read")!.textContent, /browser/i); assert.deepEqual(calls, ["read"]);
+});

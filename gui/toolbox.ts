@@ -1,15 +1,16 @@
+import type { LoadedTarget } from "../src/contracts/loaded.ts";
 import type { PackagePreview, ToolboxError, ToolboxRequest, ToolboxSearch, ToolboxView } from "../src/contracts/toolbox.ts";
 import { h, nodes } from "./dom.ts";
 import { post } from "./post.ts";
 import type { createPrefs } from "./prefs.ts";
 import { aim } from "./render.ts";
 import { m } from "./sentences.ts";
-import { button, canStart, entries, errors, group, key, kinds, label, line, note, picker, scopeName, title, updates, type Entry, type Kind } from "./toolentries.ts";
+import { button, canStart, entries, errors, group, key, kinds, label, line, loadedEntry, note, picker, scopeName, title, updates, type Entry, type Kind } from "./toolentries.ts";
 import { changeBar, elsewhere, receipt, type Receipt } from "./toolbar.ts";
 import { failure, readEntry, starter, switchFor, tag, type Actions } from "./toolread.ts";
 
 export type Send = (ask: ToolboxRequest) => Promise<ToolboxView | PackagePreview | ToolboxSearch | ToolboxError>;
-export interface ToolDeps { el: HTMLElement; prefs: ReturnType<typeof createPrefs>; leave(): void }
+export interface ToolDeps { target?: LoadedTarget; el: HTMLElement; prefs: ReturnType<typeof createPrefs>; leave(): void }
 const sendLive: Send = async ({ op, ...body }) => {
 	const answer = await post(`toolbox/${op}`, body);
 	if (!answer.ok && !Object.hasOwn(errors, String(answer.body.error))) return { error: "unavailable", reason: answer.body.reason || "" };
@@ -21,9 +22,9 @@ type Menu = "scope" | "kinds" | "model" | "author";
 
 /** Reads and changes share one generation; a newer intent invalidates an older read, never an in-flight write.
  * Registry results have their own lifetime: typing or narrowing to a phone invalidates them without losing a save. */
-export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLive) {
+export function mountToolbox({ el, prefs, leave, target }: ToolDeps, send: Send = sendLive) {
 	const phone = matchMedia("(max-width: 640px)"), compact = matchMedia("(max-width: 839px)");
-	let view: ToolboxView | undefined, project: string | undefined, kind: Kind = "packages", selected = "", detail = false, menu: Menu | undefined;
+	let view: ToolboxView | undefined, project = target?.project, kind: Kind = target?.kind ?? "packages", selected = "", detail = false, menu: Menu | undefined;
 	let first = false, started = prefs.get("toolboxStarted"), full = false, workflow = true, closed = false;
 	let generation = 0, looking = 0, pending: ToolboxRequest | undefined, slow = false, checking = false;
 	let found: PackagePreview[] = [], searching = false, pasted = false, saved: Receipt | undefined, notice = "";
@@ -103,7 +104,13 @@ export function mountToolbox({ el, prefs, leave }: ToolDeps, send: Send = sendLi
 			}
 			if (!canStart(answer) || !local()) first = false;
 			if (answer.elsewhere.length) notice = elsewhere(answer);
-			if (updated) draw();
+			if (initial && target) {
+				const match = loadedEntry(answer, target);
+				target = undefined; first = false;
+				if (match) { selected = key(match); detail = true; }
+				else notice = m.load_missing();
+				draw(match && !compact.matches ? `hit:${selected}` : match ? "tb-up" : "search");
+			} else if (updated) draw();
 			else if (freshWords) patchWords(answer);
 		} else {
 			problem = { error: "error" in answer ? answer : unavailable(), ask }; draw();

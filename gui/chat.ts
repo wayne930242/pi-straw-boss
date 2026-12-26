@@ -102,7 +102,7 @@ export interface Who extends Shelf { key: string; name: string; role: string; ma
 /** `docFor` opens the document a show_doc path names while its session lists it (doc.ts), or is undefined. */
 export interface ChatDeps { /** `quiet` (Zen, docs/specs/2026-11-24-zen-f.md §3): the message under way is still ash text, with no "Writing now" tag, no caret, no motion, and no live region (a region that grows every 2 s would be read again and again). */ live?: "quiet"; who(): Who; link(name: string): HTMLAnchorElement | undefined; docFor?(path: string): (() => void) | undefined; /** The session route's log: for the head it shows the words only (docs/specs/2026-11-06-head-page-minimal.md). Zen's companion log leaves it out and shows the head's cards as before. */ page?: boolean; /** Whether the unit is a remote base's and its box takes no input now (unreachable or ended): its blocks cannot be submitted, with box_answer_blocked shown. Read at every answer and at `box()`. Without it the unit is local. */ away?(): boolean; /** The net, where a notice's sender (`name (id)`, towerturns.ts `senderOf`) is looked up (senders.ts): its role and kind give the notice its icon where the view draws senders. */ net?(): Net | undefined }
 /** `reveal` opens the log at an entry (scrolled into view and lit), or with none at the newest entry. `log` is the scrolling log, a focus target. `docs` shows Open beside on the show_doc cards whose document is listed now. */
-export interface Chat { apply(event: HistoryEvent): void; reveal(at?: string): void; docs(): void; /** The unit's box may have come or gone (`ChatDeps.away`): the blocks drawn read it again. */ box(): void; /** The boss conversation's runs (src/server/runs.ts `LocalRunRow`): a divider opens each in the log, with how it ended once it has. */ runs(rows: ConversationRun[]): void; /** Draws the log again when the page went into ADE or left it. */ look(): void; /** Puts `el` after the last entry, inside what scrolls. */ tail(el: HTMLElement): void; /** The newest assistant entry, and whether the context was compacted after it or a message of his came; nothing while the log's end is not mounted. */ last(): { answer?: Item; compacted?: boolean; followed?: boolean }; log: HTMLElement }
+export interface Chat { files?(): [string, number, number][]; apply(event: HistoryEvent): void; reveal(at?: string): void; docs(): void; /** The unit's box may have come or gone (`ChatDeps.away`): the blocks drawn read it again. */ box(): void; /** The boss conversation's runs (src/server/runs.ts `LocalRunRow`): a divider opens each in the log, with how it ended once it has. */ runs(rows: ConversationRun[]): void; /** Draws the log again when the page went into ADE or left it. */ look(): void; /** Puts `el` after the last entry, inside what scrolls. */ tail(el: HTMLElement): void; /** The newest assistant entry, and whether the context was compacted after it or a message of his came; nothing while the log's end is not mounted. */ last(): { answer?: Item; compacted?: boolean; followed?: boolean }; log: HTMLElement }
 export type ConversationRun = NonNullable<TowerService["localRuns"]>[number];
 
 /** Who an assistant message is from, as its header says: the unit's role, since the page header already names the session. */
@@ -438,6 +438,17 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 			if (follow.pinned && !model.detached) toBottom();
 		},
 		tail: (el) => (foot.before(el), keep.observe(el)),
+		files() {
+			const paths = new Map<string, string>(), files = new Map<string, [string, number, number]>();
+			for (const item of model.items) {
+				for (const call of item.tools ?? []) if (call.name === "edit") paths.set(call.id, call.summary);
+				const path = item.callId && paths.get(item.callId);
+				if (!path || !item.edits || item.isError) continue;
+				const row: [string, number, number] = files.get(path) ?? [path, 0, 0];
+				row[1] += item.edits[0]; row[2] += item.edits[1]; files.set(path, row);
+			}
+			return [...files.values()];
+		},
 		last() {
 			const at = model.detached ? -1 : model.items.findLastIndex((it) => it.kind === "assistant");
 			const after = model.items.slice(at + 1);
