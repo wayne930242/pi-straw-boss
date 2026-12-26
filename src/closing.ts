@@ -39,7 +39,7 @@ export function createClosing({ cfg, s, me }: Kit, closeout?: () => Promise<unkn
 			if (close !== s.closing) return;
 			const pane = cfg.env.HERDR_PANE_ID, marked = pane ? report(cfg.run, "pane", pane, { sb_closing: "1" }).catch(() => {}) : undefined;
 			return Promise.race([marked, cfg.sleep(MARK_MS)]);
-		}).then(() => setTimeout(() => { if (close === s.closing) s.quit?.(); }, 50)); // after the answer has gone out, and the mark has (a Herdr that does not answer holds the quit for MARK_MS at most)
+		}).then(() => setTimeout(() => { if (s.closing && close === s.closing && s.quit) { s.closing.quitRequested = true; s.quit(); } }, 50)); // after the answer has gone out, and the mark has (a Herdr that does not answer holds the quit for MARK_MS at most)
 		return undefined;
 	};
 }

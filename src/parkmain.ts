@@ -3,7 +3,7 @@ import { execFileExe } from './exe.mjs';
 import { checkObligations } from './pool/wrapobligations.ts';
 import { leadSessions } from './lead.ts';
 import { changePark, dropWrapped, parkRole, parkedRoles, wakeParked } from './roles.ts';
-import { fileRefusal, sessionHeader, sessionsDir } from './revive.ts';
+import { fileRefusal, noteMissed, sessionHeader, sessionsDir } from './revive.ts';
 import { waitsInQueue } from './queued.ts';
 import { towerRunsEnabled } from './server/towerruns.ts';
 import { report } from './herdr.ts';
@@ -57,7 +57,16 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	};
 	let pending: { input: unknown; file: string; session: string; closingAt?: number; settling?: boolean } | undefined;
 	let generation = 0;
-	const cancel = () => {
+	const cancel = (late?: string) => {
+		// pi drains input between shutdown() and session_shutdown. Once asked to quit it cannot stay open.
+		if (s.closing?.quitRequested) {
+			if (pending && s.closing.parking) {
+				if (late) noteMissed(guiDir, pending.file, cfg.now(), 'input during shutdown', late);
+				wakeParked(guiDir, pending.session, 'A message arrived while this pane was closing.');
+				return true;
+			}
+			return;
+		}
 		generation++;
 		if (pending?.closingAt !== undefined) changePark(guiDir, pending.file, pending.closingAt, () => undefined);
 		pending = undefined;
@@ -93,6 +102,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	}
 	async function request(c: ExtensionContext, input: unknown) {
 		if (input === false) {
+			if (s.closing?.quitRequested) throw new Error('Too late to cancel: pi is already quitting');
 			if (!pending && !s.closing?.wrapSession) throw new Error('No parking or wrap to cancel');
 			cancel(); return 'Cancelled. This session stays open.';
 		}
@@ -101,9 +111,11 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		pending = { input, file, session };
 		return 'Parking accepted. End your turn now; new input or boss_wrap {park:false} cancels before close. No pool post or ticket.';
 	}
-	pi.on('input', () => cancel());
+	pi.on('input', e => { if (cancel(e.text)) return { action: 'handled' }; });
 	pi.on('message_start', ({ message }) => {
-		if ((pending || s.closing?.wrapSession) && (message.role === 'user' || message.role === 'custom')) cancel();
+		if ((pending || s.closing?.wrapSession) && (message.role === 'user' || message.role === 'custom')) {
+			cancel(typeof message.content === 'string' ? message.content : message.content.map(part => part.type === 'text' ? part.text : '[attachment]').join('\n'));
+		}
 	});
 	pi.on('agent_start', () => { if (pending || s.closing?.wrapSession) cancel(); });
 	pi.on('tool_result', e => {

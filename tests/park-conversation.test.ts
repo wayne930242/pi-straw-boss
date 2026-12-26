@@ -14,7 +14,7 @@ import { ledgerOfBranch } from '../src/todo/replay.ts';
 import { World, PROMPT_DIR, type Peer, until } from './fakes.ts';
 
 // Real pi AgentSession, extension, transcript, watchdog process and opener. Only the model and the Herdr and broker transports stay offline.
-for (const mode of ['check', 'sender cap', 'by hand', 'server restart after join'] as const) test(`resume the same pi file once with every message and its old facts: ${mode}`, async t => {
+for (const mode of ['check', 'sender cap', 'by hand', 'server restart after join', 'late input'] as const) test(`resume the same pi file once with every message and its old facts: ${mode}`, async t => {
 	const world = new World(), { herdr, broker, stateDir } = world;
 	const agentDir = realpathSync(mkdtempSync(join(tmpdir(), 'pi-park-rehearsal-'))), cwd = join(agentDir, 'project'), root = join(agentDir, 'sessions');
 	mkdirSync(cwd); mkdirSync(root);
@@ -67,6 +67,7 @@ for (const mode of ['check', 'sender cap', 'by hand', 'server restart after join
 	assert.match(result, /Parking accepted/);
 	await until(first.shutdown, 'pi shutdown after settle');
 	const file = first.manager.getSessionFile()!, role = recordPath(stateDir, file);
+	if (mode === 'late input') await first.session.extensionRunner.emit({ type: 'input', text: 'Please verify box LARCH.', source: 'interactive' });
 	await quit(); await world.quiet();
 	assert.equal(herdr.panes.some(p => p.pane_id === 'wA:p1'), false);
 	assert.equal(loadRecord(role)?.ended?.reason, 'parked');
@@ -89,7 +90,7 @@ for (const mode of ['check', 'sender cap', 'by hand', 'server restart after join
 	const open = opener({ run, sessions, sessionsRoot: root, cwd, stateDir, workspaceId: 'wA', tower: () => ({ id: tower.id, name: tower.name }), sleep: async () => { await next; }, send });
 	const server = () => createDeadWatch({ stateDir, run, sessions, root, now: () => now, recovering: () => false, workspaces: async () => [{ workspace: 'wA' }],
 		log() {}, notice: () => false, parking: { red: () => false, answered: () => false, deliver: (_ws: string, to: string, text: string) => send(to, text), revive: (_ws, r) => open.revive(r) } });
-	await server().sweep(); if (!manual) assert.equal(launches, 0);
+	await server().sweep(); if (!manual && mode !== 'late input') assert.equal(launches, 0);
 	now += 5 * 60000; await server().sweep(); await server().sweep();
 	assert.equal(launches, manual ? 0 : 1, JSON.stringify(loadRecord(role)?.park));
 	assert.equal(deliveries, 1); assert.deepEqual(readLedger(stateDir, file).missed, []);
@@ -99,7 +100,7 @@ for (const mode of ['check', 'sender cap', 'by hand', 'server restart after join
 	assert.equal(ledgerOfBranch(second.manager.getBranch())?.tasks[0]?.subject, 'Build window');
 	assert.ok(second.session.getActiveToolNames().includes('boss_wrap'));
 	assert.match(message, /parked this conversation/);
-	if (manual) assert.equal(message.match(/LARCH/g)?.length, 1);
+	if (manual || mode === 'late input') assert.equal(message.match(/LARCH/g)?.length, 1);
 	else { assert.match(message, /check completed/); assert.match(message, /Untrusted check output.*done/); }
 	assert.equal(readLedger(stateDir, file).attempts.length, 0);
 	second.faux.setResponses([context => fauxAssistantMessage(JSON.stringify(context.messages).match(/crate number is ([A-Z]+-\d+)/)?.[1] ?? 'unknown')]);

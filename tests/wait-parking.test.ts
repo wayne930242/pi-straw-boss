@@ -101,6 +101,15 @@ test('closing the last pane cannot strand the parked records', async () => {
 	await assert.rejects(w.ask(), /last pane/);
 });
 
+test('late input after the quit request does not undo an ordinary wrap', async () => {
+	const w = await rig(); w.ledger.commit([]);
+	const call = w.a.tool('boss_wrap', { summary: 'Done' });
+	await until(() => w.a.dialogs.length, 'confirm wrap'); w.a.dialogs.at(-1)!.settle(true); await call;
+	await until(() => w.a.stopped, 'irreversible quit');
+	await w.a.fire('input', { source: 'interactive', text: 'late' }); await w.a.fire('agent_start');
+	assert.ok(loadRecord(w.role)?.wrapped);
+});
+
 test('a tower that cannot reopen this file never lets it close', async () => {
 	const w = await rig();
 	writeFileSync(join(w.dir, 'config.json'), JSON.stringify({ towerRuns: { enabled: false } }));
