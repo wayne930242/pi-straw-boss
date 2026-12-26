@@ -4,7 +4,7 @@ import { h } from "./dom.ts";
 import { post } from "./post.ts";
 import { readLoaded, usageShare as share } from "./loadread.ts";
 import { m } from "./sentences.ts";
-import { extensionName } from "./toolcopy.ts";
+import { extensionName, typePackage } from "./toolcopy.ts";
 import { loadedEntry, packageTitle, title } from "./toolentries.ts";
 
 export interface Reading {
@@ -53,14 +53,14 @@ export function mountLoaded({ key, total, initial, reading = live, back, close, 
 			case "user": return m.load_user();
 			case "summary": return r.name === "branchSummary" ? m.load_branch() : m.load_summary();
 			case "package": return r.name === "builtin" ? "pi" : packageTitle(r.name);
-			case "extension": return extensionName(r.name) ?? r.name;
+			case "extension": { const owner = typePackage(r.name); return owner ? packageTitle(owner) : extensionName(r.name) ?? r.name; }
 			default: return r.name;
 		}
 	}
 	function detail(r: LoadedRow, count: number) {
 		const summary = r.kind === "summary" && r.name !== "branchSummary";
 		const source = summary && r.time ? m.load_origin({ time: new Date(r.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) }) : r.kind === "skill" ? r.name : r.source;
-		const note = r.kind === "extension" ? (extensionName(r.name) ? "Straw Boss" : m.load_unknown()) : summary ? m.load_saved() : r.kind === "rule" ? m.load_rule() : r.kind === "skill" ? m.load_skills({ n: number(count) }) : undefined;
+		const note = r.kind === "extension" ? typePackage(r.name) ?? (extensionName(r.name) ? "Straw Boss" : m.load_unknown()) : summary ? m.load_saved() : r.kind === "rule" ? m.load_rule() : r.kind === "skill" ? m.load_skills({ n: number(count) }) : undefined;
 		const target = r.target, entry = target && labels.get(target.project ?? "");
 		const link = target && (!entry || loadedEntry(entry, target)) && button("ade-act", r.kind === "rule" ? m.load_edit() : m.load_off(), () => tools(target));
 		const read = button(`load-full${link ? "" : " ade-act"}`, m.load_full(), async () => {

@@ -7,6 +7,7 @@ import { mountToolbox } from "../gui/toolbox.ts";
 import { demoReading, loadedNet, sampleOf } from "../gui/demo-loaded.ts";
 import { mountLoaded } from "../gui/loaded.ts";
 import { demoToolbox } from "../gui/demo-toolbox.ts";
+import { packageTitle } from "../gui/toolentries.ts";
 import { createPrefs } from "../gui/prefs.ts";
 import type { LoadedList, LoadedTarget } from "../src/contracts/loaded.ts";
 
@@ -61,7 +62,8 @@ test("an opening estimate and identifiable extension names, even with no definit
 		groups: [{ kind: "extensions", tokens: 30, rows: ["team_work", "memory-context", "straw-tower"].map(name => ({ kind: "extension", name, id: name, tokens: 10, preview: "abc" })) }] }) };
 	const panel = mountLoaded({ ...options, reading }); await tick();
 	assert.match(panel.el.textContent!, /no messages|還沒有對話/i);
-	for (const name of ["team_work", "memory-context"]) assert.ok(panel.el.textContent!.includes(name));
+	assert.ok(panel.el.textContent!.includes("team_work"));
+	assert.ok(panel.el.textContent!.includes(packageTitle("@pify/memory")) && !panel.el.textContent!.includes("memory-context"), "a type whose package is known has its name");
 	assert.doesNotMatch(panel.el.textContent!, /straw-tower|unknown source|分不出是誰加的/i);
 	panel.el.querySelector<HTMLElement>('[data-fold="team_work"]')!.click(); assert.match(panel.el.textContent!, /unknown source|分不出是誰加的/i);
 	panel.dispose();

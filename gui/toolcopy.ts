@@ -18,7 +18,9 @@ export function extraTitle(name: string) {
 	return pair && say(...pair);
 }
 
-// Only sb's message types have a known owner. Other extensions' section names stand as written.
+// Only sb's message types and the ones listed here have a known owner. Other extensions' section names stand as written.
+const packageTypes = new Map([["memory-context", "@pify/memory"]]);
+export const typePackage = (type: string) => packageTypes.get(type);
 const extensionNames = new Map<string, () => string>([
 	["straw-tower", m.load_tower], ["straw-link", m.load_link], ["straw-auto", m.auto_chip_off], ["straw-boss", m.load_role],
 	["straw-boss-ally", m.load_link], ["straw-boss-topic", m.load_topic], ["straw-boss-factory", m.load_role], ["straw-boss-rotation-user-input", m.load_rotation],
