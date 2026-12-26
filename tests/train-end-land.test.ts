@@ -78,6 +78,19 @@ test("a car that joined the ended train before its first assemble lands from the
 	assert.match((await trainCar(integratorDeps(w), landed(pushed), integratorCtx(forwardEntry(COORD)))).text, /^Car T-15 is landed/);
 });
 
+test("a receipt whose ticket landed at a newer head on another, ended train is landed there: git says whether the merge holds the received head, not that train's list of heads", async () => {
+	const { w, pushed } = await lost(), other = "2026-11-06-z", ctx = integratorCtx(forwardEntry(COORD));
+	w.opens.set(`acme/${other}`, { main: "sess-other", sender: INTEG, pane: "wA:p8", train: { project: "acme", code: other }, kept: { base: "develop", heads: [SHA_B], url: PUBLIC_URL } });
+	writeBoard(w.stateDir, { ...board, code: other, cars: [{ ...board.cars[0]!, head: SHA_B }] });
+	await assert.rejects(trainCar(integratorDeps(w), landed(pushed, { carrier: other }), ctx), /holds no open of train 2026-11-06-z/, "a train that has not ended");
+	// It finished as trains do, by its land step: no end.json.
+	writeBoard(w.stateDir, { ...board, code: other, cars: [{ ...board.cars[0]!, head: SHA_B }], steps: [board.steps[0]!, { ...board.steps[1]!, status: "completed", outcome: "passed" }] });
+	await assert.rejects(trainCar(integratorDeps(w), landed(pushed, { carrier: other }), ctx), /received head .* is not an ancestor/, "the newer head left the received one behind");
+	w.merged(pushed, SHA_A, other);
+	assert.match((await trainCar(integratorDeps(w), landed(pushed, { carrier: other }), ctx)).text, /^Car T-15 is landed/);
+	assert.deepEqual(states(w), ["received,landed"]);
+});
+
 for (const [what, row] of [["no open on record", undefined], ["an open whose row keeps no remote (written before 0.136.0)", { main: TRAIN, sender: INTEG, train: { project: "acme", code: CODE }, kept: { base: "develop", heads: [SHA_A] } }], ["an open of another integrator", { main: TRAIN, sender: "sess-integ-9", train: { project: "acme", code: CODE }, kept: { base: "develop", heads: [SHA_A], url: PUBLIC_URL } }]] as const) test(`trainrestart-F002: an ended train with ${what} lands nothing`, async () => {
 	const { w, pushed } = await lost();
 	if (row) w.opens.set(`acme/${CODE}`, row as never);

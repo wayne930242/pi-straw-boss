@@ -2,7 +2,7 @@ import { hostname } from "node:os";
 import { isAbsolute } from "node:path";
 import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/appsconfig.ts";
 import { departedBase } from "../train/departure.ts";
-import { type BoardEnd, boardPath, endOf as boardEnd, readBoard, readEnd } from "../train/board.ts";
+import { boardPath, boardState, readBoard, readEnd } from "../train/board.ts";
 import { type CarState, endOf, landedWord, type Setter, type StateEntry } from "../train/cars.ts";
 import { isObject } from "../train/spec.ts";
 import { TRAIN_KEEP_MS } from "./carkeep.ts";
@@ -149,23 +149,22 @@ export class CarLanding {
 	/** The trains as their integrators' departures (cartodos.ts). */
 	departures(): Departure[] { return [...this.trains.values()].map((t) => ({ project: t.project, code: t.code, session: t.session, integrator: t.integrator, at: t.reopened ?? t.at })); }
 
-	/** How `train end` ended a train (`end.json` beside its board), when it did and its board was not written after (a train that resumed); otherwise undefined. */
-	private trainEnded(project: string, code: string): BoardEnd | undefined {
+	/** Whether the train has ended by its own board: its land step completed, or `train end` ended it and it did not resume. */
+	private trainEnded(project: string, code: string): boolean {
 		try {
 			const file = boardPath(this.d.stateDir, project, code), board = readBoard(file), end = readEnd(file).end;
-			return board.ok ? boardEnd(board.board, end) : undefined;
-		} catch { return undefined; }
+			return board.ok && boardState(board.board, { now: 0, alive: true, ...(end ? { end } : {}) }) === "ended";
+		} catch { return false; }
 	}
 	/**
 	 * The check of a `landed` commit (`landed`): against the base and remote the open read, when this server holds the open; else, for a train `train end` ended, against the base and remotes its open's row in the tower's opener ledger keeps, which the
-	 * server read before the train existed (boss 2026-12-03, review trainrestart-F002). Nothing the checkout names now is read: the train could have rewritten it. A row of another integrator, without the car's head, or without a remote is refused.
+	 * server read before the train existed (boss 2026-12-03, review trainrestart-F002). Nothing the checkout names now is read: the train could have rewritten it. A row of another integrator or without a remote is refused; git says whether the commit holds the car's head.
 	 */
 	private async landedNow(project: string, record: TrainRecord | undefined, integrator: string, path: readonly string[], head: string, commit: string, label: string, app: string, code: string): Promise<void> {
 		if (record) return this.landed(project, record, head, commit, label, app);
 		const open = this.d.openOf?.(project, code), kept = open?.kept, none = (why: string) => refusal(`sb: the open of train ${code} ${why}, so ${label}'s commit cannot be checked against the base and remote read before the train existed`);
 		if (!open || !kept) throw none("is not in any tower's opener ledger with what it went on (it was opened before sb 0.136.0 kept that, or its row is gone)");
 		if (open.sender !== integrator && !path.includes(open.sender)) throw none(`was for integrator ${open.sender}, not ${integrator}`);
-		if (![...kept.heads, ...(kept.joined ?? [])].includes(head)) throw none(`names no car with head ${head.slice(0, 12)}`);
 		if (!kept.url && !(kept.appUrls && Object.hasOwn(kept.appUrls, app) && kept.appUrls[app])) throw none("keeps no remote it was read from");
 		await this.landed(project, { project, code, session: open.main, pane: open.pane ?? "", integrator: open.sender, ...(kept.base ? { base: kept.base } : {}), heads: kept.heads, ...(kept.url ? { url: kept.url } : {}), ...(kept.appUrls ? { appUrls: kept.appUrls } : {}), ...(kept.apps ? { apps: kept.apps } : {}), at: iso(this.d.now()) }, head, commit, label, app);
 	}
@@ -198,8 +197,8 @@ export class CarLanding {
 		if (integrator !== setter.session) throw refusal(`sb: car ${label} was received by ${receipt.by.name}, not this session: the integrator that received a car ends it`);
 		const booked = this.trainOf(project, String(receipt.train)), code = String(fields.carrier ?? receipt.train);
 		const record = fields.carrier === undefined ? booked : this.trainOf(project, code);
-		// A train `train end` ended that this server holds no open of: its integrator sets its cars' fates, `landed` checked against its workspace checkout (`landedNow`); a carrier that names that train is the same.
-		const byEnd = !record && code === String(receipt.train) && this.trainEnded(project, code) !== undefined;
+		// A train `train end` ended that this server holds no open of: its integrator sets its cars' fates, `landed` checked against its workspace checkout (`landedNow`); so is any ended train a carrier names.
+		const byEnd = !record && this.trainEnded(project, code);
 		if (byEnd || (state === "received" && !booked && this.d.openOf?.(project, String(receipt.train)))) {
 			// Neither end.json nor an open awaiting take-back proves the train is gone: check its panes (trainrestart-F001).
 			let held: string[];
@@ -208,7 +207,8 @@ export class CarLanding {
 		}
 		if (!record && !byEnd && (fields.carrier !== undefined || state === "landed")) throw refusal(`sb: this server holds no open of train ${code} (it was never opened here, or the server started again since): a train whose session is gone is ended with cli.mjs train end, and then its integrator sets its cars' fates; if the car rode another train, give its code in carrier`);
 		if (fields.carrier !== undefined && record) {
-			if (!record.heads.includes(head)) throw refusal(`sb: car ${label}'s head ${head} is not in the manifest of carrier ${code}`);
+			// A ticket can land at a newer head that holds this one: whether it did is git's word (`landed`), not the manifest's.
+			if (state !== "landed" && !record.heads.includes(head)) throw refusal(`sb: car ${label}'s head ${head} is not in the manifest of carrier ${code}`);
 			if (record.integrator !== setter.session) throw refusal(`sb: carrier ${code} was opened for another integrator`);
 		}
 		for (const t of new Set([booked, record])) if (t) { const live = await this.trainLive(t); if (live) throw refusal(live); }

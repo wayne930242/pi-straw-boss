@@ -556,7 +556,9 @@ export class CarBook {
 		}
 		if (state === "landed") {
 			const code = setter.role === "train" ? train!.code : String(fields.carrier ?? file.states.find(s => s.state === "received")?.train);
-			const plan = this.deploymentFor(project, code, file.app, file.car.head);
+			// A receipt that landed inside a newer head of another train is on no plan by its own head: that train's whole plan is the proof.
+			const listed = this.trainOf(project, code)?.heads ?? openHeads(this.d.openOf?.(project, code)?.kept ?? { heads: [] });
+			const plan = this.deploymentFor(project, code, file.app, setter.role === "main" && fields.carrier !== undefined && !listed.includes(file.car.head) ? undefined : file.car.head);
 			if ("refusal" in plan) throw refusal(plan.refusal);
 			const session = this.trainOf(project, code)?.session ?? this.d.openOf?.(project, code)?.main;
 			checkDeployment(this.d.stateDir, project, code, file.app, session, plan.targets, fields.version);
