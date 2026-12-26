@@ -7,7 +7,7 @@ export const HOUR = 3600000, DAY = 24 * HOUR;
 export const MAIL_LIMIT = 'Direct broker mail cannot wake this session; held in memory for at most 24h, lost on broker restart.';
 export interface Check { command: string; cwd: string; minutes: number }
 export interface Parked {
-	session: string; name: string; until: number; why: string; links: string[]; tickets: string[];
+	session: string; name: string; cwd?: string; until: number; why: string; links: string[]; tickets: string[];
 	check?: Check; next?: number; errors?: number; output?: string;
 	wake?: string; red?: boolean; failures?: number; failed?: string; told?: boolean;
 }
@@ -68,10 +68,11 @@ export function parkRequest(input: unknown, list: ReturnType<typeof waiting>, no
 		check = checkOf(watch);
 		if (resolve(check.cwd) !== resolve(cwd)) throw new Error('the check must run in this session’s folder');
 	}
-	return { session, name, why: input.why.trim(), until: Math.min(until, list.earliest), tickets: list.tickets, links: [...links], ...(check && { check, next: now }) };
+	return { session, name, cwd, why: input.why.trim(), until: Math.min(until, list.earliest), tickets: list.tickets, links: [...links], ...(check && { check, next: now }) };
 }
 export function validPark(p: unknown, at: number): p is Parked {
 	if (!object(p) || typeof p.session !== 'string' || !p.session || typeof p.name !== 'string' || typeof p.why !== 'string' || typeof p.until !== 'number' || p.until <= at || p.until > at + 30 * DAY) return false;
+	if (p.cwd !== undefined && (typeof p.cwd !== 'string' || !isAbsolute(p.cwd))) return false;
 	if (![p.links, p.tickets].every(a => Array.isArray(a) && a.every((x: unknown) => typeof x === 'string'))) return false;
 	if (p.check !== undefined) try { checkOf(p.check); } catch { return false; }
 	return (p.wake === undefined || typeof p.wake === 'string') && (p.output === undefined || typeof p.output === 'string');

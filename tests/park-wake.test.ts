@@ -7,6 +7,7 @@ import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } fr
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { noteMissed } from '../src/revive.ts';
 import { writeCap } from '../src/capacity.ts';
+import { directRoute } from '../src/server/towerdirect.ts';
 import { boardSeam, boardText } from '../src/boardview.ts';
 import { lookupOwners } from '../src/ownersources.ts';
 import { purgeTopics, readTopic, topicsDir, writeTopic } from '../src/topic.ts';
@@ -42,6 +43,15 @@ test('the local board, owner lookup and topic purge still see the parked main af
 	assert.match(text, /Build.*CI.*24h/); assert.doesNotMatch(text, /not-for-display/);
 	const got = await lookupOwners({ ticket: 'DEMO-23', key: 'demo-23' }, { stateDir: w.dir, live: new Map(), now: w.clock.now });
 	assert.ok(got.owners.some(o => o.session === id && o.state === 'parked' && o.relation === 'waiting'));
+});
+
+test('a route for the parked topic wakes its owner and keeps the original event until a confirmed delivery', async () => {
+	const w = rig(), notices: string[] = [];
+	writeTopic(topicsDir(w.dir), { v: 1, name: 'Build', scope: 'CI', repos: ['demo/api'], session: id, at: w.at, by: 'tower' });
+	await directRoute({ stateDir: w.dir, read: async () => ({ sessions: [], ps: [] }), handOff: async () => assert.fail('no offline hand-off'), book: () => assert.fail('nothing delivered') },
+		{ ws: 'wA', from: { id: 'sender' }, message: { id: 'req-1', text: 'Run checks.' }, reply: async () => {}, queue: note => notices.push(note), seen: () => assert.fail('still pending'), log() {} }, 'demo/api');
+	assert.match(w.read()?.wake ?? '', /route/i); assert.equal(notices.length, 1);
+	assert.ok(notices[0]!.includes(id)); assert.doesNotMatch(notices[0]!, /open one with boss_open_main/);
 });
 
 test('a second request for the parked topic wakes its owner and cannot create a duplicate', async () => {
