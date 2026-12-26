@@ -27,7 +27,7 @@ export function readParts(full: boolean) {
 		if (!p.last) return "more";
 		try {
 			const v = JSON.parse(Buffer.from(pieces.join(""), "base64").toString()) as LoadedReply;
-			if ("old" in v) return v.old === "pi" ? { old: "pi" } : undefined;
+			if ("old" in v) return v.old === "pi" ? { old: "pi", ...(v.window && count(v.window) && { window: v.window }), ...(v.total !== undefined && count(v.total) && { total: v.total }), ...(v.at !== undefined && count(v.at) && { at: v.at }) } : undefined;
 			if ("text" in v) return full && typeof v.text === "string" && v.text.length <= TEXT_LIMIT && typeof v.cut === "boolean" ? { text: v.text, cut: v.cut } : undefined;
 			if (!full && count(v.total) && count(v.window) && v.window && (v.at === undefined || count(v.at)) && typeof v.estimated === "boolean" &&
 				Array.isArray(v.groups) && v.groups.every(g => ["talk", "tools", "skills", "rules", "extensions", "rest"].includes(g.kind) && count(g.tokens) && Array.isArray(g.rows) && g.rows.every(valid))) return v;

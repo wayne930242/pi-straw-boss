@@ -1,5 +1,5 @@
 /** POST loaded/<session key> {} for the list, {id} for just that row. No paths in the request. */
-export type LoadedReply = LoadedList | { text: string; cut: boolean } | { old: "pi" | "bridge" };
+export type LoadedReply = LoadedList | { text: string; cut: boolean } | { old: "pi" | "bridge"; total?: number; window?: number; at?: number };
 export interface LoadedList {
 	total: number; window: number; at?: number; estimated: boolean;
 	groups: LoadedGroup[];

@@ -1,11 +1,13 @@
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { buildSessionContext, estimateTokens, type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import * as sdk from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { compactPoint } from "./compactpoint.ts";
 import { type LoadedGroup, type LoadedReply, type LoadedRow, TEXT_LIMIT } from "./contracts/loaded.ts";
 import { digest } from "./toolbox/files.ts";
 
 // All the source text lives on this stack, in the session, for the duration of one request.
+const { estimateTokens, buildSessionContext, getAgentDir } = sdk;
 const size = (content: string) => estimateTokens({ role: "user", timestamp: 0, content });
 const plain = (s: string) => s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&apos;", "'").replaceAll("&amp;", "&");
 const short = (s: string) => s.startsWith(homedir() + "/") ? "~" + s.slice(homedir().length) : s;
@@ -78,8 +80,10 @@ function parts(pi: ExtensionAPI, ctx: ExtensionContext) {
  * (which can include the prompt, tool input, a path or a piece of JSON) goes to the hub. */
 export function loaded(pi: ExtensionAPI, ctx: ExtensionContext, id?: string): LoadedReply | undefined {
 	try {
-		if (!ctx.getSystemPrompt || !ctx.getContextUsage || !pi.getAllTools || !pi.getActiveTools || !ctx.sessionManager.getBranch) return { old: "pi" };
-		const usage = ctx.getContextUsage();
+		const usage = ctx.getContextUsage?.();
+		if (!ctx.getSystemPrompt || !ctx.getContextUsage || !pi.getAllTools || !pi.getActiveTools || !ctx.sessionManager.getBranch || !estimateTokens || !buildSessionContext) {
+			return { old: "pi", ...(usage && { window: usage.contextWindow, total: usage.tokens ?? undefined, at: compactPoint(ctx) }) };
+		}
 		if (!usage?.contextWindow) return;
 		const { rows, own } = parts(pi, ctx);
 		if (id !== undefined) {

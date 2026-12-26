@@ -101,7 +101,8 @@ test('before reload, missing APIs and failures stay distinct; no text in errors,
 	w.ctx.getSystemPrompt = () => { throw new Error('PRIVATE'); };
 	for (const body of [{}, { id: 'PRIVATE' }]) { const r = await w.send(body); assert.ok(r.status >= 400); assert.doesNotMatch(JSON.stringify(r), /PRIVATE/); }
 	assert.doesNotMatch(JSON.stringify(w.messages), /PRIVATE/); assert.ok(log.every(l => !l.mock.callCount()));
-	Reflect.deleteProperty(w.ctx, 'getSystemPrompt'); assert.deepEqual((await w.send()).body, { old: 'pi' });
+	Reflect.deleteProperty(w.ctx, 'getSystemPrompt'); assert.deepEqual((await w.send()).body, { old: 'pi', total: 30000, window: 50000 });
+	Reflect.deleteProperty(w.ctx, 'getContextUsage'); assert.deepEqual((await w.send()).body, { old: 'pi' });
 	const report = w.messages.find((x): x is Dialogs => x.type === 'dialogs' && !!x.loaded)!;
 	w.hub.receive('S', { ...report, loaded: undefined }); w.bind(); assert.deepEqual((await w.send()).body, { old: 'bridge' });
 });

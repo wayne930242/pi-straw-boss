@@ -4,6 +4,8 @@ import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { mountDossier } from "../gui/dossier.ts";
 import { subject } from "../gui/scene.ts";
 import { mountToolbox } from "../gui/toolbox.ts";
+import { demoReading, sampleOf } from "../gui/demo-loaded.ts";
+import { mountLoaded } from "../gui/loaded.ts";
 import { demoToolbox } from "../gui/demo-toolbox.ts";
 import { createPrefs } from "../gui/prefs.ts";
 import type { LoadedList, LoadedTarget } from "../src/contracts/loaded.ts";
@@ -35,6 +37,27 @@ test("Details reads once per opening and turn, keeps folds on reorder, opens pla
 	assert.match(part(".doc-tile").textContent, /64,000/); assert.equal(part(".doc-pre").textContent, "<script>private</script>");
 	assert.ok(draw.sheet.step()); assert.ok(!host.textContent.includes("private")); assert.ok(part(".load-preview"));
 	draw.reset(); draw.turn(); assert.equal(calls.length, 3); assert.ok(!host.textContent.includes("sample"));
+});
+
+test("the seven demo links exercise the real sheet and distinguish a bridge reload from a pi update", async () => {
+	for (const [i, sample] of ["info", "list", "rule", "skill", "compacted", "old", "phone", "bridge"].entries()) {
+		if (i < 7) assert.equal(sampleOf(`11${"abcdefg"[i]}`), sample);
+		const reading = demoReading(sample), data = await reading.read("a");
+		const panel = mountLoaded({ key: "a", total: 124000, reading, close() {}, back() {}, tools() {}, text() {} });
+		await tick();
+		assert.ok(panel.el.querySelector(".load-bar"));
+		if (sample === "old" || sample === "bridge") {
+			assert.ok(panel.el.querySelector(".load-old"));
+			assert.match(panel.el.textContent!, sample === "old" ? /update pi|更新 pi/i : /reload|重新載入/i);
+		} else {
+			assert.ok(data && "groups" in data);
+			assert.equal(data.total, sample === "compacted" ? 63000 : 124000);
+			assert.equal(data.groups[0].kind, sample === "compacted" ? "tools" : "talk");
+			if (["rule", "skill", "compacted"].includes(sample)) assert.ok(panel.el.querySelector(".load-full"));
+			if (sample === "rule" || sample === "skill") assert.ok(panel.el.querySelector(".load-acts .ade-act"));
+		}
+		panel.dispose();
+	}
 });
 
 test("a toolbox link selects that entry, including on a narrow screen, without sending a change", async t => {

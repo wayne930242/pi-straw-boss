@@ -21,7 +21,7 @@ const live: Reading = {
 	},
 };
 interface Options {
-	key: string; total?: number; at?: number; reading?: Reading;
+	key: string; total?: number; reading?: Reading;
 	back(): void; close(): void; tools(target: LoadedTarget): void;
 	text(title: string, text: string, note?: string): void;
 }
@@ -40,7 +40,7 @@ function gauge(total: number, window?: number, at?: number, estimate = false) {
 }
 
 /** One instance per open sheet. Folds follow a source through a resort, not a position. */
-export function mountLoaded({ key, total, at, reading = live, back, close, tools, text }: Options) {
+export function mountLoaded({ key, total, reading = live, back, close, tools, text }: Options) {
 	const up = button("load-back", m.ade_info(), back), bar = h("header", null, up, h("b", null, m.load_title()), button("load-close", m.close(), close));
 	const body = h("div", { class: "load-body" }, m.loading()), el = h("section", { class: "loaded", "aria-label": m.load_title() }, bar, body);
 	const open = new Set(reading.folds ?? ["talk", "tools", "extensions"]), labels = new Map<string, ToolboxView | undefined>();
@@ -112,7 +112,8 @@ export function mountLoaded({ key, total, at, reading = live, back, close, tools
 		if ("old" in got) {
 			current = undefined;
 			const card = h("div", { class: "load-old" }, h("strong", null, m.load_old()), got.old === "pi" && h("span", null, m.load_old_pi()), h("span", null, got.old === "pi" ? m.load_update() : m.load_reload()));
-			body.replaceChildren(...(total !== undefined ? [gauge(total, reading.window, at ?? reading.at)] : []), card); return;
+			const used = got.total ?? total;
+			body.replaceChildren(...(used !== undefined ? [gauge(used, got.window ?? reading.window, got.at ?? reading.at)] : []), card); return;
 		}
 		current = got; draw();
 		// Only the scope travels to Toolbox. Never send it a prompt, a file name or a preview.
