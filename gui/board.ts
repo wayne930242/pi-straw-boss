@@ -2,6 +2,7 @@ import type { BoardViewRow, CapView } from "../src/boardview.ts";
 import type { ClaimSum } from "../src/claims.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
+import { getLocale } from './paraglide/runtime.js';
 import { m } from "./sentences.ts"; import { noun } from "./nouns.ts";
 import { type Answer, post } from "./post.ts";
 import { choose } from "./quit.ts";
@@ -29,6 +30,12 @@ export const io = { choose, post: (path: string, body: Record<string, unknown>):
 const asked = new Map<string, number>(), sending = new Set<string>(), latest = new WeakMap<HTMLElement, Net | undefined>(), notes = new WeakMap<HTMLElement, string>(), unfolded = new WeakMap<HTMLElement, Set<string>>(), trays = new WeakMap<HTMLElement, HTMLElement>();
 type Opts = { locale?: "en" | "zh-TW" };
 const nameOf = (r: BoardViewRow) => r.main || r.session.slice(0, 8);
+function parkedLine(p: NonNullable<BoardViewRow['parked']>) {
+	const time = new Date(p.until).toLocaleString(getLocale(), { dateStyle: 'short', timeStyle: 'short' });
+	const status = p.status === 'failed' ? m.board_park_failed({ error: p.unserved ? m.board_park_unserved() : p.error ?? '', command: p.command ?? '' })
+		: p.status === 'red' ? m.board_park_red() : p.status === 'wake' ? m.board_park_waking() : '';
+	return [m.board_park_until({ why: p.why, time }), status, m.board_park_mail()].filter(Boolean).join(' ');
+}
 const live = (r: BoardViewRow) => r.state !== "ended";
 
 /** The fold's counts: `12 lines (2 idle, 1 ended, 3 not written, 2 no sign of work)`. A line is a row that has text; a live main with none is "not written". */
@@ -136,7 +143,7 @@ function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: num
 			...(snoozeText(r) ? [h("span", { class: "board-snooze" }, snoozeText(r))] : []),
 			...(r.updated !== undefined ? [h("span", { class: "board-age", "data-updated": String(r.updated) }, ageText(now - r.updated))] : [])),
 		...(r.background ? [activityLine(r.background)] : []),
-		r.now === undefined ? h("p", { class: "board-none" }, m.board_no_line()) : h("p", { class: "board-now" }, r.now),
+		r.now === undefined ? h("p", { class: "board-none" }, m.board_no_line()) : h("p", { class: "board-now" }, r.parked ? parkedLine(r.parked) : r.now),
 		...(r.steers ?? []).map(s => h("p", { class: "board-steer" }, m.board_child_steered({ name: s.name, at: s.at }))),
 		...(supply ? [supply] : []),
 		...(items ? [items] : []),

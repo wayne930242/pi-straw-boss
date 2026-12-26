@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import type { PoolFacts } from "./pool/cap.ts";
 import { createPoolReader } from "./pool/reader.ts";
 import { type PoolRow, poolRows } from "./pool/view.ts";
-import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, type Src } from "./board.ts";
+import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, type ParkLine, type Src } from "./board.ts";
 import { cachedWaits } from "./heavy/waits.ts";
 import { queueActivities } from "./queued.ts";
 import type { LineReading } from "./lineboard.ts";
@@ -33,6 +33,7 @@ type Keyed = { key: string; subs: Keyed[] };
  * (as `board_read`); `open`: see below. A live main with no line is a row with its name and tab only.
  */
 export interface BoardViewRow {
+	parked?: ParkLine;
 	pick?: Pick<MainPick, "by" | "key" | "model" | "thinking">;
 	activity?: string; background?: Background;
 	steers?: LiveMain["steers"];
