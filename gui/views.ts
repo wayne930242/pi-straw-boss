@@ -136,6 +136,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 		wake() {
 			if (stale) return (stale = false), (queue = []), restart();
 			queue.splice(0).forEach((e) => session.chat && apply(e));
+			dossier.wake();
 			draw();
 		},
 	};

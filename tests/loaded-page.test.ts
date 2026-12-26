@@ -20,6 +20,23 @@ const list = (first: boolean): LoadedList => {
 	return { total: g.tokens + 5, window: 100, estimated: false, at: 80, groups: first ? [g, rest] : [rest, g] };
 };
 
+const options = { key: "a", close() {}, back() {}, tools() {}, text() {} };
+test("150 hidden turns and a synchronous wake replay make at most one extra read, even with a pending request", async () => {
+	let calls = 0, release!: () => void;
+	const panel = mountLoaded({ ...options, reading: { labels: async () => undefined, read: async () => {
+		++calls; if (calls === 1) await new Promise<void>(done => { release = done; }); return list(true);
+	} } });
+	try {
+		await tick(); page.hidden = true;
+		for (let i = 0; i < 150; ++i) void panel.refresh();
+		await tick(); assert.equal(calls, 1);
+		release(); await tick(); assert.equal(calls, 1);
+		page.hidden = false;
+		for (let i = 0; i < 150; ++i) void panel.refresh();
+		await tick(); assert.equal(calls, 2);
+	} finally { page.hidden = false; panel.dispose(); }
+});
+
 test("Details reads once per opening and turn, keeps folds on reorder, opens plain text on demand and forgets it on close", async () => {
 	const host = new El("div"), calls: (string | undefined)[] = []; page.body.replaceChildren(host);
 	const scene = { route: { view: "session", ws: "w", key: "a" }, net: { bases: [{ id: "w", label: "W", tabs: [], outside: [{ key: "a", name: "a", role: "main", mark: "working", subs: [] }] }] }, cards: {} } as never;

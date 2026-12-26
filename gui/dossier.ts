@@ -38,7 +38,7 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 		if (!owner) return false;
 		reset(); host.querySelector<HTMLElement>(".load-open")?.focus(); return true;
 	}
-	return Object.assign(draw, { sheet, show, reset, back, turn: () => panel?.refresh(), leave: () => { reset(); rest?.update(undefined); } });
+	return Object.assign(draw, { sheet, show, reset, back, wake: () => panel?.wake(), turn: () => panel?.refresh(), leave: () => { reset(); rest?.update(undefined); } });
 	function draw({ key, hit, u, mk: last, state, name }: Subject) {
 		if (sheet.shows() && !ade?.()) sheet.reset();
 		const mk = liveMark(u, state, last); // a closed channel keeps no spinner or tool

@@ -44,7 +44,7 @@ export function mountLoaded({ key, total, reading = live, back, close, tools, te
 	const up = button("load-back", m.ade_info(), back), bar = h("header", null, up, h("b", null, m.load_title()), button("load-close", m.close(), close));
 	const body = h("div", { class: "load-body" }, m.loading()), el = h("section", { class: "loaded", "aria-label": m.load_title() }, bar, body);
 	const open = new Set(reading.folds ?? ["talk", "tools", "extensions"]), labels = new Map<string, ToolboxView | undefined>();
-	let generation = 0, gone = false, current: LoadedList | undefined, full = 0;
+	let busy = false, pending = false, gone = false, current: LoadedList | undefined, full = 0;
 	function name(r: LoadedRow) {
 		const v = r.target && labels.get(r.target.project ?? ""), match = v && loadedEntry(v, r.target!);
 		if (match) return title(match);
@@ -105,9 +105,21 @@ export function mountLoaded({ key, total, reading = live, back, close, tools, te
 		body.replaceChildren(gauge(total, window, at, estimated), h("div", null, ...groups.flatMap(group)), h("small", { class: "load-foot" }, m.load_hidden()));
 		if (keep) [...body.querySelectorAll<HTMLElement>("[data-fold]")].find(b => b.dataset.fold === keep)?.focus({ preventScroll: true });
 	}
-	async function refresh() {
-		const mine = ++generation, got = await reading.read(key).catch(() => undefined);
-		if (gone || mine !== generation) return;
+	// A waking tab can replay a whole history synchronously. Keep one dirty bit, not a queue of reads.
+	function refresh() { pending = true; wake(); }
+	function wake() {
+		if (gone || busy || !pending || document.hidden) return;
+		busy = true;
+		queueMicrotask(() => {
+			if (gone || document.hidden) { busy = false; return; }
+			pending = false;
+			void update().finally(() => { busy = false; wake(); });
+		});
+	}
+	async function update() {
+		const got = await reading.read(key).catch(() => undefined);
+		if (gone) return;
+		if (document.hidden) { pending = true; return; }
 		if (!got || "text" in got) { current = undefined; body.replaceChildren(button("ade-act", m.load_failed(), refresh)); return; }
 		if ("old" in got) {
 			current = undefined;
@@ -123,5 +135,5 @@ export function mountLoaded({ key, total, reading = live, back, close, tools, te
 		}
 	}
 	void refresh();
-	return { el, refresh, focus: () => up.focus(), dispose() { gone = true; current = undefined; el.remove(); } };
+	return { el, refresh, wake, focus: () => up.focus(), dispose() { gone = true; current = undefined; el.remove(); } };
 }
