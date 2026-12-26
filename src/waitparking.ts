@@ -44,7 +44,7 @@ function unanswered(branch: readonly unknown[]) {
 		if (role === 'user') return false;
 		if (role === 'toolResult' && !isError) {
 			if (toolName === 'ask_user_question' && !(object(details) && details.cancelled)) return false;
-			if (toolName === 'boss_wait_ask' && object(details) && details.answered === true) return false;
+			if (toolName === 'boss_wait_ask' && object(details) && (details.answered === true || Number(details.settled) > 0)) return false;
 		}
 		if (role !== 'assistant') continue;
 		const text = typeof content === 'string' ? content : Array.isArray(content) ? content.flatMap(part => object(part) && part.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('') : '';
