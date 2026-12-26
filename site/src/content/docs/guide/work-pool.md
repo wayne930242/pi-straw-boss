@@ -24,13 +24,20 @@ You post as yourself with `/boss pool post <subject> [--points N] [--project DIR
 
 ## Wrapping up before a wait ends
 
-If a todo has 45 minutes left before its `until`, look for the `todo move` call in the `todo` result.
-It appears only when more than 30 minutes remain and the work can move without dropping dependencies.
-Run the call and use its `movePath` in `pool post` as above.
-The item keeps its deadline.
-An open todo blocks ordinary `boss_wrap`.
-If the todo has an owner or a subagent run, look for the move call in the `boss_wrap` reply once the child has finished.
-If you claimed the work from this pool, use the `pool return` call in that reply to give it back.
+If a build finishes in 45 minutes, leave the conversation open.
+If every open todo is waiting and none is due within an hour, sb reminds a local coordinator after 30 idle minutes that it can park the conversation.
+The coordinator calls `boss_wrap {park: {until, why, watch?}}` and ends its turn. New input or `boss_wrap {park: false}` cancels the pause before the pane closes.
+The todos, topic and claims stay with the conversation. Parking posts nothing and opens no ticket.
+
+Set `until` to a date or ISO timestamp at most 30 days ahead and `why` to one line naming the wait.
+The server watches the todos’ `waitsOn` links. `watch` can add links or specify a check, for example `{command: "test -f build.ready || exit 75", cwd: "/work/demo", minutes: 5}` in the session’s own folder.
+Checks run every 5 to 60 minutes. Exit 75 means keep waiting. Exit 0, two consecutive errors or seven days of checks wake the session.
+A deadline, a settled link or a message through sb also wakes it. To wake it yourself, select **Wake now** on the work board.
+The same conversation reopens. Monitors and loops do not restart.
+
+Stay open for a decision, file, test, password or reply the boss must provide or relay, and whenever the wait is unclear.
+Direct broker mail from a plain CLI or a different computer cannot wake a session. The broker keeps it in memory for at most 24 hours and loses it on restart.
+An open todo still blocks ordinary `boss_wrap`.
 
 For approval, sb checks only your posts and your predecessors’ posts that nobody has claimed.
 For each post with a future `until`, the summary lists the item ID and deadline without asking for a separate decision.

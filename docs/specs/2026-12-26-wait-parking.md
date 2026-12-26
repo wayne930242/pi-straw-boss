@@ -5,6 +5,7 @@ A main waiting for a person through the boss stays open, including a decision, a
 The reminder names suspect waits so the main can correct them.
 An open boss card blocks both parking and wrapping.
 Ready work, an unclear wait, a lead or another duty, a draft, queued input, an occupied resource line, a dirty checkout or anything the wrap probe finds running rules out parking.
+The coordinator checks its current folder and recorded worktrees. It must be able to reach the server, with tower runs enabled, and the existing revive checks must accept the session file in this workspace.
 
 ## From the last turn to the next
 
@@ -15,7 +16,8 @@ Ready work, an unclear wait, a lead or another duty, a draft, queued input, an o
    A crash before the write is an ordinary interruption. After it the server can recover the wait; it never opens a second copy over a live session.
 2. The server reads parked roles on its minute sweep. The topic, tickets and pool claims still belong to this session.
    An absolute deadline within 30 days always wins. An earlier todo deadline, a settled `waitsOn` link, a message, a card answer or **Wake now** can end the wait first.
-   `watch` can add links or a check in the main's working directory. A check runs every 5 to 60 minutes, never more than once at a time, with a time limit on its process group.
+   `watch` can add links or a check in the main's working directory. A check runs every 5 to 60 minutes, with a 60-second limit on its process group.
+   Under the revive lock, record the next check before starting this one. If the server dies, a watchdog ends the group and the next server waits for that recorded time.
    Exit 75 means wait, 0 means wake, two consecutive errors mean wake with the error. At seven days wake even if the check still says wait.
    After sleep or restart, compare absolute times and run at most one due check, never a backlog of checks.
 3. The first wake reason sticks. At red pressure the board says the main is waiting for room.
@@ -29,4 +31,4 @@ It delivers retained mail to the same session on reconnect. Refuse a pause that 
 Retain the role, topic and claim lease until the owner returns, the boss drops the wait, or final recovery fails past the deadline without a successor.
 No handoff file, ticket or pool post is made.
 A plain wrap still ends the role. An ordinary quit still needs an explicit revive.
-The rehearsal starts a conversation in an isolated state folder, closes its pane, lets a check return 75 then 0 and verifies one reopen with the previous turn and todo intact.
+`tests/park-conversation.test.ts` runs pi and the extension in an isolated state folder with an offline model and simulated Herdr and broker transports. It closes the pane, lets a shell check return 75 then 0 and verifies one reopen with the previous turn and todo intact.
