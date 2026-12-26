@@ -1,4 +1,4 @@
-import { holderOf, type ReceiptLife, receiptWeight, type ReceiptWeight, rideTier } from "./carretake.ts";
+import { blockKey, holderOf, type ReceiptLife, receiptWeight, type ReceiptWeight, rideTier, riding } from "./carretake.ts";
 import { projectAppsDir, enclosingAppsDir } from "../train/appsconfig.ts";
 import { iso } from "./phrase.ts";
 import { CarRegistration } from "./carregistration.ts";
@@ -54,7 +54,7 @@ export { type BookDeps, type Look, type PaneFacts, type TrainRecord, refusal } f
 
 /** A forward the tower's code stamped (runtools.ts): the event it came in, the session that sent it there, the sessions it went to, and the slips it carries as the server read them; `blocks` each slip's own words by its app and head (`blockKey`; todo #256), without the lines only its sender reads, which an older server or integrator refuses. */
 export interface ForwardRecord { inherited?: string; fwd: string; from: string; to: string[]; slips: SlipFacts[]; at: number; blocks?: Record<string, string>; /** A slip a start took back without its answer (`held`): it counts for the todo it carries, and can be received only once it is sent again. */ held?: true }
-export const blockKey = (app: string, head: string) => `${app} ${head}`;
+export { blockKey };
 
 /** What a caller says of a car. For the integrator only the head (and the project) count: the rest is read from the forward, and a claim that differs from it is refused. */
 export interface CarRef { project?: string; app?: string; head: string; tickets?: string[]; branch?: string; coordinator?: string }
@@ -336,6 +336,11 @@ export class CarBook {
 			const heads = [...new Set(this.trainOf(project, train!.code)?.heads ?? [])], code = train!.code;
 			return [...heads.flatMap((head) => { const life = this.lifeFor(project, head, code); return life ? [view(life[1])] : []; }), ...this.unconfirmedFor(project, (u) => heads.includes(u.file.car.head) && u.file.states.some((s) => s.state === "received" && s.train === code))];
 		}
+		const asked = `${project}/${setter.session}`, now = this.d.now();
+		if (now - (this.noHeir.get(asked) ?? -Infinity) >= 60_000) {
+			this.noHeir.set(asked, now);
+			await this.inherit(project, setter.session);
+		}
 		const mine = (h: Held) => holderOf(h) === setter.session || h.file.states.some((s) => s.by.session === setter.session) || this.forwardOf(h.file.car.head, setter.session, project) !== undefined;
 		return [...newestFiles([...(this.cars.get(project)?.values() ?? [])].filter(mine)).map(view), ...this.unconfirmedFor(project, (u) => u.file.states[0]?.by.session === setter.session || endOf(u.delivery?.file ?? u.file)?.by.session === setter.session)];
 	}
@@ -461,6 +466,7 @@ export class CarBook {
 		if (setter.role === "train" && car.project !== undefined && car.project !== project) throw refusal(`sb: this train works for project ${project}, not ${String(car.project)}`);
 		if (setter.role === "train" && state === "received") throw refusal("sb: only the integrator sets received");
 		keepLive(project, ...(setter.role === "train" ? [train!.code] : [fields.train, fields.carrier]));
+		await this.inherit(project, setter.role === "train" ? this.trainOf(project, train!.code)?.integrator : setter.session, head);
 
 		let rebook: StateEntry | undefined, weight: ReceiptWeight = {}, file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, slipText: string | undefined, joins: Joined | undefined;
 		if (setter.role === "main") {
@@ -614,6 +620,28 @@ export class CarBook {
 		if (forward) this.forwards = [...this.forwards, forward].slice(-MAX_FORWARDS);
 		this.keep(u.project, u.key, life, undefined, u.file.car.tickets[0] ?? u.key);
 		return true;
+	}
+	/** When a reader was last found to inherit nothing of a project, so its next reads do not ask Herdr again at once. */
+	private readonly noHeir = new Map<string, number>();
+	/**
+	 * A receipt follows its integrator's handover while the server runs, as a restart lets it (carrehydrate.ts): `to` holds the open receipts of the project whose receiver's handover chain ends at it, once it is the project's live
+	 * integrator. Before, the successor could not end them and its train could not land them until the server started again.
+	 */
+	private async inherit(project: string, to: string | undefined, head?: string): Promise<void> {
+		const { successor, integrator } = this.d;
+		if (!to || !successor || !integrator) return;
+		const open = () => [...(this.cars.get(project) ?? [])].filter(([key, h]) => !key.includes(PAST) && h.slip && !endOf(h.file) && h.file.states[0]?.state === "received" && holderOf(h) !== to && (head === undefined || h.file.car.head === head));
+		if (!open().length || await integrator(project) !== to) return;
+		for (const [key] of open()) {
+			const path = [this.cars.get(project)!.get(key)!.file.states[0]!.by.session];
+			if (await successor(path[0]!, path) !== to) continue;
+			const life = this.cars.get(project)?.get(key);
+			if (!life?.slip || endOf(life.file) || holderOf(life) === to) continue;
+			const next = riding({ project, key, file: life.file, slip: life.slip, ...(life.notice ? { told: life.notice } : {}) }, to, path);
+			this.forwards = [...this.forwards, next.forward].slice(-MAX_FORWARDS);
+			this.keep(project, key, next.life, undefined, life.file.car.tickets[0] ?? key);
+			this.d.log?.("cars-inherited", { project, car: (life.file.car.tickets[0] ?? key).slice(0, 40), from: path[0]!, to });
+		}
 	}
 	/** A state set: the life goes into the book (a new life after the one `before` it), the history a start took back of the car goes, and the journal, the saved copy and the sender hear of it. */
 	private keep(project: string, name: string, stored: Held, before: Held | undefined, label: string): void {
