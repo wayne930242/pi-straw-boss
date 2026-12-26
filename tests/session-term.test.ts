@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { El, sessionGlobals } from "./fake-dom.ts";
+import { popped } from "../gui/backstack.ts";
+import { fakeHistory, rest } from "./fake-history.ts";
 
 sessionGlobals();
 Object.assign(globalThis, { setTimeout: () => 0 }); // the session view runs no timer here
@@ -106,4 +108,30 @@ test("in ADE a conversation that is not here yet says so and takes nothing, and 
 	const other = await mounted(false, was);
 	other.session.draw(subject(scene)!);
 	assert.equal(other.part("ade-state").hidden, true, "the other modes keep their own words");
+});
+
+test("in ADE the open terminal is one step of the history: Back closes it; its own button, and leaving the session, leave no step", async (t) => {
+	const h = fakeHistory(popped), root = new El("html");
+	root.dataset.mode = "ade";
+	const was = (document as any).documentElement;
+	Object.assign(document, { documentElement: root });
+	t.after(() => void Object.assign(document, { documentElement: was }));
+	const { session, part, term } = await mounted(true), press = () => part("modes").all((el) => el.dataset.mode === "term")[0]!.click(), open = () => !part("term-root").hidden;
+	press();
+	await term();
+	await rest();
+	assert.equal(h.sheets(), 1);
+	h.history.back();
+	await rest();
+	assert.deepEqual([open(), h.sheets()], [false, 0]);
+	press();
+	await rest();
+	press();
+	await rest();
+	assert.deepEqual([open(), h.sheets()], [false, 0]);
+	press();
+	await rest();
+	session.leaveMode();
+	await rest();
+	assert.equal(h.sheets(), 0);
 });

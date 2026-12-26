@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { El, page } from "./fake-dom.ts";
+import { popped } from "../gui/backstack.ts";
+import { fakeHistory, rest } from "./fake-history.ts";
 
 // The phone drawer and text selection (gui/drawer.ts). A long press selects a word at once and the finger that goes on moving drags the selection's end (iOS sends that
 // drag as touchmoves of the same touch). The drawer decided at touchstart, before any text was selected, so a mostly horizontal move of such a drag pulled the drawer out
@@ -105,4 +107,24 @@ test("F003: a notice's link and the pair request's button shut the drawer they a
 		assert.equal(shut(), true, at.tagName);
 	}
 	pop.remove();
+});
+
+test("in ADE the open drawer is one step of the history: Back shuts it, and one shut by the page leaves no step", async (t) => {
+	const h = fakeHistory(popped), root = new El("html");
+	root.dataset.mode = "ade";
+	Object.assign(page, { documentElement: root });
+	const escape = () => page.on.keydown!.forEach((on) => on({ key: "Escape", preventDefault() {} } as never));
+	t.after(() => delete root.dataset.mode);
+	escape();
+	const { shut } = opened();
+	await rest();
+	assert.equal(h.sheets(), 1);
+	h.history.back();
+	await rest();
+	assert.deepEqual([shut(), h.sheets()], [true, 0]);
+	opened();
+	await rest();
+	escape();
+	await rest();
+	assert.deepEqual([shut(), h.sheets(), h.behind().length], [true, 0, 1]);
 });

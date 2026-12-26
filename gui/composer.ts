@@ -489,5 +489,5 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 			for (const c of here(to)) if (words && c.box.value.startsWith(words)) [c.box.selectionStart, c.box.selectionEnd] = at as [number, number];
 		};
 	}
-	return { box, update, hold, ready: () => !blocked(unit), /** A send, a take-back or an upload is on its way. */ sending: () => busy || uploads.includes(key), takeQueue, sendText, /** The starred commands the session offers (Zen's palette). */ commands: () => (cmds?.offered() ?? []).map((c) => ({ ...c, run: () => pressed(c) })), /** Draws again (the target changed). */ redraw: draw };
+	return { box, update, hold, ready: () => !blocked(unit), /** A send, a take-back or an upload is on its way. */ sending: () => busy || uploads.includes(key), takeQueue, sendText, /** The starred commands the session offers (Zen's palette). */ commands: () => (cmds?.offered() ?? []).map((c) => ({ ...c, run: () => pressed(c) })), /** Draws again (the target changed). */ redraw: draw, /** Shuts the list of commands: the composer is leaving. */ dismiss: () => row?.dismiss() };
 }

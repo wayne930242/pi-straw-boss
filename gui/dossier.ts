@@ -1,3 +1,4 @@
+import { sheet as stepOf } from "./backstack.ts";
 import type { ChangedFile } from "./chat.ts";
 import { readLoaded, usageShare } from "./loadread.ts";
 import type { LoadedTarget } from "../src/contracts/loaded.ts";
@@ -34,8 +35,9 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 	const show = (unit: string, card: DocCard) => (ade?.() ? sheet.show(unit, card) : (fullScreen(false), openTile(docTile(unit, card))));
 	let panel: ReturnType<typeof mountLoaded> | undefined, opening = 0, owner: string | undefined;
 	let usage: { key: string; ctx?: number; window?: number; total?: number; pending?: ReturnType<Reading["read"]> } | undefined;
+	const loadedStep = stepOf(() => void back()); // Back goes from what was loaded to the facts
 	function reset() {
-		++opening; owner = undefined; usage = undefined; panel?.dispose(); panel = undefined; host.removeAttribute("data-reading");
+		++opening; owner = undefined; usage = undefined; panel?.dispose(); panel = undefined; host.removeAttribute("data-reading"); loadedStep(false);
 	}
 	function back() {
 		if (!owner) return false;
@@ -87,7 +89,7 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 					const mount = await loadSheet();
 					if (mine !== opening || entry.hidden || sheet.shows()) return;
 					panel = mount({ key, total: ctx, initial: usage?.key === key ? usage.pending : undefined, reading, back, close: () => fullScreen(false), tools: target => tools?.(target), text: sheet.text });
-					host.setAttribute("data-reading", ""); host.append(panel.el); host.scrollTop = 0; panel.focus();
+					host.setAttribute("data-reading", ""); host.append(panel.el); host.scrollTop = 0; panel.focus(); loadedStep(true);
 				} catch { if (mine === opening) { reset(); entry.textContent = m.load_failed(); } }
 			};
 		}

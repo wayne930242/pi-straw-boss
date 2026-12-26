@@ -2,6 +2,7 @@ import { HEAD_KEY } from "../src/headkey.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import { goesOn, sessionOf, soon } from "./agent.ts";
 import type { Data, HistoryEvent } from "./chat.ts";
+import { sheet } from "./backstack.ts";
 import { carryDraft, carryDrafts } from "./composer.ts";
 import { docTile, shelve } from "./doc.ts";
 import { answerPost } from "./answer.ts";
@@ -29,10 +30,12 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	const scene: Scene = { route: { view: "map" }, cards: {} };
 	let queue: HistoryEvent[] = [], stale = false, waiting: ReturnType<typeof setTimeout> | undefined;
 	const seen = new Map<string, Set<string>>(); // each unit's documents at the last snapshot: what is new arrives
+	const facts = sheet(() => fullScreen(false)); // in ADE Back shuts the facts
 	/** A phone's Info opens the dossier over the full-screen comms, and its × closes it. */
 	const fullScreen = (on?: boolean) => {
 		const at = document.activeElement, was = dossierView.classList.contains("full"), now = dossierView.classList.toggle("full", on);
 		if (!now) { dossier.sheet.reset(); dossier.reset(); }
+		facts(now);
 		if (!ade?.() || now === was) return;
 		if (now) { api.refreshDetails(); dossierView.querySelector<HTMLElement>(".d-x")?.focus(); } // ADE's sheet takes the focus, and gives it back to its button unless he is somewhere else
 		else if (!at || at === document.body || dossierView.contains(at)) sessionView.querySelector<HTMLElement>(".head-info")?.focus({ preventScroll: true });

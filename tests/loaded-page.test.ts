@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
+import { popped } from "../gui/backstack.ts";
+import { fakeHistory, rest } from "./fake-history.ts";
 import { mountDossier } from "../gui/dossier.ts";
 import { subject } from "../gui/scene.ts";
 import { mountToolbox } from "../gui/toolbox.ts";
@@ -166,4 +168,33 @@ test("a toolbox link selects that entry, including on a narrow screen, without s
 	const box = mountToolbox({ el: el as never, prefs: createPrefs(localStorage), leave() {}, target: { kind: "rules", name: "browser.md", id: "rule-2" } }, async ask => { calls.push(ask.op); return demoToolbox(); });
 	t.after(() => box.close()); await tick();
 	assert.ok(el.querySelector('[data-entry="rule-2"]')); assert.match(el.querySelector(".tb-read")!.textContent, /browser/i); assert.deepEqual(calls, ["read"]);
+});
+
+test("in ADE what was loaded, a text of it and a document from the facts are each a step of the history, closed one per Back", async (t) => {
+	const h = fakeHistory(popped), root = new El("html"), was = (document as any).documentElement;
+	root.dataset.mode = "ade";
+	Object.assign(document, { documentElement: root });
+	t.after(() => void Object.assign(document, { documentElement: was }));
+	const host = new El("div"); page.body.replaceChildren(host);
+	const scene = { route: { view: "session", ws: "w", key: "a" }, net: { bases: [{ id: "w", label: "W", tabs: [], outside: [{ key: "a", name: "a", role: "main", mark: "working", subs: [] }] }] }, cards: {} } as never;
+	const draw = mountDossier(host as never, scene, { openTile() {}, fullScreen() {}, ade: () => true, loadSheet: async () => (await import("../gui/loaded.ts")).mountLoaded, reading: { read: async (_key, id) => id ? { text: "whole", cut: false } : list(true), labels: async () => demoToolbox() } });
+	draw(subject(scene)!);
+	await import("../gui/loaded.ts");
+	host.querySelector(".load-open")!.click();
+	await rest();
+	const part = (selector: string) => host.querySelector(selector), back = async () => (h.history.back(), await rest());
+	assert.deepEqual([Boolean(part(".loaded")), h.sheets()], [true, 1]);
+	part('[data-fold="rules"]')!.click(); part('[data-fold="stable"]')!.click(); part(".load-full")!.click();
+	await rest();
+	assert.deepEqual([part(".doc-pre")?.textContent, h.sheets()], ["whole", 2]);
+	await back();
+	assert.deepEqual([Boolean(part(".doc-pre")), Boolean(part(".loaded")), h.sheets()], [false, true, 1]);
+	await back();
+	assert.deepEqual([Boolean(part(".loaded")), h.sheets()], [false, 0]);
+	host.classList.add("full"); // the facts are open: a document from them is a step of its own
+	draw.show("a", { cap: "c1", display: "docs/a.md", kind: "markdown", path: "docs/a.md" } as never);
+	await rest();
+	assert.deepEqual([draw.sheet.shows(), h.sheets()], [true, 1]);
+	await back();
+	assert.deepEqual([draw.sheet.shows(), h.sheets()], [false, 0]);
 });

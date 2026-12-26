@@ -3,6 +3,8 @@ import { beforeEach, test } from "node:test";
 import type { Pending } from "../src/ask.ts";
 import { selectDigest } from "../src/owners.ts";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
+import { popped } from "../gui/backstack.ts";
+import { fakeHistory, rest } from "./fake-history.ts";
 
 // How the overlay layer (gui/layer.ts) wires an alert's dialog to the answer core: the dock's dialog may answer only while the stream is live, an answer goes by the demo
 // fixture's route when the page has one, and a project trust question goes by the fixture's trust route in Standard too. The panels' insides are ask.ts's and trust.ts's own tests.
@@ -203,4 +205,23 @@ test("F002: ADE closes every dialog but a folder to trust, and answers none; bac
 	assert.deepEqual([keys(), layer.stack.open.some((a) => a.gone)], [[["u1", trust.key], ["u3"]], false]);
 	layer.alerts([], now(still));
 	assert.deepEqual(keys(), [["u1", trust.key], ["u3"]], "once");
+});
+
+test("in ADE a tile over the page (the form that opens a new agent) is a step of the history: Back closes it, and one closed by the page leaves none", async (t) => {
+	const h = fakeHistory(popped), html = new El("html"), was = (document as any).documentElement;
+	html.dataset.mode = "ade";
+	Object.assign(document, { documentElement: html });
+	t.after(() => void Object.assign(document, { documentElement: was }));
+	const layer = mount(), closed: string[] = [], tile = (id: string) => ({ id, title: id, body: () => new El("div") as never, closed: () => void closed.push(id) });
+	layer.tiles.open(tile("open-main"));
+	await rest();
+	assert.equal(h.sheets(), 1);
+	h.history.back();
+	await rest();
+	assert.deepEqual([closed, layer.tiles.tiles.length, h.sheets()], [["open-main"], 0, 0]);
+	layer.tiles.open(tile("open-base"));
+	await rest();
+	layer.tiles.close("open-base");
+	await rest();
+	assert.equal(h.sheets(), 0);
 });

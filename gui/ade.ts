@@ -1,5 +1,6 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { mountRest } from "./aderest.ts";
+import { sheet } from "./backstack.ts";
 import { mountList, opener, startAt } from "./adelist.ts";
 import { agentOf } from "./agent.ts";
 import { h } from "./dom.ts";
@@ -63,8 +64,11 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 	// The conversation stays mounted at its own route, including any unfinished message.
 	const stage = shell.querySelector("#stage");
 	let tools: Tools | undefined;
+	// Back closes the toolbox (a step at a time, as Escape does) and a plain terminal.
+	const toolsStep = sheet(() => (tools?.box?.back() ? toolsStep(true) : leave())), plainStep = sheet(() => (close(), show()));
 	function leave(focus = true) {
 		if (!tools) return;
+		toolsStep(false);
 		tools.box?.close(); tools.el.remove(); tools = undefined;
 		stage?.removeAttribute("inert"); shell.removeAttribute("data-tools");
 		list.el.hidden = false; menu.onclick = drawer; menu.setAttribute("aria-label", m.ade_list());
@@ -78,6 +82,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		close(); if (info.open()) info.close(); show();
 		const el = h("section", { class: "toolbox", "aria-label": m.tb_title(), "data-hush": "" }, m.loading());
 		const current: Tools = { el }; tools = current;
+		toolsStep(true);
 		list.tools.textContent = m.tb_title(); menu.setAttribute("aria-label", m.tb_back());
 		list.el.hidden = true; stage?.setAttribute("inert", ""); shell.setAttribute("data-tools", "");
 		menu.onclick = () => leave(); menu.after(el);
@@ -92,6 +97,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 	function close() {
 		term?.off?.();
 		term = undefined;
+		plainStep(false);
 	}
 	/** A plain terminal takes the middle; the agent under it stays the page's address, and any other route closes it. */
 	function open(id: string) {
@@ -101,6 +107,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		close();
 		info.close(); // the sheet tells of the agent, not of this terminal
 		const mine = (term = { id, under: route } as NonNullable<typeof term>);
+		plainStep(true);
 		void embed(`grant:${id}`, p.name || m.ade_word_term(), host, () => {}).then((off) => (term === mine ? (mine.off = off) : off()));
 		show();
 	}

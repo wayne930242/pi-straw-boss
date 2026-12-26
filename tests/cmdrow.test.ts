@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { El, page } from "./fake-dom.ts";
+import { popped } from "../gui/backstack.ts";
+import { fakeHistory, rest } from "./fake-history.ts";
 
 // The command buttons of the page (gui/cmdrow.ts, composer.ts; docs/specs/2026-12-24-ade.md, "2. Command buttons"): each row of its two tables, the row, the list, and the draft that stays.
 const store = new Map<string, string>(), kept = new Map<string, string>();
@@ -368,4 +370,25 @@ test("a page that opens on a question has the same dimmed commands in ADE as whe
 		assert.deepEqual(w.buttons().map(nameOf), shows, mode);
 		assert.ok(w.buttons().every((b) => b.getAttribute("aria-disabled") === "true"));
 	}
+});
+
+test("in ADE the list of commands is one step of the history: Back shuts it, and so does leaving its session, with no step left", async (t) => {
+	const h = fakeHistory(popped), root = new El("html"), was = (document as any).documentElement;
+	root.dataset.mode = "ade";
+	Object.assign(document, { documentElement: root });
+	t.after(() => void Object.assign(document, { documentElement: was }));
+	const w = mounted(), list = () => w.at("cmd-list")[0]!;
+	await w.wait();
+	w.at("cmd-more")[0]!.click();
+	await rest();
+	assert.deepEqual([list().hidden, h.sheets()], [false, 1]);
+	h.history.back();
+	await rest();
+	assert.deepEqual([list().hidden, h.sheets()], [true, 0]);
+	w.at("cmd-more")[0]!.click();
+	await rest();
+	w.composer.dismiss();
+	await rest();
+	assert.deepEqual([list().hidden, h.sheets()], [true, 0]);
+	store.clear();
 });

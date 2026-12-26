@@ -1,6 +1,7 @@
 import { ENDING } from "../src/ending.ts";
 import { PI_COMMANDS } from "../src/picommands.ts";
 import { inAde } from "./adelimits.ts";
+import { sheet } from "./backstack.ts";
 import { h } from "./dom.ts";
 import type { Answer } from "./post.ts";
 import { prefs } from "./prefs.ts";
@@ -111,9 +112,11 @@ export function mountCommands({ ask, press }: RowDeps) {
 			return h("li", null, go, s);
 		}));
 	}
+	const step = sheet(() => close()); // in ADE Back shuts the list
 	function close(back = true) {
 		if (list.hidden) return;
 		list.hidden = true;
+		step(false);
 		document.removeEventListener("pointerdown", away, true);
 		if (back) opener?.focus();
 	}
@@ -122,6 +125,7 @@ export function mountCommands({ ask, press }: RowDeps) {
 		if (!list.hidden) return close();
 		[opener, list.hidden, find.value, listed] = [by, false, "", undefined];
 		items.replaceChildren();
+		step(true);
 		document.addEventListener("pointerdown", away, true);
 		if (by === more) find.focus(); // a phone's keyboard would cover the list before he saw it
 		void search();
@@ -132,5 +136,5 @@ export function mountCommands({ ask, press }: RowDeps) {
 		if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), close());
 		else if (e.key === "Enter" && e.target === find) (e.preventDefault(), listed === find.value && items.querySelector<HTMLElement>(".cmd-item")?.click()); // the list of an earlier word, still drawn, has another first command
 	});
-	return { row, slash, list, offered: from.offered, update(next: RowState) { state = next; from.update(next); draw(); } };
+	return { row, slash, list, offered: from.offered, dismiss: () => close(false), update(next: RowState) { state = next; from.update(next); draw(); } };
 }

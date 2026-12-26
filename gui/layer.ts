@@ -7,6 +7,7 @@ import { can } from "./boxmodel.ts";
 import { keypad } from "./keypad.ts";
 import { mountTerminals } from "./mirror.ts";
 import { rankOf, unitOf } from "./alerts.ts";
+import { sheet } from "./backstack.ts";
 import { iconRef } from "./icons.ts"; import { prefs } from "./prefs.ts";
 import { type Alert, createStack, tally } from "./overlay.ts";
 import { m } from "./sentences.ts"; import { inAde } from "./adelimits.ts"; import { dialogsAside } from "./aside.ts";
@@ -204,9 +205,19 @@ export function mountPanels(deps: PanelDeps) {
 	});
 
 	let shown = 0;
+	const steps = new Map<string, (on: boolean) => void>(); // in ADE a tile covers the conversation, and Back closes it
+	const step = (list: Tile[]) => {
+		for (const [id, say] of steps) if (!list.some((t) => t.id === id)) (say(false), steps.delete(id));
+		for (const { id } of list) if (!steps.has(id)) {
+			const say = sheet(() => tiles.close(id));
+			steps.set(id, say);
+			say(true);
+		}
+	};
 	const fit = () => row.classList.toggle("tabbed", tiles.tiles.length > 1 && work.clientWidth < 460 + tiles.tiles.length * 400);
 	const tiles = createTiles({
 		render(list, active) {
+			step(list);
 			row.hidden = !list.length;
 			sync(row, list, (t) => {
 				const el = tileEl();

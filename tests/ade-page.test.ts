@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { rulesOf } from "./css-rules.ts";
+import { popped } from "../gui/backstack.ts";
+import { fakeHistory, rest } from "./fake-history.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
 import { mountAde } from "../gui/ade.ts";
@@ -213,4 +215,19 @@ test("in the details each agent under this one is a row as wide as the sheet, so
 	assert.match(row.body, /grid-template-columns: 28px minmax\(0, 1fr\)/);
 	assert.match(row.body, /width: calc\(100% \+ 16px\); margin-inline: -8px;[^}]*padding: 4px 8px/, "its words start where the other rows' do, its ground 8 px before");
 	assert.match(rulesOf(css("ade.css")).find((r) => r.parts.includes('html[data-mode="ade"] .dossier .formation'))!.body, /grid-template-columns: minmax\(0, 1fr\)/, "one column of the sheet's width: style.css centres the row's content, which made it as narrow as its words");
+});
+
+test("a plain terminal in the middle is one step of the history: Back shows the agent's conversation again", async (t) => {
+	const h = fakeHistory(popped), root = new El("html"), was = (document as any).documentElement;
+	root.dataset.mode = "ade";
+	Object.assign(document, { documentElement: root });
+	t.after(() => void Object.assign(document, { documentElement: was }));
+	const net: Net = { bases: [base("harbor", [unit("billing")])], plain: [{ id: "p1", ws: "harbor", name: "dev server", dir: "/work" }] }, w = world();
+	w.seen(net);
+	w.press("dev server");
+	await rest();
+	assert.deepEqual([w.part("ade-plain").hidden, h.sheets()], [false, 1]);
+	h.history.back();
+	await rest();
+	assert.deepEqual([w.part("ade-plain").hidden, w.shows.at(-1), h.sheets(), w.went], [true, "-grant:p1", 0, ["a/billing"]]);
 });
