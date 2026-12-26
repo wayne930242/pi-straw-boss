@@ -2973,7 +2973,7 @@ A hidden tab waits until it becomes visible to catch up in one read.
 If that read fails, the sheet marks the previous figures as old and offers a retry.
 
 Pi reports the total through `getContextUsage()`.
-For the parts, the session uses pi’s `estimateTokens` on the messages pi still sends, the active tools’ descriptions and parameters, and the text of the current system prompt.
+For the parts, the session uses pi’s `estimateTokens` on the messages pi still sends, the active tools’ names, descriptions and parameters, and the text of the current system prompt.
 A skill contributes its name and description here.
 If the agent reads the file, that read counts as a tool result in the conversation.
 A rule file counts in full.
@@ -2993,7 +2993,7 @@ The bridge reads the session again for that request.
 The server neither saves nor logs the text.
 The toolbox buttons open the corresponding entry without changing it.
 If the session still runs an older bridge, choose **Reload** below the message box.
-If pi itself lacks the required interfaces, update pi and resume the conversation.
+If pi itself lacks the required interfaces, update pi, end the agent, and resume the same conversation.
 
 #### The ADE toolbox
 
