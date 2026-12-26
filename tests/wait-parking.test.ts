@@ -173,7 +173,7 @@ test('a page opened for the boss keeps the tab until his answer comes back; a sk
 	const w = await rig(), say = (message: unknown) => w.a.transcript.push({ type: 'message', message });
 	say({ role: 'toolResult', toolName: 'show_doc', content: [] }); say({ role: 'assistant', content: '表單已經開在瀏覽器，請填完送出。' });
 	await assert.rejects(w.ask(), /open page/);
-	w.a.transcript.push({ type: 'custom_message', customType: 'better-show', content: 'A' }); await w.ask(); await w.a.tool('boss_wrap', { park: false });
+	w.a.transcript.push({ type: 'custom_message', customType: 'better-show' }); await w.ask(); await w.a.tool('boss_wrap', { park: false });
 	say({ role: 'assistant', content: 'Which?' }); say({ role: 'toolResult', toolName: 'ask_user_question', details: { answers: [], unanswered: [1] } });
 	await assert.rejects(w.ask(), /unanswered question/);
 	say({ role: 'toolResult', toolName: 'ask_user', details: {} }); await w.ask();
