@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { carRepos, readAppIntegration } from "../train/appsconfig.ts";
 import { readYard, yardPath } from "../train/board.ts";
-import { type CarFile, endOf, type Forward, type SlipFacts } from "../train/cars.ts";
+import { type CarFile, endOf, type Forward, type NoticeRecord, slipFacts, type SlipFacts } from "../train/cars.ts";
 import { bumpedTier, heavierTier, type Tier, declarationRefusal } from "../train/risk.ts";
 import { isCode } from "../train/spec.ts";
 import type { BookDeps } from "./carcontext.ts";
@@ -18,6 +19,21 @@ export function testsOnly(raw: string): boolean {
 /** Only the book holds a checked handover. Never read it from a saved car file. */
 export interface ReceiptLife { file: CarFile; handover?: { session: string; path: readonly string[]; forward: Forward } }
 export const holderOf = (life: ReceiptLife) => life.handover?.session ?? life.file.states[0]?.by.session;
+
+/** The app and head a slip block is kept under. */
+export const blockKey = (app: string, head: string) => `${app} ${head}`;
+
+/** The car as the book takes it back, or passes it on after a handover: its file and saved notice, and the forward of its slip to its integrator, at its receipt. */
+export function riding(u: { project: string; key: string; file: CarFile; slip?: string; told?: NoticeRecord }, session: string, path: readonly string[]) {
+	const receipt = u.file.states[0]!, facts = slipFacts(u.slip!)!, at = Date.parse(receipt.at);
+	const forward = { fwd: createHash("sha256").update(`${u.project}/${u.key}/${receipt.at}`).digest("hex").slice(0, 16), from: u.file.coordinator, to: [session], at, slips: [{ ...facts, coordinator: u.file.coordinator, ...(u.file.todo ? { todo: u.file.todo } : {}), ...(u.file.then ? { then: u.file.then } : {}) }], blocks: { [blockKey(u.file.app, u.file.car.head)]: u.slip! } };
+	const notice: NoticeRecord = u.told ?? { v: 1, states: {} };
+	const life = { file: u.file, notice, slip: u.slip! };
+	if (session === receipt.by.session) return { life, forward };
+	// Only this life inherits the slip. The next restart must verify the chain again.
+	const handover = { session, path, forward: { fwd: forward.fwd, from: forward.from, text: life.slip } };
+	return { life: { ...life, handover }, forward: { ...forward, inherited: u.project } };
+}
 
 export type ReceiptWeight = Pick<CarFile, "effectiveTier" | "retained" | "bumped">;
 /** The tier an ending car rode with: what the integrator's yard gave it on its train, else what the car has already. */

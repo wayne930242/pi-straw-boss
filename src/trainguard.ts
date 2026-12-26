@@ -502,8 +502,10 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		const config = configOf(ctx, app, train);
 		return config.ok ? config.sizing?.budget !== undefined : config.refusal;
 	}
-	function trainRefusals(sb: unknown, ctx: Ctx, status: string, id: number, project: string | undefined, source: "import" | "edit"): string[] {
-		const refusals = validateTrainTodo(sb, { status, id, project });
+	function trainRefusals(sb: unknown, ctx: Ctx, status: string, id: number, project: string | undefined, source: "import" | "edit", handedOver?: unknown): string[] {
+		// sb itself completes a train todo when its train opens, with the receipt beside `metadata`, never a result in it (server/cartodos.ts): a handover carries it as it is.
+		const bySb = source === "import" && status === "completed" && isObject(sb) && isObject(handedOver) && handedOver.to === `train:${String(sb.train)}`;
+		const refusals = validateTrainTodo(sb, { ...(bySb ? {} : { status }), id, project });
 		if (refusals.length || !isObject(sb) || !isObject(sb.spec)) return refusals;
 		const cars = sb.spec.cars as CarRow[], app = String(sb.app), config = configOf(ctx, app, { project: sb.project, code: sb.train });
 		if (!config.ok) return [config.refusal];
@@ -664,7 +666,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 				for (const t of input.append === true ? after.filter((t) => isObject(t) && (t.id as number) >= state().nextId) : after) {
 					if (!isObject(t) || !isObject(t.metadata) || t.metadata.sb === undefined) continue;
 					if (env.duty() !== "integrator") return [NOT_INTEGRATOR];
-					const sb = t.metadata.sb, refusals = trainRefusals(sb, ctx, t.status as string, t.id as number, project, "import");
+					const sb = t.metadata.sb, refusals = trainRefusals(sb, ctx, t.status as string, t.id as number, project, "import", t.handedOver);
 					if (refusals.length) return refusals;
 					if (isObject(sb) && typeof sb.project === "string") (project = sb.project, carried = true);
 				}

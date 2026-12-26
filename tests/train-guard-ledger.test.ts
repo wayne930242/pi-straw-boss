@@ -70,6 +70,9 @@ test("the ledger import guard checks the proposed list for this role and duty", 
 	assert.match(String(await check(rig({ ...opts, appAccept: ["e2e"] }), task)), /this app requires e2e/);
 	assert.match(String(await check(integrator, withCar({ accept: "missing.json" }))), /cannot read the evidence file/);
 	assert.match(String(await check(integrator, plain, task, { ...task, id: 3, status: "completed" })), /completed needs a result/);
+	const settled = { ...task, id: 3, status: "completed", handedOver: { to: `train:${CODE}`, receipt: "opened as session sess-train-9", line: "train", at: "2026-11-07T08:40:00Z" } };
+	assert.equal(await check(integrator, plain, settled), undefined, "a handover carries a train todo sb completed at the departure");
+	assert.match(String(await check(integrator, plain, { ...settled, handedOver: { ...settled.handedOver, to: "train:2026-11-06-n" } })), /completed needs a result/);
 	assert.equal(await check(rig({ ...opts, contract: { ok: false, refusal: "skill contract mismatch" } }), task), "skill contract mismatch");
 });
 

@@ -158,6 +158,7 @@ export function startCars(o: StartCars): Cars {
 		checkoutOf, acceptance: receiptAcceptance,
 		startOf: o.startOf, birthOf: o.birthOf, pendingStart: o.pendingStart, onChange: () => notices?.kick(),
 		// Restart restores a private resend list, rechecks open receipts and resumes outstanding terminal notices without restoring car authority.
+		successor: (id, path) => successor(id, path), integrator: (project) => integrator(project),
 		store: carStore(o.slot.dir), ...o.over,
 	});
 	o.stops.push(() => book.flush());
