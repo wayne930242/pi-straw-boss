@@ -37,6 +37,7 @@ test("real component: tabs, described options, keyboard selection and the typed 
 	assert.deepEqual(t.statuses, [["herdr:blocked", { active: true, label: "Waiting for your answer" }]]);
 	const screen = t.draw().join("\n");
 	for (const s of ["─".repeat(80), "□ W1 · Alpha", "□ W1 · Beta", "What you do:", "❯ 1. Done", "Notify Alpha.", "Type something.", "Tab to switch questions"]) assert.ok(screen.includes(s), s);
+	assert.match(screen, /Type something\.\n\n─/, "the inline sentinel has no extra description row");
 	t.key("\t"); assert.deepEqual(await first, { kind: "tab", at: 1 }); assert.deepEqual(t.statuses.at(-1), ["herdr:blocked", { active: false }]);
 	const second = ask(q, {}); t.mount(); t.key("\x1b[B"); t.key("\r");
 	assert.deepEqual(await second, { kind: "option", answer: "Skip" });

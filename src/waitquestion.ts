@@ -48,7 +48,7 @@ function localQuestion(ui: Pick<ExtensionContext["ui"], "custom">, status: (acti
 					invalidate: () => editor.invalidate(),
 					render(width) {
 						return drawAsk(theme, width, tui.terminal.rows, page, { ...q, index, collapsed, tabs: tabs?.labels.map((label, i) => ({ label, answered: tabs.answered?.[i] })), at: tabs?.at,
-							options: q.text ? [...options, { label: editor.getText() || typeLabel(q.lang), description: q.editing ? undefined : q.text }] : options,
+							options: q.text ? [...options, { label: editor.getText() || typeLabel(q.lang) }] : options,
 							input: editing() ? editor : undefined, context: q.editing && q.text ? [q.text] : undefined });
 					},
 					handleInput(data) {
