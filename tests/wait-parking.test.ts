@@ -12,7 +12,7 @@ import { readLedger } from '../src/revive.ts';
 import { claimsReply } from '../src/server/claimops.ts';
 import { execFileSync } from 'node:child_process';
 import { IDLE_MS, WRAP_MESSAGE } from '../src/wrapup.ts';
-import { readItems, poolKey } from '../src/pool/store.ts';
+import { postItem, readItems, poolKey } from '../src/pool/store.ts';
 
 let world = new World();
 afterEach(async () => { await world.stopAll(); world = new World(); });
@@ -64,13 +64,13 @@ test('a main with an unanswered card neither parks nor wraps, even after clearin
 	await assert.rejects(w.a.tool('boss_wrap', { summary: 'Done' }), /W7/);
 });
 test('one failed compaction still parks the same file with all links and the earliest timer, without a pool post', async () => {
-	const w = await rig('train:2026-12-26-a ticket:DEMO-23'); let attempts = 0;
+	const w = await rig('train:2026-12-26-a car:aabbccd'); let attempts = 0;
 	Object.assign(w.a['ctx'] as object, { getContextUsage: () => ({ tokens: 100001 }), compact: (o: { onError(e: Error): void }) => { attempts++; o.onError(new Error('model offline')); } });
 	await w.ask(); await w.a.fire('agent_settled');
 	await until(() => w.a.stopped, 'parked'); await w.a.stop('quit');
 	const r = JSON.parse(readFileSync(w.role, 'utf8'));
 	assert.equal(attempts, 1); assert.equal(r.ended.reason, 'parked'); assert.equal(r.park.until, w.now + 4 * hour);
-	assert.deepEqual(r.park.links, ['train:2026-12-26-a', 'ticket:DEMO-23']);
+	assert.deepEqual(r.park.links, ['train:2026-12-26-a', 'car:aabbccd']);
 	assert.equal(readItems(w.dir, poolKey(w.cwd).key).length, 0); assert.ok(existsSync(w.file));
 });
 test('cancel an accepted pause with new input or an explicit withdrawal', async () => {
@@ -157,12 +157,28 @@ test('a timer requires until; a timer or a valid link decides without reading th
 	}
 });
 
-for (const texts of [['要直接部署到正式機嗎？', '收到，車已落地。'], ['要直接部署到正式機嗎？', '好，我留著等。'], ['要用哪個方案？\n1. A\n2. B'], ['要直接部署到正式機嗎？你決定後我就動手。']]) test(`an unanswered question survives other messages: ${texts.join(' ')}`, async () => {
+for (const texts of [['要直接部署到正式機嗎？', '收到，車已落地。'], ['要直接部署到正式機嗎？', '好，我留著等。'], ['要用哪個方案？\n1. A\n2. B'], ['要直接部署到正式機嗎？你決定後我就動手。'], ['請決定：\n1. 部署\n    - 要直接部署到正式機嗎？'], ['請決定：\n- 部署\n\t- 要直接部署到正式機嗎？'], ['```npm run x```\n要部署到正式機嗎？'], ['```\nnpm run x\n要部署到正式機嗎？']]) test(`an unanswered question survives other messages: ${texts.join(' ')}`, async () => {
 	const w = await rig();
 	for (const text of texts) w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text }] } }, { type: 'custom_message', customType: 'intercom' });
 	assert.doesNotMatch(String((await w.look())[0]?.content), /boss_wrap/);
 	await assert.rejects(w.ask(), /unanswered question/);
 	w.a.transcript.push({ type: 'message', message: { role: 'user', content: '第二份。' } }); await w.ask();
+});
+
+test('a page opened for the boss keeps the tab until his answer comes back; a skipped question is not answered', async () => {
+	const w = await rig(), say = (message: unknown) => w.a.transcript.push({ type: 'message', message });
+	say({ role: 'toolResult', toolName: 'show_doc', content: [] }); say({ role: 'assistant', content: '表單已經開在瀏覽器，請填完送出。' });
+	await assert.rejects(w.ask(), /open page/);
+	w.a.transcript.push({ type: 'custom_message', customType: 'better-show', content: 'A' }); await w.ask(); await w.a.tool('boss_wrap', { park: false });
+	say({ role: 'assistant', content: 'Which?' }); say({ role: 'toolResult', toolName: 'ask_user_question', details: { answers: [], unanswered: [1] } });
+	await assert.rejects(w.ask(), /unanswered question/);
+	say({ role: 'toolResult', toolName: 'ask_user', details: {} }); await w.ask();
+});
+
+test('a ticket or pool item without a record here is refused, a pool item with one parks', async () => {
+	const w = await rig(), item = postItem(w.dir, { project: w.cwd, task: { subject: 'Build' }, by: 'boss', now: w.now });
+	for (const link of ['ticket:DEMO-99999', 'item:p_abcdefghij']) await assert.rejects(w.ask({ watch: [link] }), /no record on this computer/);
+	await w.ask({ watch: [`item:${item.id}`] });
 });
 
 test('code and quotations are not questions; a real tool or card answer counts, a cancellation does not', async () => {

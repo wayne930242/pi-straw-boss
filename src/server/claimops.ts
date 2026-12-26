@@ -1,7 +1,7 @@
 import type { LinkFact, Say, Taken } from "../claims.ts";
 import { restrictLabel } from "../link/text.ts";
 import { parseLinks } from "../pool/links.ts";
-import { devicePool } from "../pool/store.ts";
+import { devicePool, poolLinks } from "../pool/store.ts";
 import { type CarFile, endOf } from "../train/cars.ts";
 import { type LinkWait, readWaits } from "./linkwaits.ts";
 import { inFlight, type Slip, todoPlace, whereOf } from "./carplace.ts";
@@ -60,10 +60,11 @@ export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | und
 		return Promise.resolve({ ok: false, error: `sb: claim-facts takes sessions, and at most ${LINKS} links` });
 	const cars = o.cars() ?? [], mine = new Set(sessions as string[]);
 	if (request.cmd === 'park-links') {
-		const slips = o.slips?.() ?? [], resolve = parkResolver(o.slot.stateDir, Date.now(), cars, ref => todoPlace(ref, slips));
+		const slips = o.slips?.() ?? [], known = poolLinks(o.slot.stateDir), resolve = parkResolver(o.slot.stateDir, Date.now(), cars, ref => todoPlace(ref, slips));
 		return Promise.all(links.map(async link => {
 			const fact = await resolve(link);
 			if (fact.unknown || fact.state === 'ambiguous') return `${link} is unclear or unknown`;
+			if (/^(ticket|item):/.test(link) && known(link) === undefined) return `${link} has no record on this computer, so its end cannot wake you`;
 			if (fact.state !== 'open') return `${link} already settled (${fact.state})`;
 		})).then(problems => ({ ok: true, refusal: problems.find(Boolean) }));
 	}

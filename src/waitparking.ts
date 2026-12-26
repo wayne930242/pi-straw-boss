@@ -19,17 +19,11 @@ const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x ===
 export function mustStayForBoss(facts: { questions: readonly string[]; branch?: readonly unknown[]; draft?: string }): string | undefined {
 	if (facts.questions.length) return `waiting for the boss on ${facts.questions.join(', ')}`;
 	if (facts.draft?.trim()) return 'unsent draft';
-	if (facts.branch && unanswered(facts.branch)) return 'unanswered question to the boss';
+	if (facts.branch && unanswered(facts.branch)) return 'unanswered question or open page to the boss';
 }
+/** Only a closed code fence and quoted lines are left out. Indented text can be a nested list, and text after an unclosed fence can be prose. */
 function question(text: string) {
-	let fence = '';
-	for (const line of text.split('\n')) {
-		if (fence) { if (line.trim().startsWith(fence) && !line.trim().slice(fence.length).replaceAll(fence[0]!, '')) fence = ''; continue; }
-		if (/^\s*>|^(?: {4}|\t)/.test(line)) continue;
-		fence = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? '';
-		if (!fence && /[?？]/.test(line)) return true;
-	}
-	return false;
+	return text.replace(/^[ \t]*(`{3,}(?=[^`\n]*\n)|~{3,})[^\n]*\n(?:[^\n]*\n)*?[ \t]*\1[`~]*[ \t]*$/gm, '').split('\n').some(line => !/^\s*>/.test(line) && /[?？]/.test(line));
 }
 function unanswered(branch: readonly unknown[]) {
 	for (let i = branch.length - 1; i >= 0; i--) {
@@ -39,11 +33,14 @@ function unanswered(branch: readonly unknown[]) {
 			const c = e.details.message.content;
 			if (object(c) && typeof c.text === 'string' && fieldsOf(c.text)?.kind === 'wait_card') return false;
 		}
+		// A form or a comment the boss sent from a page.
+		if (e.type === 'custom_message' && e.customType === 'better-show') return false;
 		if (e.type !== 'message' || !object(e.message)) continue;
 		const { role, content, toolName, details, isError } = e.message;
 		if (role === 'user') return false;
 		if (role === 'toolResult' && !isError) {
-			if (toolName === 'ask_user_question' && !(object(details) && details.cancelled)) return false;
+			if ((toolName === 'ask_user_question' || toolName === 'ask_user') && !(object(details) && details.cancelled)) return Array.isArray(object(details) ? details.unanswered : undefined);
+			if (toolName === 'show_doc') return true; // opened for him, and nothing came back since
 			if (toolName === 'boss_wait_ask' && object(details) && (details.answered === true || Number(details.settled) > 0)) return false;
 		}
 		if (role !== 'assistant') continue;
