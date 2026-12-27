@@ -119,7 +119,7 @@ export function mountPhone(shell: HTMLElement) {
 			term.disabled = info.disabled = over;
 			place();
 		},
-		/** How many need him, during a search of those it finds, and the first of them all that is not on the page (adelist.ts). */
+		/** How many need him, and the first of them that is not on the page (adelist.ts); a search changes neither. */
 		needs(n: number, first: Line | undefined) {
 			count.textContent = String(n);
 			count.hidden = !n;

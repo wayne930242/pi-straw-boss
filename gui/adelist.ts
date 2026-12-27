@@ -79,7 +79,7 @@ export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string
 	return pick && { view: "agent", agent: agentOf(pick.unit.key) };
 }
 
-export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string): void }; /** Opens a plain terminal. */ plain(id: string): void; now?(): number; /** Told at each draw: how many need him (during a search, of those it finds), and the first of them all that is not on the page. */ drawn?(need: number, next: Line | undefined): void }
+export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string): void }; /** Opens a plain terminal. */ plain(id: string): void; now?(): number; /** Told at each draw: how many need him, and the first of them that is not on the page; a search changes neither. */ drawn?(need: number, next: Line | undefined): void }
 
 export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 	const box = h("input", { type: "search", class: "ade-search", autocomplete: "off", spellcheck: "false" }), add = h("button", { type: "button", class: "ade-add" }, "＋"), rows = h("div", { class: "ade-rows" }), none = h("p", { class: "ade-none", role: "status" });
@@ -172,8 +172,8 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 		add.title = add.getAttribute("aria-label")!;
 		reveal();
 		if (drawn) {
-			const every = query ? linesOf(net, { flips: flips.get(), query: "", at, here }) : fresh; // neither a search nor a held list changes who is next, and the number is the one over the rows on show
-			drawn(query ? listing.need : every.need, every.top.find((l) => !l.here && l.route && l.state && lifted(l)));
+			const every = query ? linesOf(net, { flips: flips.get(), query: "", at, here }) : fresh; // neither a search nor a held list changes who is next, nor how many the phone's bar counts: the search's words can stay when the list is shut
+			drawn(every.need, every.top.find((l) => !l.here && l.route && l.state && lifted(l)));
 		}
 	}
 	box.oninput = () => redraw(true);
