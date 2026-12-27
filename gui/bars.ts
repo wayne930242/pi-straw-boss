@@ -123,7 +123,7 @@ export function drawRowsFold(view: HTMLElement, ade: boolean, todos: Todo[] | nu
 	const row = view.querySelector<HTMLButtonElement>(".ade-rows-fold");
 	if (!row) return;
 	const done = todos?.filter((t) => t.status === "completed").length ?? 0;
-	const said = ade ? [todos?.length && m.todos_count(todos[0]?.orderedPage ?? { done, total: todos.length }), queued && m.ade_rows_queued({ n: String(queued) }), monitors && m.ade_rows_background({ n: String(monitors) })].filter((x): x is string => Boolean(x)) : [];
+	const said = ade ? [todos?.length ? m.todos_count(todos[0]?.orderedPage ?? { done, total: todos.length }) : "", queued ? m.ade_rows_queued({ n: String(queued) }) : "", monitors ? m.ade_rows_background({ n: String(monitors) }) : ""].filter(Boolean) : [];
 	row.hidden = !said.length;
 	row.replaceChildren(...said.map((x) => h("span", null, x)));
 }
