@@ -3,6 +3,7 @@
   "color": { "day": "#f3f5f9", "night": "#1e1e2e" },
   "phases": "day-night",
   "dayIn": "ade",
+  "dayBy": "screen",
   "badge": {
     "day": { "dot": "#983a06", "ring": "#f3f5f9", "text": "#ffffff" },
     "night": { "dot": "#fab387", "ring": "#1e1e2e", "text": "#1e1e2e" }

@@ -40,7 +40,7 @@ export async function showTheme(view: Face, shift: () => void): Promise<void> {
 	useSounds(data.sounds);
 	const parts = isTheme(view) ? (await loadTheme(view).catch(() => undefined))?.theme : undefined;
 	if (ticket !== generation) return;
-	if (data.phases === "day-night") {
+	if (data.phases === "day-night" && data.dayBy !== "screen") {
 		clock = mountPhase({ doc: document, win: window, forced: forcedPhase });
 		clock.onShift(shift);
 	}

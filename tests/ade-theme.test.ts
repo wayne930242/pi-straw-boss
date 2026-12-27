@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { mountMode } from "../gui/mode.ts";
+import { forcePhase } from "../gui/phase.ts";
 import { mountPick, mountView, type ViewEnv } from "../gui/view.ts";
 import { mountFace, ownFace } from "../gui/viewface.ts";
 import { boot } from "./bootrun.ts";
@@ -13,7 +14,7 @@ import { manifests } from "./theme-fixture.ts";
 function page(stored: Record<string, string>, o: { contrast?: boolean; server?: string } = {}) {
 	const kept = new Map(Object.entries(stored)), route = { settings: false };
 	const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) }, mode = mountMode(storage);
-	const env: ViewEnv = { themes: manifests, root: { dataset: {} }, meta: { content: "#1a1b26" }, ...(o.server ? { server: { content: o.server } } : {}), media: { matches: Boolean(o.contrast), addEventListener: () => {} }, storage };
+	const env: ViewEnv = { themes: manifests, root: { dataset: {} }, meta: { content: "#1a1b26" }, ...(o.server ? { server: { content: o.server } } : {}), media: { matches: Boolean(o.contrast), addEventListener: () => {} }, scheme: { matches: true, addEventListener: () => {} }, storage };
 	const view = mountView(env, () => ownFace({ mode: mode.now(), settings: route.settings }), () => "day", mode.now);
 	const face = mountFace({ view, mode, settings: () => route.settings, leaveSettings: () => ((route.settings = false), face.route(false)), draw: () => {} });
 	return { kept, view, face, settings: (on: boolean) => ((route.settings = on), face.route(on)), shows: () => env.root.dataset.view, color: () => env.meta!.content };
@@ -145,17 +146,40 @@ for (const name of Object.keys(PALETTES)) test(`${name} in ADE: every state has 
 	assert.notEqual(hover, open, "a hovered row is not the open one");
 });
 
-test("Quiet has its light side by day, in ADE alone: elsewhere the page, its bar and its badge stay dark, from the first frame on", () => {
+test("Quiet's light side follows the device's own appearance, in ADE alone: no clock turns it, and elsewhere the page, its bar and its badge stay dark, from the first frame on", () => {
 	const night = manifests.quiet.color as Record<string, string>;
-	const at = (mode: "ade" | "dashboard", phase: "day" | "night") => {
-		const env: ViewEnv = { themes: manifests, root: { dataset: {} }, meta: { content: "" }, media: { matches: false, addEventListener: () => {} }, storage: { getItem: () => "quiet", setItem: () => {} } };
-		const view = mountView(env, () => undefined, () => phase, () => mode);
+	const at = (mode: "ade" | "dashboard", light: boolean, hourOfClock: "day" | "night") => {
+		const env: ViewEnv = { themes: manifests, root: { dataset: {} }, meta: { content: "" }, media: { matches: false, addEventListener: () => {} }, scheme: { matches: light, addEventListener: () => {} }, storage: { getItem: () => "quiet", setItem: () => {} } };
+		const view = mountView(env, () => undefined, () => hourOfClock, () => mode);
 		return [env.root.dataset.phase, env.meta!.content, view.phase()];
 	};
-	assert.deepEqual(at("ade", "day"), ["day", night.day, "day"]);
-	assert.deepEqual(at("ade", "night"), ["night", night.night, "night"]);
-	assert.deepEqual(at("dashboard", "day"), ["night", night.night, "night"]);
-	for (const [mode, hours, want] of [["ade", 12, "day"], ["ade", 20, "night"], ["0", 12, "night"]] as const) assert.equal(boot("quiet", false, null, { zen: mode, ade: "quiet", hours }).phase, want, `${mode} at ${hours}`);
+	assert.deepEqual(at("ade", true, "night"), ["day", night.day, "day"], "a light device at night");
+	assert.deepEqual(at("ade", false, "day"), ["night", night.night, "night"], "a dark device by day");
+	assert.deepEqual(at("dashboard", true, "day"), ["night", night.night, "night"]);
+	for (const [mode, light, hours, want] of [["ade", true, 20, "day"], ["ade", false, 12, "night"], ["0", true, 12, "night"]] as const) assert.equal(boot("quiet", false, null, { zen: mode, ade: "quiet", hours, light }).phase, want, `${mode}, light ${light}, at ${hours}`);
+});
+
+test("Quiet turns over at once when the device's appearance does, telling what paints the badge; &phase= still forces either side, and Storybook keeps its clock", () => {
+	let changed = () => {}, told = 0;
+	const scheme = { matches: false, addEventListener: (_: "change", f: () => void) => void (changed = f) };
+	const stored = { view: "quiet" }, env: ViewEnv = { themes: manifests, root: { dataset: {} }, meta: { content: "" }, media: { matches: false, addEventListener: () => {} }, scheme, storage: { getItem: () => stored.view, setItem: () => {} } };
+	const view = mountView(env, () => undefined, () => "night", () => "ade");
+	view.onSide(() => told++);
+	scheme.matches = true;
+	changed();
+	assert.deepEqual([env.root.dataset.phase, env.meta!.content, told], ["day", (manifests.quiet.color as Record<string, string>).day, 1]);
+	forcePhase("night");
+	try {
+		view.refresh();
+		assert.equal(env.root.dataset.phase, "night", "the demo's &phase=");
+	} finally {
+		forcePhase(undefined);
+	}
+	view.refresh();
+	assert.equal(env.root.dataset.phase, "day");
+	stored.view = "storybook";
+	view.reread();
+	assert.equal(env.root.dataset.phase, "night", "Storybook reads the clock, not the device's appearance");
 });
 
 test("ADE has one motion, the working ring beside the open agent's name, and none with reduced motion", () => {

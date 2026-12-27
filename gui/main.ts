@@ -262,6 +262,7 @@ onTheme((shown) => {
 	icon(badged, true);
 	if (core.latest) core.snapshot(core.latest); // the words and icons are drawn again in the shown view's, a switch back to Standard included (RRB2-F001)
 });
+view.onSide(() => icon(badged, true));
 showFace();
 onStep(core.openStep); // the step an accepted answer left (terminalthen.ts)
 // The return panel (autoback.ts, a chunk of its own): it follows every snapshot and opens on the first one after an end of auto mode, whoever ended it; this page's own switch opens it at once.

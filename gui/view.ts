@@ -1,5 +1,5 @@
 import { type Choice, type Face, type ModeFace, type ModeName, MODES, viewOf, type View } from "../src/views.ts";
-import { type Phase, phaseNow } from "./phase.ts";
+import { forcedPhase, type Phase, phaseNow } from "./phase.ts";
 import { pageThemes, type ManifestMap } from "./themes/manifest.ts";
 import { createPrefs, KEYS } from "./prefs.ts";
 
@@ -37,6 +37,8 @@ export interface ViewEnv {
 	server?: { content: string } | null;
 	/** The `(prefers-contrast: more)` query. */
 	media: { matches: boolean; addEventListener(type: "change", listener: () => void): void };
+	/** The `(prefers-color-scheme: light)` query: the side of a theme that follows the device's own appearance (`dayBy: "screen"`); without it such a theme is its night side. */
+	scheme?: { matches: boolean; addEventListener(type: "change", listener: () => void): void };
 	storage: { getItem(key: string): string | null; setItem(key: string, value: string): void };
 }
 
@@ -46,23 +48,28 @@ export function domEnv(): ViewEnv {
 		meta: document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'),
 		server: document.querySelector<HTMLMetaElement>('meta[name="sb-view"]'),
 		media: matchMedia("(prefers-contrast: more)"),
+		scheme: matchMedia("(prefers-color-scheme: light)"),
 		storage: localStorage,
 	};
 }
 
 /** `own`: the mode's own look, while the page shows one (viewface.ts `ownFace`, by pagecore.ts). Without it the face is the theme. */
-/** `phase`: Storybook's day or night now (phase.ts), read at each draw. `mode`: the page's mode, whose theme is read and written. */
+/** `phase`: Storybook's day or night now (phase.ts), read at each draw; a theme that follows the device's appearance (Quiet) reads that instead, unless `&phase=` forced one. `mode`: the page's mode, whose theme is read and written. */
 export function mountView(env: ViewEnv = domEnv(), own: () => ModeFace | undefined = () => undefined, phase: () => Phase = () => phaseNow(), mode: () => ModeName = () => "dashboard") {
 	// Standard's colour is the one the page came with: boot.js may already have painted a theme's (Zen's, the theme's) over it, and kept the original in data-standard (RV-F002).
-	const listeners: ((view: View, cause: Cause) => void)[] = [], serverListeners: ((server: Choice) => void)[] = [], standard = env.meta?.dataset?.standard ?? env.meta?.content ?? "";
+	const listeners: ((view: View, cause: Cause) => void)[] = [], sideListeners: (() => void)[] = [], serverListeners: ((server: Choice) => void)[] = [], standard = env.meta?.dataset?.standard ?? env.meta?.content ?? "";
 	const prefs = createPrefs(env.storage), slot = () => (mode() === "ade" ? "viewAde" : "view");
 	/** Each mode's choice; none yet (ADE's alone can say so) is the theme it starts in. */
 	const read = (): { view: Choice; viewAde: Choice | undefined } => ({ view: choiceOf(prefs.get("view")), viewAde: ((own) => (own === null ? undefined : choiceOf(own)))(prefs.get("viewAde")) }); // storage refused: the OS decides
 	let chosen = read(), server = choiceOf(env.server?.content), shown: View | undefined;
 	const choice = () => chosen[slot()] ?? startOf(env.media.matches), now = () => resolve(choice(), env.media.matches, server);
 	const face = (): Face => own() ?? now();
-	/** Day or night as the theme `shows` has it here: one with a day side in a single mode is its night side elsewhere. */
-	const phaseOf = (shows: Face): Phase => ((of) => (of && of !== mode() ? "night" : phase()))(env.themes?.[shows]?.dayIn);
+	/** Day or night as the theme `shows` has it here: one with a day side in a single mode is its night side elsewhere, and one that follows the screen reads the device's appearance, not the clock. */
+	const phaseOf = (shows: Face): Phase => {
+		const theme = env.themes?.[shows];
+		if (theme?.dayIn && theme.dayIn !== mode()) return "night";
+		return theme?.dayBy === "screen" ? (forcedPhase() ?? (env.scheme?.matches ? "day" : "night")) : phase();
+	};
 	/** A `pick` tells the listeners every time, even when the theme it resolves to is the one shown; a `follow` only when the theme changed. */
 	function apply(cause?: Cause) {
 		const view = now(), shows = face();
@@ -77,6 +84,10 @@ export function mountView(env: ViewEnv = domEnv(), own: () => ModeFace | undefin
 	}
 	apply();
 	env.media.addEventListener("change", () => apply("follow"));
+	env.scheme?.addEventListener("change", () => {
+		apply("follow");
+		for (const fn of sideListeners) fn();
+	});
 	return {
 		choice,
 		/** The device's theme now: what the page shows outside Zen. */
@@ -111,6 +122,8 @@ export function mountView(env: ViewEnv = domEnv(), own: () => ModeFace | undefin
 		/** Another tab of this device wrote the choice. */
 		onStored: (fn: () => void) => (prefs.on("view", fn), prefs.on("viewAde", fn)),
 		onChange: (fn: (view: View, cause: Cause) => void) => void listeners.push(fn),
+		/** Told when the device's appearance changed: the page's face may be on its other side now, which its tab's badge says too. */
+		onSide: (fn: () => void) => void sideListeners.push(fn),
 		/** Told when the server's default changed (the settings' Auto button names it). */
 		onServer: (fn: (server: Choice) => void) => void serverListeners.push(fn),
 	};

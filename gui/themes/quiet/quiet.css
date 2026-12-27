@@ -3,7 +3,7 @@
 @media all {
 @layer theme {
 /* The Quiet theme (低調; docs/specs/2026-12-24-ade.md §4): flat grounds and grey words. In the dashboard one loud colour (--amber) that only what waits for him or stopped on an error wears, dark only.
-   ADE has more to tell apart and says it in its own values further down: a colour for each state, a ground for the list, and a light side by day. Nothing glows or fades, and the one motion is ADE's (ade.css).
+   ADE has more to tell apart and says it in its own values further down: a colour for each state, a ground for the list, and a light side. Nothing glows or fades, and the one motion is ADE's (ade.css).
    `--off` and `--need-line` are its own, beside the contract's tokens: ade.css reads them with a fallback, since ADE can wear any theme. */
 [data-view="quiet"], [data-view="quiet"][data-phase="night"] {
 	color-scheme: dark;
@@ -27,7 +27,7 @@ html[data-view="quiet"][data-mode="ade"] {
 	--working: #89b4fa; --ok: #a6e3a1; --gold: #f9e2af; --idle: #8288a3; --waiting: #cba6f7;
 	--err: #f38ba8; --err-soft: #f38ba8; --err-text: #f38ba8; --need-line: #97705f;
 }
-/* The light side, by the device's clock (day from 06:00 to 18:00, gui/phase.ts). The terminal stays dark, as its programs' colours are made for. */
+/* The light side, while the device's own appearance is light (theme.json `dayBy`, gui/view.ts): no clock turns it. The terminal stays dark, as its programs' colours are made for. */
 html[data-view="quiet"][data-mode="ade"][data-phase="day"] {
 	color-scheme: light;
 	--bg: #f3f5f9; --bg-2: #f3f5f9; --surface-0: #e9ecf2; --surface-1: #cdd2df; --raised: #d9dde7; --sunken: #e4e7ee; --well: #e4e7ee; --panel: #e9ecf2; --plate: #e9ecf2; --plate-hi: #cdd2df;
