@@ -6,10 +6,9 @@ The reminder names waits it cannot verify and offers parking only after the same
 Each open todo needs an open `waitsOn` link, or `waitsOn: "timer"` with `until` for a date that needs nobody's answer.
 A check command can cover a dated todo without a marker.
 A date alone proves nothing about what the main needs.
-A question in any assistant message since the last user message or answer keeps the pane open, even if a reminder or intercom message followed it.
-So does a page opened for the boss with no answer from it.
-Outside code, quotations and complete URLs, either `?` or `？` counts, regardless of the next character.
-Even an explicit park needs a normal reply to the boss's last message.
+For automatic parking or an idle reminder, sb looks for `?` or `？` anywhere in the last normal answer or a page shown since the boss last wrote.
+Either keeps the tab open without a reminder.
+Explicit parking skips both checks but still needs a normal reply to the boss's last message and no unanswered part of a question form.
 Automatic parking also requires ten minutes idle and thirty minutes since the boss last wrote, including by phone, form or page comment.
 The same checks apply immediately before quitting.
 An open boss card blocks ordinary wrap. To park, the main must name that card in `park.boss.card` and cover every outstanding question in `need`.
@@ -19,7 +18,8 @@ The coordinator checks its current folder and recorded worktrees. It must be abl
 ## From the last turn to the next
 
 1. `boss_wrap {park: {until, why, watch?}}` requests a pause, not a wrap.
-   As with a wrap, the main keeps the request in memory until the turn settles.
+   As with a wrap, the main waits for the turn to settle, including any retries by pi.
+   If pi restarts first, sb reports the unfinished request without repeating it.
    A normal stop counts even without words.
    A failed or interrupted turn cancels the request and tells the main that it did not park.
    New input or `park: false` cancels it until pi commits to quitting.

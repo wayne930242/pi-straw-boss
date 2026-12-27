@@ -31,13 +31,13 @@ export interface RotDeps {
 
 const textOf = (content: unknown) => (typeof content === "string" ? content : Array.isArray(content) ? content.map((c) => (typeof c?.text === "string" ? c.text : "")).join("") : "");
 
-export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps) {
+export function createRotationClose({ pi, cfg, s, me, guiDir, tell }: Kit, d: RotDeps) {
 	const name = () => pi.getSessionName() || s.ownName || me().slice(0, 8);
 	const save = (data: Record<string, unknown>) => pi.appendEntry(ENTRY, data);
 	/** The successor that took over, once its extension said so. */
 	const handed = () => (s.saved.successor?.main && s.saved.successor.took !== undefined ? s.saved.successor : undefined);
 	// Armed in the process that heard the takeover, or after its /reload: `pi --session` on the old file, a fork, or a resume is the boss's session again and is never closed by this (RV6-F003).
-	let heard = false, reloaded = false;
+	let heard = false, reloaded = false, warned = false;
 	pi.on("session_start", (event) => void (reloaded = (event as { reason?: string }).reason === "reload"));
 	d.control.onTook((from) => {
 		const h = s.saved.successor;
@@ -81,10 +81,11 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 			const why = await d.running(!!h.transferId), blocked = await retirement({ s, pi, cfg, me });
 			if (blocked || !ctx.isIdle() || ctx.hasPendingMessages()) why.push(blocked || (!ctx.isIdle() ? 'a turn is running' : 'messages wait in its queue'));
 			// A message that came after the successor's first prompt still belongs to it. A new entry, even with the same words, needs its own send.
-			const unsent = () => { const m = owedInput(s.branch()); return m?.id === h.forwardedInput ? undefined : m; };
+			const unsent = () => owedInput(s, h.forwardedInput);
 			const owed = unsent();
+			if (owed.waiting) why.push('waiting for the current answer');
 			if (h.forwardingInput) why.push('check whether the successor got the unanswered message');
-			if (!why.length && owed) {
+			if (!why.length && owed.id) {
 				// A timeout can mean the words arrived. Only a definite refusal permits a retry, even after reload.
 				h.forwardingInput = owed.id; save({ successor: h });
 				try {
@@ -94,8 +95,16 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 					if (result.code !== DELIVERY_UNKNOWN) { delete h.forwardingInput; save({ successor: h }); }
 				} catch { why.push('could not forward the unanswered message'); }
 			}
+			if (owed.noText) {
+				const reason = 'Stay open: an unanswered message has no text to forward. Check the original here.';
+				why.push(reason);
+				if (!warned) { warned = true; tell(reason, 'warning'); }
+			}
 			if (!why.length) {
-				const refused = d.closeSelf(false, "handover", () => !unsent() && ctx.isIdle() && !ctx.hasPendingMessages() && !s.ui?.getEditorText?.()?.trim()); // a normal end: no close-out (closing.ts)
+				const refused = d.closeSelf(false, 'handover', () => {
+					const late = unsent();
+					return !late.id && !late.noText && !late.waiting && ctx.isIdle() && !ctx.hasPendingMessages() && !s.ui?.getEditorText?.()?.trim();
+				});
 				if (!refused) return true;
 				why.push(refused);
 			}

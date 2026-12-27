@@ -18,22 +18,11 @@ export const holdsPark = (p: Parked, now: number) => !p.failed || now < p.until;
 interface Row { id: number; subject: string; status: string; metadata?: unknown; description?: unknown }
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 /** Only facts about this conversation, never words from the todo or the reason for parking. */
-export function mustStayForBoss(facts: { questions: readonly string[]; branch?: readonly unknown[]; draft?: string }, boss?: BossWait): string | undefined {
+export function mustStayForBoss(facts: { questions: readonly string[]; branch?: readonly unknown[]; draft?: string; explicit?: boolean }, boss?: BossWait): string | undefined {
 	const rest = facts.questions.filter(q => !boss || (/^W\d+$/.test(q) ? q !== boss.card : !boss.need.split('\n').includes(q.trim())));
 	if (rest.length || boss?.card && facts.questions.filter(q => q === boss.card).length !== 1) return `waiting for the boss on ${rest.join(', ') || 'a uniquely named open card'}`;
 	if (facts.draft?.trim()) return 'unsent draft';
-	if (facts.branch && unanswered(facts.branch, boss?.need.split('\n'))) return 'unanswered question or open page to the boss';
-}
-/** Only prose counts. Preserve line boundaries for an explicitly delegated question. */
-function question(text: string, covered?: string[]) {
-	const prose = text.replace(/^[ \t]*(?:(?:\d+\.|[-*+])[ \t]+)?(```|~~~)[^`~\n]*\n[\s\S]*?^[ \t]*\1[ \t]*$/gm, '\n');
-	return prose.split('\n').some(line => {
-		if (/^\s*>/.test(line) || covered?.includes(line.trim())) return false;
-		const words = line.replace(/`[^`]*`|“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’|(?:^|\s)'[^']*'/g, '…')
-			.replace(/(?:https?:\/\/[\w.-]+(?::\d+)?|\b(?:GET|POST|PUT|PATCH|DELETE) (?=\/))(?:\/[\w./%~-]*)?\?[\w%.-]+(?:=[\w%&=./+~-]*)?/gi, '…')
-			.replace(/\w\?\.\w|\b(?:const|let|var)\s+\w+\s*=\s*\w+\s*\?\s*\w+\s*:\s*\w+;|\bregex\s+\/[^/\s]+\/[gimsuy]*/gi, '…');
-		return /[?？]/.test(words);
-	});
+	if (facts.branch && unanswered(facts.branch, !facts.explicit)) return facts.explicit ? 'unanswered question on the form' : 'unanswered question or open page to the boss';
 }
 
 /** Explicit requests waive both clocks, never the obligation to answer the last boss input. */
@@ -73,29 +62,67 @@ export function conversation(branch: readonly unknown[]) {
 	}
 	return { index: -1, at: undefined, answered: true, reply, commandAt };
 }
-/** A handover carries the unanswered input, never a generated paraphrase. Track the entry, not its words: the boss can repeat himself. */
-export function owedInput(branch: readonly unknown[]) {
-	const { index, answered } = conversation(branch), e = branch[index];
-	if (answered || !object(e)) return;
-	const m = object(e.message) ? e.message : e;
-	const text = textOf(m.content);
-	if (text) return { id: typeof e.id === 'string' ? e.id : `${e.timestamp ?? m.timestamp}:${branch.slice(0, index).filter(bossInput).length}`, text };
+export const INPUT_END = 'straw-boss-input-end';
+const inputKey = (branch: readonly unknown[], index: number) => {
+	const entry = branch[index] as { id?: string; timestamp?: unknown; message?: { timestamp?: unknown } };
+	return entry.id ?? `${entry.timestamp ?? entry.message?.timestamp}:${branch.slice(0, index).filter(bossInput).length}`;
+};
+/** Esc during a retry and failures without a final model message leave no reliable stop reason. Keep entry ids only. */
+export function exceptionalEnd(branch: readonly unknown[], from: number, aborted: boolean) {
+	const turn = branch.slice(from);
+	const final = turn.findLast(e => object(e) && object(e.message) && e.message.role === 'assistant');
+	const stop = object(final) && object(final.message) && final.message.stopReason;
+	if (stop === 'stop' || !aborted && (stop === 'length' || stop === 'error')) return;
+	const ids = turn.flatMap((e, i) => bossInput(e) ? [inputKey(branch, from + i)] : []);
+	if (ids.length) return { ids, aborted: aborted || stop === 'aborted' };
+}
+/** Only settled failures pass to a successor. Pi retries in the same turn, so even an error inside the live turn is not a boundary. */
+export function owedInput(s: { branch(): readonly unknown[]; turnFrom?: number }, through?: string) {
+	const branch = s.branch(), words: string[] = [];
+	const ends = new Map<string, boolean>();
+	for (const e of branch) {
+		if (object(e) && e.type === 'custom' && e.customType === INPUT_END && object(e.data) && Array.isArray(e.data.ids)) {
+			for (const id of e.data.ids) if (typeof id === 'string') ends.set(id, e.data.aborted === true);
+		}
+	}
+	let outcome: 'failed' | 'aborted' | undefined, id: string | undefined, noText = false, waiting = false, sent = false;
+	for (let i = (s.turnFrom ?? branch.length) - 1; i >= 0; i--) {
+		const e = branch[i]; if (!object(e)) continue;
+		const m = object(e.message) ? e.message : e;
+		if (m.role === 'assistant') {
+			if (m.stopReason === 'stop') break;
+			if (m.stopReason === 'aborted') outcome = 'aborted';
+			if (m.stopReason === 'error' || m.stopReason === 'length') outcome = 'failed';
+		}
+		if (!bossInput(e)) continue;
+		const key = inputKey(branch, i), aborted = ends.get(key);
+		if (aborted ?? (outcome === 'aborted')) continue;
+		if (aborted === undefined && !outcome) { waiting = true; continue; }
+		if (key === through) sent = true;
+		const text = textOf(m.content);
+		if (!text.trim()) noText = true;
+		else if (!sent) { words.push(text); id ??= key; }
+	}
+	return { id, text: words.reverse().join('\n'), noText, waiting: waiting || s.turnFrom !== undefined };
 }
 /** A parking welcome or a later batch contains one escaped line per kept message. */
 export const parkedAnswer = (text: string) => (text.startsWith('sb: you parked this conversation at ') || text.startsWith('Message from ')) && /^Message from (?:wait card|command center \([^\n]+\)): /m.test(text);
-function unanswered(branch: readonly unknown[], covered?: string[]) {
+function unanswered(branch: readonly unknown[], automatic: boolean) {
+	let lastAnswer = automatic;
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const e = branch[i];
 		if (!object(e)) continue;
 		if (e.type !== 'message' || !object(e.message)) { if (bossInput(e)) return false; continue; }
-		const { role, content, toolName, details, isError } = e.message;
+		const { role, toolName, details, isError } = e.message;
 		if (role === 'toolResult' && !isError) {
 			if ((toolName === 'ask_user_question' || toolName === 'ask_user') && object(details) && Array.isArray(details.unanswered) && details.unanswered.length) return true;
-			if (toolName === 'show_doc') return true; // opened for him, and nothing came back since
+			if (automatic && toolName === 'show_doc') return true;
 		}
 		if (bossInput(e)) return false;
-		if (role !== 'assistant') continue;
-		if (question(textOf(content), covered)) return true;
+		if (lastAnswer && role === 'assistant' && e.message.stopReason === 'stop') {
+			if (/[?？]/.test(textOf(e.message.content))) return true;
+			lastAnswer = false;
+		}
 	}
 	return false;
 }

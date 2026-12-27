@@ -50,6 +50,14 @@ test('a pending rotation fences the reload pass and a command already queued bef
 	assert.equal(w.w.reloads, 0);
 });
 
+test('CH4-F004: an approved close blocks both a new reload and a command already queued', async () => {
+	const w = world(), self = w.make();
+	assert.equal((await self.ask(ask, calm)).accepted, true);
+	Object.assign(w.kit.s, { saved: { pendingClose: { session: 'sess-1', kind: 'wrap' } } });
+	assert.equal((await self.ask(ask, calm)).accepted, false);
+	await w.run(w.sent[0]!); assert.equal(w.w.reloads, 0);
+});
+
 test("each guard in process refuses the ask with its reason, and nothing is queued", async () => {
 	const cases: [string, Parameters<typeof world>[0], Partial<InProcess>, boolean, string][] = [
 		["a turn runs", {}, { busy: true }, false, "busy"],

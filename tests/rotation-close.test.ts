@@ -49,6 +49,59 @@ const closing = () => world.herdr.calls.some((c) => c[1] === "report-metadata" &
 const closed = (m: Agent) => m.stopped && world.herdr.calls.some((c) => c[0] === "pane" && c[1] === "close" && c[2] === "wA:p1");
 const auto = (on: boolean, rev: number) => writeFileSync(join(world.stateDir, AUTO_FILE), `${JSON.stringify(seal({ v: 1, rev, on, ...(on ? { since: "2026-11-26T00:00:00Z" } : {}), by: { via: "pi", name: "test" } }))}\n`);
 
+for (const mode of ['running', 'failed later', 'Esc', 'two before', 'two after', 'picture'] as const) test(`CH4-F002/F003: handover owes only settled failed requests: ${mode}`, async () => {
+	const { m, handoff, look } = await town();
+	const user = (id: string, content: unknown) => ({ type: 'message', id, message: { role: 'user', content } });
+	const bot = (stopReason: string) => ({ type: 'message', message: { role: 'assistant', stopReason } });
+	const mail = () => world.broker.delivered.filter(d => d.to === NEW.main).map(d => d.message).join('\n');
+	const two = () => m.transcript.push(user('a', 'Header.  '), bot('error'), user('b', '  Also\nthe footer.'), bot('error'));
+	if (mode === 'two before') two();
+	if (mode === 'picture') m.transcript.push(user('image', [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }]), bot('error'));
+	if (mode === 'Esc') m.transcript.push(user('esc', 'Delete the branches.'), bot('aborted'));
+	if (mode === 'running' || mode === 'failed later') {
+		await m.fire('agent_start'); m.transcript.push(user('run', 'Merge then hand over.'), bot('toolUse'));
+	}
+	await m.tool('boss_handover', { handoff, reason: 'rotate' });
+	assert.doesNotMatch(mail(), /Merge then hand over|Delete the branches/);
+	if (mode === 'running' || mode === 'failed later') {
+		m.transcript.push(bot(mode === 'running' ? 'stop' : 'error')); await m.fire('agent_settled');
+	}
+	await tellOld(successorOf());
+	if (mode === 'two after') two();
+	await look(); await look();
+	if (mode === 'picture') {
+		assert.equal(closing(), false); assert.ok(m.notices.some(n => /no text|without text/.test(n.text))); return;
+	}
+	await until(() => m.stopped, 'retirement');
+	if (mode.startsWith('two')) {
+		assert.match(mail(), /Header\.  [\s\S]*  Also\nthe footer\./);
+		assert.equal(mail().match(/Header\.|the footer\./g)?.length, 2);
+	}
+	assert.equal(mail().split('Merge then hand over.').length, mode === 'failed later' ? 2 : 1);
+});
+
+for (const mode of ['Esc during retry', 'failed without a final message', 'picture then words', 'late picture then words']) test(`CH4-F003: ${mode}`, async () => {
+	const { m, handoff, look } = await town();
+	const words = 'Also the footer.';
+	const picture = () => m.transcript.push({ type: 'message', id: 'picture', message: { role: 'user', content: [{ type: 'image', data: 'AAAA' }] } }, { type: 'message', message: { role: 'assistant', stopReason: 'error' } });
+	const failed = async () => {
+		await m.fire('agent_start');
+		m.transcript.push({ type: 'message', id: 'words', message: { role: 'user', content: words } });
+		if (!mode.includes('without')) m.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'error' } });
+		if (mode.startsWith('Esc')) await m.fire('agent_start');
+		await m.fire('agent_settled', { aborted: mode.startsWith('Esc') });
+	};
+	if (mode === 'picture then words') picture();
+	if (!mode.startsWith('late')) await failed();
+	await m.tool('boss_handover', { handoff, reason: 'rotate' }); await tellOld(successorOf());
+	if (mode.startsWith('late')) { picture(); await failed(); }
+	await look(); await look();
+	const delivered = world.broker.delivered.filter(d => d.to === NEW.main).map(d => d.message).join('\n');
+	assert.equal(delivered.split(words).length, mode.startsWith('Esc') ? 1 : 2);
+	if (mode.includes('picture')) assert.equal(closing(), false);
+	else await until(() => m.stopped, 'answered or cancelled');
+});
+
 for (const when of ['before', 'after']) test(`CH3-F007: an unanswered message ${when} takeover goes to the successor verbatim once`, async () => {
 	const { m, handoff, look } = await town(), text = 'Wait!  Please fix\n  the footer too.  ';
 	const wrote = () => m.transcript.push({ type: 'message', message: { role: 'user', timestamp: Date.now(), content: [{ type: 'text', text }] } }, { type: 'message', message: { role: 'assistant', stopReason: 'error' } });
@@ -64,7 +117,7 @@ for (const when of ['before', 'after']) test(`CH3-F007: an unanswered message ${
 test('an uncertain receipt for a late message neither repeats his words nor lets the old main quit', async () => {
 	const { m, handoff, look } = await town();
 	await m.tool('boss_handover', { handoff, reason: 'rotate' }); await tellOld(successorOf());
-	m.transcript.push({ type: 'message', id: 'late', message: { role: 'user', content: 'Also fix the header.' } });
+	m.transcript.push({ type: 'message', id: 'late', message: { role: 'user', content: 'Also fix the header.' } }, { type: 'message', message: { role: 'assistant', stopReason: 'error' } });
 	let attempts = 0;
 	world.broker.outbox = (from, r) => {
 		attempts++;

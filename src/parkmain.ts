@@ -15,7 +15,7 @@ import type { Probe } from './stillruns.ts';
 import type { WrapDeps } from './wrapup.ts';
 import { ledgerOfBranch } from './todo/replay.ts';
 import { commandOwner } from './seat.ts';
-import { type BossWait, bossInput, closeReason, conversation, deadline, delegation, mustStayForBoss, parkRequest, reminder, waiting } from './waitparking.ts';
+import { type BossWait, bossInput, closeReason, conversation, deadline, delegation, exceptionalEnd, INPUT_END, mustStayForBoss, parkRequest, reminder, waiting } from './waitparking.ts';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -43,7 +43,7 @@ function small(c: ExtensionContext) {
 export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string, refused: (error: unknown) => void) {
 	const { s, pi, role, cfg, guiDir, me } = kit;
 	let idleSince = cfg.now(), lastBoss = -Infinity, seen = -1, liveFrom = -1;
-	let off: (() => void) | undefined, commands = 0, bash: { command: string; from: number } | undefined;
+	let off: (() => void) | undefined, commands = 0, bash: { command: string; from: number; laterTurn?: boolean } | undefined;
 	const wrote = () => { lastBoss = cfg.now(); };
 	// Pi records completed shell commands but not slash commands. Keep only the time, never the command line.
 	const slash = () => {
@@ -63,11 +63,19 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 			if (seen >= 0) lastBoss = Math.max(lastBoss, latest.at ?? cfg.now());
 		}
 		if (liveFrom >= 0 && latest.reply >= liveFrom) liveFrom = -1;
-		return latest.answered && liveFrom < 0;
+		return (latest.answered || s.interrupt?.settled === true && s.interrupt.index === latest.index) && liveFrom < 0;
 	};
-	const spoke = () => { wrote(); liveFrom = s.branch().length; };
+	const spoke = () => { wrote(); liveFrom = s.branch().length; s.interrupt = undefined; };
 	pi.on('session_start', (_, c) => {
+		s.turnFrom = undefined; s.interrupt = undefined;
 		idleSince = cfg.now(); lastBoss = -Infinity; seen = liveFrom = -1; read();
+		// This handler runs before session.ts restores s.saved. Recover from pi's branch, never replay approval.
+		const last = c.sessionManager.getBranch().findLast(e => e.type === 'custom' && e.customType === ENTRY && (e.data as { pendingClose?: unknown })?.pendingClose !== undefined);
+		const lost = last?.type === 'custom' && (last.data as typeof s.saved).pendingClose;
+		if (lost && lost.session === c.sessionManager.getSessionId()) {
+			mark(null);
+			notify(lost.kind, 'The session restarted before closing. Check its last action before retrying.');
+		}
 		off?.();
 		if (c.mode === 'tui') off = c.ui.onTerminalInput?.(key => {
 			if (!getKeybindings().matches(key, 'tui.input.submit')) return;
@@ -75,7 +83,11 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 			if (line?.startsWith('/') && !/^\/boss(?:\s|$)/.test(line)) slash();
 		});
 	});
-	pi.on('session_shutdown', () => { off?.(); off = undefined; bash = undefined; pending = undefined; generation++; });
+	pi.on('session_shutdown', () => {
+		off?.(); off = undefined; bash = undefined;
+		if (pending && s.closing?.quitRequested) mark(null);
+		pending = undefined; generation++;
+	});
 	pi.on('user_bash', e => { wrote(); bash = { command: e.command, from: s.branch().length }; cancel(); });
 	const barrier = (automatic: boolean) => {
 		if (bash) {
@@ -94,13 +106,13 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	};
 	const list = (input?: unknown) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string', delegation(input, cfg.now()));
 	const eligible = () => role() === 'main' && !s.isTower && !s.isTrain && !s.lead && !s.command?.held() && !s.remoteOrigin && !d.remote() && !s.openedBy?.startsWith('link:') && d.duty() === 'coordinator' && !leadSessions(guiDir).has(me());
-	const bossReason = async (strict = false, boss?: BossWait) => {
+	const bossReason = async ({ strict = false, automatic = false, boss }: { strict?: boolean; automatic?: boolean; boss?: BossWait } = {}) => {
 		const questions = await d.questions?.().catch(() => undefined);
 		if (strict && d.questions && !questions) return 'cannot check for open boss questions';
-		return mustStayForBoss({ questions: questions ?? [], branch: s.branch(), draft: strict && s.hasUI ? s.ui?.getEditorText?.() : undefined }, boss);
+		return mustStayForBoss({ questions: questions ?? [], branch: s.branch(), explicit: !automatic, draft: strict && s.hasUI ? s.ui?.getEditorText?.() : undefined }, boss);
 	};
-	const checkBoss = async (strict = false, boss?: BossWait) => {
-		const reason = await bossReason(strict, boss);
+	const checkBoss = async (options?: Parameters<typeof bossReason>[0]) => {
+		const reason = await bossReason(options);
 		if (reason) throw new Error(`Stay open: ${reason}`);
 	};
 	const hint = async (c: ExtensionContext) => {
@@ -118,7 +130,22 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	}
 	let pending: Request | undefined;
 	let generation = 0;
-	const cancel = (late?: string) => {
+	const kind = (): 'wrap' | 'pause' => pending?.wrap ? 'wrap' : 'pause';
+	const mark = (value: typeof s.saved.pendingClose) => {
+		s.saved.pendingClose = value;
+		pi.appendEntry(ENTRY, { pendingClose: value });
+	};
+	const accept = (p: Request) => {
+		pending = p;
+		mark({ session: p.session, kind: kind() });
+	};
+	const notify = (what: 'wrap' | 'pause', reason: string, automatic = false) => {
+		const content = `Not ${what === 'wrap' ? 'wrapped' : 'parked'}: ${reason}`;
+		if (automatic) refused(new Error(reason));
+		else kit.tell(content, 'warning');
+		pi.sendMessage({ customType: 'straw-boss-close-refused', content, display: false }, { triggerTurn: false });
+	};
+	const cancel = (late?: string, reason: string | false = 'New input cancelled the request. This session stays open.') => {
 		// pi drains input between shutdown() and session_shutdown. Once asked to quit it cannot stay open.
 		if (s.closing?.quitRequested) {
 			if (pending?.file && s.closing.parking) {
@@ -129,13 +156,16 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 			return;
 		}
 		generation++;
-		if (pending?.file && pending.closingAt !== undefined) changePark(guiDir, pending.file, pending.closingAt, () => undefined);
+		const p = pending;
+		if (p?.file && p.closingAt !== undefined) changePark(guiDir, p.file, p.closingAt, () => undefined);
 		pending = undefined;
+		if (p) mark(null);
 		if (s.closing?.wrapSession || s.closing?.parking) {
 			s.closing = undefined;
 			if (s.at?.paneId) void report(cfg.run, 'pane', s.at.paneId, { sb_closing: null }).catch(() => {});
 			if (s.saved.wrapped) dropWrapped(kit);
 		}
+		if (p && reason) notify(p.wrap ? 'wrap' : 'pause', reason, p.automatic);
 	};
 	const beforeQuit = (automatic: boolean) => () => {
 		try {
@@ -143,9 +173,15 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 			if (s.ui?.getEditorText?.()?.trim()) throw new Error('Stay open: unsent draft');
 			return true;
 		}
-		catch (error) { cancel(); if (automatic) refused(error); else kit.tell((error as Error).message, 'warning'); return false; }
+		catch (error) {
+			const message = (error as Error).message;
+			if (pending) cancel(undefined, message);
+			else if (automatic) refused(error);
+			else kit.tell(message, 'warning');
+			return false;
+		}
 	};
-	async function check(c: ExtensionContext, input: unknown) {
+	async function check(c: ExtensionContext, input: unknown, automatic = false) {
 		if (!eligible() || s.saved.successor || s.saved.wrapped || s.stopped || s.closing || s.handing || s.rotating) throw new Error('Only a local coordinator main that is neither the lead nor the command center can park');
 		const file = s.file, session = me(), epoch = generation, cwd = c.cwd ?? cfg.cwd();
 		const { boss } = parkRequest(input, list(input), cfg.now(), cwd, session, name());
@@ -160,7 +196,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		const problem = file && fileRefusal(file, { root: sessionsDir(cfg.env), checkout: workspace.worktree?.checkout_path });
 		if (!file || problem || sessionHeader(file)?.id !== session || sessionHeader(file)?.cwd !== cwd) throw new Error(`Cannot reopen this session: ${problem ?? 'session id or folder differs'}`);
 		for (const dir of new Set([cwd, ...sessionWorktrees(file, s.branch())])) await cleanTree(dir);
-		const [facts] = await Promise.all([probe.gather(), checkBoss(true, boss)]);
+		const [facts] = await Promise.all([probe.gather(), checkBoss({ strict: true, automatic, boss })]);
 		const why = probe.verdict(facts);
 		if (why.length) throw new Error(`Stay open: ${why.join('; ')}; monitors and loops do not come back`);
 		checkObligations(kit, session, true); // keep claims, but never abandon a handoff, offer, child or reply
@@ -187,7 +223,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		};
 		return { check, async accept(wrap) {
 			check();
-			pending = { state: 'asked', file, session, automatic: false, from: s.branch().length, wrap };
+			accept({ state: 'asked', file, session, automatic: false, from: s.branch().length, wrap });
 			return { content: [{ type: 'text', text: 'Wrap accepted. This pane closes after your normal final answer. New input or a failed turn cancels it.' }], details: { pending: true } };
 		} };
 	}
@@ -195,15 +231,15 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (input === false) {
 			if (s.closing?.quitRequested) throw new Error('Too late to cancel: pi is already quitting');
 			if (!pending && !s.closing?.wrapSession) throw new Error('No parking or wrap to cancel');
-			cancel(); return 'Cancelled. This session stays open.';
+			cancel(undefined, false); return 'Cancelled. This session stays open.';
 		}
-		if (pending) throw new Error('Parking already requested; cancel with park:false');
+		if (pending) throw new Error(`Cancel the pending ${kind()} with park:false before parking`);
 		// A tool call in the current turn can only queue a request: its final answer is not written yet.
 		// No park record or close can start until that turn settles and the answer passes the gate.
 		if (automatic || c.isIdle()) requireReply(automatic);
-		const { file, session } = await check(c, input);
+		const { file, session } = await check(c, input, automatic);
 		if (automatic || c.isIdle()) requireReply(automatic);
-		pending = { state: 'asked', input, file, session, automatic, from: c.isIdle() ? undefined : s.branch().length };
+		accept({ state: 'asked', input, file, session, automatic, from: c.isIdle() ? undefined : s.branch().length });
 		return 'Parking accepted. This pane closes after your normal final answer. New input, a failed turn or boss_wrap {park:false} cancels before close. No pool post or ticket.';
 	}
 	pi.on('input', e => {
@@ -217,7 +253,14 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 			cancel();
 		}
 	});
-	pi.on('agent_start', () => { if (pending || s.closing?.wrapSession) cancel(); });
+	pi.on('agent_start', () => {
+		// pi also emits agent_start on a retry. Only input cancels an approval still waiting for the answer.
+		if (s.turnFrom === undefined) {
+			s.turnFrom = s.branch().length; s.interrupt = undefined;
+			if (bash) bash.laterTurn = true;
+		}
+		if (pending?.state !== 'asked' && (pending || s.closing?.wrapSession)) cancel();
+	});
 	pi.on('tool_result', e => {
 		if (bossInput({ type: 'message', message: { ...e, role: 'toolResult' } })) { spoke(); cancel(); }
 		if (e.toolName !== 'intercom') return;
@@ -254,7 +297,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 				}
 				await small(c);
 				if (p !== pending) return;
-				const { file, session, park } = await check(c, p.input);
+				const { file, session, park } = await check(c, p.input, p.automatic);
 				if (p !== pending || file !== p.file || session !== p.session || !c.isIdle() || !s.at.paneId) throw new Error('The session is no longer idle');
 				requireReply(p.automatic);
 				p.state = 'closing';
@@ -262,15 +305,24 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 				const refused = d.closeSelf(false, 'park', beforeQuit(p.automatic)); if (refused) throw new Error(refused);
 			} catch (e) {
 				if (p !== pending) return;
-				cancel();
-				if (p.automatic) return void refused(e);
-				const content = `Not ${p.wrap ? 'wrapped' : 'parked'}: ${(e as Error).message}`;
-				kit.tell(content, 'warning');
-				if (p.from !== undefined) pi.sendMessage({ customType: 'straw-boss-close-refused', content, display: false }, { triggerTurn: false });
+				cancel(undefined, (e as Error).message);
 			}
 		});
 	};
-	pi.on('agent_settled', (e, c) => { idleSince = cfg.now(); read(); settle(c, e.aborted); });
+	pi.on('agent_settled', (e, c) => {
+		const interrupted = s.interrupt && e.aborted && conversation(s.branch()).index === s.interrupt.index;
+		if (s.turnFrom !== undefined) {
+			const end = exceptionalEnd(s.branch(), s.turnFrom, !!e.aborted);
+			if (end) pi.appendEntry(INPUT_END, end);
+		}
+		if (interrupted) {
+			s.interrupt = { index: conversation(s.branch()).index, settled: true }; liveFrom = -1;
+		}
+		s.turnFrom = undefined;
+		// No bashExecution entry is written when pi cannot start the command.
+		if (bash?.laterTurn && c.isIdle()) bash = undefined;
+		idleSince = cfg.now(); read(); settle(c, e.aborted);
+	});
 	async function afterReceipt(c: ExtensionContext) {
 		const waits = list();
 		if (!waits.open.length) return 'done';
@@ -279,7 +331,8 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		settle(c);
 		return 'parking';
 	}
-	return { hint, request, checkBoss, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, requested: () => !!pending };
+	const holdsHint = () => mustStayForBoss({ questions: [], branch: s.branch() });
+	return { hint, holdsHint, request, checkBoss, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, requested: () => pending && kind(), generation: () => generation };
 }
 
 function normalStop(entries: readonly unknown[]) {

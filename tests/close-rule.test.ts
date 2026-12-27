@@ -33,21 +33,21 @@ test('CH2-F006: keyboard, page, phone, form and card need a successful answer, i
 		assert.equal(conversation([input, answer('stop'), input]).answered, false);
 	}
 });
-test('CH2-F004: a sentence addressed to the boss, not a URL, code or quotation', () => {
-	const why = (content: string) => mustStayForBoss({ questions: [], branch: [msg({ role: 'assistant', content })] });
-	for (const text of ['Preview: https://shop.example/list?page=2', '`x ? y : z`', '```ts\na?.b\n```', 'He wrote “Ready?”', '> What now?', 'It says 「可以嗎？」。',
-		'use a?.b here', 'const x = a ? b : c;', 'Regex /colou?r/ works', '已修好 user?.name 的錯誤', 'GET /list?page=2 回 200']) assert.equal(why(text), undefined, text);
-	for (const text of [
-		'Proceed?', '要繼續嗎？我等你。', 'See `x?` first. Continue?', 'Would you like “blue”?',
-		'要繼續嗎？', '**要直接部署到正式機嗎？**', '要直接部署嗎？（預設不部署）', '（要我直接合併嗎？）', '要用哪一個？A 或 B 都可以。', '要合併嗎？MP-123 已經過了。', '要合併嗎？1. 合併 2. 不合併',
-		'預覽在 https://shop.example/list，可以上線嗎？', '預覽：https://shop.example/list。可以上線嗎？', 'Preview https://shop.example/list - ship it?', '**Should I deploy to production?**',
-		'Should I deploy? (Default: no.)', 'Deploy now (yes/no)?', 'Is this fine?)', '- [ ] 上線嗎？<br>', '| 要上線嗎？| 是 |', '要上線嗎？👉 回覆「好」', '_Ship it?_', 'Ship it?…', '要上線嗎？～',
-		'要上線嗎？」我會等你。', '1. 要上線嗎？；2. 要通知客戶嗎？；', 'Which one? `a` or `b`', '要用「藍色」還是「紅色」？', '你要的是 "blue" 嗎？', '```ts\n```\n要上線嗎？\n```ts\nx\n```',
-		'要上線嗎？**請回覆**', 'Do you want me to merge?\u200b', "Don't merge? It's ready", '請問這個 bug 要不要一起修？[連結](https://x.example)', '?', 'https://site.example/path?',
-	]) assert.match(why(text) ?? '', /unanswered/, text);
+test('CH4-F001: automatic suggestions consider the last normal answer and pages since the boss spoke', () => {
+	const why = (...branch: object[]) => mustStayForBoss({ questions: [], branch });
+	const thought = msg({ role: 'assistant', stopReason: 'toolUse', content: 'What broke? Let me look.' });
+	const page = msg({ role: 'toolResult', toolName: 'show_doc' });
+	assert.equal(why(answer('stop'), thought), undefined);
+	for (const content of ['Proceed?', '要上線嗎？', 'https://example.test/?q=1']) {
+		const question = msg({ role: 'assistant', stopReason: 'stop', content });
+		assert.match(why(question, thought, answer('error'))!, /question/);
+		assert.equal(why(question, answer('stop')), undefined);
+	}
+	assert.match(why(page, answer('stop'))!, /page/);
+	assert.equal(why(page, msg({ role: 'user' }), answer('stop')), undefined);
 });
-for (const kind of ['error', 'page', 'unclaimed', 'bound', 'other repo', 'new head', 'reload', 'last moment', 'draft', 'bash', 'slash', 'status', 'reloaded shell', 'reloaded slash'] as const) test(`automatic wrap: ${kind}`, async () => {
-	const t = await scene({ duty: { lead: 'lead' } }), w = new Factory(), author = `coordinator-${kind.replace(' ', '-')}`;
+for (const kind of ['error', 'page', 'unclaimed', 'bound', 'other repo', 'new head', 'reload', 'last moment', 'draft', 'bash', 'slash', 'status', 'reloaded shell', 'reloaded slash', 'bash failed to start', 'last question', 'shown page'] as const) test(`automatic wrap: ${kind}`, async () => {
+	const t = await scene({ duty: { lead: 'lead' } }), w = new Factory(), author = `coordinator-${kind.replaceAll(' ', '-')}`;
 	try {
 		w.carReply = async r => r.cmd === 'boss-waits' ? { ok: true, auto: { on: false }, towers: [] } : r.cmd === 'asks-rows' ? { ok: true, rows: [] } : (await t.w.call(r)) ?? { ok: false };
 		await w.tower('tower-wA', 'wA:t9', 'wA:p9').start();
@@ -74,9 +74,22 @@ for (const kind of ['error', 'page', 'unclaimed', 'bound', 'other repo', 'new he
 			assert.equal(ledger.match(/"why":"refused"/g)?.length, 1);
 			assert.equal(wraps(), 0); return;
 		}
+		if (kind === 'last question' || kind === 'shown page') {
+			a.transcript.push(kind === 'last question' ? msg({ role: 'assistant', content: 'Merge?', stopReason: 'stop' }) : msg({ role: 'toolResult', toolName: 'show_doc' }));
+			await w.look(31, author); assert.equal(wraps(), 0);
+			assert.equal(a.sent.some(m => m.customType === 'straw-boss-wrap'), false); return;
+		}
+		if (kind === 'bash failed to start') {
+			await a.fire('user_bash', { command: 'ls' });
+			await a.fire('agent_start'); a.transcript.push(answer('stop')); await a.fire('agent_settled');
+			await w.look(30, author); assert.equal(wraps(), 1); return;
+		}
 		if (kind === 'reloaded shell' || kind === 'reloaded slash') {
 			if (kind === 'reloaded shell') a.transcript.push(msg({ role: 'bashExecution', command: 'npm test', timestamp: w.now }));
-			else await a.command('status');
+			else {
+				await a.command('status');
+				assert.ok(a.entries.some(e => (e.data as { commandAt?: number })?.commandAt === w.now), 'a fresh runtime can recover the slash command time');
+			}
 			await a.fire('session_shutdown', { reason: 'reload' }); await a.fire('session_start', { reason: 'reload' });
 			await w.look(11, author); assert.equal(wraps(), 0); await w.look(19, author); assert.equal(wraps(), 1); return;
 		}

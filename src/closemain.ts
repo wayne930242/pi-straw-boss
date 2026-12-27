@@ -9,6 +9,7 @@ import { type Kit, REGISTER } from "./state.ts";
 import { TRAIN } from "./trainrole.ts";
 import type { AbortProof } from "./train/preflight.ts";
 import { acceptHandoff, retirement } from './transfer/receipt.ts';
+import { conversation } from './waitparking.ts';
 
 // The main judges its own close (docs/specs/2026-11-23-tower-close-panes.md). Intercom's capable audience, not the GUI bridge; the broker's sender id is self-reported, a same-user trust boundary.
 // Each request names one `to` and `reqId`; the result goes back to the sender with the same `reqId` and `accepted`.
@@ -79,7 +80,7 @@ export type CloseMain = (query: string, opts?: { interrupt?: boolean; wrapped?: 
 export interface Turn { running(): boolean; blockers(transferred?: boolean): string | undefined; abort(): void }
 
 /** `closeSelf` quits this session as /boss close does; `check` says why it cannot close safely now (the bridge's check: a turn, a queue, a dialog, a monitor); `turn` lets an `interrupt` abort a turn (a tower service has none and never receives one). */
-export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, check, turn, acceptsAbort }: { closeSelf(keepPane: boolean, normal?: NormalEnd, beforeQuit?: () => boolean): string | undefined; check(transferred?: boolean): string | undefined; turn?: Turn; acceptsAbort?(proof: unknown): boolean }) {
+export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, check, turn, acceptsAbort }: { closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined; check(transferred?: boolean): string | undefined; turn?: Turn; acceptsAbort?(proof: unknown): boolean }) {
 	const { run, sleep } = cfg;
 	let channel: { publish(payload: unknown, options?: { audience?: "owner" | "capable" }): void } | undefined;
 	const answers = new Map<string, { from: string; type: string; result?: Answer }>();
@@ -110,6 +111,10 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		if (interrupt && turn?.running()) {
 			const others = [turn.blockers(!!s.saved?.successor?.transferId), subs].filter(Boolean).join(", ");
 			if (others) return { reason: others, busy: true };
+			if (s.turnFrom !== undefined) {
+				const { index } = conversation(s.branch());
+				if (index >= s.turnFrom) s.interrupt = { index };
+			}
 			turn.abort();
 			return { reason: "its turn was interrupted; it quits once it is idle", busy: true };
 		}
@@ -118,8 +123,7 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 	};
 	const answer = async (from: string, reqId: string, interrupt: boolean, retire?: unknown) => {
 		const refused = await judge(from, interrupt).catch((error: Error) => ({ reason: `it could not check itself: ${error.message}` })) ?? (retire !== undefined && !acceptsAbort?.(retire) ? { reason: "no matching abort-before-assembly declaration" } : undefined);
-		// An aborted train never answers the manifest it was opened with: its own declaration is the answer.
-		const quit = refused ? undefined : closeSelf(false, s.saved?.wrapped ? "wrap" : "done", retire !== undefined ? () => true : undefined); // the tower's close after a wrap, done report or handover: a normal end, no close-out (closing.ts)
+		const quit = refused ? undefined : closeSelf(false, s.saved?.wrapped ? "wrap" : "done"); // the tower's close after a wrap, done report or handover: a normal end, no close-out (closing.ts)
 		const why = refused ?? (quit ? { reason: quit } : undefined);
 		send({ type: "close-main-result", to: from, reqId, accepted: !why, ...(why ?? {}) });
 	};

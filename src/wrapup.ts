@@ -67,7 +67,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const lead = leadWrap(kit, d, probe), parking = parkMain(kit, d, probe, name, refused);
 	let parkHint: string | undefined;
 	const ready = async (ctx: ExtensionContext): Promise<boolean> => {
-		if ((await probe.nudge()).length) return false;
+		if ((await probe.nudge()).length || parking.holdsHint()) return false;
 		parkHint = await parking.hint(ctx);
 		if (parkHint) return true;
 		const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed");
@@ -100,10 +100,13 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (reply?.ok && Array.isArray(reply.receipts)) return reply.receipts as { id: string; app: string; head: string; ticket: string; landed: boolean }[];
 	};
 	const finish = async (text: string, auto: boolean, unattended: boolean | "tower" = false, cleanup?: string, delivery?: WrapDelivery) => {
-		await parking.checkBoss();
+		const epoch = parking.generation();
+		const current = () => { if (epoch !== parking.generation()) throw new Error('The session changed or received new input'); };
+		await parking.checkBoss({ automatic: !!delivery?.cars });
 		const { saved, command } = delivery ?? {};
 		// A normal wrap can beat the first idle look. Retain the same receipts for a possible return.
 		const cars = delivery?.cars ?? (await receiptsOf(me()).catch(() => undefined))?.filter(r => !r.landed).map(r => r.id);
+		current();
 		parking.requireReply(!!delivery?.cars);
 		const line = `${name()} (session ${me()}) wrapped up, ${delivery?.cars ? 'its cars handed over' : delivery?.lead ? "the project lead requesting a clean wrap" : unattended === "tower" ? "its work done" : unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
 		try { await d.reach.callTower(line, undefined, false, "milestone", { wrapped: true }); } catch (error) {
@@ -112,9 +115,11 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		}
 		const sent = (reason: string) => reply(`Milestone sent to the tower, but the session did not close: ${reason}. ${saved ?? ""} Resolve the blocker and use /boss close; do not send the milestone again.`, { wrapped: false });
 		try {
+			current();
 			if (unattended === "tower" && !towers()) throw new Error("the boss is writing in this pane");
 			delivery?.accepted();
 			if (delivery) await delivery.verify();
+			current();
 			// Only a main whose milestone was accepted may be closed by the tower or standing main.
 			pi.appendEntry(ENTRY, { wrapped: (s.saved.wrapped = cfg.now()) });
 			if (s.file) try { markWrapped(guiDir, s.file, s.saved.wrapped); } catch { /* the entry above keeps it for the next record this session writes */ }
@@ -140,7 +145,8 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (wrapping) throw new Error("A wrap is already in progress");
 		wrapping = true;
 		try {
-			if (parking.requested()) throw new Error('Cancel the pending pause with park:false before wrapping');
+			const pending = parking.requested();
+			if (pending) throw new Error(`Cancel the pending ${pending} with park:false before wrapping`);
 			await parking.checkBoss();
 			const later = parking.afterAnswer(c);
 			if (!later && request.backlog !== 'preview') parking.requireReply();
@@ -166,7 +172,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			const action = await parking.afterReceipt(c);
 			if (action !== 'done') return action === 'parking';
 			const verify = async () => {
-				await parking.checkBoss(true);
+				await parking.checkBoss({ strict: true, automatic: true });
 				if (JSON.stringify(await receiptsOf(session)) !== JSON.stringify(receipts) || held() || drafting() || waitsInQueue(guiDir, session, s.file, cfg.now())) throw new Error('Handoff or queue changed');
 				await approval(); parking.requireReply(true);
 			};

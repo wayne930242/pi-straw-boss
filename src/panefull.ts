@@ -91,7 +91,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		registerTrainSigns(kit, roles); // before even the bridge: pi awaits each session_start handler
 		registerRotationFence(kit);
 		// Closing is this session's own: the GUI asks its bridge, /boss close asks here, and only a session that runs this extension can (not a subagent).
-		let closeSelf: ((keepPane: boolean, normal?: import("./closing.ts").NormalEnd, beforeQuit?: () => boolean) => string | undefined) | undefined;
+		let closeSelf: ReturnType<typeof createClosing> | undefined;
 		// Dialogs go to the GUI in the sb server, whose gui.json (in this session's slot of the state directory) names its intercom session; no hub runs in a session.
 		let parking: Parking | undefined, lookAsk: Ask | undefined, runKind: (() => string | undefined) | undefined;
 		const reload = createReloadSelf(kit, { refusal: () => (runMode.active() ? "a tower run loads the new code with its next run" : undefined), changed: () => bridge.sync() });
