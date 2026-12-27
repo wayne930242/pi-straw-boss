@@ -989,10 +989,13 @@ The sampler saves its level, consecutive hot sample count and hold times in `<st
 
 **A test run that passed already waits for nothing.** Before a command waits for a heavy slot or, as `turn run`, for its turn, sb asks [`still-green`](https://github.com/wayne930242/still-green) whether it passed on the same inputs (`src/heavy/passed.ts`).
 If it did, the command ends with 0 and still-green's `not run: passed …` line. It takes no slot and no place, and counts as the check it is.
-sb asks only when the command's text shows that it ends in still-green 0.2.0 or newer: one simple command, at most after `cd <folder> &&`, that is `still-green` or `npx still-green`, or an npm or pnpm script that is a single still-green command with no `pre` or `post` script.
-A pipe, a redirection, a `$variable`, a wrapper such as `timeout`, an older still-green, output to a terminal, or an answer that takes over 3 seconds means no question or no answer, and the command waits as usual. After the wait still-green decides again.
-A `turn run` with `--at`, `--after` or `--carries` is not asked about, since what it waits for may change the inputs.
-A `bash` call runs still-green once more to print its line. If a file changed in that second, the tests run without a slot this once.
+sb asks only about a command whose text shows that it ends in still-green 0.2.0 or newer: `still-green` or `npx still-green`, or an npm or pnpm script that is a single still-green command with no `pre` or `post` script.
+A `$variable` among its words, a wrapper such as `timeout`, an older still-green, output to a terminal, or an answer that takes over 3 seconds means no question or no answer, and the command waits as usual. After the wait still-green decides again.
+
+- For `MonitorCreate` and `turn run` it must be the only command, at most after `cd <folder> &&`, with no pipe and no redirection. A `turn run` with `--at`, `--after` or `--carries` is not asked about, since what it waits for may change the inputs.
+- A `bash` call may hold more. Each of its heavy commands, three at most, is asked by itself, without its redirections, the pipe behind it and `nice -n N`, and all of them must have passed. Before the last one only `cd <folder>`, `set -e` and the like, assignments, and programs that change no file may stand, such as `echo`, `grep`, `head`, `sed` without `-i` or `git status`. A loop, a function, a subshell, a background command, or output into a file of the checkout means no question.
+
+A `bash` call then runs as it was written, so its output and exit code stay its own, and still-green answers once more in it. If a file changed meanwhile, the tests run without a slot this once.
 
 **When the same check is already running.** If a heavy check is queued or running, a second `bash` or `MonitorCreate` call can get `sb: not run` before it takes a slot.
 If the notice names a running check, wait for it to finish and run it again if the todo still needs it.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { passed } from "../src/heavy/passed.ts";
+import { allPassed, passed, questions } from "../src/heavy/passed.ts";
 import { heavyGuard } from "../src/heavyguard.ts";
 import { openTable } from "../src/heavyslots.ts";
 import { lineOf } from "../src/lines.ts";
@@ -157,6 +157,47 @@ test("an answer without still-green's line, an error, a slow one and a stop are 
 	if (existsSync(join(w.base, "pid"))) await until(() => { try { return !process.kill(Number(readFileSync(join(w.base, "pid"), "utf8")), 0); } catch { return true; } }, "its end");
 });
 
+test("a bash text: each heavy command is asked by itself, in its own words and folder, with quiet programs before it and anything light after it", { skip: SKIP }, (t) => {
+	const w = world(t), sub = join(w.app, "sub"), A = "npm run test:one -- tests/a.test.ts", B = "npm run test:one -- tests/b.test.ts";
+	for (const [text, ...asks] of [
+		[A, A], [`${A} 2>&1 | grep -E '^✖|^ℹ' | head -20`, A], [`${A} |& tail -5`, A], [`${A} > /tmp/x.log 2>&1; rc=$?; grep -E '^✖' /tmp/x.log | cut -c1-170; exit "$rc"`, A],
+		[`set -o pipefail; ${A} | awk '{print}'`, A], [`set -euo pipefail\nnice -n 15 ${A} 2>/dev/null`, A], [`MODE='x y' ${A} >"$TMPDIR/log"`, `MODE='x y' ${A}`], [`! time ${A}`, A], [`${A} || true`, A], [`${A}; cp a b; node x.mjs & for f in a; do rm $f; done`, A],
+		[`L=/tmp/x-$$; log=$(mktemp -d -t x); echo "$log \${L}" > /dev/null; ${A} > "$log/a" 2>&1`, A], [`ls tests | head -3 && git -C /x status --short; git log --oneline -3; sed -n 1,9p a | sort -u | wc -l; rg -n x <a; ${A}`, A], [`cat a || exit 1; ${A}`, A],
+		[`cd sub; ${A}`, [A, sub]], [`cd sub && ${A} | tail -3; cd ..; ${B}`, [A, sub], B], [`${A} > /tmp/a 2>&1; tail -3 /tmp/a; ${B} | tail -3; echo done; ${A}`, A, B, A],
+	] as [string, ...(string | [string, string])[]][]) assert.deepEqual(questions(text, w.app, w.env), asks.map((a) => (typeof a === "string" ? { text: a, cwd: w.app } : { text: a[0], cwd: a[1] })), text);
+	assert.deepEqual(questions(`make-all x; ${A}`, w.app, w.env), []);
+	assert.deepEqual(questions(`${A}; make-all x`, w.app, w.env, { add: ["^make-all"] }), [], "heavy by the rules of config.json, which the guard passes on");
+});
+
+test("a bash text with one doubt starts nothing for the question", { skip: SKIP }, async (t) => {
+	const w = world(t), A = "npm run test:one -- a", all = (text: string, env: NodeJS.ProcessEnv = w.shims) => allPassed(text, { cwd: w.app, env });
+	w.green();
+	for (const text of [
+		// A heavy command that is no sure one, wherever it stands.
+		`${A}; npm run test:plain`, `npm run test:chain | tail; ${A}`, `${A} | tail; npx tsc --noEmit`, `${A} && node --test b`, `timeout 60 ${A} | tail`, `nice -15 ${A}`, `nice -n 5 timeout 60 ${A}`, `${A} $(ls) | tail`, `${A} "$FILES" | tail`, `echo "$(${A})"`, `cat list | ${A}`, `${A} | xargs npm test`,
+		`${A} & wait`, `(${A}) | tail`, `{ ${A}; } | tail`, `for i in 1 2; do ${A}; done`, `while ${A}; do :; done`, `if true; then ${A}; fi`, `run() { ${A}; }; run`, `run() { npm test; }; ${A}; run`, `printf 'npm test' > /tmp/x.sh; ${A}; sh /tmp/x.sh`, `printf 'npm test' | sh; ${A}`, `${A} | tail\n)`, `${A}; ${A}; ${A}; ${A}`,
+		// Something before it that may change an input, the folder or the environment.
+		...["node gen.mjs", "touch a", "rm a", "sed -i '' s/a/b/ a", "sed -ni p a", "sed --in-place s/a/b/ a", "sort -o a a", "sort --output=a a", "rg --pre ./x a", "git checkout b", "git -C ../b switch c", "git diff --output=a", "git log --ext-diff", "echo x > a", "echo x >> tests/a.ts", `echo x > ${join(w.app, "a")}`, "echo x > ../app/a", "ls | tee a", "echo $(rm a)", "cat <(rm a)", "cat <<E\nx\nE", "sleep 1 &", "(cd sub)", "f() { :; }",
+			"export A=1", "PATH=/x", "WORLD=/x", "STILL_GREEN=off", "x=$(node y)", "set -a", "set -n", "set -- a", "set -o noexec", "source x", "alias npm=x", "cd", "cd -", "cd $DIR", "cd nowhere", "ls && cd sub", "cd sub | cat", "eval x", "$CMD"].map((before) => `${before}\n${A} | tail`),
+		// Its own output, or that of the one before, becomes a file of the checkout.
+		`${A} > log`, `${A} 2>> tests/log | tail`, `${A} | tee log; ${A}`, `${A} > log; ${A} | tail`, `${A} <<< x`,
+	]) assert.equal(await all(text), false, text);
+	assert.equal(await all(`${A} | tail`, { ...w.shims, npm_config_workspaces: "true" }), false);
+	assert.deepEqual([w.started(), w.calls()], [[], []]);
+	await allPassed(`echo x; ${A} | tail`, { cwd: w.app, env: w.shims, ms: 60_000 });
+	assert.deepEqual(w.started(), ["npm run test:one -- a"], "the sure command alone, and not what stands around it");
+});
+
+test("a bash call of several needs no slot only when each of them passed", { skip: SKIP }, async (t) => {
+	const w = world(t), text = "npm run test:one -- a | tail; npm run test:one -- b | tail";
+	w.write("shims/npm", `#!/bin/sh\necho "$*" >> "$WORLD/started"\ncase "$*" in *" b") [ -e "$WORLD/b" ] || exit 75;; esac\necho '${LINE}' >&2\n`);
+	const all = () => allPassed(text, { cwd: w.app, env: w.shims, ms: 60_000 });
+	assert.equal(await all(), false);
+	w.write("b", "");
+	assert.equal(await all(), true);
+	assert.deepEqual(w.started().sort(), ["run test:one -- a", "run test:one -- a", "run test:one -- b", "run test:one -- b"]);
+});
+
 const heavy = ["run", "--class", "test", "--tier", "normal", "--session", "s", "--", "sh", "-c"];
 test("heavy run: a pass ends it with 0 and still-green's line once, with every slot taken; anything else waits as before", { skip: SKIP }, async (t) => {
 	const w = world(t), other = w.busy();
@@ -208,18 +249,24 @@ test("turn run: a pass takes no place in a busy line and keeps no time; work for
 
 test("a bash call: a pass takes no slot and leaves the command as it was written, so its result is still-green's own; else it waits", { skip: SKIP }, async (t) => {
 	const w = world(t), handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>(), waits: string[] = [], other = w.busy();
-	heavyGuard({ on: (e: string, h: (event: unknown, ctx: unknown) => unknown) => void handlers.set(e, h) } as never, { env: w.env, stateDir: w.base, table: w.table(), config: () => ({ slots: 1, rules: {} }), bossTurn: () => false, tower: () => false, threads: () => 0, askMs: 60_000, sleep: (ms) => sleep(Math.min(ms, 20)) });
+	heavyGuard({ on: (e: string, h: (event: unknown, ctx: unknown) => unknown) => void handlers.set(e, h) } as never, { env: w.env, stateDir: w.base, table: w.table(), config: () => ({ slots: 1, rules: { add: ["^gen-all"] } }), bossTurn: () => false, tower: () => false, threads: () => 0, askMs: 60_000, sleep: (ms) => sleep(Math.min(ms, 20)) });
 	const ctx = { cwd: w.app, ui: { setStatus: (_: string, text?: string) => void (text && waits.push(text)) }, sessionManager: { getSessionId: () => "s" } };
 	const call = async (id: string, command: string) => { const input = { command }; assert.equal(await handlers.get("tool_call")!({ toolName: "bash", toolCallId: id, input }, ctx), undefined); return input.command; };
 	w.green();
 	assert.equal(await call("a", RUN), RUN);
 	assert.deepEqual([waits, w.calls().map((c) => c.asked)], [[], [true]]);
 	assert.equal(await handlers.get("tool_result")!({ toolCallId: "a", content: [] }, ctx), undefined);
+	const real = `set -o pipefail; nice -n 15 ${RUN} 2>&1 | grep -E "^✖" | head; rc=$?; exit $rc`;
+	assert.equal(await call("r", real), real, "it runs as written, so its output and its exit code stay");
+	assert.deepEqual([waits, w.calls().map((c) => c.asked), w.calls()[1]!.argv.at(-1)], [[], [true, true], "tests/a.test.ts"]);
 	rmSync(join(w.base, "green"));
 	const next = call("b", RUN);
 	await until(() => waits.length > 0, "its wait");
 	other.release();
 	assert.match(await next, /^export SB_HEAVY_HELD=1 SB_HEAVY_ID=[0-9a-f]+\nnpm run test:one -- tests\/a\.test\.ts$/);
+	await handlers.get("agent_end")!({}, ctx);
+	w.green();
+	assert.match(await call("c", `${RUN} | tail; gen-all`), /^export SB_HEAVY_HELD=1 /, "heavy by config.json, and no still-green");
 	await handlers.get("agent_end")!({}, ctx);
 	assert.deepEqual(w.table().look().holders, []);
 });
