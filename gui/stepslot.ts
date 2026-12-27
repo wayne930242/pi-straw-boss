@@ -1,5 +1,6 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { agentOf } from "./agent.ts";
+import { phoneSheet } from "./backstack.ts";
 import { can } from "./boxmodel.ts";
 import { locate } from "./scene.ts";
 import { termCard } from "./termcard.ts";
@@ -26,10 +27,12 @@ interface Shown { el: HTMLElement; asker: string; from?: HTMLElement; update(nam
 export function mountStepSlot({ dock, kit, showTerminal, openPane, conversation }: SlotDeps) {
 	let card: Shown | undefined, last: Net | undefined;
 	const nameOf = (asker: string) => locate(last, asker)?.u.name ?? asker;
+	const step = phoneSheet(() => end()); // in ADE on a phone the card is a sheet over the page: Back shuts it, as its × does
 	function end(restore = true) {
 		const c = card;
 		card = undefined;
 		if (!c) return;
+		step(false);
 		c.stop();
 		c.el.remove();
 		if (restore && !c.el.hidden && c.from?.isConnected && !c.from.closest("[inert]")) c.from.focus(); // one that ends unseen takes him nowhere
@@ -38,6 +41,7 @@ export function mountStepSlot({ dock, kit, showTerminal, openPane, conversation 
 	function place() {
 		if (!card) return;
 		const on = conversation?.(), away = on !== undefined && agentOf(on) !== agentOf(card.asker);
+		step(!away);
 		if (away === card.el.hidden) return;
 		card.el.hidden = away;
 		card.el.toggleAttribute("inert", away);

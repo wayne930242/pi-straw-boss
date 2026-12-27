@@ -344,3 +344,24 @@ test("on a phone the list comes up from the bottom as a sheet over the bar, the 
 	assert.match(phoned, /\.comms-in \{[^}]*height: calc\(var\(--vvh, 100dvh\) - var\(--ade-bar\)\)/);
 	assert.match(sheet.slice(0, sheet.indexOf("@media (max-width: 640px)")), /:is\(\.ade-bar, \.ade-sheet, \.ade-veil, \.ade-next, \.ade-rows-fold\) \{ display: none; \}/);
 });
+
+test("on a phone the queue, the todos and the monitors are one row that says what each holds and opens to them", async (t) => {
+	const { drawRowsFold, mountRowsFold } = await import("../gui/bars.ts");
+	const view = new El("div"), row = new El("button");
+	row.setAttribute("class", "ade-rows-fold");
+	row.setAttribute("aria-expanded", "false");
+	row.hidden = true;
+	view.append(row);
+	mountRowsFold(view as never);
+	const todos = [{ id: 1, subject: "a", status: "completed" }, { id: 2, subject: "b", status: "pending" }] as never;
+	drawRowsFold(view as never, true, todos, 3, 1);
+	assert.deepEqual([row.hidden, row.children.map((x) => x.textContent)], [false, [m.todos_count({ done: 1, total: 2 }), m.ade_rows_queued({ n: "3" }), m.ade_rows_background({ n: "1" })]]);
+	row.click();
+	assert.equal(row.getAttribute("aria-expanded"), "true");
+	drawRowsFold(view as never, true, [], 0, 0);
+	assert.equal(row.hidden, true);
+	drawRowsFold(view as never, false, todos, 3, 1);
+	assert.equal(row.hidden, true, "no other mode has the row");
+	t.diagnostic("the rows under it are hidden by ade.css");
+	assert.match(css("ade.css"), /\.ade-rows-fold\[aria-expanded="false"\] ~ :is\(\.queue-bar, \.queue-list, \.queue-act, \.todos, \.monitors\) \{ display: none; \}/);
+});

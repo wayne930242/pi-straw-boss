@@ -1,3 +1,4 @@
+import { inAde, narrow } from "./adelimits.ts";
 import { h, replay } from "./dom.ts";
 import type { Tile } from "./layer.ts";
 import { m } from "./sentences.ts";
@@ -104,7 +105,7 @@ export function mountTerminals({ tiles, post, stream, pad }: { tiles: { open(til
 	// The widest of the pane's columns and its longest row: rows drawn before the pane narrowed stay wider until they are redrawn.
 	const fit = (t: Term, n = Math.max(t.conn.cols, ...[...t.box.children].map((r) => r.textContent?.length ?? 0))) => (t.box.style.fontSize = t.fit.getAttribute("aria-pressed") === "true" && n ? `${Math.max(6, Math.floor((t.scroll.clientWidth - 20) / (n * 0.6)))}px` : "");
 	const make = (key: string, name: string): Tile => {
-		const t: Term = { key, box: h("div", { class: "term", role: "group", "aria-label": m.terminal_of({ name }) }), scroll: h("div", { class: "term-scroll", tabindex: "0" }), state: h("p", { class: "term-state", role: "status" }, m.connecting()), fit: h("button", { type: "button", class: "cmp-link", "aria-pressed": "false" }, m.fit_width()), kb: h("button", { type: "button", class: "cmp-link term-kb", "aria-pressed": "false" }, m.keyboard()), typing: h("span", { class: "term-typing", hidden: "" }, m.typing_direct()), sink: h("textarea", { class: "term-sink", rows: "1", "aria-label": m.typing_hint(), inputmode: "text", enterkeyhint: "enter", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false" }) as HTMLTextAreaElement, first: true, ...({} as Pick<Term, "conn" | "stop">) }; // conn and stop come from the join below
+		const t: Term = { key, box: h("div", { class: "term", role: "group", "aria-label": m.terminal_of({ name }) }), scroll: h("div", { class: "term-scroll", tabindex: "0" }), state: h("p", { class: "term-state", role: "status" }, m.connecting()), fit: h("button", { type: "button", class: "cmp-link", "aria-pressed": String(inAde() && narrow()) }, m.fit_width()), kb: h("button", { type: "button", class: "cmp-link term-kb", "aria-pressed": "false" }, m.keyboard()), typing: h("span", { class: "term-typing", hidden: "" }, m.typing_direct()), sink: h("textarea", { class: "term-sink", rows: "1", "aria-label": m.typing_hint(), inputmode: "text", enterkeyhint: "enter", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false" }) as HTMLTextAreaElement, first: true, ...({} as Pick<Term, "conn" | "stop">) }; // conn and stop come from the join below
 		// The font changes size, so the rows move: the view goes to the bottom, where pi's editor is, once the new size is laid out.
 		t.fit.onclick = () => (t.fit.setAttribute("aria-pressed", String(t.fit.getAttribute("aria-pressed") !== "true")), fit(t), requestAnimationFrame(() => (t.scroll.scrollTop = t.scroll.scrollHeight)));
 		t.scroll.append(t.box);
@@ -157,7 +158,13 @@ export function mountTerminals({ tiles, post, stream, pad }: { tiles: { open(til
 		if (conn.phase !== "connecting") say(t);
 		t.pad = pad?.({ key, name, state: conn.state, post: conn.post, stream: conns.id, blip: () => replay(t.scroll, "blip"), taken: () => conns.taken(conn) });
 		sync(t);
-		return (t.tile = { id: `term:${key}`, title: m.terminal_title({ name }), icon: "comms", body: () => h("div", { class: "term-tile" }, h("div", { class: "term-bar" }, t.state, t.typing, t.kb, t.fit), t.scroll, t.sink, t.pad?.el), closed: () => (t.sink.blur(), t.stop(), open.delete(key)) });
+		/** ADE's pad on a phone has places for the keyboard's button and 符合寬度 (keypad.ts); any other leaves them in the bar. */
+		const body = () => {
+			const kb = t.pad?.el.querySelector?.(".pad-kb"), width = t.pad?.el.querySelector?.(".pad-fit");
+			if (kb && width) (kb.append(t.kb), width.append(t.fit));
+			return h("div", { class: "term-tile" }, h("div", { class: "term-bar" }, t.state, t.typing, ...(kb ? [] : [t.kb, t.fit])), t.scroll, t.sink, t.pad?.el);
+		};
+		return (t.tile = { id: `term:${key}`, title: m.terminal_title({ name }), icon: "comms", body, closed: () => (t.sink.blur(), t.stop(), open.delete(key)) });
 	};
 	return {
 		/** Every pad follows the facts it reads again (a remote base's box went unreachable or came back). */

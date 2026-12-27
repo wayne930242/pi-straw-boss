@@ -1,3 +1,4 @@
+import { narrow } from "./adelimits.ts";
 import type { Line } from "./adelist.ts";
 import { drawIcon, STATES } from "./adestate.ts";
 import { phoneSheet } from "./backstack.ts";
@@ -8,8 +9,6 @@ import { m } from "./sentences.ts";
 // ADE on a phone (docs/specs/2026-12-24-ade.md §4, frames 05, 13 and 15 to 18): what he presses most stands within the thumb's reach. A bar at the bottom (清單, 終端機, 資訊, 更多), the sheet that 更多 brings up, and
 // 看下一位 over the message box. Each button presses what the page has already (the drawer, the header's two buttons, the composer's commands), so there is one behaviour and two places to press it. ade.css lays all of it out,
 // and hides it on a wider screen.
-
-export const narrow = () => globalThis.matchMedia?.("(max-width: 640px)").matches ?? false;
 
 /** The bar's glyphs, drawn around (0, 0) as the frames draw them. */
 const GLYPHS = {

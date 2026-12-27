@@ -1,4 +1,4 @@
-import { inAde } from "./adelimits.ts";
+import { inAde, narrow } from "./adelimits.ts";
 
 // Back closes what lies on top. In ADE each sheet over the page (the agent's facts, a document, the terminal, the list on a phone, a form) is one step of the browser's history: a sheet says when it shows and when it is gone, and this
 // brings the history to match once the page's own turn is over, so a sheet that takes another's place keeps its step, and one closed by the page itself leaves none behind. A route's entry (router.ts pushes them) has no `sheets`; the
@@ -41,7 +41,7 @@ export function sheet(close: () => void) {
 /** A sheet on a phone alone: on a wider screen it is a box beside the page, which Back leaves be. */
 export function phoneSheet(close: () => void) {
 	const tell = sheet(close);
-	return (on: boolean) => tell(on && Boolean(globalThis.matchMedia?.("(max-width: 640px)").matches));
+	return (on: boolean) => tell(on && narrow());
 }
 /** A write of the router's: at once when no sheet's step is in the way, else once those are gone back over (the sheets that stay are stepped over it again). */
 export function write(run: () => void) {

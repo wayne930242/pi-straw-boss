@@ -118,3 +118,16 @@ export function drawMonitors(view: HTMLElement, list: Monitor[] | undefined) {
 		return li;
 	}));
 }
+/** ADE on a phone keeps the queue, the todos and the monitors as one row until he opens it (ade.css): what each holds, in a word. Elsewhere, and with nothing to say, there is no row. */
+export function drawRowsFold(view: HTMLElement, ade: boolean, todos: Todo[] | null | undefined, queued = 0, monitors = 0) {
+	const row = view.querySelector<HTMLButtonElement>(".ade-rows-fold");
+	if (!row) return;
+	const done = todos?.filter((t) => t.status === "completed").length ?? 0;
+	const said = ade ? [todos?.length && m.todos_count(todos[0]?.orderedPage ?? { done, total: todos.length }), queued && m.ade_rows_queued({ n: String(queued) }), monitors && m.ade_rows_background({ n: String(monitors) })].filter((x): x is string => Boolean(x)) : [];
+	row.hidden = !said.length;
+	row.replaceChildren(...said.map((x) => h("span", null, x)));
+}
+export function mountRowsFold(view: HTMLElement) {
+	const row = view.querySelector<HTMLButtonElement>(".ade-rows-fold");
+	if (row) row.onclick = () => row.setAttribute("aria-expanded", String(row.getAttribute("aria-expanded") !== "true"));
+}

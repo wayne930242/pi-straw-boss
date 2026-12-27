@@ -430,3 +430,13 @@ test("the page says when a touch screen's keyboard is open, for the look to fold
 		Object.assign(globalThis, { window: {}, matchMedia: () => ({ matches: false }) });
 	}
 });
+
+test("收鍵盤 takes the focus off the box, which keeps it until the press lands", async () => {
+	const w = mounted();
+	const hide = w.at("cmp-hide")[0]!;
+	let blurred = 0, held = false;
+	(w.box as unknown as { blur(): void }).blur = () => void blurred++;
+	(hide as unknown as { onpointerdown(e: object): void }).onpointerdown({ preventDefault: () => (held = true) });
+	hide.click();
+	assert.deepEqual([hide.textContent, held, blurred], [m.ade_hide_keyboard(), true, 1]);
+});

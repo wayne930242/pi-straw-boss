@@ -434,7 +434,9 @@ function phoneHeight(cls: string): string | undefined {
 	return best?.value;
 }
 
-test("on a phone Send answer, Copy command and Cancel in the question card are 44 px high after the cascade, not only in the phone block", () => {
-	for (const cls of ["ask-send", "ask-cancel"]) assert.equal(phoneHeight(cls), "44px", cls);
-	assert.equal(phoneHeight("cmp-link"), "44px", "Copy command, in the row of Send");
+test("on a phone Send answer, Copy command and Cancel in the question card are 48 px high after the cascade, not only in the phone block, and Send is the wide one", () => {
+	assert.match(phone, /\.ade-tail \.ask-acts \{ display: flex; flex-wrap: wrap; gap: 8px; \}/);
+	assert.match(phone, /\.ade-tail \.ask-acts \.ask-send \{ order: 2; flex: 1 1 200px;/);
+	for (const cls of ["ask-send", "ask-cancel"]) assert.equal(phoneHeight(cls), "48px", cls);
+	assert.equal(phoneHeight("cmp-link"), "48px", "Copy command, in the row of Send");
 });
