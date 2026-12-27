@@ -2,7 +2,7 @@ import type { Net } from "../src/contracts/snapshot.ts";
 import { mountRest } from "./aderest.ts";
 import { sheet } from "./backstack.ts";
 import { mountList, opener, startAt } from "./adelist.ts";
-import { narrow } from "./adelimits.ts";
+import { narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
 import { agentOf } from "./agent.ts";
 import { h } from "./dom.ts";
@@ -53,7 +53,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 	shell.append(phone.veil, phone.sheet, phone.bar); // and on a phone the bar last, where it stands
 	/** On a phone the list stands in the drawer, once that chunk is here, and moves with it. */
 	const phoned = (el: HTMLElement) => {
-		const drawn = matchMedia("(max-width: 640px)").matches && document.querySelector(".drawer");
+		const drawn = narrow() && document.querySelector(".drawer");
 		if (el.parentNode !== (drawn || shell)) drawn ? drawn.append(el) : menu.before(el);
 	};
 
@@ -67,8 +67,15 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		if (notices && popovers) on ? home.contains(notices) || home.append(notices) : mine(notices) && popovers.before(notices);
 		if (roster && auto) on ? home.contains(roster) || home.append(roster) : mine(roster) && auto.after(roster);
 	};
-	// A phone turned on its side is a wide screen: the foot goes back to the list at once, not at the next snapshot.
-	matchMedia("(max-width: 640px)").addEventListener?.("change", () => (phone.close(), footed(!menu.hidden)));
+	// A phone turned on its side is a wide screen: the list and its foot are in their place at once, not at the next snapshot, and what a wide screen does not show is shut, with its step of the history.
+	onNarrow(() => {
+		const on = !menu.hidden, panel = document.querySelector<HTMLElement>(".drawer");
+		phone.close();
+		if (on && panel && !panel.inert) drawer();
+		phoned(list.el);
+		footed(on);
+		if (on && net) show();
+	});
 
 	// The conversation stays mounted at its own route, including any unfinished message.
 	const stage = shell.querySelector("#stage");

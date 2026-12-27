@@ -448,3 +448,32 @@ test("ADE-F006: a dialog opened on the phone's side has its step once the phone 
 	await rest();
 	assert.equal(h.sheets(), 0, "one that is shut comes back with no turn");
 });
+
+test("ADE-F007: crossing 640 px moves the list at once, shuts the drawer with its step, and leaves the other modes' drawer be", async (t) => {
+	const { sheet } = await import("../gui/backstack.ts"), h = fakeHistory(popped), turn = turning(t, true), drawer = new El("aside") as El & { inert: boolean };
+	const step = sheet(() => settled(false)), settled = (on: boolean) => { drawer.inert = !on; drawer.classList.toggle("on", on); step(on); };
+	drawer.setAttribute("class", "drawer");
+	drawer.inert = true;
+	Object.assign(page, { dispatchEvent: () => settled(Boolean(drawer.inert)) }); // drawer.ts turns it over
+	t.after(() => void Reflect.deleteProperty(page, "dispatchEvent"));
+	const w = world();
+	page.body.append(drawer);
+	w.seen({ bases: [base("harbor", [unit("billing"), unit("queue", "waiting")])] });
+	const list = page.body.querySelector(".ade-list")!;
+	assert.equal(list.parent, drawer);
+	w.part("ade-menu").click();
+	await rest();
+	assert.deepEqual([drawer.inert, h.sheets()], [false, 1]);
+	turn.to(false);
+	await rest();
+	assert.deepEqual([list.parent === w.shell, drawer.inert, h.sheets()], [true, true, 0]);
+	turn.to(true);
+	await rest();
+	assert.deepEqual([list.parent === drawer, drawer.inert], [true, true], "upright again: in the sheet, which stays shut");
+	w.draw(false);
+	settled(true);
+	turn.to(false);
+	assert.equal(drawer.inert, false, "not ADE's to shut");
+	settled(false);
+	await rest();
+});
