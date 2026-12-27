@@ -7,12 +7,13 @@ import { El, page } from "./card-dom.ts";
 const { mountStepSlot } = await import("../gui/stepslot.ts");
 const { m } = await import("../gui/paraglide/messages.js");
 const { termHold } = await import("../gui/towerturns.ts");
+const { learn } = await import("../gui/agent.ts");
 
 type W = { rows(rows: string[]): void; state(s: string, c: unknown): void; end(): void; taken(): void };
 const unit = (key: string, name: string, extra: object = {}) => ({ id: key, key, control: true, name, role: "main", mark: "idle", subs: [], ...extra });
 const net = (...units: object[]): Net => ({ bases: [{ id: "ws1", label: "Harbor", mark: "idle", tabs: [{ id: "t1", label: "t", units }], outposts: [], outside: [] }], trust: [] }) as never;
 
-function rig() {
+function rig(conversation?: () => string | undefined) {
 	mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
 	page.fine = true;
 	page.focus = undefined;
@@ -27,7 +28,7 @@ function rig() {
 		post: (key: string) => async (_a: string, body: Record<string, unknown>) => (calls.posts.push({ key, body }), { ok: true, status: 200, body: {} }),
 		stream: () => "st",
 	};
-	const slot = mountStepSlot({ dock: dock as never, kit: kit as never, showTerminal: (ws, key) => void calls.shows.push(`${ws}:${key}`), openPane: (key, name) => void calls.panes.push(`${key}:${name}`) });
+	const slot = mountStepSlot({ dock: dock as never, kit: kit as never, showTerminal: (ws, key) => void calls.shows.push(`${ws}:${key}`), openPane: (key, name) => void calls.panes.push(`${key}:${name}`), conversation });
 	const cards = () => dock.kids.filter((k): k is El => k instanceof El && k.classes.has("tcard"));
 	return { dock, dialog, calls, slot, cards, done: () => mock.timers.reset() };
 }
@@ -182,5 +183,61 @@ test("a step of a unit on an unreachable or ended remote base is off in the slot
 		r.slot.follow(remote("live"));
 		assert.ok(!go().disabled);
 		assert.equal(say(), "");
+	} finally { r.done(); }
+});
+
+// ADE (spec section 3): the card belongs to the agent that asked, and another agent's conversation does not show it.
+test("while another agent's conversation is open the card is out of sight and out of reach, and the step goes on; back with its agent it stands again with what was typed", () => {
+	let on: string | undefined = "a";
+	const r = rig(() => on);
+	try {
+		const net2 = net(unit("a", "ops-main"), unit("b", "billing-main")), other = new El("textarea");
+		r.dock.append(other);
+		r.slot.step({ kind: "pane", key: "grant:g1", asker: "a" }, net2);
+		const card = r.cards()[0]!, input = card.byClass("tcard-input")!;
+		input.value = "half a pass";
+		assert.deepEqual([card.hidden, page.focus], [false, input]);
+		on = "b";
+		r.slot.turn();
+		assert.deepEqual([card.hidden, card.attrs.has("inert"), page.focus], [true, true, undefined], "no key reaches it");
+		other.focus();
+		r.slot.focus();
+		assert.equal(page.focus, other, "a closing dialog gives it nothing");
+		r.slot.follow(net2);
+		assert.deepEqual([r.cards().length, r.calls.stops, card.hidden], [1, [], true], "the step goes on");
+		on = "a";
+		r.slot.turn();
+		assert.deepEqual([card.hidden, card.attrs.has("inert"), input.value, page.focus], [false, false, "half a pass", other]);
+		on = undefined;
+		r.slot.turn();
+		assert.equal(card.hidden, false, "where no agent's conversation is open it shows as before");
+	} finally { r.done(); }
+});
+
+test("a step that comes while another agent's conversation is open takes no focus, and one that ends unseen gives none back", () => {
+	let on: string | undefined = "b";
+	const r = rig(() => on);
+	try {
+		const before = new El("button"), box = new El("textarea");
+		r.dock.append(before, box);
+		before.focus();
+		r.slot.step({ kind: "prompt", key: "a", asker: "a" }, net(unit("a", "ops-main"), unit("b", "billing-main")));
+		assert.deepEqual([r.cards()[0]!.hidden, page.focus], [true, before]);
+		box.focus();
+		r.calls.watches[0]!.w.taken();
+		assert.deepEqual([r.cards().length, page.focus], [0, box], "he stays in the box he is in");
+	} finally { r.done(); }
+});
+
+test("an agent that went on in a new session keeps its card", () => {
+	let on: string | undefined = "a";
+	const r = rig(() => on);
+	try {
+		r.slot.step({ kind: "prompt", key: "a", asker: "a" }, N);
+		const next = net(unit("a2", "ops-main", { agent: "a", step: 1, from: "a" }));
+		learn(next);
+		on = "a2";
+		r.slot.follow(next);
+		assert.equal(r.cards()[0]!.hidden, false);
 	} finally { r.done(); }
 });

@@ -5,6 +5,7 @@
 // The head route (`head`) is the head tower's page: the comms of its session key, which the net gives (net.head.key). The settings route (`settings`) may name a section to open (`settings/phone`; `settings/wifi` is the phone section on its Same Wi-Fi tab).
 
 import { HEAD_KEY } from "../src/headkey.ts";
+import { back, popped, start, write } from "./backstack.ts";
 
 export const SECTIONS = ["phone", "wifi", "teams", "server"] as const;
 export type Section = (typeof SECTIONS)[number];
@@ -44,28 +45,37 @@ export const watchOf = (r: Route, key?: string) => (r.view === "session" ? r.key
 /** How many of this page's own entries lie behind a history entry: `go` stamps each entry it pushes, the one the page loaded on has none. */
 export const depthOf = (state: unknown) => Math.max(0, (state as { depth?: number } | null)?.depth || 0);
 
-export interface Router { route(): Route; /** `instead`: in place of this history entry, when the page moves by itself. */ go(route: Route, instead?: boolean): void; href(route: Route): string }
+export interface Router { route(): Route; /** `instead`: in place of this history entry, when the page moves by itself. */ go(route: Route, instead?: boolean): void; /** To the page's entry behind this one (`depthOf` says there is one), past what lies over it. */ back(): void; href(route: Route): string }
 
-/** History API routing: `go` pushes a state, Back and Forward call `onRoute`, and clicks on `a[data-route]` navigate in place.
+/** History API routing: `go` pushes a state, Back and Forward call `onRoute`, and clicks on `a[data-route]` navigate in place. Back over an open sheet closes it and calls nothing (backstack.ts).
  * A link marked `data-back` steps back through history when the page has an entry of its own behind this one, and goes to its route otherwise. */
 export function createRouter(onRoute: (route: Route) => void, base = new URL(document.baseURI).pathname): Router {
 	const route = () => parseRoute(location.pathname.slice(base.length) + location.search);
+	let current = route();
+	const draw = (next: Route) => onRoute((current = next));
 	const router: Router = {
 		route,
+		back,
 		href: (r) => formatRoute(r) || "./",
 		go(next, instead) {
-			const path = base + formatRoute(next);
-			if (location.pathname + location.search !== path) instead ? history.replaceState(history.state, "", path) : history.pushState({ depth: depthOf(history.state) + 1 }, "", path);
-			onRoute(next);
+			write(() => {
+				const path = base + formatRoute(next);
+				if (location.pathname + location.search !== path) instead ? history.replaceState(history.state, "", path) : history.pushState({ depth: depthOf(history.state) + 1 }, "", path);
+			});
+			draw(next);
 		},
 	};
-	addEventListener("popstate", () => onRoute(route()));
+	addEventListener("popstate", () => {
+		const what = popped(), next = route();
+		if (what === "route" || (what === "sheet" && formatRoute(next) !== formatRoute(current))) draw(next);
+	});
 	document.addEventListener("click", (event) => {
 		const link = (event.target as Element | null)?.closest?.("a[data-route]");
 		if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 		event.preventDefault();
-		if (link.hasAttribute("data-back") && depthOf(history.state) > 0) history.back();
+		if (link.hasAttribute("data-back") && depthOf(history.state) > 0) router.back();
 		else router.go(parseRoute(link.getAttribute("data-route")!));
 	});
+	start();
 	return router;
 }

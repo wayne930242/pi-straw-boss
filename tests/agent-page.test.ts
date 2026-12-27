@@ -26,6 +26,8 @@ const { mountFocus } = await import("../gui/views.ts");
 const { docHooks } = await import("../gui/doc.ts");
 const { hotkeyOf } = await import("../gui/hotkeys.ts");
 const { m } = await import("../gui/paraglide/messages.js");
+import { popped } from "../gui/backstack.ts";
+import { fakeHistory, rest } from "./fake-history.ts";
 
 const unit = (key: string, o: Partial<Unit> = {}): Unit => ({ id: key, key, control: true, name: "api-main", role: "main", mark: "idle", subs: [], ...o });
 const netOf = (...units: Unit[]): Net => ({ bases: [{ id: "w", label: "w", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units }] }] });
@@ -716,4 +718,18 @@ test("P3-1, P3-7: he types, a question comes, he answers it with the mouse: the 
 	assert.deepEqual([card()!.hasAttribute("data-over"), page.activeElement === page.body], [true, true], "Send is off now, and lets go of the focus");
 	await v.snapshot(netOf(unit("cv1", { mark: "working" })));
 	assert.deepEqual([page.activeElement === v.box(), keys("ed"), v.box().value], [true, "", "drafted"]);
+});
+
+test("in ADE the agent's facts are one step of the history: Back shuts them and the page stays on the agent", async (t) => {
+	const h = fakeHistory(popped), html = new El("html");
+	html.dataset.mode = "ade";
+	Object.assign(page, { documentElement: html });
+	t.after(() => (sessionGlobals(), void Object.assign(page, { documentElement: undefined })));
+	const v = await views({ view: "session", ws: "w", key: "c1" }, netOf(unit("c1")), undefined, true), sheet = page.body.find((el) => el.id === "dossier")[0]!;
+	v.focus.details(true);
+	await rest();
+	assert.deepEqual([sheet.classes.has("full"), h.sheets()], [true, 1]);
+	h.history.back();
+	await rest();
+	assert.deepEqual([sheet.classes.has("full"), h.sheets()], [false, 0]);
 });

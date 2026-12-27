@@ -5,6 +5,7 @@ import { h } from "./dom.ts";
 import { groupUnits, nest, type Row } from "./grouping.ts";
 import { headDot, seenAt } from "./headpage.ts";
 import { MODAL } from "./hotkeys.ts";
+import { sheet } from "./backstack.ts";
 import { m } from "./sentences.ts"; import { noun, roleName } from "./nouns.ts";
 import type { Locale } from "./paraglide/runtime.js";
 import { locate } from "./scene.ts";
@@ -106,8 +107,9 @@ export function mountDrawer(off: () => boolean = () => false) {
 		veil.style.opacity = String(width ? x / width : 0);
 		veil.style.pointerEvents = x > 0 ? "auto" : "none";
 	};
+	const step = sheet(() => settle(false)); // in ADE Back shuts it
 	const settle = (to: boolean) => {
-		open = to;
+		step((open = to));
 		panel.classList.toggle("on", to);
 		panel.inert = !to;
 		document.documentElement.classList.remove("drawer-drag");

@@ -121,11 +121,17 @@ const withPanels = (call: (p: Panels) => void) => {
 		post: (key) => fixture && ((action, body) => fixture.data(key).post!(action as Parameters<Post>[0], body)), trust: fixture && fixture.trust,
 		stream: () => hello,
 		showTerminal: (ws, key) => core.openSession(ws, key, { mode: "term" }),
+		conversation,
 		net: () => core.latest,
 	})));
 	void panelsLoading.then(call);
 };
 const openTile = (tile: Tile, take?: boolean) => withPanels((p) => p.tiles.open(tile, take));
+/** ADE: the session whose conversation is open. */
+function conversation() {
+	const r = inAde() ? core.drawn() : undefined;
+	return r?.view === "session" ? r.key : r?.view === "head" ? core.latest?.head?.key : undefined;
+}
 
 // The Zen layer (zen.ts, with the pure model in zenmodel.ts) is a chunk of its own, fetched the first time the page shows Zen (pagecore.ts says when it does).
 type Zen = ReturnType<typeof mountZen>;
@@ -223,10 +229,11 @@ function navigate(next: Route, before: Route) {
 		}
 		settings.show(next.section);
 	} else if (before.view === "settings") settings.hide();
+	panels?.turn();
 	showAde();
 }
 
-const leaveSettings = () => (depthOf(window.history.state) > 0 ? window.history.back() : router.go({ view: "map" })); // `history` is the module's own reader of a session's log
+const leaveSettings = () => (depthOf(window.history.state) > 0 ? router.back() : router.go({ view: "map" })); // `history` is the module's own reader of a session's log
 const modal = () => document.querySelector(MODAL) !== null;
 // The page's face, route, stream state, and watch live in pagecore.ts, with what the page does when asked (open a session, an alert, a pane, leave or come back to Zen, Escape); this file gives it the parts (the DOM, the lazy chunks, the stream).
 const core = createPage({

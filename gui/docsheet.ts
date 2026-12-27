@@ -1,4 +1,5 @@
 import type { DocCard } from "../src/documents.ts";
+import { sheet } from "./backstack.ts";
 import { docGone, docTile } from "./doc.ts";
 import { h } from "./dom.ts";
 import type { Tile } from "./layer.ts";
@@ -26,6 +27,7 @@ export function mountDocSheet(host: HTMLElement, fullScreen: (on: boolean) => vo
 		host.dataset.doc = on ? "wide" : "beside";
 		size.textContent = on ? m.ade_doc_smaller() : m.ade_doc_larger();
 	};
+	const step = sheet(() => facts()); // Back goes from a document to what it was opened from; one opened from the conversation shuts with the sheet, whose step it is
 	/** The focus goes along only from the sheet: he may be in the message box while a document is beside it. */
 	const free = () => !document.activeElement || document.activeElement === document.body || host.contains(document.activeElement);
 	const facts = () => {
@@ -47,6 +49,7 @@ export function mountDocSheet(host: HTMLElement, fullScreen: (on: boolean) => vo
 		if (plain) { plain.el.remove(); plain = undefined; name.textContent = name.title = ""; }
 		delete host.dataset.doc;
 		view.hidden = true;
+		step(false);
 	}
 	back.onclick = facts;
 	size.onclick = () => wide(host.dataset.doc !== "wide");
@@ -62,6 +65,7 @@ export function mountDocSheet(host: HTMLElement, fullScreen: (on: boolean) => vo
 			x.setAttribute("aria-label", m.close()); view.append(el);
 			if (!host.contains(view)) host.append(view);
 			view.hidden = false; wide(false); back.focus({ preventScroll: true });
+			step(true);
 		},
 		show(unit: string, card: DocCard) {
 			if (plain) reset();
@@ -79,6 +83,7 @@ export function mountDocSheet(host: HTMLElement, fullScreen: (on: boolean) => vo
 			wide(false);
 			fullScreen(true);
 			back.focus({ preventScroll: true });
+			step(!from);
 		},
 		/** Escape: out of a field, then the size it had, then where he came from. False when no document shows. */
 		step(): boolean {

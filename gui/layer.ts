@@ -7,6 +7,7 @@ import { can } from "./boxmodel.ts";
 import { keypad } from "./keypad.ts";
 import { mountTerminals } from "./mirror.ts";
 import { rankOf, unitOf } from "./alerts.ts";
+import { sheet } from "./backstack.ts";
 import { iconRef } from "./icons.ts"; import { prefs } from "./prefs.ts";
 import { type Alert, createStack, tally } from "./overlay.ts";
 import { m } from "./sentences.ts"; import { inAde } from "./adelimits.ts"; import { dialogsAside } from "./aside.ts";
@@ -59,7 +60,7 @@ export function createTiles(io: TilesIO) {
 }
 
 /** `post` and `trust` are the demo fixture's stand-ins for the server's session and trust endpoints; `stream` the newest `hello` of the page's stream, as it came. */
-export interface PanelDeps { label(ws: string): string; recent(key: string): Promise<Item[]>; post?(key: string): SessionPost | undefined; trust?: TrustPost; stream(): string; showTerminal(ws: string, key: string): void; /** The newest snapshot, to find the workspace of a wait's raiser by its key (the head's alert is on the head's base, not the raiser's). */ net?(): Net | undefined }
+export interface PanelDeps { label(ws: string): string; recent(key: string): Promise<Item[]>; /** ADE: the session whose conversation is open (stepslot.ts). */ conversation?(): string | undefined; post?(key: string): SessionPost | undefined; trust?: TrustPost; stream(): string; showTerminal(ws: string, key: string): void; /** The newest snapshot, to find the workspace of a wait's raiser by its key (the head's alert is on the head's base, not the raiser's). */ net?(): Net | undefined }
 const dialogEl = () => html(`<section class="dialog" role="dialog" aria-modal="false" tabindex="-1"><header><b class="tag">${m.dialog_alert()}</b><span class="where"></span><button class="zoom" type="button"></button><button class="x" type="button" aria-label="${m.close()}">×</button></header><div class="who">${PLATE}<div><h3></h3><p><em class="role"></em> <span class="state"></span></p></div></div><div class="intel"><h4>${m.last_transmission()}</h4><p class="said">…</p><p class="pending" hidden><b>${m.waiting_on()}</b> <span></span></p></div><div class="ask-root"></div><footer><a class="go">${m.open_comms()}</a><button class="later" type="button">${m.later()}</button><span class="queued"></span></footer></section>`);
 const doneEl = () => html(`<li><a class="done-go">${PLATE}<span><b class="name"></b><small></small></span></a></li>`);
 const tileEl = () => html(`<section class="tile" tabindex="-1"><header><svg><use data-icon="doc"/></svg><b></b><button class="x" type="button" aria-label="${m.close_document()}">×</button></header><div class="tile-body"></div></section>`);
@@ -204,9 +205,19 @@ export function mountPanels(deps: PanelDeps) {
 	});
 
 	let shown = 0;
+	const steps = new Map<string, (on: boolean) => void>(); // in ADE a tile covers the conversation, and Back closes it
+	const step = (list: Tile[]) => {
+		for (const [id, say] of steps) if (!list.some((t) => t.id === id)) (say(false), steps.delete(id));
+		for (const { id } of list) if (!steps.has(id)) {
+			const say = sheet(() => tiles.close(id));
+			steps.set(id, say);
+			say(true);
+		}
+	};
 	const fit = () => row.classList.toggle("tabbed", tiles.tiles.length > 1 && work.clientWidth < 460 + tiles.tiles.length * 400);
 	const tiles = createTiles({
 		render(list, active) {
+			step(list);
 			row.hidden = !list.length;
 			sync(row, list, (t) => {
 				const el = tileEl();
@@ -241,13 +252,15 @@ export function mountPanels(deps: PanelDeps) {
 	new ResizeObserver(fit).observe(work.appendChild(Object.assign(document.createElement("i"), { className: "gauge" })));
 	const terminal = mountTerminals({ tiles, post: to, stream: deps.stream, pad: (t) => keypad({ ...t, away: () => !can(locate(deps.net?.(), t.key)?.base, "input"), enterConfirms: () => document.documentElement.dataset.view === "zen" }) }); // in Zen Enter confirms the pad's confirm (confirmbar.ts)
 	const kit = { embed: terminal.embed, watch: terminal.watch, post: to, stream: terminal.id };
-	const slot = mountStepSlot({ dock, kit, showTerminal: deps.showTerminal, openPane: (key, name) => terminal.open(key, name, true) }); // the terminal card (stepslot.ts)
+	const slot = mountStepSlot({ dock, kit, showTerminal: deps.showTerminal, openPane: (key, name) => terminal.open(key, name, true), conversation: deps.conversation }); // the terminal card (stepslot.ts)
 	return {
 		tiles,
 		stack,
 		terminal,
 		/** A step an accepted answer left (terminalthen.ts): its card in the dock. */
 		step: slot.step,
+		/** The page shows another route: the card is its agent's (ADE). */
+		turn: slot.turn,
 		/** The terminals as Zen's layer uses them (zenterm.ts). */
 		kit,
 		/** A page key (hotkeys.ts): Space is the HUD alert button's click, F the top dialog's ⤢ (a phone hides it). False when it had nothing to do. */

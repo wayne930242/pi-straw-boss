@@ -1,6 +1,7 @@
 import type { Mark } from "../src/netdata.ts";
 import type { Chat, Data, Who } from "./chat.ts";
 import { inAde, RETRY_TEXT } from "./adelimits.ts";
+import { sheet } from "./backstack.ts";
 import type { mountTail } from "./adetail.ts";
 import { answerPost, canAnswer, mountAnswer } from "./answer.ts";
 import { drawMonitors, drawQueued, drawTodos, foldQueue, mountQueueEdit, mountQueueFold } from "./bars.ts";
@@ -71,6 +72,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 	const drop = () => (before?.release(before.to), (before = undefined));
 	/** What stands where a tower's terminal would be while the sb server's service has no run live (the server answers its keys and mirror with 409): a sentence, and no pad over an empty box. */
 	const holdOf = (key: string) => termHold(locate(scene.net, key)?.u.service);
+	const termStep = sheet(() => setMode("chat")); // in ADE Back closes the terminal
 	let tail: ReturnType<typeof mountTail> | undefined; // what stands at the end of the log in ADE
 	/** Focus that fell to the page (the dialog that opened this route closed, its link gone) lands in the comms: the box, or the log on a touch screen. */
 	const claim = () => setTimeout(() => scene.route.view === "session" && (document.activeElement ?? document.body) === document.body && (matchMedia("(pointer: fine)").matches && composer?.ready() ? composer.box : chat?.log)?.focus({ preventScroll: true }));
@@ -150,6 +152,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 		const key = scene.route.key, root = view.querySelector<HTMLElement>(".comms-in"), instead = mode === "term" && !ade(); // instead: the terminal takes the conversation's place
 		if (!root) return void (pendingMode = mode === "term" ? "term" : undefined);
 		[shown, under] = [mode, ade()];
+		termStep(mode === "term");
 		root.querySelectorAll<HTMLButtonElement>(".modes button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
 		for (const sel of [".chat-root", ".ask-root", ".composer-root"]) {
 			const part = root.querySelector<HTMLElement>(sel)!, at = document.activeElement as HTMLElement | null;
@@ -210,7 +213,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 			chat?.reveal(at);
 			claim();
 		},
-		leaveMode: () => (modeTurn++, unembed?.(), (unembed = undefined)),
+		leaveMode: () => (modeTurn++, unembed?.(), (unembed = undefined), termStep(false), composer?.dismiss()),
 		/** Shows the session's terminal: its view, in terminal mode (an alert's "terminal" asks for it). */
 		terminal(key: string) {
 			if (scene.route.view === "session" && scene.route.key === key) setMode("term");

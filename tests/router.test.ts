@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { sheet } from "../gui/backstack.ts";
 import { createRouter, depthOf, formatRoute, netOf, parseRoute, type Route, SECTIONS, upOf, watchOf } from "../gui/router.ts";
+import { fakeHistory, rest } from "./fake-history.ts";
 
 test("routes parse below the base and format back, for the map, a workspace, and a session", () => {
 	assert.deepEqual(parseRoute(""), { view: "map" });
@@ -123,4 +125,128 @@ test("an agent's route is `a/<agent id>`: it formats back, watches the session t
 	assert.deepEqual(parseRoute("a/s%2F1"), route);
 	assert.deepEqual([parseRoute("a"), parseRoute("a/x/y")], [{ view: "map" }, { view: "map" }]);
 	assert.deepEqual([watchOf(route), watchOf(route, "s2"), upOf(route), upOf({ view: "session", ws: "", key: "s1" })], [null, "s2", { view: "map" }, { view: "map" }]);
+});
+
+// Back over what lies on top (gui/backstack.ts): in ADE each sheet is one step of the history, so Back closes the top one and the page stays.
+async function sheeted(mode = "ade", start?: ReturnType<typeof fakeHistory>) {
+	const base = "https://host.example/t/", h = start ?? fakeHistory(), seen: string[] = [], listeners: Record<string, (e: object) => void> = {};
+	const root = { dataset: { mode: "dashboard" } }; // the page loads with no sheet of an earlier test's
+	for (const [key, value] of Object.entries({
+		document: { baseURI: base, documentElement: root, addEventListener: (name: string, run: (e: object) => void) => void (listeners[name] = run) },
+		addEventListener: (_: string, run: () => void) => h.listen(run),
+	})) Object.defineProperty(globalThis, key, { configurable: true, value });
+	Object.defineProperty(globalThis, "location", { configurable: true, get: () => new URL(h.path(), base) });
+	const router = createRouter((r) => seen.push(formatRoute(r)));
+	await rest();
+	root.dataset.mode = mode;
+	/** A sheet of the page: open while `on`, and what Back does to it. */
+	const panel = () => {
+		const p = { on: false, say: (on: boolean) => ((p.on = on), step(on)) }, step = sheet(() => p.say(false));
+		return p;
+	};
+	const agent = async (id: string) => (router.go({ view: "agent", agent: id }), await rest());
+	return { h, seen, router, panel, agent, root, listeners, back: async () => (h.history.back(), await rest()) };
+}
+
+test("Back closes the sheet on top and the agent stays; several open close one per Back, and only then does Back leave the agent", async () => {
+	const w = await sheeted(), info = w.panel(), doc = w.panel();
+	await w.agent("a");
+	await w.agent("b");
+	info.say(true);
+	doc.say(true);
+	await rest();
+	assert.deepEqual([w.h.path(), w.h.sheets()], ["/t/a/b", 2]);
+	const drawn = w.seen.length;
+	await w.back();
+	assert.deepEqual([info.on, doc.on, w.h.path(), w.seen.length], [true, false, "/t/a/b", drawn], "the top one, and nothing is drawn again");
+	await w.back();
+	assert.deepEqual([info.on, w.h.path(), w.h.sheets(), w.seen.length], [false, "/t/a/b", 0, drawn]);
+	await w.back();
+	assert.deepEqual([w.h.path(), w.seen.at(-1)], ["/t/a/a", "a/a"]);
+});
+
+test("a sheet closed by the page itself leaves no step behind, and one that takes another's place keeps it", async () => {
+	const w = await sheeted(), list = w.panel(), tools = w.panel();
+	await w.agent("a");
+	await w.agent("b");
+	list.say(true);
+	await rest();
+	list.say(false);
+	await rest();
+	assert.deepEqual(w.h.behind(), ["/t/", "/t/a/a", "/t/a/b"]);
+	list.say(true);
+	await rest();
+	list.say(false);
+	tools.say(true);
+	await rest();
+	assert.deepEqual(w.h.behind(), ["/t/", "/t/a/a", "/t/a/b", "+1"]);
+	await w.back();
+	assert.deepEqual([tools.on, w.h.path()], [false, "/t/a/b"]);
+});
+
+test("choosing an agent in a sheet puts that agent in the sheet's place: Back goes to the agent before; a sheet that stays open stands over the new one", async () => {
+	const w = await sheeted(), list = w.panel(), tile = w.panel();
+	await w.agent("a");
+	list.say(true);
+	await rest();
+	list.say(false);
+	w.router.go({ view: "agent", agent: "b" });
+	assert.equal(w.seen.at(-1), "a/b", "drawn at once");
+	await rest();
+	assert.deepEqual(w.h.behind(), ["/t/", "/t/a/a", "/t/a/b"]);
+	tile.say(true);
+	await rest();
+	await w.agent("c");
+	assert.deepEqual(w.h.behind(), ["/t/", "/t/a/a", "/t/a/b", "/t/a/c", "+1"]);
+	w.router.go({ view: "agent", agent: "d" }, true);
+	await rest();
+	assert.deepEqual(w.h.behind(), ["/t/", "/t/a/a", "/t/a/b", "/t/a/d", "+1"], "in place of the entry shown");
+});
+
+test("Forward onto a sheet that is gone goes back over it, and so does a page that loads again on one", async () => {
+	const w = await sheeted(), info = w.panel();
+	await w.agent("a");
+	info.say(true);
+	await rest();
+	await w.back();
+	const drawn = w.seen.length;
+	w.h.history.forward();
+	await rest();
+	assert.deepEqual([info.on, w.h.sheets(), w.h.path(), w.seen.length], [false, 0, "/t/a/a", drawn]);
+	info.say(true);
+	await rest();
+	const again = await sheeted("ade", w.h);
+	assert.deepEqual([w.h.sheets(), w.h.path(), again.seen], [0, "/t/a/a", []]);
+});
+
+test("a route's own way back passes over the sheets, and they stay over the page before", async () => {
+	const w = await sheeted(), tile = w.panel();
+	await w.agent("a");
+	w.router.go({ view: "settings" });
+	tile.say(true);
+	await rest();
+	w.router.back();
+	await rest();
+	assert.deepEqual([w.seen.at(-1), tile.on, w.h.behind()], ["a/a", true, ["/t/", "/t/a/a", "+1"]]);
+	const link = { closest: () => ({ hasAttribute: () => true, getAttribute: () => "" }) };
+	w.listeners.click!({ target: link, button: 0, preventDefault() {} });
+	await rest();
+	assert.deepEqual([w.seen.at(-1), w.h.path()], ["", "/t/"], "a link marked data-back");
+});
+
+test("in the other modes a sheet takes no step, and leaving ADE forgets the steps that stood", async () => {
+	const w = await sheeted("dashboard"), info = w.panel();
+	await w.agent("a");
+	info.say(true);
+	await rest();
+	assert.equal(w.h.sheets(), 0);
+	info.say(false);
+	w.root.dataset.mode = "ade";
+	info.say(true);
+	await rest();
+	assert.equal(w.h.sheets(), 1);
+	w.root.dataset.mode = "dashboard";
+	w.router.go({ view: "map" }, true);
+	await rest();
+	assert.deepEqual(w.h.behind(), ["/t/", "/t/"]);
 });

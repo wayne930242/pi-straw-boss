@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { El, page } from "./fake-dom.ts";
+import { popped } from "../gui/backstack.ts";
+import { fakeHistory, rest } from "./fake-history.ts";
 
 // The command buttons of the page (gui/cmdrow.ts, composer.ts; docs/specs/2026-12-24-ade.md, "2. Command buttons"): each row of its two tables, the row, the list, and the draft that stays.
 const store = new Map<string, string>(), kept = new Map<string, string>();
@@ -367,5 +369,47 @@ test("a page that opens on a question has the same dimmed commands in ADE as whe
 		await w.wait();
 		assert.deepEqual(w.buttons().map(nameOf), shows, mode);
 		assert.ok(w.buttons().every((b) => b.getAttribute("aria-disabled") === "true"));
+	}
+});
+
+test("in ADE the list of commands is one step of the history: Back shuts it, and so does leaving its session, with no step left", async (t) => {
+	const h = fakeHistory(popped), root = new El("html"), was = (document as any).documentElement;
+	root.dataset.mode = "ade";
+	Object.assign(document, { documentElement: root });
+	t.after(() => void Object.assign(document, { documentElement: was }));
+	const w = mounted(), list = () => w.at("cmd-list")[0]!;
+	await w.wait();
+	w.at("cmd-more")[0]!.click();
+	await rest();
+	assert.deepEqual([list().hidden, h.sheets()], [false, 1]);
+	h.history.back();
+	await rest();
+	assert.deepEqual([list().hidden, h.sheets()], [true, 0]);
+	w.at("cmd-more")[0]!.click();
+	await rest();
+	w.composer.dismiss();
+	await rest();
+	assert.deepEqual([list().hidden, h.sheets()], [true, 0]);
+	store.clear();
+});
+
+test("the page says when a touch screen's keyboard is open, for the look to fold by", () => {
+	const root = new El("html"), was = (document as any).documentElement, listeners: (() => void)[] = [];
+	const vv = { width: 390, height: 844, scale: 1, offsetTop: 0, addEventListener: (_: string, on: () => void) => void listeners.push(on) };
+	Object.assign(document, { documentElement: root });
+	Object.assign(globalThis, { window: { visualViewport: vv, innerHeight: 844 }, matchMedia: () => ({ matches: true }) });
+	try {
+		mounted();
+		const open = () => root.hasAttribute("data-kbd");
+		assert.equal(open(), false);
+		vv.height = 480;
+		listeners.forEach((on) => on());
+		assert.equal(open(), true);
+		vv.height = 844;
+		listeners.forEach((on) => on());
+		assert.equal(open(), false);
+	} finally {
+		Object.assign(document, { documentElement: was });
+		Object.assign(globalThis, { window: {}, matchMedia: () => ({ matches: false }) });
 	}
 });

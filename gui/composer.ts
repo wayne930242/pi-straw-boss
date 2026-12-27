@@ -219,6 +219,16 @@ export function barOf(u: Unit): string | undefined {
 export const placeholderOf = (unit: Unit) => unit.commandHolder ? m.command_who({ name: unit.commandHolder }) : (unit.wakes ? (unit.held ? m.placeholder_held() : unit.allyLive ? m.placeholder_ally() : unit.eventRun ? m.placeholder_event_run() : unit.head ? (unit.conversation ? m.head_continues() : m.head_wakes()) : unit.conversation ? m.placeholder_conversation() : m.placeholder_wake()) : m.placeholder({ name: unit.name }));
 export { wakeOf } from "./sessionfacts.ts";
 
+/** The tallest the visible part has been at this width. */
+let tall = { width: 0, height: 0 };
+/** A touch screen's keyboard is open: much of that height is gone. The visible part is read unpinched; `inner` counts a browser that shrinks the page along with it. */
+export function keyboardUp(vv: { width: number; height: number; scale?: number }, inner = 0): boolean {
+	const scale = vv.scale ?? 1, width = vv.width * scale, height = vv.height * scale;
+	if (Math.abs(width - tall.width) > 2) tall = { width, height: 0 };
+	tall.height = Math.max(tall.height, height, inner);
+	return tall.height - height > 150;
+}
+
 /**
  * The target button of the head's composer (docs/specs/2026-11-24-zen-f.md §6, targetpicker.ts), at the row's start: `to` names the workspace a line goes to when it is not the head (the server's `to`, headless runs only), and `placeholder` says so in the box.
  * A typed `@<workspace> text` still works and does not move the button.
@@ -458,8 +468,11 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		event.preventDefault();
 		submit(event.altKey ? "followUp" : "send");
 	});
-	// On a phone the on-screen keyboard shrinks and shifts the visual viewport: the full-screen comms follow it, so the composer stays above the keyboard.
-	const vv = window.visualViewport, fit = () => [["--vvh", vv!.height], ["--vvt", vv!.offsetTop]].forEach(([k, v]) => document.documentElement.style.setProperty(k as string, `${v}px`));
+	// On a phone the on-screen keyboard shrinks and shifts the visual viewport: the full-screen comms follow it, so the composer stays above the keyboard. `data-kbd` says it is open, for the look to make room by (adetalk.css).
+	const vv = window.visualViewport, fit = () => {
+		for (const [k, v] of [["--vvh", vv!.height], ["--vvt", vv!.offsetTop]] as const) document.documentElement.style.setProperty(k, `${v}px`);
+		if (touch) document.documentElement.toggleAttribute("data-kbd", keyboardUp(vv!, window.innerHeight));
+	};
 	if (vv) (vv.addEventListener("resize", fit), vv.addEventListener("scroll", fit), fit());
 	grow();
 	mounted.push({ key, form, box, note, show, say, land, landTake });
@@ -489,5 +502,5 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 			for (const c of here(to)) if (words && c.box.value.startsWith(words)) [c.box.selectionStart, c.box.selectionEnd] = at as [number, number];
 		};
 	}
-	return { box, update, hold, ready: () => !blocked(unit), /** A send, a take-back or an upload is on its way. */ sending: () => busy || uploads.includes(key), takeQueue, sendText, /** The starred commands the session offers (Zen's palette). */ commands: () => (cmds?.offered() ?? []).map((c) => ({ ...c, run: () => pressed(c) })), /** Draws again (the target changed). */ redraw: draw };
+	return { box, update, hold, ready: () => !blocked(unit), /** A send, a take-back or an upload is on its way. */ sending: () => busy || uploads.includes(key), takeQueue, sendText, /** The starred commands the session offers (Zen's palette). */ commands: () => (cmds?.offered() ?? []).map((c) => ({ ...c, run: () => pressed(c) })), /** Draws again (the target changed). */ redraw: draw, /** Shuts the list of commands: the composer is leaving. */ dismiss: () => row?.dismiss() };
 }
