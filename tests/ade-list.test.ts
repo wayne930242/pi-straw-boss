@@ -544,3 +544,17 @@ test("ADE-F005: the header turns to 停住了 by its own timer, as the list does
 		[globalThis.setTimeout, globalThis.clearTimeout] = was as [typeof setTimeout, typeof clearTimeout];
 	}
 });
+
+test("ADE-F008: the search box he clicked holds nothing: one that starts to need him enters the group; a row the keyboard is on still holds", () => {
+	const net = (b: Mark) => known({ bases: [base("harbor", [unit("a", "waiting", { since: 1 }), unit("b", b, { since: 2 })])] }), w = drawn(net("working")), group = () => w.el.querySelector(".ade-top")!.all((x) => x.classes.has("ade-row") && !x.classes.has("leaving")).length;
+	const box = w.el.querySelector(".ade-search")!;
+	w.el.dispatchEvent({ type: "pointerenter" });
+	box.focus(); // a text field's focus shows, however it came there
+	w.el.dispatchEvent({ type: "pointerleave" });
+	w.list.draw(net("waiting"), undefined);
+	assert.deepEqual([group(), w.el.querySelector(".ade-needs-count")!.textContent], [2, "2"]);
+	box.blur();
+	w.el.all((x) => x.classes.has("ade-go"))[0]!.focus();
+	w.list.draw(net("working"), undefined);
+	assert.equal(group(), 2);
+});

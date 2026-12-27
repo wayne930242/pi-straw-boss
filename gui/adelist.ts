@@ -121,8 +121,8 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 		put(go, "aria-current", l.here && "page");
 		if (l.route) aim(go, l.route);
 	};
-	/** The pointer, or the keyboard's focus, is in the list: a focus that a press of the mouse left there holds nothing. */
-	const held = () => under || ((at) => Boolean(at && at !== el && el.contains(at) && at.matches(":focus-visible")))(document.activeElement);
+	/** The pointer, or the keyboard's focus, is on what the list shows: a focus that a press of the mouse left there holds nothing, and neither does the search, whose focus a browser shows after a press too. */
+	const held = () => under || ((at) => Boolean(at && at !== el && at !== box && el.contains(at) && at.matches(":focus-visible")))(document.activeElement);
 	/** While he is in the list no row moves under him: the places stay, and what each says goes on. */
 	const settle = (next: Listing, free: boolean): Listing => {
 		const places = (l: Listing) => JSON.stringify([l.top.map((x) => x.id), l.rows.map((x) => x.id), l.need]);
