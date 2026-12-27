@@ -11,7 +11,7 @@ import { excluded, namesTicket, promotionDue, promotionKey, promotionRecipient }
 import { claimPriority } from "./rank.ts";
 import type { Item } from "./rule.ts";
 import { itemOf, readSide } from "./side.ts";
-import { findItem, homeOf, isItemId, poolDir, poolEnabled, poolKey, poolsDir, readItem, storeOf } from "./store.ts";
+import { findItem, homeOf, isItemId, poolDir, poolEnabled, poolKey, poolsDir, readItem, storeOf, ticketsOff } from "./store.ts";
 import { poolMark } from "./waits.ts";
 import { longPark } from './timeblock.ts';
 
@@ -116,7 +116,7 @@ interface Caller {
 export async function promoteParks(kit: Kit, caller: Omit<Caller, 'id'>, items: readonly Item[], reply: { text: string; details: object }, hint?: (local: Item[]) => string) {
 	const parked = items.filter(it => longPark(it, kit.cfg.now()) && !excluded(it) && !namesTicket(it));
 	const text = (bound: Set<string>) => reply.text + (hint?.(items.filter(it => !it.source && !bound.has(it.id))) ?? '');
-	if (!parked.length || !storeOf(caller.project).info()?.binding) return { ...reply, text: text(new Set()) };
+	if (!parked.length || ticketsOff(kit.guiDir, caller.project) || !storeOf(caller.project).info()?.binding) return { ...reply, text: text(new Set()) };
 	const tickets: { item: string; ticket: string }[] = [], messages: string[] = [];
 	for (const it of parked) {
 		try {

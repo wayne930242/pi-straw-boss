@@ -1320,6 +1320,8 @@ The minute check removes inactive wake and reminder records from `pool/_sent.jso
 
 `cli.mjs owner <id> [--here] [--json]`, `board_read({ ticket })` and `/boss owner <id>` ask who holds one ticket, through the same sb server op, `owner` (`src/owner.ts`, `src/ownersources.ts`, `src/server/ownerops.ts`, `src/boardowner.ts`; the design is `docs/specs/2026-12-09-owner-lookup.md`). It lists every local hit without waiting for other devices.
 
+**No tickets from the pool.** A pool item parked for a day or more, or left for a day, gets a tracker ticket unless its words already name one (`APP-12`). `pool.noTickets` in `config.json` lists project folders where sb opens none by itself; `/boss pool promote` still does.
+
 **Who started the ticket?** With the pool enabled, pi-team-work 0.7 and ttt 4.2, `team_work start` reserves the ticket on this computer before ttt claims it at the source.
 The reservation names the pi session, even before it imports a todo, and follows it through a handover.
 A second session in the same project gets the holder's id instead of starting the same ticket.

@@ -354,5 +354,9 @@ export function findItem(stateDir: string, id: string): { key: string; item: Ite
 export function poolEnabled(stateDir: string): boolean {
 	try { return (JSON.parse(readFileSync(join(stateDir, "config.json"), "utf8")) as { pool?: { enabled?: unknown } }).pool?.enabled !== false; } catch { return true; }
 }
+/** `pool.noTickets` of `<state dir>/config.json`: the projects (their folders) where sb opens no tracker ticket for a pool item by itself; `/boss pool promote` still does. */
+export function ticketsOff(stateDir: string, project: string): boolean {
+	try { const off = (JSON.parse(readFileSync(join(stateDir, "config.json"), "utf8")) as { pool?: { noTickets?: unknown } }).pool?.noTickets; return Array.isArray(off) && off.includes(project); } catch { return false; }
+}
 /** Every pool item of the device for its capacity row, or none while the pool is off. */
 export const devicePool = (stateDir: string): Item[] | undefined => (poolEnabled(stateDir) ? readPools(stateDir).flatMap((p) => readItems(stateDir, p.key)) : undefined);
