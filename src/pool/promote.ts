@@ -7,7 +7,7 @@ import { ledgerList } from "../forkimport.ts";
 import type { Kit } from "../state.ts";
 import { slipsInText } from "../train/cars.ts";
 import { holdsFor, lineageHead } from "./lineage.ts";
-import { excluded, promotionDue, promotionKey, promotionRecipient } from "./promotion-facts.ts";
+import { excluded, namesTicket, promotionDue, promotionKey, promotionRecipient } from "./promotion-facts.ts";
 import { claimPriority } from "./rank.ts";
 import type { Item } from "./rule.ts";
 import { itemOf, readSide } from "./side.ts";
@@ -114,7 +114,7 @@ interface Caller {
 /** A post or wait serves the poster its long-park notice in the same call. Persist the whole batch first:
  * a refused or uncertain write for one item must not lose its siblings, or send any of them through post again. */
 export async function promoteParks(kit: Kit, caller: Omit<Caller, 'id'>, items: readonly Item[], reply: { text: string; details: object }, hint?: (local: Item[]) => string) {
-	const parked = items.filter(it => longPark(it, kit.cfg.now()) && !excluded(it));
+	const parked = items.filter(it => longPark(it, kit.cfg.now()) && !excluded(it) && !namesTicket(it));
 	const text = (bound: Set<string>) => reply.text + (hint?.(items.filter(it => !it.source && !bound.has(it.id))) ?? '');
 	if (!parked.length || !storeOf(caller.project).info()?.binding) return { ...reply, text: text(new Set()) };
 	const tickets: { item: string; ticket: string }[] = [], messages: string[] = [];
