@@ -5,7 +5,7 @@ import type { Rest } from "../src/rest.ts";
 
 // `?ade` in the demo (docs/specs/2026-12-24-ade.md): one more project whose agents stand still in what the other views never show at rest: one that an error stopped, one near the point where pi compacts, whose log has an edit's diff,
 // one that finished just now, with a question behind it and three subagents that ended (an hour ago, a minute ago, now), and one that goes on in a new session every 30 seconds (`?ade=<seconds>` sets another time), two seconds after the one before has left, as a rotation does.
-// `?ade&rest` adds two projects whose agents each rest for another reason.
+// `?ade&rest` adds two projects whose agents each rest for another reason, and two that ask him something, so that more stand in 要你處理 than it shows.
 const NEAR = { ctx: 170_000, at: 183_616 }, GAP_MS = 2000, HAND = "ade/hand";
 export const isAde = (key: string) => key.startsWith("ade/");
 
@@ -16,7 +16,7 @@ export function adeFromUrl(net: Net, change: (edit: (net: Net) => void) => void,
 	const asked = new URLSearchParams(search).get("ade");
 	if (asked === null) return;
 	net.bases.push({ id: "wade", label: "Canal Site", mark: "error", tower: null, outposts: [], outside: [], tabs: [{ id: "wade:t1", label: "canal", units: [
-		main("ade/error", "stopped-main", "error"), main("ade/near", "full-main", "idle", { compact: { at: NEAR.at } }), main(HAND, "handover-main", "idle"),
+		main("ade/error", "stopped-main", "error", { since: Date.now() - 3 * MIN }), main("ade/near", "full-main", "idle", { compact: { at: NEAR.at } }), main(HAND, "handover-main", "idle"),
 	] }] });
 	if (new URLSearchParams(search).has("rest")) net.bases.push(...rests(Date.now()));
 	const now = Date.now(), over = (key: string, name: string, ago: number): Unit => ({ ...main(`ade/done/${key}`, name, "done"), role: "subagent", ended: true, endedAt: now - ago });
@@ -37,16 +37,18 @@ function rests(now: number): Net["bases"] {
 	const at = (h: number, days = 0) => new Date(now).setHours(h + days * 24, 0, 0, 0), one = (key: string, name: string, rest?: Rest, over: Partial<Unit> = {}) => main(REST + key, name, "idle", { ...(rest ? { rest } : {}), ...over });
 	const watching = (key: string, name: string, what: string, rest: Rest) => one(key, name, rest, { mark: "commanding", monitors: [{ id: "1", what, status: "running", lines: 3, at: now - 28 * MIN }] });
 	const base = (id: string, label: string, units: Unit[]): Net["bases"][number] => ({ id, label, mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: `${id}:t1`, label: "work", units }] });
+	const asking = (key: string, name: string, ago: number, question: string, options: string[]) => one(key, name, undefined, { mark: "waiting", since: now - ago * MIN, pending: { callId: `${REST}${key}/ask`, tool: "ask_user_question", ask: { question, options: options.map((title) => ({ title })), multiple: false, freeform: true } } });
 	const kid = one("images/convert", "convert-old-images", { why: "stopped", end: now - 22 * MIN, n: 2 }, { role: "subagent" });
 	return [
 		base("wrest", "Rest Harbor", [
+			asking("dupes", "vendor-duplicates", 21, "Delete the 17 that the merge left over?", ["Delete them", "Keep them"]), asking("release", "rounding-release", 6, "When should this fix go out?", ["Tonight 22:00", "Tomorrow 08:00", "Not yet"]),
 			one("refund", "refund-entered-twice", { why: "stopped", end: now - 14 * MIN, n: 3 }), watching("merge", "merge-test", "Linux and Windows tests", { why: "watch", at: at(23) }), one("resend", "resend-queue", { why: "wake", at: at(23) }),
 			one("soon", "stops-in-a-minute", { why: "stopped", end: now - 4 * MIN, n: 2 }), one("checkout", "checkout-check", { why: "line", who: "test machine", n: 3 }), one("login", "login-page", { why: "wait", who: "refund-entered-twice", key: `${REST}refund` }),
 			one("images", "home-images-load-slowly", { why: "wait", who: kid.name, key: kid.key }, { mark: "commanding", subs: [kid, main(`${REST}images/measure`, "measure-load-time", "working", { role: "subagent" })] }),
 		]),
 		base("wrest2", "Rest Orchard", [
-			one("nightly", "nightly-import", { why: "wake", at: at(9, 1) }), one("vendor", "clean-up-the-duplicate-vendors", { why: "wait", who: "the new database" }), one("limit", "over-its-limit", { why: "wake", at: at(23), quota: true }),
-			one("turn", "on-the-test-machine", { why: "using", who: "test machine" }), one("fields", "report-fields", { why: "none" }), one("titles", "older-session"),
+			one("prices", "price-list-check", { why: "stopped", end: now - 41 * MIN, n: 1 }), one("nightly", "nightly-import", { why: "wake", at: at(9, 1) }), one("vendor", "clean-up-the-duplicate-vendors", { why: "wait", who: "the new database" }), one("limit", "over-its-limit", { why: "wake", at: at(23), quota: true }),
+			one("turn", "on-the-test-machine", { why: "using", who: "test machine" }), one("fields", "report-fields", { why: "none" }), one("titles", "older-session"), one("export", "ledger-export", undefined, { mark: "working", since: now - 2 * MIN }),
 		]),
 	];
 }
@@ -64,6 +66,7 @@ export function adeHistory(key: string): Item[] | undefined {
 	const at = (n: number) => new Date(Date.UTC(2026, 9, 17, 8, n)).toISOString();
 	const said = (n: number, text: string, more: Partial<Item> = {}): Item => ({ id: `${key}/a${n}`, kind: "assistant", model: "harbor-1", at: at(n), text, ...more });
 	const asked: Item = { id: `${key}/u1`, kind: "user", at: at(0), text: "Round the credit notes once, after the tax." };
+	if (key.startsWith(REST)) return [{ ...asked, text: "Clean up what was entered twice, and say what you need from me." }, said(1, "I compared the two ledgers. 17 entries are in twice after the merge.")];
 	if (key === "ade/error") return [asked, said(1, "I am reading the ledger first."), said(2, "", { stop: "error", error: "529 overloaded_error: the provider is overloaded" })];
 	if (key === "ade/done") {
 		const about = Array.from({ length: 18 }, (_, i) => `${i + 1}. Case ${i + 1}: the credit note is rounded ${i % 2 ? "with its invoice" : "on its own"}.`).join("\n");

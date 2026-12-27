@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { plainError } from "../gui/adeerror.ts";
 import { ANSWER_LINES, DIFF_LINES, nearCompact } from "../gui/adelimits.ts";
+import { linesOf } from "../gui/adelist.ts";
 import { learn, sessionOf } from "../gui/agent.ts";
 import { adeFromUrl, adeHistory, adeTodos } from "../gui/demo-ade.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
@@ -44,4 +45,17 @@ test("?ade&rest adds an agent for each reason to rest, with todos for the sheet;
 	assert.deepEqual([...new Set(rests.map((u) => u.rest?.why))].sort(), ["line", "none", "stopped", "using", "wait", "wake", "watch", undefined]);
 	assert.ok(adeTodos("ade/rest/refund")!.length > 3);
 	assert.equal(adeTodos("ade/near"), undefined);
+});
+
+test("?ade&rest shows every state the list tells apart, and more than five that need him", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	const net: Net = { bases: [] };
+	adeFromUrl(net, () => {}, "?ade&rest");
+	learn(net);
+	const { top, need, known } = linesOf(net, { flips: new Set(), query: "", at: Date.now() });
+	assert.deepEqual([...new Set(known.flatMap((l) => l.state ?? []))].sort(), ["busy", "done", "error", "idle", "line", "need", "stopped", "unknown", "wait", "wake", "watch"]);
+	assert.ok(need > 5 && top.length === 5, `${need} need him`);
+	const rows = linesOf(net, { flips: new Set(), query: "", at: Date.now(), all: true }).top;
+	for (const l of rows) assert.ok(l.since !== undefined && (l.state === "error" ? !l.told : l.told), `${l.name} says how long, and what unless it failed`);
+	assert.match(adeHistory("ade/rest/dupes")!.at(-1)!.text!, /17/);
 });
