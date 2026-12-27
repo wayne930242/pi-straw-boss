@@ -411,3 +411,40 @@ test("on a phone 鍵盤 and 符合寬度 in the pad have their word in the middl
 	const body = /:is\(\.pad-key, \.pad-kb > button, \.pad-fit > button\) \{([^}]*)\}/.exec(phone)?.[1] ?? "";
 	assert.match(body, /display: flex; align-items: center; justify-content: center;/);
 });
+
+/** A window that can cross 640 px: every listener hears it, and how many there are can be asked. */
+function turning(t: import("node:test").TestContext, narrowed: boolean) {
+	const was = globalThis.matchMedia, root = (page as { documentElement?: unknown }).documentElement, mine = new El("html"), on = new Set<() => void>();
+	mine.dataset.mode = "ade";
+	const query = { get matches() { return narrowed; }, addEventListener: (_: string, f: () => void) => void on.add(f), removeEventListener: (_: string, f: () => void) => void on.delete(f) };
+	Object.assign(globalThis, { matchMedia: () => query });
+	Object.assign(page, { documentElement: mine });
+	t.after(() => void (Object.assign(globalThis, { matchMedia: was }), Object.assign(page, { documentElement: root })));
+	return { listeners: () => on.size, to(next: boolean) { narrowed = next; for (const f of [...on]) f(); } };
+}
+
+test("ADE-F006: a dialog opened on the phone's side has its step once the phone is upright, so Back shuts it; the step goes when it is turned back, and no listener is left", async (t) => {
+	const { backShuts } = await import("../gui/backstack.ts"), h = fakeHistory(popped), w = turning(t, false), closed: string[] = [];
+	const open = (name: string) => { const d = new El("dialog"); (d as unknown as { close(): void }).close = () => (closed.push(name), d.bubble("close")); backShuts(d as never); return d; };
+	const under = open("roster"), over = open("quit");
+	await rest();
+	assert.equal(h.sheets(), 0);
+	w.to(true);
+	await rest();
+	assert.equal(h.sheets(), 2);
+	h.history.back();
+	await rest();
+	assert.deepEqual([closed, h.sheets()], [["quit"], 1], "the one on top");
+	w.to(false);
+	await rest();
+	assert.equal(h.sheets(), 0, "a wide window's box takes no step");
+	w.to(true);
+	await rest();
+	assert.equal(h.sheets(), 1);
+	under.bubble("close"), over.bubble("close");
+	await rest();
+	assert.deepEqual([h.sheets(), w.listeners()], [0, 0]);
+	w.to(false), w.to(true);
+	await rest();
+	assert.equal(h.sheets(), 0, "one that is shut comes back with no turn");
+});
