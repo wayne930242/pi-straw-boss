@@ -11,6 +11,7 @@ export interface TicketClaim {
 	v: 1; ticket: string; session: string; at: number;
 	/** Set only once the look saw the record claimed, never just because a candidate has a uid. */
 	uid?: string;
+	giveSeed?: {subject:string;description:string};
 	/** Only a pool request can roll back, and only through its own first pre-claim event. */
 	poolStart?: { token: string; entered?: true };
 	dead?: { head: string; since: number };
@@ -108,7 +109,7 @@ export function reserveTicket(stateDir: string, o: { cwd: string; ticket: string
 				if (!head || holder !== session) return { refusal: `Ticket ${ticket} is already held by pi session ${holder} on this computer.` };
 				// Give this attempt its full grace period: work given back before it frees the ticket no more (server/ticketwatch.ts). A later retry supersedes the pool's right to roll back.
 				const poolStart = held.poolStart && !held.poolStart.entered ? { ...held.poolStart, entered: true as const } : undefined;
-				put(dir, { ...held, at, poolStart }, false);
+				put(dir, { ...held, at, poolStart, giveSeed:undefined }, false);
 				return { key, pending: () => false, release: () => false };
 			}
 			const poolStart = head ? undefined : { token: randomUUID() };

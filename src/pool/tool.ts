@@ -33,6 +33,8 @@ import type { CarRowV1 } from "../carline.ts";
 
 // The pool tool (docs/specs/2026-12-11-shared-pool.md §1): only a local claim imports the move into the caller's ledger.
 
+import {giveTicket} from './ticket-start.ts';
+import {checkTask} from './task.ts';
 import {giveOf} from './give.ts';
 import {importGives} from './giveimport.ts';
 type Json = Record<string, unknown>;
@@ -128,7 +130,8 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			fits: () => true, // the room is the claim's reservation, taken below
 		};
 	};
-	async function body(p: Json, cwd: string): Promise<{ text: string; details?: unknown; isError?: boolean }> {
+	const giving=new Set<string>();
+	async function body(p: Json, cwd: string, claimed=false): Promise<{ text: string; details?: unknown; isError?: boolean }> {
 		const now = cfg.now();
 		const caller = (key: string, project: string) => ({ key, project, cwd: who() === 'tower' ? project : cwd, role: who, remote: d.remote, towerMay, bossTurn: () => d.priorityProof?.(undefined) === 'boss-turn' });
 		if(p.action==='rule'){
@@ -144,7 +147,20 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			return {text:await d.give({op:'give-verdict',item:p.item,decision:p.action,why:p.why})};
 		}
 		if(p.to!==undefined){
-			if(!d.give||d.remote()||who()!=='main'||p.action!=='post'||!p.device||p.device==='auto'||!p.what||p.worker||p.for||p.move||p.every)throw Error('give needs a local main, one task and a named device');
+			if(!d.give||d.remote()||who()!=='main'||p.action!=='post'||!p.device||p.device==='auto'||(!p.what&&!p.ticket)||p.worker||p.for||p.move||p.every||p.item!==undefined||p.task!==undefined)throw Error('give needs a local main, one task and a named device');
+			if(p.ticket!==undefined&&!claimed){
+				const ticket=p.ticket;
+				if(typeof ticket!=='string'||ticketField(ticket).ticket!==ticket)throw Error('invalid ticket');
+				const key=projectOf(cwd,p.project as string|undefined).key,what=postWhat(p.what??ticket);
+				const brief=(text:unknown)=>`${text?String(text).trim()+'\n':''}Already claimed for you; do not call team_work start.`;
+				const give=deviceOf({...p,brief:brief(p.brief)})!.give;
+				checkTask({subject:what,anchor:p.check,points:p.points});checkPushWaits(guiDir,key,postWaits(guiDir,key,p,now),now);
+				await d.give({op:'give-check',device:p.device,give,what,check:p.check,ticket});
+				const id=ticket.toLowerCase();if(giving.has(id))throw Error(`${ticket} is already being given`);
+				giving.add(id);
+				try{return await giveTicket(kit,d.ask??cfg.ask,cwd,ticket,seed=>body({...p,what:p.what??Array.from(seed.subject.replace(/\s+/g,' ').trim()).slice(0,120).join(''),brief:brief(p.brief??seed.description)},cwd,true));}
+				finally{giving.delete(id);}
+			}
 			await d.give({op:'give-check',device:p.device,give:giveOf(p),what:p.what,check:p.check});
 		}
 		if ((p.action==='claim' && p.device!==undefined) || (p.action==='post' && p.item!==undefined)) {
