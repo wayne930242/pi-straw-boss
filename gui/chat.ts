@@ -214,9 +214,9 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		const box = old ?? h("div", { class: "pics reads" }), kids = () => [...box.children] as HTMLElement[], had = new Map(kids().map((el) => [el.dataset.src, el]));
 		if (had.size === reads.length) return box;
 		box.replaceChildren(...reads.map(({ src, name }, n) => {
-			const kept = had.get(src);
-			if (kept) return kept;
-			const el = h("figure", null, thumb(src, `${m.open_image({ n: n + 1 })}: ${name}`, name, () => ((all) => [all, all.indexOf(src)])(kids().map((k) => k.dataset.src!))), h("figcaption", { title: name }, name));
+			const kept = had.get(src), label = `${m.open_image({ n: n + 1 })}: ${name}`;
+			if (kept) return kept.querySelector(".pic")?.setAttribute("aria-label", label), kept;
+			const el = h("figure", null, thumb(src, label, name, () => ((all) => [all, all.indexOf(src)])(kids().map((k) => k.dataset.src!))), h("figcaption", { title: name }, name));
 			el.dataset.src = src;
 			return el;
 		}));
@@ -247,8 +247,9 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 	}
 	/** A file read (readcard.ts): its name for its path, no arguments, and its first lines under the closed card; Zen and a message that read more than two keep the lines closed. */
 	function readAction(t: Tool, from: Item, r: Item | undefined) {
-		const f = readOf(t), result = readBody(f, r, () => data.entry(r!.id), size), line = readLine(f), whole = () => data.entry(r!.id);
+		const f = readOf(t), { body: result, number } = readBody(f, r, () => data.entry(r!.id), size), line = readLine(f), whole = () => data.entry(r!.id);
 		const card = ade() ? toolRow(t, r, { seconds: r && ran(from, r), line, args: [], result, whole }) : h("details", { class: "act", ...(r?.isError && { open: "" }) }, h("summary", { "data-mark": r ? (r.isError ? "error" : "done") : "working" }, h("b", { class: "badge" }), h("code", null, t.name), line), result);
+		card.addEventListener("toggle", number, { once: true });
 		const pics = liveMode === "quiet" || from.tools!.filter((x) => x.name === "read").length > 2 ? null : peek(f, r, card);
 		card.dataset.call = t.id;
 		calls.set(card, { r, pics, open: card.hasAttribute("open") });
@@ -400,7 +401,7 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 			row.before(...next);
 			row.remove(), was.pics?.remove();
 		}
-		const box = old.querySelector<HTMLElement>(".reads"), pics = gallery(it, box);
+		const box = old.querySelector<HTMLElement>(".reads"), pics = bare() ? null : gallery(it, box);
 		if (pics && !box) old.querySelector(".tx-body")?.append(pics);
 	};
 	const touch = (d: Delta) => d.touched.forEach(redraw);

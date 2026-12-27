@@ -831,7 +831,7 @@ summary::-webkit-details-marker { display: none; }
 /* A file an agent read (readcard.ts): its lines with their numbers, which are no part of what is copied. `peek` is its first lines under the closed card. */
 .sum > small { color: var(--dim); font-size: 0.88em; } .read-path { margin: 0; color: var(--dim); font: 12px/1.45 var(--mono); overflow-wrap: anywhere; }
 .lines { min-width: 0; max-height: 28em; margin: 0; overflow: auto; color: var(--text); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; counter-reset: line calc(var(--from, 0)); tab-size: 2; }
-.lines > span { display: block; min-height: 1.5em; padding-left: 4.5ch; text-indent: -4.5ch; counter-increment: line; } .lines > span::before { content: counter(line); display: inline-block; width: 3.5ch; margin-right: 1ch; text-indent: 0; text-align: right; color: var(--dim); }
+.lines > span { display: block; min-height: 1.5em; padding-left: 6ch; text-indent: -6ch; counter-increment: line; } .lines > span::before { content: counter(line); display: inline-block; width: 5ch; margin-right: 1ch; text-indent: 0; text-align: right; white-space: pre; color: var(--dim); }
 .peek { margin: 0 10px 2px; overflow: hidden; cursor: pointer; } .peek > span { overflow: hidden; text-overflow: ellipsis; white-space: pre; } .act[open] + .peek { display: none; }
 @media (max-width: 640px) { .peek > span:nth-child(n + 6) { display: none; } }
 .tx.sys { padding-left: 38px; }
