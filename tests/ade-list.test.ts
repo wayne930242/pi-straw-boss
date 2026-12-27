@@ -489,6 +489,21 @@ test("ADE-F002: the head tower's own card stands in 要你處理, with its quest
 	assert.deepEqual(rows(kid), [["s:kid", "need", "Do it", NOW - MIN]], "a subagent's too");
 });
 
+test("ADE-F003: a search that finds only a working subagent of one that waits leaves it in its project; the title, the badge and the rows agree", () => {
+	const net = known({ bases: [base("harbor", [unit("billing", "waiting", { subs: [unit("review-a", "working", { role: "subagent" }), unit("review-b", "waiting", { role: "subagent" })] }), unit("queue", "waiting")])] });
+	const l = listed(net, { query: "review" });
+	assert.deepEqual([l.need, l.top.map(say), l.rows.map(say)], [1, ["review-b [need]"], [`# HARBOR (${above(1)})`, "  review-a [busy]"]]);
+	assert.deepEqual([top(net, { query: "billing" }), listed(net, { query: "i" }).top.map(say)], [["billing [need]"], ["review-b [need]", "billing [need]", "  review-a [busy]"]], "under one that is found it stays");
+	const badges: [number, string | undefined][] = [], list = mountList({ flips: { get: () => new Set(), flip() {} }, plain() {}, now: () => 0, drawn: (need, next) => void badges.push([need, next?.name]) }), el = list.el as unknown as typeof page.body;
+	page.body.replaceChildren(el as never);
+	list.draw(net, undefined);
+	const said = () => [badges.at(-1)![0], Number(el.querySelector(".ade-needs-count")!.textContent), el.querySelector(".ade-top")!.all((x) => x.classes.has("ade-row") && !x.classes.has("leaving") && x.dataset.word === "need").length];
+	assert.deepEqual(said(), [3, 3, 3]);
+	const next = badges.at(-1)![1];
+	el.querySelector(".ade-search")!.type("review");
+	assert.deepEqual([said(), badges.at(-1)![1]], [[1, 1, 1], next], "who is next is no matter of the search");
+});
+
 test("ADE-F004: the time is the question's, not that of the work it goes on with, and it orders the group; a card with no alert has no time", () => {
 	const wait = (key: string, ago: number, more: object = {}) => ({ id: `W-${key}`, text: "?", at: new Date(NOW - ago * MIN).toISOString(), card: { do: key, from: { name: key, role: "main", key } }, ...more });
 	const you = { why: "you", answer: "card" } as const;

@@ -43,7 +43,7 @@ export function linesOf(net: Net, { flips, query, at, here, read = finishes, all
 			const stay = kids.filter((l) => !lifted(l));
 			const own: Line = { id, kind: "agent", name: a.name, route: { view: "agent", agent: agentOf(a.key) }, ...told(a), ...(stay.length && !words.length ? { fold: open ? "open" : "shut" } : {}), ...mine(a.key) };
 			const block = [own, ...handed.filter((l) => !lifted(l)), ...(open ? stay : [])];
-			return lifted(own) ? (entries.push({ ws: s.id, block }), []) : block;
+			return lifted(own) && found(own) ? (entries.push({ ws: s.id, block }), []) : block; // one the search does not find leaves its subagents in the project
 		});
 		const many = !words.length && plains.length > PLAINS, unfolded = many && flips.has(`t:${s.id}`);
 		const terms: Line[] = [...(many ? [{ id: `t:${s.id}`, kind: "plains" as const, name: m.ade_terms({ n: String(plains.length) }), state: "term" as const, fold: unfolded ? ("open" as const) : ("shut" as const) }] : []), ...(many && !unfolded ? [] : plains).map((p): Line => ({ id: `x:${p.id}`, kind: "plain", name: p.name || m.ade_word_term(), state: "term", say: m.ade_word_term(), plain: p.id, ...mine(p.id) }))];
@@ -79,7 +79,7 @@ export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string
 	return pick && { view: "agent", agent: agentOf(pick.unit.key) };
 }
 
-export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string): void }; /** Opens a plain terminal. */ plain(id: string): void; now?(): number; /** Told at each draw: how many need him, and the first of them that is not on the page. */ drawn?(need: number, next: Line | undefined): void }
+export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string): void }; /** Opens a plain terminal. */ plain(id: string): void; now?(): number; /** Told at each draw: how many need him (during a search, of those it finds), and the first of them all that is not on the page. */ drawn?(need: number, next: Line | undefined): void }
 
 export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 	const box = h("input", { type: "search", class: "ade-search", autocomplete: "off", spellcheck: "false" }), add = h("button", { type: "button", class: "ade-add" }, "＋"), rows = h("div", { class: "ade-rows" }), none = h("p", { class: "ade-none", role: "status" });
@@ -172,8 +172,8 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 		add.title = add.getAttribute("aria-label")!;
 		reveal();
 		if (drawn) {
-			const every = query ? linesOf(net, { flips: flips.get(), query: "", at, here }) : fresh; // neither a search nor a held list changes who is next
-			drawn(every.need, every.top.find((l) => !l.here && l.route && l.state && lifted(l)));
+			const every = query ? linesOf(net, { flips: flips.get(), query: "", at, here }) : fresh; // neither a search nor a held list changes who is next, and the number is the one over the rows on show
+			drawn(query ? listing.need : every.need, every.top.find((l) => !l.here && l.route && l.state && lifted(l)));
 		}
 	}
 	box.oninput = () => redraw(true);
