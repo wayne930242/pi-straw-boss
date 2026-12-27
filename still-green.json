@@ -9,7 +9,7 @@
     "gui/project.inlang/.meta.json",
     "gui/project.inlang/README.md"
   ],
-  "ignoreEnv": ["TMPDIR", "TERM", "GIT_OPTIONAL_LOCKS", "npm_command", "npm_lifecycle_event", "npm_lifecycle_script", "npm_config_loglevel"],
+  "ignoreEnv": ["TMPDIR", "TERM", "GIT_OPTIONAL_LOCKS", "PIFY_TRUST_PROJECT", "UV_THREADPOOL_SIZE", "npm_command", "npm_lifecycle_event", "npm_lifecycle_script", "npm_config_loglevel"],
   "facts": [
     ["git", "--version"],
     ["npm", "--version"],

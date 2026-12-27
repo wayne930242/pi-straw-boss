@@ -21,7 +21,7 @@ const GO_DIRS = ["APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]
  * still-green leaves the marks of a session out of what it compares (a pass in one session holds in another), so each of them that src/ reads goes here too, or a red in a worker's session shows as the main's green (tests/still-green.test.ts).
  * TTT_CONFIG_HOME goes: it would point the work store (docs/specs/2026-12-11-work-store.md §3) at the account's ttt folder, and without it the store falls back to the root's XDG_CONFIG_HOME.
  */
-export const INHERITED = /^(TERM|TERM_PROGRAM|ORCA_.*|NO_COLOR|FORCE_COLOR|GIT_OPTIONAL_LOCKS|SSH_.*|PI_(INTERCOM|SUBAGENT|HERDR_AGENTS)_.*|PI_SESSION_(FILE|ID)|PI_(MODEL|PROVIDER|REASONING_LEVEL|DENY_TOOLS)|SB_(HEAVY|TURN|SESSION)_.*|SB_(TIER|TODO|JOB_THREADS)|STRAW_BOSS_(?!OWNER$).*|HERDR_.*|SB_TEST_REAL_SERVER|TTT_CONFIG_HOME)$/;
+export const INHERITED = /^(TERM|TERM_PROGRAM|ORCA_.*|NO_COLOR|FORCE_COLOR|GIT_OPTIONAL_LOCKS|PIFY_TRUST_PROJECT|UV_THREADPOOL_SIZE|SSH_.*|PI_(INTERCOM|SUBAGENT|HERDR_AGENTS)_.*|PI_SESSION_(FILE|ID)|PI_(MODEL|PROVIDER|REASONING_LEVEL|DENY_TOOLS)|SB_(HEAVY|TURN|SESSION)_.*|SB_(TIER|TODO|JOB_THREADS)|STRAW_BOSS_(?!OWNER$).*|HERDR_.*|SB_TEST_REAL_SERVER|TTT_CONFIG_HOME)$/;
 
 export interface Isolation { root: string; owner: boolean }
 
