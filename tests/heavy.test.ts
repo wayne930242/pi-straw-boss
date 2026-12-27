@@ -36,6 +36,7 @@ test("prefixes are unwrapped: VAR=value, cd, env, time, nice, npx, pnpm exec and
 	assert.equal(heavyOf("npm run test:one -- tests/a.test.ts")?.program, "npm run test:one");
 	// A flag may stand between `run` and the script's name.
 	for (const command of ["npm run -s test:one -- a", "npm run --silent test:one", "npm run-script -s test:one", "npm run -w web test:one", "npm -s run -s test:one"]) assert.equal(heavyOf(command)?.program, "npm run test:one", command);
+	assert.deepEqual(["pnpm run -w build", "pnpm run -w dev && pnpm test", "bun run --hot test-server.ts", "bun --hot test-server.ts", "bun run --hot build.ts"].map((c) => classOf(c)), ["build", undefined, undefined, undefined, undefined]);
 	assert.deepEqual(["pnpm run -s test", "yarn run -s test", "bun run --silent test", "npm run -s build", "npm run -s dev", "npm run -s", "npm run -w test"].map((c) => classOf(c)), ["test", "test", "test", "build", undefined, undefined, undefined]);
 	assert.equal(heavyOf("uv run pytest -q")?.program, "pytest");
 });

@@ -51,7 +51,7 @@ const scriptOf = (tool: string, script: string, via: string): Heavy | undefined 
 	SCRIPT_TEST.test(script) ? found("test", `${tool} ${via}${script}`) : SCRIPT_BUILD.test(script) ? found("build", `${tool} ${via}${script}`) : undefined;
 /** The package script a package manager's words run (`npm run build`, `npm start`, `pnpm dev`, `yarn test:unit`) and how they name it; none for a command of the manager's own (`npm install`). */
 function scriptCall(prog: string, rest: readonly string[]): { script: string; via: string } | undefined {
-	const own = prog === "npm" ? ["--prefix", "-C", "-w", "--workspace"] : ["--filter", "-F", "--dir", "-C", "--cwd", "-w", "--workspace"], w = dropFlags([...rest], own);
+	const own = prog === "npm" ? ["--prefix", "-C", "-w", "--workspace"] : ["--filter", "-F", "--dir", "-C", "--cwd", ...(prog === "pnpm" ? [] : ["-w", "--workspace"])], w = dropFlags([...rest], own);
 	if (w[0] === "run" || (prog === "npm" && w[0] === "run-script")) {
 		const [script] = dropFlags(w.slice(1), own); // `npm run -s test`
 		return script ? { script, via: "run " } : undefined;
@@ -69,6 +69,7 @@ function serves(words: readonly string[], visible: string): boolean {
 	if (!first) return false;
 	const prog = nameOf(first), has = (...flags: string[]) => rest.some((r) => flags.includes(r)), sub = rest.find((r) => !r.startsWith("-"));
 	if (has("--version", "--help")) return false;
+	if (prog === "bun" && has("--hot")) return true;
 	if (rest.some((r) => (WATCH.test(r) || /^--ui(?:=|$)/.test(r)) && (visible.split(" ").includes(r) || match(words)))) return true;
 	switch (prog) {
 		case "vitest": return rest[0] === "watch" || rest[0] === "dev" || has("-w");
