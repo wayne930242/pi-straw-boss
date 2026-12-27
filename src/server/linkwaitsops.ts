@@ -12,7 +12,8 @@ import {seatReporter} from './seatdigest.ts';
 import { boxWarning, reportList } from '../link/reports.ts';
 import {tieChild,tieQuery} from './childtie.ts';
 import {sessionsDir} from '../revive.ts';
-import {claimLine,nightHead,nightState,sendSelf,flushRules,queueRule,untoldClaims} from './boxnight.ts';
+import {startRefusal} from '../pool/night.ts';
+import {claimLine,queueDrain,nightHead,nightState,sendSelf,flushRules,queueRule,untoldClaims} from './boxnight.ts';
 import {handleOf} from './unitstop.ts';
 import {ruleText} from '../pool/night.ts';
 import { dutyOf,waitFolders } from './boxwaits.ts';
@@ -286,7 +287,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 							if(main&&all.length!==1)throw Error('Choose a unique main and device');
 							const items=devicePool(o.slot.stateDir)??[];
 							const lines=all.flatMap(b=>[reportList(`${restrictLabel(b.label)} · ${o.now()-b.at<180000?'online':'last seen '+new Date(b.at).toISOString()}`,b.reports,o.now(),main),...items.filter(it=>it.away?.device===b.device&&it.away.give&&it.state==='sent').map(it=>`${it.id} ${JSON.stringify(it.away!.give!.to)} ${it.away!.finished?'finished '+JSON.stringify(it.away!.finished):it.away!.begun?'begun':'queued'}`)]);
-							for(const r of nightState(o.slot.stateDir).rules??[])if(!device||device===r.device)lines.push(`Pickup rule ${r.device.slice(0,6)} ${new Date(r.message.at).toISOString()}: ${r.got?'confirmed':'queued'}`);
+							for(const r of nightState(o.slot.stateDir).rules??[])if(!device||device===r.device)lines.push(`${r.message.op==='rule'?'Pickup rule':r.message.until?'Drain until '+new Date(r.message.until).toISOString():'End drain'} ${r.device.slice(0,6)} ${new Date(r.message.at).toISOString()}: ${r.got?'confirmed':'queued'}`);
 							for(const r of nightState(o.slot.stateDir).received)if(!r.message.lost&&(!r.message.ended||!r.told||r.told<r.message.round)&&(!device||device===r.device)&&(!main||r.message.main.startsWith(main))&&o.link()?.holder?.attendedOf(r.team,r.device)===false)lines.push(JSON.stringify(`${r.label} ${claimLine(r.message)}`));
 							const list=boxes.map(w=>JSON.stringify(`${w.id} ${w.label} ${w.kind} ${w.handle??''} ${all.some(b=>w.handle&&b.reports.missing?.includes(w.handle))?'raiser absent ':''}${w.what}${w.text?' '+w.text:''}`));
 							return {ok:true,boxes,summary:lines.length?[...list,...lines].join('\n'):undefined,note:boxWarning};
@@ -351,7 +352,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						const won=await sendSelf(o.slot.stateDir,t.team,t.id,handleOf(h.deviceId,from),String(body.ticket),o.now(),(team,id,m)=>h.sendPool(team,id,m),h.deviceOnline(t.team,t.id),h.boxPeers(t.team),from,h.deviceId,()=>{reason='another main of this box has it';});
 						return {ok:true,text:won?'Claim recorded':`Stop ${body.ticket}: ${reason}. Do not release it at the tracker. Take the next ticket.`};
 					}
-					case 'box-rule': case 'give-check': case 'report-stop': case 'give-verdict': {
+					case 'box-drain': case 'box-rule': case 'give-check': case 'report-stop': case 'give-verdict': {
 						const duty=dutyOf({slot:o.slot} as Parameters<typeof dutyOf>[0],await net()),h=o.link()?.holder;
 						if(!h||duty?.id!==from||o.link()?.policyMode()!=='attended')throw Error('Only the local box duty may do that');
 						if(body.op==='give-verdict'){
@@ -366,8 +367,19 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 							await queueRule(o.slot.stateDir,t.team,t.id,ruleText(body.text),o.now(),(tm,to,m)=>h.sendPool(tm,to,m));
 							return {ok:true,text:'Pickup rule queued; tower-mode and freezes still apply.'};
 						}
-						const rows=h.boxReports().find(b=>b.device===t.id&&b.team===t.team)?.reports.rows??[];
-						const g=body.op==='give-check'?giveOf(body.give as Record<string,unknown>):undefined,query=g?.to??String(body.main),hit=rows.filter(r=>r.handle.startsWith(query)||r.name===query);
+						const status=h.boxReports().find(b=>b.device===t.id&&b.team===t.team)?.reports;
+						if(body.op==='box-drain'){
+							if(status?.jobs===undefined)throw Error('Drain needs a current report from the upgraded box to its delegate');
+							const until=await queueDrain(o.slot.stateDir,t.team,t.id,body.until,o.now(),(tm,to,m)=>h.sendPool(tm,to,m));
+							return {ok:true,text:`${until?'Drain until '+new Date(until).toISOString():'End drain'} queued. Check the next box report.`};
+						}
+						const rows=status?.rows??[];
+						const g=body.op==='give-check'?giveOf(body.give as Record<string,unknown>):undefined,query=g?.replaces??g?.to??String(body.main),hit=rows.filter(r=>r.handle.startsWith(query)||r.name===query);
+						if(g){
+							if(g.replaces&&status?.jobs===undefined)throw Error('Switch needs a newer sb on the box');
+							const pending=nightState(o.slot.stateDir).rules?.find(r=>r.device===t.id&&r.message.op==='drain')?.message;
+							const no=startRefusal({now:o.now(),until:Math.max(status?.drain??0,pending?.op==='drain'?pending.until:0)});if(no)throw Error(no);
+						}
 						if(g?.line)requestFor(g,'give-check',String(body.what),o.now());
 						if((!g||query!=='new')&&hit.length!==1)throw Error('name a unique report of this box');
 						if(!g){const result=await h.requestUnitStop(t.team,t.id,{handle:hit[0]!.handle,mode:'quit',reason:body.request?'report-wrap':'report-close'});return result.ok?{ok:true,text:'Request queued, not closed. Read the next box status.'}:result;}

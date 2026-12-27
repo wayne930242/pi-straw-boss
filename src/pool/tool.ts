@@ -41,11 +41,11 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release (item with an imported todo: why = commit or release, and why its gate cannot pass). return: release/decline. offer (held): item,for. list: all adds taken. promote item to ticket on notice/boss request. answer: sb's question on idle todos: keep, back.";
 export const poolParameters = (linked=false) => Type.Object({
-	action: Type.String({ enum: [...(linked?['accept','rule']:[]),"post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote", "answer"] }),
+	action: Type.String({ enum: [...(linked?['accept','rule','drain']:[]),"post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote", "answer"] }),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
 	until: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
-	...(linked?{urgent:Type.Optional(Type.Boolean()),...Object.fromEntries(['to','brief','branch','base','limits','model','name','line','est','cap','text'].map(k=>[k,Type.Optional(Type.String())])),files:Type.Optional(Type.Array(Type.Object({name:Type.String(),text:Type.String()})))}:{}),
+	...(linked?{urgent:Type.Optional(Type.Boolean()),...Object.fromEntries(['to','replaces','brief','branch','base','limits','model','name','line','est','cap','text'].map(k=>[k,Type.Optional(Type.String())])),files:Type.Optional(Type.Array(Type.Object({name:Type.String(),text:Type.String()})))}:{}),
 	device: Type.Optional(Type.String()), worker: Type.Optional(Type.Object({ branch: Type.String(), base: Type.Optional(Type.String()), model: Type.Optional(Type.String()) })),
 	keep: Type.Optional(Type.Array(Type.Object({ id: Type.Number(), after: Type.String(), until: Type.Optional(Type.String()) }))), back: Type.Optional(Type.Array(Type.Number())),
 });
@@ -134,6 +134,10 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	async function body(p: Json, cwd: string, claimed=false): Promise<{ text: string; details?: unknown; isError?: boolean }> {
 		const now = cfg.now();
 		const caller = (key: string, project: string) => ({ key, project, cwd: who() === 'tower' ? project : cwd, role: who, remote: d.remote, towerMay, bossTurn: () => d.priorityProof?.(undefined) === 'boss-turn' });
+		if(p.action==='drain'){
+			if(!d.give||d.remote()||who()!=='main'||typeof p.device!=='string'||!p.device.trim()||p.device==='auto')throw Error('Only the local duty drains one box');
+			return {text:await d.give({op:'box-drain',device:p.device,until:p.until})};
+		}
 		if(p.action==='rule'){
 			if(!d.give||d.remote()||who()!=='main'||typeof p.device!=='string'||!p.device.trim())throw Error('Only the local duty sets a rule for one box');
 			return {text:await d.give({op:'box-rule',device:p.device,text:p.text})};
@@ -337,7 +341,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (registered) return;
 			registered = true;
 			pi.registerTool({
-				name: "pool", label: "pool", description: POOL_DESCRIPTION+(d.linked?.()?' Box duty: post device, to (report or new), brief. Judge finished items with accept or return plus why. rule device text narrows away pickup.':''), parameters: poolParameters(d.linked?.()), defaultActive: false,
+				name: "pool", label: "pool", description: POOL_DESCRIPTION+(d.linked?.()?' Box duty: post device,to (report/new),brief or ticket (claims it); new+replaces+model switches. accept or return why. rule device text. drain device until (≤4h; now ends).':''), parameters: poolParameters(d.linked?.()), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
 					if (!poolEnabled(guiDir)) throw new Error("The work pool is off on this computer (config.json pool.enabled: false)");
 					const { text, details, isError } = await body(params as Json, (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd());

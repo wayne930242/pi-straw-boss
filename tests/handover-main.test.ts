@@ -21,6 +21,37 @@ const textOf = (result: { content: { type: string; text?: string }[] }) => resul
 const todosOfResult = (result: { details: unknown }) => (result.details as { todos: { written: boolean; path: string | null; count: number; reason?: string } }).todos;
 const NEW = { tab: "wA:t100", pane: "wA:p101", main: "opened-wA:p101" };
 
+import {findItem,putItem} from '../src/pool/store.ts';
+import {readTopic,topicsDir} from '../src/topic.ts';
+import {giveWorld,deskId,team} from './box-ledger.ts';
+import {lineOf} from '../src/lines.ts';
+import {giveOf} from '../src/pool/give.ts';
+test('the box minute waits for a turn and a dialog, then uses the real handover once, on the requested model', async()=>{
+ const home=world.stateDir,id='p_abcdefghij',model='prov/small';let look!:()=>Promise<void>;
+ const env=giveWorld(home,Date.now,['alpha']);env.trust('dispatch',[model]);
+ const policy={path:'/etc/straw-link/policy.json',uid:501,stat:()=>({uid:0,symlink:false}),writable:()=>false,read:()=>JSON.stringify({unattended:true,trust:{[deskId]:'dispatch'},delegate:{device:deskId},teams:{}})};
+ world.autoMains({},()=> 'next');const m=world.agent({id:'alpha',name:'alpha',pane:'wA:p1',tab:'wA:t1',deps:{idleLook:fn=>(look=fn,()=>{}),ask:async q=>q.cmd==='watch-list'?{ok:true,watches:[]}:{ok:false,error:'test'},link:{home,policy,tickMs:1e6,ask:async()=>({ok:true})}}});
+ m.file=join(home,'2026-11-23T00-00-00-000Z_alpha.jsonl');await m.start();await m.promote();
+ const now=Date.now(),give=giveOf({to:'new',model,replaces:'alpha',brief:'check'});
+ putItem(home,home,id,()=>({v:1,id,project:home,state:'open',kind:'once',task:{subject:'check'},posted:{at:now,by:'link:desk'},history:[],runs:0,from:{device:deskId,label:'desk',team,pushId:'c'.repeat(32),at:now,confirmed:now,give,switching:{id:'alpha',why:'waiting'}}}));
+ const pending=()=>findItem(home,id)!.item.from!.switching!;
+ const tasks=[{id:1,subject:'pending question',status:'pending',metadata:{waitsOn:'wait:111111111111',pool:{key:'a'.repeat(16),item:'p_bcdefghijk',claim:2}}},{id:2,subject:'ride',status:'completed',handedOver:{to:'car:1234567',line:'rides',at:new Date(now).toISOString()}}];
+ m.entries.push({customType:'todo/v1',data:{v:1,nextId:3,tasks}});
+ m.idle=false;await look();assert.match(pending().why,/turn/);
+ m.idle=true;world.herdr.pane(m.pane).agent_status='blocked';await look();assert.match(pending().why,/dialog/);assert.equal(world.herdr.commands('tab','create').length,0);
+ world.herdr.pane(m.pane).agent_status='idle';
+ const art=join(home,'artifacts','alpha','subagent-activity');mkdirSync(art,{recursive:true});writeFileSync(join(art,'kid.json'),JSON.stringify({phase:'working'}));
+ world.herdr.pane(m.pane).agent_session={value:m.file};world.herdr.addTab('wA:t55','kid','wA:p55');Object.assign(world.herdr.pane('wA:p55'),{agent:'pi',agent_session:{value:join(home,'kid_kid.jsonl')},agent_status:'working'});
+ await look();assert.match(pending().why,/subagent/);world.herdr.pane('wA:p55').agent=undefined;world.herdr.pane(m.pane).agent_session=undefined;
+ const turn=lineOf(home,'lab',{}).enter({what:'gate',key:'test',session:'alpha',est:{low:60000,high:120000},cap:300000,tier:'normal',head:''})!;
+ const holder=turn.try().turn!;assert.ok(holder);
+ try{await look();assert.match(pending().why,/line turn/);}finally{holder.end('done');}
+ await look();await look();assert.equal(world.herdr.commands('tab','create').length,1,pending().why);
+ assert.deepEqual(world.herdr.commands('agent','start')[0]!.slice(-2),['--model',model]);assert.equal(pending().to,'next');
+ assert.equal(readTopic(topicsDir(home),'next')?.pick?.model,model);assert.equal(world.broker.delivered.filter(x=>x.to==='next').length,1);
+ const file=join(home,'give-files',id,`switch-${'c'.repeat(32)}.todos.json`);
+ assert.deepEqual(JSON.parse(readFileSync(file,'utf8')).tasks,tasks);assert.ok(world.broker.delivered.find(x=>x.to==='next')!.message.includes(file));
+});
 async function main() {
 	world.autoMains();
 	const m = world.agent({ id: "main-1", name: "box watch", pane: "wA:p1", tab: "wA:t1" });

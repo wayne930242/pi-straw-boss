@@ -3,7 +3,9 @@ import {join} from 'node:path';
 import type {PoolIn} from '../link/holdertypes.ts';
 import type {PoolWire} from '../link/pool.ts';
 import {lineageHead} from '../pool/lineage.ts';
-import {advance,awayFor,chooseNight,firstClaim,resend,ticketPattern,type Candidate} from '../pool/night.ts';
+import {untilInput} from '../pool/timeblock.ts';
+import {drainUntil} from '../boxstart.ts';
+import {MAX_DRAIN,startRefusal,advance,awayFor,chooseNight,firstClaim,resend,ticketPattern,type Candidate} from '../pool/night.ts';
 import {readReportMarks,saveReportMarks} from './boxnotice.ts';
 
 type Self=Extract<PoolWire,{op:'self'}>;
@@ -18,8 +20,9 @@ interface Night {
  stops?:StopNotice[];probe?:number;modeFault?:boolean;
  presentSince?:number;asked?:string;wake?:number;warning?:string;
  device?:string;heard?:number;last?:number;missing?:number;looks?:number;vacant?:number;vacantAt?:number;seat?:string;lines?:string[];
+ drain?:{device:string;at:number;until:number};
  rule?:{device:string;text:string;at:number};clocks:Record<string,Clock>;sent:RecordOfSelf[];received:RecordOfSelf[];
- rules?:{team:string;device:string;message:Extract<PoolWire,{op:'rule'}>;sent?:number;got?:boolean}[];
+ rules?:{team:string;device:string;message:Extract<PoolWire,{op:'rule'|'drain'}>;sent?:number;got?:boolean}[];
 }
 const day=86400000,minute=60000;
 export function nightState(dir:string):Night {
@@ -55,8 +58,13 @@ async function tellStop(dir:string,r:StopNotice,tell:(id:string,text:string)=>un
 }
 export function receiveNight(dir:string,m:PoolIn,delegate:boolean,controller:boolean,now:number,peer?:{box:string;tell?:(id:string,text:string)=>unknown}):PoolWire[]{
  const {message:q,team,from:device}=m;
- if(q.op==='got'&&q.what==='rule'&&controller){
-  change(dir,n=>{const r=n.rules?.find(x=>x.device===device&&x.team===team&&x.message.pushId===q.pushId);if(r)r.got=true;});return [];
+ if(q.op==='drain'){
+  if(!delegate||!m.fromAttended||m.level!=='dispatch'||q.until!==0&&(q.until<=q.at||q.until-q.at>MAX_DRAIN))return [];
+  change(dir,n=>{if(n.drain?.device!==device||n.drain.at<q.at)n.drain={device,at:q.at,until:Math.min(q.until,now+MAX_DRAIN)};});
+  return [{op:'got',what:'drain',item:q.item,pushId:q.pushId,round:q.round}];
+ }
+ if(q.op==='got'&&(q.what==='rule'||q.what==='drain')&&controller){
+  change(dir,n=>{const r=n.rules?.find(x=>x.device===device&&x.team===team&&x.message.op===q.what&&x.message.pushId===q.pushId);if(r)r.got=true;});return [];
  }
  if(q.op==='self'&&(controller||peer)&&!m.fromAttended){
   const losers=new Map<string,StopNotice>();
@@ -105,8 +113,18 @@ export async function flushRules(dir:string,now:number,send:Send){
   try{await send(r.team,r.device,r.message);}catch{/* retry at the next due look */}
  }
 }
+export async function queueDrain(dir:string,team:string,device:string,value:unknown,now:number,send:Send){
+ const until=value==='now'?0:untilInput(value,now);
+ if(until===undefined||value!=='now'&&(until<=now||until-now>MAX_DRAIN))throw Error('drain needs until: now to end, or up to 4 hours ahead');
+ change(dir,n=>{
+  const prior=n.rules?.find(r=>r.device===device&&r.message.op==='drain');
+  const at=Math.max(now,(prior?.message.at??-1)+1);
+  n.rules=[...(n.rules??[]).filter(r=>r!==prior),{team,device,message:{...nightHead(),op:'drain',at,until}}];
+ });
+ await flushRules(dir,now,send);return until;
+}
 export async function queueRule(dir:string,team:string,device:string,text:string,now:number,send:Send){
- change(dir,n=>{n.rules=[...(n.rules??[]).filter(x=>x.device!==device),{team,device,message:{...nightHead(),op:'rule',text,at:now}}];});
+ change(dir,n=>{n.rules=[...(n.rules??[]).filter(x=>x.device!==device||x.message.op!=='rule'),{team,device,message:{...nightHead(),op:'rule',text,at:now}}];});
  await flushRules(dir,now,send);
 }
 export async function flushSelf(dir:string,now:number,send:Send){
@@ -210,14 +228,14 @@ export async function nightLook(dir:string,o:NightLook){
  }
  const warning=o.untrusted?.length?`Missing dispatch trust for box ${o.untrusted.map(x=>x.slice(0,8)).join(', ')}`:fault?'tower-mode missing or failed':undefined;
  if(last.warning!==warning){change(dir,n=>{n.warning=warning;});if(warning)o.log?.('box-pickup-blocked',{message:warning});}
- if(!action)return;
+ if(!action||startRefusal({now,until:drainUntil(dir,now),pickup:action.kind==='wake'?enabled:undefined}))return;
  const row=o.rows.find(x=>x.id===action.id)!,{id,handle}=row;
  if(action.kind==='revive'){
   try{await o.revive(id);change(dir,n=>{n.clocks[handle]!.death=row.death;});}
   catch{change(dir,n=>{const c=n.clocks[handle]!;c.failures=(c.failures??0)+1;c.retryAt=now+5*minute;c.failed=c.failures>=3;});}
   return;
  }
- if(warning||!enabled)return;
+ if(warning)return;
  const n=nightState(dir),rule=n.rule?.device===device?` Rule ${new Date(n.rule.at).toISOString()}: ${JSON.stringify(n.rule.text)}.`:'';
  const text=`Duty away: ${action.reason}.${rule} Run tower-mode; only on claim=yes take the next eligible Todo ticket under the box ticket rules. Never create or lift a skipped ticket. Claim first with team_work start or ttt claim, then work. Respect freezes and limits. Do not start work needing a busy line. Last busy turn lines: ${n.lines?.join(', ')||'none'}.`;
  if(await o.tell(id,text).catch(()=>false))change(dir,s=>{const c=s.clocks[handle]!;s.asked=handle;s.wake=c.wake=c.reserved=now;});

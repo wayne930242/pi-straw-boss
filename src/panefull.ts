@@ -36,6 +36,8 @@ import { createRunMode } from "./runmode.ts";
 import { createRoles } from "./roles.ts";
 import { registerPaneWarnings } from "./pane-warnings.ts";
 import { createServerLook } from "./server-look.ts";
+import {switchReport} from './pool/switch.ts';
+import {draining} from './boxstart.ts';
 import { registerSession } from "./session.ts";
 import { createBossPaths } from "./bosspaths.ts";
 import { type Config, createKit, type Deps } from "./state.ts";
@@ -172,7 +174,10 @@ export function createStrawBoss(deps: Deps = {}) {
 				}
 				return [...ids, ...answer.rows.filter(r => r.mine && !ids.includes(r.wait)).map(r => r.subject)];
 			}, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
-			if (!s.isTrain) return await rot.look(c) || await ownCards.idle(c) || await claims(c) || remind(c);
+			if (!s.isTrain) return await rot.look(c) || !!draining(kit.guiDir,cfg.now()) || await switchReport(kit,c,link.reportTo,()=>wrap.running(),async(handoff,model,check)=>{
+				const done=await tools.handover({handoff,reason:'The box duty requested a model switch'},c,model,check);
+				return 'main' in done.details?done.details.main:undefined;
+			}) || await ownCards.idle(c) || await claims(c) || remind(c);
 			if (!s.closing && c.isIdle() && !c.hasPendingMessages()) trainGuard?.remind(c, content => pi.sendMessage({ customType: "straw-boss-train-step", content, display: true }, { triggerTurn: true }));
 			return true;
 		} }); // idle wrap-up and boss_wrap (wrapup.ts)

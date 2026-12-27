@@ -1,3 +1,4 @@
+import {draining} from '../boxstart.ts';
 import {holdsFor} from '../pool/lineage.ts';
 import {randomBytes} from 'node:crypto';
 import type {LinkHolder} from '../link/holder.ts';
@@ -10,6 +11,7 @@ export async function pullOp(holder:Pick<LinkHolder,'resolveTeammate'|'capsFor'|
  if(!holder||!isItemId(q.item))throw new Error('pull needs a pool item id and a linked device');
  const target=holder.resolveTeammate(q.device); if(!target.ok)return target;
  if(!holder.capsFor(target.team,target.id).includes('pool.list'))throw new Error('unknown: the peer does not advertise pool.list');
+ const blocked=!q.approve&&draining(d.stateDir,d.now());if(blocked)throw Error(blocked);
  if(!q.approve){await holder.sendPool(target.team,target.id,{op:'pull',item:q.item,pushId:randomBytes(16).toString('hex')});return {ok:true,text:`${q.item}: requested, not claimed. The home checks eligibility; directed work needs its poster’s approval.`};}
  const found=findItem(d.stateDir,q.item),peer=d.targets().find(t=>t.team===target.team&&t.device===target.id);
  if(!found||!peer)throw new Error('no such local item or teammate');

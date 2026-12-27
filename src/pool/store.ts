@@ -215,9 +215,11 @@ export function claimSource(state: string, file: string, recipient: string): Poo
 	return [{ ...it.task, uid: claim.uid }];
 }
 export const holderName = (it: Item) => it.claim?.by ?? (it.holder ? (it.holder.kind === "session" ? it.holder.session : it.holder.kind === "user" ? `user ${it.holder.user}` : `device ${it.holder.label}`) : "another");
+import {draining} from '../boxstart.ts';
 export interface ClaimInput { give?:string; checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; launch?: MainLaunch; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
 /** The claim (§4, "The call"): under the item's lock it must be claimable; the claim file is written first, then the sidecar, then the record `claimed`. */
 export function claimItem(stateDir: string, key: string, id: string, o: ClaimInput): { item: Item; file: string; n: number } | { refusal: string } {
+	const blocked=draining(stateDir,o.now);if(blocked)return {refusal:blocked};
 	let refusal = `no pool item ${id}`, file = "", n = 0;
 	const next = mutate(stateDir, key, id, (it) => {
 		if (!it) return undefined;

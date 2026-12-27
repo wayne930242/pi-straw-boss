@@ -138,6 +138,18 @@ test('a parked report waits for a real wire answer, not a told receipt; its ques
 	assert.equal((await parkResolver(r.root,Date.now(),[])('wait:111111111111')).unknown,true);
 });
 
+test('the seat alone drains an upgraded box and sees the deadline before assigning a ticket',async t=>{
+ const r=rig(t),leave=r.seat();t.after(leave);let current=false;const sent:unknown[]=[];
+ const link={policyMode:()=> 'attended',config:()=>({}),holder:{resolveTeammate:()=>({ok:true,id:'box',team:'t'}),attendedOf:()=>false,capsFor:()=>['report.v1'],sendPool:async(_:string,__:string,m:unknown)=>{sent.push(m);},boxReports:()=>[{team:'t',device:'box',reports:{rows:[{name:'alpha',handle:'a'.repeat(16)}],...(current&&{jobs:0})}}]}};
+ const panes=['alpha','beta'].map(pane_id=>({pane_id,workspace_id:'w1',tokens:{sb_role:'main',sb_duty:'standing'}}));
+ const hub=startLinkWaits({slot:r.slot,env:{},now:Date.now,log(){},run:(async()=>JSON.stringify({result:{panes}})) as never,sessions:async()=>panes.map(p=>({id:p.pane_id,herdrLocation:{paneId:p.pane_id}})) as never,towers:()=>undefined,link:()=>link as never,stops:[],tickMs:false});
+ const drain={op:'box-drain',device:'box',until:'2h'},assign={op:'give-check',device:'box',give:{to:'new',model:'a',replaces:'alpha',brief:'test'}};
+ assert.match(String((await hub.op(drain,'beta')).error),/upgraded/);assert.match(String((await hub.op(assign,'beta')).error),/newer/);
+ current=true;assert.match(String((await hub.op(drain,'alpha')).error),/duty/);assert.equal(sent.length,0);
+ assert.match(String((await hub.op(drain,'beta')).text),/Drain until .*Z queued/);assert.equal(sent.length,1);assert.match(String((await hub.op(assign,'beta')).error),/draining until/);
+ assert.match(String((await hub.op({...drain,until:'now'},'beta')).text),/End drain/);assert.equal(sent.length,2);
+});
+
 test('new box uses ordinary standing questions for an old controller, durable questions and approvals for a new one, and checks dispatch again', async t => {
 	const {slot} = rig(t), device = 'a'.repeat(26), who = 'main-one', caps = ['tower.wait','tower.standing','tower.approval'];
 	let dispatch = true, now = Date.now();

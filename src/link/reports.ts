@@ -7,7 +7,7 @@ export interface ReportRow {
  stop?:string; model?:string; pi?:string; started?:number; doing?:string; line?:string; old?:number;
  todos:{id:number;subject:string;at:number;on?:string}[];
 }
-export interface Reports {warning?:string;rows:ReportRow[]; more:number; sb:string; points:number; budget?:number; room?:number; closed?:string[]; missing?:string[]; undelivered?:string[]}
+export interface Reports {drain?:number;jobs?:number;empty?:boolean;warning?:string;rows:ReportRow[]; more:number; sb:string; points:number; budget?:number; room?:number; closed?:string[]; missing?:string[]; undelivered?:string[]}
 const minute=60000;
 export const reportIdle=(why:string,since:number,now:number,workers:number,line:boolean)=>!workers&&!line&&now-since>=(why==='watch'?60:20)*minute&&['none','wait','stopped','wake','watch'].includes(why);
 export function reason(f:MainFacts,r:MainRow,c:MainCap,now:number,monitor=false){
@@ -23,17 +23,20 @@ export function reportList(label:string,p:Reports,now:number,main?:string){
  const age=(at:number)=>`${Math.max(0,Math.floor((now-at)/minute))}m`;
  const rows=p.rows.filter(r=>!main||r.handle.startsWith(main)||r.name===main);
  if(main){if(rows.length!==1)throw Error('Name one report by a unique handle');const r=rows[0]!;return JSON.stringify({...r,notice:boxWarning,sb:p.sb,todos:[...r.todos].sort((a,b)=>a.at-b.at).map(t=>({...t,age:age(t.at)}))});}
- const header=`${label} · sb ${p.sb} · ${p.points}/${p.budget??'?'} pts · room ${p.room?age(p.room):'none'} · ${rows.filter(r=>r.idle).length} idle · +${p.more} more`;
- return [boxWarning+' '+quoted(header,148),...(p.warning?[quoted(p.warning,180)]:[]),...rows.sort((a,b)=>Number(!!b.idle)-Number(!!a.idle)).map(r=>{
+ const starts=p.jobs===undefined?'':`${p.drain&&p.drain>now?'drain until '+new Date(p.drain).toISOString()+' · ':''}${p.jobs} job${p.jobs===1?'':'s'}${p.empty&&!p.jobs&&!p.points?' · empty':''} · `;
+ const header=`${starts}${label} · sb ${p.sb} · ${p.points}/${p.budget??'?'} pts · room ${p.room?age(p.room):'none'} · ${rows.filter(r=>r.idle).length} idle · +${p.more} more`;
+ const top=[boxWarning+' '+quoted(header,148),...(p.warning?[quoted(p.warning,180)]:[])].join('\n');
+ const limit=Math.min(190,Math.floor((4096-Buffer.byteLength(top))/Math.max(1,rows.length))-1);
+ return [top,...rows.sort((a,b)=>Number(!!b.idle)-Number(!!a.idle)).map(r=>{
  const old=r.old??r.todos.filter(t=>now-t.at>=7*86400000).length;
- return quoted(`${r.handle} ${clip(r.name,32)} ${r.idle?'idle '+age(r.idle)+' ':''}${r.stop??r.why} ${r.ready} ready ${old} old · ${r.workers} workers · moved ${age(r.moved)} · give ${r.lastGive?age(r.lastGive):'-'} ${r.line??r.doing??''}`,190);
+ return quoted(`${r.handle} ${clip(r.name,32)} ${r.model?clip(r.model,48)+' ':''}${r.idle?'idle '+age(r.idle)+' ':''}${r.stop??r.why} ${r.ready} ready ${old} old · ${r.workers} workers · moved ${age(r.moved)} · give ${r.lastGive?age(r.lastGive):'-'} ${r.line??r.doing??''}`,limit);
  })].join('\n');
 }
 /** Untrusted unit data. Only display it after checking every field used by the receiver. */
 export function parseReports(text:string):Reports {
  const p=JSON.parse(text) as Reports;
- if(!p||p.warning!==undefined&&(typeof p.warning!=='string'||p.warning.length>180)||!Array.isArray(p.rows)||p.rows.length>20||typeof p.sb!=='string'||![p.more,p.points,p.budget??0,p.room??0].every(Number.isFinite)||[p.closed,p.missing,p.undelivered].some(a=>a!==undefined&&(!Array.isArray(a)||a.some(x=>typeof x!=='string'))))throw Error('bad report header');
- for(const r of p.rows)if(!r||Math.abs(r.idle??0)>8640000000000000||!/^[a-f0-9]{16}$/.test(r.handle)||typeof r.handle!=='string'||![r.name,r.why,r.stop??'',r.line??'',r.doing??''].every(x=>typeof x==='string')||![r.ready,r.workers,r.moved,r.idle??0,r.lastGive??0].every(Number.isFinite)||!Array.isArray(r.todos)||r.todos.some(t=>!t||typeof t.subject!=='string'||!Number.isFinite(t.at)))throw Error('bad report row');
+ if(!p||p.drain!==undefined&&(!Number.isSafeInteger(p.drain)||p.drain<0||p.drain>8.64e15)||p.jobs!==undefined&&(!Number.isSafeInteger(p.jobs)||p.jobs<0)||p.empty!==undefined&&typeof p.empty!=='boolean'||p.warning!==undefined&&(typeof p.warning!=='string'||p.warning.length>180)||!Array.isArray(p.rows)||p.rows.length>20||typeof p.sb!=='string'||![p.more,p.points,p.budget??0,p.room??0].every(Number.isFinite)||[p.closed,p.missing,p.undelivered].some(a=>a!==undefined&&(!Array.isArray(a)||a.some(x=>typeof x!=='string'))))throw Error('bad report header');
+ for(const r of p.rows)if(!r||Math.abs(r.idle??0)>8640000000000000||!/^[a-f0-9]{16}$/.test(r.handle)||typeof r.handle!=='string'||![r.name,r.why,r.model??'',r.stop??'',r.line??'',r.doing??''].every(x=>typeof x==='string')||![r.ready,r.workers,r.moved,r.idle??0,r.lastGive??0].every(Number.isFinite)||!Array.isArray(r.todos)||r.todos.some(t=>!t||typeof t.subject!=='string'||!Number.isFinite(t.at)))throw Error('bad report row');
  return p;
 }
 export type DigestMarks=[string,{at:number;lines:string[]}][];

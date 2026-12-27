@@ -193,7 +193,7 @@ export interface SuccessorEnv {
 	/** Told the successor's id as soon as it joined, before anything is handed to it: the todo carry and the heir mark (carry.ts) are written then; a throw stops the handover. */
 	heir?(main: string, tab: string, pane: string): void;
 }
-export interface SuccessorRequest { monitors?: boolean; waits?: string; from: { id: string; name: string }; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; reason: string; duty?: MainKind; /** The project whose lead seat goes with the handover (lead.ts). */ lead?: string; openedBy?: string; /** The boss wrote to the main that hands over (state.ts). */ bossWrote?: true }
+export interface SuccessorRequest { switchModel?:string; checkSwitch?():void; monitors?: boolean; waits?: string; from: { id: string; name: string }; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; reason: string; duty?: MainKind; /** The project whose lead seat goes with the handover (lead.ts). */ lead?: string; openedBy?: string; /** The boss wrote to the main that hands over (state.ts). */ bossWrote?: true }
 export interface Successor { tab: string; pane: string; main: string; name: string }
 
 /** The successor's first prompt: the handoff file to read, and who handed over. Facts only; the session-rotation rule says the rest. */
@@ -215,12 +215,14 @@ export async function openSuccessor(env: SuccessorEnv, r: SuccessorRequest): Pro
 	const { tabId, paneId } = await createTab(run, env.workspaceId, env.cwd, ["STRAW_BOSS_ROLE=main"], tabLabel(r.from.name));
 	try {
 		await report(run, "pane", paneId, { sb_open_main: "1", sb_handover_from: r.from.id, ...(r.openedBy ? { sb_opened_by: r.openedBy } : {}), ...(r.bossWrote ? { sb_boss_wrote: "1" } : {}), ...(r.duty ? { sb_open_duty: r.duty === "releaser" ? "coordinator" : r.duty } : {}) });
-		await startPi(run, sleep, `next-${randomUUID().slice(0, 8)}`, paneId, ["--name", r.from.name, ...restartFlags(env.stateDir, r.from.id, r.duty)]);
+		r.checkSwitch?.();
+		await startPi(run, sleep, `next-${randomUUID().slice(0, 8)}`, paneId, ["--name", r.from.name, ...(r.switchModel ? mainFlags({model:r.switchModel}) : restartFlags(env.stateDir, r.from.id, r.duty))]);
 		const main = await waitPastTrust(sleep, async () => {
 			const tokens = (await panes(run, env.workspaceId)).find((p) => p.pane_id === paneId)?.tokens;
 			return tokens?.sb_role === "main" ? (await env.sessions()).find((s) => s.herdrLocation?.paneId === paneId && s.id !== r.from.id) : undefined;
 		}, MAIN_WAIT_MS, 500, env.trustDir ? { dir: env.trustDir, pane: paneId } : undefined);
 		if (!main) throw new Error(`The pi in pane ${paneId} did not become the main agent of its tab within ${MAIN_WAIT_MS / 1000} s`);
+		r.checkSwitch?.();
 		env.heir?.(main.id, tabId, paneId);
 		// A topic that cannot be written for the successor stops the handover (review F002): a successor without the tower's record would guess its own.
 		try { env.inherit?.(main.id); } catch (error) { throw new Error(`Your topic could not be handed to the successor (${(error as Error).message}), so the handover stopped and its pane was closed; nothing was handed over. Try again, or tell the tower.`); }

@@ -1,3 +1,4 @@
+import {draining} from '../boxstart.ts';
 import { heldHere } from "../hold.ts";
 import { loadWire, readRun, readRuns, type RunRecord, storeWire, writeRun } from "../jobs/ledger.ts";
 import type { LinkHolder } from "../link/holder.ts";
@@ -57,6 +58,7 @@ export function createSink(d: SinkDeps) {
 		},
 		take(m) {
 			const w = m.message as Extract<JobWire, { op: "run" }>, h = handler(w.kind);
+			const blocked=w.kind==='job'&&draining(d.stateDir,d.now());if(blocked)return {op:'refused',id:w.id,why:blocked};
 			if (!h) return { op: "refused", id: w.id, why: `this device runs no ${w.kind}` };
 			const { id: _i, op: _o, ...request } = w;
 			const rec: RunRecord = { v: 1, id: w.id, kind: w.kind, team: m.team, from: m.from, fromLabel: restrictLabel(m.fromLabel), request, sentAt: m.sentAt, at: d.now(), state: "queued" };

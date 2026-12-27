@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { PoolIn, PoolSink } from "../link/holdertypes.ts";
 import { inside } from "../link/routing.ts";
+import {draining} from '../boxstart.ts';
 import {applyGive} from './give.ts';
 import { doneText, homeTake, type PoolWire, receivedItem, reverted, targetTake } from "../link/pool.ts";
 import { physical } from "../procs/worktree.ts";
@@ -74,7 +75,7 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 		take(m: PoolIn): PoolWire[] {
 			const msg = m.message, now = d.now();
 			if (msg.op === "push") return push(m as PoolIn & { message: typeof msg });
-			if(msg.op==='rule'||msg.op==='self'||msg.op==='got'&&msg.what!=='finished')return d.night?.(m)??[];
+			if(msg.op==='drain'||msg.op==='rule'||msg.op==='self'||msg.op==='got'&&msg.what!=='finished')return d.night?.(m)??[];
 			const found = findItem(d.stateDir, msg.item);
 			if('round' in msg){
 				if(!found)return [];
@@ -91,7 +92,7 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 					if(a?.finished&&a.device===m.from&&a.pushId===msg.pushId&&a.round===msg.round)return [{op:'got',what:'finished',item:msg.item,pushId:msg.pushId,round:msg.round}];
 				}
 				if(changed&&msg.op==='verdict'&&found.item.claim)d.contact?.(found.item.claim.by,false);
-				if(changed&&msg.op==='grant'&&changed.claim)d.tell?.(changed.claim.by,`Controller granted ${changed.from?.give?.line} for ${changed.id}. You may start.`);
+				if(changed&&msg.op==='grant'&&changed.claim&&!draining(d.stateDir,now))d.tell?.(changed.claim.by,`Controller granted ${changed.from?.give?.line} for ${changed.id}. You may start.`);
 				if(changed&&(msg.op==='grant'||msg.op==='verdict')&&changed.state==='open')d.confirmed?.(changed);
 				return [];
 			}

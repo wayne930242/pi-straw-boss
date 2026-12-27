@@ -1,3 +1,4 @@
+import {draining} from '../boxstart.ts';
 import { serial } from "../jobs/serial.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -144,7 +145,9 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		}
 		mkdirSync(runWork(d.stateDir, rec.id), { recursive: true, mode: 0o700 });
 		const job = { repo: def.repo, argv: def.argv, class: def.class, points: def.points, timeoutMin: def.timeoutMin, ...(def.summary ? { summary: def.summary.source } : {}), keep: def.keep };
-		const running = move(rec, ["queued"], { state: "running", job, checkout, worktree, sha, startedAt: now() });
+		const blocked=draining(d.stateDir,now());
+		if(blocked)refuse(rec,blocked);
+		const running = !blocked&&move(rec, ["queued"], { state: "running", job, checkout, worktree, sha, startedAt: now() });
 		if (!running) { // cancelled or revoked during the fetch: the cancel wins, nothing starts
 			drop();
 			if (!def.keep) await git(["worktree", "remove", "--force", worktree], checkout, GIT_MS).catch((error: Error) => d.log("job-worktree-left", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) }));
@@ -171,6 +174,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 	async function admitQueued(): Promise<void> {
 		for (const rec of queue()) {
 			if (starting.has(rec.id)) continue;
+			const blocked=draining(d.stateDir,now());if(blocked){refuse(rec,blocked);continue;}
 			const no = d.allowed(rec);
 			if (no) { stop(rec, "revoked", no); continue; }
 			if (now() - rec.at > QUEUE_MS) { refuse(rec, `not started in 120 minutes: ${refusedWhy.get(rec.id) ?? "no room on the box"}`); continue; }

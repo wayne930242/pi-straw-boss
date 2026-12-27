@@ -106,6 +106,7 @@ const HOLD_MARK = "hold:", HOLD_MAIN = "holdmain:";
 const holdMark = (h: Pick<HeldBy, "device" | "since">) => `${HOLD_MARK}${h.device}@${h.since}`;
 const markHold = (k: string) => ((at) => ({ device: k.slice(HOLD_MARK.length, at), since: Number(k.slice(at + 1)) }))(k.lastIndexOf("@"));
 
+import {draining} from '../boxstart.ts';
 const q = (name: string) => JSON.stringify(name);
 /** A teammate device's main is named with its device. */
 const on = (ally?: AllySeen) => (ally ? ` · device ${q(ally.label)} (${ally.short})` : "");
@@ -183,6 +184,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 	// A quota with a known resume time is the same notice until that time, even if an ally's board arrives late after restart.
 	const heldUntil = (mark: string, at: number, every: number) => Math.max(at + every, mark.startsWith("quota:") ? Math.min(Number(mark.slice(mark.lastIndexOf("@") + 1)) || 0, at + 7 * 24 * 3600_000) : 0);
 	const send = async (e: CapEvent, now: number): Promise<boolean> => {
+		if(d.stateDir&&draining(d.stateDir,d.now()))return false;
 		const mark = markOf(e);
 		if (sent[mark] !== undefined && now < heldUntil(mark, sent[mark], e.every ?? THROTTLE_MS)) return d.log("capacity-held", { kind: e.kind, key: e.key }), true;
 		// A grant or a stale notice already woke the owner. Still send under to its observers.
@@ -228,7 +230,8 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			underSince = roomFor(dev) ? (underSince ?? now) : undefined;
 			if (underSince !== undefined) dev.under = underSince;
 			// The launch queue (docs/specs/2026-12-05-load-gate.md §2.3, §2.5): drops and grants at this look's level, then the queue and the readings a refusal names on the row; amber or red holds since the look that first read it.
-			const q = ((): ReturnType<typeof queue.tick> => { try { return queue.tick({ now, slept, level: pressure, live: d.alive?.() ?? new Set(facts.map((m) => m.session)), caps, log: d.log }); } catch (error) { return (d.log("admit-error", { text: (error as Error).message.slice(0, 200) }), { notices: [], tickets: [] }); } })(), sum = queueSummary(q.tickets); // a queue that fails leaves the row and the flags alone
+			const drain=d.stateDir&&draining(d.stateDir,now);
+			const q = ((): ReturnType<typeof queue.tick> => { if(drain)return {notices:[],tickets:[]}; try { return queue.tick({ now, slept, level: pressure, live: d.alive?.() ?? new Set(facts.map((m) => m.session)), caps, log: d.log }); } catch (error) { return (d.log("admit-error", { text: (error as Error).message.slice(0, 200) }), { notices: [], tickets: [] }); } })(), sum = queueSummary(q.tickets); // a queue that fails leaves the row and the flags alone
 			const levelSince = pressure && pressure !== "green" ? (prior?.pressure === pressure ? (prior.levelSince ?? now) : now) : undefined;
 			Object.assign(dev, { ...(redTrialStart !== undefined && { redTrialStart }), ...(levelSince !== undefined ? { levelSince } : {}), ...(busyPct !== undefined && { busyPct }), ...(memPct !== undefined ? { memPct } : {}), ...(swapGrowPct !== undefined ? { swapGrowPct } : {}), ...(psiFull60 !== undefined && { psiFull60 }), ...(q.tickets.length ? { queued: sum.tiers } : {}) });
 			for (const r of dev.mains) if (sum.names.has(r.session)) r.queued = sum.names.get(r.session)!;
@@ -237,7 +240,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			if (dev.unattended) for (const r of dev.mains) ((why) => why !== holds.get(r.session) && (why ? (holds.set(r.session, why), d.log("capacity-not-stale", { main: r.name, session: r.session, why, ...(r.line ? { line: r.line } : {}), open: r.open })) : holds.delete(r.session)))(r.open > 0 && !r.stale ? r.hold : undefined);
 			for (const k of holds.keys()) if (!dev.mains.some((r) => r.session === k)) holds.delete(k);
 			for (const n of q.notices) { if (n.kind === "grant" && !queue.active(n.id)) continue; const ok = Boolean(await d.grant?.(n.session, n.text, n.kind).catch(() => false)); if (ok && n.kind === "grant") woken.add(n.session); if (!ok) d.log("admit-untold", { kind: n.kind, session: n.session }); if (n.kind === "grant") try { queue.told(n.id, ok); } catch { /* sent again next look, or counted unused */ } }
-			await d.wrapLists?.(facts, caps, now).catch(error => d.log("wrap-list-error", { text: String(error).slice(0, 200) }));
+			if(!drain)await d.wrapLists?.(facts, caps, now).catch(error => d.log("wrap-list-error", { text: String(error).slice(0, 200) }));
 			if(d.poolReady?.(woke)!==false)await d.pool?.(facts, caps, dev, items?.items, items?.round).catch((error: Error & { detail?: unknown }) => d.log("pool-error", { text: error.message.slice(0, 200), ...(typeof error.detail === "string" ? { detail: error.detail.slice(0, 300) } : {}) })); // a busy item's lock path stays in this log (RV2-F006)
 			// A main whose Herdr pane is working is not asked (boss 2026-11-26): its own copy of `under` is not sent, and `under-30m` tells its tower and the standing main to ask it nothing.
 			const bySession = new Map(facts.map(m => [m.session, m]));

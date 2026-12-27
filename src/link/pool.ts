@@ -16,15 +16,16 @@ export const PUSH_ACK_MS = 10 * 60_000;
 /** The largest JSON body of a pool message; a task larger than this is not pushed. */
 export const POOL_BODY = 64 * 1024;
 import {giveOf,finishOf,type Give,type Finish} from '../pool/give.ts';
-import {ruleText,ticketPattern} from '../pool/night.ts';
-const OPS = ['self','rule','got','line','begun','finished','verdict','grant',"push", "ack", "confirm", "cancel", "refuse", "done", "pull"] as const;
+import {MAX_DRAIN,ruleText,ticketPattern} from '../pool/night.ts';
+const OPS = ['drain','self','rule','got','line','begun','finished','verdict','grant',"push", "ack", "confirm", "cancel", "refuse", "done", "pull"] as const;
 export type PoolOp = (typeof OPS)[number];
 /** What a push carries: the task without what is this computer's own (its sessions' runs, a branch binding by path, the pool mark, the owner), its repository's folder name, and the worker the target opens. */
 export interface PushBody { give?:Give; repo: string; task: PoolTask; posted: { name?: string; at: number }; worker?: PoolWorker; ask?: string }
 export type PoolWire = { pushId: string; item: string } & (
+	| {op:'drain';round:number;at:number;until:number}
 	| {op:'rule';round:number;text:string;at:number}
 	| {op:'self';round:number;main:string;ticket:string;at:number;ended?:true;lost?:true;done?:true;name?:string;alive?:boolean}
-	| {op:'got';round:number;what:'finished'|'self'|'status'|'rule';seat?:string;signals?:{main:string;token:string}[];lines?:string[]}
+	| {op:'got';round:number;what:'finished'|'self'|'status'|'rule'|'drain';seat?:string;signals?:{main:string;token:string}[];lines?:string[]}
 	| {op:'line';round:number;line:string;est:string;cap:string;name:string}
 	| {op:'begun'|'finished'|'grant';round:number;report?:Finish;back?:string}
 	| {op:'verdict';round:number;decision:'accept'|'return';why?:string}
@@ -86,18 +87,22 @@ export function decodePool(b: Uint8Array): PoolWire {
 	let v: unknown;
 	try { v = JSON.parse(body); } catch { throw new CanonError("a pool message's body is JSON"); }
 	if (op === "push") return { ...head, op, push: pushBodyOf(v) };
-	if(op==='self'||op==='rule'||op==='got'||op==='line'||op==='begun'||op==='finished'||op==='verdict'||op==='grant'){
+	if(op==='drain'||op==='self'||op==='rule'||op==='got'||op==='line'||op==='begun'||op==='finished'||op==='verdict'||op==='grant'){
 		if(!isObject(v)||typeof v.round!=='number'||!Number.isSafeInteger(v.round)||v.round<1)throw new CanonError('invalid give round');
 		const round=v.round;
 		if(op==='got'){
-			if(v.what!=='rule'&&v.what!=='self'&&v.what!=='finished'&&v.what!=='status')throw new CanonError('invalid receipt');
+			if(v.what!=='drain'&&v.what!=='rule'&&v.what!=='self'&&v.what!=='finished'&&v.what!=='status')throw new CanonError('invalid receipt');
 			if(v.what!=='status')return {...head,op,round,what:v.what};
 			if(typeof v.seat!=='string'||!/^([a-f0-9]{16}|-)$/.test(v.seat)||!Array.isArray(v.signals)||v.signals.length>100||!Array.isArray(v.lines)||!v.lines.every(l=>typeof l==='string'&&/^[-_a-z0-9]{1,40}$/.test(l)))throw new CanonError('invalid duty status');
 			const signals=v.signals.map(s=>{if(!isObject(s)||typeof s.main!=='string'||!/^[a-f0-9]{16}$/.test(s.main)||typeof s.token!=='string'||s.token.length>128)throw new CanonError('invalid duty signal');return {main:s.main,token:s.token};});
 			return {...head,op,round,what:v.what,seat:v.seat,signals,lines:v.lines};
 		}
-		if(op==='self'||op==='rule'){
+		if(op==='drain'||op==='self'||op==='rule'){
 			if(typeof v.at!=='number'||!Number.isSafeInteger(v.at)||v.at<0||v.at>8640000000000000)throw new CanonError('invalid report time');
+			if(op==='drain'){
+				if(typeof v.until!=='number'||!Number.isSafeInteger(v.until)||v.until>8.64e15||v.until!==0&&(v.until<=v.at||v.until-v.at>MAX_DRAIN))throw new CanonError('invalid drain deadline');
+				return {...head,op,round,at:v.at,until:v.until};
+			}
 			if(op==='rule')return {...head,op,round,at:v.at,text:ruleText(v.text)};
 			if(typeof v.main!=='string'||!/^[a-f0-9]{16}$/.test(v.main)||typeof v.ticket!=='string'||!ticketPattern.test(v.ticket)||round!==(v.ended===true?2:1))throw new CanonError('invalid self claim');
 			return {...head,op,round,at:v.at,main:v.main,ticket:v.ticket,...(v.ended===true&&{ended:true,...(v.lost===true&&{lost:true}),...(v.done===true&&{done:true}),...(typeof v.name==='string'&&{name:line(v.name,80)}),...(typeof v.alive==='boolean'&&{alive:v.alive})})};

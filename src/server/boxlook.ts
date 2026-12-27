@@ -1,5 +1,6 @@
 import {execFile} from 'node:child_process';
 import {uptime} from 'node:os';
+import {startRefusal} from '../pool/night.ts';
 import {heldHere} from '../hold.ts';
 import {lineageHead} from '../pool/lineage.ts';
 import {readTopic,topicsDir} from '../topic.ts';
@@ -50,8 +51,8 @@ export function boxLook(slot:Slot,now:()=>number,pickup?:()=>Promise<boolean>,lo
    const active=(j:{todo?:number;uid?:string;until?:number})=>(j.until??0)<=at&&!waiting.some(x=>x.id===j.todo||!!j.uid&&j.uid===x.uid);
    const job=!!(c.tickets?.some(x=>['pending','in_progress'].includes(x.status)&&!waiting.some(w=>w.id===x.todo))||work(id).some(it=>!it.claim?.imported||!waiting.some(x=>x.uid===it.claim?.uid)));
    const busy=!!(job||f.workers.length||c.doing.some(active)||c.ready.some(active)||c.open>waiting.length);
-   const queued=items.some(it=>it.state==='open'&&it.from?.give&&(!it.from.give.line||it.from.granted)&&(it.from.give.to===id||it.from.give.to===f.name||handle.startsWith(it.from.give.to)));
-   const free=!busy&&!queued&&!r.paused&&!c.pause&&!r.line&&!f.places?.length&&!f.commanding&&!['blocked','working'].includes(f.paneStatus??'')&&f.state==='idle'&&(dev.budget===undefined||dev.points+1<=dev.budget);
+   const queued=items.some(it=>it.state==='open'&&it.from?.give&&(!it.from.give.line||it.from.granted)&&(it.from.switching?.id===id||it.from.give.to===id||it.from.give.to===f.name||handle.startsWith(it.from.give.to)));
+   const free=!busy&&!queued&&!startRefusal({now:at,paused:!!(r.paused||c.pause)})&&!r.line&&!f.places?.length&&!f.commanding&&!['blocked','working'].includes(f.paneStatus??'')&&f.state==='idle'&&(dev.budget===undefined||dev.points+1<=dev.budget);
    const contact=Math.max(0,...items.filter(it=>it.from?.device===device&&it.from.give&&(it.claim?.by===id||it.from.recipient===id)).map(it=>Math.max(it.claim?.at??0,it.from?.reported??0)),...questions.filter(w=>w.raiser?.id===id&&(!isOpen(w)||w.noted)).map(w=>w.noted??w.at));
    const topic=readTopic(topicsDir(dir),id);
    const exclude=!!(f.duty&&f.duty!=='coordinator'||r.standing||topic?.narrowed||topic?.by==='tower'&&topic.why!=='opened by the tower');

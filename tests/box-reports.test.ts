@@ -11,6 +11,11 @@ test('twenty busy rows fit 4 KiB; drill down shows the oldest work',()=>{
  assert.match(reportList('lab',reports,now,'1000'),/測試/);
  assert.deepEqual(decodePlaintext('unit-status',encodePlaintext('unit-status',{units:[],reports}))?.reports,reports);
 });
+test('the seat sees the current model and the reason a switch waits inside the report budget',()=>{
+ const status={...reports,jobs:1,drain:1800000,warning:'x'.repeat(180),rows:rows.map(r=>({...r,model:'prov/old',stop:'switch waiting: line turn '+ 'x'.repeat(130)}))};
+ const p=decodePlaintext('unit-status',encodePlaintext('unit-status',{units:[],reports:status}))!.reports!;
+ const text=reportList('lab',p,1);assert.match(text,/prov\/old .*switch waiting: line turn/);assert.match(text,/drain until .*1 job/);assert.ok(Buffer.byteLength(text)<=4096,`${Buffer.byteLength(text)} bytes`);
+});
 test('loops do not mask idle; active turns, children, short monitors and line places do',()=>{
  const now=3600001;assert.equal(reportIdle('wake',1,now,0,false),true);assert.equal(reportIdle('watch',1,now-1,0,false),false);assert.equal(reportIdle('watch',1,now,0,false),true);
  for(const reason of ['turn','line','using'])assert.equal(reportIdle(reason,1,now,0,false),false);

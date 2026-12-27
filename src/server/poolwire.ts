@@ -1,3 +1,4 @@
+import {draining} from '../boxstart.ts';
 import { randomBytes } from "node:crypto";
 import { heldHere } from "../hold.ts";
 import type { LinkHolder } from "../link/holder.ts";
@@ -26,7 +27,7 @@ export const poolSink = (o: Wire & { attended():boolean; confirmed?(it: Item): v
 	giveAllowed:m=>!o.attended()&&m.fromAttended&&m.level==='dispatch'&&o.holder()?.reportDelegate(m.team,m.from)===true,
 	stateDir: o.stateDir, now: o.now, log: o.log, project: (team) => o.holder()?.policyOf(team)?.project,
 	pullRefusal:(m,item)=>{ const h=o.holder(), target=h?.poolTargets().find(t=>t.device===m.from && t.team===m.team); return h?.deviceId && target && h.dispatchPeer(m.from) ? homeRefusal({attended:o.attended(),self:h.deviceId,target,item,teamProject:h.policyOf(m.team)?.project}) : 'no dispatch peer'; },
-	refuse: (m) => targetRefusal(m, heldHere(o.stateDir, o.now())?.device), ...(o.confirmed ? { confirmed: o.confirmed } : {}), ...(o.tell ? { tell: o.tell } : {}),
+	refuse: (m) => targetRefusal(m, heldHere(o.stateDir, o.now())?.device)??draining(o.stateDir,o.now()), ...(o.confirmed ? { confirmed: o.confirmed } : {}), ...(o.tell ? { tell: o.tell } : {}),
 });
 /** What the placement reads of the holder: this device, whether it is attended, its teammates, a team's folder, and the send. */
 export const placeOf = (o: Wire & { attended(): boolean }): PlaceDeps => ({

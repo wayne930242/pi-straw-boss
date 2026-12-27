@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {startRefusal} from './night.ts';
 import { heldHere } from "../hold.ts";
 import { readEffectiveConfig, readPolicy } from "../link/policy.ts";
 import { replayEncoded } from "../link/roster.ts";
@@ -15,8 +16,7 @@ export function targetRefusal(m: { from: string; fromLabel: string; fromAttended
 	if (m.fromAttended === undefined) return "the sender is not in this team's current roster";
 	if (!m.fromAttended) return "a box posts no work to another device: pool items come from an attended controller";
 	if (m.level !== "dispatch") return `this computer trusts ${m.fromLabel} at ${m.level}; a pool item needs dispatch`;
-	if (heldBy && heldBy !== m.from) return `${HOLD}: its capacity is that device's`;
-	return undefined;
+	return startRefusal({now:0,held:!!heldBy&&heldBy!==m.from});
 }
 
 /** `absent` only on a verified roster; an unreadable roster cannot end a delivery retry. */

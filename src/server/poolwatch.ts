@@ -2,6 +2,7 @@ import { isDispatched, type Offer, pendingOffer, releasesOnClose, voidLine, with
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { DeviceCap, MainCap, MainFacts } from "../capacity.ts";
+import {draining} from '../boxstart.ts';
 import {recoveredGive} from './gives.ts';
 import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
@@ -185,7 +186,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		}
 		if (verdict === "remind") {
 			const text = `sb: you claimed pool item ${it.id} «${it.task.subject}» ${Math.floor((now - it.claim!.at) / MIN)} min ago and have not imported it: call todo ${JSON.stringify({ action: "import", path: claimFile(d.stateDir, key, it.id, n), append: true })}, or give it back with pool ${JSON.stringify({ action: "return", item: it.id, why: "not now" })}. It goes back to the pool 30 min after the claim.`;
-			if (await d.tell(it.claim!.by, text).catch(() => false)) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, reminded: now } }));
+			if (!draining(d.stateDir,d.now())&&await d.tell(it.claim!.by, text).catch(() => false)) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, reminded: now } }));
 			return;
 		}
 		const why = facts.kind === "live" ? "not imported in 30 min" : facts.kind === "script" ? "its script ended or its lease ran out" : facts.kind === "dead" ? "its holder died and was not revived in 30 min" : facts.kind === "closedout" ? "its holder was closed for good and nobody took its work" : "its holder closed";
@@ -243,7 +244,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			// A held box offers only its holder's items (§4, Phase C); the others wait for the hold to end.
 			const capsBy = new Map(caps.map((c) => [c.session, c])), hold = heldHere(d.stateDir, now), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, false)), red = dev?.unattended === false && dev.pressure === "red"; // an attended device at full load (docs/specs/2026-12-05-load-gate.md §2.1)
 			// Dispatched items (M9): their offers, timeouts and returns are the tower's, decided here from the item files and the holder facts, never by the generic offer below.
-			await dispatchLook({ stateDir: d.stateDir, now: d.now, live: d.live, note: d.note ?? d.tell, tell: d.tell, tellTower: d.tellTower, log: d.log, ...(d.offer ? { offer: d.offer } : {}), ...(d.towerWorkspace ? { towerWorkspace: d.towerWorkspace } : {}), ...(d.nameOf ? { nameOf: d.nameOf } : {}), ...(d.expect ? { expect: d.expect } : {}), ...(d.book ? { book: d.book } : {}) }, round).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
+			if(!draining(d.stateDir,now))await dispatchLook({ stateDir: d.stateDir, now: d.now, live: d.live, note: d.note ?? d.tell, tell: d.tell, tellTower: d.tellTower, log: d.log, ...(d.offer ? { offer: d.offer } : {}), ...(d.towerWorkspace ? { towerWorkspace: d.towerWorkspace } : {}), ...(d.nameOf ? { nameOf: d.nameOf } : {}), ...(d.expect ? { expect: d.expect } : {}), ...(d.book ? { book: d.book } : {}) }, round).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			const offered = new Set<string>(), rounds = new Set<string>(), carried = sentUids();
 			for await (const { key, items: beforeLeases } of round.projects()) {
 				// Revalidate each file at the original pass boundaries. A delivery may have allowed a
@@ -258,6 +259,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				for (const it of round.read(key).items) try { retake(key, it, now, carried); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				// An item someone else ended: its holder is told once, then it keeps no claim (review F015); a dropped push is taken back from its device and the poster told (B2), a closed one only told (§13.3).
 				for (const it of round.read(key).items) if (endedElsewhere(it)) await ended(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
+				if(draining(d.stateDir,d.now()))continue;
 				// A standing item held after three returns in a row: its poster and the project's tower are told once (§6).
 				for (const it of round.read(key).items) if (it.held && it.held.told === undefined) {
 					const near = facts.find((f) => f.role === "main" && covers(f.session, it)), poster = it.posted.by.startsWith("session:") ? it.posted.by.slice(8) : undefined, text = heldText(it, it.project);

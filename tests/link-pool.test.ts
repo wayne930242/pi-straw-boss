@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { dec, enc, str } from "../src/link/canon.ts";
 import {poolSink} from '../src/server/poolwire.ts';
-import {nightHead,nightState,sendSelf} from '../src/server/boxnight.ts';
+import {queueDrain,nightHead,nightState,sendSelf} from '../src/server/boxnight.ts';
 import {reserveTicket} from '../src/pool/tickets.ts';
 import { LinkHolder } from "../src/link/holder.ts";
 import { CAPS_FEATURES } from "../src/link/holdertypes.ts";
@@ -167,6 +167,16 @@ function rig(who: "alice" | "dave" | "eve", o: { pool?: boolean; share?: 'presen
 	return { holder, stateDir, project };
 }
 
+test('the delegate drains just the named box over the real holder and receives the release receipt',async()=>{
+ relay.addTeam(TEAM,[alice.id,dave.id,eve.id],entries);
+ const opts={gives:true,night:true},a=rig('alice',opts),b=rig('dave',opts),e=rig('eve',opts);
+ await Promise.all([a.holder.start(),b.holder.start(),e.holder.start()]);
+ await until(()=>[a,b].every((p,i)=>p.holder.capsFor(TEAM_HEX,i?alice.id:dave.id).includes('report.v1')),5000,'report caps');
+ const ask=(value:string)=>queueDrain(a.stateDir,TEAM_HEX,dave.id,value,Date.now(),(...args)=>a.holder.sendPool(...args));
+ const got=()=>nightState(a.stateDir).rules?.some(r=>r.got)===true;
+ const untilAt=await ask('1h');await until(got,5000,'drain confirmed');assert.equal(nightState(b.stateDir).drain?.until,untilAt);assert.equal(nightState(e.stateDir).drain,undefined);
+ await ask('now');await until(got,5000,'drain ended');assert.equal(nightState(b.stateDir).drain?.until,0);
+});
 test('a real link queues an own claim over a duty restart; the desk checks it before claiming',async()=>{
  relay.addTeam(TEAM,[alice.id,dave.id,eve.id],entries);
  const opts={gives:true,night:true},a=rig('alice',opts),b=rig('dave',opts),e=rig('eve',opts);

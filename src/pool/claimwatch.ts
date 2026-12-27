@@ -1,5 +1,6 @@
 import type {Kit} from '../state.ts';
 import {claimCommands,claimIds,claimParts,ticketPattern} from './night.ts';
+import {draining} from '../boxstart.ts';
 import {reportedClaim} from './tickets.ts';
 import {poolKey,storeOf} from './store.ts';
 
@@ -30,6 +31,8 @@ export function watchClaims({pi,guiDir,cfg}:Kit,active:()=>boolean,report:(id:st
  pi.on('tool_call',(e,ctx)=>{
   if(!active())return;
   const p=e.input as Record<string,unknown>,cmd=e.toolName==='bash'?p.command:undefined;
+  const blocked=(claimParts(cmd).length||e.toolName==='team_work'&&p.action==='start')&&draining(guiDir,cfg.now());
+  if(blocked)return {block:true,reason:blocked};
   const ticket=cmd?claimCommands(cmd).find(id=>reportedClaim(guiDir,id)):e.toolName==='team_work'&&p.action==='start'?p.ticket:undefined;
   if(typeof ticket==='string'&&reportedClaim(guiDir,ticket))return {block:true,reason:`A box already claimed ${ticket}. Read the box report.`};
   if(claimParts(cmd).length){const cwd=ctx.cwd??cfg.cwd();pending.set(e.toolCallId,{cwd,before:userClaims(cwd)});}

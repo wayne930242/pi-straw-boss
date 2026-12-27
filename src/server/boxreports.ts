@@ -1,3 +1,6 @@
+import {drainUntil} from '../boxstart.ts';
+import {readRuns} from '../jobs/ledger.ts';
+import {isJobClaim,isScript} from '../pool/rule.ts';
 import {join} from 'node:path';
 import {readCaps,readDevice,type MainFacts} from '../capacity.ts';
 import {reason,reportIdle,type Reports,type ReportRow} from '../link/reports.ts';
@@ -18,6 +21,9 @@ export function boxSampler(slot:Slot,version:string,now:()=>number,stops:Readonl
  return async (box:string,device:string,facts:readonly MainFacts[],sessions:Session[],allowed:(f:MainFacts)=>boolean,tell:(id:string,text:string)=>Promise<unknown>,monitors:ReadonlySet<string>):Promise<Reports|undefined>=>{
  const dir=join(slot.stateDir,'capacity'),at=now(),dev=readDevice(dir,at);if(!dev)return;
  const caps=readCaps(dir,at,true), rows:ReportRow[]=[], pool=devicePool(slot.stateDir)??[];
+ const drain=drainUntil(slot.stateDir,at);
+ const jobs=readRuns(slot.stateDir).filter(r=>r.kind==='job'&&(r.state==='running'||r.state==='queued')).length+pool.filter(i=>i.state==='claimed'&&i.claim&&isScript(i.claim.by)&&!isJobClaim(i.claim.by)).length;
+ const busy=jobs>0||dev.points>0||dev.open>0||monitors.size>0||dev.mains.some(m=>m.line)||facts.some(f=>f.state!=='idle'||f.workers.length||f.places?.length||f.commanding||f.background||['working','blocked'].includes(f.paneStatus??''))||pool.some(i=>i.state==='claimed'&&!i.from?.finished);
  const current=new Set<string>(),listed=new Set<string>();
  const retained=new Set([...sessions.map(s=>s.id),...caps.map(c=>c.session)]);
  room=dev.points<(dev.budget??1)?room??at:undefined;
@@ -30,11 +36,12 @@ export function boxSampler(slot:Slot,version:string,now:()=>number,stops:Readonl
  const since=Math.max(moved,idle.get(s.id)??moved);
  if(['none','wake','watch','wait','stopped'].includes(why)&&!f.workers.length&&!r?.line&&!r?.paused)idle.set(s.id,since);else if(why!=='turn'||told.get(s.id)!==since)idle.set(s.id,at);
  const resting=!r?.paused&&reportIdle(why,since,at,f.workers.length,!!r?.line);
- if(resting&&told.get(s.id)!==since){const result=await tell(s.id,`capacity idle · No progress for ${Math.floor((at-since)/60000)} min (${why}). Check ready work and outstanding questions. Your duty has the same report.`);if(result==='delivered'||result==='queued')told.set(s.id,since);}
+ if(!drain&&resting&&told.get(s.id)!==since){const result=await tell(s.id,`capacity idle · No progress for ${Math.floor((at-since)/60000)} min (${why}). Check ready work and outstanding questions. Your duty has the same report.`);if(result==='delivered'||result==='queued')told.set(s.id,since);}
  if(c)listed.add(s.id);
  const todos=(c?.todos??[]).map(t=>{const k=`${s.id}:${t.uid??t.id}:${t.subject}`,first=ages.get(k)??c!.updated;current.add(k);ages.set(k,first);return {id:t.id,subject:t.subject,at:first,on:t.on};}).sort((a,b)=>a.at-b.at);
  const lastGive=Math.max(0,...pool.filter(it=>it.from?.device===device&&it.from.give).flatMap(it=>[...(it.claim?.by===s.id?[it.claim.at]:[]),...it.history.filter(h=>h.what==='claimed'&&h.by===s.id).map(h=>h.at)]));
- rows.push({stop:stops.get(s.id),handle:handleOf(box,s.id),name:f.name,why,workers:f.workers.length,ready:r?.ready??0,moved,...(resting&&{idle:since}),lastGive:lastGive||undefined,model:s.model,pi:piOf?.(s.id),started:s.startedAt,line:r?.line,doing:todos.find(t=>t.id===c?.doing[0]?.todo)?.subject,todos,old:todos.filter(t=>at-t.at>=7*86400000).length});
+ const switching=pool.find(i=>i.state==='open'&&i.from?.switching?.id===s.id)?.from?.switching;
+ rows.push({stop:switching?.why??stops.get(s.id),handle:handleOf(box,s.id),name:f.name,why,workers:f.workers.length,ready:r?.ready??0,moved,...(resting&&{idle:since}),lastGive:lastGive||undefined,model:s.model,pi:piOf?.(s.id),started:s.startedAt,line:r?.line,doing:todos.find(t=>t.id===c?.doing[0]?.todo)?.subject,todos,old:todos.filter(t=>at-t.at>=7*86400000).length});
  }
  for(const marks of [idle,told])for(const session of marks.keys())if(!retained.has(session))marks.delete(session);
  for(const k of ages.keys()){
@@ -47,7 +54,7 @@ export function boxSampler(slot:Slot,version:string,now:()=>number,stops:Readonl
  rows.sort((a,b)=>Number(!!b.idle)-Number(!!a.idle));
  const closed=Object.entries(nightState(slot.stateDir).clocks).filter(([,c])=>c.closed||c.failed).map(([h,c])=>`${h} ${(c.name??'').slice(0,40)}${c.failed?' (open work needs manual revival)':''}`).slice(0,40);
  const warning=nightState(slot.stateDir).warning?.slice(0,180);
- const report:Reports={...(warning&&{warning}),...(closed.length&&{closed}),sb:version,points:dev.points,budget:dev.budget,room,rows:rows.slice(0,20),more:Math.max(0,rows.length-20),missing,undelivered};
+ const report:Reports={jobs,drain,empty:!busy,...(warning&&{warning}),...(closed.length&&{closed}),sb:version,points:dev.points,budget:dev.budget,room,rows:rows.slice(0,20),more:Math.max(0,rows.length-20),missing,undelivered};
  while(report.rows.length&&Buffer.byteLength(JSON.stringify(report))>48000){const longest=report.rows.reduce((a,b)=>a.todos.length>b.todos.length?a:b);if(!longest.todos.pop())break;}
  return report;
  };

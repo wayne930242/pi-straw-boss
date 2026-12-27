@@ -1,3 +1,15 @@
+export const MAX_DRAIN=4*3600000;
+export interface StartFacts {now:number;until?:number;held?:boolean;frozen?:boolean;paused?:boolean;pickup?:boolean;model?:string;models?:readonly string[]}
+/** Callers supply only the restrictions of this kind of start. Never use this to revoke running work. */
+export function startRefusal(f:StartFacts){
+ if(f.until!==undefined&&f.until>f.now)return `box draining until ${new Date(f.until).toISOString()}`;
+ if(f.held)return "this computer is held by another controller: its capacity is that device's";
+ if(f.frozen)return 'pickup frozen';
+ if(f.paused)return 'main paused';
+ if(f.pickup===false)return 'tower-mode refuses pickup';
+ if(f.model!==undefined&&!f.models?.includes(f.model))return 'choose a model in workers.models';
+ return undefined;
+}
 export interface AwayFacts {
  capable:boolean; free:boolean; missing:number; looks:number; silent?:number; vacant?:number;
  woken?:boolean; frozen?:boolean; dead?:boolean; open?:boolean; revived?:boolean; restart?:boolean;
@@ -13,7 +25,7 @@ export function awayFor(f:AwayFacts):{kind:'stay'|'revive'}|{kind:'wake';reason:
  if(!f.capable)return {kind:'stay'};
  if(f.dead)return {kind:(f.restart||reason)&&f.open&&!f.revived?'revive':'stay'};
  if(!reason)return {kind:'stay'};
- return f.free&&!f.frozen&&!f.woken?{kind:'wake',reason}:{kind:'stay'};
+ return f.free&&!startRefusal({now:0,frozen:f.frozen})&&!f.woken?{kind:'wake',reason}:{kind:'stay'};
 }
 export const resend=(sent:number|undefined,got:boolean,now:number)=>!got&&(sent===undefined||now-sent>=10*minute);
 export function ruleText(text:unknown){

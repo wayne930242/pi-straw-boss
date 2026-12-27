@@ -1,3 +1,4 @@
+import {draining} from '../boxstart.ts';
 import { randomUUID } from "node:crypto";
 import { existsSync, linkSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
@@ -97,6 +98,7 @@ export function reportedClaim(stateDir:string,ticket:string){
 export function reserveTicket(stateDir: string, o: { cwd: string; ticket: string; session: string; now: number }, head?: (session: string) => string): Reservation | { refusal: string } {
 	try {
 		const { ticket, session, now: at } = o;
+		const blocked=draining(stateDir,at);if(blocked)return {refusal:blocked};
 		if(reportedClaim(stateDir,ticket))return {refusal:`A box already claimed ${ticket}. Read the box report.`};
 		if (!safeSession(session) || !validTime(at)) return { refusal: "Invalid ticket claimant." };
 		const name = stem(ticket), key = openPool(stateDir, o.cwd), dir = ticketsDir(stateDir, key), file = fileOf(dir, ticket);

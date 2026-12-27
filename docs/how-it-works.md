@@ -480,6 +480,27 @@ If the server restarts while sending a queued answer or note, it reports the unc
 The seat passes on handover and rotation and survives a reload. `boxes:false` gives it up.
 This seat is independent of the command center and the project lead.
 
+**Give a ticket.** From the ticket's project, the duty calls `pool {action:"post", device, to, ticket, check}`.
+Before claiming the ticket through pi-team-work, sb checks the destination and asks the other boxes who holds the ticket.
+A reported owner stops the claim.
+The ticket supplies `what` and `brief` unless the duty supplies them, and the brief tells the recipient not to claim again.
+If sb says “claimed, not sent”, repeat the call to send the same work without another tracker claim.
+An unconfirmed claim is different: check the tracker first.
+
+**Switch a main's model.** Use `pool {action:"post", device, to:"new", replaces:"<main>", model, what, brief, check}` with a model in the box's `workers.models`.
+The named main finishes its turn and hands over under the same name.
+Its successor takes over the todo list, waits, gives, claims and cars before taking the new give.
+`board_read {only:"boxes"}` shows the model in use and what still holds up a switch, such as a turn on a line, a dialog or a running child.
+
+**Drain one box.** The duty on its delegate device calls `pool {action:"drain", device, until:"2h"}` before maintenance.
+Give a duration or an ISO deadline at most four hours ahead.
+The box stops taking work once it receives the request and lets running work finish.
+Read `board_read {only:"boxes"}` for confirmation, the deadline and the job count.
+The count includes link jobs and scripts registered with `pool run`, such as remote gates and CI shards.
+Wait for a fresh report that says `empty`; a queued request or a last-seen report does not show that the box is empty now.
+The drain expires even if the controller sleeps or either server restarts.
+Repeat the call to set a new deadline, or use `until:"now"` to end it early.
+
 **When the duty is away.** After five minutes without word from the controller or without anyone in the seat, or thirty minutes without a reply to a confirmed report, a box may ask one free main a minute to take the next Todo ticket. A main waiting for an answer can still take a ticket. The box checks `tower-mode` first. A hold or freeze still stops pickup.
 The duty can narrow the choice with `pool {action:"rule", device, text}` (up to 1,024 bytes). `board_read {only:"boxes"}` shows whether the box confirmed the rule. The main sees its date and text with the wake. If it finds nothing, the box asks one main every thirty minutes, choosing another free main when it can. A brief signal from a sleeping controller does not reset the wait: the controller must stay in touch for five minutes.
 A box reports confirmed claims to the controller and the other boxes. Each box needs `dispatch` trust for the others. If trust is missing or `tower-mode` fails, pickup stops and the duty sees why. Keep the result of `ttt claim` visible: without a bound work store, a command that discards its output can hide a successful claim. If two boxes claim the same ticket, the earlier claim wins, with device id breaking a tie. The other main stops without releasing the ticket at the tracker.

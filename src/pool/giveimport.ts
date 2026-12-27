@@ -1,5 +1,6 @@
 import type {Kit} from '../state.ts';
 import {claimFile,devicePool,findItem,updateItem} from './store.ts';
+import {draining} from '../boxstart.ts';
 import {importClaim} from './claim-import.ts';
 import {receivedRefusal,heldRefusal} from './target.ts';
 
@@ -9,6 +10,7 @@ export async function importGives({guiDir,me,cfg,pi}:Kit,delegate:string){
  for(const it of devicePool(guiDir)??[]){
  const f=it.from,c=it.claim;
  if(!f?.give||f.device!==delegate||!c||c.by!==by||it.state!=='claimed'||f.ending||f.begun||f.finished||(f.give.line&&!f.granted))continue;
+ if(draining(guiDir,cfg.now()))return;
  const refusal=receivedRefusal(guiDir,f,cfg.now());if(refusal&&!heldRefusal(refusal))continue;
  const found=findItem(guiDir,it.id);if(!found)continue;
  if(c.imported===undefined){

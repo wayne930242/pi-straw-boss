@@ -1,3 +1,4 @@
+import {draining} from '../boxstart.ts';
 import { finishOf } from './give.ts';
 import type { Kit } from "../state.ts";
 import { snapshotOfBranch } from "../todo.ts";
@@ -60,6 +61,7 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 			const prior = was.find(b => isObject(t) && b.id === t.id), m = poolMark(t) ?? poolMark(prior); // F013: a cleared mark is judged by its prior value
 			if (!m || !isObject(t) || t.status === "deleted" || before.get(t.id) === JSON.stringify(t)) continue;
 			const it = readItem(guiDir, m.key, m.item);
+			if(it?.from?.give&&!it.from.begun){const why=draining(guiDir,cfg.now());if(why)return why;}
 			if(it?.from?.give&&t.status==='completed'){
 				if(!it.from.begun)return 'wait for the give to start';
 				try{finishOf(t);}catch(e){return (e as Error).message;}

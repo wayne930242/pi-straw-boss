@@ -45,6 +45,21 @@ function rig(to='alpha'){
  begin:async()=>{await (await ledger()).begin();assert.ok(item().from?.begun,'real ledger imported');},
  change:async(status:string,results='red')=>{const l=await ledger(),n=item().claim!.n;await l.execute(status==='deleted'?{action:'delete',id:n}:{action:'update',id:n,status,metadata:{report:{...result,results}}});}};
 }
+import {saveReportMarks} from '../src/server/boxnotice.ts';
+const drainBox=(w:ReturnType<typeof rig>)=>saveReportMarks(join(w.dir,'capacity'),{night:{clocks:{},received:[],sent:[],drain:{device:deskId,at:w.now(),until:w.now()+min}}});
+test('a drain pauses unclaimed and claimed but unbegun gives, not their results',async()=>{
+ const w=rig();drainBox(w);await w.tick();assert.equal(w.item().claim,undefined);assert.deepEqual(w.news,[]);
+ w.step(1);await w.tick();assert.ok(w.item().claim);drainBox(w);await assert.rejects(w.begin(),/no receipt/);assert.ok(!w.item().from?.begun);
+ const manual=await boxLedger(w.dir,w.project,'alpha',w.now);await assert.rejects(manual.execute({action:'import',path:claimFile(w.dir,w.key,id,1),append:true}),/draining until/);
+ w.step(1);await w.begin();drainBox(w);await w.tick();assert.ok(w.desk().away?.begun);
+});
+test('a switch pins one predecessor, follows the handover and never opens a parallel worker',async()=>{
+ const w=rig('new');w.trust('dispatch',['small']);
+ updateItem(w.dir,w.key,id,undefined,x=>({...x,from:{...x.from!,give:{...x.from!.give!,model:'small',replaces:'alpha'}}}));
+ await w.tick();assert.equal(w.item().claim,undefined);assert.equal(w.item().from?.switching?.id,'alpha');
+ journal(w,{handedOver:{at:1,to:'next'}});w.mains[0]='next';await w.tick();assert.equal(w.item().claim,undefined,'an unrelated rotation did not switch models');assert.equal(w.item().from?.switching?.id,'next');
+ updateItem(w.dir,w.key,id,undefined,x=>({...x,from:{...x.from!,switching:{id:'next',to:'small-main',why:'switched'}}}));w.mains[0]='small-main';await w.tick();assert.equal(w.item().claim?.by,'small-main');await w.begin();
+});
 function journal(w:ReturnType<typeof rig>,extra:object={},copy?:object){
  const file=join(w.dir,'2026-12-02T00-00-00-000Z_alpha.jsonl');mkdirSync(join(w.dir,'roles'),{recursive:true});writeFileSync(recordPath(w.dir,file),JSON.stringify({role:'main',file,pane:'w:p',tab:'w:t',workspace:'w',at:1,...extra}));
  if(copy)writeFileSync(file,JSON.stringify({type:'custom',customType:'todo/v1',data:{v:1,nextId:2,tasks:[{id:1,uid:w.item().claim?.uid,subject:'test',metadata:{pool:{key:w.key,item:id,claim:1},report:result},...copy}]}})+'\n');return file;

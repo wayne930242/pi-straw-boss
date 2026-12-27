@@ -239,13 +239,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				});
 		},
 		// A main's own session rotation (docs/specs/2026-11-23-tower-revive.md §8): it opens its successor itself, with the handoff file as the new pi's first prompt; no /new, no boss.
-		addHandover() {
-			tool("boss_handover", "Main rotation, outside teammate turns: call with reason alone before writing the handoff. Then give its path to open your successor under your name and kind. On takeover relinquish your role.",
-				Type.Object({
-					handoff: Type.Optional(Type.String({ description: "Existing handoff path (absolute or cwd-relative)." })),
-					reason: Type.String({ description: "One line of at most 200 characters." }),
-				}),
-				async ({ handoff, reason }, _signal, ctx) => {
+		async handover({ handoff, reason }:{handoff?:string;reason:string}, ctx?:ExtensionContext, switchModel?:string,checkSwitch?:()=>void) {
 					if (s.remoteOrigin || link.remoteScope()) throw new Error("A teammate's turn cannot open a successor of this main");
 					if (s.isTower || role() === "tower") throw new Error("A tower hands over by itself (the server adopts its service); boss_handover is a main's");
 					if (role() === "train") throw new Error("A train does not rotate: it ends with its milestone report");
@@ -280,8 +274,8 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 							todos = writeHandoverTodos(path, snapshot);
 						} catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
 						const next = await deliverHandoff({ pi, s, guiDir, me, cfg }, {
-							listen, accept, blockers, send: (to, message) => post(to, message, 'handoff', 'main', true), inherit: next => void topics?.inherit(next),
-						}, { from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), ...(bossWrote(s) && { bossWrote: true as const }) });
+							listen, accept, blockers, send: (to, message) => post(to, message, 'handoff', 'main', true), inherit: next => void topics?.inherit(next,switchModel),
+						}, { switchModel,checkSwitch, from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), ...(bossWrote(s) && { bossWrote: true as const }) });
 						s.command?.pass(next.main);
 						s.boxes?.pass(next.main);
 						let unled = "";
@@ -298,7 +292,13 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					} finally {
 						s.handing = false;
 					}
-				});
+		},
+		addHandover() {
+			tool("boss_handover", "Main rotation, outside teammate turns: call with reason alone before writing the handoff. Then give its path to open your successor under your name and kind. On takeover relinquish your role.",
+				Type.Object({
+					handoff: Type.Optional(Type.String({ description: "Existing handoff path (absolute or cwd-relative)." })),
+					reason: Type.String({ description: "One line of at most 200 characters." }),
+				}), (params,_signal,ctx)=>this.handover(params,ctx));
 		},
 		addPromote() {
 			tool("boss_promote", "Become this tab's main agent when your work grows (several steps, workers, more than one app); refused when the tab has one. topic: your proposed topic; the tower records it.", Type.Object({ topic: Type.Optional(topicParameter()) }), async ({ topic }, _signal, ctx) => {

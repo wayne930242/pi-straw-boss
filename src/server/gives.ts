@@ -9,13 +9,14 @@ import {living} from './living.ts';
 import {holdsPark} from '../waitparking.ts';
 import {backWord,inFlight,type Where} from './carplace.ts';
 import {receivedRefusal,rosterSender,heldRefusal} from '../pool/target.ts';
-import {resend} from '../pool/night.ts';
+import {draining} from '../boxstart.ts';
+import {resend,startRefusal} from '../pool/night.ts';
 import {nightState} from './boxnight.ts';
 import {linksIn,ridingLinks} from '../todo/handed.ts';
 import type {Item} from '../pool/rule.ts';
 import {handleOf} from './unitstop.ts';
 import type {PoolBoxDeps} from './poolbox.ts';
-import {readWorkers,modelRefusal} from './workeropen.ts';
+import {readWorkers} from './workeropen.ts';
 import type {MainFacts} from '../capacity.ts';
 import {OPENING_MS} from '../pool/open.ts';
 import {lineageHead} from '../pool/lineage.ts';
@@ -147,6 +148,7 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
   d.log('give-claim-missing',{item:it.id,why});return refuse(why);
  }
  if(!local)return;
+ if(!f.begun&&!f.finished&&!f.observed?.report&&draining(dir,now))return;
  const missing=(session?:string):GiveFacts['main']=>{
   const since=it.claim?.at??f.at,out=session&&closeoutOf(dir,session)?.record;
   const rec=session?readRecords(dir).find(r=>idOfFile(r.record.file)===session)?.record:undefined;
@@ -190,10 +192,16 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  }
  return;
  }
- const fresh=g.to==='new';
- const original=readRecords(dir).flatMap(({record})=>record.role==='main'&&record.file?[idOfFile(record.file)]:[]).filter(id=>id===g.to||handleOf(local.box,id).startsWith(g.to));
- const targetId=lineageHead(dir,original.length===1?original[0]!:g.to);
- const matches=targets.filter(m=>(m.session===targetId||m.name===g.to||handleOf(local.box,m.session).startsWith(g.to))&&lineageHead(dir,m.session)===m.session);
+ const fresh=g.to==='new'&&!g.replaces;
+ const models=readWorkers(dir)?.models??[],model=g.model??models[0];
+ if(g.to==='new'&&(!model||startRefusal({now,model,models})))return refuse('choose a model in workers.models');
+ const records=readRecords(dir).filter(({record})=>record.role==='main'&&record.file);
+ const query=g.replaces??g.to,original=records.map(({record})=>idOfFile(record.file)).filter(id=>id===query||handleOf(local.box,id).startsWith(query));
+ // The temporary heir mark is written *before* delivery. Wait for the permanent handover, not a reversible offer.
+ const pin=f.switching,successor=pin&&(pin.to??records.find(({record})=>idOfFile(record.file)===pin.id)?.record.handedOver?.to);
+ if(pin&&!successor){if(!targets.some(m=>m.session===pin.id))await settle(missing(pin.id));else present();return;}
+ const targetId=lineageHead(dir,successor??(original.length===1?original[0]!:query));
+ const matches=targets.filter(m=>(m.session===targetId||!pin&&(m.name===query||handleOf(local.box,m.session).startsWith(query)))&&lineageHead(dir,m.session)===m.session);
  if(!fresh&&!matches.length){
   await settle(missing(targetId));
   return;
@@ -202,12 +210,16 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  present();
  if(!fresh){
  const target=matches[0]!;
- if(!g.urgent&&nightState(dir).sent.some(r=>r.message.main===handleOf(local.box,target.session)&&!r.message.ended))return;
+ if(!g.urgent&&(!g.replaces||successor)&&nightState(dir).sent.some(r=>!r.message.ended&&(r.message.main===handleOf(local.box,target.session)||pin&&r.message.main===handleOf(local.box,pin.id))))return;
  const topic=readTopic(topicsDir(dir),target.session),cwd=local.cwd(target.session),paths=taskTargets({...it.task},it.project);
  if((target.duty&&target.duty!=='coordinator'&&target.duty!=='standing')||!(paths.length?paths:[it.project]).every(path=>topic?topicCovers(topic,path):cwd&&poolKey(cwd).project===poolKey(path).project))return refuse('the report does not cover this task or its project');
  }
- const models=readWorkers(dir)?.models??[],model=g.model??models[0];
- if(fresh&&(!model||modelRefusal(models,model)))return refuse('choose a model in workers.models');
+ // An unrelated rotation can win while the switch waits. Keep the request on that lineage, not the old name.
+ if(g.replaces&&(!pin||!pin.to&&readTopic(topicsDir(dir),targetId)?.pick?.model!==model)){
+  const id=matches[0]!.session;
+  updateItem(dir,key,it.id,undefined,x=>x.state==='open'&&x.from?.pushId===f.pushId&&x.from.switching?.id===pin?.id&&!x.from.switching?.to?{...x,from:{...x.from,switching:{id,why:'switch: waiting for handover'}}}:undefined);
+  return;
+ }
  if(g.files?.length){const folder=join(dir,'give-files',it.id,f.pushId);mkdirSync(folder,{recursive:true,mode:0o700});for(const file of g.files){const path=join(folder,file.name);try{writeFileSync(path,file.text,{flag:'wx',mode:0o400});}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST'||readFileSync(path,'utf8')!==file.text)throw e;}}
  updateItem(dir,key,it.id,undefined,x=>({...x,task:{...x.task,metadata:{...x.task.metadata,files:folder}}}));}
  const id=fresh?randomUUID():matches[0]!.session,got=claimItem(dir,key,it.id,{by:id,give:f.pushId,now,checkReceived:d.checkReceived,...(fresh&&{opening:now+OPENING_MS})});
