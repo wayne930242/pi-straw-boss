@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ f394bc21b -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 3bb73cc6b -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -1063,12 +1063,12 @@ sb 不在來源端更動任何工單。
 
 **順序** 和重型工作名額相同，但等待提升的間隔是 30 分鐘（`LINE_STEP_MIN`；名額用 10 分鐘），因為每次使用約 10 到 45 分鐘：同時到的項目，`high` 比 `normal` 早 30 分鐘。`urgent` 排最前面。`--urgent "<why>"` 不需要緊急待辦也能要求排到最前面，`turn list` 會顯示理由。老闆親自開始的也排最前面，但和他的重型指令不同，絕不會與使用中的一方同時執行。排在最前面的項目之間依到達順序；插隊不會停下任何人，被超過的項目保留原本累積的等待時間。
 
-**短的先跑。** 預估上緣不超過 3 分鐘的項目排到較長的等待項目前面（`shortFirst`、`src/lineforecast.ts`）。等滿 30 分鐘的項目不再被超過，所以短項目接連進來，也不會讓誰一直等下去。其他項目正在等的項目（`--after`、`--carries`）享有與等它的項目相同的排序保障：短項目不能越過緊急項目正在等的工作，也不能越過已等滿 30 分鐘的項目正在等的工作。短項目彼此之間照上面的順序排，長項目也是。
+**短的先跑。** 預估上緣不超過 3 分鐘的項目排到較長的等待項目前面（`shortFirst`、`src/lineforecast.ts`）。等滿 15 分鐘的項目不再被超過，所以短項目接連進來，也不會讓誰一直等下去。待辦設為 `metadata.priority: "high"` 的項目，任何短項目都不能超過。其他項目正在等的項目（`--after`、`--carries`）享有與等它的項目相同的排序保障：短項目不能越過緊急或 `high` 項目正在等的工作，也不能越過已等滿 15 分鐘的項目正在等的工作。短項目彼此之間照上面的順序排，長項目也是。
 
 - 短項目不能排到隊首項目、時間已到的預約，或塔台、統籌或老闆已排定位置的項目前面。原先就在這種位置前面的短項目保留原位。
 - 預估要照實填：同一個 `--key` 最近五次執行中，超過一半用時超過 3 分鐘，就算長項目，`turn list` 會寫 `counts as long: its last runs took 4–6 min`。排到前面的短項目會寫 `short, so before longer ones`。
-- 預估也按這個順序算，包括長項目在等待期間滿 30 分鐘的情況。列在它前面的短項目這時會寫 `«…» is forecast to go first`。
-- 舊版 sb 的 session 正在等的指令不算短，因為它的行程按等待時間決定的位置等候。
+- 預估也按這個順序算，包括長項目在等待期間滿 15 分鐘的情況。列在它前面的短項目這時會寫 `«…» is forecast to go first`。
+- 舊版 sb 的 session 正在等的指令不算短，因為它的行程按等待時間決定的位置等候。只要還有 0.198.0 以前啟動的指令在等，整條隊伍就沿用舊規則：30 分鐘，`high` 待辦也沒有例外。
 
 **預約開始。** `turn run --at 08:00` 和 `turn join --at 08:00` 預約這台電腦時鐘的下一個 08:00：今天的；超過 4 小時前就是明天的。剛過不久時呼叫會被拒絕，因為被 `/reload` 結束的發版會晚一天才跑：要現在開始就拿掉 `--at`，否則寫出日期。一天內的日期加時間也可以（`2026-12-24T08:00`，其他時區加上 `Z` 或 `+08:00`）。不清楚、已經過去、超過一天後，或因當晚調整時鐘而不存在或出現兩次的時間，會附理由拒絕。
 
@@ -4516,7 +4516,7 @@ sequenceDiagram
 
 - **對象。** 這台電腦上各種主智慧體、聊天者與列車。`--session` 指定其中幾個（名稱、session id，或它開頭的 4 個字元以上；對到不只一個 session 的就拒絕啟動），`--stale` 只留下載入的 sb 與磁碟上不同的 session。子智慧體、塔台或主塔台的 run（每個 run 都是新的 pi）、其他 pane、隊友的裝置，一律不是對象。同一時間只跑一輪。再次下指令時，還沒加入這一輪的 session 即使已載入磁碟上的版本，也可以加入來套用新設定，除非用了 `--stale`。尚未完成的 session 不會重複加入。已完成的 session 若載入的版本與磁碟上的不同，可以再加入。
 - **順序。** 最舊的程式先重載，同時最多 3 個，紅燈時 1 個。啟動這一輪的 session 排最後，重載前先聽到其他 session 的結果。
-- **在行程內。** server 透過 session 的 bridge 詢問它的 sb（hub 頻道上的 `reload`）。那個 sb 當下再檢查一次：沒有一輪在跑、沒有訊息在等、沒有開著的對話框、編輯區是空的、沒有子智慧體在跑、沒有 monitor 或 loop 在動（除非給了 `--include-armed`）。都沒有才在 pi 停定後排入自己的 `/boss-reload`，這個指令呼叫 `ctx.reload()`：不會打字進去，所以草稿永遠不被碰到。新的執行環境透過 bridge 回報，並在 session 裡留一行：`sb: reloaded by the command center (pass r3, sb 0.155.1 → 0.156.0)`。
+- **在行程內。** server 透過 session 的 bridge 詢問它的 sb（hub 頻道上的 `reload`）。那個 sb 當下再檢查一次：沒有一輪在跑、沒有訊息在等、沒有開著的對話框、編輯區是空的、沒有子智慧體在跑、沒有 monitor 或 loop 在動（除非給了 `--include-armed`，或 session 裝了 pi-todo-monitor 0.3.0，它的 monitor 和 loop 在重新載入後會繼續）。都沒有才在 pi 停定後排入自己的 `/boss-reload`，這個指令呼叫 `ctx.reload()`：不會打字進去，所以草稿永遠不被碰到。新的執行環境透過 bridge 回報，並在 session 裡留一行：`sb: reloaded by the command center (pass r3, sb 0.155.1 → 0.156.0)`。
 - **打字。** sb 沒有行程內重載、或兩次都沒回應的 session，由 Herdr CLI 打入 `/reload` 與 Enter（`herdr pane send-text`，再 `send-keys`），這是一輪唯一會啟動的行程。編輯區經它的 sb 讀到是空的閒置 pane 都可以打字進去，聚焦中的 pane 要閒置滿 2 分鐘才行；有文字的永遠不打。server 讀不到的 session（沒有 bridge，例如 server 剛重啟的一段時間）會等待，到期限時記為 `skipped: unknown`。打字的重載只有在 session 以 `reload` 為原因重新開始時才算數；2 分鐘內沒看到就記為 `failed: no reload seen`。
 - **防護。** 由一道閘門決定，`src/server/reloadgate.ts`，附表格測試：pane 正在工作或卡住、有子智慧體在跑、有 monitor 或 loop 在動、列車或整合者遇上列車步驟正在跑，都讓對象等待。過了期限（`--deadline`，預設 30 分鐘）等待就變成 `skipped`，附上原因。一輪永遠不會中止一輪對話、關掉 pane 或按 Escape。
 - **查看。** `cli.mjs reload status` 與 `/boss reload status` 印出一行，`reload r3 · 6/11 done · 3 waiting (api: subagents, web: busy) · deadline 14:40`，加 `--json` 則列出每個對象的狀態。`cli.mjs reload --watch` 每看一次印一行 JSONL 的 `progress`，供 `MonitorCreate` 使用，最後以一行 `monitorOutcome` 結束：`reload r3 ended · 9 reloaded · 1 typed (old: sb 0.150.2 → 0.156.0) · 2 skipped (api: subagents; web: monitor) · 0 failed`。`reload cancel <pass>` 略過還在等的對象。server 的 log 有 `reload-start`、`reload-request`、`reload-typed`、`reload-done`、`reload-skip` 與 `reload-end`。
