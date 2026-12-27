@@ -199,10 +199,24 @@ test("in ADE the question panel stands at the end of the log, elsewhere above th
 	assert.equal(w.ask.parent, w.column);
 	mode("ade");
 	w.update();
-	assert.ok(w.ask.parent!.classes.has("ade-tail") && (w.chat.log as unknown as El).contains(w.ask));
+	assert.ok(w.ask.parent!.classes.has("ade-ask") && w.ask.parent!.parent!.classes.has("ade-tail") && (w.chat.log as unknown as El).contains(w.ask));
 	mode("dashboard");
 	w.update({ net: net(wait("W1", "a1")) });
 	assert.deepEqual([w.column.children[0], w.cls("ade-tail").length], [w.ask, 0]);
+});
+
+test("the question card has frame 13's head: the pill with the state table's icon, and how long ago it asked at the right", () => {
+	mode("ade");
+	const w = ended(), asking = { id: "a1", key: "a1", name: "main", role: "main", mark: "waiting", since: Date.now() - 6 * 60_000 - 1000, subs: [], pending: { callId: "c", tool: "ask_user_question" } };
+	const waiting = { bases: [{ id: "w1", label: "w1", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units: [asking] }] }] } as unknown as Net;
+	learn(waiting);
+	w.update({ net: waiting });
+	const head = w.cls("ade-asked")[0]!, pill = head.querySelector(".ade-is")!;
+	assert.deepEqual([pill.dataset.look, pill.querySelector(".ade-ico")!.dataset.icon, pill.querySelector("b")!.textContent, head.querySelector(".ade-when")!.textContent], ["solid", "need", m.ade_tag_answer(), m.ade_ago({ span: m.ade_minutes({ n: "6" }) })]);
+	assert.equal(w.ask.parent, head.parent, "head and panel are one card");
+	mode("dashboard");
+	w.update({ net: waiting });
+	assert.deepEqual([w.column.children[0], w.cls("ade-asked").length], [w.ask, 0]);
 });
 
 test("a wait's card starts open and can be set aside; it goes when the tower is done with it", () => {
@@ -344,7 +358,7 @@ const talk = sheet("adetalk.css"), [wide, phone] = [talk.slice(0, talk.indexOf("
 
 test("no sheet of ADE's page names a pseudo-element inside :is(), :where(), :not() or :has(), where a browser drops it: the mark of a question was lost so", () => {
 	for (const name of ["style.css", "ade.css", "adetalk.css"]) assert.doesNotMatch(sheet(name), /:(is|where|not|has)\((?:[^(){}]|\([^(){}]*\))*::/, name);
-	assert.match(wide, /\.ade-tail > \.ask-root::before, \.ade-tag, \.wait-card \.wc-tag \{ color: var\(--amber\); font: 600 12px/);
+	assert.match(wide, /\.ade-tag, \.wait-card \.wc-tag \{ color: var\(--amber\); font: 600 12px/);
 });
 
 test("one focus ring in the message box: the row has it, and on a phone the box, which alone has the border there", () => {
@@ -356,8 +370,8 @@ test("one focus ring in the message box: the row has it, and on a phone the box,
 });
 
 test("the cards at the end are as wide as the column, and nothing cuts the focus ring of an answer", () => {
-	assert.match(wide, /:is\(\.ade-tail > \.ask-root, \.ade-tail \.wait-card, \.ade-error\) \{[^}]*margin: 0;/);
-	assert.match(wide, /\.ade-tail > \.ask-root > \.ask \{[^}]*overflow: visible;/);
+	assert.match(wide, /:is\(\.ade-tail > \.ade-ask, \.ade-tail \.wait-card, \.ade-error\) \{[^}]*margin: 0;/);
+	assert.match(wide, /\.ade-ask > \.ask-root > \.ask \{[^}]*overflow: visible;/);
 });
 
 test("on a phone the conversation starts 16 px in, as the bars and the box do; a card's mark stays on one line", () => {
@@ -366,7 +380,7 @@ test("on a phone the conversation starts 16 px in, as the bars and the box do; a
 });
 
 test("P3-7: a card he has answered is quiet: neither its mark nor its border says that it waits for him", () => {
-	assert.match(wide, /\.ade-tail > \.ask-root:has\(> \.ask\[data-over\]\) \{ border-color: var\(--line\); \} \.ade-tail > \.ask-root:has\(> \.ask\[data-over\]\)::before \{ content: none; \}/);
+	assert.match(wide, /\.ade-tail > \.ade-ask:has\(\.ask\[data-over\]\) \{ border-color: var\(--line\); \} \.ade-ask:has\(\.ask\[data-over\]\) > \.ade-asked \{ display: none; \}/);
 	assert.match(wide, /\.ade-tail \.wait-card\[data-pressed="true"\] \.wc-tag \{ display: none; \}/);
 });
 

@@ -4,6 +4,8 @@ import { HEAD_KEY } from "../src/headkey.ts";
 import { inAde } from "./adelimits.ts";
 import { agentOf } from "./agent.ts";
 import { plainError } from "./adeerror.ts";
+import { spanOf } from "./aderest.ts";
+import { drawIcon, nextMinute, STATES, waitsOf } from "./adestate.ts";
 import type { SessionPost } from "./answer.ts";
 import { waitActions } from "./asks.ts";
 import type { Chat } from "./chat.ts";
@@ -45,8 +47,21 @@ const tries = new Map<string, "sent" | "unsure">();
 
 export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) {
 	const waits = h("div", { class: "ade-waits" }), stop = h("div", { class: "ade-stop" }), tail = h("div", { class: "ade-tail" }, waits, stop);
-	let on = false, drawn = "", now: TailState;
-	ask.dataset.tag = m.ade_tag_answer(); // drawn in ADE only (adetalk.css)
+	let on = false, drawn = "", now: TailState, clock: ReturnType<typeof setTimeout> | undefined;
+	// The question's card is its head (frame 13: the pill of the state table, and how long ago it asked) over the session's panel, which draws into its own root.
+	const ico = h("span", { class: "ade-ico", "aria-hidden": "true" }), word = h("b", null), pill = h("span", { class: "ade-is", "data-look": "solid" }, ico, word), when = h("span", { class: "ade-when" }), head = h("header", { class: "ade-asked" }, pill, when), card = h("div", { class: "ade-ask" }, head);
+	pill.style.setProperty("--ade-state", `var(${STATES.need.token})`);
+	drawIcon(ico, "need");
+	function drawAsked(net: Net | undefined, key: string | undefined) {
+		clearTimeout(clock);
+		const at = Date.now(), since = net && key ? waitsOf(net, at).get(key)?.since : undefined;
+		if (word.textContent !== m.ade_tag_answer()) word.textContent = m.ade_tag_answer();
+		const say = since === undefined ? "" : m.ade_ago({ span: spanOf(at - since) });
+		if (when.textContent !== say) when.textContent = say;
+		if (since === undefined) return;
+		clock = setTimeout(() => card.isConnected && drawAsked(net, key), nextMinute(since, at) - at);
+		(clock as unknown as { unref?(): void } | undefined)?.unref?.(); // a test's process is not held by it
+	}
 	function drawWaits(net: Net | undefined, key: string | undefined, live: boolean) {
 		const open = new Set(openWaits(net).map((r) => r.id)), mine = raisedBy(net, key).filter((r) => !r.wait.answered || cards.has(r.id)); // one he answered elsewhere is no question; one he answered here says so until its tower is done with it
 		const known = net && told(net);
@@ -82,10 +97,10 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 			now = s;
 			if (inAde() !== on) {
 				on = !on;
-				if (on) (tail.append(ask), chat.tail(tail));
-				else (home.before(ask), tail.remove());
+				if (on) (card.append(ask), tail.append(card), chat.tail(tail));
+				else (home.before(ask), card.remove(), tail.remove());
 			}
-			if (on) (drawWaits(s.net, s.key, s.live), drawStop(s));
+			if (on) (drawWaits(s.net, s.key, s.live), drawStop(s), drawAsked(s.net, s.key));
 		},
 	};
 }
