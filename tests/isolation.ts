@@ -101,13 +101,13 @@ export function askedGit(root: string): string[] {
 }
 
 /**
- * Notes each read of this checkout's `.git` in the process: the way to its branch, and to the apps.json of the main checkout beside it, which a session takes when a test hands it this folder to work in. The load stamp of the subagent host
+ * Notes each read of this checkout's `.git` or `.straw-boss` in the process: the way to its branch, and to the apps.json of the main checkout beside it (its own, where it is the main checkout), which a session takes when a test hands it this folder to work in. The load stamp of the subagent host
  * (src/host/load-stamp.ts) reads HEAD at each load, and no test asks for it.
  */
-function watchGitFile(): string[] {
-	const gitFile = fileURLToPath(new URL("../.git", import.meta.url)), seen: string[] = [], read = fs.readFileSync;
+function watchCheckout(): string[] {
+	const from = [".git", ".straw-boss"].map((name) => fileURLToPath(new URL(`../${name}`, import.meta.url))), seen: string[] = [], read = fs.readFileSync;
 	fs.readFileSync = ((path: Parameters<typeof read>[0], ...rest: []) => {
-		if (typeof path === "string" && (path === gitFile || path.startsWith(gitFile + sep))) {
+		if (typeof path === "string" && from.some((at) => path === at || path.startsWith(at + sep))) {
 			const stack = new Error().stack ?? "";
 			if (!stack.includes("load-stamp.ts")) seen.push(stack.split("\n").filter((line) => line.includes("/src/") || line.includes("/tests/")).slice(1, 9).map((line) => line.trim()).join("\n    "));
 		}
@@ -210,7 +210,7 @@ export function finish({ root, owner }: Isolation, watched?: Map<string, Set<str
 		process.exitCode = 1;
 	}
 	if (gitReads.length && !alwaysRuns(file)) {
-		process.stderr.write(`test isolation: ${file} read this checkout's .git, so its answer may hang on the branch or on the main checkout's apps.json: give the session a folder of its own (cwd), or add the file to noReuse in still-green.json\n    ${gitReads[0]}\n`);
+		process.stderr.write(`test isolation: ${file} read this checkout's .git or .straw-boss, so its answer may hang on the branch or on the main checkout's apps.json: give the session a folder of its own (cwd), or add the file to noReuse in still-green.json\n    ${gitReads[0]}\n`);
 		process.exitCode = 1;
 	}
 	if (owner) rmSync(root, { recursive: true, force: true });
@@ -219,7 +219,7 @@ export function finish({ root, owner }: Isolation, watched?: Map<string, Set<str
 
 /** Installs the isolation and the exit check, once per process. */
 export function setup(): Isolation {
-	const isolation = installIsolation(), watched = topLevel(), gitReads = watchGitFile();
+	const isolation = installIsolation(), watched = topLevel(), gitReads = watchCheckout();
 	process.once("exit", () => void finish(isolation, watched, gitReads));
 	for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) process.once(signal, () => process.exit(code));
 	return isolation;

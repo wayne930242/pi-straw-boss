@@ -109,7 +109,7 @@ test("a test that asks git about this checkout fails unless it always runs, also
 	writeFileSync(file, `import { test } from "node:test";\nimport { leadProject } from ${JSON.stringify(join(root, "src/lead.ts"))};\ntest("asks", () => void leadProject(${JSON.stringify(root)}));\n`);
 	const reads = one(join(dir, "store"), file);
 	assert.equal(reads.code, 1);
-	assert.match(reads.err + reads.out, /read this checkout's \.git/);
+	assert.match(reads.err + reads.out, /read this checkout's \.git or \.straw-boss/);
 	const own = run(`git init -q '${dir}/repo' && git -C '${dir}/repo' status`);
 	assert.equal(own.code, 0, own.out);
 });
