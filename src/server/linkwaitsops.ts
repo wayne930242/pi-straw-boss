@@ -8,7 +8,7 @@ import {devicePool,findItem,updateItem} from '../pool/store.ts';
 import {giveOf} from '../pool/give.ts';
 import {decide,sendDecision} from './giveverdict.ts';
 import {encodePool} from '../link/pool.ts';
-import {seatReporter} from './seatdigest.ts';
+import {seatReporter,switchReceipts} from './seatdigest.ts';
 import { boxWarning, reportList } from '../link/reports.ts';
 import {tieChild,tieQuery} from './childtie.ts';
 import {sessionsDir} from '../revive.ts';
@@ -133,6 +133,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 				const q=waits.filter(w=>w.team===b.team&&w.device===b.device&&w.handle===r.handle).sort((x,y)=>y.since-x.since)[0];
 				const token=q?.wait??(r.idle?`idle:${r.idle}`:undefined);return token?[{main:r.handle,token}]:[];
 			});
+			if(duty)signals.push(...switchReceipts(o.slot.stateDir,duty.id,b.device,b.reports));
 			await h.sendPool(b.team,b.device,{...nightHead(),op:'got',what:'status',seat:duty?handleOf(h.deviceId,duty.id):'-',signals,lines:o.busyLines?.()??[]}).catch((e:Error)=>o.log('report-status-failed',{text:e.message}));
 		}
 		if(!duty)return;
@@ -374,15 +375,19 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 							return {ok:true,text:`${until?'Drain until '+new Date(until).toISOString():'End drain'} queued. Check the next box report.`};
 						}
 						const rows=status?.rows??[];
-						const g=body.op==='give-check'?giveOf(body.give as Record<string,unknown>):undefined,query=g?.replaces??g?.to??String(body.main),hit=rows.filter(r=>r.handle.startsWith(query)||r.name===query);
+						const g=body.op==='give-check'?giveOf(body.give as Record<string,unknown>):undefined,query=g?.replaces??g?.to??String(body.main),hit=rows.filter(r=>r.handle.startsWith(query)||r.name===query).map(r=>r.handle);
 						if(g){
 							if(g.replaces&&status?.jobs===undefined)throw Error('Switch needs a newer sb on the box');
 							const pending=nightState(o.slot.stateDir).rules?.find(r=>r.device===t.id&&r.message.op==='drain')?.message;
 							const no=startRefusal({now:o.now(),until:Math.max(status?.drain??0,pending?.op==='drain'?pending.until:0)});if(no)throw Error(no);
 						}
 						if(g?.line)requestFor(g,'give-check',String(body.what),o.now());
+						if(!g&&!body.request)for(const line of status?.closed??[]){
+							const handle=line.split(' ')[0]!;
+							if(handle.startsWith(query)&&line.endsWith('(open work needs manual revival)')&&!hit.includes(handle))hit.push(handle);
+						}
 						if((!g||query!=='new')&&hit.length!==1)throw Error('name a unique report of this box');
-						if(!g){const result=await h.requestUnitStop(t.team,t.id,{handle:hit[0]!.handle,mode:'quit',reason:body.request?'report-wrap':'report-close'});return result.ok?{ok:true,text:'Request queued, not closed. Read the next box status.'}:result;}
+						if(!g){const result=await h.requestUnitStop(t.team,t.id,{handle:hit[0]!,mode:'quit',reason:body.request?'report-wrap':'report-close'});return result.ok?{ok:true,text:'Request queued, not closed. Read the next box status.'}:result;}
 						try{encodePool({op:'push',pushId:'0'.repeat(32),item:'p_aaaaaaaaaa',push:{repo:'x'.repeat(100),task:{subject:String(body.what),description:g.brief,anchor:String(body.check),metadata:{branch:g.branch,base:g.base,limits:g.limits}},posted:{at:o.now(),name:'x'.repeat(160)},give:g}});}catch{throw Error(`${g.files?.at(-1)?.name??'give'} does not fit; push a commit instead`);}
 						return {ok:true,text:'ready'};
 					}

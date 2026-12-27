@@ -2,7 +2,8 @@ import {execFile} from 'node:child_process';
 import {uptime} from 'node:os';
 import {startRefusal} from '../pool/night.ts';
 import {heldHere} from '../hold.ts';
-import {lineageHead} from '../pool/lineage.ts';
+import {saveReportMarks} from './boxnotice.ts';
+import {handedOver,lineageHead} from '../pool/lineage.ts';
 import {closeoutOf} from '../closeout.ts';
 import {readTopic,topicsDir} from '../topic.ts';
 import {join} from 'node:path';
@@ -30,6 +31,11 @@ export function boxLook(slot:Slot,now:()=>number,pickup?:()=>Promise<boolean>,lo
  const dir=slot.stateDir,cap=join(dir,'capacity');
  const saved=nightState(dir),boot=now()-uptime()*1000;
  const prior=new Set(Object.keys(saved.clocks));let startup=true;
+ // Death confirmation can take longer than this server instance lives.
+ if((saved.last??Infinity)<boot&&Object.values(saved.clocks).some(c=>c.work&&!c.restart)){
+  for(const c of Object.values(saved.clocks))if(c.work)c.restart=true;
+  saveReportMarks(cap,{night:saved});
+ }
  return async(h:LinkHolder|undefined,device:string|undefined,facts:MainFacts[],towers:Towers|undefined,allowed:(id:string,opened?:string)=>boolean,tell:(id:string,text:string)=>Promise<unknown>)=>{
   if(!h?.deviceId||!device)return;
   const t=h.resolveTeammate(device);
@@ -56,7 +62,7 @@ export function boxLook(slot:Slot,now:()=>number,pickup?:()=>Promise<boolean>,lo
    const free=!busy&&!queued&&!startRefusal({now:at,paused:!!(r.paused||c.pause)})&&!r.line&&!f.places?.length&&!f.commanding&&!['blocked','working'].includes(f.paneStatus??'')&&f.state==='idle'&&(dev.budget===undefined||dev.points+1<=dev.budget);
    const contact=Math.max(0,...items.filter(it=>it.from?.device===device&&it.from.give&&(it.claim?.by===id||it.from.recipient===id)).map(it=>Math.max(it.claim?.at??0,it.from?.reported??0)),...questions.filter(w=>w.raiser?.id===id&&(!isOpen(w)||w.noted)).map(w=>w.noted??w.at));
    const topic=readTopic(topicsDir(dir),id);
-   const exclude=!!(f.duty&&f.duty!=='coordinator'||r.standing||topic?.narrowed||topic?.by==='tower'&&topic.why!=='opened by the tower');
+   const exclude=!!(handedOver(dir,id)||f.duty&&f.duty!=='coordinator'||r.standing||topic?.narrowed||topic?.by==='tower'&&topic.why!=='opened by the tower');
    // Count only todos not accounted for by a give or ticket that can subsequently be returned.
    const assigned=new Set(work(id).map(it=>it.claim?.uid));
    const controlled=new Set(c.todos?.filter(t=>t.uid&&assigned.has(t.uid)).map(t=>t.id));

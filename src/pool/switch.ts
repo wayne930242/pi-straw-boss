@@ -6,6 +6,9 @@ import {readLines} from '../lineboard.ts';
 import {readWorkers} from '../server/workeropen.ts';
 import {readTopic,topicsDir} from '../topic.ts';
 import type {Probe} from '../stillruns.ts';
+import {commitHandoff} from '../transfer/handoff.ts';
+import {heirStatus} from '../transfer/receipt.ts';
+import {recoverOffer,releaseHeir,savePending} from '../transfer/pending.ts';
 import {monitorSource} from '../transfer/monitor.ts';
 import type {Kit} from '../state.ts';
 import {devicePool,findItem,updateItem} from './store.ts';
@@ -13,7 +16,7 @@ import {startRefusal} from './night.ts';
 import {receivedRefusal} from './target.ts';
 
 /** The server pins the validated give to a report. Only that pi can see its live turn and do its own handover. */
-export async function switchReport({guiDir:dir,cfg,me,s,pi}:Kit,ctx:ExtensionContext,delegate:()=>string|undefined,probe:Probe,handover:(path:string,model:string,check:()=>void,retained:{loop:boolean;monitor:boolean})=>Promise<string|undefined>){
+export async function switchReport({guiDir:dir,cfg,me,s,pi}:Kit,ctx:ExtensionContext,delegate:()=>string|undefined,probe:Probe,handover:(path:string,model:string,check:()=>void,retained:{loop:boolean;monitor:boolean})=>Promise<string|undefined>,settle?:(id:string)=>Promise<'closed'|'worked'|undefined>,took?:(id:string)=>boolean){
  const device=delegate(),id=me();if(!device||s.closing||s.stopped||s.handing)return false;
  const item=devicePool(dir)?.find(x=>x.state==='open'&&x.from?.device===device&&!x.from.ending&&x.from.switching?.id===id&&!x.from.switching.to);
  if(!item)return false;
@@ -34,6 +37,8 @@ export async function switchReport({guiDir:dir,cfg,me,s,pi}:Kit,ctx:ExtensionCon
   if(readTopic(topicsDir(dir),to)?.pick?.model===model)note('switch: handed over',to);
   return true;
  }
+ // Live status can be replaced while the seat is asleep. Keep the same notice until its digest is acknowledged.
+ if(pin.why.startsWith('switch notice: ')&&pin.announced!==pin.why)return true;
  let opening=false;
  const check=()=>{
   opening=false;
@@ -53,11 +58,32 @@ export async function switchReport({guiDir:dir,cfg,me,s,pi}:Kit,ctx:ExtensionCon
   const left=[keys.length&&`${keys.length} boss_watch`,loop&&'loop',monitor&&'monitor'].filter(Boolean).join(', ');
   const notice=`switch notice: ${item.id} leaves ${left} on the old main`;
   if(left&&pin.announced!==notice){note(notice);return true;}
-  const detail=left?`${notice}. Do not duplicate this work. Watch keys: ${JSON.stringify(keys)}.\n`:'';
+  const detail=left?`${notice}. Do not duplicate loops or monitors. Re-arm these watches; the old main forwards any lines it still receives. Watch keys: ${JSON.stringify(keys)}.\n`:'';
   const folder=join(dir,'give-files',item.id),path=join(folder,`switch-${f.pushId}.md`);mkdirSync(folder,{recursive:true,mode:0o700});
   writeFileSync(path,`The duty asked you to continue this main's work on ${model}. Resume its existing work, including pending waits and cars. The box delivers give ${item.id} separately.\n${detail}`,{mode:0o600});
   check();
   const to=await handover(path,model,check,{loop,monitor});if(to)note('switch: handed over',to);
- }catch(error){note(`switch waiting: ${String((error as Error).message).slice(0,100)}`,undefined,opening);}
+ }catch(error){
+  const pending=s.saved.pendingTransfer,kit={guiDir:dir,cfg,me,s,pi};
+  if(opening&&(pin.failures??0)>=2&&pending&&pending.from===id&&pending.handoff===join(dir,'give-files',item.id,`switch-${f.pushId}.md`)&&settle&&took){
+   // Never abandon a delivered prompt on a timeout. Dispose of this exact successor, not a new tab.
+   try{
+    const status=await heirStatus(kit,{main:pending.to,tab:pending.tab,pane:pending.pane});
+    if(status==='unknown')throw Error('unconfirmed successor');
+    const h=recoverOffer(kit,pending);
+    if(h!==pending)savePending(kit,h);
+    const outcome=status==='gone'?'closed':h.transferId?'worked':await settle(h.to);
+    if(s.saved.pendingTransfer!==h||me()!==id||s.stopped||!outcome)throw Error('unconfirmed successor');
+    if(outcome==='closed'){
+     if(h.transferId)throw Error('successor has custody');
+     releaseHeir(kit,h,true);savePending(kit,null);
+     note(`successor ${h.to} closed without working; original main continues`,undefined,true);
+    }else{
+     commitHandoff(kit,{main:h.to,tab:h.tab,pane:h.pane},h.transferId);took(h.to);
+     note(`successor ${h.to} has worked and continues; original main stepped down`,undefined,true);
+    }
+   }catch{note(`switch waiting: verify successor ${pending.to}`);}
+  }else note(`switch waiting: ${String((error as Error).message).slice(0,100)}`,undefined,opening);
+ }
  return true;
 }

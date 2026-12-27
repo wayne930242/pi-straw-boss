@@ -21,7 +21,8 @@ import {handleOf} from './unitstop.ts';
 import {reportCloseRefusal} from '../pool/give.ts';
 import {devicePool} from '../pool/store.ts';
 import {boxLook,pickupOn} from './boxlook.ts';
-import { boxSampler, postedSwitchNotices } from './boxreports.ts';
+import { dismissReport } from './boxnight.ts';
+import { boxSampler } from './boxreports.ts';
 import { tellVia } from "./boardpanel.ts";
 import { allyPort } from "./allyport.ts";
 import { placeOf, poolSink } from "./poolwire.ts";
@@ -839,7 +840,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			const sessions=await client.listSessions(), monitors=new Set(guiHost?.dialogs().hub.monitors().map(m=>m.pane));
 			return sampleReports(link.holder.deviceId,device,reportFacts,sessions,f=>waitsHub?.delegateHears(f.session,f.openedFor)===true,tellVia(()=>client,serverId(slot),'capacity_notice'),monitors);
 		},
-		status: async (team, device, units, mains,reports) => { if (!link?.holder) throw new Error("The link holder is not running"); const h=link.holder;await h.sendUnitStatus(team, device, units, mains,reports);if(reports&&h.deviceId)postedSwitchNotices(slot.stateDir,h.deviceId,device,reports); },
+		status: async (team, device, units, mains,reports) => { if (!link?.holder) throw new Error("The link holder is not running"); await link.holder.sendUnitStatus(team, device, units, mains,reports); },
 		notice: async (team, device, n) => { if (!link?.holder) throw new Error("The link holder is not running"); await link.holder.sendDialog(team, device, "notice", n); },
 		now, log: ({ event, ...rest }) => log.line(String(event), Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, typeof v === "number" || typeof v === "boolean" ? v : phrase(v, 200)]))),
 	}));
@@ -865,6 +866,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 				const h=link?.holder,hub=guiHost?.dialogs().hub;
 				if(!hub||!h?.deviceId||!h.reportDelegate(a.team,a.from)||a.mode!=='quit')return;
 				const f=reportFacts.find(x=>x.role==='main'&&x.duty!=='worker'&&handleOf(h.deviceId!,x.session)===a.handle);
+				if(!f&&a.reason==='report-close'){dismissReport(slot.stateDir,a.from,a.handle);return;}
 				if(!f||!waitsHub?.delegateHears(f.session,f.openedFor))return;
 				const id=f.session,member=(await client?.listSessions())?.find(x=>x.id===id),all=await panes(cfg.run),pane=all.find(p=>p.pane_id===member?.herdrLocation?.paneId);
 				if(!pane||pane.tokens?.sb_role!=='main'||pane.tokens.sb_opened_by?.startsWith('link:')&&pane.tokens.sb_opened_by!==`link:${a.from}`)return;

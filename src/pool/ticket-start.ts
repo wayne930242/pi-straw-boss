@@ -8,8 +8,8 @@ import { admitPoints, deviceRoom } from "../workercap.ts";
 import { boundRefusal } from "./bound.ts";
 import { importClaim } from "./claim-import.ts";
 import type { Item, ItemSource } from "./rule.ts";
-import { movesDir, newUid, readItem, readItems, poolKey, updateItem } from "./store.ts";
-import { settleGive, reserveTicket, ticketOwner } from "./tickets.ts";
+import { storeOf, movesDir, newUid, readItem, readItems, poolKey, updateItem } from "./store.ts";
+import { changeTicket, settleGive, reserveTicket, ticketOwner } from "./tickets.ts";
 
 type Bound = Item & { source: ItemSource };
 interface StartRequest { v: 1; sessionId: string; cwd: string; ticket: string; out?: unknown }
@@ -83,12 +83,20 @@ export async function giveTicket<T extends {text:string}>(kit:Kit,ask:Ask|undefi
   return out;
  }
  let seed=old?.session===session?old.giveSeed:undefined;
+ if(old?.session===session&&old.unconfirmedGive){
+  const store=storeOf(poolKey(cwd).project),binding=store.info()?.binding;
+  const matches=store.list().records.filter(r=>r.remote?.id.toLowerCase()===ticket.toLowerCase()&&(!binding||binding.source===r.remote.source&&binding.targets.includes(r.remote.target)));
+  const r=matches.length===1?matches[0]:undefined;
+  if(!r||r.local.state!=='claimed'||r.local.holder?.kind!=='user'||old.uid&&old.uid!==r.uid)throw Error(`Claim of ${ticket} is unconfirmed. Check the tracker. Do not claim again.`);
+  seed={subject:r.local.title,description:r.local.body??''};
+  if(!changeTicket(dir,key,old,{...old,uid:r.uid,giveSeed:seed,unconfirmedGive:undefined,poolStart:undefined}))throw Error('The ticket reservation changed. Read it again.');
+ }
  const held=seed?undefined:reserveTicket(dir,{session,cwd,ticket,now:cfg.now()});
  if(held&&'refusal' in held)throw Error(held.refusal);
  const check=await point(ask,ticket,key);
  if(check.refusal||kit.me()!==session){held?.release(true);throw Error(check.refusal??'Duty changed');}
  if(!seed){
-  if(!held?.pending())throw Error(`The reservation for ${ticket} changed.`);
+  if(!held?.beginGive?.())throw Error(`The reservation for ${ticket} changed.`);
   const result=await start(pi.events,{v:1,sessionId:session,cwd,ticket});
   if(!result)throw Error(`Claim of ${ticket} is unconfirmed. Check the tracker. Do not claim again.`);
   if('refusal' in result){held.release();throw Error((check.note??'')+result.refusal);}

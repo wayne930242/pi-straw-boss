@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {giveTick,type GiveDeps} from '../src/server/gives.ts';
 import {claimFile,findItem,putItem,updateItem} from '../src/pool/store.ts';
+import {queueDrain} from '../src/server/boxnight.ts';
 import {giveTurns,grantReady} from '../src/server/giveturn.ts';
 import {decide,sendDecision} from '../src/server/giveverdict.ts';
 import type {PoolBoxDeps} from '../src/server/poolbox.ts';
@@ -35,7 +36,9 @@ test('a give waits in the existing controller line, then one grant starts it and
  const g=giveOf({...request,line:'fixture',est:'1-2m',cap:'3m'}),it:Item={v:1,id,state:'sent',project,kind:'once',posted:{by:'desk',at:1},task:{subject:'check'},runs:0,history:[],device:{to:'lab',give:g},away:{team:'t',device:'lab',label:'lab',pushId:'a'.repeat(32),at:1,acked:2,give:g,round:1}};
  putItem(dir,project,id,()=>it);const sent:PoolWire[]=[],h={sendPool:async(_t:string,_d:string,m:PoolWire)=>{sent.push(roundtrip(m));}} as unknown as LinkHolder;
  let until=Date.now()+7200000;const now=()=>Date.now(),tick=()=>giveTurns(dir,now,h,device=>grantReady({device:'lab',at:now(),reports:{drain:until}},device,now()));
- await tick();assert.equal(sent.length,0);until=0;await tick();await tick();assert.deepEqual(sent.map(m=>m.op),['grant']);
+ await tick();assert.equal(sent.length,0);until=0;
+ await queueDrain(dir,'t','lab','2h',now(),async()=>{});await tick();assert.equal(sent.length,0,'a pending drain holds new work before the box reports it');
+ await queueDrain(dir,'t','lab','now',now()+1,async()=>{});await tick();await tick();assert.deepEqual(sent.map(m=>m.op),['grant']);
  const {key}=findItem(dir,id)!;updateItem(dir,key,id,undefined,x=>({...x,away:{...x.away!,finished:result}}));await tick();assert.equal(sent.length,1);
  const queued=decide(dir,id,'return','check again');
  await assert.rejects(sendDecision(dir,queued,{sendPool:async()=>{throw Error('lost');}},now),/lost/);

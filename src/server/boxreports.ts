@@ -11,18 +11,8 @@ import {waitFolders} from './boxwaits.ts';
 import {readWaits,isOpen} from './linkwaits.ts';
 import type {Slot} from './record.ts';
 import {readReportMarks,saveReportMarks} from './boxnotice.ts';
-import {devicePool,findItem,updateItem} from '../pool/store.ts';
-
-/** Only a row actually sent to this delegate permits the main to leave named watches behind. */
-export function postedSwitchNotices(dir:string,box:string,device:string,reports:Reports){
- const sent=reports.rows.filter(r=>r.stop?.startsWith('switch notice: '));if(!sent.length)return;
- for(const item of devicePool(dir)??[]){
-  const pin=item.from?.switching;
-  if(!pin||item.state!=='open'||item.from?.device!==device||!sent.some(r=>r.handle===handleOf(box,pin.id)&&r.stop===pin.why))continue;
-  const rec=findItem(dir,item.id);if(!rec)continue;
-  updateItem(dir,rec.key,item.id,undefined,x=>x.from?.pushId===item.from?.pushId&&x.from?.switching?.why===pin.why?{...x,from:{...x.from,switching:{...x.from.switching,announced:pin.why}}}:undefined);
- }
-}
+import {devicePool} from '../pool/store.ts';
+import {handedOver} from '../pool/lineage.ts';
 
 /** The same sampling pass feeds the box board and the idle threshold. No separate watch. */
 export function boxSampler(slot:Slot,version:string,now:()=>number,stops:ReadonlyMap<string,string>=new Map(),piOf?:(session:string)=>string|undefined,towerRuns:()=>number=()=>0){
@@ -38,7 +28,7 @@ export function boxSampler(slot:Slot,version:string,now:()=>number,stops:Readonl
  const request=nightState(slot.stateDir).drain;
  const stale=!!drain&&dev.at<=(request?.received??request?.at??0);
  const idleOpen=dev.mains.filter(m=>m.open&&facts.some(f=>f.session===m.session&&f.state==='idle'&&!f.workers.length)).length;
- const busy=stale||jobs>0||towerRuns()>0||dev.points>0||monitors.size>0||dev.mains.some(m=>m.line)||facts.some(f=>f.state!=='idle'||f.workers.length||f.places?.length||f.commanding||f.background||['working','blocked'].includes(f.paneStatus??''))||pool.some(i=>i.state==='claimed'&&!i.from?.finished);
+ const busy=stale||jobs>0||towerRuns()>0||dev.points>0||monitors.size>0||dev.mains.some(m=>m.line&&!facts.some(f=>f.session===m.session&&f.places?.some(p=>p.queue==='line'&&p.at==='waiting')))||facts.some(f=>f.state!=='idle'||f.workers.length||f.places?.some(p=>p.queue!=='line'||p.at!=='waiting')||f.commanding||f.background||['working','blocked'].includes(f.paneStatus??''))||pool.some(i=>i.state==='claimed'&&!i.from?.finished);
  const current=new Set<string>(),listed=new Set<string>();
  const retained=new Set([...sessions.map(s=>s.id),...caps.map(c=>c.session)]);
  room=dev.points<(dev.budget??1)?room??at:undefined;
@@ -50,7 +40,7 @@ export function boxSampler(slot:Slot,version:string,now:()=>number,stops:Readonl
  const why=r&&c?reason(f,r,c,at,monitors.has(s.herdrLocation?.paneId??'')):'unknown',moved=r?.moved??f.worked??f.fileMtime??at;
  const since=Math.max(moved,idle.get(s.id)??moved);
  if(['none','wake','watch','wait','stopped'].includes(why)&&!f.workers.length&&!r?.line&&!r?.paused)idle.set(s.id,since);else if(why!=='turn'||told.get(s.id)!==since)idle.set(s.id,at);
- const resting=!r?.paused&&reportIdle(why,since,at,f.workers.length,!!r?.line);
+ const resting=!handedOver(slot.stateDir,f.session)&&!r?.paused&&reportIdle(why,since,at,f.workers.length,!!r?.line);
  if(!drain&&resting&&told.get(s.id)!==since){const result=await tell(s.id,`capacity idle · No progress for ${Math.floor((at-since)/60000)} min (${why}). Check ready work and outstanding questions. Your duty has the same report.`);if(result==='delivered'||result==='queued')told.set(s.id,since);}
  if(c)listed.add(s.id);
  const todos=(c?.todos??[]).map(t=>{const k=`${s.id}:${t.uid??t.id}:${t.subject}`,first=ages.get(k)??c!.updated;current.add(k);ages.set(k,first);return {id:t.id,subject:t.subject,at:first,on:t.on};}).sort((a,b)=>a.at-b.at);

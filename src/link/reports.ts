@@ -40,9 +40,10 @@ export function parseReports(text:string):Reports {
  return p;
 }
 export type DigestMarks=[string,{at:number;lines:string[]}][];
+export const digestId=(line:string)=>createHash('sha256').update(line).digest('hex');
 export function seatDigest(saved:DigestMarks=[],save?:(marks:DigestMarks)=>void){
  const seen=new Map(saved);
- const id=(line:string)=>createHash('sha256').update(line).digest('hex');
+ const id=digestId;
  return (key:string,now:number,lines:string[],defer?:(commit:()=>void)=>void)=>{
   const duty=key.indexOf(':');let changed=false;
   if(duty>=0)for(const k of seen.keys())if(!k.endsWith(key.slice(duty)))changed=seen.delete(k)||changed;

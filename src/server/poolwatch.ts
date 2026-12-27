@@ -6,7 +6,7 @@ import {draining} from '../boxstart.ts';
 import {recoveredGive} from './gives.ts';
 import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
-import { lineageHead, posterLineages, sessionFile } from "../pool/lineage.ts";
+import { handedOver, lineageHead, posterLineages, sessionFile } from "../pool/lineage.ts";
 import { dueMoves, sweepMoves } from "../pool/post.ts";
 import { type Away, type Claim, claimable, closedText, DEAD_HOLD_MS, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy, withHistory } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
@@ -159,6 +159,8 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		const { facts, file, copy, parked } = holderOf(it, now), verdict = leaseVerdict(facts, now);
 		if ((facts.kind === "live" || facts.kind === "handed") && it.claim!.deadSince !== undefined) updateItem(d.stateDir, key, it.id, n, (x) => (({ deadSince: _d, ...c }) => ({ ...x, claim: c }))(x.claim!)); // seen live again: a later death gets its own 30 minutes (review F006)
 		if (parked) return; // not even a car result releases a claim while its copy is parked
+		// A dead main cannot reclaim its work until the drain permits a revival.
+		if (facts.kind === 'dead' && !facts.completed && draining(d.stateDir, now)) return void updateItem(d.stateDir, key, it.id, n, x => ({ ...x, claim: { ...x.claim!, deadSince: now } }));
 		if (facts.kind === "dead" && it.claim!.deadSince === undefined) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, deadSince: now } }));
 		const bare = (facts.kind === "live" || facts.kind === "handed") && it.claim!.imported === undefined && carried.length > 0; // its sender is here, but no list has a copy (retake)
 		const gone = bare || facts.kind === "dead" || facts.kind === "closed" || facts.kind === "closedout", cars = !gone ? [] : copy && copy.status !== "deleted" ? ridingLinks(copy) : carried;
@@ -213,7 +215,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		// Only unsolicited offers wait for a manual first turn. Directed items bypass `offers`; dispatch and existing work keep their own wakes.
 		const wait = f.manual && (!c?.turnPid || c.turnPid !== f.manual.pid) && !c?.open && !dev?.unattended && !d.autoOn?.();
 		return {
-			session: f.session, name: f.name, kind: f.duty ?? "coordinator", tabMain: f.role === "main", paused: Boolean(c?.pause), held, paneStatus: f.paneStatus, brokerIdle: f.state === "idle",
+			session: f.session, name: f.name, kind: f.duty ?? "coordinator", tabMain: f.role === "main" && !handedOver(d.stateDir, f.session), paused: Boolean(c?.pause), held, paneStatus: f.paneStatus, brokerIdle: f.state === "idle",
 			doing: c?.doing.length ?? 0, ready: (c?.ready ?? []).filter((j) => j.until === undefined || j.until <= now).length, runs: f.workers.length + (f.background ? 1 : 0) + (f.commanding ? 1 : 0) + (f.places ? 1 : 0),
 			covers: (it) => covers(f.session, it), offers: (it) => !wait && offers(f.session, it), fits: (it) => !(dev?.unattended && budget !== undefined) || dev.points + (it.task.points ?? 1) <= budget, idleSince: f.worked ?? f.fileMtime,
 		};

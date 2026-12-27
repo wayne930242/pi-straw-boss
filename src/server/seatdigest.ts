@@ -1,12 +1,21 @@
 import {join} from 'node:path';
 import {claimLine,markClaimTold} from './boxnight.ts';
-import {seatDigest,type Reports} from '../link/reports.ts';
+import {digestId,seatDigest,type DigestMarks,type Reports} from '../link/reports.ts';
 import {restrictLabel} from '../link/text.ts';
 import {devicePool,findItem,updateItem} from '../pool/store.ts';
 import {readReportMarks,saveReportMarks} from './boxnotice.ts';
 
 type Sample={device:string;label:string;reports:Reports;at:number};
 /** The minute look calls this with the seat it just verified. A failed post retains all unsent lines. */
+export function switchReceipts(dir:string,duty:string,device:string,reports:Reports){
+ const marks:DigestMarks=readReportMarks(join(dir,'capacity')).digest??[];
+ const sent=new Map(marks).get(`${device}:${duty}`)?.lines;
+ return reports.rows.flatMap(row=>{
+  if(!row.stop?.startsWith('switch notice: '))return [];
+  const id=digestId(`${row.handle} ${row.stop}`);
+  return sent?.includes(id)?[{main:row.handle,token:`switch:${id}`}]:[];
+ });
+}
 export function seatReporter(dir:string){
  const folder=join(dir,'capacity');
  const digest=seatDigest(readReportMarks(folder).digest,marks=>saveReportMarks(folder,{digest:marks}));

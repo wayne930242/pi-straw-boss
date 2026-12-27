@@ -2,6 +2,9 @@ import {randomBytes} from 'node:crypto';
 import {join} from 'node:path';
 import type {PoolIn} from '../link/holdertypes.ts';
 import type {PoolWire} from '../link/pool.ts';
+import {devicePool,findItem,updateItem} from '../pool/store.ts';
+import {digestId} from '../link/reports.ts';
+import {handleOf} from './unitstop.ts';
 import {lineageHead} from '../pool/lineage.ts';
 import {untilInput} from '../pool/timeblock.ts';
 import {drainUntil} from '../boxstart.ts';
@@ -13,7 +16,7 @@ type RecordOfSelf={team:string;device:string;label?:string;message:Self;sent?:nu
 type Send=(team:string,device:string,message:PoolWire)=>Promise<void>;
 interface Clock {
  id?:string;name?:string;last?:number;silent?:number;token?:string;death?:string;work?:boolean;contact?:number;closed?:boolean;restart?:boolean;localWork?:boolean;
- deferUntil?:number;failures?:number;retryAt?:number;failed?:boolean;wake?:number;reserved?:number;job?:boolean;rest?:number;
+ dismissed?:boolean;deferUntil?:number;failures?:number;retryAt?:number;failed?:boolean;wake?:number;reserved?:number;job?:boolean;rest?:number;
 }
 interface StopNotice {pushId:string;id:string;ticket:string;last:number;at:number;worked?:boolean;absent?:number;checked?:number}
 interface Night {
@@ -30,6 +33,14 @@ export function nightState(dir:string):Night {
 }
 function change(dir:string,fn:(state:Night)=>void){
  const state=nightState(dir);fn(state);saveReportMarks(join(dir,'capacity'),{night:state});
+}
+export function dismissReport(dir:string,device:string,handle:string){
+ let dismissed=false;
+ change(dir,n=>{
+  const c=n.clocks[handle];if(n.device!==device||!c?.failed)return;
+  c.failed=false;c.dismissed=dismissed=true;
+ });
+ return dismissed;
 }
 export const nightHead=()=>({pushId:randomBytes(16).toString('hex'),item:'p_aaaaaaaaaa',round:1});
 const same=(a:string,b:string)=>a.toUpperCase()===b.toUpperCase();
@@ -56,7 +67,7 @@ async function tellStop(dir:string,r:StopNotice,tell:(id:string,text:string)=>un
   if(result===true||result==='delivered'||result==='queued')change(dir,n=>{n.stops=n.stops?.filter(x=>x.pushId!==r.pushId);});
  }catch{/* The next eligible look tries again. */}
 }
-export function receiveNight(dir:string,m:PoolIn,delegate:boolean,controller:boolean,now:number,peer?:{box:string;tell?:(id:string,text:string)=>unknown}):PoolWire[]{
+export function receiveNight(dir:string,m:PoolIn,delegate:boolean,controller:boolean,now:number,peer?:{box:string;tell?:(id:string,text:string)=>unknown},box?:string):PoolWire[]{
  const {message:q,team,from:device}=m;
  if(q.op==='drain'){
   if(!delegate||!m.fromAttended||m.level!=='dispatch'||q.until!==0&&(q.until<=q.at||q.until-q.at>MAX_DRAIN))return [];
@@ -96,7 +107,13 @@ export function receiveNight(dir:string,m:PoolIn,delegate:boolean,controller:boo
   n.device=device;n.lines=q.lines;
   if(n.seat!==q.seat){n.vacant=q.seat==='-'?0:undefined;n.vacantAt=now;for(const c of Object.values(n.clocks)){c.silent=undefined;c.token=undefined;}}
   n.seat=q.seat;
-  for(const {main,token} of q.signals??[]){const c=n.clocks[main]??={};if(c.token!==token){c.token=token;c.silent=0;c.last=now;}}
+  for(const {main,token} of q.signals??[]){
+   if(token.startsWith('switch:')){
+    if(box&&q.seat!=='-')ackSwitch(dir,box,device,main,token);
+    continue;
+   }
+   const c=n.clocks[main]??={};if(c.token!==token){c.token=token;c.silent=0;c.last=now;}
+  }
  });
  if(q.op==='got'&&q.what==='self')change(dir,n=>{
   const row=n.sent.find(r=>r.team===team&&r.device===device&&r.message.pushId===q.pushId&&r.message.round===q.round);
@@ -126,6 +143,15 @@ export async function queueDrain(dir:string,team:string,device:string,value:unkn
 export async function queueRule(dir:string,team:string,device:string,text:string,now:number,send:Send){
  change(dir,n=>{n.rules=[...(n.rules??[]).filter(x=>x.device!==device||x.message.op!=='rule'),{team,device,message:{...nightHead(),op:'rule',text,at:now}}];});
  await flushRules(dir,now,send);
+}
+/** A live status post isn't a receipt. Only the seat's committed digest echoes the exact notice. */
+function ackSwitch(dir:string,box:string,device:string,main:string,token:string){
+ for(const item of devicePool(dir)??[]){
+  const pin=item.from?.switching;
+  if(!pin||item.state!=='open'||item.from?.device!==device||!pin.why?.startsWith('switch notice: ')||handleOf(box,pin.id)!==main||token!==`switch:${digestId(`${main} ${pin.why}`)}`)continue;
+  const rec=findItem(dir,item.id);if(!rec)continue;
+  updateItem(dir,rec.key,item.id,undefined,x=>x.from?.pushId===item.from?.pushId&&x.from?.switching?.why===pin.why?{...x,from:{...x.from,switching:{...x.from.switching,announced:pin.why}}}:undefined);
+ }
 }
 export async function flushSelf(dir:string,now:number,send:Send){
  await Promise.all(nightState(dir).sent.map(async r=>{
@@ -210,8 +236,8 @@ export async function nightLook(dir:string,o:NightLook){
    // A failed join can move the file. Only a live main starts a new retry budget.
    if(row.restart)c.restart=true;
    if(row.death)c.localWork??=!!c.work;
-   if(!row.death){c.restart=undefined;c.localWork=row.localWork??row.open;c.death=undefined;c.failures=0;c.retryAt=undefined;c.failed=false;}
-   if(!row.open)c.failed=false;
+   if(!row.death){c.dismissed=undefined;c.restart=undefined;c.localWork=row.localWork??row.open;c.death=undefined;c.failures=0;c.retryAt=undefined;c.failed=false;}
+   if(!row.open||c.dismissed)c.failed=false;
    else if(row.stale||row.death&&(c.failures??0)>=3)c.failed=true;
    const facts:Candidate={id,capable:true,free:row.free,missing:n.missing,looks:n.looks,silent:c.silent,vacant:n.vacant,frozen:row.frozen,dead:!!row.death,open:row.open,revived:c.death===row.death||row.stale,restart:row.restart||c.restart,exclude:row.exclude,offset:o.offset,rest:c.rest??row.rest??0,failures:c.failures,retryAt:c.retryAt};
    const job=row.job??row.working??!row.free;

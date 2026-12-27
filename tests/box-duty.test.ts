@@ -138,6 +138,13 @@ test('a parked report waits for a real wire answer, not a told receipt; its ques
 	assert.equal((await parkResolver(r.root,Date.now(),[])('wait:111111111111')).unknown,true);
 });
 
+test('the duty can close a failed report by its handle even with no live row',async t=>{
+ const r=rig(t),leave=r.seat();t.after(leave);const handle='a'.repeat(16),calls:unknown[]=[];
+ const link={policyMode:()=> 'attended',config:()=>({}),holder:{resolveTeammate:()=>({ok:true,id:'box',team:'t'}),attendedOf:()=>false,capsFor:()=>['report.v1'],boxReports:()=>[{team:'t',device:'box',reports:{rows:[],closed:[`${handle} test (open work needs manual revival)`]}}],requestUnitStop:async(_t:string,_id:string,q:unknown)=>{calls.push(q);return {ok:true};}}};
+ const panes=['alpha','beta'].map(pane_id=>({pane_id,workspace_id:'w1',tokens:{sb_role:'main',sb_duty:'standing'}}));
+ const hub=startLinkWaits({slot:r.slot,env:{},now:Date.now,log(){},run:(async()=>JSON.stringify({result:{panes}})) as never,sessions:async()=>panes.map(p=>({id:p.pane_id,herdrLocation:{paneId:p.pane_id}})) as never,towers:()=>undefined,link:()=>link as never,stops:[],tickMs:false});
+ assert.ok((await hub.op({op:'report-stop',device:'box',main:handle},'beta')).ok);assert.deepEqual(calls,[{handle,mode:'quit',reason:'report-close'}]);
+});
 test('the seat alone drains an upgraded box and sees the deadline before assigning a ticket',async t=>{
  const r=rig(t),leave=r.seat();t.after(leave);let current=false;const sent:unknown[]=[];
  const link={policyMode:()=> 'attended',config:()=>({}),holder:{resolveTeammate:()=>({ok:true,id:'box',team:'t'}),attendedOf:()=>false,capsFor:()=>['report.v1'],sendPool:async(_:string,__:string,m:unknown)=>{sent.push(m);},boxReports:()=>[{team:'t',device:'box',reports:{rows:[{name:'alpha',handle:'a'.repeat(16)}],...(current&&{jobs:0})}}]}};

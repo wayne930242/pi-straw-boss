@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { boxRecord } from '../seat.ts';
 import { StoreBusy, type WorkRecord } from "@weihung1017/work-store";
 import { safeSession } from "../board.ts";
 import { ticketsOf } from "../claims.ts";
@@ -80,14 +81,26 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 		const change = (next?: TicketClaim) => changeTicket(d.stateDir, key, claim, next);
 		const uid = claim.uid ?? (snapshot ??= store.list()).records.find(r => inProject(r, claim))?.uid;
 		const closed = !memo.records.some(x => idOfFile(x.record.file) === head) && !memo.closeouts.some(x => x.record.main.session === head);
-		let notice: Notice | undefined, found = false;
+		const orphan = claim.giveSeed && !live;
+		let notice: Notice | undefined, found = false, ended = false;
 		if (uid) store.transact(uid, "pool", r => {
 			if (inProject(r, claim)) {
 				found = true;
-				notice = reconcile(claim, r, head, live || inFlight(where), closed && where?.is === "back", now, change);
+				if (!orphan || r.local.state !== 'claimed') notice = reconcile(claim, r, head, live || inFlight(where), closed && where?.is === "back", now, next => {
+					if (!next) ended = true;
+					return change(next);
+				});
 			}
 			return undefined;
 		});
+		// A known closure wins. Otherwise keep a confirmed but unsent give, even without a bound store.
+		if (orphan && !ended) {
+			if (!found && uid && store.tombs().has(uid)) { change(); continue; }
+			const seat = boxRecord(d.stateDir), next = seat.owner() ?? seat.read().heir;
+			if (next && d.live().has(next)) change({ ...claim, session: next, dead: undefined });
+			else if (now - claim.at >= 86400000 && await d.tellTower(workspace(), `sb: ticket ${claim.ticket} in ${project} is still In Progress at the source. Its duty is gone and the give was not sent.`, `unsent:${key}:${claim.ticket}:${claim.at}`)) change();
+			continue;
+		}
 		if (!found && !claim.giveSeed && now - claim.at >= START_MS) {
 			// A start may have landed since the directory read. A bad *known* uid throws in transact above;
 			// an unrelated unreadable record or tomb index must not extend an unconfirmed reservation.

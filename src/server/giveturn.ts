@@ -1,3 +1,4 @@
+import {nightState} from './boxnight.ts';
 import {lineOf} from '../lines.ts';
 import {adopt,changed,join,start,end} from '../lineops.ts';
 import {parseTurn} from './turnargs.ts';
@@ -24,6 +25,8 @@ export async function giveTurns(dir:string,now:()=>number,h:LinkHolder,online:(i
  if(prior)end(t,line,by,prior.id,a?.finished?'done':'failed',now());return;
  }
  if(a.granted)return;
+ const drain=nightState(dir).rules?.find(r=>r.device===a.device&&r.team===a.team&&r.message.op==='drain')?.message;
+ if(!prior?.startedAt&&drain?.op==='drain'&&drain.until>now())return;
  const id=prior?.id??join(t,line,requestFor(g,session,it.task.subject,now()),by,now()).id;
  return it.state==='sent'&&online(a.device)&&start(t,line,by,id,now()).started?id:undefined;
  });

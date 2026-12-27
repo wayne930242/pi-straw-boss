@@ -19,7 +19,7 @@ import type {PoolBoxDeps} from './poolbox.ts';
 import {readWorkers} from './workeropen.ts';
 import type {MainFacts} from '../capacity.ts';
 import {OPENING_MS} from '../pool/open.ts';
-import {lineageHead} from '../pool/lineage.ts';
+import {handedOver,lineageHead} from '../pool/lineage.ts';
 import {closeoutOf} from '../closeout.ts';
 import {readRecords} from '../roles.ts';
 import {idOfFile} from '../stragglerscan.ts';
@@ -201,7 +201,7 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  const pin=f.switching,successor=pin&&(pin.to??records.find(({record})=>idOfFile(record.file)===pin.id)?.record.handedOver?.to);
  if(pin&&!successor){if(!targets.some(m=>m.session===pin.id))await settle(missing(pin.id));else present();return;}
  const targetId=lineageHead(dir,successor??(original.length===1?original[0]!:query));
- const matches=targets.filter(m=>(m.session===targetId||!pin&&(m.name===query||handleOf(local.box,m.session).startsWith(query)))&&lineageHead(dir,m.session)===m.session);
+ const matches=targets.filter(m=>(m.session===targetId||!pin&&(m.name===query||handleOf(local.box,m.session).startsWith(query)))&&!handedOver(dir,m.session));
  if(!fresh&&!matches.length){
   await settle(missing(targetId));
   return;

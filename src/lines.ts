@@ -1,6 +1,8 @@
 import { mkdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { capDir, clock, readDevice } from "./capacity.ts";
+import { readItems, readPools } from './pool/store.ts';
+import { heldTickets } from './pool/tickets.ts';
+import { capDir, clock, readCaps, readDevice } from "./capacity.ts";
 import { heavyLog, serverLives } from "./heavyslots.ts";
 import { ANSWER_MS, able, barrier, bookedAt, SHORT_MS, shortFirst } from "./lineforecast.ts";
 import { barredText, clashText, passedText, twinText } from "./linetext.ts";
@@ -302,8 +304,6 @@ export function openLine(d: LineDeps) {
 	function config(): { width: number; pause?: Pause } {
 		const c = parse(read(join(dir, "line.json"))), p = object(c) && object(c.pause) ? c.pause : undefined;
 		const width = object(c) && Number.isSafeInteger(c.width) && (c.width as number) >= 1 && (c.width as number) <= 64 ? (c.width as number) : 1;
-		const drain = d.stateDir && drainUntil(d.stateDir, now());
-		if (drain) return { width, pause: { why: `box draining until ${new Date(drain).toISOString()}`, at: now(), until: drain, boss: true } };
 		const until = typeof p?.until === "string" ? Date.parse(p.until) : p?.until, ends = num(until) ? until : undefined;
 		return { width, ...(p && !(ends !== undefined && ends <= now()) ? { pause: { why: str(p.why) ? p.why : "", ...(ends !== undefined ? { until: ends } : {}), at: num(p.at) ? p.at : now(), ...(str(p.by) ? { by: p.by } : {}), ...(p.boss === true ? { boss: true as const } : {}), ...(num(p.told) ? { told: p.told } : {}) } } : {}) };
 	}
@@ -400,7 +400,22 @@ export function openLine(d: LineDeps) {
 		return marked.some((w) => w.short) ? shortFirst(marked.map((w, base) => ({ ...w, base })), now()) : marked;
 	}
 	const lookOf = (s: ReturnType<typeof scan>): LineLook => {
-		const l: LineLook = { line: d.line, ...config(), holders: s.holders, waiters: ordered(s) }, room = free(l), next: Entry[] = [];
+		const l: LineLook = { line: d.line, ...config(), holders: s.holders, waiters: ordered(s) };
+		const state=d.stateDir,drain=state&&drainUntil(state,now());
+		if(state&&drain&&!l.pause){
+			// A drain is not a line pause: an existing claim may still need a test turn.
+			const caps = readCaps(join(state, 'capacity'), now(), true);
+			const begun = new Set(caps.filter(c => c.doing.length || c.tickets?.some(t => t.status === 'in_progress')).map(c => c.session));
+			const pools = readPools(state);
+			for (const p of pools) for (const it of readItems(state, p.key)) {
+				if (it.state === 'claimed' && it.claim && !it.from?.finished) begun.add(lineageHead(state, it.claim.by));
+			}
+			const allowed = (e: Entry) => begun.has(e.session) || pools.some(p => heldTickets(state, p.key, id => lineageHead(state, id) === e.session));
+			l.waiters = l.waiters.map(w => allowed(w.entry) ? w : { ...w, unmet: true });
+			l.holders = l.holders.map(h => h.entry?.state === 'offered' && !allowed(h.entry) ? { ...h, barred: 'drain' } : h);
+			if (!l.waiters.some(able) && !l.holders.some(h => h.entry && allowed(h.entry))) l.pause = { why: `box draining until ${new Date(drain).toISOString()}`, at: now(), until: drain, boss: true };
+		}
+		const room = free(l), next: Entry[] = [];
 		return {
 			...l,
 			holders: l.holders.map((h) => ((b) => (b ? { ...h, barred: b.id } : h))(h.entry && h.entry.startedAt === undefined ? barrier({ ...l, holders: l.holders.filter((x) => x !== h) }, h.entry, now()) : undefined)),

@@ -122,6 +122,11 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		const why = refused ?? (quit ? { reason: quit } : undefined);
 		send({ type: "close-main-result", to: from, reqId, accepted: !why, ...(why ?? {}) });
 	};
+	const settleSwitch = (from: string) => {
+		if (!s.joined || !s.isMain || s.isTower || s.saved.handoverFrom !== from || s.stopped || s.closing) return { accepted: false };
+		if (s.saved.heirWorked || turn?.running() || check() || s.saved.successor) return { accepted: false, busy: true };
+		return { accepted: !closeSelf(false, 'done') };
+	};
 	const onEvent = (event: Event) => {
 		const p = event.payload, from = event.fromSessionId;
 		if (event.type !== "message" || p?.version !== 1 || !from || typeof p.reqId !== "string" || p.reqId.length > 64) return;
@@ -129,6 +134,7 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		if (p.type === "retire-train" && p.to === me() && p.proof) void answer(from, p.reqId, false, p.proof);
 		if (p.type === "watch" && p.to === me()) void (onWatch?.(from, p) ?? Promise.resolve(false)).catch(() => false).then((accepted) => send({ type: "watch-result", to: from, reqId: p.reqId, accepted }));
 		if (p.type === "took-over" && p.to === me()) send({ type: "took-over-result", to: from, reqId: p.reqId, accepted: onTook?.(from) === true });
+		if (p.type === 'settle-switch' && p.to === me()) send({ type: 'settle-switch-result', to: from, reqId: p.reqId, ...settleSwitch(from) });
 		if (p.type === 'take-handoff' && p.to === me()) send({ type: 'take-handoff-result', to: from, reqId: p.reqId, ...acceptHandoff({ s, cfg, pi, me }, from, p.active, p.through) });
 		const a = answers.get(p.reqId);
 		if (a && !a.result && a.type === p.type && a.from === from && p.to === me() && typeof p.accepted === 'boolean') a.result = { from, accepted: p.accepted, ...(typeof p.reason === 'string' && { reason: p.reason.slice(0, 300) }), ...(p.busy === true && { busy: true }) };
@@ -180,6 +186,10 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		onWatch: (handler: NonNullable<typeof onWatch>) => void (onWatch = handler),
 		/** The old main's side of a takeover (rotclose.ts): whether `from` is its successor, which this main then closes itself for. */
 		onTook: (handler: NonNullable<typeof onTook>) => void (onTook = handler),
+		async settleSwitch(to: string) {
+			const reply = await query(to, 'settle-switch', {});
+			return reply?.accepted ? 'closed' as const : reply?.busy ? 'worked' as const : undefined;
+		},
 		async notify(to: string, payload: { text: string; key: string; state: string } | { active: boolean; through: number } | Record<string, never>, type = 'watch'): Promise<boolean> {
 			const reply = channel && await query(to, type, payload);
 			if (type === 'take-handoff' && reply?.reason && !reply.accepted) throw new Error(`Unresolved handover: ${reply.reason}`);

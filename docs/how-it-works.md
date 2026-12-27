@@ -486,13 +486,16 @@ A reported owner stops the claim.
 The ticket supplies `what` and `brief` unless the duty supplies them, and the brief tells the recipient not to claim again.
 If sb says “claimed, not sent”, repeat the call to send the same work without another tracker claim.
 If a box refuses a give, repeating the call sends the returned item's text and retires the old copy. Dropping the item leaves the ticket In Progress at the source.
-An unconfirmed claim is different: check the tracker first.
+If the claim went unanswered, repeat the call. sb reads the ticket again and sends it only if the project record confirms the claim. It does not ask the tracker to claim it twice.
+If the duty disappears with a claimed ticket still to send, the next duty can retry it. After 24 hours without a replacement, the tower gets the ticket number.
 
 **Switch a main's model.** Use `pool {action:"post", device, to:"new", replaces:"<main>", model, what, brief, check}` with a model in the box's `workers.models`.
 The duty cannot switch a standing main.
 The named main finishes its turn and hands over under the same name.
-If the successor fails to start, sb tries twice more at five-minute intervals. After the third failure the old main keeps its work and the duty gets one refusal.
-The handover transfers supported monitors and loops. Before switching, the box reports any watches, loops or monitors that must stay on the old main. The handoff names them so the successor does not start them twice.
+If the successor fails to start or acknowledge the handoff, sb tries twice more at five-minute intervals. It never opens a second successor to retry a missing receipt.
+After three failures the duty gets one refusal. If the successor has done nothing, sb closes it and the old main continues. If the successor has started work, it keeps the work and the old main steps down.
+The handover transfers supported monitors and loops. For anything that must stay behind, the box waits for the duty to receive the notice before switching. The handoff tells the successor which watches to set again and which loops and monitors not to duplicate.
+A main that handed over, even by its own `boss_handover`, takes no new work. While its watches last, it forwards each line to its successor.
 Its successor takes over the todo list, waits, gives, claims and cars before taking the new give.
 `board_read {only:"boxes"}` shows the model in use and what still holds up a switch, such as a turn on a line, a dialog or a running child.
 
@@ -501,10 +504,12 @@ Give a duration or an ISO deadline at most four hours ahead.
 The box stops taking work once it receives the request and lets running work finish.
 Read `board_read {only:"boxes"}` for confirmation, the deadline and the job count.
 The count includes link jobs, evidence queries and scripts registered with `pool run`, such as remote gates and CI shards.
-New turns wait on the line. The controller also holds line grants for the box. Tower routes and new evidence queries get a refusal with the deadline.
+A main can still take a turn on a line to finish a give, a claimed ticket or a todo in progress. New work waits, including gives on the controller's line. A waiting place alone does not prevent `empty`.
+Tower routes and new evidence queries get a refusal with the deadline.
 An answer, the end of a wait or a teammate's message can still wake a main.
 Wait for a fresh report that says `empty`. Tower runs count as work; an idle main's open todos do not. The header counts idle mains with open todos separately.
-If the box reboots, sb waits until the drain ends to revive mains with open work. Time spent draining does not count against their gives or ticket claims.
+If the box reboots, sb waits until the drain ends to revive mains with open work. Time spent draining does not count against their gives, local pool items or ticket claims.
+If a report says “open work needs manual revival”, the duty can dismiss that warning with `boss_close_wrapped {device, main:"<handle>"}`. Closing a dead report does not complete its work.
 The drain expires even if the controller sleeps or either server restarts.
 Repeat the call to set a new deadline, or use `until:"now"` to end it early.
 

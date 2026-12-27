@@ -75,14 +75,7 @@ export async function handoff(k: Pick<Kit, 'pi' | 's' | 'guiDir' | 'me' | 'cfg'>
 		await verifyHeir(k, { ...next, transferId });
 		current();
 		if (!transferId && check()) throw new Error('Monitor work started during handover');
-		const successor = { pane: next.pane, tab: next.tab, at: cfg.now(), main: next.main, ...(transferId && { transferId }) };
-		pi.appendEntry(ENTRY, { successor, pendingTransfer: null });
-		s.saved.successor = successor;
-		s.saved.pendingTransfer = null;
-		if (s.file) try {
-			markHandedOver(guiDir, s.file, { at: successor.at, to: next.main, tab: next.tab, pane: next.pane });
-			clearHeir(guiDir, from);
-		} catch { /* The saved entry repairs the role on its next write. Keep the heir until then (G5). */ }
+		commitHandoff(k, next, transferId);
 		return next;
 	} catch (error) {
 		if (!target || s.stopped || me() !== from || (target.file !== undefined && (s.file ?? null) !== target.file)) throw error;
@@ -99,4 +92,16 @@ export async function handoff(k: Pick<Kit, 'pi' | 's' | 'guiDir' | 'me' | 'cfg'>
 		if (keep) throw new Error(`${unresolvedHandoff(keep)} ${String(error)}`);
 		throw error;
 	}
+}
+
+export function commitHandoff({ pi, s, cfg, guiDir, me }: Pick<Kit, 'pi' | 's' | 'cfg' | 'guiDir' | 'me'>, next: Pick<Successor, 'main' | 'tab' | 'pane'>, transferId?: string) {
+	const successor = { pane: next.pane, tab: next.tab, at: cfg.now(), main: next.main, ...(transferId && { transferId }) };
+	pi.appendEntry(ENTRY, { successor, pendingTransfer: null });
+	s.saved.successor = successor;
+	s.handedHere = { from: me(), to: next.main };
+	s.saved.pendingTransfer = null;
+	if (s.file) try {
+		markHandedOver(guiDir, s.file, { at: successor.at, to: next.main, tab: next.tab, pane: next.pane });
+		clearHeir(guiDir, me());
+	} catch { /* The saved entry repairs the role on its next write. Keep the heir until then (G5). */ }
 }

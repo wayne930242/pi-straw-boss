@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {boxWorld} from './box-world.ts';
 import {runPool} from '../src/pool/cli.ts';
 import {reserveTicket} from '../src/pool/tickets.ts';
-import {devicePool} from '../src/pool/store.ts';
+import {devicePool,postItem,claimItem,poolKey} from '../src/pool/store.ts';
 import {boxSampler} from '../src/server/boxreports.ts';
 import {writeDevice,joinCaps} from '../src/capacity.ts';
 import {reportList,parseReports} from '../src/link/reports.ts';
@@ -66,6 +66,25 @@ test('a drain holds new command turns and joined offers, but lets the holder fin
  const joined=await changed(line,t=>joinLine(t,'lab',{...req,key:'c'},by,now));assert.match(joined.text,/draining until/);
  const take=()=>changed(line,t=>start(t,'lab',by,joined.id,now));assert.equal((await take()).started,false);now+=hour;assert.equal((await take()).started,true);
 });
+import {writeCap} from '../src/capacity.ts';
+test('a waiting new command cannot hold up a begun task on the same drained line',async()=>{
+ const dir=root(),line=lineOf(dir,'lab',{},()=>at+1),req={what:'gate',key:'test',session:'new',est:{low:60000,high:120000},cap:300000,tier:'normal' as const,head:''};mark(dir);
+ writeCap(join(dir,'capacity'),{v:1,session:'begun',updated:at,doing:[{todo:1,owner:'begun',points:1}],ready:[],open:1});
+ const waiting=line.enter(req)!,running=line.enter({...req,session:'begun',key:'old'})!;
+ assert.ok(!waiting.try().turn);const turn=running.try().turn;assert.ok(turn);turn.end('done');assert.ok(!waiting.try().turn);waiting.leave();
+});
+for(const kind of ['ticket','pool','night'])test(`a prior ${kind} claim can join and run after a drain starts`,async()=>{
+ const dir=root(),session='begun',line=lineOf(dir,'lab',{},()=>at+1);
+ if(kind==='ticket')assert.ok(!('refusal' in reserveTicket(dir,{session,cwd:dir,ticket:'TEST-3',now:at-1})));
+ if(kind==='pool'){
+  const it=postItem(dir,{project:dir,task:{subject:'run'},by:'other',now:at-1});
+  claimItem(dir,poolKey(dir).key,it.id,{by:session,now:at-1});
+ }
+ if(kind==='night')writeCap(join(dir,'capacity'),{v:1,session,updated:at,doing:[],ready:[],open:1,tickets:[{todo:1,id:'TEST-3',status:'in_progress',since:at-1}]});
+ mark(dir);const req={what:'test',session,key:'test',est:{low:60000,high:120000},cap:300000,tier:'normal' as const,head:''},by={session,pid:process.pid,owns:(s:string)=>s===session};
+ const id=await changed(line,t=>joinLine(t,'lab',req,by,at+1).id);
+ assert.ok(await changed(line,t=>start(t,'lab',by,id,at+1).started));
+});
 test('empty needs a fresh look and counts evidence and tower runs, not idle todos',async()=>{
  const dir=root(),slot=slotOf(dir,{HOME:dir}),cap=join(dir,'capacity');let runs=0;
  receiveNight(dir,incoming(ask(at+hour,at-100)),true,false,at);
@@ -75,7 +94,10 @@ test('empty needs a fresh look and counts evidence and tower runs, not idle todo
  const facts=[{session:'main',name:'test',workspace:'w',role:'main' as const,state:'idle' as const,paneStatus:'idle',workers:[]}];
  const caps=[{v:1 as const,session:'main',updated:at+1,doing:[],ready:[{todo:1,points:1}],open:1,todos:[{id:1,subject:'open'}]}];
  writeDevice(cap,joinCaps({mains:facts,caps,cores:4,load1:0,unattended:true,now:at+1}));
- const idle=await sampler('box','mac',facts,[],()=>true,async()=>true,new Set());assert.ok(idle?.empty);assert.match(reportList('lab',idle,at+1),/1 idle with todos/);runs=1;assert.equal((await sample())?.empty,false);runs=0;
+ const idle=await sampler('box','mac',facts,[],()=>true,async()=>true,new Set());assert.ok(idle?.empty);assert.match(reportList('lab',idle,at+1),/1 idle with todos/);
+ const waitingFacts=facts.map(f=>({...f,places:[{queue:'line' as const,line:'lab',at:'waiting' as const,since:at}]}));
+ writeDevice(cap,joinCaps({mains:waitingFacts,caps,cores:4,load1:0,unattended:true,now:at+1}));
+ const waiting=await sampler('box','mac',waitingFacts,[],()=>true,async()=>true,new Set());assert.ok(waiting?.empty,'a waiting place alone is not running');runs=1;assert.equal((await sample())?.empty,false);runs=0;
  writeRun(dir,{v:1,id:'a'.repeat(32),kind:'evidence',team:'t',from:'desk',fromLabel:'desk',request:{kind:'evidence',name:'q',query:'test',why:'check',tier:'normal',by:'worker'},sentAt:at,at,state:'running'});
  const p=await sample();assert.equal(p?.jobs,1);assert.equal(p?.empty,false);
 });

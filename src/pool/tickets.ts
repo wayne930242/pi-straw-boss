@@ -13,6 +13,7 @@ export interface TicketClaim {
 	/** Set only once the look saw the record claimed, never just because a candidate has a uid. */
 	uid?: string;
 	giveSeed?: {subject:string;description:string};
+	unconfirmedGive?: true;
 	/** Only a pool request can roll back, and only through its own first pre-claim event. */
 	poolStart?: { token: string; entered?: true };
 	dead?: { head: string; since: number };
@@ -81,7 +82,7 @@ export function changeTicket(stateDir: string, key: string, seen: TicketClaim, n
 }
 /** A work-store look can add uid during a push. It does not supersede the seat's reservation. */
 export function settleGive(dir:string,key:string,seen:TicketClaim,seed?:TicketClaim['giveSeed']){
- return changeIf(ticketsDir(dir,key),seen.ticket,c=>c.session===seen.session&&c.at===seen.at,seed?{...seen,giveSeed:seed,poolStart:undefined}:undefined);
+ return changeIf(ticketsDir(dir,key),seen.ticket,c=>c.session===seen.session&&c.at===seen.at,seed?{...seen,giveSeed:seed,unconfirmedGive:undefined,poolStart:undefined}:undefined);
 }
 function changeIf(dir: string, ticket: string, matches: (claim: TicketClaim) => boolean, next?: TicketClaim): boolean {
 	const file = fileOf(dir, ticket);
@@ -91,7 +92,7 @@ function changeIf(dir: string, ticket: string, matches: (claim: TicketClaim) => 
 		return true;
 	});
 }
-interface Reservation { key: string; pending(): boolean; release(beforeStart?: boolean): boolean }
+interface Reservation { key: string; beginGive?(): boolean; pending(): boolean; release(beforeStart?: boolean): boolean }
 /** A pool claim must win a new file. Only the synchronous pre-claim event may reenter via the current lineage head. */
 export function reportedClaim(stateDir:string,ticket:string){
 	try{
@@ -115,7 +116,7 @@ export function reserveTicket(stateDir: string, o: { cwd: string; ticket: string
 				if (!head || holder !== session) return { refusal: `Ticket ${ticket} is already held by pi session ${holder} on this computer.` };
 				// Give this attempt its full grace period: work given back before it frees the ticket no more (server/ticketwatch.ts). A later retry supersedes the pool's right to roll back.
 				const poolStart = held.poolStart && !held.poolStart.entered ? { ...held.poolStart, entered: true as const } : undefined;
-				put(dir, { ...held, at, poolStart, giveSeed:undefined }, false);
+				put(dir, { ...held, at, poolStart, giveSeed:undefined, unconfirmedGive:poolStart?held.unconfirmedGive:undefined }, false);
 				return { key, pending: () => false, release: () => false };
 			}
 			const poolStart = head ? undefined : { token: randomUUID() };
@@ -123,7 +124,9 @@ export function reserveTicket(stateDir: string, o: { cwd: string; ticket: string
 			const mine = (c: TicketClaim) => !!poolStart && !c.uid && c.session === session && c.poolStart?.token === poolStart.token;
 			// A direct start by this same session during the point query owns the file now, not the pool.
 			const pending = (c: TicketClaim) => mine(c) && !c.poolStart?.entered;
-			return { key, pending: () => existsSync(file) && pending(current(dir, file)), release: beforeStart => !!poolStart && changeIf(dir, ticket, beforeStart ? pending : mine) };
+			// Record the outstanding request before invoking the tracker. A concurrent look may clear poolStart when it finds a uid.
+			const beginGive=()=>changeIf(dir,ticket,pending,{v:1,ticket,session,at,poolStart,unconfirmedGive:true});
+			return { key, beginGive, pending: () => existsSync(file) && pending(current(dir, file)), release: beforeStart => !!poolStart && changeIf(dir, ticket, beforeStart ? pending : mine) };
 		}, 2000);
 	} catch { return { refusal: "Could not reserve this ticket on this computer. Check the local pool and retry." }; }
 }

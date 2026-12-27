@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
-import {nightLook,nightState,receiveNight,sendSelf,type NightRow} from '../src/server/boxnight.ts';
+import {dismissReport,nightLook,nightState,receiveNight,sendSelf,type NightRow} from '../src/server/boxnight.ts';
 import {boxLook,pickupResult} from '../src/server/boxlook.ts';
 import {slotOf} from '../src/server/record.ts';
 import {handleOf} from '../src/server/unitstop.ts';
@@ -49,8 +49,8 @@ test('a reboot during a drain keeps the claim and still revives after another se
  await sendSelf(dir,'t','mac',handle,'LAB-3',now,noop,false,[],'first','box');
  saveReportMarks(join(dir,'capacity'),{night:{...nightState(dir),last:1,clocks:{[handle]:{id:'first',work:true}},drain:{device:'mac',at:now,until:now+20*min}}});
  const h={deviceId:'box',resolveTeammate:()=>({ok:true,team:'t'}),reportDelegate:()=>true,capsFor:()=>['report.v1'],policyOf:()=>({share:'status'}),lastHeard:()=>now,sendPool:noop};
- const towers={reportDeaths:()=>[{session:'first',key:'k',record:{role:'main',workspace:'w'},verdict:{state:'dead'}}],reviveReport:async()=>{revives++;}};
- let look=boxLook(slot,()=>now,async()=>true);
+ const towers={reportDeaths:()=>now<confirmed?[]:[{session:'first',key:'k',record:{role:'main',workspace:'w'},verdict:{state:'dead'}}],reviveReport:async()=>{revives++;}};
+ const confirmed=now+3*min;let look=boxLook(slot,()=>now,async()=>true);
  for(let i=0;i<=20;i++,now+=min){if(i===2)look=boxLook(slot,()=>now,async()=>true);await look(h as never,'mac',[],towers as never,()=>true,noop);assert.equal(revives,Number(i===20));assert.ok(!nightState(dir).sent[0]?.message.ended);}
 });
 for(const state of ['dead','stale'])test(`open todos keep a ${state} main named after failed revives`,async()=>{
@@ -63,6 +63,24 @@ for(const state of ['dead','stale'])test(`open todos keep a ${state} main named 
  assert.equal(tries,state==='dead'?3:0);assert.ok(nightState(d).clocks[handle]?.failed);
  await look(h as never,'mac',[],{reportDeaths:()=>[]} as never,()=>true,noop);assert.ok(nightState(d).clocks[handle]?.failed,'one missing death row must not hide a main with local work');
  await nightLook(d,{rows:[{...row,handle}],now,device:'mac',capable:true,tell:async()=>true,revive:noop});assert.ok(!nightState(d).clocks[handle]?.failed);
+});
+import {writeCap,writeDevice,joinCaps,type MainFacts} from '../src/capacity.ts';
+import {boxSampler} from '../src/server/boxreports.ts';
+import {writeHeir} from '../src/carry.ts';
+test('a handed-over main left open by a watch gets neither night pickup nor idle notices',async()=>{
+ const d=root(),slot=slotOf(d,{HOME:d}),cap=join(d,'capacity'),calls:string[]=[];let now=120*min;
+ const h={deviceId:'box',resolveTeammate:()=>({ok:true,team:'t'}),reportDelegate:()=>true,capsFor:()=>['report.v1'],policyOf:()=>({share:'status'}),lastHeard:()=>0,sendPool:noop};
+ const facts:MainFacts[]=[{session:'old',name:'old',workspace:'w',role:'main',state:'idle',workers:[],worked:1}];
+ const sample=boxSampler(slot,'1',()=>now),look=boxLook(slot,()=>now,async()=>true),tell=async(_:string,text:string)=>{calls.push(text);return 'delivered';};
+ writeHeir(d,'old','next',now);
+ for(let i=0;i<10;i++,now+=min){const c={v:1 as const,session:'old',updated:now,ready:[],doing:[],open:0};writeCap(cap,c);writeDevice(cap,joinCaps({mains:facts,caps:[c],cores:4,load1:0,budget:3,unattended:true,now}));
+ await look(h as never,'mac',facts,undefined,()=>true,tell);const r=await sample('box','mac',facts,[{id:'old'}] as never,()=>true,tell,new Set());assert.equal(r?.rows[0]?.idle,undefined);}
+ assert.deepEqual(calls,[]);
+});
+test('a close ends the naming for this death, not the next one',async()=>{
+ const dir=root(),sample=(r:NightRow)=>nightLook(dir,{device:'mac',capable:true,now:1,rows:[r],tell:async()=>true,revive:noop}),dead={...row,death:'death',stale:true};
+ await sample(dead);assert.ok(nightState(dir).clocks[main]?.failed);assert.ok(!dismissReport(dir,'other',main));assert.ok(dismissReport(dir,'mac',main));
+ await sample(dead);assert.ok(!nightState(dir).clocks[main]?.failed);await sample(row);await sample(dead);assert.ok(nightState(dir).clocks[main]?.failed);
 });
 test('a stale main disappears from the failed list once its last claim ends',async()=>{
  const d=root(),handle=handleOf('box','first');let now=1;
