@@ -307,7 +307,7 @@ test("更多 comes up with the agent's commands, then 新增智慧體, 工具箱
 	const items = () => sheet.querySelector(".ade-cmds")!.children;
 	assert.deepEqual(items().map((x) => x.querySelector("span")!.textContent), ["壓縮對話", "換模型", m.ade_other_cmds()]);
 	assert.equal(items()[0]!.querySelector("small")!.textContent, m.ade_compact_does());
-	assert.deepEqual(sheet.querySelectorAll("h3").map((x) => x.textContent), [m.ade_this_agent(), m.ade_whole()]);
+	assert.deepEqual(sheet.querySelectorAll("h3").map((x) => x.textContent), [m.ade_this_agent(), m.ade_all()]);
 	const acts = sheet.querySelector(".ade-acts")!.children;
 	assert.equal(acts[0]!.textContent, m.ade_new());
 	const foot = page.body.querySelector(".ade-list")!;
@@ -320,7 +320,7 @@ test("更多 comes up with the agent's commands, then 新增智慧體, 工具箱
 });
 
 test("Back shuts 更多 and stays with the agent", async (t) => {
-	const h = fakeHistory(popped), root = page.documentElement as unknown, mine = new El("html");
+	const h = fakeHistory(popped), root = (page as { documentElement?: unknown }).documentElement, mine = new El("html");
 	mine.dataset.mode = "ade";
 	Object.assign(page, { documentElement: mine });
 	t.after(() => void Object.assign(page, { documentElement: root }));
@@ -368,7 +368,7 @@ test("on a phone the queue, the todos and the monitors are one row that says wha
 
 test("on a phone in ADE, Back shuts a modal dialog over the page and stays on it; a wider window or another mode takes no step", async (t) => {
 	const { backShuts } = await import("../gui/backstack.ts");
-	const h = fakeHistory(popped), root = page.documentElement as unknown, mine = new El("html"), was = globalThis.matchMedia;
+	const h = fakeHistory(popped), root = (page as { documentElement?: unknown }).documentElement, mine = new El("html"), was = globalThis.matchMedia;
 	mine.dataset.mode = "ade";
 	Object.assign(page, { documentElement: mine });
 	t.after(() => void (Object.assign(page, { documentElement: root }), Object.assign(globalThis, { matchMedia: was })));
@@ -404,4 +404,10 @@ test("turned on its side the phone is a wide screen: 更多 shuts and the list's
 	narrowed = false;
 	changed!();
 	assert.ok(list.querySelector(".ade-tools") && list.querySelector(".ade-set"));
+});
+
+test("on a phone 鍵盤 and 符合寬度 in the pad have their word in the middle, as the other keys", () => {
+	const sheet = css("ade.css"), phone = sheet.slice(sheet.indexOf("@media (max-width: 640px)"));
+	const body = /:is\(\.pad-key, \.pad-kb > button, \.pad-fit > button\) \{([^}]*)\}/.exec(phone)?.[1] ?? "";
+	assert.match(body, /display: flex; align-items: center; justify-content: center;/);
 });

@@ -55,3 +55,12 @@ test("the Wi-Fi access warning says the limit is not verified in both languages,
 	}
 	assert.match(m.lan_unverified({}, { locale: "zh-TW" }), /尚未驗證/);
 });
+
+test("no message key stands twice in a file: the later one would take the earlier one's place without a word", () => {
+	for (const file of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+		// The raw text: JSON.parse keeps the last of two and says nothing.
+		const keys = [...readFileSync(join(dir, file), "utf8").matchAll(/^\t"((?:[^"\\]|\\.)+)":/gm)].map((x) => x[1]!);
+		assert.ok(keys.length > 100, `${file} is read by its top-level lines`);
+		assert.deepEqual(keys.filter((k, i) => keys.indexOf(k) !== i), [], file);
+	}
+});

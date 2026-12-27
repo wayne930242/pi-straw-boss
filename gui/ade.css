@@ -374,7 +374,7 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-
 	html[data-mode="ade"] :is(.term-root, .ade-shell) :is(.term-bar, .term-scroll, .pad) { padding-inline: 12px; }
 	html[data-mode="ade"] .term-root .pad { gap: 5px; padding-bottom: 8px; }
 	html[data-mode="ade"] .term-root .pad-row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-	html[data-mode="ade"] .term-root :is(.pad-key, .pad-kb > button, .pad-fit > button) { box-sizing: border-box; width: 100%; min-height: 48px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-0); color: var(--text); font: 15px var(--sans); }
+	html[data-mode="ade"] .term-root :is(.pad-key, .pad-kb > button, .pad-fit > button) { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; min-height: 48px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-0); color: var(--text); font: 15px var(--sans); }
 	html[data-mode="ade"] .term-root .pad-kb > button[aria-pressed="true"] { border-color: var(--text); }
 	html[data-mode="ade"] .term-root .pad-kb { display: grid; }
 	html[data-mode="ade"] .term-root .pad-more > summary { display: grid; place-items: center; min-height: 44px; color: var(--dim); font: 13px var(--sans); list-style: none; cursor: pointer; }

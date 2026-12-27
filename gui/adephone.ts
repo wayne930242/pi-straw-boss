@@ -113,7 +113,7 @@ export function mountPhone(shell: HTMLElement) {
 			bar.hidden = !on;
 			if (!on) return void (close(), (line = undefined), place());
 			[listWord.textContent, termWord.textContent, talkWord.textContent, infoWord.textContent, moreWord.textContent] = [m.ade_bar_list(), m.terminal(), m.ade_to_chat(), m.ade_info(), m.menu_more()];
-			[title.textContent, own.textContent, whole.textContent, fresh.textContent] = [m.menu_more(), m.ade_this_agent(), m.ade_whole(), m.ade_new()];
+			[title.textContent, own.textContent, whole.textContent, fresh.textContent] = [m.menu_more(), m.ade_this_agent(), m.ade_all(), m.ade_new()];
 			box.setAttribute("aria-label", m.menu_more());
 			shutter.setAttribute("aria-label", m.close());
 			term.disabled = info.disabled = over;
