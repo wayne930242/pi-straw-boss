@@ -46,7 +46,7 @@ test('CH4-F001: automatic suggestions consider the last normal answer and pages 
 	assert.match(why(page, answer('stop'))!, /page/);
 	assert.equal(why(page, msg({ role: 'user' }), answer('stop')), undefined);
 });
-for (const kind of ['error', 'page', 'unclaimed', 'bound', 'other repo', 'new head', 'reload', 'last moment', 'draft', 'bash', 'slash', 'status', 'reloaded shell', 'reloaded slash', 'bash failed to start', 'last question', 'shown page'] as const) test(`automatic wrap: ${kind}`, async () => {
+for (const kind of ['error', 'page', 'unclaimed', 'bound', 'other repo', 'new head', 'reload', 'last moment', 'draft', 'bash', 'slash', 'status', 'reloaded shell', 'reloaded slash', 'bash failed to start', 'bash still running', 'question with ready work', 'last question', 'shown page'] as const) test(`automatic wrap: ${kind}`, async () => {
 	const t = await scene({ duty: { lead: 'lead' } }), w = new Factory(), author = `coordinator-${kind.replaceAll(' ', '-')}`;
 	try {
 		w.carReply = async r => r.cmd === 'boss-waits' ? { ok: true, auto: { on: false }, towers: [] } : r.cmd === 'asks-rows' ? { ok: true, rows: [] } : (await t.w.call(r)) ?? { ok: false };
@@ -54,7 +54,7 @@ for (const kind of ['error', 'page', 'unclaimed', 'bound', 'other repo', 'new he
 		const binding = { repo: join(w.stateDir, kind === 'other repo' ? 'api' : author, '.git'), ref: 'refs/heads/fix/t-15' };
 		const task = { id: 1, uid: 't_aaaaaaaaaa', subject: 'T-15 work', status: 'completed', metadata: { boundBranch: binding } };
 		const bound = ['bound', 'other repo', 'new head'].includes(kind);
-		const a = await w.tab(author, 1, 'coordinator', bound ? [task] : []);
+		const a = await w.tab(author, 1, 'coordinator', bound ? [task] : kind === 'question with ready work' ? [{ id: 1, uid: 't_aaaaaaaaaa', subject: 'Build the footer', status: 'pending' }] : []);
 		if (bound) for (const dir of [binding.repo, join(w.stateDir, author, '.git')]) {
 			mkdirSync(join(dir, 'objects'), { recursive: true }); writeFileSync(join(dir, 'HEAD'), 'ref: refs/heads/fix/t-15\n');
 		}
@@ -80,9 +80,18 @@ for (const kind of ['error', 'page', 'unclaimed', 'bound', 'other repo', 'new he
 			assert.equal(a.sent.some(m => m.customType === 'straw-boss-wrap'), false); return;
 		}
 		if (kind === 'bash failed to start') {
-			await a.fire('user_bash', { command: 'ls' });
-			await a.fire('agent_start'); a.transcript.push(answer('stop')); await a.fire('agent_settled');
+			await a.fire('user_bash', { command: 'ls', cwd: join(w.stateDir, 'gone') });
 			await w.look(30, author); assert.equal(wraps(), 1); return;
+		}
+		if (kind === 'bash still running') { // CH5-F001: a later turn does not end his command
+			await a.fire('user_bash', { command: 'npm run dev', cwd: w.stateDir });
+			await a.fire('agent_start'); a.transcript.push(msg({ role: 'user', content: 'Explain the footer', timestamp: w.now }), answer('stop')); await a.fire('agent_settled');
+			await w.look(40, author); assert.equal(wraps(), 0); return;
+		}
+		if (kind === 'question with ready work') { // CH5-F002: only a close is held back, never the reminder to go on
+			a.transcript.push(msg({ role: 'assistant', content: 'Go on with the footer?', stopReason: 'stop' }));
+			await w.look(31, author); assert.equal(wraps(), 0);
+			assert.equal(a.sent.filter(m => m.customType === 'straw-boss-wrap').length, 1); return;
 		}
 		if (kind === 'reloaded shell' || kind === 'reloaded slash') {
 			if (kind === 'reloaded shell') a.transcript.push(msg({ role: 'bashExecution', command: 'npm test', timestamp: w.now }));

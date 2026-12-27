@@ -1706,7 +1706,7 @@ The reminder goes to local coordinators doing sb work, standing mains (including
 To change the thresholds, set `"longRun": { "enabled": true, "hours": 8, "mb": 700, "anyAgeMB": 1024 }` in `~/.pi/agent/straw-boss/config.json`. Set `enabled` to `false` to turn off the reminder. Each threshold takes a positive number. A missing or invalid value takes its default, as does an unreadable file. The minute check samples memory at most once every 15 minutes (1 MB here is 1,048,576 bytes). On macOS it reads this process's physical footprint, which counts compressed memory. If `footprint` fails, sb keeps the last reading so that a timeout does not restart the two-hour wait. With no previous reading, or on other platforms, it uses resident memory.
 
 A main that rotates its session opens its successor itself with `boss_handover`: no `/new`, and nothing for the boss to do. The successor opens in the same workspace under the old main's name and kind. Its first prompt names the handoff file.
-It also quotes, in order, the boss's messages since the last normal answer whose turns failed.
+It also quotes, in order, the boss's messages since the last normal answer whose turns failed, unless the handover was asked for inside a turn, which may be finishing them.
 The old main keeps the request it is still working on, including a request to hand over, and never forwards a request the boss stopped with Esc.
 If a turn fails after the first prompt goes out, the old main forwards the unanswered words once before closing.
 It stays open if a message has no text to forward or if the broker cannot confirm delivery.
@@ -3861,7 +3861,7 @@ After an unexpected restart, sb reports the unfinished request without trying it
 An unanswered message from the boss or an unsent draft keeps the pane open even at the last check before pi quits.
 When a tower interrupts a turn to stop the main, that turn needs no reply, but a new message still does.
 
-For an automatic close or an idle reminder, sb checks the last normal answer for `?` or `？` and looks for a page opened with `show_doc` since the boss last wrote.
+For an automatic close, or an idle reminder when no work is ready or due, sb checks the last normal answer for `?` or `？` and looks for a page opened with `show_doc` since the boss last wrote.
 Either keeps the tab open without a reminder, even if the question mark is in a URL.
 An explicit wrap or pause skips both checks.
 

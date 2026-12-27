@@ -43,7 +43,7 @@ function small(c: ExtensionContext) {
 export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string, refused: (error: unknown) => void) {
 	const { s, pi, role, cfg, guiDir, me } = kit;
 	let idleSince = cfg.now(), lastBoss = -Infinity, seen = -1, liveFrom = -1;
-	let off: (() => void) | undefined, commands = 0, bash: { command: string; from: number; laterTurn?: boolean } | undefined;
+	let off: (() => void) | undefined, commands = 0, bash: { command: string; from: number } | undefined;
 	const wrote = () => { lastBoss = cfg.now(); };
 	// Pi records completed shell commands but not slash commands. Keep only the time, never the command line.
 	const slash = () => {
@@ -88,7 +88,8 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (pending && s.closing?.quitRequested) mark(null);
 		pending = undefined; generation++;
 	});
-	pi.on('user_bash', e => { wrote(); bash = { command: e.command, from: s.branch().length }; cancel(); });
+	// Pi writes an entry when a command ends, and none when its folder is gone: that one never started.
+	pi.on('user_bash', e => { wrote(); if (!e.cwd || existsSync(e.cwd)) bash = { command: e.command, from: s.branch().length }; cancel(); });
 	const barrier = (automatic: boolean) => {
 		if (bash) {
 			const done = (s.branch().slice(bash.from) as { message?: { role?: string; command?: string; timestamp?: number } }[]).find(e => e.message?.role === 'bashExecution' && e.message.command === bash?.command);
@@ -257,7 +258,6 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		// pi also emits agent_start on a retry. Only input cancels an approval still waiting for the answer.
 		if (s.turnFrom === undefined) {
 			s.turnFrom = s.branch().length; s.interrupt = undefined;
-			if (bash) bash.laterTurn = true;
 		}
 		if (pending?.state !== 'asked' && (pending || s.closing?.wrapSession)) cancel();
 	});
@@ -319,8 +319,6 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 			s.interrupt = { index: conversation(s.branch()).index, settled: true }; liveFrom = -1;
 		}
 		s.turnFrom = undefined;
-		// No bashExecution entry is written when pi cannot start the command.
-		if (bash?.laterTurn && c.isIdle()) bash = undefined;
 		idleSince = cfg.now(); read(); settle(c, e.aborted);
 	});
 	async function afterReceipt(c: ExtensionContext) {

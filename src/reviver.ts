@@ -201,7 +201,7 @@ export const successorPrompt = (r: SuccessorRequest) => [
 	...instructions(r, 'handover'),
 	...(r.lead ? [`The lead seat of project ${r.lead} passes to you with this handover; the boss is not asked again, and you take no step for it.`] : []),
 	r.duty === "releaser" ? "Take over as coordinator first. Tell the old main with call_peer (to: caller) to give up release duty. Claim boss_duty releaser before any release work; if occupied, stop and report the hold." : `Your kind is already ${r.duty ?? "coordinator"} and your name is the old main's. Then tell ${r.from.name} with call_peer (to: caller) that you took over; it gives up its role after that.`,
-	...(r.unanswered ? [`The boss's unanswered message follows verbatim. Answer it first:\n${r.unanswered}`] : []),
+	...(r.unanswered ? [`The boss's unanswered message follows verbatim. Part of it may be done already: check the handoff, then answer it first:\n${r.unanswered}`] : []),
 ].join("\n");
 
 /**

@@ -67,11 +67,13 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const lead = leadWrap(kit, d, probe), parking = parkMain(kit, d, probe, name, refused);
 	let parkHint: string | undefined;
 	const ready = async (ctx: ExtensionContext): Promise<boolean> => {
-		if ((await probe.nudge()).length || parking.holdsHint()) return false;
+		if ((await probe.nudge()).length) return false;
+		const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed");
+		const due = open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now());
+		if (!due && parking.holdsHint()) return false; // only work that is due outweighs a question
 		parkHint = await parking.hint(ctx);
 		if (parkHint) return true;
-		const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed");
-		return open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now()) || lead.nudge(open.length > 0, nudge.clock.dueAt());
+		return due || lead.nudge(open.length > 0, nudge.clock.dueAt());
 	};
 	const text = () => parkHint ?? (held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT);
 	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), ready, customType: WRAP_MESSAGE, text, underAuto: true });

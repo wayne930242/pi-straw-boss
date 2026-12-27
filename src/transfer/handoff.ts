@@ -42,7 +42,7 @@ export async function handoff(k: Pick<Kit, 'pi' | 's' | 'guiDir' | 'me' | 'cfg'>
 	let target = previous;
 	function offer(to: string, tab: string, pane: string) {
 		const active = check(); // a new tab can take time to start
-		const owed = previous ? undefined : owedInput(s);
+		const owed = previous || s.turnFrom !== undefined ? undefined : owedInput(s);
 		request.unanswered = owed?.text;
 		const forwardedInput = previous?.forwardedInput ?? owed?.id;
 		target = { from, file: s.file ?? null, to, tab, pane, handoff: request.handoff, through: request.through, todos: request.todos, delivered: !!previous, ...(forwardedInput && { forwardedInput }) };

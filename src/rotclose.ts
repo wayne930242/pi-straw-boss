@@ -89,7 +89,7 @@ export function createRotationClose({ pi, cfg, s, me, guiDir, tell }: Kit, d: Ro
 				// A timeout can mean the words arrived. Only a definite refusal permits a retry, even after reload.
 				h.forwardingInput = owed.id; save({ successor: h });
 				try {
-					const result = await d.reach.send(h.main!, `The boss's unanswered message follows verbatim. Answer it first:\n${owed.text}`, true, true);
+					const result = await d.reach.send(h.main!, `The boss's unanswered message follows verbatim. Part of it may be done already: check the handoff, then answer it first:\n${owed.text}`, true, true);
 					if (result.status === 'sent') h.forwardedInput = owed.id;
 					else why.push('the successor did not confirm the unanswered message');
 					if (result.code !== DELIVERY_UNKNOWN) { delete h.forwardingInput; save({ successor: h }); }

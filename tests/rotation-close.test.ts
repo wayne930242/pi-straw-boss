@@ -102,6 +102,17 @@ for (const mode of ['Esc during retry', 'failed without a final message', 'pictu
 	else await until(() => m.stopped, 'answered or cancelled');
 });
 
+test('CH5-F004: a failed request finished in the turn that hands over is not passed on', async () => {
+	const { m, handoff, look } = await town();
+	const user = (id: string, content: string) => ({ type: 'message', id, message: { role: 'user', content } }), bot = (stopReason: string) => ({ type: 'message', message: { role: 'assistant', stopReason } });
+	m.transcript.push(user('a', 'Merge and deploy.'), bot('error'));
+	await m.fire('agent_start'); m.transcript.push(user('b', 'Go on, then hand over.'), bot('toolUse'));
+	await m.tool('boss_handover', { handoff, reason: 'rotate' });
+	m.transcript.push(bot('stop')); await m.fire('agent_settled'); await tellOld(successorOf());
+	await look(); await look(); await until(() => m.stopped, 'retirement');
+	assert.doesNotMatch(world.broker.delivered.filter(d => d.to === NEW.main).map(d => d.message).join('\n') + JSON.stringify(world.herdr.calls), /Merge and deploy/);
+});
+
 for (const when of ['before', 'after']) test(`CH3-F007: an unanswered message ${when} takeover goes to the successor verbatim once`, async () => {
 	const { m, handoff, look } = await town(), text = 'Wait!  Please fix\n  the footer too.  ';
 	const wrote = () => m.transcript.push({ type: 'message', message: { role: 'user', timestamp: Date.now(), content: [{ type: 'text', text }] } }, { type: 'message', message: { role: 'assistant', stopReason: 'error' } });

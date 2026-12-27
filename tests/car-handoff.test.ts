@@ -198,7 +198,7 @@ test('a receipt leaves a separate date wait parked, not wrapped or posted', asyn
 		const untilAt = now + 4 * HOUR;
 		ledger.commit([...m.tasks(), { id: 2, subject: 'Build window', status: 'pending', metadata: { waitsOn: 'timer', until: new Date(untilAt).toISOString() } }]);
 		await a.fire('input', { source: 'interactive', text: 'Fix the header.' });
-		a.transcript.push({ type: 'message', message: { role: 'user', content: 'Fix the header.' } }, { type: 'message', message: { role: 'assistant', stopReason: 'error', content: [] } });
+		a.transcript.push({ type: 'message', message: { role: 'user', timestamp: now, content: 'Fix the header.' } }, { type: 'message', message: { role: 'assistant', stopReason: 'error', content: [] } });
 		await a.fire('agent_settled', {}); now += HOUR; await looks.at(-1)!(); assert.ok(!a.stopped);
 		a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'stop', content: 'Done.' } }); await a.fire('agent_settled', {});
 		now += 9 * 60_000; await looks.at(-1)!(); assert.ok(!a.stopped);

@@ -14,7 +14,7 @@ Continue ready work or [park for an independent wait](2026-12-26-wait-parking.md
 Before sb wraps or parks a tab on its own, with or without a car, the tab must have been idle for ten minutes and the boss silent for thirty.
 Keyboard input, page comments, form replies, phone answers, `!` commands and slash commands all restart the thirty minutes.
 A command needs no reply, but a running shell command keeps the pane open.
-If pi records no result for a `!` command, sb clears it once a later turn settles and pi is idle.
+A command whose folder is gone never starts, so it holds nothing.
 An explicit request from the boss or agent waives both timers.
 During a turn sb records the approved request and waits for a normal stop, even for `save` and `leave`.
 A normal stop can have no words.
@@ -25,13 +25,13 @@ Before closing and again just before quitting, sb checks that the last message f
 A tower closing a finished main or retiring a train needs the same reply, without the timers.
 Only a turn the tower interrupted to stop the main needs no answer on the next sweep.
 At handover the successor's first prompt quotes every boss message since the last normal reply whose turn has already failed, in order and without rewriting it.
-A turn still running belongs to the old main, and Esc withdraws that turn's request.
+A handover asked for inside a turn quotes none: that turn may be finishing them. A turn still running belongs to the old main, and Esc withdraws that turn's request.
 If a turn fails later, the old main forwards the unanswered words once before retiring.
 An unanswered message without text keeps the old main open with a warning.
 If the broker cannot say whether that message arrived, the old main stays open for a check instead of sending it twice.
 Once pi has committed to quitting, sb cannot save a draft started in the remaining fraction of a second.
 A slip still awaiting receipt, an unfinished question form, an open card or a running child prevents closure.
-An automatic close and its idle reminder also stop for `?` or `？` anywhere in the last normal answer or a page shown since the boss's last input.
+An automatic close, and the idle reminder when no work is ready or due, also stop for `?` or `？` anywhere in the last normal answer or a page shown since the boss's last input.
 An explicit wrap or pause ignores the model's text and any page it showed.
 A replaced or ended slip no longer waits for receipt.
 A branch counts as received only at the recorded head in the app's repository.
