@@ -96,7 +96,8 @@ export function waitsOf(net: Net, at: number): Map<string, Asking> {
 		if (a.trust || a.wait?.entry?.returned || rankOf(a) !== 0) continue;
 		add(stands(raiserOf(a.wait?.entry)) ?? unitOf(a), { asked: a.wait ? (a.wait.entry?.card?.do ?? a.wait.text) : questionOf(a.pending), since: a.since });
 	}
-	for (const { unit } of rows) if ("rest" in unit && unit.rest?.why === "you") add((unit.rest.answer === "card" ? stands(unit.key) : undefined) ?? unit.key, { since: unit.since });
+	// The server's record says that it waits, not since when: `unit.since` is when it began the work it goes on with, and one whose mark waits has its time from its alert.
+	for (const { unit } of rows) if ("rest" in unit && unit.rest?.why === "you") add((unit.rest.answer === "card" ? stands(unit.key) : undefined) ?? unit.key, {});
 	if (net.head && rankOf(net.head) === 0) add(net.head.key, {});
 	return waits;
 }
@@ -132,7 +133,7 @@ const RESTS: Partial<Record<Reason, State>> = { you: "need", stopped: "stopped",
 const UNTOLD = new Set<Reason>(["lapsed", "inherited", "memory"]);
 
 export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number, f: Finishes = finishes): Told {
-	const is = (state: State, more: Partial<Told> = {}): Told => ({ state, say: STATES[state].word(), ...(r.since === undefined ? {} : { since: r.since }), ...more });
+	const is = (state: State, more: Partial<Told> = {}): Told => ({ state, say: STATES[state].word(), ...(r.since === undefined || state === "need" ? {} : { since: r.since }), ...more }); // how long it waits is the question's to say
 	const wait = waits.get(r.key);
 	if (wait) return is("need", { ...(wait.since === undefined ? {} : { since: wait.since }), ...(wait.asked ? { told: wait.asked, full: `${STATES.need.word()} · ${wait.asked}` } : {}) });
 	if (r.ended) return is("done");

@@ -488,3 +488,14 @@ test("ADE-F002: the head tower's own card stands in 要你處理, with its quest
 	const kid = carded([unit("main", "idle", { subs: [unit("kid", "idle", { role: "subagent" })] })], [entry("W1", "pi-kid")], { head: true });
 	assert.deepEqual(rows(kid), [["s:kid", "need", "Do it", NOW - MIN]], "a subagent's too");
 });
+
+test("ADE-F004: the time is the question's, not that of the work it goes on with, and it orders the group; a card with no alert has no time", () => {
+	const wait = (key: string, ago: number, more: object = {}) => ({ id: `W-${key}`, text: "?", at: new Date(NOW - ago * MIN).toISOString(), card: { do: key, from: { name: key, role: "main", key } }, ...more });
+	const you = { why: "you", answer: "card" } as const;
+	const net = known({ bases: [base("harbor", [unit("fresh", "working", { since: NOW - 120 * MIN, rest: you }), unit("quiet", "working", { since: NOW - 240 * MIN, rest: you }), unit("asks", "waiting", { since: NOW - 30 * MIN, rest: { why: "you", answer: "terminal" } })], { tower: { name: "tower", mark: "idle", key: "t1", control: true, subs: [], service: { state: "standing", memory: { bossWaits: [wait("fresh", 1), wait("quiet", 200, { listed: true })] } } } as never })] });
+	assert.deepEqual(listed(net, { at: NOW }).top.map((l) => [l.name, l.since]), [["asks", NOW - 30 * MIN], ["fresh", NOW - MIN], ["quiet", undefined]]);
+	const head = new El("div"), header = (i: number) => (drawHead(head as never, net, net.bases[0]!.tabs[0]!.units[i]!, { info() {}, error() {}, now: () => NOW }), head.querySelector(".ade-for")!);
+	head.append(new El("h2"), new El("p"));
+	assert.equal(header(0).textContent, m.ade_asked_for({ span: m.ade_minutes({ n: "1" }) }));
+	assert.deepEqual([header(1).textContent, header(1).hidden], ["", true]);
+});
