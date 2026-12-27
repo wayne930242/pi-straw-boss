@@ -163,7 +163,7 @@ Each device picks its view on the settings page: Auto, Standard, Geek, Raven Kee
 - **Geek** is a terminal: black, monospace, high contrast, no motion, and each state also as a text tag such as `[WORK]`, `[WAIT?]`, or `[ERR!]`.
 - **Raven Keep** is a gothic skin of Standard: the same layout, its own icons, role names, and sounds. Each unit kind has its own Raven Keep icon.
 - **Storybook** is a cute, soothing picture-book skin of Standard with the same words (below).
-- **Quiet** is flat and still: greys on a dark ground, and one colour for what waits for you. ADE starts in it.
+- **Quiet** is flat and still: greys on a dark ground, and one colour for what waits for you. ADE starts in it; there each state has its own colour, and it is light by day and dark by night.
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-geek.png" width="70%" alt="The Geek view of the map: black, monospace, high contrast, with each unit's state as a tag"></p>
 
@@ -181,9 +181,10 @@ Look beside the animal icons to read a unit’s state: pencil for work, envelope
 ADE is for a day of development: your agents in a list at the left, and one conversation beside it.
 Pick it with the switch at the start of the header. It has a view of its own, which starts as Quiet.
 
-- The list shows each project with its agents. A word stands beside those that need you, work, or are done. Subagents are folded under the agent that launched them.
-- An agent at rest says why: it watches something, looks again at a set time, stands in a line, or waits for somebody. **Stopped** means that it has work it could go on with and nothing will wake it. Open **Details** and press **Ask it to go on**.
-- Press an agent to read its conversation. Its question is at the end of it, with the answers to choose from.
+- **Needs you** stays at the top of the list: agents waiting for your answer, then those an error stopped, then those that stopped with work left, the longest wait first. A row says what the agent asks, and for how long. With nobody, one line says so.
+- Below it are the projects and their agents, each with an icon and a word for its state. An agent at rest says why: it watches something, looks again at a set time, stands in a line, or waits for somebody. Subagents are folded under the agent that launched them. No row moves while your pointer is on the list.
+- Press an agent to read its conversation; its state stands beside its name. A question is at the end of it, with the answers to choose from.
+- **Stopped** means that an agent has work it could go on with and nothing will wake it. Press **Stopped** beside its name, then **Ask it to go on**.
 - **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.
 - Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself.
 
