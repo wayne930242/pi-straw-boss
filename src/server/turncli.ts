@@ -18,7 +18,7 @@ import { UnconfirmedStop } from "../skylink/client.ts";
 import { local, reason } from "../skylink/project.ts";
 import { heldTurns, TURN_BOSS, TURN_HELD, TURN_TODO } from "../turnmark.ts";
 import { awakeStep, type Stamp } from "./awake.ts";
-import { answered, type HeavyIo, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
+import { answered, type HeavyIo, slotsFull, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
 import { JOINED, runJoined } from "./joincli.ts";
 import { LOCK_NAME } from "./trainlock.ts";
 import { cliCommand } from "./version.ts";
@@ -57,13 +57,14 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	if (/[\\/]/.test(program[0]!)) program[0] = resolve(io.cwd ?? process.cwd(), program[0]!);
 	else try { resolveExe(program[0]!, { env: io.env }); } catch (error) { return (io.err(`${(error as Error).message}\n`), 127); }
 	const stop = stopOf(io), outer = heldTurns(io.env).find((t) => t.startsWith(`${asked.line}:`))?.slice(asked.line.length + 1);
-	// What passed already on the same inputs needs no place. Not so when others count on this run, or when it is for later: what it waits for may change the inputs.
-	if (!req.after && !req.carries && await answered(program, io, stop)) return 0;
-	if (stop.came()) return STOPPED;
 	let ticket: Ticket, line: Line;
 	try {
 		line = open(asked.line);
-		const inside = line.look().holders.find(({ entry: e }) => e && (e.id === outer || (e.kind === "join" && e.state === "held" && ownsIn(io.stateDir)(e.session, req.session))))?.entry;
+		const look = line.look(), owns = ownsIn(io.stateDir), inside = look.holders.find(({ entry: e }) => e && (e.id === outer || (e.kind === "join" && e.state === "held" && owns(e.session, req.session))))?.entry;
+		// What passed already on the same inputs need not wait. Not so when others count on this run, as they may on an entry this session has for it already, or when it is for later (`at` is an `after` too): what it waits for may change the inputs.
+		const waits = (!inside && (look.pause !== undefined || look.holders.length >= look.width || look.waiters.some(able))) || slotsFull(io), known = [...look.holders, ...look.waiters].some(({ entry: e }) => e?.key === req.key && owns(e.session, req.session));
+		if (waits && !known && !req.after && !req.carries && await answered(program, io, stop)) return 0;
+		if (stop.came()) return STOPPED;
 		if (inside) {
 			// Inside a turn it would start now, and in line it would wait for the turn it runs in.
 			if (req.booked !== undefined && req.booked > now()) {

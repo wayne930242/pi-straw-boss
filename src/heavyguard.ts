@@ -4,7 +4,7 @@ import { type Heavy, heavyOf, matched } from "./heavy.ts";
 import { checkFlights } from "./heavy/attempts.ts";
 import { allPassed } from "./heavy/passed.ts";
 import { capExports, capLine, capsOf } from "./heavycaps.ts";
-import { type HeavyConfig, heavyDirOf, heavyLog, type HeavyLog, type HeavyRequest, type Held, openTable, ordinal, readHeavyConfig, stateReadings, type Table, type Waiting } from "./heavyslots.ts";
+import { full, type HeavyConfig, heavyDirOf, heavyLog, type HeavyLog, type HeavyRequest, type Held, openTable, ordinal, readHeavyConfig, stateReadings, type Table, type Waiting } from "./heavyslots.ts";
 import { readJobThreads } from "./host/jobenv.ts";
 import { isTier } from "./priority.ts";
 import { lockDirOf } from "./server/trainlock.ts";
@@ -97,8 +97,8 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		let held: Held | undefined = [...refs.keys()][0], line: string | undefined;
 		if (held) refs.set(held, refs.get(held)! + 1);
 		else {
-			// A pass that still-green knows needs no slot. The command stays as it is and still-green answers again in it, so an input that changed meanwhile is tested (this once with no slot), and the ledger sees the check itself end with 0.
-			if (ctx.cwd !== undefined && await allPassed(input.command, { cwd: ctx.cwd, env: d.env, signal: ctx.signal, ms: d.askMs, rules: cfg.rules })) return undefined;
+			// Where this call would wait: a pass that still-green knows needs no slot. The command stays as it is and still-green answers again in it, so an input that changed meanwhile is tested (this once with no slot), and the ledger sees the check itself end with 0.
+			if (ctx.cwd !== undefined && !req.bypass && full(tableOf) && await allPassed(input.command, { cwd: ctx.cwd, env: d.env, signal: ctx.signal, ms: d.askMs, rules: cfg.rules })) return undefined;
 			const seen: { first?: Waiting } = {};
 			try {
 				held = await tableOf().take({ ...req, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, { sleep, signal: ctx.signal, onWait: (a) => { seen.first ??= a; status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting} · matched: ${req.matched}`); } });

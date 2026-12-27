@@ -44,7 +44,7 @@ function world(t: TestContext, version = "0.2.0") {
 	install("app", version);
 	for (const name of ["npm", "pnpm", "npx", "still-green", "node", "timeout", "tee"]) write(`shims/${name}`, `#!/bin/sh\necho "${name} $*" >> "$WORLD/started"\n`);
 	// None of the run this test is in.
-	const env: NodeJS.ProcessEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(STILL_GREEN|NODE_TEST_CONTEXT|npm_|SB_(HEAVY|TURN|TIER|TODO)|PI_)/.test(name))), WORLD: base, HOME: base };
+	const env: NodeJS.ProcessEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(STILL_GREEN|NODE_TEST_CONTEXT|XDG_CONFIG_HOME|npm_|SB_(HEAVY|TURN|TIER|TODO)|PI_)/.test(name))), WORLD: base, HOME: base };
 	const shims = { ...env, PATH: [join(base, "shims"), "/usr/bin", "/bin"].join(delimiter) };
 	const table = () => openTable({ dir: join(base, "heavy"), slots: () => ({ total: 1, inForce: 1, level: "green", rowAt: Date.now() }) });
 	const said: string[] = [], took: string[] = [];
@@ -135,8 +135,10 @@ test("a still-green, and a script that is nothing else, is asked in the run's ow
 });
 
 test("the question and the run of one command have one environment, but for the switch", { skip: SKIP }, async (t) => {
-	const w = world(t);
-	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s", "--", "sh", "-c", RUN], w.io), 3);
+	const w = world(t), other = w.busy(), run0 = runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s", "--", "sh", "-c", RUN], w.io);
+	await until(() => w.said.some((l) => l.includes("waiting for a heavy slot")), "its wait");
+	other.release();
+	assert.equal(await run0, 3);
 	const [question, run] = w.calls(), differ = Object.keys({ ...question!.env, ...run!.env }).filter((name) => question!.env[name] !== run!.env[name]);
 	assert.deepEqual([question!.asked, run!.asked, question!.argv, question!.cwd], [true, false, run!.argv, run!.cwd]);
 	// still-green leaves out those of sb by their names (`environment` in its src/env.ts).
@@ -151,6 +153,7 @@ test("an answer without still-green's line, an error, a slow one and a stop are 
 	assert.equal(await passed(sh(RUN), { cwd: w.app, env: w.shims }), undefined);
 	w.write("shims/npm", `#!/bin/sh\necho '${LINE}' >&2; echo $$ > "$WORLD/pid"; exec sleep 60\n`);
 	assert.equal(await passed(sh(RUN), { cwd: w.app, env: w.shims, ms: 400 }), undefined);
+	assert.equal(await passed(["npm", "run", "test:one", "--", "a\0b"], { cwd: w.app, env: w.shims }), undefined, "one that cannot be started");
 	const stop = new AbortController(), asked = passed(sh(RUN), { cwd: w.app, env: w.shims, signal: stop.signal, ms: 60_000 });
 	stop.abort();
 	assert.equal(await asked, undefined);
@@ -162,7 +165,7 @@ test("a bash text: each heavy command is asked by itself, in its own words and f
 	for (const [text, ...asks] of [
 		[A, A], [`${A} 2>&1 | grep -E '^✖|^ℹ' | head -20`, A], [`${A} |& tail -5`, A], [`${A} > /tmp/x.log 2>&1; rc=$?; grep -E '^✖' /tmp/x.log | cut -c1-170; exit "$rc"`, A],
 		[`set -o pipefail; ${A} | awk '{print}'`, A], [`set -euo pipefail\nnice -n 15 ${A} 2>/dev/null`, A], [`MODE='x y' ${A} >"$TMPDIR/log"`, `MODE='x y' ${A}`], [`! time ${A}`, A], [`${A} || true`, A], [`${A}; cp a b; node x.mjs & for f in a; do rm $f; done`, A],
-		[`L=/tmp/x-$$; log=$(mktemp -d -t x); echo "$log \${L}" > /dev/null; ${A} > "$log/a" 2>&1`, A], [`ls tests | head -3 && git -C /x status --short; git log --oneline -3; sed -n 1,9p a | sort -u | wc -l; rg -n x <a; ${A}`, A], [`cat a || exit 1; ${A}`, A],
+		[`L=/tmp/x-$$; log=$(mktemp -d -t x); echo "$log \${L}" > /dev/null; ${A} > "$log/a" 2>&1`, A], [`ls tests | head -3 && git -C /x status --short; git log --oneline -3; sed -n 1,9p a | sort -u | wc -l; rg -n x <a; ${A}`, A], [`cat a || exit 1; ${A}`, A], [`sed -n '/a;w/,$p' a; sed -E -e 's|a;w b|c|g;2d' a; sed '$!d' a; sed -n '1,9p;20q' a; printf '%s' -v; ${A} > ~/x.log`, A],
 		[`cd sub; ${A}`, [A, sub]], [`cd sub && ${A} | tail -3; cd ..; ${B}`, [A, sub], B], [`${A} > /tmp/a 2>&1; tail -3 /tmp/a; ${B} | tail -3; echo done; ${A}`, A, B, A],
 	] as [string, ...(string | [string, string])[]][]) assert.deepEqual(questions(text, w.app, w.env), asks.map((a) => (typeof a === "string" ? { text: a, cwd: w.app } : { text: a[0], cwd: a[1] })), text);
 	assert.deepEqual(questions(`make-all x; ${A}`, w.app, w.env), []);
@@ -172,12 +175,14 @@ test("a bash text: each heavy command is asked by itself, in its own words and f
 test("a bash text with one doubt starts nothing for the question", { skip: SKIP }, async (t) => {
 	const w = world(t), A = "npm run test:one -- a", all = (text: string, env: NodeJS.ProcessEnv = w.shims) => allPassed(text, { cwd: w.app, env });
 	w.green();
+	symlinkSync(w.app, join(w.base, "same"));
 	for (const text of [
 		// A heavy command that is no sure one, wherever it stands.
 		`${A}; npm run test:plain`, `npm run test:chain | tail; ${A}`, `${A} | tail; npx tsc --noEmit`, `${A} && node --test b`, `timeout 60 ${A} | tail`, `nice -15 ${A}`, `nice -n 5 timeout 60 ${A}`, `${A} $(ls) | tail`, `${A} "$FILES" | tail`, `echo "$(${A})"`, `cat list | ${A}`, `${A} | xargs npm test`,
 		`${A} & wait`, `(${A}) | tail`, `{ ${A}; } | tail`, `for i in 1 2; do ${A}; done`, `while ${A}; do :; done`, `if true; then ${A}; fi`, `run() { ${A}; }; run`, `run() { npm test; }; ${A}; run`, `printf 'npm test' > /tmp/x.sh; ${A}; sh /tmp/x.sh`, `printf 'npm test' | sh; ${A}`, `${A} | tail\n)`, `${A}; ${A}; ${A}; ${A}`,
 		// Something before it that may change an input, the folder or the environment.
-		...["node gen.mjs", "touch a", "rm a", "sed -i '' s/a/b/ a", "sed -ni p a", "sed --in-place s/a/b/ a", "sort -o a a", "sort --output=a a", "rg --pre ./x a", "git checkout b", "git -C ../b switch c", "git diff --output=a", "git log --ext-diff", "echo x > a", "echo x >> tests/a.ts", `echo x > ${join(w.app, "a")}`, "echo x > ../app/a", "ls | tee a", "echo $(rm a)", "cat <(rm a)", "cat <<E\nx\nE", "sleep 1 &", "(cd sub)", "f() { :; }",
+		...["node gen.mjs", "touch a", "rm a", "sed -i '' s/a/b/ a", "sed -ni p a", "sed --in-place s/a/b/ a", "sort -o a a", "sort --output=a a", "rg --pre ./x a", "git checkout b", "git -C ../b switch c", "git diff --output=a", "git log --ext-diff", "echo x > a", "echo x >> tests/a.ts", `echo x > ${join(w.app, "a")}`, "echo x > ../app/a", "echo x > $PWD/a", "echo x > ${PWD}/a", 'echo x > "$PWD/a"', "echo x > '~/a'", `echo x > ${w.base}/x/../app/a`, `echo x > ${w.base}/same/a`, `cd sub; echo x > ${w.app}/a`, "echo x > ~/app/a", "ls | tee a",
+			"printf -v PATH /x", "sed -n 'w a' b", "sed -n '1,5w a' b", "sed 's/a/b/w a' b", "sed 's/a/b/ge' b", "sed '1e touch a' b", "sed -n -e p -e 'w a' b", "sed -f x b", 'sed "$x" b', "sed -n '/a/{w a\n}' b", "sort --compress-program=./x a", "rg --hostname-bin=./x a", "x=-i; sed $x p a", "echo $(rm a)", "cat <(rm a)", "cat <<E\nx\nE", "sleep 1 &", "(cd sub)", "f() { :; }",
 			"export A=1", "PATH=/x", "WORLD=/x", "STILL_GREEN=off", "x=$(node y)", "set -a", "set -n", "set -- a", "set -o noexec", "source x", "alias npm=x", "cd", "cd -", "cd $DIR", "cd nowhere", "ls && cd sub", "cd sub | cat", "eval x", "$CMD"].map((before) => `${before}\n${A} | tail`),
 		// Its own output, or that of the one before, becomes a file of the checkout.
 		`${A} > log`, `${A} 2>> tests/log | tail`, `${A} | tee log; ${A}`, `${A} > log; ${A} | tail`, `${A} <<< x`,
@@ -198,6 +203,73 @@ test("a bash call of several needs no slot only when each of them passed", { ski
 	assert.deepEqual(w.started().sort(), ["run test:one -- a", "run test:one -- a", "run test:one -- b", "run test:one -- b"]);
 });
 
+test("a word that hides a substitution is never asked with, nor taken for quiet", { skip: SKIP }, async (t) => {
+	const w = world(t), A = "npm run test:one -- a", F = join(w.base, "touched");
+	w.green();
+	for (const word of [`a[$(touch ${F})]`, `a[\`touch ${F}\`]`, `["$(touch ${F})"]`, `[!$(touch ${F})]`, `\${x:-$(touch ${F})}`, `$[$(touch ${F})]`, `$(( $(touch ${F}) ))`, `?(a|$(touch ${F}))`, `"\${x[$(touch ${F})]}"`]) {
+		assert.equal(await passed(sh(`${A} ${word}`), { cwd: w.app, env: w.shims }), undefined, word);
+		for (const text of [`${A} ${word} | tail`, `M=${word} ${A} | tail`, `echo ${word}; ${A}`, `M=${word}; ${A}`, `ls > /tmp/${word}; ${A}`]) assert.deepEqual(questions(text, w.app, w.shims), [], text);
+	}
+	// A value the shell runs when it reads it again.
+	for (const before of ["x='b[$(touch F)]'; echo ${a[x]}", "x='$(touch F)'; echo ${x@P}", "x='a[$(touch F)]'; echo ${!x}", "a[$(touch F)]=1", "printf -v 'a[$(touch F)]' x"]) assert.deepEqual(questions(`${before}; ${A}`, w.app, w.shims), [], before);
+	assert.deepEqual([existsSync(F), w.started(), w.calls()], [false, [], []]);
+	// A `$` that expands nothing is no doubt.
+	for (const word of ["'$(x)'", '"^a$"', "a\\$b", "t*/[ab].ts"]) assert.deepEqual(questions(`grep -E '^x$' "a$" \${x} \${#x}; ${A} ${word}`, w.app, w.shims).map((q) => q.text), [`${A} ${word}`], word);
+});
+
+test("the folder that is looked at is the one the command runs in", { skip: SKIP }, async (t) => {
+	const w = world(t), A = "npm run test:one -- a";
+	w.green();
+	// `sub` has a package of its own whose script is no still-green: whoever reads the wrong folder starts it.
+	w.write("other/deep/package.json", JSON.stringify({ scripts: { "test:one": "node --test" } }));
+	w.write("other/deep/in/x", "");
+	symlinkSync(join(w.base, "other/deep/in"), join(w.app, "link"));
+	mkdirSync(join(w.app, "~"));
+	mkdirSync(join(w.app, "su*"));
+	for (const [text, cwd = w.app] of [[`cd su* && ${A}`], [`cd s[u]b && ${A}`], [`cd link && ${A}`], [A, join(w.app, "link")], [`cd .. && ${A}`, join(w.app, "link")], [`cd link/.. && cd .. && ${A}`], [`cd '~' && ${A}`], [`cd \\~ && ${A}`], [`cd "~/app" && ${A}`], [`cd ~nobody/app && ${A}`], [`cd ~"/app" && ${A}`]] as [string, string?][]) {
+		assert.equal(await passed(sh(text), { cwd, env: w.shims }), undefined, `${text} in ${cwd}`);
+		assert.equal(await allPassed(`${text.replace(" &&", ";")} | tail`, { cwd, env: w.shims }), false, `${text} in ${cwd}`);
+	}
+	assert.equal(await allPassed(`cd link; cd ..; ${A}`, { cwd: w.app, env: w.shims }), false);
+	assert.equal(await passed(sh(`cd ~/app && ${A}`), { cwd: w.app, env: { ...w.shims, HOME: undefined } }), undefined);
+	assert.deepEqual(w.started(), []);
+	// A link to the package itself is the package.
+	symlinkSync(w.app, join(w.base, "same"));
+	for (const [text, cwd] of [[A, join(w.base, "same")], [`cd same && ${A}`, w.base], [`cd ~/same && ${A}`, w.base], [`cd "su*" && ${A}`, w.app]] as const) assert.equal(questions(text, cwd, w.shims).length, 1, text);
+});
+
+test("a setting of npm or pnpm that sends a script elsewhere, in any file they read, is a doubt", { skip: SKIP }, async (t) => {
+	const w = world(t), ask = (command = RUN, more: NodeJS.ProcessEnv = {}) => passed(sh(command), { cwd: w.app, env: { ...w.shims, ...more }, ms: 60_000 });
+	const files = ["app/.npmrc", ".npmrc", "etc/npmrc", "app/pnpm-workspace.yaml", ".config/pnpm/rc", "Library/Preferences/pnpm/config.yaml"];
+	for (const line of ["workspace=web", "workspace[] = web", "workspaces=true", "workspaces", "include-workspace-root=true", " script-shell = /x/sh", '"script-shell"=/x/sh', "shell-emulator=true", "scriptShell: /x/sh", "shellEmulator: true"]) for (const file of files) {
+		w.write(file, `; a\nregistry=https://example.org/\n${line}\n`);
+		for (const command of [RUN, "npx still-green node --test", "pnpm run test:one"]) assert.equal(await ask(command), undefined, `${file}: ${line}`);
+		assert.deepEqual(questions(`${RUN} | tail`, w.app, w.shims), [], `${file}: ${line}`);
+		rmSync(join(w.base, file));
+	}
+	for (const name of ["npm_config_userconfig", "NPM_CONFIG_GLOBALCONFIG", "npm_config_prefix"]) {
+		w.write("own/etc/npmrc", "script-shell=/x/sh\n");
+		assert.equal(await ask(RUN, { [name]: join(w.base, name.endsWith("prefix") ? "own" : "own/etc/npmrc") }), undefined, name);
+	}
+	assert.equal(await ask(RUN, { pnpm_config_shell_emulator: "true" }), undefined);
+	assert.deepEqual(w.started(), []);
+	for (const file of files) w.write(file, "# script-shell=/x\n;workspace=a\nregistry=https://example.org/\nengine-strict=true\npackages:\n  - web\n");
+	await ask();
+	assert.deepEqual(w.started(), [RUN]);
+});
+
+test("npx is asked only where still-green is installed, and Windows asks nothing", { skip: SKIP }, async (t) => {
+	const w = world(t), npx = "npx still-green node --test";
+	w.write("bare/package.json", JSON.stringify({ scripts: SCRIPTS }));
+	assert.equal(await passed(sh(npx), { cwd: join(w.base, "bare"), env: w.shims }), undefined);
+	assert.equal(await passed(sh(npx), { cwd: w.base, env: w.shims }), undefined);
+	for (const command of [RUN, npx]) assert.equal(await passed(sh(command), { cwd: w.app, env: w.shims, platform: "win32" }), undefined);
+	assert.equal(await allPassed(RUN, { cwd: w.app, env: w.shims, platform: "win32" }), false);
+	assert.deepEqual(w.started(), []);
+	await passed(sh(npx), { cwd: w.app, env: w.shims, ms: 60_000 });
+	assert.deepEqual(w.started(), [npx]);
+});
+
 const heavy = ["run", "--class", "test", "--tier", "normal", "--session", "s", "--", "sh", "-c"];
 test("heavy run: a pass ends it with 0 and still-green's line once, with every slot taken; anything else waits as before", { skip: SKIP }, async (t) => {
 	const w = world(t), other = w.busy();
@@ -212,44 +284,87 @@ test("heavy run: a pass ends it with 0 and still-green's line once, with every s
 	other.release();
 	assert.equal(await run, 3, "the run's own code");
 	assert.deepEqual(w.calls().map((c) => c.asked), [true, true, false], "asked once, and the run decides again");
-	// In a command that holds a slot nothing waits, so nothing is asked.
+	// Where nothing waits, nothing is asked: with a free slot, in a command that holds one, and past the line.
+	assert.equal(await runHeavy([...heavy, RUN], w.io), 3);
+	const again = w.busy();
 	assert.equal(await runHeavy([...heavy, RUN], { ...w.io, env: { ...w.env, SB_HEAVY_HELD: "1" } }), 3);
-	assert.deepEqual(w.calls().map((c) => c.asked), [true, true, false, false]);
+	assert.equal(await runHeavy(["run", "--bypass", "boss", ...heavy.slice(1), RUN], w.io), 3);
+	again.release();
+	assert.deepEqual(w.calls().map((c) => c.asked), [true, true, false, false, false, false]);
 });
 
 test("heavy run and turn run asked to end during the question end, and start nothing", { skip: SKIP }, async (t) => {
-	const w = world(t), signals = (leave: (signal: string) => void) => void until(() => w.calls().length > 0, "the question").then(() => leave("SIGTERM"));
+	const w = world(t), signals = (leave: (signal: string) => void) => void until(() => w.calls().length > 0, "the question").then(() => leave("SIGTERM")), other = w.busy();
 	w.write("slow", "");
 	assert.equal(await runHeavy([...heavy, RUN], { ...w.io, signals }), 143);
 	rmSync(join(w.base, "calls"));
 	assert.equal(await runTurn([...turn, "--", ...sh(RUN)], { ...w.io, signals }), 143);
 	assert.deepEqual(w.calls().map((c) => c.asked), [true]);
+	other.release();
 	assert.deepEqual([w.line().look().waiters, w.line().look().holders, w.table().look().holders], [[], [], []]);
 });
 
 const turn = ["run", "--line", "mac", "--what", "unit tests", "--est", "1-2m"];
 test("turn run: a pass takes no place in a busy line and keeps no time; work for later, or that others count on, enters the line", { skip: SKIP }, async (t) => {
 	const w = world(t);
+	assert.equal(await runTurn([...turn, "--key", "free", "--", ...sh(RUN)], w.io), 3);
+	assert.deepEqual(w.calls().map((c) => c.asked), [false], "a free line and a free slot: it runs at once, and still-green answers in it");
+	rmSync(join(w.base, "calls"));
+	const slot = w.busy(), waits = runTurn([...turn, "--key", "slot", "--", ...sh(RUN)], w.io);
+	await until(() => w.said.some((l) => l.includes("waiting for a heavy slot")), "its wait for a slot");
+	slot.release();
+	assert.equal(await waits, 3);
+	assert.deepEqual(w.calls().map((c) => c.asked), [true, false], "a free line, but no free slot");
+	rmSync(join(w.base, "calls"));
+	const ran = w.line().past().length;
 	w.green();
 	const first = runTurn([...turn, "--", "sh", "-c", "while [ ! -e ../free ]; do sleep 0.05; done"], w.io);
 	await until(() => w.line().look().holders.length > 0, "the turn before");
 	w.said.length = 0;
-	assert.equal(await runTurn([...turn, "--", ...sh(RUN)], w.io), 0);
-	assert.equal(await runTurn([...turn, "--", "npm", "run", "test:one"], w.io), 0);
+	assert.equal(await runTurn([...turn, "--key", "unit", "--", ...sh(RUN)], w.io), 0);
+	assert.equal(await runTurn([...turn, "--key", "unit", "--", "npm", "run", "test:one"], w.io), 0);
 	assert.deepEqual(w.said.filter((l) => !l.startsWith("{")), [`${LINE}\n`, `${LINE}\n`]);
-	assert.deepEqual([w.line().look().waiters, w.line().past(), w.calls().map((c) => c.asked)], [[], [], [true, true]]);
+	assert.deepEqual([w.line().look().waiters, w.line().past().slice(ran), w.calls().map((c) => c.asked)], [[], [], [true, true]]);
 	const later = [["--after", w.line().look().holders[0]!.entry!.id], ["--carries", "ab12cd34"]].map((args) => runTurn([...turn, "--key", args[0]!, ...args, "--", ...sh(RUN)], w.io));
 	await until(() => w.line().look().waiters.length === 2, "both in line");
 	assert.equal(w.calls().length, 2, "not asked");
 	w.write("free", "");
 	assert.deepEqual(await Promise.all([first, ...later]), [0, 0, 0]);
 	assert.deepEqual(w.calls().map((c) => c.asked), [true, true, false, false], "each decides at its own turn");
-	assert.equal(w.line().past().length, 3);
+	assert.equal(w.line().past().length - ran, 3);
+	const busy = w.busy(), leave: ((signal: string) => void)[] = [], at = new Date(Date.now() + 3_600_000), two = (n: number) => String(n).padStart(2, "0");
+	const booked = runTurn([...turn, "--at", `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`, "--", ...sh(RUN)], { ...w.io, signals: (l) => void leave.push(l) });
+	await until(() => w.line().look().waiters.length === 1, "the booking");
+	leave[0]!("SIGTERM");
+	assert.equal(await booked, 143);
+	busy.release();
+	assert.equal(w.calls().length, 4, "a booking is for later too");
+});
+
+test("turn run: a job that this session has in the line already is not asked about, since others may wait on that entry", { skip: SKIP }, async (t) => {
+	const w = world(t), leave: ((signal: string) => void)[] = [];
+	const first = runTurn([...turn, "--key", "first", "--", "sh", "-c", "while [ ! -e ../free ]; do sleep 0.05; done"], w.io);
+	await until(() => w.line().look().holders.length > 0, "the turn before");
+	const args = [...turn, "--key", "unit", "--", ...sh(RUN)], gone = runTurn(args, { ...w.io, signals: (l) => void leave.push(l) });
+	await until(() => w.line().look().waiters.length === 1, "its place");
+	leave[0]!("SIGTERM");
+	assert.equal(await gone, 143);
+	const kept = w.line().look().waiters[0]!.entry.id;
+	w.green();
+	assert.deepEqual(w.calls().map((c) => c.asked), [true]);
+	assert.equal(await runTurn([...args.slice(0, -5), "other", ...args.slice(-4)], w.io), 0, "another job of the session is asked");
+	assert.equal(await runTurn(args, { ...w.io, env: { ...w.env, PI_SESSION_ID: "another" } }), 0, "and the same job of another session");
+	const back = runTurn(args, w.io);
+	await until(() => { const e = w.line().look().waiters[0]; return e?.entry.id === kept && !e.kept; }, "its place again");
+	w.write("free", "");
+	assert.deepEqual(await Promise.all([first, back]), [0, 0]);
+	assert.deepEqual(w.calls().map((c) => c.asked), [true, true, true, false]);
 });
 
 test("a bash call: a pass takes no slot and leaves the command as it was written, so its result is still-green's own; else it waits", { skip: SKIP }, async (t) => {
 	const w = world(t), handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>(), waits: string[] = [], other = w.busy();
-	heavyGuard({ on: (e: string, h: (event: unknown, ctx: unknown) => unknown) => void handlers.set(e, h) } as never, { env: w.env, stateDir: w.base, table: w.table(), config: () => ({ slots: 1, rules: { add: ["^gen-all"] } }), bossTurn: () => false, tower: () => false, threads: () => 0, askMs: 60_000, sleep: (ms) => sleep(Math.min(ms, 20)) });
+	let boss = false;
+	heavyGuard({ on: (e: string, h: (event: unknown, ctx: unknown) => unknown) => void handlers.set(e, h) } as never, { env: w.env, stateDir: w.base, table: w.table(), config: () => ({ slots: 1, rules: { add: ["^gen-all"] } }), bossTurn: () => boss, tower: () => false, threads: () => 0, askMs: 60_000, sleep: (ms) => sleep(Math.min(ms, 20)) });
 	const ctx = { cwd: w.app, ui: { setStatus: (_: string, text?: string) => void (text && waits.push(text)) }, sessionManager: { getSessionId: () => "s" } };
 	const call = async (id: string, command: string) => { const input = { command }; assert.equal(await handlers.get("tool_call")!({ toolName: "bash", toolCallId: id, input }, ctx), undefined); return input.command; };
 	w.green();
@@ -266,7 +381,21 @@ test("a bash call: a pass takes no slot and leaves the command as it was written
 	assert.match(await next, /^export SB_HEAVY_HELD=1 SB_HEAVY_ID=[0-9a-f]+\nnpm run test:one -- tests\/a\.test\.ts$/);
 	await handlers.get("agent_end")!({}, ctx);
 	w.green();
-	assert.match(await call("c", `${RUN} | tail; gen-all`), /^export SB_HEAVY_HELD=1 /, "heavy by config.json, and no still-green");
+	const asked = w.calls().length;
+	assert.match(await call("f", RUN), /^export SB_HEAVY_HELD=1 /, "a free slot: nothing to ask");
 	await handlers.get("agent_end")!({}, ctx);
+	const more = w.busy(), mixed = call("c", `${RUN} | tail; gen-all`);
+	waits.length = 0;
+	await until(() => waits.length > 0, "its wait");
+	more.release();
+	assert.match(await mixed, /^export SB_HEAVY_HELD=1 /, "heavy by config.json, and no still-green");
+	await handlers.get("agent_end")!({}, ctx);
+	const last = w.busy();
+	boss = true;
+	assert.match(await call("p", RUN), /^export SB_HEAVY_HELD=\d+ /, "the boss's own turn passes the line");
+	boss = false;
+	last.release();
+	await handlers.get("agent_end")!({}, ctx);
+	assert.equal(w.calls().length, asked);
 	assert.deepEqual(w.table().look().holders, []);
 });

@@ -86,6 +86,10 @@ export interface Ticket { id: string; queuedAt: number; /** One look: the waiter
 export interface Look { holders: Holder[]; waiters: Waiter[]; count: SlotCount }
 export interface TableDeps { dir: string; /** The slot count, its level from a device row no older than `rowMs`. */ slots(rowMs: number): SlotCount; now?(): number; /** `performance.now()`: a gap is the larger of the two clocks', so a stall the wall clock hides (it was set back) still counts. */ mono?(): number; alive?(pid: number): boolean; log?: HeavyLog; heartbeatMs?: number; /** Whether the server that writes the device row lives; unknown ends a wake at its minute. */ writer?(): boolean }
 export type Table = ReturnType<typeof openTable>;
+/** Whether a request would have to wait in this table now. One that does not read keeps nobody waiting. */
+export function full(table: () => Table): boolean {
+	try { const { count, holders, waiters } = table().look(); return count.total > 0 && holders.length + waiters.length >= count.inForce; } catch { return false; }
+}
 
 const text = (v: unknown, max = 200) => typeof v === "string" && v.length <= max;
 const common = (b: Record<string, unknown>) => b.v === 1 && text(b.id, 64) && Number.isSafeInteger(b.pid) && (b.pid as number) > 0 && text(b.session) && text(b.name) && text(b.label) && CLASSES.includes(b.class as string) && isTier(b.tier) && text(b.head);

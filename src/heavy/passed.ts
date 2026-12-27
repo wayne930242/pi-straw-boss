@@ -10,11 +10,15 @@ import { type HeavyRules, runners } from "../heavy.ts";
 // A `bash` call runs its text as written whatever the answer is, so there more shapes are read (`questions`): each heavy command of the text is asked by itself.
 
 const ASK_MS = 3000;
-/** Variables that lead a command elsewhere than its text says, or answer for still-green: set before the command (`LEADS`), or in its environment already (`BENT`). */
-const LEADS = /^(?:STILL_GREEN\w*|PATH|HOME|CDPATH|BASH_ENV|ENV|p?npm_config_\w+)$/i, BENT = /^(?:STILL_GREEN|STILL_GREEN_RUN|CDPATH|BASH_ENV|BASH_FUNC_.*|p?npm_config_(?:workspaces?|include_workspace_root|script_shell|dir))$/i;
+/** Settings of npm and pnpm that send a script to another package or shell. */
+const BENDS = "workspaces?|(?:include[-_]?)?workspace[-_]?root|script[-_]?shell|shell[-_]?emulator|dir|global|location|package|call";
+/** Variables that lead a command elsewhere than its text says, or answer for still-green: set before the command (`LEADS`), or in its environment already (`BENT`); and those settings in a file (`SETS`). */
+const LEADS = /^(?:STILL_GREEN\w*|PATH|HOME|CDPATH|BASH_ENV|ENV|p?npm_config_\w+)$/i, BENT = new RegExp(`^(?:STILL_GREEN|STILL_GREEN_RUN|CDPATH|BASH_ENV|BASH_FUNC_.*|p?npm_config_(?:${BENDS}))$`, "i"), SETS = new RegExp(`^\\s*["']?(?:${BENDS})["']?[^\\S\\n]*(?:\\[\\][^\\S\\n]*)?(?:[=:]|$)`, "im");
 
+/** Whether text outside single quotes holds what the shell fills in, or (`runs`) may run. The parser gives that as a part of its own, but inside a Glob it is easy to miss. */
+const hides = (text: string, runs = false) => (runs ? /`|\$[({[]/ : /`|\$[^\s|)]/).test(text.replace(/\\[^]/g, ""));
 /** A word the shell takes as it stands, but for file names it fills in. */
-const plain = (w: Word) => (w.parts ?? []).every((p) => p.type === "Literal" || p.type === "SingleQuoted" || p.type === "Glob" || (p.type === "DoubleQuoted" && p.parts.every((q) => q.type === "Literal")));
+const plain = (w: Word) => (w.parts ?? [w]).every((p) => p.type === "SingleQuoted" || (p.type === "DoubleQuoted" ? p.parts.every((q) => q.type === "Literal" && !hides(q.text)) : (p === w || p.type === "Literal" || p.type === "Glob") && !hides(p.text)));
 type Node = ReturnType<typeof parse>["commands"][number]["command"];
 function wordsOf(n: Node | undefined): string[] | undefined {
 	if (n?.type !== "Command" || !n.name) return undefined;
@@ -28,11 +32,18 @@ function simple(text: string, cwd: string, home = ""): Run | undefined {
 	const { commands: [only, ...more], errors } = parse(text), n = only?.command;
 	if (!only || more.length || only.background || errors?.length) return undefined;
 	if (n?.type !== "AndOr") { const words = wordsOf(n); return words && { words, cwd }; }
-	const to = moved(wordsOf(n.commands[0]), cwd, home), words = wordsOf(n.commands[1]);
+	const to = moved(n.commands[0], cwd, home), words = wordsOf(n.commands[1]);
 	return n.commands.length === 2 && n.operators[0] === "&&" && to !== undefined && words ? { words, cwd: to } : undefined;
 }
-/** Where `cd <folder>` leads. */
-const moved = ([cd, to, ...rest]: string[] = [], cwd: string, home = "") => (cd !== "cd" || !to || to.startsWith("-") || rest.length ? undefined : resolve(cwd, to.replace(/^~(?=\/|$)/, home)));
+/** Where `cd <folder>` leads; none for a folder only the shell knows, or where a `..` behind a link may lead to two. */
+function moved(n: Node | undefined, cwd: string, home = ""): string | undefined {
+	const [cd, to = "", ...rest] = wordsOf(n) ?? [], word = n?.type === "Command" ? n.suffix[0] : undefined;
+	if (cd !== "cd" || !to || to.startsWith("-") || rest.length || word?.type !== "Word" || word.parts?.some((p) => p.type === "Glob")) return undefined;
+	const own = /^~(?:\/|$)/.test(word.text); // a quoted `~` is a folder of that name
+	if (to.startsWith("~") && !(own && home)) return undefined;
+	const path = own ? home + to.slice(1) : to;
+	try { return realpathSync(resolve(cwd, path)) === realpathSync(resolve(realpathSync(cwd), path)) ? resolve(cwd, path) : undefined; } catch { return undefined; }
+}
 
 /** The nearest folder from `cwd` up that holds one of these. */
 function above(cwd: string, ...names: string[]): string | undefined {
@@ -51,6 +62,16 @@ const BIN = join("node_modules", ".bin", "still-green");
 /** The still-green that npm, pnpm and npx find for a package. */
 const installed = (root: string) => { const at = above(root, BIN); return at !== undefined && knows(join(at, BIN)); };
 
+/** Whether a settings file that npm or pnpm may read in this folder has one of `BENDS`: the project's and those above it, the user's, and the global ones beside node and npm. */
+function bent(at: string, env: NodeJS.ProcessEnv): boolean {
+	const set = (name: string) => Object.keys(env).filter((key) => RegExp(`^p?npm_config_${name}$`, "i").test(key)).map((key) => env[key]!).filter(Boolean), home = env.HOME ?? "/", node = searchPath("node", { env }), folders = [at];
+	while (dirname(folders[0]!) !== folders[0]) folders.unshift(dirname(folders[0]!));
+	return [
+		...folders.flatMap((f) => [join(f, ".npmrc"), join(f, "pnpm-workspace.yaml")]), join(home, ".npmrc"), ...set("userconfig"), ...set("globalconfig"),
+		...[node, realpathSync(node)].map((file) => dirname(dirname(file))).concat(set("prefix"), env.PREFIX ?? []).map((f) => join(f, "etc/npmrc")),
+		...[env.XDG_CONFIG_HOME ?? join(home, ".config"), join(home, "Library/Preferences")].flatMap((f) => [join(f, "pnpm/rc"), join(f, "pnpm/config.yaml")]),
+	].some((file) => existsSync(file) && SETS.test(readFileSync(file, "utf8")));
+}
 /** The script a package manager's words run. An option of its own is a doubt: it may name another package. */
 function scriptOf(manager: string, words: readonly string[]): string | undefined {
 	const end = words.indexOf("--"), own = words.slice(0, end < 0 ? undefined : end).filter((w) => w !== "-s" && w !== "--silent"), [verb = "", name] = own;
@@ -62,43 +83,55 @@ function sure(program: readonly string[], at: string, env: NodeJS.ProcessEnv): b
 	if (Object.keys(env).some((name) => env[name] !== undefined && BENT.test(name))) return false;
 	const inShell = /^(?:ba)?sh$/.test(basename(program[0] ?? "")), run = !inShell ? { words: [...program], cwd: at } : program.length === 3 && program[1] === "-c" ? simple(program[2]!, at, env.HOME) : undefined;
 	if (!run) return false;
-	const [first = "", ...rest] = run.words, root = above(run.cwd, "package.json", "node_modules");
-	if (first === "npx") return rest[0] === "still-green" && installed(root ?? run.cwd);
+	const [first = "", ...rest] = run.words, here = realpathSync(run.cwd), root = above(here, "package.json", "node_modules"); // npm starts from the folder itself, not from a link to it
+	if (first === "npx") return rest[0] === "still-green" && installed(root ?? here) && !bent(here, env);
 	if (first === "still-green") return (env.PATH ?? "").split(delimiter).every(isAbsolute) && knows(searchPath(first, { env })); // `searchPath` skips a relative folder, a shell does not
-	if (basename(first) === "still-green") return knows(resolve(run.cwd, first));
+	if (basename(first) === "still-green") return knows(resolve(here, first));
 	const name = first === "npm" || first === "pnpm" ? scriptOf(first, rest) : undefined, scripts = root === undefined || name === undefined ? undefined : json(join(root, "package.json"))?.scripts;
 	if (!scripts || typeof scripts[name!] !== "string" || scripts[`pre${name}`] !== undefined || scripts[`post${name}`] !== undefined) return false;
 	const script = simple(scripts[name!] as string, root!);
-	return script?.words[0] === "still-green" && script.cwd === root && installed(root!);
+	return script?.words[0] === "still-green" && script.cwd === root && installed(root!) && !bent(here, env);
 }
 
-/** still-green's own line when this program (its words, or `sh -c` with its text) passed already on the same inputs, so it need not run; undefined on anything else. `terminal`: its output goes to one, which still-green compares and a question cannot have. */
-export async function passed(program: readonly string[], o: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal | undefined; terminal?: boolean; ms?: number | undefined }): Promise<string | undefined> {
+/** still-green's own line when this program (its words, or `sh -c` with its text) passed already on the same inputs, so it need not run; undefined on anything else. `terminal`: its output goes to one, which still-green compares and a question cannot have. Windows is never asked: npm is a `.cmd` there, and paths and shells differ. */
+export async function passed(program: readonly string[], o: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal | undefined; terminal?: boolean; ms?: number | undefined; platform?: NodeJS.Platform | undefined }): Promise<string | undefined> {
 	try {
-		if (o.terminal || o.signal?.aborted || !sure(program, o.cwd, o.env)) return undefined;
+		if ((o.platform ?? process.platform) === "win32" || o.terminal || o.signal?.aborted || !sure(program, o.cwd, o.env)) return undefined;
+		// pnpm would first install what is missing. The run gets this variable from pnpm itself, so it is no difference.
+		const env = { ...o.env, STILL_GREEN: "reuse-only", ...(/\bpnpm\b/.test(program.join(" ")) ? { pnpm_config_verify_deps_before_run: "false" } : {}) };
+		return await new Promise((done) => execFileExe(program[0]!, program.slice(1), { cwd: o.cwd, env, deadline: o.ms ?? ASK_MS, ...(o.signal ? { signal: o.signal } : {}) }, (error, _out, err) => done(error ? undefined : /^still-green: not run: .+$/m.exec(err)?.[0])));
 	} catch { return undefined; }
-	// pnpm would first install what is missing. The run gets this variable from pnpm itself, so it is no difference.
-	const env = { ...o.env, STILL_GREEN: "reuse-only", ...(/\bpnpm\b/.test(program.join(" ")) ? { pnpm_config_verify_deps_before_run: "false" } : {}) };
-	return new Promise((done) => execFileExe(program[0]!, program.slice(1), { cwd: o.cwd, env, deadline: o.ms ?? ASK_MS, ...(o.signal ? { signal: o.signal } : {}) }, (error, _out, err) => done(error ? undefined : /^still-green: not run: .+$/m.exec(err)?.[0])));
 }
 
 /** Programs that change no input of a test run, so what still-green says before them holds after them. */
 const QUIET = /^(?:echo|printf|ls|rg|grep|cat|head|tail|wc|cut|sort|date|mktemp|sed|git|set|true|exit)$/, SEEN = /^(?:Statement|Script|AndOr|Pipeline|Command|Time|Negation|Word|Literal|SingleQuoted|DoubleQuoted|AnsiCQuoted|Glob|BraceExpansion|SimpleExpansion|ParameterExpansion|CommandExpansion|Assignment|Redirect|FileDescriptor)$/;
-/** What makes a quiet program write or run something, or changes how the shell reads on. */
-const LOUD: Readonly<Record<string, (args: string) => boolean>> = {
-	sed: (a) => / (?:-[a-zA-Z]*i|--in-place)/.test(a), sort: (a) => / (?:-[a-zA-Z]*o|--output)/.test(a), rg: (a) => / --pre\b/.test(a),
+/** A sed script that only prints, deletes and replaces: `w`, `e` and `s///w` write or run something. */
+const LINE = String.raw`(?:\d+|\$|/(?:[^/\\\n]|\\.)*/)`, SED = new RegExp(String.raw`^(?:\s*(?:${LINE}(?:,\+?${LINE})?)?\s*!?(?:[pdq=]|s([/|#,])(?:(?!\1)[^\\\n]|\\.)*\1(?:(?!\1)[^\\\n]|\\.)*\1[gpI\d]*)\s*(?:[;\n]|$))+$`);
+/** What makes a quiet program write or run something, or changes how the shell reads on: by its words in one text, each after a space, and by the words. */
+const LOUD: Readonly<Record<string, (args: string, words: readonly string[]) => boolean>> = {
+	sed: (_, words) => { const i = words.findIndex((w) => !/^-[nEr]*e?$/.test(w)); return !SED.test(words[i] ?? "") || words.slice(i + 1).some((w) => w.startsWith("-")); },
+	sort: (a) => / (?:-[a-zA-Z]*o|--o|--comp)/.test(a), rg: (a) => / --(?:pre|hostname-bin)\b/.test(a), printf: (_, [first = ""]) => first.startsWith("-"),
 	git: (a) => !/^ (?:-C \S+ )?(?:status|log|diff|show|rev-parse)\b/.test(a) || / --(?:output|ext-diff)\b/.test(a), set: (a) => !/^(?: [-+][eux]+| [-+][eux]*o (?:pipefail|errexit|nounset|xtrace))+$/.test(a),
 };
 type Env = NodeJS.ProcessEnv;
-/** Whether a part of a shell text changes nothing that a still-green after it compares: quiet programs, also in substitutions, variables the environment does not have, and output that goes outside `cwd`. */
+/** Whether an absolute path lies in the checkout of `cwd`, by its name or by where its links lead. */
+function within(path: string, cwd: string): boolean {
+	const real = (p: string): string => { try { return realpathSync(p); } catch { return dirname(p) === p ? p : join(real(dirname(p)), basename(p)); } }, to = [resolve(path), real(resolve(path))], here = real(cwd);
+	return [cwd, here, above(here, ".git") ?? above(here, "package.json") ?? here].some((top) => to.some((p) => `${p}/`.startsWith(`${top}/`)));
+}
+/** Whether a part of a shell text changes nothing that a still-green after it compares: quiet programs, also in substitutions, variables the environment does not have, and output that goes outside the checkout of `cwd`. */
 function quiet(n: SyntaxNode, cwd: string, env: Env): boolean {
 	if (!SEEN.test(n.type)) return false;
+	if ((n.type === "Literal" || n.type === "Glob" || (n.type === "Word" && !n.parts)) && hides(n.text, true)) return false;
+	if (n.type === "ParameterExpansion" && !/^\$\{#?\w+\}$/.test(n.text)) return false; // an index, `!` and `@P` read a value again, and may run what it holds
+	if (n.type === "Assignment" && (n.index || (n.value?.type === "Word" && n.value.value.startsWith("-")))) return false; // `x=-i; sed $x`
 	if (n.type === "Command") {
-		const name = n.name?.value;
-		if (name === undefined ? n.prefix.some((p) => p.type === "Assignment" && (env[p.name] !== undefined || LEADS.test(p.name))) : !QUIET.test(name) || LOUD[name]?.(n.args.map((w) => ` ${w.type === "Word" ? w.value : w.text}`).join(""))) return false;
+		const name = n.name?.value, words = n.args.map((w) => (w.type === "Word" ? w.value : w.text));
+		if (name === undefined ? n.prefix.some((p) => p.type === "Assignment" && (env[p.name] !== undefined || LEADS.test(p.name))) : !QUIET.test(name) || LOUD[name]?.(words.map((w) => ` ${w}`).join(""), words)) return false;
 	}
 	if (n.type === "Redirect") {
-		const to = n.target?.value ?? "", outside = /^[/~$]/.test(to) && !to.startsWith(`${cwd}/`);
+		const to = n.target?.value ?? "", path = to.replace(/^~/, env.HOME ?? "").replace(/^\$(?:PWD\b|\{PWD\})/, cwd);
+		const outside = /^(?:["']?\/|~\/|"?\$)/.test(n.target?.text ?? "") && !(path.startsWith("/") && within(path, cwd)); // another variable is taken for a folder elsewhere
 		if (!outside && n.operator !== "<" && !(/^[<>]&$/.test(n.operator) && /^(?:\d+|-)$/.test(to))) return false;
 	}
 	let still = true;
@@ -121,7 +154,7 @@ export function questions(text: string, cwd: string, env: Env, rules?: HeavyRule
 			if (at === undefined || background) { at = undefined; break; }
 			const here: string = at, own = n.type === "Command" ? runners(text.slice(n.pos, n.end), rules).hits.length : 0;
 			if (n.type === "Command" && own && j === 0 && n.redirects.every((r) => quiet(r, here, env))) (found.push({ text: asked(n), cwd: here }), (hits += own));
-			else if (own || !quiet(n, here, env)) at = i === 0 && stages.length === 1 ? moved(wordsOf(n), here, env.HOME) : undefined; // a `cd` behind `&&` or `||` may not happen
+			else if (own || !quiet(n, here, env)) at = i === 0 && stages.length === 1 ? moved(n, here, env.HOME) : undefined; // a `cd` behind `&&` or `||` may not happen
 		}
 	}
 	// A heavy command that was not taken above, or that only the whole text shows, such as a script it writes and runs, is missing in `hits`.

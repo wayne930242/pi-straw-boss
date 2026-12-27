@@ -5,7 +5,7 @@ import { isatty } from "node:tty";
 import { type HeavyClass, heavyOf, matched as matchedOf } from "../heavy.ts";
 import { passed } from "../heavy/passed.ts";
 import { type Caps, capLine, capsOf } from "../heavycaps.ts";
-import { heavyDirOf, heavyLines, heavyLog, type HeavyLog, type Held, type HeavyRequest, type Holder, JITTER_MS, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
+import { full, heavyDirOf, heavyLines, heavyLog, type HeavyLog, type Held, type HeavyRequest, type Holder, JITTER_MS, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
 import { readJobThreads } from "../host/jobenv.ts";
 import { isTier } from "../priority.ts";
 import { endGroup } from "../procs/group.ts";
@@ -19,7 +19,7 @@ import { lockDirOf } from "./trainlock.ts";
 // JSON progress line at once and then one a minute so the monitor counts it as progress, runs the program in a process group of its own (as the train gate does) with `SB_HEAVY_HELD` set, holds the
 // slot for the group's life, releases it, and exits with the program's code (143 when it was stopped). The program gets its runner's caps at the level the slot was taken at, and the line saying
 // so comes first (heavycaps.ts; none for a boss or tower bypass). One small Node process for a command that runs minutes to hours. A table that cannot be read
-// runs the program without a slot. A command that still-green says passed already on the same inputs takes no slot and does not run (heavy/passed.ts): its line is printed and the exit code is 0. `list` prints the holders and the waiters, read only. Exit codes: as the program's, 2 usage, 127 a program not found.
+// runs the program without a slot. A command that still-green says passed already on the same inputs that would wait takes no slot and does not run (heavy/passed.ts): its line is printed and the exit code is 0. `list` prints the holders and the waiters, read only. Exit codes: as the program's, 2 usage, 127 a program not found.
 
 const USAGE = `usage: cli.mjs heavy run --class test|build|browser --tier low|normal|high|urgent --session ID [--name NAME] [--label LABEL] [--matched <m>] [--bypass boss|tower] -- PROGRAM [ARG...]   (waits for a heavy slot and runs the program holding it)
        cli.mjs heavy list [--json]   (the heavy slots' holders and waiters)`;
@@ -61,7 +61,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 	if (!CLASSES.includes(cls ?? "") || !isTier(tier) || !session?.trim() || session.length > 200 || (bypass !== undefined && bypass !== "boss" && bypass !== "tower") || !program.length) return usage(io, "heavy run needs --class, --tier, --session and a program after --");
 
 	const stop = stopOf(io);
-	if (!io.env.SB_HEAVY_HELD && await answered(program, io, stop)) return 0;
+	if (!bypass && slotsFull(io) && await answered(program, io, stop)) return 0;
 	if (stop.came()) return STOPPED;
 	const taken = await takeSlot(program, { class: cls as HeavyClass, tier, session, name: flags.name ?? "", ...(flags.label !== undefined ? { label: flags.label } : {}), ...(flags.matched !== undefined ? { matched: flags.matched } : {}), ...(bypass ? { bypass } : {}) }, io, stop);
 	if (taken === "stopped") return STOPPED;
@@ -88,11 +88,14 @@ export function stopOf(io: Pick<HeavyIo, "signals">): Stop {
 export async function answered(program: readonly string[], io: HeavyIo, stop: Stop): Promise<boolean> {
 	const asking = new AbortController();
 	void stop.asked.then(() => asking.abort());
-	const line = await passed(program, { cwd: io.cwd ?? process.cwd(), env: io.env, signal: asking.signal, terminal: io.terminal ?? (isatty(1) || isatty(2)), ms: io.askMs });
+	const line = await passed(program, { cwd: io.cwd ?? process.cwd(), env: io.env, platform: io.platform, signal: asking.signal, terminal: io.terminal ?? (isatty(1) || isatty(2)), ms: io.askMs });
 	if (line !== undefined) io.err(`${line}\n`);
 	return line !== undefined;
 }
 const tableOf = (io: HeavyIo) => io.table ?? openTable({ dir: heavyDirOf(lockDirOf(io.stateDir)), ...stateReadings(io.stateDir, io.now ?? Date.now), now: io.now ?? Date.now, log: heavyLog(io.stateDir, io.env) });
+
+/** Whether a heavy program of this process would have to wait for its slot now. */
+export const slotsFull = (io: HeavyIo) => !io.env.SB_HEAVY_HELD && full(() => tableOf(io));
 
 export interface SlotAsk extends Pick<HeavyRequest, "class" | "tier" | "session" | "name" | "bypass" | "matched"> { label?: string; /** A held slot whose command is idle until this program ended (turncli.ts): the program runs on it when none is free. */ lend?(holders: readonly Holder[]): { k: number; id?: string } | undefined }
 /** Waits for the program's heavy slot, with a progress line at once and then one a minute; nothing is held when it needs none (it runs inside a slot, or the slots are off) or the table cannot be read. The caps of the level it was taken at are said on `out`. */
