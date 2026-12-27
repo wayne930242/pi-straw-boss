@@ -32,7 +32,7 @@ If #4 is waiting for a reply and nothing is running, the board skips #4 and the 
 
 Type into the session from its composer; a file pasted, dropped, or picked with **+** (20 MB at most) is stored in a private temp folder and its path goes into the message.
 Under the box is a row of command buttons: `/compact`, `/reload`, `/model`, `/new`, `/tree`, and **More**, which lists every command the session offers.
-Star a command in that list to keep it in the row; on a phone, the `/` button opens the list.
+Star a command in that list to keep it in the row; on a phone, the `/` button opens the list (in ADE, **More**, then **Other commands**).
 A button never touches the draft in the box, except for a command that may need words, which goes in front of it. It sends nothing while the terminal holds unsent text or an open menu.
 On a desktop, click into a unit's terminal and it takes your keyboard.
 Each message has a **Copy** button that copies the whole message (an agent's message as the markdown it wrote), also over plain http on your Wi-Fi, where the browser has no clipboard API; if even that is refused, the message is selected, the button says Selected, and you use the browser's own Copy.
@@ -188,11 +188,18 @@ Pick it with the switch at the start of the header. It has a view of its own, wh
 - **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.
 - Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself.
 
-On a phone the button beside the switch opens the list, and a swipe to the right does too.
+On a phone, what you press most is in a bar at the bottom:
+
+- **List** brings the list up from the bottom, and a swipe to the right does too. The number on it counts who needs you.
+- **Terminal** opens the terminal fitted to the width, with two rows of keys and the rest under **More keys**. The same button, then named **Back to chat**, closes it.
+- **Details** shows the agent's facts.
+- **More** has the agent's commands, then **New agent**, **Toolbox**, the notices and **Settings**.
+
+While another agent needs you, **See next** stands over the message box; one press goes to it. The queue, the todos and the monitors are one row until you open it. The bar goes while the keyboard is up, and your phone's Back shuts whatever lies on top.
 
 ### Toolbox
 
-Open **Toolbox** above **Settings** in the agent list to see what agents can do, which skills and rules they use, which models their roles use, and which packages have updates.
+Open **Toolbox** above **Settings** in the agent list (on a phone, under **More**) to see what agents can do, which skills and rules they use, which models their roles use, and which packages have updates.
 **Back to chat** takes you back to your draft.
 
 Under **Use in**, choose **All projects** for personal settings or pick a project to edit its settings file, which your team may share.
