@@ -4,52 +4,88 @@
 @layer standard {
 /* ADE (ade.ts; docs/specs/2026-12-24-ade.md): the list at the left, one conversation in the middle, the terminal under it, an agent's facts as a sheet at the right. The header's box holds the mode switch alone (style.css), and what is here
    stands around it: `--ade-w` is the list's width, `--ade-h` the height of the first row, `--ade-c` what is left free above it (a phone's notch), `--ade-doc` the width of a document beside the conversation. The conversation's own look is adetalk.css. No shadow, no motion. */
-html[data-mode="ade"] { --ade-w: calc(240px + max(0px, (100vw - 2200px) / 2)); --ade-h: 48px; --ade-c: 0px; --ade-doc: min(640px, (100vw - var(--ade-w)) * 0.55); --ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); }
+html[data-mode="ade"] { --ade-lw: clamp(240px, 33vw, 300px); --ade-w: calc(var(--ade-lw) + max(0px, (100vw - 2200px) / 2)); --ade-h: 48px; --ade-c: 0px; --ade-doc: min(640px, (100vw - var(--ade-w)) * 0.55); --ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); --ade-hover: var(--raised); --ade-open: var(--surface-1); }
 html[data-mode="ade"] body:not([data-route="settings"]) { overflow: hidden; }
 html[data-mode="ade"]:has(> body:not([data-route="settings"])) { overscroll-behavior: none; } /* the end of the conversation pulls no page down to load it again */
 :where(html[data-mode="ade"]) ::placeholder { color: var(--dim); opacity: 1; } /* every box of the page: the browser's own grey is too faint in each theme; as light as an element's rule, so forced colors keep theirs (style.css) */
 html[data-mode="ade"] :is(#session-view, .comms-in, .dossier) { animation: none; }
 
-/* The list. */
-html[data-mode="ade"] .ade-list { position: fixed; z-index: 2; inset: 0 auto 0 0; width: var(--ade-w); padding: var(--ade-h) 0 8px calc(var(--ade-w) - 240px); display: flex; flex-direction: column; background: var(--bg); }
-html[data-mode="ade"] :is(.ade-list, .ade-menu, .ade-below, .ade-start, .ade-plain)[hidden] { display: none; }
-html[data-mode="ade"] .ade-find { flex: none; display: flex; gap: 4px; padding: 0 8px; }
+/* The list: the search, the group of those he has to act on, the projects (they alone scroll, and the group too once it outgrows its half), and the foot. Sizes and mixes are frame 08's and 02's (docs/specs/2026-12-24-ade.md §4). */
+html[data-mode="ade"] .ade-list { position: fixed; z-index: 2; inset: 0 auto 0 0; width: var(--ade-w); padding: var(--ade-h) 0 8px calc(var(--ade-w) - var(--ade-lw)); display: grid; grid-template-columns: auto auto auto minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto auto; background: var(--sunken); }
+html[data-mode="ade"] .ade-list::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 1px; background: var(--line); } /* the divider between the list and the conversation */
+html[data-mode="ade"] :is(.ade-list, .ade-menu, .ade-start, .ade-plain)[hidden], html[data-mode="ade"] .ade-list [hidden] { display: none; }
+html[data-mode="ade"] .ade-find { grid-area: 1 / 1 / 2 / -1; display: flex; gap: 8px; padding: 0 8px; }
 html[data-mode="ade"] .ade-search { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); font: 12px var(--sans); }
 html[data-mode="ade"] :is(.ade-add, .ade-menu) { flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 16px var(--sans); cursor: pointer; }
-html[data-mode="ade"] .ade-rows { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px; }
-html[data-mode="ade"] .ade-row { display: flex; align-items: center; height: 28px; border-radius: 6px; animation: none; }
+html[data-mode="ade"] .ade-add { border: 1px solid var(--line); color: var(--text); }
+html[data-mode="ade"] .ade-none { grid-area: 2 / 1 / 3 / -1; margin: 10px 16px; color: var(--dim); font: 13px/20px var(--sans); }
+html[data-mode="ade"] .ade-needs { grid-area: 3 / 1 / 4 / -1; display: flex; flex-direction: column; min-height: 0; max-height: 52vh; margin: 12px 8px 0; padding: 0 3px 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-0); }
+html[data-mode="ade"] .ade-needs-head { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; margin: 0; padding: 0 8px; color: var(--text); font: 600 13px var(--sans); letter-spacing: 0; text-transform: none; text-shadow: none; }
+html[data-mode="ade"] .ade-needs-count { color: var(--amber); }
+html[data-mode="ade"] .ade-top { position: relative; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+html[data-mode="ade"] .ade-needs-none { margin: 0; padding: 8px 8px 4px; color: var(--dim); font: 13px/20px var(--sans); }
+html[data-mode="ade"] .ade-needs-more { flex: none; height: 28px; padding: 0 0 0 35px; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 12px var(--sans); text-align: left; cursor: pointer; }
+html[data-mode="ade"] .ade-rows { grid-area: 4 / 1 / 5 / -1; position: relative; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 8px; padding: 0 8px; }
+/* A row: the fold's arrow, the state's icon, the name, and at the right the state's word. The name's link covers the row. */
+html[data-mode="ade"] .ade-row { position: relative; display: grid; grid-template-columns: 16px 16px minmax(0, 1fr) auto auto; align-items: center; height: 28px; padding-right: 8px; border-radius: 6px; animation: none; }
 html[data-mode="ade"] .ade-row.leaving { display: none; } /* a fold shuts at once */
-html[data-mode="ade"] .ade-row[data-kind="project"] { margin-top: 10px; }
 html[data-mode="ade"] .ade-row[data-sub] { padding-left: 16px; }
-html[data-mode="ade"] .ade-turn { flex: none; align-self: stretch; width: 24px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; visibility: hidden; }
+html[data-mode="ade"] .ade-turn { grid-area: 1 / 1; position: relative; z-index: 1; justify-self: center; align-self: stretch; width: 24px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; visibility: hidden; }
 html[data-mode="ade"] .ade-row[data-fold] > .ade-turn { visibility: visible; }
 html[data-mode="ade"] .ade-turn::before { content: "›"; display: block; color: var(--dim); font: 16px/1 var(--sans); }
 html[data-mode="ade"] .ade-row[data-fold="open"] > .ade-turn::before { transform: rotate(90deg); }
-html[data-mode="ade"] .ade-go { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--dim); font: 13px/28px var(--sans); text-align: left; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-html[data-mode="ade"] .ade-row:is([data-word="need"], [data-word="error"], [data-word="busy"], [data-word="stopped"]) > .ade-go { color: var(--text); }
-html[data-mode="ade"] .ade-word { flex: none; max-width: 112px; padding: 0 10px 0 8px; overflow: hidden; color: var(--dim); font: 12px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
-html[data-mode="ade"] .ade-row:is([data-word="need"], [data-word="error"]) > .ade-word { color: var(--amber); font-weight: 600; }
-html[data-mode="ade"] .ade-row[data-word="stopped"] > .ade-word { color: var(--text); font-weight: 600; } /* bold, with no colour: that is for what waits for him */
-html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-go { padding-left: 8px; color: var(--dim); font-size: 12px; font-weight: 600; }
-html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-turn { order: 1; }
-html[data-mode="ade"] .ade-row[data-kind="project"][data-fold="open"]:not(:hover) > .ade-turn { visibility: hidden; }
-html[data-mode="ade"] .ade-row:has(> [aria-current]) { background: var(--raised); }
+html[data-mode="ade"] .ade-ico { grid-area: 1 / 2; display: grid; place-items: center; width: 16px; height: 16px; color: var(--ade-state, var(--idle)); }
+html[data-mode="ade"] .ade-go { grid-area: 1 / 3; min-width: 0; padding: 0 0 0 7px; border: 0; background: none; color: var(--text); font: 13px/28px var(--sans); text-align: left; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+html[data-mode="ade"] .ade-go::after { content: ""; position: absolute; inset: 0; border-radius: 6px; }
+html[data-mode="ade"] .ade-row:is([data-word="idle"], [data-word="done"], [data-word="term"], [data-word="unknown"]) > .ade-go { color: var(--dim); }
+html[data-mode="ade"] .ade-line { grid-area: 1 / 4; display: flex; min-width: 0; max-width: 140px; margin-left: 10px; color: var(--dim); font: 12px var(--sans); white-space: nowrap; }
+html[data-mode="ade"] .ade-word { min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; }
+html[data-mode="ade"] .ade-time { display: none; }
+/* In the group a row has two lines: the name and how long, then the state's word and what it asks. */
+html[data-mode="ade"] .ade-top .ade-row { grid-template-columns: 12px 16px minmax(0, 1fr) auto; grid-template-rows: 18px 18px; align-content: center; height: 46px; }
+html[data-mode="ade"] .ade-top .ade-turn { display: none; }
+html[data-mode="ade"] .ade-top .ade-go { line-height: 18px; color: var(--text); font-weight: 600; }
+html[data-mode="ade"] .ade-top .ade-time { display: block; grid-area: 1 / 4; margin-left: 10px; color: var(--dim); font: 12px var(--sans); }
+html[data-mode="ade"] .ade-top .ade-line { grid-area: 2 / 3 / 3 / 5; max-width: none; margin-left: 0; padding-left: 7px; line-height: 18px; }
+html[data-mode="ade"] .ade-top .ade-word { flex: none; color: var(--ade-state); font-weight: 600; }
+html[data-mode="ade"] .ade-told { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+html[data-mode="ade"] .ade-told:not(:empty)::before { content: "·\00a0"; margin-left: 4px; }
+html[data-mode="ade"] .ade-rows .ade-told { display: none; }
+/* A project's head: the largest step in the list after the group. A line stands between two projects. */
+html[data-mode="ade"] .ade-row[data-kind="project"] { grid-template-columns: minmax(0, 1fr) auto auto; height: 30px; }
+html[data-mode="ade"] .ade-row[data-kind="project"]:not(:first-child) { margin-top: 9px; }
+html[data-mode="ade"] .ade-row[data-kind="project"]:not(:first-child)::before { content: ""; position: absolute; inset: -5px 8px auto; height: 1px; background: var(--line); }
+html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-ico { display: none; }
+html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-go { grid-area: 1 / 1; padding-left: 8px; color: var(--text); font-weight: 700; line-height: 30px; }
+html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-line { grid-area: 1 / 2; }
+html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-turn { grid-area: 1 / 3; width: 24px; }
+html[data-mode="ade"] .ade-row[data-kind="project"][data-fold="open"]:not(:hover, :focus-within) > .ade-turn { width: 0; visibility: hidden; }
+html[data-mode="ade"] .ade-ico > svg { width: 16px; height: 16px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+html[data-mode="ade"] [data-icon="done"] > svg { stroke-width: 1.8; }
+html[data-mode="ade"] .ade-fill, html[data-mode="ade"] .ade-solid { fill: currentColor; }
+html[data-mode="ade"] .ade-fill { stroke: none; }
+html[data-mode="ade"] circle.ade-solid { stroke: none; }
+html[data-mode="ade"] .ade-cut { stroke: var(--ink); stroke-width: 1.7; }
+html[data-mode="ade"] .ade-cut-dot { fill: var(--ink); stroke: none; }
+html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-set, .ade-list > .roster-btn):hover { background: var(--ade-hover); }
+html[data-mode="ade"] .ade-top .ade-row:hover, html[data-mode="ade"] .ade-needs-more:hover { background: color-mix(in srgb, var(--ade-open) 55%, var(--surface-0)); }
+html[data-mode="ade"] :is(.ade-rows, .ade-top) > .ade-row:has(> [aria-current]) { background: var(--ade-open); }
 html[data-mode="ade"] .ade-row > [aria-current] { color: var(--text); font-weight: 600; }
-html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-below, .ade-set, .ade-list > .roster-btn):hover { background: var(--raised); }
-html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-below, .ade-set, .ade-list > .roster-btn):active { background: var(--line); }
-html[data-mode="ade"] .ade-none { margin: 10px 16px; color: var(--dim); font: 13px/20px var(--sans); }
-html[data-mode="ade"] .ade-below { flex: none; height: 28px; margin: 4px 8px 0; padding: 0 0 0 24px; border: 0; border-radius: 6px; background: none; color: var(--amber); font: 600 12px var(--sans); text-align: left; cursor: pointer; }
-html[data-mode="ade"] .ade-set { flex: none; align-self: flex-start; margin: 4px 8px 0; padding: 0 10px; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); text-decoration: none; }
-html[data-mode="ade"] .ade-tools { background: none; border: 0; cursor: pointer; }
-html[data-mode="ade"] .ade-below[data-word="stopped"] { color: var(--text); }
+html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-set, .ade-list > .roster-btn, .ade-needs-more):active { background: var(--line); }
+html[data-mode="ade"] .ade-set { align-self: start; justify-self: start; margin: 4px 0 0 8px; padding: 0 8px; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); text-decoration: none; }
+html[data-mode="ade"] .ade-tools { grid-area: 6 / 1; background: none; border: 0; cursor: pointer; }
+html[data-mode="ade"] .ade-set:not(.ade-tools) { grid-area: 6 / 2; }
 html[data-mode="ade"] :is(.ade-list, .ade-start, .ade-plain, .comms-head, .dossier) :is(a, button, input):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
-html[data-mode="ade"] .ade-rows :is(a, button):focus-visible { outline-offset: -2px; }
+html[data-mode="ade"] :is(.ade-rows, .ade-top, .ade-needs) > :is(a, button):focus-visible { outline-offset: -2px; }
+html[data-mode="ade"] .ade-row > .ade-turn:focus-visible { outline-offset: -2px; }
+html[data-mode="ade"] .ade-row:has(> .ade-go:focus-visible) { outline: 2px solid var(--text); outline-offset: -2px; }
+html[data-mode="ade"] .ade-list .ade-row > .ade-go:focus-visible { outline: none; } /* the row draws the ring */
 html[data-mode="ade"] .ade-list .ade-search:focus-visible { outline-offset: -1px; } /* on its border: one ring */
 /* The button of the lines' roster (排隊清冊), moved there with the notices: a quiet line like the settings; the number of turns that wait for him is loud. */
-html[data-mode="ade"] .ade-list > .roster-btn { flex: none; align-self: flex-start; min-height: 0; margin: 4px 8px 0; padding: 0 10px; border: 0; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); letter-spacing: normal; text-transform: none; }
+html[data-mode="ade"] .ade-list > .roster-btn { grid-area: 6 / 3; align-self: start; justify-self: start; min-height: 0; margin: 4px 0 0 4px; padding: 0 8px; border: 0; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); letter-spacing: normal; text-transform: none; }
 html[data-mode="ade"] .ade-list > .roster-btn .roster-need { padding: 0; background: none; color: var(--amber); font: 600 12px/28px var(--sans); }
 /* The notices that stand nowhere else (a phone that asks to pair, a team's alert) are at the list's foot, moved there from the header (ade.ts). */
-html[data-mode="ade"] .ade-list > .alert-row { order: 0; flex: none; flex-wrap: wrap; margin: 0 8px; }
+html[data-mode="ade"] .ade-list > .alert-row { grid-area: 5 / 1 / 6 / -1; order: 0; flex-wrap: wrap; margin: 0 8px; }
 html[data-mode="ade"] .ade-list > .alert-row:has(> :is(#lan-wait, #link-alerts):not([hidden])) { margin-block: 8px 4px; }
 
 /* The middle: today's session view. */
@@ -197,12 +233,20 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .drawer > .ade-list { position: static; width: 100%; height: 100%; padding: var(--ade-h) 0 max(8px, env(safe-area-inset-bottom)); }
 	html[data-mode="ade"] .ade-find { padding: 0 16px; }
 	html[data-mode="ade"] .ade-search { height: 44px; font-size: 16px; }
-	html[data-mode="ade"] :is(.ade-add, .ade-below) { min-width: 44px; height: 44px; }
+	html[data-mode="ade"] .ade-add { min-width: 44px; height: 44px; }
+	html[data-mode="ade"] .ade-list::after { display: none; }
+	html[data-mode="ade"] .ade-needs { max-height: 45vh; margin-inline: 12px; }
+	html[data-mode="ade"] .ade-needs-more { height: 44px; font-size: 14px; }
 	html[data-mode="ade"] .ade-rows { padding: 0 12px; }
 	html[data-mode="ade"] .ade-row { height: 44px; }
-	html[data-mode="ade"] .ade-row[data-kind="project"] { height: 36px; }
+	html[data-mode="ade"] .ade-top .ade-row { grid-template-rows: 22px 20px; height: 52px; }
 	html[data-mode="ade"] .ade-go { font-size: 15px; line-height: 44px; }
-	html[data-mode="ade"] .ade-word { max-width: 168px; }
+	html[data-mode="ade"] .ade-top .ade-go { line-height: 22px; }
+	html[data-mode="ade"] .ade-line { max-width: 168px; font-size: 13px; }
+	html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-go { line-height: 36px; }
+	html[data-mode="ade"] .ade-row[data-kind="project"] { height: 36px; }
+	html[data-mode="ade"] .ade-turn { width: 44px; }
+	html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-turn { width: 44px; }
 	html[data-mode="ade"] .d-go > .ade-act { min-height: 44px; }
 	html[data-mode="ade"] :is(.ade-set, .ade-list > .roster-btn) { padding: 0 14px; font-size: 14px; line-height: 44px; }
 	html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { padding-left: 200px; }

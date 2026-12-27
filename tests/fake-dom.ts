@@ -163,6 +163,8 @@ export class El {
 		return false;
 	}
 	/** A browser focuses nothing inside an `inert` part, and no disabled control. */
+	/** Whether a focus on it shows: false stands for one a mouse press left. */
+	focusVisible = true;
 	focus() {
 		if (this.off || this.closest("[inert]")) return;
 		page.focused = this;
@@ -210,6 +212,7 @@ export class El {
 		return selector.split(",").some((part) => this.is(part.trim()));
 	}
 	private is(compound: string): boolean {
+		if (compound === ":focus-visible") return page.focused === this && this.focusVisible;
 		const m = /^([a-z][\w-]*|\*)?((?:\.[\w-]+|#[\w-]+|\[[\w-]+(?:="[^"]*"|=[\w-]+)?\]|:not\([^()]*\))*)$/i.exec(compound);
 		if (!m) throw new Error(`fake-dom: unsupported selector ${compound}`);
 		if (m[1] && m[1] !== "*" && this.tagName !== m[1]) return false;
