@@ -13,6 +13,7 @@ html[data-mode="ade"] :is(#session-view, .comms-in, .dossier) { animation: none;
 /* The list: the search, the group of those he has to act on, the projects (they alone scroll, and the group too once it outgrows its half), and the foot. Sizes and mixes are frame 08's and 02's (docs/specs/2026-12-24-ade.md §4). */
 html[data-mode="ade"] .ade-list { position: fixed; z-index: 2; inset: 0 auto 0 0; width: var(--ade-w); padding: var(--ade-h) 0 8px calc(var(--ade-w) - var(--ade-lw)); display: grid; grid-template-columns: auto auto auto minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto auto; background: var(--sunken); }
 html[data-mode="ade"] .ade-list::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 1px; background: var(--line); } /* the divider between the list and the conversation */
+html[data-mode="ade"] .ade-list::before { content: ""; grid-area: 6 / 1 / 7 / -1; align-self: start; height: 1px; margin: 0 16px; background: var(--line); } /* over the foot */
 html[data-mode="ade"] :is(.ade-list, .ade-menu, .ade-start, .ade-plain)[hidden], html[data-mode="ade"] .ade-list [hidden] { display: none; }
 html[data-mode="ade"] .ade-find { grid-area: 1 / 1 / 2 / -1; display: flex; gap: 8px; padding: 0 8px; }
 html[data-mode="ade"] .ade-search { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); font: 12px var(--sans); }
@@ -259,7 +260,7 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .ade-find { padding: 0 16px; }
 	html[data-mode="ade"] .ade-search { height: 44px; font-size: 16px; }
 	html[data-mode="ade"] .ade-add { min-width: 44px; height: 44px; }
-	html[data-mode="ade"] .ade-list::after { display: none; }
+	html[data-mode="ade"] .ade-list::after, html[data-mode="ade"] .ade-list::before { display: none; }
 	html[data-mode="ade"] .ade-needs { max-height: 45vh; margin-inline: 12px; }
 	html[data-mode="ade"] .ade-needs-more { height: 44px; font-size: 14px; }
 	html[data-mode="ade"] .ade-rows { padding: 0 12px; }
