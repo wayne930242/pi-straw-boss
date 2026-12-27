@@ -2,6 +2,7 @@ import type { Ask, Pending } from "../src/ask.ts";
 import type { Answerable, Choice, Reply } from "../src/owners.ts";
 import { access, answered, controlsOf, type DialogState, keyOf, panelChange, resultOf } from "./ask/flow.ts";
 import { actions, choices, type Group, mark, option, question, say, sendButton, statusLine, wire } from "./askview.ts";
+import { untilElsewhere } from "./focusback.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
@@ -54,7 +55,6 @@ let whys = 0;
 export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.hostname !== "127.0.0.1", terminal?: { key: string; show(): void }, accepted?: (opened: boolean) => void, terminalLabel: () => string = m.show_terminal, box: boolean | (() => boolean) = false) {
 	// `cur` is the panel on show, drawn for `shown`; `kept` is the newest one that answers, which comes back as it was when its dialog does.
 	let shown: Pending | undefined, cur: Panel | undefined, kept: Panel | undefined, ready = false, why: string | undefined, busy = false, leave: ReturnType<typeof setTimeout> | undefined;
-	for (const type of ["focusin", "pointerdown"]) document.addEventListener(type, (e) => cur && !cur.el.contains(e.target as Node) && (cur.lost = undefined)); // the user went elsewhere
 	const draw = () => {
 		if (!cur) return;
 		const had = document.activeElement as HTMLButtonElement | null, idle = !had || had === document.body;
@@ -64,7 +64,7 @@ export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.
 		if (cur.send) cur.send.disabled = disabled || !cur.pick();
 		if (why && away) (say(cur.note, "", why), (cur.away = true)); // a remote base that takes no answer says so beside the greyed choices
 		else if (cur.away) (say(cur.note, "", ""), (cur.away = false));
-		if (had && cur.el.contains(had) && had.disabled) cur.lost = had; // a browser moves the focus off a disabled control, to the body
+		if (had && cur.el.contains(had) && had.disabled) (cur.lost = had, untilElsewhere(cur)); // a browser moves the focus off a disabled control, to the body
 		const back = cur.lost;
 		if (back && !back.disabled && cur.el.contains(back) && (!document.activeElement || document.activeElement === document.body)) (back.focus(), (cur.lost = undefined));
 	};
