@@ -267,7 +267,7 @@ If a head's object is missing from the checkout, the pair is `unknown`, never cl
 
 **Tests.**
 
-- `tests/train/clash.test.ts`: the pure kinds table (ticket, branch, files, conflict, unknown).
+- `tests/clash.test.ts`: the pure kinds table (ticket, branch, files, conflict, unknown).
 - `tests/clashgit.test.ts`: a temp repo with real git. A text conflict, a disjoint pair, a missing object (`unknown`), and the time limit through a fake `git` that sleeps.
 - `tests/carbook.test.ts` (extended): a receipt stores `clash`, the notice line, and the row marker. An ended car drops out of other cars' clashes.
 - The CLI's output and exit codes.
@@ -300,7 +300,7 @@ If a head's object is missing from the checkout, the pair is `unknown`, never cl
 ### 4. C2 clash query
 
 - **Files:** `src/train/clash.ts`, `src/server/carclash.ts` (the git side and the control op), hooks in `carbook.ts` `precheck` and `setNow` (kept small, because `carbook.ts` is at 514 lines), `carfacts.ts` rows, the CLI, and docs.
-- **Acceptance:** `npm run test:one -- tests/train/clash.test.ts`, then `tests/clashgit.test.ts`, then `tests/carbook.test.ts`, then `npm run check`.
+- **Acceptance:** `npm run test:one -- tests/clash.test.ts`, then `tests/clashgit.test.ts`, then `tests/carbook.test.ts`, then `npm run check`.
 - **Depends on:** none.
 - **Workspace:** isolated worktree `feat/car-clash`, in parallel with tasks 1 to 3.
 

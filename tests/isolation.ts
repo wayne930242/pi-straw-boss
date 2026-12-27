@@ -105,14 +105,23 @@ export function askedGit(root: string): string[] {
  * (src/host/load-stamp.ts) reads HEAD at each load, and no test asks for it.
  */
 function watchCheckout(): string[] {
-	const from = [".git", ".straw-boss"].map((name) => fileURLToPath(new URL(`../${name}`, import.meta.url))), seen: string[] = [], read = fs.readFileSync;
-	fs.readFileSync = ((path: Parameters<typeof read>[0], ...rest: []) => {
-		if (typeof path === "string" && from.some((at) => path === at || path.startsWith(at + sep))) {
-			const stack = new Error().stack ?? "";
-			if (!stack.includes("load-stamp.ts")) seen.push(stack.split("\n").filter((line) => line.includes("/src/") || line.includes("/tests/")).slice(1, 9).map((line) => line.trim()).join("\n    "));
+	const from = [".git", ".straw-boss"].map((name) => fileURLToPath(new URL(`../${name}`, import.meta.url))), seen: string[] = [];
+	type Calls = Record<string, (path: unknown, ...rest: unknown[]) => unknown>;
+	const watch = (at: Calls, names: string[]) => {
+		for (const name of names) {
+			const real = at[name]!, call = function (this: unknown, path: unknown, ...rest: unknown[]) {
+				const asked = path instanceof URL && path.protocol === "file:" ? fileURLToPath(path) : typeof path === "string" ? resolve(path) : "";
+				if (asked && from.some((dir) => asked === dir || asked.startsWith(dir + sep))) {
+					const stack = new Error().stack ?? "";
+					if (!stack.includes("load-stamp.ts")) seen.push(stack.split("\n").filter((line) => line.includes("/src/") || line.includes("/tests/")).slice(1, 9).map((line) => line.trim()).join("\n    "));
+				}
+				return real.call(this, path, ...rest);
+			};
+			at[name] = Object.assign(call, real); // realpathSync.native and the like stay
 		}
-		return read(path, ...rest);
-	}) as typeof read;
+	};
+	watch(fs as unknown as Calls, ["readFileSync", "readFile", "existsSync", "statSync", "lstatSync", "readdirSync", "openSync"]);
+	watch(fs.promises as unknown as Calls, ["readFile", "readdir", "stat", "lstat", "open", "access"]);
 	syncBuiltinESMExports();
 	return seen;
 }

@@ -26,6 +26,11 @@ test("prefixes are unwrapped: VAR=value, cd, env, time, nice, npx, pnpm exec and
 	for (const command of ["CI=1 vitest run", "env CI=1 vitest run", "time vitest run", "nice -n 10 vitest run", "nice vitest run", "npx vitest run", "npx -y vitest run", "pnpm exec vitest", "pnpm dlx vitest", "yarn dlx vitest", "bunx vitest", "uv run pytest", "env -i PATH=/usr/bin time nice -n 5 npx vitest", "./node_modules/.bin/vitest run"]) {
 		assert.equal(classOf(command), "test", command);
 	}
+	for (const wrapper of ["still-green", "npx still-green", 'npx still-green --fresh "a reason"', "npx still-green --tier large", "node node_modules/still-green/dist/cli.js --fresh=again"]) {
+		assert.equal(classOf(`${wrapper} node --import ./tests/setup.ts --test tests/a.test.ts`), "test", wrapper);
+		assert.equal(classOf(`${wrapper} -- vitest run`), "test", wrapper);
+	}
+	for (const command of ["npx still-green why node --test tests/a.test.ts", "npx still-green report", "npx still-green --help"]) assert.equal(classOf(command), undefined, command);
 	assert.equal(heavyOf("npx vitest run src")?.program, "vitest");
 	assert.equal(heavyOf("CI=1 dotnet build api.sln")?.program, "dotnet build");
 	assert.equal(heavyOf("npm run test:one -- tests/a.test.ts")?.program, "npm run test:one");

@@ -60,6 +60,12 @@ test("test:one takes node's options and files as before, and its exit code is th
 
 const testFiles = readdirSync(join(root, "tests"), { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".test.ts")).map((name) => join("tests", name).split(sep).join("/"));
 
+test("every test file lies where npm test and CI look for it", () => {
+	const [all = ""] = testRuns((JSON.parse(read("package.json")) as { scripts: Record<string, string> }).scripts.test!), shards = testRuns(read(".github/workflows/test.yml")).join("\n");
+	for (const command of [all, shards]) assert.match(command, /\stests\/\*\.test\.ts\b/);
+	assert.deepEqual(testFiles.filter((file) => !/^tests\/[^/]+$/.test(file)), [], "a test in a folder below tests/ runs in no gate: move it up");
+});
+
 /** A file and everything of tests/, scripts/ and site/ it loads: a helper that looks outside speaks for each test that uses it. src/ is held by its own tests, which hand it the folders it reads. */
 function loads(file: string, seen = new Set<string>()): Set<string> {
 	if (seen.has(file)) return seen;
@@ -110,6 +116,12 @@ test("a test that asks git about this checkout fails unless it always runs, also
 	const reads = one(join(dir, "store"), file);
 	assert.equal(reads.code, 1);
 	assert.match(reads.err + reads.out, /read this checkout's \.git or \.straw-boss/);
+	for (const read of [`fs.existsSync(at)`, `fs.readdirSync(at)`, `fs.promises.stat(at)`, `(await import("node:fs/promises")).readFile(at + "/HEAD", "utf8").catch(() => "")`]) {
+		writeFileSync(file, `import * as fs from "node:fs";\nimport { test } from "node:test";\nconst at = ${JSON.stringify(join(root, ".git"))};\ntest("asks", async () => void await ${read});\n`);
+		const looked = one(join(dir, "store"), file);
+		assert.equal(looked.code, 1, read);
+		assert.match(looked.err + looked.out, /read this checkout's \.git/, read);
+	}
 	const own = run(`git init -q '${dir}/repo' && git -C '${dir}/repo' status`);
 	assert.equal(own.code, 0, own.out);
 });

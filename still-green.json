@@ -12,6 +12,7 @@
   "ignoreEnv": ["TMPDIR", "TERM", "GIT_OPTIONAL_LOCKS", "npm_command", "npm_lifecycle_event", "npm_lifecycle_script", "npm_config_loglevel"],
   "facts": [
     ["git", "--version"],
+    ["npm", "--version"],
     ["go", "version"],
     ["openssl", "version"],
     ["node", "-e", "process.exit(process.env.SB_LEDGER ? 1 : 0)"]
@@ -28,6 +29,6 @@
   "tiers": {
     "large": { "files": ["tests/**/*.large.test.ts"] }
   },
-  "small": { "file": "30s", "network": "report", "reuse": "24h" },
+  "small": { "file": "30s", "reuse": "24h" },
   "budget": "10m"
 }
