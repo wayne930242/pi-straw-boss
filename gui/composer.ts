@@ -230,6 +230,17 @@ export function keyboardUp(vv: { width: number; height: number; scale?: number }
 }
 
 /**
+ * On a phone the on-screen keyboard shrinks and shifts the visual viewport: the full-screen comms follow it, so the composer stays above the keyboard. `data-kbd` says it is open, for the look to make room by (adetalk.css).
+ * One function for every composer: the browser keeps it once, and it holds on to none of them.
+ */
+function fit() {
+	const vv = window.visualViewport;
+	if (!vv) return;
+	for (const [k, v] of [["--vvh", vv.height], ["--vvt", vv.offsetTop]] as const) document.documentElement.style.setProperty(k, `${v}px`);
+	if (matchMedia("(pointer: coarse)").matches) document.documentElement.toggleAttribute("data-kbd", keyboardUp(vv, window.innerHeight));
+}
+
+/**
  * The target button of the head's composer (docs/specs/2026-11-24-zen-f.md §6, targetpicker.ts), at the row's start: `to` names the workspace a line goes to when it is not the head (the server's `to`, headless runs only), and `placeholder` says so in the box.
  * A typed `@<workspace> text` still works and does not move the button.
  */
@@ -470,11 +481,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		event.preventDefault();
 		submit(event.altKey ? "followUp" : "send");
 	});
-	// On a phone the on-screen keyboard shrinks and shifts the visual viewport: the full-screen comms follow it, so the composer stays above the keyboard. `data-kbd` says it is open, for the look to make room by (adetalk.css).
-	const vv = window.visualViewport, fit = () => {
-		for (const [k, v] of [["--vvh", vv!.height], ["--vvt", vv!.offsetTop]] as const) document.documentElement.style.setProperty(k, `${v}px`);
-		if (touch) document.documentElement.toggleAttribute("data-kbd", keyboardUp(vv!, window.innerHeight));
-	};
+	const vv = window.visualViewport;
 	if (vv) (vv.addEventListener("resize", fit), vv.addEventListener("scroll", fit), fit());
 	grow();
 	mounted.push({ key, form, box, note, show, say, land, landTake });
