@@ -8,7 +8,7 @@ export interface GiveObservation {
  copy:'none'|'open'|'linked'|'completed';
  name?:string; reason?:string; report?:Finish;
 }
-export interface Progress { switching?:{id:string;why:string;to?:string}; backTold?:string;sentFinish?:number;gotFinish?:number;observed?:GiveObservation; missingSince?:number; absentMs?:number; carBack?:string; carHeld?:boolean; reminded?:boolean; ending?:string; recipient?:string; notified?:boolean; give?:Give; round?:number; begun?:number; finished?:Finish; warned?:number; delivered?:number; pending?:'accept'|'return'; reason?:string; turn?:string; online?:number; seen?:number; granted?:number}
+export interface Progress { switching?:{id:string;why:string;to?:string;failures?:number;retryAt?:number;announced?:string}; backTold?:string;sentFinish?:number;gotFinish?:number;observed?:GiveObservation; missingSince?:number; absentMs?:number; carBack?:string; carHeld?:boolean; reminded?:boolean; ending?:string; recipient?:string; notified?:boolean; give?:Give; round?:number; begun?:number; finished?:Finish; warned?:number; delivered?:number; pending?:'accept'|'return'; reason?:string; turn?:string; online?:number; seen?:number; granted?:number}
 type Fields=Record<string,unknown>;
 const object=(v:unknown):v is Fields=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const required=(p:Fields,k:string)=>{const value=p[k];if(typeof value!=='string'||!value.trim())throw Error(`missing ${k}`);return value.trim();};

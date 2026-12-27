@@ -3,7 +3,7 @@ import type { Procs } from "./procs.ts";
 import { stillAllowed } from "../link/jobadmit.ts";
 import type { HerdrRun, Session } from "../herdr.ts";
 import { panes } from "../herdr.ts";
-import {requestFor,giveTurns} from './giveturn.ts';
+import {requestFor,giveTurns,grantReady} from './giveturn.ts';
 import {devicePool,findItem,updateItem} from '../pool/store.ts';
 import {giveOf} from '../pool/give.ts';
 import {decide,sendDecision} from './giveverdict.ts';
@@ -114,7 +114,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 		const all=reports(),h=o.link()?.holder;
 		if(h&&o.link()?.policyMode()==='attended'){
 			for(const it of devicePool(o.slot.stateDir)??[])if(it.away?.pending)await sendDecision(o.slot.stateDir,it,h,o.now).catch((e:Error)=>o.log('give-verdict-pending',{item:it.id,reason:e.message}));
-			await giveTurns(o.slot.stateDir,o.now,h,id=>all.some(b=>b.device===id&&o.now()-b.at<180000)).catch((e:Error)=>o.log('give-turn-pending',{reason:e.message}));
+			await giveTurns(o.slot.stateDir,o.now,h,id=>all.some(b=>grantReady(b,id,o.now()))).catch((e:Error)=>o.log('give-turn-pending',{reason:e.message}));
 		}
 		if(!h?.deviceId||o.link()?.policyMode()!=='attended'||h.poolCaughtUp?.()===false)return;
 		await flushRules(o.slot.stateDir,o.now(),(tm,to,m)=>h.sendPool(tm,to,m));

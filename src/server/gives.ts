@@ -154,7 +154,7 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
   const rec=session?readRecords(dir).find(r=>idOfFile(r.record.file)===session)?.record:undefined;
   if(rec?.park&&rec.park.session===session&&holdsPark(rec.park,now)){present();return 'parked';}
   if((out&&out.at>=since&&out.step==='closed'&&out.taken?.how!=='reopen')||(rec?.wrapped!==undefined&&rec.wrapped>=since))return 'closed';
-  const gap=Math.max(0,now-(f.missingSince??now)),absentMs=(f.absentMs??0)+(gap<=180000?gap:0);
+  const gap=draining(dir,now)?0:Math.max(0,now-(f.missingSince??now)),absentMs=(f.absentMs??0)+(gap<=180000?gap:0);
   if(absentMs>=OPENING_MS)return 'absent';
   updateItem(dir,key,it.id,it.claim?.n,x=>x.from?.pushId===f.pushId&&!x.from.finished?{...x,from:{...x.from,missingSince:now,absentMs}}:undefined);
   return 'brief';
@@ -210,6 +210,7 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  present();
  if(!fresh){
  const target=matches[0]!;
+ if(g.replaces&&target.duty==='standing')return refuse('the duty cannot switch a standing main');
  if(!g.urgent&&(!g.replaces||successor)&&nightState(dir).sent.some(r=>!r.message.ended&&(r.message.main===handleOf(local.box,target.session)||pin&&r.message.main===handleOf(local.box,pin.id))))return;
  const topic=readTopic(topicsDir(dir),target.session),cwd=local.cwd(target.session),paths=taskTargets({...it.task},it.project);
  if((target.duty&&target.duty!=='coordinator'&&target.duty!=='standing')||!(paths.length?paths:[it.project]).every(path=>topic?topicCovers(topic,path):cwd&&poolKey(cwd).project===poolKey(path).project))return refuse('the report does not cover this task or its project');

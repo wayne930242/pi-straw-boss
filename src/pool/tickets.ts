@@ -79,6 +79,10 @@ export function heldTickets(stateDir: string, key: string, mine: (holder: string
 export function changeTicket(stateDir: string, key: string, seen: TicketClaim, next?: TicketClaim): boolean {
 	return changeIf(ticketsDir(stateDir, key), seen.ticket, c => JSON.stringify(c) === JSON.stringify(seen), next);
 }
+/** A work-store look can add uid during a push. It does not supersede the seat's reservation. */
+export function settleGive(dir:string,key:string,seen:TicketClaim,seed?:TicketClaim['giveSeed']){
+ return changeIf(ticketsDir(dir,key),seen.ticket,c=>c.session===seen.session&&c.at===seen.at,seed?{...seen,giveSeed:seed,poolStart:undefined}:undefined);
+}
 function changeIf(dir: string, ticket: string, matches: (claim: TicketClaim) => boolean, next?: TicketClaim): boolean {
 	const file = fileOf(dir, ticket);
 	return sideLock(dir, stem(ticket), () => {

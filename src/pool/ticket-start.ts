@@ -8,8 +8,8 @@ import { admitPoints, deviceRoom } from "../workercap.ts";
 import { boundRefusal } from "./bound.ts";
 import { importClaim } from "./claim-import.ts";
 import type { Item, ItemSource } from "./rule.ts";
-import { movesDir, newUid, readItem, readItems, poolKey } from "./store.ts";
-import { changeTicket, reserveTicket, ticketOwner } from "./tickets.ts";
+import { movesDir, newUid, readItem, readItems, poolKey, updateItem } from "./store.ts";
+import { settleGive, reserveTicket, ticketOwner } from "./tickets.ts";
 
 type Bound = Item & { source: ItemSource };
 interface StartRequest { v: 1; sessionId: string; cwd: string; ticket: string; out?: unknown }
@@ -76,6 +76,12 @@ export async function giveTicket<T extends {text:string}>(kit:Kit,ask:Ask|undefi
  const {guiDir:dir,pi,cfg}=kit,session=kit.me(),key=poolKey(cwd).key;
  const old=await ticketOwner(dir,key,ticket);
  if(readItems(dir,key).some(i=>i.away?.give&&['sending','sent'].includes(i.state)&&String(i.task.metadata?.ticket).toLowerCase()===ticket.toLowerCase()))throw Error(`${ticket} is already given to a box.`);
+ const back=!old&&readItems(dir,key).find(i=>i.state==='open'&&!i.away&&i.device?.give&&String(i.task.metadata?.ticket).toLowerCase()===ticket.toLowerCase());
+ if(back){
+  const out=await post({subject:back.task.subject,description:back.task.description??''});
+  updateItem(dir,key,back.id,undefined,x=>x.state==='open'&&!x.away?{...x,state:'dropped',history:[...x.history,{at:cfg.now(),what:'dropped',by:session,why:'given again'}]}:undefined);
+  return out;
+ }
  let seed=old?.session===session?old.giveSeed:undefined;
  const held=seed?undefined:reserveTicket(dir,{session,cwd,ticket,now:cfg.now()});
  if(held&&'refusal' in held)throw Error(held.refusal);
@@ -89,14 +95,14 @@ export async function giveTicket<T extends {text:string}>(kit:Kit,ask:Ask|undefi
   seed={subject:result.seed.subject,description:result.seed.description};
  }
  const claim=await ticketOwner(dir,key,ticket);
- if(!claim||claim.session!==session||kit.me()!==session||seed===old?.giveSeed&&JSON.stringify(claim)!==JSON.stringify(old))throw Error(`${ticket} is claimed, not sent: the reservation changed. Check the tracker.`);
+ if(!claim||claim.session!==session||kit.me()!==session||seed===old?.giveSeed&&claim.at!==old?.at)throw Error(`${ticket} is claimed, not sent: the reservation changed. Check the tracker.`);
  try{
   const out=await post(seed);
-  changeTicket(dir,key,claim);
+  settleGive(dir,key,claim);
   out.text=(check.note??'')+out.text;
   return out;
  }catch(error){
-  changeTicket(dir,key,claim,{...claim,giveSeed:seed,poolStart:undefined});
+  settleGive(dir,key,claim,seed);
   throw Error(`${ticket} is claimed, not sent: ${(error as Error).message.replace(/^Nothing was posted: /,'')}. Repeat this call.`);
  }
 }

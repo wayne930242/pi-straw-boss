@@ -156,7 +156,8 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				const ticket=p.ticket;
 				if(typeof ticket!=='string'||ticketField(ticket).ticket!==ticket)throw Error('invalid ticket');
 				const key=projectOf(cwd,p.project as string|undefined).key,what=postWhat(p.what??ticket);
-				const brief=(text:unknown)=>`${text?String(text).trim()+'\n':''}Already claimed for you; do not call team_work start.`;
+				const claimedLine='Already claimed for you; do not call team_work start.';
+				const brief=(text:unknown)=>{const body=String(text??'').trim();return body.endsWith(claimedLine)?body:[body,claimedLine].filter(Boolean).join('\n');};
 				const give=deviceOf({...p,brief:brief(p.brief)})!.give;
 				checkTask({subject:what,anchor:p.check,points:p.points});checkPushWaits(guiDir,key,postWaits(guiDir,key,p,now),now);
 				await d.give({op:'give-check',device:p.device,give,what,check:p.check,ticket});

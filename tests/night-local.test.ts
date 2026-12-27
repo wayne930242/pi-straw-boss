@@ -43,6 +43,27 @@ test('a completed todo of an earlier claim does not end a fresh claim',async()=>
  await nightLook(d,{rows:[{...row,own:[],completed:['LAB-3']}],now:min,device:'mac',capable:true,tell:async()=>true,revive:noop});
  assert.equal(await claim(d,'second'),false);
 });
+import {saveReportMarks} from '../src/server/boxnotice.ts';
+test('a reboot during a drain keeps the claim and still revives after another server start',async()=>{
+ const dir=root(),handle=handleOf('box','first'),slot=slotOf(dir,{HOME:dir});let now=Date.now(),revives=0;
+ await sendSelf(dir,'t','mac',handle,'LAB-3',now,noop,false,[],'first','box');
+ saveReportMarks(join(dir,'capacity'),{night:{...nightState(dir),last:1,clocks:{[handle]:{id:'first',work:true}},drain:{device:'mac',at:now,until:now+20*min}}});
+ const h={deviceId:'box',resolveTeammate:()=>({ok:true,team:'t'}),reportDelegate:()=>true,capsFor:()=>['report.v1'],policyOf:()=>({share:'status'}),lastHeard:()=>now,sendPool:noop};
+ const towers={reportDeaths:()=>[{session:'first',key:'k',record:{role:'main',workspace:'w'},verdict:{state:'dead'}}],reviveReport:async()=>{revives++;}};
+ let look=boxLook(slot,()=>now,async()=>true);
+ for(let i=0;i<=20;i++,now+=min){if(i===2)look=boxLook(slot,()=>now,async()=>true);await look(h as never,'mac',[],towers as never,()=>true,noop);assert.equal(revives,Number(i===20));assert.ok(!nightState(dir).sent[0]?.message.ended);}
+});
+for(const state of ['dead','stale'])test(`open todos keep a ${state} main named after failed revives`,async()=>{
+ const d=root(),handle=handleOf('box','first');let now=1,tries=0;
+ await nightLook(d,{rows:[{...row,handle}],now,device:'mac',capable:true,tell:async()=>true,revive:noop});
+ const look=boxLook(slotOf(d,{HOME:d}),()=>now,async()=>true);
+ const h={deviceId:'box',resolveTeammate:()=>({ok:true,team:'t'}),reportDelegate:()=>true,capsFor:()=>['report.v1'],policyOf:()=>({share:'status'}),lastHeard:()=>0,sendPool:noop};
+ const towers={reportDeaths:()=>[{session:'first',key:'death',record:{role:'main'},verdict:{state}}],reviveReport:async()=>{tries++;throw Error('offline');}};
+ for(let i=0;i<45;i++){now+=min;await look(h as never,'mac',[],towers as never,()=>true,noop);}
+ assert.equal(tries,state==='dead'?3:0);assert.ok(nightState(d).clocks[handle]?.failed);
+ await look(h as never,'mac',[],{reportDeaths:()=>[]} as never,()=>true,noop);assert.ok(nightState(d).clocks[handle]?.failed,'one missing death row must not hide a main with local work');
+ await nightLook(d,{rows:[{...row,handle}],now,device:'mac',capable:true,tell:async()=>true,revive:noop});assert.ok(!nightState(d).clocks[handle]?.failed);
+});
 test('a stale main disappears from the failed list once its last claim ends',async()=>{
  const d=root(),handle=handleOf('box','first');let now=1;
  await sendSelf(d,'t','mac',handle,'LAB-3',now,noop,false,[],'first','box');

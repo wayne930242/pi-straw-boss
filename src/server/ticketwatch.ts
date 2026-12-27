@@ -50,7 +50,7 @@ function reconcile(c: TicketClaim, r: WorkRecord, head: string, holds: boolean, 
 		const end = l.state === "done" || l.state === "dropped" ? l.state : undefined;
 		const left = c.uid || (end && Date.parse(l.ended ?? "") >= c.at) || l.log?.some(e => ["returned", "done", "dropped"].includes(e.what) && Date.parse(e.at) >= c.at);
 		if (left) return change() ? end : undefined;
-		if (now - c.at >= START_MS) change();
+		if (!c.giveSeed && now - c.at >= START_MS) change();
 		return;
 	}
 	const dead = holds ? undefined : c.dead?.head === head ? c.dead : { head, since: now };
@@ -88,7 +88,7 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 			}
 			return undefined;
 		});
-		if (!found && now - claim.at >= START_MS) {
+		if (!found && !claim.giveSeed && now - claim.at >= START_MS) {
 			// A start may have landed since the directory read. A bad *known* uid throws in transact above;
 			// an unrelated unreadable record or tomb index must not extend an unconfirmed reservation.
 			if (store.list().records.some(r => inProject(r, claim))) continue;

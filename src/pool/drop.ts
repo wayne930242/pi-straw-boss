@@ -23,5 +23,6 @@ export function dropPost(dir: string, key: string, id: string, actor: Actor) {
 		return { ...it, state: "dropped", history: withHistory(it, { at: actor.now, what: "dropped", by: actor.by, ...(why && { why }) }) };
 	});
 	if (!next) throw new Error(`Not dropped: ${id} is already closed or changed meanwhile`);
-	return { text: `Dropped ${id}${next.claim ? `; its holder ${next.claim.by.slice(0, 8)} is told once at the server's next look` : ""}.`, details: { item: id } };
+	const ticket=next.device?.give&&next.task.metadata?.ticket;
+	return { text: `Dropped ${id}${ticket?`; ticket ${ticket} remains In Progress at the source`:''}${next.claim ? `; its holder ${next.claim.by.slice(0, 8)} is told once at the server's next look` : ""}.`, details: { item: id } };
 }

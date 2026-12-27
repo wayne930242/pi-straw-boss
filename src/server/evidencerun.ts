@@ -12,6 +12,7 @@ import { jobsDir, readRun, readRuns, type RunRecord, type RunState, runWork, tra
 import { createProcs, type Procs } from "../jobs/proc.ts";
 import { JOB_LIMITS, type JobWire, type Outcome } from "../link/jobwire.ts";
 import { blankUser } from "./carmirror.ts";
+import {draining} from '../boxstart.ts';
 import type { createApproval } from "./evidenceapprove.ts";
 import type { EvidenceHandler } from "./jobsink.ts";
 
@@ -124,7 +125,7 @@ export function createEvidence(d: EvidenceDeps): EvidenceHandler & { tick(): Pro
 		}
 		for (const rec of all.filter((r) => r.state === "queued" && r.approval).sort((a, b) => a.at - b.at)) {
 			if (procs.size >= AT_ONCE) break;
-			const no = d.allowed(rec), target = targets().get(rec.request.name);
+			const no = draining(d.stateDir,d.now()) ?? d.allowed(rec), target = targets().get(rec.request.name);
 			if (no) { refuse(rec, no); continue; }
 			if (!target) { refuse(rec, "target no longer declared"); continue; }
 			run(rec, target);

@@ -193,7 +193,7 @@ export interface SuccessorEnv {
 	/** Told the successor's id as soon as it joined, before anything is handed to it: the todo carry and the heir mark (carry.ts) are written then; a throw stops the handover. */
 	heir?(main: string, tab: string, pane: string): void;
 }
-export interface SuccessorRequest { switchModel?:string; checkSwitch?():void; monitors?: boolean; waits?: string; from: { id: string; name: string }; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; reason: string; duty?: MainKind; /** The project whose lead seat goes with the handover (lead.ts). */ lead?: string; openedBy?: string; /** The boss wrote to the main that hands over (state.ts). */ bossWrote?: true }
+export interface SuccessorRequest { retained?:{loop:boolean;monitor:boolean}; switchModel?:string; checkSwitch?():void; monitors?: boolean; waits?: string; from: { id: string; name: string }; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; reason: string; duty?: MainKind; /** The project whose lead seat goes with the handover (lead.ts). */ lead?: string; openedBy?: string; /** The boss wrote to the main that hands over (state.ts). */ bossWrote?: true }
 export interface Successor { tab: string; pane: string; main: string; name: string }
 
 /** The successor's first prompt: the handoff file to read, and who handed over. Facts only; the session-rotation rule says the rest. */

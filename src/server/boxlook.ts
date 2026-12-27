@@ -3,6 +3,7 @@ import {uptime} from 'node:os';
 import {startRefusal} from '../pool/night.ts';
 import {heldHere} from '../hold.ts';
 import {lineageHead} from '../pool/lineage.ts';
+import {closeoutOf} from '../closeout.ts';
 import {readTopic,topicsDir} from '../topic.ts';
 import {join} from 'node:path';
 import {readCaps,readDevice,type MainFacts} from '../capacity.ts';
@@ -56,18 +57,27 @@ export function boxLook(slot:Slot,now:()=>number,pickup?:()=>Promise<boolean>,lo
    const contact=Math.max(0,...items.filter(it=>it.from?.device===device&&it.from.give&&(it.claim?.by===id||it.from.recipient===id)).map(it=>Math.max(it.claim?.at??0,it.from?.reported??0)),...questions.filter(w=>w.raiser?.id===id&&(!isOpen(w)||w.noted)).map(w=>w.noted??w.at));
    const topic=readTopic(topicsDir(dir),id);
    const exclude=!!(f.duty&&f.duty!=='coordinator'||r.standing||topic?.narrowed||topic?.by==='tower'&&topic.why!=='opened by the tower');
-   rows.push({id,name:f.name,handle,free,exclude,frozen:!!heldHere(dir,at),rest:r.moved??f.worked??f.fileMtime,job,open:c.open>0||open(id),own,completed:c.tickets?.filter(x=>x.status==='completed').map(x=>x.id),contact});
+   // Count only todos not accounted for by a give or ticket that can subsequently be returned.
+   const assigned=new Set(work(id).map(it=>it.claim?.uid));
+   const controlled=new Set(c.todos?.filter(t=>t.uid&&assigned.has(t.uid)).map(t=>t.id));
+   for(const t of c.tickets??[])if(own.includes(t.id)&&outstanding.some(r=>!r.message.ended&&r.message.main===handle&&r.message.ticket===t.id))controlled.add(t.todo);
+   rows.push({id,name:f.name,handle,free,exclude,frozen:!!heldHere(dir,at),rest:r.moved??f.worked??f.fileMtime,job,localWork:c.open>controlled.size,open:c.open>0||open(id),own,completed:c.tickets?.filter(x=>x.status==='completed').map(x=>x.id),contact});
   }
   const deaths=towers?.reportDeaths?.()??[];
+  const stillOpen=(id:string,local:boolean)=>{
+   if(!allowed(id)||facts.some(f=>f.session===id)||!local&&!open(id))return false;
+   const out=closeoutOf(dir,id)?.record;
+   return out?.step!=='closed'||out.taken?.how==='reopen';
+  };
   for(const d of deaths){
    if(d.record.role!=='main'||d.kind==='worker'||!['dead','stale'].includes(d.verdict.state)||!allowed(d.session,d.openedBy?.startsWith('link:')?d.openedBy.slice(5):undefined))continue;
    const id=d.session,handle=handleOf(box,id),clock=nightState(dir).clocks[handle];
    if((!clock&&!open(id))||facts.some(f=>f.session===id))continue;
-   rows.push({id,name:d.name,handle,free:false,working:false,open:open(id)||!!clock?.work&&!clock.failed&&d.verdict.state!=='stale',death:d.key??`stale:${id}`,stale:d.verdict.state==='stale',restart:prior.has(handle)&&(!clock?.work&&!open(id)||(saved.last??Infinity)<boot)});
+   rows.push({id,name:d.name,handle,free:false,working:false,open:stillOpen(id,!!(clock?.localWork??clock?.work)),death:d.key??`stale:${id}`,stale:d.verdict.state==='stale',restart:prior.has(handle)&&(!clock?.work&&!open(id)||(saved.last??Infinity)<boot)});
   }
   const peers=h.boxPeers?.(t.team)??[],roster=h.boxRoster?.(t.team)??peers;
   const missing=roster.filter(p=>!h.dispatchPeer?.(p)&&!peers.includes(p));
-  await nightLook(dir,{device,now:at,pickup,startup,log,untrusted:missing,offset:roster.filter(p=>p<box).length,room:dev?(dev.budget??Infinity)-dev.points:0,present:id=>facts.some(f=>f.session===id)||deaths.some(d=>d.session===id&&d.verdict.state==='restoring'),successor:id=>lineageHead(dir,id),heard:h.lastHeard(t.team,device),capable:true,rows,tell:async(id,text)=>['delivered','queued'].includes(String(await tell(id,text))),revive:async id=>{
+  await nightLook(dir,{device,now:at,pickup,startup,log,stillOpen,untrusted:missing,offset:roster.filter(p=>p<box).length,room:dev?(dev.budget??Infinity)-dev.points:0,present:id=>facts.some(f=>f.session===id)||deaths.some(d=>d.session===id&&d.verdict.state==='restoring'),successor:id=>lineageHead(dir,id),heard:h.lastHeard(t.team,device),capable:true,rows,tell:async(id,text)=>['delivered','queued'].includes(String(await tell(id,text))),revive:async id=>{
    const d=deaths.find(x=>x.session===id);if(!d?.key||!towers?.reviveReport||!h.reportDelegate(t.team,device))throw Error('report opener unavailable');
    await towers.reviveReport(d.record.workspace,id,device,d.key);
   }});

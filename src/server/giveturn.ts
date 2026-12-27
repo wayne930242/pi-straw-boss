@@ -11,6 +11,7 @@ export function requestFor(g:Give,session:string,what:string,now:number){
  if(typeof turn==='string')throw Error(turn);return {...turn.req,name:g.to};
 }
 /** One line entry per push and round. The server is its process; the report is its name. */
+export const grantReady=(box:{device:string;at:number;reports:{drain?:number}},id:string,now:number)=>box.device===id&&now-box.at<180000&&(box.reports.drain??0)<=now;
 export async function giveTurns(dir:string,now:()=>number,h:LinkHolder,online:(id:string)=>boolean){
  for(const it of devicePool(dir)??[]){
  const a=it.away,g=a?.give??it.device?.give;if(!g?.line)continue;

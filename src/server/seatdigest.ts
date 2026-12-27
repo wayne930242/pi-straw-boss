@@ -28,7 +28,7 @@ export function seatReporter(dir:string){
    return a.reason?[`${it.id} #${a.round} returned: ${a.reason}`]:[];
   });
   let commit:(()=>void)|undefined;
-  const text=digest(`${device}${self?'-'+self.pushId:''}:${duty}`,now,[...events,...(p.warning?[p.warning]:[]),...p.rows.filter(r=>r.idle).map(r=>`${r.handle} idle since ${new Date(r.idle!).toISOString()}`),...(p.closed??[]).map(h=>`${h} stayed closed after restart`),...(p.missing??[]).map(h=>`${h} absent`),...(p.undelivered??[]).map(h=>`${h} absent: nobody received the answer`)],ack=>commit=ack);
+  const text=digest(`${device}${self?'-'+self.pushId:''}:${duty}`,now,[...events,...p.rows.flatMap(r=>r.stop?.startsWith('switch notice: ')?[`${r.handle} ${r.stop}`]:[]),...(p.warning?[p.warning]:[]),...p.rows.filter(r=>r.idle).map(r=>`${r.handle} idle since ${new Date(r.idle!).toISOString()}`),...(p.closed??[]).map(h=>`${h} stayed closed after restart`),...(p.missing??[]).map(h=>`${h} absent`),...(p.undelivered??[]).map(h=>`${h} absent: nobody received the answer`)],ack=>commit=ack);
   if(!text||!commit)return;
   const line=`${JSON.stringify(restrictLabel(label))}: ${text}. Read board_read {only:"boxes"}.`;
   const accepted=()=>{commit!();if(self)markClaimTold(dir,device,self);};

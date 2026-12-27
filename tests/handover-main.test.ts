@@ -26,15 +26,31 @@ import {readTopic,topicsDir} from '../src/topic.ts';
 import {giveWorld,deskId,team} from './box-ledger.ts';
 import {lineOf} from '../src/lines.ts';
 import {giveOf} from '../src/pool/give.ts';
-test('the box minute waits for a turn and a dialog, then uses the real handover once, on the requested model', async()=>{
+import * as reports from '../src/server/boxreports.ts';
+import {handleOf} from '../src/server/unitstop.ts';
+import {seatReporter} from '../src/server/seatdigest.ts';
+import {active,adopted,monitor} from './transfer-world.ts';
+for(const mode of ['plain','watch','monitor','legacy','fails'])test(`the box minute waits for a turn and a dialog, then uses the real handover: ${mode}`, async()=>{
  const home=world.stateDir,id='p_abcdefghij',model='prov/small';let look!:()=>Promise<void>;
  const env=giveWorld(home,Date.now,['alpha']);env.trust('dispatch',[model]);
  const policy={path:'/etc/straw-link/policy.json',uid:501,stat:()=>({uid:0,symlink:false}),writable:()=>false,read:()=>JSON.stringify({unattended:true,trust:{[deskId]:'dispatch'},delegate:{device:deskId},teams:{}})};
- world.autoMains({},()=> 'next');const m=world.agent({id:'alpha',name:'alpha',pane:'wA:p1',tab:'wA:t1',deps:{idleLook:fn=>(look=fn,()=>{}),ask:async q=>q.cmd==='watch-list'?{ok:true,watches:[]}:{ok:false,error:'test'},link:{home,policy,tickMs:1e6,ask:async()=>({ok:true})}}});
+ let clock=Date.now();if(mode!=='fails')world.autoMains({},()=> 'next');
+ // No tower runs in this fixture. Its guard would demote the main when the fake clock jumps five minutes.
+ const m=world.agent({id:'alpha',name:'alpha',pane:'wA:p1',tab:'wA:t1',deps:{...(mode==='fails'&&{couple:false,now:()=>clock,sleep:async()=>{}}),idleLook:fn=>(look=fn,()=>{}),ask:async q=>q.cmd==='watch-list'?{ok:true,watches:mode==='watch'?[{key:'build'}]:[]}:{ok:false,error:'test'},link:{home,policy,tickMs:1e6,ask:async()=>({ok:true})}}});
  m.file=join(home,'2026-11-23T00-00-00-000Z_alpha.jsonl');await m.start();await m.promote();
+ if(mode==='monitor'||mode==='legacy')m.emit('monitor:started',{monitorId:'1',command:'fixture'});
+ const transfers=mode==='monitor'?monitor(m,q=>q.op==='probe'?active:adopted):[];
+ if(mode==='monitor'){
+  const start=world.herdr.onAgentStart!;
+  world.herdr.onAgentStart=(pane,args)=>{const result=start(pane,args);monitor(world.agents.find(a=>a.id==='next')!,()=>adopted);return result;};
+ }
  const now=Date.now(),give=giveOf({to:'new',model,replaces:'alpha',brief:'check'});
  putItem(home,home,id,()=>({v:1,id,project:home,state:'open',kind:'once',task:{subject:'check'},posted:{at:now,by:'link:desk'},history:[],runs:0,from:{device:deskId,label:'desk',team,pushId:'c'.repeat(32),at:now,confirmed:now,give,switching:{id:'alpha',why:'waiting'}}}));
  const pending=()=>findItem(home,id)!.item.from!.switching!;
+ if(mode==='fails'){
+  for(let i=0;i<20;i++){await look();clock+=60000;assert.equal(world.herdr.commands('agent','start').length,Math.min(3,1+Math.floor(i/5)));}
+  assert.match(findItem(home,id)!.item.from?.ending??'',/three tries.*did not become/);assert.equal(pending().to,undefined);assert.ok(!m.stopped);return;
+ }
  const tasks=[{id:1,subject:'pending question',status:'pending',metadata:{waitsOn:'wait:111111111111',pool:{key:'a'.repeat(16),item:'p_bcdefghijk',claim:2}}},{id:2,subject:'ride',status:'completed',handedOver:{to:'car:1234567',line:'rides',at:new Date(now).toISOString()}}];
  m.entries.push({customType:'todo/v1',data:{v:1,nextId:3,tasks}});
  m.idle=false;await look();assert.match(pending().why,/turn/);
@@ -46,10 +62,21 @@ test('the box minute waits for a turn and a dialog, then uses the real handover 
  const turn=lineOf(home,'lab',{}).enter({what:'gate',key:'test',session:'alpha',est:{low:60000,high:120000},cap:300000,tier:'normal',head:''})!;
  const holder=turn.try().turn!;assert.ok(holder);
  try{await look();assert.match(pending().why,/line turn/);}finally{holder.end('done');}
+ if(mode==='watch'||mode==='legacy'){
+  const expected=mode==='watch'?/switch notice: .*watch/:/switch notice: .*monitor/;
+  await look();assert.equal(world.herdr.commands('tab','create').length,0);assert.match(pending().why,expected);
+  const row={name:'alpha',handle:handleOf('box','alpha'),stop:pending().why,why:'watch',workers:0,moved:clock,ready:0,todos:[]};
+  const p={rows:[row],sb:'1',points:0,more:0};const notices:string[]=[];
+  await seatReporter(home)('seat',clock,{device:'box',label:'lab',at:clock,reports:p},async text=>{notices.push(text);return true;});assert.match(notices[0]!,expected);
+  reports.postedSwitchNotices(home,'box',deskId,p);
+ }
  await look();await look();assert.equal(world.herdr.commands('tab','create').length,1,pending().why);
  assert.deepEqual(world.herdr.commands('agent','start')[0]!.slice(-2),['--model',model]);assert.equal(pending().to,'next');
  assert.equal(readTopic(topicsDir(home),'next')?.pick?.model,model);assert.equal(world.broker.delivered.filter(x=>x.to==='next').length,1);
  const file=join(home,'give-files',id,`switch-${'c'.repeat(32)}.todos.json`);
+ if(mode==='monitor')assert.equal(transfers.filter(q=>q.op==='receipt').length,1);
+ if(mode==='legacy')assert.match(readFileSync(file.replace('.todos.json','.md'),'utf8'),/leaves monitor/);
+ if(mode==='watch')assert.match(readFileSync(file.replace('.todos.json','.md'),'utf8'),/boss_watch.*build/);
  assert.deepEqual(JSON.parse(readFileSync(file,'utf8')).tasks,tasks);assert.ok(world.broker.delivered.find(x=>x.to==='next')!.message.includes(file));
 });
 async function main() {

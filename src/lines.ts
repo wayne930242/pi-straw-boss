@@ -115,7 +115,10 @@ export interface Turn {
 export interface Attempt { turn?: Turn; /** The entry waits here no longer: dropped (`end`), attached to another's run, or in the hands of another process (`pid`). */ over?: Entry; /** 1 for the next; the kept and the unmet are not counted. */ place: number; waiting: number; look: LineLook; /** Another process was in the line's step: look again at once. */ busy?: true; /** The computer just woke: no turn passes yet. */ wake?: true }
 export interface Ticket { entry: Entry; /** Its earlier place was taken back. */ back: boolean; /** Notice a wake without trying to take a local turn while borrowing. */ pulse(): void; /** One look: takes the turn when it has come. */ try(): Attempt; /** Leaves the line; the place is kept. */ leave(): void }
 
+import {drainUntil} from './boxstart.ts';
 export interface LineDeps {
+	/** Temporary box-wide hold; never written to the tower's line configuration. */
+	stateDir?: string;
 	/** The folder of the lines. */ root: string; line: string;
 	now?(): number; mono?(): number; pid?: number; alive?(pid: number): boolean; startOf?(pid: number): string | undefined; birthOf?(pid: number): string | undefined;
 	/** Whether a program is still there whose wrapper is dead. */ runs?(program: Leader): boolean;
@@ -148,7 +151,7 @@ export const ownsIn = (stateDir: string) => (holder: string, session: string): b
 /** A line of a state folder, with the machine's clocks and processes. */
 export const lineOf = (stateDir: string, line: string, env: NodeJS.ProcessEnv, now: () => number = Date.now): Line => {
 	const log = heavyLog(stateDir, env);
-	return openLine({ root: linesDirOf(lockDirOf(stateDir)), line, now, owns: ownsIn(stateDir), rowAt: () => readDevice(capDir(join(stateDir, "board")), now(), WAKE_ROW_MS)?.at, writer: () => serverLives(stateDir), log });
+	return openLine({ stateDir, root: linesDirOf(lockDirOf(stateDir)), line, now, owns: ownsIn(stateDir), rowAt: () => readDevice(capDir(join(stateDir, "board")), now(), WAKE_ROW_MS)?.at, writer: () => serverLives(stateDir), log });
 };
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -299,6 +302,8 @@ export function openLine(d: LineDeps) {
 	function config(): { width: number; pause?: Pause } {
 		const c = parse(read(join(dir, "line.json"))), p = object(c) && object(c.pause) ? c.pause : undefined;
 		const width = object(c) && Number.isSafeInteger(c.width) && (c.width as number) >= 1 && (c.width as number) <= 64 ? (c.width as number) : 1;
+		const drain = d.stateDir && drainUntil(d.stateDir, now());
+		if (drain) return { width, pause: { why: `box draining until ${new Date(drain).toISOString()}`, at: now(), until: drain, boss: true } };
 		const until = typeof p?.until === "string" ? Date.parse(p.until) : p?.until, ends = num(until) ? until : undefined;
 		return { width, ...(p && !(ends !== undefined && ends <= now()) ? { pause: { why: str(p.why) ? p.why : "", ...(ends !== undefined ? { until: ends } : {}), at: num(p.at) ? p.at : now(), ...(str(p.by) ? { by: p.by } : {}), ...(p.boss === true ? { boss: true as const } : {}), ...(num(p.told) ? { told: p.told } : {}) } } : {}) };
 	}

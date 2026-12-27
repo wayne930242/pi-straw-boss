@@ -485,10 +485,14 @@ Before claiming the ticket through pi-team-work, sb checks the destination and a
 A reported owner stops the claim.
 The ticket supplies `what` and `brief` unless the duty supplies them, and the brief tells the recipient not to claim again.
 If sb says “claimed, not sent”, repeat the call to send the same work without another tracker claim.
+If a box refuses a give, repeating the call sends the returned item's text and retires the old copy. Dropping the item leaves the ticket In Progress at the source.
 An unconfirmed claim is different: check the tracker first.
 
 **Switch a main's model.** Use `pool {action:"post", device, to:"new", replaces:"<main>", model, what, brief, check}` with a model in the box's `workers.models`.
+The duty cannot switch a standing main.
 The named main finishes its turn and hands over under the same name.
+If the successor fails to start, sb tries twice more at five-minute intervals. After the third failure the old main keeps its work and the duty gets one refusal.
+The handover transfers supported monitors and loops. Before switching, the box reports any watches, loops or monitors that must stay on the old main. The handoff names them so the successor does not start them twice.
 Its successor takes over the todo list, waits, gives, claims and cars before taking the new give.
 `board_read {only:"boxes"}` shows the model in use and what still holds up a switch, such as a turn on a line, a dialog or a running child.
 
@@ -496,8 +500,11 @@ Its successor takes over the todo list, waits, gives, claims and cars before tak
 Give a duration or an ISO deadline at most four hours ahead.
 The box stops taking work once it receives the request and lets running work finish.
 Read `board_read {only:"boxes"}` for confirmation, the deadline and the job count.
-The count includes link jobs and scripts registered with `pool run`, such as remote gates and CI shards.
-Wait for a fresh report that says `empty`; a queued request or a last-seen report does not show that the box is empty now.
+The count includes link jobs, evidence queries and scripts registered with `pool run`, such as remote gates and CI shards.
+New turns wait on the line. The controller also holds line grants for the box. Tower routes and new evidence queries get a refusal with the deadline.
+An answer, the end of a wait or a teammate's message can still wake a main.
+Wait for a fresh report that says `empty`. Tower runs count as work; an idle main's open todos do not. The header counts idle mains with open todos separately.
+If the box reboots, sb waits until the drain ends to revive mains with open work. Time spent draining does not count against their gives or ticket claims.
 The drain expires even if the controller sleeps or either server restarts.
 Repeat the call to set a new deadline, or use `until:"now"` to end it early.
 

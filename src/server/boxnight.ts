@@ -12,7 +12,7 @@ type Self=Extract<PoolWire,{op:'self'}>;
 type RecordOfSelf={team:string;device:string;label?:string;message:Self;sent?:number;got?:boolean;worked?:boolean;lost?:boolean;session?:string;endedAt?:number;told?:number;absent?:number;checked?:number};
 type Send=(team:string,device:string,message:PoolWire)=>Promise<void>;
 interface Clock {
- id?:string;name?:string;last?:number;silent?:number;token?:string;death?:string;work?:boolean;contact?:number;closed?:boolean;
+ id?:string;name?:string;last?:number;silent?:number;token?:string;death?:string;work?:boolean;contact?:number;closed?:boolean;restart?:boolean;localWork?:boolean;
  deferUntil?:number;failures?:number;retryAt?:number;failed?:boolean;wake?:number;reserved?:number;job?:boolean;rest?:number;
 }
 interface StopNotice {pushId:string;id:string;ticket:string;last:number;at:number;worked?:boolean;absent?:number;checked?:number}
@@ -20,7 +20,7 @@ interface Night {
  stops?:StopNotice[];probe?:number;modeFault?:boolean;
  presentSince?:number;asked?:string;wake?:number;warning?:string;
  device?:string;heard?:number;last?:number;missing?:number;looks?:number;vacant?:number;vacantAt?:number;seat?:string;lines?:string[];
- drain?:{device:string;at:number;until:number};
+ drain?:{device:string;at:number;received?:number;until:number};
  rule?:{device:string;text:string;at:number};clocks:Record<string,Clock>;sent:RecordOfSelf[];received:RecordOfSelf[];
  rules?:{team:string;device:string;message:Extract<PoolWire,{op:'rule'|'drain'}>;sent?:number;got?:boolean}[];
 }
@@ -60,7 +60,7 @@ export function receiveNight(dir:string,m:PoolIn,delegate:boolean,controller:boo
  const {message:q,team,from:device}=m;
  if(q.op==='drain'){
   if(!delegate||!m.fromAttended||m.level!=='dispatch'||q.until!==0&&(q.until<=q.at||q.until-q.at>MAX_DRAIN))return [];
-  change(dir,n=>{if(n.drain?.device!==device||n.drain.at<q.at)n.drain={device,at:q.at,until:Math.min(q.until,now+MAX_DRAIN)};});
+  change(dir,n=>{if(n.drain?.device!==device||n.drain.at<q.at)n.drain={device,at:q.at,received:now,until:Math.min(q.until,now+MAX_DRAIN)};});
   return [{op:'got',what:'drain',item:q.item,pushId:q.pushId,round:q.round}];
  }
  if(q.op==='got'&&(q.what==='rule'||q.what==='drain')&&controller){
@@ -160,11 +160,11 @@ export async function sendSelf(dir:string,team:string,device:string,main:string,
 export function noteContact(dir:string,handle:string,now:number,receipt=false){
  change(dir,n=>{const c=n.clocks[handle]??={};c.silent=receipt?0:undefined;c.last=now;});
 }
-export interface NightRow {id:string;name?:string;handle:string;free:boolean;open:boolean;death?:string;frozen?:boolean;contact?:number;working?:boolean;own?:string[];completed?:string[];restart?:boolean;exclude?:boolean;rest?:number;job?:boolean;stale?:boolean}
-export interface NightLook {device:string;now:number;heard?:number;capable:boolean;rows:NightRow[];room?:number;offset?:number;startup?:boolean;untrusted?:string[];log?:(event:string,facts:Record<string,string>)=>void;successor?:(session:string)=>string;present?:(session:string)=>boolean;pickup?:()=>Promise<boolean>;tell:(id:string,text:string)=>Promise<boolean>;revive:(id:string)=>Promise<void>}
+export interface NightRow {id:string;name?:string;handle:string;free:boolean;open:boolean;death?:string;frozen?:boolean;contact?:number;working?:boolean;own?:string[];completed?:string[];restart?:boolean;exclude?:boolean;rest?:number;job?:boolean;stale?:boolean;localWork?:boolean}
+export interface NightLook {device:string;now:number;heard?:number;capable:boolean;rows:NightRow[];room?:number;offset?:number;startup?:boolean;untrusted?:string[];log?:(event:string,facts:Record<string,string>)=>void;successor?:(session:string)=>string;present?:(session:string)=>boolean;stillOpen?:(session:string,local:boolean)=>boolean;pickup?:()=>Promise<boolean>;tell:(id:string,text:string)=>Promise<boolean>;revive:(id:string)=>Promise<void>}
 export async function nightLook(dir:string,o:NightLook){
  if(!o.capable)return;
- const {device,now}=o,choices:Candidate[]=[],retry:StopNotice[]=[];
+ const {device,now}=o,draining=drainUntil(dir,now)!==undefined,choices:Candidate[]=[],retry:StopNotice[]=[];
  pruneNight(dir,now);
  change(dir,n=>{
   if(n.device&&n.device!==device){n.clocks={};n.last=undefined;n.asked=undefined;n.wake=undefined;n.presentSince=undefined;n.vacant=undefined;n.seat=undefined;n.lines=undefined;n.heard=undefined;n.missing=0;n.looks=0;}
@@ -178,7 +178,10 @@ export async function nightLook(dir:string,o:NightLook){
   if(n.vacant!==undefined)n.vacant=advance(n.vacant,Math.max(n.vacantAt??0,n.last??now),now);
   n.last=now;
   const visible=new Set(o.rows.map(r=>r.handle));
-  for(const [handle,c] of Object.entries(n.clocks))if(!visible.has(handle)){c.failed=false;c.closed=false;}
+  for(const [handle,c] of Object.entries(n.clocks))if(!visible.has(handle)){
+   if(c.failed&&c.id&&o.stillOpen?.(c.id,!!c.localWork))continue;
+   c.failed=false;c.closed=false;
+  }
   n.stops=n.stops?.filter(r=>{
    r.id=o.successor?.(r.id)??r.id;
    const row=o.rows.find(x=>x.id===r.id),active=row?.own?.some(id=>same(id,r.ticket));
@@ -194,10 +197,10 @@ export async function nightLook(dir:string,o:NightLook){
    const row=o.rows.find(x=>head?x.id===head:x.handle===r.message.main);
    if(row&&head){r.session=head;r.message.main=row.handle;}
    const absent=(!row||row.death)&&owner&&o.successor&&!o.present?.(head||owner);
-   r.absent=absent?advance(r.absent??0,r.checked,now):0;r.checked=now;
+   r.absent=absent?(draining?r.absent??0:advance(r.absent??0,r.checked,now)):0;r.checked=now;
    if(row?.own?.some(id=>same(id,r.message.ticket)))r.worked=true;
    else if(r.worked&&row?.completed?.some(id=>same(id,r.message.ticket)))end(r,now,{done:true});
-   else if(r.absent>=15*minute||(!row?.death&&row?.own&&r.worked)||(!r.worked&&now-r.message.at>=30*minute))end(r,now,{name:row?.name??n.clocks[r.message.main]?.name,alive:row?!row.death:!!(owner&&o.present?.(head||owner))});
+   else if(r.absent>=15*minute||(!row?.death&&row?.own&&r.worked)||(!r.worked&&!absent&&now-r.message.at>=30*minute))end(r,now,{name:row?.name??n.clocks[r.message.main]?.name,alive:row?!row.death:!!(owner&&o.present?.(head||owner))});
   }
   for(const row of o.rows){
    const {id,handle}=row,c=n.clocks[handle]??={};c.id=id;c.name=row.name??c.name;
@@ -205,10 +208,12 @@ export async function nightLook(dir:string,o:NightLook){
    if(row.contact!==undefined&&row.contact>(c.contact??0)){c.contact=row.contact;if(row.contact>=(c.last??0))c.silent=undefined;}
    if(c.silent!==undefined)c.silent=advance(c.silent,c.last,now);c.last=now;
    // A failed join can move the file. Only a live main starts a new retry budget.
-   if(!row.death){c.death=undefined;c.failures=0;c.retryAt=undefined;c.failed=false;}
+   if(row.restart)c.restart=true;
+   if(row.death)c.localWork??=!!c.work;
+   if(!row.death){c.restart=undefined;c.localWork=row.localWork??row.open;c.death=undefined;c.failures=0;c.retryAt=undefined;c.failed=false;}
    if(!row.open)c.failed=false;
    else if(row.stale||row.death&&(c.failures??0)>=3)c.failed=true;
-   const facts:Candidate={id,capable:true,free:row.free,missing:n.missing,looks:n.looks,silent:c.silent,vacant:n.vacant,frozen:row.frozen,dead:!!row.death,open:row.open,revived:c.death===row.death||row.stale,restart:row.restart,exclude:row.exclude,offset:o.offset,rest:c.rest??row.rest??0,failures:c.failures,retryAt:c.retryAt};
+   const facts:Candidate={id,capable:true,free:row.free,missing:n.missing,looks:n.looks,silent:c.silent,vacant:n.vacant,frozen:row.frozen,dead:!!row.death,open:row.open,revived:c.death===row.death||row.stale,restart:row.restart||c.restart,exclude:row.exclude,offset:o.offset,rest:c.rest??row.rest??0,failures:c.failures,retryAt:c.retryAt};
    const job=row.job??row.working??!row.free;
    if(c.job&&!job&&!row.death)n.wake=undefined;
    if(job||c.job){c.reserved=undefined;c.rest=now;}

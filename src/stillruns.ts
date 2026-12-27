@@ -45,6 +45,16 @@ export function createProbe({ cfg, s, me }: Pick<Kit, "cfg" | "s" | "me">, d: Pr
 		nudge: () => why(true, false),
 		/** The standing main's wake and the old main's close: a read that fails counts as running. */
 		strict: async (transferred = false) => verdict(await gather(), true, true, transferred),
+		/** A model switch can leave named background work on the old main. Its close still uses strict. */
+		async switching(transfers: boolean) {
+			const facts = await gather(), w = facts.watches;
+			const keys = w?.ok && Array.isArray(w.watches) ? w.watches.map(x => String(x.key ?? x.id)) : [];
+			if (keys.length) facts.watches = { ...w!, watches: [] };
+			const busy = verdict(facts, true, true, true);
+			const monitor = !transfers && !!d.blockers(false) && !d.blockers(true);
+			const loop = !transfers && armedLoop(d.loopsDir ?? join(homedir(), '.pi', 'loops'), me(), cfg.now());
+			return { busy, keys, monitor, loop };
+		},
 		/** boss_wrap's checks: its own dialog is the pane's, so a blocked pane does not count. */
 		wrap: () => why(false, false),
 		/** strict in two halves, for a caller that must act with no await after its verdict (boss_rotate): `gather` awaits, `verdict` does not. */

@@ -53,6 +53,29 @@ test('a drain pauses unclaimed and claimed but unbegun gives, not their results'
  const manual=await boxLedger(w.dir,w.project,'alpha',w.now);await assert.rejects(manual.execute({action:'import',path:claimFile(w.dir,w.key,id,1),append:true}),/draining until/);
  w.step(1);await w.begin();drainBox(w);await w.tick();assert.ok(w.desk().away?.begun);
 });
+test('a reboot during a drain does not spend the absent main budget of a begun give',async()=>{
+ const w=rig();await w.tick();await w.begin();await w.tick();w.mains.shift();
+ saveReportMarks(join(w.dir,'capacity'),{night:{clocks:{},received:[],sent:[],drain:{device:deskId,at:w.now(),until:w.now()+20*min}}});
+ for(let i=0;i<20;i++){await w.tick();w.step(1);}w.mains.unshift('alpha');await w.tick();assert.equal(w.item().state,'claimed');assert.ok(w.item().from?.begun);
+});
+import {switchReport} from '../src/pool/switch.ts';
+test('three failed successor starts five minutes apart send one refusal home and leave the original main alone',async()=>{
+ const w=rig('new');w.trust('dispatch',['small']);
+ updateItem(w.dir,w.key,id,undefined,x=>({...x,from:{...x.from!,give:{...x.from!.give!,model:'small',replaces:'alpha'}}}));
+ const kit={guiDir:w.dir,cfg:{env:{},now:w.now},s:{saved:{}},pi:{events:{emit(){}}},me:()=> 'alpha'},ctx={isIdle:()=>true,hasPendingMessages:()=>false};
+ const probe={switching:async()=>({busy:[],keys:[],loop:false,monitor:false})},tries:number[]=[];
+ for(let i=0;i<20;i++){
+  await w.tick();await switchReport(kit as never,ctx as never,()=>deskId,probe as never,async()=>{tries.push(i);throw Error('model unavailable');});w.step(1);
+ }
+ assert.deepEqual(tries,[0,5,10]);assert.deepEqual(kit.s.saved,{});assert.equal(w.item().state,'dropped');assert.equal(w.messages.filter(x=>x.op==='refuse').length,1);
+ assert.equal(w.seat.filter(text=>/three tries.*model unavailable/.test(text)).length,1);
+});
+test('a switch refuses a standing main before pinning or opening a successor',async()=>{
+ const w=rig('new');w.trust('dispatch',['small']);const reports=w.deps.reports!;
+ w.deps.reports=()=>{const r=reports(team,deskId)!;return {...r,facts:r.facts.map(f=>({...f,duty:'standing' as const}))};};
+ updateItem(w.dir,w.key,id,undefined,x=>({...x,from:{...x.from!,give:{...x.from!.give!,model:'small',replaces:'alpha'}}}));
+ await w.tick();await w.tick();assert.equal(w.item().from?.switching,undefined);assert.match(JSON.stringify(w.messages),/standing main/);
+});
 test('a switch pins one predecessor, follows the handover and never opens a parallel worker',async()=>{
  const w=rig('new');w.trust('dispatch',['small']);
  updateItem(w.dir,w.key,id,undefined,x=>({...x,from:{...x.from!,give:{...x.from!.give!,model:'small',replaces:'alpha'}}}));

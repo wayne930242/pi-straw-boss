@@ -32,8 +32,10 @@ export async function handoff(k: Pick<Kit, 'pi' | 's' | 'guiDir' | 'me' | 'cfg'>
 		current();
 		const probe = source.probe(!!previous && (!!previous.returned || !!previous.transferId || previous.file === undefined));
 		if (probe.transferId && probe.transferId !== previous?.transferId) throw new Error('Unresolved monitor transfer: return to the original handover branch and verify the successor. Do not replay commands.');
-		const active = probe.active === true, blocked = d.blockers?.(active);
-		if (blocked || (!active && armedLoop(join(homedir(), '.pi', 'loops'), from, cfg.now()))) throw new Error(`Unresolved handover: ${blocked || 'a loop is active'}. Check MonitorList and LoopList first.`);
+		// A model switch may leave a legacy loop or monitor on the old main after the seat was told.
+		const retained = request.switchModel ? request.retained : undefined;
+		const active = probe.active === true, blocked = d.blockers?.(active || !!retained?.monitor);
+		if (blocked || (!active && !retained?.loop && armedLoop(join(homedir(), '.pi', 'loops'), from, cfg.now()))) throw new Error(`Unresolved handover: ${blocked || 'a loop is active'}. Check MonitorList and LoopList first.`);
 		return active;
 	};
 	check();

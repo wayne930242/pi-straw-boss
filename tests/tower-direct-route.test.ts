@@ -92,6 +92,13 @@ test("a run forwards a route event with tower_reply forward: a pool item offered
 
 // --- the direct route (§4) ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
+import {saveReportMarks} from '../src/server/boxnotice.ts';
+test('a drain sends the deadline to the route caller without offering work or waking a run',async()=>{
+ await setup();const {sb}=cast(true),at=Date.now();
+ saveReportMarks(join(world.stateDir,'capacity'),{night:{clocks:{},received:[],sent:[],drain:{device:'desk',at,until:at+3600000}}});
+ tower().incoming(sb,route(sb,'r1',APP,WORK));await until(()=>sentTo('main-sb').length===1,'the answer');
+ assert.match(bodyOf(sentTo('main-sb')[0]!.text),/draining until .*Z/);assert.equal(sentTo('main-ttt').length,0);
+});
 test("one live main with an app-level topic covers the route: it is offered a pool item under the tower identity (kind=dispatch, the sender's words as they came); the sender hears line 1; the logbook has the offer for the next run's brief; no run starts", async () => {
 	const s = await setup();
 	const { sb } = cast(true);

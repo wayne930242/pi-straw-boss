@@ -55,6 +55,30 @@ test('draining keeps capacity accounting but wakes no main with idle work',async
  const watch=make(),ready=()=>w.cap('s-a',[{id:1}]);await pass(watch,59,ready);
  assert.equal(w.row?.ready,1);assert.deepEqual(w.told,[]);await pass(watch,2,ready);assert.ok(w.told.length);
 });
+import {lineOf} from '../src/lines.ts';
+import {changed,join as joinLine,start} from '../src/lineops.ts';
+import {writeRun} from '../src/jobs/ledger.ts';
+test('a drain holds new command turns and joined offers, but lets the holder finish',async()=>{
+ const dir=root();let now=at;const line=lineOf(dir,'lab',{},()=>now),by={session:'main',pid:process.pid,owns:(id:string)=>id==='main'};
+ const req={what:'gate',key:'a',session:by.session,est:{low:60000,high:120000},cap:300000,tier:'normal' as const,head:''};
+ const held=line.enter(req)!.try().turn!;assert.ok(held);mark(dir);held.end('done');
+ const run=line.enter({...req,key:'b'})!,turn=run.try().turn;if(turn)turn.end('done');assert.ok(!turn);assert.match(line.look().pause?.why??'',/draining until .*1970/);run.leave();
+ const joined=await changed(line,t=>joinLine(t,'lab',{...req,key:'c'},by,now));assert.match(joined.text,/draining until/);
+ const take=()=>changed(line,t=>start(t,'lab',by,joined.id,now));assert.equal((await take()).started,false);now+=hour;assert.equal((await take()).started,true);
+});
+test('empty needs a fresh look and counts evidence and tower runs, not idle todos',async()=>{
+ const dir=root(),slot=slotOf(dir,{HOME:dir}),cap=join(dir,'capacity');let runs=0;
+ receiveNight(dir,incoming(ask(at+hour,at-100)),true,false,at);
+ const sampler=boxSampler(slot,'1',()=>at+1,undefined,undefined,()=>runs);
+ const sample=async()=>sampler('box','mac',[],[],()=>true,async()=>true,new Set());
+ const row=joinCaps({mains:[],caps:[],cores:4,load1:0,unattended:true,now:at});writeDevice(cap,row);assert.equal((await sample())?.empty,false);
+ const facts=[{session:'main',name:'test',workspace:'w',role:'main' as const,state:'idle' as const,paneStatus:'idle',workers:[]}];
+ const caps=[{v:1 as const,session:'main',updated:at+1,doing:[],ready:[{todo:1,points:1}],open:1,todos:[{id:1,subject:'open'}]}];
+ writeDevice(cap,joinCaps({mains:facts,caps,cores:4,load1:0,unattended:true,now:at+1}));
+ const idle=await sampler('box','mac',facts,[],()=>true,async()=>true,new Set());assert.ok(idle?.empty);assert.match(reportList('lab',idle,at+1),/1 idle with todos/);runs=1;assert.equal((await sample())?.empty,false);runs=0;
+ writeRun(dir,{v:1,id:'a'.repeat(32),kind:'evidence',team:'t',from:'desk',fromLabel:'desk',request:{kind:'evidence',name:'q',query:'test',why:'check',tier:'normal',by:'worker'},sentAt:at,at,state:'running'});
+ const p=await sample();assert.equal(p?.jobs,1);assert.equal(p?.empty,false);
+});
 test('remote gates and CI shards count until done, cannot start during a drain, can renew and finish',async()=>{
  const dir=root(),slot=slotOf(dir,{HOME:dir}),project=join(dir,'repo');mkdirSync(project);let now=at,out='';
  const run=(...args:string[])=>runPool(args,{stateDir:dir,out:s=>out=s,err:s=>out=s,now:()=>now});
@@ -65,7 +89,7 @@ test('remote gates and CI shards count until done, cannot start during a drain, 
  for(const name of ['remote-gate','ci-shard']){assert.equal(script(name),1);assert.match(out,/drain.*1970/);}
  assert.equal(devicePool(dir)?.length,2);
  for(const job of [first,second])for(const op of ['renew','done'])assert.equal(run(op,'--item',job.item,'--claim',String(job.claim)),0);
- assert.match(await sample(),/empty/);now+=hour;assert.equal(script('ci-shard'),0);assert.doesNotMatch(await sample(),/drain/);
+ now++;assert.match(await sample(),/empty/);now+=hour;assert.equal(script('ci-shard'),0);assert.doesNotMatch(await sample(),/drain/);
 });
 test('no local tracker claims, revivals or away wakes during the drain; at expiry a free main wakes',async()=>{
  const dir=root(),calls:string[]=[];mark(dir);

@@ -174,8 +174,8 @@ export function createStrawBoss(deps: Deps = {}) {
 				}
 				return [...ids, ...answer.rows.filter(r => r.mine && !ids.includes(r.wait)).map(r => r.subject)];
 			}, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
-			if (!s.isTrain) return await rot.look(c) || !!draining(kit.guiDir,cfg.now()) || await switchReport(kit,c,link.reportTo,()=>wrap.running(),async(handoff,model,check)=>{
-				const done=await tools.handover({handoff,reason:'The box duty requested a model switch'},c,model,check);
+			if (!s.isTrain) return await rot.look(c) || !!draining(kit.guiDir,cfg.now()) || await switchReport(kit,c,link.reportTo,wrap.probe,async(handoff,model,check,retained)=>{
+				const done=await tools.handover({handoff,reason:'The box duty requested a model switch'},c,model,check,retained);
 				return 'main' in done.details?done.details.main:undefined;
 			}) || await ownCards.idle(c) || await claims(c) || remind(c);
 			if (!s.closing && c.isIdle() && !c.hasPendingMessages()) trainGuard?.remind(c, content => pi.sendMessage({ customType: "straw-boss-train-step", content, display: true }, { triggerTurn: true }));

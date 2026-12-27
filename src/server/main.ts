@@ -21,7 +21,7 @@ import {handleOf} from './unitstop.ts';
 import {reportCloseRefusal} from '../pool/give.ts';
 import {devicePool} from '../pool/store.ts';
 import {boxLook,pickupOn} from './boxlook.ts';
-import { boxSampler } from './boxreports.ts';
+import { boxSampler, postedSwitchNotices } from './boxreports.ts';
 import { tellVia } from "./boardpanel.ts";
 import { allyPort } from "./allyport.ts";
 import { placeOf, poolSink } from "./poolwire.ts";
@@ -773,7 +773,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	let reportFacts:import('../capacity.ts').MainFacts[]=[];
 	const night=boxLook(slot,now,pickupOn,(event,facts)=>log.line(event,facts));
 	const stopResults=new Map<string,string>();
-	const sampleReports=boxSampler(slot,version,now,stopResults,id=>guiHost?.dialogs().hub.bridgeOf(id)?.sb?.pi);
+	const sampleReports=boxSampler(slot,version,now,stopResults,id=>guiHost?.dialogs().hub.bridgeOf(id)?.sb?.pi,()=>towers?.runs.running()??0);
 	const reportOn=()=>{const device=link?.config().delegate?.device,holder=link?.holder,target=device&&holder?.resolveTeammate(device);return !!(device&&target&&target.ok&&unattended()&&link?.levelOf(device)==='dispatch'&&holder?.attendedOf(target.team,device)&&holder.capsFor(target.team,device).includes('report.v1'));};
 	const activity = createMainActivity(now), poolBox = createPoolBox({ tellEnded:tellVia(()=>client,serverId(slot),'capacity_notice'), reports:(team,device)=>link?.holder?.deviceId&&link.holder.reportDelegate(team,device)?{box:link.holder.deviceId,facts:reportFacts,cwd:id=>looked?.scope?.get(id)?.cwd,allowed:(id,opener)=>waitsHub?.delegateHears(id,opener)===true,tell:tellVia(()=>client,serverId(slot),'capacity_notice')}:undefined,stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), send: (team, device, m) => (link?.holder ? link.holder.sendPool(team, device, m) : Promise.reject(new Error("The link holder is not running"))), open: (w) => (towers ? towers.poolWorker(w) : Promise.reject(new NoTowerYet("the tower service is not running yet"))) }); // the box's side of the pool across devices (poolbox.ts)
 	// The capacity watch (capops.ts, docs/specs/2026-11-24-capacity.md): the device row once a minute and its flags told to the towers and the standing main; the primary server's, as the link holder is.
@@ -839,7 +839,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			const sessions=await client.listSessions(), monitors=new Set(guiHost?.dialogs().hub.monitors().map(m=>m.pane));
 			return sampleReports(link.holder.deviceId,device,reportFacts,sessions,f=>waitsHub?.delegateHears(f.session,f.openedFor)===true,tellVia(()=>client,serverId(slot),'capacity_notice'),monitors);
 		},
-		status: async (team, device, units, mains,reports) => { if (!link?.holder) throw new Error("The link holder is not running"); await link.holder.sendUnitStatus(team, device, units, mains,reports); },
+		status: async (team, device, units, mains,reports) => { if (!link?.holder) throw new Error("The link holder is not running"); const h=link.holder;await h.sendUnitStatus(team, device, units, mains,reports);if(reports&&h.deviceId)postedSwitchNotices(slot.stateDir,h.deviceId,device,reports); },
 		notice: async (team, device, n) => { if (!link?.holder) throw new Error("The link holder is not running"); await link.holder.sendDialog(team, device, "notice", n); },
 		now, log: ({ event, ...rest }) => log.line(String(event), Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, typeof v === "number" || typeof v === "boolean" ? v : phrase(v, 200)]))),
 	}));
