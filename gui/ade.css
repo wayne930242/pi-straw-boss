@@ -255,46 +255,129 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .dossier.full[data-doc] { z-index: 3; inset: var(--ade-h) 0 0 var(--ade-w); width: auto; }
 	html[data-mode="ade"] .ds-bar .ds-size { display: none; }
 }
-/* A phone: one column. The list is in the drawer (drawer.ts), the name opens the facts, and the terminal takes the conversation's place, since both do not fit. */
+/* What is the phone's alone (adephone.ts): a wider screen has none of it. */
+html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-fold) { display: none; }
+/* A phone: one column (frames 05, 13 and 15 to 18). The top has the switch and the agent's name with its state; what he presses most stands at the bottom. The list is a sheet that comes up over the bar (drawer.ts), and the terminal takes the conversation's place, since both do not fit. `--ade-bar` is the bar's height, none while the keyboard is open. */
 @media (max-width: 640px) {
-	html[data-mode="ade"] { --ade-w: 0px; --ade-c: max(4px, env(safe-area-inset-top)); --ade-h: calc(var(--ade-c) + 48px); }
+	html[data-mode="ade"] { --ade-w: 0px; --ade-c: max(4px, env(safe-area-inset-top)); --ade-h: calc(var(--ade-c) + 48px); --ade-bar: calc(56px + env(safe-area-inset-bottom)); }
+	html[data-mode="ade"][data-kbd], html[data-mode="ade"]:has(> body[data-route="settings"]) { --ade-bar: 0px; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .shell { padding-inline: max(12px, env(safe-area-inset-left)) 12px; }
-	html[data-mode="ade"] body:not([data-route="settings"]) :is(#hud, .ade-menu) { z-index: 31; } /* above the drawer: the switch and its button stay where they are */
+	html[data-mode="ade"] body:not([data-route="settings"]) :is(#hud, .ade-menu) { z-index: 31; } /* above the list's sheet and its veil: the switch stays where it is */
+	/* The button that leaves the toolbox stands where the list's button did; with no toolbox the bar has the list. */
 	html[data-mode="ade"] .ade-menu { position: fixed; top: calc(var(--ade-c) + 2px); left: calc(max(12px, env(safe-area-inset-left)) + 138px); width: 44px; height: 44px; background: linear-gradient(currentColor 0 0) 50% 15px / 18px 1.5px no-repeat, linear-gradient(currentColor 0 0) 50% 50% / 18px 1.5px no-repeat, linear-gradient(currentColor 0 0) 50% 28px / 18px 1.5px no-repeat; }
+	html[data-mode="ade"] .shell:not([data-tools]) > .ade-menu { display: none; }
+
+	/* The bar: four buttons of one size, above the home indicator. */
+	html[data-mode="ade"] .ade-bar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; box-sizing: border-box; position: fixed; z-index: 31; inset: auto 0 0; height: var(--ade-bar); padding: 4px max(4px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(4px, env(safe-area-inset-left)); background: var(--sunken); }
+	html[data-mode="ade"] .ade-bar::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: var(--line); }
+	html[data-mode="ade"]:is([data-kbd], :has(> body[data-route="settings"])) .ade-bar, html[data-mode="ade"] .ade-bar[hidden], html[data-mode="ade"] .shell[data-tools] > .ade-bar { display: none; }
+	html[data-mode="ade"] .ade-bar > button { display: grid; justify-items: center; align-content: center; gap: 2px; position: relative; min-width: 0; min-height: 48px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--dim); font: 12px/16px var(--sans); cursor: pointer; }
+	html[data-mode="ade"] .ade-bar > button:disabled { color: var(--ade-off); }
+	html[data-mode="ade"] .ade-glyph, html[data-mode="ade"] :is(.ade-to-term, .ade-to-talk) { display: grid; justify-items: center; gap: 2px; }
+	html[data-mode="ade"] .ade-glyph svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+	html[data-mode="ade"] .ade-glyph[data-glyph="more"] svg { stroke-width: 3.2; }
+	html[data-mode="ade"] .ade-need-count { position: absolute; top: 3px; left: calc(50% + 4px); box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--amber); color: var(--ink); font: 600 12px/18px var(--sans); }
+	html[data-mode="ade"] .ade-need-count[hidden] { display: none; }
+	html[data-mode="ade"] .ade-to-talk, html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-to-term { display: none; }
+	html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-to-talk { display: grid; }
+	/* Lit: what is open. */
+	html[data-mode="ade"] body:has(> .drawer.on) .ade-bar > [data-act="list"], html[data-mode="ade"] body:has(.ade-sheet:not([hidden])) .ade-bar > [data-act="more"], html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-bar > [data-act="term"], html[data-mode="ade"] body:has(#dossier.full) .ade-bar > [data-act="info"] { background: var(--ade-open); color: var(--text); font-weight: 600; }
+	/* A pairing request or a turn in the roster waits in the sheet of 更多: a dot says so. */
+	html[data-mode="ade"] body:has(.ade-sheet #lan-wait:not([hidden])) .ade-bar > [data-act="more"]::after, html[data-mode="ade"] body:has(.ade-sheet .roster-need:not([hidden])) .ade-bar > [data-act="more"]::after { content: ""; position: absolute; top: 6px; left: calc(50% + 10px); width: 9px; height: 9px; border-radius: 50%; background: var(--text); }
+	html[data-mode="ade"] body:has(#dossier[hidden]) .ade-bar > [data-act="info"], html[data-mode="ade"] body:has(.comms-head .modes[hidden]) .ade-bar > [data-act="term"] { color: var(--ade-off); }
+
+	/* The list's sheet: up from the bar, 要你處理 first, the search and ＋ under the thumb. Its foot is in 更多. */
 	html[data-mode="ade"] .shell > .ade-list { display: none; }
-	html[data-mode="ade"] body:not([data-route="settings"]) .drawer { width: 100vw; border: 0; background: var(--bg); box-shadow: none; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .drawer { inset: auto 0; top: calc(var(--vvt, 0px) + var(--ade-h) + 8px); width: 100vw; height: calc(var(--vvh, 100dvh) - var(--ade-h) - 8px - var(--ade-bar)); border: 0; border-radius: 14px 14px 0 0; background: var(--sunken); box-shadow: none; transform: translateY(calc((1 - var(--dk, 0)) * 100%)); }
 	html[data-mode="ade"] body:not([data-route="settings"]) .drawer > :not(.ade-list) { display: none; }
-	html[data-mode="ade"] .drawer > .ade-list { position: static; width: 100%; height: 100%; padding: var(--ade-h) 0 max(8px, env(safe-area-inset-bottom)); }
-	html[data-mode="ade"] .ade-find { padding: 0 16px; }
+	html[data-mode="ade"] .drawer > .ade-list { position: static; box-sizing: border-box; width: 100%; height: 100%; padding: 8px 0; border-radius: inherit; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; }
+	html[data-mode="ade"] .ade-list::after { display: none; }
+	html[data-mode="ade"] .ade-list::before { content: ""; position: absolute; top: 6px; left: calc(50% - 22px); width: 44px; height: 4px; margin: 0; border-radius: 2px; background: var(--line); }
+	html[data-mode="ade"] .ade-needs { grid-area: 1 / 1; max-height: calc(var(--vvh, 100dvh) * 0.45); margin: 10px 12px 0; }
+	html[data-mode="ade"] .ade-rows { grid-area: 2 / 1; padding: 0 12px; }
+	html[data-mode="ade"] .ade-none { grid-area: 3 / 1; }
+	html[data-mode="ade"] .ade-find { grid-area: 4 / 1; padding: 8px 12px 0; }
 	html[data-mode="ade"] .ade-search { height: 44px; font-size: 16px; }
 	html[data-mode="ade"] .ade-add { min-width: 44px; height: 44px; }
-	html[data-mode="ade"] .ade-list::after, html[data-mode="ade"] .ade-list::before { display: none; }
-	html[data-mode="ade"] .ade-needs { max-height: 45vh; margin-inline: 12px; }
 	html[data-mode="ade"] .ade-needs-more { height: 44px; font-size: 14px; }
-	html[data-mode="ade"] .ade-rows { padding: 0 12px; }
-	html[data-mode="ade"] .ade-row { height: 44px; }
-	html[data-mode="ade"] .ade-top .ade-row { grid-template-rows: 22px 20px; height: 52px; }
+	/* A row's arrow and icon are one target of 44 by 44. */
+	html[data-mode="ade"] .ade-row { grid-template-columns: 20px 24px minmax(0, 1fr) auto auto; height: 44px; }
+	html[data-mode="ade"] .ade-top .ade-row { grid-template-columns: 20px 24px minmax(0, 1fr) auto; grid-template-rows: 22px 20px; height: 52px; }
+	html[data-mode="ade"] .ade-row[data-fold]:not([data-kind="project"]) > .ade-turn { grid-area: 1 / 1 / -1 / 3; justify-self: start; width: 44px; min-height: 44px; }
+	html[data-mode="ade"] .ade-row[data-fold]:not([data-kind="project"]) > .ade-turn::before { width: 20px; text-align: center; }
 	html[data-mode="ade"] .ade-go { font-size: 15px; line-height: 44px; }
 	html[data-mode="ade"] .ade-top .ade-go { line-height: 22px; }
 	html[data-mode="ade"] .ade-top .ade-row[data-sub] { grid-template-rows: 44px; height: 44px; }
 	html[data-mode="ade"] .ade-top .ade-row[data-sub] > .ade-go { line-height: 44px; }
 	html[data-mode="ade"] .ade-line { max-width: 168px; font-size: 13px; }
-	html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-go { line-height: 36px; }
-	html[data-mode="ade"] .ade-row[data-kind="project"] { height: 36px; }
-	html[data-mode="ade"] .ade-turn { width: 44px; }
+	html[data-mode="ade"] .ade-row[data-kind="project"] { grid-template-columns: minmax(0, 1fr) auto auto; height: 44px; }
+	html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-go { line-height: 44px; }
 	html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-turn { width: 44px; }
+
+	/* The sheet of 更多: the agent's commands, then what concerns all of ADE. */
+	html[data-mode="ade"] .ade-veil { display: block; position: fixed; z-index: 29; inset: 0; background: var(--scrim); }
+	html[data-mode="ade"] .ade-sheet { display: flex; flex-direction: column; box-sizing: border-box; position: fixed; z-index: 30; inset: auto 0 var(--ade-bar); max-height: calc(var(--vvh, 100dvh) - var(--ade-h) - var(--ade-bar)); padding: 4px 8px 8px; overflow-y: auto; overscroll-behavior: contain; border-radius: 14px 14px 0 0; background: var(--sunken); }
+	html[data-mode="ade"] :is(.ade-sheet, .ade-veil)[hidden], html[data-mode="ade"] .ade-sheet [hidden] { display: none; }
+	html[data-mode="ade"] .ade-sheet > * { flex: none; }
+	html[data-mode="ade"] .ade-sheet header { display: flex; align-items: center; justify-content: space-between; padding-left: 8px; }
+	html[data-mode="ade"] .ade-sheet h2 { margin: 0; color: var(--text); font: 600 17px var(--sans); text-shadow: none; }
+	html[data-mode="ade"] .ade-sheet .x { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--text); font: 22px var(--sans); cursor: pointer; }
+	html[data-mode="ade"] .ade-sheet h3 { margin: 0; padding: 6px 8px 2px; color: var(--dim); font: 13px var(--sans); letter-spacing: 0; text-transform: none; text-shadow: none; }
+	html[data-mode="ade"] :is(.ade-cmds, .ade-acts, .ade-sheet .alert-row) { display: flex; flex-direction: column; align-items: stretch; margin: 0; }
+	html[data-mode="ade"] .ade-sheet :is(.ade-item, .ade-set, .alert-row > button, .roster-btn) { display: flex; align-items: center; justify-content: space-between; gap: 12px; box-sizing: border-box; width: 100%; min-height: 46px; margin: 0; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--text); font: 16px var(--sans); letter-spacing: normal; text-align: left; text-decoration: none; text-transform: none; cursor: pointer; }
+	html[data-mode="ade"] .ade-sheet :is(.ade-item, .ade-set, .alert-row > button, .roster-btn):active { background: var(--line); }
+	html[data-mode="ade"] .ade-sheet .ade-item[aria-disabled="true"] { color: var(--ade-off); }
+	html[data-mode="ade"] .ade-sheet .ade-item small { color: var(--dim); font: 13px var(--sans); text-align: right; }
+	html[data-mode="ade"] .ade-sheet .ade-set:not(.ade-tools) { order: 1; } /* 設定 last (frame 18) */
+	html[data-mode="ade"] .ade-sheet .link-ade { display: flex; justify-content: space-between; width: 100%; }
+	html[data-mode="ade"] .ade-sheet .link-ade > .link-short { display: none; }
+	html[data-mode="ade"] .ade-sheet .link-ade > .link-long { color: var(--dim); font-size: 13px; }
+	html[data-mode="ade"] .ade-sheet .roster-btn .roster-need { padding: 0; background: none; color: var(--text); font: 600 13px var(--sans); }
+
+	/* 看下一位, over the message box: the state's colour around the next one's name. */
+	html[data-mode="ade"] .comms-in > .ade-next { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: calc(100% - 24px); min-height: 48px; margin: 0 auto 8px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--ade-state) 55%, var(--bg)); border-radius: 8px; background: var(--surface-0); color: var(--text); text-decoration: none; }
+	html[data-mode="ade"] .ade-next > .ade-ico { flex: none; color: var(--ade-state); }
+	html[data-mode="ade"] .ade-next > b { flex: 1; min-width: 0; overflow: hidden; font: 600 14px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
+	html[data-mode="ade"] .ade-next-go { flex: none; color: var(--ade-state); font: 14px var(--sans); }
+	html[data-mode="ade"] .ade-next-go::after { content: "  ›"; white-space: pre; }
+	/* 排隊, 待辦 and 背景 are one row until he opens it. */
+	html[data-mode="ade"] .comms-in > .ade-rows-fold { display: flex; align-items: center; gap: 14px; box-sizing: border-box; width: calc(100% - 24px); min-height: 44px; margin: 0 auto 8px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--dim); font: 13px var(--sans); white-space: nowrap; cursor: pointer; }
+	html[data-mode="ade"] .ade-rows-fold > :first-child { color: var(--text); font-weight: 600; }
+	html[data-mode="ade"] .ade-rows-fold::after { content: "›"; margin-left: auto; }
+	html[data-mode="ade"] .ade-rows-fold[aria-expanded="true"]::after { transform: rotate(90deg); }
+	html[data-mode="ade"] .comms-in > .ade-rows-fold[hidden], html[data-mode="ade"][data-kbd] .comms-in:has(.composer:focus-within) > :is(.ade-rows-fold, .ade-next), html[data-mode="ade"][data-kbd] .comms-in > .ade-next { display: none; }
+	html[data-mode="ade"] .ade-rows-fold[aria-expanded="false"] ~ :is(.queue-bar, .queue-list, .queue-act, .todos, .monitors) { display: none; }
+
 	html[data-mode="ade"] .d-go > .ade-act { min-height: 44px; }
-	html[data-mode="ade"] :is(.ade-set, .ade-list > .roster-btn) { padding: 0 14px; font-size: 14px; line-height: 44px; }
-	html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { padding-left: 200px; }
+	html[data-mode="ade"] .d-rest a { display: inline-block; padding-block: 12px; }
+	html[data-mode="ade"] .d-quit:not([hidden]) { min-height: 44px; }
+	/* The header: the switch, then the whole name and its state; its two buttons are in the bar. */
+	html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { padding-left: calc(max(12px, env(safe-area-inset-left)) + 146px); }
 	html[data-mode="ade"] .comms-head { gap: 4px; }
-	html[data-mode="ade"] .head-id > :is(p, .ade-is, .ade-for) { display: none; }
+	html[data-mode="ade"] .head-id { min-width: 0; }
+	html[data-mode="ade"] .head-id > :is(p, .ade-for) { display: none; }
+	html[data-mode="ade"] button.ade-is { position: relative; }
+	html[data-mode="ade"] button.ade-is::after { content: ""; position: absolute; inset: -11px -4px; min-height: 44px; }
 	html[data-mode="ade"] .command-state:not(:empty) { display: block; }
-	html[data-mode="ade"] .comms-head [data-mode="term"] { min-height: 44px; }
+	html[data-mode="ade"] .comms-head :is([data-mode="term"], .head-info) { display: none; }
 	html[data-mode="ade"] .modes { padding: 0; border: 0; }
-	html[data-mode="ade"] .comms-head .head-info, html[data-mode="ade"] body:has(#dossier.full) .head-info { position: absolute; top: calc(var(--ade-c) + 2px); left: 196px; right: 84px; height: 44px; border-color: transparent; background: none; color: transparent; }
+	html[data-mode="ade"] .comms-in { height: calc(var(--vvh, 100dvh) - var(--ade-bar)); }
+	html[data-mode="ade"] :is(.ade-start, .ade-plain) { bottom: var(--ade-bar); }
+	html[data-mode="ade"] .dock { bottom: calc(var(--ade-bar) + 10px); }
+	html[data-mode="ade"] .cmd-list { bottom: var(--ade-bar); }
+
+	/* The terminal: fitted to the width (mirror.ts), two rows of keys, the rest under 更多按鍵 (keypad.ts). */
 	html[data-mode="ade"] .comms-in:has(> .term-root:not([hidden])) > :not(.comms-head, .term-root) { display: none; }
 	html[data-mode="ade"] .term-root:not([hidden]) { flex: 1 1 0; height: auto; outline: 0; }
 	html[data-mode="ade"] :is(.term-root, .ade-shell) :is(.term-bar, .term-scroll, .pad) { padding-inline: 12px; }
+	html[data-mode="ade"] .term-root .pad { gap: 5px; padding-bottom: 8px; }
+	html[data-mode="ade"] .term-root .pad-row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+	html[data-mode="ade"] .term-root :is(.pad-key, .pad-kb > button, .pad-fit > button) { box-sizing: border-box; width: 100%; min-height: 48px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-0); color: var(--text); font: 15px var(--sans); }
+	html[data-mode="ade"] .term-root .pad-kb > button[aria-pressed="true"] { border-color: var(--text); }
+	html[data-mode="ade"] .term-root .pad-kb { display: grid; }
+	html[data-mode="ade"] .term-root .pad-more > summary { display: grid; place-items: center; min-height: 44px; color: var(--dim); font: 13px var(--sans); list-style: none; cursor: pointer; }
+	html[data-mode="ade"] .term-root .pad-more[open] { display: grid; gap: 4px; max-height: calc(var(--vvh, 100dvh) * 0.4); overflow-y: auto; }
+
 	html[data-mode="ade"] .dossier.full { inset: 0; z-index: 32; width: auto; padding-top: max(16px, env(safe-area-inset-top)); }
 	html[data-mode="ade"] .dossier-in .load-open { min-height: 44px; }
 	html[data-mode="ade"] .dossier.full .d-x { right: 0; width: 44px; height: 44px; }

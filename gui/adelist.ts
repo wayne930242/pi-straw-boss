@@ -79,9 +79,9 @@ export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string
 	return pick && { view: "agent", agent: agentOf(pick.unit.key) };
 }
 
-export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string): void }; /** Opens a plain terminal. */ plain(id: string): void; now?(): number }
+export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string): void }; /** Opens a plain terminal. */ plain(id: string): void; now?(): number; /** Told at each draw: how many need him, and the first of them that is not on the page. */ drawn?(need: number, next: Line | undefined): void }
 
-export function mountList({ flips, plain, now = Date.now }: ListDeps) {
+export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 	const box = h("input", { type: "search", class: "ade-search", autocomplete: "off", spellcheck: "false" }), add = h("button", { type: "button", class: "ade-add" }, "＋"), rows = h("div", { class: "ade-rows" }), none = h("p", { class: "ade-none", role: "status" });
 	const title = h("span", null), tally = h("b", { class: "ade-needs-count" }), heading = h("h3", { class: "ade-needs-head" }, title, tally), top = h("div", { class: "ade-top" }), quiet = h("p", { class: "ade-needs-none" }), more = h("button", { type: "button", class: "ade-needs-more" });
 	const needs = h("section", { class: "ade-needs" }, heading, top, quiet, more), settings = h("a", { class: "ade-set" });
@@ -146,7 +146,8 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 	/** `free`: his own press changed what is shown, so it applies at once. */
 	function redraw(free = false) {
 		const at = now(), query = box.value.trim();
-		listing = settle(linesOf(net, { flips: flips.get(), query, at, here, all }), free);
+		const fresh = linesOf(net, { flips: flips.get(), query, at, here, all });
+		listing = settle(fresh, free);
 		sync(top, listing.top, make, fill);
 		sync(rows, listing.rows, make, fill);
 		const turns = [turnsAt(net, at), ...listing.top.flatMap((l) => (l.since === undefined ? [] : [nextMinute(l.since, at)]))], next = Math.min(...turns);
@@ -170,6 +171,10 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 		add.setAttribute("aria-label", on ? m.ade_new_in({ name: on.label }) : m.ade_pick_folder());
 		add.title = add.getAttribute("aria-label")!;
 		reveal();
+		if (drawn) {
+			const every = query ? linesOf(net, { flips: flips.get(), query: "", at, here }) : fresh; // neither a search nor a held list changes who is next
+			drawn(every.need, every.top.find((l) => !l.here && l.route && l.state && lifted(l)));
+		}
 	}
 	box.oninput = () => redraw(true);
 	box.addEventListener("keydown", (e) => {

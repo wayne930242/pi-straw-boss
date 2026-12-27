@@ -121,7 +121,7 @@ test("Escape closes what is open, one at a time, and leaves the agent never", ()
 const css = (f: string) => readFileSync(new URL(`../gui/${f}`, import.meta.url), "utf8");
 test("on a phone the agent's name stands beside the switch in both languages, and no notice covers the conversation or the search", () => {
 	const sheet = css("ade.css"), phone = sheet.slice(sheet.indexOf("@media (max-width: 640px)"));
-	assert.match(phone, /:is\(\.comms-head, \.ade-plain > header\) \{ padding-left: 200px; \}/);
+	assert.match(phone, /:is\(\.comms-head, \.ade-plain > header\) \{ padding-left: calc\(max\(12px, env\(safe-area-inset-left\)\) \+ 146px\); \}/, "the list's button left the top row: the name starts after the switch");
 	assert.match(phone, /\.shell > \.ade-list \{ display: none; \}/, "the notices are in the list (below), which shows in the open drawer alone");
 });
 
@@ -242,4 +242,105 @@ test("a plain terminal in the middle is one step of the history: Back shows the 
 	h.history.back();
 	await rest();
 	assert.deepEqual([w.part("ade-plain").hidden, w.shows.at(-1), h.sheets(), w.went], [true, "-grant:p1", 0, ["a/billing"]]);
+});
+
+// The phone (docs/specs/2026-12-24-ade.md §4, frames 05, 13 and 15 to 18): what he presses most stands at the bottom.
+/** The page on a phone, with the session view's comms standing as session.ts draws them: the header's two buttons, the composer with its command row. */
+function phone(t: import("node:test").TestContext) {
+	const was = globalThis.matchMedia, drawn: string[] = [];
+	Object.assign(globalThis, { matchMedia: () => ({ matches: true }) });
+	const toggle = () => { drawn.push("list"); const open = page.body.querySelector(".drawer"); open && open.classList.toggle("on"); };
+	Object.assign(page, { dispatchEvent: toggle }); // the fake page sends no events of its own
+	const w = world(), drawer = new El("aside");
+	t.after(() => void (Object.assign(globalThis, { matchMedia: was }), Reflect.deleteProperty(page, "dispatchEvent")));
+	drawer.setAttribute("class", "drawer");
+	page.body.append(drawer);
+	const el = (tag: string, cls: string, text = "") => { const x = new El(tag); if (cls) x.setAttribute("class", cls); if (text) x.textContent = text; return x; };
+	const comms = el("div", "comms-in"), head = el("header", "comms-head"), modes = el("div", "modes"), term = el("button", ""), info = el("button", "head-info"), composer = el("div", "composer-root"), form = el("form", "composer"), buttons = el("div", "cmd-buttons"), slash = el("button", "cmd-slash", "/");
+	term.setAttribute("data-mode", "term");
+	const command = (name: string, words: string) => { const b = el("button", "cmd"); b.setAttribute("title", `/${name}`); b.append(el("span", "", words)); b.onclick = () => void drawn.push(`/${name}`); return b; };
+	buttons.append(command("compact", "壓縮對話"), command("model", "換模型"));
+	term.onclick = () => void drawn.push("term");
+	info.onclick = () => void drawn.push("info");
+	slash.onclick = () => void drawn.push("slash");
+	modes.append(term), head.append(modes, info), form.append(slash, buttons), composer.append(form), comms.append(head, composer);
+	w.shell.append(comms);
+	const bar = () => w.part("ade-bar"), tab = (act: string) => bar().children.find((x) => x.getAttribute("data-act") === act)!;
+	return Object.assign(w, { drawn, bar, tab, sheet: () => w.part("ade-sheet"), comms, composer });
+}
+const asking = (key: string, since: number, question: string) => unit(key, "waiting", { since, pending: { callId: key, tool: "ask_user_question", ask: { question, options: [], multiple: false, freeform: true } } });
+
+test("on a phone a bar stands at the bottom: 清單 with the number that need him, 終端機, 資訊, 更多; each presses what the header and the drawer have", (t) => {
+	const w = phone(t);
+	w.seen({ bases: [base("harbor", [unit("billing"), asking("queue", -60_000, "Delete the 17?"), unit("halted", "error")])] });
+	assert.deepEqual(w.bar().children.map((x) => x.getAttribute("data-act")), ["list", "term", "info", "more"]);
+	const count = w.tab("list").querySelector(".ade-need-count")!;
+	assert.deepEqual([count.textContent, count.hidden, w.tab("list").getAttribute("aria-label")], ["2", false, m.ade_bar_list_need({ n: "2" })]);
+	assert.deepEqual(w.bar().children.map((x) => x.textContent.replace(/\d/g, "")), [m.ade_bar_list(), `${m.terminal()}${m.ade_to_chat()}`, m.ade_info(), m.menu_more()]);
+	w.drawn.length = 0;
+	for (const act of ["term", "info", "list"]) w.tab(act).click();
+	assert.deepEqual(w.drawn, ["term", "info", "list"]);
+});
+
+test("看下一位 stands over the message box while another needs him: the first of the group without the open one, one tap to it; gone when nobody else does", (t) => {
+	const w = phone(t);
+	const net: Net = { bases: [base("harbor", [unit("billing"), asking("late", -60_000, "Now?"), asking("early", -900_000, "Delete the 17?")])] };
+	w.route = { view: "agent", agent: "billing" };
+	w.seen(net);
+	const next = () => w.comms.querySelector(".ade-next");
+	assert.deepEqual([next()!.querySelector("b")!.textContent, next()!.getAttribute("href"), next()!.nextElementSibling === w.composer], ["early", formatRoute({ view: "agent", agent: "early" }), true]);
+	w.route = { view: "agent", agent: "early" };
+	w.draw();
+	assert.equal(next()!.querySelector("b")!.textContent, "late", "without the one he is on");
+	w.seen({ bases: [base("harbor", [unit("billing"), unit("late"), asking("early", -900_000, "Delete the 17?")])] });
+	assert.equal(next(), null);
+});
+
+test("更多 comes up with the agent's commands, then 新增智慧體, 工具箱, the notices and 設定, which left the list's foot; a press does it and shuts the sheet", (t) => {
+	const w = phone(t);
+	w.seen({ bases: [base("harbor", [unit("billing")])] });
+	const sheet = w.sheet();
+	assert.equal(sheet.hidden, true);
+	w.drawn.length = 0;
+	w.tab("more").click();
+	assert.equal(sheet.hidden, false);
+	const items = () => sheet.querySelector(".ade-cmds")!.children;
+	assert.deepEqual(items().map((x) => x.querySelector("span")!.textContent), ["壓縮對話", "換模型", m.ade_other_cmds()]);
+	assert.equal(items()[0]!.querySelector("small")!.textContent, m.ade_compact_does());
+	assert.deepEqual(sheet.querySelectorAll("h3").map((x) => x.textContent), [m.ade_this_agent(), m.ade_whole()]);
+	const acts = sheet.querySelector(".ade-acts")!.children;
+	assert.equal(acts[0]!.textContent, m.ade_new());
+	const foot = page.body.querySelector(".ade-list")!;
+	assert.ok(sheet.querySelector(".ade-tools") && !foot.querySelector(".ade-tools") && !foot.querySelector(".ade-set") && !foot.querySelector(".alert-row"), "the list's foot moved here");
+	items()[0]!.click();
+	assert.deepEqual([w.drawn, sheet.hidden], [["/compact"], true]);
+	w.tab("more").click();
+	assert.equal(w.ade.escape(), true);
+	assert.equal(sheet.hidden, true, "Escape shuts it");
+});
+
+test("Back shuts 更多 and stays with the agent", async (t) => {
+	const h = fakeHistory(popped), root = page.documentElement as unknown, mine = new El("html");
+	mine.dataset.mode = "ade";
+	Object.assign(page, { documentElement: mine });
+	t.after(() => void Object.assign(page, { documentElement: root }));
+	const w = phone(t);
+	w.seen({ bases: [base("harbor", [unit("billing")])] });
+	w.tab("more").click();
+	await rest();
+	assert.equal(h.sheets(), 1);
+	const went = [...w.went];
+	h.history.back();
+	await rest();
+	assert.deepEqual([w.sheet().hidden, h.sheets(), w.went], [true, 0, went]);
+});
+
+test("on a phone the list comes up from the bottom as a sheet over the bar, the search last; the bar goes while the keyboard is open", () => {
+	const sheet = css("ade.css"), phoned = sheet.slice(sheet.indexOf("@media (max-width: 640px)"));
+	assert.match(phoned, /--ade-bar: calc\(56px \+ env\(safe-area-inset-bottom\)\)/);
+	assert.match(phoned, /html\[data-mode="ade"\]\[data-kbd\][^{]*\{[^}]*--ade-bar: 0px/);
+	assert.match(phoned, /\.drawer \{[^}]*translateY\(calc\(\(1 - var\(--dk, 0\)\) \* 100%\)\)/);
+	assert.match(phoned, /\.ade-find \{[^}]*grid-area: 4 \/ 1/);
+	assert.match(phoned, /\.comms-in \{[^}]*height: calc\(var\(--vvh, 100dvh\) - var\(--ade-bar\)\)/);
+	assert.match(sheet.slice(0, sheet.indexOf("@media (max-width: 640px)")), /:is\(\.ade-bar, \.ade-sheet, \.ade-veil, \.ade-next, \.ade-rows-fold\) \{ display: none; \}/);
 });

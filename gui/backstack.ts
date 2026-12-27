@@ -38,6 +38,11 @@ export function sheet(close: () => void) {
 		soon();
 	};
 }
+/** A sheet on a phone alone: on a wider screen it is a box beside the page, which Back leaves be. */
+export function phoneSheet(close: () => void) {
+	const tell = sheet(close);
+	return (on: boolean) => tell(on && Boolean(globalThis.matchMedia?.("(max-width: 640px)").matches));
+}
 /** A write of the router's: at once when no sheet's step is in the way, else once those are gone back over (the sheets that stay are stepped over it again). */
 export function write(run: () => void) {
 	if (!flying && !writes.length && !level()) {
