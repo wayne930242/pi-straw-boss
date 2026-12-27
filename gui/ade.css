@@ -3,7 +3,7 @@
 @media all {
 @layer standard {
 /* ADE (ade.ts; docs/specs/2026-12-24-ade.md): the list at the left, one conversation in the middle, the terminal under it, an agent's facts as a sheet at the right. The header's box holds the mode switch alone (style.css), and what is here
-   stands around it: `--ade-w` is the list's width, `--ade-h` the height of the first row, `--ade-c` what is left free above it (a phone's notch), `--ade-doc` the width of a document beside the conversation. The conversation's own look is adetalk.css. No shadow, no motion. */
+   stands around it: `--ade-w` is the list's width, `--ade-h` the height of the first row, `--ade-c` what is left free above it (a phone's notch), `--ade-doc` the width of a document beside the conversation. The conversation's own look is adetalk.css. No shadow, and one motion (the working ring, below). */
 html[data-mode="ade"] { --ade-lw: clamp(240px, 33vw, 300px); --ade-w: calc(var(--ade-lw) + max(0px, (100vw - 2200px) / 2)); --ade-h: 48px; --ade-c: 0px; --ade-doc: min(640px, (100vw - var(--ade-w)) * 0.55); --ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); --ade-hover: var(--raised); --ade-open: var(--surface-1); }
 html[data-mode="ade"] body:not([data-route="settings"]) { overflow: hidden; }
 html[data-mode="ade"]:has(> body:not([data-route="settings"])) { overscroll-behavior: none; } /* the end of the conversation pulls no page down to load it again */
@@ -127,6 +127,11 @@ html[data-mode="ade"] body:not([data-route="settings"]) .shell { padding: var(--
 html[data-mode="ade"] body:not([data-route="settings"]) #hud { min-height: 0; height: calc(var(--ade-h) - var(--ade-c)); padding: 0; border: 0; }
 html[data-mode="ade"] body:not([data-route="settings"]) #mode-switch { border: 0; background: none; }
 @media (pointer: fine) { html[data-mode="ade"] body:not([data-route="settings"]) #mode-switch button { min-width: 0; min-height: 32px; padding: 0 12px; border-radius: 6px; font-size: 13px; } }
+
+/* The one motion: the ring of 工作中 beside the open agent's name breathes (style.css `blink`), over a theme that stills all else; not in Geek, not on a page calmed for idleness, not with reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+	html[data-mode="ade"]:not([data-view="geek"], [data-calm]) .comms-head .ade-is[data-state="busy"] .ade-ring { animation: blink 3.2s ease-in-out infinite !important; }
+}
 
 /* With no agent, no project, no word yet, or a conversation still on its way. */
 html[data-mode="ade"] .ade-start { position: fixed; z-index: 1; inset: 0 0 0 var(--ade-w); padding: 35vh 24px 0 max(24px, 50% - 360px); background: var(--bg); }

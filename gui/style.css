@@ -41,6 +41,7 @@
 	--err: #f7768e;
 	--err-soft: #ff9fb0;
 	--violet: #bb9af7;
+	--waiting: var(--violet); /* what waits on something else: a monitor, a time, a line (ADE) */
 	--idle: #737aa2;
 	--unknown: #545c7e;
 	--paper-hi: #f6e6b8;

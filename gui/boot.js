@@ -66,6 +66,7 @@
 		root.dataset.view = view;
 		var now = phase(new Date().getHours());
 		var theme = Object.prototype.hasOwnProperty.call(themes, view) ? themes[view] : undefined;
+		if (theme && theme.dayIn && theme.dayIn !== root.dataset.mode) now = "night"; // Quiet is light by day in ADE alone (gui/view.ts)
 		if (theme && theme.phases === "day-night") root.dataset.phase = now;
 		if (view !== "standard" && theme && theme.color) {
 			var bar = d.querySelector('meta[name="theme-color"]');

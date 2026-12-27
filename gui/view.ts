@@ -61,11 +61,13 @@ export function mountView(env: ViewEnv = domEnv(), own: () => ModeFace | undefin
 	let chosen = read(), server = choiceOf(env.server?.content), shown: View | undefined;
 	const choice = () => chosen[slot()] ?? startOf(env.media.matches), now = () => resolve(choice(), env.media.matches, server);
 	const face = (): Face => own() ?? now();
+	/** Day or night as the theme `shows` has it here: one with a day side in a single mode is its night side elsewhere. */
+	const phaseOf = (shows: Face): Phase => ((of) => (of && of !== mode() ? "night" : phase()))(env.themes?.[shows]?.dayIn);
 	/** A `pick` tells the listeners every time, even when the theme it resolves to is the one shown; a `follow` only when the theme changed. */
 	function apply(cause?: Cause) {
 		const view = now(), shows = face();
 		env.root.dataset.view = shows;
-		const theme = env.themes?.[shows], p = phase();
+		const theme = env.themes?.[shows], p = phaseOf(shows);
 		if (theme?.phases === "day-night") env.root.dataset.phase = p;
 		else delete env.root.dataset.phase;
 		if (env.meta) env.meta.content = typeof theme?.color === "string" ? theme.color : theme?.color[p] ?? standard;
@@ -79,6 +81,8 @@ export function mountView(env: ViewEnv = domEnv(), own: () => ModeFace | undefin
 		choice,
 		/** The device's theme now: what the page shows outside Zen. */
 		view: now,
+		/** Day or night of what the page shows, for the tab's badge. */
+		phase: () => phaseOf(face()),
 		/** What the page shows now (`data-view`): Zen, or the theme. */
 		face,
 		/** The server's default, as the page last heard it. */

@@ -3,7 +3,7 @@ import { domEnv, mountPick, mountView } from "./view.ts";
 import { mountMode } from "./mode.ts";
 import { mountModes } from "./modeswitch.ts";
 import { KEYS } from "./prefs.ts";
-import { forcePhase, phaseNow } from "./phase.ts";
+import { forcePhase } from "./phase.ts";
 import type { Face } from "../src/views.ts";
 import { ownFace } from "./viewface.ts";
 import { createPage } from "./pagecore.ts";
@@ -178,7 +178,7 @@ function icon(n: number, again = false) {
 	if (!tabIcon || !plain || (n === badged && !again)) return;
 	badged = n;
 	const requested = plain;
-	void requested.then((svg) => svg && requested === plain && n === badged && (tabIcon.href = iconHref(svg, n, badgeOf(themeMap, view.face(), phaseNow()))));
+	void requested.then((svg) => svg && requested === plain && n === badged && (tabIcon.href = iconHref(svg, n, badgeOf(themeMap, view.face(), view.phase()))));
 }
 const frame = mapFrame(el), phone = matchMedia("(max-width: 640px)");
 phone.addEventListener("change", moreActs);
