@@ -476,3 +476,15 @@ test("ADE-F001: a card he has answered stays in the subagent's conversation unti
 	const net = carded([unit("main", "idle", { subs: [unit("kid", "idle", { role: "subagent" })] })], [entry("W1", "pi-kid", { state: "answered", answered: at, press: { act: "done", at } })]);
 	assert.deepEqual([listed(net, { at: NOW }).need, raisedBy(net, "kid").length], [0, 1]);
 });
+
+test("ADE-F002: the head tower's own card stands in 要你處理, with its question; an agent's card on the head is the agent's, with its question", () => {
+	const wait = (from?: object) => ({ id: "W1", text: "Which box?", at: new Date(NOW - 3 * MIN).toISOString(), ...(from ? { card: { type: "action", lang: "en", happened: "Both are up.", do: "Pick the box", from } } : {}) });
+	const net = (w: object) => known({ bases: [base("harbor", [unit("a", "idle", free)])], head: { key: "hd", name: "head", mark: "idle", state: "standing", asks: [], service: { state: "standing", memory: { bossWaits: [w] } } } as never });
+	const rows = (n: Net) => listed(n, { at: NOW }).top.map((l) => [l.id, l.state, l.told, l.since]);
+	assert.deepEqual(rows(net(wait({ name: "head", role: "tower", key: "hd" }))), [["head", "need", "Pick the box", NOW - 3 * MIN]]);
+	assert.deepEqual(rows(net(wait())), [["head", "need", "Which box?", NOW - 3 * MIN]]);
+	assert.deepEqual(rows(net(wait({ name: "a", role: "main", key: "a" }))), [["a:a", "need", "Pick the box", NOW - 3 * MIN]]);
+	assert.deepEqual(rows(net({ ...wait(), answered: "yes" })), []);
+	const kid = carded([unit("main", "idle", { subs: [unit("kid", "idle", { role: "subagent" })] })], [entry("W1", "pi-kid")], { head: true });
+	assert.deepEqual(rows(kid), [["s:kid", "need", "Do it", NOW - MIN]], "a subagent's too");
+});

@@ -1,12 +1,13 @@
 import type { Pending } from "../src/ask.ts";
 import type { BossWait, Net } from "../src/contracts/snapshot.ts";
+import { HEAD_KEY } from "../src/headkey.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Monitor } from "../src/monitors.ts";
 import type { Rest, Reason } from "../src/rest.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { DONE_MS, GONE_MS } from "./adelimits.ts";
 import { restWords, watchedBy } from "./aderest.ts";
-import { alertsOf, rankOf, unitOf } from "./alerts.ts";
+import { alertsOf, rankOf, unitOf, waitAlerts } from "./alerts.ts";
 import { m } from "./sentences.ts";
 import { unitsOf } from "./units.ts";
 
@@ -90,7 +91,8 @@ export function waitsOf(net: Net, at: number): Map<string, Asking> {
 		const had = waits.get(key), from = [had?.since, since].filter((t): t is number => t !== undefined);
 		waits.set(key, { asked: had?.asked ?? asked, ...(from.length ? { since: Math.min(...from) } : {}) });
 	};
-	for (const a of alertsOf(net, at).values()) {
+	// The head tower's cards are asked for here: the alerts, which Dashboard and Zen count too, have none of them.
+	for (const a of [...alertsOf(net, at).values(), ...waitAlerts(HEAD_KEY, net.head, at)]) {
 		if (a.trust || a.wait?.entry?.returned || rankOf(a) !== 0) continue;
 		add(stands(raiserOf(a.wait?.entry)) ?? unitOf(a), { asked: a.wait ? (a.wait.entry?.card?.do ?? a.wait.text) : questionOf(a.pending), since: a.since });
 	}
