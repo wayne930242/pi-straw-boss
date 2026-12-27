@@ -1,12 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {boxWorld} from './box-world.ts';
 import {runPool} from '../src/pool/cli.ts';
 import {reserveTicket} from '../src/pool/tickets.ts';
-import {devicePool,postItem,claimItem,poolKey} from '../src/pool/store.ts';
+import {devicePool,postItem,claimItem,poolKey,poolDir} from '../src/pool/store.ts';
 import {boxSampler} from '../src/server/boxreports.ts';
 import {writeDevice,joinCaps} from '../src/capacity.ts';
 import {reportList,parseReports} from '../src/link/reports.ts';
@@ -66,7 +66,32 @@ test('a drain holds new command turns and joined offers, but lets the holder fin
  const joined=await changed(line,t=>joinLine(t,'lab',{...req,key:'c'},by,now));assert.match(joined.text,/draining until/);
  const take=()=>changed(line,t=>start(t,'lab',by,joined.id,now));assert.equal((await take()).started,false);now+=hour;assert.equal((await take()).started,true);
 });
-import {writeCap} from '../src/capacity.ts';
+import {capTasksOf,capOfTodos,openOf,writeCap} from '../src/capacity.ts';
+import {parseTurn} from '../src/server/turnargs.ts';
+for(const who of ['child at give','child at ticket','main at own todo','pending'])test(`a drain lets begun work finish: ${who}`,()=>{
+ const dir=root(),child=who.startsWith('child'),session='main',runs=child?['run-1']:[];
+ const snap={v:1,nextId:2,tasks:[{id:1,subject:'test',status:who==='pending'?'pending':'in_progress',...(child&&{owner:'kid'})}]},tasks=capTasksOf(snap);
+ writeCap(join(dir,'capacity'),{v:1,session,updated:at,...capOfTodos(tasks,snap),...openOf(tasks,snap),runs});
+ if(who==='child at give'){
+  const item=postItem(dir,{project:dir,task:{subject:'work'},by:'link:desk',now:at});
+  claimItem(dir,poolKey(dir).key,item.id,{by:session,now:at});
+ }
+ if(who==='child at ticket')assert.ok(!('refusal' in reserveTicket(dir,{session,cwd:dir,ticket:'TEST-4',now:at})));
+ mark(dir);const asked=parseTurn('run',['--line','lab','--what','suite','--est','2m','--cap','10m','--','npm','test'],child?{PI_INTERCOM_SESSION_ID:'kid',PI_SUBAGENT_ID:'run-1'}:{PI_INTERCOM_SESSION_ID:session},at,dir);
+ assert.ok(typeof asked==='object');assert.equal(asked.req.session,child?'run-1':session);
+ const run=lineOf(dir,'lab',{},()=>at+60000).enter(asked.req)!;
+ const turn=run.try().turn;assert.equal(!!turn,who!=='pending');if(turn)turn.end('done');else run.leave();
+});
+test('an unreadable ticket claim cannot break a drained line',()=>{
+ const dir=root(),key=poolKey(dir).key,line=lineOf(dir,'lab',{},()=>at+1);
+ const req={what:'gate',key:'test',session:'live',est:{low:60000,high:120000},cap:300000,tier:'normal' as const,head:''};
+ const running=line.enter(req)!.try().turn!;
+ assert.ok(!('refusal' in reserveTicket(dir,{session:'old',cwd:dir,ticket:'TEST-5',now:at})));
+ writeFileSync(join(poolDir(dir,key),'tickets','test-5.json'),'{');
+ assert.ok(!('refusal' in reserveTicket(dir,{session:'begun',cwd:dir,ticket:'TEST-6',now:at})));mark(dir);
+ const fresh=line.enter({...req,key:'new',session:'new'})!;assert.ok(!fresh.try().turn);running.end('done');assert.equal(line.look().holders.length,0);fresh.leave();
+ const turn=line.enter({...req,key:'good',session:'begun'})!.try().turn;assert.ok(turn,'a readable ticket in the same pool still counts');turn.end('done');
+});
 test('a waiting new command cannot hold up a begun task on the same drained line',async()=>{
  const dir=root(),line=lineOf(dir,'lab',{},()=>at+1),req={what:'gate',key:'test',session:'new',est:{low:60000,high:120000},cap:300000,tier:'normal' as const,head:''};mark(dir);
  writeCap(join(dir,'capacity'),{v:1,session:'begun',updated:at,doing:[{todo:1,owner:'begun',points:1}],ready:[],open:1});

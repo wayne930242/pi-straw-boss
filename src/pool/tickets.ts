@@ -71,10 +71,16 @@ export async function ticketClaims(stateDir: string, key: string, invalid: (file
 	return (await Promise.all(files.map(e => read(dir, join(dir, e.name), invalid)))).filter(c => c !== undefined);
 }
 /** Wrap rechecks claims synchronously right before writing, reporting and closing. */
-export function heldTickets(stateDir: string, key: string, mine: (holder: string) => boolean) {
+export function heldTickets(stateDir: string, key: string, mine: (holder: string) => boolean, skipUnreadable = false) {
 	const dir = ticketsDir(stateDir, key);
 	if (!existsSync(dir)) return false;
-	return readdirSync(dir).some(name => name.endsWith(".json") && mine(current(dir, join(dir, name)).session));
+	return readdirSync(dir).some(name => {
+		if (!name.endsWith('.json')) return false;
+		let claim: TicketClaim;
+		try { claim = current(dir, join(dir, name)); }
+		catch (error) { if (skipUnreadable) return false; throw error; }
+		return mine(claim.session);
+	});
 }
 /** A stale look or a late refusal must not overwrite or remove a later claimant. Never hold the lock over a tracker call or notice. */
 export function changeTicket(stateDir: string, key: string, seen: TicketClaim, next?: TicketClaim): boolean {

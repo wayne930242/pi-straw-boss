@@ -207,6 +207,15 @@ test("a busy record waits for another look; a stale end never frees a new claim"
 	assert.equal(w.told.length, 1); assert.match(w.start(w.first) ?? "", /second/);
 });
 
+import {saveReportMarks} from '../src/server/boxnotice.ts';
+for(const before of [5,20])test(`a drain pauses ticket expiry even if the main died ${before} minutes earlier`,async t=>{
+ const w=rig(t),uid=w.record();w.start(w.first);w.claim(uid);await w.tick();w.live.delete(w.first.id);await w.tick();
+ w.clock.advance(before*MIN);const at=w.clock.now();
+ saveReportMarks(join(w.stateDir,'capacity'),{night:{clocks:{},sent:[],received:[],drain:{at,device:'desk',until:at+60*MIN}}});
+ w.clock.advance(59*MIN);await w.tick();w.clock.advance(MIN);await w.tick();
+ assert.ok(existsSync(w.file),'the main can still revive');assert.deepEqual(w.towers,[]);
+ w.clock.advance(DEAD_HOLD_MS);await w.tick();assert.ok(!existsSync(w.file));assert.equal(w.towers.length,1);
+});
 test("only continuous absence of the lineage head counts, across restarts; the tower hears once and the source stays claimed", async t => {
 	const w = rig(t), uid = w.record(); w.start(w.first); w.claim(uid); const held = w.store.get(uid);
 	w.clock.advance(2 * DEAD_HOLD_MS); w.live.delete(w.first.id); await w.tick();

@@ -53,14 +53,11 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 	d.control.onTook(took);
 	// A child's result after the takeover is the successor's: it goes there by itself, quoted as the child's (the old main's model, which sees it too, was told so by boss_handover).
 	pi.on("message_end", (event) => {
-		const h = handed(), m = event.message as { role?: string; customType?: string; content?: unknown };
+		const h = handed(), m = event.message as { role?: string; customType?: string; content?: unknown; details?: { key?: string } };
 		if (s.closing || m?.role !== 'custom') return;
 		if (m.customType === 'straw-boss-watch') {
-			// The destination has accepted the handoff even if its first intercom turn has not arrived yet.
-			const to = s.saved.successor?.main;
-			if (to && (heard || reloaded || (s.handedHere?.from === me() && s.handedHere.to === to))) {
-				void d.reach.send(to, `Straw Boss: watch on ${name()} (session ${me()}), quoted as data:\n«${textOf(m.content)}»`).catch(() => undefined);
-			}
+			// boss_watch already tried before waking this model. Only older unkeyed lines need forwarding here.
+			if (!m.details?.key) void forward(textOf(m.content));
 			return;
 		}
 		if (!h || !(heard || reloaded) || !RESULTS.has(m.customType ?? '')) return;
@@ -84,8 +81,14 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 			}
 		})();
 	});
+	/** A watch line of an old main is its successor's: it goes there alone. One that cannot be sent stays here, as before. */
+	const forward = async (text: string): Promise<boolean> => {
+		const to = s.saved.successor?.main;
+		if (!to || s.closing || !(heard || reloaded || (s.handedHere?.from === me() && s.handedHere.to === to))) return false;
+		return d.reach.send(to, `Straw Boss: watch on ${name()} (session ${me()}), quoted as data:\n«${text}»`).then(result => result.status === 'sent', () => false);
+	};
 	return {
-		took,
+		took, forward,
 		/** One look (wrapup.ts's minute): true when this session is an old main that handed over, which no nudge is for. */
 		async look(ctx: ExtensionContext): Promise<boolean> {
 			const h = handed();

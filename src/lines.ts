@@ -405,12 +405,15 @@ export function openLine(d: LineDeps) {
 		if(state&&drain&&!l.pause){
 			// A drain is not a line pause: an existing claim may still need a test turn.
 			const caps = readCaps(join(state, 'capacity'), now(), true);
-			const begun = new Set(caps.filter(c => c.doing.length || c.tickets?.some(t => t.status === 'in_progress')).map(c => c.session));
+			const own = (c: (typeof caps)[number]) => c.todos?.some(t => !t.blocked && !((t.until ?? 0) > now()) && !c.ready.some(r => r.todo === t.id));
+			const begun = new Set(caps.filter(c => c.doing.length || own(c) || c.tickets?.some(t => t.status === 'in_progress')).map(c => c.session));
+			for (const c of caps) for (const run of c.runs ?? []) begun.add(run);
 			const pools = readPools(state);
 			for (const p of pools) for (const it of readItems(state, p.key)) {
 				if (it.state === 'claimed' && it.claim && !it.from?.finished) begun.add(lineageHead(state, it.claim.by));
 			}
-			const allowed = (e: Entry) => begun.has(e.session) || pools.some(p => heldTickets(state, p.key, id => lineageHead(state, id) === e.session));
+			const holdsTicket = (key: string, session: string) => { try { return heldTickets(state, key, id => lineageHead(state, id) === session, true); } catch { return false; } }; // one bad claim file must not stop every line
+			const allowed = (e: Entry) => begun.has(e.session) || pools.some(p => holdsTicket(p.key, e.session));
 			l.waiters = l.waiters.map(w => allowed(w.entry) ? w : { ...w, unmet: true });
 			l.holders = l.holders.map(h => h.entry?.state === 'offered' && !allowed(h.entry) ? { ...h, barred: 'drain' } : h);
 			if (!l.waiters.some(able) && !l.holders.some(h => h.entry && allowed(h.entry))) l.pause = { why: `box draining until ${new Date(drain).toISOString()}`, at: now(), until: drain, boss: true };

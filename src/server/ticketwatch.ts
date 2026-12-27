@@ -81,7 +81,7 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 		const change = (next?: TicketClaim) => changeTicket(d.stateDir, key, claim, next);
 		const uid = claim.uid ?? (snapshot ??= store.list()).records.find(r => inProject(r, claim))?.uid;
 		const closed = !memo.records.some(x => idOfFile(x.record.file) === head) && !memo.closeouts.some(x => x.record.main.session === head);
-		const orphan = claim.giveSeed && !live;
+		const holder = boxRecord(d.stateDir).owner(), orphan = claim.giveSeed && (!live || holder !== undefined && holder !== head);
 		let notice: Notice | undefined, found = false, ended = false;
 		if (uid) store.transact(uid, "pool", r => {
 			if (inProject(r, claim)) {

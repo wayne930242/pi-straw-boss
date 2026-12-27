@@ -21,7 +21,7 @@ function rig(options:{hit?:boolean;missing?:boolean;fail?:boolean;race?:boolean;
  const root=mkdtempSync(join(tmpdir(),'give-')),dir=join(root,'state'),key=poolKey(root).key,events:string[]=[];
  const bus=new Map<string,(data:unknown)=>void>();let call!:(id:string,p:object)=>Promise<{content:{text:string}[]}>;
  const pi={events:{on:(e:string,f:(data:unknown)=>void)=>bus.set(e,f),emit:(e:string,data:unknown)=>bus.get(e)?.(data)},registerTool:(t:{execute:typeof call})=>{call=t.execute;},on(){},getSessionName:()=> 'seat'};
- const kit={pi,guiDir:dir,me:()=> 'seat',role:()=> 'main',s:{saved:{},branch:()=>[]},cfg:{cwd:()=>root,now:()=>1000}} as unknown as Kit;
+ let session='seat';const kit={pi,guiDir:dir,me:()=>session,role:()=> 'main',s:{saved:{},branch:()=>[]},cfg:{cwd:()=>root,now:()=>1000}} as unknown as Kit;
  registerTicketClaims(kit);
  if(!options.missing)bus.set('teamwork:start',q=>{
   events.push('start');const r=q as {out:Promise<unknown>},out:{refuse?:string}={};pi.events.emit('teamwork:claiming',{...r,out});
@@ -37,7 +37,7 @@ function rig(options:{hit?:boolean;missing?:boolean;fail?:boolean;race?:boolean;
   give:async q=>{events.push(String(q.op));return 'ready';},ask:async q=>{events.push(String(q.cmd));return {ok:true,peers:[{device:'other',hit:!!options.hit}]};},
   push:async id=>{events.push('push');if(options.race&&!options.lost){const seen=(await ticketOwner(dir,key,ticket))!;assert.ok(changeTicket(dir,key,seen,{...seen,uid:'p_abcdefghij'}));}await pushItem({stateDir:dir,key,id,target:{device:'lab',label:'lab',team:'team'},now:1000,send:async()=>{if(options.fail){options.fail=false;throw Error('offline');}}});return 'sent';}
  }).addTool();
- return {root,dir,key,events,drop:(item:string)=>call('id',{action:'drop',item}),post:(p:object={})=>call('id',{...request,...p}),taken:()=>ticketTaken(dir,key,ticket),items:()=>readItems(dir,key)};
+ return {root,dir,key,events,as:(id:string)=>{session=id;},drop:(item:string)=>call('id',{action:'drop',item}),post:(p:object={})=>call('id',{...request,...p}),taken:()=>ticketTaken(dir,key,ticket),items:()=>readItems(dir,key)};
 }
 test('repeating after a refusal replaces the open give rather than claiming again',async()=>{
  const w=rig();await w.post();const it=w.items()[0]!;updateItem(w.dir,w.key,it.id,undefined,x=>reverted(x,1100,'box held'));
@@ -59,7 +59,22 @@ for(const race of [false,true])test(`an unconfirmed give needs a confirmed user 
  const uid=store.create('sync',{local:{title:'Run parser',body:'Spec and fixture',state:'open'},remote:{id:ticket,target:'LAB',source:'linear',cache:{type:'started'}}}).uid;
  await assert.rejects(w.post(),/unconfirmed/);await assert.rejects(w.post());assert.equal(w.events.filter(e=>e==='start').length,1);
  store.transactSteps(uid,'ttt',[x=>claimOp(x,{kind:'user',user:'fixture'},{now:1100,who:{user:'fixture'},link:()=>undefined})]);
- await w.post();assert.equal(w.events.filter(e=>e==='start').length,1);assert.equal(w.items().find(i=>i.away)?.task.subject,'Run parser');assert.ok(!w.taken());
+ await w.post();assert.equal(w.events.filter(e=>e==='start').length,1);assert.equal(w.items().find(i=>i.away)?.task.subject,'Run parser');assert.match(w.items().find(i=>i.away)!.away!.give!.brief,/Spec and fixture/);assert.ok(!w.taken());
+});
+test('a recovered give with only a tracker title tells the recipient where to read the ticket',async()=>{
+ const w=rig({lost:true}),store=storeOf(w.root);store.init({root:w.root});store.setBinding({source:'linear',targets:['LAB']});
+ await assert.rejects(w.post(),/unconfirmed/);
+ const uid=store.create('sync',{local:{title:'Run parser',state:'open'},remote:{id:ticket,target:'LAB',source:'linear',cache:{type:'started'}}}).uid;
+ store.transactSteps(uid,'ttt',[x=>claimOp(x,{kind:'user',user:'fixture'},{now:1100,who:{user:'fixture'},link:()=>undefined})]);
+ await w.post();const it=w.items().find(i=>i.away)!;assert.equal(it.task.subject,'Run parser');
+ assert.match(it.away!.give!.brief,/Read LAB-93 first[\s\S]*already claimed/i);assert.equal(w.events.filter(e=>e==='start').length,1);
+});
+test('a replacement duty gets the unsent seed even while the old main lives',async()=>{
+ const w=rig({fail:true});await assert.rejects(w.post(),/claimed, not sent/);const lock=boxRecord(w.dir).lock('next');assert.ok(lock.ok);
+ try{await ticketLook({stateDir:w.dir,live:()=>new Set(['seat','next']),log(){}} as never,w.key,w.root,[],26*3600000,new Map(),()=>undefined);
+ const c=await ticketOwner(w.dir,w.key,ticket);assert.equal(c?.session,'next');assert.equal(c?.giveSeed?.description,'Spec and fixture');
+ w.as('next');await w.post();assert.equal(w.events.filter(e=>e==='start').length,1);assert.ok(!w.taken());
+ assert.match(w.items().find(i=>i.away)!.away!.give!.brief,/Spec and fixture/);}finally{lock.release();}
 });
 test('a ticket closed while the seat is gone cannot pass a stale seed to its replacement',async()=>{
  const w=rig({fail:true}),store=storeOf(w.root);store.init({root:w.root});store.setBinding({source:'linear',targets:['LAB']});

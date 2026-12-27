@@ -187,7 +187,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		const asks = askRowsOf(kit), lately = (at: number | undefined) => at !== undefined && now() - at <= STALE_MS;
 		const riding = deps.claims?.cars ?? (() => (!cars.enabled() ? [] : lately(carRows.answered()) ? carRows.rows() : undefined)); // this session's cars; undefined while no server says
 		const claims = registerClaims(kit, { pool, dialogs, cars: riding, asks: () => (lately(asks.answered()) ? asks.rows() : undefined), write: capFill.claims, before: capFill.before, paused: capFill.paused, ownWake: wrap.ownWake, ask: cfg.ask ?? look?.ask, ...deps.claims }); // claimed work nobody works on (claimlook.ts)
-		const watch = createBossWatch(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });
+		const watch = createBossWatch(kit, { forward: rot.forward, ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });
 		const ward = createWard(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()) }); // sb_ward (wardtool.ts)
 		leadTool(kit, { owned: ward.owned, read: reach.read, remote: () => Boolean(link.remoteScope()) });
 		registerChatterPromotion(kit, { promote: membership.promote, runActive: () => runMode.active(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), migrate: () => mainDuty.migrate(pi.getSessionName()), kind: () => mainDuty.now() }); // a chatter's first todo makes it the tab's main (chatter.ts), before the plan hint reads that result

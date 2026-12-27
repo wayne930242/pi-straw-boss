@@ -1,3 +1,4 @@
+import { handedOver } from "../pool/lineage.ts";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { clean } from "../board.ts";
@@ -73,7 +74,7 @@ const stablePath = (path: string, disk: Disk) => ((at) => (at ? join(at.repo, at
  * route is read in the sender's folder and a bare entry in its main's (its intercom `cwd`, else its pane's); `path` is where the route is, when it is a path, as a topic entry would keep it.
  */
 export function routeMatch(i: RouteInput) {
-	const disk = i.disk ?? realDisk, topics = readTopics(topicsDir(i.stateDir)), mains = netMembers(i.net.sessions, i.net.ps).filter(holdsTopic), own = topics.get(i.from.id);
+	const disk = i.disk ?? realDisk, topics = readTopics(topicsDir(i.stateDir)), mains = netMembers(i.net.sessions, i.net.ps).filter(holdsTopic).filter((m) => !handedOver(i.stateDir, m.s.id)), own = topics.get(i.from.id);
 	const cwd = (id: string) => ((s) => s?.cwd || i.net.ps.find((p) => p.pane_id === s?.herdrLocation?.paneId)?.cwd || undefined)(i.net.sessions.find((s) => s.id === id));
 	const from = foldersOf(cwd(i.from.id), disk), path = pathIn(i.route, from, disk);
 	// `narrow`: no entry that matches is a repository root (docs/specs/2026-12-11-tower-dispatch.md M6), so only an app-level topic is offered work by code.

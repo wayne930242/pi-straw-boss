@@ -88,7 +88,7 @@ export async function giveTicket<T extends {text:string}>(kit:Kit,ask:Ask|undefi
   const matches=store.list().records.filter(r=>r.remote?.id.toLowerCase()===ticket.toLowerCase()&&(!binding||binding.source===r.remote.source&&binding.targets.includes(r.remote.target)));
   const r=matches.length===1?matches[0]:undefined;
   if(!r||r.local.state!=='claimed'||r.local.holder?.kind!=='user'||old.uid&&old.uid!==r.uid)throw Error(`Claim of ${ticket} is unconfirmed. Check the tracker. Do not claim again.`);
-  seed={subject:r.local.title,description:r.local.body??''};
+  seed={subject:r.local.title,description:r.local.body?.trim()?r.local.body:`Read ${ticket} first.`};
   if(!changeTicket(dir,key,old,{...old,uid:r.uid,giveSeed:seed,unconfirmedGive:undefined,poolStart:undefined}))throw Error('The ticket reservation changed. Read it again.');
  }
  const held=seed?undefined:reserveTicket(dir,{session,cwd,ticket,now:cfg.now()});

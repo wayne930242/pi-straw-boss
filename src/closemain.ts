@@ -84,7 +84,8 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 	let channel: { publish(payload: unknown, options?: { audience?: "owner" | "capable" }): void } | undefined;
 	const answers = new Map<string, { from: string; type: string; result?: Answer }>();
 	let onWatch: ((from: string, payload: Record<string, unknown>) => Promise<boolean>) | undefined, onTook: ((from: string) => boolean) | undefined;
-	const send = (payload: Record<string, unknown>) => channel?.publish({ version: 1, ...payload }, { audience: "capable" });
+	let settlement: typeof channel;
+	const send = (payload: Record<string, unknown>, via = channel) => via?.publish({ version: 1, ...payload }, { audience: "capable" });
 
 	/** Whether `from` is a standing main of this device: listed by the broker in a pane Herdr marks main and standing. */
 	const standingAsks = async (from: string, all: Pane[]) => {
@@ -127,24 +128,33 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		if (s.saved.heirWorked || turn?.running() || check() || s.saved.successor) return { accepted: false, busy: true };
 		return { accepted: !closeSelf(false, 'done') };
 	};
-	const onEvent = (event: Event) => {
+	const onEvent = (event: Event, via = channel) => {
 		const p = event.payload, from = event.fromSessionId;
 		if (event.type !== "message" || p?.version !== 1 || !from || typeof p.reqId !== "string" || p.reqId.length > 64) return;
 		if (p.type === "close-main" && p.to === me()) void answer(from, p.reqId, p.interrupt === true);
 		if (p.type === "retire-train" && p.to === me() && p.proof) void answer(from, p.reqId, false, p.proof);
 		if (p.type === "watch" && p.to === me()) void (onWatch?.(from, p) ?? Promise.resolve(false)).catch(() => false).then((accepted) => send({ type: "watch-result", to: from, reqId: p.reqId, accepted }));
 		if (p.type === "took-over" && p.to === me()) send({ type: "took-over-result", to: from, reqId: p.reqId, accepted: onTook?.(from) === true });
-		if (p.type === 'settle-switch' && p.to === me()) send({ type: 'settle-switch-result', to: from, reqId: p.reqId, ...settleSwitch(from) });
+		if (p.type === 'settle-switch' && p.to === me()) send({ type: 'settle-switch-result', to: from, reqId: p.reqId, ...settleSwitch(from) }, via);
 		if (p.type === 'take-handoff' && p.to === me()) send({ type: 'take-handoff-result', to: from, reqId: p.reqId, ...acceptHandoff({ s, cfg, pi, me }, from, p.active, p.through) });
 		const a = answers.get(p.reqId);
 		if (a && !a.result && a.type === p.type && a.from === from && p.to === me() && typeof p.accepted === 'boolean') a.result = { from, accepted: p.accepted, ...(typeof p.reason === 'string' && { reason: p.reason.slice(0, 300) }), ...(p.busy === true && { busy: true }) };
 	};
 
+	// A live successor can miss the control exchange. Only ask it to judge its own work here,
+	// with the same predecessor check; no general close or takeover messages on this channel.
+	const listenSettlement = () => {
+		if (!settlement) pi.events.emit(REGISTER, { namespace: 'straw-boss/switch', ownerEligible: false,
+			onReady: (c: NonNullable<typeof channel>) => (settlement = c), onEvent: (e: Event) => {
+				if (e.payload?.type === 'settle-switch' || e.payload?.type === 'settle-switch-result') onEvent(e, settlement);
+			} });
+		return settlement;
+	};
 	// A reply counts once, for its exact request, kind and sender. Late frames have no slot to fill.
-	const query = async (to: string, type: string, payload: object) => {
+	const query = async (to: string, type: string, payload: object, via = channel) => {
 		const reqId = randomUUID();
 		answers.set(reqId, { from: to, type: type === 'retire-train' ? 'close-main-result' : `${type}-result` });
-		try { send({ type, to, reqId, ...payload }); return await waitFor(sleep, () => answers.get(reqId)?.result, ASK_MS, 100); }
+		try { send({ type, to, reqId, ...payload }, via); return await waitFor(sleep, () => answers.get(reqId)?.result, ASK_MS, 100); }
 		finally { answers.delete(reqId); }
 	};
 	const ask = (main: string, interrupt: boolean, proof?: AbortProof) => query(main, proof ? 'retire-train' : 'close-main', { proof, ...(interrupt ? { interrupt: true } : {}) });
@@ -153,6 +163,7 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 	return {
 		/** Every tower, every main a tower opened, and every main that handed over hears and answers asks; registering twice is a no-op. */
 		register() {
+			if (s.saved?.handoverFrom) listenSettlement();
 			if (channel) return;
 			pi.events.emit(REGISTER, { namespace: CONTROL, ownerEligible: false, onReady: (c: NonNullable<typeof channel>) => (channel = c), onEvent });
 			if (!channel) throw new Error("pi-intercom is not loaded (Straw Boss needs pi-intercom >= 0.17.1)");
@@ -187,7 +198,8 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		/** The old main's side of a takeover (rotclose.ts): whether `from` is its successor, which this main then closes itself for. */
 		onTook: (handler: NonNullable<typeof onTook>) => void (onTook = handler),
 		async settleSwitch(to: string) {
-			const reply = await query(to, 'settle-switch', {});
+			const reply = await query(to, 'settle-switch', {}) ?? await query(to, 'settle-switch', {}, listenSettlement());
+			if (reply && !reply.accepted && !reply.busy) throw new Error('Successor refused settlement');
 			return reply?.accepted ? 'closed' as const : reply?.busy ? 'worked' as const : undefined;
 		},
 		async notify(to: string, payload: { text: string; key: string; state: string } | { active: boolean; through: number } | Record<string, never>, type = 'watch'): Promise<boolean> {

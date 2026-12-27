@@ -3,6 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { DeviceCap, MainCap, MainFacts } from "../capacity.ts";
 import {draining} from '../boxstart.ts';
+import {changeTicket,ticketClaims} from '../pool/tickets.ts';
 import {recoveredGive} from './gives.ts';
 import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
@@ -261,7 +262,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				for (const it of round.read(key).items) try { retake(key, it, now, carried); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				// An item someone else ended: its holder is told once, then it keeps no claim (review F015); a dropped push is taken back from its device and the poster told (B2), a closed one only told (§13.3).
 				for (const it of round.read(key).items) if (endedElsewhere(it)) await ended(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
-				if(draining(d.stateDir,d.now()))continue;
+				if(draining(d.stateDir,d.now())){for(const c of await ticketClaims(d.stateDir,key,()=>{}))if(c.dead)changeTicket(d.stateDir,key,c,{...c,dead:{...c.dead,since:d.now()}});continue;}
 				// A standing item held after three returns in a row: its poster and the project's tower are told once (§6).
 				for (const it of round.read(key).items) if (it.held && it.held.told === undefined) {
 					const near = facts.find((f) => f.role === "main" && covers(f.session, it)), poster = it.posted.by.startsWith("session:") ? it.posted.by.slice(8) : undefined, text = heldText(it, it.project);
