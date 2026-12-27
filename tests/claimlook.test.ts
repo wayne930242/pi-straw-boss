@@ -354,7 +354,7 @@ test("R1: a todo or its main with a place in a resource line, waiting or running
 
 test("F201: what a main can neither start nor wait for goes to the project's lead by name, and to the tower where there is none or it leads itself", async () => {
 	for (const [who, word] of [[undefined, /call_tower \{why: "blocked"/], ["main-1", /call_tower \{why: "blocked"/], ["main-9", /call_peer \{to: "lead"/]] as const) {
-		const m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1)])] }), at = leadProject(r.a.cwd ?? process.cwd());
+		const m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1)])] }), at = leadProject(r.a.cwd);
 		assert.ok(at.ok);
 		writeFileSync(join(m.w.stateDir, "config.json"), JSON.stringify({ pool: { enabled: false } })); // with the pool on it is given back there
 		const seat = who && takeLock(join(m.w.stateDir, "leads", at.project), "main", { train: who, step: 0 });

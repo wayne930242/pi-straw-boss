@@ -75,7 +75,6 @@ test("deferred host: a note starts nothing; on review one ordinary subagent take
 		return { content: [], details: { status: "started", id: "kid-r" } };
 	} } as never);
 	p.tools.set("subagent", f.tools[0]!.tool as never);
-	p.cwd = process.cwd();
 	await p.tool("boss_pair", { worker: "work", reviewer: "Check Auth" });
 	const args = { name: "Check Auth", agent: "reviewer", task: "Thread: T1\nReview the requested head." };
 	const early = await p.call("subagent", args);
@@ -139,7 +138,6 @@ test("the host rechecks after acquiring a shell: a worker's withdrawal before di
 		started = true;
 	} } as never);
 	p.tools.set("subagent", f.tools[0]!.tool as never);
-	p.cwd = process.cwd();
 	const result = await p.call("subagent", { name: "r", task: "Thread: T1", agent: "reviewer", review });
 	assert.equal(result.isError, true);
 	assert.match(result.result.content[0]!.text!, /no open review/);

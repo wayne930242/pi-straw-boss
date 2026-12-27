@@ -10,6 +10,8 @@ import { type Board, trainboardDir, writeBoard } from "../src/train/board.ts";
 import { World } from "./fakes.ts";
 import { slip } from "./train-fixtures.ts";
 
+process.chdir(tmpdir()); // the entry and the opener take the folder pi started in: not this checkout, whose main checkout may have an apps.json
+
 // The tower opens a train with boss_open_main and role "train" (docs/specs/2026-11-07-train-workers.md §3.3, task 3): a tab of its own, counted per project against maxTrains and taking
 // no place of a sender's opened main, no limit per sender, once per code, and only while the merge train is on.
 

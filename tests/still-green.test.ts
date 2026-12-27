@@ -105,6 +105,11 @@ test("a test that asks git about this checkout fails unless it always runs, also
 	const asks = run(`git -C '${root}' rev-parse HEAD`);
 	assert.equal(asks.code, 1);
 	assert.match(asks.err + asks.out, /asked git about .*noReuse/);
+	// The same through a session that takes this checkout as its folder: no git runs, but the main checkout's apps.json answers.
+	writeFileSync(file, `import { test } from "node:test";\nimport { leadProject } from ${JSON.stringify(join(root, "src/lead.ts"))};\ntest("asks", () => void leadProject(${JSON.stringify(root)}));\n`);
+	const reads = one(join(dir, "store"), file);
+	assert.equal(reads.code, 1);
+	assert.match(reads.err + reads.out, /read this checkout's \.git/);
 	const own = run(`git init -q '${dir}/repo' && git -C '${dir}/repo' status`);
 	assert.equal(own.code, 0, own.out);
 });

@@ -13,7 +13,7 @@ export function fakePi(selfPath: string) {
 	const handlers = new Map<string, Handler[]>(), bus = new Map<string, ((data: unknown) => void)[]>();
 	const commands: Registration[] = [], tools: Registration[] = [], renderers: string[] = [], notices: { text: string; level?: string }[] = [], sent: unknown[] = [];
 	const ui = { notify: (text: string, level?: string) => void notices.push({ text, level }), setWidget() {}, setStatus() {}, theme: {} };
-	const ctx = { hasUI: false, ui, cwd: process.cwd(), modelRegistry: { getAvailable: () => [], find: () => undefined, getAll: () => [] }, sessionManager: { getSessionFile: () => undefined, getSessionDir: () => tmpdir(), getSessionId: () => "s", getEntries: () => [], getBranch: () => [] }, model: undefined };
+	const ctx = { hasUI: false, ui, cwd: tmpdir(), modelRegistry: { getAvailable: () => [], find: () => undefined, getAll: () => [] }, sessionManager: { getSessionFile: () => undefined, getSessionDir: () => tmpdir(), getSessionId: () => "s", getEntries: () => [], getBranch: () => [] }, model: undefined };
 	const pi = {
 		on: (event: string, handler: Handler) => (handlers.set(event, [...(handlers.get(event) ?? []), handler]), () => {}),
 		registerTool: (tool: Registration["tool"] & object) => void tools.push({ name: tool.name, path: selfPath, tool }),

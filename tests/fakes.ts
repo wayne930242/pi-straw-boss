@@ -558,8 +558,8 @@ export class Agent {
 	/** Entries of the transcript besides the extension's own (custom messages, for instance), as ctx.sessionManager.getEntries() returns them; getBranch returns its messages, custom messages, and compactions, in path order. */
 	transcript: { type: string; id?: string; customType?: string; details?: unknown; message?: unknown; firstKeptEntryId?: string }[] = [];
 	signal?: AbortSignal;
-	/** The tool's working directory, as pi's ctx.cwd. */
-	cwd?: string;
+	/** The tool's working directory, as pi's ctx.cwd: never this checkout, whose repository, main checkout and apps.json differ from one machine to the next. */
+	cwd = tmpdir();
 	/** Each ctx.ui.select and confirm, open until the test settles it or its signal aborts (which resolves undefined or false, as pi's dialogs do). */
 	dialogs: { kind: "select" | "confirm"; title: string; second: unknown; opts?: { signal?: AbortSignal; timeout?: number }; settle(value: unknown): void; settled: boolean }[] = [];
 	/** The session's ctx.ui, the one object every extension reaches. */
@@ -662,7 +662,7 @@ export class Agent {
 		if (!options.noIntercom) events.on("intercom:outbox-request", (request) => world.broker.outbox(this, request as { requestId: string; to: string; message: string }));
 		world.broker.connect(this);
 		// The extension's waits are real in production; here they are capped so timeouts take milliseconds.
-		createStrawBoss({ run: world.herdr.runFor(this.pane), api: world.herdr.api, watch: world.watch, env, sleep: (ms) => sleep(Math.min(ms, 2)), promptDir: PROMPT_DIR, stateDir: world.stateDir, autoTower: false, joinRetryMs: [60_000], ask: (request, options) => world.ask(request, options), later: (_pid, args) => void world.herdr.runFor(this.pane)(args), events: world.herdr.events, ...options.deps })(pi);
+		createStrawBoss({ run: world.herdr.runFor(this.pane), api: world.herdr.api, watch: world.watch, env, sleep: (ms) => sleep(Math.min(ms, 2)), promptDir: PROMPT_DIR, stateDir: world.stateDir, cwd: () => this.cwd, autoTower: false, joinRetryMs: [60_000], ask: (request, options) => world.ask(request, options), later: (_pid, args) => void world.herdr.runFor(this.pane)(args), events: world.herdr.events, ...options.deps })(pi);
 	}
 
 	private dialog(kind: "select" | "confirm", title: string, second: unknown, opts?: { signal?: AbortSignal; timeout?: number }): Promise<unknown> {

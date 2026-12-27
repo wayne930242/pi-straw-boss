@@ -23,7 +23,6 @@ function engine(p: Agent, execute: (args: Args) => Promise<unknown>) {
 		name: "subagent", parameters: {}, execute: (_id: string, args: Args) => execute(args),
 	} as never);
 	p.tools.set("subagent", f.tools[0]!.tool as never);
-	p.cwd = process.cwd();
 }
 const board = async (p: Agent) => (await p.tool("board_read", { thread: "T1" })).details as { review?: string; progress: { phase: string; reason: string }; closed?: { tag: string } };
 async function ready() {

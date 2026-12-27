@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -99,6 +100,23 @@ export function askedGit(root: string): string[] {
 	return [...new Set(found)].filter((repo) => repo === checkout || relative(temp, repo).startsWith("..") || isAbsolute(relative(temp, repo)));
 }
 
+/**
+ * Notes each read of this checkout's `.git` in the process: the way to its branch, and to the apps.json of the main checkout beside it, which a session takes when a test hands it this folder to work in. The load stamp of the subagent host
+ * (src/host/load-stamp.ts) reads HEAD at each load, and no test asks for it.
+ */
+function watchGitFile(): string[] {
+	const gitFile = fileURLToPath(new URL("../.git", import.meta.url)), seen: string[] = [], read = fs.readFileSync;
+	fs.readFileSync = ((path: Parameters<typeof read>[0], ...rest: []) => {
+		if (typeof path === "string" && (path === gitFile || path.startsWith(gitFile + sep))) {
+			const stack = new Error().stack ?? "";
+			if (!stack.includes("load-stamp.ts")) seen.push(stack.split("\n").filter((line) => line.includes("/src/") || line.includes("/tests/")).slice(1, 9).map((line) => line.trim()).join("\n    "));
+		}
+		return read(path, ...rest);
+	}) as typeof read;
+	syncBuiltinESMExports();
+	return seen;
+}
+
 /** Whether still-green runs a test file every time: still-green.json has it in `noReuse`, because its answer may hang on more than the files of the checkout, or in the large tier. */
 export function alwaysRuns(file: string): boolean {
 	const checkout = fileURLToPath(new URL("..", import.meta.url)), path = relative(checkout, file).split(sep).join("/");
@@ -161,7 +179,7 @@ export function reap(root: string, by?: number, platform: NodeJS.Platform = proc
 }
 
 /** Ends the run's part in this process: kills its servers, fails the process when any still ran, and, in the process that made the root, removes it. */
-export function finish({ root, owner }: Isolation, watched?: Map<string, Set<string>>): number[] {
+export function finish({ root, owner }: Isolation, watched?: Map<string, Set<string>>, gitReads: string[] = []): number[] {
 	const left = reap(root, owner ? undefined : process.pid);
 	if (left.length) {
 		process.stderr.write(`test isolation: the run left sb server processes running (${left.join(", ")}); they were killed\n`);
@@ -191,14 +209,18 @@ export function finish({ root, owner }: Isolation, watched?: Map<string, Set<str
 		process.stderr.write(`test isolation: ${file} asked git about ${asked.join(", ")}, which is more than the files still-green compares: add it to noReuse in still-green.json\n`);
 		process.exitCode = 1;
 	}
+	if (gitReads.length && !alwaysRuns(file)) {
+		process.stderr.write(`test isolation: ${file} read this checkout's .git, so its answer may hang on the branch or on the main checkout's apps.json: give the session a folder of its own (cwd), or add the file to noReuse in still-green.json\n    ${gitReads[0]}\n`);
+		process.exitCode = 1;
+	}
 	if (owner) rmSync(root, { recursive: true, force: true });
 	return left;
 }
 
 /** Installs the isolation and the exit check, once per process. */
 export function setup(): Isolation {
-	const isolation = installIsolation(), watched = topLevel();
-	process.once("exit", () => void finish(isolation, watched));
+	const isolation = installIsolation(), watched = topLevel(), gitReads = watchGitFile();
+	process.once("exit", () => void finish(isolation, watched, gitReads));
 	for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) process.once(signal, () => process.exit(code));
 	return isolation;
 }
