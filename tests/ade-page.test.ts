@@ -363,7 +363,7 @@ test("on a phone the queue, the todos and the monitors are one row that says wha
 	drawRowsFold(view as never, false, todos, 3, 1);
 	assert.equal(row.hidden, true, "no other mode has the row");
 	t.diagnostic("the rows under it are hidden by ade.css");
-	assert.match(css("ade.css"), /\.ade-rows-fold\[aria-expanded="false"\] ~ :is\(\.queue-bar, \.queue-list, \.queue-act, \.todos, \.monitors\) \{ display: none; \}/);
+	assert.match(css("ade.css"), /\.ade-rows-fold\[aria-expanded="false"\]:not\(\[hidden\]\) ~ :is\(\.queue-bar, \.queue-list, \.queue-act, \.todos, \.monitors\) \{ display: none; \}/, "and a row with nothing to say hides nothing");
 });
 
 test("on a phone in ADE, Back shuts a modal dialog over the page and stays on it; a wider window or another mode takes no step", async (t) => {

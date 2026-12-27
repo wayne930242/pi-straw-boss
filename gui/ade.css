@@ -323,6 +323,7 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-
 	html[data-mode="ade"] .ade-sheet h2 { margin: 0; color: var(--text); font: 600 17px var(--sans); text-shadow: none; }
 	html[data-mode="ade"] .ade-sheet .x { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--text); font: 22px var(--sans); cursor: pointer; }
 	html[data-mode="ade"] .ade-sheet h3 { margin: 0; padding: 6px 8px 2px; color: var(--dim); font: 13px var(--sans); letter-spacing: 0; text-transform: none; text-shadow: none; }
+	html[data-mode="ade"] .ade-cmds:not([hidden]) + h3::before { content: ""; display: block; height: 1px; margin: 0 0 6px; background: var(--line); } /* the line between the two groups (frame 18) */
 	html[data-mode="ade"] :is(.ade-cmds, .ade-acts, .ade-sheet .alert-row) { display: flex; flex-direction: column; align-items: stretch; margin: 0; }
 	html[data-mode="ade"] .ade-sheet :is(.ade-item, .ade-set, .alert-row > button, .roster-btn) { display: flex; align-items: center; justify-content: space-between; gap: 12px; box-sizing: border-box; width: 100%; min-height: 46px; margin: 0; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--text); font: 16px var(--sans); letter-spacing: normal; text-align: left; text-decoration: none; text-transform: none; cursor: pointer; }
 	html[data-mode="ade"] .ade-sheet :is(.ade-item, .ade-set, .alert-row > button, .roster-btn):active { background: var(--line); }
@@ -346,7 +347,7 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-
 	html[data-mode="ade"] .ade-rows-fold::after { content: "›"; margin-left: auto; }
 	html[data-mode="ade"] .ade-rows-fold[aria-expanded="true"]::after { transform: rotate(90deg); }
 	html[data-mode="ade"] .comms-in > .ade-rows-fold[hidden], html[data-mode="ade"][data-kbd] .comms-in:has(.composer:focus-within) > :is(.ade-rows-fold, .ade-next), html[data-mode="ade"][data-kbd] .comms-in > .ade-next { display: none; }
-	html[data-mode="ade"] .ade-rows-fold[aria-expanded="false"] ~ :is(.queue-bar, .queue-list, .queue-act, .todos, .monitors) { display: none; }
+	html[data-mode="ade"] .ade-rows-fold[aria-expanded="false"]:not([hidden]) ~ :is(.queue-bar, .queue-list, .queue-act, .todos, .monitors) { display: none; }
 
 	html[data-mode="ade"] .d-go > .ade-act { min-height: 44px; }
 	html[data-mode="ade"] .d-rest a { display: inline-block; padding-block: 12px; }
