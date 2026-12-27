@@ -43,7 +43,6 @@ html[data-mode="ade"] .ade-word { min-width: 0; overflow: hidden; font-weight: 4
 html[data-mode="ade"] .ade-time { display: none; }
 /* In the group a row has two lines: the name and how long, then the state's word and what it asks. */
 html[data-mode="ade"] .ade-top .ade-row { grid-template-columns: 12px 16px minmax(0, 1fr) auto; grid-template-rows: 18px 18px; align-content: center; height: 46px; }
-html[data-mode="ade"] .ade-top .ade-turn { display: none; }
 html[data-mode="ade"] .ade-top .ade-go { line-height: 18px; color: var(--text); font-weight: 600; }
 html[data-mode="ade"] .ade-top .ade-time { display: block; grid-area: 1 / 4; margin-left: 10px; color: var(--dim); font: 12px var(--sans); }
 html[data-mode="ade"] .ade-top .ade-line { grid-area: 2 / 3 / 3 / 5; max-width: none; margin-left: 0; padding-left: 7px; line-height: 18px; }
@@ -51,6 +50,12 @@ html[data-mode="ade"] .ade-top .ade-word { flex: none; color: var(--ade-state); 
 html[data-mode="ade"] .ade-told { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 html[data-mode="ade"] .ade-told:not(:empty)::before { content: "·\00a0"; margin-left: 4px; }
 html[data-mode="ade"] .ade-rows .ade-told { display: none; }
+/* Under one that he opened there, its subagents are lines, as in their project. */
+html[data-mode="ade"] .ade-top .ade-row[data-sub] { grid-template-rows: 28px; height: 28px; }
+html[data-mode="ade"] .ade-top .ade-row[data-sub] > .ade-go { line-height: 28px; font-weight: 400; }
+html[data-mode="ade"] .ade-top .ade-row[data-sub] > .ade-line { grid-area: 1 / 4; margin-left: 10px; }
+html[data-mode="ade"] .ade-top .ade-row[data-sub] .ade-word { color: var(--dim); font-weight: 400; }
+html[data-mode="ade"] .ade-top .ade-row[data-sub] > .ade-time { display: none; }
 /* A project's head: the largest step in the list after the group. A line stands between two projects. */
 html[data-mode="ade"] .ade-row[data-kind="project"] { grid-template-columns: minmax(0, 1fr) auto auto; height: 30px; }
 html[data-mode="ade"] .ade-row[data-kind="project"]:not(:first-child) { margin-top: 9px; }
@@ -262,6 +267,8 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .ade-top .ade-row { grid-template-rows: 22px 20px; height: 52px; }
 	html[data-mode="ade"] .ade-go { font-size: 15px; line-height: 44px; }
 	html[data-mode="ade"] .ade-top .ade-go { line-height: 22px; }
+	html[data-mode="ade"] .ade-top .ade-row[data-sub] { grid-template-rows: 44px; height: 44px; }
+	html[data-mode="ade"] .ade-top .ade-row[data-sub] > .ade-go { line-height: 44px; }
 	html[data-mode="ade"] .ade-line { max-width: 168px; font-size: 13px; }
 	html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-go { line-height: 36px; }
 	html[data-mode="ade"] .ade-row[data-kind="project"] { height: 36px; }

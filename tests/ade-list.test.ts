@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { rulesOf } from "./css-rules.ts";
 import { drawHead } from "../gui/adehead.ts";
 import { test } from "node:test";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
@@ -390,4 +392,13 @@ test("the header says the list's state and how long; a stop's and an error's pil
 	assert.deepEqual([head.all((x) => x.classes.has("ade-is")).length, head.children.map((x) => x.className || x.tagName.toUpperCase())], [1, ["H2", "ade-is", "ade-for", "P"]]);
 	drawHead(head as never, undefined, undefined, acts);
 	assert.deepEqual(head.children.map((x) => x.tagName.toUpperCase()), ["H2", "P"], "a session the net does not know has no state to say");
+});
+
+test("an agent in the group keeps its fold: the subagents that need nothing of him stand under it when he opens it, and are not counted", () => {
+	const net = known({ bases: [base("harbor", [unit("lead", "error", { subs: [unit("kid", "working", { role: "subagent" })] })])] }), flips = new Set(["a:lead"]);
+	assert.deepEqual(top(net), ["lead [error] shut"]);
+	assert.deepEqual([top(net, { flips }), listed(net, { flips }).need, below(net, { flips })], [["lead [error] open", "  kid [busy]"], 1, [`# HARBOR (${above(1)}) open`]]);
+	const rules = rulesOf(readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8")), of = (part: string) => rules.filter((r) => r.parts.includes(part)).map((r) => r.body).join(";");
+	assert.doesNotMatch(of('html[data-mode="ade"] .ade-top .ade-turn'), /display: none/, "its arrow is there to shut it again");
+	assert.match(of('html[data-mode="ade"] .ade-top .ade-row[data-sub]'), /height: 28px/, "a line, as in its project");
 });
