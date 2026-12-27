@@ -70,6 +70,13 @@ test("the Asks never cross: neither the net's list nor a unit's, a subagent's or
 	assert.equal(b.tabs[0]!.units[0]!.asks, 1, "the input net keeps its counts");
 });
 
+test("ADE-F001: the agent the server matched a card to stays in the box, as why it rests does", () => {
+	const input = net(), service = input.bases[0]!.tower!.service!;
+	service.memory = { rev: 1, standing: 0, decisions: 0, waits: 1, proposals: [], bossWaits: [{ id: "W1", text: "Deploy?", at: "t", raiser: "b-sub" }] };
+	assert.deepEqual(sliceNet(input, scopeOf(["tw"], true)).bases[0]!.tower!.service!.memory!.bossWaits, [{ id: "W1", text: "Deploy?", at: "t" }]);
+	assert.equal(service.memory.bossWaits[0]!.raiser, "b-sub", "the input net keeps it");
+});
+
 test("the box part: with `box` the box's tower and its outpost stay, the tower with its document names and no capability", () => {
 	const out = sliceNet(net(), scopeOf(["tw", "tw2", "box-sub", "box-1", "out-box"], true));
 	assert.deepEqual(keysOf(out), ["tw", "box-sub", "box-1", "out-box", "tw2"], "both towers, whatever workspace");

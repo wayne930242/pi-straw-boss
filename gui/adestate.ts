@@ -1,5 +1,5 @@
 import type { Pending } from "../src/ask.ts";
-import type { Net } from "../src/contracts/snapshot.ts";
+import type { BossWait, Net } from "../src/contracts/snapshot.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Monitor } from "../src/monitors.ts";
 import type { Rest, Reason } from "../src/rest.ts";
@@ -79,19 +79,22 @@ export function drawIcon(host: HTMLElement, state: State) {
 export interface Asking { /** What it asks him. */ asked?: string; /** Since when. */ since?: number }
 /** What a waiting session asks: the question its file shows, else what the dialog it relays says (robot_hand's and a gate's selector have a title alone, on its first line). */
 const questionOf = (p: Pending | undefined) => p?.asks?.[0]?.question ?? p?.ask?.question ?? p?.answer?.questions?.[0]?.question ?? p?.answer?.select?.title.split("\n")[0];
-/** The units that wait for him: a question, a dialog, or a card a tower holds, with what each asks. The card is the agent's that raised it, whose conversation it stands in (adetail.ts), and the tower's only once that agent is gone. */
+/** Who raised a card, a subagent too: the agent whose conversation it stands in (adetail.ts). */
+export const raiserOf = (wait: BossWait | undefined) => wait?.card?.from?.key ?? wait?.raiser;
+/** The units that wait for him: a question, a dialog, or a card a tower holds, with what each asks. The card is its raiser's, in the session that stands for that agent, and the tower's only once the agent is gone. */
 export function waitsOf(net: Net, at: number): Map<string, Asking> {
 	const rows = unitsOf(net), here = new Set(rows.map((r) => r.unit.key)), waits = new Map<string, Asking>();
+	/** The session that stands for the agent of `key`, where the net has it. */
+	const stands = (key: string | undefined) => ((now) => (now && here.has(now) ? now : undefined))(key && sessionOf(agentOf(key))?.key);
 	const add = (key: string, { asked, since }: Asking) => {
 		const had = waits.get(key), from = [had?.since, since].filter((t): t is number => t !== undefined);
 		waits.set(key, { asked: had?.asked ?? asked, ...(from.length ? { since: Math.min(...from) } : {}) });
 	};
 	for (const a of alertsOf(net, at).values()) {
 		if (a.trust || a.wait?.entry?.returned || rankOf(a) !== 0) continue;
-		const from = a.wait?.entry?.card?.from?.key, raiser = from && sessionOf(agentOf(from))?.key;
-		add(raiser && here.has(raiser) ? raiser : unitOf(a), { asked: a.wait ? (a.wait.entry?.card?.do ?? a.wait.text) : questionOf(a.pending), since: a.since });
+		add(stands(raiserOf(a.wait?.entry)) ?? unitOf(a), { asked: a.wait ? (a.wait.entry?.card?.do ?? a.wait.text) : questionOf(a.pending), since: a.since });
 	}
-	for (const { unit } of rows) if ("rest" in unit && unit.rest?.why === "you") add(unit.key, { since: unit.since });
+	for (const { unit } of rows) if ("rest" in unit && unit.rest?.why === "you") add((unit.rest.answer === "card" ? stands(unit.key) : undefined) ?? unit.key, { since: unit.since });
 	if (net.head && rankOf(net.head) === 0) add(net.head.key, {});
 	return waits;
 }

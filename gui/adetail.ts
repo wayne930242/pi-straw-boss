@@ -5,7 +5,7 @@ import { inAde } from "./adelimits.ts";
 import { agentOf } from "./agent.ts";
 import { plainError } from "./adeerror.ts";
 import { spanOf } from "./aderest.ts";
-import { drawIcon, nextMinute, STATES, waitsOf } from "./adestate.ts";
+import { drawIcon, nextMinute, raiserOf, STATES, waitsOf } from "./adestate.ts";
 import type { SessionPost } from "./answer.ts";
 import { waitActions } from "./asks.ts";
 import type { Chat } from "./chat.ts";
@@ -37,7 +37,7 @@ const openWaits = (net: Net | undefined): Raised[] =>
 /** The workspaces whose tower's waits are in this snapshot. */
 const told = (net: Net) => new Set([...net.bases.flatMap((b) => (b.tower?.service?.memory ? [b.id] : [])), ...(net.head?.service?.memory ? [HEAD_KEY] : [])]);
 /** Those that the agent of session `key` raised, in this session or an earlier one. */
-export const raisedBy = (net: Net | undefined, key: string | undefined): Raised[] => openWaits(net).filter(({ wait }) => ((from) => key && from && agentOf(from) === agentOf(key))(wait.card?.from?.key));
+export const raisedBy = (net: Net | undefined, key: string | undefined): Raised[] => openWaits(net).filter(({ wait }) => ((from) => key && from && agentOf(from) === agentOf(key))(raiserOf(wait)));
 
 /** The cards of the open waits, by wait. They outlive the conversation they were drawn in: a half-typed reply is still there when the agent goes on in another session, and when he comes back from another agent. */
 interface Kept { ws: string; card: ReturnType<typeof waitCard>; /** The tower that holds the wait now. */ tower: string }

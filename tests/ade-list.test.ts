@@ -12,6 +12,9 @@ import { m } from "../gui/sentences.ts";
 import type { Rest } from "../src/rest.ts";
 import { groupUnits as shared } from "../gui/grouping.ts";
 import { groupUnits as drawers } from "../gui/drawer.ts";
+import { settleRests } from "../src/restnet.ts";
+import { memorySummary } from "../src/server/towermemory.ts";
+import { asksOfNet } from "../src/server/askmirror.ts";
 
 // ADE's list (docs/specs/2026-12-24-ade.md §4, frame 19): one row for each agent by project, what waits for him loud, the rest quiet, plain terminals last.
 sessionGlobals();
@@ -437,4 +440,39 @@ test("under a minute it says 剛剛, in the row's corner and beside the name, ne
 	head.append(new El("h2"), new El("p"));
 	drawHead(head as never, net, net.bases[0]!.tabs[0]!.units[0]!, { info() {}, error() {}, now: () => NOW });
 	assert.equal(head.querySelector(".ade-for")!.textContent, m.ade_just_now());
+});
+
+// One question is one row and one count, on the agent whose conversation has the card to answer.
+const entry = (id: string, session: string, o: object = {}) => ({ kind: "wait", for: "boss", state: "open", id, text: "Pick a port", at: new Date(NOW - MIN).toISOString(), card: { type: "action", lang: "en", happened: "Two are free.", do: "Do it", from: { id: session, name: session, role: "session" } }, ...o });
+/** The net with the cards of `entries` on its tower, or on the head tower, read and settled as the server does: a unit's session is `pi-<key>`. */
+const carded = (units: Unit[], entries: object[], { head = false, cut = false } = {}) => {
+	const memory = memorySummary({ rev: 1, entries, proposals: [] } as never, NOW), service = { state: "standing", memory }, net: Net = { lines: { lines: [] } as never, bases: [base("harbor", units, { tower: { name: "tower", mark: "idle", key: "t1", control: true, subs: [], ...(head ? {} : { service }) } as never })], ...(head ? { head: { key: "hd", name: "head", mark: "idle", state: "standing", asks: [], service } as never } : {}) };
+	for (const w of memory.bossWaits) cut ? (delete w.card, (w.cut = true)) : delete w.card!.from!.id; // as buildNet leaves them
+	settleRests(net, { said: (key) => ({ session: `pi-${key}`, rest: { started: NOW - 3 * 864e5, end: NOW - 6 * MIN, loops: { n: 0 }, todo: { open: 0, free: 0 } } }), watches: { facts: () => [], list: () => ({}) }, now: NOW });
+	return known(net);
+};
+
+for (const head of [false, true]) for (const [how, more] of [["open", {}], ["listed", { listed: true }], ["parked", { parked: true }]] as const) test(`ADE-F001: a subagent's ${how} card on ${head ? "the head tower" : "its tower"} is one row, the subagent's, whose conversation has it; the other modes read it as before`, async () => {
+	const { raisedBy } = await import("../gui/adetail.ts");
+	const net = carded([unit("main", "idle", { subs: [unit("kid", "idle", { role: "subagent" })] })], [entry("W1", "pi-kid", more)], { head }), l = listed(net, { at: NOW });
+	assert.deepEqual([l.need, l.top.map((r) => [r.name, r.state])], [1, [["kid", "need"]]]);
+	if (how === "open" && !head) assert.equal(l.top[0]!.told, "Do it");
+	assert.deepEqual(raisedBy(net, "kid").map((r) => r.wait.id), ["W1"]);
+	const wait = (head ? net.head!.service : net.bases[0]!.tower!.service)!.memory!.bossWaits[0]!;
+	assert.equal(wait.card!.from!.key, undefined, "Dashboard and Zen link and count a card by this");
+	assert.deepEqual(asksOfNet(net, { now: NOW }).entries.map((e) => e.asker.session), [head ? "hd" : "t1"]);
+});
+
+test("ADE-F001: one row too for a card cut from the snapshot, and for one raised before a handover that is still going on", async () => {
+	const { raisedBy } = await import("../gui/adetail.ts"), rows = (net: Net) => ((l) => [l.need, l.top.map(say)])(listed(net, { at: NOW }));
+	const cut = carded([unit("main")], [entry("W1", "pi-main")], { cut: true });
+	assert.deepEqual([rows(cut), raisedBy(cut, "main").length], [[1, ["main [need]"]], 1]);
+	const both = carded([unit("h1"), unit("h2", "idle", { agent: "h1", step: 1, from: "h1" })], [entry("W1", "pi-h1")]);
+	assert.deepEqual(rows(both), [1, ["h2 [need]", "  h1 [closing]"]]);
+});
+
+test("ADE-F001: a card he has answered stays in the subagent's conversation until its tower is done with it, and waits for him no more", async () => {
+	const { raisedBy } = await import("../gui/adetail.ts"), at = new Date(NOW).toISOString();
+	const net = carded([unit("main", "idle", { subs: [unit("kid", "idle", { role: "subagent" })] })], [entry("W1", "pi-kid", { state: "answered", answered: at, press: { act: "done", at } })]);
+	assert.deepEqual([listed(net, { at: NOW }).need, raisedBy(net, "kid").length], [0, 1]);
 });
