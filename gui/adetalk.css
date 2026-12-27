@@ -8,7 +8,7 @@
 	--ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); --ade-need-line: var(--need-line, color-mix(in srgb, var(--amber) 40%, var(--line)));
 
 	> .chat-root { border-bottom: 0; }
-	.chat-scroll { display: flex; flex-direction: column; overscroll-behavior: auto; } .chat-scroll > * { flex: none; }
+	.chat-scroll { display: flex; flex-direction: column; overscroll-behavior: auto; } .chat-scroll > * { flex: none; } .chat-scroll:focus-visible { outline: none; } /* the page focuses the log on entry: no ring across the window */
 	:is(.chat-list, .ade-tail, .composer) { box-sizing: border-box; width: 100%; max-width: 720px; margin-inline: auto; }
 	.chat-list { gap: 12px; margin-top: auto; } .chat-list > .tx { margin-top: 0; }
 	:is(button, summary, a):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
