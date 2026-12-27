@@ -57,7 +57,7 @@
     "tab", "tab-add", "tab-btn", "tally", "target-btn", "target-chev", "target-find", "target-list", "target-veil", "tcard", "term-bar", "term-hold", "term-kb", "term-typing", "thought", "tile", "title", "tl-lanes", "tl-mark", "tmem-body", "tmem-counts", "tmem-empty", "tmem-ended", "tmem-note", "tmem-text", "todo", "tog", "token", "tower", "tower-conv", "tower-notes", "tower-notices", "tstate", "tx", "tx-body", "tx-copy", "unit", "view-pick", "work", "yard", "yard-chip", "yard-chip-btn", "yard-code", "yard-open", "yard-pill", "yard-row", "yard-title", "you", "zen-enter"
   ],
   "ids": ["stage", "work", "session-view", "lan-wait"],
-  "manifest": ["contract", "color", "phases", "dayIn", "badge", "senders", "ambience", "sounds", "soundPeaks"],
+  "manifest": ["contract", "color", "phases", "dayIn", "dayBy", "badge", "senders", "ambience", "sounds", "soundPeaks"],
   "sharedAssets": [{ "face": "standard", "key": "sounds.waiting", "path": "../../sounds/marimba.mp3" }],
   "parts": ["sprite", "nouns", "sentences", "mount"],
   "containment": {
