@@ -181,6 +181,8 @@ test("seenOf: every unit with its role, its pane's focus, its live subagents, an
 	assert.deepEqual(out.map((s) => [s.session, s.role, s.remote, s.focused, s.subagents, s.monitors, s.loops]), [["M", "main", false, true, 1, 1, false], ["K", "subagent", false, false, 0, undefined, false], ["E", "subagent", false, false, 0, undefined, false], ["C", "member", false, false, 0, 0, true], ["X", "outside", false, false, 0, undefined, false], ["T", "tower", false, false, 0, undefined, false], ["R", "main", true, false, 0, undefined, false], ["H", "head", false, false, 0, undefined, false]]);
 	assert.deepEqual(out[0], { session: "M", name: "M", role: "main", duty: "integrator", pane: "pM", remote: false, status: "idle", focused: true, subagents: 1, monitors: 1, loops: false, bridge: { id: "bM", reload: true, version: "1.0.0", start: "reload", reloaded: { pass: "r1", from: "0.9.0" } } });
 	assert.equal(out[3]!.status, "working");
+	const [kept] = seenOf(net, { lookup: (key) => ({ pane: `p${key}` }), loops: () => true, bridgeOf: () => ({ id: "bM", reload: true, running: 3, sb: { version: "1.0.0", start: "startup", keeps: true } }) });
+	assert.deepEqual([kept!.monitors, kept!.loops], [0, false], "a session whose monitors go on over a reload has none that hold it");
 });
 
 test("the hub: a bridge's sb and reload verb are kept, a reload goes to the bridge the session relays from now, and its answer comes back", async () => {
@@ -195,6 +197,8 @@ test("the hub: a bridge's sb and reload verb are kept, a reload goes to the brid
 	assert.equal(hub.bridgeOf("nobody"), undefined);
 	list("B2", { sb: { version: "x".repeat(41), start: "reload" } });
 	assert.deepEqual(hub.bridgeOf("S"), { id: "B2", reload: false, running: 0 }, "an older bridge, and an sb word out of shape is dropped");
+	list("B2", { can: ["reload"], sb: { version: "1.1.0", start: "startup", keeps: true } });
+	assert.equal(hub.bridgeOf("S")!.sb!.keeps, true);
 	list("B3", { can: ["reload"], sb: { version: "1.1.0", start: "reload", reloaded: { pass: "r2", from: "1.0.0" } } });
 	const answer = hub.reload("S", { pass: "r2", armed: false, note: "n" });
 	await new Promise((r) => setImmediate(r));

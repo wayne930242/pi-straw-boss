@@ -15,13 +15,14 @@ const calm: InProcess = { busy: false, queued: false, dialog: false, editor: "",
 const ask = { pass: "r3", armed: false };
 
 /** A pi with the events, commands, and messages a reload uses; the clock owned. */
-function world({ kids = 0, loops = false, refusal = undefined as string | undefined, isTower = false } = {}) {
+function world({ kids = 0, loops = false, refusal = undefined as string | undefined, isTower = false, keeps = false } = {}) {
 	const handlers = new Map<string, ((e: unknown, ctx: unknown) => void)[]>(), commands = new Map<string, { handler(args: string, ctx: unknown): Promise<void> }>();
 	const sent: string[] = [], messages: { content: string; options: unknown }[] = [], notices: string[] = [];
 	const w = { t: 1_000_000, reloads: 0, changed: 0 };
 	const pi = {
 		on: (type: string, h: (e: unknown, ctx: unknown) => void) => handlers.set(type, [...(handlers.get(type) ?? []), h]),
 		registerCommand: (name: string, c: { handler(args: string, ctx: unknown): Promise<void> }) => commands.set(name, c),
+		events: { emit: (name: string, q: { out?: unknown }) => void (keeps && name === "todo-monitor:reload" && (q.out = { ok: true, keeps: true })), on: () => () => {} },
 		sendUserMessage: (text: string) => sent.push(text),
 		sendMessage: (m: { content: string }, options: unknown) => messages.push({ content: m.content, options }),
 	} as unknown as ExtensionAPI;
@@ -121,6 +122,19 @@ test("an idle settled session queues at once; the reloaded runtime reports the p
 	assert.equal(old.messages.length, 1);
 	assert.equal(old.messages[0]!.content, "sb: reloaded by the command center (pass r3, sb 1.0.0 → 1.1.0). Its monitors and loops stopped with the reload: arm again what this session minds.");
 	assert.deepEqual(old.messages[0]!.options, { triggerTurn: false });
+});
+
+test("monitors and loops that go on over a reload hold nothing: the monitor extension says so at the moment of the ask", async () => {
+	const w = world({ loops: true, keeps: true }), self = w.make();
+	assert.deepEqual(self.facts(), { version: "1.0.0", start: "startup", keeps: true });
+	assert.deepEqual(await self.ask(ask, { ...calm, monitors: 2 }), { accepted: true });
+	w.fire("session_start", { reason: "reload" });
+	assert.equal(w.messages.length, 1);
+	assert.equal(w.messages[0]!.content, "sb: reloaded by the command center (pass r3, sb 1.0.0 → 1.0.0).");
+	const armed = world({ keeps: true }), other = armed.make();
+	assert.deepEqual(await other.ask({ ...ask, armed: true }, { ...calm, monitors: 1 }), { accepted: true });
+	armed.fire("session_start", { reason: "reload" });
+	assert.doesNotMatch(armed.messages[0]!.content, /stopped/);
 });
 
 test("a reload with no record, or an old one, reports only its start", async () => {

@@ -21,7 +21,7 @@ export interface ReloadAsk { pass: string; armed: boolean; note?: string; noteOn
 /** What the bridge reads of its session at the moment of the ask. */
 export interface InProcess { busy: boolean; queued: boolean; dialog: boolean; /** The editor's text; undefined when it cannot be read. */ editor: string | undefined; monitors: number }
 /** What the bridge tells the hub of this session's sb, with every list it relays. */
-export interface SbFacts { pi?:string; version: string; start: string; reloaded?: { pass: string; from: string } }
+export interface SbFacts { pi?:string; version: string; start: string; /** Its monitors and loops go on over a reload (pi-todo-monitor 0.3.0). */ keeps?: true; reloaded?: { pass: string; from: string } }
 /** `register` adds its pi event handlers: the composition root calls it after the train's sign, which must be the first `session_start` handler (trainguard.ts `registerTrainSigns`). */
 export interface ReloadSelf { pending?(): boolean; ask(a: ReloadAsk, f: InProcess): Promise<{ accepted: boolean; reason?: string }>; facts(): SbFacts; register(): void }
 
@@ -35,6 +35,8 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 	let reloading = false;
 	const kids = d.subagents ?? (async () => { const all = await panes(cfg.run); return subagents(all.find((p) => p.pane_id === s.at?.paneId), all, cfg.now()).filter((r) => !r.ended).length; });
 	const loops = d.loops ?? (() => armedLoop(join(homedir(), ".pi", "loops"), me(), cfg.now()));
+	/** The monitor extension answers for this session at this moment; an older one says nothing, and a reload stops what runs. */
+	const keeps = () => { const q: { out?: { keeps?: unknown } } = {}; try { pi.events?.emit("todo-monitor:reload", q); } catch { return false; } return q.out?.keeps === true; };
 	const fire = () => {
 		if (!scheduled || scheduled.sent) return;
 		scheduled.sent = true;
@@ -44,12 +46,12 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		start = typeof (event as { reason?: unknown }).reason === "string" ? (event as { reason: string }).reason : "startup";
 		[scheduled, settled, reloaded] = [undefined, true, undefined];
 		if (start !== "reload") return;
-		let kept: { pass?: unknown; from?: unknown; armed?: unknown; at?: unknown } | undefined;
+		let kept: { pass?: unknown; from?: unknown; armed?: unknown; keeps?: unknown; at?: unknown } | undefined;
 		try { kept = JSON.parse(readFileSync(file(), "utf8")); } catch { return; }
 		rmSync(file(), { force: true });
 		if (typeof kept?.pass !== "string" || typeof kept.from !== "string" || typeof kept.at !== "number" || cfg.now() - kept.at > RECORD_MS) return;
 		reloaded = { pass: kept.pass.slice(0, 16), from: kept.from.slice(0, 40) };
-		const text = `sb: reloaded by the command center (pass ${reloaded.pass}, sb ${reloaded.from} → ${cfg.version}).${kept.armed === true ? " Its monitors and loops stopped with the reload: arm again what this session minds." : ""}`;
+		const text = `sb: reloaded by the command center (pass ${reloaded.pass}, sb ${reloaded.from} → ${cfg.version}).${kept.armed === true && kept.keeps !== true ? " Its monitors and loops stopped with the reload: arm again what this session minds." : ""}`;
 		pi.sendMessage({ customType: ENTRY, content: text, display: true }, { triggerTurn: false });
 	};
 	const blocked = () => s.fence?.reason ?? (s.saved?.pendingClose?.session === me() ? 'a wrap or pause is pending' : undefined);
@@ -77,11 +79,11 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		if (scheduled) return { accepted: true };
 		if (f.busy || f.queued || f.dialog) return { accepted: false, reason: "busy" };
 		if (f.editor === undefined || f.editor.trim() !== "") return { accepted: false, reason: "editor" };
-		if ((f.monitors > 0 || loops()) && !a.armed) return { accepted: false, reason: "monitor" };
+		if ((f.monitors > 0 || loops()) && !a.armed && !keeps()) return { accepted: false, reason: "monitor" };
 		if ((await kids().catch(() => 1)) > 0 || blocked()) return { accepted: false, reason: blocked() ?? 'subagents' };
 		try {
 			mkdirSync(join(guiDir, "reload-self"), { recursive: true, mode: 0o700 });
-			writeFileSync(file(), JSON.stringify({ pass: a.pass, from: cfg.version, armed: a.armed, at: cfg.now() }), { mode: 0o600 });
+			writeFileSync(file(), JSON.stringify({ pass: a.pass, from: cfg.version, armed: a.armed, keeps: keeps(), at: cfg.now() }), { mode: 0o600 });
 		} catch (error) {
 			return { accepted: false, reason: `its record could not be written: ${String((error as Error).message).slice(0, 80)}` };
 		}
@@ -91,5 +93,5 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		if (settled) fire();
 		return { accepted: true };
 	}
-	return { ask, register, pending: () => Boolean(scheduled || reloading), facts: () => ({ version: cfg.version, start, ...(reloaded ? { reloaded } : {}) }) };
+	return { ask, register, pending: () => Boolean(scheduled || reloading), facts: () => ({ version: cfg.version, start, ...(keeps() ? { keeps: true as const } : {}), ...(reloaded ? { reloaded } : {}) }) };
 }
