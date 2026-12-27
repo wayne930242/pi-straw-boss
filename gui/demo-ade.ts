@@ -37,11 +37,14 @@ function rests(now: number): Net["bases"] {
 	const at = (h: number, days = 0) => new Date(now).setHours(h + days * 24, 0, 0, 0), one = (key: string, name: string, rest?: Rest, over: Partial<Unit> = {}) => main(REST + key, name, "idle", { ...(rest ? { rest } : {}), ...over });
 	const watching = (key: string, name: string, what: string, rest: Rest) => one(key, name, rest, { mark: "commanding", monitors: [{ id: "1", what, status: "running", lines: 3, at: now - 28 * MIN }] });
 	const base = (id: string, label: string, units: Unit[]): Net["bases"][number] => ({ id, label, mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: `${id}:t1`, label: "work", units }] });
-	const asking = (key: string, name: string, ago: number, question: string, options: string[]) => one(key, name, undefined, { mark: "waiting", since: now - ago * MIN, pending: { callId: `${REST}${key}/ask`, tool: "ask_user_question", ask: { question, options: options.map((title) => ({ title })), multiple: false, freeform: true } } });
+	const asking = (key: string, name: string, ago: number, header: string, question: string, options: string[]) => {
+		const form = { question, options: options.map((title) => ({ title })), multiple: false, freeform: true }; // `answer` is what the page answers with; `ask` what it reads where it cannot
+		return one(key, name, undefined, { mark: "waiting", since: now - ago * MIN, pending: { callId: `${REST}${key}/ask`, tool: "ask_user_question", ask: form, answer: { dialog: `d-${key}`, digest: "0".repeat(64), cancel: true, questions: [{ header, ...form }] } } });
+	};
 	const kid = one("images/convert", "convert-old-images", { why: "stopped", end: now - 22 * MIN, n: 2 }, { role: "subagent" });
 	return [
 		base("wrest", "Rest Harbor", [
-			asking("dupes", "vendor-duplicates", 21, "Delete the 17 that the merge left over?", ["Delete them", "Keep them"]), asking("release", "rounding-release", 6, "When should this fix go out?", ["Tonight 22:00", "Tomorrow 08:00", "Not yet"]),
+			asking("dupes", "vendor-duplicates", 21, "Duplicates", "Delete the 17 that the merge left over?", ["Delete them", "Keep them"]), asking("release", "rounding-release", 6, "Release", "When should this fix go out?", ["Tonight 22:00", "Tomorrow 08:00", "Not yet"]),
 			one("refund", "refund-entered-twice", { why: "stopped", end: now - 14 * MIN, n: 3 }), watching("merge", "merge-test", "Linux and Windows tests", { why: "watch", at: at(23) }), one("resend", "resend-queue", { why: "wake", at: at(23) }),
 			one("soon", "stops-in-a-minute", { why: "stopped", end: now - 4 * MIN, n: 2 }), one("checkout", "checkout-check", { why: "line", who: "test machine", n: 3 }), one("login", "login-page", { why: "wait", who: "refund-entered-twice", key: `${REST}refund` }),
 			one("images", "home-images-load-slowly", { why: "wait", who: kid.name, key: kid.key }, { mark: "commanding", subs: [kid, main(`${REST}images/measure`, "measure-load-time", "working", { role: "subagent" })] }),
