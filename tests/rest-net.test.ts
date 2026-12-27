@@ -68,6 +68,14 @@ for (const hours of [1, 25]) test(`a subagent's own card at ${hours}h names its 
 	assert.deepEqual([top.rest?.why, kid.rest?.why], ["wait", hours === 1 ? "you" : "lapsed"]);
 });
 
+test("ADE-F001: a card says which agent of the net raised it, where it names none itself; a session the net does not have is never told", () => {
+	const entry = (id: string, session: string) => ({ kind: "wait", for: "boss", state: "open", id, text: "Port?", at: new Date(NOW).toISOString(), card: { happened: "Choose", do: "Port?", from: { id: session, name: "worker", role: "session" } } });
+	const memory = memorySummary({ rev: 1, entries: [entry("W1", "pi"), entry("W2", "stranger"), entry("W3", "main")], proposals: [] } as never, NOW);
+	memory.bossWaits[2]!.card!.from!.key = "main"; // as buildNet puts it
+	settleRests(netOf([unit("main", { subs: [unit("run", { role: "subagent" })] })], { head: { service: { memory } } as never }), { said: (key) => ({ session: key === "run" ? "pi" : key, rest: STOPPED }), watches: book(), now: NOW });
+	assert.deepEqual(memory.bossWaits.map((w) => w.raiser), ["run", undefined, undefined]);
+});
+
 for (const head of [false, true]) test(`unreadable ${head ? "head" : "workspace"} memory cannot rule out a card`, () => {
 	const kid = unit("kid", { role: "subagent" }), a = unit("a"), b = unit("b"), outside = unit("p", { role: "outside" }), asking = unit("q", { mark: "waiting" });
 	const net = netOf([a, asking]), base = net.bases[0]!;

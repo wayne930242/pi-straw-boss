@@ -1,10 +1,11 @@
 import type { Mark } from "../src/netdata.ts";
 import type { Chat, Data, Who } from "./chat.ts";
+import { drawHead } from "./adehead.ts";
 import { inAde, RETRY_TEXT } from "./adelimits.ts";
 import { sheet } from "./backstack.ts";
 import type { mountTail } from "./adetail.ts";
 import { answerPost, canAnswer, mountAnswer } from "./answer.ts";
-import { drawMonitors, drawQueued, drawTodos, foldQueue, mountQueueEdit, mountQueueFold } from "./bars.ts";
+import { drawRowsFold, mountRowsFold, drawMonitors, drawQueued, drawTodos, foldQueue, mountQueueEdit, mountQueueFold } from "./bars.ts";
 import { mountComposer } from "./composer.ts";
 import type { DocCard } from "../src/documents.ts";
 import { docFor, docTile } from "./doc.ts";
@@ -40,7 +41,7 @@ const adeLook = () => (looks ??= import("./adetalk.css").catch(() => {}));
 
 // The session switches between chat (its own chunk) and the terminal. A phone's Info opens the dossier full-screen.
 
-const COMMS = () => `<div class="comms-in"><header class="comms-head"><a class="head-back" data-back aria-label="${m.back()}">‹</a><span class="logo"><svg><use class="head-icon" data-icon="comms"/></svg></span><div class="head-id"><h2><small class="head-kicker" data-m="comms">${noun("comms")}</small> <span class="head-title"></span></h2><p class="head-line"></p><div class="allies comms-allies" hidden></div></div><div class="modes" role="group"><button type="button" data-mode="chat" aria-pressed="true" data-m="comms">${noun("comms")}</button><button type="button" data-mode="term" aria-pressed="false">${m.terminal()}</button></div><span class="chan link" data-state="live"><i></i><b>${m.channel_open()}</b></span><button type="button" class="pair-btn head-info">${m.info()}</button><span class="menu head-menu"><button type="button" class="pair-btn menu-btn" popovertarget="head-pop" aria-haspopup="true" aria-label="${m.menu_more()}" title="${m.menu_more()}">⋯</button><div class="menu-pop hud-pop" id="head-pop" popover role="group" aria-label="${m.menu_more()}"><button type="button" class="pair-btn head-main" hidden></button><button type="button" class="pair-btn head-viewer" hidden></button><button type="button" class="quit-btn head-quit" data-close="unit" hidden></button></div></span></header><div class="chat-root"></div><p class="command-state"></p><p class="command-receipts" role="status"></p><div class="ade-state" role="status" hidden></div><div class="tower-notes"><p class="head-absent" hidden></p><div class="head-auto" hidden></div><section class="boss-asks" hidden></section><details class="head-log" hidden><summary><b></b><span></span></summary><div class="head-asks" role="group"></div></details><details class="head-board" hidden><summary><b></b><i class="board-mini" aria-hidden="true"></i><span></span></summary><div class="board-rows"></div></details><div class="tower-conv" hidden></div><div class="tower-notices"></div><div class="tower-memory" hidden></div></div><div class="queue-bar" hidden><button type="button" class="queue-fold" aria-expanded="false"><b></b></button></div><div class="queue-list" hidden></div><div class="queue-act" hidden><button type="button" class="cmp-alt">${m.queue_edit()}</button></div><details class="todos" hidden><summary><b></b><span></span></summary><ol></ol></details><details class="monitors" hidden><summary><b></b><span></span></summary><ul></ul></details><div class="run-dialogs" role="group" hidden></div><div class="ask-root"></div><div class="head-acts" hidden></div><div class="composer-root"></div><div class="term-root" hidden></div></div>`;
+const COMMS = () => `<div class="comms-in"><header class="comms-head"><a class="head-back" data-back aria-label="${m.back()}">‹</a><span class="logo"><svg><use class="head-icon" data-icon="comms"/></svg></span><div class="head-id"><h2><small class="head-kicker" data-m="comms">${noun("comms")}</small> <span class="head-title"></span></h2><p class="head-line"></p><div class="allies comms-allies" hidden></div></div><div class="modes" role="group"><button type="button" data-mode="chat" aria-pressed="true" data-m="comms">${noun("comms")}</button><button type="button" data-mode="term" aria-pressed="false">${m.terminal()}</button></div><span class="chan link" data-state="live"><i></i><b>${m.channel_open()}</b></span><button type="button" class="pair-btn head-info">${m.info()}</button><span class="menu head-menu"><button type="button" class="pair-btn menu-btn" popovertarget="head-pop" aria-haspopup="true" aria-label="${m.menu_more()}" title="${m.menu_more()}">⋯</button><div class="menu-pop hud-pop" id="head-pop" popover role="group" aria-label="${m.menu_more()}"><button type="button" class="pair-btn head-main" hidden></button><button type="button" class="pair-btn head-viewer" hidden></button><button type="button" class="quit-btn head-quit" data-close="unit" hidden></button></div></span></header><div class="chat-root"></div><p class="command-state"></p><p class="command-receipts" role="status"></p><div class="ade-state" role="status" hidden></div><div class="tower-notes"><p class="head-absent" hidden></p><div class="head-auto" hidden></div><section class="boss-asks" hidden></section><details class="head-log" hidden><summary><b></b><span></span></summary><div class="head-asks" role="group"></div></details><details class="head-board" hidden><summary><b></b><i class="board-mini" aria-hidden="true"></i><span></span></summary><div class="board-rows"></div></details><div class="tower-conv" hidden></div><div class="tower-notices"></div><div class="tower-memory" hidden></div></div><button type="button" class="ade-rows-fold" aria-expanded="false" hidden></button><div class="queue-bar" hidden><button type="button" class="queue-fold" aria-expanded="false"><b></b></button></div><div class="queue-list" hidden></div><div class="queue-act" hidden><button type="button" class="cmp-alt">${m.queue_edit()}</button></div><details class="todos" hidden><summary><b></b><span></span></summary><ol></ol></details><details class="monitors" hidden><summary><b></b><span></span></summary><ul></ul></details><div class="run-dialogs" role="group" hidden></div><div class="ask-root"></div><div class="head-acts" hidden></div><div class="composer-root"></div><div class="term-root" hidden></div></div>`;
 
 export interface SessionDeps {
 	view: HTMLElement; data(key: string): Data; openTile(tile: Tile, focus?: boolean): void; /** Shows a document he asked for in the conversation, where the page shows them; a tile without it. */ openDoc?(unit: string, card: DocCard): void; embedTerminal(key: string, name: string, host: HTMLElement): Promise<() => void>; online(): boolean;
@@ -110,6 +111,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 		if (picker) ((view.querySelector(".composer-root .composer") ?? view.querySelector(".composer-root"))!.append(note), view.querySelector(".comms-in")!.append(picker.veil)); // the note at the composer's foot
 		mountQueueEdit(view, () => composer?.takeQueue() ?? Promise.resolve());
 		mountQueueFold(view);
+		mountRowsFold(view);
 		view.querySelectorAll<HTMLButtonElement>(".modes button").forEach((b) => (b.onclick = () => setMode(ade() && shown === "term" ? "chat" : (b.dataset.mode as "chat" | "term"))));
 		view.querySelector<HTMLElement>(".head-info")!.onclick = () => fullScreen(ade() ? undefined : true);
 		if (pendingMode === "term") setMode("term");
@@ -146,6 +148,13 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 		view.addEventListener("blur", unhush, { once: true });
 	}
 	const unhush = () => ["tabindex", "data-hush"].forEach((a) => view.removeAttribute(a));
+	/** ADE's header pill of an error: to the card at the end of the log; with none there, to the facts. */
+	function toError() {
+		const card = view.querySelector<HTMLElement>(".ade-error");
+		if (!card) return fullScreen(true);
+		card.scrollIntoView({ block: "nearest" });
+		card.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+	}
 	/** The session view shows its chat or its terminal, one at a time; the terminal mirrors the pane only while it shows. */
 	function setMode(mode: "chat" | "term", quiet = false) { // quiet: the page went on by itself, and his keys never go into another session's terminal for it
 		if (scene.route.view !== "session") return;
@@ -234,10 +243,12 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 			const head = view.querySelector<HTMLElement>(".comms-head");
 			if (head) {
 				mark(head, mk); // the head glows while the unit is commanding
+				drawHead(head.querySelector<HTMLElement>(".head-id")!, ade() ? scene.net : undefined, u && { ...u, tower: u.role === "tower" }, { info: () => fullScreen(true), error: toError });
 				// An ally run's comms are a unit the net lists only on its tower's chip (src/net.ts): the history names it by its device, and the page says what it is.
 				const ally = !u && scene.info?.role === "ally", eventRun = !u && scene.info?.role === "run";
 				text(head, "h2 span", ally ? m.ally_run({ device: scene.info?.name ?? "" }) : eventRun ? m.event_run({ id: scene.info?.name ?? "" }) : (u?.name ?? scene.info?.name ?? ""));
-				text(head, "p", [(hit && baseTitle(hit.base)) ?? ((ally || eventRun) ? scene.net?.bases.find((b) => b.id === wsOf(scene))?.label : undefined), hit?.squad && m.squad_label({ label: hit.squad }), u?.service && statusLine(u.service, mk), ally && noun("role_ally"), eventRun && noun("role_run"), u?.duty && roleWord(u.role, u.duty, u.todo?.graph, u.lead, u.command)].filter(Boolean).join(" · "));
+				const project = (hit && baseTitle(hit.base)) ?? ((ally || eventRun) ? scene.net?.bases.find((b) => b.id === wsOf(scene))?.label : undefined); // ADE's header names it alone: the facts tell the rest
+				text(head, "p", ade() ? (project ?? "") : [project, hit?.squad && m.squad_label({ label: hit.squad }), u?.service && statusLine(u.service, mk), ally && noun("role_ally"), eventRun && noun("role_run"), u?.duty && roleWord(u.role, u.duty, u.todo?.graph, u.lead, u.command)].filter(Boolean).join(" · "));
 				fillAllies(view.querySelector<HTMLElement>(".comms-allies")!, hit?.base.id ?? wsOf(scene), u?.service);
 				const chan = head.querySelector<HTMLElement>(".chan")!, kind = channelOf(u, state, ally || eventRun);
 				chan.dataset.state = kind === "live" ? "live" : "closed";
@@ -277,6 +288,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 			drawMonitors(view, u?.monitors);
 			drawQueued(view, u?.queued, u?.key, Boolean(u?.service));
 			foldQueue(view, u?.queued?.length ?? 0);
+			drawRowsFold(view, ade(), scene.info?.todos, u?.queued?.length, u?.monitors?.length);
 			const notes = view.querySelector<HTMLElement>(".tower-notices");
 			const waitCards = notes && fillNotices(notes, hit?.base.id ?? wsOf(scene), u?.service, u?.key, (k) => locate(scene.net, k)?.base.id, Boolean(hit?.base.box));
 			const bossAsks = view.querySelector<HTMLElement>(".boss-asks");

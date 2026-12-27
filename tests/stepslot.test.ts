@@ -241,3 +241,21 @@ test("an agent that went on in a new session keeps its card", () => {
 		assert.equal(r.cards()[0]!.hidden, false);
 	} finally { r.done(); }
 });
+
+test("in ADE on a phone the card is a sheet: Back shuts it and keeps the history where it was", async () => {
+	const { popped } = await import("../gui/backstack.ts"), { fakeHistory, rest } = await import("./fake-history.ts");
+	const h = fakeHistory(popped);
+	Object.assign(document, { documentElement: { dataset: { mode: "ade" } } });
+	const r = rig();
+	try {
+		r.slot.step({ kind: "pane", key: "grant:g1", asker: "a" }, N);
+		await rest();
+		assert.equal(h.sheets(), 1);
+		h.history.back();
+		await rest();
+		assert.deepEqual([r.cards().length, h.sheets(), r.calls.stops], [0, 0, ["grant:g1"]]);
+	} finally {
+		r.done();
+		delete (document as { documentElement?: unknown }).documentElement;
+	}
+});

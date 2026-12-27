@@ -1,4 +1,4 @@
-import { inAde } from "./adelimits.ts";
+import { inAde, narrow, onNarrow } from "./adelimits.ts";
 
 // Back closes what lies on top. In ADE each sheet over the page (the agent's facts, a document, the terminal, the list on a phone, a form) is one step of the browser's history: a sheet says when it shows and when it is gone, and this
 // brings the history to match once the page's own turn is over, so a sheet that takes another's place keeps its step, and one closed by the page itself leaves none behind. A route's entry (router.ts pushes them) has no `sheets`; the
@@ -37,6 +37,25 @@ export function sheet(close: () => void) {
 		shown = is ? [...shown, me] : shown.filter((s) => s !== me);
 		soon();
 	};
+}
+/** The phone's sheets that are open, in the order they opened, each with what tells its step again; one listener for them all while there are any. */
+const open = new Set<() => void>();
+let deaf: (() => void) | undefined;
+/** A sheet on a phone alone: on a wider screen it is a box beside the page, which Back leaves be. One that is open while the phone is turned gets its step, or loses it, then. */
+export function phoneSheet(close: () => void) {
+	const step = sheet(close), tell = () => step(narrow());
+	return (on: boolean) => {
+		if (on) (open.add(tell), tell());
+		else (open.delete(tell), step(false));
+		if (open.size) deaf ??= onNarrow(() => open.forEach((again) => again()));
+		else (deaf?.(), (deaf = undefined));
+	};
+}
+/** A modal dialog that has just opened: on a phone in ADE, Back shuts it as Escape does, and stays on the page. */
+export function backShuts(d: HTMLDialogElement) {
+	const tell = phoneSheet(() => d.close());
+	tell(true);
+	d.addEventListener("close", () => tell(false), { once: true });
 }
 /** A write of the router's: at once when no sheet's step is in the way, else once those are gone back over (the sheets that stay are stepped over it again). */
 export function write(run: () => void) {

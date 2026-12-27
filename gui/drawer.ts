@@ -104,6 +104,7 @@ export function mountDrawer(off: () => boolean = () => false) {
 	const place = (px: number) => {
 		x = Math.max(0, Math.min(width, px));
 		panel.style.setProperty("--dx", `${x}px`);
+		panel.style.setProperty("--dk", String(width ? x / width : 0)); // how far out, of 1: ADE's sheet comes up from the foot by it (ade.css)
 		veil.style.opacity = String(width ? x / width : 0);
 		veil.style.pointerEvents = x > 0 ? "auto" : "none";
 	};

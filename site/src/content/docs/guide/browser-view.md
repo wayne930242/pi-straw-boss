@@ -32,7 +32,7 @@ If #4 is waiting for a reply and nothing is running, the board skips #4 and the 
 
 Type into the session from its composer; a file pasted, dropped, or picked with **+** (20 MB at most) is stored in a private temp folder and its path goes into the message.
 Under the box is a row of command buttons: `/compact`, `/reload`, `/model`, `/new`, `/tree`, and **More**, which lists every command the session offers.
-Star a command in that list to keep it in the row; on a phone, the `/` button opens the list.
+Star a command in that list to keep it in the row; on a phone, the `/` button opens the list (in ADE, **More**, then **Other commands**).
 A button never touches the draft in the box, except for a command that may need words, which goes in front of it. It sends nothing while the terminal holds unsent text or an open menu.
 On a desktop, click into a unit's terminal and it takes your keyboard.
 Each message has a **Copy** button that copies the whole message (an agent's message as the markdown it wrote), also over plain http on your Wi-Fi, where the browser has no clipboard API; if even that is refused, the message is selected, the button says Selected, and you use the browser's own Copy.
@@ -163,7 +163,7 @@ Each device picks its view on the settings page: Auto, Standard, Geek, Raven Kee
 - **Geek** is a terminal: black, monospace, high contrast, no motion, and each state also as a text tag such as `[WORK]`, `[WAIT?]`, or `[ERR!]`.
 - **Raven Keep** is a gothic skin of Standard: the same layout, its own icons, role names, and sounds. Each unit kind has its own Raven Keep icon.
 - **Storybook** is a cute, soothing picture-book skin of Standard with the same words (below).
-- **Quiet** is flat and still: greys on a dark ground, and one colour for what waits for you. ADE starts in it.
+- **Quiet** is flat and still: greys on a dark ground, and one colour for what waits for you. ADE starts in it; there each state has its own colour, and it is light or dark as your device's own appearance is.
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-geek.png" width="70%" alt="The Geek view of the map: black, monospace, high contrast, with each unit's state as a tag"></p>
 
@@ -181,17 +181,25 @@ Look beside the animal icons to read a unit’s state: pencil for work, envelope
 ADE is for a day of development: your agents in a list at the left, and one conversation beside it.
 Pick it with the switch at the start of the header. It has a view of its own, which starts as Quiet.
 
-- The list shows each project with its agents. A word stands beside those that need you, work, or are done. Subagents are folded under the agent that launched them.
-- An agent at rest says why: it watches something, looks again at a set time, stands in a line, or waits for somebody. **Stopped** means that it has work it could go on with and nothing will wake it. Open **Details** and press **Ask it to go on**.
-- Press an agent to read its conversation. Its question is at the end of it, with the answers to choose from.
+- **Needs you** stays at the top of the list: agents waiting for your answer, then those an error stopped, then those that stopped with work left, the longest wait first. A row says what the agent asks, and for how long. With nobody, one line says so.
+- Below it are the projects and their agents, each with an icon and a word for its state. An agent at rest says why: it watches something, looks again at a set time, stands in a line, or waits for somebody. Subagents are folded under the agent that launched them. No row moves while your pointer is on the list.
+- Press an agent to read its conversation; its state stands beside its name. A question is at the end of it, with the answers to choose from.
+- **Stopped** means that an agent has work it could go on with and nothing will wake it. Press **Stopped** beside its name, then **Ask it to go on**.
 - **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.
 - Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself.
 
-On a phone the button beside the switch opens the list, and a swipe to the right does too.
+On a phone, what you press most is in a bar at the bottom:
+
+- **List** brings the list up from the bottom, and a swipe to the right does too. The number on it counts who needs you.
+- **Terminal** opens the terminal fitted to the width, with two rows of keys and the rest under **More keys**. The same button, then named **Back to chat**, closes it.
+- **Details** shows the agent's facts.
+- **More** has the agent's commands, then **New agent**, **Toolbox**, the notices and **Settings**.
+
+While another agent needs you, **See next** stands over the message box; one press goes to it. The queue, the todos and the monitors are one row until you open it. The bar goes while the keyboard is up, and your phone's Back shuts whatever lies on top.
 
 ### Toolbox
 
-Open **Toolbox** above **Settings** in the agent list to see what agents can do, which skills and rules they use, which models their roles use, and which packages have updates.
+Open **Toolbox** above **Settings** in the agent list (on a phone, under **More**) to see what agents can do, which skills and rules they use, which models their roles use, and which packages have updates.
 **Back to chat** takes you back to your draft.
 
 Under **Use in**, choose **All projects** for personal settings or pick a project to edit its settings file, which your team may share.

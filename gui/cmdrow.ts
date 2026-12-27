@@ -83,12 +83,14 @@ export function mountCommands({ ask, press }: RowDeps) {
 		row.hidden = slash.hidden = !state.shown;
 		more.disabled = slash.disabled = Boolean(state.off);
 		if (!state.shown) return close(false);
-		const offered = from.offered(), next = JSON.stringify([offered, offered.map(offOf), state.ctx]);
+		const offered = from.offered(), ade = inAde(), next = JSON.stringify([offered, offered.map(offOf), state.ctx, ade]);
 		if (next === drawn) return; // a snapshot that changes nothing keeps the buttons, and the focus on one
 		drawn = next;
 		const at = [...buttons.children].indexOf(document.activeElement as Element);
 		buttons.replaceChildren(...offered.map((c) => {
-			const off = offOf(c), b = h("button", { type: "button", class: "cmd", title: off ?? saidOf(c), ...(off && { "aria-disabled": "true" }) }, ...label(c), c.name === "compact" && state.ctx ? h("i", null, `${Math.round(state.ctx / 1000)}k`) : null);
+			// ADE's row says in words what each does, and names the command in the title (frame 02); one with no words of the page's keeps its name.
+			const off = offOf(c), words = ade && c.source === "builtin" ? saidOf(c) : "", title = ade ? `/${c.name} ${off ?? (words ? "" : saidOf(c))}`.trim() : (off ?? saidOf(c));
+			const b = h("button", { type: "button", class: "cmd", title, ...(off && { "aria-disabled": "true" }) }, ...(words ? [h("span", null, words)] : ade ? [h("b", null, `/${c.name}`)] : label(c)), c.name === "compact" && state.ctx ? h("i", null, `${Math.round(state.ctx / 1000)}k`) : null);
 			b.onclick = () => press(c);
 			return b;
 		}));

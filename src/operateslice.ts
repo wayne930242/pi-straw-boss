@@ -12,11 +12,11 @@ const bare = <T extends Shelf & { asks?: number; compact?: unknown; rest?: unkno
 const keep = (scope: OperateScope) => function unit(u: Unit): Unit[] {
 	return scope.has(u.key) ? [{ ...bare(u), subs: u.subs.flatMap(unit) }] : [];
 };
-/** A tower's cards without the key of the session that goes on for a raiser that left: which session that is belongs to the agent's line, which does not cross either. */
+/** A tower's cards without the key of the session that goes on for a raiser that left, and without the agent the server matched a card to: both come from the agents' lines and reports, which do not cross either. */
 const unled = (tower: NonNullable<Base["tower"]>): NonNullable<Base["tower"]> => {
 	const { service } = tower, memory = service?.memory;
-	if (!memory?.bossWaits.some((w) => w.card?.from?.heir)) return tower;
-	return { ...tower, service: { ...service!, memory: { ...memory, bossWaits: memory.bossWaits.map((w) => (w.card?.from?.heir ? { ...w, card: { ...w.card, from: (({ key: _key, heir: _heir, ...from }) => from)(w.card.from) } } : w)) } } };
+	if (!memory?.bossWaits.some((w) => w.card?.from?.heir || w.raiser)) return tower;
+	return { ...tower, service: { ...service!, memory: { ...memory, bossWaits: memory.bossWaits.map(({ raiser: _raiser, ...w }) => (w.card?.from?.heir ? { ...w, card: { ...w.card, from: (({ key: _key, heir: _heir, ...from }) => from)(w.card.from) } } : w)) } } };
 };
 const marksOf = (b: Pick<Base, "tower" | "tabs" | "outposts" | "outside">): Mark[] => [...(b.tower ? [b.tower.mark, ...b.tower.subs.map((c) => c.mark)] : []), ...b.tabs.flatMap((t) => t.units.flatMap((u) => [u.mark, ...u.subs.map((c) => c.mark)])), ...b.outside.flatMap((u) => [u.mark, ...u.subs.map((c) => c.mark)]), ...b.outposts.map((o) => o.mark)];
 

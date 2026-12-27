@@ -403,5 +403,8 @@ html[data-view="storybook"] .connect:is([data-state="offline"], [data-state="rep
 	html[data-view="storybook"] :is([data-mark="working"], [data-mark="waiting"], [data-mark="error"], [data-mark="idle"]) > .badge::after, html[data-view="storybook"] .connect-ring::after, html[data-view="storybook"] .unit[data-mark] > .card :is(.note, .dstate)::before, html[data-view="storybook"] .tower[data-mark] + .title .tstate::after, html[data-view="storybook"] [data-mark] > .badge::before { forced-color-adjust: none; background: CanvasText; }
 	html[data-view="storybook"] :is(.badge, .sweep, .pulse, .ring, .connect-ring), html[data-view="storybook"] :is(.badge, .plate, .connect-ring)::after, html[data-view="storybook"] .badge::before { animation: none !important; }
 }
+/* ADE: 工作中 and 停住了 need colours of their own here (working and ok are both green, and by night gold is amber), and the open row a ground clear of a hovered one. */
+html[data-view="storybook"][data-mode="ade"] { --working: #2f5f9e; --gold: #5c5f00; --ade-hover: #fbf4e6; --ade-open: #eadfc6; }
+html[data-view="storybook"][data-mode="ade"][data-phase="night"] { --working: #9cc0ff; --gold: #f2ef7a; --ade-hover: #282b47; --ade-open: #3b3e5f; }
 }
 }

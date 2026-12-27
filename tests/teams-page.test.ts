@@ -294,6 +294,7 @@ for (const local of [false, true]) test(`Join notice keeps confirms and chimes b
 	assert.deepEqual(news, [1]);
 	assert.equal(btn.querySelector(".link-wide")?.textContent, "Link alerts 2");
 	assert.equal(btn.querySelector(".link-compact")?.textContent, "Link 2");
+	assert.deepEqual(btn.querySelector(".link-ade")?.children.map((x) => x.textContent), ["Link", "2", "Notices 2"], "ADE's foot and its phone sheet say it in plain words");
 	assert.ok(!btn.hasAttribute("aria-label") && !btn.hasAttribute("aria-labelledby"), "the visible count and label name the button on each route and viewport");
 	assert.deepEqual(list.querySelectorAll("button").map((b) => b.textContent), ["Allow", "Deny"]);
 	const join = list.querySelector('[data-kind="join-request"]')!;

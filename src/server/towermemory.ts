@@ -490,7 +490,7 @@ export const lapsed = (e: Entry, now: number): boolean => isOpen(e) && lapsedWai
 export function memorySummary(m: Memory, now: number): MemorySummary {
 	const shown = (e: Entry) => isOpen(e) && !(e.for === "boss" && lapsed(e, now));
 	// Before the day limit and the net's card text budget remove the raiser.
-	const raisers = m.entries.flatMap((e) => e.for === "boss" && e.kind === "wait" && e.state === "open" && !e.returned && !e.answered && e.card?.from?.id ? [{ id: e.card.from.id, lapsed: lapsed(e, now) }] : []);
+	const raisers = m.entries.flatMap((e) => e.for === "boss" && isOpen(e) && !e.returned && e.card?.from?.id ? [{ id: e.card.from.id, wait: e.id, lapsed: lapsed(e, now), ...(e.state === "answered" || e.answered ? { answered: true as const } : {}) }] : []);
 	return {
 		...(raisers.length ? { [restRaisers]: raisers } : {}),
 		rev: m.rev, standing: m.entries.filter((e) => e.kind === "standing").length, decisions: m.entries.filter((e) => e.kind === "decision").length, waits: m.entries.filter(shown).length,

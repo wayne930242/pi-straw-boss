@@ -58,9 +58,13 @@ export function settleRests(net: Net, sources: RestSources): void {
 		if (session) agents.set(session, id); // a subagent's unit key is its run, not its intercom session
 	}
 	const agent = (key: string) => agents.get(key) ?? agentOf?.(key) ?? key;
-	const cards = new Set<string>(), lapsed = new Set<string>(), promises = new Set(Array.from(waking ?? [], agent));
+	const here = new Set(agents.values()), cards = new Set<string>(), lapsed = new Set<string>(), promises = new Set(Array.from(waking ?? [], agent));
 	for (const tower of [...local.map((b) => b.tower), net.head]) {
-		for (const r of tower?.service?.memory?.[restRaisers] ?? []) (r.lapsed ? lapsed : cards).add(agent(r.id));
+		for (const r of tower?.service?.memory?.[restRaisers] ?? []) {
+			const by = agent(r.id), wait = here.has(by) && tower!.service!.memory!.bossWaits.find((w) => w.id === r.wait);
+			if (wait && !wait.card?.from?.key) wait.raiser = by; // never the id of a session that the net does not have
+			if (!r.answered) (r.lapsed ? lapsed : cards).add(by);
+		}
 		for (const w of tower?.service?.memory?.bossWaits ?? []) {
 			const key = w.card?.from?.key;
 			if (key && openBossWait(w)) cards.add(agent(key));

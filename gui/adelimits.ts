@@ -15,5 +15,14 @@ export const RETRY_TEXT = "請接著做";
 
 /** `data-mode` on <html> says the page's mode (boot.js, then modeswitch.ts). */
 export const inAde = () => globalThis.document?.documentElement?.dataset.mode === "ade";
+const NARROW = "(max-width: 640px)";
+/** The window is a phone's: ADE's one-column layout (ade.css). */
+export const narrow = () => globalThis.matchMedia?.(NARROW).matches ?? false;
+/** Runs `turned` each time the window becomes a phone's or stops being one, until the function it gives is called. */
+export function onNarrow(turned: () => void): () => void {
+	const query = globalThis.matchMedia?.(NARROW);
+	query?.addEventListener?.("change", turned);
+	return () => query?.removeEventListener?.("change", turned);
+}
 /** The tokens in use, only when pi is near compacting (`at`, from the bridge); an unknown point says nothing. */
 export const nearCompact = (ctx?: number, at?: number) => (ctx && at && ctx >= COMPACT_NEAR * at ? ctx : undefined);

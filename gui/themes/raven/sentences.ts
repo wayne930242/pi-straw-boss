@@ -116,6 +116,7 @@ export const SENTENCES: SentencePack = {
 		ade_search: "搜尋眷屬",
 		ade_none: "找不到符合的眷屬。改用名稱裡的幾個字，或清空搜尋。",
 		ade_new: "新增眷屬",
+		ade_this_agent: "這位眷屬",
 		ade_new_in: "在 {name} 新增眷屬",
 		ade_no_project_more: "眷屬會在這個資料夾裡讀檔和改檔。選好以後，再告訴它要做什麼。",
 		ade_no_agent: "這個專案還沒有眷屬",

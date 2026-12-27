@@ -2,6 +2,8 @@ import type { Net } from "../src/contracts/snapshot.ts";
 import { mountRest } from "./aderest.ts";
 import { sheet } from "./backstack.ts";
 import { mountList, opener, startAt } from "./adelist.ts";
+import { narrow, onNarrow } from "./adelimits.ts";
+import { mountPhone } from "./adephone.ts";
 import { agentOf } from "./agent.ts";
 import { h } from "./dom.ts";
 import { createPrefs } from "./prefs.ts";
@@ -37,7 +39,8 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		if (!flips.delete(id)) flips.add(id);
 		prefs.set("adeFolds", [...flips].slice(-FOLDS).join(" "));
 	};
-	const list = mountList({ flips: { get: () => flips, flip }, plain: open, now });
+	const phone = mountPhone(shell);
+	const list = mountList({ flips: { get: () => flips, flip }, plain: open, now, drawn: phone.needs });
 	const title = h("h2", null), why = h("p", null), act = h("button", { type: "button", class: "ade-act" }), start = h("section", { class: "ade-start", hidden: "" }, title, why, act);
 	const name = h("h2", null), dir = h("small", null), host = h("div", { class: "ade-shell" }), plain = h("section", { class: "ade-plain", hidden: "" }, h("header", null, name, dir), host);
 	start.hidden = plain.hidden = true;
@@ -47,19 +50,32 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 	menu.onclick = drawer;
 	shell.append(menu, start, plain);
 	shell.querySelector("#stage")?.before(menu); // the Tab key goes as the eye does: the switch, the list, the conversation
+	shell.append(phone.veil, phone.sheet, phone.bar); // and on a phone the bar last, where it stands
 	/** On a phone the list stands in the drawer, once that chunk is here, and moves with it. */
 	const phoned = (el: HTMLElement) => {
-		const drawn = matchMedia("(max-width: 640px)").matches && document.querySelector(".drawer");
+		const drawn = narrow() && document.querySelector(".drawer");
 		if (el.parentNode !== (drawn || shell)) drawn ? drawn.append(el) : menu.before(el);
 	};
 
 	phoned(list.el);
-	/** The notices of the header (a phone that asks to pair, a team's alert) stand at the foot of the list, where the Tab key finds them too; in the other modes they are back in the header, before its popovers. So does the button of the lines' roster, whose own place is behind auto mode's switch. */
+	/** The notices of the header (a phone that asks to pair, a team's alert) stand in the foot's line, after the settings, where the Tab key finds them too; in the other modes they are back in the header, before its popovers. So does the button of the lines' roster, whose own place is behind auto mode's switch.
+	    A phone has no foot: all of it, 工具箱 and 設定 too, stands in the sheet of 更多 (adephone.ts). */
 	const notices = shell.querySelector("#alert-row"), popovers = shell.querySelector("#done-pop"), roster = shell.querySelector("#roster-open"), auto = shell.querySelector("#auto-sw");
 	const footed = (on: boolean) => {
-		if (notices && popovers && list.el.contains(notices) !== on) on ? list.tools.before(notices) : popovers.before(notices);
-		if (roster && auto && list.el.contains(roster) !== on) on ? list.tools.before(roster) : auto.after(roster);
+		const home = on && narrow() ? phone.acts : list.el, mine = (el: Element) => list.el.contains(el) || phone.acts.contains(el);
+		if (!home.contains(list.tools)) home.append(list.tools, list.settings);
+		if (notices && popovers) on ? home.contains(notices) || home.append(notices) : mine(notices) && popovers.before(notices);
+		if (roster && auto) on ? home.contains(roster) || home.append(roster) : mine(roster) && auto.after(roster);
 	};
+	// A phone turned on its side is a wide screen: the list and its foot are in their place at once, not at the next snapshot, and what a wide screen does not show is shut, with its step of the history.
+	onNarrow(() => {
+		const on = !menu.hidden, panel = document.querySelector<HTMLElement>(".drawer");
+		phone.close();
+		if (on && panel && !panel.inert) drawer();
+		phoned(list.el);
+		footed(on);
+		if (on && net) show();
+	});
 
 	// The conversation stays mounted at its own route, including any unfinished message.
 	const stage = shell.querySelector("#stage");
@@ -72,11 +88,12 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		tools.box?.close(); tools.el.remove(); tools = undefined;
 		stage?.removeAttribute("inert"); shell.removeAttribute("data-tools");
 		list.el.hidden = false; menu.onclick = drawer; menu.setAttribute("aria-label", m.ade_list());
-		if (focus) (list.el.closest(".drawer") ? menu : list.tools).focus();
+		if (focus) (list.el.closest(".drawer") ? phone.more : list.tools).focus();
 	}
 	list.tools.onclick = () => openTools();
 	async function openTools(target?: import("../src/contracts/loaded.ts").LoadedTarget) {
 		if (tools || list.el.hidden) return;
+		phone.close();
 		const panel = list.el.closest<HTMLElement>(".drawer");
 		if (panel && !panel.inert) drawer();
 		close(); if (info.open()) info.close(); show();
@@ -123,6 +140,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 			opener(act, base);
 		}
 		shell.toggleAttribute("data-ade-over", none || Boolean(term));
+		phone.draw(true, none || Boolean(term));
 		if (net) list.draw(net, term ? term.id : "key" in at ? at.key : at.view === "head" ? net.head?.key : undefined);
 	}
 	return {
@@ -132,7 +150,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 			if (!on || (tools && formatRoute(route) !== formatRoute(to))) leave(false);
 			menu.hidden = !on; list.el.hidden = !on || !!tools;
 			footed(on);
-			if (!on) return void (close(), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
+			if (!on) return void (close(), phone.draw(false, false), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
 			[net, route, at] = [snap, to, shown];
 			if (!net) return;
 			// ADE has no map and no page for a project, and an address can name an agent that is gone: it goes to one that is here.
@@ -147,6 +165,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		/** Escape closes what is open over the conversation; true when it had something to close. */
 		escape(): boolean {
 			if (tools) { if (!tools.box?.back()) leave(); return true; }
+			if (phone.close()) return true;
 			if (!info.open()) return false;
 			if (info.back?.()) return true;
 			info.close();
