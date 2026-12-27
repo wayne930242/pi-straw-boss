@@ -95,9 +95,10 @@
 		.ade-tail :is(.ask-send, .ask-cancel, .ask-acts .cmp-link) { min-height: 44px; } /* as exact as the rule that makes them 32 px on a wide screen, which won over the line above */
 		/* The question card as frame 13 has it: each choice one large target, and Send the lowest and widest, 8 px from the rest. */
 		.ade-tail .ask-opts { gap: 8px; }
-		.ade-tail button.ask-opt { min-height: 58px; padding: 10px 12px 10px 40px; border: 1px solid var(--line); border-radius: 8px; }
+		.ade-tail button.ask-opt { min-height: 58px; align-content: center; padding: 10px 12px 10px 40px; border: 1px solid var(--line); border-radius: 8px; }
 		.ade-tail button.ask-opt[aria-checked="true"] { border-color: var(--text); background: var(--ade-open); }
 		.ade-tail button.ask-opt::before { top: 14px; left: 14px; }
+		.ade-tail button.ask-opt:not(:has(small))::before { top: calc(50% - 7px); } /* one line: in the middle of the box, as its word is */
 		.ade-tail .ask-own { min-height: 48px; }
 		.ade-tail .ask-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 		.ade-tail .ask-acts .ask-send { order: 2; flex: 1 1 200px; min-height: 48px; font-size: 16px; }
