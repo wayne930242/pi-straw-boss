@@ -1,5 +1,5 @@
 import type { Net } from "../src/contracts/snapshot.ts";
-import { spanOf } from "./aderest.ts";
+import { restTurns, spanOf } from "./aderest.ts";
 import { drawIcon, type Facts, nextMinute, STATES, stateOf, type State, waitsOf } from "./adestate.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
@@ -47,14 +47,13 @@ export function drawHead(head: HTMLElement, net: Net | undefined, unit: Facts | 
 	if (act) is.onclick = () => act.go();
 	if (word.textContent !== told.say) word.textContent = told.say;
 	const say = HOW_LONG[state], since = told.since;
-	const tick = () => {
-		const text = say && since !== undefined ? (now() - since < 60_000 ? m.ade_just_now() : say({ span: spanOf(now() - since) })) : "";
-		if (span!.textContent !== text) span!.textContent = text;
-		span!.hidden = !text;
-		if (!text) return;
-		const clock = setTimeout(() => span!.isConnected && tick(), nextMinute(since!, now()) - now());
-		(clock as unknown as { unref?(): void } | undefined)?.unref?.(); // as in the list: a test's process is not held by it
-		clocks.set(head, clock);
-	};
-	tick();
+	const text = say && since !== undefined ? (at - since < 60_000 ? m.ade_just_now() : say({ span: spanOf(at - since) })) : "";
+	if (span.textContent !== text) span.textContent = text;
+	span.hidden = !text;
+	// The whole of it is drawn again when the minutes or the state itself change by time alone, as the list turns (adelist.ts `turnsAt`).
+	const next = Math.min(text ? nextMinute(since!, at) : Infinity, unit.ended ? Infinity : restTurns(unit.rest, at));
+	if (next === Infinity) return;
+	const clock = setTimeout(() => head.isConnected && drawHead(head, net, unit, acts), next - at);
+	(clock as unknown as { unref?(): void } | undefined)?.unref?.(); // as in the list: a test's process is not held by it
+	clocks.set(head, clock);
 }

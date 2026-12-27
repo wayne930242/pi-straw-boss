@@ -514,3 +514,33 @@ test("ADE-F004: the time is the question's, not that of the work it goes on with
 	assert.equal(header(0).textContent, m.ade_asked_for({ span: m.ade_minutes({ n: "1" }) }));
 	assert.deepEqual([header(1).textContent, header(1).hidden], ["", true]);
 });
+
+test("ADE-F005: the header turns to 停住了 by its own timer, as the list does, with its button; one timer at a time, and none once it is gone", () => {
+	const timers = new Map<number, { fn(): void; ms: number }>(), was = [globalThis.setTimeout, globalThis.clearTimeout], head = new El("div");
+	let at = NOW, n = 0, pressed = 0;
+	Object.assign(globalThis, { setTimeout: (fn: () => void, ms: number) => (timers.set(++n, { fn, ms }), n), clearTimeout: (id: number) => void timers.delete(id) });
+	/** Runs the one timer that is armed, when it is due. */
+	const fire = () => { const [[id, t]] = [...timers] as [[number, { fn(): void; ms: number }]]; timers.delete(id); at += t.ms; t.fn(); return t.ms; };
+	try {
+		const u = unit("a", "idle", { since: NOW - 6 * MIN, rest: stopped(4.5) }), net = known({ bases: [base("harbor", [u])] }), draw = (x?: Unit) => drawHead(head as never, net, x, { info: () => void pressed++, error() {}, now: () => at }), is = () => head.querySelector(".ade-is")!;
+		head.append(new El("h2"), new El("p"));
+		page.body.replaceChildren(head);
+		draw(u), draw(u);
+		assert.deepEqual([is().dataset.state, timers.size], ["idle", 1]);
+		assert.equal(fire(), MIN / 2);
+		assert.deepEqual([is().dataset.state, is().tagName.toUpperCase(), head.querySelector(".ade-for")!.textContent, timers.size], ["stopped", "BUTTON", m.ade_stopped_for({ span: m.ade_minutes({ n: "5" }) }), 1]);
+		is().click();
+		assert.equal(pressed, 1);
+		assert.equal(fire(), MIN);
+		assert.equal(head.querySelector(".ade-for")!.textContent, m.ade_stopped_for({ span: m.ade_minutes({ n: "6" }) }));
+		draw();
+		assert.equal(timers.size, 0);
+		draw(unit("a", "idle", { rest: stopped(4) }));
+		assert.equal(timers.size, 1, "one with no time to show turns too");
+		head.remove();
+		fire();
+		assert.equal(timers.size, 0, "a header that left the page is not drawn again");
+	} finally {
+		[globalThis.setTimeout, globalThis.clearTimeout] = was as [typeof setTimeout, typeof clearTimeout];
+	}
+});
