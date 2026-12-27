@@ -1,3 +1,4 @@
+import type { Pending } from "../src/ask.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Monitor } from "../src/monitors.ts";
@@ -76,6 +77,8 @@ export function drawIcon(host: HTMLElement, state: State) {
 }
 
 export interface Asking { /** What it asks him. */ asked?: string; /** Since when. */ since?: number }
+/** What a waiting session asks: the question its file shows, else what the dialog it relays says (robot_hand's and a gate's selector have a title alone, on its first line). */
+const questionOf = (p: Pending | undefined) => p?.asks?.[0]?.question ?? p?.ask?.question ?? p?.answer?.questions?.[0]?.question ?? p?.answer?.select?.title.split("\n")[0];
 /** The units that wait for him: a question, a dialog, or a card a tower holds, with what each asks. The card is the agent's that raised it, whose conversation it stands in (adetail.ts), and the tower's only once that agent is gone. */
 export function waitsOf(net: Net, at: number): Map<string, Asking> {
 	const rows = unitsOf(net), here = new Set(rows.map((r) => r.unit.key)), waits = new Map<string, Asking>();
@@ -86,7 +89,7 @@ export function waitsOf(net: Net, at: number): Map<string, Asking> {
 	for (const a of alertsOf(net, at).values()) {
 		if (a.trust || a.wait?.entry?.returned || rankOf(a) !== 0) continue;
 		const from = a.wait?.entry?.card?.from?.key, raiser = from && sessionOf(agentOf(from))?.key;
-		add(raiser && here.has(raiser) ? raiser : unitOf(a), { asked: a.wait ? (a.wait.entry?.card?.do ?? a.wait.text) : (a.pending?.asks?.[0]?.question ?? a.pending?.ask?.question), since: a.since });
+		add(raiser && here.has(raiser) ? raiser : unitOf(a), { asked: a.wait ? (a.wait.entry?.card?.do ?? a.wait.text) : questionOf(a.pending), since: a.since });
 	}
 	for (const { unit } of rows) if ("rest" in unit && unit.rest?.why === "you") add(unit.key, { since: unit.since });
 	if (net.head && rankOf(net.head) === 0) add(net.head.key, {});

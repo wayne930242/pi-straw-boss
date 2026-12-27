@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { page } from "./fake-dom.ts";
+import { createFixture } from "../gui/fixture.ts";
 import { plainError } from "../gui/adeerror.ts";
 import { ANSWER_LINES, DIFF_LINES, nearCompact } from "../gui/adelimits.ts";
 import { linesOf } from "../gui/adelist.ts";
@@ -58,4 +60,20 @@ test("?ade&rest shows every state the list tells apart, and more than five that 
 	const rows = linesOf(net, { flips: new Set(), query: "", at: Date.now(), all: true }).top;
 	for (const l of rows) assert.ok(l.since !== undefined && (l.state === "error" ? !l.told : l.told), `${l.name} says how long, and what unless it failed`);
 	assert.match(adeHistory("ade/rest/dupes")!.at(-1)!.text!, /17/);
+});
+
+test("in the demo's stream the askers of ?ade&rest keep asking: more stand in 要你處理 than it shows", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	const original = globalThis.fetch;
+	Object.assign(page, { documentElement: { lang: "en" } });
+	Object.assign(globalThis, { location: { search: "?ade&rest", hostname: "demo.example" }, innerWidth: 1440, fetch: async () => new Response(null, { status: 502 }) });
+	const source = createFixture({ resume: () => {} }).open(null);
+	t.after(() => { source.close(); globalThis.fetch = original; page.body.replaceChildren(); });
+	let net: Net = { bases: [] };
+	source.listen("message", (json) => { net = JSON.parse(json); });
+	t.mock.timers.tick(150);
+	learn(net);
+	const listed = linesOf(net, { flips: new Set(), query: "", at: Date.now() });
+	assert.deepEqual(listed.top.filter((l) => l.state === "need").map((l) => l.told).slice(0, 2), ["Delete the 17 that the merge left over?", "When should this fix go out?"]);
+	assert.ok(listed.more > 0, String(listed.need));
 });

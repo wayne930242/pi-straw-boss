@@ -419,3 +419,12 @@ test("an agent in the group keeps its fold: the subagents that need nothing of h
 	assert.doesNotMatch(of('html[data-mode="ade"] .ade-top .ade-turn'), /display: none/, "its arrow is there to shut it again");
 	assert.match(of('html[data-mode="ade"] .ade-top .ade-row[data-sub]'), /height: 28px/, "a line, as in its project");
 });
+
+test("a dialog the page relays says what it asks: a select by the first line of its title, a questions dialog by its first question", () => {
+	const relayed = (key: string, answer: object) => unit(key, "waiting", { since: 0, pending: { callId: key, tool: "robot_hand", answer: { dialog: key, digest: "0".repeat(64), ...answer } } });
+	const net = known({ bases: [base("harbor", [
+		relayed("hand", { select: { title: "Robot Hand — Deploy needs your sudo password\n\n  ! npm run deploy", choices: [{ label: "No" }] } }),
+		relayed("form", { questions: [{ question: "Which port?", options: [], multiple: false }] }),
+	])] });
+	assert.deepEqual(listed(net).top.map((l) => [l.name, l.told]).sort(), [["form", "Which port?"], ["hand", "Robot Hand — Deploy needs your sudo password"]]);
+});

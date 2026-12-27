@@ -118,7 +118,7 @@ const zenState = (net: Net, extra: string | null) => {
 	const main = units(net).find((u) => u.key === "a3")!;
 	if (state === "trust") net.trust = [{ id: "tr1", digest: "t".repeat(64), folder: "/work/harbor-api", found: [{ kind: "skills", path: ".pi/skills", items: ["deploy", "release", "triage"], more: 0 }, { kind: "extensions", path: ".pi/extensions", items: ["harbor-hooks.ts"], more: 0 }], agents: [{ pane: "1", base: "Harbor API", role: "member", at: Date.now() - 50 * 60_000 }] }];
 	// Only ops-main waits at first (the idle states: nothing does), so the first item is the one the state names.
-	for (const u of units(net)) if (u.key !== "a3" || state === "idle" || state === "alone" || state === "blocking" || isLinkState(state ?? null)) if (u.mark === "waiting" || u.pending) [u.mark, u.note, u.pending] = ["working", "thinking", undefined];
+	for (const u of units(net).filter((u) => !isAde(u.key))) if (u.key !== "a3" || state === "idle" || state === "alone" || state === "blocking" || isLinkState(state ?? null)) if (u.mark === "waiting" || u.pending) [u.mark, u.note, u.pending] = ["working", "thinking", undefined];
 	if (state === "questions" || state === "secret") main.pending = ask(state === "secret" ? 1 : 2);
 	if (state === "words") main.pending = undefined;
 	if (state === "chain") for (const [key, n] of [["a3", 0], ["a1", 4], ["b1", 8]] as const) Object.assign(units(net).find((u) => u.key === key)!, { mark: "waiting", note: "waiting on a question", pending: ask(n) }); // ops-main, billing-main and checkout-main each ask the Robot Hand select (Z-D22)
