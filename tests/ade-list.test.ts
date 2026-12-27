@@ -535,8 +535,11 @@ test("ADE-F005: the header turns to 停住了 by its own timer, as the list does
 		assert.equal(head.querySelector(".ade-for")!.textContent, m.ade_stopped_for({ span: m.ade_minutes({ n: "6" }) }));
 		draw();
 		assert.equal(timers.size, 0);
-		draw(unit("a", "idle", { rest: stopped(4) }));
+		draw(unit("a", "idle", { rest: stopped(0) }));
 		assert.equal(timers.size, 1, "one with no time to show turns too");
+		assert.ok([...timers.values()][0]!.ms <= MIN, "a header that is gone, and the conversation it stands in, is let go within a minute, not when its state turns");
+		for (let i = 0; i < 5 && is().dataset.state !== "stopped"; i++) fire();
+		assert.deepEqual([is().dataset.state, timers.size], ["stopped", 1], "and it still turns when it is due");
 		head.remove();
 		fire();
 		assert.equal(timers.size, 0, "a header that left the page is not drawn again");

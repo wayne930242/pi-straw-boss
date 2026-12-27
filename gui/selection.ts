@@ -8,14 +8,20 @@ export function selectedIn(el: Node): boolean {
 	return Boolean(sel && !sel.isCollapsed && ((sel.anchorNode && el.contains(sel.anchorNode)) || (sel.focusNode && el.contains(sel.focusNode))));
 }
 
-/** Calls `ended` each time a selection that touched `root` is gone (the document's `selectionchange`); it stops listening once `root` has left the page. */
+interface Watch { root: Node; ended(): void; /** The selection touched it at the last change. */ was: boolean; /** It has been on the page. */ seen: boolean }
+let watched: Watch[] = [];
+/** Those still on the page, or not yet on it. */
+const live = () => (watched = watched.filter((w) => ((on) => ((w.seen ||= on), on || !w.seen))(w.root.isConnected)));
+function changed() {
+	for (const w of live()) {
+		const now = selectedIn(w.root), over = w.was && !now;
+		w.was = now;
+		if (over) w.ended();
+	}
+}
+/** Calls `ended` each time a selection that touched `root` is gone (the document's `selectionchange`). A root that has left the page is dropped at the next change, or when another is watched: it would keep its whole conversation. */
 export function onSelectionEnd(root: Node, ended: () => void) {
-	let was = false;
-	const on = () => {
-		if (!root.isConnected) return document.removeEventListener("selectionchange", on);
-		const now = selectedIn(root);
-		if (was && !now) ended();
-		was = now;
-	};
-	document.addEventListener("selectionchange", on);
+	live();
+	watched.push({ root, ended, was: false, seen: root.isConnected });
+	document.addEventListener("selectionchange", changed); // the same function twice is one listener
 }

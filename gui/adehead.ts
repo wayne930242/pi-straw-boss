@@ -53,7 +53,8 @@ export function drawHead(head: HTMLElement, net: Net | undefined, unit: Facts | 
 	// The whole of it is drawn again when the minutes or the state itself change by time alone, as the list turns (adelist.ts `turnsAt`).
 	const next = Math.min(text ? nextMinute(since!, at) : Infinity, unit.ended ? Infinity : restTurns(unit.rest, at));
 	if (next === Infinity) return;
-	const clock = setTimeout(() => head.isConnected && drawHead(head, net, unit, acts), next - at);
+	// A minute at most, however far off: what the clock holds is the whole conversation the header stands in, and a turn can be hours away.
+	const clock = setTimeout(() => head.isConnected && drawHead(head, net, unit, acts), Math.min(next - at, 60_000));
 	(clock as unknown as { unref?(): void } | undefined)?.unref?.(); // as in the list: a test's process is not held by it
 	clocks.set(head, clock);
 }
