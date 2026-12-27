@@ -61,6 +61,13 @@ for (const mode of ['check', 'sender cap', 'by hand', 'server restart after join
 	await first.session.prompt('The crate number is ORCHID-781. Remember it for the next shift.');
 	first.manager.appendCustomEntry('todo/v1', { v: 1, sessionId: first.id, nextId: 2, tasks: [{ id: 1, subject: 'Build window', status: 'pending', metadata: { until: due } }] });
 	const park = { until: due, why: 'CI', watch: { command: 'if [ -e flag ]; then echo done; exit 0; fi; touch flag; exit 75', cwd, minutes: 5 } };
+	if (mode === 'check') {
+		first.faux.setResponses([fauxAssistantMessage([fauxToolCall('boss_wrap', { park })]), fauxAssistantMessage([], { stopReason: 'error', errorMessage: 'provider failed' })]);
+		await first.session.prompt('Pause but answer before closing.');
+		await world.quiet();
+		assert.equal(first.shutdown(), false);
+		assert.equal(loadRecord(recordPath(stateDir, first.manager.getSessionFile()!))?.park, undefined);
+	}
 	first.faux.setResponses([fauxAssistantMessage([fauxToolCall('boss_wrap', { park })]), fauxAssistantMessage('Waiting.')]);
 	await first.session.prompt('Pause for CI.');
 	const result = JSON.stringify(first.session.messages.filter(m => m.role === 'toolResult'));

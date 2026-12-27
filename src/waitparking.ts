@@ -24,31 +24,67 @@ export function mustStayForBoss(facts: { questions: readonly string[]; branch?: 
 	if (facts.draft?.trim()) return 'unsent draft';
 	if (facts.branch && unanswered(facts.branch, boss?.need.split('\n'))) return 'unanswered question or open page to the boss';
 }
-/** Only quoted lines are left out. A question mark in code keeps the tab open too: a parser that skips code can skip his question. */
-const question = (text: string, covered?: string[]) => text.split('\n').some(line => !/^\s*>/.test(line) && /[?？]/.test(line) && !covered?.includes(line.trim()));
+/** Only prose counts. Preserve line boundaries for an explicitly delegated question. */
+function question(text: string, covered?: string[]) {
+	const prose = text.replace(/(```|~~~)[^\n]*\n[\s\S]*?\n[ \t]*\1/g, '\n');
+	return prose.split('\n').some(line => {
+		if (/^\s*>/.test(line) || covered?.includes(line.trim())) return false;
+		const words = line.replace(/`[^`]*`|“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’|(?:^|\s)'[^']*'|https?:\/\/[^\s]+/gi, '…');
+		return /\S[ \t]*[?？](?=$|\s|[\p{Script=Han}！!。])/u.test(words);
+	});
+}
+
+/** Explicit requests waive both clocks, never the obligation to answer the last boss input. */
+export function closeReason(f: { automatic: boolean; idle: number; since: number; answered: boolean }) {
+	if (!f.answered) return 'unanswered';
+	if (f.automatic && f.idle < 10 * 60_000) return 'idle';
+	if (f.automatic && f.since < 30 * 60_000) return 'recent';
+}
+const textOf = (content: unknown) => typeof content === 'string' ? content : Array.isArray(content) ? content.flatMap(p => object(p) && p.type === 'text' && typeof p.text === 'string' ? [p.text] : []).join('') : '';
+export function bossInput(e: unknown): boolean {
+	if (!object(e)) return false;
+	if (e.type === 'custom_message') {
+		if (e.customType === 'better-show') return true;
+		if (e.customType !== 'intercom_message' || !object(e.details) || !object(e.details.message)) return false;
+		const c = e.details.message.content;
+		return object(c) && typeof c.text === 'string' && (fieldsOf(c.text)?.kind === 'wait_card' || parkedAnswer(c.text));
+	}
+	if (e.type !== 'message' || !object(e.message)) return false;
+	const { role, toolName, details, isError } = e.message;
+	if (role === 'user') return true;
+	if (role !== 'toolResult' || isError || object(details) && details.cancelled) return false;
+	if (toolName === 'ask_user_question' || toolName === 'ask_user') return !object(details) || !Array.isArray(details.unanswered) || !details.unanswered.length || Array.isArray(details.answers) && !!details.answers.length;
+	return toolName === 'boss_wait_ask' && object(details) && (details.answered === true || Number(details.settled) > 0);
+}
+/** Read the same input sources after reload as during a turn. A failed turn and a tool call are not replies. */
+export function conversation(branch: readonly unknown[]) {
+	let reply = -1;
+	for (let i = branch.length - 1; i >= 0; i--) {
+		const e = branch[i]; if (!object(e)) continue;
+		const m = object(e.message) ? e.message : undefined;
+		if (bossInput(e)) {
+			const at = typeof m?.timestamp === 'number' ? m.timestamp : Date.parse(String(e.timestamp));
+			return { index: i, at: Number.isFinite(at) ? at : undefined, answered: reply > i, reply };
+		}
+		if (reply < 0 && m?.role === 'assistant' && m.stopReason === 'stop' && textOf(m.content).trim()) reply = i;
+	}
+	return { index: -1, at: undefined, answered: true, reply };
+}
 /** A parking welcome or a later batch contains one escaped line per kept message. */
 export const parkedAnswer = (text: string) => (text.startsWith('sb: you parked this conversation at ') || text.startsWith('Message from ')) && /^Message from (?:wait card|command center \([^\n]+\)): /m.test(text);
 function unanswered(branch: readonly unknown[], covered?: string[]) {
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const e = branch[i];
 		if (!object(e)) continue;
-		if (e.type === 'custom_message' && e.customType === 'intercom_message' && object(e.details) && object(e.details.message)) {
-			const c = e.details.message.content;
-			if (object(c) && typeof c.text === 'string' && (fieldsOf(c.text)?.kind === 'wait_card' || parkedAnswer(c.text))) return false;
-		}
-		// A form or a comment the boss sent from a page.
-		if (e.type === 'custom_message' && e.customType === 'better-show') return false;
-		if (e.type !== 'message' || !object(e.message)) continue;
+		if (e.type !== 'message' || !object(e.message)) { if (bossInput(e)) return false; continue; }
 		const { role, content, toolName, details, isError } = e.message;
-		if (role === 'user') return false;
 		if (role === 'toolResult' && !isError) {
-			if ((toolName === 'ask_user_question' || toolName === 'ask_user') && !(object(details) && details.cancelled)) return Array.isArray(object(details) ? details.unanswered : undefined);
+			if ((toolName === 'ask_user_question' || toolName === 'ask_user') && object(details) && Array.isArray(details.unanswered) && details.unanswered.length) return true;
 			if (toolName === 'show_doc') return true; // opened for him, and nothing came back since
-			if (toolName === 'boss_wait_ask' && object(details) && (details.answered === true || Number(details.settled) > 0)) return false;
 		}
+		if (bossInput(e)) return false;
 		if (role !== 'assistant') continue;
-		const text = typeof content === 'string' ? content : Array.isArray(content) ? content.flatMap(part => object(part) && part.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('') : '';
-		if (question(text, covered)) return true;
+		if (question(textOf(content), covered)) return true;
 	}
 	return false;
 }

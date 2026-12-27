@@ -323,8 +323,16 @@ export function missingAcceptance(item: Item, evidence: unknown): string | undef
 	if (!item.dispatch?.authors?.length) return;
 	const entries: unknown[] = Array.isArray(evidence) ? evidence : [];
 	const passing = (e: unknown) => e && typeof e === 'object' && 'result' in e && e.result === 'pass' && 'command' in e && typeof e.command === 'string' ? e.command.trim() : '';
-	const named = new Set(entries.flatMap(e => passing(e).split(/[^\p{L}\p{N}_.-]+/u).flatMap(word => [word, word.replace(/\.$/, '')])));
-	const missing = item.dispatch.targets?.filter(t => !named.has(t));
+	const verdicts = new Map<string, boolean>();
+	for (const e of entries) {
+		if (!e || typeof e !== 'object' || !('command' in e) || typeof e.command !== 'string') continue;
+		for (const name of e.command.split(/[^a-zA-Z0-9_.-]+/)) {
+			if (!name) continue;
+			// Names are ASCII. Recognise a host label and words beside CJK text, not substrings like stage in backstage.
+			for (const key of [name, name.replace(/\.$/, ''), ...name.split('.')]) verdicts.set(key, !!passing(e));
+		}
+	}
+	const missing = item.dispatch.targets?.filter(t => !verdicts.get(t));
 	if (missing?.length) return `Add passing acceptance evidence for: ${missing.join(', ')}`;
 	if (!passing(entries.at(-1))) return 'Add passing evidence for the landing, or return the item with your observations.';
 }

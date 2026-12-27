@@ -67,8 +67,13 @@ export function registerCarRows(d: CarRowsDeps) {
 		const mine = slipsInText(input.message).filter((s) => !s.over && !s.problems?.length && (s.coordinator ?? d.me()) === d.me());
 		if (!mine.length) return;
 		for (const s of mine) sentHere.add(rideOf(s.app, s.head));
-		const list = sent().filter((s) => !mine.some((m) => m.app === s.app && m.head === s.head));
-		held.set(d.me(), [...list, ...mine.map((m) => ({ app: m.app, head: m.head, tickets: [...m.tickets], at: d.now() }))]);
+		// Only pending forwards can be displaced. A received car keeps its own role until it ends.
+		const list = sent().filter(s => {
+			if (mine.some(m => m.app === s.app && m.head === s.head)) return false;
+			if (!s.branch || !mine.some(m => m.app === s.app && m.branch === s.branch)) return true;
+			sentHere.delete(rideOf(s.app, s.head)); return false;
+		});
+		held.set(d.me(), [...list, ...mine.map((m) => ({ app: m.app, branch: m.branch, head: m.head, tickets: [...m.tickets], at: d.now() }))]);
 	});
 
 	/** Asks the server once: a slip whose car it holds is forgotten, and a slip 15 minutes old that it still does not hold is told to the model, once. A server that does not answer changes nothing. */
@@ -87,7 +92,7 @@ export function registerCarRows(d: CarRowsDeps) {
 			// A busy pi queues follow-ups. Keep the slip here instead: a later poll may see its receipt before pi can read the reminder.
 			if (!ctx?.isIdle()) break;
 			const check = await d.call({ cmd: "cars-rows", session: d.me(), slip: { app: s.app, head: s.head } }).catch(() => undefined);
-			if (check?.ended === true) { held.set(d.me(), sent().filter((x) => x !== s)); continue; }
+			if (check?.ended === true) { sentHere.delete(rideOf(s.app, s.head)); held.set(d.me(), sent().filter((x) => x !== s)); continue; }
 			if (check?.ended !== false || !ctx?.isIdle() || !sent().includes(s)) continue;
 			s.reminded = now;
 			d.pi.sendMessage({ customType: UNRECEIVED, content: unreceivedText(s), display: true, details: { app: s.app, head: s.head, tickets: s.tickets } }, { triggerTurn: true, deliverAs: "followUp" });

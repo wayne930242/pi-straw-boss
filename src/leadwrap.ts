@@ -105,7 +105,7 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 			return cfg.now() - holding.since >= HOLD_MS && !wrote(s.branch(), lead, holding.since);
 		},
 		/** Capture one grant. A later request cannot renew an approval already in flight. */
-		approval(c: ExtensionContext, session: string, receipt = false) {
+		approval(c: ExtensionContext, session: string, receipt = false, received: readonly string[] = []) {
 			if (receipt && (veto() || !local() || s.lead || s.command?.held())) return;
 			const start = epoch, g = receipt ? { session, from: '', expires: cfg.now() + GRANT_MS, todos: structuredClone(snapshotOfBranch(s.branch())) } : grant;
 			if (!g) return;
@@ -114,7 +114,8 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 				if (!branches) throw new Error("no reliable branch answer from the ledger");
 				// A branch that rides in a train is the train's to merge (docs/specs/2026-12-23-car-settle.md).
 				const now = snapshotOfBranch(s.branch()), rides = new Set(isSnapshotV1(now) ? now.tasks.filter(t => ridingLinks(t).length).map(t => t.id) : []);
-				const bad = branches.find(b => b.error !== undefined || (b.state !== "merged" && b.state !== "deleted" && !rides.has(b.id)));
+				const onTrain = (ref: string) => receipt && received.includes(ref.replace(/^refs\/heads\//, ''));
+				const bad = branches.find(b => b.error !== undefined || (b.state !== "merged" && b.state !== "deleted" && !rides.has(b.id) && !onTrain(b.ref)));
 				if (bad) throw new Error(`branch ${bad.ref} is ${bad.state ?? "unread"}`);
 				const [lead, facts] = await Promise.all([readLead(), probe.gather()]);
 				const blockers = probe.verdict(facts);

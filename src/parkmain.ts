@@ -13,7 +13,7 @@ import type { Probe } from './stillruns.ts';
 import type { WrapDeps } from './wrapup.ts';
 import { ledgerOfBranch } from './todo/replay.ts';
 import { commandOwner } from './seat.ts';
-import { type BossWait, deadline, delegation, mustStayForBoss, parkRequest, reminder, waiting } from './waitparking.ts';
+import { type BossWait, bossInput, closeReason, conversation, deadline, delegation, mustStayForBoss, parkRequest, reminder, waiting } from './waitparking.ts';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -38,8 +38,28 @@ function small(c: ExtensionContext) {
 	});
 }
 
-export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string) {
+export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string, refused: (error: unknown) => void) {
 	const { s, pi, role, cfg, guiDir, me } = kit;
+	let idleSince = cfg.now(), lastBoss = -Infinity, seen = -1, liveFrom = -1;
+	const read = () => {
+		const latest = conversation(s.branch());
+		if (latest.index !== seen) {
+			seen = latest.index;
+			if (seen >= 0) lastBoss = Math.max(lastBoss, latest.at ?? cfg.now());
+		}
+		if (liveFrom >= 0 && latest.reply >= liveFrom) liveFrom = -1;
+		return latest.answered && liveFrom < 0;
+	};
+	const spoke = () => { lastBoss = cfg.now(); liveFrom = s.branch().length; };
+	pi.on('session_start', () => { idleSince = cfg.now(); lastBoss = -Infinity; seen = liveFrom = -1; read(); });
+	const barrier = (automatic: boolean) => {
+		const answered = read(), now = cfg.now();
+		return closeReason({ automatic, idle: now - idleSince, since: now - lastBoss, answered });
+	};
+	const requireReply = (automatic = false) => {
+		const reason = barrier(automatic);
+		if (reason) throw new Error(reason === 'unanswered' ? 'Stay open: unanswered message from the boss' : 'Stay open: the tab or the boss was active recently');
+	};
 	const list = (input?: unknown) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string', delegation(input, cfg.now()));
 	const eligible = () => role() === 'main' && !s.isTower && !s.isTrain && !s.lead && !s.command?.held() && !s.remoteOrigin && !d.remote() && !s.openedBy?.startsWith('link:') && d.duty() === 'coordinator' && !leadSessions(guiDir).has(me());
 	const bossReason = async (strict = false, boss?: BossWait) => {
@@ -59,7 +79,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		try { await check(c, { until: deadline(waits, cfg.now()), why: 'wait' }); return text + route; }
 		catch (e) { return `${(e as Error).message}. Stay open; do not ask again.${route}`; }
 	};
-	let pending: { input: unknown; file: string; session: string; closingAt?: number; settling?: boolean } | undefined;
+	let pending: { input: unknown; file: string; session: string; automatic: boolean; closingAt?: number; settling?: boolean } | undefined;
 	let generation = 0;
 	const cancel = (late?: string) => {
 		// pi drains input between shutdown() and session_shutdown. Once asked to quit it cannot stay open.
@@ -79,6 +99,10 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 			if (s.at?.paneId) void report(cfg.run, 'pane', s.at.paneId, { sb_closing: null }).catch(() => {});
 			if (s.saved.wrapped) dropWrapped(kit);
 		}
+	};
+	const beforeQuit = (automatic: boolean) => () => {
+		try { requireReply(automatic); return true; }
+		catch (error) { cancel(); if (automatic) refused(error); else kit.tell((error as Error).message, 'warning'); return false; }
 	};
 	async function check(c: ExtensionContext, input: unknown) {
 		if (!eligible() || s.saved.successor || s.saved.wrapped || s.stopped || s.closing || s.handing || s.rotating) throw new Error('Only a local coordinator main that is neither the lead nor the command center can park');
@@ -112,19 +136,27 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (epoch !== generation || session !== me() || s.file !== file || !eligible() || s.stopped || s.closing) throw new Error('The session changed while parking');
 		return { file, session, park };
 	}
-	async function request(c: ExtensionContext, input: unknown) {
+	async function request(c: ExtensionContext, input: unknown, automatic = false) {
 		if (input === false) {
 			if (s.closing?.quitRequested) throw new Error('Too late to cancel: pi is already quitting');
 			if (!pending && !s.closing?.wrapSession) throw new Error('No parking or wrap to cancel');
 			cancel(); return 'Cancelled. This session stays open.';
 		}
 		if (pending) throw new Error('Parking already requested; cancel with park:false');
+		// A tool call in the current turn can only queue a request: its final answer is not written yet.
+		// No park record or close can start until that turn settles and the answer passes the gate.
+		if (automatic || c.isIdle()) requireReply(automatic);
 		const { file, session } = await check(c, input);
-		pending = { input, file, session };
+		if (automatic || c.isIdle()) requireReply(automatic);
+		pending = { input, file, session, automatic };
 		return 'Parking accepted. End your turn now; new input or boss_wrap {park:false} cancels before close. No pool post or ticket.';
 	}
-	pi.on('input', e => { if (cancel(e.text)) return { action: 'handled' }; });
+	pi.on('input', e => {
+		if (e.source === 'interactive' || e.source === 'rpc') spoke();
+		if (cancel(e.text)) return { action: 'handled' };
+	});
 	pi.on('message_start', ({ message }) => {
+		if (bossInput(message.role === 'custom' ? { ...message, type: 'custom_message' } : { type: 'message', message })) spoke();
 		if ((pending || s.closing?.wrapSession) && (message.role === 'user' || message.role === 'custom')) {
 			// Unlike input intercepted above, pi stores a started message in this very transcript. Wake without a second copy.
 			cancel();
@@ -132,6 +164,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	});
 	pi.on('agent_start', () => { if (pending || s.closing?.wrapSession) cancel(); });
 	pi.on('tool_result', e => {
+		if (bossInput({ type: 'message', message: { ...e, role: 'toolResult' } })) { spoke(); cancel(); }
 		if (e.toolName !== 'intercom') return;
 		const details = e.details as { delivery?: string; reason?: string; recipientLabel?: string } | undefined;
 		const input = e.input as { to?: unknown; action?: string; noWake?: boolean; message?: unknown; attachments?: unknown[] };
@@ -152,25 +185,27 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		setImmediate(async () => {
 			try {
 				if (p !== pending || !c.isIdle() || c.hasPendingMessages()) return void (p === pending && cancel());
+				requireReply(p.automatic);
 				await small(c);
 				if (p !== pending) return;
 				const { file, session, park } = await check(c, p.input);
 				if (p !== pending || file !== p.file || session !== p.session || !c.isIdle() || !s.at.paneId) throw new Error('The session is no longer idle');
+				requireReply(p.automatic);
 				parkRole(guiDir, file, s.at.paneId, p.closingAt = cfg.now(), park);
-				const refused = d.closeSelf(false, 'park'); if (refused) throw new Error(refused);
+				const refused = d.closeSelf(false, 'park', beforeQuit(p.automatic)); if (refused) throw new Error(refused);
 			} catch (e) {
-				if (p === pending) { cancel(); kit.tell(`Not parked: ${(e as Error).message}`, 'warning'); }
+				if (p === pending) { cancel(); if (p.automatic) refused(e); else kit.tell(`Not parked: ${(e as Error).message}`, 'warning'); }
 			}
 		});
 	};
-	pi.on('agent_settled', (_, c) => settle(c));
+	pi.on('agent_settled', (_, c) => { idleSince = cfg.now(); read(); settle(c); });
 	async function afterReceipt(c: ExtensionContext) {
 		const waits = list();
 		if (!waits.open.length) return 'done';
 		if (waits.refusal || !c.isIdle() || pending) return 'busy';
-		await request(c, { until: deadline(waits, cfg.now()), why: 'The train owns the car; only independent waits remain.' });
+		await request(c, { until: deadline(waits, cfg.now()), why: 'The train owns the car; only independent waits remain.' }, true);
 		settle(c);
 		return 'parking';
 	}
-	return { hint, request, checkBoss, afterReceipt, requested: () => !!pending };
+	return { hint, request, checkBoss, afterReceipt, barrier, requireReply, beforeQuit, requested: () => !!pending };
 }

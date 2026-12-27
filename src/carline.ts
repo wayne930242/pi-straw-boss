@@ -13,7 +13,7 @@ export interface CarRowV1 { id: string; item?: string; group?: string; tickets: 
 /** The phases of a car that is on its way: sent, waiting for a train, or on one. */
 export const ON_ITS_WAY: ReadonlySet<CarRowV1["phase"]> = new Set(["sent", "waiting", "riding"]);
 /** A slip this session sent that no integrator has received yet, as the session remembers it. */
-export interface SentSlip { app: string; head: string; tickets: string[]; at: number; reminded?: number }
+export interface SentSlip { app: string; branch?: string; head: string; tickets: string[]; at: number; reminded?: number }
 /** What the rows are placed by: a todo's id, subject, status and uid. */
 export interface TodoRef { id: number; subject: string; status: string; uid?: string }
 

@@ -139,6 +139,12 @@ for (const state of ["landed", "dropped"] as const) test(`a ${state} car outlive
 	} finally { car.done(); }
 });
 
+test('CH2-F003: a replaced head stops holding the wrap even after the server forgets the forward', async () => {
+	const w = world(() => []); w.shared(w.slip); w.tick(MIN);
+	w.shared(w.slip.replace(SHA_C, SHA_B)); w.tick(REMIND_MS); await w.rows.refresh();
+	assert.deepEqual(w.rows.sentHere(), [`rest-api-v3 ${SHA_B}`]);
+	assert.deepEqual(w.sent.map(s => s.message.details), [{ app: 'rest-api-v3', head: SHA_B, tickets: ['MP-5810'] }]);
+});
 test("a resent slip passes 15 minutes while the coordinator is busy, then is received before its follow-ups run", async () => {
 	let held: CarFact[] = [];
 	const w = world(() => held);

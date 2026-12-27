@@ -3,14 +3,28 @@ import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { acceptanceAction, carDuty, type DutyItem, type Fate } from '../src/server/carduty.ts';
-import { claimItem, finishItem, purgeItems } from '../src/pool/store.ts';
+import { claimItem, finishItem, purgeItems, returnItem } from '../src/pool/store.ts';
 import { dropPost } from '../src/pool/drop.ts';
 import { HOUR, MIN, main, scene, type Scene, TOWER } from './car-scene.ts';
 import { SHA_A as A, SHA_B as B } from './train-fixtures.ts';
 
 const a: Fate = { id: 'A', state: 'landed', at: 0 }, b: Fate = { id: 'B', state: 'landed', at: MIN }, open: Fate = { id: 'B', state: 'open' };
 const item: DutyItem = { id: 'one', ids: ['A'], state: 'waiting', since: 0 };
+const two: DutyItem = { ...item, id: 'two', ids: ['B'] }, c: Fate = { id: 'C', state: 'landed', at: 2 * MIN }, sibling: Fate = { id: 'C', state: 'open' };
 const table: [Fate[], DutyItem[], number, object][] = [
+	[[{ id: 'A', state: 'out' }], [], 30, { kind: 'settled' }],
+	[[a, b, sibling], [item], 5, { kind: 'wait' }],
+	[[a, b, sibling], [item], 10, { kind: 'extend', item: 'one', ids: ['B'], missing: ['C'] }],
+	[[a, b], [{ ...item, state: 'dropped' }], 20, { kind: 'post', ids: ['B'], missing: [] }],
+	[[a, b], [{ ...item, state: 'archived' }], 20, { kind: 'post', ids: ['B'], missing: [] }],
+	[[a, b], [{ ...item, state: 'held' }], 20, { kind: 'post', ids: ['B'], missing: [] }],
+	[[a, b], [{ ...item, state: 'held' }, two], 120, { kind: 'remind', item: 'two' }],
+	[[a], [{ ...item, state: 'held' }], 120, { kind: 'wait' }],
+	[[a, b, c], [{ ...item, state: 'claimed' }, two], 20, { kind: 'extend', item: 'two', ids: ['C'], missing: [] }],
+	[[a, b], [{ ...item, state: 'done' }, two], 120, { kind: 'remind', item: 'two' }],
+	[[a, b], [{ ...item, state: 'dropped' }, { ...two, state: 'claimed' }], 120, { kind: 'wait' }],
+	[[a, b], [{ ...item, state: 'done' }, { ...two, state: 'archived' }], 120, { kind: 'settled' }],
+	[[a, open], [{ ...item, state: 'done' }], 120, { kind: 'wait' }],
 	[[open], [], 30, { kind: 'wait' }],
 	[[a, open], [], 9, { kind: 'wait' }],
 	[[a, open], [], 10, { kind: 'post', ids: ['A'], missing: ['B'] }],
@@ -56,6 +70,20 @@ for (const state of ['waiting', 'claimed', 'done'] as const) test(`F002: late ca
 	assert.equal(late.length, 1); assert.equal(late[0]!.state, 'open'); assert.ok(late[0]!.dispatch?.authors?.includes('second'));
 	assert.equal(t.items().filter(x => x.task.description?.includes('inspect row')).length, 1);
 	assert.equal(t.w.cars.book.acceptances().get(`acme/${code}`)?.state, 'waiting');
+});
+test('CH2-F005: a held item covers only the first car and the lead hears of the new item', async () => {
+	const { t, send } = await rig(); await send(A); await send(B, other);
+	await t.set('landed', A); await t.tick(); const id = t.items()[0]!.id;
+	for (let i = 0; i < 3; i++) {
+		const got = claimItem(t.w.stateDir, t.key, id, { by: 'lead', now: t.w.now() }); assert.ok('n' in got);
+		returnItem(t.w.stateDir, t.key, id, { n: got.n, now: t.w.now(), why: 'row missing' }); await t.tick(MIN);
+	}
+	assert.ok(t.item(id).dispatch?.held);
+	await t.set('landed', B, 'web', { carrier: code }); await t.tick();
+	assert.equal(t.item(id).dispatch?.receipts?.length, 1); const added = t.items().find(it => it.id !== id)!;
+	assert.ok(t.sent.some(s => s.to === 'lead' && s.text.includes(added.id) && s.text.includes('inspect EXPORT')));
+	await t.tick(2 * HOUR); await t.tick(MIN);
+	assert.equal(t.sent.filter(s => s.to === 'lead' && /Unclaimed/.test(s.text) && s.text.includes(added.id)).length, 1);
 });
 test('F001: a broken lookup cannot stop another train in the same look', async () => {
 	const { t, send } = await rig(); await send(A); await send(B, other);
@@ -112,11 +140,31 @@ test('F009: no todo taken, tell the live author of the landing, not the acceptan
 	await t.set('landed', A); await m.look(); await t.tick(MIN);
 	assert.ok(t.sent.some(s => s.to === author && /landed/.test(s.text) && !s.text.includes('inspect list')));
 });
+test('CH2-F003: only a slip the integrator could still receive holds the role', async () => {
+	const { t, send } = await rig();
+	const m = await main(t, 'writer'); m.send(A, { todo: 'none', then: 'none', handoff: 'none' }); await send(B, code, m);
+	const rows = async (sent: string[]) => (await t.w.call({ cmd: 'cars-rows', session: m.id, handoffs: true, sent }))?.receipts as unknown[];
+	assert.equal((await rows([`web ${A}`, `web ${B}`])).length, 1);
+	assert.equal((await rows([`web ${B}`, `web ${'c'.repeat(40)}`])).length, 0);
+	t.w.cars.ended = (_, slip) => (slip as { head: string }).head === 'c'.repeat(40);
+	assert.equal((await rows([`web ${B}`, `web ${'c'.repeat(40)}`])).length, 1);
+	m.send(A, { todo: 'none', then: 'none', handoff: 'none' });
+	assert.equal((await rows([`web ${A}`, `web ${B}`])).length, 0, 'the newest slip revives a previously replaced head');
+});
+test('CH2-F009: a brief lead absence does not move a repair or a landing to the tower', async () => {
+	const duty: { lead?: string } = { lead: 'lead' }, { t, send } = await rig({ duty }); await send(A); await send(B, other);
+	await t.set('landed', A); await t.tick(); duty.lead = undefined; await t.set('returned', B); await t.tick(); await t.tick(2 * MIN);
+	assert.equal(t.sent.filter(s => s.to === TOWER).length, 0); duty.lead = 'lead'; await t.tick(MIN);
+	assert.ok(t.sent.some(s => s.to === 'lead' && /gate red/.test(s.text))); assert.equal(t.items()[0]!.dispatch!.offers.length, 1);
+});
 test('F010: without a checkout tell the workspace tower, then the head if absent', async () => {
 	const { t, send } = await rig({ duty: { noCheckout: true, head: 'head' } }); await send(A); await t.set('landed', A); await t.tick();
+	assert.ok(!t.sent.some(s => s.to === TOWER)); await t.tick(3 * MIN);
 	assert.ok(t.sent.some(s => s.to === TOWER && /inspect row/.test(s.text))); t.live.delete(TOWER); t.live.add('head');
-	await send(B, other); await t.set('landed', B); await t.tick(); await t.tick();
+	await send(B, other); await t.set('landed', B); await t.tick(); await t.tick(3 * MIN);
 	assert.equal(t.sent.filter(s => s.to === 'head' && /EXPORT/.test(s.text)).length, 1);
+	const copy = t.lives()[0]!.file.handoff!; t.w.tick(5 * 24 * HOUR); await t.restart(); await t.tick();
+	assert.equal(t.lives().length, 0); assert.ok(!existsSync(copy));
 });
 test('F013: missing copy is reported; only a settled receipt loses its saved copy', async () => {
 	const { t, send } = await rig(); await send(A); await send(B, other);

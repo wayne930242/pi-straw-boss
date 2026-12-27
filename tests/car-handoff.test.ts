@@ -102,6 +102,8 @@ test('receipt releases the author, a restart before posting keeps both cars and 
 	assert.equal(finishItem(t.w.stateDir, t.key, item.id, { n: retry.n, now: t.w.now(), why: 'checked independently', evidence: [{ command: 'preview and backstage', result: 'pass' }] }), undefined);
 	assert.match(missingAcceptance(item, [{ command: 'preview and backstage', result: 'pass' }])!, /stage$/);
 	assert.equal(missingAcceptance(item, [{ command: 'preview', result: 'pass' }, { command: 'stage', result: 'pass' }]), undefined);
+	assert.match(missingAcceptance(item, [{ command: 'stage ok', result: 'pass' }, { command: 'stage broken', result: 'fail' }, { command: 'preview', result: 'pass' }])!, /stage$/);
+	assert.equal(missingAcceptance(item, [{ command: '已在stage驗收 https://preview.example.test', result: 'pass' }]), undefined);
 	const done = finishItem(t.w.stateDir, t.key, item.id, { n: retry.n, now: t.w.now(), evidence: [{ command: 'independent reader checked stage and preview', result: 'pass', at: new Date(t.w.now()).toISOString() }] });
 	assert.equal(done?.state, 'done'); await t.tick(); assert.equal(t.items().length, 1);
 	assert.equal(board().state, 'accepted'); assert.equal(t.items()[0]!.task.evidence?.length, 1);
@@ -110,7 +112,7 @@ test('receipt releases the author, a restart before posting keeps both cars and 
 test('no lead: tower places it. Busy sender keeps other work and only the old slip comes back', async () => {
 	const { t, m, receive } = await world(); await receive(); await receive(B, 'legacy action', true);
 	await m.call({ action: 'create', subject: 'another task' });
-	await t.set('landed', A); await t.set('landed', B); await m.look(); await t.tick();
+	await t.set('landed', A); await t.set('landed', B); await m.look(); await t.tick(); await t.tick(180_000);
 	assert.equal(m.task(3).status, 'pending');
 	assert.equal(m.tasks().filter(x => x.subject.includes('legacy action')).length, 1);
 	assert.ok(!m.tasks().some(x => x.subject.includes('verify saved row')));
@@ -162,9 +164,24 @@ test('the idle main checks its receipt, wraps without a dialog and retains only 
 	} finally { await w.stopAll(); }
 });
 
+test('CH2-F003: explicit wrap after a reload keeps an open receipt even without local slip or todo history', async () => {
+	const { t } = await world('lead'), w = new Factory();
+	const text = `${slip({ coordinator: author, accept: 'none' })}\nthen: none\ntodo: none`;
+	const send = slipsOf({ rides: async () => new Set(), todos: () => [], me: () => author });
+	t.slip((await send(text)).message, author); await t.set('received', A); await t.tick();
+	try {
+		w.carReply = async r => r.cmd === 'cars-rows' ? (await t.w.call(r)) ?? { ok: false } : { ok: true, rows: [], towers: [], watches: [] };
+		await w.tower('tower-wA', 'wA:t9', 'wA:p9').start(); const a = await w.tab(author, 1, 'coordinator', []);
+		const wrap = a.tool('boss_wrap', { summary: 'Handed over.' });
+		await until(() => a.dialogs.length, 'wrap confirmation'); a.dialogs.at(-1)!.settle(true); await wrap;
+		await until(() => a.stopped, 'explicit wrap'); await a.stop();
+		assert.deepEqual(loadRecord(recordPath(w.stateDir, a.file!))?.ended?.cars, t.lives().map(l => receiptId(l.file)));
+	} finally { await w.stopAll(); }
+});
+
 test('a receipt leaves a separate date wait parked, not wrapped or posted', async () => {
 	const { t, m, receive } = await world('lead'); await receive();
-	const w = new World(), root = t.w.root, cwd = t.project, now = Date.now();
+	const w = new World(), root = t.w.root, cwd = t.project; let now = Date.now();
 	const file = join(root, 'sessions', `time_${author}.jsonl`), looks: (() => Promise<void>)[] = [];
 	mkdirSync(join(root, 'sessions'), { recursive: true });
 	writeFileSync(file, JSON.stringify({ type: 'session', version: 3, id: author, cwd }) + '\n');
@@ -179,7 +196,12 @@ test('a receipt leaves a separate date wait parked, not wrapped or posted', asyn
 		await a.start(); await a.call('boss_promote'); writeFileSync(join(w.stateDir, 'config.json'), '{}');
 		const untilAt = now + 4 * HOUR;
 		ledger.commit([...m.tasks(), { id: 2, subject: 'Build window', status: 'pending', metadata: { waitsOn: 'timer', until: new Date(untilAt).toISOString() } }]);
-		await looks.at(-1)!();
+		await a.fire('input', { source: 'interactive', text: 'Fix the header.' });
+		a.transcript.push({ type: 'message', message: { role: 'user', content: 'Fix the header.' } }, { type: 'message', message: { role: 'assistant', stopReason: 'error', content: [] } });
+		await a.fire('agent_settled', {}); now += HOUR; await looks.at(-1)!(); assert.ok(!a.stopped);
+		a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'stop', content: 'Done.' } }); await a.fire('agent_settled', {});
+		now += 9 * 60_000; await looks.at(-1)!(); assert.ok(!a.stopped);
+		now += 60_000; await looks.at(-1)!();
 		await until(() => a.stopped, 'park after the receipt'); await a.stop();
 		const role = loadRecord(recordPath(w.stateDir, file));
 		assert.equal(role?.ended?.reason, 'parked'); assert.equal(role?.park?.until, untilAt);
@@ -202,6 +224,7 @@ test('a new slip with then: none hands over even without a todo; a fast landing 
 		await t.set('received', A, 'web', { train: code }); await t.set('landed', A); await t.tick();
 		await w.look(8, author); assert.ok(!w.broker.delivered.some(msg => msg.message.includes('wrapped up')));
 		await a.fire('input', { source: 'interactive', text: 'Question' });
+		a.transcript.push({ type: 'message', message: { role: 'user', content: 'Question', timestamp: w.now } }, { type: 'message', message: { role: 'assistant', stopReason: 'stop', content: 'Done.' } });
 		await w.look(29, author); assert.ok(!w.broker.delivered.some(msg => msg.message.includes('wrapped up')));
 		await a.fire('agent_settled', {}); await w.look(9, author);
 		assert.ok(!w.broker.delivered.some(msg => msg.message.includes('wrapped up')));

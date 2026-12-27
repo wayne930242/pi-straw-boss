@@ -13,7 +13,7 @@ import { iso } from './phrase.ts';
 
 const LATE = 2 * 3600000, SIBLING_WAIT = 10 * 60_000;
 export type Fate = { id: string; state: 'open' | 'out' } | { id: string; state: 'landed'; at: number; steps?: false };
-export interface DutyItem { id: string; ids: string[]; state: 'waiting' | 'claimed' | 'done' | 'dropped' | 'archived'; since: number; reminded?: boolean }
+export interface DutyItem { id: string; ids: string[]; state: 'waiting' | 'claimed' | 'held' | 'done' | 'dropped' | 'archived'; since: number; reminded?: boolean }
 type Action = { kind: 'wait' | 'settled' } | { kind: 'remind'; item: string } | ({ kind: 'post' } | { kind: 'extend'; item: string }) & { ids: string[]; missing: string[] };
 
 /** Receipt ids, never just a train code, decide which cars a checker saw. */
@@ -27,7 +27,7 @@ export function acceptanceAction(cars: readonly Fate[], items: readonly DutyItem
 	}
 	const late = items.find(i => i.state === 'waiting' && !i.reminded && now - i.since >= LATE);
 	if (late) return { kind: 'remind', item: late.id };
-	return { kind: ids.length || missing.length || items.some(i => i.state === 'claimed' || i.state === 'waiting') ? 'wait' : 'settled' };
+	return { kind: ids.length || missing.length || items.some(i => i.state === 'claimed' || i.state === 'waiting' || i.state === 'held') ? 'wait' : 'settled' };
 }
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -52,7 +52,7 @@ const closed = (s?: Acceptance) => s?.closed || s?.state === 'accepted';
 interface Batch extends DutyItem { pool: string; item?: Dispatched }
 function batch(pool: string, item: Dispatched, cars: Landed[]): Batch {
 	const ids = item.dispatch.receipts ?? cars.filter(c => c.life.notice?.todo?.acceptance?.item === item.id || item.dispatch.body.includes(c.life.file.handoff!)).map(c => c.id);
-	return { pool, item, id: item.id, ids, state: item.state === 'open' ? 'waiting' : item.state === 'done' || item.state === 'dropped' ? item.state : 'claimed',
+	return { pool, item, id: item.id, ids, state: item.state === 'open' ? item.dispatch.held || item.dispatch.withdrawn ? 'held' : 'waiting' : item.state === 'done' || item.state === 'dropped' ? item.state : 'claimed',
 		since: item.claim?.at ?? item.last?.at ?? (item.dispatch.returned?.giveBack ? item.dispatch.returned.at : item.posted.at),
 		reminded: cars.some(c => ids.includes(c.id) && !!c.life.notice?.todo?.done.late) };
 }
@@ -101,6 +101,16 @@ export async function carDuty(d: NoticeDeps) {
 		const sent = await d.intercom()?.send(to, { messageId: `car-duty-${digest(key)}`, text: message }).catch(() => undefined);
 		return sent?.delivered === true && (target || sent.delivery === 'socket_delivered');
 	};
+	// A broker look can miss the lead during a reload. Keep the first miss across ticks and server restarts.
+	const waitForLead = ({ life, end }: Landed, lead?: string) => {
+		const first = life.notice?.todo?.done.noLead;
+		if (lead) {
+			if (first) d.book.updateTodo(life.project, life.key, end, t => { delete t.done.noLead; });
+			return false;
+		}
+		if (!first) d.book.updateTodo(life.project, life.key, end, t => { t.done.noLead = { at: iso(now), how: 'missing' }; });
+		return !first || now - Date.parse(first.at) < 3 * 60_000;
+	};
 	const fail = (train: string, error: unknown) => d.log?.('cars-duty', { train, error: String(error).slice(0, 200) });
 	const successors = new Map<string, string>();
 	const successor = async (id: string) => {
@@ -124,6 +134,7 @@ export async function carDuty(d: NoticeDeps) {
 			if (!back) { mark(car, 'rework', 'replaced'); continue; }
 			const workspace = end.by.workspace ?? file.states[0]?.by.workspace ?? d.head?.(); if (!workspace) continue;
 			const tower = d.tower(workspace), lead = (await route(project, workspace))?.lead, to = lead ?? tower;
+			if (waitForLead(car, lead)) continue;
 			if (await tell(end, tower, to, `Rework belongs to you. ${reason} ${existing ? `Place existing pool item ${existing.id}; do not duplicate it. ` : ''}Author ${who}${role ? ' is being reopened' : ' may already be working on it'}; check before assigning another repair.`, `back:${id}:${end.at}`)) mark(car, 'rework', to);
 		} catch (error) { fail(key, error); }
 	}
@@ -133,6 +144,7 @@ export async function carDuty(d: NoticeDeps) {
 			const { life, end } = cars[0]!, { project, file } = life, workspace = end.by.workspace ?? file.states[0]?.by.workspace ?? d.head?.();
 			if (!workspace) throw new Error('No workspace or head tower for acceptance');
 			const place = await route(project, workspace), tower = d.tower(workspace);
+			const waitingForLead = waitForLead(cars[0]!, place?.lead);
 			const landed = lives.filter(l => `${l.project}/${train(l.file)}` === key && endOf(l.file)?.state === 'landed');
 			const writers = [...new Set(landed.map(l => l.file.coordinator))];
 			const authors = [...new Set([...writers, ...await Promise.all(writers.map(successor))])];
@@ -144,7 +156,7 @@ export async function carDuty(d: NoticeDeps) {
 			const subset = (ids: string[]) => cars.filter(c => ids.includes(c.id));
 			if (!place || !poolEnabled(dir)) {
 				const due = cars.filter(c => !c.life.notice?.todo?.done.placed && !c.life.notice?.todo?.acceptance);
-				if (!due.length || acceptanceAction(facts, [], now).kind !== 'post') continue;
+				if (waitingForLead || !due.length || acceptanceAction(facts, [], now).kind !== 'post') continue;
 				const body = `No project pool available. Place this acceptance directly.\n${bodyOf(key, due, missing)}`;
 				const head = d.head?.(), fallback = head && head !== workspace ? d.tower(head) : undefined;
 				// A vanished workspace's mailbox can still queue a message. Prefer a live head to that queue.
@@ -165,7 +177,7 @@ export async function carDuty(d: NoticeDeps) {
 				const data = { authors, receipts: covered.map(c => c.id), targets: [...new Set(covered.flatMap(targetsOf))] };
 				if (prior) {
 					const changed = updateItem(dir, prior.pool, prior.id, undefined, it => {
-						if (it.state !== 'open' || it.claim || !isDispatched(it) || it.dispatch.body !== prior.item!.dispatch.body) return;
+						if (it.state !== 'open' || it.claim || !isDispatched(it) || it.dispatch.held || it.dispatch.withdrawn || it.dispatch.body !== prior.item!.dispatch.body) return;
 						const dispatch = { ...it.dispatch, ...data, body };
 						return { ...it, dispatch, task: dispatchTask(dispatch, place.checkout, it.task) };
 					});
@@ -183,22 +195,23 @@ export async function carDuty(d: NoticeDeps) {
 				const covered = subset(b.ids), { item, id, since } = b;
 				if (!covered.length || covered.every(c => closed(c.life.notice?.todo?.acceptance))) continue;
 				const dropped = b.state === 'archived' || b.state === 'dropped';
+				if (dropped && waitingForLead) continue;
 				if (dropped && !await tell(end, tower, to, `Acceptance ${id} for ${key} was ${b.state}. No replacement was posted.`, `${id}:closed`)) continue;
-				const failed = dropped || item?.dispatch.returned?.giveBack;
+				const failed = dropped || b.state === 'held' || item?.dispatch.returned?.giveBack;
 				const late = b.state === 'waiting' && (b.reminded || now - since >= LATE);
 				const status: Acceptance = { item: id, state: dropped ? 'failed' : b.state === 'done' ? 'accepted' : b.state === 'claimed' ? 'checking' : failed ? 'failed' : 'waiting', since, by: item?.claim?.by ?? item?.last?.by, ...(late && { late: true }), ...(dropped && { closed: true }) };
 				for (const c of covered) {
 					const previous = c.life.notice?.todo?.acceptance;
 					if (!previous || previous.item !== id || previous.state !== status.state || previous.by !== status.by || previous.since !== since || previous.late !== status.late || previous.closed !== status.closed) d.book.updateTodo(project, c.life.key, c.end, t => { t.acceptance = status; t.done.then = { at: iso(now), how: id }; });
 				}
-				if (!item || b.state !== 'waiting' || item.dispatch.held || item.dispatch.withdrawn) continue;
+				if (!item || b.state !== 'waiting' || waitingForLead) continue;
 				if (action.kind === 'remind' && action.item === id && await tell(end, tower, to, `Unclaimed for two hours: acceptance of ${key} (${id}). Assign one independent acceptor.`, `${id}:late`)) for (const c of covered) mark(c, 'late', to);
 				const round = item.dispatch.round, placed = `${round}:${to}:${digest(b.ids.join())}`;
 				if (covered.every(c => c.life.notice?.todo?.done.placed?.how === placed)) continue;
 				const offer = pendingOffer(item.dispatch), dlv = (target: string) => digest(`${id}:${round}:${target}`);
 				if (offer && offer.to !== to && offer.dlv !== dlv(offer.to)) continue;
 				const changed = updateItem(dir, b.pool, id, undefined, it => {
-					if (!isDispatched(it) || it.state !== 'open' || it.dispatch.round !== round || pendingOffer(it.dispatch)?.dlv !== offer?.dlv) return;
+					if (!isDispatched(it) || it.state !== 'open' || it.dispatch.held || it.dispatch.withdrawn || it.dispatch.round !== round || pendingOffer(it.dispatch)?.dlv !== offer?.dlv) return;
 					const next = offer && offer.to !== to ? withOutcome(it, 'failed', now, 'lead changed') : it;
 					return to === tower || offer?.to === to ? next : withOffer(next, { to, at: now, by: 'sb', tower, dlv: dlv(to) });
 				});

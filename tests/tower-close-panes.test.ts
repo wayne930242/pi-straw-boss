@@ -140,6 +140,13 @@ test("RV-F001: a wrapped main that takes new input after its wrap loses the mark
 	assert.equal(b2.stopped, false);
 });
 
+test('CH2-F002: a stored wrap mark is not an answer to later boss input', async () => {
+	const { m, b2 } = await wrappedTown();
+	b2.transcript.push({ type: 'message', message: { role: 'user', content: 'Fix the header.' } }, { type: 'message', message: { role: 'assistant', stopReason: 'error', content: [] } });
+	await assert.rejects(m.tool('boss_close_wrapped', { main: 'b2' }), /unanswered/);
+	assert.equal(b2.stopped, false);
+});
+
 test("A1: the workspace's tower closes a main the boss opened once it sent its wrap milestone; without the mark it is still refused", async () => {
 	const { towerB, b2 } = await wrappedTown();
 	const result = await towerB.tool("boss_close_main", { main: "b2" });

@@ -120,7 +120,11 @@ for (const how of ["time", "turn", "todo", "input", "seat", "message"]) test(`a 
 	if (how === "time") w.now += 30 * MIN;
 	if (how === "turn") { await main.fire("agent_settled"); await main.fire("agent_start"); }
 	if (how === "todo") main.emit("todo:changed", { sessionId: main.id, tasks: [] });
-	if (how === "input") await main.fire("input", { source: "interactive", text: "more" });
+	if (how === 'input') {
+		await main.fire('input', { source: 'interactive', text: 'more' });
+		await assert.rejects(wrap(main), /unanswered/);
+		main.transcript.push({ type: 'message', message: { role: 'user', content: 'more' } }, { type: 'message', message: { role: 'assistant', content: 'Done.', stopReason: 'stop' } });
+	}
 	if (how === "seat") await duty(lead);
 	if (how === "message") await main.fire("message_start", { message: { role: "custom", customType: "intercom_message" } });
 	assert.match(await ask(main), /not now/);

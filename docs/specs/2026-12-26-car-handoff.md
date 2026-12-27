@@ -11,8 +11,13 @@ At receipt sb keeps a private copy until the settled car record expires.
 
 The last receipt completes the todo, even if the author already marked it done.
 Continue ready work or [park for an independent wait](2026-12-26-wait-parking.md).
-With nothing left, sb wraps after ten minutes idle and thirty minutes without a message from the boss in the tab.
-An unanswered slip, an open question or card, or a running child prevents that wrap.
+Before sb wraps or parks a tab on its own, with or without a car, the tab must have been idle for ten minutes and the boss silent for thirty.
+Keyboard input, page comments, form replies and phone answers all count.
+An explicit request from the boss or agent waives both timers.
+In either case sb checks before starting and again before quitting that the last message from the boss got a normal reply.
+A slip still awaiting receipt, an open question or card, or a running child prevents automatic closure.
+A replaced or ended slip no longer waits for receipt.
+If a check fails, sb records the reason once and leaves the usual idle reminder on.
 The milestone names the car and head. The role keeps `ended.reason: handed-over-car` and the receipt ids. Cleanup skips their branches and worktrees.
 A return before receipt stays with the author. After receipt the lead decides who repairs it.
 A return wakes the author or its successor with the reason. A missed broker look gets a second look before escalation.
@@ -23,12 +28,16 @@ Landing releases the role without waking it. If sb could not match a todo, it te
 
 One pool item lists the carrying train's receipt ids, steps, private files, commits and verified targets. It flags missing copies.
 Ten minutes after the first landing, sb names missing cars and assigns the landed ones.
-A late car extends an unclaimed item. Otherwise a separate item covers only new receipts.
+A late car extends an unclaimed item unless it is on hold for the boss.
+Otherwise the lead hears about a separate item covering only new receipts.
 A dropped or archived item settles its own receipts and the lead hears once.
 The lead or its replacement assigns one independent checker. Authors and their successors cannot accept.
-Without a lead the workspace tower places the work. Without a checkout sb sends the steps directly, trying the head tower if necessary.
+If the lead is absent for three minutes, the workspace tower places the check or repair.
+Without a checkout sb sends the steps directly, trying the head tower if necessary.
+Delivery ends tracking for that check.
 The board shows the outstanding check and flags it after two hours unclaimed. The duty hears once.
-Passing evidence must name every verified target. Return failures with observations and ask questions in the checker's or lead's tab.
+The last evidence entry for each verified target must pass.
+Return failures with observations and ask questions in the checker's or lead's tab.
 Acceptance grants no deployment or customer-ticket permission. The work order's writer closes tickets.
 
 ## Compatibility and rollback

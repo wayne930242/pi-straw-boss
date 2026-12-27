@@ -524,7 +524,11 @@ test("a main a tower opened wraps with no dialog, tells the tower in a milestone
 		world.herdr.pane("wA:p1").tokens = { ...world.herdr.pane("wA:p1").tokens, sb_open_main: "1", sb_opened_by: "asker-1" };
 		await a.start();
 		await settle();
-		if (typed === "sent") a.transcript.push({ type: "message", message: { role: "user", content: "also look at the footer" } } as never);
+		if (typed === 'sent') {
+			a.transcript.push({ type: 'message', message: { role: 'user', content: 'also look at the footer' } });
+			await assert.rejects(a.tool('boss_wrap', { summary: 'Done.' }), /unanswered/);
+			a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'stop', content: 'Checked the footer.' } });
+		}
 		if (typed === "draft") a.terminalEditor().key("a", "also look at the foo");
 		const wrapped = a.tool("boss_wrap", { summary: "Shipped MP-3." });
 		if (typed) { await until(() => a.dialogs.length === 1, "the boss is asked"); a.dialogs[0]!.settle(true); }

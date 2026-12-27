@@ -15,6 +15,7 @@ import { rehydrator } from "../src/server/carrehydrate.ts";
 import { postSteps, ridingItem, stepsListed } from "../src/server/carsteps.ts";
 import { CarTodos } from "../src/server/cartodos.ts";
 import { linkEnds } from "../src/server/linkends.ts";
+import { endedSlip } from '../src/server/trainyard.ts';
 import { createPoolWatch } from "../src/server/poolwatch.ts";
 import { rideOf, slipTodos } from "../src/sliptodo.ts";
 import { snapshotScan } from "../src/todo.ts";
@@ -41,6 +42,7 @@ export async function scene(o: { pool?: boolean; duty?: { lead?: string; noCheck
 	const start = (book: CarBook) => {
 		w.cars.book = book;
 		w.cars.handovers = async () => new Map(Object.entries(heirs));
+		w.cars.ended = (session, slip) => endedSlip(w.stateDir, book, session, slip);
 		Object.assign((book as unknown as { landing: object }).landing, { unlanded: async () => ({}), endsReceived: async () => {}, landed: async () => {} });
 		Object.assign(book, { deploymentFor: () => ({ targets: [] }) });
 		const todos = (w.cars.todos = new CarTodos({ book, now: w.now, successor, departures: () => book.departures(), over: linkEnds(w.stateDir, () => book.waitCars(), w.now), stray: (uid, session, copy) => strayWord(w.stateDir, uid, session, w.now(), copy) }));

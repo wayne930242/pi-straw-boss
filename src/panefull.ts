@@ -159,7 +159,7 @@ export function createStrawBoss(deps: Deps = {}) {
 				if (s.lead && !s.stopped) mainDuty.change("standing", "the boss closed the lead", false);
 			}, error => kit.tell(String(error), "warning")) : undefined;
 			await Promise.allSettled([exit, closeout()]);
-		});
+		}, (): boolean => wrap.wrappedGuard());
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn, acceptsAbort: proof => trainGuard?.acceptsAbort(proof) === true });
 		const factory = factoryChannel(kit), leaveFactory = factoryExit(kit, reach, factory, () => Boolean(s.remoteOrigin || link.remoteScope()));
 		const wrap = createWrapUp(kit, { reach, factory, closeSelf, here: host.here, sentHere: carRows.sentHere,

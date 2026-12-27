@@ -89,6 +89,7 @@ test('a parked reply through the command center covers the earlier question, ord
 	w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: 'Which file?' } }, mail('Other news.'));
 	await assert.rejects(w.ask(), /unanswered/);
 	w.a.transcript.push(mail(`The boss's words through the command center at noon: "blue.csv"`, '0123456789abcdef'));
+	await assert.rejects(w.ask(), /unanswered/); w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: 'Got it.', stopReason: 'stop' } });
 	await w.ask(); await w.a.tool('boss_wrap', { park: false });
 });
 test('card alone gets an idle parking hint', async t => {
@@ -226,17 +227,18 @@ for (const texts of [['要直接部署到正式機嗎？', '收到，車已落�
 	for (const text of texts) w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text }] } }, { type: 'custom_message', customType: 'intercom' });
 	assert.doesNotMatch(String((await w.look())[0]?.content), /boss_wrap/);
 	await assert.rejects(w.ask(), /unanswered question/);
-	w.a.transcript.push({ type: 'message', message: { role: 'user', content: '第二份。' } }); await w.ask();
+	w.a.transcript.push({ type: 'message', message: { role: 'user', content: '第二份。' } }); await assert.rejects(w.ask(), /unanswered/);
+	w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: '收到。', stopReason: 'stop' } }); await w.ask();
 });
 
 test('a page opened for the boss keeps the tab until his answer comes back; a skipped question is not answered', async () => {
 	const w = await rig(), say = (message: unknown) => w.a.transcript.push({ type: 'message', message });
 	say({ role: 'toolResult', toolName: 'show_doc', content: [] }); say({ role: 'assistant', content: '表單已經開在瀏覽器，請填完送出。' });
 	await assert.rejects(w.ask(), /open page/);
-	w.a.transcript.push({ type: 'custom_message', customType: 'better-show' }); await w.ask(); await w.a.tool('boss_wrap', { park: false });
+	w.a.transcript.push({ type: 'custom_message', customType: 'better-show' }); await assert.rejects(w.ask(), /unanswered/); say({ role: 'assistant', content: 'Thanks.', stopReason: 'stop' }); await w.ask(); await w.a.tool('boss_wrap', { park: false });
 	say({ role: 'assistant', content: 'Which?' }); say({ role: 'toolResult', toolName: 'ask_user_question', details: { answers: [], unanswered: [1] } });
 	await assert.rejects(w.ask(), /unanswered question/);
-	say({ role: 'toolResult', toolName: 'ask_user', details: {} }); await w.ask();
+	say({ role: 'toolResult', toolName: 'ask_user', details: {} }); say({ role: 'assistant', content: 'Thanks.', stopReason: 'stop' }); await w.ask();
 });
 
 test('a ticket or pool item without a record here is refused; an open one with a record parks, a claimed ticket too', async () => {
@@ -252,7 +254,7 @@ test('a ticket or pool item without a record here is refused; an open one with a
 test('quotations are not questions; a real tool or card answer counts, a cancellation does not', async () => {
 	const w = await rig();
 	const say = (message: unknown) => w.a.transcript.push({ type: 'message', message });
-	const accept = async () => { await w.ask(); await w.a.tool('boss_wrap', { park: false }); };
+	const accept = async () => { say({ role: 'assistant', content: 'Noted.', stopReason: 'stop' }); await w.ask(); await w.a.tool('boss_wrap', { park: false }); };
 	say({ role: 'assistant', content: '```ts\na + b\n```\n> 何時？' }); await accept();
 	for (const toolName of ['ask_user_question', 'boss_wait_ask']) {
 		say({ role: 'assistant', content: 'Why?' }); say({ role: 'toolResult', toolName, details: { cancelled: true } });

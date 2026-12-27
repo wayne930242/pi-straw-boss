@@ -13,6 +13,7 @@ import { receiptAcceptance } from "../train/acceptfile.ts";
 import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
 import { waitDelivery } from './waitdelivery.ts';
 import { CarNotices, TICK_MS } from "./carnotices.ts";
+import { inPlace, type Slip } from './carplace.ts';
 import { postSteps, ridingItem, stepsListed } from "./carsteps.ts";
 import { landingWord } from "./landingword.ts";
 import { linkEnds } from "./linkends.ts";
@@ -102,14 +103,32 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 
 async function handoffs(cars: Cars, session: string, sent: unknown[]) {
 	const links = await cars.handovers?.() ?? new Map<string, string>();
-	const own = cars.book.slips().filter(s => successorOf(s.from, links, '') === session), unanswered = new Set(sent);
-	for (const s of own) if (s.life && !s.unread) unanswered.delete(`${s.app} ${s.head}`);
+	const mine = (from: string) => successorOf(from, links, '') === session;
+	const own = cars.book.slips().filter(s => mine(s.from)), unanswered = new Set(sent);
+	const key = (s: Slip) => `${s.app} ${s.head}`;
+	for (const s of own) if (s.life && !s.unread) unanswered.delete(key(s));
+	// slips() deliberately leaves out superseded forwards. Compare the originals too, using forward order to break clock ties.
+	const forwards = cars.book.todoRead().forwards.filter(f => f.fwd && mine(f.from)).sort((a, b) => a.at - b.at);
+	const replaced = new Set<string>(), latest = new Map<string, Slip>();
+	for (const [at, f] of forwards.entries()) for (const s of f.slips) {
+		if (s.over || s.problems?.length) continue;
+		const next = { ...s, from: f.from, at };
+		for (const [id, old] of latest) if (inPlace(next, old)) { replaced.add(id); latest.delete(id); }
+		// A corrected slip can revive a head that an earlier forward displaced.
+		replaced.delete(key(next)); latest.set(key(next), next);
+	}
+	for (const id of unanswered) {
+		if (typeof id !== 'string') continue;
+		const [app, head] = id.split(' ');
+		if (replaced.has(id) || cars.ended?.(session, { app, head }) === true) unanswered.delete(id);
+	}
 	const current = own.filter(s => {
+		if (!s.life && replaced.has(key(s))) return false;
 		const end = s.life && endOf(s.life.file);
 		return !end || end.state === 'landed' && sent.includes(`${s.app} ${s.head}`);
 	});
 	const ready = !unanswered.size && current.every(s => s.life?.file.handoff && !s.unread && (s.todo === 'none' || ['closed', 'moved'].includes(s.life.notice?.todo?.done.received?.how ?? '')));
-	return { ok: true, receipts: ready ? current.map(s => ({ id: receiptId(s.life!.file), head: s.head, ticket: s.tickets[0], landed: !!endOf(s.life!.file) })) : [] };
+	return { ok: true, receipts: ready ? current.map(s => ({ id: receiptId(s.life!.file), head: s.head, branch: s.branch, ticket: s.tickets[0], landed: !!endOf(s.life!.file) })) : [] };
 }
 
 export interface StartCars extends ProcessSource {
