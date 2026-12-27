@@ -51,13 +51,13 @@ const scriptOf = (tool: string, script: string, via: string): Heavy | undefined 
 	SCRIPT_TEST.test(script) ? found("test", `${tool} ${via}${script}`) : SCRIPT_BUILD.test(script) ? found("build", `${tool} ${via}${script}`) : undefined;
 /** The package script a package manager's words run (`npm run build`, `npm start`, `pnpm dev`, `yarn test:unit`) and how they name it; none for a command of the manager's own (`npm install`). */
 function scriptCall(prog: string, rest: readonly string[]): { script: string; via: string } | undefined {
-	if (prog === "npm") {
-		const w = dropFlags([...rest], ["--prefix", "-C", "-w", "--workspace"]);
-		if (w[0] === "run" || w[0] === "run-script") return w[1] ? { script: w[1], via: "run " } : undefined;
-		return w[0] === "test" || w[0] === "t" || w[0] === "tst" ? { script: "test", via: "" } : w[0] === "start" ? { script: "start", via: "" } : undefined;
+	const own = prog === "npm" ? ["--prefix", "-C", "-w", "--workspace"] : ["--filter", "-F", "--dir", "-C", "--cwd", "-w", "--workspace"], w = dropFlags([...rest], own);
+	if (w[0] === "run" || (prog === "npm" && w[0] === "run-script")) {
+		const [script] = dropFlags(w.slice(1), own); // `npm run -s test`
+		return script ? { script, via: "run " } : undefined;
 	}
-	const w = dropFlags([...rest], ["--filter", "-F", "--dir", "-C", "--cwd", "-w", "--workspace"]);
-	return w[0] === "run" ? (w[1] ? { script: w[1], via: "run " } : undefined) : w[0] ? { script: w[0], via: "" } : undefined;
+	if (prog === "npm") return w[0] === "test" || w[0] === "t" || w[0] === "tst" ? { script: "test", via: "" } : w[0] === "start" ? { script: "start", via: "" } : undefined;
+	return w[0] ? { script: w[0], via: "" } : undefined;
 }
 
 /** `--watch`, `--watchAll`, `--watch-all`, or any of them `=` something other than `false` or `0`. */
