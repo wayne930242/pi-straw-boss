@@ -67,6 +67,8 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		if (notices && popovers) on ? home.contains(notices) || home.append(notices) : mine(notices) && popovers.before(notices);
 		if (roster && auto) on ? home.contains(roster) || home.append(roster) : mine(roster) && auto.after(roster);
 	};
+	// A phone turned on its side is a wide screen: the foot goes back to the list at once, not at the next snapshot.
+	matchMedia("(max-width: 640px)").addEventListener?.("change", () => (phone.close(), footed(!menu.hidden)));
 
 	// The conversation stays mounted at its own route, including any unfinished message.
 	const stage = shell.querySelector("#stage");

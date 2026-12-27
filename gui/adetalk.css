@@ -112,10 +112,12 @@
 		.cmd-list { right: 0; left: 0; bottom: 0; width: auto; }
 	}
 	/* While he types (frame 15): +, /, 收鍵盤 and Send on a row of their own over the keyboard; Stop waits until the keyboard is down, unless there is nothing to send. */
-	[data-mode="ade"][data-kbd] .comms-in .composer:focus-within {
-		.cmp-hide { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); }
-		textarea:not(:placeholder-shown) ~ .cmp-acts > .cmp-stop { display: none; }
-		.cmp-send:not(:disabled) { min-width: 96px; background: var(--text); color: var(--bg); font-weight: 600; }
+	@media (max-width: 640px) {
+		[data-mode="ade"][data-kbd] .comms-in .composer:focus-within {
+			.cmp-hide { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); }
+			textarea:not(:placeholder-shown) ~ .cmp-acts > .cmp-stop { display: none; }
+			.cmp-send:not(:disabled) { min-width: 96px; background: var(--text); color: var(--bg); font-weight: 600; }
+		}
 	}
 	/* The keyboard leaves half a phone: the log gives way to the box, and while he types the rows of facts fold; one he is on stays under his finger. */
 	[data-mode="ade"][data-kbd] .comms-in {

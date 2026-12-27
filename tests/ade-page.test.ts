@@ -391,3 +391,17 @@ test("on a phone in ADE, Back shuts a modal dialog over the page and stays on it
 	assert.equal(h.sheets(), 0);
 	wide.d.bubble("close");
 });
+
+test("turned on its side the phone is a wide screen: 更多 shuts and the list's foot is back at once", (t) => {
+	const was = globalThis.matchMedia;
+	let narrowed = true, changed: (() => void) | undefined;
+	Object.assign(globalThis, { matchMedia: () => ({ get matches() { return narrowed; }, addEventListener: (_: string, f: () => void) => (changed = f) }) });
+	t.after(() => void Object.assign(globalThis, { matchMedia: was }));
+	const w = world();
+	w.seen({ bases: [base("harbor", [unit("billing")])] });
+	const list = page.body.querySelector(".ade-list")!;
+	assert.equal(list.querySelector(".ade-tools"), null, "on a phone the foot is in 更多");
+	narrowed = false;
+	changed!();
+	assert.ok(list.querySelector(".ade-tools") && list.querySelector(".ade-set"));
+});
