@@ -175,10 +175,10 @@ export async function nightLook(dir:string,o:NightLook){
    const owner=r.session??n.clocks[r.message.main]?.id,head=owner&&o.successor?.(owner);
    const row=o.rows.find(x=>head?x.id===head:x.handle===r.message.main);
    if(row&&head){r.session=head;r.message.main=row.handle;}
-   const absent=!row&&owner&&o.successor&&!o.present?.(head||owner);
+   const absent=(!row||row.death)&&owner&&o.successor&&!o.present?.(head||owner);
    r.absent=absent?advance(r.absent??0,r.checked,now):0;r.checked=now;
    if(row?.own?.some(id=>same(id,r.message.ticket)))r.worked=true;
-   else if(row?.completed?.some(id=>same(id,r.message.ticket)))end(r,now,{done:true});
+   else if(r.worked&&row?.completed?.some(id=>same(id,r.message.ticket)))end(r,now,{done:true});
    else if(r.absent>=15*minute||(!row?.death&&row?.own&&r.worked)||(!r.worked&&now-r.message.at>=30*minute))end(r,now,{name:row?.name??n.clocks[r.message.main]?.name,alive:row?!row.death:!!(owner&&o.present?.(head||owner))});
   }
   for(const row of o.rows){

@@ -4,7 +4,9 @@ import {mkdtempSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {nightLook,nightState,receiveNight,sendSelf,type NightRow} from '../src/server/boxnight.ts';
-import {pickupResult} from '../src/server/boxlook.ts';
+import {boxLook,pickupResult} from '../src/server/boxlook.ts';
+import {slotOf} from '../src/server/record.ts';
+import {handleOf} from '../src/server/unitstop.ts';
 import {confirmedIds} from '../src/pool/claimwatch.ts';
 import {recordPath} from '../src/roles.ts';
 import {encodePool,decodePool} from '../src/link/pool.ts';
@@ -24,8 +26,34 @@ test('an unnamed command never takes both new user records',()=>{
 });
 test('a valid pause is not a tower-mode failure even on exit 1',()=>{
  assert.equal(pickupResult('mode=pause claim=no read=ok board="pause"\n',true),false);
- assert.equal(pickupResult('mode=unknown claim=no read=file board="pause"',true),false);
+ assert.throws(()=>pickupResult('mode=unknown claim=no read=file board="pause"',true));
+ assert.throws(()=>pickupResult('mode=run claim=no read=write board=""',false));
  assert.throws(()=>pickupResult('',true));
+});
+test('a death row does not keep a claim past fifteen observed minutes',async()=>{
+ const d=root();await claim(d,'first');
+ for(let i=0;i<=15;i++){
+  await nightLook(d,{rows:[{...row,death:'k',stale:true}],now:i*min+1,device:'mac',capable:true,successor:x=>x,tell:async()=>true,revive:noop});
+  assert.equal(!!nightState(d).sent[0]?.message.ended,i===15);
+ }
+ assert.equal(await claim(d,'second'),true);
+});
+test('a completed todo of an earlier claim does not end a fresh claim',async()=>{
+ const d=root();await claim(d,'first');
+ await nightLook(d,{rows:[{...row,own:[],completed:['LAB-3']}],now:min,device:'mac',capable:true,tell:async()=>true,revive:noop});
+ assert.equal(await claim(d,'second'),false);
+});
+test('a stale main disappears from the failed list once its last claim ends',async()=>{
+ const d=root(),handle=handleOf('box','first');let now=1;
+ await sendSelf(d,'t','mac',handle,'LAB-3',now,noop,false,[],'first','box');
+ const look=boxLook(slotOf(d,{HOME:d}),()=>now,async()=>true);
+ const h={deviceId:'box',resolveTeammate:()=>({ok:true,team:'t'}),reportDelegate:()=>true,capsFor:()=>['report.v1'],policyOf:()=>({share:'status'}),lastHeard:()=>now,sendPool:noop};
+ const towers={reportDeaths:()=>[{session:'first',record:{role:'main'},verdict:{state:'stale'}}]};
+ for(let i=0;i<=32;i++,now+=min){
+  await look(h as never,'mac',[],towers as never,()=>true,noop);
+  if(!i)assert.equal(nightState(d).clocks[handle]?.failed,true);
+ }
+ assert.equal(nightState(d).clocks[handle]?.failed,false);
 });
 test('probe at startup and hourly while attended and clear a stale warning',async()=>{
  const dir=root(),asked:number[]=[],logs:string[]=[];

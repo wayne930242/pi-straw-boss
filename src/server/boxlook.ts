@@ -17,8 +17,8 @@ import {flushSelf,nightLook,nightState,type NightRow} from './boxnight.ts';
 /** Called after the capacity and give look; never infer idle from a missing cap. */
 export function pickupResult(out:string,failed:boolean){
  const m=/^mode=(run|pause|unknown) claim=(yes|no) read=\S+ board=".*"\s*$/.exec(out);
- if(m?.[2]==='no')return false; // tower-mode exits 1 for a normal pause.
- if(!m||failed||/ read=(error|file) /.test(out))throw Error('tower-mode missing or failed');
+ if(m?.[1]==='pause'&&m[2]==='no')return false; // tower-mode exits 1 for a normal pause.
+ if(!m||m[2]==='no'||failed||/ read=(error|file) /.test(out))throw Error('tower-mode missing or failed');
  return m[1]!=='pause';
 }
 export const pickupOn=()=>new Promise<boolean>((resolve,reject)=>execFile('tower-mode',[],{timeout:10000,maxBuffer:4096},(err,out)=>{
@@ -62,7 +62,7 @@ export function boxLook(slot:Slot,now:()=>number,pickup?:()=>Promise<boolean>,lo
    if(d.record.role!=='main'||d.kind==='worker'||!['dead','stale'].includes(d.verdict.state)||!allowed(d.session,d.openedBy?.startsWith('link:')?d.openedBy.slice(5):undefined))continue;
    const id=d.session,handle=handleOf(box,id),clock=nightState(dir).clocks[handle];
    if((!clock&&!open(id))||facts.some(f=>f.session===id))continue;
-   rows.push({id,name:d.name,handle,free:false,working:false,open:!!clock?.work||open(id),death:d.key??`stale:${id}`,stale:d.verdict.state==='stale',restart:prior.has(handle)&&(!clock?.work&&!open(id)||(saved.last??Infinity)<boot)});
+   rows.push({id,name:d.name,handle,free:false,working:false,open:open(id)||!!clock?.work&&!clock.failed&&d.verdict.state!=='stale',death:d.key??`stale:${id}`,stale:d.verdict.state==='stale',restart:prior.has(handle)&&(!clock?.work&&!open(id)||(saved.last??Infinity)<boot)});
   }
   const peers=h.boxPeers?.(t.team)??[],roster=h.boxRoster?.(t.team)??peers;
   const missing=roster.filter(p=>!h.dispatchPeer?.(p)&&!peers.includes(p));
