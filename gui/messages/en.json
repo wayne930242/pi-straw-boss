@@ -257,7 +257,6 @@
 	"ade_span": "{h} h {n} min",
 	"ade_why_stopped": "Stopped",
 	"ade_why_stopped_full": "Stopped; it could go on with {n}",
-	"ade_why_stopped_kid": "{name}, which it launched, stopped; it could go on with {n}",
 	"ade_why_watch": "Watching",
 	"ade_why_watch_full": "Watching: {what}",
 	"ade_why_wake": "Back {time}",

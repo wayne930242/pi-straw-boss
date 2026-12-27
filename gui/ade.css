@@ -292,7 +292,7 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-
 	html[data-mode="ade"] body:not([data-route="settings"]) .drawer > :not(.ade-list) { display: none; }
 	html[data-mode="ade"] .drawer > .ade-list { position: static; box-sizing: border-box; width: 100%; height: 100%; padding: 8px 0; border-radius: inherit; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; }
 	html[data-mode="ade"] .ade-list::after { display: none; }
-	html[data-mode="ade"] .ade-list::before { content: ""; position: absolute; top: 6px; left: calc(50% - 22px); width: 44px; height: 4px; margin: 0; border-radius: 2px; background: var(--line); }
+	html[data-mode="ade"] .ade-list::before { position: absolute; top: 6px; left: calc(50% - 22px); width: 44px; height: 4px; margin: 0; border-radius: 2px; background: var(--line); }
 	html[data-mode="ade"] .ade-needs { grid-area: 1 / 1; max-height: calc(var(--vvh, 100dvh) * 0.45); margin: 10px 12px 0; }
 	html[data-mode="ade"] .ade-rows { grid-area: 2 / 1; padding: 0 12px; }
 	html[data-mode="ade"] .ade-none { grid-area: 3 / 1; }
@@ -310,7 +310,7 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-
 	html[data-mode="ade"] .ade-top .ade-row[data-sub] { grid-template-rows: 44px; height: 44px; }
 	html[data-mode="ade"] .ade-top .ade-row[data-sub] > .ade-go { line-height: 44px; }
 	html[data-mode="ade"] .ade-line { max-width: 168px; font-size: 13px; }
-	html[data-mode="ade"] .ade-row[data-kind="project"] { grid-template-columns: minmax(0, 1fr) auto auto; height: 44px; }
+	html[data-mode="ade"] .ade-row[data-kind="project"] { height: 44px; }
 	html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-go { line-height: 44px; }
 	html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-turn { width: 44px; }
 
@@ -382,7 +382,7 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-
 
 	html[data-mode="ade"] .dossier.full { inset: 0; z-index: 32; width: auto; padding-top: max(16px, env(safe-area-inset-top)); }
 	html[data-mode="ade"] .dossier-in .load-open { min-height: 44px; }
-	html[data-mode="ade"] .dossier.full .d-x { right: 0; width: 44px; height: 44px; }
+	html[data-mode="ade"] .dossier.full .d-x { width: 44px; height: 44px; }
 	html[data-mode="ade"] .dossier.full[data-doc] { z-index: 32; inset: var(--vvt, 0px) 0 auto; width: auto; height: var(--vvh, 100dvh); padding-top: env(safe-area-inset-top); } /* what the keyboard leaves */
 	html[data-mode="ade"] .ds-bar button { min-width: 44px; height: 44px; }
 	html[data-mode="ade"] .ds-bar .ds-size { display: none; }

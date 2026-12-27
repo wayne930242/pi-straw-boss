@@ -249,7 +249,6 @@
 	"ade_span": "{h} 小時 {n} 分鐘",
 	"ade_why_stopped": "停住了",
 	"ade_why_stopped_full": "停住了，還有 {n} 件可以接著做",
-	"ade_why_stopped_kid": "它派出的「{name}」停住了，還有 {n} 件可以接著做",
 	"ade_why_watch": "監看中",
 	"ade_why_watch_full": "監看中：{what}",
 	"ade_why_wake": "{time} 再看",
