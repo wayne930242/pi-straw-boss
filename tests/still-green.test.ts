@@ -150,8 +150,8 @@ test("a mark of the session that still-green does not compare is taken from the 
 	const { environment } = await import(join(root, "node_modules/still-green/dist/env.js")) as { environment(env: Record<string, string>): unknown[] };
 	const passes = (name: string) => environment({ [name]: "x" }).length === 0;
 	assert.deepEqual(["SB_TIER", "SB_RELEASE"].map(passes), [true, false]);
-	// PATH: `facts` ask the programs for their versions. The worker caps: CI has none and the Mac's heavy queue sets them, so the suite holds with and without. STRAW_BOSS_OWNER: isolation.ts says why it stays. LINES: a name in the code only.
-	const known = new Set(["PATH", "STRAW_BOSS_OWNER", "LINES", ...CAP_VARS]);
+	// PATH: `facts` ask the programs for their versions. The worker caps: CI has none and the Mac's heavy queue sets them, so the suite holds with and without. STRAW_BOSS_OWNER: isolation.ts says why it stays. LINES, PWD: names in the code only.
+	const known = new Set(["PATH", "STRAW_BOSS_OWNER", "LINES", "PWD", ...CAP_VARS]);
 	const names = new Set(sources().flatMap((file) => read(file).match(/\b[A-Z][A-Z0-9_]{2,}\b/g) ?? []));
 	assert.deepEqual([...names].filter((name) => passes(name) && !INHERITED.test(name) && !known.has(name)), [], "add it to INHERITED in tests/isolation.ts");
 });

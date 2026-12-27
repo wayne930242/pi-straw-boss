@@ -62,8 +62,8 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 		line = open(asked.line);
 		const look = line.look(), owns = ownsIn(io.stateDir), inside = look.holders.find(({ entry: e }) => e && (e.id === outer || (e.kind === "join" && e.state === "held" && owns(e.session, req.session))))?.entry;
 		// What passed already on the same inputs need not wait. Not so when others count on this run, as they may on an entry this session has for it already, or when it is for later (`at` is an `after` too): what it waits for may change the inputs.
-		const waits = (!inside && (look.pause !== undefined || look.holders.length >= look.width || look.waiters.some(able))) || slotsFull(io), known = [...look.holders, ...look.waiters].some(({ entry: e }) => e?.key === req.key && owns(e.session, req.session));
-		if (waits && !known && !req.after && !req.carries && await answered(program, io, stop)) return 0;
+		const waits = () => (!inside && (look.pause !== undefined || look.holders.length >= look.width || look.waiters.some(able))) || slotsFull(io), known = [...look.holders, ...look.waiters].some(({ entry: e }) => e?.key === req.key && owns(e.session, req.session));
+		if (!known && !req.after && !req.carries && await answered(program, io, stop, waits)) return 0;
 		if (stop.came()) return STOPPED;
 		if (inside) {
 			// Inside a turn it would start now, and in line it would wait for the turn it runs in.

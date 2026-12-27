@@ -93,10 +93,10 @@ function sure(program: readonly string[], at: string, env: NodeJS.ProcessEnv): b
 	return script?.words[0] === "still-green" && script.cwd === root && installed(root!) && !bent(here, env);
 }
 
-/** still-green's own line when this program (its words, or `sh -c` with its text) passed already on the same inputs, so it need not run; undefined on anything else. `terminal`: its output goes to one, which still-green compares and a question cannot have. Windows is never asked: npm is a `.cmd` there, and paths and shells differ. */
-export async function passed(program: readonly string[], o: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal | undefined; terminal?: boolean; ms?: number | undefined; platform?: NodeJS.Platform | undefined }): Promise<string | undefined> {
+/** still-green's own line when this program (its words, or `sh -c` with its text) passed already on the same inputs, so it need not run; undefined on anything else. `terminal`: its output goes to one, which still-green compares and a question cannot have. Windows is never asked: npm is a `.cmd` there, and paths and shells differ. `waits`: whether the run would have to wait now, looked at only when there is something to ask; else it runs at once and still-green answers in it. */
+export async function passed(program: readonly string[], o: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal | undefined; terminal?: boolean; ms?: number | undefined; platform?: NodeJS.Platform | undefined; waits?: (() => boolean) | undefined }): Promise<string | undefined> {
 	try {
-		if ((o.platform ?? process.platform) === "win32" || o.terminal || o.signal?.aborted || !sure(program, o.cwd, o.env)) return undefined;
+		if ((o.platform ?? process.platform) === "win32" || o.terminal || o.signal?.aborted || !sure(program, o.cwd, o.env) || o.waits?.() === false) return undefined;
 		// pnpm would first install what is missing. The run gets this variable from pnpm itself, so it is no difference.
 		const env = { ...o.env, STILL_GREEN: "reuse-only", ...(/\bpnpm\b/.test(program.join(" ")) ? { pnpm_config_verify_deps_before_run: "false" } : {}) };
 		return await new Promise((done) => execFileExe(program[0]!, program.slice(1), { cwd: o.cwd, env, deadline: o.ms ?? ASK_MS, ...(o.signal ? { signal: o.signal } : {}) }, (error, _out, err) => done(error ? undefined : /^still-green: not run: .+$/m.exec(err)?.[0])));
@@ -160,9 +160,9 @@ export function questions(text: string, cwd: string, env: Env, rules?: HeavyRule
 	// A heavy command that was not taken above, or that only the whole text shows, such as a script it writes and runs, is missing in `hits`.
 	return !errors?.length && hits === runners(text, rules).hits.length && found.length <= 3 && found.every((q) => sure(["bash", "-c", q.text], q.cwd, env)) ? found : [];
 }
-/** Whether every heavy command of a `bash` call passed already on the same inputs, so the call needs no slot. */
-export async function allPassed(text: string, o: Parameters<typeof passed>[1] & { rules?: HeavyRules | undefined }): Promise<boolean> {
+/** Whether every heavy command of a `bash` call passed already on the same inputs, so the call needs no slot. No promise when there is nothing to ask: the call then goes to its place in the queue at once. */
+export function allPassed(text: string, o: Parameters<typeof passed>[1] & { rules?: HeavyRules | undefined }): Promise<boolean> | false {
 	let list: ReturnType<typeof questions> = [];
 	try { list = questions(text, o.cwd, o.env, o.rules); } catch { /* a doubt */ }
-	return list.length > 0 && (await Promise.all(list.map((q) => passed(["bash", "-c", q.text], { ...o, cwd: q.cwd })))).every((line) => line !== undefined);
+	return list.length > 0 && Promise.all(list.map((q) => passed(["bash", "-c", q.text], { ...o, cwd: q.cwd }))).then((lines) => lines.every((line) => line !== undefined));
 }

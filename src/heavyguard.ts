@@ -98,7 +98,8 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		if (held) refs.set(held, refs.get(held)! + 1);
 		else {
 			// Where this call would wait: a pass that still-green knows needs no slot. The command stays as it is and still-green answers again in it, so an input that changed meanwhile is tested (this once with no slot), and the ledger sees the check itself end with 0.
-			if (ctx.cwd !== undefined && !req.bypass && full(tableOf) && await allPassed(input.command, { cwd: ctx.cwd, env: d.env, signal: ctx.signal, ms: d.askMs, rules: cfg.rules })) return undefined;
+			const asked = ctx.cwd !== undefined && !req.bypass && allPassed(input.command, { cwd: ctx.cwd, env: d.env, signal: ctx.signal, ms: d.askMs, rules: cfg.rules, waits: () => full(tableOf) });
+			if (asked && await asked) return undefined;
 			const seen: { first?: Waiting } = {};
 			try {
 				held = await tableOf().take({ ...req, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, { sleep, signal: ctx.signal, onWait: (a) => { seen.first ??= a; status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting} · matched: ${req.matched}`); } });

@@ -51,7 +51,8 @@ function world(t: TestContext, version = "0.2.0") {
 	return {
 		base, app, env, shims, write, install, table, said, took,
 		green: () => write("green", ""),
-		calls: () => (existsSync(join(base, "calls")) ? readFileSync(join(base, "calls"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { asked: boolean; argv: string[]; cwd: string; env: NodeJS.ProcessEnv }) : []),
+		/** Whole lines only: a call may be about to write its own. */
+		calls: () => (existsSync(join(base, "calls")) ? readFileSync(join(base, "calls"), "utf8").split("\n").slice(0, -1).map((l) => JSON.parse(l) as { asked: boolean; argv: string[]; cwd: string; env: NodeJS.ProcessEnv }) : []),
 		started: () => (existsSync(join(base, "started")) ? readFileSync(join(base, "started"), "utf8").trim().split("\n") : []),
 		/** What the wrappers of the command line get. `terminal` is false: a person may run this test on one. */
 		io: { stateDir: state, env, cwd: app, out: (x: string) => void said.push(x), err: (x: string) => void said.push(x), table: table(), sleep: (ms: number) => sleep(Math.min(ms, 20)), threads: () => 0, signals: () => {}, terminal: false, askMs: 60_000 },
@@ -182,7 +183,7 @@ test("a bash text with one doubt starts nothing for the question", { skip: SKIP 
 		`${A} & wait`, `(${A}) | tail`, `{ ${A}; } | tail`, `for i in 1 2; do ${A}; done`, `while ${A}; do :; done`, `if true; then ${A}; fi`, `run() { ${A}; }; run`, `run() { npm test; }; ${A}; run`, `printf 'npm test' > /tmp/x.sh; ${A}; sh /tmp/x.sh`, `printf 'npm test' | sh; ${A}`, `${A} | tail\n)`, `${A}; ${A}; ${A}; ${A}`,
 		// Something before it that may change an input, the folder or the environment.
 		...["node gen.mjs", "touch a", "rm a", "sed -i '' s/a/b/ a", "sed -ni p a", "sed --in-place s/a/b/ a", "sort -o a a", "sort --output=a a", "rg --pre ./x a", "git checkout b", "git -C ../b switch c", "git diff --output=a", "git log --ext-diff", "echo x > a", "echo x >> tests/a.ts", `echo x > ${join(w.app, "a")}`, "echo x > ../app/a", "echo x > $PWD/a", "echo x > ${PWD}/a", 'echo x > "$PWD/a"', "echo x > '~/a'", `echo x > ${w.base}/x/../app/a`, `echo x > ${w.base}/same/a`, `cd sub; echo x > ${w.app}/a`, "echo x > ~/app/a", "ls | tee a",
-			"printf -v PATH /x", "sed -n 'w a' b", "sed -n '1,5w a' b", "sed 's/a/b/w a' b", "sed 's/a/b/ge' b", "sed '1e touch a' b", "sed -n -e p -e 'w a' b", "sed -f x b", 'sed "$x" b', "sed -n '/a/{w a\n}' b", "sort --compress-program=./x a", "rg --hostname-bin=./x a", "x=-i; sed $x p a", "echo $(rm a)", "cat <(rm a)", "cat <<E\nx\nE", "sleep 1 &", "(cd sub)", "f() { :; }",
+			"printf -v PATH /x", "sed -n 'w a' b", "sed -n '1,5w a' b", "sed 's/a/b/w a' b", "sed 's/a/b/ge' b", "sed '1e touch a' b", "sed -n -e p -e 'w a' b", "sed -f x b", 'sed "$x" b', "sed -n '/a/{w a\n}' b", "sort --compress-program=./x a", "rg --hostname-bin=./x a", "x=--output=a; sort $x b", "echo $(rm a)", "cat <(rm a)", "cat <<E\nx\nE", "sleep 1 &", "(cd sub)", "f() { :; }",
 			"export A=1", "PATH=/x", "WORLD=/x", "STILL_GREEN=off", "x=$(node y)", "set -a", "set -n", "set -- a", "set -o noexec", "source x", "alias npm=x", "cd", "cd -", "cd $DIR", "cd nowhere", "ls && cd sub", "cd sub | cat", "eval x", "$CMD"].map((before) => `${before}\n${A} | tail`),
 		// Its own output, or that of the one before, becomes a file of the checkout.
 		`${A} > log`, `${A} 2>> tests/log | tail`, `${A} | tee log; ${A}`, `${A} > log; ${A} | tail`, `${A} <<< x`,
@@ -211,7 +212,7 @@ test("a word that hides a substitution is never asked with, nor taken for quiet"
 		for (const text of [`${A} ${word} | tail`, `M=${word} ${A} | tail`, `echo ${word}; ${A}`, `M=${word}; ${A}`, `ls > /tmp/${word}; ${A}`]) assert.deepEqual(questions(text, w.app, w.shims), [], text);
 	}
 	// A value the shell runs when it reads it again.
-	for (const before of ["x='b[$(touch F)]'; echo ${a[x]}", "x='$(touch F)'; echo ${x@P}", "x='a[$(touch F)]'; echo ${!x}", "a[$(touch F)]=1", "printf -v 'a[$(touch F)]' x"]) assert.deepEqual(questions(`${before}; ${A}`, w.app, w.shims), [], before);
+	for (const before of ["x='b[$(touch F)]'; echo ${a[x]}", "x='$(touch F)'; echo ${x@P}", "x='a[$(touch F)]'; echo ${!x}", "a[$(touch F)]=1", "x='b[$(touch F)]'; a[x]=1", "printf -v 'a[$(touch F)]' x"]) assert.deepEqual(questions(`${before}; ${A}`, w.app, w.shims), [], before);
 	assert.deepEqual([existsSync(F), w.started(), w.calls()], [false, [], []]);
 	// A `$` that expands nothing is no doubt.
 	for (const word of ["'$(x)'", '"^a$"', "a\\$b", "t*/[ab].ts"]) assert.deepEqual(questions(`grep -E '^x$' "a$" \${x} \${#x}; ${A} ${word}`, w.app, w.shims).map((q) => q.text), [`${A} ${word}`], word);
@@ -245,6 +246,7 @@ test("a setting of npm or pnpm that sends a script elsewhere, in any file they r
 		w.write(file, `; a\nregistry=https://example.org/\n${line}\n`);
 		for (const command of [RUN, "npx still-green node --test", "pnpm run test:one"]) assert.equal(await ask(command), undefined, `${file}: ${line}`);
 		assert.deepEqual(questions(`${RUN} | tail`, w.app, w.shims), [], `${file}: ${line}`);
+		if (file.startsWith("app/")) assert.equal(await passed(sh(RUN), { cwd: join(w.app, "sub"), env: w.shims }), undefined, `${file}: ${line}, from a folder below`);
 		rmSync(join(w.base, file));
 	}
 	for (const name of ["npm_config_userconfig", "NPM_CONFIG_GLOBALCONFIG", "npm_config_prefix"]) {

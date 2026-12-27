@@ -19,7 +19,7 @@ import { lockDirOf } from "./trainlock.ts";
 // JSON progress line at once and then one a minute so the monitor counts it as progress, runs the program in a process group of its own (as the train gate does) with `SB_HEAVY_HELD` set, holds the
 // slot for the group's life, releases it, and exits with the program's code (143 when it was stopped). The program gets its runner's caps at the level the slot was taken at, and the line saying
 // so comes first (heavycaps.ts; none for a boss or tower bypass). One small Node process for a command that runs minutes to hours. A table that cannot be read
-// runs the program without a slot. A command that still-green says passed already on the same inputs that would wait takes no slot and does not run (heavy/passed.ts): its line is printed and the exit code is 0. `list` prints the holders and the waiters, read only. Exit codes: as the program's, 2 usage, 127 a program not found.
+// runs the program without a slot. A command that would wait, but passed already on the same inputs as still-green says, takes no slot and does not run (heavy/passed.ts): its line is printed and the exit code is 0. `list` prints the holders and the waiters, read only. Exit codes: as the program's, 2 usage, 127 a program not found.
 
 const USAGE = `usage: cli.mjs heavy run --class test|build|browser --tier low|normal|high|urgent --session ID [--name NAME] [--label LABEL] [--matched <m>] [--bypass boss|tower] -- PROGRAM [ARG...]   (waits for a heavy slot and runs the program holding it)
        cli.mjs heavy list [--json]   (the heavy slots' holders and waiters)`;
@@ -61,7 +61,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 	if (!CLASSES.includes(cls ?? "") || !isTier(tier) || !session?.trim() || session.length > 200 || (bypass !== undefined && bypass !== "boss" && bypass !== "tower") || !program.length) return usage(io, "heavy run needs --class, --tier, --session and a program after --");
 
 	const stop = stopOf(io);
-	if (!bypass && slotsFull(io) && await answered(program, io, stop)) return 0;
+	if (!bypass && await answered(program, io, stop, () => slotsFull(io))) return 0;
 	if (stop.came()) return STOPPED;
 	const taken = await takeSlot(program, { class: cls as HeavyClass, tier, session, name: flags.name ?? "", ...(flags.label !== undefined ? { label: flags.label } : {}), ...(flags.matched !== undefined ? { matched: flags.matched } : {}), ...(bypass ? { bypass } : {}) }, io, stop);
 	if (taken === "stopped") return STOPPED;
@@ -84,11 +84,11 @@ export function stopOf(io: Pick<HeavyIo, "signals">): Stop {
 	(io.signals ?? ((leave) => (["SIGTERM", "SIGINT", "SIGHUP"] as const).forEach((signal) => process.on(signal, () => leave(signal)))))(() => ((came = true), wake()));
 	return { asked, came: () => came };
 }
-/** Whether the program passed already on the same inputs, asked before it waits for anything; still-green's line then goes to stderr, where it writes it itself. */
-export async function answered(program: readonly string[], io: HeavyIo, stop: Stop): Promise<boolean> {
+/** Whether the program passed already on the same inputs, asked when it would have to wait (`waits`); still-green's line then goes to stderr, where it writes it itself. */
+export async function answered(program: readonly string[], io: HeavyIo, stop: Stop, waits: () => boolean): Promise<boolean> {
 	const asking = new AbortController();
 	void stop.asked.then(() => asking.abort());
-	const line = await passed(program, { cwd: io.cwd ?? process.cwd(), env: io.env, platform: io.platform, signal: asking.signal, terminal: io.terminal ?? (isatty(1) || isatty(2)), ms: io.askMs });
+	const line = await passed(program, { cwd: io.cwd ?? process.cwd(), env: io.env, platform: io.platform, signal: asking.signal, terminal: io.terminal ?? (isatty(1) || isatty(2)), ms: io.askMs, waits });
 	if (line !== undefined) io.err(`${line}\n`);
 	return line !== undefined;
 }
