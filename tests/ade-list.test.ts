@@ -428,3 +428,13 @@ test("a dialog the page relays says what it asks: a select by the first line of 
 	])] });
 	assert.deepEqual(listed(net).top.map((l) => [l.name, l.told]).sort(), [["form", "Which port?"], ["hand", "Robot Hand — Deploy needs your sudo password"]]);
 });
+
+test("under a minute it says 剛剛, in the row's corner and beside the name, never a count of none", () => {
+	const net = known({ bases: [base("harbor", [unit("new-ask", "waiting", { since: NOW - 20_000, pending: asks("Which port?") })])] });
+	const w = drawn(net, { at: NOW });
+	assert.equal(w.rows()[0]!.querySelector(".ade-time")!.textContent, m.ade_just_now());
+	const head = new El("div");
+	head.append(new El("h2"), new El("p"));
+	drawHead(head as never, net, net.bases[0]!.tabs[0]!.units[0]!, { info() {}, error() {}, now: () => NOW });
+	assert.equal(head.querySelector(".ade-for")!.textContent, m.ade_just_now());
+});

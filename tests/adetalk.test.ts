@@ -214,6 +214,9 @@ test("the question card has frame 13's head: the pill with the state table's ico
 	const head = w.cls("ade-asked")[0]!, pill = head.querySelector(".ade-is")!;
 	assert.deepEqual([pill.dataset.look, pill.querySelector(".ade-ico")!.dataset.icon, pill.querySelector("b")!.textContent, head.querySelector(".ade-when")!.textContent], ["solid", "need", m.ade_tag_answer(), m.ade_ago({ span: m.ade_minutes({ n: "6" }) })]);
 	assert.equal(w.ask.parent, head.parent, "head and panel are one card");
+	const fresh = { bases: [{ ...waiting.bases[0]!, tabs: [{ id: "t", label: "t", units: [{ ...asking, since: Date.now() - 1000 }] }] }] } as unknown as Net;
+	w.update({ net: fresh });
+	assert.equal(w.cls("ade-asked")[0]!.querySelector(".ade-when")!.textContent, m.ade_just_now(), "under a minute, no count of none");
 	mode("dashboard");
 	w.update({ net: waiting });
 	assert.deepEqual([w.column.children[0], w.cls("ade-asked").length], [w.ask, 0]);

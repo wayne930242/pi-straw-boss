@@ -733,3 +733,16 @@ test("in ADE the agent's facts are one step of the history: Back shuts them and 
 	await rest();
 	assert.deepEqual([sheet.classes.has("full"), h.sheets()], [false, 0]);
 });
+
+test("ADE's header names the project alone; elsewhere it says the squad and the unit's state too", async () => {
+	for (const ade of [true, false]) {
+		const w = await views({ view: "session", ws: "w", key: "a" }, netOf(unit("a")), undefined, ade);
+		// The fake page's parser leaves the header's own markup out: the parts the session view writes into are stood in.
+		const part = (tag: string, cls: string, ...kids: El[]) => { const el = new El(tag); el.setAttribute("class", cls); el.append(...kids); return el; };
+		const head = part("header", "comms-head", part("div", "head-id", part("h2", "", part("span", "head-title")), part("p", "head-line")), part("div", "comms-allies"), part("span", "chan", part("b", "")), part("button", "head-main"), part("button", "head-viewer"), part("button", "head-quit"), part("a", "head-back"));
+		w.view.querySelector(".comms-in")!.prepend(head);
+		await w.snapshot(netOf(unit("a")));
+		const said = head.querySelector("p")!.textContent;
+		assert.equal(said, ade ? "w" : `w · ${m.squad_label({ label: "t" })}`, String(ade));
+	}
+});

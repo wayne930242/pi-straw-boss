@@ -56,7 +56,7 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 		clearTimeout(clock);
 		const at = Date.now(), since = net && key ? waitsOf(net, at).get(key)?.since : undefined;
 		if (word.textContent !== m.ade_tag_answer()) word.textContent = m.ade_tag_answer();
-		const say = since === undefined ? "" : m.ade_ago({ span: spanOf(at - since) });
+		const say = since === undefined ? "" : at - since < 60_000 ? m.ade_just_now() : m.ade_ago({ span: spanOf(at - since) });
 		if (when.textContent !== say) when.textContent = say;
 		if (since === undefined) return;
 		clock = setTimeout(() => card.isConnected && drawAsked(net, key), nextMinute(since, at) - at);

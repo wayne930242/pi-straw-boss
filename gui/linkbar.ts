@@ -58,7 +58,7 @@ export function mountLinkBar(local: boolean, news: (count: number) => void) {
 			[known, first] = [need, false];
 			const count = alerts.length + confirms.length;
 			btn.hidden = count === 0;
-			btn.replaceChildren(h("span", { class: "link-wide" }, m.link_alerts_wide({ count: String(count) })), h("span", { class: "link-compact" }, m.link_alerts_button({ count: String(count) })));
+			btn.replaceChildren(h("span", { class: "link-wide" }, m.link_alerts_wide({ count: String(count) })), h("span", { class: "link-compact" }, m.link_alerts_button({ count: String(count) })), h("span", { class: "link-ade" }, h("b", null, m.ade_link()), h("i", { class: "link-short" }, String(count)), h("i", { class: "link-long" }, m.ade_link_notices({ count: String(count) })))); // ADE's foot and its phone sheet say it in words of their own
 			btn.dataset.state = confirms.length || alerts.some((a) => a.level === "error") ? "error" : alerts.some((a) => a.level === "warning") ? "waiting" : "done";
 			if (!count && pop.matches(":popover-open")) pop.hidePopover();
 			list.replaceChildren(...nodes(...confirms.map(confirmRow), ...alerts.map((a) => {

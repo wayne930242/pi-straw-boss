@@ -70,7 +70,7 @@ export const turnsAt = (net: Net, at: number) => Math.min(...groupUnits(net).fla
 
 const MINUTE = 60_000;
 /** How long, as short as the row's corner: 21 分, 1 小時, 2 天. */
-export const shortSpan = (ms: number) => ((n) => (n < 60 ? m.ade_short_minutes({ n: String(n) }) : n < 1440 ? m.ade_short_hours({ n: String(Math.floor(n / 60)) }) : m.ade_short_days({ n: String(Math.floor(n / 1440)) })))(Math.max(0, Math.floor(ms / MINUTE)));
+export const shortSpan = (ms: number) => ((n) => (n < 1 ? m.ade_just_now() : n < 60 ? m.ade_short_minutes({ n: String(n) }) : n < 1440 ? m.ade_short_hours({ n: String(Math.floor(n / 60)) }) : m.ade_short_days({ n: String(Math.floor(n / 1440)) })))(Math.max(0, Math.floor(ms / MINUTE)));
 
 /** The agent ADE opens by itself: in the project he asked for, or anywhere the one he was on last, else the first that waits, else the first. */
 export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string; at: number }): Route | undefined {

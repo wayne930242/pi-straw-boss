@@ -48,7 +48,7 @@ export function drawHead(head: HTMLElement, net: Net | undefined, unit: Facts | 
 	if (word.textContent !== told.say) word.textContent = told.say;
 	const say = HOW_LONG[state], since = told.since;
 	const tick = () => {
-		const text = say && since !== undefined ? say({ span: spanOf(now() - since) }) : "";
+		const text = say && since !== undefined ? (now() - since < 60_000 ? m.ade_just_now() : say({ span: spanOf(now() - since) })) : "";
 		if (span!.textContent !== text) span!.textContent = text;
 		span!.hidden = !text;
 		if (!text) return;

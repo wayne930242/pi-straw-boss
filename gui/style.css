@@ -1844,7 +1844,7 @@ summary.yard-chip { display: inline-block; cursor: pointer; list-style: none; } 
 @media (forced-colors: active) { .target-dot { forced-color-adjust: none; border-color: CanvasText; } .target-row[aria-selected="true"] .target-dot { background: Highlight; } }
 
 /* Home and Settings share navigation. The detailed totals and legend stay under the map. */
-#map-nav, .map-title, #map-empty, .prefs-btn span, #link-alerts .link-wide { display: none; }
+#map-nav, .map-title, #map-empty, .prefs-btn span, .link-ade, #link-alerts .link-wide { display: none; }
 body:is([data-route="map"], [data-route="settings"]) :is(.brand p, .prefs-btn svg, .alerts:disabled, .crumbs) { display: none; }
 body:is([data-route="map"], [data-route="settings"]) .hud, [data-mode="ade"] body .hud { min-height: 68px; padding: 10px 18px; gap: 8px 12px; }
 body:is([data-route="map"], [data-route="settings"]) .brand { min-height: 44px; margin: 0; }

@@ -62,7 +62,7 @@ function mounted({ offers = ALL, reply = { ok: true, status: 200, body: {} } as 
 	const at = (cls: string) => root.find((el) => el.classes.has(cls)), wait = () => new Promise((r) => setTimeout(r, 5));
 	const update = (more = {}) => composer.update({ name: "kid", control: true, live: true, online: true, mark: "idle", commands: true, ...unit, ...more } as never);
 	update();
-	const buttons = () => (at("cmd-buttons")[0]!.kids as InstanceType<typeof El>[]), named = (name: string) => buttons().find((b) => b.textContent.startsWith(`/${name}`))!;
+	const buttons = () => (at("cmd-buttons")[0]!.kids as InstanceType<typeof El>[]), named = (name: string) => buttons().find((b) => b.textContent.startsWith(`/${name}`) || b.getAttribute("title")?.split(" ")[0] === `/${name}`)!;
 	return { root, composer, sent, shows, at, wait, update, buttons, named, box: composer.box, note: () => at("cmp-note")[0]!.textContent, yes: () => at("cmp-yes")[0] };
 }
 
@@ -302,6 +302,23 @@ test("in ADE the compact button shows the tokens only near compaction, and asks 
 	assert.deepEqual(w.sent.map((b) => [b.text, b.confirmed]), [["/compact", true]]);
 });
 
+test("in ADE a command button says in words what it does, and its /name is in the title", async (t) => {
+	const root = new El("html");
+	Object.assign(document, { documentElement: root });
+	root.dataset.mode = "ade";
+	t.after(() => void delete root.dataset.mode);
+	const w = mounted();
+	await w.wait();
+	const told = () => [w.named("compact").textContent, w.named("compact").getAttribute("title")];
+	assert.deepEqual(told(), [m.cmd_compact(), "/compact"]);
+	assert.deepEqual(w.buttons().map((b) => b.textContent.includes("/")), [false, false, false, false, false]);
+	w.update({ mark: "working" });
+	assert.equal(w.named("reload").getAttribute("title"), `/reload ${m.cmd_reload_off()}`, "why it is off follows the name");
+	root.dataset.mode = "dashboard";
+	w.update({ mark: "idle" });
+	assert.deepEqual(told(), [`/compact${m.cmd_compact()}`, m.cmd_compact()]);
+});
+
 test("in ADE a question closes the box and every command, and says so in the box; a draft stays, with the reason under it", async (t) => {
 	const root = new El("html");
 	Object.assign(document, { documentElement: root });
@@ -367,7 +384,7 @@ test("a page that opens on a question has the same dimmed commands in ADE as whe
 		root.dataset.mode = mode;
 		const w = mounted({ mark: "waiting", answerable: true });
 		await w.wait();
-		assert.deepEqual(w.buttons().map(nameOf), shows, mode);
+		assert.deepEqual(w.buttons().map((b) => (mode === "ade" ? b.getAttribute("title")!.split(" ")[0]! : nameOf(b))), shows, mode); // ADE names each in its title
 		assert.ok(w.buttons().every((b) => b.getAttribute("aria-disabled") === "true"));
 	}
 });

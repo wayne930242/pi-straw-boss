@@ -151,7 +151,7 @@ test("the switch stands in the map's box in ADE, and the page under it is hidden
 	assert.ok(of('[data-mode="ade"] body:not([data-route="settings"]) #hud > :not(#mode-switch, .alert-row, .hud-pop)').some((r) => /display: none/.test(r.body)));
 });
 
-test("in ADE the header's notices and the button of the lines' roster stand in the list, before the settings, where the Tab key meets them last; in the other modes and on the settings page they are back in their place, whatever the header moved meanwhile", async () => {
+test("in ADE the header's notices and the button of the lines' roster stand in the list's foot, after the settings, where the Tab key meets them last; in the other modes and on the settings page they are back in their place, whatever the header moved meanwhile", async () => {
 	const markup = css("index.html"), shell = new DOMParser().parseFromString(markup.slice(markup.indexOf('<div class="shell"'), markup.indexOf('<section class="zoom')), "text/html").body.firstElementChild as unknown as El;
 	page.body.replaceChildren(shell);
 	const el = (id: string) => page.getElementById(id)! as unknown as HTMLElement, order = () => el("hud").children, was = [...order()].map((x) => x.id);
@@ -166,7 +166,7 @@ test("in ADE the header's notices and the button of the lines' roster stand in t
 	learn(net);
 	ade.draw(true, net, to, at);
 	const list = shell.querySelector(".ade-list")!;
-	assert.deepEqual(list.children.slice(-4).map((x) => x.id || x.className), ["alert-row", "roster-open", "ade-set ade-tools", "ade-set"]);
+	assert.deepEqual(list.children.slice(-4).map((x) => x.id || x.className), ["ade-set ade-tools", "ade-set", "alert-row", "roster-open"]);
 	assert.ok(!acts().includes("roster-open"), "the one button, never a copy: its count and what it opens come along");
 	assert.ok(list.querySelector("#link-alerts"));
 	frame("settings", false);
@@ -175,6 +175,18 @@ test("in ADE the header's notices and the button of the lines' roster stand in t
 	assert.deepEqual([...order()].map((x) => x.id), home);
 	assert.deepEqual([...home].sort(), [...was].sort());
 	assert.deepEqual(acts(), bar);
+});
+
+test("the list's foot is one line: 工具箱, 設定, the notices in plain words; no chip on a line of its own", () => {
+	const sheet = css("ade.css"), rules = rulesOf(sheet), of = (part: string) => rules.filter((r) => r.parts.includes(`html[data-mode="ade"] ${part}`)).map((r) => r.body).join(";");
+	assert.match(of(".ade-tools"), /grid-area: 5 \/ 1/);
+	assert.match(of(".ade-set:not(.ade-tools)"), /grid-area: 5 \/ 2/);
+	assert.match(of(".ade-list > .alert-row"), /grid-area: 5 \/ 3/);
+	assert.match(of(".ade-list > .roster-btn"), /grid-area: 5 \/ 4/);
+	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row #link-alerts :is(.link-wide, .link-compact)"), /display: none/);
+	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row .link-ade"), /display: inline/);
+	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row .tog::before"), /content: none/);
+	assert.ok(rulesOf(css("style.css")).some((r) => r.parts.includes(".link-ade") && /display: none/.test(r.body)), "elsewhere the header keeps its own words");
 });
 
 test("a notice's popover opens in ADE too: the header hides its other parts, not that one, and it hangs over a button at the page's foot", async () => {
