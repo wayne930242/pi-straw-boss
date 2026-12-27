@@ -151,8 +151,8 @@ export const CONFIRM_MAX = 20;
 /** `awaitsReply`: an ask id (32 hex) a local tower made for a main; `inReplyTo`: the ask id of the message this one answers (an ally run's reply). Each is written to the wire only against the peer's `caps` (Replies for a main). */
 /** `wait`: a link wait or its state (docs/specs/2026-11-21-box-mac-waits.md §2.3), written as the sixth field to a peer whose `caps` list `tower.wait`; to any other an open wait goes as text whose first line is `[waits on you: <what>]`, and a state is not sent. */
 /** `served`: as in `ConfirmRequestInput`. */
-export interface SendRequest { fromSession: string; served?: boolean; team?: string; device: string; workspace?: string; text: string; reply: boolean; awaitsReply?: string; inReplyTo?: string; wait?: WaitWire }
-export type SendResult = { ok: true; text: string; details: Record<string, unknown> } | { ok: false; error: string; code?: "no_tower" | "no_holder" };
+export interface SendRequest { report?: true; fromSession: string; served?: boolean; team?: string; device: string; workspace?: string; text: string; reply: boolean; awaitsReply?: string; inReplyTo?: string; wait?: WaitWire }
+export type SendResult = { ok: true; text: string; details: Record<string, unknown> } | { ok: false; error: string; code?: "no_tower" | "no_holder" | "not_sent" };
 /** What the GUI shows as a notice. `data` is plain text and numbers: the page puts them in text nodes. */
 export type AlertKind = "join-request" | "confirm" | "dialog" | "fork" | "mismatch" | "unreachable" | "inbox" | "held" | "served" | "notice";
 /** A tower the sb server runs (src/server/towers.ts) is an identity, not a session: it takes no offer, so what is for it waits in the inbox until an ally run takes it (B6). */
@@ -247,7 +247,8 @@ export const HOLD_GONE_MS = 2 * 60_000, HOLD_CAPS_WAIT_MS = 90_000;
 /** This device passes a delegate's approval on whole; one that does not list it cuts the words at `NOTICE_WORDS` (docs/specs/2026-12-24-claims.md). */
 export const WHOLE_CAP = "approval.whole";
 /** What this build takes (docs/specs/2026-10-26-sb-backend.md, Replies for a main). A `caps` older than 2 hours counts as none. */
-export const CAPS_FEATURES = ["tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "board.holds", "board.ticket", "pool.v1", "tower.carded", "unit-status.active", "cap.adjust", "job.v1", "serves:evidence", "tower.held", "pool.list", OWNER_CAP, OWNER_LIST_CAP, WHOLE_CAP] as const;
+export const REPORT_CAP = 'report.v1';
+export const CAPS_FEATURES = [REPORT_CAP, "tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "board.holds", "board.ticket", "pool.v1", "tower.carded", "unit-status.active", "cap.adjust", "job.v1", "serves:evidence", "tower.held", "pool.list", OWNER_CAP, OWNER_LIST_CAP, WHOLE_CAP] as const;
 export const CAPS_STALE_MS = 2 * 3600_000;
 /** A live frame is worth nothing late: its post gives up after this, so a stalled relay does not hold the serial chain of sends (spec §11.1, task 5). */
 export const LIVE_POST_MS = 5000;
@@ -257,7 +258,7 @@ export const LIVE_FRESH_MS = 60_000;
 export const HELLO = "hello";
 /** The features a `caps` lists: `hello` first, so a decoder that keeps only the first 16 (before 0.99.0) still sees it and every feature it knows; the rest by what this holder runs. */
 export const capsList = (o: { hello: boolean; unitStop: boolean; operate: boolean; waits: boolean; pool?: boolean; capAdjust?: boolean; jobs?: boolean; evidence?: boolean; owner?: boolean }): string[] =>
-	(o.hello ? [HELLO] : []).concat((CAPS_FEATURES as readonly string[]).filter((f) => (f !== "unit-stop" || o.unitStop) && (f !== "operate/1" || o.operate) && ((f !== "tower.wait" && f !== "tower.standing" && f !== "tower.approval" && f !== "tower.note" && f !== "tower.carded" && f !== "tower.held" && f !== WHOLE_CAP) || o.waits) && ((f !== POOL_CAP && f !== 'pool.list') || o.pool === true) && (f !== ADJUST_CAP || o.capAdjust === true) && ((f !== OWNER_CAP && f !== OWNER_LIST_CAP) || o.owner === true) && (f !== JOB_CAP || o.jobs === true) && (f !== SERVES_EVIDENCE || (o.jobs === true && o.evidence === true))));
+	(o.hello ? [HELLO] : []).concat((CAPS_FEATURES as readonly string[]).filter((f) => (f !== "unit-stop" || o.unitStop) && (f !== "operate/1" || o.operate) && ((f !== REPORT_CAP && f !== "tower.wait" && f !== "tower.standing" && f !== "tower.approval" && f !== "tower.note" && f !== "tower.carded" && f !== "tower.held" && f !== WHOLE_CAP) || o.waits) && ((f !== POOL_CAP && f !== 'pool.list') || o.pool === true) && (f !== ADJUST_CAP || o.capAdjust === true) && ((f !== OWNER_CAP && f !== OWNER_LIST_CAP) || o.owner === true) && (f !== JOB_CAP || o.jobs === true) && (f !== SERVES_EVIDENCE || (o.jobs === true && o.evidence === true))));
 export const CAPS_REFRESH_MS = 3600_000, CAPS_MIN_MS = 15_000, CAPS_OFF_MS = 3600_000, REPLY_OFF_MS = 3600_000, FALLBACK_LOG_MS = 3600_000;
 
 /** The default wait for the relay in `send`; the tower waits for the holder's answer longer than this plus the lock wait (runtime.ts `ASK_MS`), or it would give up on a message that was sent. */
@@ -286,7 +287,7 @@ export interface TeamRun {
 	/** The last `caps` of each peer, in memory only: the relay gives it back on the next stream. */
 	caps: Map<string, { at: number; features: string[] }>;
 	/** The last `unit-status` of each unattended peer, in memory only, and the `ts` of the last one this device sent (an ephemeral kind's `ts` has to rise). */
-	units: Map<string, { at: number; units: UnitStatus[]; mains?: MainStatus[] }>;
+	units: Map<string, { at: number; units: UnitStatus[]; mains?: MainStatus[]; reports?:import('./reports.ts').Reports }>;
 	unitTs: number;
 	/** `operate`: the `ts` of the last live envelope sent (it has to rise), what is in flight (sends are serial per team), and until when a relay that refused the kind is not tried. */
 	liveTs: number;

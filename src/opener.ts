@@ -85,7 +85,7 @@ export interface OpenerEnv {
 	workerPanes?(): ReadonlySet<string>;
 }
 /** `boss_revive_main revive` (docs/specs/2026-11-23-tower-revive.md §4): the session by id, prefix, or name; the run's reason; `by` is the tower that asks. */
-export interface ReviveRequest { session: string; reason: string; /** Server wake only, matched to the parked role under the revive lock. */ parkAt?: number; /** The remote turn a pi tower was asked in (`s.remoteOrigin`): the handoff frames the reason as a peer's words (RVR-F011). */ origin?: string }
+export interface ReviveRequest { report?:{delegate:string;key:string}; session: string; reason: string; /** Server wake only, matched to the parked role under the revive lock. */ parkAt?: number; /** The remote turn a pi tower was asked in (`s.remoteOrigin`): the handoff frames the reason as a peer's words (RVR-F011). */ origin?: string }
 export interface Revived { tab: string; pane: string; main: string; file: string; name?: string; kind?: MainKind; train?: TrainId; openedBy?: string; /** The old tab was the tower's and held only the dead pane at a bare shell, so it was closed (D3). */ closedOld?: string }
 /** A request's outcome as the ledger keeps it: the key is the hash of the sender and the request. A train's `opened.kept` is what its open went on (train/takeback.ts `TrainOpening`). */
 export interface LedgerRow { key: string; sender: string; outcome: "opened" | "failed"; at: number; opened?: Opened; error?: string; retired?: { session: string; pane: string; tab: string; at: number }[] }
@@ -313,13 +313,13 @@ export function opener(env: OpenerEnv) {
 		const capped = !train && !integ && !worker && !plan, forked = capped ? forkPanes(env.stateDir, await env.sessions()) : new Set<string>();
 		// A workspace has no limit of opened mains (2026-12-04, the boss: 「用意是防止協調台不停地自動開新主代理 不需要這個防護，這件事情完全沒發生過」); a sender gets one at a time.
 		// An open backed by a dispatched item does not count toward the sender's one (docs/specs/2026-12-11-tower-dispatch.md M7); every other open keeps the rule.
-		const workers = env.workerPanes?.() ?? new Set<string>(), ofSender = capped && !dispatched ? here.filter((p) => !workers.has(p.pane_id) && !forked.has(p.pane_id) && p.tokens?.sb_opened_by === sender.id && p.tokens.sb_role !== TRAIN && !(p.tokens.sb_role === undefined && p.tokens.sb_train)).length : 0;
+		const workers = env.workerPanes?.() ?? new Set<string>(), ofSender = capped && !dispatched && !poolClaim?.item.from?.give ? here.filter((p) => !workers.has(p.pane_id) && !forked.has(p.pane_id) && p.tokens?.sb_opened_by === sender.id && p.tokens.sb_role !== TRAIN && !(p.tokens.sb_role === undefined && p.tokens.sb_train)).length : 0;
 		if (ofSender) throw new OpenLimitError(`Sender ${sender.name ?? sender.id} already has ${ofSender === 1 ? "an opened main" : `${ofSender} opened mains`} running in workspace ${workspace.label}; a sender gets one at a time. Wait for it to finish, or send the request to it.`);
 		const launchDir = door?.launchDir ?? dir;
 		await assertSettingsSafe([dir, launchDir]); // keep the project check and also check the settings pi actually loads
 		if (localRun && !role && (!pool || dispatched) && !fork && !adopt && env.pendingRouteEvent?.(localRun, sender.id)) throw new OpenLimitError("Read the pending event first: a message from this route's sender comes at your next idle moment. Then open the main with the full request.");
 		if (beforeClaim) await beforeClaim(dir);
-		const pooledAt = pool === undefined ? (worker ? poolClaim : undefined) : ((p) => { if ("refusal" in p) throw new OpenLimitError(`Nothing opened: ${p.refusal}`); return p; })(poolOpenPlan(env.stateDir, pool, Date.now(), undefined, { model, thinking, thinkingBias })), unpool = () => { try { if (pooledAt) poolOpenFailed(env.stateDir!, pooledAt, Date.now()); } catch { /* busy: its opening deadline returns it (review R2-F004) */ } }; // claimed for the reserved id last, right before the tab
+		const pooledAt = pool === undefined ? (worker || (peer && poolClaim?.item.from?.give) ? poolClaim : undefined) : ((p) => { if ("refusal" in p) throw new OpenLimitError(`Nothing opened: ${p.refusal}`); return p; })(poolOpenPlan(env.stateDir, pool, Date.now(), undefined, { model, thinking, thinkingBias })), unpool = () => { try { if (pooledAt) poolOpenFailed(env.stateDir!, pooledAt, Date.now()); } catch { /* busy: its opening deadline returns it (review R2-F004) */ } }; // claimed for the reserved id last, right before the tab
 		// The claim found the repository held by another workspace (M11): released with no new round, and the caller hands the item to that workspace's tower.
 		if (pooledAt && holder) throw (releaseOpening(env.stateDir!, pooledAt, Date.now(), "handed over", (x) => x), new DispatchHandOver(holder, pooledAt.item.id));
 		const untake = adopted ? takeForAdopt(adopted) : undefined; // `taken` before its pi starts: a reopen after it is refused
@@ -385,7 +385,7 @@ export function opener(env: OpenerEnv) {
 			queue = pending.catch(() => {});
 			return pending;
 		}
-		const key = input.role === TRAIN ? requestKey(input.sender, input.request) : createHash("sha256").update(JSON.stringify([input.sender, input.request])).digest("hex");
+		const key = input.role === TRAIN ? requestKey(input.sender, input.request) : createHash("sha256").update(JSON.stringify([input.sender, input.poolClaim?.item.from?.give ? input.poolClaim.item.id : input.request])).digest("hex");
 		const prior = seen.get(key);
 		if (input.retry) {
 			const { session } = input.retry;

@@ -1,4 +1,5 @@
 import { releaseSeat } from "./release.ts";
+import { createBoxSeat } from './boxseat.ts';
 import { createCommandSeat } from "./commandseat.ts";
 import { leadSeat } from "./lead.ts";
 import { isCoordinatorDuty, isMainKind, type MainKind } from "./duty.ts";
@@ -46,6 +47,7 @@ export function createMainDuty(kit: Kit): MainDuty {
 	const listeners: Parameters<MainDuty["onWrite"]>[0][] = [], passed: (() => void)[] = [];
 	let off: () => boolean | undefined = () => undefined, guarded: (() => boolean) | undefined;
 	const integrationOn = () => (guarded ? guarded() : !integrationOff(cfg.env, guiDir)) && off() !== true;
+	const boxes = s.boxes = createBoxSeat(kit, () => passed.forEach(cb => cb()));
 	const command = s.command = createCommandSeat(kit, () => passed.forEach(cb => cb()));
 	const seat = releaseSeat(kit), leading = leadSeat(kit), trains = () => (todosOfBranch(s.branch()) ?? []).filter((t) => t.sb?.kind === "train");
 	const available = (duty: string) => (duty !== "integrator" && duty !== "releaser") || integrationOn();
@@ -90,7 +92,7 @@ export function createMainDuty(kit: Kit): MainDuty {
 		trainOn: (read) => void (guarded = read),
 		now: () => s.duty && available(s.duty) ? s.duty : "coordinator",
 		mainChanged() {
-			command.resume();
+			command.resume(); boxes.resume();
 			if (!s.isMain) return (seat.leave(), giveUp());
 			resume(this);
 			if (this.now() !== "releaser") return seat.leave();
@@ -134,6 +136,7 @@ export function createMainDuty(kit: Kit): MainDuty {
 			const project = lead ? leading.take() : undefined, held = project ? { project, at } : null;
 			try { pi.appendEntry(ENTRY, { duty, dutyFrom: from ?? null, dutyWhy: why, dutyAt: at, ...(held || s.saved.lead ? { lead: held } : {}) }); }
 			catch (error) { if (from !== "releaser") seat.leave(); if (!s.lead) leading.leave(); throw error; }
+			if (duty !== 'standing') boxes.pass();
 			if (duty !== "releaser") seat.leave();
 			if (project) settle(at);
 			else {

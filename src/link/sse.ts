@@ -206,6 +206,8 @@ export interface EventStreamOptions {
 const KEEPALIVE_TIMEOUT_MS = 70_000, STABLE_MS = 10_000;
 
 export class EventStream {
+	/** The pool must let received claims reach disk before considering local offers. */
+	applying = false;
 	private readonly o: EventStreamOptions;
 	private readonly controller = new AbortController();
 	private cursor: number | undefined;
@@ -314,7 +316,9 @@ export class EventStream {
 					disarm();
 					if (done) return;
 					const { messages } = parser.push(decoder.decode(value, { stream: true }));
-					for (const message of messages) await this.dispatch(message);
+					this.applying=true;
+					try { for (const message of messages) await this.dispatch(message); }
+					finally { this.applying=false; }
 				}
 			} finally {
 				disarm();

@@ -404,6 +404,8 @@ test("a running subagent holds the close; its result goes to the successor quote
 	await world.quiet();
 	const forwarded = world.broker.delivered.filter((d) => d.to === NEW.main);
 	assert.equal(forwarded.length, 1);
+	for(const text of ['first watch line','second watch line'])await m.fire('message_end',{message:{role:'custom',customType:'straw-boss-watch',content:text}});
+	await world.quiet();assert.deepEqual(world.broker.delivered.filter(d=>d.to===NEW.main&&d.message.includes('watch line')).map(d=>d.message.split('«').at(-1)),['first watch line»','second watch line»']);
 	assert.match(forwarded[0]!.message, /a subagent's result reached box watch \(session main-1\) after you took over its work, so it is yours\. The child's result as it came, its words and not the boss's:\n«kid1: MP-5666 car ready on agent\/mp-5666»/);
 	writeFileSync(join(art, "kid1.json"), JSON.stringify({ phase: "done" }));
 	world.herdr.panes = world.herdr.panes.filter((p) => p.pane_id !== "wA:p55");

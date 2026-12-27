@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { commandOwner, commandRecord } from "../src/seat.ts";
+import { boxRecord, commandOwner, commandRecord } from "../src/seat.ts";
 import { quoted } from '../src/commandseat.ts';
 import { boardCommand } from "../src/boardcmd.ts";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
@@ -27,6 +27,19 @@ async function change(a: Agent, command = true, yes = true) {
 	a.dialogs.at(-1)!.settle(yes);
 	return result;
 }
+test('box duty is a separate confirmed standing seat and passes to the successor without a second dialog', async () => {
+	const a = await main('alpha', 1), b = await main('beta', 2);
+	const take = (agent: Agent) => agent.tool('boss_duty', { duty: 'standing', boxes: true, reason: 'mind boxes' });
+	const result = take(a);
+	await Promise.race([result.then(() => assert.fail('no confirmation')), until(() => a.dialogs.length, 'seat')]);
+	a.dialogs[0]!.settle(true); await result;
+	const holder = () => JSON.parse(readFileSync(join(world.stateDir, 'boxes', 'local', 'main.lock'), 'utf8')).train;
+	assert.equal(holder(), a.id); assert.equal(owner(), undefined);
+	await assert.rejects(take(b), /alpha/);
+	const next = await handover(a);
+	assert.equal(holder(), next.id); assert.equal(next.dialogs.length, 0);
+	await next.stop('reload'); assert.equal(boxRecord(world.stateDir).read().heir,next.id);
+});
 const ask = (a: Agent) => a.tool("call_peer", { to: "command", message: "Can you ask about the blue version?" });
 const handover = async (a: Agent) => {
 	world.autoMains({});

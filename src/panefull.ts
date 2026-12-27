@@ -36,6 +36,8 @@ import { createRunMode } from "./runmode.ts";
 import { createRoles } from "./roles.ts";
 import { registerPaneWarnings } from "./pane-warnings.ts";
 import { createServerLook } from "./server-look.ts";
+import {switchReport} from './pool/switch.ts';
+import {draining} from './boxstart.ts';
 import { registerSession } from "./session.ts";
 import { createBossPaths } from "./bosspaths.ts";
 import { type Config, createKit, type Deps } from "./state.ts";
@@ -61,7 +63,7 @@ import { registerForkImport } from "./forkimport.ts";
 import { registerCarry } from "./carry.ts";
 import { countDialogs } from "./opendialogs.ts";
 import { createOwnCards } from "./owncards.ts";
-import { registerLinkGuard } from './pool/linkguard.ts';
+import { registerReportWaits } from './pool/reportwait.ts';
 import { createPool } from "./pool/tool.ts";
 import { registerSameWork } from "./samework.ts";
 import { registerPoolFence } from "./pool/fence.ts";
@@ -85,7 +87,6 @@ export function createStrawBoss(deps: Deps = {}) {
 		if (env.PI_SUBAGENT_ID) registerChild(pi, cfg);
 		if (!env.HERDR_PANE_ID) return void (env.STRAW_BOSS_RUN_NONCE && headlessRun(pi, cfg));
 		if (env.PI_SUBAGENT_ID) return;
-		registerLinkGuard(pi.events);
 		const kit = createKit(pi, cfg), { s, guiDir } = kit;
 		const roles = createRoles(kit);
 		registerTrainSigns(kit, roles); // before even the bridge: pi awaits each session_start handler
@@ -110,10 +111,11 @@ export function createStrawBoss(deps: Deps = {}) {
 		auto.attach(); // the follow of auto.json and its transition come after it
 		const doctor = registerDoctor(pi, { env, role: () => kit.role() ?? "none", tell: kit.tell }); // after the train's sign, which no session_start handler may come before
 		const holdsTopic = () => kit.role() === "main" && !s.isTrain && !s.isTower && mainDuty.now() !== "integrator" && !runMode.active();
-		const mainDuty = createMainDuty(kit), topics = createTopics(kit, holdsTopic, () => void (kit.role() === "main" && !runMode.active() && mainDuty.migrate(pi.getSessionName()))), link = createLink(kit), briefing = createBriefing(kit, mainDuty), look = cfg.server ? createServerLook(kit, cfg.server) : undefined, runMode = createRunMode(kit, look, cfg.runSide, link), reach = createReach(kit, look), election = createElection(kit), presence = createPresence(kit, mainDuty), digest = createDigest(run, now);
+		const mainDuty = createMainDuty(kit), topics = createTopics(kit, holdsTopic, () => void (kit.role() === "main" && !runMode.active() && mainDuty.migrate(pi.getSessionName()))), link = createLink(kit), briefing = createBriefing(kit, mainDuty, link.reportTo), look = cfg.server ? createServerLook(kit, cfg.server) : undefined, runMode = createRunMode(kit, look, cfg.runSide, link), reach = createReach(kit, look), election = createElection(kit), presence = createPresence(kit, mainDuty), digest = createDigest(run, now);
 		s.command?.forwardWith(reach.post);
 		lookAsk = look?.ask;
 		// The topic gate (docs/specs/2026-11-30-topic-mains.md): a tab's main only; a tower, a train, an integrator, a member, and a tower run keep their own rules.
+		registerReportWaits(kit, link.reportTo, cfg.ask ?? look?.ask);
 		registerOwed(kit, () => kit.role() === "main" && !runMode.active()); // owed replies (same spec): reminded at the next turn, shown on the board
 		registerTopicGate(kit, { topic: (cwd) => topics.current(cwd) }); // topics.current is none for whoever holds no topic
 		// boss_fork (docs/specs/2026-11-30-boss-fork.md): the ledger guard that keeps a todo whose child still runs, for every move; the tool, added at the join beside boss_topic; the new main's import.
@@ -124,7 +126,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		registerSameWork(kit, () => Boolean(s.remoteOrigin || link.remoteScope() || runMode.active())); // another main has the work of the todo that starts here (samework.ts)
 		registerCarry(kit); // the guard sb-carry: a rotation's or a handover's successor imports its predecessor's todos before it creates any (carry.ts)
 		const forks = createForks(kit, { holds: holdsTopic, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), callTower: (...a) => reach.callTower(...a), read: () => reach.read(), post: (...a) => reach.post(...a), refresh: () => capFill.refresh() });
-		const pool = createPool(kit, { answer: (p, cwd) => claims.answer(p, cwd), read: reach.read, ask: cfg.ask ?? look?.ask, pull:async(item,device,approve)=>String((await link.waitOp({op:'pool-pull',item,device,approve})).text), priorityProof, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), topic: (cwd) => topics.current(cwd), attended: () => link.attended(), cars: async () => { if (cars.enabled()) await carRows.refresh(); return riding(); }, push: async (item) => String((await link.waitOp({ op: "pool-push", item })).text) }); // the work pool (docs/specs/2026-12-02-todo-pool.md)
+		const pool = createPool(kit, { linked:link.inUse,reportTo:link.reportTo,give:async op=>String((await link.waitOp(op)).text),answer: (p, cwd) => claims.answer(p, cwd), read: reach.read, ask: cfg.ask ?? look?.ask, pull:async(item,device,approve)=>String((await link.waitOp({op:'pool-pull',item,device,approve})).text), priorityProof, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), topic: (cwd) => topics.current(cwd), attended: () => link.attended(), cars: async () => { if (cars.enabled()) await carRows.refresh(); return riding(); }, push: async (item) => String((await link.waitOp({ op: "pool-push", item })).text) }); // the work pool (docs/specs/2026-12-02-todo-pool.md)
 		auto.running(() => runMode.active());
 		runKind = () => runMode.kind;
 		mainDuty.promptsOff(() => briefing.off());
@@ -162,7 +164,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		});
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn, acceptsAbort: proof => trainGuard?.acceptsAbort(proof) === true });
 		const factory = factoryChannel(kit), leaveFactory = factoryExit(kit, reach, factory, () => Boolean(s.remoteOrigin || link.remoteScope()));
-		const wrap = createWrapUp(kit, { reach, factory, closeSelf, here: host.here,
+		const wrap = createWrapUp(kit, { reportTo:link.reportTo,stopReport:async(device,main,request)=>String((await link.waitOp({op:'report-stop',device,main,request})).text),reach, factory, closeSelf, here: host.here,
 			questions: async () => {
 				const [cards, answer] = await Promise.all([ownCards.list(), (cfg.ask ?? look?.ask)?.({ cmd: 'asks-rows', session: kit.me() }, { start: 'never' }).catch(() => undefined)]);
 				const ids = cards.filter(r => r.wait.state === 'open').map(r => r.wait.id);
@@ -172,17 +174,20 @@ export function createStrawBoss(deps: Deps = {}) {
 				}
 				return [...ids, ...answer.rows.filter(r => r.mine && !ids.includes(r.wait)).map(r => r.subject)];
 			}, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
-			if (!s.isTrain) return await rot.look(c) || await ownCards.idle(c) || await claims(c) || remind(c);
+			if (!s.isTrain) return await rot.look(c) || !!draining(kit.guiDir,cfg.now()) || await switchReport(kit,c,link.reportTo,wrap.probe,async(handoff,model,check,retained)=>{
+				const done=await tools.handover({handoff,reason:'The box duty requested a model switch'},c,model,check,retained);
+				return 'main' in done.details?done.details.main:undefined;
+			},control.settleSwitch,rot.took) || await ownCards.idle(c) || await claims(c) || remind(c);
 			if (!s.closing && c.isIdle() && !c.hasPendingMessages()) trainGuard?.remind(c, content => pi.sendMessage({ customType: "straw-boss-train-step", content, display: true }, { triggerTurn: true }));
 			return true;
 		} }); // idle wrap-up and boss_wrap (wrapup.ts)
 		const rot = createRotationClose(kit, { control, running: transferred => wrap.running(transferred), reach, closeSelf, remote: () => Boolean(link.remoteScope()) }); // an old main closes itself once its successor took over (rotclose.ts)
-		const rotate = createMainRotation(kit, { membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks, parkingBusy: () => parking?.busy() ?? false }, cfg.ask ?? look?.ask); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
+		const rotate = createMainRotation(kit, { reportTo:link.reportTo,membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks, parkingBusy: () => parking?.busy() ?? false }, cfg.ask ?? look?.ask); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
 		const remind = registerLongRun(kit, { probe: wrap.probe, canAdvise: rotate.canAdviseHandover, ownWake: wrap.ownWake, snoozed: capFill.snoozed, parked: () => !!parking?.busy() }, deps.longRun);
 		const asks = askRowsOf(kit), lately = (at: number | undefined) => at !== undefined && now() - at <= STALE_MS;
 		const riding = deps.claims?.cars ?? (() => (!cars.enabled() ? [] : lately(carRows.answered()) ? carRows.rows() : undefined)); // this session's cars; undefined while no server says
 		const claims = registerClaims(kit, { pool, dialogs, cars: riding, asks: () => (lately(asks.answered()) ? asks.rows() : undefined), write: capFill.claims, before: capFill.before, paused: capFill.paused, ownWake: wrap.ownWake, ask: cfg.ask ?? look?.ask, ...deps.claims }); // claimed work nobody works on (claimlook.ts)
-		const watch = createBossWatch(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });
+		const watch = createBossWatch(kit, { forward: rot.forward, ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });
 		const ward = createWard(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()) }); // sb_ward (wardtool.ts)
 		leadTool(kit, { owned: ward.owned, read: reach.read, remote: () => Boolean(link.remoteScope()) });
 		registerChatterPromotion(kit, { promote: membership.promote, runActive: () => runMode.active(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), migrate: () => mainDuty.migrate(pi.getSessionName()), kind: () => mainDuty.now() }); // a chatter's first todo makes it the tab's main (chatter.ts), before the plan hint reads that result

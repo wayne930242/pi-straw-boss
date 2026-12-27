@@ -81,6 +81,11 @@ for (const recipient of ["poster", "successor"]) test(`an elapsed item wakes its
 	assert.deepEqual(wakes, [recipient]); assert.ok(!w.towers.some(t => t.text.includes(bound.uid)));
 });
 
+test('a handed-over main left open by a watch gets no pool offer',async()=>{
+ const w=world();w.main('old');writeHeir(w.dir,'old','next',w.now());
+ postItem(w.dir,{project:w.r.sb,task:w.at('Review'),by:'boss',now:w.now()});
+ await createPoolWatch(w.deps).tick(w.facts,w.caps);assert.deepEqual(w.told,[]);
+});
 test("one offer to one idle main, never again to it; none to a working pane", async () => {
 	const w = world(), watch = createPoolWatch(w.deps);
 	w.main("idle-1");
@@ -379,6 +384,16 @@ test("F005: an item whose after is done is offered, and raises no false pool_wai
 	assert.ok(w.told.some((t) => t.to === "idle-5" && t.text.includes(b.id)));
 });
 
+import {saveReportMarks} from '../src/server/boxnotice.ts';
+test('a drain does not spend a dead local holder’s lease before it can revive',async()=>{
+ const w=world(),watch=createPoolWatch(w.deps),it=postItem(w.dir,{project:w.r.sb,task:{subject:'work'},by:'boss',now:w.now()});
+ claimItem(w.dir,w.key,it.id,{by:'local',now:w.now()});
+ updateItem(w.dir,w.key,it.id,1,x=>({...x,claim:{...x.claim!,imported:w.now()}}));
+ journal(w,'local',{id:1,subject:'work',status:'in_progress',metadata:{pool:{key:w.key,item:it.id,claim:1}}});
+ saveReportMarks(join(w.dir,'capacity'),{night:{clocks:{},sent:[],received:[],drain:{device:'mac',at:w.now(),until:w.now()+60*MIN}}});
+ for(let i=0;i<60;i++){await watch.tick(w.facts,w.caps);w.step(MIN);}
+ w.main('local');await watch.tick(w.facts,w.caps);assert.equal(readItem(w.dir,w.key,it.id)?.claim?.by,'local');
+});
 test("F006: a revived holder's dead mark clears, so a second death gets its own 30 minutes", async () => {
 	const w = world(), watch = createPoolWatch(w.deps);
 	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.now() });

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterEach, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { World } from "./fakes.ts";
+import { handedOver } from '../src/pool/lineage.ts';
+import { until, World } from "./fakes.ts";
 import { createRemoteTurns } from "../src/link/hooks.ts";
 import { MESSAGE_TYPE } from "../src/link/turn.ts";
 import { bob, TEAM_HEX } from "./link/holder-world.ts";
@@ -21,6 +22,124 @@ const textOf = (result: { content: { type: string; text?: string }[] }) => resul
 const todosOfResult = (result: { details: unknown }) => (result.details as { todos: { written: boolean; path: string | null; count: number; reason?: string } }).todos;
 const NEW = { tab: "wA:t100", pane: "wA:p101", main: "opened-wA:p101" };
 
+import {targetTake} from '../src/link/pool.ts';
+import {CONTROL} from '../src/closemain.ts';
+import {findItem,putItem,updateItem} from '../src/pool/store.ts';
+import {readTopic,topicsDir} from '../src/topic.ts';
+import {giveWorld,deskId,team} from './box-ledger.ts';
+import {lineOf} from '../src/lines.ts';
+import {giveOf} from '../src/pool/give.ts';
+import {receiveNight,nightHead} from '../src/server/boxnight.ts';
+import {switchReceipts} from '../src/server/seatdigest.ts';
+import {handleOf} from '../src/server/unitstop.ts';
+import {seatReporter} from '../src/server/seatdigest.ts';
+import {active,adopted,monitor} from './transfer-world.ts';
+for(const mode of ['plain','watch','monitor','legacy','fails','unused','worked','withdraw unused','withdraw worked','withdraw twice worked','silent unused','silent worked','unresponsive worked'])test(`the box minute waits for a turn and a dialog, then uses the real handover: ${mode}`, async()=>{
+ const home=world.stateDir,id='p_abcdefghij',model='prov/small';let look!:()=>Promise<void>;
+ const env=giveWorld(home,Date.now,['alpha']);env.trust('dispatch',[model]);
+ const policy={path:'/etc/straw-link/policy.json',uid:501,stat:()=>({uid:0,symlink:false}),writable:()=>false,read:()=>JSON.stringify({unattended:true,trust:{[deskId]:'dispatch'},delegate:{device:deskId},teams:{}})};
+ const unused=mode.endsWith('unused'),worked=mode.endsWith('worked'),refused=unused||worked,silent=mode.startsWith('silent')||mode.startsWith('unresponsive'),withdraw=mode.startsWith('withdraw');let clock=Date.now(),starts=0;if(mode!=='fails')world.autoMains({},()=> ++starts===1?'next':'later');
+ // No tower runs in this fixture. Its guard would demote the main when the fake clock jumps five minutes.
+ const m=world.agent({id:'alpha',name:'alpha',pane:'wA:p1',tab:'wA:t1',deps:{...((mode==='fails'||refused)&&{couple:false,now:()=>clock,...(mode==='fails'&&{sleep:async()=>{}})}),idleLook:fn=>(look=fn,()=>{}),ask:async q=>q.cmd==='watch-list'?{ok:true,watches:mode==='watch'?[{key:'build'}]:[]}:{ok:false,error:'test'},link:{home,policy,tickMs:1e6,ask:async()=>({ok:true})}}});
+ m.file=join(home,'2026-11-23T00-00-00-000Z_alpha.jsonl');await m.start();await m.promote();
+ if(refused){
+  let offered=false;
+  if(!silent)monitor(m,q=>{
+   if(q.op==='probe')return offered?{...active,transferId:adopted.transferId}:active;
+   if(q.op==='prepare')offered=true;if(q.op==='abort')offered=false;
+   return q.op==='receipt'&&starts===1?{ok:false}:adopted;
+  });
+  const start=world.herdr.onAgentStart!;
+  world.herdr.onAgentStart=(pane,args)=>{
+   const result=start(pane,args),heir=world.agents.at(-1)!;if(!silent)monitor(heir,()=>starts===1?{ok:false}:adopted);
+   if(silent&&starts===1){
+    const set=heir.regs.set.bind(heir.regs);
+    heir.regs.set=(ns,r)=>set(ns,ns===CONTROL||mode.startsWith('unresponsive')&&ns==='straw-boss/switch'?{...r,onEvent:()=>{}}:r);
+   }
+   return result;
+  };
+ }
+ if(mode==='monitor'||mode==='legacy'||refused&&!silent)m.emit('monitor:started',{monitorId:'1',command:'fixture'});
+ const transfers=mode==='monitor'?monitor(m,q=>q.op==='probe'?active:adopted):[];
+ if(mode==='monitor'){
+  const start=world.herdr.onAgentStart!;
+  world.herdr.onAgentStart=(pane,args)=>{const result=start(pane,args);monitor(world.agents.find(a=>a.id==='next')!,()=>adopted);return result;};
+ }
+ const now=Date.now(),give=giveOf({to:'new',model,replaces:'alpha',brief:'check'});
+ const open=(id:string,pushId:string)=>putItem(home,home,id,()=>({v:1,id,project:home,state:'open',kind:'once',task:{subject:'check'},posted:{at:now,by:'link:desk'},history:[],runs:0,from:{device:deskId,label:'desk',team,pushId,at:now,confirmed:now,give,switching:{id:'alpha',why:'waiting'}}}));
+ open(id,'c'.repeat(32));
+ const pending=()=>findItem(home,id)!.item.from!.switching!;
+ if(refused){
+  await look();const heir=world.agents.find(a=>a.id==='next')!;assert.ok(heir);
+  if(worked)await heir.fire('agent_start',{});
+  if(withdraw){
+   if(mode.includes('twice')){clock+=300000;await look();}
+   assert.equal(pending().failures,mode.includes('twice')?2:1);
+   const {key,item}=findItem(home,id)!;
+   updateItem(home,key,id,undefined,()=>targetTake(item,{op:'cancel',pushId:item.from!.pushId,item:id},deskId,clock).item);
+  }
+  for(let i=1;i<=11;i++){clock+=60000;await look();}await world.quiet();
+  const reason=findItem(home,id)!.item.from!.ending!;
+  assert.equal(starts,1,reason);assert.match(reason??'',withdraw?/withdrew/:worked?/next.*continu/i:/next.*closed/i);
+  if(unused)await until(()=>heir.stopped,reason);assert.equal(heir.stopped,unused,reason);
+  assert.equal(!!m.entries.find(e=>(e.data as {successor?:{main:string}})?.successor?.main==='next'),worked);
+  if(worked)assert.ok(handedOver(home,m.id),'the old main cannot take new work');
+  if(unused){
+   assert.ok(!handedOver(home,m.id));const fresh='p_bbbbbbbbbb';open(fresh,'b'.repeat(32));
+   await look();assert.equal(findItem(home,fresh)?.item.from?.switching?.to,'later');
+  }
+  return;
+ }
+ if(mode==='fails'){
+  for(let i=0;i<20;i++){await look();clock+=60000;assert.equal(world.herdr.commands('agent','start').length,Math.min(3,1+Math.floor(i/5)));}
+  assert.match(findItem(home,id)!.item.from?.ending??'',/three tries.*did not become/);assert.equal(pending().to,undefined);assert.ok(!m.stopped);return;
+ }
+ const tasks=[{id:1,subject:'pending question',status:'pending',metadata:{waitsOn:'wait:111111111111',pool:{key:'a'.repeat(16),item:'p_bcdefghijk',claim:2}}},{id:2,subject:'ride',status:'completed',handedOver:{to:'car:1234567',line:'rides',at:new Date(now).toISOString()}}];
+ m.entries.push({customType:'todo/v1',data:{v:1,nextId:3,tasks}});
+ m.idle=false;await look();assert.match(pending().why,/turn/);
+ m.idle=true;world.herdr.pane(m.pane).agent_status='blocked';await look();assert.match(pending().why,/dialog/);assert.equal(world.herdr.commands('tab','create').length,0);
+ world.herdr.pane(m.pane).agent_status='idle';
+ const art=join(home,'artifacts','alpha','subagent-activity');mkdirSync(art,{recursive:true});writeFileSync(join(art,'kid.json'),JSON.stringify({phase:'working'}));
+ world.herdr.pane(m.pane).agent_session={value:m.file};world.herdr.addTab('wA:t55','kid','wA:p55');Object.assign(world.herdr.pane('wA:p55'),{agent:'pi',agent_session:{value:join(home,'kid_kid.jsonl')},agent_status:'working'});
+ await look();assert.match(pending().why,/subagent/);world.herdr.pane('wA:p55').agent=undefined;world.herdr.pane(m.pane).agent_session=undefined;
+ const turn=lineOf(home,'lab',{}).enter({what:'gate',key:'test',session:'alpha',est:{low:60000,high:120000},cap:300000,tier:'normal',head:''})!;
+ const holder=turn.try().turn!;assert.ok(holder);
+ try{await look();assert.match(pending().why,/line turn/);}finally{holder.end('done');}
+ if(mode==='watch'||mode==='legacy'){
+  const expected=mode==='watch'?/switch notice: .*watch/:/switch notice: .*monitor/;
+  await look();assert.equal(world.herdr.commands('tab','create').length,0);assert.match(pending().why,expected);
+  const row={name:'alpha',handle:handleOf('box','alpha'),stop:pending().why,why:'watch',workers:0,moved:clock,ready:0,todos:[]};
+  const p={rows:[row],sb:'1',points:0,more:0};const notices:string[]=[];
+  m.idle=false;await look();assert.equal(pending().why,row.stop,'a new turn cannot overwrite the outstanding notice');m.idle=true;
+  await seatReporter(home)('seat',clock,{device:'box',label:'lab',at:clock,reports:p},async()=>false);
+  assert.deepEqual(switchReceipts(home,'seat','box',p),[],'an offline seat has not acknowledged the notice');
+  await seatReporter(home)('seat',clock,{device:'box',label:'lab',at:clock,reports:p},async text=>{notices.push(text);return true;});assert.match(notices[0]!,expected);
+  await look();assert.equal(world.herdr.commands('tab','create').length,0,'posting a status does not acknowledge the notice');
+  const signals=switchReceipts(home,'seat','box',p);assert.equal(signals.length,1);
+  receiveNight(home,{team,from:deskId,fromLabel:'desk',fromAttended:true,level:'dispatch',message:{...nightHead(),op:'got',what:'status',signals,seat:'b'.repeat(16),lines:[]}},true,false,clock,undefined,'box');
+ }
+ await look();await look();assert.equal(world.herdr.commands('tab','create').length,1,pending().why);
+ assert.deepEqual(world.herdr.commands('agent','start')[0]!.slice(-2),['--model',model]);assert.equal(pending().to,'next');
+ assert.equal(readTopic(topicsDir(home),'next')?.pick?.model,model);assert.equal(world.broker.delivered.filter(x=>x.to==='next').length,1);
+ const file=join(home,'give-files',id,`switch-${'c'.repeat(32)}.todos.json`);
+ if(mode==='watch'){
+  const ws=world.herdr.workspaces.find(w=>w.workspace_id==='wA')!;ws.tokens={...ws.tokens,tower:'towerid'};
+  const line=()=>m.regs.get(CONTROL)!.onEvent({type:'message',fromSessionId:'towerid',payload:{version:1,type:'watch',to:m.id,reqId:'r1',id:'event1',key:'build',state:'blocked',text:'fixture before the first takeover reply'}});
+  line();await until(()=>world.broker.published.some(e=>(e.payload as {reqId:string}).reqId==='r1'),'watch acknowledged');line();await world.quiet();
+  assert.equal(m.sent.filter(x=>x.customType==='straw-boss-watch').length,0,'only the successor takes a turn');
+  assert.equal(world.broker.delivered.filter(x=>x.to==='next'&&x.message.includes('fixture before')).length,1);
+  world.broker.failing.add('next');
+  m.regs.get(CONTROL)!.onEvent({type:'message',fromSessionId:'towerid',payload:{version:1,type:'watch',to:m.id,reqId:'r2',id:'event2',key:'build',state:'changed',text:'undeliverable watch'}});
+  await until(()=>world.broker.published.some(e=>(e.payload as {reqId:string}).reqId==='r2'),'fallback acknowledged');
+  const kept=m.sent.filter(x=>x.customType==='straw-boss-watch');assert.equal(kept.length,1);assert.equal(kept[0]!.content,'undeliverable watch');
+  world.broker.failing.delete('next');await m.fire('message_end',{message:{...kept[0],role:'custom'}});await world.quiet();
+  assert.ok(!world.broker.delivered.some(x=>x.to==='next'&&x.message.includes('undeliverable watch')),'the fallback has one reader too');
+ }
+ if(mode==='monitor')assert.equal(transfers.filter(q=>q.op==='receipt').length,1);
+ if(mode==='legacy')assert.match(readFileSync(file.replace('.todos.json','.md'),'utf8'),/leaves monitor.*lines stay on the old main/);
+ if(mode==='watch')assert.match(readFileSync(file.replace('.todos.json','.md'),'utf8'),/boss_watch.*build/);
+ assert.deepEqual(JSON.parse(readFileSync(file,'utf8')).tasks,tasks);assert.ok(world.broker.delivered.find(x=>x.to==='next')!.message.includes(file));
+});
 async function main() {
 	world.autoMains();
 	const m = world.agent({ id: "main-1", name: "box watch", pane: "wA:p1", tab: "wA:t1" });
@@ -127,6 +246,7 @@ test("RVR-F004: a main that handed over marks its role record, keeps the mark th
 	await m.tool("boss_duty", { duty: "coordinator", reason: "stepping down after the handover" });
 	assert.equal(record().role, "main");
 	assert.equal(record().handedOver?.to, NEW.main, "a rewrite of the record keeps the mark");
+	assert.ok(handedOver(world.stateDir,m.id),'the old main cannot take new work after its own boss_handover');
 	const { REVIVABLE } = await import("../src/revive.ts");
 	assert.ok(!REVIVABLE.includes("handed"));
 });

@@ -31,6 +31,7 @@ export const MEM = { standing: 12, decision: 24, wait: 12, proposals: 12, text: 
 export type Kind = "standing" | "decision" | "wait";
 export type WaitState = "open" | "answered" | "resolved" | "expired";
 export interface Entry {
+	boxWarning?: 'unanswered' | 'vacant';
 	id: string;
 	kind: Kind;
 	text: string;

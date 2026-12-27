@@ -97,7 +97,7 @@ test("the moment a main sends a standing notice to a device whose wait it holds,
 	await hub.router.take(notice({ kind: undefined, owner: "box main", what: "FE2 MP-5666 car" }), "wA");
 	assert.deepEqual(readWaits(slot, "wA").entries.map((e) => [e.n, e.state, e.toldTo?.map((m) => m.id)]), [[1, "told", ["main-1"]]]);
 	const sent = await hub.op({ op: "standing-send", device: "waydosoft", kind: "notice", what: "", message: "MP-5666 car ready" }, "main-1");
-	assert.match(String(sent.text), /^Your notice went to the standing main of waydosoft \(n2knna\)\. Nothing comes back for it\. You hold L1 from waydosoft: a note on one goes in its thread \(linkWait state note\), to the main there that waits on it, not to its standing main; done or declined closes it\.$/);
+	assert.match(String(sent.text), /^Your notice went to the wait router of waydosoft \(n2knna\); no receiving session confirmed yet\. Nothing comes back for it\. You hold L1 from waydosoft: a note on one goes in its thread \(linkWait state note\), to the main there that waits on it, not to its standing main; done or declined closes it\.$/);
 });
 
 test("the wire carries a notice's wait as a seventh part, and the decoder takes five, six, or seven", () => {

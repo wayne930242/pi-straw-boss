@@ -18,6 +18,17 @@ import { createJobRunner, jobEnv, jobOwner, QUEUE_MS, summaryOf } from "../src/s
 // detached `job exec`, which a pool script claim counts; an exit.json ends it (pass or fail, the worktree removed either way), the time limit reaps it, a restarted runner adopts a live process
 // (by pid and start time, or by its owner marker) and ends one that died without an exit code. Git, the process lifecycle (jobs/proc.ts, tested in jobproc.test.ts) and the clock are the test's.
 
+import {saveReportMarks} from '../src/server/boxnotice.ts';
+function drain(){const at=Date.now();saveReportMarks(join(stateDir,'capacity'),{night:{clocks:{},received:[],sent:[],drain:{device:FROM,at,until:at+600000}}});}
+test('a drain refuses a queued job with the deadline, not a running job',async()=>{
+ const r=rig(),first=queue(r);await r.runner.tick();const second=queue(r);drain();await r.runner.tick();
+ assert.equal(readRun(stateDir,first.id)?.state,'running');assert.equal(r.starts.length,1);assert.equal(r.stops.length,0);
+ assert.equal(readRun(stateDir,second.id)?.state,'refused');assert.match(JSON.stringify(r.sent),/drain.*until/);
+});
+test('a drain during fetch refuses before spawn and cleans the worktree',async()=>{
+ let finish!:()=>void;const r=rig({fetchGate:new Promise<void>(resolve=>{finish=resolve;})}),job=queue(r),pass=r.runner.tick();
+ await settle();drain();finish();await pass;assert.equal(r.starts.length,0);assert.equal(readRun(stateDir,job.id)?.state,'refused');assert.equal(r.git.at(-1)?.[1],'remove');
+});
 const SHA = "a1b2c3d4e5f6".padEnd(40, "0"), FROM = "gr2q7gf5lh6pzfdnurnkvputhe";
 let root = "", stateDir = "", project = "";
 beforeEach(() => {

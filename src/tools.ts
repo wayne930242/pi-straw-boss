@@ -120,11 +120,17 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					level: Type.Optional(Type.Union([Type.Literal("list"), Type.Literal("query"), Type.Literal("detail")])),
 					name: Type.Optional(Type.String()), topic: Type.Optional(Type.String()), repo: Type.Optional(Type.String()),
 					scope: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("remote"), Type.Literal("all")])), device: Type.Optional(Type.String()),
-					only: Type.Optional(Type.String({ description: "waits/towers/capacity/pool/lines/priority (own)" })), wait: Type.Optional(Type.String({ description: "L<n>" })), ticket: Type.Optional(Type.String()),
+					main:Type.Optional(Type.String()), only: Type.Optional(Type.String({ description: "boxes/waits/towers/capacity/pool/lines/priority" })), wait: Type.Optional(Type.String({ description: "L<n>" })), ticket: Type.Optional(Type.String()),
 					...(pair ? { thread: Type.Optional(Type.String({ description: "T<n>, or <owner8>/T<n> of another main." })) } : {}), // a tower run has no review threads
 				}),
 				async (params, _signal, ctx) => {
 					const { scope, device, thread, ticket } = params;
+					if (params.only === 'boxes' || params.wait?.includes('@')) {
+						if (towerCall || role() !== 'main' || s.remoteOrigin || link.remoteScope() || !s.boxes?.held()) throw new Error('Only the local box duty seat can read box waits across workspaces');
+						const result = await link.waitOp({ op: 'waits-read', boxes: true, device, wait: params.wait, main:params.main });
+						if (!result.boxes) throw new Error('The server does not support box duty');
+						return { text: typeof result.summary==='string' && result.summary ? result.summary : JSON.stringify(result), details: result };
+					}
 					if (params.only === "priority") return priorityView({ session: me(), dir: guiDir, localMain: !towerCall && role() === "main" && !s.remoteOrigin && !link.remoteScope(), manager: ctx?.sessionManager, bossTurn: priorityProof?.(undefined) === "boss-turn", now: cfg.now() }, params);
 					if (params.level !== "query" && ticket !== undefined && !link.remoteScope() && role() !== "member") return ((owners) => ({ text: JSON.stringify({ owners }, null, 2), details: { owners } }))(await ownersFor(ticket, { ask: cfg.ask ?? server?.ask, stateDir: guiDir, now: cfg.now(), net: () => read() })); // docs/specs/2026-12-09-owner-lookup.md: never in a remote turn
 					if (thread !== undefined && device !== undefined) throw new Error("thread is local; omit device to read it");
@@ -208,9 +214,15 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		// A main's kind (docs/specs/2026-11-09-agent-kinds.md §3). `integrator` is left out while integration is off.
 		addDuty() {
 			const kinds = COORDINATOR_DUTIES.filter((d) => (d !== "integrator" && d !== "releaser") || mainDuty.integrationOn());
-			tool("boss_duty", `Switch duty: coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches one system or machine indefinitely, not finishing tasks. lead: project seat. command: take/leave this computer's command center (boss confirms).`,
-				Type.Object({ duty: Type.Optional(Type.String({ enum: kinds })), reason: Type.String(), lead: Type.Optional(Type.Boolean()), command: Type.Optional(Type.Boolean()), to: Type.Optional(Type.String()) }),
-				async ({ duty, reason, lead, command, to }, signal, ctx) => {
+			tool("boss_duty", `Coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches one system or machine indefinitely, not finishing tasks. lead: project. boxes: duty. command: center.`,
+				Type.Object({ duty: Type.Optional(Type.String({ enum: kinds })), reason: Type.String(), lead: Type.Optional(Type.Boolean()), boxes: Type.Optional(Type.Boolean()), command: Type.Optional(Type.Boolean()), to: Type.Optional(Type.String()) }),
+				async ({ duty, reason, lead, command, boxes, to }, signal, ctx) => {
+					if (boxes !== undefined) {
+						if (!s.boxes || duty !== 'standing' || command !== undefined || lead !== undefined || to !== undefined) throw new Error('Change boxes with duty standing, separately from other seats');
+						const why = mainDuty.check(duty, reason);
+						await s.boxes.change(boxes, why, signal, ctx, () => Boolean(s.remoteOrigin || link.remoteScope()), () => mainDuty.change('standing', why));
+						return { text: `You ${boxes ? 'hold' : 'do not hold'} the box duty seat.`, details: { duty, boxes } };
+					}
 					if (command !== undefined) {
 						if (!s.command || lead !== undefined || to !== undefined || (duty !== undefined && duty !== mainDuty.now())) throw new Error("Change the command center separately from duty or lead");
 						const why = mainDuty.check(mainDuty.now(), reason);
@@ -227,19 +239,13 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				});
 		},
 		// A main's own session rotation (docs/specs/2026-11-23-tower-revive.md §8): it opens its successor itself, with the handoff file as the new pi's first prompt; no /new, no boss.
-		addHandover() {
-			tool("boss_handover", "Main rotation, outside teammate turns: call with reason alone before writing the handoff. Then give its path to open your successor under your name and kind. On takeover relinquish your role.",
-				Type.Object({
-					handoff: Type.Optional(Type.String({ description: "Existing handoff path (absolute or cwd-relative)." })),
-					reason: Type.String({ description: "One line of at most 200 characters." }),
-				}),
-				async ({ handoff, reason }, _signal, ctx) => {
+		async handover({ handoff, reason }:{handoff?:string;reason:string}, ctx?:ExtensionContext, switchModel?:string,checkSwitch?:()=>void,retained?:{loop:boolean;monitor:boolean}) {
 					if (s.remoteOrigin || link.remoteScope()) throw new Error("A teammate's turn cannot open a successor of this main");
 					if (s.isTower || role() === "tower") throw new Error("A tower hands over by itself (the server adopts its service); boss_handover is a main's");
 					if (role() === "train") throw new Error("A train does not rotate: it ends with its milestone report");
 					if (role() !== "main") throw new Error("Only a tab's main agent hands over; a chatter has no role to pass on");
 					// RVR-F002: the device's revoke and signed stop reach the mains its route rows name, by session id; a successor has none, so it would act on the peer's work outside them (D4 refuses a revive for the same reason).
-					if (s.openedBy?.startsWith("link:")) throw new Error(`A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) does not hand over: its successor would run outside the device's revoke and signed stop. Finish or report what you can; the device asks again`);
+					if (s.openedBy?.startsWith("link:")&&s.openedBy!==`link:${link.reportTo?.()}`) throw new Error(`A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) does not hand over: its successor would run outside the device's revoke and signed stop. Finish or report what you can; the device asks again`);
 					const why = reason.replace(/\s+/g, " ").trim();
 					if (!why || why.length > 200) throw new Error("reason is required: one line of 1 to 200 characters");
 					const advice = (snapshot: unknown) => ticketHandoff(pi, handoverSnapshot(snapshot).data?.tasks);
@@ -268,9 +274,10 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 							todos = writeHandoverTodos(path, snapshot);
 						} catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
 						const next = await deliverHandoff({ pi, s, guiDir, me, cfg }, {
-							listen, accept, blockers, send: (to, message) => post(to, message, 'handoff', 'main', true), inherit: next => void topics?.inherit(next),
-						}, { from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), ...(bossWrote(s) && { bossWrote: true as const }) });
+							listen, accept, blockers, send: (to, message) => post(to, message, 'handoff', 'main', true), inherit: next => void topics?.inherit(next,switchModel),
+						}, { switchModel,checkSwitch,retained, from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), ...(bossWrote(s) && { bossWrote: true as const }) });
 						s.command?.pass(next.main);
+						s.boxes?.pass(next.main);
 						let unled = "";
 						const seat = s.lead;
 						try { mainDuty.passLead(next.main); } catch (error) { // the handover is committed: the rest of it goes on
@@ -285,7 +292,13 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					} finally {
 						s.handing = false;
 					}
-				});
+		},
+		addHandover() {
+			tool("boss_handover", "Main rotation, outside teammate turns: call with reason alone before writing the handoff. Then give its path to open your successor under your name and kind. On takeover relinquish your role.",
+				Type.Object({
+					handoff: Type.Optional(Type.String({ description: "Existing handoff path (absolute or cwd-relative)." })),
+					reason: Type.String({ description: "One line of at most 200 characters." }),
+				}), (params,_signal,ctx)=>this.handover(params,ctx));
 		},
 		addPromote() {
 			tool("boss_promote", "Become this tab's main agent when your work grows (several steps, workers, more than one app); refused when the tab has one. topic: your proposed topic; the tower records it.", Type.Object({ topic: Type.Optional(topicParameter()) }), async ({ topic }, _signal, ctx) => {

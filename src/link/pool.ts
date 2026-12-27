@@ -15,11 +15,20 @@ export const POOL_CAP = "pool.v1";
 export const PUSH_ACK_MS = 10 * 60_000;
 /** The largest JSON body of a pool message; a task larger than this is not pushed. */
 export const POOL_BODY = 64 * 1024;
-const OPS = ["push", "ack", "confirm", "cancel", "refuse", "done", "pull"] as const;
+import {giveOf,finishOf,type Give,type Finish} from '../pool/give.ts';
+import {MAX_DRAIN,ruleText,ticketPattern} from '../pool/night.ts';
+const OPS = ['drain','self','rule','got','line','begun','finished','verdict','grant',"push", "ack", "confirm", "cancel", "refuse", "done", "pull"] as const;
 export type PoolOp = (typeof OPS)[number];
 /** What a push carries: the task without what is this computer's own (its sessions' runs, a branch binding by path, the pool mark, the owner), its repository's folder name, and the worker the target opens. */
-export interface PushBody { repo: string; task: PoolTask; posted: { name?: string; at: number }; worker?: PoolWorker; ask?: string }
+export interface PushBody { give?:Give; repo: string; task: PoolTask; posted: { name?: string; at: number }; worker?: PoolWorker; ask?: string }
 export type PoolWire = { pushId: string; item: string } & (
+	| {op:'drain';round:number;at:number;until:number}
+	| {op:'rule';round:number;text:string;at:number}
+	| {op:'self';round:number;main:string;ticket:string;at:number;ended?:true;lost?:true;done?:true;name?:string;alive?:boolean}
+	| {op:'got';round:number;what:'finished'|'self'|'status'|'rule'|'drain';seat?:string;signals?:{main:string;token:string}[];lines?:string[]}
+	| {op:'line';round:number;line:string;est:string;cap:string;name:string}
+	| {op:'begun'|'finished'|'grant';round:number;report?:Finish;back?:string}
+	| {op:'verdict';round:number;decision:'accept'|'return';why?:string}
 	| { op: "push"; push: PushBody; approvedPull?:true }
 	| { op: "ack" | "confirm" | "cancel" | "pull" }
 	| { op: "refuse"; why: string }
@@ -57,12 +66,12 @@ function pushBodyOf(v: unknown): PushBody {
 	let checked: PoolTask;
 	try { checked = checkTask(raw); } catch (error) { throw new CanonError(`a push's task: ${(error as Error).message}`); }
 	const task: PoolTask = { ...(uid ? { uid } : {}), ...checked, ...(v.task.evidence !== undefined ? { evidence: evidenceOf(v.task.evidence) } : {}) };
-	return { repo: v.repo, task, posted: { at: v.posted.at, ...((n) => (n ? { name: line(n, 40) } : {}))(text(v.posted.name, 160)) }, ...(worker ? { worker } : {}), ...(typeof v.ask === "string" ? { ask: v.ask } : {}) };
+	return { ...(v.give!==undefined&&{give:giveOf(isObject(v.give)?v.give:{})}), repo: v.repo, task, posted: { at: v.posted.at, ...((n) => (n ? { name: line(n, 40) } : {}))(text(v.posted.name, 160)) }, ...(worker ? { worker } : {}), ...(typeof v.ask === "string" ? { ask: v.ask } : {}) };
 }
 export function encodePool(m: PoolWire): Buffer {
 	if (!HEX32.test(m.pushId)) throw new RangeError("a push id is 32 lowercase hex digits");
 	if (!ITEM.test(m.item)) throw new RangeError("an item id is p_ and ten base32 characters");
-	const body = m.op === "push" ? JSON.stringify(m.push) : m.op === "refuse" ? JSON.stringify({ why: line(m.why, 300) }) : m.op === "done" ? JSON.stringify({ ...(m.sha ? { sha: m.sha } : {}), evidence: evidenceOf(m.evidence) }) : "";
+	const body = 'round' in m ? JSON.stringify(m) : m.op === "push" ? JSON.stringify(m.push) : m.op === "refuse" ? JSON.stringify({ why: line(m.why, 300) }) : m.op === "done" ? JSON.stringify({ ...(m.sha ? { sha: m.sha } : {}), evidence: evidenceOf(m.evidence) }) : "";
 	if (Buffer.byteLength(body) > POOL_BODY) throw new RangeError(`a pool message holds at most ${POOL_BODY} bytes`);
 	return enc(str(m.op), str(m.pushId), str(m.item), str(body));
 }
@@ -78,6 +87,37 @@ export function decodePool(b: Uint8Array): PoolWire {
 	let v: unknown;
 	try { v = JSON.parse(body); } catch { throw new CanonError("a pool message's body is JSON"); }
 	if (op === "push") return { ...head, op, push: pushBodyOf(v) };
+	if(op==='drain'||op==='self'||op==='rule'||op==='got'||op==='line'||op==='begun'||op==='finished'||op==='verdict'||op==='grant'){
+		if(!isObject(v)||typeof v.round!=='number'||!Number.isSafeInteger(v.round)||v.round<1)throw new CanonError('invalid give round');
+		const round=v.round;
+		if(op==='got'){
+			if(v.what!=='drain'&&v.what!=='rule'&&v.what!=='self'&&v.what!=='finished'&&v.what!=='status')throw new CanonError('invalid receipt');
+			if(v.what!=='status')return {...head,op,round,what:v.what};
+			if(typeof v.seat!=='string'||!/^([a-f0-9]{16}|-)$/.test(v.seat)||!Array.isArray(v.signals)||v.signals.length>100||!Array.isArray(v.lines)||!v.lines.every(l=>typeof l==='string'&&/^[-_a-z0-9]{1,40}$/.test(l)))throw new CanonError('invalid duty status');
+			const signals=v.signals.map(s=>{if(!isObject(s)||typeof s.main!=='string'||!/^[a-f0-9]{16}$/.test(s.main)||typeof s.token!=='string'||s.token.length>128)throw new CanonError('invalid duty signal');return {main:s.main,token:s.token};});
+			return {...head,op,round,what:v.what,seat:v.seat,signals,lines:v.lines};
+		}
+		if(op==='drain'||op==='self'||op==='rule'){
+			if(typeof v.at!=='number'||!Number.isSafeInteger(v.at)||v.at<0||v.at>8640000000000000)throw new CanonError('invalid report time');
+			if(op==='drain'){
+				if(typeof v.until!=='number'||!Number.isSafeInteger(v.until)||v.until>8.64e15||v.until!==0&&(v.until<=v.at||v.until-v.at>MAX_DRAIN))throw new CanonError('invalid drain deadline');
+				return {...head,op,round,at:v.at,until:v.until};
+			}
+			if(op==='rule')return {...head,op,round,at:v.at,text:ruleText(v.text)};
+			if(typeof v.main!=='string'||!/^[a-f0-9]{16}$/.test(v.main)||typeof v.ticket!=='string'||!ticketPattern.test(v.ticket)||round!==(v.ended===true?2:1))throw new CanonError('invalid self claim');
+			return {...head,op,round,at:v.at,main:v.main,ticket:v.ticket,...(v.ended===true&&{ended:true,...(v.lost===true&&{lost:true}),...(v.done===true&&{done:true}),...(typeof v.name==='string'&&{name:line(v.name,80)}),...(typeof v.alive==='boolean'&&{alive:v.alive})})};
+		}
+		if(op==='line'){
+			if(typeof v.line!=='string'||!/^[-a-z0-9]{1,32}$/.test(v.line)||typeof v.est!=='string'||typeof v.cap!=='string'||typeof v.name!=='string')throw new CanonError('bad line request');
+			return {...head,op,round,line:v.line,est:line(v.est,32),cap:line(v.cap,32),name:line(v.name,40)};
+		}
+		if(op==='verdict'){
+			if(v.decision!=='accept'&&v.decision!=='return')throw new CanonError('invalid verdict');
+			return {...head,op,round,decision:v.decision,...(typeof v.why==='string'&&{why:line(v.why,2000)})};
+		}
+		if(op==='finished')return {...head,op,round,report:{...finishOf({metadata:{report:v.report}}),...(isObject(v.report)&&v.report.last===true&&{last:true})}};
+		return {...head,op,round,...(op==='begun'&&typeof v.back==='string'&&{back:line(v.back,300)})};
+	}
 	if (op === "refuse") return { ...head, op, why: line(isObject(v) && typeof v.why === "string" ? v.why : "", 300) };
 	return { ...head, op: "done", ...(isObject(v) && typeof v.sha === "string" && SHA.test(v.sha) ? { sha: v.sha } : {}), evidence: evidenceOf(isObject(v) ? v.evidence : undefined) };
 }
@@ -96,12 +136,12 @@ export function pushBody(it: Item, ask?: string, facts?: PushFacts): PushBody | 
 	}
 	// Legacy task waits were never part of the record checked above. Never strip them to make the transfer possible.
 	if (untilOf(it.task.metadata?.until) !== undefined) throw new CanonError("a task with a local deadline stays here");
-	return { repo: repoName(it.project), task: wireTask(it.task), posted: { at: it.posted.at, ...(it.posted.name ? { name: it.posted.name } : {}) }, ...(it.device?.worker ? { worker: it.device.worker } : {}), ...(ask ? { ask } : {}) };
+	return { ...(it.device?.give&&{give:it.device.give}),repo: repoName(it.project), task: wireTask(it.task), posted: { at: it.posted.at, ...(it.posted.name ? { name: it.posted.name } : {}) }, ...(it.device?.worker ? { worker: it.device.worker } : {}), ...(ask ? { ask } : {}) };
 }
 
 /** Keep queue entry at home in case of a timeout or return. The push body still carries only the original post time. */
 export function pushed(it: Item, o: { team: string; device: string; label: string; pushId: string; now: number; ask?: string }): Item {
-	return { ...it, ...queueStamp(it, o.now), state: "sending", away: { team: o.team, device: o.device, label: o.label, pushId: o.pushId, at: o.now, ...(o.ask ? { ask: o.ask } : {}) }, history: withHistory(it, { at: o.now, what: "pushed", by: o.label }) };
+	return { ...it, ...queueStamp(it, o.now), state: "sending", away: { ...(it.device?.give&&{give:it.device.give,round:1}), team: o.team, device: o.device, label: o.label, pushId: o.pushId, at: o.now, ...(o.ask ? { ask: o.ask } : {}) }, history: withHistory(it, { at: o.now, what: "pushed", by: o.label }) };
 }
 /** A push not acked in 10 minutes goes back to the home's pool; a `sent` one never does. */
 export const revertDue = (it: Item, now: number) => it.state === "sending" && it.away !== undefined && now - it.away.at >= PUSH_ACK_MS;
@@ -120,7 +160,7 @@ export function homeTake(it: Item | undefined, m: PoolWire, from: string, now: n
 	}
 	if (m.op === "refuse" && ours(it, m, from)) return { item: reverted(it!, now, `refused by ${it!.away!.label}: ${m.why || "no reason"}`) };
 	// Done on the box: done here, with its sha and evidence; a done of a push no longer out changes nothing, so its poster is told once.
-	if (m.op === "done" && ours(it, m, from)) return { done: true, item: { ...it!, state: "done", runs: it!.runs + 1, task: { ...it!.task, ...(m.evidence.length ? { evidence: m.evidence } : {}) }, last: { at: now, outcome: "done", by: it!.away!.label, ...(m.sha ? { sha: m.sha } : {}) }, history: withHistory(it!, { at: now, what: "done", by: it!.away!.label }) } };
+	if (m.op === "done" && !it?.away?.give && ours(it, m, from)) return { done: true, item: { ...it!, state: "done", runs: it!.runs + 1, task: { ...it!.task, ...(m.evidence.length ? { evidence: m.evidence } : {}) }, last: { at: now, outcome: "done", by: it!.away!.label, ...(m.sha ? { sha: m.sha } : {}) }, history: withHistory(it!, { at: now, what: "done", by: it!.away!.label }) } };
 	return {};
 }
 /** What a box owes its home for a received item that ended here: `done` with its sha and evidence, or a refusal for one dropped here; none once reported or before the confirm. */
@@ -140,13 +180,14 @@ export const doneText = (it: Item) => `pool_done: pool item ${it.id} «${it.task
 /** The target's copy of a pushed item: open, but offered only once its home confirms it. */
 export function receivedItem(p: PushBody, o: { item: string; pushId: string; team: string; device: string; label: string; project: string; now: number }): Item {
 	return { v: 1, id: o.item, project: o.project, kind: "once", task: p.task, posted: { by: `link:${o.device}`, ...(p.posted.name ? { name: p.posted.name } : {}), at: p.posted.at }, state: "open", runs: 0,
-		from: { team: o.team, device: o.device, label: o.label, pushId: o.pushId, at: o.now, ...(p.worker ? { worker: p.worker } : {}), ...(p.ask ? { ask: p.ask } : {}) }, history: [{ at: o.now, what: "received", by: o.label }] };
+		from: { ...(p.give&&{give:p.give,round:1}),team: o.team, device: o.device, label: o.label, pushId: o.pushId, at: o.now, ...(p.worker ? { worker: p.worker } : {}), ...(p.ask ? { ask: p.ask } : {}) }, history: [{ at: o.now, what: "received", by: o.label }] };
 }
 const pushedHere = (it: Item | undefined, m: { pushId: string }, from: string) => it?.from !== undefined && it.from.pushId === m.pushId && it.from.device === from;
 /** A message at the target from `from`: a confirm lets the item be offered; a cancel drops the copy, before its confirm or after it (its home dropped it, B2 of docs/specs/2026-12-11-work-store.md), keeping the claim so its holder is told. */
 export function targetTake(it: Item | undefined, m: PoolWire, from: string, now: number): { item?: Item; confirmed?: true } {
 	if (!pushedHere(it, m, from)) return {};
 	if (m.op === "confirm" && it!.from!.confirmed === undefined) return { item: { ...it!, from: { ...it!.from!, confirmed: now }, history: withHistory(it!, { at: now, what: "confirmed", by: it!.from!.label }) }, confirmed: true };
+	if(m.op==='cancel'&&it!.from!.give&&(it!.state==='open'||it!.state==='claimed'))return {item:{...it!,state:'dropped',claim:undefined,from:{...it!.from!,ending:'its home withdrew the give',recipient:it!.claim?.by,reported:now},history:withHistory(it!,{at:now,what:'dropped',by:it!.from!.label,why:'its home took it back'})}};
 	if (m.op === "cancel" && (it!.state === "open" || (it!.from!.confirmed !== undefined && it!.state === "claimed"))) return { item: { ...it!, state: "dropped", history: withHistory(it!, { at: now, what: "dropped", by: it!.from!.label, why: "its home took it back" }) } };
 	return {};
 }

@@ -1,6 +1,8 @@
 import { mkdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { capDir, clock, readDevice } from "./capacity.ts";
+import { readItems, readPools } from './pool/store.ts';
+import { heldTickets } from './pool/tickets.ts';
+import { capDir, clock, readCaps, readDevice } from "./capacity.ts";
 import { heavyLog, serverLives } from "./heavyslots.ts";
 import { ANSWER_MS, able, barrier, bookedAt, SHORT_MS, shortFirst } from "./lineforecast.ts";
 import { barredText, clashText, passedText, twinText } from "./linetext.ts";
@@ -115,7 +117,10 @@ export interface Turn {
 export interface Attempt { turn?: Turn; /** The entry waits here no longer: dropped (`end`), attached to another's run, or in the hands of another process (`pid`). */ over?: Entry; /** 1 for the next; the kept and the unmet are not counted. */ place: number; waiting: number; look: LineLook; /** Another process was in the line's step: look again at once. */ busy?: true; /** The computer just woke: no turn passes yet. */ wake?: true }
 export interface Ticket { entry: Entry; /** Its earlier place was taken back. */ back: boolean; /** Notice a wake without trying to take a local turn while borrowing. */ pulse(): void; /** One look: takes the turn when it has come. */ try(): Attempt; /** Leaves the line; the place is kept. */ leave(): void }
 
+import {drainUntil} from './boxstart.ts';
 export interface LineDeps {
+	/** Temporary box-wide hold; never written to the tower's line configuration. */
+	stateDir?: string;
 	/** The folder of the lines. */ root: string; line: string;
 	now?(): number; mono?(): number; pid?: number; alive?(pid: number): boolean; startOf?(pid: number): string | undefined; birthOf?(pid: number): string | undefined;
 	/** Whether a program is still there whose wrapper is dead. */ runs?(program: Leader): boolean;
@@ -148,7 +153,7 @@ export const ownsIn = (stateDir: string) => (holder: string, session: string): b
 /** A line of a state folder, with the machine's clocks and processes. */
 export const lineOf = (stateDir: string, line: string, env: NodeJS.ProcessEnv, now: () => number = Date.now): Line => {
 	const log = heavyLog(stateDir, env);
-	return openLine({ root: linesDirOf(lockDirOf(stateDir)), line, now, owns: ownsIn(stateDir), rowAt: () => readDevice(capDir(join(stateDir, "board")), now(), WAKE_ROW_MS)?.at, writer: () => serverLives(stateDir), log });
+	return openLine({ stateDir, root: linesDirOf(lockDirOf(stateDir)), line, now, owns: ownsIn(stateDir), rowAt: () => readDevice(capDir(join(stateDir, "board")), now(), WAKE_ROW_MS)?.at, writer: () => serverLives(stateDir), log });
 };
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -395,7 +400,25 @@ export function openLine(d: LineDeps) {
 		return marked.some((w) => w.short) ? shortFirst(marked.map((w, base) => ({ ...w, base })), now()) : marked;
 	}
 	const lookOf = (s: ReturnType<typeof scan>): LineLook => {
-		const l: LineLook = { line: d.line, ...config(), holders: s.holders, waiters: ordered(s) }, room = free(l), next: Entry[] = [];
+		const l: LineLook = { line: d.line, ...config(), holders: s.holders, waiters: ordered(s) };
+		const state=d.stateDir,drain=state&&drainUntil(state,now());
+		if(state&&drain&&!l.pause){
+			// A drain is not a line pause: an existing claim may still need a test turn.
+			const caps = readCaps(join(state, 'capacity'), now(), true);
+			const own = (c: (typeof caps)[number]) => c.todos?.some(t => !t.blocked && !((t.until ?? 0) > now()) && !c.ready.some(r => r.todo === t.id));
+			const begun = new Set(caps.filter(c => c.doing.length || own(c) || c.tickets?.some(t => t.status === 'in_progress')).map(c => c.session));
+			for (const c of caps) for (const run of c.runs ?? []) begun.add(run);
+			const pools = readPools(state);
+			for (const p of pools) for (const it of readItems(state, p.key)) {
+				if (it.state === 'claimed' && it.claim && !it.from?.finished) begun.add(lineageHead(state, it.claim.by));
+			}
+			const holdsTicket = (key: string, session: string) => { try { return heldTickets(state, key, id => lineageHead(state, id) === session, true); } catch { return false; } }; // one bad claim file must not stop every line
+			const allowed = (e: Entry) => begun.has(e.session) || pools.some(p => holdsTicket(p.key, e.session));
+			l.waiters = l.waiters.map(w => allowed(w.entry) ? w : { ...w, unmet: true });
+			l.holders = l.holders.map(h => h.entry?.state === 'offered' && !allowed(h.entry) ? { ...h, barred: 'drain' } : h);
+			if (!l.waiters.some(able) && !l.holders.some(h => h.entry && allowed(h.entry))) l.pause = { why: `box draining until ${new Date(drain).toISOString()}`, at: now(), until: drain, boss: true };
+		}
+		const room = free(l), next: Entry[] = [];
 		return {
 			...l,
 			holders: l.holders.map((h) => ((b) => (b ? { ...h, barred: b.id } : h))(h.entry && h.entry.startedAt === undefined ? barrier({ ...l, holders: l.holders.filter((x) => x !== h) }, h.entry, now()) : undefined)),

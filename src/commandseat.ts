@@ -4,7 +4,7 @@ import { asBoss } from "./autoscope.ts";
 import type { Session } from "./herdr.ts";
 import { DELIVERY_UNKNOWN } from './server/confirmsend.ts';
 import { localeOf } from './locale.ts';
-import { commandOwner, commandRecord } from "./seat.ts";
+import { commandOwner, commandRecord, onSeatShutdown } from "./seat.ts";
 import type { Kit } from "./state.ts";
 import type { Reach } from "./reach.ts";
 
@@ -129,10 +129,7 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 		const record = seat.read();
 		if ((record.heir ?? record.holder) === me()) try { take(true); } catch (error) { tell(`Cannot restore the command center: ${(error as Error).message}`, "warning"); }
 	};
-	pi.on("session_shutdown", e => {
-		if (rotating) return; // newSession.setup is the first point where pi knows the new id
-		try { if (release && e.reason === "reload") pass(seat.read().holder!); } finally { leave(); }
-	});
+	onSeatShutdown(pi, seat, () => rotating, () => !!release, pass, leave);
 	// A successor can start its first turn before the predecessor has committed the handover.
 	for (const event of ["before_agent_start", "agent_settled", "tool_result"] as const) pi.on(event as "agent_settled", () => { if (!release && (s.saved.handoverFrom || event === "before_agent_start")) resume(); });
 	return {

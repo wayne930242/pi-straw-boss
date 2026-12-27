@@ -8,8 +8,8 @@ import { admitPoints, deviceRoom } from "../workercap.ts";
 import { boundRefusal } from "./bound.ts";
 import { importClaim } from "./claim-import.ts";
 import type { Item, ItemSource } from "./rule.ts";
-import { movesDir, newUid, readItem } from "./store.ts";
-import { reserveTicket } from "./tickets.ts";
+import { storeOf, movesDir, newUid, readItem, readItems, poolKey, updateItem } from "./store.ts";
+import { changeTicket, settleGive, reserveTicket, ticketOwner } from "./tickets.ts";
 
 type Bound = Item & { source: ItemSource };
 interface StartRequest { v: 1; sessionId: string; cwd: string; ticket: string; out?: unknown }
@@ -47,27 +47,72 @@ function todoSeed(seed: unknown, ticket: string) {
 
 /** A responder reserves out synchronously, before any I/O. A throw (even from a second listener) can arrive after start ran. */
 type StartResult = Refusal | { seed: NonNullable<ReturnType<typeof todoSeed>> };
-async function start(events: Kit["pi"]["events"], request: StartRequest, it: Bound): Promise<StartResult | undefined> {
+async function start(events: Kit["pi"]["events"], request: StartRequest, it?: Bound): Promise<StartResult | undefined> {
 	try { events.emit("teamwork:start", request); }
 	catch {
 		if (isPromise(request.out)) await request.out.catch(() => {});
 		return;
 	}
-	if (request.out === undefined) return { refusal: boundRefusal(it), unsupported: "session" };
+	const unsupported = it ? boundRefusal(it) : 'Giving a ticket requires pi-team-work with teamwork:start.';
+	if (request.out === undefined) return { refusal: unsupported, unsupported: "session" };
 	if (!isPromise(request.out)) return;
 	const reply: unknown = await request.out.catch(() => undefined);
 	if (!object(reply) || "error" in reply) return;
 	if (reply.ok === true && !("refusal" in reply)) {
-		const seed = todoSeed(reply.seed, it.source.id);
+		const seed = todoSeed(reply.seed, request.ticket);
 		return seed && { seed };
 	}
 	if (reply.ok !== false || "seed" in reply || !nonempty(reply.refusal)) return;
 	// The v1 responder also uses a refusal envelope for a lost write result and a killed command.
 	if (/check the tracker before retrying|did not (?:complete|finish within)/i.test(reply.refusal)) return;
 	// No pool support still permits a manual start; a broken ttt or workspace does not. Both can change between calls.
-	if (/does not support the shared pool/i.test(reply.refusal)) return { refusal: `${reply.refusal} ${boundRefusal(it)}`, unsupported: "call" };
+	if (/does not support the shared pool/i.test(reply.refusal)) return { refusal: `${reply.refusal} ${unsupported}`, unsupported: "call" };
 	if (/^No ttt workspace at |^The workspace's source .+ is not one ttt |^ttt .*has no `ttt capabilities --toon`|^ttt .*too old for team_work|^ttt was not found/i.test(reply.refusal)) return { refusal: reply.refusal, unsupported: "call" };
 	return { refusal: reply.refusal };
+}
+
+/** The seat holds the reservation only until the item takes over. Keep a confirmed seed for a retry, never infer success from a timeout. */
+export async function giveTicket<T extends {text:string}>(kit:Kit,ask:Ask|undefined,cwd:string,ticket:string,post:(seed:{subject:string;description:string})=>Promise<T>){
+ const {guiDir:dir,pi,cfg}=kit,session=kit.me(),key=poolKey(cwd).key;
+ const old=await ticketOwner(dir,key,ticket);
+ if(readItems(dir,key).some(i=>i.away?.give&&['sending','sent'].includes(i.state)&&String(i.task.metadata?.ticket).toLowerCase()===ticket.toLowerCase()))throw Error(`${ticket} is already given to a box.`);
+ const back=!old&&readItems(dir,key).find(i=>i.state==='open'&&!i.away&&i.device?.give&&String(i.task.metadata?.ticket).toLowerCase()===ticket.toLowerCase());
+ if(back){
+  const out=await post({subject:back.task.subject,description:back.task.description??''});
+  updateItem(dir,key,back.id,undefined,x=>x.state==='open'&&!x.away?{...x,state:'dropped',history:[...x.history,{at:cfg.now(),what:'dropped',by:session,why:'given again'}]}:undefined);
+  return out;
+ }
+ let seed=old?.session===session?old.giveSeed:undefined;
+ if(old?.session===session&&old.unconfirmedGive){
+  const store=storeOf(poolKey(cwd).project),binding=store.info()?.binding;
+  const matches=store.list().records.filter(r=>r.remote?.id.toLowerCase()===ticket.toLowerCase()&&(!binding||binding.source===r.remote.source&&binding.targets.includes(r.remote.target)));
+  const r=matches.length===1?matches[0]:undefined;
+  if(!r||r.local.state!=='claimed'||r.local.holder?.kind!=='user'||old.uid&&old.uid!==r.uid)throw Error(`Claim of ${ticket} is unconfirmed. Check the tracker. Do not claim again.`);
+  seed={subject:r.local.title,description:r.local.body?.trim()?r.local.body:`Read ${ticket} first.`};
+  if(!changeTicket(dir,key,old,{...old,uid:r.uid,giveSeed:seed,unconfirmedGive:undefined,poolStart:undefined}))throw Error('The ticket reservation changed. Read it again.');
+ }
+ const held=seed?undefined:reserveTicket(dir,{session,cwd,ticket,now:cfg.now()});
+ if(held&&'refusal' in held)throw Error(held.refusal);
+ const check=await point(ask,ticket,key);
+ if(check.refusal||kit.me()!==session){held?.release(true);throw Error(check.refusal??'Duty changed');}
+ if(!seed){
+  if(!held?.beginGive?.())throw Error(`The reservation for ${ticket} changed.`);
+  const result=await start(pi.events,{v:1,sessionId:session,cwd,ticket});
+  if(!result)throw Error(`Claim of ${ticket} is unconfirmed. Check the tracker. Do not claim again.`);
+  if('refusal' in result){held.release();throw Error((check.note??'')+result.refusal);}
+  seed={subject:result.seed.subject,description:result.seed.description};
+ }
+ const claim=await ticketOwner(dir,key,ticket);
+ if(!claim||claim.session!==session||kit.me()!==session||seed===old?.giveSeed&&claim.at!==old?.at)throw Error(`${ticket} is claimed, not sent: the reservation changed. Check the tracker.`);
+ try{
+  const out=await post(seed);
+  settleGive(dir,key,claim);
+  out.text=(check.note??'')+out.text;
+  return out;
+ }catch(error){
+  settleGive(dir,key,claim,seed);
+  throw Error(`${ticket} is claimed, not sent: ${(error as Error).message.replace(/^Nothing was posted: /,'')}. Repeat this call.`);
+ }
 }
 
 /** Definite refusals may advance the queue. Once a write might have taken, neither the ticket nor the choice of work is rolled back. */

@@ -38,7 +38,7 @@ function rig(who: "alice" | "dave", o: { capsMinMs?: number; now?: () => number;
 	store.ensure();
 	if (!existsSync(join(dir, "device.json"))) writeDevice(store, keys, LABELS[who]);
 	if (!existsSync(join(dir, "teams", `${TEAM_HEX}.json`))) writeTeam(store, entries, keys);
-	const holder = new LinkHolder({ runsOn: () => true,
+	const holder = new LinkHolder({ runsOn: () => true, waits:{take:async()=>true} as never,
 		store, isHolder: () => true, attended: () => who === "alice", net: async () => netOf([[`tower-${who}`, `w-${who}`, `l-${who}`, project]]), relay: (url: string, device: DeviceKeys) => new RelayClient({ url, device, fetch: (i, init) => relay.fetch(i, init), timeoutMs: 2000 }),
 		config: () => ({ teams: new Map([[TEAM_HEX, { project, share: "status" as const, name: "moldplan" }]]), trust: new Map(), problems: [] }),
 		offer: () => {}, notify: () => {}, backoff: () => 5, drainMs: 20, presenceMs: 60_000, postWaitMs: 2000, capsMs: 3600_000, capsMinMs: o.capsMinMs ?? 5,
@@ -54,6 +54,12 @@ function pastEverything(store: LinkStore, keys: DeviceKeys) {
 }
 const capsOf = (from: DeviceKeys) => relay.stored.filter((s) => s.envelope.header.kind === "caps" && s.envelope.header.from === from.id);
 
+test('a restarted box remembers only report capabilities while its controller sleeps',async()=>{
+	const {a,d}=await both();await a.holder.stop();await d.holder.stop();
+	await d.store.withLock(()=>d.store.writeTeam({...d.store.readTeam(TEAM_HEX),lastEventId:1000000}));
+	const again=rig('dave');await again.holder.start();assert.deepEqual(again.holder.capsFor(TEAM_HEX,alice.id),[]);
+	const caps=again.holder.capsFor(TEAM_HEX,alice.id,true);assert.ok(caps.includes('report.v1'));assert.ok(!caps.includes('operate/1'));
+});
 async function both() {
 	relay.addTeam(TEAM, [alice.id, dave.id, carol.id], entries);
 	const a = rig("alice"), d = rig("dave");

@@ -32,12 +32,16 @@ const textOf = (content: unknown) => (typeof content === "string" ? content : Ar
 export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps) {
 	const name = () => pi.getSessionName() || s.ownName || me().slice(0, 8);
 	const save = (data: Record<string, unknown>) => pi.appendEntry(ENTRY, data);
+	// A prompt delivered to the successor need not have started a turn. Remember the first turn across reloads.
+	pi.on('agent_start', () => {
+		if (s.saved.handoverFrom && !s.saved.heirWorked) save({ heirWorked: (s.saved.heirWorked = true) });
+	});
 	/** The successor that took over, once its extension said so. */
 	const handed = () => (s.saved.successor?.main && s.saved.successor.took !== undefined ? s.saved.successor : undefined);
 	// Armed in the process that heard the takeover, or after its /reload: `pi --session` on the old file, a fork, or a resume is the boss's session again and is never closed by this (RV6-F003).
 	let heard = false, reloaded = false;
 	pi.on("session_start", (event) => void (reloaded = (event as { reason?: string }).reason === "reload"));
-	d.control.onTook((from) => {
+	const took = (from: string) => {
 		const h = s.saved.successor;
 		if (s.isTower || !h?.main || h.main !== from) return false;
 		if (h.took !== undefined) return true;
@@ -45,11 +49,18 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 		try { moveHolds(join(guiDir, "link"), cfg.now(), me(), from); } catch { /* no holds file: nothing held */ } // the boxes this main held are its successor's (docs/specs/2026-11-26-device-hold.md)
 		heard = true;
 		return true;
-	});
+	};
+	d.control.onTook(took);
 	// A child's result after the takeover is the successor's: it goes there by itself, quoted as the child's (the old main's model, which sees it too, was told so by boss_handover).
 	pi.on("message_end", (event) => {
-		const h = handed(), m = event.message as { role?: string; customType?: string; content?: unknown };
-		if (!h || !(heard || reloaded) || s.closing || m?.role !== "custom" || !RESULTS.has(m.customType ?? "")) return;
+		const h = handed(), m = event.message as { role?: string; customType?: string; content?: unknown; details?: { key?: string } };
+		if (s.closing || m?.role !== 'custom') return;
+		if (m.customType === 'straw-boss-watch') {
+			// boss_watch already tried before waking this model. Only older unkeyed lines need forwarding here.
+			if (!m.details?.key) void forward(textOf(m.content));
+			return;
+		}
+		if (!h || !(heard || reloaded) || !RESULTS.has(m.customType ?? '')) return;
 		const text = textOf(m.content);
 		void d.reach.send(h.main!, `Straw Boss: a subagent's result reached ${name()} (session ${me()}) after you took over its work, so it is yours. The child's result as it came, its words and not the boss's:\n«${text.length > QUOTE_MAX ? `${text.slice(0, QUOTE_MAX)}…` : text}»`).catch(() => undefined);
 	});
@@ -70,7 +81,14 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 			}
 		})();
 	});
+	/** A watch line of an old main is its successor's: it goes there alone. One that cannot be sent stays here, as before. */
+	const forward = async (text: string): Promise<boolean> => {
+		const to = s.saved.successor?.main;
+		if (!to || s.closing || !(heard || reloaded || (s.handedHere?.from === me() && s.handedHere.to === to))) return false;
+		return d.reach.send(to, `Straw Boss: watch on ${name()} (session ${me()}), quoted as data:\n«${text}»`).then(result => result.status === 'sent', () => false);
+	};
 	return {
+		took, forward,
 		/** One look (wrapup.ts's minute): true when this session is an old main that handed over, which no nudge is for. */
 		async look(ctx: ExtensionContext): Promise<boolean> {
 			const h = handed();

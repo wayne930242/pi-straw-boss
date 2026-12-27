@@ -18,6 +18,10 @@ import { parkRequest, waiting } from '../src/waitparking.ts';
 import { IDLE_MS, WRAP_MESSAGE } from '../src/wrapup.ts';
 import { postItem, readItems, poolKey } from '../src/pool/store.ts';
 
+test('parking explains the deadline for a delegated timer',()=>{
+	assert.match(waiting([{id:1,status:'pending',subject:'x',metadata:{waitsOn:'someone'}}],Date.now()).refusal!,/24 h/);
+});
+
 let world = new World();
 afterEach(async () => { await world.stopAll(); world = new World(); });
 const id = 'faceb00c-0000-4000-8000-000000000000', hour = 3600000;

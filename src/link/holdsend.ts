@@ -9,7 +9,7 @@ import { askIdOk, encodePlaintext, LIMITS } from "./kinds.ts";
 import { nearestTeams, oneTeamEach, resolveDevice, towerAt, type MemberRef } from "./routing.ts";
 import type { InboxItem } from "./store.ts";
 
-import { type SendRequest, type SendResult, CAPS_STALE_MS, capsList, CAPS_REFRESH_MS, CAPS_MIN_MS, CAPS_OFF_MS, REPLY_OFF_MS, FALLBACK_LOG_MS, POST_WAIT_MS, refusal, type TeamRun } from "./holdertypes.ts";
+import { type SendRequest, type SendResult, REPORT_CAP, CAPS_STALE_MS, capsList, CAPS_REFRESH_MS, CAPS_MIN_MS, CAPS_OFF_MS, REPLY_OFF_MS, FALLBACK_LOG_MS, POST_WAIT_MS, refusal, type TeamRun } from "./holdertypes.ts";
 
 export class HolderSend {
 	private readonly c: HolderCore;
@@ -37,7 +37,7 @@ export class HolderSend {
 		if (!cwd || !pane) return { ok: false, code: "no_tower", error: "Only the tower of a workspace bound to a team can send over Straw Link" };
 		const config = this.c.o.config();
 		const teams = nearestTeams(cwd, [...this.c.runs().values()].filter((run) => !run.dead && config.teams.has(run.team)).map((run) => ({ run, project: config.teams.get(run.team)!.project }))).map((x) => x.run);
-		if (teams.length === 0) return { ok: false, error: `This tower's folder (${cwd}) is not inside the project of any team this device belongs to` };
+		if (teams.length === 0) return { ok: false, code:'not_sent', error: `This tower's folder (${cwd}) is not inside the project of any team this device belongs to` };
 		const members: MemberRef[] = oneTeamEach(teams.flatMap((run) => {
 			try {
 				return [...this.c.loadTeam(run.team).state.members].map(([id, m]) => ({ team: run.team, id, ...(m.label !== undefined ? { label: m.label } : {}) }));
@@ -46,20 +46,20 @@ export class HolderSend {
 			}
 		}));
 		const target = resolveDevice(req.device, members, this.device.keys.id);
-		if (!target.ok) return { ok: false, error: target.error };
+		if (!target.ok) return { ok: false, code:'not_sent', error: target.error };
 		if (req.team !== undefined && req.team !== target.team) return { ok: false, error: "The wait belongs to another team: not sent" };
 		const run = teams.find((r) => r.team === target.team)!;
-		if (run.outbox.haltedBy) return { ok: false, error: `The relay is refusing this device (${restrictLabel(run.outbox.haltedBy.code)}), so nothing is sent to team ${run.team.slice(0, 6)} right now; it is tried again every ${Math.round((this.c.o.haltRetryMs ?? 60_000) / 1000)} s` };
+		if (run.outbox.haltedBy) return { ok: false, code:'not_sent', error: `The relay is refusing this device (${restrictLabel(run.outbox.haltedBy.code)}), so nothing is sent to team ${run.team.slice(0, 6)} right now; it is tried again every ${Math.round((this.c.o.haltRetryMs ?? 60_000) / 1000)} s` };
 		const workspace = net.workspaces.find((w) => w.workspace_id === pane.workspace_id);
 		// A field or a kind this peer's build may not take goes to it only against its last `caps`; otherwise the message is the plain `tower` an older build reads (Replies for a main).
-		const peer = this.capsOf(run, target.id);
+		const peer = this.capsOf(run, target.id, req.report && req.wait?.state === 'open');
 		if ((req.awaitsReply !== undefined && !askIdOk(req.awaitsReply)) || (req.inReplyTo !== undefined && !askIdOk(req.inReplyTo))) return { ok: false, error: "An ask id is 32 lowercase hex digits" };
 		// A wait for the standing main (`kind`, D13) goes as one only to a build that routes it there; to any other it is the plain `tower` it was before 0.81.3, with no lead line.
 		// An approval (D14) and its `escalated` go only to a build that lists `tower.approval`: there is no plain form of a card for another device's boss.
 		const approval = req.wait?.kind === "approval" || req.wait?.state === "escalated";
 		const withAsk = req.awaitsReply !== undefined && peer.includes("tower.awaitsReply"), withWait = req.wait !== undefined && peer.includes("tower.wait") && (req.wait.kind === undefined || peer.includes(approval ? "tower.approval" : "tower.standing")) && (!approval || peer.includes("tower.approval"));
 		if (req.wait?.state === "held" && !peer.includes("tower.held")) return { ok: false, error: "That device does not list tower.held" };
-		if (approval && !withWait) return { ok: false, error: "That device's build takes no approvals (tower.approval), so nothing was sent" };
+		if (approval && !withWait) return { ok: false, code:'not_sent', error: "That device's build takes no approvals (tower.approval), so nothing was sent" };
 		// A note's wait (`re`, 0.93.0) goes only to a build that lists tower.note; to any other the notice goes without it, to its standing main.
 		// `carded` goes only to a build that lists tower.carded; any other reads it as `told`, as before (an older decoder refuses a state it does not know).
 		const noted = req.wait?.re !== undefined && !peer.includes("tower.note") ? (({ re: _re, ...rest }) => rest)(req.wait) : req.wait, wire = noted?.state === "carded" && !peer.includes("tower.carded") ? { ...noted, state: "told" as const, owner: "" } : noted;
@@ -120,14 +120,20 @@ export class HolderSend {
 	}
 
 	/** The features a peer's last `caps` listed; none when it sent none or the last one is older than 2 hours (the relay keeps a `caps` after its sender downgrades). */
-	capsOf(run: TeamRun, device: string): string[] {
+	capsOf(run: TeamRun, device: string, report = false): string[] {
 		const seen = run.caps.get(device);
-		return seen && this.c.now() - seen.at <= CAPS_STALE_MS ? seen.features : [];
+		if (!seen) {
+			const saved = report && this.c.o.store.readTeam(run.team).reportCaps?.[device];
+			return Array.isArray(saved) ? saved.filter(f => typeof f === 'string' && (f === REPORT_CAP || f.startsWith('tower.'))) : [];
+		}
+		if (this.c.now() - seen.at <= CAPS_STALE_MS) return seen.features;
+		// A sleeping delegate still takes questions. Never infer stale powers for other operations.
+		return report ? seen.features.filter(f => f === REPORT_CAP || f.startsWith('tower.')) : [];
 	}
 	/** What `device` takes, as its last fresh `caps` said (for the sb server's ask: it says in its answer whether the ask id was written). */
-	capsFor(team: string, device: string): string[] {
+	capsFor(team: string, device: string, report = false): string[] {
 		const run = this.c.runs().get(team);
-		return run ? this.capsOf(run, device) : [];
+		return run ? this.capsOf(run, device, report) : [];
 	}
 	/** The fallback of a `tower-reply` to a plain `tower` is logged once per device and hour. */
 	private logFallback(device: string, why: string): void {

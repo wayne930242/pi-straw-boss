@@ -13,6 +13,7 @@ function replacement(it: Item, actor: Actor) {
 export function dropPost(dir: string, key: string, id: string, actor: Actor) {
 	const next = updateItem(dir, key, id, undefined, it => {
 		if (it.state === "done" || it.state === "dropped") return;
+		if (it.from?.give) throw new Error('Ask the duty to withdraw this give.');
 		let why = actor.why;
 		if (!actor.tower && it.posted.by !== `session:${actor.by}`) {
 			const todo = replacement(it, actor);
@@ -22,5 +23,6 @@ export function dropPost(dir: string, key: string, id: string, actor: Actor) {
 		return { ...it, state: "dropped", history: withHistory(it, { at: actor.now, what: "dropped", by: actor.by, ...(why && { why }) }) };
 	});
 	if (!next) throw new Error(`Not dropped: ${id} is already closed or changed meanwhile`);
-	return { text: `Dropped ${id}${next.claim ? `; its holder ${next.claim.by.slice(0, 8)} is told once at the server's next look` : ""}.`, details: { item: id } };
+	const ticket=next.device?.give&&next.task.metadata?.ticket;
+	return { text: `Dropped ${id}${ticket?`; ticket ${ticket} remains In Progress at the source`:''}${next.claim ? `; its holder ${next.claim.by.slice(0, 8)} is told once at the server's next look` : ""}.`, details: { item: id } };
 }

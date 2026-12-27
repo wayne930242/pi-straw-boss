@@ -45,6 +45,8 @@ export interface HolderRecord { session: string; version: string; pid: number; s
 export interface DeviceFile { v: 1; signSeed: string; boxSeed: string; label: string; nextSeq: number }
 export interface Device { keys: DeviceKeys; label: string }
 export interface TeamFile {
+	/** Last authenticated routing features only, never permissions. */
+	reportCaps?: Record<string,string[]>;
 	v: 1;
 	/** The team id, hex. */
 	team: string;

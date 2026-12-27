@@ -288,6 +288,8 @@ export async function forwardWork(h: RunSide, ev: WorkEvent, target: Session): P
 	if (h.peer(target.id) || (ev.from.id !== "boss" && ev.from.id !== "sb" && h.peer(ev.from.id))) throw new Error(`${h.peer(target.id) ? `Session ${name}` : `${clean(ev.from.id, 40)}, the sender,`} was opened for a teammate's device, so no dispatched work goes to it or from it.`);
 	const m = netMembers(net.sessions, net.ps).find((x) => x.s.id === target.id);
 	if (!m || m.role !== "main" || !TAKES.has(m.duty)) throw new Error(`${name} is ${m ? (m.role === "member" ? "a chatter" : m.role === "main" ? `a main of kind ${m.duty}` : `a ${m.role}`) : "no main of this computer"}: only a coordinator or standing main takes dispatched work: open a main with boss_open_main {forward: "${ev.id}"}`);
+	const head = lineageHead(h.stateDir, target.id);
+	if (head !== target.id) throw new Error(`${name} handed over to session ${head}: forward the work there`);
 	const cwd = await cwdOf(h, ev, net, { main: target.id }), made = itemOfEvent(h, ev, cwd);
 	const at = typeof made.task.metadata?.cwd === "string" ? made.task.metadata.cwd : cwd, topic = readTopic(topicsDir(h.stateDir), target.id);
 	if (topic && !topicCovers(topic, at)) throw new Error(`${name}'s topic does not cover ${targetName(at)}: open a main, or widen its topic only if it asks`);

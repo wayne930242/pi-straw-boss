@@ -56,7 +56,7 @@ export async function reviveMain(env: OpenerEnv, req: ReviveRequest): Promise<Re
 		throw error;
 	}
 }
-async function revive(env: OpenerEnv, { session, reason, origin, parkAt }: ReviveRequest, undo: { fn?: () => void }): Promise<Revived> {
+async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:box }: ReviveRequest, undo: { fn?: () => void }): Promise<Revived> {
 	const { run, sleep, terminal = herdrOperations(run) } = env;
 	if (!env.stateDir) throw new ReviveRefused("this tower keeps no state folder, so it reads no role record");
 	const why = reason.trim();
@@ -74,7 +74,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt }: Reviv
 		row = pick(first.rows, session);
 	} catch (error) {
 		// A main closed for good with unfinished subagent runs (docs/specs/2026-12-01-straggler-rescue.md §5, Reopen): its role record comes back from its close-out record, and it is revived as a quit main.
-		if (parkAt !== undefined) throw error;
+		if (parkAt !== undefined || box) throw error;
 		const reopened = error instanceof ReviveRefused ? reopenClosed(env.stateDir, session, workspace.workspace_id, first.everywhere, first.sessions, env.tower().id, { label: workspace.label, existing: new Set((await workspaces(run)).map((w) => w.workspace_id)) }) : undefined;
 		if (!reopened) throw error;
 		[undo.fn, key] = [reopened.undo, reopened.key];
@@ -89,16 +89,17 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt }: Reviv
 	const samePark = (r: DeadRow) => parking ? r.record.park?.session === session && r.record.ended?.at === parkAt && !!r.record.park.wake : !r.record.park;
 	if (!samePark(row)) throw new ReviveRefused('A parked main resumes from its own wake on the board, not as a crash');
 	const rivals = livePanes(first.everywhere, first.sessions, row.record.pane);
-	const refusal = roleRefusal(row, { integrationOff: env.integrationOff?.() ?? false, live: rivals, sessions: first.sessions });
+	if(box&&(row.key!==box.key||row.record.role!== 'main'||row.verdict.state!=='dead'&&row.verdict.state!=='restoring'))throw new ReviveRefused('The report changed before revive');
+	const refusal = roleRefusal(row, { reportDelegate:box?.delegate, integrationOff: env.integrationOff?.() ?? false, live: rivals, sessions: first.sessions });
 	if (refusal) throw new ReviveRefused(refusal);
 	const unlock = takeLock(env.stateDir, row.file, Date.now());
 	try {
 		const now = Date.now(), ledger = readLedger(env.stateDir, row.file, row.session);
 		key ??= deathKey(row.file) ?? ""; // a reopened main's death is its close-out's
-		const tried = ledger.attempts.find((a) => a.key === key && a.outcome !== "refused");
+		const tried = ledger.attempts.find((a) => a.key === key && a.outcome !== "refused" && (!box||a.outcome==='revived'));
 		if (!parking && tried) throw new ReviveRefused(`this death was already tried at ${new Date(tried.at).toISOString()} (${tried.outcome}${tried.error ? `: ${tried.error}` : ""}); a tower tries each death once, and the boss decides a retry`);
 		const failed = failedIn(ledger, now).at(-1);
-		if (!parking && failed) throw new ReviveRefused(`a revive of it failed at ${new Date(failed.at).toISOString()} (${failed.error ?? "no reason kept"}); a tower does not try it again for 24 h, and the boss decides a retry`);
+		if (!parking && !box && failed) throw new ReviveRefused(`a revive of it failed at ${new Date(failed.at).toISOString()} (${failed.error ?? "no reason kept"}); a tower does not try it again for 24 h, and the boss decides a retry`);
 		const recent = revivedIn(ledger, now);
 		if (!parking && recent.length >= MAX_REVIVES) throw new ReviveRefused(`it was revived ${recent.length} times in the last 24 h (the limit is ${MAX_REVIVES}): it keeps dying, so the boss looks at it first`);
 		// A train has its own checks (§4, P4): its board says it is still under way, its writer is gone, and no pane carries its code; the open's "a code is used once" is set aside on this path, and on the opener's take-back of a train whose session still runs (train/takeback.ts).
@@ -116,7 +117,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt }: Reviv
 		const here = rivals.filter((p) => p.workspace_id === workspace.workspace_id);
 		// A fork's main takes no place (2026-12-04): its record names its session, the one revived here or a rival's.
 		const forked = forkPanes(env.stateDir, first.sessions);
-		if (!parking && !train && row.openedBy && !integratorOf(row.openedBy) && !readFork(forksDir(env.stateDir), row.session)) {
+		if (!parking && !box && !train && row.openedBy && !integratorOf(row.openedBy) && !readFork(forksDir(env.stateDir), row.session)) {
 			const ofSender = here.filter((p) => !forked.has(p.pane_id) && p.tokens?.sb_opened_by === row.openedBy && p.tokens!.sb_role !== TRAIN && !(p.tokens!.sb_role === undefined && p.tokens!.sb_train)).length;
 			if (ofSender) throw new ReviveRefused(`its sender ${row.openedBy.slice(0, 40)} already has an opened main running in workspace ${workspace.label} (a sender gets one at a time): close one first`);
 		}
@@ -192,7 +193,7 @@ export interface SuccessorEnv {
 	/** Told the successor's id as soon as it joined, before anything is handed to it: the todo carry and the heir mark (carry.ts) are written then; a throw stops the handover. */
 	heir?(main: string, tab: string, pane: string): void;
 }
-export interface SuccessorRequest { monitors?: boolean; waits?: string; from: { id: string; name: string }; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; reason: string; duty?: MainKind; /** The project whose lead seat goes with the handover (lead.ts). */ lead?: string; openedBy?: string; /** The boss wrote to the main that hands over (state.ts). */ bossWrote?: true }
+export interface SuccessorRequest { retained?:{loop:boolean;monitor:boolean}; switchModel?:string; checkSwitch?():void; monitors?: boolean; waits?: string; from: { id: string; name: string }; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; reason: string; duty?: MainKind; /** The project whose lead seat goes with the handover (lead.ts). */ lead?: string; openedBy?: string; /** The boss wrote to the main that hands over (state.ts). */ bossWrote?: true }
 export interface Successor { tab: string; pane: string; main: string; name: string }
 
 /** The successor's first prompt: the handoff file to read, and who handed over. Facts only; the session-rotation rule says the rest. */
@@ -214,12 +215,14 @@ export async function openSuccessor(env: SuccessorEnv, r: SuccessorRequest): Pro
 	const { tabId, paneId } = await createTab(run, env.workspaceId, env.cwd, ["STRAW_BOSS_ROLE=main"], tabLabel(r.from.name));
 	try {
 		await report(run, "pane", paneId, { sb_open_main: "1", sb_handover_from: r.from.id, ...(r.openedBy ? { sb_opened_by: r.openedBy } : {}), ...(r.bossWrote ? { sb_boss_wrote: "1" } : {}), ...(r.duty ? { sb_open_duty: r.duty === "releaser" ? "coordinator" : r.duty } : {}) });
-		await startPi(run, sleep, `next-${randomUUID().slice(0, 8)}`, paneId, ["--name", r.from.name, ...restartFlags(env.stateDir, r.from.id, r.duty)]);
+		r.checkSwitch?.();
+		await startPi(run, sleep, `next-${randomUUID().slice(0, 8)}`, paneId, ["--name", r.from.name, ...(r.switchModel ? mainFlags({model:r.switchModel}) : restartFlags(env.stateDir, r.from.id, r.duty))]);
 		const main = await waitPastTrust(sleep, async () => {
 			const tokens = (await panes(run, env.workspaceId)).find((p) => p.pane_id === paneId)?.tokens;
 			return tokens?.sb_role === "main" ? (await env.sessions()).find((s) => s.herdrLocation?.paneId === paneId && s.id !== r.from.id) : undefined;
 		}, MAIN_WAIT_MS, 500, env.trustDir ? { dir: env.trustDir, pane: paneId } : undefined);
 		if (!main) throw new Error(`The pi in pane ${paneId} did not become the main agent of its tab within ${MAIN_WAIT_MS / 1000} s`);
+		r.checkSwitch?.();
 		env.heir?.(main.id, tabId, paneId);
 		// A topic that cannot be written for the successor stops the handover (review F002): a successor without the tower's record would guess its own.
 		try { env.inherit?.(main.id); } catch (error) { throw new Error(`Your topic could not be handed to the successor (${(error as Error).message}), so the handover stopped and its pane was closed; nothing was handed over. Try again, or tell the tower.`); }

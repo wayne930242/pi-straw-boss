@@ -8,13 +8,13 @@ import type { Kit } from '../state.ts';
 import { here, intentPath, store, uuid, type Address, type Attempt, type Intent, type Receipt } from './board-record.ts';
 
 /** The server consumes an addressed, one-use local intent. Neither a socket request naming an owner nor a copied session entry can create an offer. */
-export function createBoard({ cfg, guiDir, s, me, role }: Kit, ask: Ask | undefined = cfg.ask) {
+export function createBoard({ cfg, guiDir, s, me, role }: Kit, ask: Ask | undefined = cfg.ask,reportTo?:()=>string|undefined) {
 	let unoffered: Attempt | undefined, sent: string | undefined;
 	const valid = (a: Address) => /^[A-Za-z0-9][A-Za-z0-9.-]{0,127}$/.test(a.id) && isAbsolute(a.file) && basename(a.file).endsWith(`_${a.id}.jsonl`);
 	function check(q: Intent) {
 		const { attempt: a, place } = q;
 		const abort = q.op === 'abort', current = q.op === 'claim' || q.op === 'activate' ? q.attempt.to : a.from;
-		if (!uuid(a.transferId) || !valid(a.from) || !valid(current) || !s.joined || s.stopped || s.closing || s.isTower || s.isTrain || s.remoteOrigin || s.openedBy?.startsWith('link:') ||
+		if (!uuid(a.transferId) || !valid(a.from) || !valid(current) || !s.joined || s.stopped || s.closing || s.isTower || s.isTrain || s.remoteOrigin || (s.openedBy?.startsWith('link:')&&s.openedBy!==`link:${reportTo?.()}`) ||
 			(role() !== 'main' && !(abort && s.rotating)) || me() !== current.id || s.file !== current.file || !place.paneId || !place.tabId || !place.workspaceId || !here(place, s.at)) throw new Error('Board rotation needs the exact local main and pane');
 		if (q.op === 'claim' || q.op === 'activate') {
 			const r = s.saved.rotation;

@@ -6,13 +6,13 @@ import { isStandingPane } from '../standing.ts';
 import { readRoutes } from './allyroute.ts';
 import type { LinkWait, WaitsDeps, Who } from './linkwaits.ts';
 
-export interface WaitMain extends Who { standing: boolean; board?: string; pane: string; tab?: string; opener?: string }
+export interface WaitMain extends Who { standing: boolean; board?: string; pane: string; tab?: string; opener?: string; worker?: true }
 type Peer = Pick<LinkWait, 'team' | 'device'>;
 type Net = Awaited<ReturnType<WaitsDeps['net']>>;
 export function waitMains(ws: string, net: Net, box?: string): WaitMain[] {
 	return net.sessions.flatMap(s => {
 		const p = net.ps.find(p => p.pane_id === s.herdrLocation?.paneId);
-		return p?.workspace_id === ws && p.tokens?.sb_role === 'main' ? [{ id: s.id, name: nameOf(s) || s.id, standing: isStandingPane(p), pane: p.pane_id, tab: p.tab_id, opener: p.tokens.sb_opened_by, board: box && `b:${wireId(box, s.id)}` }] : [];
+		return p?.workspace_id === ws && p.tokens?.sb_role === 'main' ? [{ id: s.id, name: nameOf(s) || s.id, standing: isStandingPane(p), ...(p.tokens.sb_duty === 'worker' && {worker:true as const}), pane: p.pane_id, tab: p.tab_id, opener: p.tokens.sb_opened_by, board: box && `b:${wireId(box, s.id)}` }] : [];
 	});
 }
 export const boardHandle = (owner: string) => /^(?:b:)?([a-f0-9]{16})$/i.exec(owner.trim())?.[1]?.toLowerCase();
@@ -67,6 +67,15 @@ export async function waitTargets(d: WaitsDeps) {
 		const id = candidates[0]!, main = resolve(ws, peer, id, mains);
 		return main && { main, moved: id !== main.id };
 	}
-	return { resolve, moved, handle, trusted };
+	function terminal(id: string): string | undefined {
+		const seen = new Set<string>();
+		while (moved(id)) {
+			const edges = byId.get(id)!;
+			if (seen.has(id) || edges.length !== 1) return;
+			seen.add(id); id = edges[0]!.record.handedOver!.to;
+		}
+		return id;
+	}
+	return { resolve, moved, handle, trusted, terminal };
 }
 export type WaitTargets = Awaited<ReturnType<typeof waitTargets>>;

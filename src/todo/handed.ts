@@ -2,7 +2,7 @@
 // landed it holds what it blocks, as an open todo does, so each reader of `completed` that frees a dependent asks here. Pure, and free of Node: the page reads todos too.
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const LINK = /^(?:car|train|item|todo|ticket|release):\S+$/;
+const LINK = /^(?:(?:car|train|item|todo|ticket|release):\S+|wait:[a-f\d]{12})$/;
 const spell = (token: string) => (token.startsWith("car:") ? token.toLowerCase() : token);
 /** A car may be named by a shorter sha in one place than in another. */
 export const sameLink = (a: string, b: string): boolean => a === b || (a.startsWith("car:") && b.startsWith("car:") && (a.startsWith(b) || b.startsWith(a)));

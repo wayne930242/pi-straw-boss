@@ -49,7 +49,7 @@ const sbOk = (v: unknown): SbFacts | undefined => {
 	const o = v as Partial<SbFacts> | undefined, short = (x: unknown, n: number) => typeof x === "string" && x.length > 0 && x.length <= n;
 	if (!o || !short(o.version, 40) || !short(o.start, 20)) return undefined;
 	const r = o.reloaded && short(o.reloaded.pass, 16) && short(o.reloaded.from, 40) ? { reloaded: { pass: o.reloaded.pass, from: o.reloaded.from } } : {};
-	return { version: o.version!, start: o.start!, ...r };
+	return { version: o.version!, start: o.start!, ...(short(o.pi,40)&&{pi:o.pi}), ...r };
 };
 /** A bridge's word on its session's compaction, kept only in shape. */
 const compactOf = (v: unknown): Compact | undefined => {

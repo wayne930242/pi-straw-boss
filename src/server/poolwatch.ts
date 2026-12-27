@@ -2,9 +2,12 @@ import { isDispatched, type Offer, pendingOffer, releasesOnClose, voidLine, with
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { DeviceCap, MainCap, MainFacts } from "../capacity.ts";
+import {draining} from '../boxstart.ts';
+import {changeTicket,ticketClaims} from '../pool/tickets.ts';
+import {recoveredGive} from './gives.ts';
 import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
-import { lineageHead, posterLineages, sessionFile } from "../pool/lineage.ts";
+import { handedOver, lineageHead, posterLineages, sessionFile } from "../pool/lineage.ts";
 import { dueMoves, sweepMoves } from "../pool/post.ts";
 import { type Away, type Claim, claimable, closedText, DEAD_HOLD_MS, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy, withHistory } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
@@ -120,7 +123,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	 */
 	function retake(key: string, it: Item, now: number, sent: ReadonlySet<string>): void {
 		const { last } = it, at = last?.at ?? it.posted.at;
-		if (!sent.size || it.state !== "open" || it.source || it.forUser !== undefined || last?.outcome === "done" || timeBlocked(it.until, now)) return;
+		if (it.from?.give || !sent.size || it.state !== "open" || it.source || it.forUser !== undefined || last?.outcome === "done" || timeBlocked(it.until, now)) return;
 		const slips = d.slips?.() ?? [];
 		for (const uid of uidsOf(d.stateDir, key, it)) {
 			const place = sent.has(uid) ? whereIs(slips.filter((s) => s.todo === uid && s.at > at), slips) : undefined;
@@ -129,7 +132,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			const claim: Claim = { n, by, at, uid, inherited: itemWaits(it), cars: [`car:${place!.slip.head}`], ...(mark?.item === it.id && copy!.status !== "deleted" ? { imported: at } : {}) };
 			let offer: Offer | undefined;
 			const taken = updateItem(d.stateDir, key, it.id, undefined, (was) => {
-				if (was.state !== "open" || was.claims !== it.claims) return undefined;
+				if (was.from?.give || was.state !== "open" || was.claims !== it.claims) return undefined;
 				// The main it was offered to meanwhile has not answered: that offer is over, or it would count as taken when this claim ends.
 				offer = [was.dispatch && pendingOffer(was.dispatch)].find((o) => o && lineageHead(d.stateDir, o.to) !== by);
 				const { declines: _d, unplaceable: _u, ...x } = isDispatched(was) && offer ? withOutcome(was, "closed", now, REWORKED) : was;
@@ -143,10 +146,22 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	async function lease(key: string, it: Item, now: number): Promise<void> {
 		const n = it.claim!.n, carried = it.claim!.cars ?? [], place = placeOf(it.claim!, carried);
 		// Asked before its holder: from the receipt on the work is the train's, whoever is here.
+		if(it.from?.give){
+			if(it.from.finished||it.from.ending)return;
+			const {copy}=holderOf(it,now);
+			const task=copy??latestCopy(fileOf(lineageHead(d.stateDir,it.claim!.by)),it.id,n);
+			const cars=[...new Set([...carried,...ridingLinks(task)])];
+			const where=cars.length===carried.length?place:placeOf(it.claim!,cars);
+			const unread=where?[]:sentFor(it.claim!,d.slips?.()??[]).filter(s=>s.unread).map(s=>`car:${s.head}`);
+			recoveredGive(d.stateDir,key,it,task,[...new Set([...unread,...cars])],where);
+			return;
+		}
 		if (inFlight(place)) return;
 		const { facts, file, copy, parked } = holderOf(it, now), verdict = leaseVerdict(facts, now);
 		if ((facts.kind === "live" || facts.kind === "handed") && it.claim!.deadSince !== undefined) updateItem(d.stateDir, key, it.id, n, (x) => (({ deadSince: _d, ...c }) => ({ ...x, claim: c }))(x.claim!)); // seen live again: a later death gets its own 30 minutes (review F006)
 		if (parked) return; // not even a car result releases a claim while its copy is parked
+		// A dead main cannot reclaim its work until the drain permits a revival.
+		if (facts.kind === 'dead' && !facts.completed && draining(d.stateDir, now)) return void updateItem(d.stateDir, key, it.id, n, x => ({ ...x, claim: { ...x.claim!, deadSince: now } }));
 		if (facts.kind === "dead" && it.claim!.deadSince === undefined) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, deadSince: now } }));
 		const bare = (facts.kind === "live" || facts.kind === "handed") && it.claim!.imported === undefined && carried.length > 0; // its sender is here, but no list has a copy (retake)
 		const gone = bare || facts.kind === "dead" || facts.kind === "closed" || facts.kind === "closedout", cars = !gone ? [] : copy && copy.status !== "deleted" ? ridingLinks(copy) : carried;
@@ -174,7 +189,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		}
 		if (verdict === "remind") {
 			const text = `sb: you claimed pool item ${it.id} «${it.task.subject}» ${Math.floor((now - it.claim!.at) / MIN)} min ago and have not imported it: call todo ${JSON.stringify({ action: "import", path: claimFile(d.stateDir, key, it.id, n), append: true })}, or give it back with pool ${JSON.stringify({ action: "return", item: it.id, why: "not now" })}. It goes back to the pool 30 min after the claim.`;
-			if (await d.tell(it.claim!.by, text).catch(() => false)) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, reminded: now } }));
+			if (!draining(d.stateDir,d.now())&&await d.tell(it.claim!.by, text).catch(() => false)) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, reminded: now } }));
 			return;
 		}
 		const why = facts.kind === "live" ? "not imported in 30 min" : facts.kind === "script" ? "its script ended or its lease ran out" : facts.kind === "dead" ? "its holder died and was not revived in 30 min" : facts.kind === "closedout" ? "its holder was closed for good and nobody took its work" : "its holder closed";
@@ -201,7 +216,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		// Only unsolicited offers wait for a manual first turn. Directed items bypass `offers`; dispatch and existing work keep their own wakes.
 		const wait = f.manual && (!c?.turnPid || c.turnPid !== f.manual.pid) && !c?.open && !dev?.unattended && !d.autoOn?.();
 		return {
-			session: f.session, name: f.name, kind: f.duty ?? "coordinator", tabMain: f.role === "main", paused: Boolean(c?.pause), held, paneStatus: f.paneStatus, brokerIdle: f.state === "idle",
+			session: f.session, name: f.name, kind: f.duty ?? "coordinator", tabMain: f.role === "main" && !handedOver(d.stateDir, f.session), paused: Boolean(c?.pause), held, paneStatus: f.paneStatus, brokerIdle: f.state === "idle",
 			doing: c?.doing.length ?? 0, ready: (c?.ready ?? []).filter((j) => j.until === undefined || j.until <= now).length, runs: f.workers.length + (f.background ? 1 : 0) + (f.commanding ? 1 : 0) + (f.places ? 1 : 0),
 			covers: (it) => covers(f.session, it), offers: (it) => !wait && offers(f.session, it), fits: (it) => !(dev?.unattended && budget !== undefined) || dev.points + (it.task.points ?? 1) <= budget, idleSince: f.worked ?? f.fileMtime,
 		};
@@ -232,7 +247,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			// A held box offers only its holder's items (§4, Phase C); the others wait for the hold to end.
 			const capsBy = new Map(caps.map((c) => [c.session, c])), hold = heldHere(d.stateDir, now), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, false)), red = dev?.unattended === false && dev.pressure === "red"; // an attended device at full load (docs/specs/2026-12-05-load-gate.md §2.1)
 			// Dispatched items (M9): their offers, timeouts and returns are the tower's, decided here from the item files and the holder facts, never by the generic offer below.
-			await dispatchLook({ stateDir: d.stateDir, now: d.now, live: d.live, note: d.note ?? d.tell, tell: d.tell, tellTower: d.tellTower, log: d.log, ...(d.offer ? { offer: d.offer } : {}), ...(d.towerWorkspace ? { towerWorkspace: d.towerWorkspace } : {}), ...(d.nameOf ? { nameOf: d.nameOf } : {}), ...(d.expect ? { expect: d.expect } : {}), ...(d.book ? { book: d.book } : {}) }, round).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
+			if(!draining(d.stateDir,now))await dispatchLook({ stateDir: d.stateDir, now: d.now, live: d.live, note: d.note ?? d.tell, tell: d.tell, tellTower: d.tellTower, log: d.log, ...(d.offer ? { offer: d.offer } : {}), ...(d.towerWorkspace ? { towerWorkspace: d.towerWorkspace } : {}), ...(d.nameOf ? { nameOf: d.nameOf } : {}), ...(d.expect ? { expect: d.expect } : {}), ...(d.book ? { book: d.book } : {}) }, round).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			const offered = new Set<string>(), rounds = new Set<string>(), carried = sentUids();
 			for await (const { key, items: beforeLeases } of round.projects()) {
 				// Revalidate each file at the original pass boundaries. A delivery may have allowed a
@@ -247,6 +262,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				for (const it of round.read(key).items) try { retake(key, it, now, carried); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				// An item someone else ended: its holder is told once, then it keeps no claim (review F015); a dropped push is taken back from its device and the poster told (B2), a closed one only told (§13.3).
 				for (const it of round.read(key).items) if (endedElsewhere(it)) await ended(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
+				if(draining(d.stateDir,d.now())){for(const c of await ticketClaims(d.stateDir,key,()=>{}))if(c.dead)changeTicket(d.stateDir,key,c,{...c,dead:{...c.dead,since:d.now()}});continue;}
 				// A standing item held after three returns in a row: its poster and the project's tower are told once (§6).
 				for (const it of round.read(key).items) if (it.held && it.held.told === undefined) {
 					const near = facts.find((f) => f.role === "main" && covers(f.session, it)), poster = it.posted.by.startsWith("session:") ? it.posted.by.slice(8) : undefined, text = heldText(it, it.project);
@@ -255,7 +271,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				}
 				const snapshot = round.read(key), { project, items } = snapshot;
 				if (project === undefined) continue;
-				const links = snapshot.links(), open = items.filter((it) => !it.source && claimable(it, items, now, it.for?.session, links) && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts); a ticket record is taken only at a main's claim, never offered or raised (docs/specs/2026-12-11-work-store.md §13.5, Q2)
+				const links = snapshot.links(), open = items.filter((it) => !it.source && claimable(it, items, now, it.for?.session, links) && !it.from?.give && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts); a ticket record is taken only at a main's claim, never offered or raised (docs/specs/2026-12-11-work-store.md §13.5, Q2)
 				const workspace = () => facts.find(f => f.role === "main" && coversAll(f.session, [project]))?.workspace;
 				await ticketLook(d, key, project, items, now, unreadableTickets, workspace).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 				await promotions(key, project, items, now, workspace).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));

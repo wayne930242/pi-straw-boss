@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { boxRecord } from '../seat.ts';
 import { StoreBusy, type WorkRecord } from "@weihung1017/work-store";
 import { safeSession } from "../board.ts";
 import { ticketsOf } from "../claims.ts";
@@ -50,7 +51,7 @@ function reconcile(c: TicketClaim, r: WorkRecord, head: string, holds: boolean, 
 		const end = l.state === "done" || l.state === "dropped" ? l.state : undefined;
 		const left = c.uid || (end && Date.parse(l.ended ?? "") >= c.at) || l.log?.some(e => ["returned", "done", "dropped"].includes(e.what) && Date.parse(e.at) >= c.at);
 		if (left) return change() ? end : undefined;
-		if (now - c.at >= START_MS) change();
+		if (!c.giveSeed && now - c.at >= START_MS) change();
 		return;
 	}
 	const dead = holds ? undefined : c.dead?.head === head ? c.dead : { head, since: now };
@@ -80,15 +81,27 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 		const change = (next?: TicketClaim) => changeTicket(d.stateDir, key, claim, next);
 		const uid = claim.uid ?? (snapshot ??= store.list()).records.find(r => inProject(r, claim))?.uid;
 		const closed = !memo.records.some(x => idOfFile(x.record.file) === head) && !memo.closeouts.some(x => x.record.main.session === head);
-		let notice: Notice | undefined, found = false;
+		const holder = boxRecord(d.stateDir).owner(), orphan = claim.giveSeed && (!live || holder !== undefined && holder !== head);
+		let notice: Notice | undefined, found = false, ended = false;
 		if (uid) store.transact(uid, "pool", r => {
 			if (inProject(r, claim)) {
 				found = true;
-				notice = reconcile(claim, r, head, live || inFlight(where), closed && where?.is === "back", now, change);
+				if (!orphan || r.local.state !== 'claimed') notice = reconcile(claim, r, head, live || inFlight(where), closed && where?.is === "back", now, next => {
+					if (!next) ended = true;
+					return change(next);
+				});
 			}
 			return undefined;
 		});
-		if (!found && now - claim.at >= START_MS) {
+		// A known closure wins. Otherwise keep a confirmed but unsent give, even without a bound store.
+		if (orphan && !ended) {
+			if (!found && uid && store.tombs().has(uid)) { change(); continue; }
+			const seat = boxRecord(d.stateDir), next = seat.owner() ?? seat.read().heir;
+			if (next && d.live().has(next)) change({ ...claim, session: next, dead: undefined });
+			else if (now - claim.at >= 86400000 && await d.tellTower(workspace(), `sb: ticket ${claim.ticket} in ${project} is still In Progress at the source. Its duty is gone and the give was not sent.`, `unsent:${key}:${claim.ticket}:${claim.at}`)) change();
+			continue;
+		}
+		if (!found && !claim.giveSeed && now - claim.at >= START_MS) {
 			// A start may have landed since the directory read. A bad *known* uid throws in transact above;
 			// an unrelated unreadable record or tomb index must not extend an unconfirmed reservation.
 			if (store.list().records.some(r => inProject(r, claim))) continue;

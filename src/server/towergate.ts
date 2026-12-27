@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { draining } from '../boxstart.ts';
 import { lineEntries } from "../boardline.ts";
 import { carriesSlip } from "../carslip.ts";
 import { type Fork, forksDir, readFork } from "../fork.ts";
@@ -273,6 +274,8 @@ export function createGate(d: GateDeps) {
 			// A route call (docs/specs/2026-11-30-topic-mains.md) goes to the one main whose topic covers it (docs/specs/2026-12-02-tower-direct.md §4); else, or with the switch off, it wakes a run as a blocked one does, with sb's
 			// guidance on the same event (topicroute.ts).
 			if (head?.kind === "call_tower" && head.why === "route") {
+				const hold = draining(d.slot.stateDir, now);
+				if (hold) { i.seen(); return reply(i, from, head, `sb: no work routed: ${hold}`, true).then(() => true); }
 				const job = (i.route && direct("route") ? directRoute(i.route, call(), head.route ?? "") : routed(i, from, message, head.route ?? "")).finally(() => inflight.delete(key));
 				inflight.set(key, { hash, job });
 				return job;

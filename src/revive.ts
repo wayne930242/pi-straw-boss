@@ -311,8 +311,8 @@ export const diedText = (r: DeadRow, now: number) =>
 export const REVIVABLE: readonly DeadState[] = ["dead", "quit"];
 
 /** The refusals that come from the record and its opener alone (§4, the identity table). `integrationOff` and the live panes say the rest. */
-export function roleRefusal(r: DeadRow, o: { integrationOff: boolean; live: Pane[]; sessions: Session[] }): string | undefined {
-	if (r.openedBy?.startsWith("link:")) return `it was opened for a teammate's device (${line(r.openedBy).slice(0, 40)}): its route has lapsed and the device's trust may have changed, so it is not revived; the device asks again`;
+export function roleRefusal(r: DeadRow, o: { reportDelegate?:string; integrationOff: boolean; live: Pane[]; sessions: Session[] }): string | undefined {
+	if (r.openedBy?.startsWith("link:") && (!o.reportDelegate||r.openedBy!==`link:${o.reportDelegate}`)) return `it was opened for a teammate's device (${line(r.openedBy).slice(0, 40)}): its route has lapsed and the device's trust may have changed, so it is not revived; the device asks again`;
 	const integ = integratorOf(r.openedBy) ?? (r.kind === "integrator" ? (/^integ (.+)$/.exec(r.name ?? "")?.[1] ?? "") : undefined);
 	if (integ !== undefined) {
 		if (o.integrationOff) return "it is an integrator, and integration is off on this computer";

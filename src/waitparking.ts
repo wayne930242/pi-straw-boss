@@ -65,7 +65,7 @@ export function waiting(tasks: readonly Row[], now: number, checked = false, bos
 		else if (parsed) for (const link of parsed.links) links.add(link);
 		if (until !== undefined) earliest = Math.min(earliest, until);
 	}
-	const refusal = keep.length ? `Stay open: unclear wait: ${keep.join('; ')}. Set waitsOn to an open link, or to timer with until only for a date that needs nobody’s answer. A direct CLI or broker reply cannot wake you.` : !open.length && !boss || ready.length ? 'No waiting-only list: work is ready or due, or the list is empty.' : earliest <= now + HOUR ? 'Stay open: a wait ends within one hour.' : undefined;
+	const refusal = keep.length ? `Stay open: unclear wait: ${keep.join('; ')}. Set waitsOn to an open link, or to timer with until only for a date that needs nobody’s answer (on a delegated box, within 24 h). A direct CLI or broker reply cannot wake you.` : !open.length && !boss || ready.length ? 'No waiting-only list: work is ready or due, or the list is empty.' : earliest <= now + HOUR ? 'Stay open: a wait ends within one hour.' : undefined;
 	return { open, keep, ready, earliest, refusal, links: [...links], tickets: [...new Set(open.flatMap(ticketsOf))] };
 }
 export const deadline = (list: ReturnType<typeof waiting>, now: number) => new Date(Math.min(list.earliest, now + 30 * DAY)).toISOString();

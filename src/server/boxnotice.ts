@@ -29,6 +29,7 @@ interface Known { seen: number; acted?: number; list?: number; listAt?: number; 
 interface File { v: 1; mains: Record<string, Known>; /** Children that no longer count, by run id, since when the log said so. */ dead?: Record<string, number>; pending: BoxNotice[] }
 
 export interface BoxDeps {
+	reportOn?():boolean;
 	dir: string;
 	now(): number;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
@@ -81,6 +82,14 @@ const idleText = (name: string, c: MainCap, since: number) => {
 /** One flag of a look, beside the ones the watch raises itself: `episode` is what makes it the same notice at the next look. */
 export interface BoxFlag { kind: "waits" | "model"; row: MainRow; text: string; episode: string }
 
+export function readReportMarks(dir:string){
+	try{return JSON.parse(readFileSync(join(dir,'_box.json'),'utf8')).reports??{};}catch{return {};}
+}
+export function saveReportMarks(dir:string,fields:Record<string,unknown>){
+	let file;try{file=JSON.parse(readFileSync(join(dir,'_box.json'),'utf8'));}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;file={v:1,mains:{},pending:[]};}
+	const reports={...file.reports,...fields};
+	if(JSON.stringify(file.reports)!==JSON.stringify(reports))writeJson(dir,'_box.json',{...file,reports});
+}
 export function openBox(d: BoxDeps) {
 	const read = (): File => {
 		const none: File = { v: 1, mains: {}, pending: [] };
@@ -115,6 +124,7 @@ export function openBox(d: BoxDeps) {
 		// A main can keep working without using the spare capacity. Only the end of that spell cancels the escalation.
 		if (p.kind === "under-30m") return last!.under.has(p.session) ? "goes" : { over: "there is no room for it now" };
 		if (lastMove(m, r) > p.at) return { over: "the main moved" };
+		if (p.kind === 'idle' && d.reportOn?.()) return {over:'reported to duty'};
 		if (p.kind === "idle") return (r.listAt ?? 0) <= p.at && resting(row, c, m) ? "goes" : { over: "its todos changed, or it has free work or runs" };
 		if (p.kind === "waits") return (r.listAt ?? 0) <= p.at && wordWaits(c, d.now())?.length ? "goes" : { over: "its todos changed" };
 		if (p.kind === "finished") return c.open ? { over: "it has work" } : closable(row, c, m, r, last!.cars) ? "goes" : "waits";
@@ -155,7 +165,7 @@ export function openBox(d: BoxDeps) {
 				if (miss && r.model !== miss) flags.push({ kind: "model", row, text: `capacity model · main ${q(row.name)} · runs on ${c.model!.runs}, not on ${c.model!.wanted}${c.model!.why ? `: ${c.model!.why}` : ""}`, episode: miss });
 				else if (!miss) delete r.model;
 				const still = now - (lastMove(m, r) || now);
-				if (room && still >= IDLE_MS && resting(row, c, m)) box.raise("idle", row, `${lastMove(m, r)}:${Math.floor((still - IDLE_MS) / IDLE_AGAIN_MS)}`, idleText(row.name, c, still), m.openedFor);
+				if (!d.reportOn?.() && room && still >= IDLE_MS && resting(row, c, m)) box.raise("idle", row, `${lastMove(m, r)}:${Math.floor((still - IDLE_MS) / IDLE_AGAIN_MS)}`, idleText(row.name, c, still), m.openedFor);
 				if (closable(row, c, m, r, cars)) box.raise("finished", row, String(lastMove(m, r)), "", m.openedFor);
 			}
 			return flags;
@@ -206,7 +216,7 @@ export function openBox(d: BoxDeps) {
 	function save() {
 		const next = JSON.stringify(file);
 		if (next === wrote) return;
-		try { writeJson(d.dir, "_box.json", file); wrote = next; } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
+		try { writeJson(d.dir, "_box.json", {...file,reports:readReportMarks(d.dir)}); wrote = next; } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 	}
 	return box;
 }

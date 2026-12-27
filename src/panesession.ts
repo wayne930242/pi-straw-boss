@@ -29,6 +29,8 @@ import { handedTasks } from "./carry.ts";
 import { recordTopicInput } from "./topicinput.ts";
 import { registerPriority } from "./todoledger.ts";
 import { registerLinkGuard } from "./pool/linkguard.ts";
+import {callServer} from './hygiene.ts';
+import {watchClaims} from './pool/claimwatch.ts';
 import { registerChildPool } from "./pool/waittool.ts";
 import { registerChildPoolGuard } from "./pool/fence.ts";
 import { registerTicketClaims } from "./pool/teamwork.ts";
@@ -77,7 +79,14 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 	const kit = createKit(pi, cfg), { guiDir } = kit;
 	if (env.HERDR_PANE_ID || !env.STRAW_BOSS_RUN_NONCE) registerLinkGuard(pi.events);
 	registerThreadTools(pi, env);
-	if (!env.STRAW_BOSS_RUN_NONCE) { registerChildPool(kit); registerTicketClaims(kit); }
+	if (!env.STRAW_BOSS_RUN_NONCE) {
+		registerChildPool(kit);registerTicketClaims(kit);
+		if(env.PI_SUBAGENT_ACTIVITY_FILE&&env.PI_SUBAGENT_SESSION&&linkSetUp(cfg.stateDir??guiDir,env))watchClaims(kit,()=>true,async ticket=>{
+			const body={op:'box-self',ticket,child:id,activityFile:env.PI_SUBAGENT_ACTIVITY_FILE,session:env.PI_SUBAGENT_SESSION};
+			const reply=await callServer(env,{cmd:'link',from:id,body},15000);
+			return (reply?.answer as {text?:string}|undefined)?.text;
+		});
+	}
 	if (!env.HERDR_PANE_ID) return;
 	const { auto, priorityProof } = registerPane(kit);
 	if (linkSetUp(cfg.stateDir ?? guiDir, env)) registerJobTool({ pi, env, remote: () => false, ask: viaServer(serverAsk(kit), kit.me) });

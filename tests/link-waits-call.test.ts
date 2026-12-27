@@ -7,14 +7,30 @@ import { callTowerTool } from "../src/link/waitcall.ts";
 // run's forward reads; `linkWait` asks the router first, so a refusal sends nothing to the tower. The wake's header names the device without `verified=`.
 
 type Body = (p: Record<string, unknown>) => Promise<{ text: string; details?: unknown }>;
-function rig(answers: Record<string, (op: Record<string, unknown>) => Record<string, unknown>> = {}) {
+function rig(answers: Record<string, (op: Record<string, unknown>) => Record<string, unknown>> = {}, delegate?: string) {
 	const calls: { message: string; why?: string; extra?: unknown }[] = [], ops: Record<string, unknown>[] = [];
 	let body: Body | undefined;
 	callTowerTool(((_name: string, _d: string, _p: unknown, b: Body) => void (body = b)) as never, false,
 		(async (message: string, _ws: string | undefined, _reply: boolean, why?: string, extra?: unknown) => (calls.push({ message, ...(why ? { why } : {}), ...(extra ? { extra } : {}) }), { text: "Sent to the tower of Alpha.", details: { towerId: "sb-tower-wa" } })) as never,
-		{ waitOp: async (op: Record<string, unknown>) => { ops.push(op); const a = answers[String(op.op)]?.(op); if (!a || a.ok === false) throw new Error(String(a?.error ?? "refused")); return a; } });
+		{ reportTo: () => delegate, waitOp: async (op: Record<string, unknown>) => { ops.push(op); const a = answers[String(op.op)]?.(op); if (!a || a.ok === false) throw Object.assign(new Error(String(a?.error ?? "refused")),{code:a?.code}); return a; } });
 	return { calls, ops, call: (p: Record<string, unknown>) => body!(p) };
 }
+test('a delegated main sends blocked, approval and controller waits through the router without a tower run', async () => {
+	const r = rig({ 'device-resolve': () => MAC, 'standing-send': () => ({ok:true,text:'wait:abcdef123456'}) }, 'ibzkd5ijmtravej475kmrykvye');
+	for (const extra of [{}, {standing:{device:'mac'}}, {waitsOn:{device:'mac',what:'next'}}, {boss:{question:'Which one?'}}]) {
+		assert.match((await r.call({message:'need help', why:'blocked', ...extra})).text, /wait:abcdef123456/);
+	}
+	assert.equal(r.calls.length,0);
+	assert.deepEqual(r.ops.filter(o => o.op === 'standing-send').map(o => o.kind), ['question','question','question','approval']);
+});
+test('a pre-send refusal records blocked locally; uncertain delivery never duplicates', async () => {
+	const r = rig({'standing-send':()=>({ok:false,error:'No link holder is running'})},'controller');
+	assert.match((await r.call({why:'blocked',message:'help'})).text,/No link holder/); assert.equal(r.calls.length,1);
+	const denied=rig({'standing-send':()=>({ok:false,error:'relay refused',code:'not_sent'})},'controller');
+	assert.match((await denied.call({why:'blocked',message:'help'})).text,/relay refused/);assert.equal(denied.calls.length,1);
+	const u=rig({'standing-send':()=>({ok:false,error:'Delivery is uncertain'})},'controller');
+	await assert.rejects(u.call({why:'blocked',message:'help'}),/uncertain/); assert.equal(u.calls.length,0);
+});
 const MAC = { ok: true, id: "ibzkd5ijmtravej475kmrykvye", short: "ibzkd5", label: "mac", team: "t1" };
 
 test("waitsOn goes with why blocked and a what; the device resolves before anything is sent, and the header carries waits-on, waits-owner, and waits-what", async () => {

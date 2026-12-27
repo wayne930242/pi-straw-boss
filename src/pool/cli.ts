@@ -11,6 +11,7 @@ import { claimItem, findItem, finishItem, poolKey, readItems, removeItem, return
 // `cli.mjs pool …` (docs/specs/2026-12-02-todo-pool.md §3, §7 "Scripts"): a script posts work, and registers work it runs outside sb's host (`pool run`: post and claim for `script:<label>` in one step, refused with the
 // admission's words on an unattended device with no room), so the device counts it until `done`, `return`, the pid's end or the lease. Exit codes: 0 done, 1 refused, 2 usage.
 
+import {draining} from '../boxstart.ts';
 const USAGE = `usage: cli.mjs pool post --project DIR (--subject TEXT [--points N] [--description TEXT] [--anchor TEXT] | --json FILE) [--every 1d] [--label L]
        cli.mjs pool run --project DIR --subject TEXT --points N --pid PID [--label L] [--lease 2h]
        cli.mjs pool claim --item ID --pid PID [--label L] [--lease 2h]
@@ -44,6 +45,7 @@ export function runPool(argv: string[], io: PoolCliIo): number {
 	if (isJobClaim(by)) { io.err(`${JSON.stringify({ refused: "labels job-<8 hex> are link jobs': pick another --label" })}\n`); return 2; }
 	const json = (v: unknown) => (io.out(`${JSON.stringify(v)}\n`), 0), refuse = (why: string) => (io.err(`${JSON.stringify({ refused: why })}\n`), 1);
 	try {
+		const blocked=(sub==='run'||sub==='claim')&&draining(dir,now);if(blocked)return refuse(blocked);
 		const lease = () => now + (f.lease ? everyOf(f.lease) : SCRIPT_LEASE_MS);
 		if (sub === "post" || sub === "run") {
 			const task = f.json ? JSON.parse(readFileSync(resolve(f.json), "utf8")) : { subject: f.subject, ...(f.points ? { points: Number(f.points) } : {}), ...(f.description ? { description: f.description } : {}), ...(f.anchor ? { anchor: f.anchor } : {}) };

@@ -31,7 +31,7 @@ export function boxWorld(o: { budget?: number; unattended?: boolean; over?(w: { 
 		of: (session: string, kind = "stale") => w.told.filter((e) => e.key === session && e.kind === kind),
 		/** The resource line `line` as its commands see it. */
 		line(line = "box2") {
-			const open = (pid = process.pid) => openLine({ root: linesDirOf(lockDirOf(root)), line, now: clock.now, mono: clock.now, pid, startOf: () => "start", runs: () => false, heartbeatMs: 2 ** 30 }), l = open();
+			const open = (pid = process.pid) => openLine({ stateDir: root, root: linesDirOf(lockDirOf(root)), line, now: clock.now, mono: clock.now, pid, startOf: () => "start", runs: () => false, heartbeatMs: 2 ** 30 }), l = open();
 			const by = (session: string, pid: number): Caller => ({ session, pid, started: "start", name: session, owns: (h) => h === session }), change = <T>(work: Parameters<typeof l.change<T>>[0]) => l.change(work)!.done;
 			const req = (session: string, what: string, over: Partial<TurnRequest>): TurnRequest => ({ what, key: `${session}:${what}`, session, est: { low: 10 * MIN, high: 20 * MIN }, cap: 30 * MIN, tier: "normal", head: "", ...over });
 			return {

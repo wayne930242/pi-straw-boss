@@ -476,6 +476,68 @@ A marker in `link/uncertain/` blocks the same session from repeating the same an
 It contains the operation and time, not the message; the error gives the start of its filename for manual reconciliation.
 If the server restarts while sending a queued answer or note, it reports the uncertainty instead of sending that part again.
 
+**Box duty.** One local main takes responsibility for unattended devices with `boss_duty {duty:"standing", boxes:true, reason}` after the boss confirms.
+The seat passes on handover and rotation and survives a reload. `boxes:false` gives it up.
+This seat is independent of the command center and the project lead.
+
+**Give a ticket.** From the ticket's project, the duty calls `pool {action:"post", device, to, ticket, check}`.
+Before claiming the ticket through pi-team-work, sb checks the destination and asks the other boxes who holds the ticket.
+A reported owner stops the claim.
+The ticket supplies `what` and `brief` unless the duty supplies them, and the brief tells the recipient not to claim again.
+If sb says “claimed, not sent”, repeat the call to send the same work without another tracker claim.
+If a box refuses a give, repeating the call sends the returned item's text and retires the old copy. Dropping the item leaves the ticket In Progress at the source.
+If the claim went unanswered, repeat the call. sb reads the ticket again and sends it only if the project record confirms the claim. It does not ask the tracker to claim it twice.
+If the duty disappears with a claimed ticket still to send, the next duty can retry it. After 24 hours without a replacement, the tower gets the ticket number.
+
+**Switch a main's model.** Use `pool {action:"post", device, to:"new", replaces:"<main>", model, what, brief, check}` with a model in the box's `workers.models`.
+The duty cannot switch a standing main.
+The named main finishes its turn and hands over under the same name.
+If the successor fails to start or acknowledge the handoff, sb tries twice more at five-minute intervals. It never opens a second successor to retry a missing receipt.
+After three failures the duty gets one refusal. If the successor has done nothing, sb closes it and the old main continues. If the successor has started work, it keeps the work and the old main steps down.
+The handover transfers supported monitors and loops. For anything that must stay behind, the box waits for the duty to receive the notice before switching. The handoff tells the successor which watches to set again and which loops and monitors not to duplicate.
+A main that handed over, even by its own `boss_handover`, takes no new work. While its watches last, it forwards each line to its successor.
+Its successor takes over the todo list, waits, gives, claims and cars before taking the new give.
+`board_read {only:"boxes"}` shows the model in use and what still holds up a switch, such as a turn on a line, a dialog or a running child.
+
+**Drain one box.** The duty on its delegate device calls `pool {action:"drain", device, until:"2h"}` before maintenance.
+Give a duration or an ISO deadline at most four hours ahead.
+The box stops taking work once it receives the request and lets running work finish.
+Read `board_read {only:"boxes"}` for confirmation, the deadline and the job count.
+The count includes link jobs, evidence queries and scripts registered with `pool run`, such as remote gates and CI shards.
+A main can still take a turn on a line to finish a give, a claimed ticket or a todo in progress. New work waits, including gives on the controller's line. A waiting place alone does not prevent `empty`.
+Tower routes and new evidence queries get a refusal with the deadline.
+An answer, the end of a wait or a teammate's message can still wake a main.
+Wait for a fresh report that says `empty`. Tower runs count as work; an idle main's open todos do not. The header counts idle mains with open todos separately.
+If the box reboots, sb waits until the drain ends to revive mains with open work. Time spent draining does not count against their gives, local pool items or ticket claims.
+If a report says “open work needs manual revival”, the duty can dismiss that warning with `boss_close_wrapped {device, main:"<handle>"}`. Closing a dead report does not complete its work.
+The drain expires even if the controller sleeps or either server restarts.
+Repeat the call to set a new deadline, or use `until:"now"` to end it early.
+
+**When the duty is away.** After five minutes without word from the controller or without anyone in the seat, or thirty minutes without a reply to a confirmed report, a box may ask one free main a minute to take the next Todo ticket. A main waiting for an answer can still take a ticket. The box checks `tower-mode` first. A hold or freeze still stops pickup.
+The duty can narrow the choice with `pool {action:"rule", device, text}` (up to 1,024 bytes). `board_read {only:"boxes"}` shows whether the box confirmed the rule. The main sees its date and text with the wake. If it finds nothing, the box asks one main every thirty minutes, choosing another free main when it can. A brief signal from a sleeping controller does not reset the wait: the controller must stay in touch for five minutes.
+A box reports confirmed claims to the controller and the other boxes. Each box needs `dispatch` trust for the others. If trust is missing or `tower-mode` fails, pickup stops and the duty sees why. Keep the result of `ttt claim` visible: without a bound work store, a command that discards its output can hide a successful claim. If two boxes claim the same ticket, the earlier claim wins, with device id breaking a tie. The other main stops without releasing the ticket at the tracker.
+
+**Questions from boxes.**
+For a roster member marked unattended, the following rules replace the usual workspace routing and time limits for questions, notices, waits and approvals without a named owner.
+The holder reads `board_read {only:"boxes"}` and adds `wait:"L12@w3"` for the message from workspace `w3`.
+Use the exact id shown in the list with `call_tower` `linkWait`; the answer leaves through the workspace that received the question.
+For a decision only the boss can make, ask him here and pass on his words as a quote.
+On approvals use `declined` for a refusal. An older box treats `done` as approval regardless of the message.
+Notices lapse after a day and count toward neither reminders nor cards.
+When the seat is vacant, standing mains in the receiving workspace hear the question. If none can take it, it stays open for the next holder.
+After two waking hours the holder gets a reminder, or the boss gets a vacancy card if the seat has been empty that long.
+After four waking hours without an answer, the boss gets one reminder about the duty, without any message from a box.
+Acknowledging that reminder answers no question.
+
+On an unattended computer, a main reports to the controller named by the local policy while that device has `dispatch`.
+Trains, workers and mains opened for another device keep their usual routes.
+A blocked main calls `call_tower {why:"blocked", message:"what I need, from whom, by when"}`. A `standing` question or `waitsOn` naming that controller takes the same route.
+With `report.v1` at both ends, the server sends the question without running a tower. Add `boss` for a decision. The delegate’s answer grants no permission reserved for the boss.
+Set the todo’s `waitsOn` to the returned link, for example `wait:123456abcdef`, and continue other work. A delivery receipt leaves the question open. An answer wakes even a parked main.
+At the next turn sb asks pi-todo-ledger to clear just that link. If the ledger does not recognize it, remove it yourself and keep any other links and deadline.
+A new wait that names a person or an unknown link needs an `until` within the next 24 hours. The same limit applies to `until` alone. Imports keep their waits.
+An older controller receives a standing question instead. No `wait:` link comes back; give the todo a deadline.
+
 A main that waits on a teammate's device (a merge, a review, a credential, a login only someone there can do) says so with `call_tower` `why: blocked` and `waitsOn {device, owner?, what}`. Since 0.135.0 the sb server sends it by code ([spec](specs/2026-12-02-tower-direct.md), `src/server/towerdirect.ts`): the main's words go to the device as they came, with the wait, the raiser's ask, and the wait recorded under a digest of the message id, and the raiser hears where it went; a `waits-cancel=yes` call is recorded in the logbook as a milestone and wakes nothing. A run gets the call only when the device does not resolve, no link holder runs, or the send fails, with sb's note on the event. A wait whose send failed is also kept (`tower/<ws>/waitunsent.json`) and tried again each minute for a day; its raiser hears that it has not gone yet, and when it went or was given up. It goes once, whoever sends it: after the other device accepted it nothing sends it again, even when the ledger cannot record it (the raiser is told so). Retries pause while the main is away, without extending the deadline. The wait follows the work to a successor. If the main had open todos when it raised the wait, sb stops after two consecutive checks find the same main with nothing open. It does not count a successor's empty list while the import is pending. The main can withdraw the wait. A `tower_reply` to the main stops retries only if `event` names that wait, so the tower can report a connection problem without cancelling it. The server sends as its own tower of the workspace whether that tower's pane stands, is stowed, or a run is on (0.188.3; before, a box whose tower rested could send nothing). That run forwards the event with `tower_send` `waitsOn: {event}`, using the `[event id: …]` value on the first line: the code takes the device, owner, what, and the raiser from the event, binds the raiser's ask, and records the wait in the workspace's ledger (`tower/<ws>/linkwaits.json`), so no model retypes it and no `tower_done` closes it (the run's `tower_done` is refused while such an event is neither forwarded nor answered, unless sb still keeps it for retry, its raiser is gone or withdrew it in the same run, or the ledger holds it already). On the device the wait goes to a wait router, never to an ally run; with no tower the server runs there, it is a tower message that found no tower (woken, opened, or told to the boss) or one for a resident tower. It tells the main the sender named, else the workspace's standing mains (kind `standing`, the counterpart of a teammate's unattended tower), and never every main or the tower; it puts a card on the boss's list only when there is no main to tell, or the told main is gone for two sweeps (then a standing main first). A told main holds the wait with no card at any age and asks the boss itself (`call_tower why=blocked`) when the decision is not its own. The card says what the device waits on, quotes an excerpt of its message as the teammate's words, names who was told, and says what done and decline each send back. Each step goes back to the sender, whose raiser hears it in a code-written line (`kind=link_wait_state`) that carries no word of the device's; who holds it there shows in `board_read`. Only `taken` and the end of the wait (the reply to its ask, or a closing state that comes without one) wake the raiser; where it went, `told`, and `carded` are notes it reads on its next turn (pi-intercom's `noWake`), since a wait to another device used to cost its raiser three or four turns (boss 2026-12-06).
 
 <details>

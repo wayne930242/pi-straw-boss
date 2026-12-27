@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { writeHeir } from '../src/carry.ts';
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -92,6 +93,24 @@ test("a run forwards a route event with tower_reply forward: a pool item offered
 
 // --- the direct route (§4) ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
+import {saveReportMarks} from '../src/server/boxnotice.ts';
+for(const covers of [true,false])test(`neither direct nor forwarded routes offer work to the old main; successor covers: ${covers}`,async()=>{
+ const s=await setup(),{sb,ttt}=cast(true),next=main('main-ttt2','ttt main','wA:p3','wA:t3');
+ topic(next.id,'successor',[covers?APP:join(R.ttt,'apps','elsewhere')]);writeHeir(world.stateDir,ttt.id,next.id,Date.now());
+ const offered=(id:string)=>sentTo(id).filter(m=>fieldsOf(m.text)?.kind==='dispatch').length;
+ tower().incoming(sb,route(sb,'handover',APP,WORK));
+ await until(()=>offered(ttt.id)+offered(next.id)+runs().length>0,'dispatch or wake');
+ assert.equal(offered(ttt.id),0);
+ if(covers){assert.equal(offered(next.id),1);assert.equal(runs().length,0);return;}
+ const run=await takeRun(s),done=await run.tool('tower_reply',{to:ttt.id,message:'ignored',forward:run.event.id});
+ assert.ok(!done.ok);assert.match(done.error??'',/handed over to session main-ttt2/);assert.equal(offered(ttt.id),0);
+});
+test('a drain sends the deadline to the route caller without offering work or waking a run',async()=>{
+ await setup();const {sb}=cast(true),at=Date.now();
+ saveReportMarks(join(world.stateDir,'capacity'),{night:{clocks:{},received:[],sent:[],drain:{device:'desk',at,until:at+3600000}}});
+ tower().incoming(sb,route(sb,'r1',APP,WORK));await until(()=>sentTo('main-sb').length===1,'the answer');
+ assert.match(bodyOf(sentTo('main-sb')[0]!.text),/draining until .*Z/);assert.equal(sentTo('main-ttt').length,0);
+});
 test("one live main with an app-level topic covers the route: it is offered a pool item under the tower identity (kind=dispatch, the sender's words as they came); the sender hears line 1; the logbook has the offer for the next run's brief; no run starts", async () => {
 	const s = await setup();
 	const { sb } = cast(true);

@@ -32,7 +32,7 @@ export interface Topics {
 	/** The topic of this main now, derived and written once when it has none; none for a session that is no main. */
 	current(cwd?: string): Topic | undefined;
 	/** Hands this main's topic to its successor (`boss_handover`): the same record, its scope, repos, `by` and tower kept, under the successor's session id. */
-	inherit(to: string): Topic | undefined;
+	inherit(to: string, switchModel?:string): Topic | undefined;
 	/** A promotion's topic: a proposal, which never replaces the tower's record. */
 	propose(input: TopicInput, cwd?: string): Topic | undefined;
 	addTool(): void;
@@ -68,10 +68,10 @@ export function createTopics(kit: Kit, holds: () => boolean, settle: () => void 
 	});
 	return {
 		current,
-		inherit(to) {
+		inherit(to, switchModel) {
 			const now = current();
 			// A session id no file can be named for holds no topic file at all (its own derivation stays in memory): nothing to hand over. Any other failure throws, which stops the handover.
-			return now && to !== me() && safeSession(to) ? writeTopic(dir, { ...now, session: to }) : undefined;
+			return now && to !== me() && safeSession(to) ? writeTopic(dir, { ...now, session: to, ...(switchModel && {pick:{by:'given',model:switchModel}}) }) : undefined;
 		},
 		propose(input, cwd) {
 			if (!isMain() || !me()) return undefined;

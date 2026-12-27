@@ -36,6 +36,8 @@ export interface WrapDeps extends ProbeDeps {
 	questions?(): Promise<string[]>;
 	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	duty(): string;
+	reportTo?():string|undefined;
+	stopReport?(device:string,main:string,request?:boolean):Promise<string>;
 	remote(): boolean;
 	/** Whether a person sits at this device (link/runtime.ts `attended`); an unattended device has no boss to ask, so boss_wrap approves without a dialog (boss 2026-12-02). */
 	attended?(): boolean;
@@ -77,7 +79,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (s.command?.held()) return "Hand over the command center or give it up with boss_duty command: false before wrapping up";
 		if (d.duty() === "standing") return "A standing main has no end: only the boss closes it (/boss close)";
 		if (d.duty() === "worker") return "A worker ends with its one call_tower why: milestone, its final report: the tower closes it then";
-		if (s.openedBy?.startsWith("link:")) return `A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) is closed by that device's stop or the tower, not by ${command ? "/boss wrap" : "boss_wrap"}`;
+		if (s.openedBy?.startsWith("link:")&&s.openedBy!==`link:${d.reportTo?.()}`) return `A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) is closed by that device's stop or the tower, not by ${command ? "/boss wrap" : "boss_wrap"}`;
 		if (s.closing) return "This session is already closing";
 		if (!text || text.length > SUMMARY_MAX) return `summary is required: one paragraph of 1 to ${SUMMARY_MAX} characters`;
 	};
@@ -158,10 +160,11 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			const control = d.control;
 			pi.registerTool({
 				name: CLOSE_WRAPPED, label: CLOSE_WRAPPED, description: CLOSE_WRAPPED_DESCRIPTION, defaultActive: false,
-				parameters: Type.Object({ main: Type.String({ description: "The main's intercom name or session id." }), request: Type.Optional(Type.Boolean()) }),
-				execute: async (_id, { main, request }) => {
+				parameters: Type.Object({ device:Type.Optional(Type.String()),main: Type.String({ description: "The main's intercom name or session id." }), request: Type.Optional(Type.Boolean()) }),
+				execute: async (_id, { main, request,device }) => {
 					if (s.isTower || role() !== "main" || d.duty() !== "standing") throw new Error("Only the device's standing main closes a wrapped main; a tower uses boss_close_main");
 					if (s.remoteOrigin || d.remote()) throw new Error("A teammate's turn cannot close a main of this device");
+					if(device!==undefined){if(!d.stopReport)throw Error('link is not running');return reply(await d.stopReport(device,main,request),{device,main,closed:false});}
 					if (request) {
 						const id = await lead.request(main.trim());
 						return reply(`Wrap requested from ${id}. Its main checks for a clean wrap within 30 minutes. Nothing closed.`, { main: id, requested: true, closed: false });

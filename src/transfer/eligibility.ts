@@ -10,7 +10,7 @@ export function eligibility({ s, role }: Kit, d: RotateDeps) {
 		if (s.isTower || role() === 'tower') return "A tower does not rotate: boss_rotate is a main's";
 		if (s.isTrain || role() === 'train') return 'A train does not rotate: it ends with its milestone report';
 		if (role() !== 'main') return "Only a tab's main rotates its session; a chatter has no role to pass on";
-		if (s.openedBy?.startsWith('link:')) return `A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) does not rotate: its new session would run outside the device's revoke and signed stop`;
+		if (s.openedBy?.startsWith('link:')&&s.openedBy!==`link:${d.reportTo?.()}`) return `A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) does not rotate: its new session would run outside the device's revoke and signed stop`;
 		if (s.closing || s.stopped) return 'Not rotated: this session is closing';
 		if (s.handing || s.rotating || s.saved.pendingTransfer || s.saved.rotation?.transferId || (s.saved.pendingRotation || s.fence) && (!reservation || s.saved.pendingRotation?.transferId !== reservation || s.fence?.id !== reservation)) return 'Not rotated: unresolved handoff. Check MonitorList and LoopList first.';
 	}

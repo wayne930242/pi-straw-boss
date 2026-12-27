@@ -16,13 +16,14 @@ export function waitLinks(value: unknown) {
 export function parseLinks(value: unknown): { links: string[] } | 'invalid' | undefined {
 	if (typeof value !== 'string') return;
 	const tokens = value.trim().split(/\s+/);
-	if (!/^(car|train|item|todo|ticket|release):/.test(tokens[0] ?? '')) return;
+	if (!/^(?:(?:car|train|item|todo|ticket|release):|wait:[a-f\d]{12}$)/.test(tokens[0] ?? '')) return;
 	const links = new Set<string>();
 	for (const token of tokens) {
 		const i = token.indexOf(':'), kind = token.slice(0, i), ref = token.slice(i + 1);
 		if (i < 1) return 'invalid';
 		let valid = false;
 		switch (kind) {
+			case 'wait': valid = /^[a-f\d]{12}$/.test(ref); break;
 			case 'car': valid = /^[a-f\d]{7,40}$/i.test(ref); break;
 			case 'train': valid = isCode(ref); break;
 			case 'item': valid = /^p_[a-z2-7]{10}$/.test(ref); break;

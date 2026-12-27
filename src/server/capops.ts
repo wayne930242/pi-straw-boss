@@ -8,10 +8,11 @@ import { capDir, type MainFacts, readBudget, readCaps, readStale } from "../capa
 import { readAdjust } from "../capadjust.ts";
 import type { WatchFact } from "../snooze.ts";
 import type { LineReading } from "../lineboard.ts";
-import { type HerdrRun, type Pane, panes as herdrPanes, type Session, workspaces as herdrWorkspaces } from "../herdr.ts";
+import { type HerdrRun, panes as herdrPanes, type Session, workspaces as herdrWorkspaces } from "../herdr.ts";
 import { readHolds } from "../link/holds.ts";
 import { AWAY_CAP_HINT, HELD_CAP_HINT, HELD_STANDING_HINT, MAIN_CAP_HINT, SNOOZE_HINT } from "../moments.ts";
-import { commanding, type Row, sessionMark, subagentsOfAll } from "../netdata.ts";
+import {living} from './living.ts';
+import { commanding, sessionMark, subagentsOfAll } from "../netdata.ts";
 import { nameOf, netMembers } from "../reach.ts";
 import { type AllySeen, type CapDeps, type CapEvent, createCapWatch, loadOf } from "./capwatch.ts";
 import { startLoadSampler } from "./loadsampler.ts";
@@ -34,17 +35,6 @@ export { workerPointsOf } from "./workerwire.ts";
 // The server's side of the capacity watch (capwatch.ts): what it reads of this machine (pi-intercom's list, Herdr's panes, the board and capacity files, the load, `capacity.budget`), and whom it tells:
 // the tower of the main's workspace (as the stall watch finds it), this device's standing main, and for `under` and `stale` the main itself. Kept out of main.ts.
 
-const DAY = 24 * 3600_000;
-/**
- * The children of a main that count on an unattended device, and those known dead (boss 2026-12-25): one counts while its host marks its pane live, its pi works, or its main's record holds its run open. A Herdr restart opens every
- * pane again as a plain pi on the same session file, which the join matches to the launch: that pane proves nothing, and the run it stands for ended with the restart. Such a one counts for a day after the last entry of its file, and
- * one whose file cannot be read counts, as nothing is known of it.
- */
-function living(rows: Row[], ps: readonly Pane[], runs: readonly string[] | undefined, now: number, mtime: (file: string) => number | undefined): { live: Row[]; dead: Row[] } {
-	const proven = (r: Row) => r.mark === "working" || ps.find((p) => p.pane_id === r.pane)?.tokens?.piha_delegated_v1 === "live" || (r.id !== undefined && runs?.includes(r.id) === true);
-	const dead = rows.filter((r) => !proven(r) && ((sign) => sign !== undefined && now - sign >= DAY)(r.file ? mtime(r.file) : undefined));
-	return { live: rows.filter((r) => !dead.includes(r)), dead };
-}
 
 /** `runs`: only on an unattended device, the runs a main's host record holds open, by its capacity file (`living`).
  * The live mains and trains of one reading, with every running subagent of each main's pane (no dashboard limit), when its session file last moved (and its own last move there, `worked`), and when its board entry was written. */
@@ -80,6 +70,8 @@ export interface StartCap {
 	toDelegate?: CapDeps["toDelegate"];
 	/** Whether that device may read of a main (linkwaitsops.ts `delegateHears`). */
 	delegateHears?: CapDeps["delegateHears"];
+	reportOn?():boolean;
+	poolReady?(woke:boolean):boolean;
 	/** The session's `boss_watch` watches (server/watches.ts `facts`), which hold its stale reminder until their first change (docs/specs/2026-11-28-stale-snooze.md). */
 	watches(session: string): WatchFact[];
 	/** This server's reading of the resource lines (linewatch.ts), when it keeps one. */
@@ -154,7 +146,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 	const watch = createCapWatch({
 		dir: capDir(boardDir), stateDir: o.stateDir, lines: () => o.lines?.()?.map((r) => r.look), now: o.now, mono: () => performance.now(), every: o.every ?? 60_000, log: o.log, budget: () => readBudget(o.stateDir), adjust: () => ((a) => a && (({ v: _v, ...rest }) => rest)(a))(readAdjust(o.stateDir)), stale: () => readStale(o.stateDir), unattended: o.unattended, allies: o.allies,
 		load: (slept) => loadOf(sampler?.latest(), o.now(), () => ({ load1: loadavg()[0] ?? 0, cores: availableParallelism() }), process.platform, performance.now(), slept), holds: () => readHolds(join(o.stateDir, "link"), o.now()),
-		...(o.toDelegate && { toDelegate: o.toDelegate }), ...(o.delegateHears && { delegateHears: o.delegateHears }), leftOpen: (session) => wrapHeld(o.stateDir, session),
+		reportOn:o.reportOn, ...(o.toDelegate && { toDelegate: o.toDelegate }), ...(o.delegateHears && { delegateHears: o.delegateHears }), leftOpen: (session) => wrapHeld(o.stateDir, session),
 		// A slip that has not ended, also one a restart holds without its answer: its main waits for a car.
 		cars: () => new Set(o.cars?.book.slips().flatMap((s) => (s.life && endOf(s.life.file) ? [] : [s.from])) ?? []),
 		mains: async () => {
@@ -171,7 +163,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			return facts;
 		},
 		wrapLists: async (facts, caps, now) => { if (net) (await wrapLists(o.stateDir, net, facts, caps, now, o.tellSession), await waitedOut(o.stateDir, net, facts, caps, now, (workspace, text, key) => noticeTower(workspace, text, key, o.run, o.towers()))); },
-		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: metered(o.meter, "capacity-pool", pool.tick),
+		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), poolReady:o.poolReady, pool: metered(o.meter, "capacity-pool", pool.tick),
 		poolItems: metered(o.meter, "capacity-read", async () => {
 			const round = poolRound(o.stateDir), reading = await round.device();
 			return reading && { ...reading, round };

@@ -1,6 +1,7 @@
 import { checkReceiver, passDispatch } from './pass.ts';
 import type { Reach } from '../reach.ts';
 import { poolList } from './list.ts';
+import {watchClaims} from './claimwatch.ts';
 import { ticketField } from '../boardticket.ts';
 import { checkPushWaits, postWaits, poolWait, postWhat } from './waittool.ts';
 import { done } from './done.ts';
@@ -32,14 +33,19 @@ import type { CarRowV1 } from "../carline.ts";
 
 // The pool tool (docs/specs/2026-12-11-shared-pool.md §1): only a local claim imports the move into the caller's ledger.
 
+import {giveTicket} from './ticket-start.ts';
+import {checkTask} from './task.ts';
+import {giveOf} from './give.ts';
+import {importGives} from './giveimport.ts';
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release (item with an imported todo: why = commit or release, and why its gate cannot pass). return: release/decline. offer (held): item,for. list: all adds taken. promote item to ticket on notice/boss request. answer: sb's question on idle todos: keep, back.";
-export const poolParameters = () => Type.Object({
-	action: Type.String({ enum: ["post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote", "answer"] }),
+export const poolParameters = (linked=false) => Type.Object({
+	action: Type.String({ enum: [...(linked?['accept','rule','drain']:[]),"post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote", "answer"] }),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
 	until: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
+	...(linked?{urgent:Type.Optional(Type.Boolean()),...Object.fromEntries(['to','replaces','brief','branch','base','limits','model','name','line','est','cap','text'].map(k=>[k,Type.Optional(Type.String())])),files:Type.Optional(Type.Array(Type.Object({name:Type.String(),text:Type.String()})))}:{}),
 	device: Type.Optional(Type.String()), worker: Type.Optional(Type.Object({ branch: Type.String(), base: Type.Optional(Type.String()), model: Type.Optional(Type.String()) })),
 	keep: Type.Optional(Type.Array(Type.Object({ id: Type.Number(), after: Type.String(), until: Type.Optional(Type.String()) }))), back: Type.Optional(Type.Array(Type.Number())),
 });
@@ -58,6 +64,9 @@ function dispatchMine(it: Item, session: string, lineage: (s: string) => readonl
 export interface PoolDeps {
 	read?: Reach["read"];
 	ask?: Ask | undefined;
+	linked?():boolean;
+	reportTo?():string|undefined;
+	give?(op:Json):Promise<string>;
 	pull?(item:string,device:string,approve:boolean):Promise<string>;
 	priorityProof?: TurnProof;
 	/** `answer`: which todos this main keeps and which it gives back (claimback.ts). */ answer?(p: Json, cwd: string): Promise<{ text: string; details: unknown }>;
@@ -104,7 +113,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (who() !== "main" || p.every !== undefined || !d.push) throw new Error(p.every !== undefined ? "a standing item stays on this computer: post it without device" : "only a tab's main of a computer with Straw Link pushes pool work to a teammate's device");
 		const w = isObject(p.worker) ? p.worker : undefined, problem = w ? branchProblem(String(w.branch ?? "")) : undefined;
 		if (problem) throw new Error(`worker.branch ${problem}`);
-		return { to: p.device.trim(), ...(w ? { worker: { branch: String(w.branch), ...(typeof w.base === "string" && w.base ? { base: w.base } : {}), ...(typeof w.model === "string" && w.model ? { model: w.model } : {}) } } : {}) };
+		return { to: p.device.trim(), ...(p.to!==undefined&&{give:giveOf(p)}), ...(w ? { worker: { branch: String(w.branch), ...(typeof w.base === "string" && w.base ? { base: w.base } : {}), ...(typeof w.model === "string" && w.model ? { model: w.model } : {}) } } : {}) };
 	};
 	const forOf = async (text?: string) => {
 		if (!text) return undefined;
@@ -121,9 +130,44 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			fits: () => true, // the room is the claim's reservation, taken below
 		};
 	};
-	async function body(p: Json, cwd: string): Promise<{ text: string; details?: unknown; isError?: boolean }> {
+	const giving=new Set<string>();
+	async function body(p: Json, cwd: string, claimed=false): Promise<{ text: string; details?: unknown; isError?: boolean }> {
 		const now = cfg.now();
 		const caller = (key: string, project: string) => ({ key, project, cwd: who() === 'tower' ? project : cwd, role: who, remote: d.remote, towerMay, bossTurn: () => d.priorityProof?.(undefined) === 'boss-turn' });
+		if(p.action==='drain'){
+			if(!d.give||d.remote()||who()!=='main'||typeof p.device!=='string'||!p.device.trim()||p.device==='auto')throw Error('Only the local duty drains one box');
+			return {text:await d.give({op:'box-drain',device:p.device,until:p.until})};
+		}
+		if(p.action==='rule'){
+			if(!d.give||d.remote()||who()!=='main'||typeof p.device!=='string'||!p.device.trim())throw Error('Only the local duty sets a rule for one box');
+			return {text:await d.give({op:'box-rule',device:p.device,text:p.text})};
+		}
+		if(p.action==='wait'&&p.line!==undefined){
+			if(!d.reportTo?.()||!d.give||!p.item)throw Error('a report requests a turn for its given item');
+			return {text:await d.give({op:'give-line',item:p.item,line:p.line,est:p.est,cap:p.cap})};
+		}
+		if(p.action==='accept'||(p.action==='return'&&typeof p.item==='string'&&findItem(guiDir,p.item)?.item.away?.give)){
+			if(!d.give||d.remote()||who()!=='main')throw Error('Only the local box duty judges a give');
+			return {text:await d.give({op:'give-verdict',item:p.item,decision:p.action,why:p.why})};
+		}
+		if(p.to!==undefined){
+			if(!d.give||d.remote()||who()!=='main'||p.action!=='post'||!p.device||p.device==='auto'||(!p.what&&!p.ticket)||p.worker||p.for||p.move||p.every||p.item!==undefined||p.task!==undefined)throw Error('give needs a local main, one task and a named device');
+			if(p.ticket!==undefined&&!claimed){
+				const ticket=p.ticket;
+				if(typeof ticket!=='string'||ticketField(ticket).ticket!==ticket)throw Error('invalid ticket');
+				const key=projectOf(cwd,p.project as string|undefined).key,what=postWhat(p.what??ticket);
+				const claimedLine='Already claimed for you; do not call team_work start.';
+				const brief=(text:unknown)=>{const body=String(text??'').trim();return body.endsWith(claimedLine)?body:[body,claimedLine].filter(Boolean).join('\n');};
+				const give=deviceOf({...p,brief:brief(p.brief)})!.give;
+				checkTask({subject:what,anchor:p.check,points:p.points});checkPushWaits(guiDir,key,postWaits(guiDir,key,p,now),now);
+				await d.give({op:'give-check',device:p.device,give,what,check:p.check,ticket});
+				const id=ticket.toLowerCase();if(giving.has(id))throw Error(`${ticket} is already being given`);
+				giving.add(id);
+				try{return await giveTicket(kit,d.ask??cfg.ask,cwd,ticket,seed=>body({...p,what:p.what??Array.from(seed.subject.replace(/\s+/g,' ').trim()).slice(0,120).join(''),brief:brief(p.brief??seed.description)},cwd,true));}
+				finally{giving.delete(id);}
+			}
+			await d.give({op:'give-check',device:p.device,give:giveOf(p),what:p.what,check:p.check});
+		}
 		if ((p.action==='claim' && p.device!==undefined) || (p.action==='post' && p.item!==undefined)) {
 			if(d.remote()||!(who()==='main' || p.action==='post' && who()==='tower')||!d.pull||typeof p.item!=='string'||typeof p.device!=='string'||Object.keys(p).some(k=>!['action','device','item'].includes(k)))throw new Error('use only item and device: a local main requests a pull; the posting main or tower approves');
 			return {text:await d.pull(p.item,p.device,p.action==='post'),details:{item:p.item,requested:p.action==='claim'}};
@@ -137,7 +181,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (p.what !== undefined) {
 				const subject=postWhat(p.what);
 				if (p.ticket !== undefined && (typeof p.ticket!=='string' || ticketField(p.ticket).ticket!==p.ticket)) throw new Error('invalid ticket');
-				p = {...p,task:{subject,anchor:p.check,points:p.points,metadata:{...(p.ticket ? {ticket:p.ticket} : {})}}};
+				p = {...p,task:{subject,anchor:p.check,points:p.points,...(p.to!==undefined&&{description:p.brief}),metadata:{...(p.to?{branch:p.branch,base:p.base,limits:p.limits}:{}),...(p.ticket ? {ticket:p.ticket} : {})}}};
 			}
 			const waits = postWaits(guiDir, at, p, now);
 			// A pi tower's directed post is a dispatched item (docs/specs/2026-12-11-tower-dispatch.md §4, the resident tower): the tower is its requester and places it; the server's look sends the offer.
@@ -222,7 +266,11 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				passDispatch(guiDir, key, it, by, cfg.now(), to, copy);
 				return { text: `Offered ${id} on to ${to}. Delete your old todo copy. A decline, failed send or silence for 15 minutes goes to the tower.`, details: { item: id, to } };
 			}
-			returnItem(guiDir, key, id, { n: it.claim.n, now, returner: me(), why: why ?? "given back", ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
+			const returned=returnItem(guiDir, key, id, { n: it.claim.n, now, returner: me(), why: why ?? "given back", ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
+			if(it.from?.give){
+				if(!returned)throw Error('The give changed or has already finished.');
+				return {text:`Return queued for the duty. Delete your own todo copy of ${id}.`,details:{item:id}};
+			}
 			return { text: `Returned ${id} to the pool with your latest copy. Delete your own copy of it (todo update status deleted).`, details: { item: id } };
 		}
 		if (p.action === "drop" && isDispatched(it) && (it.dispatch.requester.id === me() || lineage(it.dispatch.requester.id).includes(me())) && !(it.state === "claimed" && it.posted.by === `session:${me()}`)) {
@@ -242,10 +290,15 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		}
 		throw new Error(`unknown action ${String(p.action)}`);
 	}
+	pi.on('before_agent_start',async()=>{const delegate=d.reportTo?.();if(delegate&&role()==='main'&&!s.isTower&&!d.attended()&&me()&&poolEnabled(guiDir))await importGives(kit,delegate);});
 	pi.on("before_agent_start", () => {
 		if (!registered) return;
 		const active = pi.getActiveTools(), want = role() && poolEnabled(guiDir) ? [...new Set([...active, "pool"])] : active.filter((n) => n !== "pool");
 		if (want.length !== active.length) pi.setActiveTools(want);
+	});
+	// A successful tracker call, not a claim attempt, is the event reported home.
+	watchClaims(kit,()=>!d.remote()&&!!d.linked?.(),async ticket=>{
+		const device=d.reportTo?.();if(device&&d.give)return d.give({op:'box-self',device,ticket});
 	});
 	// Unposted moves get the defaults at turn end. A held move stays pending until this session or the server posts it.
 	pi.on("tool_result", (event, ctx) => {
@@ -289,7 +342,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (registered) return;
 			registered = true;
 			pi.registerTool({
-				name: "pool", label: "pool", description: POOL_DESCRIPTION, parameters: poolParameters(), defaultActive: false,
+				name: "pool", label: "pool", description: POOL_DESCRIPTION+(d.linked?.()?' Box duty: post device,to (report/new),brief or ticket (claims it); new+replaces+model switches. accept or return why. rule device text. drain device until (≤4h; now ends).':''), parameters: poolParameters(d.linked?.()), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
 					if (!poolEnabled(guiDir)) throw new Error("The work pool is off on this computer (config.json pool.enabled: false)");
 					const { text, details, isError } = await body(params as Json, (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd());

@@ -31,7 +31,8 @@ export function createBoardPanel(d: BoardPanelDeps) {
 			if (!isItemId(json.item)) return no(400, "bad_request", "Name the pool item to drop.");
 			const found = findItem(dirname(d.dir), json.item), now = Date.now();
 			if (!found) return no(404, "not_found", "No such pool item.");
-			const done = updateItem(dirname(d.dir), found.key, found.item.id, undefined, (x) => (x.state === "done" || x.state === "dropped" ? undefined : { ...x, state: "dropped", history: withHistory(x, { at: now, what: "dropped", by: "boss" }) }));
+			if (found.item.from?.give) return no(409, 'refused', 'Ask the duty to withdraw this give.');
+			const done = updateItem(dirname(d.dir), found.key, found.item.id, undefined, (x) => (x.from?.give || x.state === "done" || x.state === "dropped" ? undefined : { ...x, state: "dropped", history: withHistory(x, { at: now, what: "dropped", by: "boss" }) }));
 			return done ? { status: 200, body: { dropped: true } } : no(409, "refused", `That item is ${found.item.state} already.`);
 		},
 	};
