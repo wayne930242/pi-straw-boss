@@ -229,6 +229,8 @@
 	"ade_stopped_for": "stopped {span} ago",
 	"ade_since_for": "for {span}",
 	"ade_ago": "{span} ago",
+	"ade_open_info": "Open Info",
+	"ade_see_error": "See the error",
 	"ade_terms": "{n} terminals",
 	"ade_fold": "Close {name}",
 	"ade_unfold": "Open {name}",

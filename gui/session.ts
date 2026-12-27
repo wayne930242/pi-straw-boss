@@ -1,5 +1,6 @@
 import type { Mark } from "../src/netdata.ts";
 import type { Chat, Data, Who } from "./chat.ts";
+import { drawHead } from "./adehead.ts";
 import { inAde, RETRY_TEXT } from "./adelimits.ts";
 import { sheet } from "./backstack.ts";
 import type { mountTail } from "./adetail.ts";
@@ -146,6 +147,13 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 		view.addEventListener("blur", unhush, { once: true });
 	}
 	const unhush = () => ["tabindex", "data-hush"].forEach((a) => view.removeAttribute(a));
+	/** ADE's header pill of an error: to the card at the end of the log; with none there, to the facts. */
+	function toError() {
+		const card = view.querySelector<HTMLElement>(".ade-error");
+		if (!card) return fullScreen(true);
+		card.scrollIntoView({ block: "nearest" });
+		card.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+	}
 	/** The session view shows its chat or its terminal, one at a time; the terminal mirrors the pane only while it shows. */
 	function setMode(mode: "chat" | "term", quiet = false) { // quiet: the page went on by itself, and his keys never go into another session's terminal for it
 		if (scene.route.view !== "session") return;
@@ -234,6 +242,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 			const head = view.querySelector<HTMLElement>(".comms-head");
 			if (head) {
 				mark(head, mk); // the head glows while the unit is commanding
+				drawHead(head.querySelector<HTMLElement>(".head-id")!, ade() ? scene.net : undefined, u && { ...u, tower: u.role === "tower" }, { info: () => fullScreen(true), error: toError });
 				// An ally run's comms are a unit the net lists only on its tower's chip (src/net.ts): the history names it by its device, and the page says what it is.
 				const ally = !u && scene.info?.role === "ally", eventRun = !u && scene.info?.role === "run";
 				text(head, "h2 span", ally ? m.ally_run({ device: scene.info?.name ?? "" }) : eventRun ? m.event_run({ id: scene.info?.name ?? "" }) : (u?.name ?? scene.info?.name ?? ""));

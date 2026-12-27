@@ -21,6 +21,7 @@ const ALLOWED: Record<string, string> = {
 	"style.css .lan hr": "a rule between two parts of the Wi-Fi panel",
 	"style.css .todos-all": "the hairline above the folded checklist inside the todo box",
 	"style.css .picker-places": "the column divider between the places and the folders of the picker (a row divider on a phone)",
+	"ade.css html[data-mode=\"ade\"] :is(.comms-head, .ade-plain > header)": "the hairline between ADE's header and the conversation under it",
 	"toolbox.css .tb-mid": "the hairlines between the toolbox's columns and under its title row",
 	"toolbox.css .tb-read": "the hairlines between the toolbox's columns and under its title row",
 	"toolbox.css .tb-bar": "the hairline between the toolbox's columns and the bar at their foot",

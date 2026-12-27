@@ -95,14 +95,29 @@ html[data-mode="ade"] .comms-in > .chat-root { flex: 1 0 0; min-height: 160px; }
 html[data-mode="ade"] .comms-in > .comms-head { position: sticky; z-index: 2; top: 0; background: var(--bg); }
 html[data-mode="ade"] .comms-in > :is(.tower-notes, .queue-bar, .queue-list, .queue-act, .todos, .monitors, .run-dialogs, .head-acts) { width: calc(100% - 32px); max-width: 720px; margin-inline: auto; }
 html[data-mode="ade"] .comms-in > .tower-notes { max-height: 40%; overflow-y: auto; }
-html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { display: flex; align-items: center; gap: 4px; height: var(--ade-h); padding: var(--ade-c) 12px 0 24px; border: 0; background: none; }
+html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: var(--ade-h); padding: var(--ade-c) 12px 0 24px; border: 0; border-bottom: 1px solid var(--line); background: none; }
 html[data-mode="ade"] .comms-head :is(.head-back, .logo, .head-kicker, .comms-allies, .chan, .head-menu, [data-mode="chat"]) { display: none; }
-html[data-mode="ade"] .head-id { display: flex; align-items: baseline; gap: 10px; }
-html[data-mode="ade"] :is(.head-id, .ade-plain > header) h2 { flex: 0 1 auto; margin: 0; color: var(--text); font: 600 15px var(--sans); text-shadow: none; }
-html[data-mode="ade"] .head-id h2 { flex-shrink: 0; max-width: 100%; } /* the grey text beside it gives way first; the smallest part of a pixel less would cut the name */
+html[data-mode="ade"] .head-id { display: flex; align-items: center; gap: 10px; }
+html[data-mode="ade"] :is(.head-id, .ade-plain > header) h2 { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font: 600 15px var(--sans); text-shadow: none; }
 html[data-mode="ade"] .head-title { color: inherit; }
 html[data-mode="ade"] :is(.head-id > p, .ade-plain small) { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--dim); font: 13px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
-html[data-mode="ade"] .comms-head :is([data-mode="term"], .head-info) { display: block; height: 28px; min-height: 0; margin: 0; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 13px var(--sans); letter-spacing: 0; text-transform: none; }
+html[data-mode="ade"] .head-id > p { flex: 1 1 0; } /* the grey text takes what is left: the name is cut after it */
+/* The state beside the name (adehead.ts): a solid pill for a question and an error, a tinted one for a stop, else an icon and a grey word. */
+html[data-mode="ade"] .ade-is { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; margin: 0; padding: 0; border: 0; border-radius: 11px; background: none; color: var(--dim); font: 12px var(--sans); white-space: nowrap; }
+html[data-mode="ade"] button.ade-is { cursor: pointer; }
+html[data-mode="ade"] button.ade-is:hover { filter: brightness(1.08); }
+html[data-mode="ade"] .ade-is > b { font-weight: inherit; }
+html[data-mode="ade"] .ade-is[data-look] { padding: 0 9px 0 7px; font-weight: 600; }
+html[data-mode="ade"] .ade-is[data-look="solid"] { background: var(--ade-state); color: var(--ink); }
+html[data-mode="ade"] .ade-is[data-look="solid"] > .ade-ico { color: var(--ink); }
+html[data-mode="ade"] .ade-is[data-look="solid"] circle.ade-solid { display: none; }
+html[data-mode="ade"] .ade-is[data-look="solid"] path.ade-solid { fill: none; }
+html[data-mode="ade"] .ade-is[data-look="solid"] .ade-cut { stroke: currentColor; }
+html[data-mode="ade"] .ade-is[data-look="solid"] .ade-cut-dot { fill: currentColor; }
+html[data-mode="ade"] .ade-is[data-look="soft"] { border: 1px solid color-mix(in srgb, var(--ade-state) 50%, var(--sunken)); background: color-mix(in srgb, var(--ade-state) 14%, var(--sunken)); color: var(--ade-state); }
+html[data-mode="ade"] .ade-for { flex: none; margin-right: 6px; color: var(--dim); font: 13px var(--sans); white-space: nowrap; }
+html[data-mode="ade"] .head-id > [hidden] { display: none; }
+html[data-mode="ade"] .comms-head :is([data-mode="term"], .head-info) { display: block; height: 28px; min-height: 0; margin: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--dim); font: 13px var(--sans); letter-spacing: 0; text-transform: none; }
 html[data-mode="ade"] .comms-head :is([data-mode="term"], .head-info):hover { background: var(--raised); }
 html[data-mode="ade"] .comms-head [data-mode="term"][aria-pressed="true"], html[data-mode="ade"] body:has(#dossier.full) .head-info { background: var(--raised); color: var(--text); }
 html[data-mode="ade"] #session-view > .lost { position: fixed; top: calc(var(--ade-h) + 4px); left: calc(var(--ade-w) + max(24px, (100vw - var(--ade-w)) / 2 - 360px)); height: auto; padding: 0; font-size: 15px; }
@@ -250,11 +265,11 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .d-go > .ade-act { min-height: 44px; }
 	html[data-mode="ade"] :is(.ade-set, .ade-list > .roster-btn) { padding: 0 14px; font-size: 14px; line-height: 44px; }
 	html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { padding-left: 200px; }
-	html[data-mode="ade"] .head-id > p { display: none; }
+	html[data-mode="ade"] .head-id > :is(p, .ade-is, .ade-for) { display: none; }
 	html[data-mode="ade"] .command-state:not(:empty) { display: block; }
 	html[data-mode="ade"] .comms-head [data-mode="term"] { min-height: 44px; }
 	html[data-mode="ade"] .modes { padding: 0; border: 0; }
-	html[data-mode="ade"] .comms-head .head-info, html[data-mode="ade"] body:has(#dossier.full) .head-info { position: absolute; top: calc(var(--ade-c) + 2px); left: 196px; right: 84px; height: 44px; background: none; color: transparent; }
+	html[data-mode="ade"] .comms-head .head-info, html[data-mode="ade"] body:has(#dossier.full) .head-info { position: absolute; top: calc(var(--ade-c) + 2px); left: 196px; right: 84px; height: 44px; border-color: transparent; background: none; color: transparent; }
 	html[data-mode="ade"] .comms-in:has(> .term-root:not([hidden])) > :not(.comms-head, .term-root) { display: none; }
 	html[data-mode="ade"] .term-root:not([hidden]) { flex: 1 1 0; height: auto; outline: 0; }
 	html[data-mode="ade"] :is(.term-root, .ade-shell) :is(.term-bar, .term-scroll, .pad) { padding-inline: 12px; }

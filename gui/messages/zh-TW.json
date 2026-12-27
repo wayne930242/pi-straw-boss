@@ -221,6 +221,8 @@
 	"ade_stopped_for": "停了 {span}",
 	"ade_since_for": "已經 {span}",
 	"ade_ago": "{span}前",
+	"ade_open_info": "打開資訊",
+	"ade_see_error": "看錯誤訊息",
 	"ade_terms": "{n} 個終端機",
 	"ade_fold": "收起 {name}",
 	"ade_unfold": "展開 {name}",

@@ -2,7 +2,7 @@
 /* Keep the layer order statement in minified CSS, as in style.css. */
 @media all {
 @layer standard {
-/* The conversation in ADE (adetalk.ts, adetail.ts): one reading column of 720 px that grows up from the message box. One accent, for what waits for him alone; no shadow, no gradient, no motion.
+/* The conversation in ADE (adetalk.ts, adetail.ts): one reading column of 720 px that grows up from the message box. A card is edged in the colour of what it is, a question or an error; no shadow, no gradient, no motion.
    The colours are the theme's; `--off` and `--need-line` are the Quiet theme's own and have a fallback, since ADE can wear any theme. */
 [data-mode="ade"] .comms-in {
 	--ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); --ade-need-line: var(--need-line, color-mix(in srgb, var(--amber) 40%, var(--line)));
@@ -16,7 +16,7 @@
 	/* His message: a raised band. The agent's: prose with no frame; its time and Copy show on it when he points there. */
 	.tx > .ava, .tx.you > header, .thought, .thought-text { display: none; }
 	.tx.you { justify-items: stretch; }
-	.bubble { max-width: none; padding: 8px 14px; border: 0; border-radius: 8px; background: var(--raised); color: var(--text); font-size: 15px; line-height: 26px; }
+	.bubble { max-width: none; padding: 8px 14px; border: 0; border-radius: 8px; background: var(--surface-1); color: var(--text); font-size: 15px; line-height: 26px; }
 	.tx.in { position: relative; grid-template-columns: minmax(0, 1fr); }
 	.tx-body { gap: 12px; padding: 0; border: 0; border-radius: 0; background: none; }
 	.tx-body > header { display: none; position: absolute; z-index: 1; top: 0; right: 0; align-items: center; background: var(--bg); } .tx-body > header :is(b, span) { display: none; }
@@ -43,7 +43,8 @@
 
 	/* The cards at the end: what waits for him, and what stopped the agent. */
 	.ade-tail { display: grid; gap: 12px; margin-top: 12px; } .ade-tail > :empty { display: none; } .ade-waits { display: grid; gap: 12px; }
-	:is(.ade-tail > .ask-root, .ade-tail .wait-card, .ade-error) { position: relative; box-sizing: border-box; min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--ade-need-line); border-radius: 8px; background: var(--raised); }
+	:is(.ade-tail > .ask-root, .ade-tail .wait-card, .ade-error) { position: relative; box-sizing: border-box; min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--ade-need-line); border-radius: 8px; background: var(--surface-0); }
+	.ade-tail .ade-error { border-color: color-mix(in srgb, var(--err) 55%, var(--bg)); } .ade-error .ade-tag { color: var(--err-text, var(--err)); } .ade-tail .ade-error .ask-send:not(:disabled) { background: var(--err); }
 	.ade-tail > .ask-root:has(> .ask[data-over]) { border-color: var(--line); } .ade-tail > .ask-root:has(> .ask[data-over])::before { content: none; }
 	.ade-tail > .ask-root > .ask { max-height: none; overflow: visible; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
 	.ade-tail > .ask-root::before { content: attr(data-tag); position: absolute; top: 16px; right: 16px; } .ade-tail > .ask-root::before, .ade-tag, .wait-card .wc-tag { color: var(--amber); font: 600 12px/26px var(--sans); letter-spacing: 0; } .wait-card .wc-tag { flex: none; white-space: nowrap; }
@@ -81,7 +82,7 @@
 	.cmd-buttons { flex-wrap: wrap; row-gap: 0; overflow: visible; }
 	.cmd { min-height: 28px; padding: 0 8px; border: 0; border-radius: 6px; } .cmd[aria-expanded="true"], .cmd-row:has(~ .cmd-list:not([hidden])) .cmd-more { background: var(--raised); color: var(--text); }
 	:is(.cmd, .cmd-item) b { order: 1; color: inherit; font: 12px var(--mono); } .cmd i { order: 2; font: 12px var(--mono); } .cmd:has(i):not([aria-disabled]) { color: var(--text); }
-	.cmd-list { right: 0; left: auto; bottom: calc(100% + 4px); width: min(360px, 100%); border-radius: 8px; background: var(--raised); box-shadow: none; }
+	.cmd-list { right: 0; left: auto; bottom: calc(100% + 4px); width: min(360px, 100%); border-radius: 8px; background: var(--surface-0); box-shadow: none; }
 	.cmd-find { background: none; border-radius: 6px; } .cmd-item { min-height: 32px; align-items: center; border-radius: 6px; font-size: 13px; } .cmd-item span { color: var(--text); } .cmd-star { border-radius: 6px; color: var(--text); font-size: 14px; } :is(.cmd-item, .cmd-star):hover { background: color-mix(in srgb, var(--line) 50%, transparent); }
 }
 @media (max-width: 640px) {

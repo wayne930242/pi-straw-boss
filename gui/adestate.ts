@@ -101,6 +101,8 @@ export const over = (r: Pick<Facts, "mark" | "ended" | "endedAt" | "since">) => 
 export type Seen = ReadonlyMap<string, number | undefined>;
 /** `say`: the word the row and the header show. `full`: all of it, for a title and a link's name. `told`: the second line of one that stands in 要你處理. `since`: how long it has been so. */
 export interface Told { state: State; say: string; full?: string; told?: string; since?: number }
+/** When the minutes of `since` next change. */
+export const nextMinute = (since: number, at: number) => since + (Math.floor((at - since) / 60_000) + 1) * 60_000;
 const RESTS: Partial<Record<Reason, State>> = { you: "need", stopped: "stopped", watch: "watch", wake: "wake", line: "line", wait: "wait" };
 /** Reasons the server knows it cannot tell: none of them may read as 閒著. */
 const UNTOLD = new Set<Reason>(["lapsed", "inherited", "memory"]);

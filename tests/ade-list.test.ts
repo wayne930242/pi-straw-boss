@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { drawHead } from "../gui/adehead.ts";
 import { test } from "node:test";
-import { page, sessionGlobals } from "./fake-dom.ts";
+import { El, page, sessionGlobals } from "./fake-dom.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Base, Net, PlainPane, Unit } from "../src/contracts/snapshot.ts";
 import { type Line, linesOf, mountList, startAt } from "../gui/adelist.ts";
@@ -365,3 +366,28 @@ test("one that just stopped turns by the page's own timer, and the row's title a
 	}
 });
 
+
+// The conversation's header (frames 02 and 08).
+test("the header says the list's state and how long; a stop's and an error's pill are buttons to what he can do", () => {
+	const head = new El("div"), pressed: string[] = [];
+	head.append(new El("h2"), new El("p"));
+	const acts = { info: () => void pressed.push("info"), error: () => void pressed.push("error"), now: () => NOW };
+	const show = (mark: Mark, o: Partial<Unit> = {}) => {
+		const u = unit("a", mark, o), net = known({ bases: [base("harbor", [u])] });
+		drawHead(head as never, net, u, acts);
+		const is = head.querySelector(".ade-is")!, span = head.querySelector(".ade-for")!;
+		return [is.tagName.toUpperCase(), is.dataset.state, is.dataset.look, is.textContent, span.hidden ? "" : span.textContent, is.querySelector(".ade-ico")!.dataset.icon];
+	};
+	const span = (n: number) => m.ade_minutes({ n: String(n) });
+	assert.deepEqual(show("waiting", { since: NOW - 6 * MIN }), ["SPAN", "need", "solid", m.ade_word_need(), m.ade_asked_for({ span: span(6) }), "need"]);
+	assert.deepEqual(show("error", { since: NOW - 3 * MIN }), ["BUTTON", "error", "solid", m.ade_word_error(), m.ade_ago({ span: span(3) }), "error"]);
+	head.querySelector(".ade-is")!.click();
+	assert.deepEqual(show("idle", { rest: stopped(14) }), ["BUTTON", "stopped", "soft", m.ade_why_stopped(), m.ade_stopped_for({ span: span(14) }), "stopped"]);
+	head.querySelector(".ade-is")!.click();
+	assert.deepEqual(pressed, ["error", "info"]);
+	assert.deepEqual(show("working", { since: NOW - 2 * MIN }), ["SPAN", "busy", undefined, m.ade_word_busy(), m.ade_since_for({ span: span(2) }), "busy"]);
+	assert.deepEqual(show("idle", free), ["SPAN", "idle", undefined, m.ade_why_none(), "", "idle"]);
+	assert.deepEqual([head.all((x) => x.classes.has("ade-is")).length, head.children.map((x) => x.className || x.tagName.toUpperCase())], [1, ["H2", "ade-is", "ade-for", "P"]]);
+	drawHead(head as never, undefined, undefined, acts);
+	assert.deepEqual(head.children.map((x) => x.tagName.toUpperCase()), ["H2", "P"], "a session the net does not know has no state to say");
+});
