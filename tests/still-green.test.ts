@@ -109,7 +109,7 @@ test("a test that asks git about this checkout fails unless it always runs, also
 	assert.equal(own.code, 0, own.out);
 });
 
-test("which files always run comes from noReuse of still-green.json, and the large ones are among them", () => {
+test("which files always run comes from still-green.json: those of noReuse and the large tier", () => {
 	const at = (name: string) => alwaysRuns(join(root, "tests", name));
 	assert.deepEqual(["twin.test.ts", "old-sb.test.ts", "any.large.test.ts", "heavy.test.ts"].map(at), [true, true, true, false]);
 	// Large by its place, by what it drives: the real relay, or a package installed from the registry.
@@ -121,11 +121,12 @@ test("which files always run comes from noReuse of still-green.json, and the lar
 /** The code a test runs, apart from this file, which names what the others must not. */
 const sources = () => ["tests", "src", "scripts"].flatMap((dir) => readdirSync(join(root, dir), { recursive: true, encoding: "utf8" }).filter((name) => /\.(ts|mts|mjs)$/.test(name)).map((name) => join(dir, name))).filter((file) => file !== join("tests", "still-green.test.ts"));
 
-test("a variable that does not count reaches no test: isolation.ts replaces TMPDIR, and nothing reads how npm was called", () => {
-	const [temp, ...npm] = config().ignoreEnv;
-	assert.equal(temp, "TMPDIR");
+test("a variable that ignoreEnv leaves out reaches no test: isolation.ts takes or replaces it, or it says how npm was called and nothing reads that", () => {
 	assert.equal(process.env.TMPDIR, process.env.SB_TEST_ROOT);
-	for (const name of npm) assert.deepEqual(sources().filter((file) => read(file).includes(name)), [], name);
+	for (const name of config().ignoreEnv.filter((name) => name !== "TMPDIR" && !INHERITED.test(name))) {
+		assert.match(name, /^npm_/);
+		assert.deepEqual(sources().filter((file) => read(file).includes(name)), [], name);
+	}
 });
 
 test("a mark of the session that still-green does not compare is taken from the tests, so a pass in one session holds in another", async () => {

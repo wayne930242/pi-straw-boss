@@ -9,7 +9,7 @@
     "gui/project.inlang/.meta.json",
     "gui/project.inlang/README.md"
   ],
-  "ignoreEnv": ["TMPDIR", "npm_command", "npm_lifecycle_event", "npm_lifecycle_script", "npm_config_loglevel"],
+  "ignoreEnv": ["TMPDIR", "TERM", "GIT_OPTIONAL_LOCKS", "npm_command", "npm_lifecycle_event", "npm_lifecycle_script", "npm_config_loglevel"],
   "facts": [
     ["git", "--version"],
     ["go", "version"],
@@ -17,7 +17,6 @@
     ["node", "-e", "process.exit(process.env.SB_LEDGER ? 1 : 0)"]
   ],
   "noReuse": [
-    "tests/**/*.large.test.ts",
     "tests/twin.test.ts",
     "tests/old-sb.test.ts",
     "tests/car-orders.test.ts",

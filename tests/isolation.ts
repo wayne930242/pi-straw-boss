@@ -20,7 +20,7 @@ const GO_DIRS = ["APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]
  * still-green leaves the marks of a session out of what it compares (a pass in one session holds in another), so each of them that src/ reads goes here too, or a red in a worker's session shows as the main's green (tests/still-green.test.ts).
  * TTT_CONFIG_HOME goes: it would point the work store (docs/specs/2026-12-11-work-store.md §3) at the account's ttt folder, and without it the store falls back to the root's XDG_CONFIG_HOME.
  */
-export const INHERITED = /^(TERM|TERM_PROGRAM|ORCA_.*|NO_COLOR|FORCE_COLOR|SSH_.*|PI_(INTERCOM|SUBAGENT|HERDR_AGENTS)_.*|PI_SESSION_(FILE|ID)|PI_(MODEL|PROVIDER|REASONING_LEVEL|DENY_TOOLS)|SB_(HEAVY|TURN|SESSION)_.*|SB_(TIER|TODO|JOB_THREADS)|STRAW_BOSS_(?!OWNER$).*|HERDR_.*|SB_TEST_REAL_SERVER|TTT_CONFIG_HOME)$/;
+export const INHERITED = /^(TERM|TERM_PROGRAM|ORCA_.*|NO_COLOR|FORCE_COLOR|GIT_OPTIONAL_LOCKS|SSH_.*|PI_(INTERCOM|SUBAGENT|HERDR_AGENTS)_.*|PI_SESSION_(FILE|ID)|PI_(MODEL|PROVIDER|REASONING_LEVEL|DENY_TOOLS)|SB_(HEAVY|TURN|SESSION)_.*|SB_(TIER|TODO|JOB_THREADS)|STRAW_BOSS_(?!OWNER$).*|HERDR_.*|SB_TEST_REAL_SERVER|TTT_CONFIG_HOME)$/;
 
 export interface Isolation { root: string; owner: boolean }
 
@@ -99,10 +99,11 @@ export function askedGit(root: string): string[] {
 	return [...new Set(found)].filter((repo) => repo === checkout || relative(temp, repo).startsWith("..") || isAbsolute(relative(temp, repo)));
 }
 
-/** Whether still-green runs a test file every time: `noReuse` of still-green.json names it, because its answer may hang on more than the files of the checkout. */
+/** Whether still-green runs a test file every time: still-green.json has it in `noReuse`, because its answer may hang on more than the files of the checkout, or in the large tier. */
 export function alwaysRuns(file: string): boolean {
 	const checkout = fileURLToPath(new URL("..", import.meta.url)), path = relative(checkout, file).split(sep).join("/");
-	return (JSON.parse(readFileSync(join(checkout, "still-green.json"), "utf8")) as { noReuse: string[] }).noReuse.some((glob) => posix.matchesGlob(path, glob));
+	const { noReuse, tiers } = JSON.parse(readFileSync(join(checkout, "still-green.json"), "utf8")) as { noReuse: string[]; tiers: { large: { files: string[] } } };
+	return [...noReuse, ...tiers.large.files].some((glob) => posix.matchesGlob(path, glob));
 }
 
 /** Whether the process noted for `pid` still runs: the pid answers, it is one this account may signal (EPERM is another account's process), and its birth, else its start time, is the one noted when it is known. */
