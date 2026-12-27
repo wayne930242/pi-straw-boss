@@ -23,7 +23,7 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
   Enter the line when the work is ready, whatever the hour: who is next starts when the one before ends. Work that needs other work
   waits for it with --after ENTRY. A time (--at, --after 08:00) is only for a limit from outside: the boss or a customer set it, or a
   deployment window. An entry of 3 minutes at most, by the high end of --est, goes before longer ones, but before none that has
-  waited 30 minutes, was put in its place by hand, or is at the front; when the last runs of its --key took longer, it counts as long.
+  waited 15 minutes, is for a high todo, was put in its place by hand, or is at the front; when the last runs of its --key took longer, it counts as long.
   run        for a command: waits for the turn, runs the program and passes the turn on; put it in MonitorCreate
   join       for work that is not one command (a UAT, a dev server, steps with a decision between them): enters the line, and sb wakes
              this session at its turn; start takes it within 5 minutes, end passes it on, and before its start end leaves the line;
