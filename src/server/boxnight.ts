@@ -2,6 +2,7 @@ import {randomBytes} from 'node:crypto';
 import {join} from 'node:path';
 import type {PoolIn} from '../link/holdertypes.ts';
 import type {PoolWire} from '../link/pool.ts';
+import {lineageHead} from '../pool/lineage.ts';
 import {advance,awayFor,chooseNight,firstClaim,resend,ticketPattern,type Candidate} from '../pool/night.ts';
 import {readReportMarks,saveReportMarks} from './boxnotice.ts';
 
@@ -12,7 +13,9 @@ interface Clock {
  id?:string;name?:string;last?:number;silent?:number;token?:string;death?:string;work?:boolean;contact?:number;closed?:boolean;
  deferUntil?:number;failures?:number;retryAt?:number;failed?:boolean;wake?:number;reserved?:number;job?:boolean;rest?:number;
 }
+interface StopNotice {pushId:string;id:string;ticket:string;last:number;at:number;worked?:boolean;absent?:number;checked?:number}
 interface Night {
+ stops?:StopNotice[];probe?:number;modeFault?:boolean;
  presentSince?:number;asked?:string;wake?:number;warning?:string;
  device?:string;heard?:number;last?:number;missing?:number;looks?:number;vacant?:number;vacantAt?:number;seat?:string;lines?:string[];
  rule?:{device:string;text:string;at:number};clocks:Record<string,Clock>;sent:RecordOfSelf[];received:RecordOfSelf[];
@@ -33,32 +36,46 @@ export function markClaimTold(dir:string,device:string,message:Self){
  change(dir,n=>{const r=n.received.find(r=>r.device===device&&r.message.pushId===message.pushId);if(r)r.told=Math.max(r.told??0,message.round);});
 }
 const waiting=new Map<string,(lost?:boolean)=>void>();
-function end(r:RecordOfSelf,now:number){
- r.message={...r.message,ended:true,round:2,...(r.lost&&{lost:true})};r.sent=undefined;r.got=false;r.endedAt=now;
+export function claimLine(m:Self){
+ const status=!m.ended?'':m.done?' and ended it':`, end unknown (${m.name||m.main}, ${m.alive===true?'alive':m.alive===false?'absent':'presence unknown'})`;
+ return `${m.main} claimed ${m.ticket} at ${new Date(m.at).toISOString()}${status}`;
+}
+function end(r:RecordOfSelf,now:number,reason:Partial<Self>={}){
+ r.message={...r.message,ended:true,round:2,...reason,...(r.lost&&{lost:true})};r.sent=undefined;r.got=false;r.endedAt=now;
 }
 export function pruneNight(dir:string,now:number){
  const n=nightState(dir);
  if(n.received.some(r=>r.message.ended&&now-(r.endedAt??r.message.at)>=7*day))change(dir,s=>{s.received=s.received.filter(r=>!r.message.ended||now-(r.endedAt??r.message.at)<7*day);});
 }
-export function receiveNight(dir:string,m:PoolIn,delegate:boolean,controller:boolean,now:number,peer?:{box:string;tell?:(id:string,text:string)=>void}):PoolWire[]{
+async function tellStop(dir:string,r:StopNotice,tell:(id:string,text:string)=>unknown){
+ try{
+  const result=await tell(r.id,`Another box won ${r.ticket}. Stop this ticket and take the next. Do not release it at the tracker.`);
+  if(result===true||result==='delivered'||result==='queued')change(dir,n=>{n.stops=n.stops?.filter(x=>x.pushId!==r.pushId);});
+ }catch{/* The next eligible look tries again. */}
+}
+export function receiveNight(dir:string,m:PoolIn,delegate:boolean,controller:boolean,now:number,peer?:{box:string;tell?:(id:string,text:string)=>unknown}):PoolWire[]{
  const {message:q,team,from:device}=m;
  if(q.op==='got'&&q.what==='rule'&&controller){
   change(dir,n=>{const r=n.rules?.find(x=>x.device===device&&x.team===team&&x.message.pushId===q.pushId);if(r)r.got=true;});return [];
  }
  if(q.op==='self'&&(controller||peer)&&!m.fromAttended){
-  const losers=new Set<string>();
+  const losers=new Map<string,StopNotice>();
   change(dir,n=>{
    const old=n.received.find(r=>r.device===device&&r.team===team&&r.message.pushId===q.pushId);
    if(old){if(q.round>old.message.round){old.message=q;old.endedAt=now;}}
    else n.received.push({team,device,label:m.fromLabel,message:q,...(q.ended&&{endedAt:now})});
    if(peer&&!q.ended&&!old?.message.ended)for(const r of n.sent){
     if(r.team!==team||r.message.ended||!same(r.message.ticket,q.ticket)||!firstClaim(q.at,device,r.message.at,peer.box))continue;
-    const id=r.session??n.clocks[r.message.main]?.id;if(id)losers.add(id);
+    const id=r.session??n.clocks[r.message.main]?.id;
+    if(id&&!losers.has(r.message.pushId)){
+     const notice={id:lineageHead(dir,id),ticket:r.message.ticket,pushId:r.message.pushId,at:now,last:now,worked:r.worked};
+     losers.set(notice.pushId,notice);(n.stops??=[]).push(notice);
+    }
     r.lost=true;end(r,now);waiting.get(r.message.pushId)?.(true);
    }
   });
   pruneNight(dir,now);
-  for(const id of losers)peer?.tell?.(id,`Another box won ${q.ticket}. Stop this ticket and take the next. Do not release it at the tracker.`);
+  if(peer?.tell)for(const notice of losers.values())void tellStop(dir,notice,peer.tell);
   return [{op:'got',what:'self',item:q.item,pushId:q.pushId,round:q.round}];
  }
  if(!delegate&&!peer)return [];
@@ -99,11 +116,15 @@ export async function flushSelf(dir:string,now:number,send:Send){
   try{await send(r.team,r.device,r.message);}catch{/* the durable record retries even after restart */}
  }));
 }
-export async function sendSelf(dir:string,team:string,device:string,main:string,ticket:string,at:number,send:Send,online=false,peers:string[]=[],session?:string,box?:string){
+export async function sendSelf(dir:string,team:string,device:string,main:string,ticket:string,at:number,send:Send,online=false,peers:string[]=[],session?:string,box?:string,localLoss?:()=>void){
  if(!ticketPattern.test(ticket))throw Error('invalid ticket');
  const n=nightState(dir);
  if(box&&n.received.some(r=>r.team===team&&!r.message.ended&&same(r.message.ticket,ticket)&&firstClaim(r.message.at,r.device,at,box)))return false;
  const old=n.sent.find(r=>r.team===team&&r.device===device&&same(r.message.ticket,ticket)&&!r.message.ended);
+ if(old){
+  const owner=old.session??n.clocks[old.message.main]?.id;
+  if(owner&&session?lineageHead(dir,owner)!==session:old.message.main!==main){localLoss?.();return false;}
+ }
  const message:Self=old?.message??{...nightHead(),op:'self',main,ticket,at};
  if(!old)change(dir,n=>{
   for(const to of new Set([device,...peers]))n.sent.push({team,device:to,message,session});
@@ -121,11 +142,11 @@ export async function sendSelf(dir:string,team:string,device:string,main:string,
 export function noteContact(dir:string,handle:string,now:number,receipt=false){
  change(dir,n=>{const c=n.clocks[handle]??={};c.silent=receipt?0:undefined;c.last=now;});
 }
-export interface NightRow {id:string;name?:string;handle:string;free:boolean;open:boolean;death?:string;frozen?:boolean;contact?:number;working?:boolean;own?:string[];restart?:boolean;exclude?:boolean;rest?:number;job?:boolean;stale?:boolean}
-export interface NightLook {device:string;now:number;heard?:number;capable:boolean;rows:NightRow[];room?:number;offset?:number;untrusted?:string[];log?:(event:string,facts:Record<string,string>)=>void;successor?:(session:string)=>string;present?:(session:string)=>boolean;pickup?:()=>Promise<boolean>;tell:(id:string,text:string)=>Promise<boolean>;revive:(id:string)=>Promise<void>}
+export interface NightRow {id:string;name?:string;handle:string;free:boolean;open:boolean;death?:string;frozen?:boolean;contact?:number;working?:boolean;own?:string[];completed?:string[];restart?:boolean;exclude?:boolean;rest?:number;job?:boolean;stale?:boolean}
+export interface NightLook {device:string;now:number;heard?:number;capable:boolean;rows:NightRow[];room?:number;offset?:number;startup?:boolean;untrusted?:string[];log?:(event:string,facts:Record<string,string>)=>void;successor?:(session:string)=>string;present?:(session:string)=>boolean;pickup?:()=>Promise<boolean>;tell:(id:string,text:string)=>Promise<boolean>;revive:(id:string)=>Promise<void>}
 export async function nightLook(dir:string,o:NightLook){
  if(!o.capable)return;
- const {device,now}=o,choices:Candidate[]=[];
+ const {device,now}=o,choices:Candidate[]=[],retry:StopNotice[]=[];
  pruneNight(dir,now);
  change(dir,n=>{
   if(n.device&&n.device!==device){n.clocks={};n.last=undefined;n.asked=undefined;n.wake=undefined;n.presentSince=undefined;n.vacant=undefined;n.seat=undefined;n.lines=undefined;n.heard=undefined;n.missing=0;n.looks=0;}
@@ -138,6 +159,17 @@ export async function nightLook(dir:string,o:NightLook){
   n.missing=steady?0:heard?n.missing??0:advance(n.missing??0,n.last,now);
   if(n.vacant!==undefined)n.vacant=advance(n.vacant,Math.max(n.vacantAt??0,n.last??now),now);
   n.last=now;
+  const visible=new Set(o.rows.map(r=>r.handle));
+  for(const [handle,c] of Object.entries(n.clocks))if(!visible.has(handle)){c.failed=false;c.closed=false;}
+  n.stops=n.stops?.filter(r=>{
+   r.id=o.successor?.(r.id)??r.id;
+   const row=o.rows.find(x=>x.id===r.id),active=row?.own?.some(id=>same(id,r.ticket));
+   r.absent=!row&&!o.present?.(r.id)?advance(r.absent??0,r.checked,now):0;r.checked=now;
+   if(active)r.worked=true;
+   else if(r.absent>=15*minute||row?.completed?.some(id=>same(id,r.ticket))||r.worked&&row?.own&&!row.death||!r.worked&&now-r.at>=30*minute)return false;
+   if(now-r.last>=5*minute){r.last=now;retry.push(r);}
+   return true;
+  });
   for(const r of n.sent){
    if(r.message.ended)continue;
    const owner=r.session??n.clocks[r.message.main]?.id,head=owner&&o.successor?.(owner);
@@ -146,7 +178,8 @@ export async function nightLook(dir:string,o:NightLook){
    const absent=!row&&owner&&o.successor&&!o.present?.(head||owner);
    r.absent=absent?advance(r.absent??0,r.checked,now):0;r.checked=now;
    if(row?.own?.some(id=>same(id,r.message.ticket)))r.worked=true;
-   else if(r.absent>=15*minute||(!row?.death&&row?.own&&r.worked)||(!r.worked&&now-r.message.at>=30*minute))end(r,now);
+   else if(row?.completed?.some(id=>same(id,r.message.ticket)))end(r,now,{done:true});
+   else if(r.absent>=15*minute||(!row?.death&&row?.own&&r.worked)||(!r.worked&&now-r.message.at>=30*minute))end(r,now,{name:row?.name??n.clocks[r.message.main]?.name,alive:row?!row.death:!!(owner&&o.present?.(head||owner))});
   }
   for(const row of o.rows){
    const {id,handle}=row,c=n.clocks[handle]??={};c.id=id;c.name=row.name??c.name;
@@ -155,7 +188,8 @@ export async function nightLook(dir:string,o:NightLook){
    if(c.silent!==undefined)c.silent=advance(c.silent,c.last,now);c.last=now;
    // A failed join can move the file. Only a live main starts a new retry budget.
    if(!row.death){c.death=undefined;c.failures=0;c.retryAt=undefined;c.failed=false;}
-   if(row.stale&&row.open)c.failed=true;
+   if(!row.open)c.failed=false;
+   else if(row.stale||row.death&&(c.failures??0)>=3)c.failed=true;
    const facts:Candidate={id,capable:true,free:row.free,missing:n.missing,looks:n.looks,silent:c.silent,vacant:n.vacant,frozen:row.frozen,dead:!!row.death,open:row.open,revived:c.death===row.death||row.stale,restart:row.restart,exclude:row.exclude,offset:o.offset,rest:c.rest??row.rest??0,failures:c.failures,retryAt:c.retryAt};
    const job=row.job??row.working??!row.free;
    if(c.job&&!job&&!row.death)n.wake=undefined;
@@ -166,22 +200,24 @@ export async function nightLook(dir:string,o:NightLook){
   if(!choices.some(f=>awayFor({...f,free:true,dead:false,frozen:false}).kind==='wake')&&steady)n.wake=undefined;
   for(const r of choices)r.wake=n.wake;
  });
- const action=chooseNight(choices,now,o.room??Infinity);if(!action)return;
+ for(const stop of retry)await tellStop(dir,stop,o.tell);
+ const action=chooseNight(choices,now,o.room??Infinity);
+ const last=nightState(dir),hourly=o.startup||last.probe===undefined||now-last.probe>=60*minute||now<last.probe;
+ let enabled=true,fault=last.modeFault;
+ if(hourly||action?.kind==='wake'){
+  try{if(o.pickup)enabled=await o.pickup();fault=false;}catch{fault=true;enabled=false;}
+  if(hourly||fault!==last.modeFault)change(dir,n=>{if(hourly)n.probe=now;n.modeFault=fault;});
+ }
+ const warning=o.untrusted?.length?`Missing dispatch trust for box ${o.untrusted.map(x=>x.slice(0,8)).join(', ')}`:fault?'tower-mode missing or failed':undefined;
+ if(last.warning!==warning){change(dir,n=>{n.warning=warning;});if(warning)o.log?.('box-pickup-blocked',{message:warning});}
+ if(!action)return;
  const row=o.rows.find(x=>x.id===action.id)!,{id,handle}=row;
  if(action.kind==='revive'){
   try{await o.revive(id);change(dir,n=>{n.clocks[handle]!.death=row.death;});}
   catch{change(dir,n=>{const c=n.clocks[handle]!;c.failures=(c.failures??0)+1;c.retryAt=now+5*minute;c.failed=c.failures>=3;});}
   return;
  }
- const warn=(message:string)=>{
-  if(nightState(dir).warning===message)return;
-  change(dir,n=>{n.warning=message;});o.log?.('box-pickup-blocked',{message});
- };
- if(o.untrusted?.length){warn(`Missing dispatch trust for box ${o.untrusted.map(x=>x.slice(0,8)).join(', ')}`);return;}
- let enabled=true;
- try{if(o.pickup)enabled=await o.pickup();}catch{warn('tower-mode missing or failed');return;}
- if(nightState(dir).warning)change(dir,s=>{s.warning=undefined;});
- if(!enabled)return;
+ if(warning||!enabled)return;
  const n=nightState(dir),rule=n.rule?.device===device?` Rule ${new Date(n.rule.at).toISOString()}: ${JSON.stringify(n.rule.text)}.`:'';
  const text=`Duty away: ${action.reason}.${rule} Run tower-mode; only on claim=yes take the next eligible Todo ticket under the box ticket rules. Never create or lift a skipped ticket. Claim first with team_work start or ttt claim, then work. Respect freezes and limits. Do not start work needing a busy line. Last busy turn lines: ${n.lines?.join(', ')||'none'}.`;
  if(await o.tell(id,text).catch(()=>false))change(dir,s=>{const c=s.clocks[handle]!;s.asked=handle;s.wake=c.wake=c.reserved=now;});

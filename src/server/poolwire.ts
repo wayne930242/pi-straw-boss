@@ -16,7 +16,7 @@ type Log = (event: string, facts: Record<string, string | number | boolean>) => 
 interface Wire { stateDir: string; now(): number; log: Log; holder(): LinkHolder | undefined }
 
 /** The holder's `pool` option: pushes judged by trust and hold, mapped into the project the team binds here. */
-export const poolSink = (o: Wire & { attended():boolean; confirmed?(it: Item): void; tell?(session: string, text: string): void }) => createPoolLink({
+export const poolSink = (o: Wire & { attended():boolean; confirmed?(it: Item): void; tell?(session: string, text: string): unknown }) => createPoolLink({
 	contact:(id,receipt)=>{const box=o.holder()?.deviceId;if(box)noteContact(o.stateDir,handleOf(box,id),o.now(),receipt);},
 	night:m=>{
 		const h=o.holder();if(!h?.capsFor(m.team,m.from,true).includes('report.v1'))return [];

@@ -1,5 +1,5 @@
 import {join} from 'node:path';
-import {markClaimTold} from './boxnight.ts';
+import {claimLine,markClaimTold} from './boxnight.ts';
 import {seatDigest,type Reports} from '../link/reports.ts';
 import {restrictLabel} from '../link/text.ts';
 import {devicePool,findItem,updateItem} from '../pool/store.ts';
@@ -12,7 +12,7 @@ export function seatReporter(dir:string){
  const digest=seatDigest(readReportMarks(folder).digest,marks=>saveReportMarks(folder,{digest:marks}));
  return async function tellSeat(duty:string,now:number,{device,label,reports:p,at}:Sample,post:((text:string)=>Promise<boolean>|undefined)|undefined,batch?:(text:string,commit:()=>void)=>void,self?:Extract<import('../link/pool.ts').PoolWire,{op:'self'}>){
   if(now-at>180000)return;
-  const events=self?[`${self.main} claimed ${self.ticket} at ${new Date(self.at).toISOString()}${self.ended?' and ended it':''}`]:(devicePool(dir)??[]).flatMap(it=>{
+  const events=self?[claimLine(self)]:(devicePool(dir)??[]).flatMap(it=>{
    const a=it.away;
    if(!a?.give||a.device!==device||it.state!=='sent'){
     const last=it.history.at(-1);

@@ -12,7 +12,7 @@ import {seatReporter} from './seatdigest.ts';
 import { boxWarning, reportList } from '../link/reports.ts';
 import {tieChild,tieQuery} from './childtie.ts';
 import {sessionsDir} from '../revive.ts';
-import {nightHead,nightState,sendSelf,flushRules,queueRule,untoldClaims} from './boxnight.ts';
+import {claimLine,nightHead,nightState,sendSelf,flushRules,queueRule,untoldClaims} from './boxnight.ts';
 import {handleOf} from './unitstop.ts';
 import {ruleText} from '../pool/night.ts';
 import { dutyOf,waitFolders } from './boxwaits.ts';
@@ -287,7 +287,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 							const items=devicePool(o.slot.stateDir)??[];
 							const lines=all.flatMap(b=>[reportList(`${restrictLabel(b.label)} · ${o.now()-b.at<180000?'online':'last seen '+new Date(b.at).toISOString()}`,b.reports,o.now(),main),...items.filter(it=>it.away?.device===b.device&&it.away.give&&it.state==='sent').map(it=>`${it.id} ${JSON.stringify(it.away!.give!.to)} ${it.away!.finished?'finished '+JSON.stringify(it.away!.finished):it.away!.begun?'begun':'queued'}`)]);
 							for(const r of nightState(o.slot.stateDir).rules??[])if(!device||device===r.device)lines.push(`Pickup rule ${r.device.slice(0,6)} ${new Date(r.message.at).toISOString()}: ${r.got?'confirmed':'queued'}`);
-							for(const r of nightState(o.slot.stateDir).received)if(!r.message.lost&&(!r.message.ended||!r.told||r.told<r.message.round)&&(!device||device===r.device)&&(!main||r.message.main.startsWith(main))&&o.link()?.holder?.attendedOf(r.team,r.device)===false)lines.push(JSON.stringify(`${r.label} ${r.message.main} claimed ${r.message.ticket}${r.message.ended?' and ended it':''} at ${new Date(r.message.at).toISOString()}`));
+							for(const r of nightState(o.slot.stateDir).received)if(!r.message.lost&&(!r.message.ended||!r.told||r.told<r.message.round)&&(!device||device===r.device)&&(!main||r.message.main.startsWith(main))&&o.link()?.holder?.attendedOf(r.team,r.device)===false)lines.push(JSON.stringify(`${r.label} ${claimLine(r.message)}`));
 							const list=boxes.map(w=>JSON.stringify(`${w.id} ${w.label} ${w.kind} ${w.handle??''} ${all.some(b=>w.handle&&b.reports.missing?.includes(w.handle))?'raiser absent ':''}${w.what}${w.text?' '+w.text:''}`));
 							return {ok:true,boxes,summary:lines.length?[...list,...lines].join('\n'):undefined,note:boxWarning};
 						}
@@ -347,8 +347,9 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						if(!h?.deviceId||!h.capsFor(t.team,t.id,true).includes(REPORT_CAP))return {ok:true,legacy:true};
 						const n=await net(),me=n.sessions.find(s=>s.id===from),p=me&&n.ps.find(p=>p.pane_id===me.herdrLocation?.paneId);
 						if(!p||p.tokens?.sb_role!=='main'||p.tokens.sb_duty==='worker'||!report(from,p.tokens.sb_opened_by,t.team,t.id)||h.policyOf(t.team)?.share!=='status')throw Error('Only a report may send its own claim');
-						const won=await sendSelf(o.slot.stateDir,t.team,t.id,handleOf(h.deviceId,from),String(body.ticket),o.now(),(team,id,m)=>h.sendPool(team,id,m),h.deviceOnline(t.team,t.id),h.boxPeers(t.team),from,h.deviceId);
-						return {ok:true,text:won?'Claim recorded':`Stop ${body.ticket}: another box won. Do not release it at the tracker. Take the next ticket.`};
+						let reason='another box won';
+						const won=await sendSelf(o.slot.stateDir,t.team,t.id,handleOf(h.deviceId,from),String(body.ticket),o.now(),(team,id,m)=>h.sendPool(team,id,m),h.deviceOnline(t.team,t.id),h.boxPeers(t.team),from,h.deviceId,()=>{reason='another main of this box has it';});
+						return {ok:true,text:won?'Claim recorded':`Stop ${body.ticket}: ${reason}. Do not release it at the tracker. Take the next ticket.`};
 					}
 					case 'box-rule': case 'give-check': case 'report-stop': case 'give-verdict': {
 						const duty=dutyOf({slot:o.slot} as Parameters<typeof dutyOf>[0],await net()),h=o.link()?.holder;

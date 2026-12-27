@@ -858,7 +858,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			onHolder: () => operateHost?.on(),
 			kit, stateDir: slot.stateDir, runsOn: () => readTowerRuns(slot.stateDir).enabled, version, pid, started: () => own.started,
 			notify: (text, level = "info") => log.line("link-notice", { level, text: phrase(text, 300) }), deps: o.link,
-			dialogAnswer: (a) => dialogsOut().answer(a), pool: poolSink({ attended:()=>link?.attended()===true,stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, confirmed: (it) => void poolBox.confirmed(it), tell: (to, text) => void tellVia(() => client, serverId(slot), "capacity_notice")(to, text) }), // the work pool across devices (poolwire.ts)
+			dialogAnswer: (a) => dialogsOut().answer(a), pool: poolSink({ attended:()=>link?.attended()===true,stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, confirmed: (it) => void poolBox.confirmed(it), tell: (to, text) => tellVia(() => client, serverId(slot), "capacity_notice")(to, text) }), // the work pool across devices (poolwire.ts)
 			// A `unit-stop` that passed the holder's checks: the tower service decides which main and whose, and the revoker carries it out (unitstop.ts). Its presence puts `unit-stop` in this box's caps.
 			unitStop: async a=>{
 				if(!['report-wrap','report-close'].includes(a.reason))return towers?towers.unitStop(a):Promise.reject(Error('The tower service is not running'));

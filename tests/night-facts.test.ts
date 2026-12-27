@@ -54,9 +54,11 @@ test('a child claim names the verified parent, not a caller-supplied session',as
  writeFileSync(activityFile,'{}');writeFileSync(session,'{}');writeFileSync(join(art,'subagent-scripts','test-kid.sh'),`PI_SUBAGENT_ID='kid' PI_SUBAGENT_SESSION='${session}' PI_SUBAGENT_NAME='test' pi`);
  const holder={deviceId:'box',resolveTeammate:()=>({ok:true,id:'mac',team:'t'}),attendedOf:()=>true,capsFor:()=>['report.v1'],policyOf:()=>({share:'status'}),deviceOnline:()=>false,boxPeers:()=>[],sendPool:async()=>{}};
  const link={holder,policyMode:()=> 'unattended',levelOf:()=> 'dispatch',config:()=>({delegate:{device:'mac'}})};
- const hub=startLinkWaits({slot,env:{PI_CODING_AGENT_DIR:root},now:Date.now,log(){},run:async()=>JSON.stringify({result:{panes:[{pane_id:'p',tokens:{sb_role:'main'}}]}}),sessions:async()=>[{id:'parent',herdrLocation:{paneId:'p'}}] as never,towers:()=>undefined,link:()=>link as never,stops:[],asks:createAsks(slot),tickMs:false});
+ const hub=startLinkWaits({slot,env:{PI_CODING_AGENT_DIR:root},now:Date.now,log(){},run:async()=>JSON.stringify({result:{panes:[{pane_id:'p',tokens:{sb_role:'main'}}]}}),sessions:async()=>['parent','other'].map(id=>({id,herdrLocation:{paneId:'p'}})) as never,towers:()=>undefined,link:()=>link as never,stops:[],asks:createAsks(slot),tickMs:false});
  const body={op:'box-self',child:'kid',activityFile,session,ticket:'LAB-1'};
  assert.equal((await hub.op(body,'other')).ok,false);const answer=await hub.op(body,'kid');assert.ok(answer.ok,String(answer.error));assert.equal(nightState(root).sent[0]!.message.main,handleOf('box','parent'));
+ const second=await hub.op({op:'box-self',device:'mac',ticket:'lab-1'},'other');
+ assert.match(String(second.text),/^Stop lab-1: another main of this box has it.*Take the next ticket/);assert.equal(nightState(root).sent.length,1);
 });
 test('missing trust and failed pickup stop the box and are logged only once each',async()=>{
  const dir=tmp(),messages:string[]=[];
@@ -65,7 +67,7 @@ test('missing trust and failed pickup stop the box and are logged only once each
 });
 test('the returning duty hears a claim and its end once even across restarts',async()=>{
  const dir=tmp(),main='a'.repeat(16),q={op:'self' as const,pushId:'b'.repeat(32),item:'p_aaaaaaaaaa',round:1,main,at:1,ticket:'LAB-4'};
- for(const message of [q,{...q,ended:true as const,round:2}])receiveNight(dir,{message,from:'b',fromAttended:false,fromLabel:'test',level:'dispatch',team:'t'},false,true,2);
+ for(const message of [q,{...q,ended:true as const,done:true as const,round:2}])receiveNight(dir,{message,from:'b',fromAttended:false,fromLabel:'test',level:'dispatch',team:'t'},false,true,2);
  const seen:string[]=[];for(let i=0;i<2;i++)for(const r of untoldClaims(dir))await seatReporter(dir)('desk',10,{device:'b',label:'test',at:10,reports:{rows:[],sb:'',points:0,more:0}},undefined,(s,ack)=>{seen.push(s);ack();},r.message);
  assert.equal(seen.length,1);assert.match(seen[0]!,/LAB-4.*ended/);
 });

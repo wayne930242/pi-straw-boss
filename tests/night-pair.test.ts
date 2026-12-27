@@ -67,7 +67,7 @@ async function box(device:string,other:string,send:(from:string,m:PoolWire,to:st
   for(const [session,l] of ledgers){
    const {snapshot}=l;
    const list=capTasksOf(snapshot);if(session==='waiter')assert.ok(list.some(t=>t.subject==='ask duty'));
-   writeCap(cap,{v:1,session,updated:now,...capOfTodos(list,snapshot),...openOf(list,snapshot),tickets:ticketIndex.build(todosOf(snapshot)??[],[],now)});
+   writeCap(cap,{v:1,session,updated:now,...capOfTodos(list,snapshot),...openOf(list,snapshot),tickets:ticketIndex.build(todosOf({...snapshot,nextId:1+Math.max(0,...snapshot.tasks.map(t=>t.id))})!,[],now)});
   }
   const live=facts.filter(f=>!gone.has(f.session));
   writeDevice(cap,joinCaps({mains:live,caps:readCaps(cap,now,true),budget:2,load1:0,cores:8,unattended:true,now}));
@@ -111,13 +111,13 @@ test('eight hours, real waiting ledger, two boxes, staggered pickup, a restart a
   for(const ack of acks.splice(0))ack();
  }
  assert.equal(summaries.length,1);const summary=summaries[0]!;assert.equal(summary.match(/finished/g)?.length,2);
- // Sixteen empty searches per box plus three claims.
- assert.deepEqual(pair.map(b=>b.wakes.length),[18,17]);
+ // Finishing a ticket now clears the pickup delay on the next ledger sample.
+ assert.deepEqual(pair.map(b=>b.wakes.length),[19,18]);
  console.log('night',pair.map(b=>b.wakes.length),taken.size,doubles,summaries.length,summary.match(/finished/g)?.length);
 });
 test('shared account: two independent lists, one-minute exchange, dark wakes, rotation, crash and three returns',async t=>{
  const mac=tmp(),wire:{from:string;message:PoolWire;to:string;due:number}[]=[],post=seatReporter(mac),seen:string[]=[];
- let i=0,claims=0,doubles=0,refused=0,stopped=0,rotated=false,crashed=false;
+ let i=0,claims=0,doubles=0,refused=0,localStops=0,stopped=0,rotated=false,crashed=false;
  const send=(from:string,message:PoolWire,to:string)=>{wire.push({from,to,message:decodePool(encodePool(message)),due:i+1});};
  const pair=[await box('a','b',send),await box('b','a',send)];
  const tickets=[0,0,0,0,230,355,356,400].map((at,n)=>({at,id:`LAB-${n+1}`,done:0,taken:false}));
@@ -132,9 +132,9 @@ test('shared account: two independent lists, one-minute exchange, dark wakes, ro
   for(const w of [...wire]){
    if(w.due>i||w.to==='mac'&&!on)continue;wire.splice(wire.indexOf(w),1);
    const b=pair.find(x=>x.device===w.to),peer=b&&w.from!=='mac'?{box:b.device,tell:(id:string,text:string)=>{
-    const busy=jobs.get(b.device)!,j=busy.find(j=>j.id===id&&text.includes(j.ticket.id));if(!j)return;
+    const busy=jobs.get(b.device)!,j=busy.find(j=>j.id===id&&text.includes(j.ticket.id));if(!j)return false;
     busy.splice(busy.indexOf(j),1);stopped++;b.ledgers.get(id)!.snapshot=b.ledgers.get(id)!.states.get(j.ticket.id+'-done')!;
-    pending.get(b.device)!.push({id,list:list(),due:i+1});
+    pending.get(b.device)!.push({id,list:list(),due:i+1});return true;
    }}:undefined;
    for(const reply of receiveNight(b?.dir??mac,delivered(w.message,w.from),w.from==='mac',!b,begin+i*minute,peer))send(w.to,reply,w.from);
   }
@@ -154,26 +154,27 @@ test('shared account: two independent lists, one-minute exchange, dark wakes, ro
     waiting.splice(waiting.indexOf(p),1);
     assert.deepEqual(claimIds('ttt claim LAB-90','❌ Not claimed: LAB-90'),[]);refused++;
     for(const ticket of p.list){
-     if(ticket.done||ownTicket(b.dir,ticket.id)||busy.some(j=>j.ticket===ticket))continue;
+     if(ticket.done||ownTicket(b.dir,ticket.id))continue;
      const [id]=claimIds(`cd work && ttt claim ${ticket.id} | tail -3`,'Next: bun type-check && bun lint');assert.equal(id,ticket.id);
      ticket.taken=true;claims++;
-     const result=sendSelf(b.dir,'t','mac',handleOf(b.device,p.id),ticket.id,b.now(),async(_,to,m)=>send(b.device,m,to),on,[other],p.id,b.device);
+     const result=sendSelf(b.dir,'t','mac',handleOf(b.device,p.id),ticket.id,b.now(),async(_,to,m)=>send(b.device,m,to),on,[other],p.id,b.device,()=>localStops++);
      t.mock.timers.tick(10001);if(!await result)continue;
      const l=b.ledgers.get(p.id)!;l.snapshot=l.states.get(ticket.id)!;busy.push({id:p.id,ticket,finish:i+25});break;
     }
    }
-   const id=await b.tick();if(id)waiting.push({id,list:list(),due:i+(b.device==='a'?3:2)});
+   // A main considering a list has one turn, even if a second prompt arrives.
+   const id=await b.tick();if(id&&!waiting.some(p=>p.id===id))waiting.push({id,list:list(),due:i+(b.device==='a'?3:2)});
   }
   for(const x of tickets)if([...jobs.values()].flat().filter(j=>j.ticket===x).length>1){
-   assert.ok(!overlap.has(x.id),`${x.id} worked twice for more than one minute`);overlap.add(x.id);doubles++;
+   assert.ok(!overlap.has(x.id),`${x.id} worked twice at ${i}: ${JSON.stringify([...jobs])}`);overlap.add(x.id);doubles++;
   }
   if(i===18)assert.ok(nightState(pair[1]!.dir).sent.some(r=>r.session==='next'&&!r.message.ended));
   if(on)for(const r of untoldClaims(mac))await post('seat',begin+i*minute,{device:r.device,label:r.device,at:begin+i*minute,reports:{rows:[],sb:'',points:0,more:0}},undefined,(s,ack)=>{seen.push(s);ack();},r.message);
  }
  t.mock.timers.reset();
- console.log('shared night',pair.map(b=>b.wakes.length),{claims,doubles,refused,stopped,rotated,crashed,done:tickets.filter(x=>x.done).length,told:seen.filter(s=>s.includes('ended')).length});
- assert.ok(rotated&&crashed&&pair[0]!.revived.length===1&&stopped>0&&refused>0);assert.equal(doubles,stopped);
- assert.ok(pair.every(b=>b.wakes.length<=22));
+ console.log('shared night',pair.map(b=>b.wakes.length),{claims,doubles,refused,localStops,stopped,rotated,crashed,done:tickets.filter(x=>x.done).length,told:seen.filter(s=>s.includes('ended')).length});
+ assert.ok(rotated&&crashed&&pair[0]!.revived.length===1&&stopped>0&&refused>0);assert.equal(doubles,stopped);assert.ok(localStops>0);
+ assert.deepEqual(pair.map(b=>b.wakes.length),[21,23]);
  for(const x of tickets){assert.equal(x.done,1);assert.equal(seen.filter(s=>s.includes(x.id+' ')&&s.includes('ended')).length,1,x.id);}
 });
 test('a hold or disabled pickup prevents a wake; after release a waiting main can pick',async()=>{

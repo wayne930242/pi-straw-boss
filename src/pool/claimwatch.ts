@@ -19,7 +19,9 @@ export function confirmedIds(cmd:unknown,output:string,before?:Set<string>,after
  const ids=new Set(claimIds(cmd,output));
  if(before&&after&&claimParts(cmd).length&&!/❌|⚠|not claimed|refused/i.test(output)){
   const named=claimCommands(cmd);
-  for(const id of after)if(!before.has(id)&&(!named.length||named.includes(id)))ids.add(id);
+  const added=[...after].filter(id=>!before.has(id));
+  if(named.length){for(const id of added)if(named.includes(id))ids.add(id);}
+  else if(!ids.size&&added.length===1)ids.add(added[0]!);
  }
  return [...ids];
 }
