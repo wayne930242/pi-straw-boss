@@ -42,7 +42,7 @@ test("a tool call is one line: what it did, on what, and how it ended; a failed 
 	const line = (row: El) => row.kids.filter((k): k is El => k instanceof El && k.tag === "summary")[0]!.children.map((k) => k.textContent);
 	assert.deepEqual(w.rows().map(line), [
 		[m.ade_run(), "npm test", `${m.ade_done()} · ${m.ade_seconds({ n: "4.2" })}`],
-		[m.ade_read(), "src/a.ts", m.ade_running()],
+		[m.ade_read(), "a.ts src", m.ade_running()],
 		[m.ade_run(), "npm run x", `${m.ade_failed()} · ${m.ade_seconds({ n: "4.2" })}`],
 		["web_search", "pi", `${m.ade_done()} · ${m.ade_minutes({ n: "2" })}`],
 	]);
