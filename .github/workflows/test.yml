@@ -18,14 +18,14 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run check
-  # The full suite in 4 shards side by side (node --test-shard splits the files): about 10 minutes in one job became about 3 (boss, 2026-11-26).
+  # The full suite in 8 shards side by side (node --test-shard splits the files), so that it stays under 5 minutes; 4 shards had grown to 6.
   test:
     runs-on: ubuntu-latest
     strategy:
       # Every shard reports: one red shard must not hide the failures of the others.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -36,5 +36,5 @@ jobs:
       - run: git fetch --depth=1 origin refs/tags/v0.186.0:refs/tags/v0.186.0 refs/tags/v0.187.0:refs/tags/v0.187.0 refs/tags/v0.188.0:refs/tags/v0.188.0
       - name: Build the browser view
         run: npm run gui:build
-      - name: Test shard ${{ matrix.shard }} of 4
-        run: node --import ./tests/setup.ts --test --test-shard=${{ matrix.shard }}/4 tests/*.test.ts
+      - name: Test shard ${{ matrix.shard }} of 8
+        run: node --import ./tests/setup.ts --test --test-shard=${{ matrix.shard }}/8 tests/*.test.ts
