@@ -540,6 +540,8 @@
 	"unavailable": "unavailable",
 	"show_all_arguments": "show all arguments",
 	"cut_at": "… (cut at 1 MB)",
+	"read_lines": "Lines {from}–{to}",
+	"read_from": "From line {from}",
 	"show_all": "show all ({size})",
 	"open_beside": "open beside",
 	"images": "{count} image(s)",

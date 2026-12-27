@@ -33,7 +33,7 @@
 	.act > summary::before { content: ""; flex: none; width: 6px; height: 10px; margin: 0 4px 0 2px; background: var(--dim); clip-path: polygon(18% 0, 100% 50%, 18% 100%, 0 88%, 66% 50%, 0 12%); } .act[open] > summary::before { transform: rotate(90deg); }
 	.act .verb { flex: none; color: var(--dim); } .act .sum { overflow: hidden; color: var(--text); font: 13px/20px var(--mono); text-overflow: ellipsis; white-space: nowrap; } .act[open] .sum { white-space: normal; overflow-wrap: anywhere; }
 	.act > summary > small { flex: none; margin-left: auto; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; } .act > summary > .open { margin-left: 0; }
-	:is(.act > pre, .result) { margin: 0 0 4px 20px; } :is(.out, .args) { max-height: 20em; overflow: auto; font: 12px/20px var(--mono); }
+	:is(.act > pre, .result, .peek) { margin: 0 0 4px 20px; } :is(.out, .args) { max-height: 20em; overflow: auto; font: 12px/20px var(--mono); }
 	.dl { display: grid; grid-template-columns: 32px 24px minmax(0, 1fr); font: 13px/20px var(--mono); }
 	.dl > :is(i, b) { color: var(--dim); font-style: normal; font-weight: 400; user-select: none; } .dl > i { font-size: 12px; text-align: right; } .dl > b { text-align: center; }
 	.dl > span { padding-left: 6ch; text-indent: -6ch; white-space: pre-wrap; overflow-wrap: anywhere; }

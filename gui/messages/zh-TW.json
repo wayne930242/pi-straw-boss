@@ -504,6 +504,8 @@
 	"unavailable": "無法取得",
 	"show_all_arguments": "顯示全部參數",
 	"cut_at": "…（於 1 MB 截斷）",
+	"read_lines": "第 {from}–{to} 行",
+	"read_from": "第 {from} 行起",
 	"show_all": "顯示全部（{size}）",
 	"open_beside": "在旁開啟",
 	"images": "{count} 張圖片",

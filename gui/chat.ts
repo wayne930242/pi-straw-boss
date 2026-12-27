@@ -1,7 +1,7 @@
 import type { Pending } from "../src/ask.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Shelf } from "../src/documents.ts";
-import type { Item, Todo } from "../src/items.ts";
+import type { Item, Todo, Tool } from "../src/items.ts";
 import type { Net, Queued, RunDialog, TowerService } from "../src/contracts/snapshot.ts";
 import type { Monitor } from "../src/monitors.ts";
 import { h, replay } from "./dom.ts";
@@ -14,6 +14,7 @@ import { mdBody } from "./mdbody.ts";
 import { post } from "./post.ts";
 import { onSelectionEnd, selectedIn } from "./selection.ts";
 import type { Post } from "./composer.ts";
+import { peek, readBody, readLine, readOf } from "./readcard.ts";
 import { m } from "./sentences.ts"; import { noun, roleName } from "./nouns.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import { html, keyed } from "./render.ts"; import { ICON, kindIcon, senderRef } from "./icons.ts";
@@ -195,19 +196,40 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 	function thumbs(id: string, count = 0) {
 		if (!count || !data.pic) return null;
 		const srcs = Array.from({ length: count }, (_, n) => data.pic!(id, n));
-		return h("div", { class: "pics" }, ...srcs.map((src, n) => {
-			const img = h("img", { src, alt: m.image_n({ n: n + 1 }), loading: "lazy", decoding: "async" }), b = h("button", { type: "button", class: "pic", "aria-label": m.open_image({ n: n + 1 }) }, img);
-			img.addEventListener("error", () => b.replaceWith(h("em", { class: "pic-gone" }, m.image_unavailable())));
-			b.addEventListener("click", () => void import("./lightbox.ts").then(({ lightbox }) => lightbox(srcs, n)));
-			return b;
+		return h("div", { class: "pics" }, ...srcs.map((src, n) => thumb(src, m.open_image({ n: n + 1 }), m.image_n({ n: n + 1 }), () => [srcs, n])));
+	}
+	function thumb(src: string, label: string, alt: string, shown: () => [srcs: string[], at: number]) {
+		const img = h("img", { src, alt, loading: "lazy", decoding: "async" }), b = h("button", { type: "button", class: "pic", "aria-label": label }, img);
+		img.addEventListener("error", () => b.replaceWith(h("em", { class: "pic-gone" }, m.image_unavailable())));
+		b.addEventListener("click", () => void import("./lightbox.ts").then(({ lightbox }) => lightbox(...shown())));
+		return b;
+	}
+	/** The pictures an entry's calls read, side by side under their names and stepped through together. `old`: the box it has already, whose pictures stay as they are when another result comes. */
+	function gallery(it: Item, old?: HTMLElement | null) {
+		const reads = data.pic ? (it.tools ?? []).flatMap((t) => {
+			const r = t.name === "read" ? model.result(t.id) : undefined;
+			return r?.images && !r.isError ? Array.from({ length: r.images }, (_, n) => ({ src: data.pic!(r.id, n), name: readOf(t).name })) : [];
+		}) : [];
+		if (!reads.length) return null;
+		const box = old ?? h("div", { class: "pics reads" }), kids = () => [...box.children] as HTMLElement[], had = new Map(kids().map((el) => [el.dataset.src, el]));
+		if (had.size === reads.length) return box;
+		box.replaceChildren(...reads.map(({ src, name }, n) => {
+			const kept = had.get(src);
+			if (kept) return kept;
+			const el = h("figure", null, thumb(src, `${m.open_image({ n: n + 1 })}: ${name}`, name, () => ((all) => [all, all.indexOf(src)])(kids().map((k) => k.dataset.src!))), h("figcaption", { title: name }, name));
+			el.dataset.src = src;
+			return el;
 		}));
+		return box;
 	}
 	/** The calls drawn, by their cards: the result each was drawn with, its thumbnails, and whether it stood open by itself. */
 	const calls = new WeakMap<Element, { r?: Item; pics: HTMLElement | null; open: boolean }>();
 	/** A tool call of entry `of` as an action card: its state badge (running, done, failed), name, and one line; arguments (all of them on request) and result inside. */
 	function action(t: NonNullable<Item["tools"]>[number], from: Item) {
 		const of = from.id;
-		const r = model.result(t.id), body = h("pre", { class: "out" }, r?.text ?? ""), args = h("pre", { class: "args" }, t.args ?? ""), whole = t.cut ? h("button", { class: "more", type: "button" }, m.show_all_arguments()) : null;
+		const r = model.result(t.id);
+		if (t.name === "read") return readAction(t, from, r);
+		const body = h("pre", { class: "out" }, r?.text ?? ""), args = h("pre", { class: "args" }, t.args ?? ""), whole = t.cut ? h("button", { class: "more", type: "button" }, m.show_all_arguments()) : null;
 		whole?.addEventListener("click", () => fetchBody(whole, args, of, (it) => ((x) => x && `${x.args ?? ""}${x.cut ? `\n${m.cut_at()}` : ""}`)(it.tools?.find((x) => x.id === t.id))));
 		const more = r?.more ? h("button", { class: "more", type: "button" }, m.show_all({ size: size(r.bytes ?? 0) })) : null;
 		more?.addEventListener("click", () => fetchBody(more, body, r!.id, (it) => it.text));
@@ -219,6 +241,15 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		const result = r && h("div", { class: "result" }, r.images ? h("em", null, m.images({ count: r.images })) : null, body, more);
 		const card = ade() ? toolRow(t, r, { seconds: r && ran(from, r), aside: open, args: [args, whole], result, whole: () => data.entry(r!.id) }) : h("details", { class: "act" }, h("summary", { "data-mark": r ? (r.isError ? "error" : "done") : "working" }, h("b", { class: "badge" }), h("code", null, t.name), h("span", { class: "sum" }, t.summary), open), args, whole, result);
 		const pics = (r && thumbs(r.id, r.images)) ?? null; // shown under the card, closed or open
+		card.dataset.call = t.id;
+		calls.set(card, { r, pics, open: card.hasAttribute("open") });
+		return pics ? [card, pics] : [card];
+	}
+	/** A file read (readcard.ts): its name for its path, no arguments, and its first lines under the closed card; Zen and a message that read more than two keep the lines closed. */
+	function readAction(t: Tool, from: Item, r: Item | undefined) {
+		const f = readOf(t), result = readBody(f, r, () => data.entry(r!.id), size), line = readLine(f), whole = () => data.entry(r!.id);
+		const card = ade() ? toolRow(t, r, { seconds: r && ran(from, r), line, args: [], result, whole }) : h("details", { class: "act", ...(r?.isError && { open: "" }) }, h("summary", { "data-mark": r ? (r.isError ? "error" : "done") : "working" }, h("b", { class: "badge" }), h("code", null, t.name), line), result);
+		const pics = liveMode === "quiet" || from.tools!.filter((x) => x.name === "read").length > 2 ? null : peek(f, r, card);
 		card.dataset.call = t.id;
 		calls.set(card, { r, pics, open: card.hasAttribute("open") });
 		return pics ? [card, pics] : [card];
@@ -276,7 +307,7 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 				const body = h("pre", { class: "thought-text" }), more = it.thought ? h("button", { class: "thought", type: "button" }, it.thought < 0 ? m.thought_redacted() : m.thought_chars({ count: it.thought.toLocaleString() })) : null;
 				if (it.thought && it.thought > 0) more?.addEventListener("click", () => fetchBody(more, body, it.id, (full) => full.thoughtText));
 				const words = it.text ? textOf(it.id, it.text) : null, fault = ade() ? stopped(it) : it.error;
-				return h("article", { class: me.head ? "tx in head" : "tx in" }, icon(me.head ? "crown" : me.role, me.duty), h("div", { class: "tx-body" }, h("header", null, h("b", null, speaker(me)), it.model ? h("span", null, it.model) : null, stamp(it), it.stop && !ade() ? h("span", { class: "stop", "data-mark": "error" }, it.stop) : null, it.text ? copyButton(() => it.text!, () => words) : null), more, body, words && ade() ? answer(words, it.text!) : words, fault ? h("p", { class: "fault" }, fault) : null, ...(bare() ? [] : it.tools ?? []).flatMap((t) => action(t, it))));
+				return h("article", { class: me.head ? "tx in head" : "tx in" }, icon(me.head ? "crown" : me.role, me.duty), h("div", { class: "tx-body" }, h("header", null, h("b", null, speaker(me)), it.model ? h("span", null, it.model) : null, stamp(it), it.stop && !ade() ? h("span", { class: "stop", "data-mark": "error" }, it.stop) : null, it.text ? copyButton(() => it.text!, () => words) : null), more, body, words && ade() ? answer(words, it.text!) : words, fault ? h("p", { class: "fault" }, fault) : null, ...(bare() ? [] : it.tools ?? []).flatMap((t) => action(t, it)), bare() ? null : gallery(it)));
 			}
 			case "bash": if (bare()) return skipped();
 				if (ade()) return h("article", { class: "tx sys" }, toolRow({ id: it.id, name: "bash", summary: it.command ?? "" }, { ...it, isError: Boolean(it.exit) }, { args: [], result: h("pre", { class: "out" }, it.text ?? ""), whole: () => data.entry(it.id) }));
@@ -369,6 +400,8 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 			row.before(...next);
 			row.remove(), was.pics?.remove();
 		}
+		const box = old.querySelector<HTMLElement>(".reads"), pics = gallery(it, box);
+		if (pics && !box) old.querySelector(".tx-body")?.append(pics);
 	};
 	const touch = (d: Delta) => d.touched.forEach(redraw);
 	onSelectionEnd(scroller, () => ([...later].forEach(redraw), follow.pinned && !model.detached && !touching() && toBottom()));
