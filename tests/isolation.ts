@@ -86,6 +86,9 @@ export function strays(before: Map<string, Set<string>>): string[] {
 	return found;
 }
 
+/** Whether still-green runs a test file every time. */
+export const alwaysRuns = (_file: string): boolean => false;
+
 /** Whether the process noted for `pid` still runs: the pid answers, it is one this account may signal (EPERM is another account's process), and its birth, else its start time, is the one noted when it is known. */
 const alive = (pid: number, root: string, platform: NodeJS.Platform = process.platform) => {
 	try {

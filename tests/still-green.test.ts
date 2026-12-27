@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { test } from "node:test";
+import { alwaysRuns } from "./isolation.ts";
+
+// Every test run of this repository goes through `still-green` (still-green.json), which keeps a record of it and does not run again what already passed on the same files. A red shown as green would come from here: from a run in CI that
+// did not run, or from a test that reads something the comparison does not see. These tests hold both.
+
+const root = resolve(import.meta.dirname, "..");
+const read = (path: string) => readFileSync(join(root, path), "utf8");
+const config = () => JSON.parse(read("still-green.json")) as { git: string; inputs: string[]; outputs: string[]; noReuse: string[]; facts: string[][]; tiers: { large: { files: string[] } }; budget: string };
+const workflows = readdirSync(join(root, ".github/workflows")).map((name) => `.github/workflows/${name}`);
+
+/** The commands of a text that start node's test runner. */
+const testRuns = (text: string) => text.split(/\n|&&|\|\||;/).map((command) => command.replace(/^\s*(?:- )?(?:run: )?/, "").trim()).filter((command) => !command.startsWith("#") && /\snode\s.*--test\b|^node\s.*--test\b/.test(command));
+
+test("every test run of the scripts and the workflows goes through still-green, and CI never answers from a record", () => {
+	const scripts = Object.values((JSON.parse(read("package.json")) as { scripts: Record<string, string> }).scripts).flatMap(testRuns);
+	assert.equal(scripts.length, 2);
+	for (const command of scripts) assert.match(command, /^still-green node /);
+	const inCi = workflows.flatMap((file) => testRuns(read(file)));
+	assert.ok(inCi.length >= 6, "the reader found the runs of test, windows and lan");
+	// On Windows by its file: npx is a .cmd there, and cmd reads the `|` of a name pattern.
+	for (const command of inCi) assert.match(command, /^(npx still-green|node node_modules\/still-green\/dist\/cli\.js) --fresh "[^"]+" node /);
+	for (const file of workflows) assert.doesNotMatch(read(file), /actions\/cache|STILL_GREEN=|--tier/, `${file}: no records of another run, and the whole suite`);
+});
+
+test("a shard hands in its records, and the job that sums them up cannot turn the run red", () => {
+	const [, shards = "", report = ""] = /\n {2}test:\n([^]*)\n {2}report:\n([^]*)$/.exec(read(".github/workflows/test.yml")) ?? [];
+	assert.match(shards, /STILL_GREEN_DIR:/);
+	assert.match(shards, /if: \$\{\{ !cancelled\(\) \}\}\n\s+continue-on-error: true\n\s+uses: actions\/upload-artifact@/);
+	assert.match(report, /^ {4}needs: test$/m);
+	assert.match(report, /^ {4}continue-on-error: true$/m);
+	assert.match(report, /still-green report /);
+	assert.equal(config().budget, "10m");
+});
+
+/** `npm run test:one -- <args>` as an agent types it, on its own store, with no trace of the run this test is in. */
+function one(store: string, ...args: string[]) {
+	const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(STILL_GREEN|NODE_TEST_CONTEXT|SB_TEST_|npm_)/.test(name)));
+	const ran = spawnSync("npm", ["run", "--silent", "test:one", "--", ...args], { cwd: root, encoding: "utf8", env: { ...env, STILL_GREEN_DIR: store } });
+	const records = existsSync(store) ? readdirSync(store, { recursive: true, encoding: "utf8" }).filter((name) => /runs.*\.json$/.test(name)) : [];
+	return { code: ran.status, out: ran.stdout, err: ran.stderr, verdicts: records.map((name) => (JSON.parse(readFileSync(join(store, name), "utf8")) as { verdict: string }).verdict).sort() };
+}
+
+test("test:one takes node's options and files as before, and its exit code is the tests' own", () => {
+	const dir = mkdtempSync(join(tmpdir(), "still-green-")), store = join(dir, "store"), file = join(dir, "two.test.ts");
+	writeFileSync(file, `import { test } from "node:test";\ntest("good", () => {});\ntest("bad", () => { throw new Error("no"); });\nsetInterval(() => {}, 1000);\n`);
+	const red = one(store, "--test-force-exit", file);
+	assert.deepEqual([red.code, red.verdicts], [1, ["red"]], red.err);
+	assert.match(red.out, /✔ good[^]*✖ bad/);
+	const green = one(store, "--test-force-exit", "--test-name-pattern=good", file);
+	assert.deepEqual([green.code, green.verdicts], [0, ["green", "red"]], green.err);
+	assert.equal(one(store, "--test-force-exit", "--test-name-pattern=nothing", file).code, 126, "a name that matches no test is no pass");
+});
+
+const testFiles = readdirSync(join(root, "tests"), { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".test.ts")).map((name) => join("tests", name).split(sep).join("/"));
+
+/** A file and everything of tests/, scripts/ and site/ it loads: a helper that looks outside speaks for each test that uses it. src/ is held by its own tests, which hand it the folders it reads. */
+function loads(file: string, seen = new Set<string>()): Set<string> {
+	if (seen.has(file)) return seen;
+	seen.add(file);
+	for (const [, path = ""] of read(file).matchAll(/(?:from|import)\s*\(?\s*["'](\.[^"']+\.m?[jt]s)["']/g)) {
+		const next = relative(root, resolve(root, dirname(file), path)).split(sep).join("/");
+		if (/^(tests|scripts|site)\//.test(next) && existsSync(join(root, next))) loads(next, seen);
+	}
+	return seen;
+}
+
+/** They only speak of those ways out: the isolation, its test, and this file. */
+const speaksOf = new Set(["tests/isolation.ts", "tests/test-isolation.test.ts", "tests/still-green.test.ts"]);
+
+/** What in a test's source leads out of the checkout and its temp root (isolation.ts takes away the account's home, so a path has to be asked for). */
+function leadsOut(file: string, text: string): string | undefined {
+	const named = /\bSB_TEST_REAL_\w+|\bgoEnv\b|\bSTRAW_RELAY_DIR\b|\bresolvePi\(process\.env\b|\bprocess\.env\.PATH\b[^;\n]*\.split\(/.exec(text)?.[0];
+	if (named) return named;
+	for (const line of text.split("\n")) {
+		if (!/\bimport\.meta\.(dirname|url)\b/.test(line)) continue;
+		for (const [, path = ""] of line.matchAll(/["'`]((?:\.\.\/)+[^"'`]*)["'`]/g)) if (relative(root, resolve(root, dirname(file), path)).startsWith("..")) return path;
+	}
+	return undefined;
+}
+
+test("a test that looks outside the checkout is never answered from a record", () => {
+	assert.equal(leadsOut("tests/x.test.ts", `const dir = resolve(import.meta.dirname, "../../other/checkout");`), "../../other/checkout");
+	assert.equal(leadsOut("tests/link/x.ts", `const dir = resolve(import.meta.dirname, "../../src");`), undefined);
+	const hits = testFiles.flatMap((file) => [...loads(file)].filter((path) => !speaksOf.has(path)).flatMap((path) => { const how = leadsOut(path, read(path)); return how ? [{ file, how: `${path}: ${how}` }] : []; }));
+	assert.ok(hits.length >= 5, "the reader finds the live relay, the ledger beside the worktree, and the pi on the PATH");
+	assert.deepEqual(hits.filter(({ file }) => !alwaysRuns(join(root, file))), [], "name the file in noReuse of still-green.json, or make it a *.large.test.ts");
+	// The one variable that may name another checkout for a small test: a run that has it is never reused.
+	const check = config().facts.find((fact) => fact.join(" ").includes("SB_LEDGER"))!;
+	assert.deepEqual(["", "/elsewhere"].map((SB_LEDGER) => spawnSync(check[0]!, check.slice(1), { env: { ...process.env, SB_LEDGER } }).status), [0, 1]);
+});
+
+test("a test that asks git about this checkout fails unless it always runs, also through a program it starts", () => {
+	const dir = mkdtempSync(join(tmpdir(), "still-green-")), file = join(dir, "asks.test.ts");
+	const run = (git: string, name = file) => {
+		writeFileSync(name, `import { execFileSync } from "node:child_process";\nimport { test } from "node:test";\ntest("asks", () => void execFileSync("/bin/sh", ["-c", ${JSON.stringify(git)}]));\n`);
+		return one(join(dir, "store"), name);
+	};
+	const asks = run(`git -C '${root}' rev-parse HEAD`);
+	assert.equal(asks.code, 1);
+	assert.match(asks.err + asks.out, /asked git about .*noReuse/);
+	const own = run(`git init -q '${dir}/repo' && git -C '${dir}/repo' status`);
+	assert.equal(own.code, 0, own.out);
+});
+
+test("which files always run comes from still-green.json: those of noReuse and the large ones", () => {
+	const at = (name: string) => alwaysRuns(join(root, "tests", name));
+	assert.deepEqual(["twin.test.ts", "old-sb.test.ts", "any.large.test.ts", "heavy.test.ts"].map(at), [true, true, true, false]);
+	// Large by its place, by what it drives: the real relay, or a package installed from the registry.
+	const large = testFiles.filter((file) => [...loads(file)].some((path) => !speaksOf.has(path) && /\bSTRAW_RELAY_DIR\b|\bSB_PACKAGED\b/.test(read(path))));
+	assert.equal(large.length, 5);
+	for (const file of large) assert.match(file, /\.large\.test\.ts$/);
+});
+
+test("what git ignores is compared or read by no test: the built bundles are inputs, and no source names an output", () => {
+	const { git, inputs, outputs } = config();
+	assert.equal(git, "tree");
+	// `dist` as a whole: with a built server in it the CLI and its quoted command are the bundle's (src/server/version.ts), so whether dist/server is there counts too.
+	assert.ok(inputs.includes("dist") && inputs.includes("gui/paraglide"));
+	const sources = ["tests", "src", "scripts", "gui", "orca-plugin", "herdr-plugin", "herdr-reaper"].flatMap((dir) => readdirSync(join(root, dir), { recursive: true, encoding: "utf8" }).filter((name) => /\.(ts|mts|mjs|js)$/.test(name) && !/node_modules|paraglide/.test(name)).map((name) => join(dir, name)));
+	for (const output of outputs) {
+		const named = new RegExp(`["'\`/]${output.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+		assert.deepEqual(sources.filter((file) => file !== join("tests", "still-green.test.ts") && named.test(read(file))), [], output);
+	}
+});
