@@ -185,8 +185,8 @@ test("a process that leaves a noted server running fails when it ends, and the s
 
 test("the test script and the one-file script load the isolation, and AGENTS.md says so", () => {
 	const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
-	assert.match(manifest.scripts.test!, /^node --import \.\/tests\/setup\.ts --test /);
-	assert.match(manifest.scripts["test:one"]!, /^node --import \.\/tests\/setup\.ts --test$/);
+	assert.match(manifest.scripts.test!, /^still-green node --import \.\/tests\/setup\.ts --test /);
+	assert.match(manifest.scripts["test:one"]!, /^still-green node --import \.\/tests\/setup\.ts --test$/);
 	assert.match(readFileSync(new URL("../AGENTS.md", import.meta.url), "utf8"), /npm run test:one/);
 });
 

@@ -37,4 +37,33 @@ jobs:
       - name: Build the browser view
         run: npm run gui:build
       - name: Test shard ${{ matrix.shard }} of 8
-        run: node --import ./tests/setup.ts --test --test-shard=${{ matrix.shard }}/8 tests/*.test.ts
+        env:
+          STILL_GREEN_DIR: ${{ runner.temp }}/still-green
+        # --fresh: a run here is the proof that the suite ran on this commit, so it is never answered from a record.
+        run: npx still-green --fresh "CI runs every test" node --import ./tests/setup.ts --test --test-shard=${{ matrix.shard }}/8 tests/*.test.ts
+      - name: Hand in the records
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: still-green-${{ matrix.shard }}
+          path: ${{ runner.temp }}/still-green
+          overwrite: true
+          retention-days: 14
+  # The slowest files, the time per tier, and the slowest shard against the budget of still-green.json, from the records of all shards. It informs only: neither a slow suite nor a missing record turns the run red.
+  report:
+    needs: test
+    if: ${{ !cancelled() }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: still-green-*
+          path: ${{ runner.temp }}/still-green
+      - run: npx still-green report "$RUNNER_TEMP"/still-green/* | tee -a "$GITHUB_STEP_SUMMARY"

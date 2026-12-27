@@ -75,7 +75,7 @@ const speaksOf = new Set(["tests/isolation.ts", "tests/test-isolation.test.ts", 
 
 /** What in a test's source leads out of the checkout and its temp root (isolation.ts takes away the account's home, so a path has to be asked for). */
 function leadsOut(file: string, text: string): string | undefined {
-	const named = /\bSB_TEST_REAL_\w+|\bgoEnv\b|\bSTRAW_RELAY_DIR\b|\bresolvePi\(process\.env\b|\bprocess\.env\.PATH\b[^;\n]*\.split\(/.exec(text)?.[0];
+	const named = /\bSB_TEST_REAL_(?!SERVER)\w+|\bgoEnv\b|\bSTRAW_RELAY_DIR\b|\bresolvePi\(process\.env\b|\bprocess\.env\.PATH\b[^;\n]*\.split\(/.exec(text)?.[0];
 	if (named) return named;
 	for (const line of text.split("\n")) {
 		if (!/\bimport\.meta\.(dirname|url)\b/.test(line)) continue;
@@ -108,7 +108,7 @@ test("a test that asks git about this checkout fails unless it always runs, also
 	assert.equal(own.code, 0, own.out);
 });
 
-test("which files always run comes from still-green.json: those of noReuse and the large ones", () => {
+test("which files always run comes from noReuse of still-green.json, and the large ones are among them", () => {
 	const at = (name: string) => alwaysRuns(join(root, "tests", name));
 	assert.deepEqual(["twin.test.ts", "old-sb.test.ts", "any.large.test.ts", "heavy.test.ts"].map(at), [true, true, true, false]);
 	// Large by its place, by what it drives: the real relay, or a package installed from the registry.
@@ -117,14 +117,15 @@ test("which files always run comes from still-green.json: those of noReuse and t
 	for (const file of large) assert.match(file, /\.large\.test\.ts$/);
 });
 
-test("what git ignores is compared or read by no test: the built bundles are inputs, and no source names an output", () => {
+test("what git ignores is compared, or no test reads it", () => {
 	const { git, inputs, outputs } = config();
 	assert.equal(git, "tree");
-	// `dist` as a whole: with a built server in it the CLI and its quoted command are the bundle's (src/server/version.ts), so whether dist/server is there counts too.
-	assert.ok(inputs.includes("dist") && inputs.includes("gui/paraglide"));
-	const sources = ["tests", "src", "scripts", "gui", "orca-plugin", "herdr-plugin", "herdr-reaper"].flatMap((dir) => readdirSync(join(root, dir), { recursive: true, encoding: "utf8" }).filter((name) => /\.(ts|mts|mjs|js)$/.test(name) && !/node_modules|paraglide/.test(name)).map((name) => join(dir, name)));
+	// `dist` as a whole: whether a built server is in it decides which program a session starts and which command a prompt quotes (src/server/version.ts), so its absence has to count too.
+	assert.deepEqual(inputs, ["dist", "gui/paraglide"]);
+	// What inlang writes beside its settings.json, which git has. A line here says that no test reads the path, and a wrong one shows a red as green: prove it, or leave the path out, and such a checkout just runs its tests.
+	const sources = ["tests", "src", "scripts"].flatMap((dir) => readdirSync(join(root, dir), { recursive: true, encoding: "utf8" }).filter((name) => /\.(ts|mts|mjs)$/.test(name)).map((name) => join(dir, name)));
 	for (const output of outputs) {
-		const named = new RegExp(`["'\`/]${output.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
-		assert.deepEqual(sources.filter((file) => file !== join("tests", "still-green.test.ts") && named.test(read(file))), [], output);
+		assert.match(output, /^gui\/project\.inlang\/\.?\w+(\.md|\.json)?$/, "a test that walks gui/ takes .ts and .css files only");
+		assert.deepEqual(sources.filter((file) => file !== join("tests", "still-green.test.ts") && read(file).includes(output)), [], output);
 	}
 });

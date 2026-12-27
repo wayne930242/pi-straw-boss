@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "project": "pi-straw-boss",
+  "git": "tree",
+  "inputs": ["dist", "gui/paraglide"],
+  "outputs": [
+    "gui/project.inlang/.gitignore",
+    "gui/project.inlang/.lix",
+    "gui/project.inlang/.meta.json",
+    "gui/project.inlang/README.md"
+  ],
+  "facts": [
+    ["git", "--version"],
+    ["go", "version"],
+    ["openssl", "version"],
+    ["node", "-e", "process.exit(process.env.SB_LEDGER ? 1 : 0)"]
+  ],
+  "noReuse": [
+    "tests/**/*.large.test.ts",
+    "tests/twin.test.ts",
+    "tests/old-sb.test.ts",
+    "tests/car-orders.test.ts",
+    "tests/lineshort.test.ts",
+    "tests/operate-host-rr.test.ts",
+    "tests/ledger-contract.test.ts",
+    "tests/headless-real.test.ts"
+  ],
+  "tiers": {
+    "large": { "files": ["tests/**/*.large.test.ts"] }
+  },
+  "small": { "file": "30s", "network": "report", "reuse": "24h" },
+  "budget": "10m"
+}

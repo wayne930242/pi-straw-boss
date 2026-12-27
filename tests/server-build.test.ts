@@ -26,7 +26,7 @@ test("the real entries build to main.mjs and cli.mjs with no import of pi's pack
 			const text = readFileSync(join(outdir, file), "utf8");
 			for (const name of FORBIDDEN) assert.ok(!text.includes(`"${name}"`), `${file} imports ${name}`);
 		}
-		// A shell with nothing of pi's in its environment. (This folder sits in the checkout, whose node_modules is on the resolution path: the packaged test, tests/server-packaged.test.ts, runs the install layout.)
+		// A shell with nothing of pi's in its environment. (This folder sits in the checkout, whose node_modules is on the resolution path: the packaged test, tests/server-packaged.large.test.ts, runs the install layout.)
 		const env = { PATH: process.env.PATH ?? "", HOME: scratch, PI_CODING_AGENT_DIR: join(scratch, "agent") };
 		const status = JSON.parse(execFileSync(process.execPath, [join(outdir, "cli.mjs"), "status"], { env, encoding: "utf8" })) as { state: string; package: string };
 		assert.equal(status.state, "gone");

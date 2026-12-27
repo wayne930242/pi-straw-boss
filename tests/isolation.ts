@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { reapOwned } from "../src/procs/killguard.ts";
 import { consumeRefusals, PIDS_DIR, TEST_ROOT } from "../src/server/testguard.ts";
@@ -26,7 +26,7 @@ export interface Isolation { root: string; owner: boolean }
 export function installIsolation(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Isolation {
 	const given = env[TEST_ROOT];
 	if (given && existsSync(given)) return { root: given, owner: false };
-	// Read before HOME changes: a checkout that the account has and a test uses (link-relay-live.test.ts) stays where it is. The Go toolchain is not asked for its folders: `goEnv` runs it with the real home, and a
+	// Read before HOME changes: a checkout that the account has and a test uses (link-relay-live.large.test.ts) stays where it is. The Go toolchain is not asked for its folders: `goEnv` runs it with the real home, and a
 	// synchronous `go env` in every test process (150 in a run, 100 ms to 1.6 s each on a loaded machine) held the machine for nothing.
 	const home = env.HOME || homedir(), relay = join(home, "projects", "straw-relay");
 	if (!env.STRAW_RELAY_DIR && existsSync(join(relay, ".git"))) env.STRAW_RELAY_DIR = relay;
@@ -34,11 +34,12 @@ export function installIsolation(env: NodeJS.ProcessEnv = process.env, platform:
 	for (const key of GO_DIRS) if (env[key] !== undefined) env[`SB_TEST_REAL_${key}`] = env[key];
 	const root = mkdtempSync(join(platform === "win32" ? tmpdir() : "/tmp", "sbt-")), fake = join(root, "h");
 	for (const key of Object.keys(env)) if (INHERITED.test(key)) delete env[key];
-	const agent = join(fake, ".pi", "agent");
+	const agent = join(fake, ".pi", "agent"), notes = join(root, GIT_NOTES);
 	mkdirSync(agent, { recursive: true });
+	mkdirSync(notes);
 	Object.assign(env, {
 		[TEST_ROOT]: root, HOME: fake, USERPROFILE: fake, PI_CODING_AGENT_DIR: agent, APPDATA: join(fake, "AppData", "Roaming"), LOCALAPPDATA: join(fake, "AppData", "Local"),
-		XDG_CONFIG_HOME: join(fake, ".config"), XDG_CACHE_HOME: join(fake, ".cache"), XDG_DATA_HOME: join(fake, ".local", "share"), XDG_STATE_HOME: join(fake, ".local", "state"), HERDR_SOCKET_PATH: join(root, "herdr.sock"), TMPDIR: root, TEMP: root, TMP: root,
+		XDG_CONFIG_HOME: join(fake, ".config"), XDG_CACHE_HOME: join(fake, ".cache"), XDG_DATA_HOME: join(fake, ".local", "share"), XDG_STATE_HOME: join(fake, ".local", "state"), HERDR_SOCKET_PATH: join(root, "herdr.sock"), TMPDIR: root, TEMP: root, TMP: root, GIT_TRACE2_EVENT: notes,
 	});
 	return { root, owner: true };
 }
@@ -86,8 +87,22 @@ export function strays(before: Map<string, Set<string>>): string[] {
 	return found;
 }
 
-/** Whether still-green runs a test file every time. */
-export const alwaysRuns = (_file: string): boolean => false;
+/** Where each git process of the run, and of the programs it starts, notes the repository it works on (git's own trace; src/ hands git a few environments without it). */
+const GIT_NOTES = "git";
+
+/** The repositories the run asked git about that are not its own: this checkout, or one beside it. What a test makes is in a temp folder. */
+export function askedGit(root: string): string[] {
+	const dir = join(root, GIT_NOTES), checkout = realpathSync(fileURLToPath(new URL("..", import.meta.url))), temp = realpathSync(dirname(root));
+	if (!existsSync(dir)) return [];
+	const found = readdirSync(dir).flatMap((name) => readFileSync(join(dir, name), "utf8").split("\n").filter((line) => line.includes('"def_repo"')).map((line) => resolve((JSON.parse(line) as { worktree: string }).worktree)));
+	return [...new Set(found)].filter((repo) => repo === checkout || relative(temp, repo).startsWith("..") || isAbsolute(relative(temp, repo)));
+}
+
+/** Whether still-green runs a test file every time: `noReuse` of still-green.json names it, because its answer may hang on more than the files of the checkout. */
+export function alwaysRuns(file: string): boolean {
+	const checkout = fileURLToPath(new URL("..", import.meta.url)), path = relative(checkout, file).split(sep).join("/");
+	return (JSON.parse(readFileSync(join(checkout, "still-green.json"), "utf8")) as { noReuse: string[] }).noReuse.some((glob) => posix.matchesGlob(path, glob));
+}
 
 /** Whether the process noted for `pid` still runs: the pid answers, it is one this account may signal (EPERM is another account's process), and its birth, else its start time, is the one noted when it is known. */
 const alive = (pid: number, root: string, platform: NodeJS.Platform = process.platform) => {
@@ -166,6 +181,12 @@ export function finish({ root, owner }: Isolation, watched?: Map<string, Set<str
 	const strayed = watched ? strays(watched) : [];
 	if (strayed.length) {
 		process.stderr.write(`test isolation: the run left entries at the top of the checkout (a ~ is npm run with an empty or ~ HOME, here or in the shell that started the run: remove it, and set HOME):\n${strayed.map((path) => `  ${path}`).join("\n")}\n`);
+		process.exitCode = 1;
+	}
+	// still-green compares files, not history, so a pass of such a test must never stand in for a run (tests/still-green.test.ts).
+	const file = process.argv[1] ?? "", asked = owner ? askedGit(root) : [];
+	if (asked.length && !alwaysRuns(file)) {
+		process.stderr.write(`test isolation: ${file} asked git about ${asked.join(", ")}, which is more than the files still-green compares: add it to noReuse in still-green.json\n`);
 		process.exitCode = 1;
 	}
 	if (owner) rmSync(root, { recursive: true, force: true });
