@@ -100,7 +100,7 @@ html[data-mode="ade"] .comms-in > .chat-root { flex: 1 0 0; min-height: 160px; }
 html[data-mode="ade"] .comms-in > .comms-head { position: sticky; z-index: 2; top: 0; background: var(--bg); }
 html[data-mode="ade"] .comms-in > :is(.tower-notes, .queue-bar, .queue-list, .queue-act, .todos, .monitors, .run-dialogs, .head-acts) { width: calc(100% - 32px); max-width: 720px; margin-inline: auto; }
 html[data-mode="ade"] .comms-in > .tower-notes { max-height: 40%; overflow-y: auto; }
-html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: var(--ade-h); padding: var(--ade-c) 12px 0 24px; border: 0; border-bottom: 1px solid var(--line); background: none; }
+html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { display: flex; align-items: center; gap: 8px; height: var(--ade-h); padding: var(--ade-c) 12px 0 24px; border: 0; border-bottom: 1px solid var(--line); background: none; }
 html[data-mode="ade"] .comms-head :is(.head-back, .logo, .head-kicker, .comms-allies, .chan, .head-menu, [data-mode="chat"]) { display: none; }
 html[data-mode="ade"] .head-id { display: flex; align-items: center; gap: 10px; }
 html[data-mode="ade"] :is(.head-id, .ade-plain > header) h2 { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font: 600 15px var(--sans); text-shadow: none; }
@@ -277,6 +277,7 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .d-go > .ade-act { min-height: 44px; }
 	html[data-mode="ade"] :is(.ade-set, .ade-list > .roster-btn) { padding: 0 14px; font-size: 14px; line-height: 44px; }
 	html[data-mode="ade"] :is(.comms-head, .ade-plain > header) { padding-left: 200px; }
+	html[data-mode="ade"] .comms-head { gap: 4px; }
 	html[data-mode="ade"] .head-id > :is(p, .ade-is, .ade-for) { display: none; }
 	html[data-mode="ade"] .command-state:not(:empty) { display: block; }
 	html[data-mode="ade"] .comms-head [data-mode="term"] { min-height: 44px; }
