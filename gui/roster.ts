@@ -1,5 +1,6 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { listed } from "../src/lineforecast.ts";
+import { backShuts } from "./backstack.ts";
 import type { EntryView, HeavyJob, HolderView, LineView, LinesView, WaiterView } from "../src/lineview.ts";
 import { h, type Kid } from "./dom.ts";
 import type { Answer } from "./post.ts";
@@ -57,6 +58,7 @@ function askPause(line: string): Promise<{ why: string; minutes?: number } | und
 		d.addEventListener("close", () => (d.remove(), done(undefined)));
 		document.body.append(d);
 		d.showModal();
+		backShuts(d);
 		times.focus();
 	});
 }
@@ -180,6 +182,7 @@ export function mountRosterSheet(io: RosterIo): RosterSheet {
 			if (dialog.open) return;
 			opener = from;
 			dialog.showModal();
+			backShuts(dialog);
 			close.focus();
 		},
 		net: roster.net,

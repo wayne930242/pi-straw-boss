@@ -364,6 +364,7 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-
 	html[data-mode="ade"] .comms-in { height: calc(var(--vvh, 100dvh) - var(--ade-bar)); }
 	html[data-mode="ade"] :is(.ade-start, .ade-plain) { bottom: var(--ade-bar); }
 	html[data-mode="ade"] .dock { bottom: calc(var(--ade-bar) + 10px); }
+	html[data-mode="ade"] .tcard { margin-bottom: -10px; padding-bottom: 14px; } /* the bar keeps clear of the home indicator */
 	html[data-mode="ade"] .cmd-list { bottom: var(--ade-bar); }
 
 	/* The terminal: fitted to the width (mirror.ts), two rows of keys, the rest under 更多按鍵 (keypad.ts). */

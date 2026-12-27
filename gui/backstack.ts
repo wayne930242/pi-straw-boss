@@ -43,6 +43,12 @@ export function phoneSheet(close: () => void) {
 	const tell = sheet(close);
 	return (on: boolean) => tell(on && narrow());
 }
+/** A modal dialog that has just opened: on a phone in ADE, Back shuts it as Escape does, and stays on the page. */
+export function backShuts(d: HTMLDialogElement) {
+	const tell = phoneSheet(() => d.close());
+	tell(true);
+	d.addEventListener("close", () => tell(false), { once: true });
+}
 /** A write of the router's: at once when no sheet's step is in the way, else once those are gone back over (the sheets that stay are stepped over it again). */
 export function write(run: () => void) {
 	if (!flying && !writes.length && !level()) {

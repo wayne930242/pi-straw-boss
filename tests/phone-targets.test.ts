@@ -314,3 +314,14 @@ test("wg-F002: in the comms a wait card is no scroll box of its own (its Send is
 	assert.equal(phoneComputed(acts, "position"), "static");
 	assert.equal(phoneComputed([{ classes: ["comms-in"] }, { classes: ["ask"] }, { classes: ["ask-acts"] }], "position"), "sticky", "a question card keeps its sticky Send");
 });
+
+test("every control ADE adds or keeps on a phone is 44 px or more", () => {
+	const ade = readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8"), phone = ade.slice(ade.indexOf("@media (max-width: 640px)"));
+	const rules = [...phone.matchAll(/(html\[data-mode="ade"\][^{}]*)\{([^{}]*)\}/g)].map(([, s, b]) => [s!.trim(), b!] as const);
+	const least = (part: string) => Math.max(...rules.filter(([s]) => s.includes(part)).map(([, b]) => Number(/(?:^|[;\s])(?:min-height|height): (\d+)px/.exec(b)?.[1] ?? 0)));
+	for (const part of [".ade-bar > button", ".ade-next", ".ade-rows-fold", ".ade-item", ".ade-sheet .x", ".ade-search", ".ade-add", ".ade-needs-more", ".ade-row ", ".ade-turn", ".pad-key", ".pad-more > summary", "button.ade-is::after", ".d-go > .ade-act", ".d-quit", ".load-open", ".d-x", ".ds-bar button", ".ade-first", ".dossier .token"]) {
+		const at = part === ".ade-row " ? ".ade-row {" : part;
+		const size = part === ".ade-row " ? Number(/\.ade-row \{[^}]*height: (\d+)px/.exec(phone)?.[1]) : least(part);
+		assert.ok(size >= 44, `${at}: ${size}`);
+	}
+});

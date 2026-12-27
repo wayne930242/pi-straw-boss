@@ -98,6 +98,11 @@ export function mountPhone(shell: HTMLElement) {
 		if (!box) return void next.remove();
 		if (next.nextElementSibling !== box) box.before(next);
 	}
+	// The header's notices open over the sheet, and Back shuts them first.
+	for (const pop of shell.querySelectorAll<HTMLElement>("#done-pop, #link-alerts-pop")) {
+		const shown = phoneSheet(() => pop.hidePopover());
+		pop.addEventListener("toggle", (e) => shown((e as ToggleEvent).newState === "open"));
+	}
 	const view = shell.querySelector("#session-view");
 	if (view) new MutationObserver(place).observe(view, { childList: true });
 

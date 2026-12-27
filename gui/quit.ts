@@ -1,5 +1,6 @@
 import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
 import { unitsOf } from "./units.ts"; import { can, type Can } from "./boxmodel.ts";
+import { backShuts } from "./backstack.ts";
 import { m } from "./sentences.ts";
 import type { NetRoute } from "./router.ts";
 
@@ -43,6 +44,7 @@ const sheet = (text: string, yes?: string): Promise<boolean> => new Promise((don
 	d.addEventListener("close", () => (d.remove(), done(false)));
 	document.body.append(d);
 	d.showModal();
+	backShuts(d);
 });
 
 /** How long after a sheet opened a pointer's press on a danger choice is not taken: the second press of a double one was meant for what stood there before. A key's is, since the focus starts on Cancel. */
@@ -58,6 +60,7 @@ export const choose = <T extends string>(text: string, choices: { label: string;
 	d.addEventListener("close", () => (d.remove(), done(undefined)));
 	document.body.append(d);
 	d.showModal();
+	backShuts(d);
 	first.focus();
 });
 

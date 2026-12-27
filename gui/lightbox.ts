@@ -1,3 +1,4 @@
+import { backShuts } from "./backstack.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 
@@ -31,4 +32,5 @@ export function lightbox(srcs: string[], start: number) {
 	document.body.append(d);
 	show();
 	d.showModal();
+	backShuts(d);
 }

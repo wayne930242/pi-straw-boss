@@ -365,3 +365,29 @@ test("on a phone the queue, the todos and the monitors are one row that says wha
 	t.diagnostic("the rows under it are hidden by ade.css");
 	assert.match(css("ade.css"), /\.ade-rows-fold\[aria-expanded="false"\] ~ :is\(\.queue-bar, \.queue-list, \.queue-act, \.todos, \.monitors\) \{ display: none; \}/);
 });
+
+test("on a phone in ADE, Back shuts a modal dialog over the page and stays on it; a wider window or another mode takes no step", async (t) => {
+	const { backShuts } = await import("../gui/backstack.ts");
+	const h = fakeHistory(popped), root = page.documentElement as unknown, mine = new El("html"), was = globalThis.matchMedia;
+	mine.dataset.mode = "ade";
+	Object.assign(page, { documentElement: mine });
+	t.after(() => void (Object.assign(page, { documentElement: root }), Object.assign(globalThis, { matchMedia: was })));
+	const open = () => {
+		const d = new El("dialog"), closed: string[] = [];
+		(d as unknown as { close(): void }).close = () => (closed.push("closed"), d.bubble("close"));
+		backShuts(d as never);
+		return { d, closed };
+	};
+	Object.assign(globalThis, { matchMedia: () => ({ matches: true }) });
+	const phoned = open();
+	await rest();
+	assert.equal(h.sheets(), 1);
+	h.history.back();
+	await rest();
+	assert.deepEqual([phoned.closed, h.sheets()], [["closed"], 0]);
+	Object.assign(globalThis, { matchMedia: () => ({ matches: false }) });
+	const wide = open();
+	await rest();
+	assert.equal(h.sheets(), 0);
+	wide.d.bubble("close");
+});

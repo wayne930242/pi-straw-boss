@@ -1,4 +1,5 @@
 import type { Net } from "../src/contracts/snapshot.ts";
+import { backShuts } from "./backstack.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import { formatRoute } from "./router.ts";
@@ -105,6 +106,7 @@ export function mountYard(): Yard {
 				const from = document.activeElement as HTMLElement | null;
 				opener = clicked ?? (from && from !== document.body && from !== close ? from : opener); // the clicked element first: Safari leaves a clicked button unfocused
 				dialog.showModal();
+				backShuts(dialog);
 			}
 			close.focus();
 		},
