@@ -241,11 +241,14 @@ export function itemOfEvent(h: RunSide, ev: WorkEvent, cwd: string): Dispatched 
 		if (!found) throw new Error(`No pool item ${ev.item} on this computer any more`);
 		if (isDispatched(found.item)) return found.item;
 		if (ev.kind !== "waits") throw new Error(`pool item ${ev.item} is no dispatched item`);
+		const taken = (it: Item | undefined) => { if (it?.state !== "open") throw new Error(`pool item ${ev.item} needs nobody any more: ${it?.state === "claimed" && it.claim ? `main ${it.claim.by.slice(0, 8)} claimed it` : it ? `it is ${it.state}` : "it is gone"}. Nothing is left to hand on.`); };
+		taken(found.item);
 		const stays = unconvertible(found.item);
 		if (stays) throw new Error(`pool item ${ev.item} stays as it is and is not dispatched: ${stays}. Hand it on as before: a tower_reply to the main that should take it, without forward, naming pool {"action":"claim","item":"${ev.item}"}.`);
 		const by = found.item.posted.by, requester: Requester = by.startsWith("session:") ? { id: by.slice(8), ...(found.item.posted.name ? { name: found.item.posted.name } : {}) } : towerRequester(h);
 		const made = convert(found.item, { tower: h.identity, requester, now: h.now() });
-		const wrote = updateItem(h.stateDir, found.key, ev.item, undefined, (x) => (x.dispatch ? undefined : made));
+		const wrote = updateItem(h.stateDir, found.key, ev.item, undefined, (x) => (x.dispatch || x.state !== "open" ? undefined : made));
+		if (!wrote) taken(readItem(h.stateDir, found.key, ev.item));
 		return (wrote ?? readItem(h.stateDir, found.key, ev.item)) as Dispatched;
 	}
 	const boss: Dispatch["boss"] = ev.kind === "boss" ? { own: true } : ev.kind === "relay" && ev.ask ? { relayed: ev.ask } : undefined;

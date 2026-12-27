@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { bodyOf, fieldsOf, stamp } from "../src/header.ts";
 import type { Session } from "../src/herdr.ts";
 import { type Dispatched, handedNotice, newDispatch, withOffer } from "../src/pool/dispatch.ts";
-import { findItem, poolKey, postItem, postItemOnce, readItem, readItems } from "../src/pool/store.ts";
+import { claimItem, findItem, poolKey, postItem, postItemOnce, readItem, readItems } from "../src/pool/store.ts";
 import { callControl } from "../src/server/socket.ts";
 import { readExpects, readRun } from "../src/server/towerrunstore.ts";
 import { readBook } from "../src/server/logbook.ts";
@@ -203,6 +203,9 @@ test("a forwarded pool_waits item keeps its id and poster; one directed at a ses
 	const made = itemOfEvent(side, ev(plain.id), r.sb);
 	assert.deepEqual([made.id, made.posted.by, made.dispatch.requester.id, made.dispatch.event], [plain.id, "session:api", "api", `item:${plain.id}`]);
 	assert.ok(readItem(dir, poolKey(r.sb).key, plain.id)?.dispatch, "converted in place");
+	const taken = postItem(dir, { project: r.sb, task: { subject: "Taken meanwhile" }, by: "session:api", now: Date.now() });
+	assert.ok("item" in claimItem(dir, poolKey(r.sb).key, taken.id, { by: "01a2b22b-main", now: Date.now() }));
+	assert.throws(() => itemOfEvent(side, ev(taken.id), r.sb), /needs nobody any more: main 01a2b22b claimed it\. Nothing is left/, "its main took it between the notice and the forward (12/27)");
 	const directed = postItem(dir, { project: r.sb, task: { subject: "For someone" }, by: "session:api", now: Date.now(), for: { session: "wei", until: Date.now() + 3600_000 } });
 	const ticket = postItem(dir, { project: r.sb, task: { subject: "Ticket", metadata: { ticket: "MP-1" } }, by: "session:api", now: Date.now() });
 	assert.throws(() => itemOfEvent(side, ev(directed.id), r.sb), /stays as it is and is not dispatched: it is directed at wei\. Hand it on as before: a tower_reply to the main that should take it, without forward/);
