@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
-import { type AgentSession, createAgentSession, DefaultResourceLoader, ModelRuntime, SettingsManager, SessionManager } from '@earendil-works/pi-coding-agent';
+import { type AgentSession, type ExtensionUIContext, createAgentSession, DefaultResourceLoader, ModelRuntime, SettingsManager, SessionManager } from '@earendil-works/pi-coding-agent';
 import { opener } from '../src/opener.ts';
 import { createStrawBoss } from '../src/panefull.ts';
 import { noteMissed, readLedger } from '../src/revive.ts';
@@ -14,7 +14,7 @@ import { ledgerOfBranch } from '../src/todo/replay.ts';
 import { World, PROMPT_DIR, type Peer, until } from './fakes.ts';
 
 // Real pi AgentSession, extension, transcript, watchdog process and opener. Only the model and the Herdr and broker transports stay offline.
-for (const mode of ['check', 'sender cap', 'by hand', 'server restart after join', 'late input', 'late saved message'] as const) test(`resume the same pi file once with every message and its old facts: ${mode}`, async t => {
+for (const mode of ['wrap', 'save', 'leave', 'failed wrap', 'interrupted', 'check', 'sender cap', 'by hand', 'server restart after join', 'late input', 'late saved message'] as const) test(`real pi: close after the answer or resume once with all messages: ${mode}`, async t => {
 	const world = new World(), { herdr, broker, stateDir } = world;
 	const agentDir = realpathSync(mkdtempSync(join(tmpdir(), 'pi-park-rehearsal-'))), cwd = join(agentDir, 'project'), root = join(agentDir, 'sessions');
 	mkdirSync(cwd); mkdirSync(root);
@@ -42,15 +42,17 @@ for (const mode of ['check', 'sender cap', 'by hand', 'server restart after join
 		let shutdown = false;
 		const loader = new DefaultResourceLoader({ cwd, agentDir, noExtensions: true, noContextFiles: true, noSkills: true, noPromptTemplates: true, noThemes: true, extensionFactories: [pi => {
 			pi.events.on('intercom:extension-register', value => broker.register(pair, value as never));
+			pi.events.on('intercom:outbox-request', value => broker.outbox({ ...pair, emit: (key: string, data: unknown) => pi.events.emit(key, data) } as never, value as never));
 			createStrawBoss({ env, stateDir, promptDir: PROMPT_DIR, run: herdr.runFor(pane), api: herdr.api, watch: world.watch, events: herdr.events,
 				autoTower: false, cwd: () => cwd, now: () => now, sleep: async () => {}, later: (_pid, args) => void herdr.runFor(pane)(args),
-				ask: async () => ({ ok: true, rows: [], towers: [], watches: [] }),
+				ask: async r => r.cmd === 'gui-lan-face' ? { ok: true, face: 'test-terminal' } : { ok: true, rows: [], towers: [], watches: [] },
 			})(pi);
 		}] });
 		await loader.reload();
 		const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: runtime, model: runtime.getModel('faux', 'faux-1')!, resourceLoader: loader, sessionManager: manager, settingsManager: SettingsManager.inMemory({}) });
 		opened.push({ pair, session });
-		await session.bindExtensions({ shutdownHandler: () => { shutdown = true; } });
+		const uiContext = { confirm: async () => true, custom: async () => true, getEditorText: () => '', notify() {}, setStatus() {}, setWidget() {}, setEditorText() {} } as unknown as ExtensionUIContext;
+		await session.bindExtensions({ mode: 'tui', uiContext, shutdownHandler: () => { shutdown = true; } });
 		await world.quiet();
 		return { session, faux, manager, id, shutdown: () => shutdown };
 	};
@@ -59,9 +61,37 @@ for (const mode of ['check', 'sender cap', 'by hand', 'server restart after join
 	const due = new Date(now + 24 * 3600000).toISOString();
 	first.faux.setResponses([fauxAssistantMessage('Noted.')]);
 	await first.session.prompt('The crate number is ORCHID-781. Remember it for the next shift.');
+	const call = (args: Parameters<typeof fauxToolCall>[1]) => fauxAssistantMessage([fauxToolCall('boss_wrap', args)], { stopReason: 'toolUse' });
+	const failed = fauxAssistantMessage([], { stopReason: 'error', errorMessage: 'provider failed' });
+	const dropped = () => first.session.messages.some(m => m.role === 'custom' && /Not (parked|closed|wrapped)/i.test(JSON.stringify(m.content)));
+	if (['wrap', 'save', 'leave', 'failed wrap', 'interrupted'].includes(mode)) {
+		first.manager.appendCustomEntry('todo/v1', { v: 1, sessionId: first.id, nextId: 1, tasks: [] });
+		const count = () => broker.delivered.filter(m => m.message.includes('wrapped up')).length;
+		let early = false;
+		first.faux.setResponses([call({ summary: 'Done.', ...((mode === 'save' || mode === 'leave') && { mode }) }), async () => {
+			early = first.shutdown() || count() > 0;
+			if (mode === 'interrupted') await first.session.extensionRunner.emitInput('Wait, fix the footer.', undefined, 'interactive');
+			return mode === 'failed wrap' ? failed : fauxAssistantMessage([]);
+		}]);
+		await first.session.prompt('Wrap up now.');
+		assert.match(JSON.stringify(first.session.messages.filter(m => m.role === 'toolResult')), /after.*answer/i);
+		assert.equal(early, false);
+		if (mode === 'interrupted' || mode === 'failed wrap') {
+			if (mode === 'failed wrap') await until(dropped, 'model sees the cancellation');
+			await world.quiet(); assert.equal(count(), 0); assert.equal(first.shutdown(), false);
+		} else { await until(first.shutdown, 'quit after the normal stop'); assert.equal(count(), 1); }
+		return;
+	}
 	first.manager.appendCustomEntry('todo/v1', { v: 1, sessionId: first.id, nextId: 2, tasks: [{ id: 1, subject: 'Build window', status: 'pending', metadata: { until: due } }] });
 	const park = { until: due, why: 'CI', watch: { command: 'if [ -e flag ]; then echo done; exit 0; fi; touch flag; exit 75', cwd, minutes: 5 } };
-	first.faux.setResponses([fauxAssistantMessage([fauxToolCall('boss_wrap', { park })]), fauxAssistantMessage('Waiting.')]);
+	if (mode === 'check') {
+		first.faux.setResponses([call({ park }), failed]);
+		await first.session.prompt('Pause but answer before closing.');
+		await until(dropped, 'model sees that the park failed');
+		assert.equal(first.shutdown(), false);
+		assert.equal(loadRecord(recordPath(stateDir, first.manager.getSessionFile()!))?.park, undefined);
+	}
+	first.faux.setResponses([call({ park }), fauxAssistantMessage(mode === 'sender cap' ? [] : 'Waiting.')]);
 	await first.session.prompt('Pause for CI.');
 	const result = JSON.stringify(first.session.messages.filter(m => m.role === 'toolResult'));
 	assert.match(result, /Parking accepted/);

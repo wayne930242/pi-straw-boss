@@ -63,6 +63,13 @@ test("the tower closes a main the boss opened once it handed over and its succes
 	assert.equal(successor.stopped, false, "the successor runs on");
 });
 
+test('CH3-F007: a tower cannot close a done main with an unanswered message', async () => {
+	const { towerA, m, handoff } = await town(); await handOver(m, handoff);
+	m.transcript.push({ type: 'message', message: { role: 'user', content: 'Also fix the header.' } }, { type: 'message', message: { role: 'assistant', stopReason: 'error' } });
+	await assert.rejects(towerA.tool('boss_close_main', { main: 'main-1' }), /unanswered/);
+	assert.equal(m.stopped, false);
+});
+
 test("the tower refuses a handed-over main while its successor is not live, and asks it nothing", async () => {
 	const { towerA, m, handoff } = await town();
 	await handOver(m, handoff);
@@ -137,6 +144,13 @@ test("RV-F001: a wrapped main that takes new input after its wrap loses the mark
 	await world.quiet();
 	await assert.rejects(m.tool("boss_close_wrapped", { main: "b2" }), /no wrap milestone/);
 	await assert.rejects(towerB.tool("boss_close_main", { main: "b2" }), /was not opened by a tower \(the boss opened it\), so only the boss closes it/);
+	assert.equal(b2.stopped, false);
+});
+
+test('CH2-F002: a stored wrap mark is not an answer to later boss input', async () => {
+	const { m, b2 } = await wrappedTown();
+	b2.transcript.push({ type: 'message', message: { role: 'user', content: 'Fix the header.' } }, { type: 'message', message: { role: 'assistant', stopReason: 'error', content: [] } });
+	await assert.rejects(m.tool('boss_close_wrapped', { main: 'b2' }), /unanswered/);
 	assert.equal(b2.stopped, false);
 });
 

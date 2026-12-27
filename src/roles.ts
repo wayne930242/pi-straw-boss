@@ -31,7 +31,7 @@ import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./t
  * How a session with a record ended without a close on purpose (docs/specs/2026-11-23-tower-revive.md §2): `quit` is a /quit, Ctrl-D, or another session of the same pi (/new, /resume, /fork), `signal` a SIGHUP or SIGTERM
  * pi turned into a quit. A crash, a kill -9, and a pane or tab Herdr closed leave no mark: pi never runs its shutdown then (§1, P0). The mark says nothing to `held`: a Herdr restore brings the session back whatever it says, and the next record a start writes has none.
  */
-export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" | "parked" }
+export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" | "parked" | "handed-over-car"; cars?: string[] }
 export interface RoleRecord { role: "tower" | "main" | "train"; pane: string; tab: string; workspace: string; terminal?: string; file?: string; openedBy?: string; /** A train's project and code (docs/specs/2026-11-07-train-workers.md §3.3). */ train?: TrainId; /** A main's kind, for a restore before its first message, when pi has written no entry yet (docs/specs/2026-11-09-agent-kinds.md §6). */ duty?: MainKind; at: number; ended?: Ended; park?: Parked; /** A main that opened its successor with boss_handover, once that successor took the handoff (RVR-F004): never raised as dead or revived, however it ends. */ handedOver?: HandedOver; /** When the main sent its wrap milestone (wrapup.ts): its workspace's tower, or the device's standing main, may close it whoever opened it (closemain.ts). */ wrapped?: number }
 /** The successor a main handed its work to: when, its session id, and the tab and pane it was opened in (the tower's refusal names the tab). */
 export interface HandedOver { at: number; to: string; tab?: string; pane?: string; /** A rotation in the same pane (boss_rotate, rotate.ts): a wait card's notice follows it (rotationmarks.ts). */ rotated?: true; closed?: true }
@@ -39,7 +39,7 @@ export interface HandedOver { at: number; to: string; tab?: string; pane?: strin
 export interface Here { paneId?: string; tabId?: string; workspaceId?: string; terminalId?: string; tabLabel?: string }
 
 const keyOf = (file: string) => createHash("sha256").update(file).digest("hex").slice(0, 32);
-const ENDED = new Set<Ended["reason"]>(["quit", "new", "resume", "fork", "signal", "parked"]);
+const ENDED = new Set<Ended["reason"]>(["quit", "new", "resume", "fork", "signal", "parked", "handed-over-car"]);
 /** The folder of the role records in a state folder, and the record of one session file there. */
 export const rolesDir = (stateDir: string) => join(stateDir, "roles");
 export const recordPath = (stateDir: string, file: string) => join(rolesDir(stateDir), `${keyOf(file)}.json`);
@@ -60,6 +60,7 @@ export function parseRecord(raw: string): RoleRecord | undefined {
 		const r = JSON.parse(raw) as Partial<RoleRecord>;
 		if (r.duty !== undefined && !isMainKind(r.duty)) delete r.duty; // a kind that is none says nothing; the role still stands
 		if (r.ended !== undefined && !(typeof r.ended === "object" && r.ended !== null && typeof r.ended.at === "number" && ENDED.has(r.ended.reason))) delete r.ended; // a mark that cannot be read says the session did not end cleanly
+		if (r.ended?.reason === 'handed-over-car' && (!Array.isArray(r.ended.cars) || !r.ended.cars.length || !r.ended.cars.every(c => typeof c === 'string' && c.length <= 512))) delete r.ended;
 		if (r.handedOver !== undefined && !(typeof r.handedOver === "object" && r.handedOver !== null && typeof r.handedOver.at === "number" && typeof r.handedOver.to === "string" && [r.handedOver.tab, r.handedOver.pane].every((v) => v === undefined || typeof v === "string"))) delete r.handedOver;
 		if (r.wrapped !== undefined && typeof r.wrapped !== "number") delete r.wrapped;
 		if (r.ended?.reason !== 'parked' || r.role !== 'main' || r.handedOver || r.wrapped || !validPark(r.park, r.ended.at)) delete r.park;
@@ -113,7 +114,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 	const path = (file: string) => recordPath(guiDir, file);
 	const load = (record: string, quiet = false): RoleRecord | undefined => loadRecord(record, quiet ? undefined : (why) => tell(`Straw Boss: could not read this session's role record: ${why}`, "warning"));
 	// A record marked rotated (boss_rotate) is lineage only, for its wait cards (rotationmarks.ts): its session gave the pane to the one it rotated to, so it holds, claims, and restores nothing (rotate review F004).
-	const lineageOnly = (r: RoleRecord) => r.park || r.handedOver?.rotated || r.handedOver?.closed;
+	const lineageOnly = (r: RoleRecord) => r.ended?.reason === 'handed-over-car' || r.park || r.handedOver?.rotated || r.handedOver?.closed;
 	const within = (here: Here): RoleRecord | undefined => {
 		const record = s.file ? load(path(s.file)) : undefined;
 		return record && !lineageOnly(record) && here.paneId === record.pane && here.tabId === record.tab && here.workspaceId === record.workspace ? record : undefined;
@@ -233,6 +234,27 @@ export function parkRole(dir: string, file: string, pane: string, at: number, pa
 		const r = loadRecord(recordPath(dir, file));
 		if (r?.file !== file || r.pane !== pane || r.role !== 'main' || r.handedOver || r.wrapped || r.park || r.duty && r.duty !== 'coordinator' || !validPark(park, at)) throw new Error('No current coordinator role to park');
 		patchRecord(dir, file, { ended: { reason: 'parked', at }, park });
+	}, 500);
+}
+export function retainCarRole(dir: string, file: string, cars: string[], at: number) {
+	const r = loadRecord(recordPath(dir, file));
+	if (r?.file !== file || r.role !== 'main' || r.handedOver || r.park || !cars.length) return false;
+	patchRecord(dir, file, { ended: { reason: 'handed-over-car', at, cars } });
+	return true;
+}
+
+/** Only a return turns a completed conversation into a wake request. Recheck the role under the parking writer's lock. */
+export function settleCarRole(dir: string, file: string, session: string, id: string, now: number, reason?: string) {
+	return sideLock(rolesDir(dir), keyOf(file), () => {
+		const path = recordPath(dir, file), r = loadRecord(path);
+		if (r?.file !== file || r.role !== 'main' || r.handedOver || r.ended?.reason !== 'handed-over-car' || !r.ended.cars?.includes(id)) return false;
+		const cars = r.ended.cars.filter(c => c !== id);
+		if (reason) {
+			const park: Parked = { session, name: session, why: 'Car handed over', links: [], tickets: [], until: now + 86400000, wake: reason };
+			patchRecord(dir, file, { wrapped: undefined, ended: { reason: 'parked', at: now }, park });
+		} else if (cars.length) patchRecord(dir, file, { ended: { ...r.ended, cars } });
+		else rmSync(path, { force: true });
+		return true;
 	}, 500);
 }
 export function parkedRoles(dir: string) {

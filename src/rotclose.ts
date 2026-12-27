@@ -6,6 +6,8 @@ import type { Control } from "./closemain.ts";
 import type { Reach } from "./reach.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { moveHolds } from "./link/holds.ts";
+import { owedInput } from './waitparking.ts';
+import { DELIVERY_UNKNOWN } from './server/confirmsend.ts';
 
 // A main that handed over closes itself (docs/specs/2026-11-26-rotation-close.md). Field, 2026-11-26: after a rotation the old skald main could not close itself (boss_wrap was then refused under auto mode, /new is
 // forbidden, no other tool closes a session) and stayed open to forward a child's result. The rotation is the consent: once the successor's own extension says it took over (its call_peer to its caller, the old main, or an intercom send to it,
@@ -22,14 +24,14 @@ export interface RotDeps {
 	/** What still runs (wrapup.ts `running`): a dialog, a monitor, a loop, a watch, a subagent. */
 	running(transferred?: boolean): Promise<string[]>;
 	reach: Pick<Reach, "send" | "callTower">;
-	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
+	closeSelf(keepPane: boolean, normal?: NormalEnd, beforeQuit?: () => boolean): string | undefined;
 	/** A teammate's turn (link): its send is no takeover (RV6-F002). */
 	remote(): boolean;
 }
 
 const textOf = (content: unknown) => (typeof content === "string" ? content : Array.isArray(content) ? content.map((c) => (typeof c?.text === "string" ? c.text : "")).join("") : "");
 
-export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps) {
+export function createRotationClose({ pi, cfg, s, me, guiDir, tell }: Kit, d: RotDeps) {
 	const name = () => pi.getSessionName() || s.ownName || me().slice(0, 8);
 	const save = (data: Record<string, unknown>) => pi.appendEntry(ENTRY, data);
 	// A prompt delivered to the successor need not have started a turn. Remember the first turn across reloads.
@@ -39,7 +41,7 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 	/** The successor that took over, once its extension said so. */
 	const handed = () => (s.saved.successor?.main && s.saved.successor.took !== undefined ? s.saved.successor : undefined);
 	// Armed in the process that heard the takeover, or after its /reload: `pi --session` on the old file, a fork, or a resume is the boss's session again and is never closed by this (RV6-F003).
-	let heard = false, reloaded = false;
+	let heard = false, reloaded = false, warned = false;
 	pi.on("session_start", (event) => void (reloaded = (event as { reason?: string }).reason === "reload"));
 	const took = (from: string) => {
 		const h = s.saved.successor;
@@ -96,8 +98,31 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 			if (h.blockedTold !== undefined) return true; // it waited 6 hours and the tower knows: no close
 			const why = await d.running(!!h.transferId), blocked = await retirement({ s, pi, cfg, me });
 			if (blocked || !ctx.isIdle() || ctx.hasPendingMessages()) why.push(blocked || (!ctx.isIdle() ? 'a turn is running' : 'messages wait in its queue'));
+			// A message that came after the successor's first prompt still belongs to it. A new entry, even with the same words, needs its own send.
+			const unsent = () => owedInput(s, h.forwardedInput);
+			const owed = unsent();
+			if (owed.waiting) why.push('waiting for the current answer');
+			if (h.forwardingInput) why.push('check whether the successor got the unanswered message');
+			if (!why.length && owed.id) {
+				// A timeout can mean the words arrived. Only a definite refusal permits a retry, even after reload.
+				h.forwardingInput = owed.id; save({ successor: h });
+				try {
+					const result = await d.reach.send(h.main!, `The boss's unanswered message follows verbatim. Part of it may be done already: check the handoff, then answer it first:\n${owed.text}`, true, true);
+					if (result.status === 'sent') h.forwardedInput = owed.id;
+					else why.push('the successor did not confirm the unanswered message');
+					if (result.code !== DELIVERY_UNKNOWN) { delete h.forwardingInput; save({ successor: h }); }
+				} catch { why.push('could not forward the unanswered message'); }
+			}
+			if (owed.noText) {
+				const reason = 'Stay open: an unanswered message has no text to forward. Check the original here.';
+				why.push(reason);
+				if (!warned) { warned = true; tell(reason, 'warning'); }
+			}
 			if (!why.length) {
-				const refused = d.closeSelf(false, "handover"); // a normal end: no close-out (closing.ts)
+				const refused = d.closeSelf(false, 'handover', () => {
+					const late = unsent();
+					return !late.id && !late.noText && !late.waiting && ctx.isIdle() && !ctx.hasPendingMessages() && !s.ui?.getEditorText?.()?.trim();
+				});
 				if (!refused) return true;
 				why.push(refused);
 			}

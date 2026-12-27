@@ -96,6 +96,48 @@ async function mainRig() {
 const turn = async (a: Agent) => (await a.fire("agent_start"), await a.fire("agent_settled"));
 const auto = (on: boolean, rev: number) => writeFileSync(join(world.stateDir, AUTO_FILE), `${JSON.stringify(seal({ v: 1, rev, on, ...(on ? { since: "2026-11-25T00:00:00Z" } : {}), by: { via: "pi", name: "test" } }))}\n`);
 
+test('CH4-F001: explicit wrap after show_doc and a final question still checks unfinished forms', async () => {
+	await world.tower('tower-wA', 'wA:t7', 'wA:p7').start();
+	const { a } = await mainRig(); auto(true, 1);
+	a.transcript.push({ type: 'message', message: { role: 'toolResult', toolName: 'show_doc' } }, { type: 'message', message: { role: 'assistant', content: 'Anything else?', stopReason: 'stop' } });
+	a.transcript.push({ type: 'message', message: { role: 'toolResult', toolName: 'ask_user_question', details: { unanswered: [1] } } });
+	await assert.rejects(a.tool('boss_wrap', { summary: 'Done.' }), /unanswered/);
+	a.transcript.pop();
+	assert.match(textOf(await a.tool('boss_wrap', { summary: 'Done.' })), /Wrapped up/);
+});
+
+for (const outcome of ['retry', 'broadcast', 'pending wrap', 'approval withdrawn', 'failed reminder', 'new draft', 'reload', 'park:false']) test(`CH4: accepted wrap: ${outcome}`, async () => {
+	await world.tower('tower-wA', 'wA:t7', 'wA:p7').start();
+	const { a } = await mainRig(); auto(true, 1);
+	const editor = a.terminalEditor();
+	const refused = () => a.sent.filter(m => m.customType === 'straw-boss-close-refused');
+	a.idle = false; await a.fire('agent_start');
+	const wrap = () => a.tool('boss_wrap', { summary: 'Done.' });
+	assert.match(JSON.stringify(await wrap()), /Wrap accepted/);
+	if (outcome === 'pending wrap') { await assert.rejects(wrap(), /pending wrap/); return; }
+	if (outcome === 'retry') {
+		a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'error' } }); await a.fire('agent_start');
+	}
+	if (outcome === 'approval withdrawn') auto(false, 2);
+	if (outcome === 'broadcast') await a.fire('message_start', { message: { role: 'custom', customType: 'intercom_message', content: 'FYI' } });
+	if (outcome === 'park:false') await a.tool('boss_wrap', { park: false });
+	if (outcome === 'reload') {
+		await a.fire('session_shutdown', { reason: 'reload' }); await a.fire('session_start', { reason: 'reload' });
+	}
+	a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: outcome === 'failed reminder' ? 'error' : 'stop' } });
+	a.idle = true; await a.fire('agent_settled'); await world.quiet();
+	if (outcome === 'park:false') { assert.equal(refused().length, 0); assert.equal(a.stopped, false); return; }
+	if (outcome === 'new draft') {
+		await until(() => world.broker.delivered.some(d => d.message.includes('wrapped up')), 'milestone sent');
+		editor.key('x', 'new draft');
+	}
+	await until(() => a.stopped || refused().length > 0, 'a request closes or gives the model a reason');
+	assert.equal(a.stopped, outcome === 'retry');
+	assert.equal(refused().length, outcome === 'retry' ? 0 : 1);
+	if (outcome === 'approval withdrawn') assert.match(String(refused()[0]!.content), /Automatic approval changed/);
+	if (outcome === 'failed reminder') assert.match(String(refused()[0]!.content), /without a normal answer/);
+});
+
 test("a coordinator main idle 30 minutes gets one nudge; its own turn does not count, a new turn does", async () => {
 	const r = await mainRig();
 	r.advance(IDLE_MS - 60_000);
@@ -524,10 +566,20 @@ test("a main a tower opened wraps with no dialog, tells the tower in a milestone
 		world.herdr.pane("wA:p1").tokens = { ...world.herdr.pane("wA:p1").tokens, sb_open_main: "1", sb_opened_by: "asker-1" };
 		await a.start();
 		await settle();
-		if (typed === "sent") a.transcript.push({ type: "message", message: { role: "user", content: "also look at the footer" } } as never);
-		if (typed === "draft") a.terminalEditor().key("a", "also look at the foo");
+		if (typed === 'sent') {
+			a.transcript.push({ type: 'message', message: { role: 'user', content: 'also look at the footer' } });
+			await assert.rejects(a.tool('boss_wrap', { summary: 'Done.' }), /unanswered/);
+			a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'stop', content: 'Checked the footer.' } });
+		}
+		const editor = typed === 'draft' ? a.terminalEditor() : undefined;
+		editor?.key('a', 'also look at the foo');
 		const wrapped = a.tool("boss_wrap", { summary: "Shipped MP-3." });
 		if (typed) { await until(() => a.dialogs.length === 1, "the boss is asked"); a.dialogs[0]!.settle(true); }
+		if (editor) {
+			assert.match(textOf(await wrapped), /did not close/);
+			assert.equal(a.stopped, false); assert.equal(editor.read(), 'also look at the foo');
+			await reset(); continue;
+		}
 		assert.match(textOf(await wrapped), /Wrapped up: the tower has your summary: your board line/);
 		assert.equal(a.dialogs.length, typed ? 1 : 0);
 		const told = world.broker.delivered.filter((d) => d.message.includes("wrapped up"));
@@ -600,6 +652,7 @@ test("main.md holds no wrap-up rule: the nudge carries every step, and boss_wrap
 	assert.ok(!main.includes("leave the board cleared."), "todo pool B4: the line goes with the todos and the session");
 	for (const step of ["answer the intercom asks you owe", "remove the worktrees you made", "complete or delete every todo", "stop your monitors and loops", "write a daily memory entry if you have a memory tool", "call boss_wrap with a summary"]) assert.ok(NUDGE_TEXT.includes(step), step);
 	assert.match(WRAP_DESCRIPTION, /auto mode approves/);
+	assert.doesNotMatch(WRAP_DESCRIPTION, /show_doc/);
 });
 
 // A worker opened for a teammate's device (docs/specs/2026-11-26-ally-workers.md): idle 15 minutes with nothing running, one nudge to finish or send its final report, under auto mode too; never the coordinator's.

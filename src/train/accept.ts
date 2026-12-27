@@ -25,7 +25,7 @@ const text = (value: unknown, max = 1000): value is string => typeof value === "
  * `car` names. `app:` is the same field under its plain name (0.77.3); a slip may give either, or both when they agree.
  * `then:` (one line per step, or `none`) is what the sender still does after the landing, and `todo:` the todo the car carries (docs/specs/2026-12-23-car-settle.md): both are the sender's own, so the train reads neither.
  */
-export const SLIP_KEYS = ["car", "app", "tickets", "branch", "head", "tested-on", "review", "risk", "light", "migrations", "lane", "deploy", "departs", "accept", "uat", "auth", "coordinator", "needs", "changelog", "then", "todo"];
+export const SLIP_KEYS = ["car", "app", "tickets", "branch", "head", "tested-on", "review", "risk", "light", "migrations", "lane", "deploy", "departs", "accept", "uat", "auth", "coordinator", "needs", "changelog", "then", "handoff", "todo"];
 const REQUIRED_FIELDS = ["car", "tickets", "branch", "head", "tested-on", "review", "risk", "migrations", "lane", "deploy", "accept", "auth", "coordinator"];
 const missingField = (key: string) => `sb: the slip has no ${key}: field`;
 /** Only for a new slip. Manifest reads and server restarts still accept older receipts. */
@@ -137,7 +137,7 @@ function slipParts(text: string): { slip: boolean; lines: string[] }[] {
 	return parts;
 }
 /** A message with each of its slips as `of` rewrites it; the words around them stay, and so does a message it changes nothing in. */
-function mapSlips(text: string, of: (block: string) => string): string {
+export function mapSlips(text: string, of: (block: string) => string): string {
 	const out = slipParts(slipLines(text)).map(({ slip, lines }) => (slip ? of(lines.join("\n")) : lines.join("\n"))).join("\n");
 	return out === slipLines(text) ? text : out;
 }
@@ -150,11 +150,11 @@ export function withSlipTodos(text: string, of: (slip: ParsedSlip) => string | u
 	});
 }
 /** The keys of a slip that only its sender and the sb server read. sb 0.186.0 refuses a slip that has one, so a slip goes without them to whoever has not shown that it takes them. */
-export const SENDER_KEYS = ["then", "todo"] as const;
+export const SENDER_KEYS = ["then", "todo", "handoff"] as const;
 const SENDERS = new RegExp(`^\\s*(?:${SENDER_KEYS.join("|")}):`, "i");
 /** A message whose slips leave out the keys of `SENDER_KEYS`. */
-export const withoutSenderKeys = (text: string): string => mapSlips(text, (block) => block.split("\n").flatMap((line) => {
-	const parts = /^\s*(?:risk|then):/i.test(line) ? [line] : segments(line).parts, kept = parts.filter((p) => !SENDERS.test(p));
+export const withoutSenderKeys = (text: string, onlyHandoff = false): string => mapSlips(text, (block) => block.split("\n").flatMap((line) => {
+	const parts = /^\s*(?:risk|then):/i.test(line) ? [line] : segments(line).parts, kept = parts.filter((p) => !(onlyHandoff ? /^\s*handoff:/i : SENDERS).test(p));
 	return kept.length === parts.length ? [line] : kept.length ? [kept.join(" | ")] : [];
 }).join("\n"));
 
@@ -222,7 +222,7 @@ export function asksTrain(value: string): { word: string; phrase: string } | und
 const matched = (where: string, a: { word: string; phrase: string }) => `${where}, matched ${JSON.stringify(a.word)} with ${JSON.stringify(a.phrase)}`;
 
 /** Slip keys whose value is read by its own rule and not as free text: the commit and id fields, `departs` and `accept` (parsed to a closed grammar and a `.json` name), `uat` (always refused), and the sender's own `then` and `todo`. */
-const NOT_SCANNED = new Set(["head", "tested-on", "coordinator", "departs", "accept", "uat", "needs", "changelog", "then", "todo"]);
+const NOT_SCANNED = new Set(["head", "tested-on", "coordinator", "departs", "accept", "uat", "needs", "changelog", "then", "handoff", "todo"]);
 const base = (path: string) => path.split(/[\\/]/).pop() ?? path;
 const namesCheckpoints = (path: string) => base(path).toLowerCase().split(/[^a-z0-9]+/).some((token) => /^(checkpoints?|conditions?)$/.test(token));
 

@@ -10,6 +10,7 @@ import { trustDir } from '../trust/files.ts';
 import { monitorSource } from './monitor.ts';
 import { recoverOffer, releaseHeir, retryHandoff, savePending, unresolvedHandoff } from './pending.ts';
 import { verifyHeir } from './receipt.ts';
+import { owedInput } from '../waitparking.ts';
 
 export interface Delivery {
 	listen(): void;
@@ -43,7 +44,10 @@ export async function handoff(k: Pick<Kit, 'pi' | 's' | 'guiDir' | 'me' | 'cfg'>
 	let target = previous;
 	function offer(to: string, tab: string, pane: string) {
 		const active = check(); // a new tab can take time to start
-		target = { from, file: s.file ?? null, to, tab, pane, handoff: request.handoff, through: request.through, todos: request.todos, delivered: !!previous };
+		const owed = previous || s.turnFrom !== undefined ? undefined : owedInput(s);
+		request.unanswered = owed?.text;
+		const forwardedInput = previous?.forwardedInput ?? owed?.id;
+		target = { from, file: s.file ?? null, to, tab, pane, handoff: request.handoff, through: request.through, todos: request.todos, delivered: !!previous, ...(forwardedInput && { forwardedInput }) };
 		writeHeir(guiDir, from, to, cfg.now());
 		// A live retry does not reset the original carry's deadline or reinstate one the successor already imported.
 		const rolledBack = previous && previous.file === undefined && !previous.returned && !readCarry(guiDir, to); // older sb removed the carry on refusal
@@ -75,7 +79,7 @@ export async function handoff(k: Pick<Kit, 'pi' | 's' | 'guiDir' | 'me' | 'cfg'>
 		await verifyHeir(k, { ...next, transferId });
 		current();
 		if (!transferId && check()) throw new Error('Monitor work started during handover');
-		commitHandoff(k, next, transferId);
+		commitHandoff(k, next, transferId, target!.forwardedInput);
 		return next;
 	} catch (error) {
 		if (!target || s.stopped || me() !== from || (target.file !== undefined && (s.file ?? null) !== target.file)) throw error;
@@ -94,8 +98,8 @@ export async function handoff(k: Pick<Kit, 'pi' | 's' | 'guiDir' | 'me' | 'cfg'>
 	}
 }
 
-export function commitHandoff({ pi, s, cfg, guiDir, me }: Pick<Kit, 'pi' | 's' | 'cfg' | 'guiDir' | 'me'>, next: Pick<Successor, 'main' | 'tab' | 'pane'>, transferId?: string) {
-	const successor = { pane: next.pane, tab: next.tab, at: cfg.now(), main: next.main, ...(transferId && { transferId }) };
+export function commitHandoff({ pi, s, cfg, guiDir, me }: Pick<Kit, 'pi' | 's' | 'cfg' | 'guiDir' | 'me'>, next: Pick<Successor, 'main' | 'tab' | 'pane'>, transferId?: string, forwardedInput?: string) {
+	const successor = { pane: next.pane, tab: next.tab, at: cfg.now(), main: next.main, ...(transferId && { transferId }), ...(forwardedInput && { forwardedInput }) };
 	pi.appendEntry(ENTRY, { successor, pendingTransfer: null });
 	s.saved.successor = successor;
 	s.handedHere = { from: me(), to: next.main };

@@ -60,6 +60,20 @@ async function rig(tasks = mixed(), auto = true, project = repos().sb, entries?:
 	return { a, ledger, store, state, project, reset, away, control, tool, reports, notice, dialog, clean };
 }
 
+for (const outcome of ['stop', 'error', 'new message during the final read']) test(`save waits for the answer before moving a live batch: ${outcome}`, async () => {
+	const w = await rig(mixed(), false), { a } = w;
+	a.idle = false; await a.fire('agent_start');
+	a.transcript.push({ type: 'message', message: { role: 'user', content: 'Save my list and wrap up.' } });
+	const tool = w.tool('save'); (await w.dialog(0)).settle(true);
+	assert.match(text(await tool), /after.*answer/); w.clean();
+	a.transcript.push({ type: 'message', message: { role: 'assistant', content: [], stopReason: outcome === 'error' ? 'error' : 'stop' } });
+	if (outcome.startsWith('new')) a.on('todo:move-capable', () => { a.transcript.push({ type: 'message', message: { role: 'user', content: 'Wait.' } }); });
+	a.idle = true; await a.fire('agent_settled');
+	await until(() => a.stopped || a.sent.some(m => m.customType === 'straw-boss-close-refused'), 'save after the answer');
+	if (outcome !== 'stop') w.clean();
+	else { assert.equal(w.control.calls, 1, w.notice()); assert.equal(w.reports().length, 1, w.notice()); assert.equal(a.stopped, true); }
+});
+
 test("command completion, busy, unknown and Escape never select a default or start a turn", async () => {
 	const w = await rig(), { a } = w;
 	assert.deepEqual(a.commands.get("boss")!.getArgumentCompletions!("wrap")?.map(i => i.value), ["wrap", "wrap save", "wrap leave"]);

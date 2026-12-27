@@ -1,4 +1,5 @@
 import { iso } from "./phrase.ts";
+import { carDuty } from './carduty.ts';
 import { roleFiles, wakeParked } from '../roles.ts';
 import { addEntry, cutText } from "./logbook.ts";
 import { createHash } from "node:crypto";
@@ -33,6 +34,8 @@ export type Intercom = Pick<IntercomLike, "listSessions" | "send">;
 export interface NoticeDeps {
 	book: CarBook;
 	stateDir?: string;
+	head?(): string | undefined;
+	duty?(project: string, workspace: string): Promise<{ checkout: string; lead?: string } | undefined>;
 	wrap?: { ended(id: string): Promise<boolean>; logDir: string };
 	now(): number;
 	/** The server's own intercom connection; undefined while the broker is not connected. */
@@ -92,6 +95,7 @@ export class CarNotices {
 				await this.d.todos?.correct();
 				for (const item of this.d.book.pending()) await this.step(item);
 				for (const u of this.d.book.lapsed()) await this.lapsed(u);
+				await carDuty(this.d);
 				await this.d.after?.();
 			} while (this.again);
 		} finally { this.busy = false; }
@@ -109,6 +113,8 @@ export class CarNotices {
 			return !!next && next !== id && ended(next);
 		};
 		if (wrap && await wrapped(file.coordinator, wrap.ended)) {
+			// The duty sweep owns rework and the single wake. Leave the reopen move for the revived ledger.
+			if (file.handoff && state !== 'received' && this.d.duty) return this.record(item);
 			// Its list is closed: a receipt or a landing needs nobody, what is still to do goes to the pool, and only a car that came back (or steps the pool did not take) wakes the tower.
 			if (this.needsNobody(item) || (state === "landed" && await this.toPool(item))) this.record(item, true);
 			else if (entry.by.workspace) await this.escalate(item, "", "wrapped");
@@ -180,8 +186,9 @@ export class CarNotices {
 	}
 
 	/** How a session that moves its own todos hears of a state (cartodos.ts); undefined for one that does not, which is told as it always was. */
-	private voice(session: string, { entry }: Item): Voice | undefined {
+	private voice(session: string, { entry, file }: Item): Voice | undefined {
 		const todos = this.d.todos;
+		if (file.handoff && entry.state === 'landed' && todos) return todos.voice(entry, session);
 		return todos && (todos.settles(session) ? todos.voice(entry, session) : todos.early() ? { wait: true } : undefined);
 	}
 	/** Nobody is sent this state, and no gate waits for it any more. A landing whose sender is gone is a line in the logbook; `waived`: a sender that comes back still hears it. */
@@ -239,7 +246,7 @@ export class CarNotices {
 
 	/** `whole`: with the steps of the head's other apps, which nobody else is told of. The notice line of a state, with the train it concerns (the received state of the same car names it), and the coordinator's next step: the same words when the tower relays it (RV-F002). */
 	private line(item: Item, voice?: Voice, whole = false): string {
-		const { file, entry } = item, line = stateLine(file, entry), steps = entry.state !== "landed" ? undefined : file.then?.length && !whole ? file.then.join("; ") : this.steps(item)?.lines.slice(1).join("; ");
+		const { file, entry } = item, line = stateLine(file, entry), steps = entry.state !== "landed" || file.handoff ? undefined : file.then?.length && !whole ? file.then.join("; ") : this.steps(item)?.lines.slice(1).join("; ");
 		const by = this.d.todos?.replaced(entry), next = voice && "next" in voice ? voice.next : by && replacedWord(by, by.from === file.coordinator);
 		return next ? `${line.replace(/[\s.]+$/, "")}. ${next}` : `${withNext(entry.state, line)}${steps ? ` You still do: ${steps}` : ""}`;
 	}
@@ -266,6 +273,8 @@ export class CarNotices {
 			if (done.delivered) return;
 			why = `${why}; its successor ${next} did not take it (${done.attempt.answer ?? done.attempt.outcome})`;
 		}
+		// The duty routes a handoff's repair, but only after the normal second look and successor delivery.
+		if (file.handoff && state !== 'received' && this.d.duty) return this.record(item);
 		const to = this.d.tower(workspace), by = entry.by;
 		// A later slip that waits for its answer has nobody left to ask for it. An item stays with a live main that has it, and nobody else tells that main.
 		const later = this.d.todos?.replaced(entry), pooled = absent && state !== "landed" ? this.d.item?.(file) : undefined, keeper = pooled?.by && !(await this.d.wrap?.ended(pooled.by)) ? await this.ifLive(pooled.by) : undefined;

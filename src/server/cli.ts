@@ -262,7 +262,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 			} finally { await client.disconnect(); }
 		});
 		if (command === "worktrees") {
-			const report = await scanWorktrees({ root: worktreeRoot(env), now: ctx.now, sessions, panes: async () => { worktreeScope(slot); return panes(run); } }, flags.apply === true);
+			const report = await scanWorktrees({ slot, root: worktreeRoot(env), now: ctx.now, sessions, panes: async () => { worktreeScope(slot); return panes(run); } }, flags.apply === true);
 			if (flags.json) json(report); else out(`${formatWorktrees(report)}\n`);
 			return report.failures.length || report.problems.length ? 1 : 0;
 		}

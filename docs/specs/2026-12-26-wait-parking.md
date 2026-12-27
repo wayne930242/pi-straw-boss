@@ -6,7 +6,11 @@ The reminder names waits it cannot verify and offers parking only after the same
 Each open todo needs an open `waitsOn` link, or `waitsOn: "timer"` with `until` for a date that needs nobody's answer.
 A check command can cover a dated todo without a marker.
 A date alone proves nothing about what the main needs.
-A question in any assistant message since the last user message or answer keeps the pane open, even if a reminder or intercom message followed it. So does a page opened for the boss with no answer from it. Only quoted lines are left out when looking for a question; a question mark in code counts.
+For automatic parking or an idle reminder, sb looks for `?` or `？` anywhere in the last normal answer or a page shown since the boss last wrote.
+Either keeps the tab open without a reminder.
+Explicit parking skips both checks but still needs a normal reply to the boss's last message and no unanswered part of a question form.
+Automatic parking also requires ten minutes idle and thirty minutes since the boss last wrote, including by phone, form or page comment.
+The same checks apply immediately before quitting.
 An open boss card blocks ordinary wrap. To park, the main must name that card in `park.boss.card` and cover every outstanding question in `need`.
 Ready work, an unclear wait, a lead or another duty, a draft, queued input, an occupied resource line, a dirty checkout or anything the wrap probe finds running rules out parking.
 The coordinator checks its current folder and recorded worktrees. It must be able to reach the server, with tower runs enabled, and the existing revive checks must accept the session file in this workspace.
@@ -14,7 +18,10 @@ The coordinator checks its current folder and recorded worktrees. It must be abl
 ## From the last turn to the next
 
 1. `boss_wrap {park: {until, why, watch?}}` requests a pause, not a wrap.
-   The main keeps the request in memory until the turn settles.
+   As with a wrap, the main waits for the turn to settle, including any retries by pi.
+   If pi restarts first, sb reports the unfinished request without repeating it.
+   A normal stop counts even without words.
+   A failed or interrupted turn cancels the request and tells the main that it did not park.
    New input or `park: false` cancels it until pi commits to quitting.
    After that, incoming text wakes the session: pi keeps a started message in the transcript, and sb saves input it intercepted before the message started.
    Above 100,000 context tokens, try one compaction before closing. Failure does not cancel the pause.

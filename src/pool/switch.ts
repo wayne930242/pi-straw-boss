@@ -34,7 +34,7 @@ export async function switchReport({guiDir:dir,cfg,me,s,pi}:Kit,ctx:ExtensionCon
   }
   if(s.saved.pendingTransfer!==h||me()!==id||s.stopped||s.closing||!outcome)throw Error('unconfirmed successor');
   if(outcome==='closed'){if(h.transferId)throw Error('successor has custody');releaseHeir(kit,h,true);savePending(kit,null);}
-  else{commitHandoff(kit,{main:h.to,tab:h.tab,pane:h.pane},h.transferId);took!(h.to);}
+  else{commitHandoff(kit,{main:h.to,tab:h.tab,pane:h.pane},h.transferId,h.forwardedInput);took!(h.to);}
   return {outcome,to:h.to,silent};
  };
  const left=s.saved.pendingTransfer,mark=/give-files[\\/](p_[a-z2-7]+)[\\/]switch-([0-9a-f]+)\.md$/.exec(left?.handoff??''),owner=mark&&findItem(dir,mark[1]!)?.item;

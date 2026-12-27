@@ -1,6 +1,7 @@
 import type { CapTask } from "./capacity.ts";
 import { isWorkOf, namesOther, namesTicket } from "./carline.ts";
-import { type ParsedSlip, withoutSenderKeys, withSlipTodos } from "./train/accept.ts";
+import { handoffText } from './train/handoff.ts';
+import { mapSlips, parseSlip, type ParsedSlip, withoutSenderKeys, withSlipTodos } from "./train/accept.ts";
 
 // The todo a car carries (docs/specs/2026-12-23-car-settle.md, "The rule"): a sender may name it on the slip as it knows it (`todo: #12`), and sb writes the one in progress when it names none. The slip leaves with the todo's uid,
 // since a list number means nothing to the train, and in the sender's own list `clear` gives it to another todo.
@@ -25,11 +26,19 @@ function ownTodo({ tickets }: ParsedSlip, todos: readonly SlipTodo[]): SlipTodo 
 }
 
 /** How a session's slips go out. A server that has not shown it takes the sender's own lines (0.186.0, which stays while a train runs, refuses a slip for them) gets none, and what they say stays the sender's to do. `rides`: this session's cars that ride or landed (`rideOf`), from a server that takes them. */
-export const slipsOf = (o: { rides(): Promise<ReadonlySet<string> | undefined>; todos(): readonly SlipTodo[]; me(): string }) => async (message: string): Promise<{ message: string; note?: string }> => {
+export const slipsOf = (o: { rides(): Promise<(ReadonlySet<string> & { handoff?: boolean }) | undefined>; todos(): readonly SlipTodo[]; me(): string }) => async (message: string): Promise<{ message: string; note?: string }> => {
 	const rides = await o.rides();
-	if (rides) return slipTodos(message, o.todos(), o.me(), rides);
+	if (rides?.handoff === false) {
+		const legacy = slipTodos(withoutSenderKeys(message, true), o.todos(), o.me(), rides);
+		return { ...legacy, note: [legacy.note, 'This server takes then: and todo: but not handoff:. Your steps stay yours after landing.'].filter(Boolean).join(' ') };
+	}
+	if (rides) return slipTodos(mapSlips(message, block => {
+		const { fields, then } = parseSlip(block);
+		handoffText(fields.handoff, then);
+		return then && !then.length && fields.handoff === undefined ? `${block}\nhandoff: none` : block;
+	}), o.todos(), o.me(), rides);
 	const plain = withoutSenderKeys(message);
-	return { message: plain, ...(plain === message ? {} : { note: "It went without its then: and todo: lines, which this computer's sb server does not take yet: keep the todo open, and do those steps yourself after the landing." }) };
+	return { message: plain, ...(plain === message ? {} : { note: "It went without its then:, handoff: and todo: lines, which this computer's sb server does not take yet: keep the todo open, and do those steps yourself after the landing." }) };
 };
 /** The message with the todo of each of its slips, and what the sender is told of it. A car that rides has its todo: a slip of it sent again changes that only by naming one. */
 export function slipTodos(message: string, todos: readonly SlipTodo[], me: string, rides: ReadonlySet<string> = new Set()): { message: string; note?: string } {

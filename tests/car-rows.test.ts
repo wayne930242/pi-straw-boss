@@ -139,6 +139,12 @@ for (const state of ["landed", "dropped"] as const) test(`a ${state} car outlive
 	} finally { car.done(); }
 });
 
+test('CH2-F003: a replaced head stops holding the wrap even after the server forgets the forward', async () => {
+	const w = world(() => []); w.shared(w.slip); w.tick(MIN);
+	w.shared(w.slip.replace(SHA_C, SHA_B)); w.tick(REMIND_MS); await w.rows.refresh();
+	assert.deepEqual(w.rows.sentHere(), [`rest-api-v3 ${SHA_B}`]);
+	assert.deepEqual(w.sent.map(s => s.message.details), [{ app: 'rest-api-v3', head: SHA_B, tickets: ['MP-5810'] }]);
+});
 test("a resent slip passes 15 minutes while the coordinator is busy, then is received before its follow-ups run", async () => {
 	let held: CarFact[] = [];
 	const w = world(() => held);
@@ -184,15 +190,17 @@ test("/boss cars prints the rows with their times under their todos, Other cars 
 test("the server's cars-rows takes a session id and answers the rows of that session alone", async () => {
 	const rows = (session: string) => [fact(), fact({ id: "o", coordinator: "other", integrator: "x" })].filter((c) => c.coordinator === session || c.integrator === session);
 	const cars = { book: {} as never, notices: {} as never, rows };
-	assert.deepEqual(await carsReply(cars, { cmd: "cars-rows", session: ME }), { ok: true, takes: ["then", "todo"], cars: [fact()] });
+	assert.deepEqual(await carsReply(cars, { cmd: "cars-rows", session: ME }), { ok: true, takes: ["then", "todo", "handoff"], cars: [fact()] });
 	assert.deepEqual(await carsReply(cars, { cmd: "cars-rows", session: 42 } as never), { ok: false, error: "sb: cars-rows needs a session id" });
 });
 
 test("a slip asks which of the session's cars ride or landed, and gets none from a server that does not take the sender's own lines", async () => {
 	const cars = [fact(), fact({ id: "b", head: "b".repeat(40), phase: "landed" }), fact({ id: "c", head: "c".repeat(40), phase: "returned" })];
-	let reply: Record<string, unknown> | undefined = { ok: true, takes: ["then", "todo"], cars };
+	let reply: Record<string, unknown> | undefined = { ok: true, takes: ["then", "todo", "handoff"], cars };
 	const rows = registerCarRows({ pi: { on() {}, events: { on() {}, emit() {} }, sendMessage() {} } as never, me: () => ME, enabled: () => true, call: (async () => reply) as never, branch: () => [], lang: () => "en", now: () => 0, every: 0, held: new Map() });
 	assert.deepEqual([...(await rows.rides())!], [`${fact().app} ${fact().head}`, `${fact().app} ${"b".repeat(40)}`]);
+	reply = { ok: true, takes: ['then', 'todo'], cars };
+	assert.deepEqual([...(await rows.rides())!], [`${fact().app} ${fact().head}`, `${fact().app} ${'b'.repeat(40)}`]);
 	for (reply of [{ ok: true, cars }, { ok: true, takes: ["then"], cars }, { ok: false, error: "x" }, undefined]) assert.equal(await rows.rides(), undefined);
 });
 

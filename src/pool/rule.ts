@@ -70,6 +70,7 @@ export type Links = (token: string) => LinkState | undefined;
  * Other blocks take precedence over waits. Return only a category, never the store's raw text or tokens. */
 export function claimBlock(it: Item, pool: readonly Item[], now: number, who: string | undefined, link: Links, opening = false): "other" | "time" | "waits" | undefined {
 	// A dispatched item (tower dispatch D2, rule kept as today, RV-F019): only the offered lineage while its offer is pending or after its return, else only an opener's claim; never once withdrawn or held.
+	if (who && it.dispatch?.authors?.includes(who)) return 'other';
 	if (it.dispatch && (it.state !== "open" || it.dispatch.withdrawn || it.dispatch.held || (opening ? it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome === undefined) : !it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome !== "failed" && o.to === who)))) return "other";
 	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return "other";
 	const states = new Map(pool.map((x) => [x.id, x.state]));

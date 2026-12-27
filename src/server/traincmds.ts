@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { availableParallelism, devNull, homedir, loadavg, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
+import { handoffText } from '../train/handoff.ts';
 import { checkAcceptRef, checkCar, checkEvidence, missingSlipFields, parseAppAccept, parseSlip } from "../train/accept.ts";
 import { ancestorIn, readInput } from "../train/acceptfile.ts";
 import { archivedCar, archiveIndex, namedTrain, readArchived, readTrain } from "../train/archive.ts";
@@ -123,6 +124,7 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 		if (slip?.refusal) refusals.push(slip.refusal);
 		if (!setting.ok) refusals.push(setting.refusal);
 		const parsed = slip?.text !== undefined ? parseSlip(slip.text) : undefined, fields = parsed?.fields;
+		if (parsed) try { handoffText(parsed.fields.handoff, parsed.then); } catch (error) { refusals.push((error as Error).message); }
 		if (fields) refusals.push(...missingSlipFields(fields));
 		// An open deploy note can swallow a required field and prevent checkCar from running.
 		if (refusals.length && parsed && !Array.isArray(parsed.deploy) && !refusals.includes(parsed.deploy.refusal)) refusals.unshift(parsed.deploy.refusal);
@@ -159,7 +161,7 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 				refusals.push(...heads.refusals);
 				for (const warning of heads.warnings) io.err(`${warning}\n`);
 				// The form asks for it (docs/specs/2026-12-23-car-settle.md); a slip without it is as good as before.
-				if (parsed!.then === undefined) io.err("sb: note: the slip has no then: line. Add one line per step you still do after the landing (then: <step>), or then: none; sb brings them back as a new todo when the car lands.\n");
+				if (parsed!.then === undefined) io.err("sb: note: the slip has no then: line. Add one then: <step> per acceptance step and handoff: <absolute path>, or then: none.\n");
 			}
 		}
 	}

@@ -90,9 +90,10 @@ test('a late first ask is brought forward for a night deadline, but an unspecifi
 test('a parked reply through the command center covers the earlier question, ordinary mail does not', async () => {
 	const w = await rig();
 	const mail = (text: string, dlv?: string) => ({ type: 'custom_message', customType: 'intercom_message', details: { message: { content: { text: `sb: you parked this conversation at noon.\n${keptText([{ from: 'center', at: w.now, text, dlv }])}` } } } });
-	w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: 'Which file?' } }, mail('Other news.'));
-	await assert.rejects(w.ask(), /unanswered/);
+	w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: 'Which file?', stopReason: 'stop' } }, mail('Other news.'));
+	assert.doesNotMatch(String((await w.look())[0]?.content), /boss_wrap/);
 	w.a.transcript.push(mail(`The boss's words through the command center at noon: "blue.csv"`, '0123456789abcdef'));
+	await assert.rejects(w.ask(), /unanswered/); w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: 'Got it.', stopReason: 'stop' } });
 	await w.ask(); await w.a.tool('boss_wrap', { park: false });
 });
 test('card alone gets an idle parking hint', async t => {
@@ -103,16 +104,14 @@ function seat(dir: string) {
 	const r = commandRecord(dir), lock = r.lock('holder'); assert.ok(lock.ok);
 	r.write({ at: Date.now(), holder: 'holder', parkRounds: true }); return lock.release;
 }
-test('only his named wait moves to the seat; an uncovered question, another todo, or vacancy keeps the tab', async t => {
+test('only his named wait moves to the seat; another todo or vacancy keeps the tab', async t => {
 	const w = await rig('boss'), input = { boss: { ...boss, todo: 1, askAt: w.when(3) } };
 	await assert.rejects(w.ask(input), /command center/i);
 	const leave = seat(w.dir); t.after(leave);
 	await assert.rejects(w.ask(), /unclear/);
 	await assert.rejects(w.ask({ boss: { ...boss, todo: 1, need: '' } }), /need/);
 	await assert.rejects(w.ask({ boss }), /unclear/);
-	w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: 'Which file?\nWhich account?' } });
-	await assert.rejects(w.ask({ boss: { ...input.boss, need: 'Which file?' } }), /unanswered/);
-	await w.ask({ boss: { ...input.boss, need: 'Which file?\nWhich account?' } });
+	await w.ask(input);
 	leave(); await w.a.fire('agent_settled'); await until(() => w.a.notices.some(x => x.text.includes('Not parked')), 'seat rechecked');
 	assert.equal(loadRecord(w.role)?.park, undefined);
 });
@@ -140,8 +139,13 @@ test('one failed compaction still parks the same file with all links and the ear
 	assert.equal(readItems(w.dir, poolKey(w.cwd).key).length, 0); assert.ok(existsSync(w.file));
 });
 test('cancel an accepted pause with new input or an explicit withdrawal', async () => {
-	const w = await rig(); await w.ask(); await w.a.tool('boss_wrap', { park: false }); await w.a.fire('agent_settled');
+	const w = await rig(); await w.ask();
+	const notices = () => w.a.sent.filter(m => m.customType === 'straw-boss-close-refused');
+	await assert.rejects(w.a.tool('boss_wrap', { summary: 'Finished.' }), /pending pause/);
+	await w.a.tool('boss_wrap', { park: false }); await w.a.fire('agent_settled');
+	assert.equal(notices().length, 0);
 	await w.ask(); await w.a.fire('input', { source: 'interactive', text: 'correction' }); await w.a.fire('agent_settled');
+	assert.equal(notices().length, 1); assert.match(String(notices()[0]!.content), /Not parked/);
 	assert.equal(w.a.stopped, false); assert.equal(loadRecord(w.role)?.ended, undefined);
 });
 test('a queued local intercom message asks to wake the parked owner but is not copied into the role', async () => {
@@ -225,22 +229,24 @@ test('a timer requires until; a timer or a valid link decides without reading th
 	}
 });
 
-for (const texts of [['要直接部署到正式機嗎？', '收到，車已落地。'], ['要直接部署到正式機嗎？', '好，我留著等。'], ['要用哪個方案？\n1. A\n2. B'], ['要直接部署到正式機嗎？你決定後我就動手。'], ['請決定：\n1. 部署\n    - 要直接部署到正式機嗎？'], ['請決定：\n- 部署\n\t- 要直接部署到正式機嗎？'], ['```npm run x```\n要部署到正式機嗎？'], ['```\nnpm run x\n要部署到正式機嗎？'], ['1. ```sh\n   x\n   ```\n   要部署到正式機嗎？\n2. ```sh\n   y\n   ```']]) test(`an unanswered question survives other messages: ${texts.join(' ')}`, async () => {
+test('CH4-F001: a question holds the idle pause hint, not explicit parking', async () => {
 	const w = await rig();
-	for (const text of texts) w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text }] } }, { type: 'custom_message', customType: 'intercom' });
+	w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: '要部署嗎？', stopReason: 'stop' } });
 	assert.doesNotMatch(String((await w.look())[0]?.content), /boss_wrap/);
-	await assert.rejects(w.ask(), /unanswered question/);
-	w.a.transcript.push({ type: 'message', message: { role: 'user', content: '第二份。' } }); await w.ask();
+	await w.ask(); await w.a.tool('boss_wrap', { park: false });
+	w.a.transcript.push({ type: 'message', message: { role: 'user', content: '第二份。' } }); await assert.rejects(w.ask(), /unanswered/);
+	w.a.transcript.push({ type: 'message', message: { role: 'assistant', content: '收到。', stopReason: 'stop' } }); await w.ask();
 });
 
-test('a page opened for the boss keeps the tab until his answer comes back; a skipped question is not answered', async () => {
+test('CH4-F001: an open page blocks the reminder but not explicit parking; a skipped question blocks both', async () => {
 	const w = await rig(), say = (message: unknown) => w.a.transcript.push({ type: 'message', message });
 	say({ role: 'toolResult', toolName: 'show_doc', content: [] }); say({ role: 'assistant', content: '表單已經開在瀏覽器，請填完送出。' });
-	await assert.rejects(w.ask(), /open page/);
-	w.a.transcript.push({ type: 'custom_message', customType: 'better-show' }); await w.ask(); await w.a.tool('boss_wrap', { park: false });
+	assert.doesNotMatch(String((await w.look())[0]?.content), /boss_wrap/);
+	await w.ask(); await w.a.tool('boss_wrap', { park: false });
+	w.a.transcript.push({ type: 'custom_message', customType: 'better-show' }); await assert.rejects(w.ask(), /unanswered/); say({ role: 'assistant', content: 'Thanks.', stopReason: 'stop' }); await w.ask(); await w.a.tool('boss_wrap', { park: false });
 	say({ role: 'assistant', content: 'Which?' }); say({ role: 'toolResult', toolName: 'ask_user_question', details: { answers: [], unanswered: [1] } });
 	await assert.rejects(w.ask(), /unanswered question/);
-	say({ role: 'toolResult', toolName: 'ask_user', details: {} }); await w.ask();
+	say({ role: 'toolResult', toolName: 'ask_user', details: {} }); say({ role: 'assistant', content: 'Thanks.', stopReason: 'stop' }); await w.ask();
 });
 
 test('a ticket or pool item without a record here is refused; an open one with a record parks, a claimed ticket too', async () => {
@@ -253,15 +259,15 @@ test('a ticket or pool item without a record here is refused; an open one with a
 	for (const link of [`item:${item.id}`, 'ticket:EX-4', 'ticket:EX-5']) { await w.ask({ watch: [link] }); await w.a.tool('boss_wrap', { park: false }); }
 });
 
-test('quotations are not questions; a real tool or card answer counts, a cancellation does not', async () => {
+test('a real tool or card answer counts, a cancellation does not', async () => {
 	const w = await rig();
 	const say = (message: unknown) => w.a.transcript.push({ type: 'message', message });
-	const accept = async () => { await w.ask(); await w.a.tool('boss_wrap', { park: false }); };
-	say({ role: 'assistant', content: '```ts\na + b\n```\n> 何時？' }); await accept();
+	const accept = async () => { say({ role: 'assistant', content: 'Noted.', stopReason: 'stop' }); await w.ask(); await w.a.tool('boss_wrap', { park: false }); };
 	for (const toolName of ['ask_user_question', 'boss_wait_ask']) {
-		say({ role: 'assistant', content: 'Why?' }); say({ role: 'toolResult', toolName, details: { cancelled: true } });
-		await assert.rejects(w.ask(), /unanswered question/);
-		say({ role: 'toolResult', toolName, details: { answered: true } }); await accept();
+		say({ role: 'toolResult', toolName, details: { cancelled: true } });
+		await w.ask(); await w.a.tool('boss_wrap', { park: false });
+		say({ role: 'toolResult', toolName, details: { answered: true } });
+		await assert.rejects(w.ask(), /unanswered/); await accept();
 	}
 	say({ role: 'assistant', content: 'Proceed?' });
 	w.a.transcript.push({ type: 'custom_message', customType: 'intercom_message', details: { message: { content: { text: '[straw net from=tower id=sb-tower-wa role=tower kind=wait_card wait=W1] done' } } } });

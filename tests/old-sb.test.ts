@@ -20,10 +20,16 @@ const NEW_SLIP = `${slip({ accept: "none" })}\n${STEPS.map((s) => `then: ${s}`).
 const doing = [{ id: 3, uid: T1, subject: "T-15 fix", status: "in_progress" as const }];
 
 /** The slip as a session sends it while `answer` is the sb server's handler. */
-async function sent(answer: (request: never) => Promise<unknown> | undefined) {
+async function sent(file: string, answer: (request: never) => Promise<unknown> | undefined) {
 	const rows = registerCarRows({ pi: { on() {}, events: { on() {}, emit() {} }, sendMessage() {} } as never, me: () => COORD, enabled: () => true, call: (async (r: never) => await answer(r)) as never, branch: () => [], lang: () => "en", now: () => 0, every: 0, held: new Map() });
-	return slipsOf({ rides: rows.rides, todos: () => doing, me: () => COORD })(NEW_SLIP);
+	return slipsOf({ rides: rows.rides, todos: () => doing, me: () => COORD })(NEW_SLIP.replace('\nthen:', `\nhandoff: ${file}\nthen:`));
 }
+
+test('F012: a 0.194 server still receives each then line and the selected todo, not the handoff path', async () => {
+	const old = await sent('/unused/handoff.md', async () => ({ ok: true, cars: [], takes: ['then', 'todo'] }));
+	assert.equal(old.message, `${NEW_SLIP}\ntodo: ${T1}`);
+	assert.match(old.note!, /steps stay yours/);
+});
 
 test(`F002 a slip of this sb passes the door of an sb ${OLD} server, and its sender is told what stays its own`, { skip }, async () => {
 	type Ops = typeof import("../src/server/carops.ts"); type Accept = typeof import("../src/train/accept.ts"); type Check = typeof import("../src/train/slipcheck.ts");
@@ -31,11 +37,13 @@ test(`F002 a slip of this sb passes the door of an sb ${OLD} server, and its sen
 	const w = carWorld();
 	repo(w);
 	const door = (text: string) => [...accept.missingReceiptFields(text), ...(check.slipRefusals(text, COORD, w.checkout) as string[])];
-	const now = await sent((r) => carsReply({ book: w.book } as Cars, r));
+	const file = join(w.root, 'handoff.md');
+	writeFileSync(file, 'Visit the test page; expect the saved row.');
+	const now = await sent(file, (r) => carsReply({ book: w.book } as Cars, r));
 	assert.match(now.message, new RegExp(`then: ${STEPS[1]}\ntodo: ${T1}`));
 	assert.match(door(now.message).join("\n"), /not a slip field/, "the control: the old door refuses these lines");
 	for (const answer of [(r: never) => ops.carsReply({ book: w.book } as never, r), async () => undefined]) {
-		const old = await sent(answer);
+		const old = await sent(file, answer);
 		assert.deepEqual(door(old.message), []);
 		assert.equal(old.message, slip({ accept: "none" }), "and nothing else of the slip changed");
 		assert.match(old.note!, /keep the todo open, and do those steps yourself/);

@@ -209,7 +209,8 @@ test("merge train: main hands cars to sb with why shared; the tower handles deli
 	// 0.92.0 (just-in-time prompts): a slip's wait for the car notice is call_tower's result, the board's privacy and "not a report" board_set's description (tests/just-in-time.test.ts).
 	assert.match(SLIP_NOTE, /On the integrator's receipt, not this forward, sb hands the slip's todo over/);
 	// The sender's todo is sb's to move (docs/specs/2026-12-23-car-settle.md): no prompt asks a model to finish it.
-	assert.match(main, /`then:`: your steps after landing, or none\. sb moves the car's todo; no reports\..*ready.*boss_wrap.*car and head/);
+	assert.match(main, /`then:` steps after landing need `handoff: <absolute path>`; else `then: none`\. sb moves the car's todo; duty accepts\..*ready/);
+	assert.match(SLIP_NOTE, /duty owns acceptance.*ready work.*sb wraps naming car and head.*No reports/);
 	assert.doesNotMatch(main, /finish the car todo|only landing remains/);
 	assert.match(main, /To wrap, pool only `todo`-suggested waits/);
 	const plan = readFileSync(`${PROMPT_DIR}/planning.md`, "utf8");

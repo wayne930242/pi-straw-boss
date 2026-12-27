@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, constants, fstatSync, openSync, readSync, unlinkSync } from "node:fs";
+import { basename, join } from "node:path";
 import type { CarFile, LaterFields, NoticeRecord } from "../train/cars.ts";
 import { isObject } from "../train/spec.ts";
 import { writePrivate } from "../trainboard.ts";
@@ -19,7 +19,7 @@ export interface SavedLife { project: string; key: string; /** As 0.186.0 reads 
 export interface SavedBook { v: 3; savedAt: string; forwards: SavedForward[]; cars: SavedLife[] }
 /** What the load found: the content under a matching seal, or why the file is refused; neither when there is no file. */
 export interface Loaded { book?: unknown; refused?: string }
-export interface BookStore { load(): Loaded; save(book: SavedBook): void; /** The most bytes the file may hold, read and written. */ readonly maxBytes: number }
+export interface BookStore { load(): Loaded; save(book: SavedBook, retained?: ReadonlySet<string>): void; /** The most bytes the file may hold, read and written. */ readonly maxBytes: number }
 
 /** The cap of the copy: the save keeps the newest records under it (carkeep.ts `savedOf`) and the load refuses a file over it. */
 export const MAX_BOOK_BYTES = 16 * 1024 * 1024;
@@ -58,6 +58,14 @@ function readKey(dir: string): string | undefined {
 
 /** The store of the server whose folder is `dir`. `load` never throws; `save` throws when the copy would be over the cap or cannot be written (the book logs it and keeps its memory). */
 export function carStore(dir: string, maxBytes = MAX_BOOK_BYTES): BookStore {
+	// Only unlink generated copies from this store, after a successful replacement of the sealed book.
+	const copies = (book: unknown) => new Set(isObject(book) && Array.isArray(book.cars) ? book.cars.flatMap(row => {
+		const path = isObject(row) && isObject(row.later) && row.later.handoff;
+		if (typeof path !== 'string') return [];
+		const name = basename(path);
+		return path === join(dir, FOLDER, name) && /-[a-f0-9]{12}\.json-[a-f0-9-]{36}\.md$/.test(name) ? [path] : [];
+	}) : []);
+	let previous = new Set<string>();
 	return {
 		maxBytes,
 		load(): Loaded {
@@ -73,9 +81,9 @@ export function carStore(dir: string, maxBytes = MAX_BOOK_BYTES): BookStore {
 			if (!key) return { refused: "it has no seal key beside it" };
 			const want = macOf(key, outer.book);
 			if (!KEY_RE.test(outer.mac) || !timingSafeEqual(Buffer.from(outer.mac), Buffer.from(want))) return { refused: "its seal does not match its content (it was cut short or changed by something other than this server)" };
-			try { return { book: JSON.parse(outer.book) }; } catch { return { refused: "its sealed content is not JSON (corrupt)" }; }
+			try { const book: unknown = JSON.parse(outer.book); previous = copies(book); return { book }; } catch { return { refused: "its sealed content is not JSON (corrupt)" }; }
 		},
-		save(book: SavedBook): void {
+		save(book: SavedBook, retained?: ReadonlySet<string>): void {
 			let key = readKey(dir);
 			const text = JSON.stringify(book), sealed = (k: string) => `${JSON.stringify({ v: 3, mac: macOf(k, text), book: text })}\n`, size = Buffer.byteLength(sealed(key ?? "0".repeat(64)));
 			// Never a copy the next start would refuse: the caller keeps under the cap (`savedOf`), and this is the last word.
@@ -85,6 +93,13 @@ export function carStore(dir: string, maxBytes = MAX_BOOK_BYTES): BookStore {
 				writePrivate(keyPath(dir), `${key}\n`, dir);
 			}
 			writePrivate(bookPath(dir), sealed(key), dir);
+			const keep = copies(book);
+			for (const path of previous) if (!keep.has(path)) {
+				// The byte cap may have omitted a record the live book still holds.
+				if (retained?.has(path)) { keep.add(path); continue; }
+				try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') keep.add(path); }
+			}
+			previous = keep;
 		},
 	};
 }

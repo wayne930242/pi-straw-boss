@@ -52,6 +52,7 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		const text = `sb: reloaded by the command center (pass ${reloaded.pass}, sb ${reloaded.from} → ${cfg.version}).${kept.armed === true ? " Its monitors and loops stopped with the reload: arm again what this session minds." : ""}`;
 		pi.sendMessage({ customType: ENTRY, content: text, display: true }, { triggerTurn: false });
 	};
+	const blocked = () => s.fence?.reason ?? (s.saved?.pendingClose?.session === me() ? 'a wrap or pause is pending' : undefined);
 	const register = () => {
 		pi.on("agent_start", () => void (settled = false));
 		pi.on("agent_settled", () => void ((settled = true), fire()));
@@ -62,7 +63,8 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		handler: async (args, ctx) => {
 			if (!scheduled || args.trim() !== scheduled.token) return void ctx.ui?.notify?.("sb: no reload of this session is scheduled here; the command center's reload pass schedules one.", "info");
 			scheduled = undefined;
-			if (s.fence) return kit.tell(s.fence.reason, 'warning');
+			const reason = blocked();
+			if (reason) return kit.tell(reason, 'warning');
 			reloading = true;
 			try { await (ctx as ExtensionCommandContext).reload(); }
 			finally { reloading = false; }
@@ -70,13 +72,13 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 	});
 	async function ask(a: ReloadAsk, f: InProcess): Promise<{ accepted: boolean; reason?: string }> {
 		if (a.noteOnly) return (a.note && kit.tell(a.note), { accepted: false, reason: "note" });
-		const no = s.fence?.reason ?? d.refusal?.() ?? (s.isTower ? "a tower loads the new code with its next run" : undefined);
+		const no = blocked() ?? d.refusal?.() ?? (s.isTower ? "a tower loads the new code with its next run" : undefined);
 		if (no) return { accepted: false, reason: no };
 		if (scheduled) return { accepted: true };
 		if (f.busy || f.queued || f.dialog) return { accepted: false, reason: "busy" };
 		if (f.editor === undefined || f.editor.trim() !== "") return { accepted: false, reason: "editor" };
 		if ((f.monitors > 0 || loops()) && !a.armed) return { accepted: false, reason: "monitor" };
-		if ((await kids().catch(() => 1)) > 0 || s.fence) return { accepted: false, reason: s.fence?.reason ?? 'subagents' };
+		if ((await kids().catch(() => 1)) > 0 || blocked()) return { accepted: false, reason: blocked() ?? 'subagents' };
 		try {
 			mkdirSync(join(guiDir, "reload-self"), { recursive: true, mode: 0o700 });
 			writeFileSync(file(), JSON.stringify({ pass: a.pass, from: cfg.version, armed: a.armed, at: cfg.now() }), { mode: 0o600 });

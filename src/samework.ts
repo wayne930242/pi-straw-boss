@@ -4,7 +4,7 @@ import { clean } from "./boardtext.ts";
 import { agoText } from "./boardview.ts";
 import { newestCommit } from "./branchtip.ts";
 import { capDir, type MainCap, readCaps } from "./capacity.ts";
-import { repoOf } from "./gitdir.ts";
+import { repoAt, repoOf } from "./gitdir.ts";
 import type { Session } from "./intercom/session.ts";
 import { ticketKey } from "./owner.ts";
 import { capacityHits } from "./ownersources.ts";
@@ -26,8 +26,6 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const obj = (v: unknown): Json => (isObject(v) ? v : {});
 const boundOf = (task: Json): BoundRow | undefined => readBound([{ ...obj(obj(task.metadata).boundBranch), todo: task.id ?? 1 }])[0];
-/** The repository a binding names, as its git common dir. A launch stores that dir itself; a submodule's lies inside its superproject's, so it is not looked for from there up. */
-const repoAt = (repo: string) => repoOf(repo, ["HEAD", "objects"].every((f) => existsSync(join(repo, f))) ? repo : undefined);
 /** What a todo is work on: its ticket, and its branch in its repository, as they are compared. */
 function worksOn(task: Json) {
 	const ticket = ticketKey(obj(task.metadata).ticket), bound = boundOf(task), repo = bound && repoAt(bound.repo);

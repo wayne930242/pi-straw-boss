@@ -560,6 +560,23 @@ test("a main asked with interrupt aborts the turn it is in and answers busy; ask
 	assert.equal(results()[2]!.accepted, true);
 });
 
+for (const next of ['none', 'new message', 'Esc']) test(`CH4-F005: only the turn the tower interrupted can quit without an answer: ${next}`, async () => {
+	const { m } = await openedMain();
+	m.idle = false; await m.fire('agent_start');
+	const user = { type: 'message', message: { role: 'user', content: 'Fix the header.' } };
+	m.transcript.push(user);
+	if (next !== 'Esc') {
+		askMain(m, 'interrupt', { interrupt: true }); await untilWorld(() => results().length === 1, 'interrupt');
+		assert.equal(m.aborted, 1);
+	}
+	m.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'aborted' } });
+	m.idle = true; await m.fire('agent_settled', { aborted: true });
+	if (next === 'new message') m.transcript.push(user);
+	askMain(m, 'idle', { interrupt: true }); await untilWorld(() => results().at(-1)?.reqId === 'idle', 'stop');
+	assert.equal(results().at(-1)?.accepted, next === 'none');
+	if (next === 'none') await untilWorld(() => m.stopped, 'old main quits');
+});
+
 test("an interrupt does not end what an abort does not: a running subagent, a monitor, or an open dialog still refuse, and nothing is aborted", async () => {
 	const { m } = await openedMain();
 	m.idle = false;

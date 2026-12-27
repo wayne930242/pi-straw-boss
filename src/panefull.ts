@@ -92,7 +92,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		registerTrainSigns(kit, roles); // before even the bridge: pi awaits each session_start handler
 		registerRotationFence(kit);
 		// Closing is this session's own: the GUI asks its bridge, /boss close asks here, and only a session that runs this extension can (not a subagent).
-		let closeSelf: ((keepPane: boolean, normal?: import("./closing.ts").NormalEnd) => string | undefined) | undefined;
+		let closeSelf: ReturnType<typeof createClosing> | undefined;
 		// Dialogs go to the GUI in the sb server, whose gui.json (in this session's slot of the state directory) names its intercom session; no hub runs in a session.
 		let parking: Parking | undefined, lookAsk: Ask | undefined, runKind: (() => string | undefined) | undefined;
 		const reload = createReloadSelf(kit, { refusal: () => (runMode.active() ? "a tower run loads the new code with its next run" : undefined), changed: () => bridge.sync() });
@@ -161,10 +161,10 @@ export function createStrawBoss(deps: Deps = {}) {
 				if (s.lead && !s.stopped) mainDuty.change("standing", "the boss closed the lead", false);
 			}, error => kit.tell(String(error), "warning")) : undefined;
 			await Promise.allSettled([exit, closeout()]);
-		});
+		}, (): boolean => wrap.wrappedGuard());
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn, acceptsAbort: proof => trainGuard?.acceptsAbort(proof) === true });
 		const factory = factoryChannel(kit), leaveFactory = factoryExit(kit, reach, factory, () => Boolean(s.remoteOrigin || link.remoteScope()));
-		const wrap = createWrapUp(kit, { reportTo:link.reportTo,stopReport:async(device,main,request)=>String((await link.waitOp({op:'report-stop',device,main,request})).text),reach, factory, closeSelf, here: host.here,
+		const wrap = createWrapUp(kit, { reportTo:link.reportTo,stopReport:async(device,main,request)=>String((await link.waitOp({op:'report-stop',device,main,request})).text),reach, factory, closeSelf, here: host.here, sentHere: carRows.sentHere,
 			questions: async () => {
 				const [cards, answer] = await Promise.all([ownCards.list(), (cfg.ask ?? look?.ask)?.({ cmd: 'asks-rows', session: kit.me() }, { start: 'never' }).catch(() => undefined)]);
 				const ids = cards.filter(r => r.wait.state === 'open').map(r => r.wait.id);

@@ -12,9 +12,15 @@ import { checkObligations } from "./wrapobligations.ts";
 import { openAtWrap } from "./wraptodos.ts";
 
 const reply = (text: string, details: unknown) => ({ content: [{ type: "text" as const, text }], details });
+type WrapReply = ReturnType<typeof reply>;
+export interface AfterAnswer {
+	accept(commit: () => Promise<WrapReply>): Promise<WrapReply>;
+	check(): void;
+}
 export type WrapRequest = { mode: WrapMode; summary?: string; command: true; backlog?: never }
 	| { mode?: WrapMode; summary: string; command?: never; backlog?: string };
 export interface WrapDelivery {
+	cars?: string[];
 	lead?: true;
 	verify(): Promise<void>;
 	accepted(): void;
@@ -37,7 +43,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 	const { pi, cfg, guiDir, me, s } = kit;
 	const read = wrapReader(kit);
 	let askingPool: Promise<void> | undefined;
-	return async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal) => {
+	return async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal, handoff?: Pick<WrapDelivery, 'cars' | 'verify'>, afterAnswer?: AfterAnswer) => {
 		const { mode, backlog, command, summary } = request;
 		const retry = command ? "run /boss wrap again" : "call boss_wrap again";
 		if (mode !== undefined && (mode !== "save" && mode !== "leave" || backlog !== undefined)) throw new Error("mode must be save or leave, without backlog");
@@ -47,6 +53,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 		const initialList = mode ? structuredClone(read(session)) : undefined;
 		const check = () => {
 			signal?.throwIfAborted();
+			afterAnswer?.check();
 			const refused = d.refusal(line ?? mode ?? "", command);
 			if (refused) throw new Error(refused);
 			if (command && !c.isIdle()) throw new Error("A turn is running; wrap after it ends");
@@ -59,7 +66,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 		};
 		const notReady = async () => [...(planning ? [] : await openAtWrap(kit, session, cwd)), ...await running()];
 		const poolRead = () => poolAtWrap(guiDir, main, file, s.branch(), cfg.now());
-		const grant = !planning && !s.autoOn() && d.attended?.() !== false ? d.approval(c, session) : undefined;
+		const grant = handoff?.verify ?? (!planning && !s.autoOn() && d.attended?.() !== false ? d.approval(c, session) : undefined);
 		const why = await notReady();
 		const plan = async () => {
 			const current = await backlogPlan(kit, session, cwd, mode ? line : summary, mode, read);
@@ -87,8 +94,9 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			return { pool, timed, report: [mode ? first!.text : line, held, timed].filter(Boolean).join("\n"), notes: [held, timed, cleanup, missing].filter(Boolean).join("\n") };
 		};
 		const initial = pending(), { pool, report } = initial, title = `Wrap up ${d.name()}?`, question = `${report}\n\n${pool}`;
-		const approved = async (auto: boolean, unattended: boolean | "tower", asked: boolean) => {
-			if (!asked && !first) return d.finish(report, auto, unattended, initial.notes);
+		const commit = afterAnswer?.accept ?? ((run) => run());
+		const approved = (auto: boolean, unattended: boolean | "tower", asked: boolean) => commit(async () => {
+			if (!asked && !first && !afterAnswer) return d.finish(report, auto, unattended, initial.notes);
 			check();
 			first?.check();
 			const current = first ? await plan() : undefined;
@@ -96,6 +104,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			const since = await notReady();
 			check();
 			const latest = pending();
+			if (!asked && !(unattended === 'tower' ? d.towers() : unattended ? d.attended?.() === false : s.autoOn())) throw new Error('Automatic approval changed. Preview again.');
 			if ((latest.pool && latest.pool !== pool) || (mode && latest.report !== report)) since.push("unclaimed pool work or its worktrees changed");
 			if (current) since.push(...current.blockers);
 			if (since.length) {
@@ -128,7 +137,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 					if (reportedSave && s.file === file && c.sessionManager.getSessionId() === session) pi.appendEntry(ENTRY, { reportedSave });
 				},
 			});
-		};
+		});
 		if (grant) {
 			const verify = async () => {
 				await grant();
@@ -136,8 +145,11 @@ export function wrapFlow(kit: Kit, d: Steps) {
 				const held = poolRead();
 				if (held.pool || held.timed) throw new Error("unclaimed pool work");
 			};
-			try { await verify(); } catch (error) { missing = `Lead request did not approve this wrap: ${(error as Error).message}.`; }
-			if (!missing) return d.finish(report, false, false, initial.notes, { lead: true, saved: "", verify, accepted() {} });
+			try { await verify(); } catch (error) { if (handoff) throw error; missing = `Lead request did not approve this wrap: ${(error as Error).message}.`; }
+			if (!missing) return commit(async () => {
+				if (afterAnswer) await verify();
+				return d.finish(report, false, false, initial.notes, { ...(handoff ? { cars: handoff.cars } : { lead: true as const }), saved: "", verify, accepted() {} });
+			});
 			check();
 		}
 		if (!pool && s.autoOn()) return approved(true, false, false);

@@ -18,37 +18,111 @@ export const holdsPark = (p: Parked, now: number) => !p.failed || now < p.until;
 interface Row { id: number; subject: string; status: string; metadata?: unknown; description?: unknown }
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 /** Only facts about this conversation, never words from the todo or the reason for parking. */
-export function mustStayForBoss(facts: { questions: readonly string[]; branch?: readonly unknown[]; draft?: string }, boss?: BossWait): string | undefined {
+export function mustStayForBoss(facts: { questions: readonly string[]; branch?: readonly unknown[]; draft?: string; explicit?: boolean }, boss?: BossWait): string | undefined {
 	const rest = facts.questions.filter(q => !boss || (/^W\d+$/.test(q) ? q !== boss.card : !boss.need.split('\n').includes(q.trim())));
 	if (rest.length || boss?.card && facts.questions.filter(q => q === boss.card).length !== 1) return `waiting for the boss on ${rest.join(', ') || 'a uniquely named open card'}`;
 	if (facts.draft?.trim()) return 'unsent draft';
-	if (facts.branch && unanswered(facts.branch, boss?.need.split('\n'))) return 'unanswered question or open page to the boss';
+	if (facts.branch && unanswered(facts.branch, !facts.explicit)) return facts.explicit ? 'unanswered question on the form' : 'unanswered question or open page to the boss';
 }
-/** Only quoted lines are left out. A question mark in code keeps the tab open too: a parser that skips code can skip his question. */
-const question = (text: string, covered?: string[]) => text.split('\n').some(line => !/^\s*>/.test(line) && /[?？]/.test(line) && !covered?.includes(line.trim()));
+
+/** Explicit requests waive both clocks, never the obligation to answer the last boss input. */
+export function closeReason(f: { automatic: boolean; idle: number; since: number; answered: boolean }) {
+	if (!f.answered) return 'unanswered';
+	if (f.automatic && f.idle < 10 * 60_000) return 'idle';
+	if (f.automatic && f.since < 30 * 60_000) return 'recent';
+}
+const textOf = (content: unknown) => typeof content === 'string' ? content : Array.isArray(content) ? content.flatMap(p => object(p) && p.type === 'text' && typeof p.text === 'string' ? [p.text] : []).join('') : '';
+export function bossInput(e: unknown): boolean {
+	if (!object(e)) return false;
+	if (e.type === 'custom_message') {
+		if (e.customType === 'better-show') return true;
+		if (e.customType !== 'intercom_message' || !object(e.details) || !object(e.details.message)) return false;
+		const c = e.details.message.content;
+		return object(c) && typeof c.text === 'string' && (fieldsOf(c.text)?.kind === 'wait_card' || parkedAnswer(c.text));
+	}
+	if (e.type !== 'message' || !object(e.message)) return false;
+	const { role, toolName, details, isError } = e.message;
+	if (role === 'user') return true;
+	if (role !== 'toolResult' || isError || object(details) && details.cancelled) return false;
+	if (toolName === 'ask_user_question' || toolName === 'ask_user') return !object(details) || !Array.isArray(details.unanswered) || !details.unanswered.length || Array.isArray(details.answers) && !!details.answers.length;
+	return toolName === 'boss_wait_ask' && object(details) && (details.answered === true || Number(details.settled) > 0);
+}
+/** Read the same input sources after reload as during a turn. A failed turn and a tool call are not replies. */
+export function conversation(branch: readonly unknown[]) {
+	let reply = -1, commandAt: number | undefined;
+	for (let i = branch.length - 1; i >= 0; i--) {
+		const e = branch[i]; if (!object(e)) continue;
+		const m = object(e.message) ? e.message : undefined;
+		if (m?.role === 'bashExecution' && typeof m.timestamp === 'number') commandAt ??= m.timestamp;
+		if (bossInput(e)) {
+			const at = typeof m?.timestamp === 'number' ? m.timestamp : Date.parse(String(e.timestamp));
+			return { index: i, at: Number.isFinite(at) ? at : undefined, answered: reply > i, reply, commandAt };
+		}
+		if (reply < 0 && m?.role === 'assistant' && m.stopReason === 'stop') reply = i;
+	}
+	return { index: -1, at: undefined, answered: true, reply, commandAt };
+}
+export const INPUT_END = 'straw-boss-input-end';
+const inputKey = (branch: readonly unknown[], index: number) => {
+	const entry = branch[index] as { id?: string; timestamp?: unknown; message?: { timestamp?: unknown } };
+	return entry.id ?? `${entry.timestamp ?? entry.message?.timestamp}:${branch.slice(0, index).filter(bossInput).length}`;
+};
+/** Esc during a retry and failures without a final model message leave no reliable stop reason. Keep entry ids only. */
+export function exceptionalEnd(branch: readonly unknown[], from: number, aborted: boolean) {
+	const turn = branch.slice(from);
+	const final = turn.findLast(e => object(e) && object(e.message) && e.message.role === 'assistant');
+	const stop = object(final) && object(final.message) && final.message.stopReason;
+	if (stop === 'stop' || !aborted && (stop === 'length' || stop === 'error')) return;
+	const ids = turn.flatMap((e, i) => bossInput(e) ? [inputKey(branch, from + i)] : []);
+	if (ids.length) return { ids, aborted: aborted || stop === 'aborted' };
+}
+/** Only settled failures pass to a successor. Pi retries in the same turn, so even an error inside the live turn is not a boundary. */
+export function owedInput(s: { branch(): readonly unknown[]; turnFrom?: number }, through?: string) {
+	const branch = s.branch(), words: string[] = [];
+	const ends = new Map<string, boolean>();
+	for (const e of branch) {
+		if (object(e) && e.type === 'custom' && e.customType === INPUT_END && object(e.data) && Array.isArray(e.data.ids)) {
+			for (const id of e.data.ids) if (typeof id === 'string') ends.set(id, e.data.aborted === true);
+		}
+	}
+	let outcome: 'failed' | 'aborted' | undefined, id: string | undefined, noText = false, waiting = false, sent = false;
+	for (let i = (s.turnFrom ?? branch.length) - 1; i >= 0; i--) {
+		const e = branch[i]; if (!object(e)) continue;
+		const m = object(e.message) ? e.message : e;
+		if (m.role === 'assistant') {
+			if (m.stopReason === 'stop') break;
+			if (m.stopReason === 'aborted') outcome = 'aborted';
+			if (m.stopReason === 'error' || m.stopReason === 'length') outcome = 'failed';
+		}
+		if (!bossInput(e)) continue;
+		const key = inputKey(branch, i), aborted = ends.get(key);
+		if (aborted ?? (outcome === 'aborted')) continue;
+		if (aborted === undefined && !outcome) { waiting = true; continue; }
+		if (key === through) sent = true;
+		const text = textOf(m.content);
+		if (!text.trim()) noText = true;
+		else if (!sent) { words.push(text); id ??= key; }
+	}
+	return { id, text: words.reverse().join('\n'), noText, waiting: waiting || s.turnFrom !== undefined };
+}
 /** A parking welcome or a later batch contains one escaped line per kept message. */
 export const parkedAnswer = (text: string) => (text.startsWith('sb: you parked this conversation at ') || text.startsWith('Message from ')) && /^Message from (?:wait card|command center \([^\n]+\)): /m.test(text);
-function unanswered(branch: readonly unknown[], covered?: string[]) {
+function unanswered(branch: readonly unknown[], automatic: boolean) {
+	let lastAnswer = automatic;
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const e = branch[i];
 		if (!object(e)) continue;
-		if (e.type === 'custom_message' && e.customType === 'intercom_message' && object(e.details) && object(e.details.message)) {
-			const c = e.details.message.content;
-			if (object(c) && typeof c.text === 'string' && (fieldsOf(c.text)?.kind === 'wait_card' || parkedAnswer(c.text))) return false;
-		}
-		// A form or a comment the boss sent from a page.
-		if (e.type === 'custom_message' && e.customType === 'better-show') return false;
-		if (e.type !== 'message' || !object(e.message)) continue;
-		const { role, content, toolName, details, isError } = e.message;
-		if (role === 'user') return false;
+		if (e.type !== 'message' || !object(e.message)) { if (bossInput(e)) return false; continue; }
+		const { role, toolName, details, isError } = e.message;
 		if (role === 'toolResult' && !isError) {
-			if ((toolName === 'ask_user_question' || toolName === 'ask_user') && !(object(details) && details.cancelled)) return Array.isArray(object(details) ? details.unanswered : undefined);
-			if (toolName === 'show_doc') return true; // opened for him, and nothing came back since
-			if (toolName === 'boss_wait_ask' && object(details) && (details.answered === true || Number(details.settled) > 0)) return false;
+			if ((toolName === 'ask_user_question' || toolName === 'ask_user') && object(details) && Array.isArray(details.unanswered) && details.unanswered.length) return true;
+			if (automatic && toolName === 'show_doc') return true;
 		}
-		if (role !== 'assistant') continue;
-		const text = typeof content === 'string' ? content : Array.isArray(content) ? content.flatMap(part => object(part) && part.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('') : '';
-		if (question(text, covered)) return true;
+		if (bossInput(e)) return false;
+		if (lastAnswer && role === 'assistant' && e.message.stopReason === 'stop') {
+			if (/[?？]/.test(textOf(e.message.content))) return true;
+			lastAnswer = false;
+		}
 	}
 	return false;
 }

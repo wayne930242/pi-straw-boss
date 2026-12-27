@@ -193,7 +193,7 @@ export interface SuccessorEnv {
 	/** Told the successor's id as soon as it joined, before anything is handed to it: the todo carry and the heir mark (carry.ts) are written then; a throw stops the handover. */
 	heir?(main: string, tab: string, pane: string): void;
 }
-export interface SuccessorRequest { retained?:{loop:boolean;monitor:boolean}; switchModel?:string; checkSwitch?():void; monitors?: boolean; waits?: string; from: { id: string; name: string }; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; reason: string; duty?: MainKind; /** The project whose lead seat goes with the handover (lead.ts). */ lead?: string; openedBy?: string; /** The boss wrote to the main that hands over (state.ts). */ bossWrote?: true }
+export interface SuccessorRequest { unanswered?: string; retained?:{loop:boolean;monitor:boolean}; switchModel?:string; checkSwitch?():void; monitors?: boolean; waits?: string; from: { id: string; name: string }; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; reason: string; duty?: MainKind; /** The project whose lead seat goes with the handover (lead.ts). */ lead?: string; openedBy?: string; /** The boss wrote to the main that hands over (state.ts). */ bossWrote?: true }
 export interface Successor { tab: string; pane: string; main: string; name: string }
 
 /** The successor's first prompt: the handoff file to read, and who handed over. Facts only; the session-rotation rule says the rest. */
@@ -202,6 +202,7 @@ export const successorPrompt = (r: SuccessorRequest) => [
 	...instructions(r, 'handover'),
 	...(r.lead ? [`The lead seat of project ${r.lead} passes to you with this handover; the boss is not asked again, and you take no step for it.`] : []),
 	r.duty === "releaser" ? "Take over as coordinator first. Tell the old main with call_peer (to: caller) to give up release duty. Claim boss_duty releaser before any release work; if occupied, stop and report the hold." : `Your kind is already ${r.duty ?? "coordinator"} and your name is the old main's. Then tell ${r.from.name} with call_peer (to: caller) that you took over; it gives up its role after that.`,
+	...(r.unanswered ? [`The boss's unanswered message follows verbatim. Part of it may be done already: check the handoff, then answer it first:\n${r.unanswered}`] : []),
 ].join("\n");
 
 /**

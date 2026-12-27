@@ -9,6 +9,7 @@ import { type Kit, REGISTER } from "./state.ts";
 import { TRAIN } from "./trainrole.ts";
 import type { AbortProof } from "./train/preflight.ts";
 import { acceptHandoff, retirement } from './transfer/receipt.ts';
+import { conversation } from './waitparking.ts';
 
 // The main judges its own close (docs/specs/2026-11-23-tower-close-panes.md). Intercom's capable audience, not the GUI bridge; the broker's sender id is self-reported, a same-user trust boundary.
 // Each request names one `to` and `reqId`; the result goes back to the sender with the same `reqId` and `accepted`.
@@ -111,6 +112,10 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		if (interrupt && turn?.running()) {
 			const others = [turn.blockers(!!s.saved?.successor?.transferId), subs].filter(Boolean).join(", ");
 			if (others) return { reason: others, busy: true };
+			if (s.turnFrom !== undefined) {
+				const { index } = conversation(s.branch());
+				if (index >= s.turnFrom) s.interrupt = { index };
+			}
 			turn.abort();
 			return { reason: "its turn was interrupted; it quits once it is idle", busy: true };
 		}

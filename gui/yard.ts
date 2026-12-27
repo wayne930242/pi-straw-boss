@@ -32,6 +32,7 @@ const train = (t: TrainView) => h("li", { class: "yard-row", "data-status": t.st
 	h("div", { class: "yard-top" }, code(t), h("span", { class: "yard-app" }, t.app), t.status === "stale" && h("span", { class: "yard-state" }, m.yard_state_stale()), t.status === "ended" && h("span", { class: "yard-state" }, m.yard_state_ended()), t.round && h("span", { class: "yard-round" }, t.round), t.stack && h("span", { class: "yard-stack", "data-stack": t.stack.state, ...(t.stack.title ? { title: t.stack.title } : {}) }, t.stack.text), t.tickets.length ? h("span", { class: "yard-tickets-line" }, t.tickets.join(m.yard_sep_list())) : null),
 	t.reason && h("p", { class: "yard-reason", ...(t.reasonTitle ? { title: t.reasonTitle } : {}) }, t.reason),
 	t.pills.length ? h("ol", { class: "yard-pills" }, ...t.pills.map((p) => h("li", { class: "yard-pill", "data-state": p.state, "data-round": String(p.round), ...(p.current ? { "data-current": "" } : {}), title: p.title }, p.text))) : null,
+	t.acceptance && h(t.late ? 'strong' : 'p', { class: 'yard-wait' }, t.acceptance),
 	t.wait && h("p", { class: "yard-wait" }, t.wait),
 	t.need && h("p", { class: "yard-need" }, t.need),
 	t.cut && h("p", { class: "yard-cut" }, t.cut),

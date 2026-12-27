@@ -31,6 +31,14 @@ const project = (over: Partial<ProjectYard> = {}): ProjectYard => ({
 	], ...over,
 });
 
+test('one landing status per ended train names the checker and marks an overdue acceptance', () => {
+	const row = (state: NonNullable<YardTrainRow['acceptance']>['state'], late?: true) => T.trainView(train(E, { state: 'ended', acceptance: { item: 'p_abcdefghij', state, by: 'reader', since: NOW, late } }), CTX);
+	assert.match(row('checking').acceptance!, /reader.*驗收/);
+	assert.match(row('waiting', true).acceptance!, /兩小時/);
+	assert.match(row('accepted').acceptance!, /驗收通過/);
+	assert.match(en(() => row('failed').acceptance!), /failed/);
+});
+
 test("counts: live trains, how many run and wait, the trains that wait on each other, and the stalled and forming ones", () => {
 	const p = project({ forming: [{ code: "2026-11-08-a", app: "web", status: "forming", cars: [car()] }] });
 	assert.deepEqual(T.countsOf(p), { trains: 2, running: 1, waiting: 1, mutual: 1, stale: 1, forming: 1, departing: 0, refused: 0, ended: 1, unreadable: 1 });

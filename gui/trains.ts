@@ -22,6 +22,7 @@ export interface CarView { tickets: string; accepted: { text: string; nods: stri
 export interface TrainView {
 	short: string; app: string; status: TrainStatus; key?: string; route?: { ws: string; key: string }; reason?: string; reasonTitle?: string; round: string; tickets: string[]; pills: PillView[]; wait: string; need: string;
 	/** A unit card's note line: the step in progress and what it waits for. */
+	acceptance?: string; late?: true;
 	note?: string; cars: CarView[]; cut?: string; removed: string[];
 	/** Whether sb has told the coordinator of each car the round left out: a round that waits on a notice shows it (TB-F004). */
 	removedNotices: NoticeView[];
@@ -101,9 +102,9 @@ export function acceptedChip(car: Pick<YardCar, "accepted" | "unverified">): { t
 	return { text: m.yard_accepted({ kinds: list(kinds.map((k) => k.kind)) }), nods: kinds.map((k) => (k.nod ? m.yard_nod({ kind: k.kind, nod: k.nod }) : m.yard_nod_none({ kind: k.kind }))) };
 }
 
-const clock = (iso: string) => {
-	const at = Date.parse(iso);
-	return Number.isFinite(at) ? new Date(at).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : iso;
+const clock = (iso: string | number) => {
+	const at = typeof iso === 'number' ? iso : Date.parse(iso);
+	return Number.isFinite(at) ? new Date(at).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : String(iso);
 };
 /** A car's departure conditions, one line per clause of its slip's `departs` (alone, with, after, by); the default `next` says nothing, a clause it does not know shows as written. */
 export function conditionLines(car: Pick<YardCar, "tickets" | "departs">): string[] {
@@ -165,8 +166,11 @@ export function trainView(row: YardTrainRow, ctx: Ctx, locate: Locate = () => un
 	const needy = active.find((s) => s.load && s.waits.length) ?? active.find((s) => s.load);
 	const status: TrainStatus = row.state === "stale" ? "stale" : row.state === "ended" ? "ended" : waits.length ? "waiting" : "running";
 	const wait = list(waits);
+	const a = row.acceptance, time = a ? clock(a.since) : '';
+	const acceptance = !a ? undefined : a.state === 'accepted' ? m.yard_accept_pass({ time }) : a.state === 'failed' ? m.yard_accept_fail({ time }) : a.state === 'checking' ? m.yard_accept_check({ who: a.by ?? '', time }) : a.late ? m.yard_accept_late({ time }) : m.yard_accept_wait({ time });
 	const note = row.state === "live" && first ? (wait ? m.yard_note({ step: pillText(first), wait }) : m.yard_note_running({ step: pillText(first) })) : undefined;
 	return {
+		...(acceptance && { acceptance, late: a?.late }),
 		...base, status, ...(route ? { route } : {}), round: roundWords(row), tickets: [...new Set(row.cars.flatMap((c) => c.tickets))], wait, need: needWords(needy?.load, ctx.load?.cores), ...(note ? { note } : {}),
 		pills: row.steps.map((s): PillView => ({ id: s.id, text: pillText(s), title: m.yard_step_label({ kind: KIND[s.kind](), state: stateWord(s) }), state: stepState(s), round: s.round, current: s === first })),
 		cars: row.cars.map((c) => carView(c, false)), removed: (row.removed ?? []).map((r) => m.yard_removed_one({ ticket: r.ticket, why: r.why })), removedNotices: (row.removed ?? []).flatMap((r) => noticeLine({ tickets: [r.ticket], ...(r.notice ? { notice: r.notice } : {}) }) ?? []),
