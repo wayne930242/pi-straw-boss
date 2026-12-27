@@ -207,7 +207,7 @@ test("a bash call of several needs no slot only when each of them passed", { ski
 test("a word that hides a substitution is never asked with, nor taken for quiet", { skip: SKIP }, async (t) => {
 	const w = world(t), A = "npm run test:one -- a", F = join(w.base, "touched");
 	w.green();
-	for (const word of [`a[$(touch ${F})]`, `a[\`touch ${F}\`]`, `["$(touch ${F})"]`, `[!$(touch ${F})]`, `\${x:-$(touch ${F})}`, `$[$(touch ${F})]`, `$(( $(touch ${F}) ))`, `?(a|$(touch ${F}))`, `"\${x[$(touch ${F})]}"`]) {
+	for (const word of [`a[$(touch ${F})]`, `a[\`touch ${F}\`]`, `["$(touch ${F})"]`, `[!$(touch ${F})]`, `\${x:-$(touch ${F})}`, `$[$(touch ${F})]`, `$(( $(touch ${F}) ))`, `?(a|$(touch ${F}))`, `"\${x[$(touch ${F})]}"`, `a[<(touch ${F})]`, `[<(touch ${F})]`, `a[>(touch ${F})]`]) {
 		assert.equal(await passed(sh(`${A} ${word}`), { cwd: w.app, env: w.shims }), undefined, word);
 		for (const text of [`${A} ${word} | tail`, `M=${word} ${A} | tail`, `echo ${word}; ${A}`, `M=${word}; ${A}`, `ls > /tmp/${word}; ${A}`]) assert.deepEqual(questions(text, w.app, w.shims), [], text);
 	}
@@ -237,6 +237,39 @@ test("the folder that is looked at is the one the command runs in", { skip: SKIP
 	// A link to the package itself is the package.
 	symlinkSync(w.app, join(w.base, "same"));
 	for (const [text, cwd] of [[A, join(w.base, "same")], [`cd same && ${A}`, w.base], [`cd ~/same && ${A}`, w.base], [`cd "su*" && ${A}`, w.app]] as const) assert.equal(questions(text, cwd, w.shims).length, 1, text);
+});
+
+test("a session started through a linked folder is not asked about, since its shell takes `..` by name", { skip: SKIP }, async (t) => {
+	const w = world(t), A = "npm run test:one -- a";
+	w.green();
+	symlinkSync(join(w.app, "sub"), join(w.base, "away"));
+	const env = { ...w.shims, PWD: join(w.base, "away") }, cwd = join(w.app, "sub");
+	assert.equal(questions(`cd ..; ${A}`, cwd, w.shims).length, 1);
+	assert.equal(await passed(sh(`cd .. && ${A}`), { cwd, env }), undefined);
+	assert.equal(await allPassed(`cd ..; ${A} | tail`, { cwd, env }), false);
+	assert.deepEqual([w.started(), w.calls()], [[], []]);
+});
+
+test("a long sed script is read at once, whatever it ends in", { skip: SKIP }, (t) => {
+	const w = world(t), A = "npm run test:one -- a", ask = (script: string) => questions(`sed '${script}' /etc/hosts; ${A}`, w.app, w.shims).length;
+	const from = performance.now();
+	for (const gap of ["; ", "\n    ", " ;\n\n  "]) {
+		const many = Array.from({ length: 60 }, (_, i) => `${i},$ s/a${i}/b/g`).join(gap);
+		assert.deepEqual([ask(many), ask(`${many}${gap}y/abc/xyz/`), ask(`${many}${gap}w out`)], [1, 0, 0], JSON.stringify(gap));
+	}
+	assert.deepEqual(["2,/x/ !d", "$p", "/a/ s|b|c|2g ; 3q", "p\n\n  ", "\n  p;\n  d\n"].map(ask), [1, 1, 1, 1, 1]);
+	assert.ok(performance.now() - from < 2000);
+});
+
+test("small ways to write into the checkout or to point npm elsewhere are doubts", { skip: SKIP }, (t) => {
+	const w = world(t), A = "npm run test:one -- a", ask = (before: string) => questions(`${before}${A}`, w.app, w.shims).length;
+	for (const before of ["git diff --outp=a; ", "git log --o a; ", "mktemp ./tXXXX; ", "mktemp tXXXX; ", "mktemp -p . tXXXX; ", "mktemp --tmpdir=. tXXXX; ", `mktemp ${w.app}/tXXXX; `, "PREFIX=/x "]) assert.equal(ask(before), 0, before);
+	for (const before of ["git log --oneline -3; ", "f=$(mktemp); ", "d=$(mktemp -d); ", "mktemp -d -t sb; ", "mktemp /tmp/sb.XXXX; "]) assert.equal(ask(before), 1, before);
+	for (const file of ["package.yaml", "package.json5"]) {
+		w.write(`app/sub/${file}`, "");
+		assert.deepEqual(["pnpm", "npm"].map((m) => questions(`cd sub; ${m} run test:one a`, w.app, w.shims).length), [0, 1], file);
+		rmSync(join(w.app, "sub", file));
+	}
 });
 
 test("a setting of npm or pnpm that sends a script elsewhere, in any file they read, is a doubt", { skip: SKIP }, async (t) => {
