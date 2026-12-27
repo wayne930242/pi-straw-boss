@@ -100,13 +100,14 @@ export function registerBoss(kit: Kit, { collect, mainDuty, leaveFactory, runMod
 		// Under the boss's own mark (autoscope.ts): auto mode answers a dialog opened inside a running tool call as Escape, but never one of these commands' confirms, mid-turn too.
 		handler: (args, ctx) => asBoss(async () => {
 			s.ui = ctx.ui;
-			if (s.fence && !/^stop(?:\s|$)/.test(args.trim())) return tell(s.fence.reason, 'error');
-			// The one command a run takes is `/boss wait` in its own pane (runmode.ts): the boss's keyboard presses a card there, with the run's token never attached.
-			if (runMode?.active()) return /^wait(?:\s|$)/.test(args.trim()) && runMode.waits ? await runMode.waits(args.trim().slice(4), ctx) : tell("A tower run takes no /boss command: it is the server's, and it ends with tower_done.", "warning");
+			const done = wrap?.commandStarted();
 			try {
+				if (s.fence && !/^stop(?:\s|$)/.test(args.trim())) return tell(s.fence.reason, 'error');
+				// The one command a run takes is `/boss wait` in its own pane (runmode.ts): the boss's keyboard presses a card there, with the run's token never attached.
+				if (runMode?.active()) return /^wait(?:\s|$)/.test(args.trim()) && runMode.waits ? await runMode.waits(args.trim().slice(4), ctx) : tell("A tower run takes no /boss command: it is the server's, and it ends with tower_done.", "warning");
 				const line = args.trim(), unpair = /^gui\s+unpair\s+(\S+)$/.exec(line), logs = /^server\s+logs(?:\s+(\S+))?$/.exec(line), sub = /^close\s+all\s+(.+)$/.exec(line), other = /^close\s+(.+)$/.exec(line), dismiss = /^dismiss(?:\s+(.+))?$/.exec(line), open = /^open(?:\s+([\s\S]*))?$/.exec(line), link = /^link(?:\s+([\s\S]*))?$/.exec(line);
 				const send = /^send(?=\s|$)([\s\S]*)$/.exec(line), stop = /^stop(?=\s|$)([\s\S]*)$/.exec(line), answer = /^answer(?=\s|$)([\s\S]*)$/.exec(line);
-				if (wrap && /^wrap(?:\s|$)/.test(line)) return await runWrapCommand(kit, ctx, line, wrap, host.here);
+				if (wrap && /^wrap(?:\s|$)/.test(line)) { done?.(); return await runWrapCommand(kit, ctx, line, wrap, host.here); }
 				if (send) return await ((words) => (words ? paths.send(words.query, words.after, words.text) : paths.send("", false, "")))(parseSend(send[1]));
 				if (stop) return await paths.stop(parseStop(stop[1]) ?? "");
 				if (answer) return await ((a) => paths.answer(a.query, a.cancel, a.text))(parseAnswer(answer[1]));
@@ -177,7 +178,7 @@ export function registerBoss(kit: Kit, { collect, mainDuty, leaveFactory, runMod
 				await focusTower(kit, membership.joinNet, reach, req => { if (!server) throw new Error("No tower server"); return server.ask(req, { start: "never" }); }, terminal);
 			} catch (error) {
 				tell((error as Error).message, "error");
-			}
+			} finally { done?.(); }
 		}),
 	});
 }

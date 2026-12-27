@@ -53,7 +53,7 @@ export interface WrapDeps extends ProbeDeps {
 export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const { pi, cfg, s, me, role, guiDir } = kit, name = () => mainName([pi.getSessionName(), s.ownName, s.info.tab], me()), held = () => heldHere(guiDir, cfg.now()) !== undefined; // a held box words the nudge and the wake apart (docs/specs/2026-11-26-device-hold.md)
 	const note = (why: string) => noteLedger(guiDir, { kind: "wrap", id: me(), session: me(), workspace: s.at?.workspaceId, why }, cfg.now(), (text) => kit.tell(text, "warning"));
-	const noted = <T extends { details: unknown }>(how: Promise<T>) => how.then((r) => { const o = r.details as { wrapped?: boolean; auto?: boolean }; note(o.wrapped ? (o.auto ? "auto-wrapped" : "wrapped") : "refused"); return r; }, (error: unknown) => { note("refused"); throw error; });
+	const noted = <T extends { details: unknown }>(how: Promise<T>) => how.then((r) => { const o = r.details as { wrapped?: boolean; auto?: boolean; pending?: boolean }; if (!o.pending) note(o.wrapped ? (o.auto ? "auto-wrapped" : "wrapped") : "refused"); return r; }, (error: unknown) => { note("refused"); throw error; });
 	const probe = createProbe({ cfg, s, me }, d); // what still runs for this session (stillruns.ts)
 	const refusals = new Set<string>();
 	pi.on('session_start', () => refusals.clear());
@@ -97,14 +97,14 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const ridingLinksHere = () => ledgerOfBranch(s.branch())?.tasks.flatMap(ridingLinks).filter(l => l.startsWith('car:')) ?? [];
 	const receiptsOf = async (session: string) => {
 		const reply = await d.ask?.({ cmd: 'cars-rows', session, handoffs: true, sent: d.sentHere?.() }, { start: 'never' });
-		if (reply?.ok && Array.isArray(reply.receipts)) return reply.receipts as { id: string; head: string; ticket: string; branch: string; landed: boolean }[];
+		if (reply?.ok && Array.isArray(reply.receipts)) return reply.receipts as { id: string; app: string; head: string; ticket: string; landed: boolean }[];
 	};
 	const finish = async (text: string, auto: boolean, unattended: boolean | "tower" = false, cleanup?: string, delivery?: WrapDelivery) => {
 		await parking.checkBoss();
-		parking.requireReply(!!delivery?.cars);
 		const { saved, command } = delivery ?? {};
 		// A normal wrap can beat the first idle look. Retain the same receipts for a possible return.
 		const cars = delivery?.cars ?? (await receiptsOf(me()).catch(() => undefined))?.filter(r => !r.landed).map(r => r.id);
+		parking.requireReply(!!delivery?.cars);
 		const line = `${name()} (session ${me()}) wrapped up, ${delivery?.cars ? 'its cars handed over' : delivery?.lead ? "the project lead requesting a clean wrap" : unattended === "tower" ? "its work done" : unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
 		try { await d.reach.callTower(line, undefined, false, "milestone", { wrapped: true }); } catch (error) {
 			const retry = saved ? `${saved} Retry ${command ? "/boss wrap save with the same summary" : "the same request"}.` : `Try ${command ? "/boss wrap" : "boss_wrap"} again later.`;
@@ -142,22 +142,23 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		try {
 			if (parking.requested()) throw new Error('Cancel the pending pause with park:false before wrapping');
 			await parking.checkBoss();
-			if (request.backlog !== 'preview') parking.requireReply();
-			const result = flow(c, request, signal);
+			const later = parking.afterAnswer(c);
+			if (!later && request.backlog !== 'preview') parking.requireReply();
+			const result = flow(c, request, signal, undefined, later && { check: later.check, accept: run => later.accept(() => noted(run())) });
 			return await (request.backlog === "preview" && request.mode === undefined ? result : noted(result));
 		} finally { wrapping = false; }
 	};
 	/** Only the server's receipts for this ledger authorize a silent wrap. Check again on both sides of the milestone. */
 	async function afterReceipt(c: ExtensionContext) {
-		if (!d.ask || !s.file || s.closing || s.saved.wrapped || wrapping || role() !== 'main' || d.duty() !== 'coordinator' || !c.isIdle() || c.hasPendingMessages() || refusal('receipt') || held() || drafting()) return false;
+		if (!d.ask || !s.file || s.closing || s.saved.wrapped || wrapping || parking.requested() || role() !== 'main' || d.duty() !== 'coordinator' || !c.isIdle() || c.hasPendingMessages() || refusal('receipt') || held() || drafting()) return false;
 		const riding = ridingLinksHere();
 		if (!riding.length && !d.sentHere?.().length) return false;
 		const session = me();
 		const receipts = await receiptsOf(session).catch(error => { refused(error); return undefined; });
 		if (!receipts?.length || !riding.every(link => receipts.some(r => `car:${r.head}`.startsWith(link)))) return false;
-		const approval = lead.approval(c, session, true, receipts.map(r => r.branch));
+		const approval = lead.approval(c, session, receipts);
 		const barrier = parking.barrier(true);
-		if (!approval || barrier === 'idle' || barrier === 'recent') return false;
+		if (!approval || barrier === 'idle' || barrier === 'recent' || barrier === 'command') return false;
 		if (wrapping || s.closing || session !== me() || !c.isIdle() || c.hasPendingMessages()) return false;
 		wrapping = true;
 		try {
@@ -185,7 +186,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
 	return {
-		look, refusal, wrappedGuard: parking.beforeQuit(false), ownWake: () => wakes.forEach(w => w.clock.ownTurn()),
+		look, refusal, commandStarted: parking.command, wrappedGuard: parking.beforeQuit(false), ownWake: () => wakes.forEach(w => w.clock.ownTurn()),
 		async command(c: ExtensionContext, mode: WrapMode, summary?: string) {
 			const result = await wrap(c, { command: true, mode, summary }, c.signal);
 			kit.tell(result.content[0]!.text);

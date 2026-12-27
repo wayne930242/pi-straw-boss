@@ -6,7 +6,9 @@ The reminder names waits it cannot verify and offers parking only after the same
 Each open todo needs an open `waitsOn` link, or `waitsOn: "timer"` with `until` for a date that needs nobody's answer.
 A check command can cover a dated todo without a marker.
 A date alone proves nothing about what the main needs.
-A question in any assistant message since the last user message or answer keeps the pane open, even if a reminder or intercom message followed it. So does a page opened for the boss with no answer from it. A question mark inside a URL, code or quotation does not count.
+A question in any assistant message since the last user message or answer keeps the pane open, even if a reminder or intercom message followed it.
+So does a page opened for the boss with no answer from it.
+Outside code, quotations and complete URLs, either `?` or `？` counts, regardless of the next character.
 Even an explicit park needs a normal reply to the boss's last message.
 Automatic parking also requires ten minutes idle and thirty minutes since the boss last wrote, including by phone, form or page comment.
 The same checks apply immediately before quitting.
@@ -17,7 +19,9 @@ The coordinator checks its current folder and recorded worktrees. It must be abl
 ## From the last turn to the next
 
 1. `boss_wrap {park: {until, why, watch?}}` requests a pause, not a wrap.
-   The main keeps the request in memory until the turn settles.
+   As with a wrap, the main keeps the request in memory until the turn settles.
+   A normal stop counts even without words.
+   A failed or interrupted turn cancels the request and tells the main that it did not park.
    New input or `park: false` cancels it until pi commits to quitting.
    After that, incoming text wakes the session: pi keeps a started message in the transcript, and sb saves input it intercepted before the message started.
    Above 100,000 context tokens, try one compaction before closing. Failure does not cancel the pause.

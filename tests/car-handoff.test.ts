@@ -103,7 +103,8 @@ test('receipt releases the author, a restart before posting keeps both cars and 
 	assert.match(missingAcceptance(item, [{ command: 'preview and backstage', result: 'pass' }])!, /stage$/);
 	assert.equal(missingAcceptance(item, [{ command: 'preview', result: 'pass' }, { command: 'stage', result: 'pass' }]), undefined);
 	assert.match(missingAcceptance(item, [{ command: 'stage ok', result: 'pass' }, { command: 'stage broken', result: 'fail' }, { command: 'preview', result: 'pass' }])!, /stage$/);
-	assert.equal(missingAcceptance(item, [{ command: '已在stage驗收 https://preview.example.test', result: 'pass' }]), undefined);
+	assert.match(missingAcceptance(item, [{ command: 'stage and preview', result: 'pass' }, { command: 'STAGE broken', result: 'fail' }, { command: 'preview', result: 'pass' }])!, /stage$/);
+	assert.equal(missingAcceptance(item, [{ command: '已在STAGE驗收 https://Preview.example.test', result: 'pass' }]), undefined);
 	const done = finishItem(t.w.stateDir, t.key, item.id, { n: retry.n, now: t.w.now(), evidence: [{ command: 'independent reader checked stage and preview', result: 'pass', at: new Date(t.w.now()).toISOString() }] });
 	assert.equal(done?.state, 'done'); await t.tick(); assert.equal(t.items().length, 1);
 	assert.equal(board().state, 'accepted'); assert.equal(t.items()[0]!.task.evidence?.length, 1);

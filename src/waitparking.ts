@@ -26,11 +26,13 @@ export function mustStayForBoss(facts: { questions: readonly string[]; branch?: 
 }
 /** Only prose counts. Preserve line boundaries for an explicitly delegated question. */
 function question(text: string, covered?: string[]) {
-	const prose = text.replace(/(```|~~~)[^\n]*\n[\s\S]*?\n[ \t]*\1/g, '\n');
+	const prose = text.replace(/^[ \t]*(?:(?:\d+\.|[-*+])[ \t]+)?(```|~~~)[^`~\n]*\n[\s\S]*?^[ \t]*\1[ \t]*$/gm, '\n');
 	return prose.split('\n').some(line => {
 		if (/^\s*>/.test(line) || covered?.includes(line.trim())) return false;
-		const words = line.replace(/`[^`]*`|“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’|(?:^|\s)'[^']*'|https?:\/\/[^\s]+/gi, '…');
-		return /\S[ \t]*[?？](?=$|\s|[\p{Script=Han}！!。])/u.test(words);
+		const words = line.replace(/`[^`]*`|“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’|(?:^|\s)'[^']*'/g, '…')
+			.replace(/(?:https?:\/\/[\w.-]+(?::\d+)?|\b(?:GET|POST|PUT|PATCH|DELETE) (?=\/))(?:\/[\w./%~-]*)?\?[\w%.-]+(?:=[\w%&=./+~-]*)?/gi, '…')
+			.replace(/\w\?\.\w|\b(?:const|let|var)\s+\w+\s*=\s*\w+\s*\?\s*\w+\s*:\s*\w+;|\bregex\s+\/[^/\s]+\/[gimsuy]*/gi, '…');
+		return /[?？]/.test(words);
 	});
 }
 
@@ -58,17 +60,26 @@ export function bossInput(e: unknown): boolean {
 }
 /** Read the same input sources after reload as during a turn. A failed turn and a tool call are not replies. */
 export function conversation(branch: readonly unknown[]) {
-	let reply = -1;
+	let reply = -1, commandAt: number | undefined;
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const e = branch[i]; if (!object(e)) continue;
 		const m = object(e.message) ? e.message : undefined;
+		if (m?.role === 'bashExecution' && typeof m.timestamp === 'number') commandAt ??= m.timestamp;
 		if (bossInput(e)) {
 			const at = typeof m?.timestamp === 'number' ? m.timestamp : Date.parse(String(e.timestamp));
-			return { index: i, at: Number.isFinite(at) ? at : undefined, answered: reply > i, reply };
+			return { index: i, at: Number.isFinite(at) ? at : undefined, answered: reply > i, reply, commandAt };
 		}
-		if (reply < 0 && m?.role === 'assistant' && m.stopReason === 'stop' && textOf(m.content).trim()) reply = i;
+		if (reply < 0 && m?.role === 'assistant' && m.stopReason === 'stop') reply = i;
 	}
-	return { index: -1, at: undefined, answered: true, reply };
+	return { index: -1, at: undefined, answered: true, reply, commandAt };
+}
+/** A handover carries the unanswered input, never a generated paraphrase. Track the entry, not its words: the boss can repeat himself. */
+export function owedInput(branch: readonly unknown[]) {
+	const { index, answered } = conversation(branch), e = branch[index];
+	if (answered || !object(e)) return;
+	const m = object(e.message) ? e.message : e;
+	const text = textOf(m.content);
+	if (text) return { id: typeof e.id === 'string' ? e.id : `${e.timestamp ?? m.timestamp}:${branch.slice(0, index).filter(bossInput).length}`, text };
 }
 /** A parking welcome or a later batch contains one escaped line per kept message. */
 export const parkedAnswer = (text: string) => (text.startsWith('sb: you parked this conversation at ') || text.startsWith('Message from ')) && /^Message from (?:wait card|command center \([^\n]+\)): /m.test(text);

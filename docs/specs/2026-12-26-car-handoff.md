@@ -12,11 +12,21 @@ At receipt sb keeps a private copy until the settled car record expires.
 The last receipt completes the todo, even if the author already marked it done.
 Continue ready work or [park for an independent wait](2026-12-26-wait-parking.md).
 Before sb wraps or parks a tab on its own, with or without a car, the tab must have been idle for ten minutes and the boss silent for thirty.
-Keyboard input, page comments, form replies and phone answers all count.
+Keyboard input, page comments, form replies, phone answers, `!` commands and slash commands all restart the thirty minutes.
+A command needs no reply, but a running shell command keeps the pane open.
 An explicit request from the boss or agent waives both timers.
-In either case sb checks before starting and again before quitting that the last message from the boss got a normal reply.
+During a turn sb records the approved request and waits for a normal stop, even for `save` and `leave`.
+A normal stop can have no words.
+A failure or interruption cancels the request before any move or milestone and tells the main why.
+Before closing and again just before quitting, sb checks that the last message from the boss got a normal reply and the editor has no draft.
+A tower closing a finished main needs the same reply, without the timers.
+A handover does not wait for that reply: the successor gets the unanswered text verbatim once in its first message.
+If the boss writes after that message goes out and the old main cannot answer, it forwards his words to the successor before retiring.
+If the broker cannot say whether that message arrived, the old main stays open for a check instead of sending it twice.
+Once pi has committed to quitting, sb cannot save a draft started in the remaining fraction of a second.
 A slip still awaiting receipt, an open question or card, or a running child prevents automatic closure.
 A replaced or ended slip no longer waits for receipt.
+A branch counts as received only at the recorded head in the app's repository.
 If a check fails, sb records the reason once and leaves the usual idle reminder on.
 The milestone names the car and head. The role keeps `ended.reason: handed-over-car` and the receipt ids. Cleanup skips their branches and worktrees.
 A return before receipt stays with the author. After receipt the lead decides who repairs it.

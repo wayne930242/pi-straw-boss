@@ -14,7 +14,9 @@ import { snapshotOfBranch } from "./todo.ts";
 import { isDeepStrictEqual } from "node:util";
 import { isSnapshotV1 } from "./todo/replay.ts";
 import { ridingLinks } from "./todo/handed.ts";
-import { askBranches } from "./todocontract.ts";
+import { askBranches, type BranchEntry } from "./todocontract.ts";
+import { carRepos } from './train/appsconfig.ts';
+import { repoAt, repoOf } from './gitdir.ts';
 import { CHANGED_EVENT } from "./todoledger.ts";
 
 const GRANT_MS = 30 * 60_000, HOLD_MS = 2 * 3600_000;
@@ -105,7 +107,8 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 			return cfg.now() - holding.since >= HOLD_MS && !wrote(s.branch(), lead, holding.since);
 		},
 		/** Capture one grant. A later request cannot renew an approval already in flight. */
-		approval(c: ExtensionContext, session: string, receipt = false, received: readonly string[] = []) {
+		approval(c: ExtensionContext, session: string, received?: readonly { app: string; head: string }[]) {
+			const receipt = !!received;
 			if (receipt && (veto() || !local() || s.lead || s.command?.held())) return;
 			const start = epoch, g = receipt ? { session, from: '', expires: cfg.now() + GRANT_MS, todos: structuredClone(snapshotOfBranch(s.branch())) } : grant;
 			if (!g) return;
@@ -114,8 +117,12 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 				if (!branches) throw new Error("no reliable branch answer from the ledger");
 				// A branch that rides in a train is the train's to merge (docs/specs/2026-12-23-car-settle.md).
 				const now = snapshotOfBranch(s.branch()), rides = new Set(isSnapshotV1(now) ? now.tasks.filter(t => ridingLinks(t).length).map(t => t.id) : []);
-				const onTrain = (ref: string) => receipt && received.includes(ref.replace(/^refs\/heads\//, ''));
-				const bad = branches.find(b => b.error !== undefined || (b.state !== "merged" && b.state !== "deleted" && !rides.has(b.id) && !onTrain(b.ref)));
+				const onTrain = (b: BranchEntry) => {
+					if (!received) return rides.has(b.id);
+					const repo = b.repo && repoAt(b.repo);
+					return repo && received.some(r => r.app && r.head === b.head && carRepos(cfg.cwd(), r.app).some(dir => repoOf(dir) === repo));
+				};
+				const bad = branches.find(b => b.error !== undefined || (b.state !== "merged" && b.state !== "deleted" && !onTrain(b)));
 				if (bad) throw new Error(`branch ${bad.ref} is ${bad.state ?? "unread"}`);
 				const [lead, facts] = await Promise.all([readLead(), probe.gather()]);
 				const blockers = probe.verdict(facts);

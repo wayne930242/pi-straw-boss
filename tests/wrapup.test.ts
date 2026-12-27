@@ -529,9 +529,15 @@ test("a main a tower opened wraps with no dialog, tells the tower in a milestone
 			await assert.rejects(a.tool('boss_wrap', { summary: 'Done.' }), /unanswered/);
 			a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'stop', content: 'Checked the footer.' } });
 		}
-		if (typed === "draft") a.terminalEditor().key("a", "also look at the foo");
+		const editor = typed === 'draft' ? a.terminalEditor() : undefined;
+		editor?.key('a', 'also look at the foo');
 		const wrapped = a.tool("boss_wrap", { summary: "Shipped MP-3." });
 		if (typed) { await until(() => a.dialogs.length === 1, "the boss is asked"); a.dialogs[0]!.settle(true); }
+		if (editor) {
+			assert.match(textOf(await wrapped), /did not close/);
+			assert.equal(a.stopped, false); assert.equal(editor.read(), 'also look at the foo');
+			await reset(); continue;
+		}
 		assert.match(textOf(await wrapped), /Wrapped up: the tower has your summary: your board line/);
 		assert.equal(a.dialogs.length, typed ? 1 : 0);
 		const told = world.broker.delivered.filter((d) => d.message.includes("wrapped up"));

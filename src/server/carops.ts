@@ -128,7 +128,7 @@ async function handoffs(cars: Cars, session: string, sent: unknown[]) {
 		return !end || end.state === 'landed' && sent.includes(`${s.app} ${s.head}`);
 	});
 	const ready = !unanswered.size && current.every(s => s.life?.file.handoff && !s.unread && (s.todo === 'none' || ['closed', 'moved'].includes(s.life.notice?.todo?.done.received?.how ?? '')));
-	return { ok: true, receipts: ready ? current.map(s => ({ id: receiptId(s.life!.file), head: s.head, branch: s.branch, ticket: s.tickets[0], landed: !!endOf(s.life!.file) })) : [] };
+	return { ok: true, receipts: ready ? current.map(s => ({ id: receiptId(s.life!.file), app: s.app, head: s.head, branch: s.branch, ticket: s.tickets[0], landed: !!endOf(s.life!.file) })) : [] };
 }
 
 export interface StartCars extends ProcessSource {

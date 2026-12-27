@@ -9,6 +9,9 @@ const real = (p: string) => { try { return realpathSync(p); } catch { return res
 const isDir = (p: string) => { try { return lstatSync(p).isDirectory(); } catch { return false; } };
 const isFile = (p: string) => { try { return lstatSync(p).isFile(); } catch { return false; } };
 
+/** A ledger binding names either a checkout or the repository's shared git directory. */
+export const repoAt = (repo: string) => repoOf(repo, ["HEAD", "objects"].every((f) => existsSync(join(repo, f))) ? repo : undefined);
+
 /** The git dir a `.git` file's text names (its `gitdir:` line), as written; undefined when it has none. */
 export const gitdirLine = (text: string): string | undefined => /^gitdir:\s*(.+?)\s*$/m.exec(text)?.[1];
 

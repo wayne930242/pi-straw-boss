@@ -49,6 +49,31 @@ const closing = () => world.herdr.calls.some((c) => c[1] === "report-metadata" &
 const closed = (m: Agent) => m.stopped && world.herdr.calls.some((c) => c[0] === "pane" && c[1] === "close" && c[2] === "wA:p1");
 const auto = (on: boolean, rev: number) => writeFileSync(join(world.stateDir, AUTO_FILE), `${JSON.stringify(seal({ v: 1, rev, on, ...(on ? { since: "2026-11-26T00:00:00Z" } : {}), by: { via: "pi", name: "test" } }))}\n`);
 
+for (const when of ['before', 'after']) test(`CH3-F007: an unanswered message ${when} takeover goes to the successor verbatim once`, async () => {
+	const { m, handoff, look } = await town(), text = 'Wait!  Please fix\n  the footer too.  ';
+	const wrote = () => m.transcript.push({ type: 'message', message: { role: 'user', timestamp: Date.now(), content: [{ type: 'text', text }] } }, { type: 'message', message: { role: 'assistant', stopReason: 'error' } });
+	if (when === 'before') wrote();
+	await m.tool('boss_handover', { handoff, reason: 'rotate' });
+	await tellOld(successorOf());
+	if (when === 'after') wrote();
+	await look(); await look(); await until(() => m.stopped, 'old main retires');
+	const mail = world.broker.delivered.filter(d => d.to === NEW.main).map(d => d.message);
+	assert.equal(mail.join('').split(text).length, 2); assert.ok(mail[when === 'before' ? 0 : 1]!.includes(text));
+});
+
+test('an uncertain receipt for a late message neither repeats his words nor lets the old main quit', async () => {
+	const { m, handoff, look } = await town();
+	await m.tool('boss_handover', { handoff, reason: 'rotate' }); await tellOld(successorOf());
+	m.transcript.push({ type: 'message', id: 'late', message: { role: 'user', content: 'Also fix the header.' } });
+	let attempts = 0;
+	world.broker.outbox = (from, r) => {
+		attempts++;
+		from.emit('intercom:outbox-result', { version: 1, requestId: r.requestId, status: 'failed', detail: 'Send timeout' });
+	};
+	await look(); await m.fire('session_start', { reason: 'reload' }); await look();
+	assert.equal(attempts, 1); assert.equal(closing(), false);
+});
+
 test("the successor's own send to the old main is its takeover: the idle old main closes itself and its pane, under auto mode too", async () => {
 	const { m, handoff, look } = await town();
 	auto(true, 1);

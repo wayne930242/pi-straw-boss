@@ -7,6 +7,7 @@ import { ledgerOfBranch } from "../todo/replay.ts";
 import type { WrapMode } from "./backlog.ts";
 
 export interface WrapCommand {
+	commandStarted(): () => void;
 	refusal(text: string): string | undefined;
 	command(ctx: ExtensionContext, mode: WrapMode, summary?: string): Promise<void>;
 }

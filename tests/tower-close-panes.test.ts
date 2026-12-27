@@ -63,6 +63,13 @@ test("the tower closes a main the boss opened once it handed over and its succes
 	assert.equal(successor.stopped, false, "the successor runs on");
 });
 
+test('CH3-F007: a tower cannot close a done main with an unanswered message', async () => {
+	const { towerA, m, handoff } = await town(); await handOver(m, handoff);
+	m.transcript.push({ type: 'message', message: { role: 'user', content: 'Also fix the header.' } }, { type: 'message', message: { role: 'assistant', stopReason: 'error' } });
+	await assert.rejects(towerA.tool('boss_close_main', { main: 'main-1' }), /unanswered/);
+	assert.equal(m.stopped, false);
+});
+
 test("the tower refuses a handed-over main while its successor is not live, and asks it nothing", async () => {
 	const { towerA, m, handoff } = await town();
 	await handOver(m, handoff);

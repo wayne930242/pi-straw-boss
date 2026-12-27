@@ -6,6 +6,8 @@ import type { Control } from "./closemain.ts";
 import type { Reach } from "./reach.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { moveHolds } from "./link/holds.ts";
+import { owedInput } from './waitparking.ts';
+import { DELIVERY_UNKNOWN } from './server/confirmsend.ts';
 
 // A main that handed over closes itself (docs/specs/2026-11-26-rotation-close.md). Field, 2026-11-26: after a rotation the old skald main could not close itself (boss_wrap was then refused under auto mode, /new is
 // forbidden, no other tool closes a session) and stayed open to forward a child's result. The rotation is the consent: once the successor's own extension says it took over (its call_peer to its caller, the old main, or an intercom send to it,
@@ -22,7 +24,7 @@ export interface RotDeps {
 	/** What still runs (wrapup.ts `running`): a dialog, a monitor, a loop, a watch, a subagent. */
 	running(transferred?: boolean): Promise<string[]>;
 	reach: Pick<Reach, "send" | "callTower">;
-	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
+	closeSelf(keepPane: boolean, normal?: NormalEnd, beforeQuit?: () => boolean): string | undefined;
 	/** A teammate's turn (link): its send is no takeover (RV6-F002). */
 	remote(): boolean;
 }
@@ -78,8 +80,22 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 			if (h.blockedTold !== undefined) return true; // it waited 6 hours and the tower knows: no close
 			const why = await d.running(!!h.transferId), blocked = await retirement({ s, pi, cfg, me });
 			if (blocked || !ctx.isIdle() || ctx.hasPendingMessages()) why.push(blocked || (!ctx.isIdle() ? 'a turn is running' : 'messages wait in its queue'));
+			// A message that came after the successor's first prompt still belongs to it. A new entry, even with the same words, needs its own send.
+			const unsent = () => { const m = owedInput(s.branch()); return m?.id === h.forwardedInput ? undefined : m; };
+			const owed = unsent();
+			if (h.forwardingInput) why.push('check whether the successor got the unanswered message');
+			if (!why.length && owed) {
+				// A timeout can mean the words arrived. Only a definite refusal permits a retry, even after reload.
+				h.forwardingInput = owed.id; save({ successor: h });
+				try {
+					const result = await d.reach.send(h.main!, `The boss's unanswered message follows verbatim. Answer it first:\n${owed.text}`, true, true);
+					if (result.status === 'sent') h.forwardedInput = owed.id;
+					else why.push('the successor did not confirm the unanswered message');
+					if (result.code !== DELIVERY_UNKNOWN) { delete h.forwardingInput; save({ successor: h }); }
+				} catch { why.push('could not forward the unanswered message'); }
+			}
 			if (!why.length) {
-				const refused = d.closeSelf(false, "handover"); // a normal end: no close-out (closing.ts)
+				const refused = d.closeSelf(false, "handover", () => !unsent() && ctx.isIdle() && !ctx.hasPendingMessages() && !s.ui?.getEditorText?.()?.trim()); // a normal end: no close-out (closing.ts)
 				if (!refused) return true;
 				why.push(refused);
 			}
