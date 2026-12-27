@@ -247,6 +247,21 @@ test("a 50 MB session indexes inside the budget and its first page is quick", { 
 	assert.equal(first.items.length, 150);
 });
 
+test("a picture an agent read shows however large it is; its words, and a copy in the details, are no picture", async () => {
+	const path = file(), picture = (size: number) => ({ type: "image", data: "A".repeat(size), mimeType: "image/png" });
+	const read = (id: string, parentId: string, content: unknown[], details?: unknown) => message(id, parentId, { role: "toolResult", toolCallId: `c-${id}`, toolName: "read", content, ...(details !== undefined && { details }), isError: false, timestamp: 1 });
+	const said = text(`{"type":"image"} ${"w".repeat(40_000)}`);
+	// The second picture's marker lies across the end of the reader's first 1 MB.
+	const pair = (n: number) => read("r2", "r1", [text("two"), picture(n), picture(50)]), across = (1 << 20) - 5 - JSON.stringify(pair(0)).lastIndexOf('"type":"image"');
+	assert.equal(JSON.stringify(pair(across)).lastIndexOf('"type":"image"'), (1 << 20) - 5);
+	writeFileSync(path, lines([header(), user("u1", null, "look"), read("r1", "u1", [text("Read image file"), picture(300_000)]), pair(across), read("r3", "r2", [said]), read("r4", "r3", [said, picture(10)], { copy: [picture(10)] })]));
+	const r = reader(path);
+	await r.ready;
+	const { items } = await r.page();
+	assert.deepEqual(items.filter((i) => i.kind === "result").map((i) => i.images), [1, 2, 0, 1]);
+	assert.equal(items.find((i) => i.id === "r1")!.text, "Read image file");
+});
+
 test("the todo list is the newest rpiv-todo snapshot on the branch: its own entries first, else its tool's results; it comes with the change that adds one", async () => {
 	const path = file();
 	const tasks = (n: number, done = 0) => Array.from({ length: n }, (_, i) => ({ id: i + 1, subject: `task ${i + 1}`, status: i < done ? "completed" : i === done ? "in_progress" : "pending", ...(i === done && { activeForm: `doing ${i + 1}` }) }));

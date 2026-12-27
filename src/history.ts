@@ -100,6 +100,18 @@ export function openReader(file: string, pollMs = 1000, guard?: EventReader): Re
 		}
 		size = to;
 	}
+	/** The images in a result too long to parse: their blocks before the details, which may hold copies. In a text the quotes are escaped, so none of it matches. */
+	async function imagesIn(fh: FileHandle, { off, len }: Ent) {
+		const block = '"type":"image"', details = '],"details":', keep = block.length - 1;
+		let n = 0, rest = "";
+		for (let at = 0; at < len; at += CHUNK) {
+			const text = rest + (await grab(fh, off + at, Math.min(CHUNK, len - at))).toString("latin1"), end = text.indexOf(details);
+			n += (end < 0 ? text : text.slice(0, end)).split(block).length - 1;
+			if (end >= 0) break;
+			rest = text.slice(-keep);
+		}
+		return n;
+	}
 	/** The items of the entries at these indexes, in order; hidden kinds are skipped without reading. */
 	async function load(idx: number[], max = Infinity) {
 		const items: Item[] = [];
@@ -112,7 +124,7 @@ export function openReader(file: string, pollMs = 1000, guard?: EventReader): Re
 				if (HIDDEN.has(e.type) || e.role === "system") continue;
 				const big = e.role === "toolResult" && e.len > BIG * 2;
 				const text = (await grab(fh, e.off, big ? BIG : e.len)).toString("utf8");
-				const d = big ? { type: "message", id: e.id, message: { role: "toolResult", toolCallId: text.match(/"toolCallId":"([^"]+)"/)?.[1], toolName: text.match(/"toolName":"([^"]+)"/)?.[1], content: [{ type: "text", text: parse(`"${(text.match(/"text":"((?:[^"\\]|\\.)*)/)?.[1] ?? "").replace(/\\(?:u[0-9a-fA-F]{0,3})?$/, "")}"`) ?? "" }], isError: (await grab(fh, e.off + e.len - 300, 300)).toString("utf8").includes('"isError":true') } } : parse(text);
+				const d = big ? { type: "message", id: e.id, message: { role: "toolResult", toolCallId: text.match(/"toolCallId":"([^"]+)"/)?.[1], toolName: text.match(/"toolName":"([^"]+)"/)?.[1], content: [{ type: "text", text: parse(`"${(text.match(/"text":"((?:[^"\\]|\\.)*)/)?.[1] ?? "").replace(/\\(?:u[0-9a-fA-F]{0,3})?$/, "")}"`) ?? "" }, ...Array.from({ length: await imagesIn(fh, e) }, () => ({ type: "image" }))], isError: (await grab(fh, e.off + e.len - 300, 300)).toString("utf8").includes('"isError":true') } } : parse(text);
 				const item = d && toItem(d, e.len);
 				if (item) items.unshift(item);
 			}

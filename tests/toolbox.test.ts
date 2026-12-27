@@ -270,7 +270,10 @@ test("repair: install timeout arms a process group kill", async t => {
 	t.after(() => watcher.close()); t.mock.timers.enable({ apis: ["setTimeout"] });
 	const install = registry(w.env, w.stateDir).install("npm:sample@1.2.3", w.agent, { npmCommand: [process.execPath, script] });
 	await started.promise; t.mock.timers.tick(180_000); await assert.rejects(install, /timed out/);
-	assert.throws(() => process.kill(read(trace), 0), { code: "ESRCH" });
+	// A killed process answers until it is reaped, which takes a moment on a busy computer; left alone it would run for 5 s.
+	const pid = read(trace), alive = () => { try { return process.kill(pid, 0); } catch { return false; } };
+	for (const end = Date.now() + 2000; alive() && Date.now() < end;) await new Promise<void>(resolve => setImmediate(resolve));
+	assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
 test("repair: package names are not install reasons", () => assert.equal(installError(new Error("Command failed: pi install npm:pi-network-map@1.0.0\nbuild failed")).error, "install"));
 test("repair: frame wording", () => assert.match(JSON.stringify(purpose("@pify/memory", "original")), /跨對話記得你的偏好和每個專案的約定/));

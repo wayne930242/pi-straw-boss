@@ -411,8 +411,8 @@ test("in ADE the list of commands is one step of the history: Back shuts it, and
 });
 
 test("the page says when a touch screen's keyboard is open, for the look to fold by", () => {
-	const root = new El("html"), was = (document as any).documentElement, listeners: (() => void)[] = [];
-	const vv = { width: 390, height: 844, scale: 1, offsetTop: 0, addEventListener: (_: string, on: () => void) => void listeners.push(on) };
+	const root = new El("html"), was = (document as any).documentElement, listeners = new Set<() => void>();
+	const vv = { width: 390, height: 844, scale: 1, offsetTop: 0, addEventListener: (_: string, on: () => void) => void listeners.add(on) }; // as the browser: the same function twice is one listener
 	Object.assign(document, { documentElement: root });
 	Object.assign(globalThis, { window: { visualViewport: vv, innerHeight: 844 }, matchMedia: () => ({ matches: true }) });
 	try {
@@ -425,6 +425,9 @@ test("the page says when a touch screen's keyboard is open, for the look to fold
 		vv.height = 844;
 		listeners.forEach((on) => on());
 		assert.equal(open(), false);
+		const one = listeners.size;
+		for (let i = 0; i < 5; i++) mounted();
+		assert.equal(listeners.size, one, "a box that is gone leaves no listener on the window, which would keep its whole conversation");
 	} finally {
 		Object.assign(document, { documentElement: was });
 		Object.assign(globalThis, { window: {}, matchMedia: () => ({ matches: false }) });
