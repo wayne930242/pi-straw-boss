@@ -266,6 +266,7 @@ test("要你處理: what needs him, by kind and then the longest wait; each says
 		["longer-halted", "stopped", m.ade_can_go({ n: "1" }), NOW - 90 * MIN], ["halted", "stopped", m.ade_can_go({ n: "3" }), NOW - 14 * MIN],
 	]);
 	assert.equal(l.need, 5);
+	assert.ok(l.rows.every((r) => r.since === undefined), "only the group says how long, so a minute that passes writes no other row");
 	assert.deepEqual(l.rows.map(say), [`# HARBOR (${above(3)}) open`, "busy [busy]", `# WEB (${above(2)}) open`], "a row is there once, and a project whose agents are all above keeps its head");
 	assert.deepEqual(every(mixed(), { at: NOW, query: "halted" }).map((r) => r.name), ["longer-halted", "halted"], "a search looks through the group");
 	assert.deepEqual(every(mixed(), { at: NOW, query: "busy" }).map((r) => r.name), ["HARBOR", "busy"], "and through the projects");

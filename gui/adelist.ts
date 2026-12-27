@@ -62,8 +62,9 @@ export function linesOf(net: Net, { flips, query, at, here, seen = new Map(), al
 		if (!rows.length && !(above && !words.length) && !(p.shut && p.rows.length)) return [];
 		return [{ id: `p:${p.ws}`, kind: "project", name: p.label, ...(words.length ? {} : { fold: p.shut ? ("shut" as const) : ("open" as const) }), ...(above ? { say: m.ade_above({ n: String(above) }) } : {}) }, ...rows];
 	});
-	const rows = [...(top && !lifted(top) && found(top) ? [top] : []), ...projects];
-	return { top: shown.flatMap((e) => e.block), need: matched.length, more: matched.length - shown.length, rows, known: [...matched.flatMap((e) => e.block), ...rows] };
+	// Only a row of the group says how long: elsewhere the time is not shown, and a minute that passes writes nothing there.
+	const untimed = ({ since: _, ...l }: Line): Line => l, rows = [...(top && !lifted(top) && found(top) ? [top] : []), ...projects].map(untimed);
+	return { top: shown.flatMap((e) => e.block.map((l, i) => (i ? untimed(l) : l))), need: matched.length, more: matched.length - shown.length, rows, known: [...matched.flatMap((e) => e.block), ...rows] };
 }
 
 /** The next time a row changes with no snapshot: a finished one leaves, a "done" goes, one that has just stopped has stopped, or a day begins under a time. */
