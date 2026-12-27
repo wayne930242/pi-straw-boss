@@ -18,14 +18,14 @@ import { UnconfirmedStop } from "../skylink/client.ts";
 import { local, reason } from "../skylink/project.ts";
 import { heldTurns, TURN_BOSS, TURN_HELD, TURN_TODO } from "../turnmark.ts";
 import { awakeStep, type Stamp } from "./awake.ts";
-import { type HeavyIo, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
+import { answered, type HeavyIo, slotsFull, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
 import { JOINED, runJoined } from "./joincli.ts";
 import { LOCK_NAME } from "./trainlock.ts";
 import { cliCommand } from "./version.ts";
 import { type Asked, parseTurn, TURN_USAGE } from "./turnargs.ts";
 
 // `cli.mjs turn run` and `turn list` (joincli.ts has the others, turnargs.ts their words; docs/specs/2026-12-23-baton.md): the process waits for its turn on a line (lines.ts), runs the program in a group of its own, stops it at its cap, and passes the turn on
-// once all the program started is gone (procs/family.ts). What a program that ended by itself left running is waited for a minute at most (LEFT_MS), not at all when it is in a session of its own, and never killed. It exits with the program's code, 124 at the cap, 125 when another run is to carry its work, 2 on a usage error, 127 for a program that is not found, 143 when it was stopped: a program that did not run never exits 0. What it says goes to stderr, so the
+// once all the program started is gone (procs/family.ts). What a program that ended by itself left running is waited for a minute at most (LEFT_MS), not at all when it is in a session of its own, and never killed. It exits with the program's code, 124 at the cap, 125 when another run is to carry its work, 2 on a usage error, 127 for a program that is not found, 143 when it was stopped: a program that did not run never exits 0, but for one that still-green says passed already on the same inputs (heavy/passed.ts): it takes no place, and nothing is kept of it. What it says goes to stderr, so the
 // program's stdout stays the program's; MonitorCreate reads its progress lines from both. A line that cannot be read or written runs nothing: a turn is the promise that nobody else runs.
 // `SB_TURN_HELD` names the turns a program runs in (`box2:<entry>`): a `turn run` for one of those lines inside it runs at once, since it would wait for itself, and so does one of the session that holds a joined turn there. The name counts only while that turn stands: a server or
 // a session started inside a turn carries the name on after it.
@@ -60,7 +60,11 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	let ticket: Ticket, line: Line;
 	try {
 		line = open(asked.line);
-		const inside = line.look().holders.find(({ entry: e }) => e && (e.id === outer || (e.kind === "join" && e.state === "held" && ownsIn(io.stateDir)(e.session, req.session))))?.entry;
+		const look = line.look(), owns = ownsIn(io.stateDir), inside = look.holders.find(({ entry: e }) => e && (e.id === outer || (e.kind === "join" && e.state === "held" && owns(e.session, req.session))))?.entry;
+		// What passed already on the same inputs need not wait. Not so when others count on this run, as they may on an entry this session has for it already, or when it is for later (`at` is an `after` too): what it waits for may change the inputs.
+		const waits = () => (!inside && (look.pause !== undefined || look.holders.length >= look.width || look.waiters.some(able))) || slotsFull(io), known = [...look.holders, ...look.waiters].some(({ entry: e }) => e?.key === req.key && owns(e.session, req.session));
+		if (!known && !req.after && !req.carries && await answered(program, io, stop, waits)) return 0;
+		if (stop.came()) return STOPPED;
 		if (inside) {
 			// Inside a turn it would start now, and in line it would wait for the turn it runs in.
 			if (req.booked !== undefined && req.booked > now()) {
