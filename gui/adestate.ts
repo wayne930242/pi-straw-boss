@@ -97,8 +97,24 @@ export function waitsOf(net: Net, at: number): Map<string, Asking> {
 export interface Facts { key: string; mark: Mark; ended?: boolean; endedAt?: number; since?: number; rest?: Rest; monitors?: Monitor[]; tower?: boolean }
 /** When what is finished stops being shown; undefined for what is not, for a run that ended without finishing, and for one whose end nobody knows (a server of before). */
 export const over = (r: Pick<Facts, "mark" | "ended" | "endedAt" | "since">) => (r.ended ? r.endedAt && r.endedAt + GONE_MS : r.mark === "done" && r.since !== undefined ? r.since + DONE_MS : undefined);
-/** The finishes he has seen: a session's key with the time it took that state. */
-export type Seen = ReadonlyMap<string, number | undefined>;
+/** What he has made of the finishes, the same for the list and the header so that both say the same: `seen`, those he has left behind (a session's key with the time it took that state), and `held`, the one he is on, whose finish was news when he got there and stays so while he is there. */
+export interface Finishes { seen: Map<string, number | undefined>; held?: { key: string; since?: number } }
+export const finishes: Finishes = { seen: new Map() };
+const same = (seen: Finishes["seen"], r: Pick<Facts, "key" | "since">) => seen.has(r.key) && seen.get(r.key) === r.since;
+/** A finish that still is news: not old, and not one he has left behind. */
+const news = (r: Facts, at: number, { seen }: Finishes) => at < (over(r) ?? Infinity) && !same(seen, r);
+/** He is on `here` now, `units` being all there are: the finish of the one he left is no news any more, and one that is still news where he is stays so. */
+export function attend(units: Facts[], here: string | undefined, at: number, f: Finishes = finishes) {
+	const of = (key: string | undefined) => units.find((u) => u.key === key), mine = of(here);
+	const held = f.held && of(f.held.key);
+	if (f.held && f.held.key !== here) {
+		if (held?.mark === "done") f.seen.set(held.key, held.since);
+		f.held = undefined;
+	}
+	for (const key of f.seen.keys()) if (of(key)?.mark !== "done") f.seen.delete(key); // one that went on, or is gone, is news again the next time
+	if (mine?.mark !== "done") return void (f.held = undefined);
+	if (!f.held || f.held.since !== mine.since) f.held = news(mine, at, f) ? { key: mine.key, since: mine.since } : undefined;
+}
 /** `say`: the word the row and the header show. `full`: all of it, for a title and a link's name. `told`: the second line of one that stands in 要你處理. `since`: how long it has been so. */
 export interface Told { state: State; say: string; full?: string; told?: string; since?: number }
 /** When the minutes of `since` next change. */
@@ -107,7 +123,7 @@ const RESTS: Partial<Record<Reason, State>> = { you: "need", stopped: "stopped",
 /** Reasons the server knows it cannot tell: none of them may read as 閒著. */
 const UNTOLD = new Set<Reason>(["lapsed", "inherited", "memory"]);
 
-export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number, seen: Seen): Told {
+export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number, f: Finishes = finishes): Told {
 	const is = (state: State, more: Partial<Told> = {}): Told => ({ state, say: STATES[state].word(), ...(r.since === undefined ? {} : { since: r.since }), ...more });
 	const wait = waits.get(r.key);
 	if (wait) return is("need", { ...(wait.since === undefined ? {} : { since: wait.since }), ...(wait.asked ? { told: wait.asked, full: `${STATES.need.word()} · ${wait.asked}` } : {}) });
@@ -121,7 +137,7 @@ export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number
 	}
 	if (r.rest && UNTOLD.has(r.rest.why)) return is("unknown");
 	if (r.rest?.why === "using") return is("line", { say: m.ade_why_using() });
-	if (r.mark === "done") return is(at >= (over(r) ?? Infinity) || (seen.has(r.key) && seen.get(r.key) === r.since) ? "idle" : "done");
+	if (r.mark === "done") return is((f.held?.key === r.key && f.held.since === r.since) || news(r, at, f) ? "done" : "idle");
 	if (r.mark === "commanding") return is(r.rest ? "idle" : "busy"); // a session of before says only that something of it runs
 	return is(r.mark === "idle" && (r.rest || r.tower) ? "idle" : "unknown");
 }

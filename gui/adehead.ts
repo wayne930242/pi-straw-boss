@@ -27,7 +27,7 @@ export function drawHead(head: HTMLElement, net: Net | undefined, unit: Facts | 
 	let is = head.querySelector<HTMLElement>(".ade-is"), span = head.querySelector<HTMLElement>(".ade-for");
 	clearTimeout(clocks.get(head));
 	if (!net || !unit) return void (is?.remove(), span?.remove());
-	const at = now(), told = stateOf(unit, waiting(net, at), at, new Map()), { state } = told, look = STATES[state];
+	const at = now(), told = stateOf(unit, waiting(net, at), at), { state } = told, look = STATES[state];
 	const act = state === "stopped" ? { say: m.ade_open_info(), go: acts.info } : state === "error" ? { say: m.ade_see_error(), go: acts.error } : undefined, tag = act ? "BUTTON" : "SPAN";
 	if (is?.tagName.toUpperCase() !== tag) {
 		const made = act ? h("button", { type: "button", class: "ade-is" }) : h("span", { class: "ade-is" });

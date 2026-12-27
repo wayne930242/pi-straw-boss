@@ -1,7 +1,7 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { restTurns } from "./aderest.ts";
-import { drawIcon, nextMinute, over, type Seen, STATES, stateOf, type State, waitsOf } from "./adestate.ts";
+import { attend, drawIcon, type Finishes, finishes, nextMinute, over, STATES, stateOf, type State, waitsOf } from "./adestate.ts";
 import { h } from "./dom.ts";
 import { groupUnits, nest, type Row } from "./grouping.ts";
 import { noun } from "./nouns.ts";
@@ -12,8 +12,6 @@ import { unitsOf } from "./units.ts";
 
 // ADE's list (docs/specs/2026-12-24-ade.md §4, frames 02 and 08): on top, the group of those he has to act on (需要他的 first, then errors, then stopped ones, the longest wait first); under it the agents by project, in the drawer's grouping, one line each, with an icon and a word for the state (adestate.ts).
 // A row stands in one of the two places. Subagents are folded under the agent that launched them, more than three plain terminals under one line. What is over does not stay: a finished subagent leaves the list, and "done" is news that goes once he has seen it (adelimits.ts).
-
-export type { Seen };
 export interface Line { id: string; kind: "project" | "agent" | "plain" | "plains"; name: string; state?: State; /** The word it says, or a project's note. */ say?: string; full?: string; /** The second line in 要你處理, and since when. */ told?: string; since?: number; sub?: true; here?: true; fold?: "open" | "shut"; route?: Route; /** The plain terminal it opens. */ plain?: string }
 /** `top`: 要你處理; `need` of them, `more` not shown. `rows`: the projects. `known`: every line there is, shown or not. */
 export interface Listing { top: Line[]; need: number; more: number; rows: Line[]; known: Line[] }
@@ -26,8 +24,8 @@ const rankOf = (l: Line) => STATES[l.state!]?.rank;
 const lifted = (l: Line) => rankOf(l) !== undefined;
 
 /** The lines to draw. `flips`: the folds he turned from how they start (a project open, everything else shut). `query` looks through every fold and the group. `all`: the group shows every one. */
-export function linesOf(net: Net, { flips, query, at, here, seen = new Map(), all }: { flips: ReadonlySet<string>; query: string; at: number; /** The session on the page. */ here?: string; seen?: Seen; all?: boolean }): Listing {
-	const waits = waitsOf(net, at), told = (r: Row) => stateOf({ ...r, tower: r.role === "tower" }, waits, at, seen), words = query.toLowerCase().split(/\s+/).filter(Boolean), found = (l: Line) => words.every((w) => l.name.toLowerCase().includes(w));
+export function linesOf(net: Net, { flips, query, at, here, read = finishes, all }: { flips: ReadonlySet<string>; query: string; at: number; /** The session on the page. */ here?: string; read?: Finishes; all?: boolean }): Listing {
+	const waits = waitsOf(net, at), told = (r: Row) => stateOf({ ...r, tower: r.role === "tower" }, waits, at, read), words = query.toLowerCase().split(/\s+/).filter(Boolean), found = (l: Line) => words.every((w) => l.name.toLowerCase().includes(w));
 	const mine = (key: string) => (key === here ? { here: true as const } : {});
 	const sections = groupUnits(net).map((s) => ({ ...s, agents: s.groups.flatMap((g) => nest(g.rows)) })), first = new Set<string>(), twice = new Set<string>();
 	for (const { key } of sections.flatMap((s) => s.agents)) (first.has(agentOf(key)) ? twice : first).add(agentOf(key));
@@ -51,7 +49,7 @@ export function linesOf(net: Net, { flips, query, at, here, seen = new Map(), al
 		const terms: Line[] = [...(many ? [{ id: `t:${s.id}`, kind: "plains" as const, name: m.ade_terms({ n: String(plains.length) }), state: "term" as const, fold: unfolded ? ("open" as const) : ("shut" as const) }] : []), ...(many && !unfolded ? [] : plains).map((p): Line => ({ id: `x:${p.id}`, kind: "plain", name: p.name || m.ade_word_term(), state: "term", say: m.ade_word_term(), plain: p.id, ...mine(p.id) }))];
 		lines.push({ ws: s.id, label: s.label, shut, rows: [...rows, ...terms].filter(found) });
 	}
-	const head = net.head, top: Line | undefined = head && { id: "head", kind: "agent", name: noun("head_tower"), route: { view: "head" }, ...stateOf({ ...head, tower: true }, waits, at, seen), ...mine(head.key) };
+	const head = net.head, top: Line | undefined = head && { id: "head", kind: "agent", name: noun("head_tower"), route: { view: "head" }, ...stateOf({ ...head, tower: true }, waits, at, read), ...mine(head.key) };
 	if (top && lifted(top)) entries.push({ block: [top] });
 	// The order: by kind, then the longest wait first; one whose time nobody knows comes after, in the net's order.
 	const since = (e: Entry) => e.block[0]!.since ?? Infinity;
@@ -92,7 +90,6 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 	let net: Net = { bases: [] }, here: string | undefined, listing: Listing = { top: [], need: 0, more: 0, rows: [], known: [] }, clock: ReturnType<typeof setTimeout> | undefined;
 	/** The pointer is over the list; a newer arrangement waits for him to leave; every one of the group is shown; the agent whose row was brought into view, and whether the list had a height. */
 	let under = false, stale = false, all = false, scrolled: string | undefined, sized = false;
-	const seen = new Map<string, number | undefined>();
 	const make = (l: Line) => {
 		const fold = h("button", { type: "button", class: "ade-turn" }), go = l.route ? h("a", { class: "ade-go" }) : h("button", { type: "button", class: "ade-go" });
 		const flip = () => (flips.flip(l.id), redraw(true));
@@ -146,16 +143,10 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 		scrolled = agent;
 		row.scrollIntoView({ block: "nearest" });
 	};
-	/** He sees the end of the one he is on; one that went on, or is gone, is news again the next time. */
-	function look() {
-		const units = unitsOf(net).map((r) => r.unit), mine = units.find((u) => u.key === here);
-		for (const key of seen.keys()) if (units.find((u) => u.key === key)?.mark !== "done") seen.delete(key);
-		if (mine?.mark === "done") seen.set(mine.key, mine.since);
-	}
 	/** `free`: his own press changed what is shown, so it applies at once. */
 	function redraw(free = false) {
 		const at = now(), query = box.value.trim();
-		listing = settle(linesOf(net, { flips: flips.get(), query, at, here, seen, all }), free);
+		listing = settle(linesOf(net, { flips: flips.get(), query, at, here, all }), free);
 		sync(top, listing.top, make, fill);
 		sync(rows, listing.rows, make, fill);
 		const turns = [turnsAt(net, at), ...listing.top.flatMap((l) => (l.since === undefined ? [] : [nextMinute(l.since, at)]))], next = Math.min(...turns);
@@ -207,7 +198,7 @@ export function mountList({ flips, plain, now = Date.now }: ListDeps) {
 			[title.textContent, quiet.textContent] = [m.ade_needs(), m.ade_needs_none()];
 			needs.setAttribute("aria-label", m.ade_needs());
 			if (el.hidden) under = false; // hidden from under the pointer, which never left
-			look();
+			attend(unitsOf(net).map((r) => r.unit), here, now());
 			redraw();
 		},
 	};

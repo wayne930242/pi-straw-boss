@@ -81,7 +81,7 @@ test("done is news: the word goes once he has opened it, or ten minutes after; t
 		at = 700_000;
 		assert.equal(word(), m.ade_word_done());
 		list.draw(net(700_000), "billing");
-		assert.equal(word(), m.ade_why_none());
+		assert.equal(word(), m.ade_word_done(), "while he is on it, it stays what it was when he got there");
 		list.draw(net(700_000), "queue");
 		assert.equal(word(), m.ade_why_none(), "seen once is seen");
 		list.draw(net(710_000, "working"), "queue");
@@ -369,6 +369,22 @@ test("one that just stopped turns by the page's own timer, and the row's title a
 	}
 });
 
+
+test("one that finished says 完成 in the list and in its header while he is on it, past ten minutes too, and neither does once he has left it", () => {
+	const net = known({ bases: [base("harbor", [unit("fin", "done", { since: 5000 }), unit("queue")])] }), head = new El("div");
+	head.append(new El("h2"), new El("p"));
+	let at = 6000;
+	const list = mountList({ flips: { get: () => new Set(), flip() {} }, plain() {}, now: () => at }), el = list.el as unknown as typeof page.body;
+	const row = () => el.all((x) => x.classes.has("ade-row") && x.querySelector(".ade-go")!.textContent === "fin")[0]!.querySelector(".ade-word")!.textContent;
+	const header = () => (drawHead(head as never, net, net.bases[0]!.tabs[0]!.units[0]!, { info() {}, error() {}, now: () => at }), head.querySelector(".ade-is b")!.textContent);
+	const show = (on: string) => (on === "fin" ? [header(), (list.draw(net, on), row())] : [(list.draw(net, on), row())]);
+	page.body.replaceChildren(el as never);
+	assert.deepEqual(show("fin"), [m.ade_word_done(), m.ade_word_done()], "the header is drawn before the list (main.ts)");
+	at += 20 * MIN;
+	assert.deepEqual(show("fin"), [m.ade_word_done(), m.ade_word_done()]);
+	assert.deepEqual(show("queue"), [m.ade_why_none()]);
+	assert.deepEqual(show("fin"), [m.ade_why_none(), m.ade_why_none()], "back on it, the news is gone");
+});
 
 // The conversation's header (frames 02 and 08).
 test("the header says the list's state and how long; a stop's and an error's pill are buttons to what he can do", () => {
