@@ -477,3 +477,12 @@ test("ADE-F007: crossing 640 px moves the list at once, shuts the drawer with it
 	settled(false);
 	await rest();
 });
+
+test("ADE-F009: the phone's bar is hidden until there is a net to name its buttons with", (t) => {
+	const w = phone(t);
+	assert.equal(w.bar().hidden, true);
+	w.draw();
+	assert.equal(w.bar().hidden, true);
+	w.seen({ bases: [base("harbor", [unit("billing")])] });
+	assert.deepEqual([w.bar().hidden, w.bar().children.every((x) => x.textContent)], [false, true]);
+});

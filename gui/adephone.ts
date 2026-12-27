@@ -28,7 +28,7 @@ export function mountPhone(shell: HTMLElement) {
 	const tab = (act: string, ...kids: Node[]) => h("button", { type: "button", "data-act": act }, ...kids);
 	const list = tab("list", glyph("list"), count, listWord), term = tab("term", h("span", { class: "ade-to-term" }, glyph("term"), termWord), h("span", { class: "ade-to-talk" }, glyph("talk"), talkWord));
 	const info = tab("info", glyph("info"), infoWord), more = tab("more", glyph("more"), moreWord), bar = h("nav", { class: "ade-bar" }, list, term, info, more);
-	count.hidden = true;
+	count.hidden = bar.hidden = true; // until `draw` gives its buttons their words
 
 	const title = h("h2", null), shutter = h("button", { type: "button", class: "x" }, "×"), own = h("h3", null), commands = h("div", { class: "ade-cmds" }), whole = h("h3", null);
 	const fresh = h("button", { type: "button", class: "ade-item ade-new" }), acts = h("div", { class: "ade-acts" }, fresh);
@@ -119,7 +119,7 @@ export function mountPhone(shell: HTMLElement) {
 			term.disabled = info.disabled = over;
 			place();
 		},
-		/** How many need him, and the first of them that is not on the page (adelist.ts). */
+		/** How many need him, during a search of those it finds, and the first of them all that is not on the page (adelist.ts). */
 		needs(n: number, first: Line | undefined) {
 			count.textContent = String(n);
 			count.hidden = !n;
