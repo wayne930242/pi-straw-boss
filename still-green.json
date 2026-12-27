@@ -9,6 +9,7 @@
     "gui/project.inlang/.meta.json",
     "gui/project.inlang/README.md"
   ],
+  "ignoreEnv": ["TMPDIR", "npm_command", "npm_lifecycle_event", "npm_lifecycle_script", "npm_config_loglevel"],
   "facts": [
     ["git", "--version"],
     ["go", "version"],

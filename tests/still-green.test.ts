@@ -11,7 +11,7 @@ import { alwaysRuns } from "./isolation.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
-const config = () => JSON.parse(read("still-green.json")) as { git: string; inputs: string[]; outputs: string[]; noReuse: string[]; facts: string[][]; tiers: { large: { files: string[] } }; budget: string };
+const config = () => JSON.parse(read("still-green.json")) as { git: string; inputs: string[]; outputs: string[]; ignoreEnv: string[]; noReuse: string[]; facts: string[][]; tiers: { large: { files: string[] } }; budget: string };
 const workflows = readdirSync(join(root, ".github/workflows")).map((name) => `.github/workflows/${name}`);
 
 /** The commands of a text that start node's test runner. */
@@ -117,15 +117,24 @@ test("which files always run comes from noReuse of still-green.json, and the lar
 	for (const file of large) assert.match(file, /\.large\.test\.ts$/);
 });
 
+/** The code a test runs, apart from this file, which names what the others must not. */
+const sources = () => ["tests", "src", "scripts"].flatMap((dir) => readdirSync(join(root, dir), { recursive: true, encoding: "utf8" }).filter((name) => /\.(ts|mts|mjs)$/.test(name)).map((name) => join(dir, name))).filter((file) => file !== join("tests", "still-green.test.ts"));
+
+test("a variable that does not count reaches no test: isolation.ts replaces TMPDIR, and nothing reads how npm was called", () => {
+	const [temp, ...npm] = config().ignoreEnv;
+	assert.equal(temp, "TMPDIR");
+	assert.equal(process.env.TMPDIR, process.env.SB_TEST_ROOT);
+	for (const name of npm) assert.deepEqual(sources().filter((file) => read(file).includes(name)), [], name);
+});
+
 test("what git ignores is compared, or no test reads it", () => {
 	const { git, inputs, outputs } = config();
 	assert.equal(git, "tree");
 	// `dist` as a whole: whether a built server is in it decides which program a session starts and which command a prompt quotes (src/server/version.ts), so its absence has to count too.
 	assert.deepEqual(inputs, ["dist", "gui/paraglide"]);
 	// What inlang writes beside its settings.json, which git has. A line here says that no test reads the path, and a wrong one shows a red as green: prove it, or leave the path out, and such a checkout just runs its tests.
-	const sources = ["tests", "src", "scripts"].flatMap((dir) => readdirSync(join(root, dir), { recursive: true, encoding: "utf8" }).filter((name) => /\.(ts|mts|mjs)$/.test(name)).map((name) => join(dir, name)));
 	for (const output of outputs) {
 		assert.match(output, /^gui\/project\.inlang\/\.?\w+(\.md|\.json)?$/, "a test that walks gui/ takes .ts and .css files only");
-		assert.deepEqual(sources.filter((file) => file !== join("tests", "still-green.test.ts") && read(file).includes(output)), [], output);
+		assert.deepEqual(sources().filter((file) => read(file).includes(output)), [], output);
 	}
 });
