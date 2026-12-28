@@ -297,7 +297,7 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		await assert.rejects(start(h.run, child, "member"), { code: "open_unknown" });
 		const failure = await ops.closeTab(f.id).then(() => undefined, (e: HerdrError) => e);
 		assert.deepEqual((await f.core.list()).sessions.map(s => s.state), ["ended", "ended"]);
-		assert.equal(failure?.code, "timeout"); assert.ok(failure.message.includes(child));
+		assert.ok(failure); assert.equal(failure.code, "timeout"); assert.ok(failure.message.includes(child));
 		clock.advance(3600_000); adopting = 1; await panes(h.run);
 		await assert.rejects(start(h.run, child, "member"), { code: "busy" });
 		adopting = 0; await panes(h.run);
@@ -381,11 +381,14 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 	for (const stale of [false, true]) test(stale ? "stale worker identity is frozen at the last read" : "clock rollback cannot extend a worker lease", async t => {
 		const f = await main(t), clock = fakeClock(), id = await herdrOperations(f.run).splitPane(f.id, f.cwd);
 		await f.run(["pane", "run", id, "echo hey"]);
-		const worker = f.host(id, f.core, clock), peer = f.host(undefined, f.core, clock);
+		const worker = f.host(id, f.core, clock), peer = f.host(undefined, f.core, {
+			...clock, now: () => clock.now() - (!stale && clock.elapsed() > 0 ? 3600_000 : 0),
+		});
 		await f.core.request({ op: "label", id: id.slice(5), set: { file: "/s.jsonl" } });
 		await worker.call("pane.report_metadata", { pane_id: id, tokens: { piha_delegated_v1: "live" }, ttl_ms: 15000 });
 		assert.equal((await get(peer, id)).agent, "pi");
-		if (stale) { await f.away(); clock.advance(60_000); } else clock.advance(-3600_000);
+		if (stale) await f.away();
+		clock.advance(stale ? 60_000 : 1);
 		const row = (await panes(peer.run)).find(p => p.pane_id === id);
 		assert.equal(row?.agent, stale ? "pi" : undefined); assert.equal(row?.agent_session?.value, stale ? "/s.jsonl" : undefined);
 	});
