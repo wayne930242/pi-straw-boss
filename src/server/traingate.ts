@@ -196,6 +196,8 @@ export function fit(line: Json): string {
 }
 
 export interface GateFile {
+	/** Stopped in the wait, with no earlier command run for this step. Absence is not proof. */
+	notStarted?: true;
 	v: 1; project: string; app: string; train: string; step: number; kind: string; name: string; state: GateState; since: string; updated: string; message: string;
 	load?: { max: number; now: number; cores: number }; waits: Wait[]; holder?: string; pid: number; started?: string; /** Linux (procs/birth.ts). */ birth?: string; spec: string; exit?: number;
 }
@@ -269,6 +271,9 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 	if (d.platform === "win32") return refuse("train gate needs process groups (macOS or Linux); this computer is Windows", sb, id);
 	const home = d.home, cwd = resolve(expand(String(check.cwd), home)), logFile = resolve(cwd, expand(String(check.log), home));
 	const gateFile = join(dirname(frozen.file), `gate-${id}.json`);
+	// A stopped retry must not erase an earlier run, including one whose gate is unreadable.
+	const prior = readGate(gateFile);
+	const unrun = prior ? prior.state === "stopped" && prior.notStarted === true : !lstatSync(gateFile, { throwIfNoEntry: false });
 	let started = d.startOf(d.pid);
 	const birth = birthsFor(d)(d.pid);
 	const began = clock.now();
@@ -290,6 +295,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 	};
 
 	function line(next: GateState, message: string, extra: { tail?: string; exit?: number } = {}) {
+		const notStarted = next === "stopped" && state === "waiting" && unrun;
 		if (next !== state) (state = next, since = new Date(clock.now()).toISOString());
 		const final = next === "passed" || next === "failed" || next === "stopped";
 		const holder = waits.map((w) => ("lock" in w ? w.lock.holder?.train : "lane" in w ? w.lane.holder : "target" in w ? w.target.holder : "base" in w && !w.base.unknown ? w.base.train : undefined)).find(Boolean);
@@ -297,6 +303,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 		let failure: Error | undefined;
 		try {
 			writeGate(gateFile, {
+				...(notStarted ? { notStarted: true } : {}),
 				v: 1, project, app: String(sb.app), train: code, step: id, kind: String(sb.kind), name: String(sb.name), state, since, updated: new Date(clock.now()).toISOString(), message: cut(message, 400),
 				...(loadNow ? { load: loadNow } : {}), waits, ...(holder ? { holder } : {}), pid: d.pid, ...(started ? { started } : {}), ...(birth ? { birth } : {}), spec: frozen.hash, ...(extra.exit !== undefined ? { exit: extra.exit } : {}),
 			});
