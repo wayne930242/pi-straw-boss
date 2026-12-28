@@ -16,6 +16,8 @@ import { questionStatus } from "./waitquestion.ts";
 // Both doors share one session's marks. The tool can open the sheet only in the collecting main; other mains and explicit W ids keep their ordinary wait-card flow.
 interface Deps { ask?: Ask; here: Here; remote(): boolean; attended(): boolean }
 interface Result { id: string; status: number; reason?: string; outcome?: string }
+/** What became of a sheet: the ids whose answer the server took, and why it refused the others he sent. */
+export interface Shown { message: string; sent: ReadonlySet<string>; failed: ReadonlyMap<string, string> }
 const STATUS = "sb-auto-round";
 // pi rebuilds the extension on /reload, but keeps the process. Never put unsubmitted words in a file or transcript.
 const KEPT = Symbol.for("pi-straw-boss.auto-sheet");
@@ -123,16 +125,16 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 	}
 
 	async function send(batch: Marks, signal: AbortSignal, zh: boolean) {
-		const entries = [...batch], failures: string[] = [], left = new Set(batch.keys());
+		const entries = [...batch], failures: string[] = [], left = new Set(batch.keys()), done = new Set<string>(), failed = new Map<string, string>();
 		const needs = entries.flatMap(([id, m]) => "press" in m.answer ? [] : [{ id, digest: m.digest, answerId: m.answerId, ...m.answer }]);
 		const accepted = (id: string) => {
-			marks.delete(id); left.delete(id);
+			marks.delete(id); left.delete(id); done.add(id);
 			// Only a receipt closes the card. Its unused words can no longer be resumed.
 			for (const [key, draft] of drafts) if (draft.key === id) {
 				showDraft(draft.name, draft.text); drafts.delete(key);
 			}
 		};
-		const refused = (id: string, why: string) => { failures.push(`${batch.get(id)!.name}: ${why}`); left.delete(id); };
+		const refused = (id: string, why: string) => { failures.push(`${batch.get(id)!.name}: ${why}`); left.delete(id); failed.set(id, why); };
 		const check = () => { const no = stopped(); if (signal.aborted || no) throw new Error(no ?? (zh ? "已中止，沒有送出" : "Stopped, not sent")); };
 		let sent = 0;
 		try {
@@ -156,42 +158,57 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			}
 		} catch (e) {
 			// What went before still counts: name the rest in one line.
-			if (left.size) failures.push(`${[...left].map(id => batch.get(id)!.name).join(", ")}: ${e instanceof Error ? e.message : String(e)}`);
+			const why = e instanceof Error ? e.message : String(e);
+			if (left.size) failures.push(`${[...left].map(id => batch.get(id)!.name).join(", ")}: ${why}`);
+			for (const id of left) failed.set(id, why);
 		}
-		return [zh ? `已送出 ${sent} 張。` : `Sent ${sent}.`, ...failures].join("\n");
+		return { text: [zh ? `已送出 ${sent} 張。` : `Sent ${sent}.`, ...failures].join("\n"), sent: done, failed };
 	}
 
-	async function open(ctx: ExtensionContext, tool = false, signal?: AbortSignal): Promise<string | undefined> {
+	/** Draws the sheet and sends what he marked. `only`: these need cards and nothing else, for a tool of any main (`needs`). */
+	async function run(ctx: ExtensionContext, tool: boolean, signal?: AbortSignal, only?: ReadonlySet<string>): Promise<Shown | undefined> {
 		const zh = lang() === "zh-TW", no = stopped();
 		if (no) throw new Error(no);
 		if (tool && !d.ask) return;
 		const asked = cfg.now();
 		const current = await get(tool ? "never" : "boss").catch(e => {
-			if (!tool || collecting(readRound(guiDir))) throw new Error(`${String(e)} · ${marks.size} marks kept. /boss auto ask`);
+			if (!tool || only || collecting(readRound(guiDir))) throw new Error(`${String(e)} · ${marks.size} marks kept. /boss auto ask`);
 			return undefined;
 		});
-		if (!current || (tool && !collecting(current.round))) return;
+		if (!current || (tool && !only && !collecting(current.round))) return;
+		const view = (s: Snapshot): Snapshot => only ? { ...s, cards: s.cards.filter(c => only.has(c.id)), waits: { ...s.waits, rows: [] } } : s;
 		if (!ctx.hasUI || ctx.mode !== "tui" || !ctx.ui.custom) throw new Error("/boss auto ask needs a local terminal.");
 		if (active) throw new Error("The sheet is open already.");
 		const ac = active = new AbortController(), abort = () => ac.abort();
 		signal?.addEventListener("abort", abort, { once: true }); if (signal?.aborted) abort();
-		let message: string, batch = false;
+		let message: string, batch = false, sent: Shown["sent"] = new Set(), failed: Shown["failed"] = new Map();
 		const over = Promise.withResolvers<void>();
 		try {
-			const first = { ...current, waits: await waits() };
+			const first = view({ ...current, waits: await waits() });
 			if (first.waits.auto || first.round?.state === "night" || stopped() || ac.signal.aborted) throw new Error(stopped() ?? "Sheet stopped");
 			if (collecting(first.round)) watch();
 			message = await asBoss(() => d.here(async () => {
-				const out = await drawSheet({ showDraft, blocked: (active, label) => questionStatus(pi, active, label), tool: tool || cfg.now() - asked > 1000, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: snapshot });
+				const out = await drawSheet({ showDraft, blocked: (active, label) => questionStatus(pi, active, label), tool: tool || cfg.now() - asked > 1000, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: async () => view(await snapshot()), only });
 				if (out.batch) { batch = true; sending = { cards: out.batch.size, done: over.promise }; }
-				const result = out.batch ? await send(out.batch, ac.signal, zh) : out.reason;
+				const done = out.batch && await send(out.batch, ac.signal, zh), result = done ? done.text : out.reason;
+				if (done) ({ sent, failed } = done);
 				return [...out.changed, result, ...(!shutdown && (!out.batch || marks.size || drafts.size) ? [kept()] : [])].join("\n");
 			}));
 		} catch (e) { message = `${String(e)}\n${kept()}`; } finally { signal?.removeEventListener("abort", abort); active = undefined; void status(); }
 		if (!shutdown) tell(message); else if (batch) say(message);
 		sending = undefined; over.resolve();
-		return message;
+		return { message, sent, failed };
 	}
-	return { alert, open };
+	const open = async (ctx: ExtensionContext, tool = false, signal?: AbortSignal) => (await run(ctx, tool, signal))?.message;
+	return {
+		alert, open,
+		/** The open need cards, for a tool of this session (waitask.ts), where the boss may answer them. */
+		async cards() {
+			const no = stopped(); if (no) throw new Error(no);
+			return (await get()).cards.filter(c => c.state === "open" && c.kind === "need");
+		},
+		/** The sheet with these cards alone. */
+		needs: async (ctx: ExtensionContext, ids: readonly string[], signal?: AbortSignal) => (await run(ctx, true, signal, new Set(ids)))!,
+	};
 }
 export type AutoCollect = ReturnType<typeof createAutoCollect>;
