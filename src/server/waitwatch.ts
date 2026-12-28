@@ -18,6 +18,7 @@ import type { Slip } from './carplace.ts';
 import { ticketProgress } from './waitresolve.ts';
 import { resolveWaiters, type Waiter } from './waiters.ts';
 import { canNudge, nudgeBook } from './waitnudge.ts';
+import { type Seek, todoSeeker } from './todoseek.ts';
 import { blockerOwners } from './waitowner.ts';
 
 export interface WaitDelivery {
@@ -40,7 +41,7 @@ export interface WaitDeps {
 	/** Where the work of a todo handed over with its cars is, and whose list has it. */
 	todoFate?(ref: string): ReturnType<CarBook['todoFate']>;
 }
-const WEEK = 7 * 24 * 3_600_000;
+const WEEK = 7 * 24 * 3_600_000, SOUGHT_MS = 10 * 60_000;
 const taskKey = (w: { id: number; uid?: string }) => w.uid ?? `#${w.id}`;
 /** Claim files deliberately carry satisfied prerequisites. They are not new wakes for the holder or its tower. */
 function beforeClaim(w: Waiter, link: string) {
@@ -62,6 +63,13 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 	const projects = new Map<string, string | undefined>();
 	let caps: readonly MainCap[] = [], items: readonly Item[] = [], again = false, minute = false, running: Promise<void> | undefined;
 	let reading: PoolRound | undefined;
+	/** What the lists said of a todo no live main knows; asked of them again after ten minutes. */
+	const sought = new Map<string, { at: number; answer: Awaited<ReturnType<Seek>> }>();
+	const seeker = (snapshot: readonly MainCap[], now: number): Seek => {
+		const ask = todoSeeker(d.stateDir, s => snapshot.some(c => c.session === s));
+		for (const [ref, x] of sought) if (now - x.at >= SOUGHT_MS || now < x.at) sought.delete(ref);
+		return async ref => { const had = sought.get(ref); if (had) return had.answer; const answer = await ask(ref); sought.set(ref, { at: now, answer }); return answer; };
+	};
 	const look = async () => {
 		const snapshot = caps, pool = items, periodic = minute, round = reading;
 		minute = false;
@@ -75,7 +83,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		const waiters = await resolveWaiters(d.stateDir, snapshot, pool, cars, now, async (a, b) => {
 			const memo = await routes();
 			return lineageOf(d.stateDir, a, memo).at(-1) === lineageOf(d.stateDir, b, memo).at(-1);
-		}, round, d.todoFate);
+		}, round, d.todoFate, seeker(snapshot, now));
 		const progress = ticketProgress(cars);
 		// Train books use the checkout's configured project name, not its path. Never read apps.json on a car kick.
 		if (periodic) {

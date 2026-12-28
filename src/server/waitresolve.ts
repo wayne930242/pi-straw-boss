@@ -18,11 +18,12 @@ import { endOf, type CarFile, type StateEntry } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
 import type { CarBook } from './carbook.ts';
 import { backWord } from './carplace.ts';
+import { type Seek, todoSeeker } from './todoseek.ts';
 
 type State = 'open' | 'landed' | 'dropped' | 'returned' | 'ambiguous';
-export interface Fact { state: State; detail?: string; unknown?: true; knownOpen?: true; owners?: string[] }
+export interface Fact { state: State; detail?: string; /** Why it can end no more, for a target that is open or that nothing here knows. */ unmet?: string; unknown?: true; knownOpen?: true; owners?: string[] }
 export type TodoFate = CarBook['todoFate'];
-const OPEN: Fact = { state: 'open' }, LANDED: Fact = { state: 'landed' };
+const OPEN: Fact = { state: 'open' }, LANDED: Fact = { state: 'landed' }, DELETED: Fact = { state: 'dropped', detail: ': deleted, not done' };
 /** Read only regular bounded files, without holding the car setter or the server event loop on a filesystem read. */
 async function json(file: string, limit: number) {
 	const fd = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch(() => undefined);
@@ -56,10 +57,11 @@ export function ticketProgress(cars: readonly CarFile[]) {
 }
 
 export function parkResolver(dir: string, now: number, cars: readonly CarFile[], todoFate?: TodoFate) {
-	return waitResolver(dir, readCaps(capDir(join(dir, 'board')), now, true), devicePool(dir) ?? [], cars, undefined, todoFate);
+	const caps = readCaps(capDir(join(dir, 'board')), now, true);
+	return waitResolver(dir, caps, devicePool(dir) ?? [], cars, undefined, todoFate, todoSeeker(dir, s => caps.some(c => c.session === s)));
 }
 
-export function waitResolver(stateDir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], round?: PoolRound, todoFate?: TodoFate) {
+export function waitResolver(stateDir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], round?: PoolRound, todoFate?: TodoFate, seek?: Seek) {
 	let threads: LinkWait[] | undefined;
 	const root = trainboardDir(stateDir); let projects: Promise<string[]> | undefined;
 	const yards = new Map<string, Promise<Yard | undefined>>();
@@ -103,6 +105,17 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 		if (where?.is === 'rides' || where?.is === 'waits') return {state:'open',knownOpen:true};
 		return where?.is === 'back' && !caps.some(c => c.session === at!.holder) ? { state: 'returned', detail: `: ${clean(backWord(where))}` } : OPEN;
 	};
+	/** What the lists themselves say of a todo that no live main's file knows. */
+	const sought = async (ref: string): Promise<Fact> => {
+		const known = handed(ref), s = known.state !== 'open' || known.knownOpen || !seek ? undefined : await seek(ref);
+		if (!s) return known;
+		if (s === 'none') return { state: 'open', unknown: true, unmet: 'no todo list on this computer has it' };
+		if (s === 'unread') return { state: 'open', unknown: true };
+		if (s.state === 'completed') return LANDED;
+		if (s.state === 'deleted') return DELETED;
+		if (s.state === 'back') return { state: 'returned', detail: `: ${clean(s.detail)}` };
+		return s.left ? { state: 'open', owners: [s.session], unmet: `it is open on the list of main ${s.session.slice(0, 8)}, which is closed` } : { state: 'open', knownOpen: true, owners: [s.session] };
+	};
 	for (const item of items) if (item.movedUid) moved.set(item.movedUid, item);
 	return async (link: string, project?: string): Promise<Fact> => {
 		// A store record can predate the tool's validator. Never interpret an invalid token as a path.
@@ -145,12 +158,12 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 					const item = moved.get(ref);
 					if (item) return item.state === 'done' ? LANDED : { state: 'open', knownOpen: true };
 					if (caps.some(c => c.waitTodos?.some(t => t.uid === ref))) return {state:'open',knownOpen:true};
-					return caps.some(c => c.closed?.some(t => t.uid === ref)) ? LANDED : handed(ref);
+					return caps.some(c => c.closed?.some(t => t.uid === ref)) ? LANDED : sought(ref);
 				}
 				const [s, id] = ref.split('#'), matches = caps.filter(c => c.session.slice(0, 8) === s);
 				if (matches.length > 1) return ambiguous('more than one session has this prefix; use todo:<uid>');
 				if (matches[0]?.waitTodos?.some(t => t.id === Number(id))) return {state:'open',knownOpen:true};
-				return matches[0]?.closed?.some(t => t.id === Number(id)) ? LANDED : handed(ref);
+				return matches[0]?.closed?.some(t => t.id === Number(id)) ? LANDED : sought(ref);
 			}
 			case 'release': return await releaseReached(stateDir,link) ? LANDED : OPEN;
 			// Only a record bound to the ticket (its `remote`, phase 4) or its tomb reaches it; an item that merely carries the ticket does not (RV-F010). Otherwise the tracker seam's.
