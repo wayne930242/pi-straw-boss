@@ -38,12 +38,13 @@ export interface DeadFacts {
 }
 export interface DeadVerdict { state: DeadState; reason: string; /** For `dead`: how it ended, as far as the record says. */ how?: "crash" | "signal" }
 
+export const movingNow = (record: Pick<RoleRecord, "moving">, now: number) => !!record.moving && now >= record.moving.at && now - record.moving.at < 300_000;
+
 export function classify(f: DeadFacts): DeadVerdict {
 	if (!f.record) return { state: "closed", reason: "no role record: it was closed on purpose, or never was a main" };
 	if (f.invalid) return { state: "invalid", reason: f.invalid };
 	if (f.mtimeMs === undefined) return { state: "invalid", reason: "its session file is gone" };
-	const moving = f.record.moving;
-	if (moving && f.now >= moving.at && f.now - moving.at < 300_000) return { state: "restoring", reason: "moving this main between hosts" };
+	if (movingNow(f.record, f.now)) return { state: "restoring", reason: "moving this main between hosts" };
 	if (f.core === "waiting") return { state: "restoring", reason: "waiting for core to finish recovery and return a complete list" };
 	if (f.core === "running") return { state: "live", reason: "core runs this session" };
 	if (f.held) return { state: "live", reason: "a pane runs its session file" };

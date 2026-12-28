@@ -17,8 +17,9 @@ import { autoAnswer, headHost, headTool, type HeadPort } from "./headtools.ts";
 import { workspaceOpen } from "./headopen.ts";
 import { runApprover } from "./runapprove.ts";
 import { addRoute, answeredAsks, dropAsk, type Peer, openedFor, routedAsk } from "./allyroute.ts";
-import { gatherDead, noteMissed, sessionsDir } from "../revive.ts";
-import { wakeParked } from '../roles.ts';
+import { gatherDead, idOfName, noteMissed, sessionsDir } from "../revive.ts";
+import { movingNow } from "../dead.ts";
+import { readRecords, wakeParked } from '../roles.ts';
 import type { LinkWaits } from "./linkwaits.ts";
 import { kindOfPane } from "./unitstop.ts";
 import { addExpect } from "./towerrunstore.ts";
@@ -30,6 +31,8 @@ import { localeOf } from "../locale.ts";
 import { type Entry, memoryTool, readMemory } from "./towermemory.ts";
 import { appendQuiet, readQueue } from "./towerstore.ts";
 import type { TowersCore } from "./towercore.ts";
+
+const retryMove = "Not delivered: this main is moving. Please try again in a minute.";
 
 export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, event: string) => boolean, terminal?: WorkspaceOperations) {
 	const { now, slot, error, log, run, services, headless, headLive } = core;
@@ -111,6 +114,7 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 				},
 			}, margs),
 			mainOf, requester: ev.requester,
+			moving: run.core ? (id: string) => readRecords(slot.stateDir).some(({ record: r }) => r.workspace === ws && movingNow(r, now()) && idOfName(r.file) === id) ? retryMove : undefined : undefined,
 			// The revive (docs/specs/2026-11-23-tower-revive.md §4): a local run's, never an ally run's (runtools.ts refuses the tool by its kind as well).
 			...(!peer && l.revive ? {
 				revive: l.revive,
@@ -119,9 +123,10 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 				missed: async (to: string, text: string) => {
 					const rows = (await gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(core.o.env), workspace: ws, allNotes: true })).filter(r => ['dead', 'quit', 'restoring'].includes(r.verdict.state));
 					const exact = rows.filter(r => r.session === to || r.name === to || r.record.park?.name === to);
-					const matches = exact.length || to.length < 8 ? exact : rows.filter(r => r.record.park && r.session.startsWith(to));
+					const matches = exact.length || to.length < 8 ? exact : rows.filter(r => (r.record.park || movingNow(r.record, now())) && r.session.startsWith(to));
 					if (matches.length !== 1) return undefined;
 					const row = matches[0]!;
+					if (movingNow(row.record, now())) return retryMove;
 					noteMissed(slot.stateDir, row.file, now(), l.record.name, text);
 					if (row.record.park) {
 						wakeParked(slot.stateDir, row.session, 'A message arrived.', ws);
