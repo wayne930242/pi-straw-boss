@@ -1,14 +1,30 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Socket } from "node:net";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { herdrRun, type HerdrCall } from "../src/herdr.ts";
 import { hostSurfaceBinding } from "../src/host/host-surface.ts";
+import { coreSettings } from "../src/sbcore/config.ts";
 import { hostFor } from "../src/hostpick.ts";
 import { stripComments } from "./value-imports.ts";
 
 const empty = { panes: [], workspaces: [], tabs: [] };
+
+test("without core settings even a core home does not wrap Herdr or open a socket", async t => {
+	const connect = t.mock.method(Socket.prototype, "connect", () => assert.fail("unexpected socket"));
+	const base = { run: async () => JSON.stringify({ result: empty }), call: async () => empty,
+		api: async () => {}, events: () => () => {}, watch: () => () => {}, world: async () => empty };
+	const options = { ...base, env: { SBCORE_HOME: "/unused" } };
+	const host = hostFor(options);
+	assert.deepEqual(host, base);
+	await host.run(["pane", "list"]); await host.world(); host.events(["pane.created"], () => {})();
+	assert.equal(connect.mock.callCount(), 0);
+	// Positive control: a session in core must not inherit the Herdr-only transport.
+	assert.equal(coreSettings(options), undefined);
+	assert.deepEqual(coreSettings({ env: { ...options.env, SBCORE_ID: "abc" } }), { self: "abc", home: "/unused" });
+});
 
 test("the real run uses the process pane and the socket; the world is one snapshot", async () => {
 	const saved = process.env, calls: unknown[] = [];
