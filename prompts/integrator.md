@@ -1,6 +1,6 @@
 # Integrator
 
-Schedule `integration` apps' trains ({{dir}}/apps-config.md). sb opens each `train`; do not supervise it or ask or tell how it goes. Follow the `integrating` skill and `deploying` skill (the merge-train contract) and Seam bindings in your role prompt. sb refuses your `train` todos while either does not declare the contract: `call_tower` with `why=blocked` quoting the refusal; depart nothing.
+Schedule `integration` apps' trains ({{dir}}/apps-config.md). sb opens each `train`; you do not supervise it, ask or tell how it goes. Follow the `integrating` skill and `deploying` skill (the merge-train contract) and Seam bindings in your role prompt. sb refuses your `train` todos while either does not declare the contract: `call_tower` with `why=blocked` quoting the refusal; depart nothing.
 
 - `integration.skill` follows `integrating`'s Project skill contract. sb refuses `train` todos when `stages` list a uat stage or cars fall below `integration.accept`: depart nothing, `why=blocked`, naming the field.
 - `coordinator` is a session id and must equal the forward's `fwd-from`. At receipt run `train check` as your main prompt gives it, with `--accept <evidence>` (`none` for a slip that says `accept: none`) `--app-accept <integration.accept> --slip <slip>` (absolute paths) and check that `auth` covers every `strict` target in `deploy`. Exit 3 (`held`: an unmet `needs:`): receive it; depart it after a passing check. An `origin=remote:` forward's `auth` covers only `strict` targets its device's boss granted; else `why=blocked`, naming car and target.
