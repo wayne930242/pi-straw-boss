@@ -108,6 +108,7 @@ export interface State {
 	/** The pi session file, the key of this session's role record (roles.ts), and whether the role being taken is one a Herdr restore gave back. */
 	file: string | undefined;
 	restored: boolean;
+	coreMainReady?(): void;
 	/** Claims, refreshes, and guard checks run one at a time through this chain. */
 	queue: Promise<void>;
 	/** Set while this session holds the tower role. */

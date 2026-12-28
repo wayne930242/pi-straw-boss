@@ -63,14 +63,16 @@ export function registerPane(kit: Kit, parent?: Parent) {
 	if (core && id && at.host.kind === "core" && !env.PI_SUBAGENT_ID) {
 		let generation = 0, timer: NodeJS.Timeout | undefined, writing: Promise<void> | undefined;
 		// Drain a write already sent before the next session can label this same row.
-		const stop = () => { generation++; clearTimeout(timer); return writing; };
+		const stop = () => { generation++; s.coreMainReady = undefined; clearTimeout(timer); return writing; };
 		pi.on("session_shutdown", () => { stop(); });
 		pi.on("session_start", async (_, ctx) => {
 			const previous = stop(), mine = generation;
 			await previous;
 			if (ctx.mode !== "tui" || mine !== generation) return;
 			const file = ctx.sessionManager.getSessionFile() ?? null;
-			let delay = 1000;
+			// The role and the launch can arrive in either order if the first list failed.
+			let delay = 1000, ready = false, notify: (() => void) | undefined;
+			s.coreMainReady = () => { ready = true; notify?.(); };
 			const label = async () => {
 				try {
 					const list = await core.list(1000);
@@ -79,10 +81,11 @@ export function registerPane(kit: Kit, parent?: Parent) {
 					if (mine !== generation || row?.ending || row?.state === "ended") return;
 					if (row?.state !== "running" || !row.pid) throw new Error("launch not yet visible");
 					if (row.pid !== process.pid || basename(row.argv[0]!) !== "pi") return;
-					tellOnce(guiDir, row, "pi", text => {
+					notify = () => tellOnce(guiDir, row, "pi", text => {
 						pi.sendMessage({ customType: "sb_core_restored", content: text, display: true }, { triggerTurn: true });
 						return true;
 					});
+					if (ready) notify();
 					await core.request({ op: "label", id, set: { file } });
 				} catch (error) {
 					if (mine !== generation) return;
