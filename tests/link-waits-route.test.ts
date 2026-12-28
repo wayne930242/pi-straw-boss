@@ -375,6 +375,14 @@ for (const limit of [25, 100]) test(`verified replies bypass the ${limit}-wait c
 	assert.equal(ledger().at(-1)?.kind, "reply");
 });
 
+test("only three sender notes per incoming order bypass the device cap", async () => {
+	const w = world({ mains: [{ id: "s", name: "owner", standing: true }] }), wire = "f".repeat(32);
+	assert.equal(await w.router.take(item({ id: wire }), "w15X"), true);
+	for (let i = 0; i < 24; i++) assert.equal(await w.router.take(item({}), "w15X"), true);
+	for (let i = 1; i <= 4; i++) assert.equal(await w.router.take(item({ kind: "notice", re: wire, toHolder: true }), "w15X"), i <= 3 ? true : "held", `note ${i}`);
+	assert.equal(await w.router.take(item({}), "w15X"), "held");
+});
+
 test("only three open notes on one live outbound wait bypass the cap", async () => {
 	const w = world({ mains: [{ id: "s", name: "owner", standing: true }] }), wire = "f".repeat(32);
 	const target = w.router.sent("w15X", { wait: wire, device: BOX, team: "t1", label: "box", short: "n2knna", raiser: { id: "s", name: "owner" }, owner: "", what: "report", plain: false });

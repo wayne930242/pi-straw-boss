@@ -36,7 +36,7 @@ function world(...live: Main[]) {
 		net: async () => ({ sessions: facts.live.map((m, i) => ({ id: m.id, name: m.name ?? m.id, herdrLocation: { status: 'current', paneId: `p${i}` } })) as never,
 			ps: facts.live.map((m, i) => ({ pane_id: `p${i}`, workspace_id: m.ws ?? WS, tokens: { sb_role: m.role ?? 'main', sb_duty: m.standing ? 'standing' : 'coordinator', sb_opened_by: m.opener } })) as never }),
 		post: async (_, to, text) => { for (const id of to) if (id !== facts.fail) posts.push({ id, text }); return !to.includes(facts.fail); },
-		send: async (_, part) => (sends.push(part), await facts.hold, facts.offline ? { ok: false, code: 'no_holder' } : { ok: true }), caps: () => ['tower.wait', 'tower.note'],
+		send: async (_, part) => (sends.push(part), await facts.hold, facts.offline ? { ok: false, code: 'no_holder' } : { ok: true }), caps: () => ['tower.wait', 'tower.note', 'tower.note-holder'],
 	};
 	const router = createLinkWaits(deps);
 	const receive = (wait: Partial<WaitWire> = {}, r = router) => r.take({ v: 1, team: 'team', id: '1'.repeat(32), from: PEER, fromShort: 'n2knna', fromLabel: 'peer', text: 'PRIVATE', wait: { id: wire, state: 'open', owner: '', what: 'PRIVATE', handle: '', ...wait } } as InboxItem, WS);
@@ -130,6 +130,27 @@ test('a rotated taker keeps the claim even while offline; the new main hears it 
 	w.facts.member = true; await fresh.tick(); await w.restart().tick();
 	assert.deepEqual([w.posts.map(p => p.id), w.row().claimedBy?.id], [['next'], 'next']);
 });
+for (const action of ['note', 'cancel']) test(`only the verified successor can ${action} after a rotation`, async () => {
+	const w = world(watch, { id: old }, { id: 'next' }); w.send(); rotate(old, 'mid'); rotate('mid', 'next');
+	await w.receive({ state: 'taken' });
+	const denied = async (id: string) => {
+		if (action === 'note') await assert.rejects(w.router.act(id, 'L1', 'note', 'line'), /No link wait/);
+		else assert.equal(await w.router.cancel(id, PEER, 'L1'), 0);
+	};
+	await denied(watch.id); await denied(old);
+	w.facts.member = false; await denied('next'); w.facts.member = true;
+	if (action === 'note') assert.match(await w.router.act('next', 'L1', 'note', 'line'), /stays taken/);
+	else assert.equal(await w.router.cancel('next', PEER, 'L1'), 1);
+	assert.equal(w.row().state, action === 'note' ? 'taken' : 'cancelled');
+});
+
+test('a raiser that handed over may still cancel while no successor is live', async () => {
+	const w = world(watch, { id: old }); w.send(); rotate(old, 'next');
+	assert.equal(await w.router.cancel(watch.id, PEER, 'L1'), 0);
+	assert.equal(await w.router.cancel(old, PEER, 'L1'), 1);
+	assert.equal(w.row().state, 'cancelled');
+});
+
 test('raiser progress, 15 min nudge, day escalation and closing report go only to the verified successor', async () => {
 	const w = world(watch, { id: 'next' }); w.send(); rotate(old, 'next'); await w.receive({ state: 'told' });
 	w.clock.advance(15 * 60_000); await w.router.tick(); w.clock.advance(DAY); await w.router.tick(); await w.restart().tick();

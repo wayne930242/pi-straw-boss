@@ -27,6 +27,15 @@ for (const file of ["how-it-works.md", "how-it-works.zh-TW.md"]) test(`${file} e
 	for (const tokens of contracts) assert.ok(lines.some(line => tokens.every(token => line.includes(token))), `${file}: ${tokens.join(", ")}`);
 });
 
+test("both manuals describe reload selection and notes to the holder", () => {
+	for (const file of ["how-it-works.md", "how-it-works.zh-TW.md"]) {
+		const lines = readFileSync(join(REPO, "docs", file), "utf8").split("\n");
+		for (const tokens of [["--except", "--session", "--stale"], ["tower.note-holder", "waitsOn"]]) {
+			assert.ok(lines.some(line => tokens.every(token => line.includes(token))), `${file}: ${tokens.join(", ")}`);
+		}
+	}
+});
+
 test("both manuals, command references and CLI usage name the heavy queue match", () => {
 	for (const lang of ["", "zh-tw/"]) {
 		const manual = readFileSync(join(REPO, lang ? "docs/how-it-works.zh-TW.md" : "docs/how-it-works.md"), "utf8");

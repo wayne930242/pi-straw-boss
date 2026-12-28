@@ -208,7 +208,9 @@ pool {"action":"post","what":"檢查發版結果","waitsOn":["release:api/prod@1
 sb 不會自動撤下工作。
 
 開票通知先找持有人，持有人不在線上就找張貼者，兩者都不在線上才找專案塔台。
-收件者照通知執行，例如 `pool {"action":"promote","item":"p_k3f9qa2bcd"}`。
+如果沒有工作區塔台的窗格在這個專案裡，sb 會等到有合適的工作區塔台才通知，不會轉給主塔台。
+工作區塔台自己照通知開票，呼叫時要帶上通知裡的 `project`。
+持有人或張貼者收到的呼叫範例是 `pool {"action":"promote","item":"p_k3f9qa2bcd"}`。
 使用 pi-team-work 0.7 與 ttt 4.2 以上版本時，回覆會列出票號，持有人照回覆執行 `todo update`，把票號填進 `metadata.ticket`。
 原本等 `item:p_k3f9qa2bcd` 的人不用改設定。工作完成時，等新票號的人也會收到通知。
 若開票結果不明，先查追蹤系統，不要再開一張。

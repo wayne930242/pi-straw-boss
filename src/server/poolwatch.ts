@@ -44,7 +44,7 @@ const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch {
 export interface PoolWatchDeps extends WaitDeps {
 	stateDir: string; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** One message from the server to a live session. */ tell(session: string, text: string): Promise<boolean>;
-	/** A notice to the tower of `workspace` (the head tower when it has none). */ tellTower(workspace: string | undefined, text: string, key: string): Promise<boolean>;
+	/** A notice to the tower of `workspace` (the head when it has none), or, for promotion, only a tower of the project. */ tellTower(workspace: string | undefined, text: string, key: string, promoteKey?: string): Promise<boolean>;
 	/** A notice to the head tower. */ tellHead(text: string, key: string): Promise<boolean>;
 	/** The sessions alive now (the broker's list). */ live(): ReadonlySet<string>;
 	/** A session's folder when it has no topic (the project it is in). */ cwdOf?(session: string): string | undefined;
