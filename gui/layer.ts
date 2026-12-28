@@ -10,11 +10,11 @@ import { rankOf, unitOf } from "./alerts.ts";
 import { sheet } from "./backstack.ts";
 import { iconRef } from "./icons.ts"; import { prefs } from "./prefs.ts";
 import { type Alert, createStack, tally } from "./overlay.ts";
-import { m } from "./sentences.ts"; import { inAde } from "./adelimits.ts"; import { dialogsAside } from "./aside.ts";
+import { m } from "./sentences.ts"; import { inAde, narrow } from "./adelimits.ts"; import { dialogsAside } from "./aside.ts";
 import { aim, byId, fillPlate, hang, html, mark, PLATE, say, sync, text } from "./render.ts";
 import { doing, roleWord } from "./unitwords.ts";
 import { roleName } from "./nouns.ts";
-import { psheet } from "./psheet.ts"; import { placeIn } from "./kept.ts"; import { locate } from "./scene.ts";
+import { fold, psheet } from "./psheet.ts"; import { begunIn, placeIn } from "./kept.ts"; import { locate } from "./scene.ts";
 import { mountStepSlot } from "./stepslot.ts";
 import { type TrustPost, trustPanel, whereOf } from "./trust.ts";
 import { enterWait, waitDialog } from "./waitcard.ts";
@@ -209,14 +209,15 @@ export function mountPanels(deps: PanelDeps) {
 	const step = (list: Tile[]) => {
 		for (const [id, say] of steps) if (!list.some((t) => t.id === id)) (say(false), steps.delete(id));
 		for (const { id } of list) if (!steps.has(id)) {
-			const say = sheet(() => tiles.close(id));
+			const say = sheet(() => (narrow() && fold(row)) || tiles.close(id));
 			steps.set(id, say);
-			say(true);
+			say(!row.hasAttribute("data-aside"));
 		}
 	};
 	const fit = () => row.classList.toggle("tabbed", tiles.tiles.length > 1 && work.clientWidth < 460 + tiles.tiles.length * 400);
 	const tiles = createTiles({
 		render(list, active) {
+			if (!list.length) fold(row, false); // the next one opens whole
 			step(list);
 			row.hidden = !list.length;
 			sync(row, list, (t) => {
@@ -246,8 +247,10 @@ export function mountPanels(deps: PanelDeps) {
 				fit();
 			}
 		},
-		enter: (t) => requestAnimationFrame(() => row.querySelector<HTMLElement>(`.tile[data-key="${CSS.escape(t.id)}"]`)?.focus()),
+		enter: (t) => (fold(row, false), requestAnimationFrame(() => row.querySelector<HTMLElement>(`.tile[data-key="${CSS.escape(t.id)}"]`)?.focus())),
 	});
+	// ADE's sheet of them on a phone: a form he typed in is put aside by a swipe, never lost.
+	psheet(row, { shut: () => tiles.active && tiles.close(tiles.active), tab: "more", open: () => tiles.tiles.length > 0, holds: begunIn(row), aside: (folded) => steps.forEach((say) => say(!folded)) });
 	// fit() needs only the work's width, so it watches a gauge as wide and no height: the work's height changes inside the map's packing report.
 	new ResizeObserver(fit).observe(work.appendChild(Object.assign(document.createElement("i"), { className: "gauge" })));
 	const terminal = mountTerminals({ tiles, post: to, stream: deps.stream, pad: (t) => keypad({ ...t, away: () => !can(locate(deps.net?.(), t.key)?.base, "input"), enterConfirms: () => document.documentElement.dataset.view === "zen" }) }); // in Zen Enter confirms the pad's confirm (confirmbar.ts)

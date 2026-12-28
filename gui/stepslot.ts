@@ -2,7 +2,7 @@ import type { Net } from "../src/contracts/snapshot.ts";
 import { agentOf } from "./agent.ts";
 import { phoneSheet } from "./backstack.ts";
 import { can } from "./boxmodel.ts";
-import { psheet } from "./psheet.ts";
+import { fold, psheet } from "./psheet.ts";
 import { locate } from "./scene.ts";
 import { termCard } from "./termcard.ts";
 import type { StepOpen } from "./terminalthen.ts";
@@ -28,7 +28,7 @@ interface Shown { el: HTMLElement; asker: string; from?: HTMLElement; folded?: b
 export function mountStepSlot({ dock, kit, showTerminal, openPane, conversation }: SlotDeps) {
 	let card: Shown | undefined, last: Net | undefined;
 	const nameOf = (asker: string) => locate(last, asker)?.u.name ?? asker;
-	const step = phoneSheet(() => end()); // in ADE on a phone the card is a sheet over the page: Back shuts it, as its × does
+	const step = phoneSheet(() => card && fold(card.el)); // in ADE on a phone the card is a sheet over the page: Back puts it aside, as a swipe does
 	function end(restore = true) {
 		const c = card;
 		card = undefined;

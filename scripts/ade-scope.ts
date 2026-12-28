@@ -4,8 +4,9 @@
 interface Rule { selector: string; parent?: { type: string; name?: string } }
 interface Root { source?: { input: { file?: string } }; walkRules(visit: (rule: Rule) => void): void }
 
-/** The mode on <html>, named or not. A button of the mode switch has `data-mode` too: only one that begins a selector, or follows `html`, is the page's. */
-export const shortened = (selector: string) => selector.replace(/html\[data-mode="?ade"?\]/g, "html.ade").replace(/(^|,)(\s*)\[data-mode="?ade"?\]/g, "$1$2.ade");
+/** The mode on <html>, named or not. A button of the mode switch has `data-mode` too: only one that begins a selector, not a part of a list within one, or follows `html`, is the page's. */
+const level = (text: string) => text.split("(").length - text.split(")").length;
+export const shortened = (selector: string) => selector.replace(/(^|,)(\s*)\[data-mode="?ade"?\]/g, (all, comma: string, gap: string, at: number) => (level(selector.slice(0, at)) ? all : `${comma}${gap}.ade`)).replace(/html\[data-mode="?ade"?\]/g, "html.ade");
 export const adeScope = () => ({
 	postcssPlugin: "sb-ade-scope",
 	Once(root: Root) {
