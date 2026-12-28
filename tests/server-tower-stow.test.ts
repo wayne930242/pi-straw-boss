@@ -217,8 +217,10 @@ test("a main in core whose view is closed is no other pane of the workspace: the
 	await promptIn(s, pane);
 	await until(() => logged("tower-stow-kept", "last"), "the keep to be logged");
 	assert.ok(!world.herdr.closed.includes(pane));
-	world.herdr.addPane("wA:p5", "wA:t5", "shell"); world.herdr.pane("wA:p5").tokens.sb_view = "m1";
-	await stowed(pane);
+	// Closed by hand it goes, and the main's view opens first.
+	assert.equal((await ask(s, { cmd: "close-tower", workspace: "wA" })).ok, true);
+	assert.ok(world.herdr.closed.includes(pane));
+	assert.deepEqual(world.herdr.panes.map(p => p.tokens.sb_view), ["m1"]);
 });
 
 test("the pane stays while the boss has words on the prompt's line, and while a split of his shares its tab; it closes when both are gone", async () => {

@@ -1,5 +1,6 @@
 import type { Live, Towers, TowerRow, TowersOptions } from "./towertypes.ts";
 import { headModel, isHead, isSub, towerModel, workspaces } from "../herdr.ts";
+import { keepWorkspace } from "../sbcore/view.ts";
 import { herdrOperations } from "../terminal/herdr.ts";
 import type { ClosePane } from "../terminal/operations.ts";
 import { subagentsOfAll } from "../netdata.ts";
@@ -237,7 +238,10 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 			if (!l) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
 			// The standing pane is closed only while it is proven the tower's own (a new Herdr may have given its id to a pane of the boss's); an unproven one is left, and the service ends all the same.
 			// The pane alone, never the tab (boss 2026-11-27): a split of the boss's there stays, the panes of its ally runs close with their runs (`lose` ends them), and Herdr closes the tab its last pane leaves.
-			if (!tabless(l) && (l.seated || (await prove(l)) === "ours")) if (await proven(l)) await closePane(l.record.pane).catch(() => {});
+			if (!tabless(l) && (l.seated || (await prove(l)) === "ours")) {
+				await keepWorkspace(o.cfg.run, { env: o.env, stateDir: slot.stateDir }, workspace, l.record.pane).catch(() => {});
+				if (await proven(l)) await closePane(l.record.pane).catch(() => {});
+			}
 			await lose(l, "closed by the boss");
 			return { workspace, id: l.record.id };
 		},

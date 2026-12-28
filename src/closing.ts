@@ -3,7 +3,6 @@ import { spawn } from "node:child_process";
 import { resolveExe } from "./exe.mjs";
 import { report } from "./herdr.ts";
 import type { Kit } from "./state.ts";
-import { coreSettings, defaultBin } from "./sbcore/config.ts";
 import { keepWorkspace } from "./sbcore/view.ts";
 
 const MARK_MS = 1000, VIEW_MS = 5000, CLOSEOUT_MS = 20_000, EXIT_POLLS = 120;
@@ -48,8 +47,7 @@ export function createClosing({ cfg, s, me, guiDir }: Kit, closeout?: () => Prom
 			return Promise.race([marked, cfg.sleep(MARK_MS)]);
 		}).then(() => {
 			if (close !== s.closing || keepPane || !cfg.run.core || !s.at?.workspaceId) return;
-			const bin = coreSettings({ env: cfg.env, stateDir: guiDir })?.bin ?? defaultBin();
-			return Promise.race([keepWorkspace(cfg.run, bin, s.at.workspaceId, s.at.paneId).catch(() => {}), cfg.sleep(VIEW_MS)]);
+			return Promise.race([keepWorkspace(cfg.run, { env: cfg.env, stateDir: guiDir }, s.at.workspaceId, s.at.paneId).catch(() => {}), cfg.sleep(VIEW_MS)]);
 		}).then(() => setTimeout(() => {
 			if (close !== s.closing || !s.quit) return;
 			if (ready && !ready()) {

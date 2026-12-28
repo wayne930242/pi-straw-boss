@@ -3,9 +3,11 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { panes, startPi, createTab } from "../src/herdr.ts";
+import { createDeadPanes } from "../src/deadpane.ts";
 import { hostFor } from "../src/hostpick.ts";
 import { openSuccessor } from "../src/reviver.ts";
-import { holdsOpen, keepViews, keepWorkspace, showCore } from "../src/sbcore/view.ts";
+import { holdsOpen, keepViews, keepWorkspace, rehome, showCore } from "../src/sbcore/view.ts";
+import type { CoreClient } from "../src/sbcore/client.ts";
 import { fakeCore } from "./fake-core.ts";
 import { fixture } from "./core-contract.ts";
 import { until, World } from "./fakes.ts";
@@ -117,13 +119,39 @@ test("one view per new core main; closing only the view lasts across looks", asy
 test("show gives a main whose workspace went with its last tab a new one, with one view", async t => {
 	const f = await setup(t), pane = await f.open(), id = pane.slice(5);
 	await f.run.herdr!(["workspace", "close", "wA"]); assert.equal(f.h.panes.length, 0);
-	await f.a.command(`core show ${id}`);
+	f.h.workspaces.length = 0; f.h.workspaces.push({ workspace_id: "wB", label: "Other", tokens: {} });
+	void f.a.command(`core show ${id}`); await until(() => f.a.dialogs.length, "the question"); f.a.dialogs[0]!.settle(true);
+	await until(() => /new workspace/.test(f.a.notices.at(-1)?.text ?? ""), "the view");
 	const [view, ...more] = f.h.panes.filter(p => p.tokens.sb_view === id), group = f.h.workspaces.at(-1)!.workspace_id;
-	assert.deepEqual(more, []); assert.equal(view!.workspace_id, group); assert.match(f.a.notices.at(-1)!.text, /new one.*\/reload/);
+	assert.deepEqual(more, []); assert.equal(view!.workspace_id, group); assert.match(f.a.notices.at(-1)!.text, /new workspace.*\/reload/);
 	const row = await f.row(pane); assert.equal(row.state, "running"); assert.equal(row.labels.group, group);
 	assert.equal((await panes(f.run, group)).find(p => p.pane_id === pane)?.workspace_id, group);
 	const n = f.h.workspaces.length; await f.a.command(`core show ${id}`);
 	assert.equal(f.h.workspaces.length, n); assert.match(f.a.notices.at(-1)!.text, /Closing it leaves/);
+});
+
+test("show leaves a main where it is while Herdr lists nothing, or not on his word", async t => {
+	const f = await setup(t), pane = await f.open(), id = pane.slice(5), [mine] = f.h.workspaces.splice(0), typed = f.h.typed.length;
+	await f.a.command(`core show ${id}`); assert.match(f.a.notices.at(-1)!.text, /lists no workspace yet/); assert.equal(f.a.dialogs.length, 0);
+	f.h.workspaces.push({ workspace_id: "wB", label: "Other", tokens: {} });
+	const ask = async (yes: boolean) => { const n = f.a.dialogs.length, done = f.a.command(`core show ${id}`); await until(() => f.a.dialogs.length > n, "the question"); return () => (f.a.dialogs[n]!.settle(yes), done); };
+	await (await ask(false))(); assert.match(f.a.notices.at(-1)!.text, /was not opened/);
+	const answer = await ask(true); f.h.workspaces.push(mine!); await answer(); // it came back while he read
+	assert.match(f.a.notices.at(-1)!.text, /Closing it leaves/);
+	assert.equal(f.h.workspaces.length, 2); assert.equal(f.h.typed.length, typed); assert.equal((await f.row(pane)).labels.group, "wA");
+});
+
+test("the mains of a closed workspace move to one new workspace, also when shown at once; a failed move leaves nothing", async t => {
+	const f = await setup(t), one = await f.open(), two = await f.open(), rows = [await f.row(one), await f.row(two)] as const, bare = f.run.herdr!;
+	await bare(["workspace", "close", "wA"]);
+	const refuses = { ...f.core, request: async (q: Parameters<CoreClient["request"]>[0], ms?: number) => { if (q.op === "label" && q.id === rows[1].id && q.set?.group !== "wA") throw new Error("no"); return f.core.request(q, ms); } } as CoreClient;
+	await assert.rejects(rehome(bare, refuses, rows[0]), /no/);
+	const open = () => f.h.workspaces.map(w => w.workspace_id); assert.deepEqual(open(), ["wB"]);
+	assert.deepEqual([(await f.row(one)).labels.group, (await f.row(two)).labels.group], ["wA", "wA"]);
+	const [a, b] = await Promise.all(rows.map(r => rehome(bare, f.core, r)));
+	assert.equal(open().length, 2); assert.equal(a!.mains, 2);
+	for (const g of [a!.row.labels.group, b!.row.labels.group, (await f.row(one)).labels.group, (await f.row(two)).labels.group]) assert.equal(g, open()[1]);
+	assert.deepEqual(await rehome(bare, f.core, rows[1]).then(r => [r.mains, r.row.labels.group]), [0, open()[1]]);
 });
 
 for (const other of [false, true]) test(`before sb closes the last Herdr pane, a main left in core gets its view back; another pane there=${other}`, async t => {
@@ -135,13 +163,22 @@ for (const other of [false, true]) test(`before sb closes the last Herdr pane, a
 	assert.equal(views(), other ? 0 : 1);
 });
 
+test("a dead agent pane that is the last one goes only after the hidden main's view is open", async t => {
+	const f = await setup(t), pane = await f.open(), id = pane.slice(5); f.h.shellPids = true;
+	f.h.panes = []; f.h.addPane("wA:p9", "wA:t9", "shell"); const dead = f.h.pane("wA:p9"); dead.agent = undefined; dead.tokens = { sb_role: "main" };
+	const panesOf = createDeadPanes({ run: f.run, platform: "linux", sessions: async () => [], here: () => ({ workspace: "wA", pane: "" }), stateDir: f.w.stateDir, now: Date.now });
+	assert.match((await panesOf.close("wA:p9")).text, /Closed pane wA:p9/);
+	assert.deepEqual(f.h.panes.map(p => p.tokens.sb_view), [id]);
+});
+
 test("the view of a core main that leaves does not hold its workspace; another's does", async t => {
 	const f = await setup(t), one = await f.open(), two = await f.open(), bare = f.run.herdr!;
 	f.h.panes = f.h.panes.filter(p => p.tokens.sb_view);
 	assert.equal(holdsOpen(await panes(bare), "wA", one), true);
 	await bare(["pane", "close", f.h.panes.find(p => p.tokens.sb_view === two.slice(5))!.pane_id]);
 	assert.equal(holdsOpen(await panes(bare), "wA", one), false);
-	await keepWorkspace(f.run, f.bin, "wA", one);
+	delete f.h.panes[0]!.tokens.sb_view; // its mark ran out
+	assert.equal(await keepWorkspace(f.run, { stateDir: f.w.stateDir }, "wA", one), true); f.h.panes[0]!.tokens.sb_view = one.slice(5);
 	assert.deepEqual(f.h.panes.map(p => p.tokens.sb_view).sort(), [one.slice(5), two.slice(5)].sort());
 });
 

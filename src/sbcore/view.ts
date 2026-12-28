@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import { createTab, panes, report, type HerdrRun, type Pane, workspaces } from "../herdr.ts";
 import { herdrOperations } from "../terminal/herdr.ts";
 import { type CoreClient, partial } from "./client.ts";
+import { coreSettings, defaultBin } from "./config.ts";
 import { inCore, paneId } from "./ids.ts";
 import type { Session } from "./protocol.ts";
 
@@ -13,33 +14,59 @@ const opening = new Map<string, Promise<string>>();
 export const viewOf = (p: Pane, rows: Session[]) => p.tokens?.sb_view ?? (p.terminal_id && rows.find(r => r.labels.view === p.terminal_id)?.id);
 
 /** Use the bare Herdr transport. The viewer replaces its shell, so leaving
- * attach closes this pane, not the main. Never open from a periodic look.
- * `byHand`: he asked to see it, so go there, and make a workspace when Herdr closed the main's own with its last tab. */
-export async function showCore(run: HerdrRun, bin: string, core: CoreClient, row: Session, byHand = false) {
-	const rehomed = byHand && !!row.labels.group && row.state === "running" && !(await workspaces(run)).some(w => w.workspace_id === row.labels.group);
-	if (rehomed) {
-		const made = await herdrOperations(run).createWorkspace(row.cwd, basename(row.cwd));
-		row = (await core.request({ op: "label", id: row.id, set: { group: made.workspace } }), { ...row, labels: { ...row.labels, group: made.workspace } });
-	}
+ * attach closes this pane, not the main. Never open from a periodic look. */
+export async function showCore(run: HerdrRun, bin: string, core: CoreClient, row: Session, focus = false) {
 	const key = JSON.stringify([core.home, row.id]);
 	const request = opening.get(key) ?? openView(run, bin, core, row).finally(() => opening.delete(key));
 	opening.set(key, request);
 	const tab = await request;
-	if (byHand) await run(["tab", "focus", tab]);
-	return rehomed;
+	if (focus) await run(["tab", "focus", tab]);
 }
 
-/** Whether Herdr's own list still holds the workspace open once `pane` has gone. Core's rows hold nothing there, and the view of a leaving core main goes with it. */
-export const holdsOpen = (bare: Pane[], workspace: string, pane: string | undefined) => bare.some(p => p.workspace_id === workspace && p.pane_id !== pane && !inCore(p.pane_id) && !p.tokens?.sb_closing
-	&& !(p.tokens?.sb_view && paneId(p.tokens.sb_view) === pane));
+const moving = new Map<string, Promise<{ group: string; mains: number }>>();
+/** A new workspace for everything core still runs of one that Herdr closed with its last tab, so its mains keep sharing a tower. Only on the boss's word: a list
+ * without the workspace is no proof that it is gone. `mains`: how many moved, none when it stands again or another call was faster. */
+export async function rehome(run: HerdrRun, core: CoreClient, row: Session) {
+	const old = row.labels.group!, key = JSON.stringify([core.home, old]);
+	const request = moving.get(key) ?? move(run, core, row, old).finally(() => moving.delete(key));
+	moving.set(key, request);
+	const { group, mains } = await request;
+	return { row: { ...row, labels: { ...row.labels, group } }, mains };
+}
+async function move(run: HerdrRun, core: CoreClient, { id, cwd }: Session, old: string) {
+	const [list, open] = await Promise.all([core.list(1000), workspaces(run)]); // his answer may have taken minutes
+	const now = list.sessions.find(r => r.id === id)?.labels.group;
+	if (partial(list) || !now || !open.length) throw new Error("Core or Herdr does not list everything yet");
+	if (now !== old || open.some(w => w.workspace_id === old)) return { group: now, mains: 0 };
+	const rows = list.sessions.filter(r => r.labels.group === old && r.state !== "ended");
+	const terminal = herdrOperations(run), { workspace } = await terminal.createWorkspace(cwd, basename(cwd));
+	const label = (group: string) => Promise.allSettled(rows.map(r => core.request({ op: "label", id: r.id, set: { group } })));
+	const failed = (await label(workspace)).find(r => r.status === "rejected");
+	if (failed) {
+		await label(old);
+		await terminal.closeWorkspace(workspace).catch(() => {});
+		throw failed.reason;
+	}
+	return { group: workspace, mains: rows.filter(r => r.on_loss === "restore").length };
+}
 
-/** Herdr closes a workspace with its last pane. Before sb closes that one, show a main core still runs there: without its workspace it has no tower. */
-export async function keepWorkspace(run: HerdrRun, bin: string, workspace: string, pane: string | undefined) {
-	const { herdr, core } = run;
-	if (!herdr || !core || holdsOpen(await panes(herdr, workspace), workspace, pane)) return;
+/** Whether Herdr's own list still holds the workspace open once `pane` has gone. Core's rows hold nothing there, and the view of a leaving core main goes with it.
+ * `rows`: core's, to know a view whose mark ran out. */
+export const holdsOpen = (bare: Pane[], workspace: string, pane: string | undefined, rows: Session[] = []) => bare.some(p => {
+	const view = viewOf(p, rows);
+	return p.workspace_id === workspace && p.pane_id !== pane && !inCore(p.pane_id) && !p.tokens?.sb_closing && !(view && paneId(view) === pane);
+});
+
+/** Herdr closes a workspace with its last pane. Before sb closes that one, show a main core still runs there: without its workspace it has no tower. True when it did. */
+export async function keepWorkspace({ herdr, core }: HerdrRun, settings: Parameters<typeof coreSettings>[0], workspace: string, pane: string | undefined): Promise<boolean> {
+	if (!herdr || !core) return false;
+	const bare = await panes(herdr, workspace);
+	if (!(pane && inCore(pane)) && holdsOpen(bare, workspace, pane)) return false;
 	const list = await core.list(1000);
-	const row = !partial(list) && list.sessions.find(r => r.on_loss === "restore" && r.state === "running" && !r.ending && r.labels.group === workspace && paneId(r.id) !== pane);
-	if (row) await showCore(herdr, bin, core, row);
+	if (partial(list) || holdsOpen(bare, workspace, pane, list.sessions)) return false;
+	const row = list.sessions.find(r => r.on_loss === "restore" && r.state === "running" && !r.ending && r.labels.group === workspace && paneId(r.id) !== pane);
+	if (row) await showCore(herdr, coreSettings(settings)?.bin ?? defaultBin(), core, row);
+	return !!row;
 }
 
 async function openView(run: HerdrRun, bin: string, core: CoreClient, row: Session) {

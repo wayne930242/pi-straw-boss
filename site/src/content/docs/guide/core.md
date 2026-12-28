@@ -8,7 +8,9 @@ With it on, a new main runs in `sbcore` and opens a viewing tab in its Herdr wor
 Close that tab to stop watching, or use `/boss close` in the main to stop the main itself.
 You still need Herdr for workspaces, towers and trains.
 Herdr closes a workspace with its last tab, so keep one tab open there.
-If the workspace is gone, the main keeps running without a tower; `/boss core show <id>` from another workspace gives it a new one, and `/reload` in that view connects its tower.
+If the workspace is gone, its mains keep running without a tower.
+Run `/boss core show <id>` from another workspace: sb asks, then moves all of them to one new workspace and opens the view.
+Run `/reload` in the view of each main to connect the tower.
 
 ## Start with a test project
 

@@ -2,12 +2,13 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
+import { workspaces } from "./herdr.ts";
 import { editSettings, localeOf, type Locale } from "./locale.ts";
 import { coreClient, partial } from "./sbcore/client.ts";
 import { coreScope, coreSettings, defaultBin } from "./sbcore/config.ts";
 import { repoRoot } from "./train/appsconfig.ts";
 import { paneId } from "./sbcore/ids.ts";
-import { attach, showCore } from "./sbcore/view.ts";
+import { attach, rehome, showCore } from "./sbcore/view.ts";
 import type { Kit } from "./state.ts";
 import { moveText } from "./sbcore/move-text.ts";
 import type { ServerLook } from "./server-look.ts";
@@ -23,7 +24,9 @@ const WORDS = {
 		status: (v: string, n: number) => `Core ${v} is running with ${n} agent${n === 1 ? "" : "s"}.`,
 		partial: "Core is still finding its agents. Try again shortly.", away: "Core did not answer.",
 		pick: "Choose one running main by its id from /boss core.", shown: "The view is open. Closing it leaves the agent running.",
-		rehomed: "Herdr had closed the agent's workspace with its last tab, so its view is in a new one. Run /reload there to give it a tower again.",
+		rehome: "Open the view in a new workspace?", rehomeWhy: "Herdr does not list this main's workspace. It closes a workspace with its last tab. If Herdr is just starting, choose No and try again shortly: the main would leave its old workspace and tower.",
+		unlisted: "Herdr lists no workspace yet. Try again shortly.", notShown: "The view was not opened. The agent keeps running.",
+		rehomed: (n: number) => `The view is in a new workspace. Run /reload there to give the main a tower again.${n > 1 ? ` ${n} mains moved there: run /boss core show <id> and /reload for each.` : ""}`,
 		install: "Install core?", confirm: "This installs a login service on this Mac.", installed: "Core installed.", cancelled: "Core was not installed.",
 		paths: "Use absolute paths for core.bin and core.home.", invalid: "The core setting must be a JSON object.",
 	},
@@ -36,7 +39,9 @@ const WORDS = {
 		status: (v: string, n: number) => `核心 ${v} 執行中，共 ${n} 位 agent。`,
 		partial: "核心還在確認有哪些 agent，請稍後再試。", away: "核心沒有回應。",
 		pick: "請從 /boss core 選一位執行中的主 agent，指定他的編號。", shown: "已開啟檢視。關掉分頁後，agent 會繼續執行。",
-		rehomed: "原本的工作區已隨最後一個分頁關閉，所以改在新的工作區開啟檢視。請在那裡執行 /reload，讓這位 agent 重新接上塔台。",
+		rehome: "要在新的工作區開啟檢視嗎？", rehomeWhy: "Herdr 沒有列出這位主 agent 的工作區；最後一個分頁關閉時，工作區也會一起關閉。如果 Herdr 正在啟動，請選「否」，稍後再試，否則主 agent 會離開原本的工作區和塔台。",
+		unlisted: "Herdr 還沒有列出任何工作區，請稍後再試。", notShown: "沒有開啟檢視，agent 會繼續執行。",
+		rehomed: (n: number) => `已在新的工作區開啟檢視。請在那裡執行 /reload，讓主 agent 重新接上塔台。${n > 1 ? `共有 ${n} 位主 agent 移到這裡，請逐一執行 /boss core show <編號> 和 /reload。` : ""}`,
 		install: "要安裝核心嗎？", confirm: "安裝後，登入這台 Mac 時會自動啟動核心。", installed: "已安裝核心。", cancelled: "未安裝核心。",
 		paths: "core.bin 和 core.home 請用絕對路徑。", invalid: "核心設定必須是 JSON 物件。",
 	},
@@ -86,8 +91,16 @@ export async function bossCore({ cfg, guiDir, tell, s }: Kit, args: string, conf
 	const command = (key: string) => attach(bin, home, key);
 	if (action === "status") return tell([w.status(hello.version ?? `v${hello.generation}`, live.length), setting, ...mains.map(r => command(r.id))].join("\n"));
 	const matches = mains.filter(r => id ? r.id === id || paneId(r.id) === id : settings?.self ? r.id === settings.self : r.labels.group === s.at?.workspaceId);
-	const row = matches[0];
+	let row = matches[0];
 	if (matches.length !== 1 || !row) return tell(w.pick, "warning");
 	if (action === "attach") return tell(command(row.id));
-	tell(await showCore(cfg.run.herdr ?? cfg.run, bin, core, row, true) ? w.rehomed : w.shown);
+	const bare = cfg.run.herdr ?? cfg.run, open = await workspaces(bare), group = row.labels.group;
+	let moved = 0;
+	if (!open.some(x => x.workspace_id === group)) {
+		if (!open.length) return tell(w.unlisted, "warning");
+		if (!(await confirm(w.rehome, w.rehomeWhy))) return tell(w.notShown);
+		({ row, mains: moved } = await rehome(bare, core, row));
+	}
+	await showCore(bare, bin, core, row, true);
+	tell(moved ? w.rehomed(moved) : w.shown);
 }
