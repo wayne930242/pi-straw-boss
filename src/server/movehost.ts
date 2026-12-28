@@ -52,16 +52,17 @@ export async function moveHost(d: MoveDeps, target: string) {
 		if (r.moving) refuse("locked");
 		const cwd = await checkedCwd(d, file, r.workspace);
 		const check = await d.check(id, pid);
-		if (!check?.accepted) refuse(check?.reason ?? "bridge");
+		if (!check?.accepted) refuse(!check?.reason || check.reason === "note" ? "bridge" : check.reason);
 		const now = await look(d), p = now.ps.find(p => p.pane_id === source);
 		if (rival(now, file, id, source)) refuse("twin");
 		if (!p || p.terminal_id !== r.terminal || p.workspace_id !== r.workspace || p.tab_id !== r.tab || p.agent_session?.value !== file) refuse("changed");
 		if (p.agent !== "pi" || p.tokens?.sb_role !== "main") refuse("main");
 		const mine = now.peers.find(s => s.id === id && s.pid === pid && s.herdrLocation?.paneId === source);
-		if (mine?.status !== "idle" || (p.agent_status && !["idle", "done"].includes(p.agent_status))) refuse("busy");
+		if (mine?.status?.split(" · ", 1)[0] !== "idle" || (p.agent_status && !["idle", "done"].includes(p.agent_status))) refuse("busy");
 		const info = await processReader(d)(source);
 		if (!info?.foreground_processes?.some(f => f.pid === pid) || info.shell_pid === pid) refuse("changed");
 		if (inCore(source) && !now.ps.coreRows?.some(row => row.pane === source && row.on_loss === "restore" && (row.session === id || row.session === file))) refuse("file");
+		if (JSON.stringify(loadRecord(path)) !== JSON.stringify(r)) refuse("changed");
 		const moving: Moving = { slot: d.slot, from: source, to: inCore(source) ? "herdr" : "core", at: d.now(), pid, terminal: r.terminal, tab: r.tab };
 		writeJson(path, { ...r, moving });
 		// A lost answer to end is not proof the old pi is still running.
@@ -135,7 +136,16 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 	const r = loadRecord(path)!, name = sessionNotes(file).name;
 	const alone = async (pane?: string) => {
 		const now = await look(d);
-		if (rival(now, file, id, pane)) { save({ moving: undefined }); refuse("twin"); }
+		if (rival(now, file, id, pane)) {
+			// Another launch won after our last look. Withdraw only a proven copy of our own start.
+			if (pane) {
+				const own = inCore(pane) ? now.ps.coreRows?.some(row => row.pane === pane && sameSession(row, file, id))
+					: m.shell && now.ps.some(p => p.pane_id === pane && p.terminal_id === m.shell && p.agent_session?.value === file);
+				if (own) await run(["pane", "close", pane]);
+				else if (now.ps.some(p => p.pane_id === pane && !p.agent_session)) refuse("waiting");
+			}
+			save({ moving: undefined }); refuse("twin");
+		}
 		return now;
 	};
 	for (;;) {

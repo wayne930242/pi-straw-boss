@@ -5,8 +5,7 @@ import { test, type TestContext } from "node:test";
 import { createTab, HerdrError, panes, report, startPi, type Session } from "../src/herdr.ts";
 import { ledgerPath, takeLock } from "../src/revive.ts";
 import { loadRecord, recordPath } from "../src/roles.ts";
-import * as moves from "../src/server/movehost.ts";
-import { moveHost, type MoveDeps } from "../src/server/movehost.ts";
+import { moveHost, recoverMoves, type MoveDeps } from "../src/server/movehost.ts";
 import { fixture } from "./core-contract.ts";
 import { fakeCore } from "./fake-core.ts";
 import { World } from "./fakes.ts";
@@ -90,7 +89,7 @@ for (const cut of ["before end", "after end", "reserved", "started", "joined"]) 
 		if (cut !== "reserved") await startPi(d.run, d.sleep, "move", tab.paneId, ["--session", file]);
 		if (cut === "joined") await d.sleep(1);
 	}
-	for (let i = 0; i < 2; i++) await moves.recoverMoves({ ...d, run: f.host().run });
+	for (let i = 0; i < 2; i++) await recoverMoves({ ...d, run: f.host().run });
 	assert.equal(f.read().moving, undefined); assert.equal(f.peers.length, 1);
 	assert.equal(f.read().pane, f.peers[0]!.herdrLocation!.paneId);
 	assert.equal(f.server.opened.length + f.h.calls.filter(c => c[1] === "start").length, cut === "before end" ? 0 : 1);
@@ -101,6 +100,27 @@ test("a second pi taking the file between exit and broker disconnect wins", asyn
 	f.d.signal = pid => { signal(pid); f.peers.push({ id, pid: 2000 }); };
 	await assert.rejects(moveHost(f.d, id), /twin/);
 	assert.equal(f.read().moving, undefined); assert.equal(f.server.opened.length, 0);
+});
+
+test("a new owner arriving just after launch keeps the file and the move withdraws only its own pi", async t => {
+	const f = await world(t), sleep = f.d.sleep;
+	f.d.sleep = async ms => {
+		await sleep(ms);
+		if (f.peers.length && f.peers[0]?.herdrLocation?.paneId?.startsWith("core:")) {
+			f.h.addPane("wB:p1", "wB:t1").agent_session = { value: f.file };
+		}
+	};
+	await assert.rejects(moveHost(f.d, id), /twin/);
+	assert.equal(f.read().moving, undefined); assert.equal(f.server.opened.length, 1);
+	assert.equal([...f.server.rows.values()][0]?.state, "ended");
+	assert.equal(f.h.pane("wB:p1").agent_session?.value, f.file);
+});
+
+test("losing the role during the idle probe cancels before sending a signal", async t => {
+	const f = await world(t);
+	f.d.check = async () => { writeFileSync(f.path, JSON.stringify({ ...f.read(), role: "tower" })); return { accepted: true }; };
+	await assert.rejects(moveHost(f.d, id), /changed/);
+	assert.deepEqual(f.signals, []); assert.equal(f.read().role, "tower");
 });
 
 for (const result of ["late", "absent", "refused", "both failed"]) test(`move to core: ${result}`, async t => {
