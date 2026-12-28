@@ -437,7 +437,7 @@ for (const route of ["handover", "open"]) for (const missing of [false, true]) t
 	const { run } = routeCore({ run: h.runFor(""), api: fail, call: fail, events: () => () => {} }, { ...core,
 		async request(q, ms) {
 			if (q.op !== "open") return core.request(q, ms);
-			late = q; target = q.id; clock.advance(ms!); throw new HerdrError("timeout", "lost");
+			late = q; assert.ok(q.id); target = q.id; clock.advance(ms!); throw new HerdrError("timeout", "lost");
 		},
 		async list() {
 			if (missing) throw new HerdrError("not_sent", "away");
