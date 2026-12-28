@@ -90,6 +90,9 @@ test('a car, a train and another main\'s ticket give their link while they are o
 	assert.equal(await g.create('main b562e800b is live'), undefined);
 	assert.match((await g.create('after MP-7001 lands'))!, new RegExp(`todo:${uid(2)}`));
 	assert.equal(await g.create('after MP-9999 lands'), undefined);
+	writeFileSync(join(trainboardDir(w.dir), 'mp', 'yard.json'), JSON.stringify({ v: 1, project: 'mp', writer: { session: rm, pid: 1, started: '2026-12-28T12:00:00Z' }, updated: '2026-12-28T12:00:00Z', trains: [{ code: '2026-12-30-gj', app: 'v3', status: 'forming', cars: [] }] }));
+	assert.match((await g.create('after train 2026-12-30-gj'))!, /train:2026-12-30-gj/);
+	for (const path of ['the boss deletes pre-dev/2026-12-30-gj', 'then the ticket from scratch/mp-7001/aside.md', 'see notes/817d7ebf1']) assert.equal(await g.create(path), undefined, 'a path names no work');
 	assert.equal(await g.create('the reviewer of MP-7001', { subject: 'MP-7001 page' }), undefined, 'a todo\'s own ticket is not what it waits for');
 });
 

@@ -27,8 +27,8 @@ const ONLY_NAMED = /only named:\s*(\S.*)$/is;
 /** The way out, kept in the wait itself: the thing is mentioned, and why it is not what the todo waits for. */
 export const onlyNamed = (words: string) => (ONLY_NAMED.exec(words)?.[1]?.trim().length ?? 0) >= 3;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** `name` as it stands, not as part of a longer word. A Chinese name has no word edge to look for. */
-const says = (words: string, name: string) => new RegExp(`${/^\w/.test(name) ? '(?<![\\w-])' : ''}${escape(name)}${/\w$/.test(name) ? '(?![\\w-])' : ''}`, 'i').test(words);
+/** `name` as it stands, not as part of a longer word or of a path. A Chinese name has no word edge to look for. */
+const says = (words: string, name: string) => new RegExp(`${/^\w/.test(name) ? '(?<![\\w/-])' : ''}${escape(name)}${/\w$/.test(name) ? '(?![\\w-])' : ''}`).test(words);
 /** What two texts share: their words, and for Chinese each pair of characters. */
 const parts = (s: string) => new Set([...s.toLowerCase().matchAll(/[a-z0-9][a-z0-9.-]+/g)].map((m) => m[0]).concat([...s.matchAll(/(?=(\p{Script=Han}{2}))/gu)].map((m) => m[1]!)));
 /** Whether a wait is words at all: a link, a timer, a loop and a monitor have their own ways to end. */
@@ -89,14 +89,14 @@ export async function namedWork(words: string, world: NameWorld, { own = '', bri
 		for (const [token] of all(/(?<!\w)(?:car|train|item|todo|ticket|release|wait):[\w/.@#+-]+/g)) await add(token.replace(/[.#]+$/, ''));
 		for (const [token] of all(/(?<!\w)t_[a-z2-7]{10}(?!\w)/g)) await add(`todo:${token}`);
 		for (const [token] of all(/(?<!\w)p_[a-z2-7]{10}(?!\w)/g)) await add(`item:${token}`);
-		for (const [token] of all(/(?<![\w-])\d{4}-\d{2}-\d{2}-[a-z]{1,2}(?![\w-])/g)) await add(`train:${token}`);
+		for (const [token] of all(/(?<![\w/-])\d{4}-\d{2}-\d{2}-[a-z]{1,2}(?![\w/-])/g)) await add(`train:${token}`);
 		for (const [, id, number] of all(/(?<![\w-])([a-f\d]{8}(?:-[a-f\d]{1,4}){0,4}[a-f\d]*)(?:\s?#([1-9]\d{0,8}))?(?![\w-])/gi)) {
 			const main = world.main(id!);
 			if (!main) continue;
 			const t = number && !brief ? world.todos(main.session).find((x) => x.id === Number(number)) : undefined;
 			if (t && !links.has(`todo:${t.uid}`)) { links.add(`todo:${t.uid}`); found.push({ said: `${main.session.slice(0, 8)}#${t.id}`, offers: [offer(t)] }); } else if (!t) mains.set(main.session, main);
 		}
-		for (const [token] of all(/(?<![\w-])(?=[a-f]*\d)[a-f\d]{7,40}(?![\w-])/gi)) if (![...mains.keys()].some((s) => s.startsWith(token.toLowerCase()))) await add(`car:${token}`);
+		for (const [token] of all(/(?<![\w/-])(?=[a-f]*\d)[a-f\d]{7,40}(?![\w/-])/gi)) if (![...mains.keys()].some((s) => s.startsWith(token.toLowerCase()))) await add(`car:${token}`);
 		if (/[A-Za-z][\w/.]*[-#]\d/.test(words)) await tickets();
 		if (/@\d|\d\.\d/.test(words)) await releases();
 	}
