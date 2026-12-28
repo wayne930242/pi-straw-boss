@@ -477,42 +477,18 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		await assert.rejects(start(h.run, paneId), { code: "pane_not_found" });
 		assert.equal(closed.status, "fulfilled"); assert.equal((await f.row(paneId)).state, "ended");
 	});
-	for (const stale of [false, true]) test(stale ? "stale worker identity is frozen at the last read" : "clock rollback cannot extend a worker lease", async t => {
-		const f = await main(t), clock = fakeClock(), id = await herdrOperations(f.run).splitPane(f.id, f.cwd);
-		await f.run(["pane", "run", id, "echo hey"]);
-		const worker = f.host(id, f.core, clock), peer = f.host(undefined, f.core, {
-			...clock, now: () => clock.now() - (!stale && clock.elapsed() > 0 ? 3600_000 : 0),
-		});
-		await f.core.request({ op: "label", id: id.slice(5), set: { file: "/s.jsonl" } });
-		await worker.call("pane.report_metadata", { pane_id: id, tokens: { piha_delegated_v1: "live" }, ttl_ms: 15000 });
-		assert.equal((await get(peer, id)).agent, "pi");
-		if (stale) await f.away();
-		clock.advance(stale ? 60_000 : 1);
-		const row = (await panes(peer.run)).find(p => p.pane_id === id);
-		assert.equal(row?.agent, stale ? "pi" : undefined); assert.equal(row?.agent_session?.value, stale ? "/s.jsonl" : undefined);
-	});
-	test("worker evidence expires even with a persistent file; a shell cannot identify its foreground", async t => {
-		const f = await main(t), clock = fakeClock(), id = await herdrOperations(f.run).splitPane(f.id, f.cwd);
-		await f.run(["pane", "run", id, "echo hey"]);
-		const s = await f.row(id), worker = f.host(id, f.core, clock), peer = f.host(undefined, f.core, clock);
-		const mark = (value: string | null) => worker.call("pane.report_metadata", { pane_id: id, tokens: { piha_delegated_v1: value }, ttl_ms: 15000 });
-		await f.core.request({ op: "label", id: s.id, set: { file: "/s.jsonl" } });
-		await mark("live"); clock.advance(10_000); await mark("live"); clock.advance(5000);
-		assert.equal((await get(peer, id)).agent_session?.value, "/s.jsonl");
-		assert.equal((await get(peer, id)).agent, "pi");
-		// The parent would see the same file on every poll. It must not be able to renew its own evidence.
-		const parent = f.host(f.id, f.core, clock);
-		await assert.rejects(parent.call("pane.report_metadata", { pane_id: id, tokens: { piha_delegated_v1: "live" }, ttl_ms: 15000 }), { code: "unsupported" });
-		clock.advance(10_000);
-		const expired = await get(peer, id);
-		assert.equal(expired.agent, undefined); assert.equal(expired.agent_session, undefined);
-		assert.equal(expired.tokens?.piha_delegated_v1, undefined);
-		await assert.rejects(peer.call("agent.prompt", { target: id, text: "no" }), { code: "agent_not_found" });
-		assert.equal((await socketProcessReader(peer.call)(id))?.foreground_processes, undefined);
-		assert.deepEqual((await f.row(id)).labels, { ...s.labels, file: "/s.jsonl" });
-		await mark("live"); await mark(null); assert.equal((await get(peer, id)).agent, undefined);
-		await mark("live"); await f.away(); await f.back(); assert.equal((await get(peer, id)).agent_session, undefined);
-		await mark("live"); assert.equal((await get(peer, id)).agent_session?.value, "/s.jsonl");
+	test("the worker process is the script itself, even without a lease", async t => {
+		const f = await main(t), pane_id = await herdrOperations(f.run).splitPane(f.id, f.cwd);
+		const script = join(f.cwd, "worker's script.sh"), file = join(f.cwd, "worker.jsonl");
+		writeFileSync(script, "read -r answer\n");
+		await f.call("pane.run", { pane_id, script, file });
+		const s = await f.row(pane_id), peer = f.host();
+		const processes = await socketProcessReader(peer.call)(pane_id);
+		assert.deepEqual(processes?.foreground_processes, [{ pid: s.pid, name: "bash", argv0: "/bin/bash", argv: ["/bin/bash", script] }]);
+		const p = await get(peer, pane_id);
+		assert.equal(p.agent, "pi"); assert.equal(p.agent_session?.value, file);
+		assert.equal(p.tokens?.piha_delegated_v1, "live");
+		await assert.rejects(peer.call("pane.report_metadata", { pane_id, tokens: { piha_delegated_v1: "live" }, ttl_ms: 15000 }), { code: "unsupported" });
 	});
 	test("close waits for the holder's kill even across a failed list after end", async t => {
 		const f = await make(t), clock = fakeClock(); let ended = false, missed = false;

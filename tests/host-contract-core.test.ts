@@ -56,15 +56,15 @@ test("a worker's script and file travel together on open, even across a lost rep
 	assert.equal(open?.labels?.file, file); assert.equal(open?.resume, undefined);
 	await assert.rejects(f.call("pane.run", { pane_id, script, file }), { code: "unsupported" });
 });
-test("only a running pi or a marked worker is an agent; siblings keep the main's tab", async t => {
+test("only running pi and labelled worker programs are agents; siblings keep the main's tab", async t => {
 	const f = await main(t), s = await f.row(f.id);
-	const shell = { ...s, id: "worker", argv: ["/bin/sh"], labels: { group: "wA", tab: f.id, file: "/session", title: "worker" } };
-	for (const [row, agent] of [[s, "pi"], [shell, undefined], [{ ...s, state: "lost" }, undefined],
-		[{ ...shell, detail: { sbWorker: "previous launch", until: Date.now() + 15000 } }, undefined]] as const) {
-		assert.equal(asPane(row).agent, agent);
+	const worker = { ...s, id: "worker", argv: ["/bin/bash", "/script"], on_loss: "tell" as const, resume: null,
+		labels: { group: "wA", tab: f.id, file: "/session", title: "worker" } };
+	assert.equal(asPane(s).agent, "pi"); assert.equal(asPane(worker).agent_session?.value, "/session");
+	for (const row of [{ ...s, state: "lost" }, { ...worker, state: "stuck" }, { ...worker, labels: {} }] as const) {
+		assert.equal(asPane(row).agent, undefined); assert.equal(asPane(row).agent_session, undefined);
 	}
-	assert.equal(asPane(shell).agent_session, undefined);
-	assert.deepEqual(asTabs([shell, s]), [{ tab_id: f.id, workspace_id: "wA", label: "work" }]);
+	assert.deepEqual(asTabs([worker, s]), [{ tab_id: f.id, workspace_id: "wA", label: "work" }]);
 });
 test("an incompatible replacement cannot take a write", async t => {
 	const f = await main(t);

@@ -5,7 +5,7 @@ import { localEndpoint } from "../endpoint.ts";
 import { HerdrError } from "../herdrmodel.ts";
 import { generation, type Feature, type Request, type Session } from "./protocol.ts";
 
-const needs: Feature[] = ["list", "watch", "open", "end", "restore", "label", "detail", "input", "input.text", "input.bytes", "input.keys", "read"];
+const needs: Feature[] = ["list", "watch", "open", "end", "restore", "label", "input", "input.text", "input.bytes", "input.keys", "read"];
 export interface Listing { sessions: Session[]; pid: number; adopting: number; database?: boolean }
 /** A row missing from such a list proves nothing: a holder is silent, or core runs without its records. */
 export const partial = (l: Listing) => l.adopting > 0 || l.database === false;
@@ -18,7 +18,6 @@ type Once = Request & (
 	| { op: "open"; key: string; argv: string[]; cwd: string }
 	| { op: "restore" | "read" | "end"; id: string }
 	| { op: "label"; id: string; set: Record<string, string | null> }
-	| { op: "detail"; id: string; detail: unknown }
 	| { op: "input"; id: string } & ({ keys: string[] } | { text: string } | { bytes: string })
 );
 export type CoreClient = ReturnType<typeof coreClient>;
@@ -75,7 +74,7 @@ export function coreClient(home: string, socket = join(home, "core.sock")) {
 					if (q.op !== "hello") { s.write(JSON.stringify(q) + "\n"); continue; }
 				}
 				if (q.op === "read" && (!Array.isArray(r.text) || !r.text.every(line => typeof line === "string"))) return fail("bad_frame", "expected screen lines");
-				if (["label", "detail", "input", "end"].includes(q.op) && r.ok !== true) return fail("bad_frame", "missing acknowledgement");
+				if (["label", "input", "end"].includes(q.op) && r.ok !== true) return fail("bad_frame", "missing acknowledgement");
 				clearTimeout(timer);
 				if (q.op !== "watch") stop();
 				receive(r);

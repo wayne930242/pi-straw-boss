@@ -6,14 +6,14 @@ import { listGate, partial, type CoreClient, type Listing } from "./client.ts";
 import { identity, sameSession } from "./facts.ts";
 import { inCore, missing, newId, paneId, resolvePane } from "./ids.ts";
 import type { Session } from "./protocol.ts";
-import { asPane, asTabs, marker, tokenLabels, visible, workerLease, workerLimit } from "./rows.ts";
+import { asPane, asTabs, marker, tokenLabels, visible } from "./rows.ts";
 
 interface Base { run: HerdrRun; call: HerdrCall; events: HerdrEvents; api: HerdrApi }
 interface Options {
 	self?: string; // full core session id
 	newMains?: boolean; splits?: boolean; pi?: string; shell?: string; herdrSocket?: string;
 	sessionId?(file: string): string | undefined;
-	clock?: { now(): number; elapsed(): number; sleep(ms: number): Promise<void> };
+	clock?: { elapsed(): number; sleep(ms: number): Promise<void> };
 }
 interface Reservation {
 	id: string; cwd: string; labels: Record<string, string>; vars: Record<string, string>;
@@ -39,11 +39,10 @@ const interrupted = (e: unknown) => e instanceof HerdrError && ["timeout", "clos
  * The caller chooses this router and whether a new main belongs in core. */
 export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 	const pending = new Map<string, Reservation>();
-	const clock = options.clock ?? { now: Date.now, elapsed: () => performance.now(), sleep: (ms: number) => pause(ms) };
+	const clock = options.clock ?? { elapsed: () => performance.now(), sleep: (ms: number) => pause(ms) };
 	const now = clock.elapsed;
-	const project = (s: Session) => asPane(s, clock.now());
 	const find = (list: Listing, pane: string) => resolvePane(list.sessions, pane, partial(list));
-	let last: { sessions: Session[]; at: number } | undefined, coreRead: "ok" | "partial" | "stale" | "never" = "never";
+	let last: Session[] | undefined, coreRead: "ok" | "partial" | "stale" | "never" = "never";
 	const { optional, responsive } = listGate(core.home);
 	async function fresh(ms?: number) {
 		const began = now(), list = await core.list(ms);
@@ -51,17 +50,17 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			// Present: an ordinary session from now on. Absent: only a late, complete list can tell.
 			if (list.sessions.some(s => s.id === r.id) || (!partial(list) && began >= r.absentAfter)) pending.delete(key);
 		}
-		responsive(); last = { sessions: list.sessions, at: clock.now() };
+		responsive(); last = list.sessions;
 		return list;
 	}
 	async function merge<T extends Partial<Rows>>(rows: T, workspace?: unknown, ms = 1000) {
 		// Stale rows are display only. Include the verdict on this reading as well as the router's latest.
 		const list = await optional(() => fresh(Math.min(ms, 1000)), now);
 		coreRead = list ? (partial(list) ? "partial" : "ok") : last ? "stale" : "never";
-		const known = list ? list.sessions : last?.sessions.map(s => ({ ...s, status: null })) ?? [];
+		const known = list ? list.sessions : last?.map(s => ({ ...s, status: null })) ?? [];
 		// A withdrawn command hides its pane, but its process can still own the file until exit.
 		const present = known.filter(s => s.state !== "ended" && (!workspace || workspace === s.labels.group)), live = present.filter(visible);
-		return { ...rows, coreRead, coreRows: present.map(identity), ...(rows.panes && { panes: rows.panes.concat(live.map(s => asPane(s, last?.at))) }),
+		return { ...rows, coreRead, coreRows: present.map(identity), ...(rows.panes && { panes: rows.panes.concat(live.map(asPane)) }),
 			...(rows.tabs && { tabs: rows.tabs.concat(asTabs(live)) }) };
 	}
 	function reserve(args: string[], group: string, tab?: string) {
@@ -144,7 +143,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 				const list = await fresh(Math.min(1000, deadline - now()));
 				missing = uncertain.filter(key => pending.has(key) && !list.sessions.some(s => paneId(s.id) === key));
 				const root = list.sessions.some(s => paneId(s.id) === pane) ? find(list, pane) : undefined;
-				const targets = (tab ? list.sessions.filter(s => project(s).tab_id === pane) : root ? [root] : []).filter(s => s.state !== "ended");
+				const targets = (tab ? list.sessions.filter(s => asPane(s).tab_id === pane) : root ? [root] : []).filter(s => s.state !== "ended");
 				if (!targets.length && !missing.length) {
 					// A split may have begun to open while its tab was ending.
 					if (mine().length) { await settle(); deadline = now() + 10_000; continue; }
@@ -173,10 +172,10 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		const r = pending.get(pane);
 		const tokens = method === "pane.report_metadata" ? (p.tokens ?? {}) as Record<string, string | null> : undefined;
 		const change = (s?: Session): Record<string, string | null> => tokens ? tokenLabels(tokens, s) : { title: String(p.title) };
+		if (tokens && marker in tokens) throw unsupported("writing a worker's live marker");
 		const metadata = method === "pane.report_metadata" || method === "pane.rename" || method === "tab.rename";
 		if (r?.opening) { if (metadata && r.absentAfter === undefined) await r.opening; }
 		else if (r && metadata) {
-			if (tokens && marker in tokens) throw unsupported("worker lease before launch");
 			for (const [k, v] of Object.entries(change())) if (v === null) delete r.labels[k]; else r.labels[k] = v;
 			return {};
 		}
@@ -212,7 +211,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		if (open?.opening && !list.sessions.some(s => s.id === open.id)) throw new HerdrError("open_unknown", `sbcore open ${pane}: not settled yet`);
 		const s = find(list, pane), id = s.id;
 		if (!visible(s)) throw missing(pane);
-		const row = project(s);
+		const row = asPane(s);
 		if (method === "pane.current" || method === "pane.get") return { pane: row };
 		if (method === "pane.split" && options.splits === false) throw unsupported(method);
 		if (method === "pane.split") return reserve(p.args as string[], row.workspace_id!, row.tab_id);
@@ -222,18 +221,9 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		}
 		if (method === "pane.process_info") {
 			const argv0 = s.argv[0]!;
-			if (basename(argv0) !== "pi") return { process_info: { pane_id: row.pane_id } };
 			return { process_info: { pane_id: row.pane_id, foreground_processes: s.state === "running" ? [{ pid: s.pid, name: basename(argv0), argv0, argv: s.argv }] : [] } };
 		}
 		if (tokens && !s.pid) throw new HerdrError("detached", "sbcore: no launch pid");
-		if (tokens && marker in tokens) {
-			// Only the worker itself can renew. A parent polling our own file projection
-			// would keep its dead child alive forever. Shell detail has this single writer.
-			if (s.state !== "running" || options.self !== id || basename(s.argv[0]!) === "pi" || Object.keys(tokens).length !== 1) throw unsupported("worker lease");
-			const ttl = p.ttl_ms;
-			if (tokens[marker] !== null && (tokens[marker] !== "live" || typeof ttl !== "number" || !Number.isSafeInteger(ttl) || ttl <= 0 || ttl > workerLimit)) throw unsupported("worker lease TTL");
-			return core.request({ op: "detail", id, detail: tokens[marker] === null ? null : workerLease(s, clock.now(), Number(ttl)) }, ms);
-		}
 		if (metadata) return core.request({ op: "label", id, set: change(s) }, ms);
 		if (s.state !== "running") throw new HerdrError("detached", `sbcore: session ${s.state}`);
 		try {
@@ -253,7 +243,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 					await core.request({ op: "input", id, ...data }, ms);
 					if (enter || !keys.length) return {};
 					const next = await fresh().then(list => find(list, pane)).catch(() => undefined);
-					const current = next && project(next);
+					const current = next && asPane(next);
 					if (!next || !visible(next) || next.state !== "running" || current?.terminal_id !== row.terminal_id || current?.agent !== row.agent
 						|| current?.agent_session?.value !== row.agent_session?.value) throw new HerdrError("partial_input", "sbcore: text sent, keys not sent");
 				}
@@ -296,7 +286,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		const tokens: Record<string, string | null> = pairs(rest, "--token");
 		rest.forEach((v, i) => { if (v === "--clear-token") tokens[rest[i + 1]!] = null; });
 		const reply = await dispatch(method, id, { args: method === "agent.start" ? args.slice(args.indexOf("--") + 1) : args,
-			title: rest.join(" "), text: cmd === "send-keys" ? undefined : rest[0], keys: cmd === "send-keys" ? rest : undefined, tokens, ttl_ms: Number(flag(rest, "--ttl-ms")) }, ms);
+			title: rest.join(" "), text: cmd === "send-keys" ? undefined : rest[0], keys: cmd === "send-keys" ? rest : undefined, tokens }, ms);
 		return method === "pane.read" ? (reply as { read: { text: string } }).read.text : out(reply);
 	};
 	const events: HerdrEvents = (types, on) => {
@@ -307,10 +297,10 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			responsive();
 			if (Array.isArray(update)) {
 				previous.clear();
-				for (const s of update.filter(visible)) previous.set(s.id, project(s));
+				for (const s of update.filter(visible)) previous.set(s.id, asPane(s));
 				on(null); return;
 			}
-			const before = previous.get(update.id), pane = project(update);
+			const before = previous.get(update.id), pane = asPane(update);
 			const emit = (type: string) => {
 				if (types.includes(type)) on({ event: type.replace(".", "_"), data: { pane, pane_id: pane.pane_id, workspace_id: pane.workspace_id, agent: pane.agent } });
 			};

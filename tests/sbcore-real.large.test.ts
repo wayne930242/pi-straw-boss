@@ -4,6 +4,10 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { panes } from "../src/herdr.ts";
+import { coreHolder } from "../src/sbcore/facts.ts";
+import { herdrOperations } from "../src/terminal/herdr.ts";
+import { get, reserve, start } from "./host-contract.ts";
 import type { Session } from "../src/sbcore/protocol.ts";
 import { coreContract, fixture, until } from "./core-contract.ts";
 import type { CoreClient } from "../src/sbcore/client.ts";
@@ -12,24 +16,27 @@ const bin = process.env.SBCORE_TEST_BIN;
 if (!bin) test("real sbcore contract", { skip: "set SBCORE_TEST_BIN to sbcore beside sbcore-holder" }, () => {});
 else {
 	coreContract(serve);
-	test("a stand-in under the real core shell reports its own session file", async t => {
-		const f = await fixture(t, serve), file = join(f.cwd, "worker.jsonl"), done = join(f.cwd, "done");
-		writeFileSync(join(f.cwd, "worker.mjs"), `
-import { writeFileSync } from "node:fs";
-import { World } from ${JSON.stringify(new URL("./fakes.ts", import.meta.url).href)};
-const world = new World(), file = ${JSON.stringify(file)};
-const worker = world.agent({ id: "worker", pane: "nowhere", outsideHerdr: true, deps: { server: null },
-	env: { SBCORE_HOME: process.env.SBCORE_HOME, SBCORE_ID: process.env.SBCORE_ID, PI_SUBAGENT_ID: "sub", PI_SUBAGENT_SESSION: file } });
-worker.terminalEditor(); worker.file = file;
-await worker.fire("session_start", { reason: "startup" });
-await world.stopAll(); writeFileSync(${JSON.stringify(done)}, String(process.pid));
-`);
-		await f.core.request({ op: "open", key: "shell", id: "shell", cwd: f.cwd, vars: { SBCORE_HOME: f.cwd }, argv: ["/bin/sh"], on_loss: "tell" });
-		await f.core.request({ op: "input", id: "shell", text: `'${process.execPath}' worker.mjs`, enter: true });
-		await until(async () => existsSync(done) || undefined);
-		const row = await f.row("core:shell");
-		assert.notEqual(Number(readFileSync(done, "utf8")), row.pid);
-		assert.equal(row.labels.file, file);
+	test("the worker survives core restart on its file; script exit ends the row and releases it", async t => {
+		const f = await fixture(t, serve), host = f.host(), { paneId } = await reserve(host.run, f.cwd);
+		await start(host.run, paneId);
+		const pane_id = await herdrOperations(host.run).splitPane(paneId, f.cwd);
+		const script = join(f.cwd, "worker's script.sh"), file = join(f.cwd, "worker.jsonl"), ready = join(f.cwd, "ready");
+		writeFileSync(script, `trap 'exit 0' TERM\necho $$ > ready\nread -r answer\n`);
+		await host.call("pane.run", { pane_id, script, file });
+		const first = await f.row(pane_id);
+		await until(async () => existsSync(ready) && Number(readFileSync(ready, "utf8")) === first.pid || undefined);
+		const identity = async () => {
+			const p = await get(host, pane_id);
+			assert.equal(p.agent, "pi"); assert.equal(p.agent_session?.value, file);
+			assert.equal(coreHolder(await panes(host.run), file), pane_id);
+			return p.terminal_id;
+		};
+		const before = await identity(); await f.away(); await f.back();
+		assert.equal(await identity(), before); assert.equal((await f.row(pane_id)).pid, first.pid);
+		assert.ok(first.pid > 1); process.kill(first.pid, "SIGTERM");
+		await until(async () => (await f.row(pane_id)).state === "ended" || undefined);
+		const ps = await panes(host.run);
+		assert.ok(!ps.some(p => p.pane_id === pane_id)); assert.equal(coreHolder(ps, file), undefined);
 	});
 }
 async function serve(home: string, core: CoreClient) {
