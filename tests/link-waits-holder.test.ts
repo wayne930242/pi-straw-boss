@@ -196,6 +196,21 @@ test("a note (0.93.0): a notice names the wait it is about only to a build that 
 	assert.deepEqual(b.waited[1]!.item.wait, { ...plain, id: "7e".repeat(16) }, "an older build gets the notice it took before");
 });
 
+test("a sender note crosses the holder intact and never falls back to an unthreaded notice on an older sb", async () => {
+	const { a, b } = await pair({ waits: { b: true } });
+	await until(() => capsOf(a, bob.id).includes("tower.note"), 3000, "b lists tower.note");
+	assert.ok(capsOf(a, bob.id).includes("tower.note-holder"));
+	const note = { ...WAIT, owner: "", kind: "notice" as const, re: "7d".repeat(16), toHolder: true as const };
+	const sent = await sendTo(a, "one more line", { wait: note });
+	assert.ok(sent.ok, textOf(sent));
+	await until(() => b.waited.length === 1, 3000, "the router to take it");
+	assert.deepEqual(b.waited[0]!.item.wait, note);
+	withoutCap(a, bob.id, "tower.note-holder");
+	const refused = await sendTo(a, "do not downgrade", { wait: { ...note, id: "7e".repeat(16) } });
+	assert.equal(refused.ok, false);
+	assert.match(textOf(refused), /new wait/);
+});
+
 test("D14: an approval goes with its kind only to a build that lists tower.approval, and its router takes it; to any other nothing is sent, and no escalated state either", async () => {
 	const { a, b } = await pair({ waits: { a: true, b: true } });
 	await until(() => capsOf(a, bob.id).includes("tower.approval") && capsOf(b, alice.id).includes("tower.approval"), 3000, "both list tower.approval");

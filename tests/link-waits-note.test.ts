@@ -89,6 +89,42 @@ test("linkWait note: a main sends a note in the thread of a wait it holds; the w
 	assert.equal(w.sends.length, 1);
 });
 
+test("only the raiser can add a note to its own taken wait; older peers must get a new wait", async () => {
+	const w = world([{ id: "sender", name: "main" }, { id: "other", name: "other" }], [...NOTE_CAPS, "tower.note-holder"]);
+	w.router.sent("w15X", { wait: OUT, ask: ASK, device: BOX, team: "t1", label: "box", short: "n2knna", raiser: { id: "sender", name: "main" }, owner: "worker", what: "build", plain: false });
+	await w.router.take(notice({ id: OUT, state: "taken", kind: undefined, owner: "worker" }), "w15X");
+	for (const state of ["done", "declined", "taken", "escalated"]) await assert.rejects(w.router.act("sender", "L1", state, "no"), /No link wait/);
+	await assert.rejects(w.router.act("other", "L1", "note", "no"), /No link wait/);
+	assert.match(await w.router.act("sender", "L1", "note", "include the second target"), /L1 stays taken/);
+	assert.equal(w.sends.length, 1);
+	const sent = w.sends[0]!;
+	assert.deepEqual([sent.device, sent.team, sent.wait?.re, sent.wait?.toHolder, sent.wait?.kind, sent.text], [BOX, "t1", OUT, true, "notice", "include the second target"]);
+	assert.deepEqual(ledger().map(e => [e.dir, e.state, e.heldBy]), [["out", "taken", "worker"]]);
+	w.caps = NOTE_CAPS;
+	await assert.rejects(w.router.act("sender", "L1", "note", "new line"), /older sb.*new wait/);
+	assert.equal(w.sends.length, 1);
+});
+
+test("a sender note reaches the taker, not the standing main, without closing or answering the order", async () => {
+	const w = world([{ id: "worker", name: "worker" }, { id: "standing", name: "duty", standing: true }]);
+	await w.router.take(notice({ id: OUT, kind: undefined, owner: "worker" }), "w15X");
+	await w.router.act("worker", "L1", "taken");
+	w.sends.length = 0;
+	const line = notice({ re: OUT, toHolder: true }, "the new line");
+	await w.router.take(line, "other");
+	await w.router.take(line, "other");
+	assert.deepEqual(w.posts.map(p => p.to), [["worker"], ["worker"]]);
+	assert.match(w.posts.at(-1)!.text, /note.*L1.*L2/);
+	assert.doesNotMatch(w.posts.at(-1)!.text, /the new line/);
+	assert.deepEqual(ledger().map(e => [e.state, e.re]), [["taken", undefined], ["told", 1]]);
+	assert.equal(ledger()[1]!.text, "the new line");
+	await w.router.act("worker", "L2", "done");
+	await w.router.take({ ...notice({ re: OUT, toHolder: true }), team: "other" }, "w15X");
+	assert.equal(ledger().length, 2, "a sender note never falls back to an unrelated standing main");
+	assert.equal(ledger()[0]!.state, "taken");
+	assert.equal(w.sends.length, 0);
+});
+
 test("the moment a main sends a standing notice to a device whose wait it holds, the result says a note on it goes in its thread", async () => {
 	const link = { holder: { resolveTeammate: () => ({ ok: true, id: BOX, short: "n2knna", label: "waydosoft", team: "t1" }), capsFor: () => NOTE_CAPS, deviceId: MAC }, request: async () => ({ ok: true, text: "Sent.", details: { team: "t1", device: BOX, id: "e".repeat(32), waited: true } }) };
 	const panes = [{ pane_id: "p1", workspace_id: "wA", tokens: { sb_role: "main" } }];

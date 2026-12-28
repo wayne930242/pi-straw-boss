@@ -46,7 +46,7 @@ export const callTowerParameters = (towerCall: boolean) => {
 		linkWait: Type.Optional(Type.Object({
 			id: Type.String({ description: 'L<n> from board_read {only:"waits"}.' }),
 			state: Type.Union([Type.Literal("taken"), Type.Literal("note"), Type.Literal("done"), Type.Literal("declined"), Type.Literal("escalated")], { description: "taken: own it; note: send message, keep open; done/declined: send message, close; escalated (why blocked): leave to boss." }),
-		}, { description: "Answer a linked device's wait here (kind=link_wait)." })),
+		}, { description: "Answer a peer's wait; on yours, note only." })),
 		standing: Type.Optional(Type.Object({
 			device: Type.String({ description: "Label, short id, or id." }),
 			main: Type.Optional(Type.String()),
