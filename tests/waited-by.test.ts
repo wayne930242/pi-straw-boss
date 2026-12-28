@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { capDir, writeCap } from "../src/capacity.ts";
+import { recordPath } from "../src/roles.ts";
 import { World } from "./fakes.ts";
 import { attachLedger } from "./ledger-fake.ts";
 import { repos } from "./topic-fixture.ts";
@@ -38,4 +40,13 @@ test("the owner of a todo hears once who waits for it, by its uid or its number,
 	await todo({ action: "update", id: 1, status: "completed" });
 	waits([`todo:${uid}`], 701);
 	assert.equal(await todo({ action: "list" }), "", "a finished todo keeps nobody waiting");
+});
+
+test("a waiter that sb put away waits all the same, and is named as parked", async (t) => {
+	const { w, ledger, todo } = await owner(t); await todo({ action: "create", subject: "Weekly cut" });
+	const file = join(w.stateDir, `date_${waiter}.jsonl`), uid = ledger.state.tasks[0]!.uid!, tasks = [{ id: 698, uid: "t_abcdefghij", subject: "ship", status: "pending", metadata: { waitsOn: `todo:${uid}` } }];
+	writeFileSync(file, `${JSON.stringify({ type: "custom", id: "a", parentId: null, customType: "todo/v1", data: { v: 1, sessionId: waiter, tasks, nextId: 999 } })}\n`);
+	writeFileSync(recordPath(w.stateDir, file), JSON.stringify({ role: "main", pane: "p", tab: "t", workspace: "wB", at: 1, file, ended: { at: NOW, reason: "parked" }, park: { session: waiter, name: "integ moldplan", why: "waits", until: NOW + 86_400_000, links: [`todo:${uid}`], tickets: [] } }));
+	assert.match(await todo({ action: "list" }), /#1 "Weekly cut" ← 01a2b1d5 #698 \(integ moldplan, parked\)/);
+	assert.equal(await todo({ action: "list" }), "");
 });

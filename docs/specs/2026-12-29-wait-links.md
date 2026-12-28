@@ -69,7 +69,8 @@ Such a wait never counts as reached and never opens work by itself.
 | `monitor:` | timed out, stopped or lost | pi-todo-monitor's own notice | its session, at once |
 | `loop:` | expired or deleted | over | its session, in the notice about todos to settle |
 | any | the owner handed over | the reminder follows to the successor | the successor |
-| any | the owner is parked, closed or gone | the reminder goes to the tower | the tower, from 15 minutes on |
+| any | the owner is parked | it is not reminded ([section 7](#7-a-main-that-sb-put-away)) | nobody |
+| any | the owner is closed or gone, or parked and could not be reopened | the reminder goes to the tower | the tower, from 15 minutes on |
 
 The delays leave time for what is only on its way: a slip not yet sent, a list between two sessions.
 The clock starts at the first look that finds nothing, goes on over a handover, also through looks at which no main has the wait, and starts anew when the target turns up. A target that is missed again after that is told again.
@@ -120,3 +121,27 @@ The graph (`src/pool/waitcircle.ts`) has the open todos of every main's capacity
 - **Parked mains** are told nothing, since nothing wakes them for it. When all in a circle are parked, the tower is told which one to wake.
 - **Its own ticket.** A todo claimed for a ticket may wait until the tracker closes that ticket. The tracker does that, not the todo, so it is no circle.
 - **Resource lines are outside the graph.** The holder of a turn taken with `turn start` can wait on a todo whose main waits in the same line, and sb does not see that as a circle. It does not stay silent: the holder is asked at its cap, and the tower is told five minutes later (`src/server/linewatch.ts`). `turn run` ends with its command.
+
+## 7. A main that sb put away
+
+Two parts of the server look at the waits of a [parked main](2026-12-26-wait-parking.md): the sweep that reopens it (`src/server/parkwatch.ts`) and the look at waits (`src/server/waitwatch.ts`).
+Only the sweep speaks to it, and its first message names every end once, with what to do. `Parked.ends` keeps which ends that were, so the look does not say them again to the reopened main.
+
+| What happens while it is parked | Who hears it |
+|---|---|
+| A link lands, drops, returns or becomes ambiguous; its date is reached | the main, by one wake that names all links that ended so far |
+| Nothing here can end the wait (after 1 or 24 hours, section 5) | the main, by one wake with that reason; its row stands outside the fold until the tab is open |
+| It heard that before it was parked, and kept the wait | nobody: it is not woken for the same word |
+| A pool item it posted can go no further | the main, by one wake |
+| A pool item it posted can go on, a ticket makes progress, an approval is late | not the main: nothing it must do now. It hears the first once it is open; the lead hears the last |
+| It is in a circle | the main that is awake and cuts; the tower when all are parked |
+| The owner it waits for had three reminders | the lead, or the tower without one. The main could only ask that owner once more, so it is not woken |
+| Its reopening failed | the tower, as before; no wait of it is told until it is open |
+
+**A parked owner is not reminded** of a todo others wait for, nor is the tower in its place, and the waiter is not told that nobody answers.
+Every open todo of a parked main waits for something itself, so woken by a reminder it could only park again, once a day, and each wake rereads the whole conversation.
+What it waits for opens it: its own link, its date (30 days at most) or a message. The work it waits for keeps its own owner, who is reminded.
+A reminder is due again once it is open. An owner that could not be reopened will not come by itself, so there the tower is reminded.
+
+When each wait was set goes along in the park record and comes back with the session, so neither the reminders nor the delays of section 5 start anew.
+A main refused parking for a wait in words gets the same link the todo tool offers.

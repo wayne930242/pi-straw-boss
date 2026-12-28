@@ -26,6 +26,8 @@ export interface CarTodosDeps {
 	importing(): boolean;
 	/** What became of the pool item of a todo that is open again, when it is this session's no more (pool/stray.ts). */
 	stray?(uid: string): string | undefined;
+	/** Whether the wake that has just reopened this session named these links as landed (parkwatch.ts): their landing is then no second wake. */
+	woke?(links: readonly string[]): boolean;
 	/** Tells the person at the session, without a line in its file. */
 	say(text: string): void;
 }
@@ -82,7 +84,7 @@ export function createCarTodos(d: CarTodosDeps) {
 
 	/** Makes what is due, and says it once for the whole look: a wake when other work can go on, a note for the next turn when a todo moved after its notice was told, else nothing. */
 	async function run({ moves, landed }: Due): Promise<void> {
-		const tasks = () => tasksOf(d.snapshot()), free = new Map<number, string>(), notes: string[] = [];
+		const tasks = () => tasksOf(d.snapshot()), waited = new Map(tasks().map((t) => [t.id, t.waitsOn])), free = new Map<number, string>(), notes: string[] = [];
 		const released = (rows: readonly Row[] | undefined, line: string, own?: string) => { for (const r of rows ?? []) if (!own || r.uid !== own) free.set(r.id, line); };
 		/** What waited for this link or its date, whichever came first: the ledger keeps a todo with a date ahead waiting, so the session clears it. */
 		const early = (rows: readonly Cleared[] | undefined, line: string, own?: string) => {
@@ -122,13 +124,13 @@ export function createCarTodos(d: CarTodosDeps) {
 			released(reply.released, said);
 			early(reply.cleared, said);
 		}
-		say(free, notes.filter(Boolean), tasks());
+		say(free, notes.filter(Boolean), tasks(), [...free.keys()].every((id) => ((links) => !!links?.length && !!d.woke?.(links))(waited.get(id))));
 	}
-	function say(free: ReadonlyMap<number, string>, notes: readonly string[], tasks: readonly Task[]): void {
+	function say(free: ReadonlyMap<number, string>, notes: readonly string[], tasks: readonly Task[], woken: boolean): void {
 		const ready = [...free].flatMap(([id, line]) => { const t = tasks.find((x) => x.id === id && isOpen(x)); return t ? [`#${id} «${t.subject.slice(0, 80)}» can go on: ${line}`] : []; });
 		if (!ready.length && !notes.length) return;
 		const content = [...ready, ...notes].map((l) => `sb: ${l}.`).join("\n") + (ready.length ? "\nDo them. One that only waited for the landing is complete with it as evidence." : "");
-		d.pi.sendMessage({ customType: CAR_TODOS, content, display: true, details: { ready: [...free.keys()], notes: notes.length } }, ready.length ? { triggerTurn: true, deliverAs: "followUp" } : { triggerTurn: false, deliverAs: "nextTurn" });
+		d.pi.sendMessage({ customType: CAR_TODOS, content, display: true, details: { ready: [...free.keys()], notes: notes.length } }, ready.length && !woken ? { triggerTurn: true, deliverAs: "followUp" } : { triggerTurn: false, deliverAs: "nextTurn" });
 	}
 
 	return {

@@ -17,6 +17,9 @@ import { commandOwner } from './seat.ts';
 import { BOSS, type BossWait, bossInput, closeReason, conversation, deadline, delegation, exceptionalEnd, HOUR, INPUT_END, mustStayForBoss, parkRequest, reminder, returnedAt, waiting, waitName } from './waitparking.ts';
 import { loopWaits } from './parkloops.ts';
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { capDir, readCaps } from './capacity.ts';
+import { unclearRefusal } from './pool/waitnames.ts';
 
 /** After a refusal sb asks Herdr, the broker and the server again this much later, not at each look. */
 export const RETRY_MS = 10 * 60_000;
@@ -117,7 +120,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	/** `alone`: sb parks this tab without the model (byItself), so only what held it back is worth a word; false when nothing did. */
 	const hint = async (c: ExtensionContext, alone: boolean) => {
 		if (!eligible() || !towerRunsEnabled(guiDir)) return;
-		const waits = list(), text = reminder(waits, cfg.now());
+		const waits = list(), text = waits.keep.length ? reminder({ ...waits, refusal: await unclearRefusal(waits, guiDir, me(), cfg.now()) }, cfg.now()) : reminder(waits, cfg.now());
 		const route = commandOwner(guiDir, cfg.now(), true) ? ` Only for a wait on the boss: boss_wrap {park:{until:"${deadline(waits, cfg.now())}",why:"what to watch",boss:{need:"what he should give in his language, including any outstanding question verbatim",todo:the waiting todo number,card:the open card id,askAt:first ISO time}}}. Omit absent fields; never leave another question behind.` : '';
 		if (!waits.open.length && route && /^waiting for the boss on W\d+$/.test(await bossReason() ?? '')) return `sb: idle with one open card.${route}`;
 		if (!text || waits.refusal) return text && text + route;
@@ -192,7 +195,9 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	async function check(c: ExtensionContext, input: unknown, automatic = false) {
 		if (!eligible() || s.saved.successor || s.saved.wrapped || s.stopped || s.closing || s.handing || s.rotating) throw new Error('Only a local coordinator main that is neither the lead nor the command center can park');
 		const file = s.file, session = me(), epoch = generation, cwd = c.cwd ?? cfg.cwd();
-		const { boss } = parkRequest(input, list(input), cfg.now(), cwd, session, name());
+		const asked = list(input);
+		if (asked.keep.length) throw new Error(await unclearRefusal(asked, guiDir, session, cfg.now()));
+		const { boss } = parkRequest(input, asked, cfg.now(), cwd, session, name());
 		const requireSeat = () => { if (boss && !commandOwner(guiDir, cfg.now(), true)) throw new Error('Stay open: no command center holds the seat'); };
 		requireSeat();
 		if (!towerRunsEnabled(guiDir)) throw new Error('Stay open: tower runs are off; this server cannot wake you');
@@ -214,7 +219,8 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		await vouched(park.links, boss);
 		requireSeat();
 		if (epoch !== generation || session !== me() || s.file !== file || !eligible() || s.stopped || s.closing) throw new Error('The session changed while parking');
-		return { file, session, park: automatic ? { ...park, auto: true as const } : park };
+		const waits = readCaps(capDir(join(guiDir, 'board')), cfg.now(), true).find(x => x.session === session)?.waits;
+		return { file, session, park: { ...park, ...(waits && { waits }), ...(automatic && { auto: true as const }) } };
 	}
 	// Ask for approval in the tool turn. Keep the approved operation, not a second request that would ask twice.
 	function afterAnswer(c: ExtensionContext): AfterAnswer | undefined {

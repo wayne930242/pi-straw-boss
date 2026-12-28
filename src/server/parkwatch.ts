@@ -8,7 +8,7 @@ import { confirmSend } from './confirmsend.ts';
 import type { IntercomLike } from './kit.ts';
 import type { CarFile } from '../train/cars.ts';
 import { DAY, type Check, type Parked, putAway, ROOM_MS } from '../waitparking.ts';
-import { type TodoFate, parkResolver } from './waitresolve.ts';
+import { endText, type Fact, type TodoFate, parkResolver } from './waitresolve.ts';
 
 /** A queued envelope is no receipt. The same id lets intercom deduplicate a replay after a server restart. */
 export async function sendWake(client: IntercomLike, to: string, text: string, messageId: string) {
@@ -61,6 +61,15 @@ async function run(check: Check) {
 	});
 }
 const failureLine = (p: Parked, file: string) => `Parked main ${p.name} (${p.session}): ${recovery(p.failed!, openCommand(file))}`;
+
+/** What to do about an end, once for each kind: the look at waits says no more of it. */
+const ADVICE: Record<Exclude<Fact['state'], 'open'> | 'time', string> = {
+	landed: 'Clear that link from the todos that wait on it, and take those that then wait for nothing.',
+	dropped: 'The todos that wait on it stay blocked: wait on what replaces it or, if nobody does that work, take it and clear waitsOn.',
+	returned: 'The todos that wait on it stay blocked: wait on what replaces it or, if nobody does that work, take it and clear waitsOn.',
+	ambiguous: 'The todos that wait on it stay blocked until their link names one thing.',
+	time: 'A date is no answer: if a todo waits for anything besides it, look where that stands first; then go on or set a new wait.',
+};
 
 /** Two slots for the whole server. No backlog: choose the oldest due checks on each fresh look. */
 export function parkChecks(d: Dependencies, wake: () => Promise<void>, error: (cause: Error) => void) {
@@ -147,29 +156,35 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 				if (r.verdict.state === 'invalid' || p.session !== session || !header || header.id !== session || p.check && header.cwd !== p.check.cwd) throw new Error(`session file: ${r.verdict.reason}`);
 				const now = d.now();
 				let wake = p.wake, unmet = false;
-				if (!wake && now >= p.until) wake = 'The wake deadline arrived.';
+				const ends: string[] = [], advice = new Set<string>();
+				if (!wake && now >= p.until) { wake = 'The wake deadline arrived.'; ends.push('time'); advice.add(ADVICE.time); }
 				if (!wake && readLedger(dir, file, session).missed.some(m => m.at >= since)) wake = 'A message arrived.';
 				const answer = !wake && host.answered(workspace, session, since, p.boss?.card);
 				if (answer) wake = typeof answer === 'string' ? answer : 'A wait card was answered.';
 				if (!wake && p.check && now >= since + 7 * DAY) wake = 'Still waiting after seven days of checks.';
-				if (!wake && p.links.length) {
+				if (!p.wake && p.links.length) { // whatever wakes it, its links that ended are part of the one wake
 					resolve ??= parkResolver(dir, now, host.cars?.() ?? [], host.todoFate);
+					const over: string[] = [];
 					for (const link of p.links) {
 						const fact = await resolve(link);
-						if (fact.state !== 'open') { wake = `${link}: ${fact.state}${fact.detail ?? ''}`; unmet = fact.state === 'dropped' || fact.state === 'ambiguous'; break; }
+						if (fact.state === 'open') continue;
+						over.push(endText(link, fact)); ends.push(`${link} ${fact.state}`); advice.add(ADVICE[fact.state]);
+						if (fact.state !== 'landed') unmet = true;
 					}
+					if (over.length) wake = [wake, over.join('; ')].filter(Boolean).join(' ');
 				}
 				if (!wake && p.check && now >= (p.next ?? 0)) due.push(r);
 				if (!wake) continue;
+				const why = { wake, ...(unmet && { unmet: true as const }), ...(ends.length && { ends, advice: [...advice].join(' ') }) }, asked = (x: Parked): Parked => (x.wake ? x : { ...x, ...why });
 				if (!served) {
 					// A service can disappear briefly while its tower registers again. Count elapsed time, not sweeps.
-					const failed = edit(x => ({ ...x, wake: x.wake ?? wake, ...(unmet && { unmet: true }), unservedAt: x.unservedAt ?? now,
+					const failed = edit(x => ({ ...asked(x), unservedAt: x.unservedAt ?? now,
 						...(x.unservedAt !== undefined && now - x.unservedAt >= 60000 && { failed: unserved }) }));
 					if (failed) announce(failed);
 					continue;
 				}
 				const red = host.red(), wakeAt = p.wakeAt ?? (now >= p.until ? p.until : now), late = red && now - wakeAt >= ROOM_MS, critical = late && await room.critical();
-				const waiting = edit(x => ({ ...x, wake: x.wake ?? wake, wakeAt: x.wakeAt ?? wakeAt, ...(unmet && { unmet: true }), red, critical: critical || undefined }));
+				const waiting = edit(x => ({ ...asked(x), wakeAt: x.wakeAt ?? wakeAt, red, critical: critical || undefined }));
 				if (!waiting || critical || red && !(late && room.next === session) || d.recovering()) continue;
 				await host.revive(workspace, { session, reason: 'Resume parked conversation', parkAt: since });
 				edit(() => undefined);

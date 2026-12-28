@@ -1,7 +1,8 @@
 import { type Background, BACKGROUND_EVENT, backgroundOf } from "./background.ts";
 import { join } from "node:path";
 import { deriveBoard, moreOf } from "./boardauto.ts";
-import { waitIndexer } from './pool/waitindex.ts';
+import { readWaitIndex, waitIndexer } from './pool/waitindex.ts';
+import { parkedRoles } from './roles.ts';
 import { countNamed, nameWorld } from './pool/waitnames.ts';
 import { todosOf } from "./items.ts";
 import { capDir, capOfTodos, capTasksOf, type Line, type MainCap, type ModelMiss, openOf, PAUSE_EVENT, type Pause, pauseOf, readCaps, readSent, removeCap, snoozeSaid, writeCap } from "./capacity.ts";
@@ -66,7 +67,9 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		if (restored) return;
 		restored = true;
 		const mine = readCaps(dir, cfg.now(), true).find((x) => x.session === id);
-		indexWaits = waitIndexer(mine?.closed,mine?.waits);
+		// Closed while it was parked, its file went; the park record kept when each wait was set.
+		const waits = mine?.waits ?? readWaitIndex({ waits: mine ? undefined : parkedRoles(guiDir).find((r) => r.park.session === id)?.park.waits }).waits;
+		indexWaits = waitIndexer(mine?.closed, waits);
 		[pause, before] = [pause ?? mine?.pause, mine?.updated];
 		if (!snoozes.length) snoozes = mine?.snoozes ?? [];
 		line ??= mine?.line; // a /reload keeps the line's own age

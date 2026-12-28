@@ -10,7 +10,8 @@ interface Line { /** Which wait it is about, and what a fact after the first cal
 interface Box { send(delivery: WaitDelivery, text: string, id: string): Promise<boolean>; here(delivery: WaitDelivery): boolean; lines: Map<string, Line>; /** For a main that is not there. */ tower?(delivery: WaitDelivery, text: string, id: string): Promise<boolean>; name: string }
 const idOf = (notes: readonly Note[]) => `wait-${createHash('sha256').update(notes.map((n) => n.key).sort().join('\n')).digest('hex').slice(0, 32)}`;
 
-export function waitBox(towerOf: (session: string) => string | undefined) {
+/** `absent`: why a main is not there, in a tower's words. */
+export function waitBox(towerOf: (session: string) => string | undefined, absent: (session: string) => string = () => 'is not live') {
 	const boxes = new Map<string, Box>(), queued = new Map<string, number>();
 	const put = (id: string, box: () => Omit<Box, 'lines'>, role: string, of: string, note: Note) => {
 		if (!boxes.has(id)) boxes.set(id, { ...box(), lines: new Map() });
@@ -40,7 +41,7 @@ export function waitBox(towerOf: (session: string) => string | undefined) {
 					if (!notes.length) continue;
 					const lines = some.map((r) => r.of + r.notes.map((n, i) => (i && r.of ? n.next ?? ` It${n.text}` : n.text)).join('')), body = lines.length === 1 ? `sb: ${lines[0]}` : `sb: ${lines.length} notices about waits, one line each:\n${lines.map((x) => `- ${x}`).join('\n')}`;
 					try {
-						if (!(await (here ? box.send(delivery, body, idOf(notes)) : box.tower!(delivery, `${role} ${box.name} is not live. ${body}`, idOf(notes))))) continue;
+						if (!(await (here ? box.send(delivery, body, idOf(notes)) : box.tower!(delivery, `${role} ${box.name} ${absent(box.name)}. ${body}`, idOf(notes))))) continue;
 						for (const n of notes) n.done();
 						await save();
 					} catch (error) { failed(box.name || 'tower', error); }

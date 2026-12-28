@@ -86,7 +86,7 @@ test('waiting for room is a word on the folded line; a wait that can no longer b
 	assert.deepEqual(lookAway(w.dir, 'main 2', at)?.waits, [`item:${dropped.id} «Old plan» in ${dropped.project}`]);
 	updateItem(w.dir, poolKey(w.dir).key, dropped.id, undefined, x => ({ ...x, state: 'dropped' })); updateItem(w.dir, poolKey(w.dir).key, done.id, undefined, x => ({ ...x, state: 'done' }));
 	await s.sweep();
-	assert.match(w.board(), new RegExp(`main 2 · parked · Its wait can no longer be met: item:${dropped.id}: dropped\\.`)); assert.match(w.board(), /Put away: 2 · 2 waiting for room/);
+	assert.match(w.board(), new RegExp(`main 2 · parked · Its wait can no longer be met: item:${dropped.id}: dropped, not done\\.`)); assert.match(w.board(), /Put away: 2 · 2 waiting for room/);
 	assert.deepEqual(awayOf(w.dir, at).needs.map(r => r.session), [unmet.id]); assert.match(loadRecord(recordPath(w.dir, met.file))!.park!.wake!, /landed/);
 });
 

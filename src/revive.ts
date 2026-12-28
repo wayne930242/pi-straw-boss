@@ -130,7 +130,7 @@ export const deathKey = (file: string): string | undefined => {
 export interface Attempt { at: number; key: string; by: string; outcome: "revived" | "failed" | "refused"; asked?: boolean; reason?: string; error?: string; tab?: string; pane?: string }
 /** A message a tower could not deliver to the session while it was dead, kept for its revive handoff. */
 export interface Missed { at: number; from: string; text: string; dlv?: string }
-export interface Ledger { v: 1; file: string; session: string; parkedDelivery?: { since: number; batches: number; pending?: { text: string; count: number } }; detections: { key: string; at: number; /** The monitors whose waiting results the tower was told of, since sb does not reopen this death by itself (server/monitorwake.ts). */ results?: string[] }[]; attempts: Attempt[]; missed: Missed[] }
+export interface Ledger { v: 1; file: string; session: string; parkedDelivery?: { since: number; batches: number; pending?: { text: string; count: number }; /** When the last batch arrived, and the ends the wake named (waitparking.ts `Parked.ends`). */ at?: number; ends?: string[] }; detections: { key: string; at: number; /** The monitors whose waiting results the tower was told of, since sb does not reopen this death by itself (server/monitorwake.ts). */ results?: string[] }[]; attempts: Attempt[]; missed: Missed[] }
 
 export function readLedger(stateDir: string, file: string, session = idOfName(file) ?? ""): Ledger {
 	try {
@@ -350,6 +350,7 @@ export function parkWelcome(r: DeadRow, missed: Missed[], now: number, held?: st
 	return [
 		park.closed !== undefined ? `${REOPENED}${new Date(park.closed).toISOString()}: its waits had ended and every todo was closed. ${line(park.wake ?? 'It is open again.')}`
 			: `${WELCOME}${new Date(r.record.ended!.at).toISOString()} for ${line(park.why)}. ${line(park.wake ?? OPENED)}`,
+		...(park.advice ? [line(park.advice)] : []),
 		...(park.hand && park.closed === undefined ? ['That settles none of your waits: leave the todos that wait as they are. If nothing here needs you, end this turn.'] : []),
 		...(park.auto ? ['sb closed the idle tab by itself because every open todo waited.'] : []),
 		...loopLines(park.loops ?? [], park.joinedAt ?? now),

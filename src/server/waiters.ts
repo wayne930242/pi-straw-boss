@@ -1,5 +1,6 @@
 import type { LinkState } from '@weihung1017/work-store/rules';
 import type { MainCap } from '../capacity.ts';
+import type { GraphCap } from '../pool/waitcircle.ts';
 import type { Item } from '../pool/rule.ts';
 import type { PoolRound } from '../pool/round.ts';
 import { observeWaits, shareApproval } from '../pool/waitstore.ts';
@@ -14,6 +15,7 @@ export interface Waiter {
 	links: string[]; facts: Map<string, Fact>;
 	/** The same claim can show up as an item, an imported todo or both during one look. */
 	held?: Item; since?: Record<string, number>; indexedAt?: number; poolCopy?: true;
+	/** Of a main sb put away: its waits stand, and what ends them wakes it (parkwatch.ts). */ parked?: true;
 }
 
 /** A missing entry or aged-out closure is no contrary evidence. A collision or a reopened pool move is. */
@@ -23,10 +25,10 @@ function observation(link: string, fact: Fact): LinkState | undefined {
 	return fact.state;
 }
 
-/** Resolve once per source and token. An item uses its own store's ticket binding and its own last observations. */
-export async function resolveWaiters(dir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], now: number, sameLineage: (a: string, b: string) => Promise<boolean>, round?: PoolRound, todoFate?: TodoFate, seek?: Seek) {
+/** Resolve once per source and token. An item uses its own store's ticket binding and its own last observations. `lists`: whose waits are looked at, the mains sb put away among them; `caps` are the files of live mains, which prove what is open. */
+export async function resolveWaiters(dir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], now: number, sameLineage: (a: string, b: string) => Promise<boolean>, round?: PoolRound, todoFate?: TodoFate, seek?: Seek, lists: readonly GraphCap[] = caps) {
 	const resolve = waitResolver(dir, caps, items, cars, round, todoFate, seek), lookups = new Map<string, Promise<Fact>>();
-	const waiters: Waiter[] = caps.flatMap(c => (c.waits ?? []).map(w => ({ ...w, session: c.session, indexedAt: c.updated, facts: new Map() })));
+	const waiters: Waiter[] = lists.flatMap(c => (c.waits ?? []).filter(w => !c.parked || !w.inferred).map(w => ({ ...w, session: c.session, indexedAt: c.updated, facts: new Map(), ...(c.parked && { parked: true as const }) })));
 	const copies = Map.groupBy(waiters, w => w.uid);
 	for (const row of items) {
 		const item = shareApproval(dir, row);

@@ -35,7 +35,7 @@ export function nudgeBook(sent: ReturnType<typeof poolSent>, now: number, caps: 
 		seen.add(id);
 		const since = item ? item.waitSince?.[link] ?? item.history.findLast(h => h.what === 'ticket wait' && h.why?.split(' ').includes(link))?.at ?? item.claim?.at ?? item.posted.at : w.since?.[link];
 		// An older capacity file has only its last write time. Never slide the deadline on refresh.
-		const stamp = since ?? -1, keep = old && (session !== old.session || old.stamp === stamp || old.stamp === -1);
+		const stamp = since ?? -1, keep = old && (session !== old.session || old.stamp === stamp || old.stamp === -1 || (w.parked && since === undefined));
 		const count = keep ? old.count : 0, at = keep ? old.at : since ?? w.indexedAt ?? now;
 		const key = `nudge:${session}:${task}:${link}:${stamp}:`, mark = key + count;
 		if (old?.key !== mark) {
@@ -50,12 +50,13 @@ export function nudgeBook(sent: ReturnType<typeof poolSent>, now: number, caps: 
 			groups.get(group)!.receipts.push({ mark, next: key + (count + 1) });
 		};
 	}
-	/** The word after the last reminder, a day later: first to the waiter, then to its project's lead or the tower. A wait whose work nobody here has gets no reminder, so its word comes when the last would have been a day old. */
+	/** The word after the last reminder, a day later: first to the waiter, then to its project's lead or the tower. A main sb put away is not woken for it, since it could only ask the owner once more: its word goes to the lead at once. A wait whose work nobody here has gets no reminder, so its word comes when the last would have been a day old. */
 	function late(w: Waiter, link: string, owned: boolean) {
 		const row = rows.get(`${w.session}\0${w.item?.id ?? w.uid ?? `#${w.id}`}\0${link}`);
 		if (!row || !(row.count === 4 || (row.count === 3 && now - row.at >= DAY) || (!owned && row.count < 3 && now - row.at >= FIRST + (3 - row.count) * DAY))) return;
-		return { to: row.count === 4 ? 'lead' as const : 'waiter' as const, since: row.since, done() {
-			const count = row.count === 4 ? 5 : 4;
+		const to = row.count === 4 || w.parked ? 'lead' as const : 'waiter' as const;
+		return { to, since: row.since, done() {
+			const count = to === 'lead' ? 5 : 4;
 			delete sent.marks[row.mark];
 			Object.assign(row, { mark: row.key + count, count, at: now });
 			sent.marks[row.mark] = now;

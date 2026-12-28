@@ -3,8 +3,14 @@ import { heldHere, holderName } from './hold.ts';
 import { heldLine } from './moments.ts';
 import { type DeadRow, keptText, keyOf, parkWelcome, readLedger, updateLedger } from './revive.ts';
 import { changePark, loadRecord, recordPath } from './roles.ts';
-import { putAway } from './waitparking.ts';
+import { HOUR, putAway } from './waitparking.ts';
 
+/** The ends that the wake of this session's pause named, from its reopening until an hour after its welcome. */
+export function wokenBy(dir: string, file: string | undefined, now: number): readonly string[] {
+	if (!file) return [];
+	const last = readLedger(dir, file).parkedDelivery;
+	return putAway(loadRecord(recordPath(dir, file)))?.park.ends ?? (last?.at !== undefined && now - last.at < HOUR ? last.ends : undefined) ?? [];
+}
 export type ParkSend = (to: string, text: string, id: string) => Promise<{ status: string; detail?: string }>;
 /** Both a hand start and the launcher come here under the same revive lock. Acknowledge exactly the prefix sent: late arrivals stay due, without repeating the welcome. */
 export async function deliverPark(dir: string, row: DeadRow, send: ParkSend, now: () => number) {
@@ -23,14 +29,14 @@ export async function deliverPark(dir: string, row: DeadRow, send: ParkSend, now
 		if (!pending) {
 			const held = heldHere(dir, now()), batch = missed.slice(0, 8);
 			pending = { text: n ? keptText(batch) : parkWelcome({ ...row, record: { ...record, file } }, batch, now(), held && heldLine(holderName(held))), count: batch.length };
-			updateLedger(dir, file, now(), ledger => { ledger.parkedDelivery = { since, batches: n, pending }; });
+			updateLedger(dir, file, now(), ledger => { ledger.parkedDelivery = { since, batches: n, pending, ...(record.park.ends && { ends: record.park.ends }) }; });
 		}
 		const { text, count } = pending;
 		const result = await send(session, text, `park-${keyOf(file)}-${since}-${n}`);
 		if (result.status !== 'sent') throw new Error(`The reopened main did not take its message: ${result.detail ?? result.status}`);
 		updateLedger(dir, file, now(), ledger => {
 			for (const m of ledger.missed.splice(0, count)) if (m.dlv) keptReceipt(dir, session, m.dlv, m.text, now());
-			ledger.parkedDelivery = { since, batches: n + 1 };
+			ledger.parkedDelivery = { since, batches: n + 1, at: now(), ...(ledger.parkedDelivery?.ends && { ends: ledger.parkedDelivery.ends }) };
 		});
 	}
 }

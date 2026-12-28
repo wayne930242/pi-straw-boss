@@ -11,7 +11,7 @@ import { loadRecord, recordPath, parkRole, type RoleRecord } from '../src/roles.
 import { deliverPark } from '../src/parkdelivery.ts';
 import { commandRecord } from '../src/seat.ts';
 import { resolveExe } from '../src/exe.mjs';
-import { writeCap } from '../src/capacity.ts';
+import { readCaps, writeCap } from '../src/capacity.ts';
 import { keptText, readLedger } from '../src/revive.ts';
 import { claimsReply } from '../src/server/claimops.ts';
 import { execFileSync } from 'node:child_process';
@@ -165,6 +165,13 @@ test('a time loop comes back with the session: the pause ends before its minute,
 		assert.equal(loadRecord(w.role)?.park?.until, at - 5 * 60_000); assert.deepEqual(loadRecord(w.role)?.park?.loops?.map(({ ends: _, ...l }) => l), [{ id: '1', at, kind: 'once', what: 'look again' }]);
 		await world.stopAll(); world = new World();
 	}
+});
+test('when each wait was set goes with the pause and comes back with the session, though its capacity file went', async () => {
+	const w = await rig('car:aabbccd'), caps = () => readCaps(join(w.dir, 'capacity'), w.now, true).find(c => c.session === id)?.waits;
+	await w.a.fire('tool_execution_end', {}); const since = caps()?.[0]?.since; assert.ok(since?.['car:aabbccd']);
+	assert.equal(await w.parks(10), true); await w.a.stop('quit'); assert.equal(caps(), undefined); assert.deepEqual(loadRecord(w.role)?.park?.waits?.[0]?.since, since);
+	w.clock.now += 5 * hour; const b = world.agent({ id, name: 'Release watch', pane: 'wA:p1', tab: 'wA:t1', ui: true, deps: { now: () => w.clock.now } }); b.file = w.file; b.cwd = w.cwd; b.entries.push(...w.a.entries); await b.start(); await b.call('boss_promote'); await b.fire('tool_execution_end', {});
+	assert.deepEqual(caps()?.[0]?.since, since);
 });
 test('the reopened session notes when it joined, and its welcome counts no loop as missed whose minute came later', async () => {
 	const at = minuteOf(Date.now() + 3 * hour), w = await rig('timer', 6); loopFile([loop(at)]);
@@ -453,4 +460,42 @@ test('the last ask before a deadline leaves room for a retry, and a morning dead
 	const { lastAsk } = await import('../src/waitparking.ts'), at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).getTime();
 	assert.equal(lastAsk(at(10, 6)), at(9, 20)); assert.equal(lastAsk(at(10, 23)), at(10, 20)); assert.equal(lastAsk(at(10, 9)), at(9, 20));
 	assert.equal(lastAsk(at(10, 9, 45)), at(10, 9)); assert.equal(lastAsk(at(10, 15)), at(10, 14));
+});
+
+/** Another main on this computer with one open todo, by its capacity file and its session file. */
+function deskMain(dir: string, at: number) {
+	const desk = '01a29cc3-0000-7000-8000-000000000002', uid = 't_abcdefghij', tasks = [{ id: 2, uid, subject: 'Weekly cut', status: 'in_progress' }], file = join(dir, `desk_${desk}.jsonl`);
+	writeFileSync(file, `${JSON.stringify({ type: 'session', id: desk })}\n${JSON.stringify({ type: 'custom', id: 'a', parentId: null, customType: 'todo/v1', data: { v: 1, sessionId: desk, tasks, nextId: 9 } })}\n`);
+	writeFileSync(recordPath(dir, file), JSON.stringify({ role: 'main', pane: 'pd', tab: 'td', workspace: 'wD', at, file }));
+	writeCap(join(dir, 'capacity'), { v: 1, session: desk, updated: at, open: 1, doing: [], ready: [], waitTodos: [{ id: 2, uid }], line: { at, now: 'x', items: [], who: 'release desk' } });
+	return { uid, file, desk };
+}
+test('refused for a wait in words, the parking hint and the call give the link the todo tool gives, and with it the main parks', async () => {
+	const w = await rig('release desk says so', 0), { uid } = deskMain(w.dir, w.now);
+	const [guard] = [...w.ledger.guards].filter(([id]) => id === 'sb-wait-links'), task = { id: 1, subject: 'Build window', status: 'pending', metadata: { waitsOn: 'release desk says so' } };
+	const tool = await guard![1].check({ op: 'create', params: { action: 'create', subject: 'Build window', waitsOn: 'release desk says so' }, before: [], after: [task], sessionId: id, cwd: w.cwd }) as string;
+	const offer = /release desk"?: (todo:\S+ \(#2 "Weekly cut"\))/.exec(tool)?.[1]; assert.equal(offer, `todo:${uid} (#2 "Weekly cut")`);
+	await assert.rejects(w.ask(), (e: Error) => /unclear wait: #1/.test(e.message) && e.message.includes(offer!));
+	assert.equal(await w.parks(10), false); const [said, more] = await w.look(); assert.ok(String(said!.content).includes(offer!), String(said!.content)); assert.equal(more, undefined);
+	const waitsOn = offer!.split(' ')[0]!, next = { ...task, metadata: { waitsOn } };
+	assert.equal(await guard![1].check({ op: 'update', params: { action: 'update', id: 1, waitsOn }, before: [task], after: [next], sessionId: id, cwd: w.cwd }), undefined);
+	w.ledger.commit([next as never]); assert.equal(await w.parks(41), true);
+});
+test('the todo tool lets the waits through that parking can check: a loop and a timer', async () => {
+	const w = await rig(), guard = [...w.ledger.guards].find(([id]) => id === 'sb-wait-links')![1];
+	for (const metadata of [{ waitsOn: link }, { waitsOn: 'timer', until: w.when(4) }]) {
+		loopFile([loop(w.now + 3 * hour)]);
+		const params = { action: 'create', subject: 'x', ...metadata }, task = { id: 1, subject: 'x', status: 'pending', metadata };
+		assert.equal(await guard.check({ op: 'create', params, before: [], after: [task], sessionId: id, cwd: w.cwd }), undefined);
+		w.ledger.commit([task as never]); await w.ask(); await w.a.tool('boss_wrap', { park: false });
+	}
+	loopFile([]);
+});
+test('one word before it stays: a main with an old wait in words hears once what to settle; one that parks in the same quiet minutes hears nothing', async () => {
+	const w = await rig('Luna replies', 0); w.ledger.commit([{ id: 1, uid: 't_bcdefghijk', subject: 'Build window', status: 'pending', metadata: { waitsOn: 'Luna replies', until: new Date(w.now + 60_000).toISOString() } } as never]);
+	for (const minute of [5, 10, 20, 30, 31, 40, 60, 120, 600]) assert.equal(await w.parks(minute), false);
+	const told = w.a.sent.filter(m => m.customType === WRAP_MESSAGE); assert.equal(told.length, 1); assert.match(String(told[0]!.content), /entries to settle.*#1 "Build window"/);
+	await world.stopAll(); world = new World();
+	const p = await rig('car:aabbccd'); for (const minute of [5, 9]) assert.equal(await p.parks(minute), false);
+	assert.equal(await p.parks(10), true); assert.deepEqual(p.a.sent.filter(m => m.customType === WRAP_MESSAGE), []);
 });

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { type MainCap, capDir, readCaps, writeCap } from '../src/capacity.ts';
+import { type MainCap, capDir, readCaps, removeCap, writeCap } from '../src/capacity.ts';
 import { registerLinkGuard } from '../src/pool/linkguard.ts';
 import { recordRelease, settleReleases } from '../src/pool/releases.ts';
 import { waitIndexer } from '../src/pool/waitindex.ts';
@@ -65,6 +65,12 @@ test('the exact name of one live main counts; a part of it, a name two mains sha
 	assert.equal(await g.create('integ moldplan 01a2b1d5: next round'), undefined);
 	w.main('01a2ffff-0000-7000-8000-000000000009', 'release desk', []);
 	assert.equal(await guard(w.dir).create('when release desk says so again'), undefined);
+});
+
+test('a parked main is still there: its name and its id give its open todos', async () => {
+	const w = computer([row(2, 'Weekly cut')], 'release desk'), g = guard(w.dir), file = join(w.dir, `2026-12-29_${rm}.jsonl`);
+	removeCap(w.caps, rm); writeFileSync(recordPath(w.dir, file), JSON.stringify({ role: 'main', pane: 'p', tab: 't', workspace: 'w', at: 1, file, ended: { at: NOW, reason: 'parked' }, park: { session: rm, name: 'release desk', why: 'waits', until: NOW + 86_400_000, links: [], tickets: [] } }));
+	for (const words of ['release desk finishes the cut', '01a29cc3 finishes the cut']) assert.match((await g.create(words)) ?? 'passed', new RegExp(`main 01a29cc3 "release desk": todo:${uid(2)}`), words);
 });
 
 test('a session that handed over stands for its successor, and one that is gone for nothing', async () => {

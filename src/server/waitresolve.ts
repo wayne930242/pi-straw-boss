@@ -25,6 +25,8 @@ type State = 'open' | 'landed' | 'dropped' | 'returned' | 'ambiguous';
 export interface Fact { state: State; detail?: string; /** Why nothing here can end it, for a target that is open or that nothing here knows; `sure` when every place that could know was read. */ unmet?: { why: string; sure?: true }; unknown?: true; knownOpen?: true; owners?: string[] }
 export type TodoFate = CarBook['todoFate'];
 const OPEN: Fact = { state: 'open' }, LANDED: Fact = { state: 'landed' }, DELETED: Fact = { state: 'dropped', detail: ': deleted, not done' };
+/** How a link ended, in the one wording every notice of it uses: the end stands in it once. */
+export const endText = (link: string, f: Pick<Fact, 'state' | 'detail'>) => `${link}${f.detail ?? `: ${f.state}`}`;
 /** Read only regular bounded files, without holding the car setter or the server event loop on a filesystem read. */
 async function json(file: string, limit: number) {
 	const fd = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch(() => undefined);

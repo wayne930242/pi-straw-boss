@@ -132,7 +132,7 @@ export function wakeAway(dir: string, who: string, o: { by: string; words?: stri
 		const kept = changePark(dir, file, ended.at, p => {
 			already = !!p.wake && !p.failed;
 			note(file);
-			return already ? p : { ...p, wake: reason, wakeAt: now, hand: true, unmet: undefined, failed: undefined, told: undefined, failures: 0 };
+			return already ? p : { ...p, wake: reason, wakeAt: now, hand: true, unmet: undefined, ends: undefined, advice: undefined, failed: undefined, told: undefined, failures: 0 };
 		});
 		if (!kept) throw new ReviveRefused(`${line(name)} is open again: write to it there.`);
 	} else {

@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { capDir, readCaps } from '../capacity.ts';
 import { fileId, todoSnapshot } from '../peertargets.ts';
 import { readRecords } from '../roles.ts';
+import { putAway } from '../waitparking.ts';
 import { backTodo, diskFate } from '../server/carfate.ts';
 import { inFlight } from '../server/carplace.ts';
 import { parkedLists } from '../server/todoseek.ts';
@@ -41,8 +42,9 @@ export function nameWorld(dir: string, me: string, now: number) {
 	const caps = once(() => readCaps(capDir(join(dir, 'board')), now, true)), records = once(() => readRecords(dir)), items = once(() => devicePool(dir) ?? []);
 	const resolve = once(() => waitResolver(dir, caps(), items(), []));
 	const memo = once(() => ({ records: records() })), head = (session: string) => lineageOf(dir, session, memo()).at(-1)!;
-	const asleep = (session: string) => records().some(({ record: r }) => r.ended?.reason === 'parked' && fileId(r.file) === session);
-	const name = (session: string) => caps().find((c) => c.session === session)?.line?.who ?? '';
+	/** The mains sb put away, by session: closed, with a list that stands. */
+	const asleep = once(() => new Map(records().flatMap(({ record: r }) => ((p) => (p ? [[p.park.session, p.park.name] as const] : []))(putAway(r)))));
+	const name = (session: string) => caps().find((c) => c.session === session)?.line?.who ?? asleep().get(session) ?? '';
 	return {
 		me, dir, caps, items,
 		/** The lists of the mains sb put away. */
@@ -53,10 +55,10 @@ export function nameWorld(dir: string, me: string, now: number) {
 		main(prefix: string): { session: string; name: string } | undefined {
 			const known = new Set([...caps().map((c) => c.session), ...records().filter((r) => r.record.role === 'main').map((r) => fileId(r.record.file))]);
 			const heads = new Set([...known].filter((id) => id.toLowerCase().startsWith(prefix.toLowerCase())).map(head)), [session] = heads;
-			return heads.size === 1 && session !== me && (caps().some((c) => c.session === session) || asleep(session!)) ? { session: session!, name: name(session!) } : undefined;
+			return heads.size === 1 && session !== me && (caps().some((c) => c.session === session) || asleep().has(session!)) ? { session: session!, name: name(session!) } : undefined;
 		},
-		/** The live mains with a name no other has. */
-		names: once(() => { const all = caps().flatMap((c) => (c.line?.who ? [{ session: c.session, name: c.line.who }] : [])); return all.filter((x) => x.session !== me && x.name.length >= 4 && all.filter((y) => y.name === x.name).length === 1); }),
+		/** The mains, live or put away, with a name no other has. */
+		names: once(() => { const all = [...new Map([...asleep(), ...caps().flatMap((c) => (c.line?.who ? [[c.session, c.line.who] as const] : []))])].map(([session, name]) => ({ session, name })); return all.filter((x) => x.session !== me && x.name.length >= 4 && all.filter((y) => y.name === x.name).length === 1); }),
 		todos(session: string): Todo[] {
 			const file = records().find((r) => fileId(r.record.file) === session)?.record.file, list = (file && todoSnapshot(file)?.tasks) as (Todo & { metadata?: { ticket?: unknown } })[] | undefined;
 			return (list ?? []).filter((t) => t.uid && (t.status === 'pending' || t.status === 'in_progress' || ridingLinks(t).length)).map((t) => ({ ...t, subject: String(t.subject), ...(typeof t.metadata?.ticket === 'string' && { ticket: t.metadata.ticket }) }));
@@ -159,6 +161,15 @@ export function namedRefusal(named: readonly Named[], subject?: string): string 
 	return `waitsOn${subject ? ` of "${line(subject).slice(0, 60)}"` : ''} names work sb can follow. Words wake nobody; a link wakes you when it ends. Set waitsOn to the link instead (several, space-separated: all must end); until may stay beside it as the latest time to look. ${each.join('. ')}. If it is only mentioned and something else ends the wait, end the words with "only named: <why>".`;
 }
 
+/** The parking hint for waits in words, with what the todo tool would answer to them, so that the next write is the right one. */
+export async function unclearRefusal(list: { open: readonly { id: number; subject: string; metadata?: unknown }[]; unclear: readonly number[]; refusal?: string }, dir: string, me: string, now: number): Promise<string> {
+	const world = nameWorld(dir, me, now), said: string[] = [];
+	for (const t of list.open) if (list.unclear.includes(t.id)) {
+		const named = await wordsNaming(t, world).catch(() => []);
+		if (named.length) said.push(namedRefusal(named, t.subject));
+	}
+	return [list.refusal, ...said].join(' ');
+}
 /** How many open waits of a list name work in words: the number that says whether the rule holds. */
 export async function countNamed(snapshot: unknown, world: NameWorld): Promise<number> {
 	let n = 0;

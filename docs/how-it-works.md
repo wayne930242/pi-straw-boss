@@ -1312,7 +1312,7 @@ For `car:817d7ebf1 later`, pi-todo-ledger rejects the whole change, identifies `
 Without one of those prefixes on the first word, `waitsOn` is free text, such as `Wei Hung` or `CI`.
 
 **Words that name work sb can follow** wake nobody, so a main's call that sets or changes such words is refused with the link to use instead (`src/pool/waitnames.ts`; the design is `docs/specs/2026-12-29-wait-links.md`):
-- A session id, its first eight digits, or the exact name of one live main: up to five open todos of that main as `todo:<uid>`, best match first. If none fits, ask that main with `call_peer` for the `todo:<uid>` that covers it. A main that handed over stands for its successor.
+- A session id, its first eight digits, or the exact name of one live or parked main: up to five open todos of that main as `todo:<uid>`, best match first. If none fits, ask that main with `call_peer` for the `todo:<uid>` that covers it. A main that handed over stands for its successor.
 - `<session8> #<id>`: that todo.
 - A ticket with an open record here: `ticket:<id>`. A ticket without one that another main's open todo carries: that todo.
 - A car, train or pool item that has not ended: its link.
@@ -1357,13 +1357,15 @@ For a todo link, sb skips the reminder if the waiting session owns the target af
 For `car:` that is the coordinator; for `train:` it is the integrator named by the receipt or the yard.
 For `ticket:` sb takes the first `doing` result of the local owner lookup, then falls back to a local claim.
 For `item:` it reminds the holder, and for `todo:` the session with that open todo.
-The reminder follows the owner's handovers and goes to the tower if the current session is offline.
+The reminder follows the owner's handovers and goes to the tower if the current session is offline; a parked owner gets none (below).
 It names the link, not the waiting task, and sb checks only this computer.
 There is no reminder while `until` is in the future, for `release:`, or for an unknown, ambiguous or ended link.
 
 **After the third reminder** sb reminds the owner no more. 24 hours later the waiter is told once, and a minute after it its project's lead, or the tower without one. When the todo lists, claims and pool of this computer name no holder, the two notices come at the same age, three days after the first reminder was due, and say what was looked at. Work whose holder has put it off to a date has a holder: nothing is said. Several waits of one main on the same link share a line.
 
 **A wait that nothing can end** is told once to the waiter, with the reason and what is possible. sb says it after an hour for a todo that no list has or that is open on the list of a closed main. For a car, train, ticket, item or release of which this computer has no record it says after a day, also over a handover, that nothing here would tell of its end so far: it may still come, and then ends the wait. A file that does not read is no such answer. The wait stays blocked, and nothing opens by itself. Every case is in the table of [the design](specs/2026-12-29-wait-links.md#5-when-a-wait-can-no-longer-be-met).
+
+**A main that sb parked** is woken for the end of its own waits, by one message that names every link that ended and what to do; no second notice repeats it. It is also woken when nothing can end its wait, and its row in the list says so until the tab is open. As the owner of work that others wait for it is not reminded: all its todos wait too, and what ends them opens it. If it could not be reopened, the tower is reminded instead. The last word after three reminders goes to the lead or the tower and does not wake a parked waiter. The table is in [the design](specs/2026-12-29-wait-links.md#7-a-main-that-sb-put-away).
 
 **Waits in a circle** never end. A main's call that closes one, by `waitsOn` or by `blockedBy`, is refused with the circle: `your #3 → #7 of main 01a29cc3 → your #3`. It is followed through other mains' todos, those of parked mains too, pool items, and cars that came back. Taking a link away is never refused. Two calls at the same moment can still close one, so the look once a minute searches the whole graph (`src/pool/waitcircle.ts`). It tells each main in the circle once, and names to all the same one that cuts: of the mains that are awake, the one whose wait was set last. When all are parked, the tower is told. A date beside a link in the circle loosens it at that time; the notice says when.
 

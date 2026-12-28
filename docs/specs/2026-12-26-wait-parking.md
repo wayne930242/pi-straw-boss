@@ -4,7 +4,7 @@ A local coordinator whose unfinished todos all wait on something sb can check is
 No wait or time loop may end within the hour.
 If a check refuses, sb tries again after ten minutes. The idle reminder at 30 minutes then names what holds the tab.
 A main waiting for a decision, test, file, login or customer's reply through the boss stays open unless it delegates that wait to a [command center that can ask for it](2026-12-26-command-center.md#4-parked-tabs-after-wait-parking).
-The reminder names waits it cannot verify.
+The reminder names waits it cannot verify. For words that name work sb can follow, it and the refusal of `boss_wrap` give [the link the todo tool would give](2026-12-29-wait-links.md#7-a-main-that-sb-put-away).
 Each open todo needs an open `waitsOn` link, `waitsOn: "loop:<uuid>"` for a time loop of this session, or `waitsOn: "timer"` with `until` for a date that needs nobody's answer.
 An open todo blocked by another open one, with no wait of its own, waits as that one does. Todos that only block each other wait for nothing and keep the tab open.
 A check command can cover a dated todo without a marker.
@@ -74,7 +74,7 @@ Core has no such state: this is sb's own.
 `src/away.ts` reads the list; every surface draws the same one.
 
 - **Folded.** Parked mains leave the ordinary list. One line at its end gives their count, how many wait for room and the next wake: `Put away: 23 · next 07:10`.
-- **Outside the fold.** A parked main stands among the ordinary rows only when somebody has to act: its reopening failed, a link it waits for was dropped or cannot be told apart, it waits for the boss's answer, or it is overdue.
+- **Outside the fold.** A parked main stands among the ordinary rows only when somebody has to act: its reopening failed, a link it waits for was dropped, came back, cannot be told apart or can no longer end here, it waits for the boss's answer, or it is overdue.
 - **Overdue.** Once its time has passed, a row says so and no longer names it as a time to come. A row 15 minutes late stands outside the fold, whether the server was down, the device red or nothing came back from a wake.
 - **Opened.** Projects with their counts, the soonest wake first, one line for each main. Tabs that closed by themselves are a second folded line inside.
 - **`board_read`** gives counts and the rows that need somebody. `only: "waits"` with a name or `repo` lists the rest.
@@ -119,7 +119,7 @@ The page's snapshot carries the list as `away`: `rows`, `needs` and `closed`, wi
    If the workspace has no live tower on two checks at least a minute apart, notify the head tower once, as soon as one is available.
    Retry when service returns.
    Never substitute a different conversation for a missing or damaged file.
-   A successful reopen restores the same session, name, role, tools and todo ledger. Its first message names the wait and why it ended. Check output is untrusted data; monitors and event loops do not restart. No permission changes.
+   A successful reopen restores the same session, name, role, tools and todo ledger. Its first message names the wait, every link that ended and what to do about it; [no other notice repeats it](2026-12-29-wait-links.md#7-a-main-that-sb-put-away). Check output is untrusted data; monitors and event loops do not restart. No permission changes.
 
 A local pi send, a tower delivery or a Straw Link delivery through sb can wake the main.
 If the broker has forgotten the session, sb saves the text before requesting a wake.

@@ -19,10 +19,13 @@ import type { Slip } from './carplace.ts';
 import { ticketProgress } from './waitresolve.ts';
 import { backTodo } from './carfate.ts';
 import { resolveWaiters, type Waiter } from './waiters.ts';
-import type { Fact } from './waitresolve.ts';
+import { endText, type Fact } from './waitresolve.ts';
 import { canNudge, nudgeBook } from './waitnudge.ts';
 import { parkedListsApart, type Seek, todoSeeker } from './todoseek.ts';
+import { changePark, parkedRoles } from '../roles.ts';
+import { readLedger } from '../revive.ts';
 import { waitBox } from './waitbox.ts';
+import { sameTicket } from '../owner.ts';
 import { NO_RETURN } from '../todo/deadline.ts';
 import { blockerOwners } from './waitowner.ts';
 
@@ -86,13 +89,16 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		const now = d.now(), cutoff = now - WEEK, expired = periodic && snapshot.length ? Object.entries(sent.marks).flatMap(([k, at]) => k.startsWith('wake:') && at <= cutoff ? [k] : []) : [];
 		if (periodic) await settleReleases(d.stateDir, now);
 		else await Promise.resolve(); // leave the car setter before resolving the snapshot
-		const cars = snapshot.some(c => c.waits?.length) || pool.some(i => i.waitsOn?.length || i.after?.length) ? d.waitCars?.() ?? [] : [];
+		// The mains sb put away (waitparking.ts `putAway`): closed, with waits that stand. One that is open again counts until its welcome has arrived. parkwatch.ts wakes them when a wait of theirs ends or falls due, so nothing of that is said here.
+		const away = new Map(parkedRoles(d.stateDir, now).map(r => [r.park.session, r])), asleep = away.size ? (await parkedListsApart(d.stateDir)).filter(c => away.has(c.session)) : [];
+		const lists = [...snapshot.filter(c => !away.has(c.session)), ...asleep];
+		const cars = lists.some(c => c.waits?.length) || pool.some(i => i.waitsOn?.length || i.after?.length) ? d.waitCars?.() ?? [] : [];
 		let files: ReturnType<typeof lineageFiles> | undefined;
 		const routes = () => files ??= lineageFiles(d.stateDir);
 		const waiters = await resolveWaiters(d.stateDir, snapshot, pool, cars, now, async (a, b) => {
 			const memo = await routes();
 			return lineageOf(d.stateDir, a, memo).at(-1) === lineageOf(d.stateDir, b, memo).at(-1);
-		}, round, d.todoFate, seeker(snapshot, now));
+		}, round, d.todoFate, seeker(snapshot, now), lists);
 		const progress = ticketProgress(cars);
 		// Train books use the checkout's configured project name, not its path. Never read apps.json on a car kick.
 		if (periodic) {
@@ -103,8 +109,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			}
 		}
 		// Two writes at once, and waits from before the rule, can still close a circle.
-		const asleep = periodic ? (await parkedListsApart(d.stateDir)).filter(c => !snapshot.some(x => x.session === c.session)) : [], heirs = asleep.length ? await routes() : undefined;
-		const rings = periodic ? circles(waitGraph([...snapshot, ...asleep], pool, head => backTodo(d.stateDir, head), s => heirs ? lineageOf(d.stateDir, s, heirs).at(-1)! : s)) : [];
+		const heirs = periodic && asleep.length ? await routes() : undefined;
+		const rings = periodic ? circles(waitGraph(lists, pool, head => backTodo(d.stateDir, head), s => heirs ? lineageOf(d.stateDir, s, heirs).at(-1)! : s)) : [];
 		const due = rings.length > 0 || waiters.some(w => canNudge(w) || w.links.some(l => w.facts.get(l)?.state !== 'open' || w.facts.get(l)?.unmet || progress.has(l))) || (periodic && Object.entries(sent.marks).some(([k, at]) => k.startsWith('nudge:') && at <= cutoff));
 		if (!expired.length && (!due || !d.waitDelivery)) return;
 		const routing = await routes(), chains = new Map<string, string[]>();
@@ -125,17 +131,41 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		if (!due || !d.waitDelivery) return;
 		const prior = new Map<string, Set<string>>();
 		for (const mark of Object.keys(sent.marks)) if (mark.startsWith('wake:')) { const [, session, task] = mark.split(':'); if (session && task) { if (!prior.has(task)) prior.set(task, new Set()); prior.get(task)!.add(session); } }
-		const nudges = nudgeBook(sent, now, snapshot, headOf, mayForget);
+		const nudges = nudgeBook(sent, now, lists, headOf, mayForget);
 		const owner = blockerOwners(d.stateDir, snapshot, pool, now, lineage);
 		/** Who has the work though its own date is still ahead: nobody is reminded of it then, but somebody has it. */
 		const holder = blockerOwners(d.stateDir, snapshot, pool, NO_RETURN, lineage);
+		/** A parked owner is not reminded, and its waiter not told that nobody answers: its todos all wait, so it could do nothing for being woken, and the end of its own wait or its date opens it. One that could not be reopened will not come by itself. */
+		const resting = (session: string) => { const r = away.get(headOf(session)); return !!r && !r.park.failed; };
+		/** A ticket on the list of a parked main: its capacity file, which would say so, went with the tab. */
+		const carried = (l: string) => l.startsWith('ticket:') && [...away.values()].some(r => r.park.tickets.some(t => sameTicket(t, l.slice(7))));
 		let delivery: WaitDelivery | undefined, dirty = false;
 		const workspaceOf = (session: string) => [...lineage(session)].reverse().map(id => routing.records.find(r => idOfFile(r.record.file) === id)?.record.workspace ?? routing.closeouts.find(r => r.record.main.session === id)?.record.main.workspace).find(Boolean);
-		const box = waitBox(workspaceOf), mark = (k: string) => sent.marks[k] ?? box.at(k), stamp = (k: string, at = d.now()) => () => { sent.marks[k] = at; };
+		const box = waitBox(workspaceOf, s => away.has(s) ? 'is parked and could not be reopened' : 'is not live'), queued = new Set<string>(), mark = (k: string) => sent.marks[k] ?? box.at(k) ?? (queued.has(k) ? now : undefined), stamp = (k: string, at = d.now()) => () => { sent.marks[k] = at; };
 		/** One main's trouble is logged, and the others hear what is theirs. */
 		const trouble = (event: string, of: string, error: unknown) => d.log?.(event, { of: of.slice(0, 8), error: String(error).slice(0, 200) });
 		/** The lead of a project. Without an answer there is none for this look. */
 		const leadOf = async (project: string, of: string) => { try { return await delivery!.lead?.(project); } catch (error) { trouble('wait-lead-unread', of, error); return undefined; } };
+		/** What a main sb put away has to act on though none of its links ended: it goes on the park record, whose sweep opens the tab, as the one reason of that wake. */
+		const wakes = new Map<string, { why: string[]; advice: Set<string>; ends: string[] }>();
+		function wakeAll() {
+			for (const [session, { why, advice, ends }] of wakes) {
+				const r = away.get(session)!;
+				// One that is being woken already is told once it is open, as any main.
+				try { changePark(d.stateDir, r.file, r.ended.at, p => (p.wake || p.failed ? p : { ...p, wake: why.join('; '), advice: [...advice].join(' '), ends, wakeAt: now, unmet: true })); } catch (error) { trouble('wait-told-not', session, error); }
+			}
+		}
+		const endKey = (w: Waiter, l: string, state: string) => `${w.item?.state === 'open' ? `${w.item.id} ` : ''}${l} ${state}`;
+		/** The ends a main that came back was told in the welcome of its last pause: they are not said again. */
+		const welcomes = new Map<string, { at: number; ends: string[] } | undefined>();
+		function welcomed(session: string, w: Waiter, l: string, state: string) {
+			if (!welcomes.has(session)) {
+				const file = routing.records.find(r => idOfFile(r.record.file) === session)?.record.file, last = file && readLedger(d.stateDir, file).parkedDelivery;
+				welcomes.set(session, last && last.at !== undefined && last.ends ? { at: last.at, ends: last.ends } : undefined);
+			}
+			const told = welcomes.get(session);
+			return !!told && (l.startsWith('time:') ? told.ends.includes('time') && w.until! <= told.at : told.ends.includes(endKey(w, l, state)) && (w.since?.[l] ?? 0) <= told.at);
+		}
 		const seenUnmet = new Set<string>(), settled = new Set<string>(), lates = new Map<string, { target: string; link: string; owner?: string; rows: { w: Waiter; label: string }[] }>();
 		/** Each main in a circle hears of it once, and all of them who cuts it, so that neither both wait for the other nor both cut. */
 		function sayCircles() {
@@ -173,9 +203,9 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				const who = owner ? `its owner ${owner.slice(0, 8)} was reminded three times` : 'sb found no holder for it in the todo lists, claims and pool of this computer; a person or another computer may have it';
 				const note = { key: `late:${target}:${labels}:${link}:${since}:${to}`, done: () => { for (const word of words) word.done(); }, text: to === 'waiter'
 					? `${labels} ${has} waited on ${link} since ${day} UTC; ${who}. sb reminds no more. Ask where that work stands, then keep this wait, or set one that will end.`
-					: `${labels} of main ${target.slice(0, 8)} ${has} waited on ${link} since ${day} UTC; ${who}. Find out who has it, or have the wait changed.` };
+					: `${labels} of main ${target.slice(0, 8)}${away.has(target) ? ' (parked)' : ''} ${has} waited on ${link} since ${day} UTC; ${who}. Find out who has it, or have the wait changed.` };
 				if (to === 'waiter') { box.main(target, 'Waiter', '', note, now); continue; }
-				const folder = item?.project ?? d.cwdOf?.(target), lead = folder ? await leadOf(item ? folder : poolKey(folder).project, target) : undefined;
+				const folder = item?.project ?? away.get(target)?.park.cwd ?? d.cwdOf?.(target), lead = folder ? await leadOf(item ? folder : poolKey(folder).project, target) : undefined;
 				if (lead && lead !== target && delivery!.live.has(lead) && (!item || mayRead(item, { id: lead }, lineage))) box.main(lead, 'Lead', '', note, now);
 				else box.tower(workspaceOf(target), note, now);
 			}
@@ -201,7 +231,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				if (w.item || fact.state !== 'open' || fact.knownOpen) return fact.state === 'landed';
 				return last(l, 'landed') > Math.max(last(l, 'ambiguous'), last(l, 'returned'), last(l, 'dropped'));
 			};
-			const reached = w.links.filter(landed).length;
+			const reached = w.links.filter(landed).length, pause = away.get(target)?.park;
 			const label = w.item?.id ?? `todo #${w.id}`, all = reached === w.links.length;
 			// A todo's date beside its links is the latest time to look, not a second condition. A pool item, and the copy a claim made of one, keeps both: its date may be an approval's.
 			const early = !all && !w.inferred && !w.item && !w.held && !w.poolCopy && w.links.some(l => !l.startsWith('time:')) && w.links.every(l => l.startsWith('time:') || landed(l));
@@ -217,7 +247,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				if (!delivery) return nudges.finish(false);
 				const lead = last(l, 'lead') === -Infinity ? await leadOf(w.item.project, target) : undefined, asked = last(l, 'approval') !== -Infinity, note = (role: string, done = stamp(k(role))) => ({ key: k(role), text, done });
 				const reads = lead !== undefined && delivery.live.has(lead) && mayRead(w.item, { id: lead }, lineage);
-				if (w.session && !asked) box.main(target, 'Waiter', '', { ...note('approval', () => { stamp(k('approval'))(); stamp(k('landed'))(); if (reads && lead === target) stamp(k('lead'))(); }), quiet: true }, now);
+				if (w.session && !asked && !pause) box.main(target, 'Waiter', '', { ...note('approval', () => { stamp(k('approval'))(); stamp(k('landed'))(); if (reads && lead === target) stamp(k('lead'))(); }), quiet: true }, now);
 				if (last(l, 'lead') === -Infinity) {
 					if (reads && lead === target) { if (asked) { stamp(k('lead'))(); dirty = true; } }
 					else if (reads) box.main(lead, 'Lead', '', { ...note('lead'), quiet: true }, now);
@@ -242,12 +272,12 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 						delivery ??= await d.waitDelivery();
 						if (!delivery) return nudges.finish(false);
 						const to = await owner(w, l, delivery.live);
-						if (to && (!l.startsWith('todo:') || headOf(to) !== target)) nudge(to);
+						if (to && !resting(to) && (!l.startsWith('todo:') || headOf(to) !== target)) nudge(to);
 					}
 					if (!w.session) continue;
 					if (open && f.unmet && !w.inferred) cannotEnd(l, f.unmet);
 					else if (open && !(await afterReminders(l))) return nudges.finish(false);
-					for (const [car, event] of progress.get(l) ?? []) {
+					if (!pause) for (const [car, event] of progress.get(l) ?? []) {
 						const item = w.item ?? w.held;
 						if (item && event.project !== projects.get(item.project)) continue;
 						if (!(event.at >= ticketStart(w, l))) continue;
@@ -271,11 +301,14 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					if (contrary >= previous && now > previous) { sent.marks[k] = now; dirty = true; }
 					continue;
 				}
+				// parkwatch.ts wakes it for its own links and dates. That an item it posted can go on is told once it is open.
+				if (pause && (pause.failed || (w.item?.state === 'open' ? f.state === 'landed' : l.startsWith('time:') || pause.links.includes(l)))) continue;
+				if (previous === -Infinity && welcomed(target, w, l, f.state)) { sent.marks[k] = now; dirty = true; continue; }
 				if (l.startsWith('time:')) {
 					const reachedAt = `ime reached (${new Date(w.until!).toISOString()}).${w.item ? '' : w.links.length === 1 ? ' If it waits for anything besides this date, look where that stands first; then go on or set a new wait.' : !all ? ' Its links have not all ended: look where that stands, then go on or set a new wait.'
 						: w.inferred ? ` Its words name ${w.links.filter(x => !x.startsWith('time:')).join(', ')}, which landed: if that is all it waits for, clear the wait on #${w.id}.` : ` All links reached; clear the wait on #${w.id}.`}`;
 					say(k, `: t${reachedAt}`, false, ` T${reachedAt}`);
-				} else ends.push({ l, k, state: f.state, detail: f.detail ?? `: ${f.state}` });
+				} else ends.push({ l, k, state: f.state, detail: endText('', f) });
 			}
 			// One line for the wait, whatever number of its links ended. An open item's landings are its poster's to hear, no tower's.
 			for (const quiet of [true, false]) {
@@ -283,7 +316,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				if (!some.length) continue;
 				const next = !w.item && all ? w.inferred ? `. Its words name ${some.length > 1 ? 'them' : 'it'}: if that is all it waits for, clear waitsOn and take #${w.id}.` : `: clear waitsOn and take #${w.id}.` : early ? `: before its date; clear waitsOn and until, and take #${w.id}.`
 					: failed.length ? `. It stays blocked: ${w.item ? 'change its wait with pool wait' : 'wait on what replaces it or, if nobody does that work, take it and clear waitsOn'}.` : '.';
-				say(some.map(e => e.k), ` waits on ${some.map(e => e.l + e.detail).join('; ')} (${reached} of ${w.links.length} links reached)${next}`, quiet);
+				const ended = some.map(e => e.l + e.detail).join('; ');
+				say(some.map(e => e.k), ` waits on ${ended} (${reached} of ${w.links.length} links reached)${next}`, quiet, undefined, { why: `${label} waits on ${ended}`, advice: next.replace(/^[.:] /, ''), ends: some.map(e => endKey(w, e.l, e.state)) });
 			}
 			/** Nothing here can end the link. A file that did not read is no such answer (waitresolve.ts), and a thing nobody knows yet has a day to turn up. */
 			function cannotEnd(l: string, { why, sure }: NonNullable<Fact['unmet']>) {
@@ -292,9 +326,11 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				if (sent.marks[k] === undefined) { sent.marks[k] = Math.min(since, now); dirty = true; }
 				const told = last(l, 'unmet');
 				if (since === Infinity || now - since < (sure ? HOUR : DAY) || (told !== -Infinity && !unheard(l, 'unmet', told))) return;
+				if (told === -Infinity && welcomed(target, w, l, 'unmet')) { sent.marks[key(target, l, 'unmet')] = now; dirty = true; return; }
 				const own = w.item ? 'change its wait with pool wait' : 'wait on another link or, if nobody does that work, take it and clear waitsOn';
+				const look = `It may still come, and once it is on record here the wait ends by itself. Look now where that work is done, then keep this wait and set a date to look again, or wait on a link that sb can follow here.`;
 				say(key(target, l, 'unmet'), sure ? ` waits on ${l}, and nothing here can end that wait: ${why}. It stays blocked: ${own}.`
-					: ` waits on ${l}, and nothing here would tell you of its end so far: ${why}. It may still come, and once it is on record here the wait ends by itself. Look now where that work is done, then keep this wait and set a date to look again, or wait on a link that sb can follow here.`, false);
+					: ` waits on ${l}, and nothing here would tell you of its end so far: ${why}. ${look}`, false, undefined, { why: `${l}: ${why}`, advice: sure ? `Nothing here can end that wait. It stays blocked: ${own}.` : `Nothing here would tell you of its end so far. ${look}`, ends: [endKey(w, l, 'unmet')] });
 			}
 			/** The owner had its three reminders, or nobody here has the work: said once below, for every wait of this main on the same link. */
 			async function afterReminders(l: string) {
@@ -302,14 +338,22 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				if (l.startsWith('wait:') || !nudges.late(w, l, false)) return true;
 				delivery ??= await d.waitDelivery?.(); if (!delivery) return false;
 				const to = await owner(w, l, delivery.live);
-				if ((to && l.startsWith('todo:') && headOf(to) === target) || !nudges.late(w, l, !!to) || (!to && await holder(w, l, delivery.live))) return true;
+				if ((to && (resting(to) || (l.startsWith('todo:') && headOf(to) === target))) || !nudges.late(w, l, !!to) || (!to && (carried(l) || await holder(w, l, delivery.live)))) return true;
 				const id = `${target}:${w.item?.id ?? ''}:${l}`;
 				if (!lates.has(id)) lates.set(id, { target, link: l, owner: to && headOf(to), rows: [] });
 				lates.get(id)!.rows.push({ w, label });
 				return true;
 			}
-			function say(keys: string | string[], text: string, quiet: boolean, next?: string) {
+			function say(keys: string | string[], text: string, quiet: boolean, next?: string, asleep?: { why: string; advice: string; ends: string[] }) {
 				const all = [keys].flat();
+				if (pause) {
+					if (quiet || !asleep || pause.failed || pause.wake) return;
+					if (!wakes.has(target)) wakes.set(target, { why: [], advice: new Set(), ends: [] });
+					const { why, advice, ends } = wakes.get(target)!;
+					why.push(asleep.why); advice.add(asleep.advice); ends.push(...asleep.ends);
+					for (const k of all) queued.add(k);
+					return;
+				}
 				// A real delivery follows the claim even when both share a clock tick.
 				box.main(target, 'Waiter', label, { key: all.join(' '), text, ...(next && { next }), ...(quiet && { quiet: true as const }), done: () => { for (const k of all) sent.marks[k] = claim ? Math.max(d.now(), claim.at + 1) : d.now(); } }, now, all);
 			}
@@ -319,6 +363,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		for (const r of nudges.lines()) box.main(headOf(r.owner), 'Owner', '', { key: r.key, text: `work is waiting on ${r.link}. Please check its progress; nothing to answer, its waiter is told when it ends.`, done: r.done }, now);
 		// A target that turned up starts anew when it is missed again. A wait that no main has now may be on its way to the next one.
 		if (periodic) for (const [k, at] of Object.entries(sent.marks)) if (k.startsWith('unmet:') && !seenUnmet.has(k) && (settled.has(k.split(':').slice(2).join(':')) || now - at >= 2 * DAY)) { delete sent.marks[k]; dirty = true; }
+		wakeAll();
 		if (dirty) await sent.save();
 		if (!box.empty) {
 			delivery ??= await d.waitDelivery();

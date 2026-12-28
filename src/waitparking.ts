@@ -4,6 +4,7 @@ import { ticketsOf } from './claims.ts';
 import { untilOf } from './todo/deadline.ts';
 import { fieldsOf } from './header.ts';
 import type { DatedLoop, LoopWaits } from './parkloops.ts';
+import type { WaitIndex } from './pool/waitindex.ts';
 import type { Ended, RoleRecord } from './roles.ts';
 
 export const HOUR = 3600000, DAY = 24 * HOUR;
@@ -23,6 +24,9 @@ export interface Parked {
 	/** When the reopened session joined: from then on its loops fire by themselves. */ joinedAt?: number;
 	/** Somebody woke it by hand: no wait of it was settled. */ hand?: true;
 	/** Its wake names a wait that can no longer be met. */ unmet?: true;
+	/** What to do about the end its wake names, a line of the welcome. */ advice?: string;
+	/** The ends its wake names (`<link> <state>`, with a pool item it posted before it, and `time` for its deadline): the look at waits does not say them again (server/waitwatch.ts). */ ends?: string[];
+	/** Its waits as its capacity file had them, with when each was set: that file goes as the tab closes. */ waits?: WaitIndex['waits'];
 	/** When this finished tab had wrapped by itself: it is opened again, not resumed from a wait. */ closed?: number;
 	session: string; name: string; cwd?: string; until: number; why: string; links: string[]; tickets: string[];
 	check?: Check; next?: number; errors?: number; output?: string;

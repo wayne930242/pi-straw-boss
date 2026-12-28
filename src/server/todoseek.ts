@@ -3,9 +3,10 @@ import { listCloseouts } from '../closeout.ts';
 import { fileId, LIST_BYTES } from '../peertargets.ts';
 import { lineageOf } from '../pool/lineage.ts';
 import type { GraphCap } from '../pool/waitcircle.ts';
-import { type WaitIndex, waitIndexer } from '../pool/waitindex.ts';
+import { readWaitIndex, type WaitIndex, waitIndexer } from '../pool/waitindex.ts';
 import { poolMark } from '../pool/waits.ts';
 import { parkedRoles, readRecords } from '../roles.ts';
+import { putAway } from '../waitparking.ts';
 import { ridingLinks } from '../todo/handed.ts';
 import { type Back, readBack, readBackApart } from '../todo/readback.ts';
 import type { Snapshot } from '../todo/replay.ts';
@@ -72,18 +73,20 @@ function beforeDeletion(file: string, uid: string): Promise<Row | undefined> {
 	return row;
 }
 
-/** The open todos and waits of the mains sb put away, as their capacity file would have them (docs/specs/2026-12-26-wait-parking.md). They are closed and their waits stand. When each wait was set is not known: `since` is 0. */
+/** The open todos and waits of the mains sb put away, as their capacity file would have them (docs/specs/2026-12-26-wait-parking.md). They are closed and their waits stand. When each wait was set comes from the park record; one written before sb 0.203 does not say. */
 export function parkedLists(stateDir: string): GraphCap[] {
 	return parkedRoles(stateDir).flatMap((r) => {
-		if (r.handedOver) return [];
 		let k: ReturnType<typeof load>;
 		try { k = load(r.file); } catch { return []; }
-		return k === 'gone' || !k.index ? [] : [{ v: 1 as const, session: fileId(r.file), updated: 0, open: 0, doing: [], ready: [], parked: true as const, ...k.index }];
+		if (k === 'gone' || !k.index) return [];
+		const set = new Map(readWaitIndex({ waits: r.park.waits }).waits?.map((w) => [`${w.id}:${w.uid ?? ''}`, w.since]));
+		const waits = k.index.waits?.map(({ since: _, ...w }) => ((since) => ({ ...w, ...(since && { since }) }))(set.get(`${w.id}:${w.uid ?? ''}`)));
+		return [{ v: 1 as const, session: fileId(r.file), updated: r.ended.at, open: 0, doing: [], ready: [], parked: true as const, ...k.index, ...(waits && { waits }) }];
 	});
 }
 /** The same for the server: each file is read apart first, and then only looked up. */
 export async function parkedListsApart(stateDir: string): Promise<GraphCap[]> {
-	for (const r of parkedRoles(stateDir)) if (!r.handedOver) await loadApart(r.file).catch(() => undefined);
+	for (const r of parkedRoles(stateDir)) await loadApart(r.file).catch(() => undefined);
 	return parkedLists(stateDir);
 }
 
@@ -93,7 +96,7 @@ export function todoSeeker(stateDir: string, alive: (session: string) => boolean
 	const readAll = async () => {
 		const records = readRecords(stateDir), closeouts = listCloseouts(stateDir), found: List[] = [], parked = new Set<string>();
 		const files = new Set([...records.flatMap(({ record: r }) => (r.role === 'main' ? [r.file] : [])), ...closeouts.flatMap((c) => c.record.main.file ?? [])]);
-		for (const { record: r } of records) if (r.ended?.reason === 'parked') parked.add(fileId(r.file));
+		for (const { record: r } of records) if (putAway(r)) parked.add(fileId(r.file));
 		let unread = false;
 		for (const file of files) {
 			await new Promise<void>((go) => setImmediate(go)); // the server answers others between two files
