@@ -4,6 +4,7 @@ import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { stripComments } from "./value-imports.ts";
 import entry from "../src/index.ts";
 import { serverEnv } from "../src/server/client.ts";
 import { where } from "../src/where.ts";
@@ -59,7 +60,7 @@ test("only where reads process location in src", () => {
 	const src = fileURLToPath(new URL("../src/", import.meta.url)), hits: string[] = [];
 	for (const file of readdirSync(src, { recursive: true, encoding: "utf8" })) {
 		if (file === "where.ts" || !/\.[cm]?[jt]s$/.test(file)) continue;
-		const code = readFileSync(join(src, file), "utf8").replace(/^\s*(?:\/\/|\/\*|\*).*$/gm, "").replace('"HERDR_PANE_ID not set"', '""');
+		const code = stripComments(readFileSync(join(src, file), "utf8")).replace('"HERDR_PANE_ID not set"', '""');
 		if (/\b(?:HERDR_(?:PANE_ID|ENV|TAB_ID|WORKSPACE_ID)|SBCORE_ID)\b/.test(code)) hits.push(file);
 	}
 	assert.deepEqual(hits, []);
