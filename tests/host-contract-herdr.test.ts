@@ -20,9 +20,15 @@ export async function herdrFixture(): Promise<Fixture> {
 			if (h.failReads) throw new Error("not answering");
 			if (!h.panes.some(x => x.pane_id === id)) throw new HerdrError("pane_not_found", "pane_not_found");
 			if (method === "pane.get") return { pane: h.pane(id) };
-			if (method === "agent.prompt") return run(["agent", "prompt", id, String(p.text)]);
-			if (p.text) await run(["pane", "send-text", id, String(p.text)]);
-			if (Array.isArray(p.keys)) await run(["pane", "send-keys", id, ...p.keys]);
+			if (method === "agent.prompt") {
+				if (!h.pane(id).agent) throw new HerdrError("agent_not_found", "agent_not_found");
+				return run(["agent", "prompt", id, String(p.text)]);
+			}
+			if (method === "pane.send_text") return run(["pane", "send-text", id, String(p.text)]);
+			// Herdr 0.9.4 byte capture (2026-10-17-gui-control.md): one ordered paste and its keys.
+			const paste = typeof p.text === "string" ? `\x1b[200~${p.text}\x1b[201~` : "";
+			const keys = Array.isArray(p.keys) ? p.keys.map(k => k === "alt+enter" ? "\x1b\r" : k === "esc" ? "\x1b" : k === "enter" ? "\r" : k) : [];
+			h.keys.push(["pane", "send-input", id, paste + keys.join("")]);
 		} };
 	}
 	return {
@@ -34,7 +40,7 @@ export async function herdrFixture(): Promise<Fixture> {
 			return h.promptTries.length;
 		},
 		async received(id, bytes) {
-			const input = h.keys.filter(a => a[2] === id).flatMap(a => a[1] === "send-text" ? a.slice(3) : a.slice(3).map(k => k === "esc" ? "\x1b" : k === "enter" ? "\r" : k));
+			const input = h.keys.filter(a => a[2] === id).flatMap(a => a.slice(3));
 			for (const p of h.prompts) if (p.pane === id) input.push(`\x1b[200~${p.text}\x1b[201~\r`);
 			assert.equal(input.join(""), bytes);
 		},

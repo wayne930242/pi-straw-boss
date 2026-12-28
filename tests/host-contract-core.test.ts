@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { normalize } from "node:path";
 import { test, type TestContext } from "node:test";
 import { panes, report, tabs } from "../src/herdr.ts";
 import { newId, paneId, resolvePane } from "../src/sbcore/ids.ts";
-import { asPane, asTabs, tokenLabels } from "../src/sbcore/rows.ts";
+import { asPane, asTabs } from "../src/sbcore/rows.ts";
 import { coreContract, fixture } from "./core-contract.ts";
 import { fakeCore } from "./fake-core.ts";
 import { get, reserve, start } from "./host-contract.ts";
@@ -12,9 +14,11 @@ import { reachable } from "./value-imports.ts";
 coreContract(fakeCore);
 
 test("neither pi nor the server loads the core adapter", () => {
-	for (const entry of ["src/index.ts", "src/server/main.ts", "src/server/cli.ts"]) {
+	const { pi } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { pi: { extensions: string[] } };
+	const roots = ["src/index.ts", "src/server/main.ts", "src/server/cli.ts"].map(normalize);
+	for (const entry of new Set([...roots, ...pi.extensions.map(normalize)])) {
 		const files = reachable(entry);
-		assert.ok(files.size > 3, entry);
+		if (roots.includes(entry)) assert.ok(files.size > 3, entry);
 		assert.deepEqual([...files].filter(x => /^src[\\/]sbcore[\\/]/.test(x)), []);
 	}
 });
@@ -40,10 +44,10 @@ test("only a running pi or a marked worker is an agent; siblings keep the main's
 	const f = await main(t), s = await f.row(f.id);
 	const shell = { ...s, id: "worker", argv: ["/bin/sh"], labels: { group: "wA", tab: f.id, file: "/session", title: "worker" } };
 	for (const [row, agent] of [[s, "pi"], [shell, undefined], [{ ...s, state: "lost" }, undefined],
-		[{ ...shell, labels: { ...shell.labels, ...tokenLabels({ piha_delegated_v1: "live" }, shell) } }, "pi"]] as const) {
+		[{ ...shell, detail: { sbWorker: "previous launch", until: Date.now() + 15000 } }, undefined]] as const) {
 		assert.equal(asPane(row).agent, agent);
 	}
-	assert.equal(asPane(shell).agent_session?.value, "/session");
+	assert.equal(asPane(shell).agent_session, undefined);
 	assert.deepEqual(asTabs([shell, s]), [{ tab_id: f.id, workspace_id: "wA", label: "work" }]);
 });
 test("untagged transitions become created, detected and closed in order", { timeout: 10000 }, async t => {
@@ -75,9 +79,18 @@ test("a lost open answer reuses its key; an unattached live holder isn't a gone 
 	f.server.detach();
 	await assert.rejects(host.call("pane.send_text", { pane_id: id, text: "x" }), { code: "detached" });
 });
-test("stale rows remain listed but cannot authorize a write or close", async t => {
-	const f = await main(t), before = await panes(f.run);
-	await f.away(); assert.deepEqual(await panes(f.run), before);
+test("a starting session cannot acknowledge a token tagged with pid zero", async t => {
+	const f = await main(t), row = await f.row(f.id);
+	f.server.starting(row);
+	await assert.rejects(report(f.run, "pane", f.id, { x: "lost" }), { code: "detached" });
+	assert.deepEqual((await f.row(f.id)).labels, row.labels);
+});
+test("stale rows remain listed without a status and cannot authorize a write or close", async t => {
+	const f = await main(t), s = f.server.rows.get(f.id.slice(5))!;
+	s.status = "working";
+	assert.equal((await panes(f.run))[0]?.agent_status, "working");
+	await f.away(); const [cached] = await panes(f.run);
+	assert.equal(cached?.pane_id, f.id); assert.ok(!("agent_status" in cached!));
 	await assert.rejects(f.run(["pane", "close", f.id]));
 	await f.back(); assert.equal((await get(f, f.id)).agent, "pi");
 });

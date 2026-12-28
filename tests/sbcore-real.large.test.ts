@@ -13,6 +13,7 @@ else coreContract(async (home, core) => {
 	// A PTY byte recorder, not pi. Its name exercises the same program-name
 	// mapping, including after a restore. No paths or profile from the caller.
 	writeFileSync(join(home, "pi"), `#!${process.execPath}
+if (process.argv.at(-1) === "slow") process.on("SIGHUP", () => {});
 process.stdin.setRawMode(true);
 process.stdin.on("data", bytes => process.stdout.write(bytes.toString("hex")));
 process.stdout.write("\\x1b[?2004hready " + [process.env.SBCORE_HOME, process.env.STRAW_BOSS_ROLE, process.env.HERDR_SOCKET_PATH].join(" ") + "\\r\\n");
@@ -24,13 +25,13 @@ process.stdout.write("\\x1b[?2004hready " + [process.env.SBCORE_HOME, process.en
 		if (!child.pid || child.exitCode !== null || child.signalCode) return;
 		const exited = once(child, "exit"); child.kill("SIGKILL"); await exited;
 	}
-	async function back() {
+	async function back(adopting = 0) {
 		child = spawn(resolve(bin!), ["serve", home], { env, cwd: home, stdio: ["ignore", "ignore", "inherit"] });
 		await once(child, "spawn");
 		await until(async () => {
 			assert.equal(child.exitCode, null, "private core exited");
 			const l = await core.list().catch(() => undefined);
-			return l && l.pid === child.pid && !l.adopting ? l : undefined;
+			return l && l.pid === child.pid && l.adopting === adopting ? l : undefined;
 		});
 	}
 	const alive = (pid: number) => { try { if (pid <= 1) return false; process.kill(pid, 0); return true; } catch { return false; } };
@@ -38,6 +39,15 @@ process.stdout.write("\\x1b[?2004hready " + [process.env.SBCORE_HOME, process.en
 	return {
 		away, back,
 		async kill(s: Session) { assert.ok(s.pid > 1); process.kill(s.pid, "SIGKILL"); },
+		async silence(s: Session) {
+			assert.ok(s.holder > 1); process.kill(s.holder, "SIGSTOP");
+			const resume = async () => {
+				process.kill(s.holder, "SIGCONT");
+				await until(async () => (await core.list()).adopting ? undefined : true);
+			};
+			try { await away(); await back(1); return resume; }
+			catch (e) { process.kill(s.holder, "SIGCONT"); throw e; }
+		},
 		async close() {
 			try {
 				if (child.exitCode !== null || child.signalCode) await back();

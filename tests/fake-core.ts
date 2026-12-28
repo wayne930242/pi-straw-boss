@@ -3,26 +3,27 @@ import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { localEndpoint } from "../src/endpoint.ts";
 import type { Request, Session } from "../src/sbcore/protocol.ts";
+import type { fakeClock } from "./fake-clock.ts";
 
 /** Wire stand-in, including watch's initial list and the untagged session events.
  * Keep state across socket restarts, as a surviving holder does. */
 export async function fakeCore(home: string) {
 	const rows = new Map<string, Session>(), keys = new Map<string, string>(), screens = new Map<string, string>();
 	const clients = new Set<Socket>(), watchers = new Set<Socket>();
-	let pid = 100, features = ["list", "watch", "open", "end", "restore", "label", "input", "input.text", "input.bytes", "input.keys", "read"];
+	let pid = 100, features = ["list", "watch", "open", "end", "restore", "label", "detail", "input", "input.text", "input.bytes", "input.keys", "read"];
 	const send = (s: Socket, v: unknown) => s.write(JSON.stringify(v) + "\n");
 	function update(session: Session, event?: string) {
 		rows.set(session.id, session);
 		for (const s of watchers) send(s, { session, event });
 	}
-	let dropOpen = false, detached = false;
+	let dropOpen = false, detached = false, silent = "", delay: ReturnType<typeof fakeClock> | undefined;
 	const opened: Request[] = [];
 	function handle(s: Socket, q: Request) {
 		const { op, id = "" } = q;
 		if (op === "hello") return send(s, { generation: 1, features });
 		if (op === "list" || op === "watch") {
 			if (op === "watch") watchers.add(s);
-			return send(s, { sessions: [...rows.values()], pid: 1, adopting: 0 });
+			return send(s, { sessions: [...rows.values()], pid: 1, adopting: silent ? 1 : 0 });
 		}
 		if (op === "open") {
 			opened.push(q);
@@ -38,14 +39,18 @@ export async function fakeCore(home: string) {
 		}
 		const row = rows.get(id);
 		if (!row) return send(s, { error: "unknown session" });
-		if (op === "end") update({ ...row, state: "ended", ending: true, resume: null, life: { ...row.life, reopen: row.resume } });
+		if (op === "end") {
+			const ending = { ...row, ending: true, resume: null, life: { ...row.life, reopen: row.resume } };
+			const finish = () => update({ ...ending, state: "ended" });
+			if (delay) { update(ending); delay.at(5500, finish); } else finish();
+		} else if (op === "detail") update({ ...row, detail: q.detail }, "detail");
 		else if (op === "label") {
 			for (const [k, v] of Object.entries(q.set!)) if (v === null) delete row.labels[k]; else row.labels[k] = v;
 			update(row, "label");
-		} else if (row.state !== "running" || detached) return send(s, { error: "session not attached" });
+		} else if (row.state !== "running" || detached || silent === id) return send(s, { error: "session not attached" });
 		else if (op === "read") return send(s, { text: screens.get(id)!.split("\n") });
 		else if (op === "input") {
-			const bytes = q.bytes != null ? Buffer.from(q.bytes, "base64") : Buffer.from(q.keys ? q.keys.map(k => k === "esc" ? "\x1b" : k === "enter" ? "\r" : k).join("") : `\x1b[200~${q.text}\x1b[201~${q.enter ? "\r" : ""}`);
+			const bytes = q.bytes != null ? Buffer.from(q.bytes, "base64") : Buffer.from(q.keys ? q.keys.map(k => k === "esc" ? "\x1b" : k === "enter" ? "\r" : k === "alt+enter" ? "\x1b\r" : k).join("") : `\x1b[200~${q.text}\x1b[201~${q.enter ? "\r" : ""}`);
 			screens.set(id, screens.get(id) + bytes.toString("hex"));
 		} else return send(s, { error: "unexpected op" });
 		send(s, { ok: true });
@@ -66,6 +71,7 @@ export async function fakeCore(home: string) {
 	async function away() {
 		if (!server.listening) return;
 		for (const s of clients) s.destroy();
+		for (const row of rows.values()) delete row.detail;
 		server.close(); await once(server, "close");
 	}
 	await back();
@@ -73,8 +79,12 @@ export async function fakeCore(home: string) {
 		away, back, close: away, opened, rows,
 		loseOpen: () => { dropOpen = true; }, detach: () => { detached = true; },
 		obsolete: () => { features = features.filter(f => f !== "label"); },
+		async silence(row: Session) { silent = row.id; return async () => { silent = ""; }; },
+		delayEnd(clock: ReturnType<typeof fakeClock>) { delay = clock; },
+		starting(row: Session) { update({ ...row, state: "starting", started: 0, pid: 0 }); },
 		async kill(row: Session) {
-			update({ ...row, pid: ++pid, started: pid, life: { ...row.life, restored: false, losses: [1] } }, "restored");
+			update({ ...row, state: row.resume ? "lost" : "stuck" });
+			if (row.on_loss === "restore" && row.resume) update({ ...row, pid: ++pid, started: pid, life: { ...row.life, restored: false, losses: [1] } }, "restored");
 		},
 	};
 }

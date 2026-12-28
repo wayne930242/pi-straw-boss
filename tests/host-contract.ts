@@ -14,7 +14,8 @@ export interface Fixture {
 	lostAnswer(id: string): Promise<number>;
 	received(id: string, bytes: string): Promise<void>;
 }
-export const reserve = (run: HerdrRun, cwd: string) => createTab(run, "wA", cwd, ["STRAW_BOSS_ROLE=main"], "work");
+// A restore invokes bare `pi`. In a private core it must resolve only to the recorder.
+export const reserve = (run: HerdrRun, cwd: string) => createTab(run, "wA", cwd, ["STRAW_BOSS_ROLE=main", `PATH=${cwd}:/usr/bin:/bin`], "work");
 export const start = (run: HerdrRun, pane: string, name = "main") => startPi(run, async () => assert.fail("unexpected busy"), name, pane, ["--session", name]);
 export const get = async (host: Host, pane_id: string) => (await host.call("pane.get", { pane_id }) as { pane: Pane }).pane;
 
@@ -97,8 +98,9 @@ export function contract(make: (t: TestContext) => Promise<Fixture>) {
 	check("prompt with Enter", async ({ call, id, f }) => {
 		await call("agent.prompt", { target: id, text: "hello" }); await f.received(id, "\x1b[200~hello\x1b[201~\r");
 	});
-	check("keys follow the text", async ({ call, id, f }) => {
-		await call("pane.send_input", { pane_id: id, text: "a", keys: ["esc", "enter"] }); await f.received(id, "a\x1b\r");
+	for (const keys of [["enter"], ["alt+enter"], ["esc", "enter"]]) check(`send_input pastes before ${keys.join(", ")}`, async ({ call, id, f }) => {
+		await call("pane.send_input", { pane_id: id, text: "one\n\t@two", keys });
+		await f.received(id, `\x1b[200~one\n\t@two\x1b[201~${keys[0] === "enter" ? "" : "\x1b"}\r`);
 	});
 	check("no write after end", async ({ ops, call, id }) => {
 		await ops.closePane(id); await assert.rejects(call("agent.prompt", { target: id, text: "no" }), /pane_not_found/);
@@ -109,6 +111,7 @@ export function contract(make: (t: TestContext) => Promise<Fixture>) {
 		await run(["pane", "run", split, "echo hey"]);
 		assert.notEqual(split, id);
 		assert.equal((await get(peer, split)).tab_id, (await get(peer, id)).tab_id);
+		await assert.rejects(peer.call("agent.prompt", { target: split, text: "no" }), { code: "agent_not_found" });
 	});
 	check("concurrent listings", async ({ run, peer, id }) => {
 		const [a, b] = await Promise.all([panes(run), panes(peer.run)]);
