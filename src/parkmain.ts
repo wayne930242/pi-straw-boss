@@ -1,7 +1,6 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { getKeybindings } from '@earendil-works/pi-tui';
 import type { AfterAnswer } from './pool/wrapflow.ts';
-import { execFileExe } from './exe.mjs';
 import { checkObligations } from './pool/wrapobligations.ts';
 import { leadSessions } from './lead.ts';
 import { changePark, dropWrapped, parkRole, parkedRoles, wakeParked } from './roles.ts';
@@ -9,26 +8,18 @@ import { fileRefusal, noteMissed, sessionHeader, sessionsDir } from './revive.ts
 import { waitsInQueue } from './queued.ts';
 import { towerRunsEnabled } from './server/towerruns.ts';
 import { report } from './herdr.ts';
-import { poolAtWrap, sessionWorktrees } from './pool/wrap.ts';
+import { poolAtWrap } from './pool/wrap.ts';
 import { ENTRY, type Kit } from './state.ts';
 import type { Probe } from './stillruns.ts';
 import type { WrapDeps } from './wrapup.ts';
 import { ledgerOfBranch } from './todo/replay.ts';
 import { commandOwner } from './seat.ts';
-import { type BossWait, bossInput, closeReason, conversation, deadline, delegation, exceptionalEnd, INPUT_END, mustStayForBoss, parkRequest, reminder, waiting } from './waitparking.ts';
+import { type BossWait, bossInput, closeReason, conversation, deadline, delegation, exceptionalEnd, HOUR, INPUT_END, mustStayForBoss, parkRequest, reminder, returnedAt, waiting, waitName } from './waitparking.ts';
+import { loopWaits } from './parkloops.ts';
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 
-/** A clean non-repository is a valid session folder. Failure to inspect an actual checkout is not evidence of a clean tree. */
-async function cleanTree(cwd: string) {
-	for (let dir = cwd; ; dir = dirname(dir)) {
-		if (existsSync(join(dir, '.git'))) break;
-		if (dirname(dir) === dir) return;
-	}
-	await new Promise<void>((ok, no) => execFileExe('git', ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'], { cwd, deadline: 10000, maxBuffer: 65536 }, (err, out) => {
-		if (err || out.trim()) no(new Error('Stay open: uncommitted work or checkout status unknown')); else ok();
-	}));
-}
+/** After a refusal sb asks Herdr, the broker and the server again this much later, not at each look. */
+const RETRY_MS = 10 * 60_000;
 
 /** Manual compaction aborts a running turn. Start it only after settle, outside the event callback. */
 function small(c: ExtensionContext) {
@@ -42,7 +33,7 @@ function small(c: ExtensionContext) {
 
 export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string, refused: (error: unknown) => void) {
 	const { s, pi, role, cfg, guiDir, me } = kit;
-	let idleSince = cfg.now(), lastBoss = -Infinity, seen = -1, liveFrom = -1;
+	let idleSince = cfg.now(), lastBoss = -Infinity, seen = -1, liveFrom = -1, retryAt = -Infinity, held: string | undefined;
 	let off: (() => void) | undefined, commands = 0, bash: { command: string; from: number } | undefined;
 	const wrote = () => { lastBoss = cfg.now(); };
 	// Pi records completed shell commands but not slash commands. Keep only the time, never the command line.
@@ -68,7 +59,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	const spoke = () => { wrote(); liveFrom = s.branch().length; s.interrupt = undefined; };
 	pi.on('session_start', (_, c) => {
 		s.turnFrom = undefined; s.interrupt = undefined;
-		idleSince = cfg.now(); lastBoss = -Infinity; seen = liveFrom = -1; read();
+		idleSince = cfg.now(); lastBoss = retryAt = -Infinity; seen = liveFrom = -1; held = undefined; read();
 		// This handler runs before session.ts restores s.saved. Recover from pi's branch, never replay approval.
 		const last = c.sessionManager.getBranch().findLast(e => e.type === 'custom' && e.customType === ENTRY && (e.data as { pendingClose?: unknown })?.pendingClose !== undefined);
 		const lost = last?.type === 'custom' && (last.data as typeof s.saved).pendingClose;
@@ -105,7 +96,8 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (reason === 'command') throw new Error('Stay open: a command is running');
 		if (reason) throw new Error(reason === 'unanswered' ? 'Stay open: unanswered message from the boss' : 'Stay open: the tab or the boss was active recently');
 	};
-	const list = (input?: unknown) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string', delegation(input, cfg.now()));
+	const loops = () => loopWaits(d.loopsDir, me(), cfg.now());
+	const list = (input?: unknown) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string', delegation(input, cfg.now()), loops());
 	const eligible = () => role() === 'main' && !s.isTower && !s.isTrain && !s.lead && !s.command?.held() && !s.remoteOrigin && !d.remote() && !s.openedBy?.startsWith('link:') && d.duty() === 'coordinator' && !leadSessions(guiDir).has(me());
 	const bossReason = async ({ strict = false, automatic = false, boss }: { strict?: boolean; automatic?: boolean; boss?: BossWait } = {}) => {
 		const questions = await d.questions?.().catch(() => undefined);
@@ -116,14 +108,17 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		const reason = await bossReason(options);
 		if (reason) throw new Error(`Stay open: ${reason}`);
 	};
-	const hint = async (c: ExtensionContext) => {
+	/** `alone`: sb parks this tab without the model (byItself), so only what held it back is worth a word; false when nothing did. */
+	const hint = async (c: ExtensionContext, alone: boolean) => {
 		if (!eligible() || !towerRunsEnabled(guiDir)) return;
 		const waits = list(), text = reminder(waits, cfg.now());
 		const route = commandOwner(guiDir, cfg.now(), true) ? ` Only for a wait on the boss: boss_wrap {park:{until:"${deadline(waits, cfg.now())}",why:"what to watch",boss:{need:"what he should give in his language, including any outstanding question verbatim",todo:the waiting todo number,card:the open card id,askAt:first ISO time}}}. Omit absent fields; never leave another question behind.` : '';
 		if (!waits.open.length && route && /^waiting for the boss on W\d+$/.test(await bossReason() ?? '')) return `sb: idle with one open card.${route}`;
 		if (!text || waits.refusal) return text && text + route;
+		const stay = (why: string) => `${why}. Stay open; do not ask again.${route}`;
+		if (alone) return held !== undefined && stay(held);
 		try { await check(c, { until: deadline(waits, cfg.now()), why: 'wait' }); return text + route; }
-		catch (e) { return `${(e as Error).message}. Stay open; do not ask again.${route}`; }
+		catch (e) { return stay((e as Error).message); }
 	};
 	interface Request {
 		state: 'asked' | 'settled' | 'closing'; file?: string; session: string; from?: number; automatic: boolean;
@@ -196,10 +191,9 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (!ps.some(p => p.workspace_id === s.at.workspaceId && p.pane_id !== s.at.paneId && !p.tokens?.sb_closing)) throw new Error('Stay open: closing the last pane would close this workspace');
 		const problem = file && fileRefusal(file, { root: sessionsDir(cfg.env), checkout: workspace.worktree?.checkout_path });
 		if (!file || problem || sessionHeader(file)?.id !== session || sessionHeader(file)?.cwd !== cwd) throw new Error(`Cannot reopen this session: ${problem ?? 'session id or folder differs'}`);
-		for (const dir of new Set([cwd, ...sessionWorktrees(file, s.branch())])) await cleanTree(dir);
 		const [facts] = await Promise.all([probe.gather(), checkBoss({ strict: true, automatic, boss })]);
-		const why = probe.verdict(facts);
-		if (why.length) throw new Error(`Stay open: ${why.join('; ')}; monitors and loops do not come back`);
+		const { stays } = loops(), why = [...probe.parking(facts), ...(stays ? [stays] : [])];
+		if (why.length) throw new Error(`Stay open: ${why.join('; ')}; monitors and event loops do not come back`);
 		checkObligations(kit, session, true); // keep claims, but never abandon a handoff, offer, child or reply
 		poolAtWrap(guiDir, session, file, s.branch(), cfg.now(), 'park');
 		if (c.hasPendingMessages()) throw new Error('Stay open: queued message');
@@ -212,7 +206,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		}
 		requireSeat();
 		if (epoch !== generation || session !== me() || s.file !== file || !eligible() || s.stopped || s.closing) throw new Error('The session changed while parking');
-		return { file, session, park };
+		return { file, session, park: automatic ? { ...park, auto: true as const } : park };
 	}
 	// Ask for approval in the tool turn. Keep the approved operation, not a second request that would ask twice.
 	function afterAnswer(c: ExtensionContext): AfterAnswer | undefined {
@@ -256,6 +250,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	});
 	pi.on('agent_start', () => {
 		// pi also emits agent_start on a retry. Only input cancels an approval still waiting for the answer.
+		retryAt = -Infinity; held = undefined;
 		if (s.turnFrom === undefined) {
 			s.turnFrom = s.branch().length; s.interrupt = undefined;
 		}
@@ -295,7 +290,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 					if (!(result.details as { wrapped?: boolean }).wrapped) throw new Error(result.content[0]?.text ?? 'Wrap refused');
 					return;
 				}
-				await small(c);
+				if (!p.automatic) await small(c); // a pause nobody asked for spends no model call
 				if (p !== pending) return;
 				const { file, session, park } = await check(c, p.input, p.automatic);
 				if (p !== pending || file !== p.file || session !== p.session || !c.isIdle() || !s.at.paneId) throw new Error('The session is no longer idle');
@@ -321,16 +316,30 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		s.turnFrom = undefined;
 		idleSince = cfg.now(); read(); settle(c, e.aborted);
 	});
+	/** One pause an hour: a session that came back stays open that long, so a loop, a message or a wake that changed nothing cannot close and reopen it in turns. */
+	const justBack = () => cfg.now() - (returnedAt(s.branch()) ?? -Infinity) < HOUR;
+	/** Every open todo waits on something sb can check: pause without a turn of the model. A refusal says nothing here; the idle reminder names what holds the tab. */
+	async function byItself(c: ExtensionContext) {
+		if (cfg.now() < retryAt || pending || !eligible() || barrier(true)) return false;
+		const waits = list();
+		if (!waits.open.length || waits.refusal || justBack()) return false;
+		retryAt = cfg.now() + RETRY_MS; held = undefined;
+		try { await request(c, { until: deadline(waits, cfg.now()), why: waitName(waits) }, true); }
+		catch (e) { held = (e as Error).message; return false; }
+		retryAt = cfg.now() + HOUR; // accepted: a cancellation after this is told in the tab, so not every ten minutes
+		settle(c);
+		return true;
+	}
 	async function afterReceipt(c: ExtensionContext) {
 		const waits = list();
 		if (!waits.open.length) return 'done';
-		if (waits.refusal || !c.isIdle() || pending) return 'busy';
+		if (waits.refusal || !c.isIdle() || pending || justBack()) return 'busy';
 		await request(c, { until: deadline(waits, cfg.now()), why: 'The train owns the car; only independent waits remain.' }, true);
 		settle(c);
 		return 'parking';
 	}
 	const holdsHint = () => mustStayForBoss({ questions: [], branch: s.branch() });
-	return { hint, holdsHint, request, checkBoss, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, requested: () => pending && kind(), generation: () => generation };
+	return { hint, holdsHint, request, checkBoss, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, requested: () => pending && kind(), generation: () => generation };
 }
 
 function normalStop(entries: readonly unknown[]) {

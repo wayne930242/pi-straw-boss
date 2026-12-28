@@ -1,9 +1,12 @@
 # Parking a waiting conversation
 
-A coordinator idle for 30 minutes gets one reminder if all its unfinished todos wait and none is due within an hour.
+A local coordinator whose unfinished todos all wait on something sb can check is parked by sb itself, without a turn of its model, once it has been idle for ten minutes and the boss last wrote thirty minutes ago.
+No wait or time loop may end within the hour.
+If a check refuses, sb tries again after ten minutes. The idle reminder at 30 minutes then names what holds the tab.
 A main waiting for a decision, test, file, login or customer's reply through the boss stays open unless it delegates that wait to a [command center that can ask for it](2026-12-26-command-center.md#4-parked-tabs-after-wait-parking).
-The reminder names waits it cannot verify and offers parking only after the same checks as the call.
-Each open todo needs an open `waitsOn` link, or `waitsOn: "timer"` with `until` for a date that needs nobody's answer.
+The reminder names waits it cannot verify.
+Each open todo needs an open `waitsOn` link, `waitsOn: "loop:<uuid>"` for a time loop of this session, or `waitsOn: "timer"` with `until` for a date that needs nobody's answer.
+An open todo blocked by another open one, with no wait of its own, waits as that one does.
 A check command can cover a dated todo without a marker.
 A date alone proves nothing about what the main needs.
 For automatic parking or an idle reminder, sb looks for `?` or `？` anywhere in the last normal answer or a page shown since the boss last wrote.
@@ -12,8 +15,20 @@ Explicit parking skips both checks but still needs a normal reply to the boss's 
 Automatic parking also requires ten minutes idle and thirty minutes since the boss last wrote, including by phone, form or page comment.
 The same checks apply immediately before quitting.
 An open boss card blocks ordinary wrap. To park, the main must name that card in `park.boss.card` and cover every outstanding question in `need`.
-Ready work, an unclear wait, a lead or another duty, a draft, queued input, an occupied resource line, a dirty checkout or anything the wrap probe finds running rules out parking.
-The coordinator checks its current folder and recorded worktrees. It must be able to reach the server, with tower runs enabled, and the existing revive checks must accept the session file in this workspace.
+Ready work, an unclear wait, a lead or another duty, a draft, queued input, an occupied resource line, an event loop or anything else the wrap probe finds running rules out parking.
+Uncommitted files do not: the same session comes back in the same folder, and nothing there is deleted. The worktree cleanup, the one thing that could remove that folder, keeps the folder of a parked main.
+The coordinator must be able to reach the server, with tower runs enabled, and the existing revive checks must accept the session file in this workspace.
+
+## Loops
+
+pi-todo-monitor leaves the loop file alone on a clean quit (`tests/park-loops.test.ts` runs the installed package).
+Cron, one-shot and dated dynamic loops are armed again when the session opens. Event and hybrid loops are retired, so an active one keeps the tab open, as a running monitor does.
+A minute that passes while the session is closed is lost, even if only the delay after it was still running.
+So a pause ends five minutes before the first minute of any time loop, and that loop fires in the reopened session (`src/parkloops.ts`).
+The welcome names the loop's time. If that time passed anyway, it tells the main to do the loop's work and delete it.
+
+A session that came back from a pause is not parked by sb again for an hour, and never while a loop is due within the hour. A loop that fires every half hour therefore keeps its tab open.
+A pause the main asks for with `boss_wrap` skips that hour.
 
 ## From the last turn to the next
 
@@ -24,7 +39,7 @@ The coordinator checks its current folder and recorded worktrees. It must be abl
    A failed or interrupted turn cancels the request and tells the main that it did not park.
    New input or `park: false` cancels it until pi commits to quitting.
    After that, incoming text wakes the session: pi keeps a started message in the transcript, and sb saves input it intercepted before the message started.
-   Above 100,000 context tokens, try one compaction before closing. Failure does not cancel the pause.
+   Above 100,000 context tokens, a pause the main asked for tries one compaction before closing. Failure does not cancel the pause. A pause by sb itself spends no model call.
    Recheck the blockers, atomically record `ended.reason: parked` and the wait in the existing role file, then close only this pane.
    A crash before the write is an ordinary interruption. After it the server can recover the wait; it never opens a second copy over a live session.
 2. The server reads parked roles on its minute sweep. The topic, tickets and pool claims still belong to this session.
@@ -40,7 +55,7 @@ The coordinator checks its current folder and recorded worktrees. It must be abl
    If the workspace has no live tower on two checks at least a minute apart, notify the head tower once, as soon as one is available.
    Retry when service returns.
    Never substitute a different conversation for a missing or damaged file.
-   A successful reopen restores the same session, name, role, tools and todo ledger. Its first message names the wait and why it ended. Check output is untrusted data; monitors and loops do not restart. No permission changes.
+   A successful reopen restores the same session, name, role, tools and todo ledger. Its first message names the wait and why it ended. Check output is untrusted data; monitors and event loops do not restart. No permission changes.
 
 A local pi send, a tower delivery or a Straw Link delivery through sb can wake the main.
 If the broker has forgotten the session, sb saves the text before requesting a wake.

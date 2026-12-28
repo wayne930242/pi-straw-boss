@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
-import { noteMissed, readLedger, takeLock } from '../src/revive.ts';
+import { noteMissed, parkWelcome, readLedger, takeLock, type DeadRow } from '../src/revive.ts';
 import { writeCap } from '../src/capacity.ts';
 import { directRoute } from '../src/server/towerdirect.ts';
 import { boardSeam, boardText } from '../src/boardview.ts';
@@ -49,6 +49,14 @@ test('each parked record ends with the same conversation open and every kept mes
 		assert.equal(notices.length, 1, how); assert.match(notices[0]!, /^head: .*pi --session/); assert.equal(w.calls.length, 0);
 		assert.ok(w.read()?.failed); assert.equal(w.read()?.told, true);
 	}
+});
+
+test('the welcome says which time loop is still to come and which was missed', () => {
+	const at = Date.parse('2026-01-02T03:00:00Z'), due = at + 3 * HOUR, park: Parked = { session: id, name: 'Build', why: 'CI', auto: true, loop: due, until: due - 300_000, tickets: [], links: [] };
+	const row = { record: { park, ended: { at, reason: 'parked' } } } as unknown as DeadRow;
+	assert.match(parkWelcome(row, [], due - 300_000), /by itself.*\n.*is due at 2026-01-02T06:00:00.000Z and will wake you/);
+	assert.match(parkWelcome(row, [], due + 1), /passed while this tab was closed/);
+	delete park.loop; delete park.auto; assert.doesNotMatch(parkWelcome(row, [], due), /by itself|Your .*time loop/);
 });
 
 test('an unserved wait tells the next head just once and retries when its own tower returns', async () => {

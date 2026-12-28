@@ -73,8 +73,10 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed");
 		const due = open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now());
 		if (!due && parking.holdsHint()) return false; // only work that is due outweighs a question
-		parkHint = await parking.hint(ctx);
+		const hint = await parking.hint(ctx, !held());
+		parkHint = hint || undefined;
 		if (parkHint) return true;
+		if (hint === false) return false; // sb parks this tab by itself
 		return due || lead.nudge(open.length > 0, nudge.clock.dueAt());
 	};
 	const text = () => parkHint ?? (held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT);
@@ -84,7 +86,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	// Todos to settle go first, also beside a monitor or a loop (tidy.ts). Without one the wake's own rule decides.
 	const chores = tidy(kit), tidied = (w: Wake): Wake => ({ ...w, ready: async (ctx) => await chores.found() || w.ready(ctx), text: () => chores.take() ?? (typeof w.text === "function" ? w.text() : w.text) });
 	const wakes = [tidied(nudge), tidied(armWake(cfg.now, d.duty, probe, held)), worker];
-	const look = idleWakes(kit, wakes, async c => await d.first?.(c) || await afterReceipt(c));
+	const look = idleWakes(kit, wakes, async c => await d.first?.(c) || await afterReceipt(c) || !wrapping && !held() && await parking.byItself(c));
 
 	const refusal = (text: string, command = false): string | undefined => {
 		if (s.isTower || role() === "tower") return "A tower does not wrap up: it ends with its runs";

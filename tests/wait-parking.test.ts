@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { afterEach, test } from 'node:test';
 import { World, until } from './fakes.ts';
 import { attachLedger } from './ledger-fake.ts';
@@ -17,6 +17,7 @@ import { claimOp } from '@weihung1017/work-store/rules';
 import { parkRequest, waiting } from '../src/waitparking.ts';
 import { IDLE_MS, WRAP_MESSAGE } from '../src/wrapup.ts';
 import { postItem, readItems, poolKey } from '../src/pool/store.ts';
+import { wakeByName } from '../src/parkboard.ts';
 
 test('parking explains the deadline for a delegated timer',()=>{
 	assert.match(waiting([{id:1,status:'pending',subject:'x',metadata:{waitsOn:'someone'}}],Date.now()).refusal!,/24 h/);
@@ -41,18 +42,100 @@ async function rig(wait = 'timer', hours = 4, card = false, legacy = false, unre
 	await a.start(); await a.call('boss_promote');
 	writeFileSync(join(dir, 'config.json'), '{}');
 	const when = (h: number) => new Date(now + h * hour).toISOString();
+	loopFile([]);
 	ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { ...(wait && { waitsOn: wait }), ...(hours && { until: when(hours) }) } }]);
 	const ask = (options: Record<string, unknown> = {}) => a.tool('boss_wrap', { park: { until: when(8), why: 'build window', ...options } });
 	const look = async () => { clock.now = now + IDLE_MS; await looks.at(-1)!(); return a.sent.filter(m => m.customType === WRAP_MESSAGE); };
-	return { a, ask, look, when, cwd, now, clock, ledger, file, role, dir, root };
+	/** One look `minutes` after the start, and whether the session quit on it. */
+	const parks = async (minutes: number) => {
+		clock.now = now + minutes * 60_000; await looks.at(-1)!();
+		for (let i = 0; i < 40 && !a.stopped; i++) await new Promise(r => setTimeout(r, 5));
+		return a.stopped;
+	};
+	return { a, ask, look, parks, when, cwd, now, clock, ledger, file, role, dir, root };
+}
+/** The session's loops as pi-todo-monitor writes them. */
+function loopFile(loops: object[]) {
+	const dir = join(homedir(), '.pi', 'loops'); mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, `loops-${id}.json`), JSON.stringify({ nextId: loops.length + 1, loops }));
+}
+const link = 'loop:11111111-2222-4333-8444-555555555555', minuteOf = (at: number) => Math.floor(at / 60_000) * 60_000;
+function loop(at: number, more: object = {}) {
+	const t = new Date(at);
+	return { id: '1', waitId: link, prompt: 'look again', status: 'active', recurring: false, createdAt: Date.now() - 60_000, updatedAt: 0, expiresAt: Date.now() + 7 * 24 * hour, trigger: { type: 'cron', schedule: `${t.getMinutes()} ${t.getHours()} ${t.getDate()} ${t.getMonth() + 1} *` }, ...more };
 }
 
-test('one idle notice for long waits, with the parking call; nothing is posted', async () => {
-	const w = await rig('car:aabbccd');
-	assert.match(String((await w.look())[0]?.content), /boss_wrap.*park/);
-	assert.equal((await w.look()).length, 1);
+test('a main whose todos all wait parks after ten idle minutes: no turn, no compaction, nothing posted', async () => {
+	const w = await rig('car:aabbccd'); let compacted = 0;
+	Object.assign(w.a['ctx'] as object, { getContextUsage: () => ({ tokens: 300_000 }), compact: (o: { onComplete(): void }) => { compacted++; o.onComplete(); } });
+	assert.equal(await w.parks(9), false);
+	assert.equal(await w.parks(10), true); await w.a.stop('quit');
+	const park = loadRecord(w.role)?.park;
+	assert.equal(park?.until, w.now + 4 * hour); assert.equal(park?.why, 'Build window'); assert.equal(park?.auto, true);
+	assert.deepEqual(w.a.sent.filter(m => m.customType === WRAP_MESSAGE), []); assert.equal(compacted, 0);
 	assert.equal(readItems(w.dir, poolKey(w.cwd).key).length, 0);
+	assert.match(wakeByName(w.dir, 'nobody'), /No parked/); assert.match(wakeByName(w.dir, 'Release watch'), /Wake requested/); assert.match(loadRecord(w.role)?.park?.wake ?? '', /boss/);
 });
+test('thirty minutes since the boss wrote, a question to him, his draft, a queued message and an open card each keep the idle tab', async () => {
+	const say = (message: object) => ({ type: 'message', message });
+	for (const how of ['recent', 'question', 'draft', 'queued', 'card', 'standing'] as const) {
+		const w = await rig('timer', 4, how === 'card');
+		if (how === 'recent') w.a.transcript.push(say({ role: 'user', content: 'Go.', timestamp: w.now + 5 * 60_000 }), say({ role: 'assistant', content: 'Done.', stopReason: 'stop' }));
+		if (how === 'question') w.a.transcript.push(say({ role: 'assistant', content: 'Deploy?', stopReason: 'stop' }));
+		if (how === 'draft') Object.assign(w.a.ui, { getEditorText: () => 'wait' });
+		if (how === 'queued') w.a.pending = true;
+		if (how === 'standing') await w.a.tool('boss_duty', { duty: 'standing', reason: 'watch' });
+		assert.equal(await w.parks(34), false, how);
+		if (how === 'recent') assert.equal(await w.parks(35), true);
+		else assert.equal(loadRecord(w.role)?.ended, undefined, how);
+		await world.stopAll(); world = new World();
+	}
+});
+test('a refused try stays silent and asks nobody again for ten minutes', async () => {
+	const w = await rig('timer'), { herdr } = world, all = [...herdr.panes];
+	herdr.panes.splice(0, herdr.panes.length, herdr.pane('wA:p1'));
+	assert.equal(await w.parks(11), false);
+	herdr.panes.splice(0, herdr.panes.length, ...all);
+	assert.equal(await w.parks(20), false); assert.equal(w.a.sent.some(m => /parked|last pane/i.test(String(m.content))), false);
+	assert.equal(await w.parks(21), true);
+});
+test('a time loop comes back with the session: the pause ends before its minute, and the todo that names it is a clear wait', async () => {
+	const at = minuteOf(Date.now() + 3 * hour);
+	for (const [wait, hours] of [[link, 0], [link, 4], ['timer', 6]] as const) {
+		const w = await rig(wait, hours); loopFile([loop(at)]);
+		assert.equal(await w.parks(10), true, `${wait} ${hours}`); await w.a.stop('quit');
+		assert.equal(loadRecord(w.role)?.park?.until, at - 5 * 60_000); assert.equal(loadRecord(w.role)?.park?.loop, at);
+		await world.stopAll(); world = new World();
+	}
+});
+test('a loop on an event, one without a time, an unreadable file or a loop of another session keeps the tab', async () => {
+	const at = Date.now() + 3 * hour, event = { trigger: { type: 'event', source: 'ready' } };
+	const hybrid = { trigger: { type: 'hybrid', cron: '0 1 * * *', event: { source: 'ready' }, debounceMs: 0 } };
+	for (const [loops, why] of [[[loop(at), loop(at, event)], /event/], [[loop(at, hybrid)], /event/], [[loop(at, { trigger: { type: 'dynamic' }, dynamic: { awaitingUpdate: true } })], /event/], [[loop(at, { status: '?' })], /could not be read/]] as const) {
+		const w = await rig('timer', 6); loopFile([...loops]);
+		await assert.rejects(w.ask(), why); assert.equal(await w.parks(10), false);
+		await world.stopAll(); world = new World();
+	}
+	const w = await rig(link, 6); loopFile([loop(at, { waitId: 'loop:other' })]);
+	await assert.rejects(w.ask(), /unclear wait: #1/); loopFile([loop(at, { status: 'paused' })]); await assert.rejects(w.ask(), /unclear wait: #1/);
+});
+test('no flapping: a loop due within the hour keeps the tab, and a tab that came back stays an hour', async () => {
+	const often = await rig(link, 0); loopFile([loop(0, { recurring: true, trigger: { type: 'cron', schedule: '*/30 * * * *' } })]);
+	for (const m of [10, 31, 62, 93, 200]) assert.equal(await often.parks(m), false, `${m} min`);
+	await world.stopAll(); world = new World();
+	const w = await rig('timer', 9), text = 'sb: you parked this conversation at noon for CI.';
+	w.a.transcript.push({ type: 'custom_message', customType: 'intercom_message', timestamp: new Date(w.now).toISOString(), details: { message: { content: { text } } } } as never, { type: 'message', message: { role: 'assistant', content: 'Nothing new.', stopReason: 'stop' } });
+	assert.equal(await w.parks(31), false); assert.equal(await w.parks(59), false);
+	assert.deepEqual(w.a.sent.filter(m => m.customType === WRAP_MESSAGE), []);
+	assert.equal(await w.parks(60), true);
+});
+test('a todo blocked by a waiting one waits with it; one blocked by finished work is ready', async () => {
+	const w = await rig(), first = { id: 1, subject: 'Build', status: 'pending' as const, metadata: { waitsOn: 'timer', until: w.when(6) } };
+	w.ledger.commit([first, { id: 2, subject: 'Ship', status: 'pending', blockedBy: [1] }]); await w.ask(); await w.a.tool('boss_wrap', { park: false });
+	w.ledger.commit([first, { id: 2, subject: 'Ship', status: 'pending', blockedBy: [3] }, { id: 3, subject: 'Test', status: 'completed' }]); await assert.rejects(w.ask(), /ready/);
+	w.ledger.commit([first, { id: 2, subject: 'Ship', status: 'pending', blockedBy: [1], metadata: { waitsOn: 'approval' } }]); await assert.rejects(w.ask(), /unclear wait: #2/);
+});
+
 test('a known end one hour away stays; an overdue timer or ready work cannot park', async () => {
 	const w = await rig('timer', 1.5); assert.equal((await w.look()).length, 0);
 	await assert.rejects(w.ask(), /hour/);
@@ -174,10 +257,10 @@ test('settled todo links block the reminder and the call, including extra watch 
 	await assert.rejects(w.ask({ watch: ['car:dead777'] }), /unknown|unclear/);
 });
 
-test('an uncommitted file known only to this session blocks parking', async () => {
+test('uncommitted files stay in the folder the session comes back to, so they do not hold the tab', async () => {
 	const w = await rig(); execFileSync(resolveExe('git'), ['init', '-q', w.cwd]);
 	writeFileSync(join(w.cwd, 'pending.txt'), 'draft');
-	await assert.rejects(w.ask(), /uncommitted/);
+	assert.equal(await w.parks(10), true); assert.equal(readFileSync(join(w.cwd, 'pending.txt'), 'utf8'), 'draft');
 });
 
 test('the workspace must have a second pane and its own live tower', async () => {

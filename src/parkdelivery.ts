@@ -21,7 +21,7 @@ export async function deliverPark(dir: string, row: DeadRow, send: ParkSend, now
 		let pending = parkedDelivery?.since === since ? parkedDelivery.pending : undefined;
 		if (!pending) {
 			const held = heldHere(dir, now()), batch = missed.slice(0, 8);
-			pending = { text: n ? keptText(batch) : parkWelcome(row, batch, held && heldLine(holderName(held))), count: batch.length };
+			pending = { text: n ? keptText(batch) : parkWelcome(row, batch, now(), held && heldLine(holderName(held))), count: batch.length };
 			updateLedger(dir, file, now(), ledger => { ledger.parkedDelivery = { since, batches: n, pending }; });
 		}
 		const { text, count } = pending;

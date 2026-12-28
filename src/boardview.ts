@@ -189,8 +189,8 @@ export function doneCount(r: Pick<BoardViewRow, "items" | "count">): { done: num
 /** `/boss board`: the rows as text, one line each: `workspace › tab · main · state · now · n/m · age`, with `stale` marked (an ended row says so as its state). */
 export function boardText(rows: BoardViewRow[], now: number, dev?: DeviceCap, holds: readonly string[] = []): string {
 	if (!rows.length) return ["The work board is empty: no main has joined and no line is left.", ...holds].join("\n");
-	const stale = rows.filter((r) => r.stale).length, ended = rows.filter((r) => r.state === "ended").length, bare = rows.filter((r) => r.now === undefined && r.state !== "ended").length;
-	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`, notes = [stale && `${stale} idle over 2 h`, ended && `${ended} ended`, bare && `${plural(bare, "main")} wrote none`].filter(Boolean);
+	const stale = rows.filter((r) => r.stale).length, ended = rows.filter((r) => r.state === "ended").length, bare = rows.filter((r) => r.now === undefined && r.state !== "ended").length, parked = rows.filter((r) => r.state === "parked").length;
+	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`, notes = [stale && `${stale} idle over 2 h`, ended && `${ended} ended`, bare && `${plural(bare, "main")} wrote none`, parked && `${parked} parked: /boss board wake <name or id> reopens one`].filter(Boolean);
 	const head = `Work board: ${plural(rows.length - bare, "line")}${notes.length ? ` (${notes.join(", ")})` : ""}`;
 	const lines = rows.map((r) => {
 		const count = doneCount(r);
