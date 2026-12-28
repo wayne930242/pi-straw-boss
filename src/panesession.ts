@@ -37,6 +37,9 @@ import { registerTicketClaims } from "./pool/teamwork.ts";
 import { registerHeavy } from "./heavyguard.ts";
 import { registerLineEnd } from "./lineend.ts";
 import { registerHookGuard } from "./hookgrants.ts";
+import { registerHelp } from './toolhelp.ts';
+import { registerDeferred } from './deferred.ts';
+import { readPolicy } from './link/policy.ts';
 import { linkSetUp, registerJobTool, viaServer } from "./link/jobtool.ts";
 
 import { partial } from "./sbcore/client.ts";
@@ -128,7 +131,10 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 			return (reply?.answer as {text?:string}|undefined)?.text;
 		});
 	}
-	if (!where(env).sbPane) return;
+	if (!where(env).sbPane) {
+		if (!env.STRAW_BOSS_RUN_NONCE) registerHelp(pi, 'child');
+		return;
+	}
 	const { auto, priorityProof } = registerPane(kit);
 	if (linkSetUp(cfg.stateDir ?? guiDir, env)) registerJobTool({ pi, env, remote: () => false, ask: viaServer(serverAsk(kit), kit.me) });
 	registerDoctor(pi, { env, role: () => "child", tell: kit.tell });
@@ -139,4 +145,6 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 	registerHookGuard(kit);
 	registerHeavy(kit, priorityProof);
 	registerLineEnd(pi, { run: id, stateDir: guiDir, env });
+	registerHelp(pi, 'child');
+	registerDeferred(pi, () => readPolicy({ agentDir: env.PI_CODING_AGENT_DIR, ...cfg.link?.policy }).mode === 'unattended', env);
 }

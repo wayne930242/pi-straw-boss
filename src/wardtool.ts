@@ -1,3 +1,4 @@
+import { roleTool } from './deferred.ts';
 import { Type } from "typebox";
 import type { Control } from "./closemain.ts";
 import type { Ask } from "./host.ts";
@@ -30,21 +31,14 @@ export function createWard({ pi, cfg, s, guiDir, me, role }: Kit, d: { ask?: Ask
 		}
 	};
 	const ask = owned;
-	let registered = false;
-	// Registered at the join with the other net tools, and active only while the session is a main (as call_peer follows its roles, callpeer.ts).
-	pi.on("before_agent_start", () => {
-		if (!registered) return;
-		const active = pi.getActiveTools(), want = role() === "main" && !s.isTower ? [...new Set([...active, "sb_ward"])] : active.filter((name) => name !== "sb_ward");
-		if (want.length !== active.length) pi.setActiveTools(want);
-	});
+	let syncTool: (() => void) | undefined;
+	pi.on('before_agent_start', () => syncTool?.());
 	return {
 		/** A ward's request with this process's registration secret (boss_watch's stop of a ward, and its list, which shows a ward's file only to its main). */
 		owned,
 		/** With the net tools of a joined session that is no tower. */
 		addTool() {
-			if (registered) return;
-			registered = true;
-			pi.registerTool({
+			syncTool ??= roleTool(pi, () => role() === 'main' && !s.isTower, {
 				name: "sb_ward", label: "sb_ward", description: WARD_DESCRIPTION, defaultActive: false,
 				parameters: Type.Object({
 					pane: Type.String(),

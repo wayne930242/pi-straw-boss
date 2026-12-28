@@ -1,3 +1,4 @@
+import { towerHelp } from '../toolhelp.ts';
 import { Type, type Static, type TSchema } from "typebox";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type Asked, type BossAsk, type BossQuestion, bossOf, bossParameter, withBoss } from "../bossask.ts";
@@ -21,6 +22,7 @@ export const withMoment = <R extends { text: string }>(r: R, message: string, wh
 
 /** Run before pi validates required fields as well as on a direct tool call. */
 export function prepareTowerCall<T>(args: T): T {
+	if (args && typeof args === 'object' && 'why' in args && args.why === 'help') return args;
 	if (args && typeof args === "object" && "worker" in args) throw new Error("Use pool post with for (a main) or device (a teammate's box).");
 	return args;
 }
@@ -28,38 +30,36 @@ export function prepareTowerCall<T>(args: T): T {
 /** `call_tower`'s parameters: `towerCall` (a tower's call, which may leave `why` out). The server's runtools.ts `SEND_ARGS` names what each is to a delivery id. */
 export const callTowerParameters = (towerCall: boolean) => {
 	// A main says why it calls (required); a tower's call is a blocked one, so it may leave it out and the header says unspecified.
-	const whyType = Type.Union([Type.Literal("milestone"), Type.Literal("shared"), Type.Literal("blocked"), Type.Literal("route")]);
+	const whyType = Type.Union([Type.Literal("milestone"), Type.Literal("shared"), Type.Literal("blocked"), Type.Literal("route"), Type.Literal('help')]);
 	const whyField = towerCall ? Type.Optional(whyType) : whyType;
 	return Type.Object({
-		message: Type.String({ description: "Brief; reference details. Whole verbatim car slip/train: manifest if forwarded. linkWait note/done/declined goes verbatim to device." }),
+		message: Type.Optional(Type.String({ description: 'Required except help. Forward whole slips/manifests verbatim. linkWait note/done/declined goes verbatim to device.' })),
 		why: whyField,
-		workspace: Type.Optional(Type.String({ description: "Other workspace ID or exact label." })),
-		reply: Type.Optional(Type.Boolean({ description: "Default true." })),
-		route: Type.Optional(Type.String({ description: "why route: the repo or app path the work is in." })),
+		workspace: Type.Optional(Type.String()),
+		reply: Type.Optional(Type.Boolean()),
+		route: Type.Optional(Type.String()),
 		waitsOn: Type.Optional(Type.Object({
-			device: Type.String({ description: "Label, short id, or id." }),
-			owner: Type.Optional(Type.String({ description: "Main name or b:<16 hex>; max 40 chars." })),
-			what: Type.Optional(Type.String({ description: "Step, 1 line, ≤200 bytes." })),
-			cancel: Type.Optional(Type.Boolean({ description: "milestone: withdraw wait (L<n>/wire id); omit wait for all." })),
+			device: Type.String(), owner: Type.Optional(Type.String()), what: Type.Optional(Type.String()),
+			cancel: Type.Optional(Type.Boolean({ description: 'Omitting wait cancels all on device.' })),
 			wait: Type.Optional(Type.String()),
-		}, { description: "blocked: only this device can take the next step." })),
+		}, { description: 'Only this device can act.' })),
 		linkWait: Type.Optional(Type.Object({
-			id: Type.String({ description: 'L<n> from board_read {only:"waits"}.' }),
-			state: Type.Union([Type.Literal("taken"), Type.Literal("note"), Type.Literal("done"), Type.Literal("declined"), Type.Literal("escalated")], { description: "taken: own it; note: send message, keep open; done/declined: send message, close; escalated (why blocked): leave to boss." }),
-		}, { description: "Answer a peer's wait; on yours, note only." })),
+			id: Type.String(),
+			state: Type.Union([Type.Literal("taken"), Type.Literal("note"), Type.Literal("done"), Type.Literal("declined"), Type.Literal("escalated")], { description: 'taken: own it; escalated: leave to boss.' }),
+		}, { description: 'On yours, note only. done/declined close.' })),
 		standing: Type.Optional(Type.Object({
-			device: Type.String({ description: "Label, short id, or id." }),
-			main: Type.Optional(Type.String()),
-			what: Type.Optional(Type.String({ description: "≤200 bytes; default: message's first line." })),
-		}, { description: "Standing or named box main: blocked asks, milestone informs. A notice on a wait you hold from that device: linkWait note." })),
+			device: Type.String(), main: Type.Optional(Type.String()), what: Type.Optional(Type.String()),
+		}, { description: 'Standing or named box main: blocked asks, milestone informs. A notice on a wait you hold from that device: linkWait note.' })),
 		boss: bossParameter(),
 	});
 };
 /** `bossAsk` (bossask.ts) draws a `boss` question in a local main's pane; without it (a tower run) the question goes to the tower in the message. `slips` names the todo each car slip of a message carries (sliptodo.ts). */
 export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["callTower"], link: Pick<Link, "waitOp"> & Partial<Pick<Link, 'remoteScope' | 'reportTo'>>, bossAsk?: BossAsk, slips?: SlipTodos): void {
 	tool("call_tower", CALL_TOWER_DESCRIPTION, callTowerParameters(towerCall),
-		async ({ waitsOn, linkWait, standing, boss, ...call }, signal, ctx, id) => {
-			prepareTowerCall(call);
+		async ({ waitsOn, linkWait, standing, boss, why, message: body, ...rest }, signal, ctx, id) => {
+			if (why === 'help') return { text: towerHelp() };
+			if (typeof body !== 'string') throw new Error('call_tower needs message');
+			const call = prepareTowerCall({ ...rest, why, message: body });
 			if (link.remoteScope?.() && (linkWait?.id.includes('@') || standing?.main)) throw new Error('Cross-workspace box duty is local only');
 			if ([waitsOn, linkWait, standing, boss].filter(Boolean).length > 1) throw new Error("waitsOn, linkWait, standing, and boss do not go together");
 			const m: Modes = { callTower, link, bossAsk, slips };

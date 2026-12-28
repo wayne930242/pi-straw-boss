@@ -1,3 +1,4 @@
+import { activateNamed } from './deferred.ts';
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getPackageDir, VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
@@ -76,6 +77,7 @@ export function registerDoctor(pi: ExtensionAPI, d: DoctorDeps): Doctor {
 		pending = false;
 		const text = selfCheckText(report(ctx, false));
 		if (!text) return;
+		activateNamed(pi, text);
 		if (ctx?.hasUI) ctx.ui.notify(text, "warning");
 		else d.tell?.(text, "warning");
 		return { message: { customType: DOCTOR_MESSAGE, content: text, display: true } };
@@ -85,7 +87,7 @@ export function registerDoctor(pi: ExtensionAPI, d: DoctorDeps): Doctor {
 		if (added) return;
 		added = true;
 		pi.registerTool({
-			name: "sb_doctor", label: "sb_doctor", description: DESCRIPTION, parameters: Type.Object({}),
+			name: "sb_doctor", label: "sb_doctor", exposure: 'deferred', description: DESCRIPTION, parameters: Type.Object({}),
 			execute: async (_id, _params, _signal, _update, ctx) => {
 				const r = report(ctx);
 				let issue: string | undefined;

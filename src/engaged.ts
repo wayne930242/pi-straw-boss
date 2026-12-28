@@ -12,6 +12,7 @@ export function engagingCall(name: string, input: unknown): boolean {
 	const action = (input as { action?: unknown } | undefined)?.action;
 	if (name === "todo") return action === "create" || action === "import";
 	if (name === "pool") return action === "claim";
+	if (name === 'call_tower' && (input as { why?: unknown } | undefined)?.why === 'help') return false;
 	return ["subagent", "subagent_resume", "boss_pair", "boss_promote", "boss_fork", "boss_duty", "call_tower"].includes(name);
 }
 

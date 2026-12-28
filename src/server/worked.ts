@@ -32,7 +32,7 @@ export const ACTS: Readonly<Record<string, true | ReadonlySet<string>>> = {
 /** What a scan carries from one read of a file to the next: whether it ended in a notice's turn or in one a loop or a monitor began, whether a turn was under way, and the calls of `ACTS` with no result yet. */
 interface Turn { notice: boolean; loop?: boolean; open?: boolean; calls?: Set<string> }
 const calls = (m: Json | undefined): Json[] => (m?.role === "assistant" && Array.isArray(m.content) ? m.content.filter((b: Json) => b?.type === "toolCall") : []);
-const isAct = (call: Json) => { const act = Object.hasOwn(ACTS, call.name) ? ACTS[call.name] : undefined; return act !== undefined && (act === true || act.has(String(call.arguments?.action))) && call.arguments?.dryRun !== true && !(call.name === "flow" && !call.arguments?.name); };
+const isAct = (call: Json) => { const act = Object.hasOwn(ACTS, call.name) ? ACTS[call.name] : undefined; return act !== undefined && (act === true || act.has(String(call.arguments?.action))) && call.arguments?.dryRun !== true && !(call.name === "flow" && !call.arguments?.name) && !(call.name === 'call_tower' && call.arguments?.why === 'help'); };
 
 /**
  * The time of the newest entry of `lines` (a session file's, oldest first) that is the main's own move. `cut`: the lines begin inside the file. A cut tail with no move answers `null` (a move before

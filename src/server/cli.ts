@@ -170,6 +170,12 @@ const CANNOT_RUN = new Set(["acl", "loader", "intercom"]);
 /** Runs one command; resolves with its exit code. */
 export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	const env = deps.env ?? process.env, out = deps.out ?? ((text) => void process.stdout.write(text)), err = deps.err ?? ((text) => void process.stderr.write(text));
+	// Leave a wrapped program's own -h/--help after the -- separator alone.
+	const end = argv.indexOf('--');
+	if (argv.slice(0, end < 0 ? undefined : end).some(arg => arg === '-h' || arg === '--help')) {
+		out(`${USAGE}\n`);
+		return 0;
+	}
 	if (argv[0] === "capacity") return ((slot) => runCapacity(argv.slice(1), { stateDir: slot.stateDir, logFile: fileOf(slot, "log"), now: Date.now, out, err }))(slotOf(deps.stateDir ?? stateDirOf(env), env)); // the load monitor's reports (capcli.ts)
 	if (argv[0] === "heavy") return runHeavy(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // heavy-job slots (heavycli.ts): a heavy MonitorCreate's wrapper, and the table
 	if (argv[0] === "hold") return runHold(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // a hold on heavy work (holdcli.ts)

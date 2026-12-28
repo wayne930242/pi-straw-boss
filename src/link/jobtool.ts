@@ -52,7 +52,7 @@ export interface JobToolDeps {
 }
 export function registerJobTool(d: JobToolDeps): void {
 	d.pi.registerTool({
-		name: JOB_TOOL, label: JOB_TOOL, description: JOB_DESCRIPTION, parameters: jobParameters(),
+		name: JOB_TOOL, label: JOB_TOOL, exposure: 'deferred', description: JOB_DESCRIPTION, parameters: jobParameters(),
 		execute: async (_id, p, _signal, _update, ctx) => {
 			if (d.remote()) throw new Error("A teammate's turn sends no link job");
 			const tier = isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", cwd = (ctx as { cwd?: string } | undefined)?.cwd ?? process.cwd();
