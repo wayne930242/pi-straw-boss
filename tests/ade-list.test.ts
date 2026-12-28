@@ -255,6 +255,19 @@ test("a line says why its agent rests, in short and in full; at rest with nothin
 	assert.deepEqual(cases.map((c, i) => (c[4] === undefined ? undefined : got[`u${i}`]![2])), cases.map((c) => c[4]));
 });
 
+test("one that waits for its subagents says so, and names which only in full; another agent's name is said", () => {
+	const net = known({ bases: [base("harbor", [unit("a", "commanding", { rest: { why: "wait", who: "core-check", key: "kid" }, subs: [unit("kid", "working", { role: "subagent", name: "core-check" })] }), unit("b", "idle", { rest: { why: "wait", who: "a", key: "a" } })])] });
+	const got = by(net);
+	assert.deepEqual([got.a, got.b], [["wait", m.ade_why_kid(), m.ade_why_kid_full({ who: "core-check" })], ["wait", m.ade_why_wait({ who: "a" }), m.ade_why_wait({ who: "a" })]]);
+});
+
+test("one whose reason nobody knows says how many todos it has left, and in full what it wrote it is at; with none left, that the state is not known", () => {
+	const todo = { done: 39, total: 44, now: "waits for 09:30" };
+	const net = known({ bases: [base("harbor", [unit("a", "idle", { todo }), unit("b", "idle", { todo: { done: 2, total: 2 } }), unit("c", "idle", { todo, rest: { why: "inherited" } }), unit("d", "unknown", { todo })])] });
+	const got = by(net), left = ["unknown", m.ade_left({ n: "5" }), [m.ade_why_unknown(), m.ade_left({ n: "5" }), "waits for 09:30"].join(" · ")];
+	assert.deepEqual([got.a, got.b![1], got.c, got.d![1]], [left, m.ade_word_unknown(), left, m.ade_word_unknown()]);
+});
+
 test("the server's needs-you record survives silent cards, folds, and a working mark", () => {
 	const kid = unit("kid", "working", { role: "subagent", rest: { why: "you", answer: "card" } as unknown as Rest });
 	const net = known({ bases: [base("acme", [unit("a", "idle", { subs: [kid] })])] });
