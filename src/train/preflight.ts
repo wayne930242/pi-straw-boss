@@ -31,6 +31,26 @@ export function unusedBoard(stateDir: string, train: TrainId): boolean {
 	catch { return false; }
 }
 
+/** Pi stores arguments on the assistant call, not the result. An unpaired success still vetoes a retry. */
+function workedBefore(entries: readonly unknown[]): boolean {
+	const help = new Set<string>();
+	for (const entry of entries) {
+		if (!isObject(entry)) continue;
+		if (entry.type === "custom" && (entry.customType === "rpiv-todo-state" || String(entry.customType).startsWith("todo/"))) return true;
+		const m = entry.message;
+		if (!isObject(m)) continue;
+		if (m.role === "assistant" && Array.isArray(m.content)) for (const call of m.content) {
+			if (!isObject(call) || call.type !== "toolCall" || typeof call.id !== "string") continue;
+			if (call.name === "todo" && isObject(call.arguments) && call.arguments.action === "help") help.add(call.id);
+			else help.delete(call.id);
+		}
+		if (m.role !== "toolResult") continue;
+		if (typeof m.toolCallId === "string" && help.delete(m.toolCallId) && m.toolName === "todo") continue;
+		if (m.isError !== true && ["todo", "train_car", "MonitorCreate"].includes(String(m.toolName))) return true;
+	}
+	return false;
+}
+
 /** Voluntary, in-process consent. Never infer it from a stopped turn, a file, or a pane status. A reload loses consent. */
 export function preflight(stateDir: string, session: () => { id: string; pane?: string }, train: () => TrainId | undefined) {
 	let declared: { id: string; request: string } | undefined, worked = false;
@@ -42,15 +62,13 @@ export function preflight(stateDir: string, session: () => { id: string; pane?: 
 			if (!me) return;
 			if (name !== "call_tower" || !isObject(input) || input.message !== ABORT || input.why !== "blocked" || input.reply !== false) {
 				if (declared) return this.refusal();
+				if (name === "todo" && isObject(input) && input.action === "help") return;
 				if (["todo", "MonitorCreate", "train_car"].includes(name) && !(isObject(input) && ["list", "get"].includes(String(input.action)))) worked = true;
 				return;
 			}
 			const request = manifestText(log.getBranch()), read = request && trainFromRequest(request), entries = log.getEntries?.();
 			if (!request || !read || !entries || "refusal" in read || trainToken(read) !== trainToken(me)) return `sb: ${ABORT} needs this train's original handoff`;
-			if (worked || !unusedBoard(stateDir, me) || entries.some(entry => isObject(entry) && (
-				(entry.type === "custom" && (entry.customType === "rpiv-todo-state" || String(entry.customType).startsWith("todo/"))) ||
-				(isObject(entry.message) && entry.message.role === "toolResult" && entry.message.isError !== true && ["todo", "train_car", "MonitorCreate"].includes(String(entry.message.toolName)))
-			))) return `sb: ${ABORT} is only for preflight, before any step, board or car work`;
+			if (worked || !unusedBoard(stateDir, me) || workedBefore(entries)) return `sb: ${ABORT} is only for preflight, before any step, board or car work`;
 			declared = { id: session().id, request };
 		},
 		accepts(proof: unknown) {

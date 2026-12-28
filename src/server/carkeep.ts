@@ -1,5 +1,5 @@
 import { carFileName, type CarFile, endOf, isCarTodo, type NoticeRecord, plainCar, type RestartEntry, validateCarFile, validateNoticeRecord, wholeCar } from "../train/cars.ts";
-import { isName, isObject, MAX_CAR_TICKETS, MAX_TICKET_CHARS, SHA_RE } from "../train/spec.ts";
+import { isCode, isName, isObject, MAX_CAR_TICKETS, MAX_TICKET_CHARS, SHA_RE } from "../train/spec.ts";
 import type { ForwardRecord } from "./carbook.ts";
 import type { SavedBook, SavedForward, SavedLife, SavedSlip } from "./carstore.ts";
 import { iso } from "./phrase.ts";
@@ -41,7 +41,13 @@ export interface Unconfirmed { project: string; key: string; file: CarFile; noti
 /** A car from before a start that comes in again by a new slip, not taken back: what its sender's list made of it, and the lines the new slip leaves out, are still so. Another `todo:` gives the old one back, as for a car that rides. */
 export function sameCargo(next: { file: CarFile; notice?: NoticeRecord }, u: Unconfirmed, now: number): void {
 	const { file } = next, was = u.told?.todo, uid = was?.uid ?? u.file.todo;
-	if (u.endedAt || endOf(u.file) || next.notice?.todo) return;
+	if (u.endedAt || endOf(u.file)) return;
+	const received = file.states.find(s => s.state === "received")?.train;
+	const prior = new Set([...(file.priorTrains ?? []), ...(u.file.priorTrains ?? []), u.file.states.find(s => s.state === "received")?.train].filter(isCode));
+	if (isCode(received)) prior.delete(received);
+	if (prior.size) file.priorTrains = [...prior];
+	else delete file.priorTrains;
+	if (next.notice?.todo) return;
 	if (!file.then && u.file.then) file.then = u.file.then;
 	if (!file.handoff && u.file.handoff) file.handoff = u.file.handoff;
 	if (!uid) return;

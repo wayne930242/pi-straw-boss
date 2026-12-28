@@ -1200,6 +1200,7 @@ An open todo still blocks ordinary `boss_wrap`. A timer more than 30 minutes awa
 When only long waits remain, a local coordinator can park its conversation. The session keeps its own todos, topic and claims; no item is posted and no ticket is opened.
 For a claim you still hold in this project, the wrap reply shows how to return the item instead of posting it again.
 If the project has a tracker binding and `until` is at least 24 hours away, the posting main or tower asks pi-team-work to create a ticket during `pool post` or `pool wait`.
+Changing another poster's deadline does not request a ticket in that call.
 For a move, sb checks the original ledger and applies the rule to each todo separately.
 Shorter waits and work in projects without a binding stay in the pool.
 The reply lists each ticket only after sb verifies its binding to the original item.
@@ -1209,9 +1210,16 @@ A blocked move stays on this computer even if the post named a device.
 For an older hold without an item id, the poster can retry the original `move` path or let sb post it when less than 24 hours remain.
 The wrap summary lists the held todos and their deadline. They don’t require extra approval to wrap up.
 A moved todo keeps its links and deadline as well as the conditions on the post; the later deadline applies.
-`pool wait` replaces the links on an open item with `waitsOn`, clears them with `[]` and leaves them alone if only `until` changes.
-Use `until: "0s"` to lift the time block without changing the links.
-The claim file carries the waits into the todo; after import, `pool wait` gives the holder the `todo update` call, and a return carries the latest waits back to the pool.
+The poster, the project's live lead or a live coordinator in the project can change an open item's waits with `pool wait`.
+A todo moved into the pool keeps a written `waitsOn` condition, such as “waiting for approval”.
+When work returns to the pool, a written condition carries over only if the item already had one before the claim. The next main need not wait for the former holder's CI job or monitor.
+Only `timer` or a date without a condition means that time alone can release the work.
+If the item still awaits a written approval or an answer on a `wait:` link at `until`, sb reminds the poster and lead once each and keeps the item blocked.
+Without a date, sb reminds them on its first look. If neither is live, sb notifies the project's tower, or else the head tower.
+For a written wait, sb records `approval` in the shared store so `ttt claim next` also skips the item.
+Use `waitsOn` to replace the links or `[]` to clear all links and any written wait after the answer arrives.
+Use `until: "0s"` to lift only the time block.
+The claim file carries the waits into the todo; after import, `pool wait` gives the holder the `todo update` call, and a return carries the latest links and deadline back to the pool.
 Links already reached at claim send the holder no notice, but sb notifies the holder once when a link added after import lands, even if the holder cleared that link and added it back.
 
 **Claiming.** `pool list` shows open items from every local project; `all: true` adds claimed items. The default `board_read` shows up to twelve open items and the reader's waits. `only:"capacity"` includes device holds; use `link_job status` for jobs, `thread:"T1"` for a thread, and the tower's `only:"logbook"` for the log. `pool {action: "claim", item?}` takes only the named item or ticket. Without `item`, sb ranks eligible work in this project by priority, then by time in the queue, then favors work directed to this main.
@@ -2166,12 +2174,19 @@ Verifying a rollback confirms only that the old version is back. Deploy the rele
 If the merge ships no version, give `reason` instead of `version` after `deploy-verify` confirms the existing version on each required target in the current round.
 Use `ci` to check a job's status and wait until you know there is a release before creating a `deploy` step.
 Both `deploy` and `rollback` require a `run` check. Once a step has a gate, you cannot change its kind, reset it to pending or delete it.
-For a no-release landing, sb checks every round and gate of both the original train and any `carrier`, even for steps marked `void` or missing from the board.
+For a no-release landing, sb checks every round and gate of every train named in a `received` for this car since the last return or drop, plus any `carrier`, even for steps marked `void` or missing from the board.
+Resending the same slip after a server restart keeps those earlier receipts.
 A gate stopped before its command started does not count as a run if the gate records that no attempt ran.
 If a read-only check ran under the wrong kind, finish the target checks, call `call_tower` with `why=blocked` and end the turn.
 Once the train is gone, only the receiving integrator may confirm that nothing was deployed by adding `notDeployed: {steps: [2, 4], evidence: "/path/to/job.log"}` to `train_car landed` with `commit` and `reason`.
-List every blocking step number and give an existing evidence file. If the same number blocks two trains, name both steps, for example `"2026-11-06-a#1"` and `"2026-11-06-m#1"`. sb records the confirmation in the landing and the server log; it never replaces a required read-back.
+List every blocking step and give an existing evidence file.
+You can always include the train code, as in `"2026-11-06-a#1"` and `"2026-11-06-m#1"`.
+A number alone suffices only if it blocks just one train.
+sb records the confirmation in the landing and the server log; it never replaces a required read-back.
 A rollback for a required target still requires a new deployment and verification even if the train starts another round.
+Without a gate, sb reads the rollback target from the board. With a gate, only the frozen step matching the gate's hash identifies the target.
+If that step is missing or has changed, the rollback counts against every required target.
+So does a rollback whose target is neither required nor named by a `deploy-verify` step.
 
 A car can also join a train that is already open (boss 2026-12-05). The integrator's receipt (`received`) that names in `train` a train the server opened for that integrator, of the car's app, which is still forming (it has not run its round-1 assemble), adds the car's head to the server's record of that train and to that open's row in the tower's opener ledger (`kept.joined`): the train's `cars-read` lists the car, the train sets it, the integrator lands it with `carrier`, and a reopen after a restart takes the train back with it, on the manifest it opened on or that manifest with the joined cars. The server sends the train one `car_notice` naming the car's ticket, app and head and that it must be assembled in round 1, and the integrator's `train_car` answer says the car joined and whether the train was told (if not, the integrator tells it). The car gets the checks a car of the manifest gets: the slip's, the check that its head is not on the base already, and the open must have read the base and the remote its `landed` is checked against. A failure, or a train of another app, refuses the receipt with the reason. The train is past forming once it has set any of its cars `dropped` or `landed` (a car its round-1 assemble leaves out is `returned` while that assemble is still pending, which does not count), or its board shows an end, a round past 1, or a started step other than `hold`; such a receipt is refused with `train <code> already assembled; receive this car for the next train`. A board that does not read, or none once the train has registered with the server, cannot tell, and the receipt is refused with `try again`. After an sb server restart and before the integrator's reopen, a receipt of a car outside that open, for a train whose open a tower's opener ledger keeps for this integrator, is refused with `sb server restarted; reopen train <code> first, then receive this car`; the ledger row alone joins nothing. A train never adds a car itself. A receipt for a train opened for another integrator, or naming a `train` the server holds no open of, is taken as before and joins nothing. Each join is logged as `train-car-joined`. No command marks a car that merged unrecorded as landed.
 
