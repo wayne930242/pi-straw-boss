@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { panes, startPi, createTab } from "../src/herdr.ts";
 import { hostFor } from "../src/hostpick.ts";
+import { keepViews, showCore } from "../src/sbcore/view.ts";
 import { fakeCore } from "./fake-core.ts";
 import { fixture } from "./core-contract.ts";
 import { World } from "./fakes.ts";
@@ -31,6 +32,15 @@ async function setup(t: TestContext, locale = "en") {
 	};
 	return { ...f, run, open, a, h: w.herdr, installed, config, bin };
 }
+
+test("an older sweep cannot close a newer view, and simultaneous shows share one tab", async t => {
+	const f = await setup(t), pane = await f.open(), row = await f.row(pane);
+	const show = () => showCore(f.run.herdr!, f.bin, f.cwd, row, true);
+	const views = () => f.h.panes.filter(p => p.tokens.sb_view === row.id);
+	await keepViews(f.run.herdr!, []); assert.equal(views().length, 1);
+	await f.run.herdr!(["pane", "close", views()[0]!.pane_id]);
+	await Promise.all([show(), show()]); assert.equal(views().length, 1);
+});
 
 test("one view per new core main; closing only the view lasts across looks", async t => {
 	const f = await setup(t), pane = await f.open(), id = pane.slice(5);
